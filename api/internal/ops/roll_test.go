@@ -7,23 +7,28 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/wire"
 )
 
-// event is a task_events row, read as the owner.
+// event is a task_events row, read as the owner. OccurrenceDate is "" for
+// an event with none.
 type event struct {
 	Kind           string
 	OccurrenceDate string
 	ActorID        uuid.UUID
 }
 
+// events are the task's events, oldest first.
 func (e *env) events(taskID uuid.UUID) []event {
 	e.t.Helper()
 	rows, err := e.tdb.Owner.Query(e.ctx, `
-		SELECT kind, occurrence_date::text, actor_id FROM gray.task_events WHERE task_id = $1 ORDER BY occurred_at, id`, taskID)
+		SELECT kind, coalesce(occurrence_date::text, ''), actor_id FROM gray.task_events
+		WHERE task_id = $1 ORDER BY occurred_at, id`, taskID)
 	require.NoError(e.t, err)
 	defer rows.Close()
 	var out []event
@@ -46,6 +51,25 @@ func (e *env) dueDate(taskID uuid.UUID) string {
 
 func until(d wire.Date) string { return strings.ReplaceAll(d.String(), "-", "") }
 
+// seedBumpNext inserts a bump_next task in user's personal project as the
+// owner, which may store what the server would refuse, and returns it as
+// user reads it.
+func (e *env) seedBumpNext(user uuid.UUID, title string, due wire.Date, rule string) wire.Task {
+	e.t.Helper()
+	var id uuid.UUID
+	require.NoError(e.t, e.tdb.Owner.QueryRow(e.ctx, `
+		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by, due_date, rrule, repeat_mode)
+		VALUES ($1, $2, 'bump_next', $3, $4::date, $5, 'schedule') RETURNING id`,
+		e.personal(user), title, user, due.String(), rule).Scan(&id))
+	var task wire.Task
+	e.asUser(user, func(tx pgx.Tx) error {
+		var err error
+		task, err = store.GetTask(e.ctx, tx, id)
+		return err
+	})
+	return task
+}
+
 func TestRollOverdue(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -61,7 +85,9 @@ func TestRollOverdue(t *testing.T) {
 	// Left alone: a stay task, a task past its UNTIL, a completed one, a
 	// deleted one, one in a deleted project, one not yet due, and B's.
 	stay := e.mustCreate(e.a, wire.TaskCreate{Title: "stay", DueDate: &threeWeeks, RRule: strp("FREQ=WEEKLY"), OverdueMode: strp("stay")})
-	ended := bump("ended", threeWeeks, "FREQ=WEEKLY;UNTIL="+until(addDays(t, threeWeeks, 7)))
+	// The server now refuses a bump_next task whose rule has ended before
+	// today, so this one, as an older server allowed, is seeded as the owner.
+	ended := e.seedBumpNext(e.a, "ended", threeWeeks, "FREQ=WEEKLY;UNTIL="+until(addDays(t, threeWeeks, 7)))
 	done := time.Now().Add(-time.Hour)
 	completed := e.mustCreate(e.a, wire.TaskCreate{Title: "completed", DueDate: &threeWeeks, RRule: strp("FREQ=WEEKLY"),
 		OverdueMode: strp("bump_next"), CompletedAt: &done})

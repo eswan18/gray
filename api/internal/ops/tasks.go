@@ -72,7 +72,7 @@ func ambiguous(e *store.AmbiguousTaskError) *Error {
 // fail.
 func (o *Ops) failTask(ctx context.Context, op string, err error) error {
 	var amb *store.AmbiguousTaskError
-	if msg, ok := filterFailure(err, ""); ok {
+	if msg, ok := filterFailure(err, false); ok {
 		return Validation(invalidFilter, map[string][]string{"where": {msg}})
 	}
 	switch {
@@ -94,21 +94,22 @@ func (o *Ops) failTask(ctx context.Context, op string, err error) error {
 
 // filterFailure is the message, fit to show the caller, for a filter that
 // failed because of what it says or how much it does, and false for any
-// other error. name is the saved filter's name, or "" for a where. The
-// messages are the server's own: Postgres's would quote the values the
-// filter read.
-func filterFailure(err error, name string) (string, bool) {
+// other error. saved is whether it is a saved filter rather than a where.
+// The messages are the server's own: Postgres's would quote the values the
+// filter read. A saved filter's name is not in them: savedFilterFailure
+// puts it in the error's message, once, since a name may be 400 bytes.
+func filterFailure(err error, saved bool) (string, bool) {
 	var run *store.FilterRunError
 	subject := "This filter"
-	if name != "" {
-		subject = fmt.Sprintf("The saved filter %q", name)
+	if saved {
+		subject = "The saved filter"
 	}
 	switch {
 	case errors.Is(err, store.ErrTooManyMatches):
 		return subject + " matches too many tasks; narrow it", true
 	case errors.Is(err, store.ErrFilterTimeout):
 		return subject + " took too long", true
-	case errors.As(err, &run) && name != "":
+	case errors.As(err, &run) && saved:
 		return subject + " failed while running: " + run.Message, true
 	case errors.As(err, &run):
 		return run.Message, true
@@ -117,10 +118,10 @@ func filterFailure(err error, name string) (string, bool) {
 }
 
 // savedFilterFailure is the VALIDATION_ERROR on filter_id, naming the
-// filter, for a saved filter that failed because of what it says or how
-// much it does; any other error is returned as it is.
+// filter in its message, for a saved filter that failed because of what it
+// says or how much it does; any other error is returned as it is.
 func savedFilterFailure(name string, err error) error {
-	msg, ok := filterFailure(err, name)
+	msg, ok := filterFailure(err, true)
 	if !ok {
 		return err
 	}
@@ -129,21 +130,36 @@ func savedFilterFailure(name string, err error) error {
 
 // logFilterFailure logs a filter that failed in the database for the
 // server's reasons, at most once a second (filterLogEvery), with the number
-// held back since the last line. It logs the SQLSTATE and routine, never
-// the database's message, which can quote the values the filter read.
-func (o *Ops) logFilterFailure(ctx context.Context, op string, err error) {
+// held back since the last line, and extra, which are more attributes. It
+// logs the SQLSTATE and routine, never the database's message, which can
+// quote the values the filter read; an error that is not Postgres's is the
+// server's own or pgx's, which quote nothing of the filter's.
+func (o *Ops) logFilterFailure(ctx context.Context, op string, err error, extra ...any) {
 	suppressed, ok := o.filterLog.allow(time.Now())
 	if !ok {
 		return
 	}
-	attrs := []any{"op", op, "suppressed", suppressed}
+	attrs := append([]any{"op", op, "suppressed", suppressed}, extra...)
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	var run *store.FilterRunError
+	switch {
+	case errors.As(err, &pgErr):
 		attrs = append(attrs, "sqlstate", pgErr.Code, "routine", pgErr.Routine)
-	} else {
+	case errors.As(err, &run):
+		attrs = append(attrs, "sqlstate", run.Code)
+	default:
 		attrs = append(attrs, "error", err)
 	}
 	o.logger().ErrorContext(ctx, "ops: a filter failed in the database", attrs...)
+}
+
+// logFilterMistake logs, at DEBUG and by its SQLSTATE only, a filter that
+// the database refused for what it says, which is the caller's mistake.
+func (o *Ops) logFilterMistake(ctx context.Context, op string, err error) {
+	var run *store.FilterRunError
+	if errors.As(err, &run) {
+		o.logger().DebugContext(ctx, "ops: the database refused a filter", "op", op, "sqlstate", run.Code)
+	}
 }
 
 // listPage checks a list's paging and its sort key with check, and reports
@@ -183,12 +199,24 @@ func asDate(d *wire.Date) *time.Time {
 	return &t
 }
 
+// maxRepeatingAgeYears is how many years before today a repeating task's
+// due date may be. Every search of a rule starts from the due date, so a
+// bound on how old it is bounds the search, with the rules package's own
+// limits behind it.
+const maxRepeatingAgeYears = 50
+
 // validateTask checks f, and completedAt when it is not nil, as
-// rules.ValidateTaskFields does, adding each problem to errs. When checkBump
-// is set, it also refuses a bump_next task whose rule has no occurrence
-// after its due date: roll-forward could never move it, and would look at
-// it again on every list for ever.
-func validateTask(errs fieldErrors, f store.TaskFields, completedAt *time.Time, checkBump bool) {
+// rules.ValidateTaskFields does, adding each problem to errs.
+//
+// When today, the caller's today as the database gives it, is not nil, it
+// also checks what depends on today. A repeating task may be due at most
+// maxRepeatingAgeYears before today. A bump_next task must be one
+// roll-forward can move: its rule needs an occurrence after its due date,
+// and, when it is overdue, one on or after today found from the due date
+// (rules.FirstOnOrAfter, with its limit on the occurrences one search
+// reads). Otherwise roll-forward could never move it, and would look at it
+// again on every list for ever.
+func validateTask(errs fieldErrors, f store.TaskFields, completedAt *time.Time, today *wire.Date) {
 	fe := rules.ValidateTaskFields(rules.TaskFields{
 		CompletedAt:   completedAt,
 		Title:         f.Title,
@@ -210,12 +238,26 @@ func validateTask(errs fieldErrors, f store.TaskFields, completedAt *time.Time, 
 	checkText(errs, "title", &f.Title)
 	checkText(errs, "description", f.Description)
 	checkText(errs, "rrule", f.RRule)
-	if !checkBump || len(errs) > 0 || f.OverdueMode != rules.OverdueBumpNext || f.RRule == nil || f.DueDate == nil {
+	if today == nil || len(errs) > 0 || f.RRule == nil || f.DueDate == nil {
 		return
 	}
-	if _, ok, err := rules.NextOnSchedule(*f.RRule, f.DueDate.Time()); err == nil && !ok {
+	due := f.DueDate.Time()
+	if due.Before(today.Time().AddDate(-maxRepeatingAgeYears, 0, 0)) {
+		errs.add("due_date", fmt.Sprintf("a repeating task's due date must be no more than %d years before today",
+			maxRepeatingAgeYears))
+		return
+	}
+	if f.OverdueMode != rules.OverdueBumpNext {
+		return
+	}
+	if _, ok, err := rules.NextOnSchedule(*f.RRule, due); err == nil && !ok {
 		errs.add("rrule", "this rule has no occurrence after the due date, so a bump_next task could never "+
 			"move forward; change the rule or the due date, or use another overdue_mode")
+		return
+	}
+	if _, ok, err := rules.FirstOnOrAfter(*f.RRule, due, today.Time()); err == nil && !ok {
+		errs.add("rrule", "this rule has no occurrence on or after today, so a bump_next task overdue since its "+
+			"due date could never move forward; change the rule or the due date, or use another overdue_mode")
 	}
 }
 
@@ -279,9 +321,9 @@ func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCrea
 	// by default, so this finds every problem the check below would, except
 	// those two.
 	errs := fieldErrors{}
-	validateTask(errs, newTaskFields(in, string(rules.RepeatSchedule), rules.OverdueStay), in.CompletedAt, false)
+	validateTask(errs, newTaskFields(in, string(rules.RepeatSchedule), rules.OverdueStay), in.CompletedAt, nil)
 	if len(in.LabelIDs) > MaxLabelsPerTask {
-		errs.add("label_ids", fmt.Sprintf("a task may have at most %d labels", MaxLabelsPerTask))
+		errs.add("label_ids", tooManyLabelsMsg())
 	}
 	if err := errs.err(); err != nil {
 		return wire.Task{}, err
@@ -296,7 +338,7 @@ func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCrea
 		}
 		f := newTaskFields(in, me.NewTaskRepeatMode, me.NewTaskOverdueMode)
 		errs := fieldErrors{}
-		validateTask(errs, f, nil, true)
+		validateTask(errs, f, nil, &me.Today)
 		if in.CompletedAt != nil {
 			now, err := store.Now(ctx, tx)
 			if err != nil {
@@ -404,9 +446,20 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 			if err != nil {
 				return err
 			}
+			// What depends on today is checked only when the patch changes
+			// what it depends on, so that a task left as an older server
+			// allowed can still be renamed.
+			var today *wire.Date
+			if patch.RRule.Set || patch.DueDate.Set || patch.OverdueMode.Set {
+				me, err := store.GetMe(ctx, tx)
+				if err != nil {
+					return err
+				}
+				today = &me.Today
+			}
 			f := mergeTask(cur, patch)
 			errs := fieldErrors{}
-			validateTask(errs, f, nil, patch.RRule.Set || patch.DueDate.Set || patch.OverdueMode.Set)
+			validateTask(errs, f, nil, today)
 			if err := errs.err(); err != nil {
 				return err
 			}
@@ -560,10 +613,30 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) erro
 // order; the default is displayed due date, priority, then creation, all
 // ascending. The id breaks ties.
 //
-// The caller's overdue bump_next tasks are rolled forward first, in the same
-// transaction. Filters take turns: one at a time per user, four at a time
-// in all; a list that does not get its turn within two seconds is a
-// VALIDATION_ERROR on where saying the server is busy.
+// Filters take turns: one at a time per user, four at a time in all; a list
+// that does not get its turn within two seconds is a VALIDATION_ERROR on
+// where saying the server is busy. The default filter takes its turn like
+// any other.
+//
+// A list is three steps, so that it never waits for its turn while holding
+// a database connection, which would let one user's burst of lists take the
+// pool from everyone:
+//
+//  1. A short transaction rolls the caller's overdue bump_next tasks
+//     forward and commits, and looks up the saved filter and the project,
+//     so that a bad request fails before it waits for a turn.
+//  2. The turn is taken with no connection held. The wait for it, at most
+//     two seconds, is the only wait a list makes besides the database's
+//     own work.
+//  3. A second transaction runs the filter and reads the page. The turn is
+//     given back as soon as the database has finished with the filter, or
+//     when the list ends, whichever is first, even if it panics.
+//
+// The roll is committed before the filter runs; it is idempotent, and the
+// second transaction, which starts after it, sees what it moved. A saved
+// filter or project changed between the steps is no hazard: the filter run
+// is the one read in step 1, which the caller owned, and a project deleted
+// or left since then holds no task the list can show.
 func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error) {
 	page, err := listPage(ListParams(p.ListParams), store.CheckTaskSort)
 	if err != nil {
@@ -575,9 +648,12 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 		return nil, Validation(invalid, map[string][]string{"where": {msg}, "filter_id": {msg}})
 	}
 	var expr filter.Expr
+	// The default filter is the server's own, so any failure of it is the
+	// server's, never reported as a filter error to a caller who gave none.
+	isDefault := p.FilterID == nil && (p.Where == nil || strings.TrimSpace(*p.Where) == "")
 	if p.FilterID == nil {
 		text := filter.DefaultTaskFilter
-		if p.Where != nil && strings.TrimSpace(*p.Where) != "" {
+		if !isDefault {
 			text = *p.Where
 		}
 		if expr, err = parseWhere(text); err != nil {
@@ -585,8 +661,8 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 		}
 	}
 
-	var list []wire.Task
-	busy := false
+	// 1. The roll, and the lookups, committed before any wait.
+	var saved *wire.SavedFilter
 	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		me, err := store.GetMe(ctx, tx)
 		if err != nil {
@@ -595,7 +671,6 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 		if _, err := o.roll(ctx, tx, me.Today); err != nil {
 			return err
 		}
-		var saved *wire.SavedFilter
 		if p.FilterID != nil {
 			f, err := store.GetFilter(ctx, tx, *p.FilterID)
 			if err != nil {
@@ -607,26 +682,43 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 			saved = &f
 		}
 		if p.ProjectID != nil {
-			if err := store.CheckProject(ctx, tx, *p.ProjectID); err != nil {
-				return err
-			}
+			return store.CheckProject(ctx, tx, *p.ProjectID)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, o.failTask(ctx, "list tasks", err)
+	}
 
-		// The turn is taken after the roll, so the roll never holds one,
-		// and given back as soon as the database has finished with the
-		// filter, which TaskIDsMatching waits for even when ctx ends. A
-		// list that gets no turn still commits its roll.
-		release, err := o.limiter().acquire(ctx, userID)
-		if errors.Is(err, errFilterBusy) {
-			busy = true
-			return nil
-		}
+	// 2. The turn, with no connection held. release may be called more than
+	// once; the deferred call gives the turn back on every way out.
+	release, err := o.limiter().acquire(ctx, userID)
+	if errors.Is(err, errFilterBusy) {
+		msg := "The server is busy running other filters; try again in a moment"
+		return nil, Validation(msg, map[string][]string{"where": {msg}})
+	}
+	if err != nil {
+		return nil, o.failTask(ctx, "list tasks", err)
+	}
+	defer release()
+
+	// 3. The filter and the page. TaskIDsMatching waits for the database to
+	// finish with the filter even when ctx ends, so the turn lasts as long
+	// as the database's work on it.
+	var list []wire.Task
+	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		me, err := store.GetMe(ctx, tx)
 		if err != nil {
 			return err
 		}
 		ids, err := o.filterRun()(ctx, tx, expr, me.Timezone)
 		release()
+		if _, mistake := filterFailure(err, false); mistake && isDefault {
+			o.logFilterFailure(ctx, "list tasks", err, "default_filter", true)
+			return DatabaseError()
+		}
 		if err != nil {
+			o.logFilterMistake(ctx, "list tasks", err)
 			if saved != nil {
 				return savedFilterFailure(saved.Name, err)
 			}
@@ -635,10 +727,6 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 		list, err = store.ListTasks(ctx, tx, ids, p.ProjectID, page)
 		return err
 	})
-	if busy && err == nil {
-		msg := "The server is busy running other filters; try again in a moment"
-		return nil, Validation(msg, map[string][]string{"where": {msg}})
-	}
 	if err != nil {
 		return nil, o.failTask(ctx, "list tasks", err)
 	}

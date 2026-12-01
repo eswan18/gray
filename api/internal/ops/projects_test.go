@@ -194,7 +194,7 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	require.NoError(t, err)
 	task := e.seedTask(e.a, p.ID, "T")
 	e.attachLabel(e.a, task, label.ID, p.ID)
-	comment, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "C"})
+	comment, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "C"})
 	require.NoError(t, err)
 
 	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, p.ID))
@@ -211,9 +211,9 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	requireNotFound(t, err)
 	requireNotFound(t, e.ops.DeleteLabel(e.ctx, e.a, label.ID))
 
-	_, err = e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{})
+	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	requireNotFound(t, err)
-	_, err = e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "D"})
+	_, err = e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "D"})
 	requireNotFound(t, err)
 	_, err = e.ops.GetComment(e.ctx, e.a, comment.ID)
 	requireNotFound(t, err)

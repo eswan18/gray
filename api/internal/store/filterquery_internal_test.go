@@ -38,15 +38,13 @@ func TestFilterErrorTable(t *testing.T) {
 		{"2202E", "an array subscript is out of range"},
 		{"22000", "the filter failed while running"},
 		{"22P05", "the filter failed while running"},
-		// Class 42, except 42501.
-		{"42703", "a column does not exist"},
+		// Class 42: only the codes a filter that filter.Parse accepted can
+		// raise by what it says, each reached by a filter in ops' tests.
 		{"42883", "a function or operator does not exist for these types; add a cast"},
 		{"42804", "the types of the values do not match"},
 		{"42846", "a value cannot be cast to that type"},
 		{"42725", "a function or operator call is ambiguous; add a cast"},
 		{"42P18", "the type of a value could not be determined; add a cast"},
-		{"42601", "the filter failed while running"},
-		{"42000", "the filter failed while running"},
 		// Feature not supported, and program limits.
 		{"0A000", "the filter uses something the database does not support there"},
 		{"54000", "the filter is too complex"},
@@ -54,8 +52,21 @@ func TestFilterErrorTable(t *testing.T) {
 		{"54011", "the filter is too complex"},
 		{"54023", "the filter is too complex"},
 		// The server's: privilege, connection, resources, other cancellations,
-		// internal errors, and anything unlisted.
+		// internal errors, and anything unlisted. The rest of class 42 is the
+		// server's too: filter.Parse checks names, columns and syntax, so a
+		// missing table, column or object, or a syntax error, means the
+		// schema or the parser is not what the server expects, as after a
+		// broken deploy. 42P22, an indeterminate collation, needs COLLATE,
+		// which filter.Parse refuses.
 		{"42501", ""},
+		{"42P01", ""},
+		{"42601", ""},
+		{"42703", ""},
+		{"42P02", ""},
+		{"42704", ""},
+		{"42P22", ""},
+		{"42000", ""},
+		{"42P10", ""},
 		{"08000", ""},
 		{"08006", ""},
 		{"53100", ""},

@@ -137,8 +137,72 @@ func search(opt rrule.ROption, anchor, lower, end time.Time) (next time.Time, ok
 }
 
 // searchUpTo is search, reading at most limit occurrences; reading that
-// many without passing lower is errSearchLimit.
+// many without passing lower is errSearchLimit. It first moves the anchor
+// forward by whole periods of the rule (jumpAnchor), which changes no
+// answer, so that a rule anchored long before lower is not read occurrence
+// by occurrence from its anchor.
 func searchUpTo(opt rrule.ROption, anchor, lower, end time.Time, limit int) (next time.Time, ok bool, err error) {
+	return walk(opt, jumpAnchor(opt, anchor, lower), lower, end, limit)
+}
+
+// jumpAnchor returns the latest date, not after lower and not before
+// anchor, from which the rule opt has the same occurrences after lower as
+// from anchor. It is anchor moved forward by a whole number of the rule's
+// periods, INTERVAL days, weeks, months or years, so that the periods the
+// interval selects stay the same; and it keeps what the library takes from
+// the anchor when the rule does not say it: the weekday of a weekly rule,
+// the day of the month of a monthly one, and the day and month of a yearly
+// one. Where the anchor's day does not exist in the period it would land in
+// (the 31st, 29 February), it lands in the latest earlier period that has
+// it, or stays.
+//
+// Why the occurrences after lower are the same: the library walks period by
+// period from the anchor's, and each period's occurrences depend only on
+// the period itself and the BY parts, except that those before the anchor
+// are dropped. The new anchor's period is one the old anchor's walk also
+// reaches, and every occurrence the new walk drops is before the new
+// anchor, so not after lower. BYSETPOS counts within a whole month or year
+// before that drop, and is refused in daily and weekly rules
+// (ValidateRule), whose first period starts at the anchor itself.
+// TestJumpChangesNoAnswer checks this against the plain walk.
+func jumpAnchor(opt rrule.ROption, anchor, lower time.Time) time.Time {
+	if !lower.After(anchor) {
+		return anchor
+	}
+	n := max(opt.Interval, 1)
+	switch opt.Freq {
+	case rrule.DAILY, rrule.WEEKLY:
+		period := n
+		if opt.Freq == rrule.WEEKLY {
+			period = 7 * n
+		}
+		// Whole days by Unix seconds: a time.Duration spans only about 292
+		// years, less than the range of dates.
+		days := int((lower.Unix() - anchor.Unix()) / 86400)
+		return anchor.AddDate(0, 0, days/period*period)
+	case rrule.MONTHLY:
+		month := func(t time.Time) int { return t.Year()*12 + int(t.Month()) - 1 }
+		for k := (month(lower) - month(anchor)) / n; k > 0; k-- {
+			m := month(anchor) + k*n
+			a := Date(m/12, time.Month(m%12+1), anchor.Day())
+			if a.Day() == anchor.Day() && !a.After(lower) {
+				return a
+			}
+		}
+	case rrule.YEARLY:
+		for k := (lower.Year() - anchor.Year()) / n; k > 0; k-- {
+			a := Date(anchor.Year()+k*n, anchor.Month(), anchor.Day())
+			if a.Day() == anchor.Day() && !a.After(lower) {
+				return a
+			}
+		}
+	}
+	return anchor
+}
+
+// walk is searchUpTo from anchor as it is, reading every occurrence from
+// it.
+func walk(opt rrule.ROption, anchor, lower, end time.Time, limit int) (next time.Time, ok bool, err error) {
 	if !lower.Before(end) {
 		return time.Time{}, false, nil
 	}

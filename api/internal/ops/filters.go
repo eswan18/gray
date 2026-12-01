@@ -70,8 +70,11 @@ func parseSaved(f wire.SavedFilter) (filter.Expr, error) {
 	expr, fe, err := parseFilter(f.Where)
 	switch {
 	case fe != nil:
+		// The name once, in the message: a name may be 400 bytes.
 		msg := fmt.Sprintf("The saved filter %q is no longer valid", f.Name)
-		return filter.Expr{}, Validation(msg, map[string][]string{"filter_id": {msg + ": " + filterMessage(fe)}})
+		return filter.Expr{}, Validation(msg, map[string][]string{
+			"filter_id": {"The saved filter is no longer valid: " + filterMessage(fe)},
+		})
 	case err != nil:
 		return filter.Expr{}, fmt.Errorf("%w: %v", errFilterParser, err)
 	}

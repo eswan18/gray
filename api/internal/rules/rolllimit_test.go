@@ -11,36 +11,35 @@ import (
 // FirstOnOrAfter, which roll-forward calls for many tasks in one request,
 // reads at most maxRollOccurrences occurrences, so that no rule, however
 // dense and however old its due date, makes one search long. A search that
-// reaches the limit has no occurrence.
+// reaches the limit has no occurrence. Since the search jumps its anchor
+// forward by whole periods first (jumpAnchor), an old due date no longer
+// reaches it: the limit is a backstop (TestTheSearchLimitIsABackstop), and
+// the densest rules from the start of the range find its end.
 func TestFirstOnOrAfterReadsABoundedNumberOfOccurrences(t *testing.T) {
 	assert.Equal(t, 20_000, maxRollOccurrences)
 	due := Date(1950, 1, 1)
 
-	// A daily rule reads one occurrence a day: within the limit it moves...
-	today := due.AddDate(0, 0, maxRollOccurrences-1)
-	got, ok, err := FirstOnOrAfter("FREQ=DAILY", due, today)
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, today, got)
-	// ...and one more is past it.
-	_, ok, err = FirstOnOrAfter("FREQ=DAILY", due, today.AddDate(0, 0, 1))
-	require.NoError(t, err)
-	assert.False(t, ok)
+	// A daily rule moves however far past the limit's worth of days today is.
+	for _, today := range []time.Time{due.AddDate(0, 0, maxRollOccurrences-1), due.AddDate(0, 0, maxRollOccurrences+1), maxDate} {
+		got, ok, err := FirstOnOrAfter("FREQ=DAILY", due, today)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, today, got)
+	}
 
-	// The densest rules, from the start of the range to its end, give up
-	// rather than read every day of three centuries.
 	for _, rule := range []string{
 		"FREQ=DAILY",
 		"FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU",
 		"FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYMONTHDAY=" + seq(1, 31, "") + ";BYSETPOS=" + seq(1, 31, ""),
 	} {
-		_, ok, err := FirstOnOrAfter(rule, minDate, maxDate)
+		got, ok, err := FirstOnOrAfter(rule, minDate, maxDate)
 		require.NoError(t, err, rule)
-		assert.False(t, ok, rule)
+		require.True(t, ok, rule)
+		assert.Equal(t, maxDate, got, rule)
 	}
 
-	// A sparse rule is not held back: a yearly rule from 1900 finds 2200.
-	got, ok, err = FirstOnOrAfter("FREQ=YEARLY", minDate, Date(2200, 1, 1))
+	// A sparse rule: a yearly rule from 1900 finds 2200.
+	got, ok, err := FirstOnOrAfter("FREQ=YEARLY", minDate, Date(2200, 1, 1))
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, Date(2200, 1, 1), got)

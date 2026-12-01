@@ -84,11 +84,19 @@ const genericFilterError = "the filter failed while running"
 // filterErrorMessages are the SQLSTATEs a filter that filter.Parse accepted
 // can raise because of what it says, each with the message the user gets.
 // filterErrorClasses gives the message for the rest of a class that is the
-// filter's own: data exceptions (22), syntax and access rule errors (42,
-// except 42501, a missing privilege, which is the server's), and program
-// limits (54). 0A000, a feature not supported, is the filter's too, for
-// example date_trunc('week', ...) of an interval. Every other code is the
-// server's.
+// filter's own: data exceptions (22) and program limits (54). 0A000, a
+// feature not supported, is the filter's too, for example date_trunc('week',
+// ...) of an interval.
+//
+// Of class 42, syntax and access rule errors, only the five codes listed
+// are the filter's: types that do not fit, which only running the filter
+// finds out, each reached by a filter in ops' tests. The rest of class 42 is
+// the server's. filter.Parse checks the syntax, the names of columns and
+// functions, and refuses COLLATE, so a syntax error (42601), a missing
+// table, column or object (42P01, 42703, 42P02, 42704), an indeterminate
+// collation (42P22) and the others mean the schema or the parser is not
+// what the server expects, as after a broken deploy; and 42501, a missing
+// privilege, is the server's too. Every code not listed is the server's.
 var (
 	filterErrorMessages = map[string]string{
 		"22P02": "a value could not be converted to the type it is cast or compared to",
@@ -102,7 +110,6 @@ var (
 		"22011": "a substring position or length is not valid",
 		"22021": "a value contains a character that is not valid",
 		"2202E": "an array subscript is out of range",
-		"42703": "a column does not exist",
 		"42883": "a function or operator does not exist for these types; add a cast",
 		"42804": "the types of the values do not match",
 		"42846": "a value cannot be cast to that type",
@@ -112,7 +119,6 @@ var (
 	}
 	filterErrorClasses = map[string]string{
 		"22": genericFilterError,
-		"42": genericFilterError,
 		"54": "the filter is too complex",
 	}
 )
@@ -120,7 +126,7 @@ var (
 // filterErrorMessage is the message for SQLSTATE code when it is the
 // filter's own error, and false when it is the server's.
 func filterErrorMessage(code string) (string, bool) {
-	if code == "42501" || len(code) != 5 {
+	if len(code) != 5 {
 		return "", false
 	}
 	if m, ok := filterErrorMessages[code]; ok {

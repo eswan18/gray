@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/filter"
 	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -23,22 +24,30 @@ func shown(e *ops.Error) string {
 
 // A filter that fails in the database answers with a short message of the
 // server's own, never Postgres's, which would quote the values it could not
-// read: here a 20,000-character description, read as a number, a date, an
-// integer and an interval, alone and joined to itself.
+// read: here a 20,000-character description, read as a date, an integer, an
+// interval, a boolean, a time and a timestamp, alone and joined to itself.
+// Every case is one filter.Parse accepts, so that each reaches the database.
 func TestFilterRunErrorsQuoteNothing(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	wheres := []string{
+		"description::date IS NULL",
+		"description::integer = 1",
+		"description::interval IS NULL",
+		"description::boolean",
+		"description::time IS NULL",
+		"description::timestamp IS NULL",
+		"(description || description)::integer = 1",
+		"(description || description || description || description)::date IS NULL",
+	}
+	for _, where := range wheres {
+		_, err := filter.Parse(where)
+		require.NoError(t, err, where)
+	}
 	for _, desc := range []string{strings.Repeat("qx", 10_000), strings.Repeat("😀", 20_000)} {
 		task := e.mustCreate(e.a, wire.TaskCreate{Title: "t", Description: &desc})
 		fragment := desc[:8]
-		for _, where := range []string{
-			"description::numeric = 1",
-			"description::date IS NULL",
-			"description::integer = 1",
-			"description::interval IS NULL",
-			"(description || description)::numeric = 1",
-			"(description || description || description || description)::date IS NULL",
-		} {
+		for _, where := range wheres {
 			_, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: &where})
 			ve := requireField(t, err, "where")
 			s := shown(ve)
@@ -68,6 +77,7 @@ func TestFilterRunMistakesAreValidationErrors(t *testing.T) {
 		"lower(priority) = 'x'":   "a function or operator does not exist for these types; add a cast",
 		"CASE WHEN true THEN 1 ELSE CURRENT_DATE END IS NULL": "the types of the values do not match",
 		"NULL + NULL IS NULL": "a function or operator call is ambiguous; add a cast",
+		"ARRAY[] IS NULL":     "the type of a value could not be determined; add a cast",
 	}
 	for where, want := range cases {
 		_, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: &where})
@@ -76,17 +86,22 @@ func TestFilterRunMistakesAreValidationErrors(t *testing.T) {
 	}
 }
 
-// A saved filter's failures are reported on filter_id, naming the filter.
+// A saved filter's failures are reported on filter_id, naming the filter
+// once: a name may be 100 emoji, 400 bytes.
 func TestSavedFilterRunErrorsNameTheFilter(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.mustCreate(e.a, wire.TaskCreate{Title: "t"})
-	f, err := e.ops.CreateFilter(e.ctx, e.a, wire.FilterCreate{Name: "Broken", Where: "1/0 = 1"})
-	require.NoError(t, err)
-	_, err = e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{FilterID: &f.ID})
-	ve := requireField(t, err, "filter_id", `"Broken"`, "division by zero")
-	assert.NotContains(t, ve.Fields, "where")
-	assert.Contains(t, ve.Message, `"Broken"`)
+	for _, name := range []string{"Broken", strings.Repeat("😀", 100)} {
+		f, err := e.ops.CreateFilter(e.ctx, e.a, wire.FilterCreate{Name: name, Where: "1/0 = 1"})
+		require.NoError(t, err)
+		_, err = e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{FilterID: &f.ID})
+		ve := requireField(t, err, "filter_id", "division by zero")
+		assert.NotContains(t, ve.Fields, "where")
+		assert.Contains(t, ve.Message, `"`+name+`"`)
+		assert.Equal(t, 1, strings.Count(shown(ve), name), shown(ve))
+		assert.Less(t, len(shown(ve)), 600)
+	}
 }
 
 func TestTooManyLabelsOnCreate(t *testing.T) {

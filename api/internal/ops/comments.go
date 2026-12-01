@@ -10,30 +10,34 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// ListComments lists the live comments of a live task the caller can see;
-// any other task is NOT_FOUND. Sort keys are created_at and updated_at; the
-// default is created_at ascending, oldest first.
-func (o *Ops) ListComments(ctx context.Context, userID, taskID uuid.UUID, lp ListParams) ([]wire.Comment, error) {
+// ListComments lists the live comments of the live task ref names (a task
+// reference, as ResolveTask takes it) that the caller can see; any other
+// task is NOT_FOUND. Sort keys are created_at and updated_at; the default is
+// created_at ascending, oldest first.
+func (o *Ops) ListComments(ctx context.Context, userID uuid.UUID, ref string, lp ListParams) ([]wire.Comment, error) {
 	page, err := lp.page()
 	if err != nil {
 		return nil, err
 	}
 	var list []wire.Comment
 	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		var err error
+		taskID, err := resolveTask(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
 		list, err = store.ListComments(ctx, tx, taskID, page)
 		return err
 	})
 	if err != nil {
-		return nil, o.fail(ctx, "list comments", err)
+		return nil, o.failTask(ctx, "list comments", err)
 	}
 	return list, nil
 }
 
-// CreateComment adds a comment by the caller to a live task the caller can
-// see; any other task is NOT_FOUND. The body is trimmed and must be 1 to
-// 20,000 characters.
-func (o *Ops) CreateComment(ctx context.Context, userID, taskID uuid.UUID, in wire.CommentCreate) (wire.Comment, error) {
+// CreateComment adds a comment by the caller to the live task ref names
+// that the caller can see; any other task is NOT_FOUND. The body is trimmed
+// and must be 1 to 20,000 characters.
+func (o *Ops) CreateComment(ctx context.Context, userID uuid.UUID, ref string, in wire.CommentCreate) (wire.Comment, error) {
 	errs := fieldErrors{}
 	body := normalizeText(errs, "body", in.Body, maxCommentBody)
 	if err := errs.err(); err != nil {
@@ -41,12 +45,15 @@ func (o *Ops) CreateComment(ctx context.Context, userID, taskID uuid.UUID, in wi
 	}
 	var c wire.Comment
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		var err error
+		taskID, err := resolveTask(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
 		c, err = store.CreateComment(ctx, tx, taskID, body)
 		return err
 	})
 	if err != nil {
-		return wire.Comment{}, o.fail(ctx, "create comment", err)
+		return wire.Comment{}, o.failTask(ctx, "create comment", err)
 	}
 	return c, nil
 }

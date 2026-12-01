@@ -132,7 +132,8 @@ func TestSavedFilterLimitsNameTheFilter(t *testing.T) {
 		assert.Equal(t, CodeValidation, e.Code)
 		require.Contains(t, e.Fields, "filter_id")
 		assert.NotContains(t, e.Fields, "where")
-		assert.Contains(t, e.Fields["filter_id"][0], `"Big"`)
+		assert.Contains(t, e.Message, `"Big"`)
+		assert.NotContains(t, e.Fields["filter_id"][0], "Big", "the name once, in the message")
 	}
 }
 
@@ -235,7 +236,9 @@ func TestRollLocksOnlyWhatItMoves(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"FREQ=HOURLY", "FREQ=DAILY"}, searched, "the ended rule is never searched")
+	// Most recently due first: the movable task, due three days ago, then the
+	// unreadable one, due five days ago.
+	assert.Equal(t, []string{"FREQ=DAILY", "FREQ=HOURLY"}, searched, "the ended rule is never searched")
 }
 
 // ListTasks rolls before it takes its turn of the filter limiter, so the

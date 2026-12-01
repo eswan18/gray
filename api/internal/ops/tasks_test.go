@@ -371,12 +371,11 @@ func TestUpdateTaskRefusesNullForRequiredFields(t *testing.T) {
 	requireField(t, err, "overdue_mode")
 
 	// A bump_next whose rule has no occurrence after the due date is refused
-	// when the patch makes it so, but an old task left that way can still
-	// be renamed.
+	// when the patch makes it so, but an old task left that way, as an older
+	// server allowed and seeded here as the owner, can still be renamed.
 	past := addDays(t, e.today(e.a), -30)
 	until := strings.ReplaceAll(addDays(t, past, 10).String(), "-", "")
-	r := e.mustCreate(e.a, wire.TaskCreate{Title: "r", DueDate: &past, RRule: strp("FREQ=WEEKLY;UNTIL=" + until),
-		OverdueMode: strp("bump_next")})
+	r := e.seedBumpNext(e.a, "r", past, "FREQ=WEEKLY;UNTIL="+until)
 	_, err = e.ops.UpdateTask(e.ctx, e.a, r.ShortID, wire.TaskPatch{DueDate: wire.Some(addDays(t, past, 9))})
 	requireField(t, err, "rrule")
 	_, err = e.ops.UpdateTask(e.ctx, e.a, r.ShortID, wire.TaskPatch{Title: wire.Some("renamed")})

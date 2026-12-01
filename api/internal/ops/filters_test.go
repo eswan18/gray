@@ -432,8 +432,9 @@ func TestSavedFilterThatBecameInvalid(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{FilterID: &f.ID})
-	ve := requireField(t, err, "filter_id", `"Sleepy"`, "pg_sleep")
+	ve := requireField(t, err, "filter_id", "no longer valid", "pg_sleep")
 	assert.Contains(t, ve.Message, `"Sleepy"`)
+	assert.Equal(t, 1, strings.Count(shown(ve), "Sleepy"), "the name once")
 	assert.Zero(t, runs.Load())
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/eswan18/gray/api/wire"
 )
@@ -15,8 +16,8 @@ import (
 // A task is read through gray.tasks_computed, which holds exactly the live
 // tasks of live projects that the caller can see, with the computed columns.
 // Two kinds of statement use gray.tasks itself: the writes, and the reads
-// that must lock a row or see deleted ones (an edit's FOR UPDATE, the
-// roll-forward's FOR UPDATE SKIP LOCKED, and the short ids and references,
+// that must lock a row or see deleted ones (an edit's or a task action's FOR
+// UPDATE, the roll-forward's FOR UPDATE SKIP LOCKED, and the short ids and references,
 // which count deleted tasks so that a deleted task's prefix is never
 // reused). Each of those says which rows it means: live ones, in a live
 // project, unless it is about deleted ones.
@@ -134,6 +135,58 @@ FOR SHARE OF l`
 
 	attachLabelsSQL = `INSERT INTO gray.task_labels (task_id, label_id, project_id)
 SELECT $1, l, $2 FROM unnest($3::uuid[]) AS l`
+
+	// Retires every live link of task $1 to a label not among $2, whether
+	// that label is live or not.
+	retireOtherLabelsSQL = `UPDATE gray.task_labels AS tl SET deleted_at = now()
+WHERE tl.task_id = $1::uuid AND tl.deleted_at IS NULL AND NOT (tl.label_id = ANY($2::uuid[]))`
+
+	// Links task $1, in project $2, to each label among $3 it has no live
+	// link to. A link that was retired is never brought back: a new one is
+	// made.
+	addLabelsSQL = `INSERT INTO gray.task_labels (task_id, label_id, project_id)
+SELECT $1::uuid, l, $2::uuid FROM unnest($3::uuid[]) AS l
+WHERE NOT EXISTS (
+    SELECT 1 FROM gray.task_labels tl WHERE tl.task_id = $1::uuid AND tl.label_id = l AND tl.deleted_at IS NULL
+)`
+
+	// Retires every live link of task $1, to a live label or not, and
+	// returns the names of the live labels among them, in the order
+	// gray.tasks_computed lists a task's labels.
+	removeTaskLabelsSQL = `WITH retired AS (
+    UPDATE gray.task_labels AS tl SET deleted_at = now()
+    WHERE tl.task_id = $1 AND tl.deleted_at IS NULL
+    RETURNING tl.label_id
+)
+SELECT l.name FROM retired JOIN gray.labels l ON l.id = retired.label_id
+WHERE l.deleted_at IS NULL
+ORDER BY l.name, l.id`
+
+	// What the task actions read of a live task, locked until the
+	// transaction ends. FOR UPDATE waits for any transaction that holds the
+	// row and then returns the row as the newest committed version has it,
+	// so an action always starts from the state the one before it left.
+	lockTaskStateSQL = `SELECT t.project_id, t.due_date, t.rrule, t.repeat_mode, t.completed_at
+FROM gray.tasks t
+WHERE t.id = $1 AND ` + taskIsLive + `
+FOR UPDATE OF t`
+
+	markCompletedSQL = `UPDATE gray.tasks AS t SET completed_at = now()
+WHERE t.id = $1 AND ` + taskIsLive
+
+	markIncompleteSQL = `UPDATE gray.tasks AS t SET completed_at = NULL
+WHERE t.id = $1 AND ` + taskIsLive
+
+	setDueDateSQL = `UPDATE gray.tasks AS t SET due_date = $2::date
+WHERE t.id = $1 AND ` + taskIsLive
+
+	// Moves a live task to live project $2, which the caller must be able to
+	// see. The foreign keys' ON UPDATE CASCADE carries the move to the task's
+	// comments, events and task_labels rows; a live label link would make
+	// the cascade fail, so the caller removes them first.
+	moveTaskSQL = `UPDATE gray.tasks AS t SET project_id = $2::uuid
+WHERE t.id = $1 AND ` + taskIsLive + `
+  AND EXISTS (SELECT 1 FROM gray.projects d WHERE d.id = $2::uuid AND d.deleted_at IS NULL)`
 
 	// The tasks whose hex id starts with $1, deleted ones included: each
 	// one's short id, its title while it is live, and how many match in
@@ -282,6 +335,22 @@ func AttachLabels(ctx context.Context, tx pgx.Tx, taskID, projectID uuid.UUID, l
 	if len(labelIDs) == 0 {
 		return nil
 	}
+	if err := lockLabels(ctx, tx, projectID, labelIDs); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, attachLabelsSQL, taskID, projectID, labelIDs); err != nil {
+		return wrap("attach a task's labels", err)
+	}
+	return nil
+}
+
+// lockLabels locks labelIDs, which hold no id twice, FOR SHARE until the
+// transaction ends, and answers ErrLabelNotInProject unless every one is a
+// live label of projectID that the caller can see. A label being deleted at
+// the same moment is waited for: if the delete commits, the label is seen
+// deleted here; if it comes after, it waits for this transaction and then
+// takes the label off the task with its other links.
+func lockLabels(ctx context.Context, tx pgx.Tx, projectID uuid.UUID, labelIDs []uuid.UUID) error {
 	rows, err := tx.Query(ctx, lockLabelsSQL, labelIDs, projectID)
 	if err != nil {
 		return wrap("lock a task's labels", err)
@@ -293,10 +362,104 @@ func AttachLabels(ctx context.Context, tx pgx.Tx, taskID, projectID uuid.UUID, l
 	if len(found) != len(labelIDs) {
 		return ErrLabelNotInProject
 	}
-	if _, err := tx.Exec(ctx, attachLabelsSQL, taskID, projectID, labelIDs); err != nil {
-		return wrap("attach a task's labels", err)
+	return nil
+}
+
+// SetTaskLabels makes labelIDs, which hold no id twice, exactly the live
+// labels of a task in projectID whose row the caller has locked. Every
+// label must be a live label of that project, locked first as AttachLabels
+// locks them; otherwise it is ErrLabelNotInProject and nothing changes. A
+// link to a label not in the set is retired, including one to a deleted
+// label, which the view does not show; a link to a label in the set that is
+// already live is kept as it is; and each other label gets a new link.
+func SetTaskLabels(ctx context.Context, tx pgx.Tx, taskID, projectID uuid.UUID, labelIDs []uuid.UUID) error {
+	if labelIDs == nil {
+		// A nil slice is sent as NULL, and label_id = ANY(NULL) is never true.
+		labelIDs = []uuid.UUID{}
+	}
+	if len(labelIDs) > 0 {
+		if err := lockLabels(ctx, tx, projectID, labelIDs); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, retireOtherLabelsSQL, taskID, labelIDs); err != nil {
+		return wrap("remove a task's labels", err)
+	}
+	if len(labelIDs) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, addLabelsSQL, taskID, projectID, labelIDs); err != nil {
+		return wrap("add a task's labels", err)
 	}
 	return nil
+}
+
+// RemoveTaskLabels retires every live label link of a task, those to
+// deleted labels included, and returns the names of the live labels it
+// took off, as gray.tasks_computed orders them.
+func RemoveTaskLabels(ctx context.Context, tx pgx.Tx, taskID uuid.UUID) ([]string, error) {
+	rows, err := tx.Query(ctx, removeTaskLabelsSQL, taskID)
+	if err != nil {
+		return nil, wrap("remove a task's labels", err)
+	}
+	names, err := collect(rows, func(row pgx.Row, name *string) error { return row.Scan(name) })
+	return names, wrap("remove a task's labels", err)
+}
+
+// TaskState is what the task actions need of a task: its project, due
+// date, rule, repeat mode and completion.
+type TaskState struct {
+	ProjectID   uuid.UUID
+	DueDate     *wire.Date
+	RRule       *string
+	RepeatMode  *string
+	CompletedAt *time.Time
+}
+
+// LockTaskState reads a live task of a live project and locks its row until
+// the transaction ends, waiting for any transaction that holds it first.
+func LockTaskState(ctx context.Context, tx pgx.Tx, id uuid.UUID) (TaskState, error) {
+	var s TaskState
+	err := tx.QueryRow(ctx, lockTaskStateSQL, id).Scan(&s.ProjectID, &s.DueDate, &s.RRule, &s.RepeatMode, &s.CompletedAt)
+	if err == nil && s.CompletedAt != nil {
+		utc(s.CompletedAt)
+	}
+	return s, wrap("lock a task", noRow(err))
+}
+
+// MarkCompleted sets a live task's completed_at to the transaction's start.
+func MarkCompleted(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	tag, err := tx.Exec(ctx, markCompletedSQL, id)
+	return changedOne("complete a task", tag, err)
+}
+
+// MarkIncomplete clears a live task's completed_at.
+func MarkIncomplete(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	tag, err := tx.Exec(ctx, markIncompleteSQL, id)
+	return changedOne("reopen a task", tag, err)
+}
+
+// SetDueDate sets a live task's due date.
+func SetDueDate(ctx context.Context, tx pgx.Tx, id uuid.UUID, due wire.Date) error {
+	tag, err := tx.Exec(ctx, setDueDateSQL, id, due)
+	return changedOne("move a task's due date", tag, err)
+}
+
+// MoveTask moves a live task to projectID, a live project the caller can
+// see; any other project is ErrNotFound. The task must have no live label
+// link (RemoveTaskLabels), or the move fails on the label check.
+func MoveTask(ctx context.Context, tx pgx.Tx, id, projectID uuid.UUID) error {
+	tag, err := tx.Exec(ctx, moveTaskSQL, id, projectID)
+	return changedOne("move a task", tag, err)
+}
+
+// changedOne is the error of a write that must change a row: err, or
+// ErrNotFound when it changed none.
+func changedOne(what string, tag pgconn.CommandTag, err error) error {
+	if err != nil {
+		return wrap(what, err)
+	}
+	return wrap(what, affected(tag.RowsAffected()))
 }
 
 // Now is the database's clock: the start of the transaction.
@@ -391,9 +554,11 @@ func ResolveTask(ctx context.Context, tx pgx.Tx, prefix string) (uuid.UUID, erro
 
 // overdueToRollSQL selects up to $3 of the caller's tasks that roll-forward
 // may move (design section 8.4): live, in a live project, not completed,
-// bump_next with a rule, and due before $1, the caller's today. They come in
-// due date and id order, after the key ($2, $4) when $2 is not NULL, so a
-// caller can page through them.
+// bump_next with a rule, and due before $1, the caller's today. They come
+// most recently due first, then in id order, after the key ($2, $4) when $2
+// is not NULL, so a caller can page through them. Most recent first, so that
+// tasks overdue the longest, whose searches are the longest, come last and
+// cannot use up a roll's budget before the others move.
 //
 // A task whose rule has ended, its UNTIL date before today, can never move
 // again, and the design leaves it as it is; so it is left out here, rather
@@ -410,8 +575,8 @@ WHERE ` + taskIsLive + `
   AND t.completed_at IS NULL AND t.overdue_mode = 'bump_next' AND t.rrule IS NOT NULL
   AND t.due_date < $1::date
   AND coalesce(substring(t.rrule FROM 'UNTIL=([0-9]{8})') >= to_char($1::date, 'YYYYMMDD'), true)
-  AND ($2::date IS NULL OR (t.due_date, t.id) > ($2::date, $4::uuid))
-ORDER BY t.due_date, t.id
+  AND ($2::date IS NULL OR t.due_date < $2::date OR (t.due_date = $2::date AND t.id > $4::uuid))
+ORDER BY t.due_date DESC, t.id
 LIMIT $3`
 
 // OverdueTask is a task roll-forward may move: its id, rule and due date.
@@ -422,8 +587,8 @@ type OverdueTask struct {
 }
 
 // OverdueToRoll returns up to limit of the caller's overdue bump_next
-// tasks, due before today, whose rule has not ended, in due date and id
-// order, without locking them. after, when not nil, is the last task of the
+// tasks, due before today, whose rule has not ended, most recently due
+// first and then by id, without locking them. after, when not nil, is the last task of the
 // previous page: only tasks after it come back.
 func OverdueToRoll(ctx context.Context, tx pgx.Tx, today wire.Date, after *OverdueTask, limit int) ([]OverdueTask, error) {
 	var afterDue *wire.Date

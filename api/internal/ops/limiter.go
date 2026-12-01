@@ -142,7 +142,9 @@ const filterLogEvery = time.Second
 
 // logGate lets a log line through at most once every filterLogEvery, and
 // counts the lines it held back since the last one let through. Its zero
-// value is ready to use.
+// value is ready to use. The count is reported only on the next line it lets
+// through, so the lines held back at the end of a burst that stops are never
+// reported.
 type logGate struct {
 	mu         sync.Mutex
 	last       time.Time

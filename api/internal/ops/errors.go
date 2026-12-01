@@ -75,6 +75,10 @@ type fieldError struct{ field, message string }
 var uniqueFields = map[string]fieldError{
 	"labels_project_id_name_live_key": {"name", "already in use"},
 	"filters_user_id_name_live_key":   {"name", "already in use"},
+	// A live link of a task to a label, twice. The operations that link
+	// labels lock the task first, so only a writer that does not could
+	// reach it.
+	"task_labels_project_id_task_id_label_id_live_key": {"label_ids", "a label was put on the task twice at once; try again"},
 }
 
 // checkFields maps every CHECK constraint on a table the server writes, and

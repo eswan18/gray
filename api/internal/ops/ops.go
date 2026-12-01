@@ -3,7 +3,8 @@
 // callers of it.
 //
 // Every method that touches the database opens exactly one db.WithUser
-// transaction, acting as the caller, and does all its work inside it. It
+// transaction, acting as the caller, and does all its work inside it, except
+// ListTasks, which waits for its filter's turn between two (see there). It
 // validates the request before that, and translates what the database says
 // into an *Error afterwards. It never decides who may see or change a row:
 // row-level security does, and a row the caller may not see is NOT_FOUND,

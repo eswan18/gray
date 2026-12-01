@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -35,10 +36,18 @@ func listers(project, task uuid.UUID) []lister {
 			return ids, err
 		}},
 		{"comments", []string{"created_at", "updated_at"}, func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
-			cs, err := e.ops.ListComments(e.ctx, e.a, task, p)
+			cs, err := e.ops.ListComments(e.ctx, e.a, task.String(), p)
 			ids := make([]uuid.UUID, len(cs))
 			for i, c := range cs {
 				ids[i] = c.ID
+			}
+			return ids, err
+		}},
+		{"events", []string{"occurred_at"}, func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+			evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.String(), p)
+			ids := make([]uuid.UUID, len(evs))
+			for i, ev := range evs {
+				ids[i] = ev.ID
 			}
 			return ids, err
 		}},
@@ -89,7 +98,7 @@ func TestListParamsAreValidated(t *testing.T) {
 		})
 	}
 	// Comments have no name to sort by.
-	_, err := e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{Sort: "name"})
+	_, err := e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{Sort: "name"})
 	requireField(t, err, "sort")
 
 	// Validation comes before the lookup, so B learns nothing from it.
@@ -119,7 +128,7 @@ func TestListPagingIsStable(t *testing.T) {
 	task := e.seedTask(e.a, project.ID, "T")
 	comments := map[uuid.UUID]bool{}
 	for range 5 {
-		c, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "same"})
+		c, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "same"})
 		require.NoError(t, err)
 		comments[c.ID] = true
 	}
@@ -129,8 +138,21 @@ func TestListPagingIsStable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.tdb.Owner.Exec(e.ctx, `UPDATE gray.comments SET created_at = '2026-01-01', updated_at = '2026-01-01' WHERE task_id = $1`, task)
 	require.NoError(t, err)
+	// Five events of one moment, seeded as the owner, which may set
+	// occurred_at.
+	rows, err := e.tdb.Owner.Query(e.ctx, `
+		INSERT INTO gray.task_events (task_id, project_id, kind, occurrence_date, actor_id, occurred_at)
+		SELECT $1, $2, 'skipped', DATE '2026-01-01', $3, TIMESTAMPTZ '2026-01-01 00:00:00Z' FROM generate_series(1, 5)
+		RETURNING id`, task, project.ID, e.a)
+	require.NoError(t, err)
+	eventIDs, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	require.NoError(t, err)
+	events := map[uuid.UUID]bool{}
+	for _, id := range eventIDs {
+		events[id] = true
+	}
 
-	wants := map[string]map[uuid.UUID]bool{"projects": all, "labels": labels, "comments": comments}
+	wants := map[string]map[uuid.UUID]bool{"projects": all, "labels": labels, "comments": comments, "events": events}
 	for _, l := range listers(project.ID, task) {
 		want := wants[l.name]
 		for _, key := range l.keys {
@@ -199,14 +221,14 @@ func TestListSortsAndOrders(t *testing.T) {
 	// Comments default to oldest first.
 	task := e.seedTask(e.a, project, "T")
 	for _, body := range []string{"1", "2", "3"} {
-		_, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: body})
+		_, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: body})
 		require.NoError(t, err)
 	}
-	cs, err := e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{})
+	cs, err := e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, cs, 3)
 	assert.Equal(t, []string{"1", "2", "3"}, []string{cs[0].Body, cs[1].Body, cs[2].Body})
-	cs, err = e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{Order: "desc", Limit: 1})
+	cs, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{Order: "desc", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, cs, 1)
 	assert.Equal(t, "3", cs[0].Body)

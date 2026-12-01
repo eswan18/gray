@@ -110,8 +110,8 @@ type TaskListParams struct {
 }
 
 // CompleteRequest is POST /tasks/{id}/complete and /skip. OccurrenceDate,
-// when given, must be the task's current due date, so that a stale request
-// completes nothing.
+// when given, must be the task's current due date, so that a stale request,
+// or the same request sent twice, completes nothing more.
 type CompleteRequest struct {
 	OccurrenceDate *Date `json:"occurrence_date"`
 }

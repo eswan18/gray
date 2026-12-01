@@ -7,8 +7,11 @@ import (
 )
 
 // TaskEvent is one entry of a task's history: GET /tasks/{id}/events. Kind
-// is completed, skipped or reopened. The operations that write and list
-// events belong to a later task of the plan.
+// is completed, skipped or reopened; ActorID is who acted; OccurrenceDate
+// is the occurrence acted on (for a reopen, the due date restored), null
+// for an undated one-off; OccurredAt is when, by the database's clock.
+// Completing, skipping, reopening and roll-forward write events; nothing
+// changes or removes one.
 type TaskEvent struct {
 	ID             uuid.UUID `json:"id"`
 	TaskID         uuid.UUID `json:"task_id"`

@@ -19,7 +19,7 @@ func TestCommentRoundTrip(t *testing.T) {
 	e := newEnv(t)
 	task := e.seedTask(e.a, e.personal(e.a), "T")
 
-	created, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "\n  first  \n"})
+	created, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "\n  first  \n"})
 	require.NoError(t, err)
 	assert.Equal(t, "first", created.Body)
 	assert.Equal(t, task, created.TaskID)
@@ -30,7 +30,7 @@ func TestCommentRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
 
-	list, err := e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{})
+	list, err := e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{created}, list)
 
@@ -44,9 +44,9 @@ func TestCommentRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, updated, same)
 
-	second, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "second"})
+	second, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "second"})
 	require.NoError(t, err)
-	list, err = e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{})
+	list, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{updated, second}, list)
 
@@ -56,14 +56,14 @@ func TestCommentRoundTrip(t *testing.T) {
 	_, err = e.ops.UpdateComment(e.ctx, e.a, created.ID, wire.CommentPatch{Body: wire.Some("x")})
 	requireNotFound(t, err)
 	requireNotFound(t, e.ops.DeleteComment(e.ctx, e.a, created.ID))
-	list, err = e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{})
+	list, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{second}, list)
 	assert.Equal(t, 1, e.ownerCount(`SELECT count(*) FROM gray.comments WHERE id = $1 AND deleted_at IS NOT NULL`, created.ID))
 
 	// A task with no comments lists [], not null.
 	empty := e.seedTask(e.a, e.personal(e.a), "U")
-	list, err = e.ops.ListComments(e.ctx, e.a, empty, ops.ListParams{})
+	list, err = e.ops.ListComments(e.ctx, e.a, empty.String(), ops.ListParams{})
 	require.NoError(t, err)
 	assert.NotNil(t, list)
 	assert.Empty(t, list)
@@ -74,7 +74,7 @@ func TestCommentIsolation(t *testing.T) {
 	e := newEnv(t)
 	taskA := e.seedTask(e.a, e.personal(e.a), "A's")
 	taskB := e.seedTask(e.b, e.personal(e.b), "B's")
-	ca, err := e.ops.CreateComment(e.ctx, e.a, taskA, wire.CommentCreate{Body: "A says"})
+	ca, err := e.ops.CreateComment(e.ctx, e.a, taskA.String(), wire.CommentCreate{Body: "A says"})
 	require.NoError(t, err)
 
 	_, err = e.ops.GetComment(e.ctx, e.b, ca.ID)
@@ -86,15 +86,15 @@ func TestCommentIsolation(t *testing.T) {
 	requireNotFound(t, e.ops.DeleteComment(e.ctx, e.b, ca.ID))
 
 	// A's task is not found for B: B cannot list its comments or comment on it.
-	_, err = e.ops.ListComments(e.ctx, e.b, taskA, ops.ListParams{})
+	_, err = e.ops.ListComments(e.ctx, e.b, taskA.String(), ops.ListParams{})
 	requireNotFound(t, err)
-	_, err = e.ops.CreateComment(e.ctx, e.b, taskA, wire.CommentCreate{Body: "sneaky"})
+	_, err = e.ops.CreateComment(e.ctx, e.b, taskA.String(), wire.CommentCreate{Body: "sneaky"})
 	requireNotFound(t, err)
-	_, err = e.ops.CreateComment(e.ctx, e.b, uuid.New(), wire.CommentCreate{Body: "nowhere"})
+	_, err = e.ops.CreateComment(e.ctx, e.b, uuid.NewString(), wire.CommentCreate{Body: "nowhere"})
 	requireNotFound(t, err)
 
 	// B's own list is unaffected.
-	list, err := e.ops.ListComments(e.ctx, e.b, taskB, ops.ListParams{})
+	list, err := e.ops.ListComments(e.ctx, e.b, taskB.String(), ops.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
@@ -114,14 +114,14 @@ func TestOnlyTheAuthorEditsAComment(t *testing.T) {
 	e.addMember(shared.ID, e.b)
 	task := e.seedTask(e.a, shared.ID, "T")
 
-	ca, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "from A"})
+	ca, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "from A"})
 	require.NoError(t, err)
-	cb, err := e.ops.CreateComment(e.ctx, e.b, task, wire.CommentCreate{Body: "from B"})
+	cb, err := e.ops.CreateComment(e.ctx, e.b, task.String(), wire.CommentCreate{Body: "from B"})
 	require.NoError(t, err)
 	assert.Equal(t, e.b, cb.AuthorID)
 
 	for _, user := range []uuid.UUID{e.a, e.b} {
-		list, err := e.ops.ListComments(e.ctx, user, task, ops.ListParams{})
+		list, err := e.ops.ListComments(e.ctx, user, task.String(), ops.ListParams{})
 		require.NoError(t, err)
 		assert.Equal(t, []wire.Comment{ca, cb}, list)
 		got, err := e.ops.GetComment(e.ctx, user, ca.ID)
@@ -150,7 +150,7 @@ func TestOnlyTheAuthorEditsAComment(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "B edited", edited.Body)
 	require.NoError(t, e.ops.DeleteComment(e.ctx, e.a, ca.ID))
-	list, err := e.ops.ListComments(e.ctx, e.b, task, ops.ListParams{})
+	list, err := e.ops.ListComments(e.ctx, e.b, task.String(), ops.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{edited}, list)
 }
@@ -160,14 +160,14 @@ func TestCommentsOfADeletedTask(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	task := e.seedTask(e.a, e.personal(e.a), "T")
-	c, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "C"})
+	c, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "C"})
 	require.NoError(t, err)
 
 	e.deleteTask(e.a, task)
 
-	_, err = e.ops.ListComments(e.ctx, e.a, task, ops.ListParams{})
+	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	requireNotFound(t, err)
-	_, err = e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "D"})
+	_, err = e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "D"})
 	requireNotFound(t, err)
 	_, err = e.ops.GetComment(e.ctx, e.a, c.ID)
 	requireNotFound(t, err)
@@ -182,14 +182,14 @@ func TestCommentBodies(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	task := e.seedTask(e.a, e.personal(e.a), "T")
-	c, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: "C"})
+	c, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "C"})
 	require.NoError(t, err)
 
 	for name, bad := range map[string]string{
 		"empty": "", "blank": "\n\t ", "long": strings.Repeat("é", 20_001), "NUL": "a\x00", "invalid UTF-8": "\xfe",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: bad})
+			_, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: bad})
 			requireField(t, err, "body")
 			_, err = e.ops.UpdateComment(e.ctx, e.a, c.ID, wire.CommentPatch{Body: wire.Some(bad)})
 			requireField(t, err, "body")
@@ -199,13 +199,13 @@ func TestCommentBodies(t *testing.T) {
 	requireField(t, err, "body", "null")
 
 	long := strings.Repeat("é", 20_000)
-	got, err := e.ops.CreateComment(e.ctx, e.a, task, wire.CommentCreate{Body: " " + long + " "})
+	got, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: " " + long + " "})
 	require.NoError(t, err)
 	assert.Equal(t, long, got.Body)
 
 	// Validation comes first, so an invalid body for a task B cannot see
 	// reveals nothing.
-	_, err = e.ops.CreateComment(e.ctx, e.b, task, wire.CommentCreate{Body: ""})
+	_, err = e.ops.CreateComment(e.ctx, e.b, task.String(), wire.CommentCreate{Body: ""})
 	requireField(t, err, "body")
 }
 
@@ -222,7 +222,7 @@ func TestCommentIgnoresOtherMembers(t *testing.T) {
 		`","project_id":"` + e.personal(e.b).String() + `","created_at":"2000-01-01T00:00:00Z","body":"hello"}`
 	var create wire.CommentCreate
 	require.NoError(t, json.Unmarshal([]byte(body), &create))
-	c, err := e.ops.CreateComment(e.ctx, e.a, task, create)
+	c, err := e.ops.CreateComment(e.ctx, e.a, task.String(), create)
 	require.NoError(t, err)
 	assert.Equal(t, e.a, c.AuthorID)
 	assert.Equal(t, task, c.TaskID)

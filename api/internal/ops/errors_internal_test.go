@@ -50,6 +50,8 @@ func TestErrorTranslation(t *testing.T) {
 			map[string][]string{"name": {"already in use"}}, false},
 		{"live filter name", pgErr("23505", "filters_user_id_name_live_key"), false, CodeValidation,
 			map[string][]string{"name": {"already in use"}}, false},
+		{"live task label", pgErr("23505", "task_labels_project_id_task_id_label_id_live_key"), false, CodeValidation,
+			map[string][]string{"label_ids": {"a label was put on the task twice at once; try again"}}, false},
 		{"another unique", pgErr("23505", "users_idp_user_id_key"), false, CodeDatabase, nil, true},
 		{"a check name under unique", pgErr("23505", "tasks_priority_check"), false, CodeDatabase, nil, true},
 		{"repeat mode check", pgErr("23514", "users_new_task_repeat_mode_check"), false, CodeValidation,
