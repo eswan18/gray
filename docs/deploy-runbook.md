@@ -1,0 +1,767 @@
+# Deploying Gray Tasks: the owner's runbook
+
+Everything that must be done by hand to put Gray on the platform, in order.
+It follows section 12 of the deployment design
+(`docs/superpowers/specs/2026-12-01-deploy-design.md`); the implementation
+plan (`docs/superpowers/plans/2026-12-01-deploy.md`) prepares the pull
+requests these steps merge:
+
+| Pull request | Repository | Merged in step |
+|---|---|---|
+| I1: triggers, DNS token and solver | infra | 3 |
+| G1: image, manifests, CI | gray | 7 |
+| G2: the seed image | gray | 8 |
+| B1: the registry entry | bifrost | 11 |
+| I2: uptime check, tunnel record | infra | 13 |
+
+Each step says what to run, what success looks like, and what to do if it
+fails. Do them in order: later steps assume the earlier ones succeeded.
+
+## Before you start
+
+**Tools.** `gcloud`, logged in with access to `ethans-services`; `kubectl`
+with the `main-cluster` context; `pulumi`, logged in, `prod` stack;
+`psql` from PostgreSQL 18 (`brew install libpq`, then put its `bin` on your
+`PATH`); `jq`, `openssl` and `curl`; Go and a C compiler, to build
+`gray-server` for the bootstrap; `identity-cli`, built from your identity
+checkout; `bif`.
+
+**Secrets.** No value in this runbook is ever typed or pasted on a command
+line, printed, written to a file, committed, or pasted into a chat, an issue
+or a pull request.
+
+- Paste a secret only at a hidden prompt: `put_secret` below,
+  `pulumi config set --secret`, or `read -rs`.
+- Never run `gcloud secrets versions access` on its own; its output is the
+  secret. Use it only through `secret_value` inside `$(...)` or `<(...)`,
+  which hands the value straight to another program.
+- After copying a secret from a dashboard, clear the clipboard with
+  `pbcopy < /dev/null`. If you use a clipboard manager, pause it first.
+- Do all of step 4 in one terminal session: `gray_app`'s password exists only
+  in a shell variable until it is stored.
+
+**Helpers.** Paste these into the shell you will use (zsh or bash):
+
+```sh
+# The latest value of a secret. Use only inside $(...) or <(...).
+secret_value() { gcloud secrets versions access latest --secret="$1" --project=ethans-services; }
+
+# Reads a value at a hidden prompt and adds it as the newest version of secret $1.
+put_secret() {
+  local value
+  printf 'Paste the value for %s (it will not be shown), then press Enter: ' "$1" >&2
+  IFS= read -rs value; printf '\n' >&2
+  if [ -z "$value" ]; then echo 'Nothing entered; nothing added.' >&2; return 1; fi
+  printf '%s' "$value" | gcloud secrets versions add "$1" --data-file=- --project=ethans-services
+  unset value
+}
+
+# Prints only the host of the connection string on standard input, and
+# nothing at all if the input does not look like one.
+url_host() { sed -nE 's#^[a-z]+://[^@]*@([^/:?]+).*$#\1#p'; }
+```
+
+**Placeholders.** Values in angle brackets are yours to fill in; none is
+secret.
+
+| Placeholder | What it is | Found in |
+|---|---|---|
+| `<gray-checkout>`, `<infra-checkout>`, `<identity-checkout>`, `<bifrost-checkout>` | your local clones | |
+| `<neon-project-id>` | Gray's Neon project id | step 4a |
+| `<gray-db>` | Gray's database: `neondb`, or `gray` if 4c says so | step 4c |
+| `<prod-pooled-host>`, `<staging-pooled-host>` | the branch's `ep-…-pooler…neon.tech` host | step 4e, 4f |
+| `<staging-branch-id>` | the `staging` branch's `br-…` id | step 4g |
+| `<first-sha>` | the first image's tag | step 7 |
+
+## 1. Cloudflare: a DNS token for `graytasks.com`
+
+The domain is registered at Cloudflare, so the zone already exists.
+cert-manager needs a token scoped to it to issue staging's certificate.
+
+1. Cloudflare dashboard → **My Profile → API Tokens → Create Token → Create
+   Custom Token**. Name it `cert-manager graytasks.com DNS-01`. Permissions:
+   **Zone / Zone / Read** and **Zone / DNS / Edit**. Zone Resources:
+   **Include / Specific zone / graytasks.com**. **Continue to summary →
+   Create Token**, then copy the token.
+2. Check it while it is on the clipboard:
+
+   ```sh
+   curl -sS --header @<(printf 'Authorization: Bearer %s\n' "$(pbpaste)") \
+     https://api.cloudflare.com/client/v4/user/tokens/verify | jq -r '.result.status'
+   ```
+
+   Expect `active`.
+3. Give it to Pulumi, on PR I1's branch:
+
+   ```sh
+   cd <infra-checkout> && git fetch && git switch <PR I1 branch>
+   pulumi config set --secret cloudflare-dns-api-token-gray   # paste at the hidden prompt
+   pbcopy < /dev/null
+   pulumi config | grep cloudflare-dns-api-token-gray         # shows [secret], never the value
+   git add Pulumi.prod.yaml && git commit -m "Add the graytasks.com DNS token (encrypted)" && git push
+   ```
+
+   `Pulumi.prod.yaml` holds only the ciphertext, as it does for the other
+   three zones' tokens.
+
+**If it fails:** a token without **Zone / Zone / Read** is accepted here but
+makes the DNS-01 challenge hang in step 10, with no clear error. Roll the
+token (dashboard → the token → Roll) and repeat 3.
+
+## 2. Google Cloud: connect the repository to Cloud Build
+
+Pulumi cannot create a trigger for a repository Cloud Build has not been
+connected to.
+
+Console → project `ethans-services` → **Cloud Build → Repositories → 1st
+gen → Connect repository**. Region **global**, source **GitHub (Cloud Build
+GitHub App)** → **Continue**, sign in to GitHub if asked, account
+`eswan18`. If `eswan18/gray` is not listed, follow **Edit repositories on
+GitHub** and give the Google Cloud Build app access to `gray`, then come
+back. Select `eswan18/gray`, tick the acknowledgement, **Connect**, and on
+the trigger page choose **Done**: Pulumi creates the triggers.
+
+**Success:** `eswan18/gray` is listed among the 1st-gen repositories.
+
+**If it fails:** step 3's `pulumi up` then fails to create `gray-build`
+with a message about the repository mapping; return here.
+
+## 3. Infra: the first Pulumi change
+
+1. When PR I1's checks pass, merge it.
+2. ```sh
+   cd <infra-checkout> && git switch main && git pull
+   pulumi preview
+   ```
+   Expect exactly four changes: `+ gray-build` and `+ gray-preview-build`
+   (`gcp:cloudbuild:Trigger`), `+ cloudflare-dns-token-gray`
+   (`kubernetes:core/v1:Secret`) and `~ letsencrypt-dns01` (its `spec`). If
+   anything else appears, stop: something has drifted.
+3. `pulumi up`.
+
+**Success:**
+
+```sh
+gcloud builds triggers describe gray-build --project=ethans-services --format='value(name,github.push.branch)'
+gcloud builds triggers describe gray-preview-build --project=ethans-services --format='value(name)'
+kubectl get clusterissuer letsencrypt-dns01 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+```
+
+print `gray-build ^main$`, `gray-preview-build` and `True`.
+
+**If it fails:** a trigger error naming the repository means step 2; a
+missing config key means step 1's commit is not on `main`.
+
+## 4. Neon: bootstrap production, create staging, check previews
+
+The application's address cannot exist before the migration that creates its
+role, so: migrate as the owner, then give `gray_app` a login and a password,
+then store the two addresses. Never create a role in Neon's console: a role
+made there is a member of `neon_superuser`, which the server's start-up check
+refuses.
+
+### 4a. The project
+
+If Gray's Neon project does not exist yet: Neon console → **New project**,
+name `gray`, Postgres **18**, the region your other projects use. Its default
+branch, `production`, is Gray's production. If Neon also created a
+`development` branch, delete it (**Branches → development → Delete**): it
+would predate `gray_app`'s login and could be mistaken for staging.
+
+Note `<neon-project-id>` (**Settings → General → Project ID**).
+
+### 4b. The owner's address for production
+
+Project dashboard → **Connect**: branch `production`, database `neondb`,
+role `neondb_owner`, **Connection pooling off** (the migrations hold a
+session lock, which the pooler cannot keep). Copy the connection string.
+
+```sh
+put_secret gray_prod_migrate_database_url    # paste at the hidden prompt
+pbcopy < /dev/null
+secret_value gray_prod_migrate_database_url | url_host
+```
+
+**Success:** `Created version [1] …`, then a host `ep-…neon.tech` whose first
+label does **not** end in `-pooler`.
+
+**If it fails:** a `-pooler` host means pooling was on; copy again with it
+off and run `put_secret` again (the newest version wins).
+
+### 4c. Check the database's collation
+
+The server's schema safety check refuses a database whose default collation
+is a libc locale other than `C`, `POSIX` or `C.UTF-8` (`collation:` in
+`api/internal/schemacheck`). Check before migrating:
+
+```sh
+psql "$(secret_value gray_prod_migrate_database_url)" -X -c \
+  "SELECT datlocprovider, datcollate, datlocale FROM pg_database WHERE datname = current_database();"
+```
+
+**Passing answers:**
+
+- `datlocprovider` is `b` (builtin) or `i` (ICU), whatever the other two
+  columns say; or
+- `datlocprovider` is `c` (libc) and `datcollate` is exactly `C`, `POSIX`,
+  `C.UTF-8` or `C.utf8` (the spellings the rule accepts).
+
+If it passes, `<gray-db>` is `neondb`; go on to 4d.
+
+**If it fails** (for example `c` with `en_US.UTF-8`), create Gray's own
+database with an acceptable locale, as the owner:
+
+```sh
+psql "$(secret_value gray_prod_migrate_database_url)" -X -v ON_ERROR_STOP=1 -c \
+  "CREATE DATABASE gray LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' TEMPLATE template0;"
+```
+
+Then **Connect** again with database `gray` (same branch and role, pooling
+off), copy, `put_secret gray_prod_migrate_database_url`,
+`pbcopy < /dev/null`, and re-run the check; expect `b`. From here on
+`<gray-db>` is `gray`: it goes in both connection strings below, in step 4g,
+and in the bifrost registry entry (step 11). Nothing will use `neondb`.
+
+### 4d. Run the migrations as the owner
+
+Build the server from `main` and migrate production through its direct host,
+the address arriving as a file descriptor, never on the command line or the
+screen:
+
+```sh
+cd <gray-checkout> && git switch main && git pull
+(cd api && go build -o "$TMPDIR/gray-server" ./cmd/gray-server)
+DATABASE_URL_FILE=<(secret_value gray_prod_migrate_database_url) "$TMPDIR/gray-server" migrate; echo "exit $?"
+```
+
+**Success:** a line `msg="database is up to date" version=<n>`, where `<n>`
+is the highest number in `api/migrations/`, and `exit 0`.
+
+**If it fails:** the log names the cause and never the address. "does not
+bypass row-level security" means the address is not the owner's; a lock
+timeout or a session error means a pooled host (4b); "dirty" means a
+migration failed partway: follow "When a migration fails" in `README.md`,
+using `psql "$(secret_value gray_prod_migrate_database_url)"` for its SQL.
+
+### 4e. `gray_app`'s login and password, and the application's address
+
+First make sure the statement that sets the password will not be logged:
+
+```sh
+psql "$(secret_value gray_prod_migrate_database_url)" -X -At -c 'SHOW log_statement;'
+```
+
+Expect `none`. If it is `ddl`, `mod` or `all`, use the alternative below
+instead of the here-document.
+
+Generate a password that is never shown, and set it:
+
+```sh
+GRAY_APP_PASSWORD="$(openssl rand -hex 32)"
+psql "$(secret_value gray_prod_migrate_database_url)" -X -q -v ON_ERROR_STOP=1 <<SQL
+\set VERBOSITY terse
+\set pw '$GRAY_APP_PASSWORD'
+ALTER ROLE gray_app LOGIN PASSWORD :'pw';
+SQL
+psql "$(secret_value gray_prod_migrate_database_url)" -X -At -c \
+  "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'gray_app';"
+```
+
+Expect nothing (at most `ALTER ROLE`) from the first `psql` and `t` from the
+second. The shell
+history keeps `$GRAY_APP_PASSWORD`, not its value, and terse errors never
+quote the statement.
+
+*Alternative, if statement logging is on:* `\password` hashes the password
+before sending it.
+
+```sh
+openssl rand -hex 32 | tr -d '\n' | pbcopy
+psql "$(secret_value gray_prod_migrate_database_url)" -X
+#   => ALTER ROLE gray_app LOGIN;
+#   => \password gray_app      -- paste twice; nothing is shown
+#   => \q
+GRAY_APP_PASSWORD="$(pbpaste)"; pbcopy < /dev/null
+```
+
+Now the application's address. **Connect** again, branch `production`,
+database `<gray-db>`, any role, **Connection pooling on**, and read the host
+(`ep-…-pooler.<region>…neon.tech`) and the parameters after `?`
+(`sslmode=require&channel_binding=require` today). The host is
+`<prod-pooled-host>`; neither is secret.
+
+```sh
+printf 'postgresql://gray_app:%s@%s/%s?sslmode=require&channel_binding=require' \
+  "$GRAY_APP_PASSWORD" '<prod-pooled-host>' '<gray-db>' \
+  | gcloud secrets versions add gray_prod_database_url --data-file=- --project=ethans-services
+psql "$(secret_value gray_prod_database_url)" -X -At -c 'SELECT current_user;'
+```
+
+**Success:** `Created version …`, then `gray_app`.
+
+**If it fails:** `password authentication failed` means the stored address
+and the role disagree: run the `ALTER ROLE` again with the same
+`$GRAY_APP_PASSWORD`. A TLS or channel-binding error means the parameters
+differ from the dialog's: rebuild the address with the dialog's parameters
+and add it again.
+
+### 4f. The `staging` branch and its two addresses
+
+Neon console → **Branches → New branch**: name `staging`, parent
+`production`, current data, with a compute. Created now, it copies
+production's schema, `gray_app` and its password.
+
+```sh
+# The owner's address: Connect → branch staging, database <gray-db>,
+# role neondb_owner, pooling off → copy.
+put_secret gray_staging_migrate_database_url
+pbcopy < /dev/null
+secret_value gray_staging_migrate_database_url | url_host     # not -pooler, and not production's host
+DATABASE_URL_FILE=<(secret_value gray_staging_migrate_database_url) "$TMPDIR/gray-server" migrate; echo "exit $?"
+
+# The application's address: Connect → branch staging, pooling on → read the host.
+printf 'postgresql://gray_app:%s@%s/%s?sslmode=require&channel_binding=require' \
+  "$GRAY_APP_PASSWORD" '<staging-pooled-host>' '<gray-db>' \
+  | gcloud secrets versions add gray_staging_database_url --data-file=- --project=ethans-services
+psql "$(secret_value gray_staging_database_url)" -X -At -c 'SELECT current_user;'
+unset GRAY_APP_PASSWORD
+```
+
+**Success:** `database is up to date` with `exit 0` (nothing to apply),
+then `gray_app`.
+
+**If it fails:** `password authentication failed` for `gray_app` means the
+branch was created before 4e: delete it and create it again.
+
+### 4g. Check that previews can get `gray_app`'s address
+
+Bifrost builds a preview's database address by asking Neon's API for
+`gray_app`'s connection string on the preview's branch, a child of
+`staging` (`ConnectionURI` in bifrost's `internal/neon/neon.go`:
+`GET /api/v2/projects/{project}/connection_uri` with `branch_id`,
+`database_name` and `role_name`). Whether Neon can return the password of a
+role made by SQL, on a branch made after it, is not documented. One call
+answers it, with the same key bifrost uses:
+
+```sh
+NEON_API_KEY="$(secret_value bifrost_prod_neon_api_key)"
+neon_api() {
+  curl --fail --silent --show-error \
+    --header @<(printf 'Authorization: Bearer %s\n' "$NEON_API_KEY") \
+    --header 'Accept: application/json' "https://console.neon.tech/api/v2$1"
+}
+neon_api '/projects/<neon-project-id>/branches' | jq -r '.branches[] | "\(.id) \(.name)"'   # note staging's id
+uri="$(neon_api '/projects/<neon-project-id>/connection_uri?branch_id=<staging-branch-id>&database_name=<gray-db>&role_name=gray_app' | jq -r '.uri // empty')"
+if [ -n "$uri" ]; then psql "$uri" -X -At -c 'SELECT current_user;'; else echo 'Neon returned no address'; fi
+unset uri NEON_API_KEY
+```
+
+The address goes from `curl` to a variable to `psql` and is never shown.
+
+**Success:** `gray_app`. Previews will work; keep PR B1's `preview:` block.
+
+**If it fails:** an HTTP error from `curl`, `Neon returned no address`, or
+`password authentication failed` from `psql` all mean Neon cannot hand out
+`gray_app`'s address. Staging and production are unaffected. Record the
+result; in step 11, merge PR B1 without its `preview:` block, and Gray's
+previews wait on a bifrost change. Do not "fix" it by resetting `gray_app`'s
+password in Neon's console: that changes it on one branch only and breaks
+the stored addresses.
+
+## 5. Identity: register the resources and clients
+
+Register everything in **production's** identity only, then reset staging
+identity's branch so it receives the same registrations: a client's id and
+secret are generated when it is made, so one registered separately in
+staging would be a different client and would vanish at the next refresh.
+
+```sh
+cd <identity-checkout> && git switch main && git pull && make build
+./identity-cli --env prod resource list     # its first line, on stderr, names the prod database
+```
+
+### 5a. Four resources
+
+```sh
+./identity-cli --env prod resource create --uri https://app.graytasks.com --name "Gray Tasks"
+./identity-cli --env prod resource create --uri https://app.graytasks.com/api --name "Gray Tasks API" \
+  --scope "gray:read=Read your tasks, projects, labels and saved filters" \
+  --scope "gray:write=Create, change and delete your tasks, projects, labels and saved filters"
+./identity-cli --env prod resource create --uri https://staging.graytasks.com --name "Gray Tasks (staging)"
+./identity-cli --env prod resource create --uri https://staging.graytasks.com/api --name "Gray Tasks API (staging)" \
+  --scope "gray:read=Read your tasks, projects, labels and saved filters" \
+  --scope "gray:write=Create, change and delete your tasks, projects, labels and saved filters"
+```
+
+**Success:** each prints the resource; `./identity-cli --env prod resource
+list` shows all four. A session resource has no scopes; that is intended.
+
+### 5b. The two web clients
+
+A confidential client's secret is printed once and cannot be read again, so
+this function sends it straight to Secret Manager and shows the rest:
+
+```sh
+create_web_client() {   # $1: the secrets' prefix; the rest: client create's flags
+  local prefix="$1" out id secret; shift
+  out="$(./identity-cli --env prod client create "$@" --confidential)" || return 1
+  printf '%s\n' "$out" | grep -v 'Client Secret'
+  id="$(printf '%s\n' "$out" | sed -n 's/^ *Client ID: *//p')"
+  secret="$(printf '%s\n' "$out" | sed -n 's/^ *Client Secret: *//p')"
+  if [ -z "$id" ] || [ -z "$secret" ]; then
+    echo 'Could not read the id or the secret: delete this client and run again.' >&2; return 1
+  fi
+  printf '%s' "$id" | gcloud secrets versions add "${prefix}_idp_client_id" --data-file=- --project=ethans-services
+  printf '%s' "$secret" | gcloud secrets versions add "${prefix}_idp_client_secret" --data-file=- --project=ethans-services
+  unset out secret
+}
+
+create_web_client gray_prod --name "Gray Tasks" \
+  --redirect-uris "https://app.graytasks.com/oauth/callback" \
+  --scopes "openid,profile,email" \
+  --default-resource "https://app.graytasks.com" \
+  --trusted
+
+create_web_client gray_staging --name "Gray Tasks (staging)" \
+  --redirect-uris "https://staging.graytasks.com/oauth/callback,https://*.preview.footstrike.run/oauth/callback" \
+  --scopes "openid,profile,email" \
+  --default-resource "https://staging.graytasks.com"
+```
+
+Production's client is trusted, so users see no consent screen. Staging's is
+not, and cannot be: its wildcard redirect, which lets previews sign in,
+rules it out.
+
+**Success:** each shows the client's details (without its secret), then
+two `Created version …` lines.
+
+**If it fails:** if the client was created but a secret was not stored, the
+secret is lost: `./identity-cli --env prod client delete <client-id>` and
+run that `create_web_client` again.
+
+### 5c. The two command-line clients
+
+Public clients; their ids are not secret.
+
+```sh
+./identity-cli --env prod client create --name "Gray CLI" \
+  --redirect-uris "http://127.0.0.1/callback" \
+  --scopes "gray:read,gray:write" \
+  --resources "https://app.graytasks.com/api"
+./identity-cli --env prod client create --name "Gray CLI (staging)" \
+  --redirect-uris "http://127.0.0.1/callback" \
+  --scopes "gray:read,gray:write" \
+  --resources "https://staging.graytasks.com/api"
+```
+
+**Success:** each prints `Client Secret: (none - public client)`. Note both
+**Client ID**s: step 7 puts them in the ConfigMaps.
+
+### 5d. Refresh staging identity from production
+
+Neon console → identity's project → **Branches** → identity's staging
+branch (`development`, the branch identity's bifrost registry entry names as
+`parent`) → **Reset from parent** → confirm. Never reset `production`.
+
+**Success:**
+
+```sh
+./identity-cli --env staging resource list   # the four Gray resources
+./identity-cli --env staging client list     # the four Gray clients
+```
+
+**If it fails:** if they are missing, the reset was of another branch or did
+not finish; check the branch's parent is `production` and reset again.
+Staging sign-in (step 12) does not work until this is done.
+
+## 6. Secrets: check the eight values
+
+Steps 4 and 5 stored each value the moment it existed, since a password or a
+client secret existed nowhere else. Check that all eight have an enabled
+version, without reading any:
+
+```sh
+for s in gray_prod_database_url gray_prod_migrate_database_url gray_prod_idp_client_id gray_prod_idp_client_secret \
+         gray_staging_database_url gray_staging_migrate_database_url gray_staging_idp_client_id gray_staging_idp_client_secret; do
+  printf '%-36s %s\n' "$s" "$(gcloud secrets versions list "$s" --project=ethans-services --filter='state=ENABLED' --format='value(name)' --limit=1)"
+done
+gcloud secrets get-iam-policy gray_prod_migrate_database_url --project=ethans-services --format='value(bindings.members)'
+```
+
+**Success:** every line ends in a version number, and the owner's address
+is readable only by `gray-prod-migrate-sa`.
+
+**If it fails:** a blank line names the secret to add again, in the step
+that creates it (4b, 4e, 4f or 5b).
+
+## 7. Gray, the first merge
+
+1. On PR G1's branch, set `CLI_CLIENT_ID` in `k8s/prod/configmap-env.yaml`
+   to the **Gray CLI** id and in `k8s/staging/configmap-env.yaml` to the
+   **Gray CLI (staging)** id (step 5c). Commit and push, or give both ids
+   to the implementing agent.
+2. When `Go`, `Go (musl)`, `Secrets` and `Image` pass, mark the pull request
+   ready and merge it. Merging starts `gray-build`.
+3. ```sh
+   gcloud builds list --project=ethans-services --filter='substitutions.TRIGGER_NAME="gray-build"' \
+     --limit=1 --format='table(id,status,substitutions.SHORT_SHA)'
+   gcloud artifacts docker tags list us-central1-docker.pkg.dev/ethans-services/containers/gray \
+     --project=ethans-services --format='value(tag)'
+   ```
+
+**Success:** the build is `SUCCESS`, and its `SHORT_SHA` is among the tags
+(with `buildcache`). That SHA is `<first-sha>`. Nothing is deployed yet.
+
+**If it fails:** `gcloud builds log <id> --project=ethans-services` shows
+why. Fix it in a new pull request; the first successful build is then
+`<first-sha>`. If no build started, the trigger is missing (step 3).
+
+## 8. Gray, the second merge: the seed image
+
+Without a real image named in the Applications, the first sync's Job could
+not pull its image and nothing would start. Give `<first-sha>` to the
+implementing agent (plan Task 8, PR G2), or edit it yourself: in
+`k8s/argocd/applications.yaml`, in **both** Applications, under
+`spec.source`:
+
+```yaml
+    kustomize:
+      images:
+        - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
+```
+
+**Success:** CI passes (`TestApplicationsSeedImage` checks the entry) and
+PR G2 merges. It builds a second image, which staging will move to after
+step 9; that is expected.
+
+## 9. ArgoCD: apply the Applications
+
+```sh
+cd <gray-checkout> && git switch main && git pull
+grep -c 'containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:' k8s/argocd/applications.yaml   # 2
+kubectl apply -f k8s/argocd/applications.yaml -f k8s/argocd/image-updater.yaml
+kubectl -n argocd get applications gray-staging gray-prod -w
+```
+
+In each Application's first sync, the namespace, service accounts, secret
+classes and ConfigMaps come first, then the `gray-migrate` Job, then the
+Deployment.
+
+**Success:** both become `Synced` and `Healthy` within a few minutes. Then,
+for `gray-prod` and `gray-staging`:
+
+```sh
+kubectl -n gray-prod get job gray-migrate                # COMPLETIONS 1/1
+kubectl -n gray-prod logs job/gray-migrate               # msg="database is up to date"
+kubectl -n gray-prod rollout status deploy/gray          # successfully rolled out
+kubectl -n gray-prod logs deploy/gray | grep -E '"msg":"(starting|listening)"'
+kubectl -n gray-prod port-forward svc/gray 8080:80 &
+sleep 2; curl -s localhost:8080/api/health; kill %1      # {"status":"ok"}
+```
+
+Shortly after, staging's Image Updater moves it to PR G2's build:
+`kubectl -n argocd get application gray-staging -o jsonpath='{.spec.source.kustomize.images}'`.
+
+**If it fails:**
+
+| What you see | Cause and fix |
+|---|---|
+| Deployment pod `ImagePullBackOff` on `override-required` | No seed image: step 8 |
+| Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, sync from ArgoCD's UI to retry at once |
+| Job `Failed` | `kubectl logs job/gray-migrate`; for "dirty", see "When a migration fails" in `README.md`. The Deployment was not changed |
+| Pod `CreateContainerConfigError: secret "gray-prod-secrets" not found` | Normal for a few seconds: the CSI driver creates the Secret when the pod's volume mounts. If it lasts, `kubectl describe pod` shows the mount failure |
+| Pod exits 1, log says `refusing to start` | The log lists every problem: `migration:` (the database is not at this build's migration), `collation:` (step 4c), `role:` (`gray_app` has an attribute or membership it must not; never create roles in Neon's console) |
+
+## 10. Cloudflare: tunnel route, staging DNS record, rate limit
+
+**The production route.** Zero Trust → **Networks → Tunnels** → the fleet's
+tunnel → **Routes → Add route → Published application**: subdomain `app`,
+domain `graytasks.com`, no path; service type **HTTP**, URL
+`gray.gray-prod.svc.cluster.local`. Save. This also creates the proxied DNS
+record.
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' https://app.graytasks.com/api/health   # 200
+```
+
+If it fails: a 404 is the tunnel's catch-all (check the hostname); a 502
+means the service URL is wrong; a DNS error means the record was not made
+(add a proxied CNAME `app` → `<tunnel-id>.cfargotunnel.com`).
+
+**The staging record.** `graytasks.com` → **DNS → Records → Add record**:
+type **CNAME**, name `staging`, target `staging-ingress.tailc06f30.ts.net`,
+proxy status **DNS only** (grey cloud: Cloudflare's edge cannot reach a
+tailnet address). Save.
+
+```sh
+dig +short staging.graytasks.com                          # staging-ingress.tailc06f30.ts.net. then an address
+kubectl -n gray-staging get certificate                   # staging-graytasks-com-tls  READY True
+curl -sS https://staging.graytasks.com/api/health         # on the tailnet: {"status":"ok"}
+```
+
+The certificate is issued by DNS-01 and may take a few minutes. If it stays
+not ready, `kubectl -n gray-staging describe challenge` says why; a hang
+with no error is step 1's missing **Zone / Read**.
+
+**The sign-in rate limit.** `graytasks.com` → **Security → WAF → Rate
+limiting rules → Create rule**:
+
+- Name: `Gray sign-in`
+- If incoming requests match (edit expression):
+  `(http.request.uri.path eq "/oauth/login") or (http.request.uri.path eq "/oauth/callback")`
+- With the same characteristics: **IP**
+- When rate exceeds: **5** requests per **10 seconds**
+- Then: **Block**, for **10 seconds**
+- Deploy.
+
+Check the period your plan allows before deciding: the dialog offers only
+your plan's periods and durations (on the free plan, 10 seconds for both,
+one rule, IP only). If it offers others, keep about 5 sign-in requests per
+10 seconds per address. The expression uses only the path, which every plan
+permits; it needs no host, because only `app.graytasks.com` passes through
+Cloudflare's edge (staging is DNS-only).
+
+```sh
+for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w '%{http_code} ' https://app.graytasks.com/oauth/login; done; echo
+```
+
+**Success:** five redirects (`3xx`), then `429`. Wait ten seconds and one
+more request redirects again. `/oauth/login` only sets sign-in cookies and
+redirects; these requests call nothing.
+
+## 11. Bifrost: the registry entry
+
+1. **Verify the parent branch by endpoint, not by name.**
+
+   ```sh
+   secret_value gray_staging_database_url | url_host
+   ```
+
+   The host's first label, less `-pooler`, is an endpoint id `ep-…`. Neon
+   console → Gray's project → **Branches → staging → Computes** must show
+   the same id. If not, staging's address names another branch: fix it
+   (step 4f) first.
+2. On PR B1's branch, replace `GRAY-NEON-PROJECT-ID` with
+   `<neon-project-id>` and `GRAY-NEON-DATABASE` with `<gray-db>`, in both
+   `internal/registry/registry.yaml` and `internal/registry/registry_test.go`
+   (or ask the implementing agent). If step 4g failed, remove the entry's
+   `preview:` block and its assertions instead, leaving `gray` a fleet member
+   without previews.
+3. When its checks pass, merge it. Wait for `bif status bifrost` to show
+   staging on the new commit, then `bif promote bifrost`.
+4. Rebuild your local `bif`, which carries the registry it was built with:
+
+   ```sh
+   cd <bifrost-checkout> && git switch main && git pull && make install
+   ```
+
+**Success:** `bif status gray` lists staging and production on Gray images,
+and bifrost shows a Gray card. Previews copy staging's synced Secret; check
+it holds exactly the three keys, without reading any value:
+
+```sh
+kubectl -n gray-staging get secret gray-staging-secrets -o json | jq -r '.data | keys[]'
+```
+
+Then, if previews are on, try one: `bif preview up <a gray branch>`; when it
+is ready, on the tailnet, `curl -sS https://gray-<tag>.preview.footstrike.run/api/health`
+answers `{"status":"ok"}`; then `bif preview down <tag>`.
+
+**If it fails:** `bif` says `gray` is unknown: rebuild it (4). A preview
+fails at its Neon stage: step 4g's answer has changed. It fails waiting for
+pods: `kubectl -n preview-<tag> logs deploy/gray -c migrate`, then
+`-c gray`. It fails copying the secret: staging's pod is not running, and
+the synced Secret exists only while a pod mounts its class.
+
+## 12. Check
+
+- **Staging, on the tailnet.** In a browser, open
+  `https://staging.graytasks.com/oauth/login`, sign in at staging identity,
+  and approve the consent screen (expected: the staging client cannot be
+  trusted). Then open `https://staging.graytasks.com/api/v1/me` in the same
+  browser: your user, as JSON. The page sign-in returns you to may be an
+  error until the web app exists; `/api/v1/me` is the check.
+- **Production.** The same at `https://app.graytasks.com`, with no consent
+  screen.
+- **Configuration.** `curl -s https://app.graytasks.com/api/v1/config | jq`
+  shows `prod`, identity's public URL, the **Gray CLI** client id and the
+  resource `https://app.graytasks.com/api`; staging's shows its own.
+- **Promotion.** After the next merge to `main`, `bif status gray` shows
+  staging ahead of production. `bif promote gray`; ArgoCD runs
+  `gray-migrate` in `gray-prod`, then rolls the Deployment, and
+  `kubectl -n gray-prod get deploy gray -o jsonpath='{.spec.template.spec.containers[0].image}'`
+  names the new SHA.
+
+**If it fails:** sign-in errors at identity mean the registrations
+(step 5) or, for staging, the reset (5d); a `403` "not invited" means
+`ALLOWED_USER_IDS`; the server's log (`kubectl -n gray-<env> logs deploy/gray`)
+names any other cause without quoting a token.
+
+## 13. Infra: the uptime check
+
+Only now that production answers, so that it does not alert in the meantime.
+
+1. Record the tunnel's live configuration version:
+
+   ```sh
+   kubectl logs -n cloudflared deploy/cloudflared | grep "Updated to new configuration" | tail -n 1
+   ```
+
+   On PR I2's branch, set the "Config version" row of
+   `docs/cloudflare-tunnel.md` to that `version=` with today's date, and
+   check the logged configuration includes `app.graytasks.com`.
+2. Merge PR I2, then:
+
+   ```sh
+   cd <infra-checkout> && git switch main && git pull
+   pulumi preview     # exactly one change: + gray-prod-uptime
+   pulumi up
+   ```
+
+**Success:** Cloud Monitoring → **Uptime checks** → "gray prod health" is
+passing from all three regions within a few minutes.
+
+**If it fails:** a failing check while `curl https://app.graytasks.com/api/health`
+answers 200 is the checker's path or host; compare with Haruspex's entry.
+
+## Rolling back
+
+Rollback is forward-only past a migration. The server refuses to start unless
+the database is at exactly its own migration version, so once the migrate Job
+has applied a release's migration, no earlier image can start again.
+
+**Did the release carry a migration?**
+`git diff --stat <previous-sha> <current-sha> -- api/migrations` lists a new
+file if it did.
+
+**No migration: roll back normally.**
+
+- Production: in bifrost, **Rollback** on Gray's production card, or by hand:
+
+  ```sh
+  kubectl -n argocd patch application gray-prod --type merge -p \
+    '{"spec":{"source":{"kustomize":{"images":["us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<previous-sha>"]}}}}'
+  ```
+
+  ArgoCD runs the older image's Job (nothing to apply) and rolls the
+  Deployment back.
+- Staging: the Image Updater moves staging to the newest build, so a patch
+  would not last. Revert the change on `main`; the revert's build reaches
+  staging on its own.
+
+**A migration: do not roll back; fix forward.** An attempt changes nothing:
+the older image's migrate Job fails first (its binary does not know the
+database's version), so ArgoCD never touches the Deployment, retries, then
+shows the sync as failed while the current release keeps serving. Undo the
+attempt by setting the image back to the current SHA (bifrost, or the patch
+above). Then fix forward: revert or repair on `main`, let staging take it,
+and `bif promote gray`. To undo the schema change itself, write a new
+migration.
+
+**During a deploy,** if the old pod restarts after the Job has migrated, it
+refuses to start; the new pod becomes ready moments later. If the new one
+also fails, fix forward.
+
+**A migration that failed partway** leaves the database marked dirty: follow
+"When a migration fails" in `README.md`, connecting with
+`psql "$(secret_value gray_<env>_migrate_database_url)"`.
