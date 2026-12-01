@@ -244,6 +244,45 @@ func TestUpdateCheckRefusesForeignProject(t *testing.T) {
 	})
 }
 
+// The USING half of an UPDATE policy on its own. An UPDATE that reads no
+// column of its table (no WHERE, no RETURNING, a SET that reads no column) is
+// filtered by the UPDATE policies only. Every other probe here has WHERE id = ..., which
+// adds the SELECT policies, so none can tell whether USING works. A's update
+// must change A's row and leave B's alone.
+func TestUpdateUsingLimitsUnfilteredUpdates(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	a, b := newAccount(t, db), newAccount(t, db)
+	for _, c := range []struct {
+		table, set string
+		changed    string // true of a row the update reached
+	}{
+		{"users", "display_name = 'x'", "display_name = 'x'"},
+		{"projects", "name = 'x'", "name = 'x'"},
+		{"task_labels", "deleted_at = now()", "deleted_at IS NOT NULL"},
+		{"comments", "body = 'x'", "body = 'x'"},
+	} {
+		t.Run(c.table, func(t *testing.T) {
+			name := pgx.Identifier{"gray", c.table}.Sanitize()
+			var n int64
+			require.NoError(t, db.AsUser(t, a.user, func(tx pgx.Tx) error {
+				tag, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s`, name, c.set))
+				n = tag.RowsAffected()
+				return err
+			}))
+			assert.Equal(t, int64(1), n, "rows affected")
+
+			var aChanged, bChanged bool
+			require.NoError(t, db.Owner.QueryRow(ctx, fmt.Sprintf(`
+				SELECT (SELECT %[2]s FROM %[1]s WHERE id = $1),
+				       (SELECT %[2]s FROM %[1]s WHERE id = $2)`, name, c.changed),
+				a.rows[c.table], b.rows[c.table]).Scan(&aChanged, &bChanged))
+			assert.True(t, aChanged, "A's row unchanged")
+			assert.False(t, bChanged, "B's row changed")
+		})
+	}
+}
+
 // Every UPDATE policy tests the new row as it tests the old one. Outside
 // tasks, gray_app can set no column a policy reads, so no probe as gray_app
 // reaches those WITH CHECK clauses; this pins them on every table.

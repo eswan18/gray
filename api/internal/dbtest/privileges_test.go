@@ -187,21 +187,30 @@ func TestMovingTaskCarriesItsChildren(t *testing.T) {
 
 // Every privilege any role holds on any table in gray, at table or column
 // level. gray_app holds exactly its grants (which columns it may update is
-// TestAppRoleUpdatableColumns'); gray_views, gray_filter and PUBLIC hold
-// nothing.
+// TestAppRoleUpdatableColumns'); gray_views reads the tables its views read;
+// gray_filter and PUBLIC hold nothing.
 func TestTablePrivileges(t *testing.T) {
 	db := testdb.Fresh(t)
 	roles := []string{"gray_app", "gray_views", "gray_filter", "public"}
 	privileges := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"}
-	appHolds := map[string][]string{
-		"users":           {"SELECT", "UPDATE"},
-		"projects":        {"SELECT", "UPDATE"},
-		"project_members": {"SELECT"},
-		"tasks":           {"SELECT", "INSERT", "UPDATE"},
-		"task_events":     {"SELECT", "INSERT"},
-		"labels":          {"SELECT", "INSERT", "UPDATE"},
-		"task_labels":     {"SELECT", "INSERT", "UPDATE"},
-		"comments":        {"SELECT", "INSERT", "UPDATE"},
+	holds := map[string]map[string][]string{
+		"gray_app": {
+			"users":           {"SELECT", "UPDATE"},
+			"projects":        {"SELECT", "UPDATE"},
+			"project_members": {"SELECT"},
+			"tasks":           {"SELECT", "INSERT", "UPDATE"},
+			"task_events":     {"SELECT", "INSERT"},
+			"labels":          {"SELECT", "INSERT", "UPDATE"},
+			"task_labels":     {"SELECT", "INSERT", "UPDATE"},
+			"comments":        {"SELECT", "INSERT", "UPDATE"},
+		},
+		"gray_views": {
+			"users":       {"SELECT"},
+			"projects":    {"SELECT"},
+			"tasks":       {"SELECT"},
+			"labels":      {"SELECT"},
+			"task_labels": {"SELECT"},
+		},
 	}
 
 	// has_any_column_privilege is also true when the whole table is granted,
@@ -221,12 +230,80 @@ func TestTablePrivileges(t *testing.T) {
 	require.NoError(t, err)
 
 	var want []string
-	for table, held := range appHolds {
-		for _, privilege := range held {
-			want = append(want, table+" gray_app "+privilege)
+	for role, tables := range holds {
+		for table, held := range tables {
+			for _, privilege := range held {
+				want = append(want, table+" "+role+" "+privilege)
+			}
 		}
 	}
 	assert.ElementsMatch(t, want, got)
+}
+
+// Who may read each view, and that nobody may write through either.
+// gray_views owns both, so it holds every privilege on them by ownership; it
+// still cannot write through them, because neither view is updatable and
+// neither has a trigger, which pg_relation_is_updatable checks for any role.
+func TestViewPrivileges(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	roles := []string{"gray_app", "gray_views", "gray_filter", "public"}
+	privileges := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE",
+		"REFERENCES", "TRIGGER", "MAINTAIN"}
+	views := []string{"api.tasks", "gray.tasks_computed"}
+
+	want := []string{
+		"api.tasks gray_app SELECT",
+		"api.tasks gray_filter SELECT",
+		"gray.tasks_computed gray_app SELECT",
+	}
+	for _, view := range views {
+		for _, privilege := range privileges {
+			want = append(want, view+" gray_views "+privilege)
+		}
+	}
+
+	rows, err := db.Owner.Query(ctx, `
+		SELECT v.name || ' ' || r.role || ' ' || p.privilege
+		FROM unnest($1::text[]) AS v(name)
+		CROSS JOIN unnest($2::text[]) AS r(role)
+		CROSS JOIN unnest($3::text[]) AS p(privilege)
+		WHERE CASE WHEN p.privilege IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+		           THEN has_any_column_privilege(r.role, v.name::regclass, p.privilege)
+		           ELSE has_table_privilege(r.role, v.name::regclass, p.privilege)
+		      END`, views, roles, privileges)
+	require.NoError(t, err)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, got)
+
+	for _, view := range views {
+		var events int
+		require.NoError(t, db.Owner.QueryRow(ctx,
+			`SELECT pg_relation_is_updatable($1::regclass, true)`, view).Scan(&events))
+		assert.Zero(t, events, "%s can be written through", view)
+	}
+}
+
+// USAGE and CREATE on the two schemas. gray_filter has nothing in gray
+// (spec 5.2), and gray_views keeps no CREATE once it owns the views.
+func TestSchemaPrivileges(t *testing.T) {
+	db := testdb.Fresh(t)
+	rows, err := db.Owner.Query(context.Background(), `
+		SELECT s.name || ' ' || r.role || ' ' || p.privilege
+		FROM unnest('{gray,api}'::text[]) AS s(name)
+		CROSS JOIN unnest('{gray_app,gray_views,gray_filter,public}'::text[]) AS r(role)
+		CROSS JOIN unnest('{USAGE,CREATE}'::text[]) AS p(privilege)
+		WHERE has_schema_privilege(r.role, s.name, p.privilege)`)
+	require.NoError(t, err)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"gray gray_app USAGE",
+		"api gray_app USAGE",
+		"gray gray_views USAGE",
+		"api gray_filter USAGE",
+	}, got)
 }
 
 func TestAppRoleOwnsNothing(t *testing.T) {
