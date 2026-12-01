@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
@@ -217,6 +218,92 @@ func connect(t testing.TB, ctx context.Context, connString, role string) *pgxpoo
 		t.Fatalf("testdb: connect as %s: %v", role, err)
 	}
 	return pool
+}
+
+// NewUser signs up a new user through gray.ensure_user, as gray_app, with a
+// random idp_user_id, and returns the user's id.
+func (db *DB) NewUser(t testing.TB, timezone string) uuid.UUID {
+	t.Helper()
+	suffix, err := randomHex(16)
+	if err != nil {
+		t.Fatalf("testdb: %v", err)
+	}
+	var id uuid.UUID
+	err = db.App.QueryRow(context.Background(), `SELECT gray.ensure_user($1, $2, $3)`,
+		"test|"+suffix, "Test user", timezone).Scan(&id)
+	if err != nil {
+		t.Fatalf("testdb: create user: %v", err)
+	}
+	return id
+}
+
+// PersonalProject returns the personal project of userID, read as that user.
+func (db *DB) PersonalProject(t testing.TB, userID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	err := db.AsUser(t, userID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(),
+			`SELECT personal_project_id FROM gray.users WHERE id = $1`, userID).Scan(&id)
+	})
+	if err != nil {
+		t.Fatalf("testdb: read personal project of user %s: %v", userID, err)
+	}
+	return id
+}
+
+// AsUser runs fn in a gray_app transaction whose app.current_user_id is
+// userID, set transaction-locally as the server sets it (spec 5.3). It
+// commits when fn returns nil and rolls back otherwise, and returns fn's or
+// the commit's error.
+func (db *DB) AsUser(t testing.TB, userID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	setting := userID.String()
+	return db.inAppTx(t, &setting, fn)
+}
+
+// AsNobody is AsUser for a transaction that never sets app.current_user_id.
+func (db *DB) AsNobody(t testing.TB, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	return db.inAppTx(t, nil, fn)
+}
+
+// AsSetting is AsUser with app.current_user_id set to raw, which need not be
+// a uuid.
+func (db *DB) AsSetting(t testing.TB, raw string, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	return db.inAppTx(t, &raw, fn)
+}
+
+// inAppTx begins a transaction on App, sets app.current_user_id to *setting
+// for that transaction unless setting is nil, and runs fn. It commits when fn
+// returns nil and rolls back otherwise, and returns fn's or the commit's
+// error. Failing to begin, to set the setting or to roll back fails the test.
+func (db *DB) inAppTx(t testing.TB, setting *string, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.App.Begin(ctx)
+	if err != nil {
+		t.Fatalf("testdb: begin %s transaction: %v", appRole, err)
+	}
+	if setting != nil {
+		_, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, *setting)
+		if err != nil {
+			rollback(t, ctx, tx)
+			t.Fatalf("testdb: set app.current_user_id: %v", err)
+		}
+	}
+	if err := fn(tx); err != nil {
+		rollback(t, ctx, tx)
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func rollback(t testing.TB, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("testdb: roll back %s transaction: %v", appRole, err)
+	}
 }
 
 func (c *cluster) superExec(ctx context.Context, sql string) (err error) {
