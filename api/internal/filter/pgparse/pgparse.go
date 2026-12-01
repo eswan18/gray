@@ -8,12 +8,12 @@
 //
 // The C parser and deparser recurse as deep as the expression nests, with
 // no check on their stack that works here, and a stack overflow in C kills
-// the process; recover cannot catch it. So this package bounds what reaches them: ParseWhere refuses
-// input longer than MaxInputBytes, Deparse refuses a tree deeper than
-// MaxDepth, and the package raises the default stack of the threads the Go
-// runtime creates (see CheckStack). Those bounds were measured on musl,
-// whose default thread stack is the smallest; do not raise them without
-// re-running TestWorstCaseShapes there.
+// the process; recover cannot catch it. So this package bounds what
+// reaches them: ParseWhere refuses input longer than MaxInputBytes, Deparse
+// refuses a tree deeper than MaxDepth, and the package raises the default
+// stack of the threads the Go runtime creates (see CheckStack). Those
+// bounds were measured on musl, whose default thread stack is the
+// smallest; do not raise them without re-running TestWorstCaseShapes there.
 package pgparse
 
 import (

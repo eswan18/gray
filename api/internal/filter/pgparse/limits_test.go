@@ -1,6 +1,8 @@
 package pgparse_test
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -82,6 +84,8 @@ var shapes = []struct {
 	{"((x))", nest("(", "x", ")")},
 	{"CASE in CASE", nest("CASE WHEN x THEN ", "1", " END")},
 	{"ARRAY[ARRAY[1]]", nest("ARRAY[", "1", "]")},
+	// The deparser's deepest recursion per level of tree.
+	{"JSON_OBJECT", nest("JSON_OBJECT('a': ", "1", ")")},
 	{"IN list", func(n int) string { return pad("x IN ("+strings.Repeat("1,", (n-8)/2)+"1)", n) }},
 	{"string literal", func(n int) string { return "x = '" + strings.Repeat("a", n-6) + "'" }},
 	{"nested comments", func(n int) string {
@@ -123,7 +127,8 @@ func TestWorstCaseShapes(t *testing.T) {
 				cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s:%d", shapeEnv, s.name, n))
 				out, err := cmd.CombinedOutput()
 				require.NoError(t, err, "the child running %s at %d bytes failed:\n%s", s.name, n, head(out))
-				t.Log(resultLine(out))
+				r := requireResult(t, out, s.name, n)
+				t.Logf("%+v", r)
 			})
 		}
 	}
@@ -145,31 +150,113 @@ func runShape(t *testing.T, spec string) {
 	expr := build(n)
 	require.Len(t, expr, n)
 
-	var result string
+	r := shapeResult{Shape: name, Bytes: len(expr)}
 	pgparse.OnNonMainThread(func() {
+		// Nothing here may stop the test: FailNow must be called from the
+		// test's own goroutine, so this only records what happens.
 		parse := pgparse.ParseWhere
 		if n > pgparse.MaxInputBytes {
 			parse = pgparse.ParseWhereUnlimited
 		}
 		node, err := parse(expr)
+		r.Parse = parseOutcome(err)
 		if err != nil {
-			result = "parse: " + short(err)
+			r.Walk, r.Deparse, r.Detail = "skipped", "skipped", short(err)
 			return
 		}
-		nodes, depth := 0, 0
-		require.NoError(t, pgparse.Walk(node, func(_ *pgparse.Node, d int) error {
-			nodes++
-			depth = max(depth, d)
+		err = pgparse.Walk(node, func(_ *pgparse.Node, d int) error {
+			r.Nodes++
+			r.Depth = max(r.Depth, d)
 			return nil
-		}))
-		result = fmt.Sprintf("parsed, %d nodes, depth %d; deparse: ", nodes, depth)
-		if _, err := pgparse.Deparse(node); err != nil {
-			result += short(err)
-		} else {
-			result += "ok"
+		})
+		if err != nil {
+			r.Walk, r.Deparse, r.Detail = "error", "skipped", short(err)
+			return
+		}
+		r.Walk = "ok"
+		_, err = pgparse.Deparse(node)
+		r.Deparse = deparseOutcome(err)
+		if err != nil {
+			r.Detail = short(err)
 		}
 	})
-	fmt.Printf("RESULT %s at %d bytes: %s\n", name, n, result)
+	line, err := json.Marshal(r)
+	require.NoError(t, err)
+	fmt.Printf("RESULT %s\n", line)
+}
+
+// shapeResult is what a child reports, as one line of JSON after "RESULT ".
+type shapeResult struct {
+	Shape   string `json:"shape"`
+	Bytes   int    `json:"bytes"`
+	Parse   string `json:"parse"` // ok, too long, syntax error or error
+	Walk    string `json:"walk"`  // ok, error or skipped
+	Nodes   int    `json:"nodes"`
+	Depth   int    `json:"depth"`
+	Deparse string `json:"deparse"` // ok, too deep, cannot rebuild, error or skipped
+	Detail  string `json:"detail,omitempty"`
+}
+
+func parseOutcome(err error) string {
+	var se *pgparse.SyntaxError
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.As(err, &se) && se.Position == 0 && strings.Contains(se.Message, "longer than"):
+		return "too long"
+	case errors.As(err, &se):
+		return "syntax error"
+	default:
+		return "error"
+	}
+}
+
+func deparseOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, pgparse.ErrTooDeep):
+		return "too deep"
+	case errors.Is(err, pgparse.ErrCannotRebuild):
+		return "cannot rebuild"
+	default:
+		return "error"
+	}
+}
+
+// requireResult requires the child's output to hold exactly one RESULT
+// line, for the shape and size asked for, whose stages all ran and ended
+// in a value or an ordinary error. At MaxInputBytes the shape must parse,
+// so that the walk and the deparser are exercised at the limit.
+func requireResult(t *testing.T, out []byte, shape string, n int) shapeResult {
+	t.Helper()
+	var lines []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if rest, ok := strings.CutPrefix(line, "RESULT "); ok {
+			lines = append(lines, rest)
+		}
+	}
+	require.Len(t, lines, 1, "want one RESULT line from the child:\n%s", head(out))
+	var r shapeResult
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &r), lines[0])
+	require.Equal(t, shape, r.Shape, lines[0])
+	require.Equal(t, n, r.Bytes, lines[0])
+	if n <= pgparse.MaxInputBytes {
+		require.Equal(t, "ok", r.Parse, lines[0])
+	}
+	switch r.Parse {
+	case "ok":
+		require.Equal(t, "ok", r.Walk, lines[0])
+		require.Positive(t, r.Nodes, lines[0])
+		require.Positive(t, r.Depth, lines[0])
+		require.Contains(t, []string{"ok", "too deep", "cannot rebuild"}, r.Deparse, lines[0])
+	case "syntax error", "error":
+		require.Equal(t, "skipped", r.Walk, lines[0])
+		require.Equal(t, "skipped", r.Deparse, lines[0])
+	default:
+		require.Failf(t, "unexpected parse outcome", "%s", lines[0])
+	}
+	return r
 }
 
 func short(err error) string {
@@ -178,15 +265,6 @@ func short(err error) string {
 		s = s[:100] + "..."
 	}
 	return s
-}
-
-func resultLine(out []byte) string {
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "RESULT ") {
-			return line
-		}
-	}
-	return "no result line"
 }
 
 // head returns the start of a child's output, where a crash names its

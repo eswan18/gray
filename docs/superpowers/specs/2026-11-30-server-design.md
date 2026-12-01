@@ -113,7 +113,7 @@ libpg_query's C code has no stack guard that works here. Building the parse
 tree and deparsing it both recurse as deep as the expression nests, and a
 stack overflow in C kills the process; Go's `recover` cannot catch it. On
 musl, which gives each thread 128 KB of stack by default, the deparser
-crashed on a tree 65 deep, from a 65-byte expression. Three guards follow
+crashed on a tree 66 deep, from a 65-byte expression. Three guards follow
 from that:
 
 - The server refuses an expression longer than 2,000 bytes before parsing
@@ -124,9 +124,11 @@ from that:
   ceiling, on musl.
 
 With 8 MB on musl, the smallest input that crashed the parser was 43,687
-bytes, and the deparser crashed at depth 4,295, both more than twenty times
-the limits. At start-up the server calls `pgparse.CheckStack`, which refuses
-a thread stack under 8 MB, and the parser's tests also run on Alpine in CI.
+bytes, about twenty times the size limit. The deparser crashed earliest on
+nested `JSON_OBJECT`, at depth 3,437 on musl and about 2,950 on macOS,
+roughly fifteen to seventeen times the depth limit. At start-up the server
+calls `pgparse.CheckStack`, which refuses a thread stack under 8 MB, and the
+parser's tests also run on Alpine in CI.
 
 The consequences:
 
@@ -667,5 +669,5 @@ Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 
 The Go libraries for the parser (per the spike) and for iCalendar rules; the
 exact wire structs; sort-key allowlists; index additions for the default
-list; the stub identity's shape; whether the parser loads eagerly or lazily;
-Sentry wiring; how `cmd/gentypes` is implemented.
+list; the stub identity's shape; Sentry wiring; how `cmd/gentypes` is
+implemented.
