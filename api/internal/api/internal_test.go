@@ -63,6 +63,8 @@ func TestErrorsAreConvertedByCode(t *testing.T) {
 			`{"error":{"code":"CONFLICT","message":"This task was edited after it was completed; reopen is no longer possible"}}`, "", false},
 		{"busy", ops.Busy("The server is busy running other filters; try again in a moment"), 429,
 			`{"error":{"code":"BUSY","message":"The server is busy running other filters; try again in a moment"}}`, "1", false},
+		{"timeout", &ops.Error{Code: ops.CodeTimeout, Message: "secret-error-text"}, 503,
+			`{"error":{"code":"TIMEOUT","message":"The request took too long; try again in a moment"}}`, "1", false},
 		{"database", ops.DatabaseError(), 500, `{"error":{"code":"DATABASE_ERROR","message":"Database error"}}`, "", false},
 		{"database with another message", &ops.Error{Code: ops.CodeDatabase, Message: "secret-error-text"}, 500,
 			`{"error":{"code":"DATABASE_ERROR","message":"Database error"}}`, "", false},
@@ -121,6 +123,7 @@ func TestRequestsHaveADeadline(t *testing.T) {
 		Route{Method: "GET", Path: "/api/v1/probe-user", Access: User, Scope: ScopeRead, handle: probe("user")},
 		Route{Method: "POST", Path: "/api/v1/probe-out", Access: SignOut, handle: probe("signout")},
 		Route{Method: "GET", Path: "/api/probe-public", Access: Public, handle: probe("public")},
+		Route{Method: "GET", Path: "/api/v1/probe-public", Access: Public, handle: probe("public v1")},
 	)
 
 	tdb := testdb.Fresh(t)
@@ -143,13 +146,14 @@ func TestRequestsHaveADeadline(t *testing.T) {
 	req.Header.Set("Origin", "https://gray.test")
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://gray.test/api/probe-public", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://gray.test/api/v1/probe-public", nil))
 
-	for _, name := range []string{"user", "signout"} {
+	for _, name := range []string{"user", "signout", "public v1"} {
 		require.Contains(t, got, name)
 		assert.Greater(t, got[name], apiTimeout-2*time.Second, name)
 		assert.LessOrEqual(t, got[name], apiTimeout, name)
 	}
-	assert.NotContains(t, got, "public", "a public route does its own bounding")
+	assert.NotContains(t, got, "public", "the probes outside /api/v1 bound themselves")
 	assert.Equal(t, 10*time.Second, apiTimeout)
 }
 

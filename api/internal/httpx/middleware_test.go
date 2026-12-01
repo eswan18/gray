@@ -1,17 +1,20 @@
 package httpx_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -99,15 +102,164 @@ func TestLoggingDefaultsTheStatusTo200(t *testing.T) {
 	assert.Equal(t, float64(http.StatusOK), lines[0]["status"])
 }
 
+// A server error's line is at ERROR; a 503, which says "not now" (a
+// request out of time, identity unreachable, the database down), at WARN.
 func TestLoggingAServerErrorAtErrorLevel(t *testing.T) {
+	for status, level := range map[int]string{500: "ERROR", 502: "ERROR", 503: "WARN"} {
+		logs := captureLogs(t)
+		h := httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		lines := logLines(t, logs.String())
+		require.Len(t, lines, 1)
+		assert.Equal(t, level, lines[0]["level"], "status %d", status)
+	}
+}
+
+// The logged path is cut to 256 bytes at a rune boundary: an anonymous
+// request for a 64 KiB path is not 64 KiB of log.
+func TestLoggingCutsTheLoggedPath(t *testing.T) {
 	logs := captureLogs(t)
+	long := "/api/v1/" + strings.Repeat(string(rune(0x20AC)), 20000) // three bytes a rune
 	h := httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		httpx.WriteError(w, r, errors.New("a plain error"))
 	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.URL.Path = long
+	h.ServeHTTP(httptest.NewRecorder(), r)
 	lines := logLines(t, logs.String())
-	require.Len(t, lines, 1)
-	assert.Equal(t, "ERROR", lines[0]["level"])
+	require.Len(t, lines, 2, "WriteError's line and the request line")
+	for _, line := range lines {
+		p, _ := line["path"].(string)
+		assert.LessOrEqual(t, len(p), 256)
+		assert.Greater(t, len(p), 250)
+		assert.True(t, utf8.ValidString(p))
+		assert.True(t, strings.HasPrefix(long, p))
+	}
+	assert.Equal(t, "/x", httpx.PathForLog(httptest.NewRequest(http.MethodGet, "/x?q=secret", nil)))
+}
+
+// Nothing a request carries besides its method and path is logged by any
+// of the middleware, on success, on a hidden error, or on a panic: not the
+// query string, a header, a cookie, a token or the body.
+func TestTheMiddlewareLogNothingPrivate(t *testing.T) {
+	logs := captureLogs(t)
+	for _, inner := range []http.HandlerFunc{
+		func(w http.ResponseWriter, r *http.Request) { httpx.NoContent(w) },
+		func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, errors.New("plain")) },
+		func(w http.ResponseWriter, r *http.Request) { panic("boom") },
+		func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), -time.Second)
+			defer cancel()
+			httpx.WriteError(w, r.WithContext(ctx), httpx.Database())
+		},
+	} {
+		h := httpx.Recover(httpx.RequestID(httpx.Logging(inner)))
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/tasks?where=secret-where&token=secret-query",
+			strings.NewReader(`{"title":"secret-body"}`))
+		r.Header.Set("Authorization", "Bearer secret-token")
+		r.Header.Set("Cookie", "__Host-token=secret-cookie")
+		r.Header.Set("User-Agent", "secret-agent")
+		r.Header.Set("X-Forwarded-For", "secret-address")
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	out := logs.String()
+	require.NotEmpty(t, out)
+	for _, private := range []string{"secret", "where=", "Bearer", "Cookie", "User-Agent", "X-Forwarded-For"} {
+		assert.NotContains(t, out, private)
+	}
+}
+
+// A request that ran out of time, which handlers see as a database or
+// unknown error, is answered 503 TIMEOUT with Retry-After, and logged at
+// WARN at most once a second. A real 4xx answer is kept.
+func TestWriteErrorAfterTheDeadline(t *testing.T) {
+	logs := captureLogs(t)
+	expired := func() *http.Request {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		t.Cleanup(cancel)
+		return httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil).WithContext(ctx)
+	}
+	for _, err := range []error{httpx.Database(), httpx.Unknown(), errors.New("plain")} {
+		rec := httptest.NewRecorder()
+		httpx.WriteError(rec, expired(), err)
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "1", rec.Header().Get("Retry-After"))
+		assert.Equal(t, `{"error":{"code":"TIMEOUT","message":"The request took too long; try again in a moment"}}`+"\n",
+			rec.Body.String())
+	}
+	rec := httptest.NewRecorder()
+	httpx.WriteError(rec, expired(), httpx.NotFound())
+	assert.Equal(t, http.StatusNotFound, rec.Code, "a real answer is kept")
+	assert.Empty(t, rec.Header().Get("Retry-After"))
+
+	var warns int
+	for _, line := range logLines(t, logs.String()) {
+		if line["level"] == "WARN" {
+			warns++
+			assert.Equal(t, "httpx: a request ran out of time", line["msg"])
+		}
+		assert.NotEqual(t, "ERROR", line["level"], "%v", line)
+	}
+	assert.LessOrEqual(t, warns, 1, "at most one line a second")
+}
+
+// A request whose client went away is answered nothing, logged at DEBUG,
+// and its request line says 499.
+func TestWriteErrorAfterTheClientWentAway(t *testing.T) {
+	logs := captureLogs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, err := range []error{httpx.Database(), httpx.NotFound(), errors.New("plain")} {
+		rec := httptest.NewRecorder()
+		h := httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpx.WriteError(w, r, err)
+		}))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil).WithContext(ctx))
+		assert.Empty(t, rec.Body.String())
+		assert.Empty(t, rec.Header().Get("Content-Type"), "nothing was written")
+	}
+	var statuses []float64
+	for _, line := range logLines(t, logs.String()) {
+		assert.Contains(t, []any{"DEBUG", "INFO"}, line["level"], "%v", line)
+		if s, ok := line["status"].(float64); ok {
+			statuses = append(statuses, s)
+		}
+	}
+	assert.Equal(t, []float64{499, 499, 499}, statuses)
+}
+
+// RequestIDHandler adds the request id of the context a record is logged
+// with, once, and nothing when there is none.
+func TestRequestIDHandler(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(httpx.RequestIDHandler(slog.NewJSONHandler(&buf, nil)))
+	var id string
+	httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id = httpx.RequestIDFrom(r.Context())
+		logger.InfoContext(r.Context(), "with")
+		logger.InfoContext(r.Context(), "already", "request_id", id)
+		logger.With("k", "v").InfoContext(r.Context(), "derived")
+		logger.WithGroup("g").InfoContext(r.Context(), "grouped", "x", 1)
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	logger.InfoContext(context.Background(), "without")
+	logger.Info("no context")
+
+	lines := logLines(t, buf.String())
+	require.Len(t, lines, 6)
+	for _, line := range lines[:3] {
+		assert.Equal(t, id, line["request_id"], "%v", line)
+	}
+	assert.Equal(t, "v", lines[2]["k"])
+	assert.Contains(t, buf.String(), id, "the grouped line carries it too")
+	for _, line := range lines[4:] {
+		assert.NotContains(t, line, "request_id")
+	}
+	// Never twice in one line.
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		assert.LessOrEqual(t, strings.Count(raw, `"request_id"`), 1, raw)
+	}
 }
 
 // The middleware order the server uses: recover outermost, then request id,

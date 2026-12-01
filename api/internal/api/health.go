@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -36,7 +37,9 @@ func newHealthCheck(db Pinger) *healthCheck {
 
 // check reports whether the database answered a ping. The ping does not
 // end with ctx: its answer is shared, so one caller going away must not
-// make it a failure for the others.
+// make it a failure for the others. A failed ping is logged at WARN, so at
+// most once a healthTTL; the pool's errors name the host, user and
+// database, never the password or the connection string.
 func (h *healthCheck) check(ctx context.Context) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -45,7 +48,11 @@ func (h *healthCheck) check(ctx context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), healthTimeout)
 	defer cancel()
-	h.ok = h.db.Ping(ctx) == nil
+	err := h.db.Ping(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "api: the database did not answer the health check", "error", err)
+	}
+	h.ok = err == nil
 	h.at = h.now()
 	return h.ok
 }
@@ -55,12 +62,15 @@ type healthStatus struct {
 	Status string `json:"status"`
 }
 
-// health is GET /api/health: 200 {"status":"ok"} when the database
-// answers, and otherwise 503 with the error envelope. It needs no caller.
+// health is GET /api/health, the readiness probe: 200 {"status":"ok"} when
+// the database answers, and otherwise 503 with the error envelope; 503 at
+// once, without a ping, while the server is draining. It needs no caller,
+// and takes any query string, such as an uptime checker's cache-buster.
 func (s *server) health() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := noQuery(r); err != nil {
-			writeError(w, r, err)
+		if s.draining != nil && s.draining() {
+			httpx.WriteError(w, r, &httpx.Error{Status: http.StatusServiceUnavailable, Code: httpx.CodeUnknown,
+				Message: "The server is shutting down"})
 			return
 		}
 		if !s.healthCheck.check(r.Context()) {
@@ -68,6 +78,17 @@ func (s *server) health() http.Handler {
 				Message: "The database is not answering"})
 			return
 		}
+		httpx.WriteJSONFor(w, r, http.StatusOK, healthStatus{Status: "ok"})
+	})
+}
+
+// live is GET /api/live, the liveness probe: 200 {"status":"ok"} whenever
+// the process can answer at all. It touches neither the database nor the
+// pool, so a database outage never restarts the server, which would then
+// refuse to start until the database came back. It needs no caller and
+// takes any query string.
+func (s *server) live() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSONFor(w, r, http.StatusOK, healthStatus{Status: "ok"})
 	})
 }

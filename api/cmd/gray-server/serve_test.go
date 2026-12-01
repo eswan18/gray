@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -313,4 +314,173 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// listenAnywhere listens on a loopback port the system chooses, whatever
+// HOST and PORT say.
+func listenAnywhere(string, string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+
+// serveEnv is the environment of a server over databaseURL, with a stub
+// identity, and a bearer token for it.
+func serveEnv(t *testing.T, databaseURL string) (map[string]string, string) {
+	t.Helper()
+	idp := idptest.New(t)
+	var cfg config.Config
+	idp.Configure(&cfg)
+	return map[string]string{
+		"DATABASE_URL": databaseURL, "IDP_BASE_URL": cfg.IDPBaseURL, "IDP_PUBLIC_URL": cfg.IDPPublicURL,
+		"IDP_AUDIENCE": cfg.IDPAudience, "API_RESOURCE_URL": cfg.APIResourceURL, "APP_BASE_URL": "https://gray.test",
+		"SHUTDOWN_DELAY": "0",
+	}, idp.BearerToken(idptest.NewSub(), "gray:read gray:write")
+}
+
+// startServe runs the serve command with vars until the test ends, and
+// returns its base URL, what it logs, and a stop function that returns its
+// exit code.
+func startServe(t *testing.T, vars map[string]string, opts serveOptions) (string, *syncBuffer, func() int) {
+	t.Helper()
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	var logs syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan net.Addr, 1)
+	opts.listen, opts.ready = listenAnywhere, func(a net.Addr) { ready <- a }
+	code := make(chan int, 1)
+	go func() { code <- runServe(ctx, env(vars), &logs, opts) }()
+	select {
+	case addr := <-ready:
+		stopped := false
+		var exit int
+		stop := func() int {
+			if !stopped {
+				cancel()
+				exit, stopped = <-code, true
+			}
+			return exit
+		}
+		t.Cleanup(func() { stop() })
+		return "http://" + addr.String(), &logs, stop
+	case c := <-code:
+		cancel()
+		t.Fatalf("serve exited %d: %s", c, logs.String())
+	case <-time.After(30 * time.Second):
+		cancel()
+		t.Fatal("serve never listened")
+	}
+	return "", nil, nil
+}
+
+// jsonLines decodes the server's JSON log lines.
+func jsonLines(t *testing.T, logs string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(logs), "\n") {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line), raw)
+		out = append(out, line)
+	}
+	return out
+}
+
+// Every line logged for a request carries its id, including a database
+// error's line from internal/ops, so the two can be matched.
+func TestLogLinesCarryTheRequestID(t *testing.T) {
+	tdb := testdb.Fresh(t)
+	vars, token := serveEnv(t, tdb.AppURL)
+	base, logs, stop := startServe(t, vars, serveOptions{})
+
+	// A privilege gray_app should have, revoked in this database only: the
+	// next read of projects is a database error the server logs.
+	_, err := tdb.Owner.Exec(context.Background(), `REVOKE SELECT ON gray.projects FROM gray_app`)
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodGet, base+"/api/v1/projects", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	id := resp.Header.Get("X-Request-Id")
+	require.NotEmpty(t, id)
+	require.Equal(t, 0, stop())
+
+	var access, dbErr map[string]any
+	for _, line := range jsonLines(t, logs.String()) {
+		switch {
+		case line["msg"] == "http request" && line["path"] == "/api/v1/projects":
+			access = line
+		case line["msg"] == "ops: database error":
+			dbErr = line
+		}
+	}
+	require.NotNil(t, access, logs.String())
+	require.NotNil(t, dbErr, logs.String())
+	assert.Equal(t, id, access["request_id"])
+	assert.Equal(t, id, dbErr["request_id"], "the error line names the request")
+	assert.NotContains(t, logs.String(), token)
+}
+
+// SHUTDOWN_DELAY: unset is 5 s; a Go duration from 0 to 60 s; anything
+// else refuses the start, naming the variable.
+func TestShutdownDelayFromTheEnvironment(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 5 * time.Second, "0": 0, "0s": 0, "1500ms": 1500 * time.Millisecond,
+		" 10s ": 10 * time.Second, "60s": time.Minute} {
+		got, err := shutdownDelayFrom(env(map[string]string{"SHUTDOWN_DELAY": value}))
+		require.NoError(t, err, value)
+		assert.Equal(t, want, got, value)
+	}
+	for _, value := range []string{"5", "abc", "-1s", "61s", "1h"} {
+		_, err := shutdownDelayFrom(env(map[string]string{"SHUTDOWN_DELAY": value}))
+		require.Error(t, err, value)
+		assert.Contains(t, err.Error(), "SHUTDOWN_DELAY")
+	}
+
+	var out bytes.Buffer
+	vars, _ := serveEnv(t, "postgres://gray_app:pw@127.0.0.1:1/gray?sslmode=disable")
+	vars["SHUTDOWN_DELAY"] = "forever"
+	assert.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
+	assert.Contains(t, out.String(), "SHUTDOWN_DELAY")
+}
+
+// On shutdown the server first stops being ready, for the delay: health
+// answers 503 while live answers 200 and requests are still served; only
+// then does it stop accepting and drain.
+func TestShutdownStopsBeingReadyFirst(t *testing.T) {
+	tdb := testdb.Fresh(t)
+	cfg := serveConfig(t, tdb.AppURL)
+	const delay = 1500 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan net.Addr, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, quietLogger(), cfg, serveOptions{shutdownDelay: delay, ready: func(a net.Addr) { ready <- a }})
+	}()
+	var base string
+	select {
+	case a := <-ready:
+		base = "http://" + a.String()
+	case err := <-done:
+		t.Fatalf("serve stopped: %v", err)
+	}
+	status := func(p string) int {
+		resp, err := http.Get(base + p)
+		if err != nil {
+			return -1
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	require.Equal(t, http.StatusOK, status("/api/health"))
+
+	stopping := time.Now()
+	cancel()
+	require.Eventually(t, func() bool { return status("/api/health") == http.StatusServiceUnavailable },
+		500*time.Millisecond, 10*time.Millisecond, "health still said ready")
+	assert.Equal(t, http.StatusOK, status("/api/live"), "live while draining")
+	assert.Equal(t, http.StatusOK, status("/api/v1/config"), "still serving")
+
+	require.NoError(t, <-done)
+	assert.GreaterOrEqual(t, time.Since(stopping), delay, "the delay came before the drain")
+	assert.Equal(t, -1, status("/api/live"), "stopped")
 }

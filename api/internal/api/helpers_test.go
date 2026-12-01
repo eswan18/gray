@@ -215,6 +215,7 @@ var statusesOf = map[string][]int{
 	"NOT_FOUND":        {404},
 	"CONFLICT":         {409},
 	"BUSY":             {429},
+	"TIMEOUT":          {503},
 	"DATABASE_ERROR":   {500, 503},
 	"UNKNOWN_ERROR":    {500, 503},
 }

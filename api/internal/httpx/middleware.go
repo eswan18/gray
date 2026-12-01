@@ -71,11 +71,28 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 // flush for example.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// Logging writes one line per request when it ends: method, path, status,
-// duration and request id, at error level for a 5xx and info otherwise. It
-// never logs headers, cookies, the query string or a body: a query string
-// can carry a filter or an OAuth code. A request whose handler panicked
-// before responding is logged as the 500 Recover sends.
+// statusClientClosed is the status a request line records when the client
+// went away before anything was written: nginx's 499. Nothing is sent.
+const statusClientClosed = 499
+
+// maxLoggedPath is the most of a request's path a log line holds.
+const maxLoggedPath = 256
+
+// PathForLog is r's path as log lines show it: the decoded path only, never
+// the query string, cut to maxLoggedPath bytes at a rune boundary, since
+// anyone can send a path of tens of kilobytes.
+func PathForLog(r *http.Request) string {
+	return truncate(r.URL.Path, maxLoggedPath)
+}
+
+// Logging writes one line per request when it ends: method, path (as
+// PathForLog gives it), status, duration and request id; at error level
+// for a 5xx but 503, which says "not now", at warn level for a 503, and at
+// info level otherwise. It never logs headers, cookies, the query string
+// or a body: a query string can carry a filter or an OAuth code. A request
+// whose handler panicked before responding is logged as the 500 Recover
+// sends, and one whose client went away before anything was written as
+// 499.
 func Logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -84,18 +101,25 @@ func Logging(next http.Handler) http.Handler {
 		defer func() {
 			status := sw.status
 			if status == 0 {
-				status = http.StatusOK
-				if !returned {
+				switch {
+				case !returned:
 					status = http.StatusInternalServerError
+				case errors.Is(r.Context().Err(), context.Canceled):
+					status = statusClientClosed
+				default:
+					status = http.StatusOK
 				}
 			}
 			level := slog.LevelInfo
-			if status >= 500 {
+			switch {
+			case status == http.StatusServiceUnavailable:
+				level = slog.LevelWarn
+			case status >= 500:
 				level = slog.LevelError
 			}
 			slog.LogAttrs(r.Context(), level, "http request",
 				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
+				slog.String("path", PathForLog(r)),
 				slog.Int("status", status),
 				slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 				slog.String("request_id", requestIDOf(w, r)),
@@ -138,7 +162,7 @@ func Recover(next http.Handler) http.Handler {
 				attrs = append(attrs, "panic", truncate(v, maxPanicBytes))
 			}
 			attrs = append(attrs, "stack", string(debug.Stack()),
-				"method", r.Method, "path", r.URL.Path, "request_id", requestIDOf(w, r))
+				"method", r.Method, "path", PathForLog(r), "request_id", requestIDOf(w, r))
 			slog.ErrorContext(r.Context(), "httpx: panic in handler", attrs...)
 			if sw.status == 0 {
 				writeEnvelope(sw, Unknown())
@@ -248,4 +272,42 @@ func Deadline(d time.Duration) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// requestIDKeyName is the log attribute that carries a request's id.
+const requestIDKeyName = "request_id"
+
+// RequestIDHandler wraps h so that every record logged with a request's
+// context (the *Context forms of slog, which the server's packages use)
+// carries that request's id as request_id, unless the record already has
+// one. A record logged without one carries none. Wrap the server's handler
+// in it, so that a database error's line and the request's line share the
+// id.
+func RequestIDHandler(h slog.Handler) slog.Handler {
+	return requestIDHandler{h}
+}
+
+type requestIDHandler struct{ slog.Handler }
+
+func (h requestIDHandler) Handle(ctx context.Context, rec slog.Record) error {
+	if id := RequestIDFrom(ctx); id != "" {
+		has := false
+		rec.Attrs(func(a slog.Attr) bool {
+			has = a.Key == requestIDKeyName
+			return !has
+		})
+		if !has {
+			rec = rec.Clone()
+			rec.AddAttrs(slog.String(requestIDKeyName, id))
+		}
+	}
+	return h.Handler.Handle(ctx, rec)
+}
+
+func (h requestIDHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return requestIDHandler{h.Handler.WithAttrs(attrs)}
+}
+
+func (h requestIDHandler) WithGroup(name string) slog.Handler {
+	return requestIDHandler{h.Handler.WithGroup(name)}
 }

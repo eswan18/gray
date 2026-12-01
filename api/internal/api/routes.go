@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eswan18/gray/api/internal/auth"
@@ -32,7 +33,8 @@ type Access int
 
 const (
 	// Public routes need no caller. They are behind neither the cross-site
-	// check nor sign-in, and they are all GETs that change nothing.
+	// check nor sign-in, and they are all GETs that change nothing. Those
+	// under /api/v1 have its deadline; the two probes bound themselves.
 	Public Access = iota + 1
 	// SignIn routes are the browser's sign-in, auth.Routes: top-level
 	// navigations that set the session themselves, behind neither the
@@ -98,7 +100,8 @@ func Routes() []Route {
 // routeTable is the API of design section 7.2, with GET /api/v1/config
 // (public, for the CLI) and the sign-in routes of section 6.2.
 var routeTable = []Route{
-	{Method: "GET", Path: "/api/health", Access: Public, Op: "ping the database", handle: (*server).health},
+	{Method: "GET", Path: "/api/health", Access: Public, Op: "readiness: ping the database", handle: (*server).health},
+	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live},
 	{Method: "GET", Path: "/api/v1/config", Access: Public, Op: "public sign-in settings", handle: (*server).publicConfig},
 
 	{Method: "GET", Path: "/oauth/login", Access: SignIn, Op: "auth: start a browser sign-in"},
@@ -161,16 +164,31 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
+// Option changes how Handler builds the server.
+type Option func(*server)
+
+// Draining makes GET /api/health answer 503 at once while draining reports
+// true: the server is shutting down, and a load balancer should stop
+// sending it requests. GET /api/live still answers 200, so nothing restarts
+// it while it finishes.
+func Draining(draining func() bool) Option {
+	return func(s *server) { s.draining = draining }
+}
+
 // Handler is the whole server: every route of the table behind its access,
 // and around them all, from the outside in, the body cap (which must see
 // the server's own ResponseWriter), the security headers, panic recovery,
 // the request id and the request log. Every /api and /oauth response says
-// Cache-Control: no-store.
+// Cache-Control: no-store, and every /api/v1 request has a deadline of
+// apiTimeout, public ones included.
 //
 // a must be the process's one *auth.Auth: it holds sign-in's caches and
 // budgets. db answers GET /api/health.
-func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) http.Handler {
+func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Option) http.Handler {
 	s := newServer(o, a, db, cfg)
+	for _, opt := range opts {
+		opt(s)
+	}
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
 	signIn := http.NewServeMux()
 	a.Routes(signIn)
@@ -181,6 +199,9 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) http.Handle
 		switch route.Access {
 		case Public:
 			h = route.handle(s)
+			if strings.HasPrefix(route.Path, "/api/v1/") {
+				h = httpx.Deadline(apiTimeout)(h)
+			}
 		case SignIn:
 			h = httpx.Deadline(signInTimeout)(signIn)
 		case SignOut:

@@ -27,6 +27,11 @@ const (
 	// a reopen after the completion it would undo has been overtaken by an
 	// edit. Sending it again will not help.
 	CodeConflict = "CONFLICT"
+	// CodeTimeout is a request that ran out of time. No operation returns
+	// it: the HTTP layer answers it, 503, when a request's deadline passes
+	// during an operation, which then returns DATABASE_ERROR. It is here so
+	// that this list is every code of the envelope.
+	CodeTimeout = "TIMEOUT"
 )
 
 // Error is what an operation returns when it fails: a code, a message fit to

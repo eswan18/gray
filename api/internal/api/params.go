@@ -23,6 +23,8 @@ type server struct {
 	// public is GET /api/v1/config's answer, fixed at start-up.
 	public      wire.PublicConfig
 	healthCheck *healthCheck
+	// draining reports whether the server is shutting down; nil is never.
+	draining func() bool
 }
 
 func newServer(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) *server {

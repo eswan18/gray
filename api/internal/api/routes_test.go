@@ -29,7 +29,8 @@ type row struct {
 // TestTheRouteTableIsExactly; so does any change of a route's access or
 // scope. The CLI plan is written from this table.
 var wantRoutes = []row{
-	{"GET", "/api/health", api.Public, "", "ping the database"},
+	{"GET", "/api/health", api.Public, "", "readiness: ping the database"},
+	{"GET", "/api/live", api.Public, "", "liveness: answer without the database"},
 	{"GET", "/api/v1/config", api.Public, "", "public sign-in settings"},
 	{"GET", "/oauth/login", api.SignIn, "", "auth: start a browser sign-in"},
 	{"GET", "/oauth/callback", api.SignIn, "", "auth: finish a browser sign-in"},
@@ -70,7 +71,7 @@ var wantRoutes = []row{
 
 // The public routes, named one by one: anything else needs a caller, or is
 // sign-in or sign-out.
-var publicRoutes = []string{"GET /api/health", "GET /api/v1/config"}
+var publicRoutes = []string{"GET /api/health", "GET /api/live", "GET /api/v1/config"}
 
 func rowsOf(routes []api.Route) []row {
 	var out []row
@@ -308,13 +309,19 @@ func TestPublicConfig(t *testing.T) {
 }
 
 // GET /api/health answers without credentials, and says whether the
-// database answers.
+// database answers. It and /api/live take any query string, such as an
+// uptime checker's cache-buster.
 func TestHealth(t *testing.T) {
 	e := newEnv(t)
-	resp := e.anon().do(http.MethodGet, "/api/health", nil)
-	require.Equal(t, http.StatusOK, resp.Code)
-	assert.JSONEq(t, `{"status":"ok"}`, string(resp.Body))
-	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	for _, target := range []string{"/api/health", "/api/health?_=1700000000", "/api/health?a=1&a=2&b",
+		"/api/live", "/api/live?_=1", "/api/live?%zz"} {
+		resp := e.anon().do(http.MethodGet, target, nil)
+		require.Equal(t, http.StatusOK, resp.Code, "%s: %s", target, resp.Body)
+		assert.JSONEq(t, `{"status":"ok"}`, string(resp.Body))
+		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	}
+	// Every other route keeps the strict rule.
+	e.anon().do(http.MethodGet, "/api/v1/config?_=1", nil).requireError(t, http.StatusBadRequest, "VALIDATION_ERROR")
 }
 
 // The sign-in routes are outside sign-in: a request that would be refused

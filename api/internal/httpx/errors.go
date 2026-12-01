@@ -7,17 +7,21 @@
 // UNAUTHORIZED (401 with no caller, 403 with one), NOT_FOUND (404),
 // CONFLICT (409: the request cannot be done in the resource's present
 // state, and sending it again will not help), BUSY (429, with Retry-After:
-// try again in a moment), DATABASE_ERROR (500) and UNKNOWN_ERROR (500).
-// Sign-in's 503s use UNKNOWN_ERROR.
+// try again in a moment), TIMEOUT (503, with Retry-After: the request ran
+// out of time), DATABASE_ERROR (500) and UNKNOWN_ERROR (500). Sign-in's
+// 503s use UNKNOWN_ERROR.
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 )
 
 // The error codes.
@@ -33,7 +37,13 @@ const (
 	// CodeConflict is a request the resource's present state forbids; it
 	// is answered 409.
 	CodeConflict = "CONFLICT"
+	// CodeTimeout is a request that ran out of time before the server
+	// could answer it; it is answered 503 with Retry-After.
+	CodeTimeout = "TIMEOUT"
 )
+
+// retryAfterTimeout is the Retry-After, in seconds, of a TIMEOUT.
+const retryAfterTimeout = "1"
 
 // contentTypeJSON is the Content-Type of every JSON response.
 const contentTypeJSON = "application/json; charset=utf-8"
@@ -84,25 +94,88 @@ func Unknown() *Error {
 	return &Error{Status: http.StatusInternalServerError, Code: CodeUnknown, Message: "Something went wrong"}
 }
 
+// Timeout is a 503 TIMEOUT: the request ran out of time. WriteError sends
+// it, with Retry-After, in place of a server error for a request whose
+// deadline has passed.
+func Timeout() *Error {
+	return &Error{Status: http.StatusServiceUnavailable, Code: CodeTimeout,
+		Message: "The request took too long; try again in a moment"}
+}
+
 // WriteError writes err as the envelope. An *Error, found with errors.As,
 // is written as it is. Any other error becomes 500 UNKNOWN_ERROR with a
 // fixed message: the error itself is logged, with the request id, and never
 // sent to the client.
+//
+// The request's context decides two cases first:
+//
+//   - The client went away (context.Canceled): nothing is written, since
+//     nobody would read it, and the reason is logged at debug level. The
+//     request line then says 499.
+//   - The request's deadline passed (context.DeadlineExceeded) and err is
+//     a server error, which is how running out of time reaches here: the
+//     answer is 503 TIMEOUT with Retry-After instead, and a warning is
+//     logged at most once a second (timeoutLog). A 4xx answer found in
+//     time is kept.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	ctxErr := r.Context().Err()
+	if errors.Is(ctxErr, context.Canceled) {
+		slog.DebugContext(r.Context(), "httpx: the client went away; nothing written",
+			"method", r.Method, "path", PathForLog(r), "request_id", requestIDOf(w, r))
+		return
+	}
 	var e *Error
 	switch {
 	case !errors.As(err, &e):
-		slog.ErrorContext(r.Context(), "httpx: request failed", "error", err,
-			"method", r.Method, "path", r.URL.Path, "request_id", requestIDOf(w, r))
+		if !errors.Is(ctxErr, context.DeadlineExceeded) {
+			slog.ErrorContext(r.Context(), "httpx: request failed", "error", err,
+				"method", r.Method, "path", PathForLog(r), "request_id", requestIDOf(w, r))
+		}
 		e = Unknown()
 	case e.Status < 400 || e.Status > 599:
 		// Not an error status; writing it would send success, or panic.
 		slog.ErrorContext(r.Context(), "httpx: error has a status that is not an error status",
-			"status", e.Status, "code", e.Code, "method", r.Method, "path", r.URL.Path,
+			"status", e.Status, "code", e.Code, "method", r.Method, "path", PathForLog(r),
 			"request_id", requestIDOf(w, r))
 		e = Unknown()
 	}
+	if e.Status >= 500 && errors.Is(ctxErr, context.DeadlineExceeded) {
+		if held, ok := timeoutLog.allow(); ok {
+			slog.WarnContext(r.Context(), "httpx: a request ran out of time",
+				"method", r.Method, "path", PathForLog(r), "request_id", requestIDOf(w, r),
+				"held_back", held)
+		}
+		w.Header().Set("Retry-After", retryAfterTimeout)
+		e = Timeout()
+	}
 	writeEnvelope(w, e)
+}
+
+// timeoutLog holds back the warnings of requests that ran out of time to
+// one a second: a slow database makes every request do so at once.
+var timeoutLog = &logGate{now: time.Now}
+
+// logGate lets a log line through at most once a second, and counts the
+// lines it held back since the last one it let through.
+type logGate struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	last time.Time
+	held int
+}
+
+// allow reports whether a line may be logged now, and how many were held
+// back before it.
+func (g *logGate) allow() (held int, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	if !g.last.IsZero() && now.Sub(g.last) < time.Second {
+		g.held++
+		return 0, false
+	}
+	held, g.held, g.last = g.held, 0, now
+	return held, true
 }
 
 // MethodNotAllowed answers a known path called with the wrong method: 405
@@ -156,7 +229,7 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 			slog.Error("httpx: encode response", "error", err)
 		} else {
 			slog.ErrorContext(r.Context(), "httpx: encode response", "error", err,
-				"method", r.Method, "path", r.URL.Path, "request_id", requestIDOf(w, r))
+				"method", r.Method, "path", PathForLog(r), "request_id", requestIDOf(w, r))
 		}
 		writeEnvelope(w, Unknown())
 		return

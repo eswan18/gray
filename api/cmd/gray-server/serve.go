@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +20,7 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/filter/pgparse"
+	"github.com/eswan18/gray/api/internal/httpx"
 	"github.com/eswan18/gray/api/internal/migrate"
 	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/schemacheck"
@@ -30,6 +33,11 @@ const (
 	// drainTimeout is how long, on SIGTERM or SIGINT, the server waits for
 	// requests in flight before it closes their connections.
 	drainTimeout = 20 * time.Second
+	// defaultShutdownDelay and maxShutdownDelay bound SHUTDOWN_DELAY: how
+	// long the server keeps serving, while saying it is not ready, before
+	// it stops accepting connections.
+	defaultShutdownDelay = 5 * time.Second
+	maxShutdownDelay     = time.Minute
 )
 
 // The HTTP server's own limits. Every /api/v1 request also has a 10-second
@@ -46,8 +54,14 @@ const (
 	maxHeaderBytes = 64 << 10
 )
 
-// serveOptions are what a test may replace. The zero value is production's.
+// serveOptions are what a test may replace. Their zero value is
+// production's except shutdownDelay, which runServe sets from
+// SHUTDOWN_DELAY.
 type serveOptions struct {
+	// shutdownDelay is how long, once ctx ends, the server goes on serving
+	// with GET /api/health answering 503, so that a load balancer takes it
+	// out of rotation before it stops accepting connections.
+	shutdownDelay time.Duration
 	// listen opens the listener; nil is net.Listen.
 	listen func(network, address string) (net.Listener, error)
 	// ready, when set, is told the address once the server is listening.
@@ -63,14 +77,22 @@ type serveOptions struct {
 // logs JSON to stderr at its level, and serves until ctx ends. It returns
 // the exit code: 0 after a clean shutdown, 1 when the server refuses to
 // start or stops on an error.
+//
+// Besides internal/config's variables it reads SHUTDOWN_DELAY (see
+// shutdownDelayFrom), which only this command uses.
 func runServe(ctx context.Context, getenv func(string) string, stderr io.Writer, opts serveOptions) int {
 	cfg, err := config.Load(getenv)
+	if err == nil {
+		opts.shutdownDelay, err = shutdownDelayFrom(getenv)
+	}
 	if err != nil {
-		// config's errors name variables and never quote a secret.
+		// These errors name variables and never quote a secret.
 		slog.New(slog.NewJSONHandler(stderr, nil)).Error("refusing to start: the configuration is not valid", "error", err)
 		return 1
 	}
-	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}))
+	// Every line logged with a request's context carries its id, so that a
+	// database error's line can be matched with the request's own.
+	logger := slog.New(httpx.RequestIDHandler(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()})))
 	// The packages log through slog's default.
 	slog.SetDefault(logger)
 	if err := serve(ctx, logger, cfg, opts); err != nil {
@@ -78,6 +100,21 @@ func runServe(ctx context.Context, getenv func(string) string, stderr io.Writer,
 		return 1
 	}
 	return 0
+}
+
+// shutdownDelayFrom reads SHUTDOWN_DELAY: a Go duration such as 5s or
+// 1500ms, from 0 to a minute; unset is 5 s. The platform's grace period for
+// stopping the process must exceed it plus the 20-second drain.
+func shutdownDelayFrom(getenv func(string) string) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv("SHUTDOWN_DELAY"))
+	if raw == "" {
+		return defaultShutdownDelay, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 || d > maxShutdownDelay {
+		return 0, fmt.Errorf("config: SHUTDOWN_DELAY %q must be a duration from 0s to %s, such as 5s", raw, maxShutdownDelay)
+	}
+	return d, nil
 }
 
 // serve starts the server and runs it until ctx ends (design section 5.3).
@@ -92,7 +129,9 @@ func runServe(ctx context.Context, getenv func(string) string, stderr io.Writer,
 //     any problem, logging every one;
 //  5. listens on HOST:PORT.
 //
-// It never applies a migration. When ctx ends it stops accepting
+// It never applies a migration. When ctx ends it first goes on serving for
+// opts.shutdownDelay with GET /api/health answering 503 (GET /api/live
+// still 200), so that it is taken out of rotation; then it stops accepting
 // connections, waits up to drainTimeout for requests in flight, and closes
 // the pool. A refusal returns an error and listens on nothing.
 func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts serveOptions) error {
@@ -118,7 +157,8 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 		return err
 	}
 
-	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), pool, cfg)
+	var draining atomic.Bool
+	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), pool, cfg, api.Draining(draining.Load))
 	listen := opts.listen
 	if listen == nil {
 		listen = net.Listen
@@ -139,6 +179,11 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 	case err := <-served:
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
+	}
+	draining.Store(true)
+	if opts.shutdownDelay > 0 {
+		logger.Info("shutting down: no longer ready; still serving", "delay", opts.shutdownDelay)
+		time.Sleep(opts.shutdownDelay)
 	}
 	logger.Info("shutting down: draining requests in flight", "timeout", drainTimeout)
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
