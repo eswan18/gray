@@ -27,12 +27,24 @@ const MaxFilterMatches = 50_000
 // The statements that run a filter, in order, inside a savepoint. The
 // statement timeout bounds the filter, CURRENT_DATE and now()::date mean the
 // user's day, every unqualified function, operator and type name means
-// pg_catalog's, and the filter runs as gray_filter. Each is transaction-local,
-// and rolling back to the savepoint undoes all four together.
+// pg_catalog's, JIT compilation is off, and the filter runs as gray_filter.
+// Each is transaction-local, and rolling back to the savepoint undoes all
+// five together.
+//
+// JIT is off because Postgres compiles a plan whose estimated cost is over
+// jit_above_cost before it reads the first row, and nothing interrupts the
+// compiler: the statement timeout is checked only once it returns. A user
+// with enough tasks takes any filter over that cost, and compiling takes
+// time in proportion to the expression, which the view multiplies: each
+// reference to is_overdue is 59 nodes. Review measured 10.6 to 18.5 s for
+// a filter of under 2,000 bytes naming it 160 times, against 0.13 s with
+// JIT off. Filters run over one user's tasks and lose nothing by it. It is
+// set before the role, as a setting of the server's.
 const (
 	filterTimeoutSQL    = `SET LOCAL statement_timeout = '2s'`
 	filterTimezoneSQL   = `SELECT set_config('TimeZone', $1, true)`
 	filterSearchPathSQL = `SET LOCAL search_path = pg_catalog, pg_temp`
+	filterJITSQL        = `SET LOCAL jit = off`
 	filterRoleSQL       = `SET LOCAL ROLE gray_filter`
 )
 
@@ -105,7 +117,6 @@ var (
 		"22003": "a number is out of range",
 		"22012": "division by zero",
 		"22015": "an interval is out of range",
-		"2201B": "a regular expression is not valid",
 		"22023": "a function was given a value it does not accept",
 		"22011": "a substring position or length is not valid",
 		"22021": "a value contains a character that is not valid",
@@ -145,10 +156,10 @@ const filterQueryTimeout = 3 * time.Second
 // 9.3). timezone is the user's, an IANA name read from the database.
 //
 // It opens a savepoint; in it sets a 2-second statement timeout, the time
-// zone, a search path of pg_catalog and pg_temp, and the role gray_filter;
-// runs the filter; and always rolls back to the savepoint, whether the
-// filter succeeded or failed. That undoes the four settings together and
-// leaves tx usable after a failed filter. If the rollback itself fails, the
+// zone, a search path of pg_catalog and pg_temp, JIT off, and the role
+// gray_filter (setUpFilter); runs the filter; and always rolls back to the
+// savepoint, whether the filter succeeded or failed. That undoes the five
+// settings together and leaves tx usable after a failed filter. If the rollback itself fails, the
 // error says so and tx must not be used again: the caller's callback must
 // return the error, so that db.WithUser rolls the transaction back.
 //
@@ -188,19 +199,9 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 		}
 	}()
 
-	if _, err := sp.Exec(ctx, filterTimeoutSQL); err != nil {
-		return nil, wrap("set the filter's timeout", err)
+	if err := setUpFilter(ctx, sp, timezone); err != nil {
+		return nil, err
 	}
-	if _, err := sp.Exec(ctx, filterTimezoneSQL, timezone); err != nil {
-		return nil, wrap("set the filter's time zone", err)
-	}
-	if _, err := sp.Exec(ctx, filterSearchPathSQL); err != nil {
-		return nil, wrap("set the filter's search path", err)
-	}
-	if _, err := sp.Exec(ctx, filterRoleSQL); err != nil {
-		return nil, wrap("set the filter's role", err)
-	}
-
 	rows, err := queryFilter(ctx, sp, expr)
 	if err != nil {
 		return nil, filterError(reqCtx, ctx, err)
@@ -221,6 +222,28 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 		return nil, filterError(reqCtx, ctx, err)
 	}
 	return ids, nil
+}
+
+// setUpFilter runs the statements before a filter, in order, in sp, the
+// filter's savepoint. The tests run a filter's EXPLAIN after it, so that
+// they see the plan the filter gets.
+func setUpFilter(ctx context.Context, sp pgx.Tx, timezone string) error {
+	if _, err := sp.Exec(ctx, filterTimeoutSQL); err != nil {
+		return wrap("set the filter's timeout", err)
+	}
+	if _, err := sp.Exec(ctx, filterTimezoneSQL, timezone); err != nil {
+		return wrap("set the filter's time zone", err)
+	}
+	if _, err := sp.Exec(ctx, filterSearchPathSQL); err != nil {
+		return wrap("set the filter's search path", err)
+	}
+	if _, err := sp.Exec(ctx, filterJITSQL); err != nil {
+		return wrap("turn off JIT for the filter", err)
+	}
+	if _, err := sp.Exec(ctx, filterRoleSQL); err != nil {
+		return wrap("set the filter's role", err)
+	}
+	return nil
 }
 
 // queryFilter runs the filter query for expr. It is the one function that

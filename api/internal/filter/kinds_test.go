@@ -247,7 +247,7 @@ func TestFunctionFormsAreComplete(t *testing.T) {
 func TestExpandedSize(t *testing.T) {
 	size := func(t *testing.T, expr string) int {
 		t.Helper()
-		n, err := expandedSize(parsed(t, expr))
+		n, err := expandedSize(parsed(t, expr), func(*pgparse.Node) int { return 1 }, copiesOf, maxExpandedNodes)
 		require.NoError(t, err)
 		return n
 	}
@@ -276,6 +276,52 @@ func TestExpandedSize(t *testing.T) {
 	assert.Greater(t, size(t, review(`description LIKE '%b'`, 6, 8)), maxExpandedNodes)
 	// The count stops just past the budget, so it cannot overflow.
 	assert.Equal(t, maxExpandedNodes+1, size(t, review(`priority = 1`, 12, 4)))
+}
+
+// The same walk, weighted, counts the plan and the labels: each column at
+// its weight, times the copies Postgres may make of it.
+func TestWeightedSize(t *testing.T) {
+	weighed := func(t *testing.T, expr string, weight func(*pgparse.Node) int, limit int) int {
+		t.Helper()
+		n, err := expandedSize(parsed(t, expr), weight, planCopiesOf, limit)
+		require.NoError(t, err)
+		return n
+	}
+	plan := func(expr string) int { return weighed(t, expr, planWeight, maxPlanNodes) }
+	// A_Expr, its name, ColumnRef at 59 and its name, A_Const.
+	assert.Equal(t, 63, plan(`is_overdue = true`))
+	assert.Equal(t, 5, plan(`priority = 1`))
+	// BETWEEN's left side twice: 2 × (59 + 1) + the A_Expr, its name, its
+	// list and two bounds.
+	assert.Equal(t, 125, plan(`is_overdue BETWEEN false AND true`))
+	// GREATEST of k: 1 + k × 60, twice.
+	assert.Equal(t, 2*(1+160*60)+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 159)+`is_overdue) BETWEEN false AND true`))
+	// Counted once per item of an IN that may not be one = ANY, and
+	// stopped just past the budget; once for one that is.
+	assert.Equal(t, maxPlanNodes+1, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (1, 2, 3, 4, 5)`))
+	assert.Equal(t, 9001+3+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (true, false, true, false, true)`))
+	// A simple CASE's test is planned once.
+	assert.Equal(t, 63+4, plan(`CASE is_overdue WHEN true THEN 1 WHEN false THEN 2 END`))
+
+	labels := func(expr string) int { return weighed(t, expr, labelsWeight, MaxLabelsRefs) }
+	assert.Equal(t, 0, labels(`priority = 1`))
+	assert.Equal(t, 2, labels(`labels[1] = 'a' OR 'b' = ANY(labels)`))
+	assert.Equal(t, 2, labels(`labels[1] BETWEEN 'a' AND 'b'`))
+	assert.Equal(t, 1, labels(`labels[1] IN ('a', 'b', 'c')`))
+	assert.Equal(t, 3, labels(`labels[1] IN ('a', 'b', 1)`))
+	assert.Equal(t, MaxLabelsRefs+1, labels(`labels[1] IN (`+strings.Repeat(`1, `, 20)+`1)`))
+
+	// Every column has a weight of at least 1, and only columns have
+	// weights.
+	for _, c := range Columns {
+		assert.GreaterOrEqual(t, ColumnWeight(c), 1, c)
+		assert.NotEmpty(t, ColumnType(c), c)
+	}
+	for c := range columnWeights {
+		assert.True(t, columns[c], c)
+	}
+	assert.Zero(t, ColumnWeight("nope"))
+	assert.Empty(t, ColumnType("nope"))
 }
 
 // Without the rule about arrays in IN, the budget alone refuses the

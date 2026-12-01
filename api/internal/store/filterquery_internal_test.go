@@ -31,7 +31,9 @@ func TestFilterErrorTable(t *testing.T) {
 		{"22003", "a number is out of range"},
 		{"22012", "division by zero"},
 		{"22015", "an interval is out of range"},
-		{"2201B", "a regular expression is not valid"},
+		// Filters have no regular expressions, so an invalid one is no
+		// longer listed; it would still be the filter's, as class 22.
+		{"2201B", "the filter failed while running"},
 		{"22023", "a function was given a value it does not accept"},
 		{"22011", "a substring position or length is not valid"},
 		{"22021", "a value contains a character that is not valid"},

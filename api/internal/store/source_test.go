@@ -605,3 +605,86 @@ func declaredIn(fn *ast.FuncDecl, name string) bool {
 	})
 	return found
 }
+
+// TestFilterSequence pins the statements that run a filter: setUpFilter
+// runs exactly the five settings, in order, each a constant with the
+// expected text, and TaskIDsMatching opens the savepoint, sets up the
+// filter in it, and runs the filter in it, in that order. JIT goes off
+// before the role changes, inside the savepoint, so that rolling back the
+// savepoint restores it with the rest.
+func TestFilterSequence(t *testing.T) {
+	assert.Equal(t, `SET LOCAL statement_timeout = '2s'`, filterTimeoutSQL)
+	assert.Equal(t, `SELECT set_config('TimeZone', $1, true)`, filterTimezoneSQL)
+	assert.Equal(t, `SET LOCAL search_path = pg_catalog, pg_temp`, filterSearchPathSQL)
+	assert.Equal(t, `SET LOCAL jit = off`, filterJITSQL)
+	assert.Equal(t, `SET LOCAL ROLE gray_filter`, filterRoleSQL)
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "filterquery.go", nil, 0)
+	require.NoError(t, err)
+	funcs := map[string]*ast.FuncDecl{}
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			funcs[fd.Name.Name] = fd
+		}
+	}
+	// calls lists, in source order, the calls in fn's body: the method or
+	// function name, and its arguments printed as identifiers where they
+	// are.
+	type call struct {
+		name string
+		args []string
+	}
+	calls := func(fn *ast.FuncDecl) []call {
+		var out []call
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			ce, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			c := call{}
+			switch fun := ce.Fun.(type) {
+			case *ast.Ident:
+				c.name = fun.Name
+			case *ast.SelectorExpr:
+				c.name = fun.Sel.Name
+			}
+			for _, a := range ce.Args {
+				if id, ok := a.(*ast.Ident); ok {
+					c.args = append(c.args, id.Name)
+				} else {
+					c.args = append(c.args, "")
+				}
+			}
+			out = append(out, c)
+			return true
+		})
+		return out
+	}
+
+	setUp := funcs["setUpFilter"]
+	require.NotNil(t, setUp)
+	var execs []string
+	for _, c := range calls(setUp) {
+		if c.name == "Exec" {
+			require.GreaterOrEqual(t, len(c.args), 2)
+			execs = append(execs, c.args[1])
+		}
+	}
+	assert.Equal(t, []string{"filterTimeoutSQL", "filterTimezoneSQL", "filterSearchPathSQL", "filterJITSQL", "filterRoleSQL"}, execs)
+
+	run := funcs["TaskIDsMatching"]
+	require.NotNil(t, run)
+	var order []string
+	for _, c := range calls(run) {
+		switch c.name {
+		case "Begin", "setUpFilter", "queryFilter":
+			order = append(order, c.name)
+			if c.name != "Begin" {
+				require.GreaterOrEqual(t, len(c.args), 2)
+				assert.Equal(t, "sp", c.args[1], "%s runs in the filter's savepoint", c.name)
+			}
+		}
+	}
+	assert.Equal(t, []string{"Begin", "setUpFilter", "queryFilter"}, order)
+}

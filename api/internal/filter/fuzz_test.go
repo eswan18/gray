@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/filter"
+	"github.com/eswan18/gray/api/internal/filter/filtertest"
 	"github.com/eswan18/gray/api/internal/filter/pgparse"
 )
 
@@ -25,32 +26,34 @@ func FuzzParse(f *testing.F) {
 		f.Add(s)
 	}
 	for _, r := range rejected {
-		f.Add(r.input)
+		f.Add(r.Input)
 	}
 	for _, r := range longNames {
-		f.Add(r.input)
+		f.Add(r.Input)
 	}
 	for _, p := range positions {
 		f.Add(p.input)
 	}
 	for _, attack := range []string{
-		reviewAttack("LIKE", "IN", "'1h'::interval"),
-		reviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
-		reviewAttack("LIKE", "IN", "'09:00'"),
-		caseChain(39) + ` LIKE 'x'`,
-		`CASE WHEN ` + caseChain(39) + ` ILIKE '%p%' THEN 1 ELSE 1 END BETWEEN 0 AND 2`,
+		filtertest.ReviewAttack("LIKE", "IN", "'1h'::interval"),
+		filtertest.ReviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
+		filtertest.ReviewAttack("LIKE", "IN", "'09:00'"),
+		filtertest.CaseChain(39) + ` LIKE 'x'`,
+		`CASE WHEN ` + filtertest.CaseChain(39) + ` ILIKE '%p%' THEN 1 ELSE 1 END BETWEEN 0 AND 2`,
 		`priority IN (upper('1')::int4, 2)`,
 		`due_time IN (interval '1 hour', interval '2 hours')`,
 		`labels @> '{a}'`,
-		nestedArrayIn(`priority = 1`, 12, 4),
-		nestedArrayIn(`description LIKE '%b'`, 6, 8),
-		nestedSimpleCase(3, 8) + ` = 1`,
-		`(` + nestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`,
-		nestedScalarIn(6, 8),
+		filtertest.NestedArrayIn(`priority = 1`, 12, 4),
+		filtertest.NestedArrayIn(`description LIKE '%b'`, 6, 8),
+		filtertest.NestedSimpleCase(3, 8) + ` = 1`,
+		`(` + filtertest.NestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`,
+		filtertest.NestedScalarIn(6, 8),
 		`priority < 1e131071`,
 		`'1e131071' * 2 > 0`,
 		`(labels::text || labels::text) LIKE '%a%'`,
 		`NULLIF('{a,b}', labels) || NULLIF('{c}', labels) = ''`,
+		filtertest.JITAttack(160),
+		filtertest.JITAttack(165),
 	} {
 		f.Add(attack)
 	}
@@ -104,6 +107,12 @@ func FuzzParse(f *testing.F) {
 // written apart from the package's own, so that a mistake in the
 // package's walker is not mirrored here. It returns what it finds wrong,
 // or "".
+//
+// It sees only the tree. It cannot see what the database does with it
+// before the first row: planning, the view's expansion of each computed
+// column, or JIT compilation, which took seconds for filters it passes
+// until the server turned JIT off. Those are checked against a database,
+// in internal/store (filterquery_db_test.go).
 func independentCheck(sql string) string {
 	tree, err := pgparse.ParseWhere(sql)
 	if err != nil {
@@ -264,7 +273,7 @@ func checkAExpr(n *pgparse.Node) string {
 	}
 	l, r := a.GetLexpr(), a.GetRexpr()
 	switch op {
-	case "+", "-", "*", "/", "%", "||", "~~", "~~*", "!~~", "!~~*", "~", "~*", "!~", "!~*":
+	case "+", "-", "*", "/", "%", "||", "~~", "~~*", "!~~", "!~~*":
 		if arrayValued(l) || arrayValued(r) {
 			return "an array operand of " + op
 		}
@@ -302,7 +311,7 @@ func checkAExpr(n *pgparse.Node) string {
 		return "an A_Expr of kind " + kind
 	}
 	switch op {
-	case "~~", "~~*", "!~~", "!~~*", "~", "~*", "!~", "!~*":
+	case "~~", "~~*", "!~~", "!~~*":
 		if !stringConstant(r, 128) {
 			return "a pattern that is not a short string constant"
 		}
@@ -340,10 +349,10 @@ func checkCallArgs(name string, args []*pgparse.Node) string {
 		}
 	case "substring":
 		switch {
-		case len(args) == 2 && (integer(args[1]) || stringConstant(args[1], 128)):
+		case len(args) == 2 && integer(args[1]):
 		case len(args) == 3 && integer(args[1]) && integer(args[2]):
 		default:
-			return "substring with a computed pattern or the SIMILAR form"
+			return "substring with a pattern, a regular expression"
 		}
 	case "lower", "upper", "length", "char_length", "abs", "ceil", "floor":
 		if len(args) != 1 {
@@ -564,9 +573,11 @@ func evaluatedSize(n *pgparse.Node) int {
 // evaluating sql for one task, computed apart from the package's model,
 // in floating point and with rounder figures of its own: case mapping at
 // 6 a byte and 3× as long; LIKE at 1 + m/7 for a pattern of m bytes;
-// ILIKE at 6 + 3 × that; a regular expression at 2; strpos at 1 + m/12;
-// IN's left side once per item unless every item is an untyped string or
-// NULL; BETWEEN's twice; and every result's bytes once more.
+// ILIKE at 6 + 3 × that; strpos at 1 + m/12; ordering (<, <=, >, >=,
+// BETWEEN, GREATEST, LEAST, and with ANY or ALL) at 6 a byte, whatever
+// the type; IN's left side once per item unless every item is an untyped
+// string or NULL; BETWEEN's twice; and every result's bytes once more. Like
+// independentCheck, it cannot see planning or JIT.
 func roughWork(sql string) float64 {
 	tree, err := pgparse.ParseWhere(sql)
 	if err != nil {
@@ -644,14 +655,18 @@ func rough(n *pgparse.Node) (size, work float64) {
 			return 128, copies*lw + iw + float64(len(items))*ls + is + 129
 		case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
 			bs, bw := sum(a.GetRexpr().GetList().GetItems())
-			return 128, 2*lw + bw + 2*ls + bs + 129
+			return 128, 2*lw + bw + 6*(2*ls+bs) + 129
 		case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
 			rs, rw := rough(a.GetRexpr())
 			count, element := 50.0, 400.0
 			if !labelsColumn(a.GetRexpr()) {
 				count, element = rs, rs
 			}
-			return 128, lw + rw + count*(ls+element) + 129
+			factor := 1.0
+			if ordering[op] {
+				factor = 6
+			}
+			return 128, lw + rw + factor*count*(ls+element) + 129
 		}
 		rs, rw := rough(a.GetRexpr())
 		work := lw + rw
@@ -668,8 +683,8 @@ func rough(n *pgparse.Node) (size, work float64) {
 			return 128, work + ls*(1+constLen(a.GetRexpr())/7) + rs + 129
 		case "~~*", "!~~*":
 			return 128, work + ls*(6+3*(1+constLen(a.GetRexpr())/7)) + rs + 129
-		case "~", "~*", "!~", "!~*":
-			return 128, work + 2*(ls+rs) + 129
+		case "<", "<=", ">", ">=":
+			return 128, work + 6*(ls+rs) + 129
 		case "@>", "<@", "&&":
 			lc, rc := ls, rs
 			if labelsColumn(a.GetLexpr()) {
@@ -710,9 +725,6 @@ func rough(n *pgparse.Node) (size, work float64) {
 		case "strpos", "position":
 			return 128, works + first*(1+last/12) + sizes + 129
 		case "substring":
-			if len(args) == 2 && args[1].GetAConst().GetSval() != nil {
-				return first, works + 2*sizes + first + 1
-			}
 			return first, works + sizes + first + 1
 		case "btrim", "ltrim", "rtrim", "substr", "left", "right", "abs", "ceil", "floor":
 			return math.Max(first, 128), works + 2*sizes + first + 129
@@ -740,11 +752,14 @@ func rough(n *pgparse.Node) (size, work float64) {
 		if n.GetMinMaxExpr() != nil {
 			args = n.GetMinMaxExpr().GetArgs()
 		}
-		size, work := 128.0, 0.0
+		size, work, factor := 128.0, 0.0, 1.0
+		if n.GetMinMaxExpr() != nil {
+			factor = 6
+		}
 		for _, a := range args {
 			s, w := rough(a)
 			size = math.Max(size, s)
-			work += w + s
+			work += w + factor*s
 		}
 		return size, work + size + 1
 	case n.GetAArrayExpr() != nil:
@@ -765,6 +780,9 @@ func rough(n *pgparse.Node) (size, work float64) {
 	}
 	return 128, 129
 }
+
+// ordering are the comparisons that may call the collation's strcoll.
+var ordering = map[string]bool{"<": true, "<=": true, ">": true, ">=": true}
 
 func hasNode(n *pgparse.Node, match func(*pgparse.Node) bool) bool {
 	found := false
@@ -798,6 +816,7 @@ var forbiddenFragments = []string{
 	"regclass", "regproc", "regtype", "oid", "version", "inet_", "random",
 	"uuid", "file", "repeat", "lpad", "rpad", "replace", "generate_series",
 	"privilege", "pg_get", "timezone", "user", "role", "schema",
+	"regex", "similar",
 }
 
 var safeFunctions = map[string]bool{
@@ -828,7 +847,6 @@ var safeOperators = map[string]bool{
 	"=": true, "<>": true, "<": true, "<=": true, ">": true, ">=": true,
 	"+": true, "-": true, "*": true, "/": true, "%": true, "||": true,
 	"~~": true, "~~*": true, "!~~": true, "!~~*": true,
-	"~": true, "~*": true, "!~": true, "!~*": true,
 	"@>": true, "<@": true, "&&": true,
 	"BETWEEN": true, "NOT BETWEEN": true,
 }
@@ -843,8 +861,8 @@ func TestRoughWork(t *testing.T) {
 		assert.LessOrEqual(t, roughWork(e.SQL()), float64(2*filter.MaxRowWork), input)
 	}
 	for _, attack := range []string{
-		reviewAttack("LIKE", "IN", "'09:00'"),
-		caseChain(39) + ` LIKE 'x'`,
+		filtertest.ReviewAttack("LIKE", "IN", "'09:00'"),
+		filtertest.CaseChain(39) + ` LIKE 'x'`,
 		`upper(upper(upper(description))) = 'x'`,
 		strings.Repeat(`upper(description) ILIKE '%x%' OR `, 3) + `true`,
 	} {
@@ -878,7 +896,13 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`to_char(created_at, '` + strings.Repeat("Y", 65) + `') = ''`,
 		`btrim(description, title) = ''`,
 		`title LIKE description`,
+		// No regular expression, in any form.
 		`description ~ title`,
+		`title ~ 'x'`,
+		`title !~* 'x'`,
+		`substring(title, 'x') = ''`,
+		`substring(title FROM 'x' FOR '#') = ''`,
+		`regexp_like(title, 'x')`,
 		`title LIKE '` + strings.Repeat("a", 257) + `'`,
 		`'x' LIKE ANY(labels)`,
 		`priority + ANY(ARRAY[1]) = 1`,
@@ -901,11 +925,11 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`description || description || description || description || description = ''`,
 		strings.Repeat(`title = 'x' OR `, 8) + `title = 'x'`,
 		// The cost rules of fix round 2.
-		nestedArrayIn(`priority = 1`, 1, 4),
-		nestedArrayIn(`priority = 1`, 12, 4),
-		nestedSimpleCase(3, 8) + ` = 1`,
-		`(` + nestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`,
-		nestedScalarIn(6, 8),
+		filtertest.NestedArrayIn(`priority = 1`, 1, 4),
+		filtertest.NestedArrayIn(`priority = 1`, 12, 4),
+		filtertest.NestedSimpleCase(3, 8) + ` = 1`,
+		`(` + filtertest.NestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`,
+		filtertest.NestedScalarIn(6, 8),
 		`labels IN ('{a}', '{b}')`,
 		`title IN (ARRAY['a'], ARRAY['b'])`,
 		`priority < 1e5`,

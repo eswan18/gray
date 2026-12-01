@@ -222,7 +222,7 @@ func TestListFilterErrors(t *testing.T) {
 		{"nope = 1", `column "nope" does not exist`},
 		{"1/0 = 1", "division by zero"},
 		{"due_date = 'not a date'", "could not be read as a date"},
-		{"title ~ '('", "regular expression is not valid"},
+		{"title ~ '('", "regular expressions are not supported"},
 		{"lower(priority) = 'x'", "function or operator does not exist for these types"},
 		{"due_time + 1 = due_time", "function or operator does not exist for these types"},
 		{"CASE WHEN true THEN 1 ELSE CURRENT_DATE END IS NULL", "types of the values do not match"},

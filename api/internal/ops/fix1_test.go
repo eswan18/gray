@@ -71,7 +71,7 @@ func TestFilterRunMistakesAreValidationErrors(t *testing.T) {
 		"priority::boolean":      "a value cannot be cast to that type",
 		"date_trunc('week', make_interval(0,0,0,1)) IS NULL": "the filter uses something the database does not support there",
 		"1/0 = 1":                 "division by zero",
-		"title ~ '('":             "a regular expression is not valid",
+		"make_date(0,1,1)<now()":  "a date or time is out of range",
 		"due_date = 'not a date'": "a value could not be read as a date, time or interval",
 		"title::integer = 1":      "a value could not be converted to the type it is cast or compared to",
 		"lower(priority) = 'x'":   "a function or operator does not exist for these types; add a cast",

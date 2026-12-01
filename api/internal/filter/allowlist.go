@@ -19,10 +19,10 @@ package filter
 //
 // The unit that cannot be interrupted is a row's whole expression, not one
 // call: Postgres checks for the statement timeout between rows, and inside
-// a row's WHERE expression only in a few functions (a regular expression
-// can be cancelled while it runs; LIKE, a text search, case mapping and the
-// rest cannot), and it frees what a row's expression allocates only when
-// the row is done. So Parse bounds, from the tree alone, the bytes every
+// a row's WHERE expression only where it runs a plan of its own (the scan
+// of a task's labels), not inside LIKE, a text search, case mapping or any
+// other function listed here, and it frees what a row's expression
+// allocates only when the row is done. So Parse bounds, from the tree alone, the bytes every
 // expression can produce and the work of evaluating a row's whole
 // expression, and refuses a filter whose work is over MaxRowWork (see "The
 // cost model" below). The bound rests on the server's limits on what a
@@ -40,7 +40,10 @@ const (
 	// are how many times a filter may name the columns description (up to
 	// 20,000 characters), title (up to 500), labels (up to 50 labels of up
 	// to 100 characters each) and project (up to 100). They are a second,
-	// simpler line; the cost model is what the bound rests on.
+	// simpler line; the cost model is what the bound rests on. Labels is
+	// also counted as the plan copies it (planCopiesOf), since each copy is
+	// a subquery of its own, planned and started for the statement: eight
+	// planned in under 0.5 ms on the reference machine.
 	MaxDescriptionRefs = 4
 	MaxTitleRefs       = 8
 	MaxLabelsRefs      = 8
@@ -50,6 +53,11 @@ const (
 	// its nodes, with each operand that Postgres copies (operandCopies)
 	// counted once for each copy.
 	maxExpandedNodes = 2000
+	// maxPlanNodes bounds the same tree with each column counted at its
+	// columnWeights, the nodes the view puts in the plan for it: what
+	// Postgres plans and prepares before it reads a row, which no statement
+	// timeout interrupts quickly. See columnWeights.
+	maxPlanNodes = 40_000
 
 	// maxNumberChars bounds a number written in a filter, after its sign;
 	// a number may not have an exponent. numeric_in reads "1e131071" as a
@@ -61,8 +69,8 @@ const (
 	// maxTrimBytes bounds the characters btrim, ltrim and rtrim remove,
 	// which they compare with every character of the string.
 	maxTrimBytes = 16
-	// maxPatternBytes bounds a LIKE or regular-expression pattern and the
-	// text position and strpos look for. Matching m bytes against n costs
+	// maxPatternBytes bounds a LIKE or ILIKE pattern and the text position
+	// and strpos look for. Matching m bytes against n costs
 	// up to n times m (see likePatternCentinanos), which the cost model
 	// charges; the bound keeps a single pattern from dominating it.
 	maxPatternBytes = 128
@@ -263,23 +271,40 @@ var binaryOperators = map[string]operands{
 	// Concatenation of text: linear, and exactly as long as its operands.
 	// Not of arrays.
 	"||": scalarOperands,
-	// LIKE, ILIKE and their negations, as the parser names them, and the
-	// regular-expression matches. The pattern is a constant of at most
-	// maxPatternBytes, so matching costs at most that many times the
-	// length of the text, and the cost model charges that (likeCentinanos,
-	// regexFactor) against the row's budget: Postgres cannot interrupt LIKE
-	// (like_match.c), though it can cancel a regular expression while it
-	// compiles or runs. They return a boolean.
+	// LIKE, ILIKE and their negations, as the parser names them. The
+	// pattern is a constant of at most maxPatternBytes, so matching costs
+	// at most that many times the length of the text, and the cost model
+	// charges that (likeCentinanos) against the row's budget: Postgres
+	// cannot interrupt LIKE (like_match.c). They return a boolean. Not the
+	// regular-expression matches (regexOperators).
 	"~~": patternOperand, "~~*": patternOperand, "!~~": patternOperand,
 	"!~~*": patternOperand,
-	"~":    patternOperand, "~*": patternOperand, "!~": patternOperand,
-	"!~*": patternOperand,
 	// Contains, is contained by, overlaps. Each costs the product of the
 	// arrays' lengths: one array is a constant from the filter's text and
 	// the other the labels, at most 50, or another constant. They return a
 	// boolean.
 	"@>": arrayOperands, "<@": arrayOperands, "&&": arrayOperands,
 }
+
+// regexRefusal is the message for a regular expression in any form: the
+// operators ~, ~*, !~ and !~*, SIMILAR TO, SUBSTRING with a pattern, and
+// the regexp functions. A regular expression's time is not linear in its
+// text for every pattern, so no constant bound on the pattern bounds it,
+// and review measured them hundreds of times over what the cost model
+// charged; LIKE and ILIKE cover what a filter needs.
+const regexRefusal = "regular expressions are not supported; use LIKE or ILIKE"
+
+// regexOperators are the regular-expression matches, refused with
+// regexRefusal however they are used.
+var regexOperators = setOf("~", "~*", "!~", "!~*")
+
+// regexFunctions are the functions that match a regular expression,
+// refused with regexRefusal rather than as any other function not listed.
+var regexFunctions = setOf("regexp_count", "regexp_instr", "regexp_like",
+	"regexp_match", "regexp_matches", "regexp_replace", "regexp_split_to_array",
+	"regexp_split_to_table", "regexp_substr", "textregexeq", "textregexne",
+	"texticregexeq", "texticregexne", "textregexsubstr", "similar_escape",
+	"similar_to_escape")
 
 // prefixOperators may stand before one operand, which is not an array:
 // unary plus and minus, linear and the size of the operand.
@@ -289,8 +314,7 @@ var prefixOperators = setOf("+", "-")
 // 'a' = ANY(labels). Each compares its left operand, which is not an
 // array, with every element of the array once, and the array must be the
 // labels (at most 50) or a constant array, so the cost is linear in both.
-// Not the LIKE and regular-expression operators, which would use each
-// label as a pattern.
+// Not the LIKE operators, which would use each label as a pattern.
 var quantifiedOperators = setOf("=", "<>", "<", "<=", ">", ">=")
 
 // aExprKindOperators are the kinds of A_Expr written with SQL syntax that
@@ -503,24 +527,17 @@ var functions = map[string]function{
 	"ltrim": {forms: trimForms(), returns: "text", cost: costTrim},
 	"rtrim": {forms: trimForms(), returns: "text", cost: costTrim},
 	// substring(s, start [, count]), SUBSTRING(s FROM start [FOR count])
-	// and SUBSTRING(s FOR count): linear, no longer than s.
-	// substring(s, pattern) and SUBSTRING(s FROM pattern): a regular
-	// expression, with the pattern a constant as for ~. Not the SQL
-	// regular-expression form, SUBSTRING(s SIMILAR p ESCAPE e), which
-	// parses to the same tree as SUBSTRING(s FROM p FOR e).
+	// and SUBSTRING(s FOR count): linear, no longer than s. Not the forms
+	// with a text pattern, substring(s, pattern), SUBSTRING(s FROM
+	// pattern), SUBSTRING(s FROM p FOR e) and SUBSTRING(s SIMILAR p ESCAPE
+	// e), which parses to the same tree: each is a regular expression.
 	"substring": {forms: [][]arg{
 		{anyValue, start},
-		{anyValue, {role: "pattern", kind: stringArg, maxBytes: maxPatternBytes}},
 		{anyValue, start, count},
 	}, refused: []refusedForm{
-		{form: []arg{anyValue, anyValue, anyString},
-			message: "SUBSTRING(... SIMILAR ... ESCAPE ...), and SUBSTRING with a text pattern and FOR, " +
-				"are not allowed in a filter: they match SQL regular expressions; " +
-				"use SUBSTRING(s FROM pattern) with a POSIX regular expression"},
-		{form: []arg{anyValue, anyString, anyValue},
-			message: "SUBSTRING(... SIMILAR ... ESCAPE ...), and SUBSTRING with a text pattern and FOR, " +
-				"are not allowed in a filter: they match SQL regular expressions; " +
-				"use SUBSTRING(s FROM pattern) with a POSIX regular expression"},
+		{form: []arg{anyValue, anyString}, message: regexRefusal},
+		{form: []arg{anyValue, anyValue, anyString}, message: regexRefusal},
+		{form: []arg{anyValue, anyString, anyValue}, message: regexRefusal},
 	}, returns: "text", cost: costSlice},
 	// substr(s, start [, count]): linear, no longer than s.
 	"substr": {forms: [][]arg{{anyValue, start}, {anyValue, start, count}}, returns: "text", cost: costSlice},
@@ -656,12 +673,26 @@ const (
 	unitCentinanos = 500
 	// copyFactor is the factor of everything not listed below, all
 	// measured at under 5 ns a byte: fetching a column, 0.32 ns a byte;
-	// copying and ||, 0.30; =, 0.33; ICU ordering, 0.81, and 2.2 for
-	// strings that differ only in case; length, 0.95;
-	// btrim with 16 characters, 4.1; = ANY, 0.76; && over 50 labels each
-	// side, 0.20 per byte of the pairs it compares; to_char, and numeric
-	// + - %.
+	// copying and ||, 0.30; =, 0.33; length, 0.95; btrim with 16
+	// characters, 4.1; = ANY, 0.76; && over 50 labels each side, 0.20 per
+	// byte of the pairs it compares; to_char, and numeric + - %. Equality
+	// of text is a byte comparison: for a deterministic collation, texteq
+	// and textne compare the lengths and then memcmp the bytes (varlena.c of
+	// Postgres 18, lines 1739 to 1790), and = ANY, IN, IS DISTINCT FROM,
+	// NULLIF, a simple CASE and the array operators all call texteq
+	// (arrayfuncs.c takes the element type's equality from the type cache).
+	// The only collation a filter can reach is the database's default,
+	// which is deterministic, since a filter cannot write COLLATE.
 	copyFactor = 1
+	// orderFactor is ordering text: <, <=, >, >=, BETWEEN, GREATEST and
+	// LEAST, and the quantified comparisons, which call the collation's
+	// strcoll (varstr_cmp, line 1666) unless the two strings are equal
+	// byte for byte. ICU ordering measured 0.81 ns a byte here and
+	// 2.2 for strings that differ only in case, and up to 25 ns a byte in
+	// review for other text; charged 30. It applies wherever an operand may
+	// be text, which is wherever the model does not know a type that is not
+	// (orderingFactor).
+	orderFactor = 6
 	// upperCentinanos and lowerCentinanos are case mapping at its worst,
 	// where characters expand: ICU's upper of ΐ took 25.5 ns per input
 	// byte, its lower of İ 20.5 (ASCII 2.6 to 3.9, 4-byte text 5.0 to
@@ -680,12 +711,6 @@ const (
 	// 128).
 	searchCentinanos        = 41
 	searchPatternCentinanos = 31
-	// regexFactor is the regular-expression operators and substring with
-	// a pattern: at most 2.1 ns a byte measured, 1.5 with backreferences,
-	// so a factor of 1; charged 2, since the patterns measured do not
-	// cover every backtracking shape (and Postgres can cancel a regular
-	// expression mid-call).
-	regexFactor = 2
 	// mulDigitsPerUnit: numeric * and / cost the product of their
 	// operands' digits; two 2,000-digit numbers multiplied in 10.6 µs, about
 	// a·b/1,900 units, charged a·b/1,024.
@@ -700,6 +725,37 @@ var columnBytes = map[string]int64{
 	"title":       2_000,
 	"project":     labelBytes,
 	"labels":      labelsCount * labelBytes,
+}
+
+// columnWeights are the nodes each column of api.tasks puts in the plan
+// where a filter names it, for maxPlanNodes: api.tasks is a view, and
+// Postgres replaces each reference to one of its computed columns with
+// the whole expression that defines it, so is_overdue named 160 times is
+// 160 copies of a 59-node expression to plan, prepare and, were it on,
+// compile with JIT. Each is the count of nodes one more reference adds to
+// the plan of Postgres 18, as debug_print_plan prints it, which
+// TestColumnWeightsMatchTheView in internal/store measures against the
+// migrated view; a column not listed is a plain column, of weight 1. The
+// labels are a subquery, planned and started once per reference.
+//
+// Planning and starting a filter took about 0.18 µs per weighted node on
+// the reference machine with JIT off, at every column measured
+// (is_overdue, is_ready, due_date, 960 references each), so maxPlanNodes
+// is about 7 ms there, a third of the 20 ms a filter may spend before its
+// first row. Under the 2,000-byte input limit the densest plan a filter can
+// ask for is about 19,400 (is_overdue named 164 times, under a BETWEEN that
+// copies it), which planned in 2.9 ms and ran on one task in 3.6 ms; the
+// budget binds where the model counts copies the plan may not have, and
+// holds if that limit is ever raised. With JIT on, 160 references to is_overdue compiled for 4.1
+// s, and 800 to priority, of weight 1, for 1.2 s: no bound on the plan
+// that ordinary filters fit under keeps compilation short, so the server
+// turns JIT off for every filter (internal/store, filterquery.go).
+var columnWeights = map[string]int{
+	"labels":       66,
+	"due_date":     17,
+	"is_overdue":   59,
+	"is_ready":     24,
+	"is_recurring": 2,
 }
 
 // costClass is how a function's result size and own cost are computed.
@@ -718,7 +774,7 @@ const (
 	costTrim
 	// costSlice: left, right, substr and substring: no longer than the
 	// string, or than 4 bytes for each character of a constant,
-	// non-negative count; with a pattern, a regular expression.
+	// non-negative count.
 	costSlice
 	// costSearch: strpos and position, at the search factor for the
 	// needle's length.

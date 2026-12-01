@@ -1,0 +1,370 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/db"
+	"github.com/eswan18/gray/api/internal/filter"
+	"github.com/eswan18/gray/api/internal/filter/filtertest"
+	"github.com/eswan18/gray/api/internal/testdb"
+)
+
+// These tests measure, against a migrated database, what the filter
+// package's static bounds cannot see: JIT compilation, the plan of the
+// view's computed columns, and the cost model's nestings on a task at the
+// server's limits. Each runs filters through setUpFilter, the server's own
+// statements, so that they get the plan a filter gets.
+
+// worstTask is a database whose one user has one task at the server's
+// limits, in the characters that cost most: a 500-character title and a
+// 20,000-character description of ΐ, which upper case maps to three
+// characters, and 50 labels of 100 characters. The tables have no
+// statistics, as on a new database, which gives the labels' subquery its
+// slowest plan.
+func worstTask(t *testing.T) (*testdb.DB, *db.Pool, uuid.UUID) {
+	t.Helper()
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, tdb.AppURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	user := tdb.NewUser(t, "UTC")
+	project := tdb.PersonalProject(t, user)
+	var task uuid.UUID
+	require.NoError(t, tdb.Owner.QueryRow(ctx, `
+		INSERT INTO gray.tasks (project_id, title, description, overdue_mode, created_by, priority, due_date, due_time)
+		VALUES ($1, repeat('ΐ', 500), repeat('ΐ', 20000), 'stay', $2, 1, CURRENT_DATE, '09:00')
+		RETURNING id`, project, user).Scan(&task))
+	_, err = tdb.Owner.Exec(ctx, `
+		WITH l AS (
+			INSERT INTO gray.labels (project_id, name)
+			SELECT $1, repeat('ΐ', 97) || lpad(j::text, 3, '0') FROM generate_series(1, 50) j
+			RETURNING id)
+		INSERT INTO gray.task_labels (task_id, label_id, project_id) SELECT $2, id, $1 FROM l`, project, task)
+	require.NoError(t, err)
+	return tdb, pool, user
+}
+
+// forceJIT makes the transaction compile every plan with JIT, at every
+// level of optimisation, so that only the filter's own setting keeps it
+// off.
+func forceJIT(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	for _, s := range []string{`SET LOCAL jit = on`, `SET LOCAL jit_above_cost = 0`,
+		`SET LOCAL jit_inline_above_cost = 0`, `SET LOCAL jit_optimize_above_cost = 0`} {
+		_, err := tx.Exec(ctx, s)
+		require.NoError(t, err, s)
+	}
+}
+
+// explained is a filter's EXPLAIN (ANALYZE, MEMORY, FORMAT JSON).
+type explained struct {
+	PlanningMS, ExecutionMS float64
+	PlanningMemoryKB        float64
+	JIT                     bool
+}
+
+// explainFilter explains expr as the server runs it: in a savepoint,
+// after setUpFilter, with the server's own text around it. It returns the
+// EXPLAIN output, read by explainJSON or as text.
+func explainFilter(t *testing.T, ctx context.Context, tx pgx.Tx, options string, expr filter.Expr) string {
+	t.Helper()
+	sp, err := tx.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, sp.Rollback(ctx)) }()
+	require.NoError(t, setUpFilter(ctx, sp, "UTC"))
+	rows, err := sp.Query(ctx, "EXPLAIN ("+options+") "+filterSelectSQL+expr.SQL()+filterEndSQL)
+	require.NoError(t, err)
+	var lines []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		lines = append(lines, line)
+	}
+	require.NoError(t, rows.Err())
+	return strings.Join(lines, "\n")
+}
+
+func explainJSON(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) explained {
+	t.Helper()
+	var out []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(explainFilter(t, ctx, tx, "ANALYZE, MEMORY, FORMAT JSON", expr)), &out))
+	require.Len(t, out, 1)
+	e := explained{}
+	e.PlanningMS, _ = out[0]["Planning Time"].(float64)
+	e.ExecutionMS, _ = out[0]["Execution Time"].(float64)
+	if p, ok := out[0]["Planning"].(map[string]any); ok {
+		e.PlanningMemoryKB, _ = p["Memory Allocated"].(float64)
+	}
+	_, e.JIT = out[0]["JIT"]
+	return e
+}
+
+func parseFilter(t *testing.T, where string) filter.Expr {
+	t.Helper()
+	expr, err := filter.Parse(where)
+	require.NoError(t, err, where)
+	return expr
+}
+
+// warmUp runs a filter once, so that the first timed run does not pay for
+// loading the catalog and the collation.
+func warmUp(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	_, err := TaskIDsMatching(ctx, tx, parseFilter(t, `upper(title) < 'a' OR 'a' = ANY(labels) OR is_overdue`), "UTC")
+	require.NoError(t, err)
+}
+
+// runTimed runs expr with TaskIDsMatching and returns how long it took.
+func runTimed(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) time.Duration {
+	t.Helper()
+	start := time.Now()
+	_, err := TaskIDsMatching(ctx, tx, expr, "UTC")
+	elapsed := time.Since(start)
+	var run *FilterRunError
+	if err != nil && !errors.As(err, &run) {
+		require.NoError(t, err)
+	}
+	return elapsed
+}
+
+// The review's filter that took 10.6 to 18.5 s to compile with JIT runs
+// without JIT, in milliseconds, even in a transaction that would compile
+// everything; and JIT is back on afterwards. A control shows JIT would
+// have run.
+func TestFilterNeverCompilesWithJIT(t *testing.T) {
+	t.Parallel()
+	_, pool, user := worstTask(t)
+	ctx := context.Background()
+	expr := parseFilter(t, filtertest.JITAttack(160))
+	err := pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		forceJIT(t, ctx, tx)
+		var available bool
+		require.NoError(t, tx.QueryRow(ctx, `SELECT pg_jit_available()`).Scan(&available))
+		require.True(t, available, "the test image has JIT; without it this test shows nothing")
+
+		// The control: the same transaction compiles a trivial query.
+		var plan string
+		require.NoError(t, tx.QueryRow(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) SELECT now() > now() - interval '1 day'`).Scan(&plan))
+		assert.Contains(t, plan, `"JIT"`)
+
+		warmUp(t, ctx, tx)
+		got := explainJSON(t, ctx, tx, expr)
+		assert.False(t, got.JIT, "the filter was compiled with JIT")
+		assert.Less(t, got.PlanningMS+got.ExecutionMS, 500.0)
+		t.Logf("160-way filter, JIT off: planning %.1f ms, execution %.1f ms on the worst task, planner memory %.0f kB",
+			got.PlanningMS, got.ExecutionMS, got.PlanningMemoryKB)
+
+		elapsed := runTimed(t, ctx, tx, expr)
+		assert.Less(t, elapsed, 500*time.Millisecond)
+		var jit string
+		require.NoError(t, tx.QueryRow(ctx, `SHOW jit`).Scan(&jit))
+		assert.Equal(t, "on", jit)
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+// filter.Columns and filter.ColumnType are the columns of api.tasks and
+// their types, in order; and each column's weight in filter, the nodes the
+// plan gets for each reference to it, is what the migrated view gives
+// (within a tenth, and never less), as debug_print_plan prints the plan.
+// When the view changes, this fails until the filter package's data
+// follows.
+func TestColumnsMatchTheView(t *testing.T) {
+	t.Parallel()
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	rows, err := tdb.Owner.Query(ctx, `
+		SELECT a.attname, t.typname FROM pg_catalog.pg_attribute a
+		JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+		WHERE a.attrelid = 'api.tasks'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+		ORDER BY a.attnum`)
+	require.NoError(t, err)
+	var names []string
+	types := map[string]string{}
+	for rows.Next() {
+		var name, udt string
+		require.NoError(t, rows.Scan(&name, &udt))
+		names = append(names, name)
+		if strings.HasPrefix(udt, "_") {
+			udt = udt[1:] + "[]"
+		}
+		types[name] = udt
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, names, filter.Columns, "filter.Columns must be the columns of api.tasks, in order")
+	for _, name := range names {
+		assert.Equal(t, types[name], filter.ColumnType(name), "the type of %s", name)
+	}
+
+	// The plan's nodes, as debug_print_plan prints them, one { a node.
+	user := tdb.NewUser(t, "UTC")
+	cfg, err := pgx.ParseConfig(tdb.AppURL)
+	require.NoError(t, err)
+	var plans []string
+	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
+		if n.Message == "plan:" {
+			plans = append(plans, n.Detail)
+		}
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(ctx) }()
+	nodes := func(where string) int {
+		t.Helper()
+		tx, err := conn.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, user.String())
+		require.NoError(t, err)
+		require.NoError(t, setUpFilter(ctx, tx, "UTC"))
+		for _, s := range []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_print_plan = on`} {
+			_, err := tx.Exec(ctx, s)
+			require.NoError(t, err, s)
+		}
+		plans = nil
+		_, err = tx.Exec(ctx, "EXPLAIN "+filterSelectSQL+parseFilter(t, where).SQL()+filterEndSQL)
+		require.NoError(t, err)
+		require.Len(t, plans, 1, where)
+		return strings.Count(plans[0], "{")
+	}
+	for _, c := range filter.Columns {
+		// One reference more, as a test the planner cannot drop: each
+		// reference to a computed column brings its whole expression.
+		// A column the table declares NOT NULL loses its IS NOT NULL, so
+		// it measures less than 1; it is a plain column, of weight 1.
+		measured := max(nodes(c+` IS NULL AND `+c+` IS NOT NULL`)-nodes(c+` IS NULL`)-1, 1)
+		weight := filter.ColumnWeight(c)
+		assert.GreaterOrEqual(t, weight, measured, "the weight of %s", c)
+		assert.LessOrEqual(t, weight, measured+measured/10+1, "the weight of %s", c)
+		t.Logf("%s: %d nodes a reference, weight %d", c, measured, weight)
+	}
+}
+
+// The deepest nestings the cost model accepts of IN, BETWEEN and a simple
+// CASE, each around the costliest leaf it accepts in them, run on the
+// worst task in well under the statement timeout, and Postgres plans them
+// as the model assumes: each IN as one = ANY, evaluating its left side
+// once, BETWEEN's left side twice, and CASE's test once.
+func TestFilterModelOnTheWorstTask(t *testing.T) {
+	t.Parallel()
+	_, pool, user := worstTask(t)
+	ctx := context.Background()
+
+	in := func(leaf string, k int) string {
+		x := leaf + ` IN ('a', 'b')`
+		for range k - 1 {
+			x = `(` + x + `) IN (true, false)`
+		}
+		return x
+	}
+	families := []struct {
+		name  string
+		build func(leaf string, k int) string
+		// anys and leaves are how many = ANY and copies of the leaf the
+		// plan has, for k levels.
+		anys, leaves func(k int) int
+	}{
+		{"IN", in, func(k int) int { return k }, func(int) int { return 1 }},
+		{"BETWEEN", func(leaf string, k int) string { return `(` + in(leaf, k) + `) BETWEEN false AND true` },
+			func(k int) int { return 2 * k }, func(int) int { return 2 }},
+		{"CASE", func(leaf string, k int) string {
+			x := `CASE ` + leaf + ` WHEN 'a' THEN 'x' WHEN 'b' THEN 'y' ELSE 'z' END`
+			for range k - 1 {
+				x = `CASE ` + x + ` WHEN 'x' THEN 'x' WHEN 'y' THEN 'y' ELSE 'z' END`
+			}
+			return x + ` = 'x'`
+		}, func(int) int { return 0 }, func(int) int { return 1 }},
+	}
+	// The leaves, costliest first; each is a function, so that the plan
+	// shows its copies.
+	leaves := []string{`upper(description)`, `lower(description)`, `upper(title)`, `lower(title)`}
+
+	err := pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		forceJIT(t, ctx, tx)
+		warmUp(t, ctx, tx)
+		for _, f := range families {
+			where, leaf, levels := "", "", 0
+			for _, l := range leaves {
+				for k := 1; k <= 100; k++ {
+					if _, err := filter.Parse(f.build(l, k)); err != nil {
+						break
+					}
+					where, leaf, levels = f.build(l, k), l, k
+				}
+				if where != "" {
+					break
+				}
+			}
+			require.NotEmpty(t, where, "%s: no leaf is accepted", f.name)
+			expr := parseFilter(t, where)
+
+			elapsed := runTimed(t, ctx, tx, expr)
+			assert.Less(t, elapsed, 500*time.Millisecond, "%s around %s, %d levels", f.name, leaf, levels)
+			got := explainJSON(t, ctx, tx, expr)
+			assert.False(t, got.JIT)
+
+			plan := explainFilter(t, ctx, tx, "VERBOSE", expr)
+			fn := leaf[:strings.Index(leaf, "(")+1]
+			assert.Equal(t, f.anys(levels), strings.Count(plan, "= ANY"), "%s: the = ANY in\n%s", f.name, plan)
+			assert.Equal(t, f.leaves(levels), strings.Count(plan, fn), "%s: the copies of %s in\n%s", f.name, leaf, plan)
+			t.Logf("%s around %s, %d levels: %v through TaskIDsMatching; planning %.1f ms, execution %.1f ms",
+				f.name, leaf, levels, elapsed.Round(time.Millisecond), got.PlanningMS, got.ExecutionMS)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+}
+
+// The three attacks of the earlier reviews: Parse refuses each, or it runs
+// on the worst task in well under the statement timeout, without JIT.
+func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
+	t.Parallel()
+	_, pool, user := worstTask(t)
+	ctx := context.Background()
+	attacks := map[string]string{
+		"nested array IN":                   filtertest.NestedArrayIn(`priority = 1`, 12, 4),
+		"nested array IN, LIKE at the leaf": filtertest.NestedArrayIn(`description LIKE '%b'`, 6, 8),
+		"time IN intervals, case chain":     filtertest.ReviewAttack("LIKE", "IN", "'1h'::interval"),
+		"NOT IN intervals, ILIKE":           filtertest.ReviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
+		"time IN times, case chain":         filtertest.ReviewAttack("LIKE", "IN", "'09:00'"),
+		"JIT":                               filtertest.JITAttack(160),
+		// The densest plan that fits in 2,000 bytes: 328 copies of
+		// is_overdue's 59 nodes.
+		"JIT, without labels": `GREATEST(` + strings.TrimSuffix(strings.Repeat(`is_overdue, `, 164), `, `) +
+			`) BETWEEN false AND true`,
+	}
+	err := pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		forceJIT(t, ctx, tx)
+		warmUp(t, ctx, tx)
+		for name, where := range attacks {
+			expr, err := filter.Parse(where)
+			if err != nil {
+				var fe *filter.Error
+				require.ErrorAs(t, err, &fe, name)
+				t.Logf("%s: refused: %s", name, fe.Message)
+				continue
+			}
+			elapsed := runTimed(t, ctx, tx, expr)
+			assert.Less(t, elapsed, 500*time.Millisecond, name)
+			got := explainJSON(t, ctx, tx, expr)
+			assert.False(t, got.JIT, name)
+			t.Logf("%s: accepted; %v through TaskIDsMatching; planning %.1f ms, execution %.1f ms",
+				name, elapsed.Round(time.Millisecond), got.PlanningMS, got.ExecutionMS)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+}

@@ -93,9 +93,9 @@ func (e Expr) SQL() string { return e.sql }
 // design) and rebuilds it as SQL. It returns a *Error for input that is
 // not one expression, uses something not on the list, or is over a limit:
 // MaxInputBytes of pgparse, MaxDepth, MaxNodes, MaxDescriptionRefs,
-// MaxTitleRefs, MaxLabelsRefs, the expanded-size budget, or a rebuilt SQL
-// longer than pgparse.MaxInputBytes. Any other error is a failure of the
-// parser, not of the input.
+// MaxTitleRefs, MaxLabelsRefs, MaxProjectRefs, the expanded-size and plan
+// budgets, MaxRowWork, or a rebuilt SQL longer than pgparse.MaxInputBytes.
+// Any other error is a failure of the parser, not of the input.
 func Parse(input string) (Expr, error) {
 	if len(input) > pgparse.MaxInputBytes {
 		return Expr{}, tooLarge("the filter is longer than %d bytes", pgparse.MaxInputBytes)
@@ -127,14 +127,32 @@ func Parse(input string) (Expr, error) {
 	if err := c.consumedAll(total); err != nil {
 		return Expr{}, err
 	}
-	// A budget on the tree as Postgres may evaluate it, apart from the
-	// rules above that keep Postgres from copying operands.
-	expanded, err := expandedSize(tree)
+	// Budgets on the tree as Postgres may evaluate it, apart from the
+	// rules above that keep Postgres from copying operands: its nodes, the
+	// subqueries of labels, and the plan, with each column at its weight
+	// in the view.
+	expanded, err := expandedSize(tree, func(*pgparse.Node) int { return 1 }, copiesOf, maxExpandedNodes)
 	if err != nil {
 		return Expr{}, err
 	}
 	if expanded > maxExpandedNodes {
 		return Expr{}, tooLarge("the filter is too complex: Postgres would evaluate more than %d parts of it", maxExpandedNodes)
+	}
+	labels, err := expandedSize(tree, labelsWeight, planCopiesOf, MaxLabelsRefs)
+	if err != nil {
+		return Expr{}, err
+	}
+	if labels > MaxLabelsRefs {
+		return Expr{}, tooLarge("a filter may refer to labels at most %d times, counting each copy Postgres "+
+			"makes, such as two for the left side of a BETWEEN", MaxLabelsRefs)
+	}
+	plan, err := expandedSize(tree, planWeight, planCopiesOf, maxPlanNodes)
+	if err != nil {
+		return Expr{}, err
+	}
+	if plan > maxPlanNodes {
+		return Expr{}, tooLarge("the filter is too complex for the database to plan: it uses computed columns, " +
+			"such as is_overdue, is_ready and due_date, too many times")
 	}
 	// The work of a row's whole expression, which Postgres cannot
 	// interrupt (allowlist.go, "The cost model").
@@ -189,16 +207,16 @@ func measure(tree *pgparse.Node) (nodes, depth int, err error) {
 	return nodes, depth, nil
 }
 
-// expandedSize returns the number of nodes in tree as Postgres may
-// evaluate it: each node once, except that each operand operandCopies
-// names counts once for every copy Postgres may make of it, inside any
-// copy of its own parent. It stops counting just past maxExpandedNodes, so
-// a tree that would expand exponentially costs no more to measure than its
-// own size.
+// expandedSize returns the total weight of the nodes in tree as Postgres
+// may evaluate or plan it: each node once, except that an operand counts
+// once for each copy copies says Postgres may make of it, inside any copy
+// of its own parent. It stops counting just past limit, so a tree that
+// would expand exponentially costs no more to measure than its own size.
 //
 // pgparse.Walk visits each node before its children, with its depth, so
 // the node on a stack whose depth is one less is a node's parent.
-func expandedSize(tree *pgparse.Node) (int, error) {
+func expandedSize(tree *pgparse.Node, weight func(*pgparse.Node) int, copies func(parent, child *pgparse.Node) int,
+	limit int) (int, error) {
 	type entry struct {
 		n     *pgparse.Node
 		depth int
@@ -214,13 +232,13 @@ func expandedSize(tree *pgparse.Node) (int, error) {
 			return
 		}
 		parent := &stack[len(stack)-1]
-		parent.size = min(parent.size+copiesOf(parent.n, top.n)*top.size, maxExpandedNodes+1)
+		parent.size = min(parent.size+copies(parent.n, top.n)*top.size, limit+1)
 	}
 	err := pgparse.Walk(tree, func(n *pgparse.Node, depth int) error {
 		for len(stack) > 0 && stack[len(stack)-1].depth >= depth {
 			pop()
 		}
-		stack = append(stack, entry{n: n, depth: depth, size: 1})
+		stack = append(stack, entry{n: n, depth: depth, size: min(weight(n), limit+1)})
 		return nil
 	})
 	if err != nil {
@@ -230,6 +248,60 @@ func expandedSize(tree *pgparse.Node) (int, error) {
 		pop()
 	}
 	return total, nil
+}
+
+// labelsWeight counts a reference to labels.
+func labelsWeight(n *pgparse.Node) int {
+	if isLabels(n) {
+		return 1
+	}
+	return 0
+}
+
+// planWeight is a node's weight in the plan: a column's from
+// columnWeights, or 1.
+func planWeight(n *pgparse.Node) int {
+	if fields := n.GetColumnRef().GetFields(); len(fields) == 1 {
+		if w, ok := columnWeights[fields[0].GetString_().GetSval()]; ok {
+			return w
+		}
+	}
+	return 1
+}
+
+// planCopiesOf is copiesOf for the plan: what the plan holds, rather than
+// what Postgres may evaluate. IN's left side is in it once where the cost
+// model proves a single = ANY (provenSingleAny), and a simple CASE's test
+// once, since the planner puts its value in each WHEN only when it is a
+// constant (eval_const_expressions, CaseExpr), of weight 1.
+func planCopiesOf(parent, child *pgparse.Node) int {
+	if a := parent.GetAExpr(); a != nil && child == a.GetLexpr() && a.GetKind().String() == "AEXPR_IN" &&
+		provenSingleAny(a.GetLexpr(), a.GetRexpr().GetList().GetItems()) {
+		return 1
+	}
+	if e := parent.GetCaseExpr(); e != nil && child == e.GetArg() {
+		return 1
+	}
+	return copiesOf(parent, child)
+}
+
+// ColumnType returns the type of column name of api.tasks as this package
+// assumes it, in Postgres's short spelling (int2, text[], timestamptz), or
+// "" for a name that is not a column. ColumnWeight returns the nodes the
+// column puts in the plan where a filter names it (columnWeights), or 0.
+// They are for the tests in internal/store that hold them to the migrated
+// view.
+func ColumnType(name string) string { return columnTypes[name] }
+
+// ColumnWeight: see ColumnType.
+func ColumnWeight(name string) int {
+	if !columns[name] {
+		return 0
+	}
+	if w, ok := columnWeights[name]; ok {
+		return w
+	}
+	return 1
 }
 
 // copiesOf returns how many times Postgres may evaluate child, a node
@@ -531,7 +603,7 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 	kind := a.GetKind().String()
 	switch kind {
 	case "AEXPR_SIMILAR":
-		return c.refuse(n, "SIMILAR TO is not allowed in a filter")
+		return c.refuse(n, regexRefusal)
 	case "AEXPR_BETWEEN_SYM", "AEXPR_NOT_BETWEEN_SYM":
 		return c.refuse(n, "BETWEEN SYMMETRIC is not allowed in a filter")
 	}
@@ -547,6 +619,11 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 		return c.refuse(n, "a filter cannot use this operator")
 	}
 	op := parts[len(parts)-1]
+	// ~ before one operand is bitwise not, refused below as a prefix
+	// operator; between two it is a regular expression.
+	if regexOperators[op] && a.GetLexpr() != nil {
+		return c.refuse(n, regexRefusal)
+	}
 	switch kind {
 	case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
 		if !quantifiedOperators[op] {
@@ -1164,7 +1241,10 @@ func (c *checker) funcCall(n *pgparse.Node) error {
 		return c.refuse(n, "a filter cannot contain this function call")
 	}
 	fn, ok := functions[name]
-	if !ok {
+	switch {
+	case !ok && regexFunctions[name]:
+		return c.refuse(n, regexRefusal)
+	case !ok:
 		return c.refuse(n, fmt.Sprintf("function %s is not allowed in a filter", quoted(name)))
 	}
 	// An argument of a kind that is never allowed, such as a named

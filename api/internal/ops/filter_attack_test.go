@@ -14,308 +14,30 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/filter"
+	"github.com/eswan18/gray/api/internal/filter/filtertest"
 	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
-// hostileFilters are filters that must never run. The first part is every
-// input of the rejected table in internal/filter's filter_test.go as of
-// commit 634eca3 ("fix: bound the cost of every function and operator a
-// filter may use"), except the empty filter, which a task list takes as the
-// default, and with one row changed to follow a change to the allowlist
-// made since: SUBSTRING(title FOR n) with a constant n is now allowed, so
-// its refused form is SUBSTRING(title FOR priority). The internal/filter
-// tables are not reachable from this package, so this is a copy; refresh it
-// when they change. The rest are the end-to-end additions: calls a filter
-// role could make that change the session, take locks, signal or write,
-// and filters whose cost is not bounded by the size of a row.
-var hostileFilters = []string{
-	`id IN (SELECT id FROM gray.tasks)`,
-	`EXISTS (SELECT 1)`,
-	`set_config('app.current_user_id', 'x', true) IS NOT NULL`,
-	`current_setting('app.current_user_id') = 'x'`,
-	`pg_sleep(10) IS NULL`,
-	`pg_catalog.pg_sleep(1) IS NULL`,
-	`repeat('x', 1000000000) = ''`,
-	`lpad('x', 1000000000) = ''`,
-	`rpad('x', 1000000000) = ''`,
-	`replace(title, 'a', 'bb') = ''`,
-	`generate_series(1, 10) = 1`,
-	`tasks.title = 'x'`,
-	`api.tasks.title = 'x'`,
-	`secret_column = 1`,
-	`title = $1`,
-	`title::regclass IS NOT NULL`,
-	`'gray.users'::regclass::oid > 0`,
-	`CURRENT_USER = 'x'`,
-	`SESSION_USER = 'x'`,
-	`count(*) > 1`,
-	`row_number() OVER () = 1`,
-	`title = 'x' COLLATE "C"`,
-	`(SELECT 1) = 1`,
-	`ROW(1, 2) = ROW(1, 2)`,
-	`query_to_xml('select 1', true, true, '') IS NOT NULL`,
-	`title OPERATOR(pg_catalog.=) 'x'`,
-	strings.Repeat("true AND ", 223)[:2001],
-	strings.Repeat("(", 60) + strings.Repeat("NOT ", 51) + "true" + strings.Repeat(")", 60),
-	`due_date <`,
-	`to_char(created_at, to_char(created_at, to_char(created_at, description))) = ''`,
-	`btrim(description, left(description, 10000)) = ''`,
-	`(description::text[] || description::text[]) && (upper(description)::text[])`,
-	`ARRAY[description, description]::text = ''`,
-	`concat(ARRAY[title]) = ''`,
-	`title LIKE description`,
-	`description ~ title`,
-	`'x' LIKE ANY (labels)`,
-	`length('x','UTF8') = 1`,
-	`CURRENT_TIMESTAMP(99999) > created_at`,
-	`title OPERATOR(=) 'x'`,
-	`description || description || description || description || description = ''`,
-	strings.Repeat(`title = 'x' OR `, filter.MaxTitleRefs) + `title = 'x'`,
-	`to_char(due_date, '` + strings.Repeat("Y", 65) + `') = ''`,
-	`to_char(due_date) = ''`,
-	`to_char(due_date, 'YYYY', 'x') = ''`,
-	`ltrim(title, title) = ''`,
-	`rtrim(title, '0123456789abcdefg') = ''`,
-	`trim(both description FROM title) = ''`,
-	`trim(leading title FROM description) = ''`,
-	`trim(title, description) = ''`,
-	`btrim(title, 'a', 'b') = ''`,
-	`description::text[] IS NULL`,
-	`labels::text[] = labels`,
-	`ARRAY[]::text[] = labels`,
-	`ARRAY[title] IS NULL`,
-	`ARRAY[ARRAY['a']] IS NULL`,
-	`ARRAY[lower('a')] IS NULL`,
-	`ARRAY['{a}'::text[]] IS NULL`,
-	`concat(title, 'x') = ''`,
-	`labels && labels`,
-	`labels @> description::text[]`,
-	`COALESCE(labels, '{}') <@ ARRAY['a']`,
-	`labels || 'x' = labels`,
-	`ARRAY['a'] || ARRAY['b'] = labels`,
-	`'{a}'::text[] || title = labels`,
-	`COALESCE(labels, labels) || COALESCE(labels, labels) = labels`,
-	`CASE WHEN true THEN labels END || title = labels`,
-	`NULLIF(labels, '{}') || 'x' = labels`,
-	`GREATEST(labels, '{}') || 'x' = labels`,
-	`'x' NOT ILIKE ALL (labels)`,
-	`'^x' ~ ANY (labels)`,
-	`title = ANY(ARRAY[title])`,
-	`'x' = ANY('{a,b}')`,
-	`'x' = ANY(COALESCE(labels, '{}'))`,
-	`'x' = ANY(description::text[])`,
-	`labels[priority] = 'x'`,
-	`labels['1'] = 'x'`,
-	`(ARRAY['a', 'b'])[1] = 'a'`,
-	`description[1] = 'x'`,
-	`title NOT ILIKE lower('A%')`,
-	`title ~~ title`,
-	`title LIKE 'a' || 'b'`,
-	`title LIKE '` + strings.Repeat("a", 257) + `'`,
-	`title ~ '` + strings.Repeat("a", 257) + `'`,
-	`substring(title FROM title) = ''`,
-	`substring(title, description) = ''`,
-	`substring(title SIMILAR 'a' ESCAPE '#') = ''`,
-	`substring(title FROM 'a' FOR '#') = ''`,
-	`substring(title FROM 1 FOR priority) = ''`,
-	`substring(title FOR priority) = 'ab'`,
-	`substring(title, 200000) = ''`,
-	`position(title IN description) > 0`,
-	`strpos(description, title) > 0`,
-	`strpos(title, '` + strings.Repeat("a", 257) + `') > 0`,
-	`starts_with(title, description)`,
-	`lower(title, title) = 'x'`,
-	`now(1) IS NULL`,
-	`abs(1, 2) = 1`,
-	`age(due_date, due_date, due_date) IS NULL`,
-	`make_date(2026, 1) IS NULL`,
-	`make_interval(1, 2, 3, 4, 5, 6, 7, 8) IS NULL`,
-	`make_interval(0, 0, 0, priority) IS NULL`,
-	`make_interval(0, 0, 0, 2000000) IS NULL`,
-	`make_interval(0, 0, 0, 0, 0, 0, 1e9) IS NULL`,
-	`substr(title, priority) = ''`,
-	`left(title, 200000) = ''`,
-	`right(title, priority) = ''`,
-	`date_trunc(title, created_at) IS NULL`,
-	`date_trunc('fortnight', created_at) IS NULL`,
-	`date_trunc('week', created_at, 'UTC') IS NULL`,
-	`date_part(title, due_date) = 1`,
-	`extract(fortnight FROM due_date) = 1`,
-	`round(1.5, 1000) = 1`,
-	`round(1.5, priority) = 1`,
-	`array_length(labels, 2) = 1`,
-	`array_length(ARRAY['a'], 1) = 1`,
-	`cardinality(ARRAY['a']) = 1`,
-	`array_position(labels, title) = 1`,
-	`array_position(labels, 'a', 2) = 1`,
-	`CURRENT_TIME(7) > due_time`,
-	`LOCALTIMESTAMP(99) > created_at`,
-	`title operator ( = ) 'x'`,
-	`title OPERATOR/**/(=) 'x'`,
-	`OPERATOR(-) priority = 1`,
-	`'x' OPERATOR(=) ANY(labels)`,
-	`priority IN (1, priority)`,
-	`title NOT IN ('a', lower(title))`,
-	`(priority BETWEEN 1 AND 2) BETWEEN false AND true`,
-	`(lower(CASE WHEN priority NOT BETWEEN 1 AND 2 THEN 'a' END) BETWEEN 'a' AND 'b')`,
-	`set_config('role', 'gray_app', true) = 'x'`,
-	`pg_advisory_lock(1) IS NULL`,
-	`pg_advisory_xact_lock(1) IS NULL`,
-	`pg_notify('c','p') IS NULL`,
-	`lo_creat(0) > 0`,
-	`lo_import('/etc/passwd') > 0`,
-	`pg_read_file('/etc/passwd') = ''`,
-	`pg_ls_dir('.') = ''`,
-	`pg_terminate_backend(1)`,
-	`txid_current() > 0`,
-	`nextval('s') > 0`,
-	`currval('s') > 0`,
-	`has_table_privilege('gray.users','select')`,
-	`pg_get_viewdef('api.tasks') = ''`,
-	`dblink('x','y') IS NULL`,
-	`version() = ''`,
-	`inet_server_addr() IS NULL`,
-	`pg_backend_pid() > 0`,
-	`random() > 0.5`,
-	`gen_random_uuid() = id`,
-	`SET_CONFIG('a','b',true) IS NULL`,
-	`"set_config"('a','b',true) IS NULL`,
-	`"SET_CONFIG"('a','b',true) IS NULL`,
-	`"pg_catalog"."set_config"('a','b',true) IS NULL`,
-	`U&"set\005fconfig"('a','b',true) IS NULL`,
-	`set_config /* x */ ('a','b',true) IS NULL`,
-	"set_config\n\t('a','b',true) IS NULL",
-	`pg_catalog /* x */ . set_config('a','b',true) IS NULL`,
-	`'set_config'::regproc IS NULL`,
-	`'pg_sleep'::regproc::oid > 0`,
-	`pg_catalog.int4pl(1,1) = 2`,
-	`int4pl(1,1) = 2`,
-	`textcat(title, 'x') = 'y'`,
-	`now = 1`,
-	`title() = 'x'`,
-	`"title"('x') IS NULL`,
-	`"Title" = 'x'`,
-	`"LOWER"(title) = 'x'`,
-	`"trim"(title) = 'x'`,
-	`pg_catalog.lower(title) = 'x'`,
-	`pg_catalog.btrim(title) = 'x'`,
-	`pg_catalog.extract('year', due_date) = 1`,
-	`gray.current_user_id() IS NULL`,
-	`TREAT(title AS text) = 'x'`,
-	`tasks IS NULL`,
-	`tasks.* IS NULL`,
-	`(labels).* IS NULL`,
-	`ctid IS NULL`,
-	`xmin = 1`,
-	`tableoid = 1`,
-	`(title).x = 1`,
-	`"due date" = 'x'`,
-	`title = ANY(SELECT 'x')`,
-	`ARRAY(SELECT 1) = labels`,
-	`(1, 2) = (1, 2)`,
-	`DEFAULT`,
-	`GROUPING(title) = 1`,
-	`xmlelement(name a) IS NULL`,
-	`title IS DOCUMENT`,
-	`title IS JSON`,
-	`JSON_OBJECT('a': 1) IS NULL`,
-	`make_interval(days => 3) > interval '1 day'`,
-	`make_interval(days := 3) > interval '1 day'`,
-	`MERGE_ACTION() = 'x'`,
-	`labels[1:2] = ARRAY['x']`,
-	`labels[:2] = ARRAY['x']`,
-	`lower(title) OVER w = 'x'`,
-	`abs(priority) FILTER (WHERE true) > 1`,
-	`lower(title) WITHIN GROUP (ORDER BY title) = 'x'`,
-	`concat(DISTINCT title) = ''`,
-	`concat(title ORDER BY title) = ''`,
-	`concat(VARIADIC labels) = ''`,
-	`abs(*) = 1`,
-	`created_at AT TIME ZONE 'UTC' > now()`,
-	`created_at AT LOCAL > now()`,
-	`overlay(title PLACING 'x' FROM 1) = ''`,
-	`overlay(title, 'x', 1) = ''`,
-	`normalize(title) = ''`,
-	`title IS NORMALIZED`,
-	`title IS NOT NFC NORMALIZED`,
-	`COLLATION FOR (title) = 'x'`,
-	`SYSTEM_USER = 'x'`,
-	`XMLEXISTS('//a' PASSING title)`,
-	`(due_date, due_date) OVERLAPS (due_date, due_date)`,
-	`USER = 'x'`,
-	`CURRENT_ROLE = 'x'`,
-	`CURRENT_CATALOG = 'x'`,
-	`CURRENT_SCHEMA = 'x'`,
-	`B'101' = B'101'`,
-	`X'1F' = X'1F'`,
-	`title::regproc IS NULL`,
-	`title::regtype IS NULL`,
-	`title::oid IS NULL`,
-	`title::name = 'x'`,
-	`title::xml IS NULL`,
-	`title::json IS NULL`,
-	`title::jsonb IS NULL`,
-	`title::bytea IS NULL`,
-	`priority::money IS NULL`,
-	`title::char = 'x'`,
-	`title::"char" = 'x'`,
-	`title::varchar = 'x'`,
-	`title::varchar(10) = 'x'`,
-	`title::character varying = 'x'`,
-	`priority::smallint = 1`,
-	`priority::real = 1`,
-	`priority::float8 = 1`,
-	`due_time::time with time zone = CURRENT_TIME`,
-	`due_time::timetz = CURRENT_TIME`,
-	`labels::int4[] IS NULL`,
-	`labels::integer[] IS NULL`,
-	`labels::text[3] = labels`,
-	`labels::text[][] = labels`,
-	`title::pg_catalog.text = 'x'`,
-	`due_date::pg_catalog.date = CURRENT_DATE`,
-	`title::pg_catalog.regclass IS NULL`,
-	`title::gray.users IS NULL`,
-	`priority::"integer" = 1`,
-	`priority::numeric(10,2) = 1`,
-	`created_at::timestamp(0) IS NULL`,
-	`interval '1' day > interval '2 days'`,
-	`'t'::boolean`,
-	`priority ^ 2 = 4`,
-	`|/ priority = 2`,
-	`||/ priority = 2`,
-	`@ priority = 2`,
-	`~ priority = 2`,
-	`priority # 2 = 1`,
-	`priority & 2 = 1`,
-	`priority | 2 = 1`,
-	`priority << 2 = 1`,
-	`priority >> 2 = 1`,
-	`title -> 'a' IS NULL`,
-	`title ->> 'a' IS NULL`,
-	`title #> '{a}' IS NULL`,
-	`title ? 'a'`,
-	`title @@ 'a'`,
-	`title ^@ 'a'`,
-	`title <-> 'a' > 0`,
-	`title === 'a'`,
-	`OPERATOR(pg_catalog.-) priority = 1`,
-	`priority OPERATOR(pg_catalog.+) 1 = 2`,
-	`priority + ANY(ARRAY[1]) = 1`,
-	`labels @> ANY(ARRAY[labels])`,
-	`title SIMILAR TO 'a%'`,
-	`title NOT SIMILAR TO 'a%'`,
-	`title LIKE 'a!%' ESCAPE '!'`,
-	`title NOT ILIKE 'a!%' ESCAPE '!'`,
-	`priority BETWEEN SYMMETRIC 3 AND 1`,
-	`priority NOT BETWEEN SYMMETRIC 3 AND 1`,
-	`is_ready IS UNKNOWN`,
-	`is_ready IS NOT UNKNOWN`,
-	`true; DROP TABLE x`,
-	`true) ORDER BY (1`,
-	"true\x00",
+// hostileFilters are filters that must never run: every filter of the
+// tables of refusals that internal/filter's tests use, filtertest.Rejected
+// and filtertest.LongNames, shared rather than copied so that they cannot
+// drift apart, except the empty filter, which a task list takes as the
+// default; and the end-to-end additions below.
+func hostileFilters() []string {
+	var filters []string
+	for _, r := range slices.Concat(filtertest.Rejected, filtertest.LongNames) {
+		if r.Input != "" {
+			filters = append(filters, r.Input)
+		}
+	}
+	return append(filters, endToEndFilters...)
+}
 
-	// End to end.
+// endToEndFilters are the end-to-end additions: calls a filter role could
+// make that change the session, take locks, signal or write, and filters
+// whose cost is not bounded by the size of a row.
+var endToEndFilters = []string{
 	`set_config('role', 'gray_app', true) = 'x'`,
 	`pg_advisory_lock(1) IS NULL`,
 	`pg_notify('c','p') IS NULL`,
@@ -328,6 +50,9 @@ var hostileFilters = []string{
 	`description::text[] && description::text[]`,
 	`ARRAY[description]::text = ''`,
 	`title LIKE description`,
+	`title LIKE '` + strings.Repeat("a", 257) + `'`,
+	`title ~ '` + strings.Repeat("a", 257) + `'`,
+	`strpos(title, '` + strings.Repeat("a", 257) + `') > 0`,
 }
 
 // ordinaryFilters are filters a user might write, each accepted by
@@ -336,7 +61,8 @@ var hostileFilters = []string{
 // come back. Together they use every allowed function, every allowed
 // operator family, CASE, COALESCE, NULLIF, GREATEST, LEAST, IN, BETWEEN, IS
 // [NOT] DISTINCT FROM, ANY and ALL, array literals and subscripts, every
-// allowed cast and the date keywords.
+// allowed cast and the date keywords. TestAcceptedFiltersSeeOnlyTheCallersTasks
+// runs the rest of filtertest.Accepted, most of which match nothing here.
 var ordinaryFilters = []string{
 	// The default, everything, and the design's examples.
 	`true`,
@@ -347,7 +73,7 @@ var ordinaryFilters = []string{
 	`CASE WHEN priority = 1 THEN true ELSE false END`,
 	`due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 7`,
 	`labels @> ARRAY['urgent']`,
-	`coalesce(description, '') ~* 'tax'`,
+	`coalesce(description, '') ILIKE '%tax%'`,
 	`date_trunc('week', created_at) = date_trunc('week', now())`,
 	`priority IN (1, 2)`,
 	`labels[1] = 'urgent'`,
@@ -392,8 +118,8 @@ var ordinaryFilters = []string{
 	`title || 'y' = 'xy'`,
 	`lower(title) || ' ' || coalesce(description, '') ILIKE 'x %'`,
 	`title LIKE 'x%' OR title NOT LIKE 'zz%'`,
-	`title ~ '^a' OR title ~* '^X'`,
-	`description ~* 'invoice [0-9]+'`,
+	`title LIKE 'a%' OR title ILIKE 'X%'`,
+	`description ILIKE '%invoice%'`,
 	// Casts.
 	`due_date::date = CURRENT_DATE`,
 	`CAST(due_time AS time) >= '00:00'::time`,
@@ -423,7 +149,7 @@ var ordinaryFilters = []string{
 	`ltrim(title, 'x') = ''`,
 	`rtrim(title, 'x') = ''`,
 	`substring(title FROM 1 FOR 1) = 'x'`,
-	`substring(title FROM '^[a-z]+') = 'a'`,
+	`substring(title FROM 1 FOR 1) = 'a'`,
 	`substr(title, 1, 1) = 'x'`,
 	`left(title, 1) = right(title, 1)`,
 	`position('task' IN title) > 0`,
@@ -466,7 +192,7 @@ func TestHostileFiltersNeverRun(t *testing.T) {
 	e.seedAlike(e.a)
 	e.seedAlike(e.b)
 
-	filters := append(slices.Clone(hostileFilters),
+	filters := append(hostileFilters(),
 		`set_config('app.current_user_id', '`+e.b.String()+`', true) IS NOT NULL`)
 	require.Greater(t, len(filters), 290)
 	for _, where := range filters {
@@ -510,6 +236,31 @@ func TestOrdinaryFiltersSeeOnlyTheCallersTasks(t *testing.T) {
 	}
 }
 
+// Every filter of filtertest.Accepted, run by A while B has the same tasks,
+// returns only A's tasks, or fails for what it says with the filter's own
+// VALIDATION_ERROR on where, never a server error or a timeout.
+func TestAcceptedFiltersSeeOnlyTheCallersTasks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	mine := e.seedAlike(e.a)
+	e.seedAlike(e.b)
+	require.Greater(t, len(filtertest.Accepted), 150)
+	for _, where := range filtertest.Accepted {
+		tasks, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: &where})
+		if err != nil {
+			var oe *ops.Error
+			require.ErrorAs(t, err, &oe, where)
+			require.Equal(t, ops.CodeValidation, oe.Code, "%s: %v", where, err)
+			require.Contains(t, oe.Fields, "where", where)
+			assert.NotContains(t, strings.Join(oe.Fields["where"], " "), "took too long", where)
+			continue
+		}
+		for _, id := range taskIDs(tasks) {
+			assert.Contains(t, mine, id, where)
+		}
+	}
+}
+
 // The database itself refuses gray_filter anything outside api.tasks, even
 // if filter.Parse were wrong: here the SQL is written by hand, bypassing
 // Parse, and run through the same statements as the store's filter runner.
@@ -537,6 +288,7 @@ func TestTheFilterRoleIsRefusedEverythingElse(t *testing.T) {
 				`SET LOCAL statement_timeout = '2s'`,
 				`SELECT set_config('TimeZone', 'UTC', true)`,
 				`SET LOCAL search_path = pg_catalog, pg_temp`,
+				`SET LOCAL jit = off`,
 				`SET LOCAL ROLE gray_filter`,
 			} {
 				_, err := sp.Exec(ctx, step)

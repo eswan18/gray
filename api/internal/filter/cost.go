@@ -137,7 +137,7 @@ func (m *costModel) sumOf(list []*pgparse.Node, perByte int64) estimate {
 }
 
 // branches is COALESCE, GREATEST or LEAST: the largest of its operands,
-// with every operand evaluated; GREATEST and LEAST also compare them.
+// with every operand evaluated; GREATEST and LEAST also order them.
 func (m *costModel) branches(list []*pgparse.Node, compare bool) estimate {
 	var e estimate
 	inputs := int64(0)
@@ -150,7 +150,7 @@ func (m *costModel) branches(list []*pgparse.Node, compare bool) estimate {
 	if !compare {
 		inputs = 0
 	}
-	e.work = plus(e.work, own(inputs, copyFactor, e.size))
+	e.work = plus(e.work, own(inputs, orderingFactor(list...), e.size))
 	return e
 }
 
@@ -220,20 +220,27 @@ func (m *costModel) aExpr(n *pgparse.Node) estimate {
 		}
 		return estimate{size: smallBytes, work: plus(work, own(compared, copyFactor, smallBytes))}
 	case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
-		// Postgres evaluates the left side twice, once for each bound.
+		// Postgres evaluates the left side twice, once for each bound, and
+		// orders it against each.
 		left := m.of(lexpr)
+		bounds := rexpr.GetList().GetItems()
 		work, compared := times(left.work, 2), int64(0)
-		for _, bound := range rexpr.GetList().GetItems() {
+		for _, bound := range bounds {
 			b := m.of(bound)
 			work = plus(work, b.work)
 			compared = plus(compared, left.size, b.size)
 		}
-		return estimate{size: smallBytes, work: plus(work, own(compared, copyFactor, smallBytes))}
+		factor := orderingFactor(append([]*pgparse.Node{lexpr}, bounds...)...)
+		return estimate{size: smallBytes, work: plus(work, own(compared, factor, smallBytes))}
 	case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
 		left, array := m.of(lexpr), m.of(rexpr)
 		count, element := arrayShape(rexpr, array.size)
 		compared := times(count, plus(left.size, element))
-		return estimate{size: smallBytes, work: plus(left.work, array.work, own(compared, copyFactor, smallBytes))}
+		factor := int64(copyFactor)
+		if orderingOperators[op] {
+			factor = orderingFactor(lexpr, rexpr)
+		}
+		return estimate{size: smallBytes, work: plus(left.work, array.work, own(compared, factor, smallBytes))}
 	}
 	if lexpr == nil {
 		// A prefix + or -.
@@ -262,8 +269,6 @@ func (m *costModel) aExpr(n *pgparse.Node) estimate {
 		return estimate{size: smallBytes, work: plus(work, own(l.size, likeFactor(r.size), smallBytes), r.size)}
 	case "~~*", "!~~*":
 		return estimate{size: smallBytes, work: plus(work, own(l.size, ilikeFactor(r.size), smallBytes), r.size)}
-	case "~", "~*", "!~", "!~*":
-		return estimate{size: smallBytes, work: plus(work, own(inputs, regexFactor, smallBytes))}
 	case "@>", "<@", "&&":
 		// Each element of one array is compared with each of the other.
 		lc, _ := arrayShape(lexpr, l.size)
@@ -272,12 +277,34 @@ func (m *costModel) aExpr(n *pgparse.Node) estimate {
 		return estimate{size: smallBytes, work: plus(work, own(compared, copyFactor, smallBytes))}
 	}
 	// A comparison, IS [NOT] DISTINCT FROM, or NULLIF, which yields its
-	// left operand.
+	// left operand. Equality compares bytes; ordering may call strcoll.
 	size := int64(smallBytes)
 	if a.GetKind().String() == "AEXPR_NULLIF" {
 		size = max(l.size, r.size)
 	}
-	return estimate{size: size, work: plus(work, own(inputs, copyFactor, size))}
+	factor := int64(copyFactor)
+	if orderingOperators[op] {
+		factor = orderingFactor(lexpr, rexpr)
+	}
+	return estimate{size: size, work: plus(work, own(inputs, factor, size))}
+}
+
+// orderingOperators order their operands, by the collation if they are
+// text.
+var orderingOperators = setOf("<", "<=", ">", ">=")
+
+// orderingFactor is the factor of ordering operands: orderFactor if they
+// may be text, which they are unless the model knows one of them has a type
+// that is not text, since then Postgres orders them as that type.
+func orderingFactor(operands ...*pgparse.Node) int64 {
+	for _, n := range operands {
+		switch valueType(n) {
+		case "", "unknown", "text", "text[]":
+		default:
+			return copyFactor
+		}
+	}
+	return orderFactor
 }
 
 // factorOf is the factor for a time per byte in hundredths of a
@@ -344,10 +371,7 @@ func (m *costModel) funcCall(n *pgparse.Node) estimate {
 		size = first.size
 	case costSlice:
 		size = first.size
-		if len(args) == 2 && args[1].GetAConst().GetSval() != nil {
-			// substring(s, pattern): a regular expression.
-			factor = regexFactor
-		} else if count, ok := sliceCount(names[len(names)-1].GetString_().GetSval(), args); ok && count >= 0 {
+		if count, ok := sliceCount(names[len(names)-1].GetString_().GetSval(), args); ok && count >= 0 {
 			size = min(first.size, times(count, 4))
 		}
 	case costSearch:
@@ -449,7 +473,7 @@ func valueType(n *pgparse.Node) string {
 			return "bool"
 		}
 		switch op {
-		case "=", "<>", "<", "<=", ">", ">=", "~~", "~~*", "!~~", "!~~*", "~", "~*", "!~", "!~*", "@>", "<@", "&&":
+		case "=", "<>", "<", "<=", ">", ">=", "~~", "~~*", "!~~", "!~~*", "@>", "<@", "&&":
 			return "bool"
 		case "||":
 			return "text"

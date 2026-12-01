@@ -18,10 +18,11 @@ import (
 
 // txState is what running a filter changes inside the savepoint and must
 // put back: the role, the search path, the time zone, the statement
-// timeout, and, though nothing in the sequence sets it, the current user.
+// timeout, JIT, and, though nothing in the sequence sets it, the current
+// user.
 type txState struct {
-	Role, SearchPath, TimeZone, Timeout string
-	UserID                              uuid.UUID
+	Role, SearchPath, TimeZone, Timeout, JIT string
+	UserID                                   uuid.UUID
 }
 
 func readState(t *testing.T, ctx context.Context, tx pgx.Tx) txState {
@@ -29,8 +30,8 @@ func readState(t *testing.T, ctx context.Context, tx pgx.Tx) txState {
 	var s txState
 	require.NoError(t, tx.QueryRow(ctx, `
 		SELECT current_user, current_setting('search_path'), current_setting('TimeZone'),
-		       current_setting('statement_timeout'), gray.current_user_id()`).
-		Scan(&s.Role, &s.SearchPath, &s.TimeZone, &s.Timeout, &s.UserID))
+		       current_setting('statement_timeout'), current_setting('jit'), gray.current_user_id()`).
+		Scan(&s.Role, &s.SearchPath, &s.TimeZone, &s.Timeout, &s.JIT, &s.UserID))
 	return s
 }
 
@@ -67,9 +68,9 @@ func filterDB(t *testing.T) (*testdb.DB, *db.Pool, uuid.UUID, uuid.UUID, uuid.UU
 
 // After every outcome of running a filter, success or each kind of
 // failure, the next statement in the same transaction runs as gray_app,
-// with the search path, time zone and statement timeout the transaction
-// had before, and as the same current user; and the transaction still
-// commits.
+// with the search path, time zone, statement timeout and JIT setting the
+// transaction had before, and as the same current user; and the
+// transaction still commits.
 func TestTaskIDsMatchingLeavesTheTransactionAsItWas(t *testing.T) {
 	t.Parallel()
 	tdb, pool, a, _, aTask := filterDB(t)
@@ -81,7 +82,7 @@ func TestTaskIDsMatchingLeavesTheTransactionAsItWas(t *testing.T) {
 	}{
 		{"true", ""},
 		{"1/0 = 1", "22012"},
-		{"title ~ '('", "2201B"},
+		{"make_date(2000, 13, 1) IS NULL", "22008"},
 		{"due_date = 'not a date'", "22007"},
 		{"lower(priority) = 'x'", "42883"},
 		{"CASE WHEN true THEN 1 ELSE CURRENT_DATE END IS NULL", "42804"},
@@ -96,12 +97,13 @@ func TestTaskIDsMatchingLeavesTheTransactionAsItWas(t *testing.T) {
 			`SET LOCAL statement_timeout = '7s'`,
 			`SELECT set_config('TimeZone', 'Europe/Paris', true)`,
 			`SET LOCAL search_path = public`,
+			`SET LOCAL jit = on`,
 		} {
 			_, err := tx.Exec(ctx, s)
 			require.NoError(t, err)
 		}
 		before := readState(t, ctx, tx)
-		require.Equal(t, txState{"gray_app", "public", "Europe/Paris", "7s", a}, before)
+		require.Equal(t, txState{"gray_app", "public", "Europe/Paris", "7s", "on", a}, before)
 
 		for _, tc := range cases {
 			ids, err := store.TaskIDsMatching(ctx, tx, mustParse(t, tc.where), "UTC")
