@@ -382,7 +382,27 @@ migrations in `api/migrations/`. (Changed while planning from
 `db/migrations/`: Go can only embed files inside its own module.) CI
 includes secret scanning.
 
-## 12. Left to the builder
+## 12. Known open items (found while building)
+
+These do not block this project. Each needs a decision in the project named.
+
+- **Moving a labelled task (server project).** `task_labels` ties each row to
+  both its task's project and its label's project. Removing a label is a soft
+  delete, so the dead row still binds the task to the old project, and
+  `gray_app` cannot hard-delete it. A task that has ever had a label
+  therefore cannot change project. Candidate fixes: enforce "label in the
+  same project" with a trigger that looks only at live rows, in place of the
+  composite label foreign key; or a narrow function that moves a task and
+  retires its label rows. Changing this is a constraint swap on a join
+  table, not a data migration.
+- **`bump_next` as a new-task default (server project).** A user may set it,
+  but one-off tasks reject it, so the server must substitute another mode
+  when it copies the default onto a one-off task.
+- **Subtasks across projects (when subtasks are built).** `parent_task_id`
+  is a single-column key, so nothing yet keeps a subtask in its parent's
+  project.
+
+## 13. Left to the builder
 
 Exact policy SQL; index choices; the trigger for `updated_at`; the type of
 `position`; the Go module path; how tests give `gray_app` a login; whether
