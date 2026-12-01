@@ -433,9 +433,13 @@ allowlist is rejected** (no blocklist):
   `abs`, `round`, `ceil`, `floor`, `array_length`, `cardinality`,
   `array_position`.
 
-Never allowed, and each gets a test: subqueries, parameters (`$1`),
-set-returning functions, schema-qualified names, `set_config`,
-`current_setting`, `pg_sleep`, anything reading files or other databases,
+Never allowed, and each gets a test: subqueries and any reference to a
+relation (the expression may name columns of `api.tasks` and nothing else),
+parameters (`$1`), set-returning functions, schema-qualified names,
+`set_config`, `current_setting`, `pg_sleep`, the advisory-lock functions
+(a session-level lock would outlive the request on a pooled connection and
+could block migrations), `pg_notify`, the large-object functions, anything
+reading files or other databases,
 and string builders that can allocate without bound (`repeat`, `lpad`,
 `rpad`, and `replace`, which multiplies length when nested and can reach
 Postgres's allocation limit before the timeout fires). Any function added
@@ -516,7 +520,17 @@ safety check still passing).
    and 3,660, and `due_date` and `ready_date` between 1900-01-01 and
    2200-12-31. Without them one task with an absurd lead or date makes the
    views' date arithmetic raise "date out of range" for every read.
-9. **Tidy** (from project 1's review): revoke `EXECUTE` on
+9. **Column-level `INSERT` grants** (from project 1's final review): revoke
+    table-wide `INSERT` from `gray_app` and grant it per column, excluding
+    `id`, `created_at`, `updated_at` and `deleted_at` on every table, so a
+    server bug cannot choose a row's id or backdate it. This goes with item
+    4.
+10. **`task_labels` unique index** (same review): the live unique index
+    becomes `(project_id, task_id, label_id)`, so an insert cannot reveal
+    whether another user's task carries a label.
+11. **`due_time` needs `due_date`** (same review): `CHECK (due_time IS NULL
+    OR due_date IS NOT NULL)` on `gray.tasks`.
+12. **Tidy** (from project 1's review): revoke `EXECUTE` on
    `gray.current_user_id` and `gray.is_project_member` from `gray_views`,
    which never calls them (functions in views and policies run as the
    caller).

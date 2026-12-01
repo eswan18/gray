@@ -350,8 +350,11 @@ rule and the reserved columns are all left out for that reason.
 A Go package that, given a connection, fails with every problem listed
 unless:
 
-- the connected role is not a superuser, has no `BYPASSRLS`, and owns no
-  relation;
+- the connected role is not a superuser, has none of `BYPASSRLS`,
+  `REPLICATION`, `CREATEROLE` or `CREATEDB`, owns no relation, and is a
+  member of no role but `gray_filter`; `gray_views` and `gray_filter` have
+  none of those attributes either, cannot log in, and are members of no
+  role;
 - every table in `gray` has RLS enabled and forced, and at least one policy;
 - every view satisfies 5.4;
 - no `SECURITY DEFINER` function exists outside the allowlist in 5.3, and
@@ -428,6 +431,39 @@ These do not block this project. Each needs a decision in the project named.
 - **Subtasks across projects (when subtasks are built).** `parent_task_id`
   is a single-column key, so nothing yet keeps a subtask in its parent's
   project.
+
+- **Policy cost grows with the number of projects (server project, before
+  real load).** Every policy calls `gray.is_project_member` once per row,
+  and Postgres can neither inline nor index it. Measured with 2,002 projects
+  and 200,000 tasks, one user's read of `gray.tasks_computed` took about
+  10 ms, nearly all of it calling the function for every project. That is
+  fine at the scale of a few friends. The fix is a policy-only migration,
+  for example a function returning the user's project ids used as
+  `project_id = ANY (...)`.
+- **Inserts are not restricted by column (server project's first
+  migration).** `gray_app` may set any column on insert, so a server bug
+  could forge `created_by`, `created_at` or a chosen `id`. The server design
+  adds the who-did-it checks; column-level `INSERT` grants excluding `id`,
+  `created_at`, `updated_at` and `deleted_at` belong in the same migration.
+- **Two small existence oracles, each needing a victim's random UUID
+  (server project's first migration).** The live unique index on
+  `task_labels (task_id, label_id)` answers differently depending on whether
+  another user's task has a given label; adding `project_id` to it closes
+  that. A client-chosen `tasks.id` can collide with an existing one; the
+  column-level `INSERT` grants close that.
+- **A due time without a due date is accepted** and is never overdue.
+  `due_time` is a permanent public column, so the server project should add
+  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`.
+- **Migrating two databases in one cluster at the same moment can fail.**
+  The migration lock is per database, while roles belong to the cluster, so
+  two first-time migrations can race to create them. It does not arise on
+  Neon, where each branch is its own cluster; the tests serialise it.
+- **What the safety check does not enforce.** It checks structure, not
+  content: any single policy on a table satisfies it; it does not check the
+  grants of `gray_app` and `gray_filter`, `security_barrier` on the views,
+  or who may execute `ensure_user` and `create_project`. Tests pin all of
+  these for the migrated state, so a bad migration fails CI, but drift made
+  by hand in a live database would not stop the server from starting.
 
 ## 13. Left to the builder
 
