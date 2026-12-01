@@ -1,0 +1,13 @@
+# Environment files hold connection strings and secrets.
+.env*
+
+# Build output.
+dist/
+
+# Editors and OS.
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
