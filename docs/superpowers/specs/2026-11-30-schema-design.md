@@ -187,7 +187,9 @@ hold `SELECT` on the underlying tables. Instead:
   that reads a table the caller cannot (see 6.4).
 
 Giving `gray_views` ownership needs two grants that a superuser never
-notices: `gray_views` must hold `CREATE` on schema `api`, and the migration
+notices: `gray_views` must hold `CREATE` on the view's schema (`api`, and
+`gray` for the internal view) at the moment of the hand-over, revoked
+straight after, and the migration
 role must be able to `SET ROLE gray_views` (on Postgres 16+ the creator of a
 role gets `ADMIN` on it but not `SET`, so the migration grants it to itself).
 

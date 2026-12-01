@@ -512,6 +512,14 @@ safety check still passing).
 7. **Hardening** *(my call)*: revoke the default `TEMPORARY` privilege on
    the database from `PUBLIC`, so no weak role can create temporary objects
    that shadow names.
+8. **Bounds** (from project 1's review): `tasks.ready_lead_days` between 0
+   and 3,660, and `due_date` and `ready_date` between 1900-01-01 and
+   2200-12-31. Without them one task with an absurd lead or date makes the
+   views' date arithmetic raise "date out of range" for every read.
+9. **Tidy** (from project 1's review): revoke `EXECUTE` on
+   `gray.current_user_id` and `gray.is_project_member` from `gray_views`,
+   which never calls them (functions in views and policies run as the
+   caller).
 
 ## 11. Configuration
 
