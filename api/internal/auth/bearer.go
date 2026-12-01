@@ -1,0 +1,109 @@
+package auth
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"slices"
+
+	"github.com/eswan18/gray/api/internal/httpx"
+)
+
+// The bearer scopes (design 6.3): GET and HEAD need gray:read, every other
+// method gray:write.
+const (
+	scopeRead  = "gray:read"
+	scopeWrite = "gray:write"
+)
+
+// Wording and headers of the bearer refusals.
+const (
+	msgTokenRefused        = "Token not accepted"
+	msgBearerNotConfigured = "Bearer tokens are not accepted by this server"
+	msgIdentityUnreachable = "The sign-in service cannot be reached; retry shortly"
+	msgScopePrefix         = "This token does not grant "
+	challengeInvalidToken  = `Bearer error="invalid_token"`
+	retryAfterSeconds      = "30"
+)
+
+// bearerHeader matches "Bearer <token>": the scheme in any case, spaces, one
+// RFC 6750 token, and nothing after it but spaces.
+var bearerHeader = regexp.MustCompile(`^(?i:bearer) +([A-Za-z0-9._~+/-]+=*) *$`)
+
+// bearerToken returns the token from r's one Authorization header.
+func bearerToken(r *http.Request) (string, bool) {
+	values := r.Header.Values("Authorization")
+	if len(values) != 1 {
+		return "", false
+	}
+	m := bearerHeader.FindStringSubmatch(values[0])
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// serveBearer is Middleware for a request with an Authorization header.
+// Every failure is answered here, never downgraded to anonymous: 503 when
+// bearer tokens are not configured or identity's keys are unreachable, 401
+// for a missing or bad token, 403 for a caller off the allowlist or a token
+// without the scope the method needs, and 500 when the database cannot say
+// who the caller is. The request's cookies are never read.
+func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	ctx := r.Context()
+	if a.cfg.APIResourceURL == "" {
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusServiceUnavailable, Code: httpx.CodeUnknown,
+			Message: msgBearerNotConfigured})
+		return
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		a.refuseToken(w, r, "the Authorization header is not one Bearer token")
+		return
+	}
+	claims, err := a.validateBearer(ctx, token)
+	switch {
+	case errors.Is(err, errKeysUnreachable):
+		slog.ErrorContext(ctx, "auth: a bearer token could not be checked", "error", err)
+		w.Header().Set("Retry-After", retryAfterSeconds)
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusServiceUnavailable, Code: httpx.CodeUnknown,
+			Message: msgIdentityUnreachable})
+		return
+	case err != nil:
+		a.refuseToken(w, r, err.Error())
+		return
+	}
+	if !a.allowed.allows(claims.sub) {
+		slog.InfoContext(ctx, "auth: refused a bearer caller not on the allowlist", "sub", claims.sub)
+		httpx.WriteError(w, r, notInvited())
+		return
+	}
+	need := scopeWrite
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		need = scopeRead
+	}
+	if !slices.Contains(claims.scopes, need) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+need+`"`)
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusForbidden, Code: httpx.CodeUnauthorized,
+			Message: msgScopePrefix + need})
+		return
+	}
+	userID, err := a.mapUser(ctx, claims.sub, claims.username, r.Header.Get(headerTimezone))
+	if err != nil {
+		slog.ErrorContext(ctx, "auth: could not map a bearer caller to a Gray user", "error", err, "sub", claims.sub)
+		httpx.WriteError(w, r, httpx.Database())
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Bearer: true})))
+}
+
+// refuseToken answers 401 with a challenge. reason is logged, never sent:
+// it would help someone probing with forged tokens. It never holds the
+// token.
+func (a *Auth) refuseToken(w http.ResponseWriter, r *http.Request, reason string) {
+	slog.InfoContext(r.Context(), "auth: refused a bearer token", "reason", reason)
+	w.Header().Set("WWW-Authenticate", challengeInvalidToken)
+	httpx.WriteError(w, r, &httpx.Error{Status: http.StatusUnauthorized, Code: httpx.CodeUnauthorized,
+		Message: msgTokenRefused})
+}

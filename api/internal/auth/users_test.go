@@ -1,0 +1,189 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/auth/idptest"
+	"github.com/eswan18/gray/api/internal/httpx"
+)
+
+func toUpper(s string) string { return strings.ToUpper(s) }
+
+func bearerWithZone(token, zone string) *http.Request {
+	req := bearerRequest(http.MethodGet, token)
+	if zone != "" {
+		req.Header.Set(headerTimezone, zone)
+	}
+	return req
+}
+
+func TestFirstBearerRequestCreatesTheUser(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	token := e.idp.Token(idptest.TokenOptions{Sub: sub, Username: "alice", Aud: []string{idptest.DefaultResource},
+		Scope: "gray:read"})
+	res := e.serve(bearerWithZone(token, "America/Chicago"))
+	require.NotNil(t, res.caller)
+	u, found := e.userRow(sub)
+	require.True(t, found)
+	assert.Equal(t, u.id, res.caller.UserID)
+	assert.Equal(t, "America/Chicago", u.timezone)
+	require.NotNil(t, u.displayName)
+	assert.Equal(t, "alice", *u.displayName)
+}
+
+func TestATimezoneTheDatabaseRefusesBecomesUTC(t *testing.T) {
+	e := newEnv(t)
+	for _, zone := range []string{
+		"EST",          // a zone Postgres knows but the trigger refuses
+		"EST5EDT",      // one Go accepts and the trigger refuses
+		"Mars/Olympus", // the right shape, but no such zone
+		"America/Chicago'; DROP TABLE gray.users; --", // the wrong shape
+		strings.Repeat("A", 65),                       // too long
+		"Europe/Lon don",                              // a space
+		"",                                            // none sent
+	} {
+		sub := idptest.NewSub()
+		res := e.serve(bearerWithZone(e.idp.BearerToken(sub, "gray:read"), zone))
+		require.NotNil(t, res.caller, zone)
+		u, found := e.userRow(sub)
+		require.True(t, found)
+		assert.Equal(t, "UTC", u.timezone, "%q", zone)
+	}
+}
+
+func TestAReturningUsersTimezoneIsNotChanged(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	require.NotNil(t, e.serve(bearerWithZone(e.idp.BearerToken(sub, "gray:read"), "Europe/Paris")).caller)
+
+	// A second Auth has an empty cache, so the request reaches the database.
+	other := New(e.cfg, e.pool, nil)
+	other.nowFn = e.clock.Now
+	e2 := *e
+	e2.auth = other
+	for _, zone := range []string{"Asia/Tokyo", "EST", ""} {
+		res := e2.serve(bearerWithZone(e.idp.BearerToken(sub, "gray:read"), zone))
+		require.NotNil(t, res.caller)
+	}
+	u, _ := e.userRow(sub)
+	assert.Equal(t, "Europe/Paris", u.timezone)
+	assert.Equal(t, 1, e.userCount())
+}
+
+func TestASessionForAnUnknownUserCreatesItInUTC(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(sub))))
+	require.NotNil(t, res.caller)
+	u, found := e.userRow(sub)
+	require.True(t, found)
+	assert.Equal(t, "UTC", u.timezone)
+	assert.Equal(t, u.id, res.caller.UserID)
+	assert.False(t, res.caller.Bearer)
+}
+
+// The mapping is cached for a minute: within it, a request needs no
+// database at all; after it, the database is asked again.
+func TestTheUserMappingIsCached(t *testing.T) {
+	tdbEnv := newEnv(t)
+	sub := idptest.NewSub()
+	token := tdbEnv.idp.BearerToken(sub, "gray:read")
+	first := tdbEnv.serve(bearerRequest(http.MethodGet, token))
+	require.NotNil(t, first.caller)
+
+	// The same Auth, its pool now closed.
+	tdbEnv.pool.Close()
+	tdbEnv.clock.Advance(userCacheTTL - time.Second)
+	res := tdbEnv.serve(bearerRequest(http.MethodGet, token))
+	require.NotNil(t, res.caller)
+	assert.Equal(t, first.caller.UserID, res.caller.UserID)
+
+	tdbEnv.clock.Advance(time.Second)
+	res = tdbEnv.serve(bearerRequest(http.MethodGet, token))
+	assert.Equal(t, http.StatusInternalServerError, res.rec.Code)
+	assert.Equal(t, httpx.CodeDatabase, decodeEnvelope(t, res.rec).Error.Code)
+}
+
+func TestUserCacheIsBounded(t *testing.T) {
+	clock := newTestClock()
+	c := newUserCache(clock.Now)
+	for range userCacheMax + 50 {
+		c.put(uuid.New(), uuid.New())
+	}
+	assert.LessOrEqual(t, c.len(), userCacheMax)
+
+	// Expired entries go first.
+	c = newUserCache(clock.Now)
+	old := uuid.New()
+	c.put(old, uuid.New())
+	clock.Advance(userCacheTTL)
+	_, ok := c.get(old)
+	assert.False(t, ok, "an entry a minute old is not used")
+	for range userCacheMax {
+		c.put(uuid.New(), uuid.New())
+	}
+	assert.LessOrEqual(t, c.len(), userCacheMax)
+}
+
+func TestConcurrentFirstRequestsMakeOneUser(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	var wg sync.WaitGroup
+	ids := make([]uuid.UUID, 10)
+	for i := range ids {
+		// Separate Auths, so no cache hides the race in the database.
+		a := New(e.cfg, e.pool, nil)
+		a.nowFn = e.clock.Now
+		wg.Go(func() {
+			id, err := a.mapUser(context.Background(), uuid.MustParse(sub), "u", "UTC")
+			assert.NoError(t, err)
+			ids[i] = id
+		})
+	}
+	wg.Wait()
+	for _, id := range ids {
+		assert.Equal(t, ids[0], id)
+	}
+	assert.Equal(t, 1, e.userCount())
+}
+
+func TestDisplayNameIsCleaned(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	token := e.idp.Token(idptest.TokenOptions{Sub: sub, Aud: []string{idptest.DefaultResource}, Scope: "gray:read",
+		Claims: map[string]any{"username": "al\x00ice\xff" + strings.Repeat("x", 300)}})
+	res := e.serve(bearerRequest(http.MethodGet, token))
+	require.NotNil(t, res.caller)
+	u, _ := e.userRow(sub)
+	require.NotNil(t, u.displayName)
+	assert.True(t, strings.HasPrefix(*u.displayName, "alice"))
+	assert.LessOrEqual(t, len([]rune(*u.displayName)), maxDisplayName)
+
+	sub = idptest.NewSub()
+	token = e.idp.Token(idptest.TokenOptions{Sub: sub, Aud: []string{idptest.DefaultResource}, Scope: "gray:read",
+		Omit: []string{"username"}})
+	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, token)).caller)
+	u, _ = e.userRow(sub)
+	assert.Nil(t, u.displayName, "no username claim: no display name")
+}
+
+func TestTimezoneShape(t *testing.T) {
+	for zone, ok := range map[string]bool{
+		"UTC": true, "America/Chicago": true, "America/Argentina/Buenos_Aires": true,
+		"Etc/GMT+5": true, "Etc/GMT-14": true, "": false, "Europe/Lon don": false,
+		"a'b": false, "x;y": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false,
+		"Zürich": false, "a\nb": false,
+	} {
+		assert.Equal(t, ok, timezoneShapeOK(zone), "%q", zone)
+	}
+}

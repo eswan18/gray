@@ -1,0 +1,517 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/auth/idptest"
+)
+
+// subOf reads a token's sub without checking it.
+func subOf(t *testing.T, token string) string {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	require.Len(t, parts, 3)
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	require.NoError(t, err)
+	var c struct {
+		Sub string `json:"sub"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &c))
+	return c.Sub
+}
+
+func maxAge(t *testing.T, c *http.Cookie) int {
+	t.Helper()
+	require.NotNil(t, c)
+	return c.MaxAge
+}
+
+// expiring is a sign-in whose access token has left seconds to live.
+func (e *testEnv) expiring(sub string, left time.Duration) idptest.Tokens {
+	return e.idp.Grant(idptest.GrantOptions{Sub: sub, AccessExp: e.clock.Now().Add(left)})
+}
+
+func TestATokenNearExpiryIsRefreshed(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	g := e.expiring(sub, 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+
+	require.NotNil(t, res.caller)
+	assert.Equal(t, uuid.MustParse(sub), res.caller.Sub)
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+
+	tok, ref := res.cookie(cookieToken), res.cookie(cookieRefreshToken)
+	require.NotNil(t, tok)
+	require.NotNil(t, ref)
+	assert.NotEqual(t, g.Access, tok.Value)
+	assert.NotEqual(t, g.Refresh, ref.Value)
+	assert.Equal(t, 3600, maxAge(t, tok), "Max-Age is the response's expires_in")
+	assert.Equal(t, 30*24*60*60, maxAge(t, ref))
+	assert.Nil(t, res.cookie(cookieBackoff))
+	_, err := e.auth.validateSession(context.Background(), tok.Value)
+	assert.NoError(t, err)
+
+	// The request to identity: the refresh grant, client_secret_post.
+	reqs := e.idp.TokenRequests()
+	require.Len(t, reqs, 1)
+	assert.Equal(t, "refresh_token", reqs[0].Get("grant_type"))
+	assert.Equal(t, g.Refresh, reqs[0].Get("refresh_token"))
+	assert.Equal(t, e.cfg.IDPClientID, reqs[0].Get("client_id"))
+	assert.Equal(t, e.cfg.IDPClientSecret, reqs[0].Get("client_secret"))
+	assert.Empty(t, reqs[0].Get("resource"))
+}
+
+func TestATokenWithMoreThanAMinuteLeftIsNotRefreshed(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), refreshBefore+time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	require.NotNil(t, res.caller)
+	assert.Equal(t, 0, e.idp.RefreshCalls())
+	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
+}
+
+func TestAnAbsentExpiredOrUnreadableTokenIsRefreshed(t *testing.T) {
+	e := newEnv(t)
+	for name, access := range map[string]func(g idptest.Tokens) *http.Cookie{
+		"absent":     func(idptest.Tokens) *http.Cookie { return nil },
+		"expired":    func(idptest.Tokens) *http.Cookie { return nil },
+		"unreadable": func(idptest.Tokens) *http.Cookie { return tokenCookie("not.a.token") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sub := idptest.NewSub()
+			g := e.expiring(sub, -time.Minute)
+			cookies := []*http.Cookie{refreshCookie(g.Refresh)}
+			if c := access(g); c != nil {
+				cookies = append(cookies, c)
+			}
+			if name == "expired" {
+				cookies = append(cookies, tokenCookie(g.Access))
+			}
+			res := e.serve(sessionRequest(http.MethodGet, cookies...))
+			require.NotNil(t, res.caller)
+			assert.Equal(t, uuid.MustParse(sub), res.caller.Sub)
+			require.NotNil(t, res.cookie(cookieToken))
+			assert.Equal(t, sub, subOf(t, res.cookie(cookieToken).Value))
+		})
+	}
+	assert.Equal(t, 3, e.idp.RefreshCalls())
+}
+
+func TestNoRefreshWithoutARefreshCookie(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access)))
+	assert.NotNil(t, res.caller, "the token is still good for 30 s")
+	g = e.expiring(idptest.NewSub(), -time.Second)
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access)))
+	assert.Nil(t, res.caller)
+	assert.Equal(t, 0, e.idp.RefreshCalls())
+}
+
+func TestNoRefreshWhileBackingOff(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh),
+		&http.Cookie{Name: cookieBackoff, Value: "1"}))
+	assert.NotNil(t, res.caller, "the current token is used as it is")
+	assert.Equal(t, 0, e.idp.RefreshCalls())
+	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
+}
+
+func TestNoRefreshWithoutClientCredentials(t *testing.T) {
+	e := newEnv(t, func(c *configT) { c.IDPClientSecret = "" })
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	assert.NotNil(t, res.caller)
+	assert.Equal(t, 0, e.idp.RefreshCalls())
+}
+
+func TestTwentyConcurrentRefreshesMakeOneCall(t *testing.T) {
+	for _, withToken := range []bool{true, false} {
+		t.Run(fmt.Sprintf("token cookie %t", withToken), func(t *testing.T) {
+			e := newEnv(t)
+			sub := idptest.NewSub()
+			g := e.expiring(sub, 30*time.Second)
+			e.idp.DelayToken(300 * time.Millisecond)
+
+			results := make([]result, 20)
+			var wg sync.WaitGroup
+			for i := range results {
+				cookies := []*http.Cookie{refreshCookie(g.Refresh)}
+				if withToken {
+					cookies = append(cookies, tokenCookie(g.Access))
+				}
+				req := sessionRequest(http.MethodGet, cookies...)
+				wg.Go(func() { results[i] = e.serve(req) })
+			}
+			wg.Wait()
+
+			assert.Equal(t, 1, e.idp.RefreshCalls())
+			first := results[0].cookie(cookieToken)
+			require.NotNil(t, first)
+			for _, r := range results {
+				require.NotNil(t, r.caller)
+				assert.Equal(t, uuid.MustParse(sub), r.caller.Sub)
+				assert.Equal(t, first.Value, r.cookie(cookieToken).Value)
+				assert.Equal(t, results[0].cookie(cookieRefreshToken).Value, r.cookie(cookieRefreshToken).Value)
+			}
+			assert.False(t, e.idp.Revoked(results[0].cookie(cookieRefreshToken).Value))
+		})
+	}
+}
+
+// Two people refreshing at the same moment, neither with a token cookie,
+// each get their own tokens: the collapse is keyed on the refresh token.
+func TestTwoUsersRefreshingConcurrentlyGetTheirOwnTokens(t *testing.T) {
+	e := newEnv(t)
+	subs := []string{idptest.NewSub(), idptest.NewSub()}
+	grants := []idptest.Tokens{e.expiring(subs[0], -time.Minute), e.expiring(subs[1], -time.Minute)}
+	e.idp.DelayToken(300 * time.Millisecond)
+
+	type outcome struct {
+		user int
+		res  result
+	}
+	outcomes := make([]outcome, 10)
+	var wg sync.WaitGroup
+	for i := range outcomes {
+		u := i % 2
+		req := sessionRequest(http.MethodGet, refreshCookie(grants[u].Refresh))
+		wg.Go(func() { outcomes[i] = outcome{user: u, res: e.serve(req)} })
+	}
+	wg.Wait()
+
+	assert.Equal(t, 2, e.idp.RefreshCalls())
+	refreshes := map[int]string{}
+	for _, o := range outcomes {
+		require.NotNil(t, o.res.caller)
+		assert.Equal(t, uuid.MustParse(subs[o.user]), o.res.caller.Sub)
+		tok := o.res.cookie(cookieToken)
+		require.NotNil(t, tok)
+		assert.Equal(t, subs[o.user], subOf(t, tok.Value), "user %d got someone else's token", o.user)
+		ref := o.res.cookie(cookieRefreshToken).Value
+		if prev, ok := refreshes[o.user]; ok {
+			assert.Equal(t, prev, ref)
+		}
+		refreshes[o.user] = ref
+	}
+	assert.NotEqual(t, refreshes[0], refreshes[1])
+}
+
+// A request sent before the browser had the new cookies, arriving just
+// after the refresh, gets the same new tokens and spends nothing. After ten
+// seconds it is no longer shared: identity sees the spent token, refuses it
+// and ends the sign-in.
+func TestASuccessIsSharedForTenSeconds(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), 50*time.Second)
+	old := func() *http.Request {
+		return sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh))
+	}
+	first := e.serve(old())
+	require.NotNil(t, first.caller)
+	newRefresh := first.cookie(cookieRefreshToken).Value
+
+	e.clock.Advance(refreshShare - time.Second)
+	second := e.serve(old())
+	require.NotNil(t, second.caller)
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+	assert.Equal(t, first.cookie(cookieToken).Value, second.cookie(cookieToken).Value)
+	assert.Equal(t, newRefresh, second.cookie(cookieRefreshToken).Value)
+
+	e.clock.Advance(time.Second)
+	third := e.serve(old())
+	assert.Equal(t, 2, e.idp.RefreshCalls())
+	assert.Nil(t, third.caller)
+	assert.Equal(t, -1, maxAge(t, third.cookie(cookieToken)))
+	assert.True(t, e.idp.Revoked(newRefresh), "reuse revoked the sign-in")
+}
+
+func TestADefiniteRefusalClearsTheSession(t *testing.T) {
+	for _, code := range []string{"invalid_grant", "invalid_scope", "invalid_request", "unauthorized_client"} {
+		t.Run(code, func(t *testing.T) {
+			e := newEnv(t)
+			e.idp.FailToken(http.StatusBadRequest, code)
+			g := e.expiring(idptest.NewSub(), 30*time.Second)
+			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+			assert.True(t, res.called)
+			assert.Nil(t, res.caller, "the sign-in is over, though the token has 30 s left")
+			assert.Equal(t, -1, maxAge(t, res.cookie(cookieToken)))
+			assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)))
+			assert.Nil(t, res.cookie(cookieBackoff))
+		})
+	}
+	t.Run("a spent refresh token", func(t *testing.T) {
+		e := newEnv(t)
+		g := e.expiring(idptest.NewSub(), 30*time.Second)
+		// Spend g's refresh token elsewhere first, as another server process
+		// or a copied cookie would.
+		other := New(e.cfg, e.pool, nil)
+		other.nowFn = e.clock.Now
+		_, err := other.callRefresh(context.Background(), g.Refresh)
+		require.NoError(t, err)
+
+		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+		assert.Nil(t, res.caller)
+		assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)))
+	})
+}
+
+func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
+	cases := map[string]func(e *testEnv){
+		"500":                     func(e *testEnv) { e.idp.FailToken(http.StatusInternalServerError, "") },
+		"server_error":            func(e *testEnv) { e.idp.FailToken(http.StatusInternalServerError, "server_error") },
+		"temporarily_unavailable": func(e *testEnv) { e.idp.FailToken(http.StatusServiceUnavailable, "temporarily_unavailable") },
+		"invalid_client":          func(e *testEnv) { e.idp.FailToken(http.StatusUnauthorized, "invalid_client") },
+		"429 with no body":        func(e *testEnv) { e.idp.FailToken(http.StatusTooManyRequests, "") },
+		"400 with no body":        func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "") },
+		"a timeout": func(e *testEnv) {
+			e.auth.refreshTimeout = 100 * time.Millisecond
+			e.idp.DelayToken(2 * time.Second)
+		},
+		"identity down": func(e *testEnv) { e.auth.cfg.IDPBaseURL = "http://127.0.0.1:1" },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			assert.Equal(t, 3*time.Second, e.auth.refreshTimeout, "the production timeout")
+			sub := idptest.NewSub()
+			g := e.expiring(sub, 30*time.Second)
+			setup(e)
+			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+			require.NotNil(t, res.caller, "the current token is still good")
+			assert.Equal(t, uuid.MustParse(sub), res.caller.Sub)
+			backoff := res.cookie(cookieBackoff)
+			require.NotNil(t, backoff)
+			assert.Equal(t, 30, backoff.MaxAge)
+			assert.Nil(t, res.cookie(cookieToken), "the token cookie is kept")
+			assert.Nil(t, res.cookie(cookieRefreshToken), "the refresh cookie is kept")
+		})
+	}
+}
+
+// A failure is remembered as long as the backoff cookie lasts, so a request
+// sent before the browser had that cookie does not try the same refresh
+// token again: the failure may have been a timeout on a refresh identity
+// completed, and a second try would spend the token twice.
+func TestAFailureIsRememberedForTheBackoff(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), 50*time.Second)
+	req := func() *http.Request {
+		return sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh))
+	}
+	e.idp.FailToken(http.StatusInternalServerError, "")
+	require.NotNil(t, e.serve(req()).cookie(cookieBackoff))
+	e.idp.FailToken(0, "")
+
+	e.clock.Advance(time.Second)
+	res := e.serve(req())
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+	assert.NotNil(t, res.cookie(cookieBackoff))
+
+	e.clock.Advance(refreshFailureMemory)
+	res = e.serve(req())
+	assert.Equal(t, 2, e.idp.RefreshCalls())
+	require.NotNil(t, res.caller)
+	assert.NotNil(t, res.cookie(cookieToken))
+}
+
+// A refreshed token that fails validation is a failed refresh: backoff, no
+// caller from it, and it is not put in the token cookie. The new refresh
+// token is kept, because identity has spent the old one.
+func TestARefreshedTokenThatFailsValidationIsAFailedRefresh(t *testing.T) {
+	e := newEnv(t)
+	// A sign-in whose tokens carry the bearer audience: as a session, each
+	// refreshed token is refused.
+	g := e.idp.Grant(idptest.GrantOptions{Resource: idptest.DefaultResource})
+	res := e.serve(sessionRequest(http.MethodGet, refreshCookie(g.Refresh)))
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+	assert.True(t, res.called)
+	assert.Nil(t, res.caller)
+	assert.Nil(t, res.cookie(cookieToken))
+	require.NotNil(t, res.cookie(cookieBackoff))
+	ref := res.cookie(cookieRefreshToken)
+	require.NotNil(t, ref)
+	assert.NotEqual(t, g.Refresh, ref.Value)
+	assert.Equal(t, 0, e.userCount())
+}
+
+func TestRefreshCollapseIsKeyedOnTheRefreshToken(t *testing.T) {
+	clock := newTestClock()
+	var calls atomic.Int32
+	release := make(chan struct{})
+	r := newRefresher(func(_ context.Context, refresh string) (tokenResponse, error) {
+		calls.Add(1)
+		<-release
+		return tokenResponse{access: "access-for-" + refresh, refresh: "next-" + refresh, expiresIn: 60}, nil
+	}, clock.Now)
+
+	var wg sync.WaitGroup
+	got := make([]refreshResult, 6)
+	for i := range got {
+		token := "refresh-" + strconv.Itoa(i%3)
+		wg.Go(func() {
+			res, ok := r.refresh(context.Background(), token)
+			assert.True(t, ok)
+			got[i] = res
+		})
+	}
+	require.Eventually(t, func() bool { return calls.Load() == 3 }, 2*time.Second, 5*time.Millisecond)
+	close(release)
+	wg.Wait()
+	assert.EqualValues(t, 3, calls.Load())
+	for i, res := range got {
+		assert.Equal(t, refreshSucceeded, res.outcome)
+		assert.Equal(t, "access-for-refresh-"+strconv.Itoa(i%3), res.tokens.access)
+	}
+	// The map holds digests, never a token.
+	r.mu.Lock()
+	for k := range r.flights {
+		assert.NotContains(t, string(k[:]), "refresh-")
+	}
+	r.mu.Unlock()
+}
+
+func TestRefreshCollapseIsBounded(t *testing.T) {
+	clock := newTestClock()
+	r := newRefresher(func(context.Context, string) (tokenResponse, error) {
+		return tokenResponse{access: "a", expiresIn: 60}, nil
+	}, clock.Now)
+	r.max = 8
+	for i := range 20 {
+		_, ok := r.refresh(context.Background(), "t"+strconv.Itoa(i))
+		require.True(t, ok)
+	}
+	r.mu.Lock()
+	n := len(r.flights)
+	r.mu.Unlock()
+	assert.LessOrEqual(t, n, 8)
+
+	// Expired results are swept first.
+	clock.Advance(refreshShare)
+	_, _ = r.refresh(context.Background(), "late")
+	r.mu.Lock()
+	n = len(r.flights)
+	r.mu.Unlock()
+	assert.Equal(t, 1, n)
+}
+
+func TestARejectionIsNotRemembered(t *testing.T) {
+	clock := newTestClock()
+	var calls atomic.Int32
+	r := newRefresher(func(context.Context, string) (tokenResponse, error) {
+		calls.Add(1)
+		return tokenResponse{}, fmt.Errorf("%w: invalid_grant", errRefreshRejected)
+	}, clock.Now)
+	for range 3 {
+		res, _ := r.refresh(context.Background(), "x")
+		assert.Equal(t, refreshRejected, res.outcome)
+	}
+	assert.EqualValues(t, 3, calls.Load())
+}
+
+func TestAWaiterThatGoesAwayChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	e.idp.DelayToken(300 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	req := sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)).WithContext(ctx)
+	res := e.serve(req)
+	assert.Nil(t, res.cookie(cookieBackoff))
+	assert.Nil(t, res.cookie(cookieRefreshToken))
+
+	// The refresh it started finished anyway, and its result is shared.
+	require.Eventually(t, func() bool { return e.idp.RefreshCalls() == 1 }, 2*time.Second, 5*time.Millisecond)
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	require.NotNil(t, res.caller)
+	assert.NotNil(t, res.cookie(cookieToken))
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+}
+
+func TestOAuthErrorClassification(t *testing.T) {
+	for body, rejected := range map[string]bool{
+		`{"error":"invalid_grant"}`:           true,
+		`{"error":"invalid_scope"}`:           true,
+		`{"error":"server_error"}`:            false,
+		`{"error":"temporarily_unavailable"}`: false,
+		`{"error":"invalid_client"}`:          false,
+		`{"error":7}`:                         false,
+		`{"error":""}`:                        false,
+		`not json`:                            false,
+		``:                                    false,
+		`[]`:                                  false,
+	} {
+		code, ok := oauthErrorCode([]byte(body))
+		assert.Equal(t, rejected, ok && !retryableOAuthErrors[code], body)
+	}
+}
+
+// No token, refresh token or client secret reaches the log, whatever
+// happens.
+func TestNothingSecretIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	e := newEnv(t, withAllowed(idptest.NewSub()))
+	var secrets []string
+	add := func(s ...string) { secrets = append(secrets, s...) }
+	add(e.cfg.IDPClientSecret)
+
+	// Refresh: refused, failed, and a refreshed token refused.
+	for _, fail := range []struct {
+		status int
+		code   string
+	}{{400, "invalid_grant"}, {500, ""}, {0, ""}} {
+		e.idp.FailToken(fail.status, fail.code)
+		g := e.expiring(idptest.NewSub(), 30*time.Second)
+		add(g.Access, g.Refresh)
+		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+		if c := res.cookie(cookieToken); c != nil {
+			add(c.Value)
+		}
+		if c := res.cookie(cookieRefreshToken); c != nil {
+			add(c.Value)
+		}
+	}
+	// Bearer and session refusals, off the allowlist and with bad tokens.
+	bad := e.idp.Token(idptest.TokenOptions{Alg: "HS256"})
+	stranger := e.idp.BearerToken(idptest.NewSub(), "gray:read")
+	add(bad, stranger)
+	e.serve(bearerRequest(http.MethodGet, bad))
+	e.serve(bearerRequest(http.MethodGet, stranger))
+	e.serve(sessionRequest(http.MethodGet, tokenCookie(bad)))
+	e.idp.FailKeys(true)
+	e.auth.keys.mu.Lock()
+	e.auth.keys.fetchedAt = time.Time{}
+	e.auth.keys.mu.Unlock()
+	e.serve(bearerRequest(http.MethodGet, stranger))
+
+	require.NotEmpty(t, buf.String(), "the test must have logged something")
+	for _, s := range secrets {
+		for _, part := range strings.Split(s, ".") {
+			if len(part) >= 16 {
+				assert.NotContains(t, buf.String(), part)
+			}
+		}
+	}
+}

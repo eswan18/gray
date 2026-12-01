@@ -1,0 +1,118 @@
+package auth
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/eswan18/gray/api/internal/httpx"
+)
+
+// serveSession is Middleware for a request without an Authorization header:
+// the browser's. It refreshes the session first when it should, then
+// validates the token cookie.
+//
+// It never redirects, and a missing, bad or expired token leaves the
+// request anonymous with no error, for Require or the handler to answer.
+// Two things are answered here instead: a caller off the allowlist (403),
+// and a database that cannot say who the caller is (500), which is never
+// treated as signed out.
+func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	ctx := r.Context()
+	token := cookieValue(r, cookieToken)
+	var claims tokenClaims
+	validated := false
+	if a.shouldRefresh(r, token) {
+		token, claims, validated = a.refreshSession(w, r, token)
+	}
+	if token == "" {
+		next.ServeHTTP(w, r)
+		return
+	}
+	if !validated {
+		var err error
+		claims, err = a.validateSession(ctx, token)
+		if err != nil {
+			if errors.Is(err, errKeysUnreachable) {
+				slog.ErrorContext(ctx, "auth: a session could not be checked; treating it as signed out", "error", err)
+			} else {
+				slog.DebugContext(ctx, "auth: session token refused", "reason", err.Error())
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+	}
+	if !a.allowed.allows(claims.sub) {
+		slog.InfoContext(ctx, "auth: refused a session not on the allowlist", "sub", claims.sub)
+		httpx.WriteError(w, r, notInvited())
+		return
+	}
+	userID, err := a.mapUser(ctx, claims.sub, claims.username, "")
+	if err != nil {
+		slog.ErrorContext(ctx, "auth: could not map a session to a Gray user", "error", err, "sub", claims.sub)
+		httpx.WriteError(w, r, httpx.Database())
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub})))
+}
+
+// shouldRefresh reports whether to refresh before validating (design 6.2):
+// the token cookie is absent, unreadable or within refreshBefore of its exp
+// (read without verifying anything, since this decides only whether to
+// refresh), a refresh_token cookie is present, no refresh_backoff cookie
+// is, and this server has client credentials to refresh with.
+func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
+	if a.cfg.IDPClientID == "" || a.cfg.IDPClientSecret == "" {
+		return false
+	}
+	if cookieValue(r, cookieRefreshToken) == "" || hasCookie(r, cookieBackoff) {
+		return false
+	}
+	exp, ok := unverifiedExp(token)
+	return !ok || exp.Sub(a.now()) <= refreshBefore
+}
+
+// refreshSession spends the refresh token, shared with every other request
+// in this process carrying the same one, and sets this response's cookies.
+// It returns the token the request goes on with ("" for anonymous) and, when
+// that token is a new one, its validated claims.
+//
+//   - Success: the new refresh token is stored at once, since identity has
+//     spent the old one. The new access token is validated as a session
+//     token; if it passes it is stored and used, and if not this is a
+//     failed refresh, below, and the token cookie keeps what it had.
+//   - A refusal (an OAuth error that is a verdict): token and refresh_token
+//     are cleared, and the request is anonymous.
+//   - Anything else: refresh_backoff is set for 30 seconds, the cookies are
+//     kept, and the request goes on with the token it had.
+//   - The request went away while waiting: nothing changes.
+func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current string) (string, tokenClaims, bool) {
+	ctx := r.Context()
+	result, ok := a.refresher.refresh(ctx, cookieValue(r, cookieRefreshToken))
+	if !ok {
+		return current, tokenClaims{}, false
+	}
+	switch result.outcome {
+	case refreshSucceeded:
+		if result.tokens.refresh != "" {
+			a.setCookie(w, cookieRefreshToken, result.tokens.refresh, refreshTokenMaxAge)
+		}
+		claims, err := a.validateSession(ctx, result.tokens.access)
+		if err != nil {
+			slog.WarnContext(ctx, "auth: identity refreshed a session with a token this server refuses", "error", err)
+			a.setCookie(w, cookieBackoff, "1", backoffMaxAge)
+			return current, tokenClaims{}, false
+		}
+		a.setCookie(w, cookieToken, result.tokens.access, tokenMaxAge(result.tokens.expiresIn, claims.exp, a.now()))
+		return result.tokens.access, claims, true
+	case refreshRejected:
+		slog.InfoContext(ctx, "auth: identity refused a refresh token; ending the session", "error", result.err)
+		a.clearCookie(w, cookieToken)
+		a.clearCookie(w, cookieRefreshToken)
+		return "", tokenClaims{}, false
+	default:
+		slog.WarnContext(ctx, "auth: refresh failed; keeping the session and backing off", "error", result.err)
+		a.setCookie(w, cookieBackoff, "1", backoffMaxAge)
+		return current, tokenClaims{}, false
+	}
+}
