@@ -105,7 +105,8 @@ func TestEnsureUserUsesNewTaskDefaults(t *testing.T) {
 
 // The users table's check accepts any zone Postgres does, abbreviations
 // included; its time zone trigger accepts only IANA Area/Location names and
-// UTC, and ensure_user relies on the trigger.
+// UTC, and ensure_user relies on the trigger for a new user. A returning
+// user's zone is not checked (TestEnsureUserReturningUserIgnoresTimezone).
 func TestEnsureUserAcceptsOnlyIANATimezones(t *testing.T) {
 	db := testdb.Fresh(t)
 	for _, c := range []struct {
@@ -140,10 +141,6 @@ func TestEnsureUserAcceptsOnlyIANATimezones(t *testing.T) {
 			require.NoError(t, db.Owner.QueryRow(context.Background(),
 				`SELECT timezone FROM gray.users WHERE id = $1`, user).Scan(&stored))
 			assert.Equal(t, c.timezone, stored)
-
-			// A returning user is refused a bad zone too.
-			_, err = ensureUser(db, idp, "EST")
-			requirePgError(t, err, invalidParameterValue, "")
 		})
 	}
 }
@@ -242,12 +239,23 @@ func TestCurrentUserID(t *testing.T) {
 // current_user_id runs with its caller's search_path, on which pg_temp comes
 // first for type names unless listed. Its names are bound when it is created,
 // so a temporary type named uuid changes nothing.
+//
+// gray_app may not create temporary objects (TestNoTemporaryObjects), which
+// already prevents this. Granting it TEMPORARY on this test's own database
+// reaches the function's own defence, which must hold should that grant ever
+// return, as it may where the owner cannot revoke it.
 func TestCurrentUserIDIgnoresCallerSearchPath(t *testing.T) {
 	db := testdb.Fresh(t)
 	ctx := context.Background()
+	_, err := db.Owner.Exec(ctx, `
+		DO $$ BEGIN
+			EXECUTE format('GRANT TEMPORARY ON DATABASE %I TO gray_app', current_database());
+		END $$`)
+	require.NoError(t, err)
+
 	user := uuid.New()
 	var got *uuid.UUID
-	err := db.AsUser(t, user, func(tx pgx.Tx) error {
+	err = db.AsUser(t, user, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `CREATE TYPE pg_temp.uuid AS (shadow int)`); err != nil {
 			return err
 		}

@@ -67,17 +67,38 @@ go test -count=1 ./...
   never granted, because otherwise one mass-assignment bug in the server
   could rewrite who a row belongs to. They are `id`, `created_at`,
   `updated_at`, `idp_user_id`, `personal_project_id`, `created_by`,
-  `author_id` and `actor_id` on every table that has them; `task_id` and
-  `project_id` on `task_events` and `comments`; `task_id`, `label_id` and
-  `project_id` on `task_labels`; and `project_id` on `labels`. The one
-  `project_id` that is granted is `tasks.project_id`, because moving a task
-  to another project is an edit a user may make. The foreign keys'
-  `ON UPDATE CASCADE` carries the move to the task's `task_events` and
-  `comments` rows. A task with any `task_labels` row, even a soft-deleted
-  one, cannot move at all: the cascade would give that row a `project_id`
-  its label does not have, which the label's foreign key refuses. That stays
-  so until the constraint is replaced, as section 12 of the schema design
-  describes.
+  `author_id` and `actor_id` on every table that has them; `user_id` on
+  `filters`; `task_id` and `project_id` on `task_events` and `comments`;
+  `task_id`, `label_id` and `project_id` on `task_labels`; and `project_id`
+  on `labels`. The one `project_id` that is granted is `tasks.project_id`,
+  because moving a task to another project is an edit a user may make. The
+  foreign keys' `ON UPDATE CASCADE` carries the move to the task's
+  `task_events`, `comments` and `task_labels` rows.
+- `gray_app`'s `INSERT` grants are per column too, so a new column a request
+  may set needs its own `GRANT INSERT (column)`. `id`, `created_at`,
+  `updated_at` and `deleted_at` are never granted, so a server bug can
+  neither choose a row's id, which could collide with another user's row and
+  reveal it, nor backdate a row nor create it already deleted; nor is
+  `task_events.occurred_at`, whose default is the record of when the event
+  happened. A row that should start deleted, in a test too, is inserted live
+  and then soft-deleted. Who did it (`created_by`, `author_id`, `actor_id`,
+  `filters.user_id`) is insertable, and the INSERT policies require it to be
+  the current user, so the server cannot attribute a row to someone else.
+- A live `task_labels` row's label must be in the row's project. The
+  `check_task_label_in_project` trigger enforces it for live rows only,
+  raising SQLSTATE 23514 with the constraint name
+  `task_labels_label_in_project`; a plain foreign key keeps `label_id`
+  pointing at a label. A soft-deleted row does not pin its task, so a task
+  whose labels have been removed can move, while one with a live label
+  cannot: the cascade would carry the label to a project it is not in. The
+  server removes a task's labels before moving it.
+- Saved filters live in `gray.filters` and belong to one user, not to a
+  project, so its policies compare `user_id` with `gray.current_user_id()`
+  where the other tables test project membership.
+- A task's `ready_lead_days` lies between 0 and 3,660 and its `due_date` and
+  `ready_date` between 1900-01-01 and 2200-12-31. Keep any new date or
+  interval a view computes with bounded too: one row whose arithmetic leaves
+  the range of a date makes every read of the view fail.
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
@@ -93,8 +114,10 @@ go test -count=1 ./...
   migrating role, bypasses row-level security, which is why
   `gray-server migrate` refuses to run as a role that does not.
 - `PUBLIC` may execute no function in `gray`; each role gets `EXECUTE` on
-  what it needs. `gray_views` and `gray_filter` may execute only
-  `gray.current_user_id` and `gray.is_project_member`.
+  what it needs. `gray_filter` may execute only `gray.current_user_id` and
+  `gray.is_project_member`, which the views and the policies call.
+  `gray_views` may execute none: a function in a view or a policy runs as
+  the caller, not as the view's owner, so it never calls them.
 - `gray_app` is a member of `gray_filter`, so the server can `SET LOCAL ROLE
   gray_filter` to run a filter, and of no other role. `gray_views` and
   `gray_filter` are members of no role.
@@ -102,6 +125,11 @@ go test -count=1 ./...
   migrations revoke it from `PUBLIC` only where the owner is allowed to, which
   on Neon it may not be. What keeps a filter from changing the role or the
   current user is the server's filter parser and its allowlist of functions.
+- `PUBLIC` holds no `TEMPORARY` privilege on the database, so no weak role
+  can create a temporary object that shadows a name on a search path that
+  lists `pg_temp` first. The migration revokes it only where the migrating
+  role may, so, as with `set_config`, nothing may depend on it: functions
+  still pin their `search_path` or bind their names when created.
 - `api.tasks` is a compatibility promise, because users' saved filters are
   written against it. Add a column to it only if you are prepared to keep it
   forever, and never rename or remove one.
@@ -199,6 +227,15 @@ go test -count=1 ./...
   has no check of its own and relies on the trigger. The table's `CHECK`
   accepts any zone Postgres understands, abbreviations included, so it is not
   enough on its own.
+- **The label trigger runs before the policies.** A `BEFORE` row trigger
+  fires before a row is checked against row-level security, so a
+  `task_labels` write naming a label the writer cannot see fails with the
+  trigger's 23514, not a policy's 42501, and no write as `gray_app` reaches
+  the `task_labels` INSERT policy; a test disables the trigger in its own
+  database to reach it. The trigger is not `SECURITY DEFINER` and runs as
+  the writer, under row-level security, so a label the writer cannot see
+  counts as not in the project. In a move's `ON UPDATE CASCADE`, Postgres
+  runs it as the table's owner, which sees every label.
 - **Tests use `db.App`, and `db.Owner` only to seed and assert.** `db.Owner`
   bypasses row-level security, so a test that reads or writes through it
   proves nothing about access. Run a request as a user with `db.AsUser`,

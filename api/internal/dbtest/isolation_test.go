@@ -21,7 +21,7 @@ const insufficientPrivilege = "42501"
 
 // grayTables lists every table in schema gray.
 var grayTables = []string{"users", "projects", "project_members", "tasks",
-	"task_events", "labels", "task_labels", "comments"}
+	"task_events", "labels", "task_labels", "comments", "filters"}
 
 // edits is an ordinary edit of each table: on a table gray_app may update, it
 // sets a column gray_app may update.
@@ -34,11 +34,12 @@ var edits = map[string]string{
 	"labels":          "name = 'edited'",
 	"task_labels":     "deleted_at = NULL",
 	"comments":        "body = 'edited'",
+	"filters":         "name = 'edited'",
 }
 
 // account is a user with one row in every table, keyed by table name in
-// rows: the user, their personal project and membership, and a task with a
-// label, a comment and a completion event.
+// rows: the user, their personal project and membership, a task with a
+// label, a comment and a completion event, and a saved filter.
 type account struct {
 	user, project, task uuid.UUID
 	rows                map[string]uuid.UUID
@@ -50,7 +51,7 @@ func newAccount(t *testing.T, db *testdb.DB) account {
 	t.Helper()
 	user := db.NewUser(t, "UTC")
 	a := account{user: user, project: db.PersonalProject(t, user)}
-	var membership, label, taskLabel, comment, event uuid.UUID
+	var membership, label, taskLabel, comment, event, filter uuid.UUID
 	err := db.AsUser(t, user, func(tx pgx.Tx) error {
 		s := idScanner{tx: tx}
 		membership = s.id(`
@@ -71,13 +72,16 @@ func newAccount(t *testing.T, db *testdb.DB) account {
 		event = s.id(`
 			INSERT INTO gray.task_events (task_id, project_id, kind, actor_id)
 			VALUES ($1, $2, 'completed', $3) RETURNING id`, a.task, a.project, user)
+		filter = s.id(`
+			INSERT INTO gray.filters (user_id, name, where_clause)
+			VALUES ($1, 'overdue', 'is_overdue') RETURNING id`, user)
 		return s.err
 	})
 	require.NoError(t, err, "seed account")
 	a.rows = map[string]uuid.UUID{
 		"users": user, "projects": a.project, "project_members": membership,
 		"tasks": a.task, "task_events": event, "labels": label,
-		"task_labels": taskLabel, "comments": comment,
+		"task_labels": taskLabel, "comments": comment, "filters": filter,
 	}
 	return a
 }
@@ -88,30 +92,43 @@ func TestUsersAreIsolated(t *testing.T) {
 	db := testdb.Fresh(t)
 	a, b := newAccount(t, db), newAccount(t, db)
 
-	// The insert A attempts on each table, naming B's project where the
-	// table has one. gray_app cannot insert into the first three at all.
+	// The insert A attempts on each table, naming B's project, or B, where
+	// the table has one, and A wherever it names who did it, so that only
+	// the foreign project or user can be what refuses it. gray_app cannot
+	// insert into the first three at all.
+	type refusal int
+	const (
+		byGrant  refusal = iota // a missing grant
+		byPolicy                // a row-level security policy
+		byLabel                 // the label trigger, which runs before the policy
+	)
 	type insert struct {
-		sql      string
-		args     []any
-		byPolicy bool // refused by a policy rather than a missing grant
+		sql  string
+		args []any
+		by   refusal
 	}
 	inserts := map[string]insert{
 		"users": {`INSERT INTO gray.users (idp_user_id, timezone, personal_project_id)
-			VALUES ('intruder', 'UTC', $1)`, []any{b.project}, false},
+			VALUES ('intruder', 'UTC', $1)`, []any{b.project}, byGrant},
 		"projects": {`INSERT INTO gray.projects (name, created_by) VALUES ('intruder', $1)`,
-			[]any{a.user}, false},
+			[]any{a.user}, byGrant},
 		"project_members": {`INSERT INTO gray.project_members (project_id, user_id, role)
-			VALUES ($1, $2, 'owner')`, []any{b.project, a.user}, false},
-		"tasks": {`INSERT INTO gray.tasks (project_id, title, overdue_mode)
-			VALUES ($1, 'intruder', 'stay')`, []any{b.project}, true},
-		"task_events": {`INSERT INTO gray.task_events (task_id, project_id, kind)
-			VALUES ($1, $2, 'completed')`, []any{b.task, b.project}, true},
+			VALUES ($1, $2, 'owner')`, []any{b.project, a.user}, byGrant},
+		"tasks": {`INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+			VALUES ($1, 'intruder', 'stay', $2)`, []any{b.project, a.user}, byPolicy},
+		"task_events": {`INSERT INTO gray.task_events (task_id, project_id, kind, actor_id)
+			VALUES ($1, $2, 'completed', $3)`, []any{b.task, b.project, a.user}, byPolicy},
 		"labels": {`INSERT INTO gray.labels (project_id, name) VALUES ($1, 'intruder')`,
-			[]any{b.project}, true},
+			[]any{b.project}, byPolicy},
+		// A cannot see B's label, which the label trigger refuses before the
+		// policy is reached; TestTaskLabelsInsertPolicyBeneathTrigger covers
+		// the policy.
 		"task_labels": {`INSERT INTO gray.task_labels (task_id, label_id, project_id)
-			VALUES ($1, $2, $3)`, []any{b.task, b.rows["labels"], b.project}, true},
-		"comments": {`INSERT INTO gray.comments (task_id, project_id, body)
-			VALUES ($1, $2, 'intruder')`, []any{b.task, b.project}, true},
+			VALUES ($1, $2, $3)`, []any{b.task, b.rows["labels"], b.project}, byLabel},
+		"comments": {`INSERT INTO gray.comments (task_id, project_id, body, author_id)
+			VALUES ($1, $2, 'intruder', $3)`, []any{b.task, b.project, a.user}, byPolicy},
+		"filters": {`INSERT INTO gray.filters (user_id, name, where_clause)
+			VALUES ($1, 'intruder', 'true')`, []any{b.user}, byPolicy},
 	}
 
 	for _, table := range grayTables {
@@ -148,12 +165,16 @@ func TestUsersAreIsolated(t *testing.T) {
 			}
 
 			t.Run("insert", func(t *testing.T) {
-				ins := inserts[table]
+				ins, ok := inserts[table]
+				require.True(t, ok, "no insert for %s", table)
 				_, err := execAs(t, db, a.user, ins.sql, ins.args...)
-				if ins.byPolicy {
-					requirePolicyViolation(t, err)
-				} else {
+				switch ins.by {
+				case byGrant:
 					requirePermissionDenied(t, err)
+				case byPolicy:
+					requirePolicyViolation(t, err)
+				case byLabel:
+					requirePgError(t, err, checkViolation, labelInProject)
 				}
 			})
 		})
@@ -184,8 +205,8 @@ func TestMalformedSettingIsNobody(t *testing.T) {
 }
 
 // A task cannot be moved into a project its user is not a member of. The
-// task has no label, since a labelled task cannot change project at all
-// (spec 12).
+// task has no label, since a task with a live label cannot change project at
+// all.
 func TestCannotMoveTaskIntoForeignProject(t *testing.T) {
 	db := testdb.Fresh(t)
 	ctx := context.Background()
@@ -193,8 +214,8 @@ func TestCannotMoveTaskIntoForeignProject(t *testing.T) {
 	var task uuid.UUID
 	require.NoError(t, db.AsUser(t, a.user, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			INSERT INTO gray.tasks (project_id, title, overdue_mode)
-			VALUES ($1, 'unlabelled', 'stay') RETURNING id`, a.project).Scan(&task)
+			INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+			VALUES ($1, 'unlabelled', 'stay', $2) RETURNING id`, a.project, a.user).Scan(&task)
 	}))
 
 	_, err := execAs(t, db, a.user,
@@ -217,8 +238,8 @@ func TestUpdateCheckRefusesForeignProject(t *testing.T) {
 	// them could fail for no other reason.
 	require.NoError(t, db.AsUser(t, user, func(tx pgx.Tx) error {
 		s := idScanner{tx: tx}
-		s.id(`INSERT INTO gray.tasks (project_id, title, overdue_mode)
-			VALUES ($1, 'unlabelled', 'stay') RETURNING id`, project)
+		s.id(`INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+			VALUES ($1, 'unlabelled', 'stay', $2) RETURNING id`, project, user)
 		s.id(`INSERT INTO gray.labels (project_id, name) VALUES ($1, 'unused') RETURNING id`,
 			project)
 		return s.err
@@ -261,6 +282,7 @@ func TestUpdateUsingLimitsUnfilteredUpdates(t *testing.T) {
 		{"projects", "name = 'x'", "name = 'x'"},
 		{"task_labels", "deleted_at = now()", "deleted_at IS NOT NULL"},
 		{"comments", "body = 'x'", "body = 'x'"},
+		{"filters", "name = 'x'", "name = 'x'"},
 	} {
 		t.Run(c.table, func(t *testing.T) {
 			name := pgx.Identifier{"gray", c.table}.Sanitize()
@@ -304,7 +326,7 @@ func TestUpdatePoliciesCheckNewRowsLikeOld(t *testing.T) {
 		assert.NotEmpty(t, p.Using, "%s: UPDATE policy has no USING", p.Table)
 		assert.Equal(t, p.Using, p.Check, "%s: WITH CHECK differs from USING", p.Table)
 	}
-	assert.Equal(t, []string{"comments", "labels", "projects", "task_labels", "tasks", "users"}, tables)
+	assert.Equal(t, []string{"comments", "filters", "labels", "projects", "task_labels", "tasks", "users"}, tables)
 }
 
 func TestSharedProjectIsVisibleToBothMembers(t *testing.T) {

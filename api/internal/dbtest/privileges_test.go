@@ -59,8 +59,8 @@ func TestAppRoleCannotWriteMemberships(t *testing.T) {
 
 // appUpdatableColumns lists, per table, the only columns gray_app may
 // UPDATE. Never among them: id, created_at, updated_at (the trigger sets it),
-// created_by, author_id, actor_id, idp_user_id, personal_project_id, and the
-// children's task_id, label_id and project_id.
+// created_by, author_id, actor_id, idp_user_id, personal_project_id,
+// filters.user_id, and the children's task_id, label_id and project_id.
 var appUpdatableColumns = map[string][]string{
 	"users": {"display_name", "timezone", "new_task_repeat_mode",
 		"new_task_overdue_mode", "deleted_at"},
@@ -73,16 +73,48 @@ var appUpdatableColumns = map[string][]string{
 	"labels":      {"name", "deleted_at"},
 	"task_labels": {"deleted_at"},
 	"comments":    {"body", "deleted_at"},
+	"filters":     {"name", "where_clause", "position", "deleted_at"},
 }
 
 func TestAppRoleUpdatableColumns(t *testing.T) {
-	db := testdb.Fresh(t)
+	requireAppColumns(t, testdb.Fresh(t), "UPDATE", appUpdatableColumns)
+}
+
+// appInsertableColumns lists, per table, the only columns gray_app may
+// INSERT. Never among them: id, created_at, updated_at and deleted_at, so a
+// server bug cannot choose a row's id, backdate it or create it deleted; nor
+// task_events.occurred_at, whose default is the record of when it happened.
+// Who did it (created_by, author_id, actor_id, filters.user_id) is
+// insertable, and the INSERT policies require it to be the current user.
+var appInsertableColumns = map[string][]string{
+	"users":           nil,
+	"projects":        nil,
+	"project_members": nil,
+	"tasks": {"project_id", "title", "description", "priority", "due_date", "due_time",
+		"ready_date", "ready_lead_days", "rrule", "repeat_mode", "overdue_mode",
+		"completed_at", "created_by", "parent_task_id", "position", "assignee_id"},
+	"task_events": {"task_id", "project_id", "kind", "occurrence_date", "actor_id"},
+	"labels":      {"project_id", "name"},
+	"task_labels": {"task_id", "label_id", "project_id"},
+	"comments":    {"task_id", "project_id", "author_id", "body"},
+	"filters":     {"user_id", "name", "where_clause", "position"},
+}
+
+func TestAppRoleInsertableColumns(t *testing.T) {
+	requireAppColumns(t, testdb.Fresh(t), "INSERT", appInsertableColumns)
+}
+
+// requireAppColumns asserts that the columns of the tables in gray on which
+// gray_app holds privilege, whether granted on the column or on its whole
+// table, are exactly want.
+func requireAppColumns(t *testing.T, db *testdb.DB, privilege string, want map[string][]string) {
+	t.Helper()
 	rows, err := db.Owner.Query(context.Background(), `
 		SELECT c.relname::text, a.attname::text
 		FROM pg_class c
 		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 		WHERE c.relnamespace = 'gray'::regnamespace AND c.relkind = 'r'
-		  AND has_column_privilege('gray_app', c.oid, a.attnum, 'UPDATE')`)
+		  AND has_column_privilege('gray_app', c.oid, a.attnum, $1)`, privilege)
 	require.NoError(t, err)
 	type column struct{ Table, Name string }
 	granted, err := pgx.CollectRows(rows, pgx.RowToStructByPos[column])
@@ -90,11 +122,11 @@ func TestAppRoleUpdatableColumns(t *testing.T) {
 
 	got := map[string][]string{}
 	for _, c := range granted {
-		require.Contains(t, appUpdatableColumns, c.Table, "UPDATE on a column of an unlisted table")
+		require.Contains(t, want, c.Table, "%s on a column of an unlisted table", privilege)
 		got[c.Table] = append(got[c.Table], c.Name)
 	}
-	for table, want := range appUpdatableColumns {
-		assert.ElementsMatch(t, want, got[table], "gray_app's updatable columns of %s", table)
+	for table, columns := range want {
+		assert.ElementsMatch(t, columns, got[table], "gray_app's %s columns of %s", privilege, table)
 	}
 }
 
@@ -157,8 +189,8 @@ func TestMovingTaskCarriesItsChildren(t *testing.T) {
 		s := idScanner{tx: tx}
 		work = s.id(`SELECT gray.create_project('Work')`)
 		task = s.id(`
-			INSERT INTO gray.tasks (project_id, title, overdue_mode)
-			VALUES ($1, 'unlabelled', 'stay') RETURNING id`, personal)
+			INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+			VALUES ($1, 'unlabelled', 'stay', $2) RETURNING id`, personal, user)
 		comment = s.id(`
 			INSERT INTO gray.comments (task_id, project_id, author_id, body)
 			VALUES ($1, $2, $3, 'a comment') RETURNING id`, task, personal, user)
@@ -203,6 +235,7 @@ func TestTablePrivileges(t *testing.T) {
 			"labels":          {"SELECT", "INSERT", "UPDATE"},
 			"task_labels":     {"SELECT", "INSERT", "UPDATE"},
 			"comments":        {"SELECT", "INSERT", "UPDATE"},
+			"filters":         {"SELECT", "INSERT", "UPDATE"},
 		},
 		"gray_views": {
 			"users":       {"SELECT"},
@@ -316,18 +349,21 @@ func TestAppRoleOwnsNothing(t *testing.T) {
 	assert.Empty(t, owned)
 }
 
-// gray_app may call every function; gray_views and gray_filter only the two
-// that policies call; PUBLIC none (spec 5.3). Nobody needs EXECUTE on a
+// gray_app may call every function but the trigger functions; gray_filter
+// only the two that the views and policies call; gray_views and PUBLIC none
+// (spec 5.3). A function in a view or a policy runs as the caller, not as the
+// view's owner, so gray_views never calls them. Nobody needs EXECUTE on a
 // trigger function: Postgres does not check it when the trigger fires.
 func TestFunctionGrants(t *testing.T) {
 	db := testdb.Fresh(t)
 	roles := []string{"gray_app", "gray_views", "gray_filter", "public"}
 	want := map[string][]bool{
-		"gray.current_user_id()":             {true, true, true, false},
-		"gray.is_project_member(uuid)":       {true, true, true, false},
+		"gray.current_user_id()":             {true, false, true, false},
+		"gray.is_project_member(uuid)":       {true, false, true, false},
 		"gray.ensure_user(text, text, text)": {true, false, false, false},
 		"gray.create_project(text)":          {true, false, false, false},
 		"gray.check_iana_timezone()":         {false, false, false, false},
+		"gray.check_task_label_in_project()": {false, false, false, false},
 		"gray.set_updated_at()":              {false, false, false, false},
 	}
 	for fn, canExecute := range want {
