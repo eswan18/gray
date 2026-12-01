@@ -1,0 +1,432 @@
+# Gray Tasks: Deployment — Design
+
+**Date:** 2026-12-01
+**Status:** draft for the owner's approval, revised after a builder's check
+against the platform's repositories. Calls marked *(my call)* were made
+while writing and were not explicitly agreed in conversation.
+
+## 1. What and why
+
+This is **project 5 of 5** for Gray Tasks: running the server in production
+and staging on the owner's existing platform, with per-branch preview
+environments. It is designed before the web app (project 4) so the server
+and the command-line client can be used as soon as they are built.
+
+Gray joins an existing fleet (Haruspex, identity, bifrost and others) on one
+GKE cluster, deployed through ArgoCD and the owner's `bif` tool. The aim is
+to follow that fleet's patterns exactly wherever Gray has no reason to
+differ, and to say plainly where it does.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+- Production at `https://app.graytasks.com` and staging at
+  `https://staging.graytasks.com` (the owner's choice of hostnames).
+- A merge to `main` builds an image and rolls it to staging; production
+  changes only when promoted with `bif promote`.
+- Migrations applied automatically before each deploy, by something that is
+  not the application.
+- Preview environments through bifrost, like the rest of the fleet.
+- A written runbook for every step that must be done by hand.
+
+**Non-goals**
+
+- The web app's build (added to the image when project 4 exists).
+- Sentry, until the web app brings source maps *(my call)*.
+- More than one replica, a shared session store, autoscaling.
+- Changing bifrost. Gray fits what bifrost supports today.
+
+**Anti-goals**
+
+- The application being able to read the database owner's credential in
+  staging or production.
+- Any secret value, or anything that is not already public, committed to
+  the repository.
+- A deploy that starts serving against a database it has not migrated.
+
+## 3. Constraints (facts about the platform, verified in its repositories)
+
+- **Bifrost's conventions:** namespaces `gray-staging` and `gray-prod`;
+  ArgoCD Applications with the same names; images tagged with the commit
+  SHA and pinned through the Application's `kustomize.images`; a Cloud Build
+  trigger named `gray-build`.
+- **Bifrost previews** render only the repository's `k8s/base` plus the
+  environment values in `k8s/staging/configmap-env.yaml`. They need a
+  Deployment named `gray` whose container is named `gray` with an image
+  starting `…/containers/gray:`. They copy the Kubernetes Secret
+  `gray-staging-secrets` from `gray-staging`, replace its `DATABASE_URL`,
+  and add `MIGRATE_DATABASE_URL`. They run migrations only as an
+  initContainer in the application's pod, and bifrost's permissions do not
+  allow it to create Jobs or service accounts. Preview pods have no
+  Workload Identity.
+- **Secrets** come from GCP Secret Manager through the Secrets Store CSI
+  driver; values are added by hand. The service accounts, Workload Identity
+  bindings and eight secret names for Gray are already applied: each
+  environment has an application account that can read the app's three
+  secrets and a separate migrate account that can read only the owner
+  database URL.
+- **Production traffic** arrives through a Cloudflare Tunnel whose routes
+  are added by hand; **staging** is reachable only on the owner's tailnet,
+  through an nginx ingress behind a Tailscale load balancer, with a
+  certificate issued by DNS-01 using one Cloudflare token per DNS zone.
+- **Identity** has one deployment per environment (production public,
+  staging tailnet-only). A new API audience ("resource") must be an `https`
+  URI. A client that requests no resource gets a token for its default
+  resource. A client whose redirect URIs include a wildcard cannot skip the
+  consent screen. Identity limits each caller to 300 requests a minute
+  across its token and key endpoints.
+- **The server** (see the server design) builds with cgo and needs a C
+  thread stack of at least 8 MB, which it sets up itself and checks at
+  start-up; keeps sign-in state per process; and refuses to start unless the
+  database is at exactly its own migration version.
+
+## 4. Approaches considered
+
+**Migrations.** Chosen (the owner's decision): in staging and production, a
+separate Job under the migrate identity, so the application can never read
+the owner's credential; in previews, bifrost's built-in initContainer. The
+cost is that a preview's application can read the owner credential for its
+own throwaway database branch; previews are tailnet-only and hold a copy of
+staging data. Rejected for now: teaching bifrost to run migration Jobs
+(real work in another repository); going without previews.
+
+**The Job's trigger.** Chosen *(my call)*: an ArgoCD `Sync` hook ordered by
+sync waves, so the migration finishes before ArgoCD changes the Deployment.
+Rejected: a `PreSync` hook (it runs before the namespace, service account
+and secret class of the same sync exist, so the first sync, and any later
+one that changes them, could never succeed); an initContainer (it would run
+under the application's identity); a Cloud Build step (production is
+promoted later than it is built).
+
+**Base image.** Chosen *(my call)*: build on a Debian-based Go image and run
+on a minimal Debian-based image. The rest of the fleet uses Alpine with cgo
+off, which Gray cannot. glibc gives threads a 16 MB stack where musl caps
+the server's setting at 8 MB, doubling the parser's safety margin. The
+server's own start-up check guards either choice.
+
+**Staging exposure.** Chosen: the Haruspex pattern (`staging.graytasks.com`,
+tailnet-only). Rejected: a `*.ts.net` hostname, which would not match the
+hostnames the owner chose.
+
+## 5. The image
+
+- One multi-stage `Dockerfile` at the repository root *(my call)*.
+  - **Build stage:** a Debian-based Go image pinned by digest; `CGO_ENABLED=1`;
+    `go build` of `api/cmd/gray-server` with `-trimpath` and the commit SHA
+    stamped in.
+  - **Runtime stage:** a minimal Debian-based image with glibc and CA
+    certificates and no shell or package manager, pinned by digest. User id
+    1001, non-root, set with `USER 1001` in the image itself (bifrost's
+    preview migrate container gets no security context of its own). It
+    contains `/app/gray-server` only (and `/app/web` once the web app
+    exists).
+- Whether the runtime image's C library honours the parser's stack setting
+  is proven where it matters: the CI smoke test (section 13) starts the
+  built image, whose start-up check fails if it does not.
+- `CMD ["/app/gray-server", "serve"]`. The migrate Job overrides the
+  command.
+- `.dockerignore` is an allow-list.
+- The CLI is not in the image.
+
+## 6. Kubernetes manifests
+
+Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
+`prod`, `argocd`).
+
+### 6.1 Base
+
+- **Deployment `gray`:** one container named `gray`, image
+  `us-central1-docker.pkg.dev/ethans-services/containers/gray:override-required`
+  (a tag that does not exist, so a missing override stalls the rollout
+  instead of running something unintended). Port 3000. Readiness and
+  liveness on `GET /api/health`. Requests 128 Mi and 5 m CPU *(my call)*,
+  with a memory limit of 512 Mi so a runaway process is restarted rather
+  than starving its neighbours. Security context: non-root, user 1001, no
+  privilege escalation, all capabilities dropped, read-only root
+  filesystem (the server writes nothing to disk; the smoke test runs the
+  image read-only to prove it). It tolerates spot nodes, as the fleet does.
+  A CSI volume named `secrets-store` mounted read-only on the container.
+- **What previews require of the base,** each pinned by the manifest test:
+  the `secrets-store` volume and its mount are present (bifrost's patch
+  removes both and fails if either is missing) and are the only volume and
+  mount (it would strip any other); the container has no `env:` entries,
+  only `envFrom` (bifrost replaces `envFrom` alone); and the synced Secret's
+  keys are exactly `DATABASE_URL`, `IDP_CLIENT_ID` and `IDP_CLIENT_SECRET`,
+  because a preview reads them through `envFrom`.
+- **Replicas: 1** in every environment, because sign-in's refresh handling,
+  its budget for calls to identity and its filter limiter are per process.
+  The rollout strategy allows one extra pod during a deploy; for those few
+  seconds two processes exist, which is accepted *(my call)*.
+- **Service `gray`:** ClusterIP, port 80 to 3000. No LoadBalancer or
+  NodePort anywhere: the tunnel and the ingress are the only ways in.
+- **ConfigMap `gray-config`:** values common to every environment.
+- The base contains **nothing about migrations** and no service account, so
+  previews, which render only the base, are unaffected by the Job.
+
+### 6.2 Staging and production overlays
+
+Each overlay adds:
+
+- `namespace.yaml`; a ServiceAccount `gray-{env}-ksa` and another,
+  `gray-{env}-migrate-ksa`, each annotated with its Google account.
+- `configmap-env.yaml` (`gray-{env}-env-config`), section 8.
+- **The application's secrets:** a SecretProviderClass `gray-{env}-secrets`
+  mapping `gray_{env}_database_url`, `gray_{env}_idp_client_id` and
+  `gray_{env}_idp_client_secret`, synced to a Kubernetes Secret of the same
+  name, from which the container takes `DATABASE_URL`, `IDP_CLIENT_ID` and
+  `IDP_CLIENT_SECRET`. The synced Secret is what bifrost copies for
+  previews.
+- **The migrate Job** (6.3).
+- A Deployment patch setting the service account and the secret wiring.
+- Staging only: an Ingress (section 7).
+
+### 6.3 The migrate Job
+
+- A Job in each of the two overlays, annotated as an ArgoCD `Sync` hook
+  with the previous hook deleted before a new one is created (a Job's
+  template cannot be changed in place, so it cannot be an ordinary
+  resource). Sync waves order the phase: the namespace, service accounts,
+  secret classes and ConfigMaps first; then the Job; then the Deployment.
+- The same image name as the Deployment, so ArgoCD's image override changes
+  both together and a build only ever applies its own migrations.
+- `command: ["/app/gray-server", "migrate"]`, `serviceAccountName:
+  gray-{env}-migrate-ksa`, the same security context as the application,
+  `restartPolicy: Never`, a small retry limit and a deadline.
+- **The owner's database URL reaches it as a file, never as a Kubernetes
+  Secret.** A SecretProviderClass `gray-{env}-migrate` maps
+  `gray_{env}_migrate_database_url` to a file and has **no** synced-Secret
+  block. The Job mounts it read-only and passes its path in
+  `DATABASE_URL_FILE`. The CSI driver fetches the value with the Job's own
+  identity, which is the only one Secret Manager allows to read it.
+- This needs one addition to the server: `gray-server migrate` accepts
+  `DATABASE_URL_FILE` as an alternative to `DATABASE_URL` (exactly one must
+  be set), reading the file once and trimming a trailing newline. Previews
+  keep using `DATABASE_URL`, which bifrost sets.
+- If the Job fails, ArgoCD does not change the Deployment and the running
+  pod keeps serving the old version. A missing secret leaves the Job's pod
+  waiting to start rather than failing, so the Job's deadline is what ends
+  it.
+- **Rollback is forward-only once a migration has run.** The server refuses
+  to start unless the database is at exactly its own migration version, so
+  after the Job migrates, no earlier image can start: not a `bif` rollback,
+  and not the old pod if it restarts before the new one is ready. A release
+  with no migration rolls back normally. This is accepted for now *(my
+  call)*; the fix for a bad release that carried a migration is another
+  release.
+- A test over the manifests (as Haruspex has) pins what a careless edit
+  would break: the base has no Job, no migrate volume and no service
+  account; each overlay's Job uses the application's image name and the
+  migrate service account; the migrate class has no synced Secret; the
+  application's class and container never mention the migrate secret; each
+  environment refers only to its own secrets.
+
+### 6.4 ArgoCD
+
+- `k8s/argocd/applications.yaml`: Applications `gray-staging` and
+  `gray-prod` in the `default` project, tracking `main`, with automated
+  sync, prune and self-heal, and a `retry` policy with backoff: ArgoCD does
+  not otherwise retry a failed automated sync of the same revision, so one
+  transient migration failure (the database waking, the migration lock
+  held) would leave an environment stuck until the next commit. Both
+  Applications carry a seed image override naming a real built image, the
+  field `bif promote` and the Image Updater write. Without one the first
+  sync's Job cannot pull its image, the Deployment is never created, the
+  Image Updater finds nothing to update and `bif promote` refuses because
+  production is running nothing. The seed is therefore set in a second
+  commit, after the first build exists (section 12).
+- `k8s/argocd/image-updater.yaml`: an Image Updater for staging only,
+  accepting tags that are bare commit SHAs.
+- Both are applied once by hand (section 11).
+
+## 7. Traffic
+
+- **Production:** a Cloudflare Tunnel public hostname, `app.graytasks.com`,
+  routed to `http://gray.gray-prod.svc.cluster.local`. Added by hand, then
+  recorded in the infra repository's tunnel document.
+- **Staging:** an Ingress of class `nginx` for `staging.graytasks.com` with
+  a certificate from the `letsencrypt-dns01` issuer, plus a DNS-only CNAME
+  to the staging ingress's tailnet name. This needs a Cloudflare API token
+  for the `graytasks.com` zone, added to the infra repository the way the
+  other zones' tokens are.
+- **A rate limit at the edge** (production): a Cloudflare rule on
+  `/oauth/login` and `/oauth/callback`, per visitor address. Cloudflare's
+  free plan counts over a fixed ten-second period, so the rule is about 5
+  requests in 10 seconds *(my call; to be confirmed against the plan when
+  the zone exists)*. The server's sign-in design leaves one thing only the
+  edge can stop: a flood of sign-in attempts exhausting its budget for calls
+  to identity, so that real sign-ins fail while it lasts. A per-address rule
+  does not stop a flood from many addresses; that remains a known limit.
+- The server does **not** trust any client-address header. If a later
+  feature needs the visitor's address, it may use Cloudflare's header only
+  because the Service is reachable through the tunnel alone.
+
+## 8. Configuration
+
+In `gray-{env}-env-config`. None of these values is secret.
+
+| Variable | Production | Staging |
+|---|---|---|
+| `ENV` | `prod` | `staging` |
+| `APP_BASE_URL` | `https://app.graytasks.com` | `https://staging.graytasks.com` |
+| `IDP_PUBLIC_URL` | `https://identity.ethanswan.com` | `https://identity-staging.tailc06f30.ts.net` |
+| `IDP_BASE_URL` | `http://identity.identity-prod.svc.cluster.local` | `http://identity.identity-staging.svc.cluster.local` |
+| `IDP_AUDIENCE` | `https://app.graytasks.com` | `https://staging.graytasks.com` |
+| `API_RESOURCE_URL` | `https://app.graytasks.com/api` | `https://staging.graytasks.com/api` |
+| `CLI_CLIENT_ID` | the production CLI client's id | the staging CLI client's id |
+| `ALLOWED_USER_IDS` | the owner's identity user id | the same |
+
+**A correction to the server design:** it gives the session audience as
+`ethanswan:gray`, copied from Haruspex. Identity accepts that form only for
+registrations that predate its resource model. Gray's audiences are the
+`https` URIs above. These are configuration values; no code changes.
+
+The owner's identity user id is not secret and is committed in the
+ConfigMap with a comment saying whose it is.
+
+## 9. Identity registrations
+
+Per environment, registered with `identity-cli` (commands in the runbook):
+
+- **A resource for browser sessions:** `https://app.graytasks.com` (staging:
+  `https://staging.graytasks.com`), with no scopes.
+- **A resource for the API:** `…/api`, with scopes `gray:read` and
+  `gray:write`.
+- **A confidential web client** whose default resource is the session
+  resource, with redirect `https://<host>/oauth/callback`. The production
+  client is marked trusted, so users are not asked for consent. The staging
+  client also lists `https://*.preview.footstrike.run/oauth/callback` so
+  previews can sign in; a client with a wildcard cannot be trusted, so
+  staging and previews show the consent screen.
+- **A public command-line client** with redirect
+  `http://127.0.0.1/callback`, allowed the API resource and its two scopes.
+
+Staging's identity database is periodically replaced by a copy of
+production's. A client's id and secret are generated when it is created, so
+a client registered separately in each database would be two different
+clients, and the staging one would vanish at the next copy. **Clients, the
+staging ones included, are therefore registered in production's identity
+only,** and reach staging's when it is refreshed from production, as
+identity's integration guide says. Resources are keyed by their URI and may
+be registered in both. **Open question for the owner:** how and when that
+refresh is run; staging sign-in does not work until it has been.
+
+## 10. Database
+
+- One Neon project. The production branch is the project's default; a
+  `staging` branch is created from it. Bifrost cuts preview branches from
+  `staging`.
+- The application connects through Neon's pooled host as `gray_app`; the
+  migrate Job connects to the direct host as `neondb_owner`.
+- **Bootstrap, once per long-lived branch** (the application's database
+  address cannot exist before the migration that creates its role): run the
+  migrations as the owner; then, as the owner, enable login for `gray_app`
+  and set its password; then store the two addresses as secret values.
+  Creating the `staging` branch after production's bootstrap copies the
+  roles and the password, so staging needs only its own two addresses.
+- No role is ever created in Neon's console: a role made there is a member
+  of `neon_superuser`, which the server's start-up check refuses.
+- **To verify during bootstrap, before relying on previews:** bifrost builds
+  a preview's database address by asking Neon's API for the connection
+  string of `gray_app` on the preview branch. Neon's documentation does not
+  say whether its API can return the password of a role created by SQL, nor
+  whether a child branch keeps such a role's password. Haruspex's previews
+  use an application role the same way, which suggests it works, but how
+  that role was created on Neon is not recorded. The runbook checks this
+  with one API call right after the bootstrap. If Neon cannot return it,
+  previews for Gray wait on a bifrost change, and staging and production
+  are unaffected.
+
+## 11. Build, infrastructure and bifrost
+
+- **`cloudbuild.yaml`:** build the image with a registry layer cache and
+  push it tagged with the short commit SHA. **`cloudbuild-preview.yaml`:**
+  the same, tagged `preview-<sha>`, reading the cache but not writing it.
+- **Pulumi (infra repository):** a `gray-build` trigger on pushes to `main`;
+  `gray` added to the preview-trigger list; the Cloudflare DNS token secret
+  (a token with Zone:Read and DNS:Edit on the zone) and certificate solver
+  for the `graytasks.com` zone, with the new secret added to the issuer's
+  dependencies. The production uptime check on
+  `https://app.graytasks.com/api/health` is a **second, later** Pulumi
+  change, applied once production answers, so it does not alert in the
+  meantime.
+- **Bifrost's registry:** an entry for `gray` with its two URLs and a
+  `preview` block: the Neon project and database, `role: gray_app`,
+  `migrateRole: neondb_owner`, `parent: staging`, `migrate:
+  ["/app/gray-server", "migrate"]`, and the environment templates a preview
+  needs (its own base URL; identity's internal and public URLs). `parent:
+  staging` is checked against the Neon endpoint in staging's database
+  address, as the registry's comments require; omitted or wrong, previews
+  would be cut from production.
+- **A CI check in this repository** that the manifests render (`kustomize
+  build` of each overlay and of the base as bifrost would use it) and that
+  the manifest test passes.
+
+## 12. Runbook: what the owner does by hand
+
+Written out in full, with exact commands, as `docs/deploy-runbook.md`. In
+order:
+
+1. **Cloudflare:** add the `graytasks.com` zone, point the domain's
+   nameservers at Cloudflare and wait for the zone to become active; create
+   an API token for it (Zone:Read, DNS:Edit) and give it to Pulumi.
+2. **Google Cloud:** connect the `gray` repository to Cloud Build, which
+   Pulumi needs before it can create a trigger for it.
+3. **Infra:** apply the first Pulumi change (triggers, DNS token).
+4. **Neon:** bootstrap the production branch (section 10), create `staging`,
+   and make the one API call that checks previews can get `gray_app`'s
+   address.
+5. **Identity:** register the resources and clients (section 9) in
+   production's identity; refresh staging's from it; note the client ids
+   and secrets.
+6. **Secrets:** add the eight values.
+7. **This repository, first merge:** the manifests, with the two CLI client
+   ids in the ConfigMaps. The merge builds the first image.
+8. **This repository, second merge:** set both Applications' seed image to
+   that first build's tag.
+9. **ArgoCD:** apply the Applications and the Image Updater once. Staging
+   and production both come up on the seed image.
+10. **Cloudflare:** add the tunnel route for production, the DNS record for
+    staging, and the rate-limit rule.
+11. **Bifrost:** merge the registry entry, deploy and promote bifrost, and
+    rebuild the local `bif` (`make install`).
+12. **Check:** staging signs in over the tailnet; production signs in;
+    `bif promote gray` works on the next change.
+13. **Infra:** apply the second Pulumi change (the uptime check).
+
+## 13. Tests
+
+- The manifest test of 6.3.
+- `kustomize build` of each overlay and of the base in CI.
+- The image: built in CI on pull requests (not pushed), and a smoke test
+  that the container starts `serve` against a migrated test database,
+  passes its start-up checks including the stack check, and answers
+  `/api/health`; and that `migrate` with `DATABASE_URL_FILE` applies
+  migrations.
+- `gray-server migrate`: `DATABASE_URL_FILE` read correctly; both variables
+  set, or neither, is an error; the file's content never appears in a log
+  or error.
+
+## 14. Known limits
+
+- One replica. A second needs a shared store for sign-in's refresh
+  handling.
+- No rollback past a migration (section 6.3).
+- The edge rate limit is per address; a flood from many addresses can still
+  make sign-ins fail while it lasts.
+- A preview's application can read the owner credential for its own
+  database branch.
+- Staging and previews show identity's consent screen.
+- A long migration: the migrate command gives up after ten minutes, and a
+  second migration starting while one runs waits only fifteen seconds for
+  its lock. Neither matters at this size; both must be revisited before a
+  migration that rewrites a large table.
+- Neon's free tier suspends an idle database; the first request afterwards
+  is slow.
+
+## 15. Left to the builder
+
+The exact base images and their digests; probe timings; the Job's retry
+limit and deadline; resource numbers beyond those given; the layout of the
+manifest test; whether the CI image build uses the same cache as Cloud
+Build.
