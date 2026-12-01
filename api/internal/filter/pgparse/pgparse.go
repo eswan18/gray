@@ -1,17 +1,10 @@
 // Package pgparse parses a filter, one SQL boolean expression, with
 // Postgres's own parser, and rebuilds SQL text from a parse tree.
 //
-// The parser is libpg_query, compiled to WebAssembly and run by wazero
-// through github.com/wasilibs/go-pgquery, so it can be built without a C
-// toolchain. The WebAssembly module is compiled on first use, which takes
-// about half a second, so a program that never parses never pays for it.
-// Concurrent first uses wait for one compilation. Its tree types
-// come from github.com/pganalyze/pg_query_go/v6. Only this package imports
-// either library; everything else uses Node.
-//
-// go-pgquery imports pg_query_go for those types, and pg_query_go's root
-// package builds libpg_query's C code whenever cgo is enabled. Build with
-// CGO_ENABLED=0 to keep the build free of C.
+// The parser is libpg_query, through github.com/pganalyze/pg_query_go/v6,
+// which compiles it with cgo: a program that imports this package needs a
+// C compiler to build, and links libc. Only this package imports the
+// library; everything else uses Node, Walk and Kind.
 package pgparse
 
 import (
@@ -23,8 +16,7 @@ import (
 	"unicode/utf8"
 
 	nodes "github.com/pganalyze/pg_query_go/v6"
-	pgquery "github.com/wasilibs/go-pgquery"
-	pgqueryparser "github.com/wasilibs/go-pgquery/parser"
+	pgqueryparser "github.com/pganalyze/pg_query_go/v6/parser"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -33,6 +25,67 @@ import (
 // the tree's node types, such as *pg_query.Node_AExpr; each has a getter,
 // such as GetAExpr, that returns nil for every other type.
 type Node = nodes.Node
+
+// Kind returns the name of n's node type, the message its Node field
+// holds, such as "A_Expr", "FuncCall" or "ColumnRef". It returns "" for a
+// nil or empty node.
+func Kind(n *Node) string {
+	if n.GetNode() == nil {
+		return ""
+	}
+	m := n.ProtoReflect()
+	return string(m.WhichOneof(m.Descriptor().Oneofs().ByName("node")).Message().Name())
+}
+
+var nodeName = (&nodes.Node{}).ProtoReflect().Descriptor().FullName()
+
+// Walk calls visit for n and for every Node beneath it, each before its
+// children and children in field order, with its depth: 1 for n, 2 for the
+// nodes directly beneath it, and so on. It looks through every field of
+// every message in the tree, so it also finds the Nodes held by messages
+// that are not Nodes, such as a TypeCast's TypeName or a FuncCall's
+// WindowDef; visit sees only the Nodes, and such a message's own fields
+// are its parent's to check. Walk stops at, and returns, the first error
+// visit returns.
+func Walk(n *Node, visit func(n *Node, depth int) error) error {
+	if n == nil {
+		return nil
+	}
+	return walk(n.ProtoReflect(), 0, visit)
+}
+
+func walk(m protoreflect.Message, depth int, visit func(*Node, int) error) error {
+	if m.Descriptor().FullName() == nodeName {
+		depth++
+		if err := visit(m.Interface().(*Node), depth); err != nil {
+			return err
+		}
+	}
+	fields := m.Descriptor().Fields()
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		if fd.Message() == nil || !m.Has(fd) {
+			continue
+		}
+		v := m.Get(fd)
+		switch {
+		case fd.IsMap():
+			// The tree has no maps; refuse one rather than skip it.
+			return fmt.Errorf("pgparse: walk: unexpected map field %s", fd.FullName())
+		case fd.IsList():
+			for j := range v.List().Len() {
+				if err := walk(v.List().Get(j).Message(), depth, visit); err != nil {
+					return err
+				}
+			}
+		default:
+			if err := walk(v.Message(), depth, visit); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // SyntaxError reports input that is not exactly one SQL expression.
 type SyntaxError struct {
@@ -198,16 +251,16 @@ func Deparse(n *Node) (string, error) {
 	return text, nil
 }
 
-// parse and deparse call the library, turning a panic in it into an error.
-// Always go-pgquery's functions: pg_query_go's own run its C build.
+// parse and deparse call the library, turning a panic in its Go code into
+// an error.
 func parse(sql string) (tree *nodes.ParseResult, err error) {
 	defer recoverInto(&err)
-	return pgquery.Parse(sql)
+	return nodes.Parse(sql)
 }
 
 func deparse(tree *nodes.ParseResult) (sql string, err error) {
 	defer recoverInto(&err)
-	return pgquery.Deparse(tree)
+	return nodes.Deparse(tree)
 }
 
 func recoverInto(err *error) {

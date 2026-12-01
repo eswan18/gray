@@ -80,33 +80,43 @@ allowed as mitigations); otherwise use (b) with a well-cached build.
 Rejected: a hand-written expression parser (a custom language whose grammar
 would drift from Postgres's).
 
-**Spike result.** Measured on an Apple M4 (10 cores) with Go 1.26.0: for
-(a), `github.com/wasilibs/go-pgquery` (libpg_query compiled to WebAssembly,
-run by wazero); for (b), `github.com/pganalyze/pg_query_go/v6` v6.2.5. Both
-embed the Postgres 17.7 grammar, which accepts every construct section 9.2
-allows; no release of either has the 18 grammar yet. A cold `go build`
-(empty build cache, median of 3 runs) of a package that imports the library
-took 3.3 s for (a) with `CGO_ENABLED=0` and 5.1 s for (b), against 1.5 s for
-a package that imports only `fmt`; for the whole `api` module, (a) adds
-0.6 s to a 6.0 s cold build and (b) adds 2.9 s. With cgo enabled, though,
-(a) compiles libpg_query's C code as well (5.8 s, and 3.2 s added to the
-module), because go-pgquery takes its tree types from pg_query_go, whose
-root package builds the C library whenever cgo is on. Start-up per test
-binary, for a test that parses one expression (median of 10 runs of the
-built binary): 0.45 s for (a), spent compiling the WebAssembly module;
-0.19 s with wazero's on-disk compilation cache warm; 0.006 s for (b). One
-parse of a 200-byte expression, over 1,000 parses: 109 µs for (a), 37.5 µs
-for (b). Both parse and rebuild the four sample expressions exactly. **Chosen:
-(a)**, since start-up is under one second without a cache, which go-pgquery
-offers no way to configure. It compiles the module on first use, so a
-program that never parses never pays for it. A build stays free of C only
-with `CGO_ENABLED=0`. Two further costs: compiling the module peaks at about
-300 MB of memory, against 15 MB for (b); and go-pgquery's deparser is older
-than pg_query_go v6.2.5's and drops the parentheses in `(ARRAY[...])[n]`.
-The server checks that rebuilt SQL parses back to the same tree, so it
-refuses such an expression rather than run different SQL. Both libraries
-share pg_query_go's tree types, so switching to (b) changes only the calls
-that parse and deparse.
+**Spike result.** Measured on an Apple M4 (10 cores) with Go 1.26.0, for
+(a) `github.com/wasilibs/go-pgquery` (libpg_query compiled to WebAssembly,
+run by wazero) and (b) `github.com/pganalyze/pg_query_go/v6` v6.2.5 (cgo):
+
+- *Cold build*, with an empty build cache: a package that imports the
+  library took 3.3 s for (a), built with `CGO_ENABLED=0`, and 5.1 s for
+  (b), against 1.5 s for one that imports only `fmt`. The whole `api`
+  module goes from 6.2 s to 8.8 s with (b); (a) added 0.6 s. With cgo
+  enabled, (a) compiles libpg_query's C code as well, because it takes its
+  tree types from pg_query_go.
+- *Start-up per test binary*, for a test that parses one expression:
+  0.45 s for (a), which compiles its WebAssembly module on first use
+  (0.19 s with wazero's compilation cache warm); 0.004 s for (b).
+- *Time per parse* of a 200-byte expression, over 1,000 parses: 109 µs for
+  (a), 38 µs for (b).
+- *Peak memory* of that test binary: about 300 MB for (a), while it
+  compiles the module; 14 MB for (b).
+
+Both embed the Postgres 17.7 grammar, while production runs Postgres 18.
+Every construct section 9.2 allows parses and rebuilds exactly under it, so
+the difference affects none of them. **Chosen: (b).** The rule above would
+pick (a), whose start-up is under one second, but it assumed that (b)'s
+cold build costs minutes, not seconds. (b) is better on start-up, which
+every test run pays, on memory, on its deparser (the one in (a) cannot
+rebuild `(ARRAY[...])[n]`) and on tagged releases, and on Linux `go test
+-race` needs cgo anyway. The server checks that rebuilt SQL parses back to
+the same tree. (b)'s deparser prints `'t'::boolean` as `true`, so the
+server refuses that one spelling.
+
+The consequences:
+
+- Building the server needs a C compiler. CI's Ubuntu runner and the
+  Debian-based `golang` image have one; the Alpine image does not.
+- The server binary links libc, so its runtime image cannot be a
+  from-scratch static image unless the server is linked statically.
+- Cross-compiling the server needs a cross C toolchain.
+- The CLI does not import the parser, and stays pure Go.
 
 **Rolling `bump_next` tasks forward.** Chosen: the server does it when it
 loads a user's tasks, inside that user's own request, as a separate

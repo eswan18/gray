@@ -20,7 +20,8 @@ import (
 )
 
 // This test comes first so that, run alone or with the others, it is the
-// first use of the parser in its binary: the parser loads on first use.
+// first use of the package in its binary, which parses the template
+// statement once (go test -race checks the sharing).
 func TestConcurrentFirstUse(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
@@ -81,6 +82,7 @@ func TestDeparseRebuildsAllowlistedSyntax(t *testing.T) {
 		`project IS DISTINCT FROM 'Inbox' OR project IS NOT DISTINCT FROM NULL`,
 		`labels @> ARRAY['a', 'b'] AND labels <@ ARRAY['a'] AND labels && ARRAY['x']`,
 		`labels[1] = 'a'`,
+		`(ARRAY['a', 'b'])[1] = 'a'`,
 		`'a' = ALL(labels)`,
 		`priority * 2 + 1 - 3 / 1 % 2 > 0`,
 		`title || 'x' = 'yx'`,
@@ -285,6 +287,18 @@ func TestDeparseRefusesTreeItCannotRebuild(t *testing.T) {
 	require.Error(t, err)
 }
 
+// The deparser prints the cast 't'::boolean as true, which means the same
+// but parses to a different tree, so Deparse refuses it. If a later
+// version of the library keeps the cast, move this to the accepted ones.
+func TestDeparseRefusesRewrittenExpression(t *testing.T) {
+	n, err := pgparse.ParseWhere(`'t'::boolean`)
+	require.NoError(t, err)
+	_, err = pgparse.Deparse(n)
+	require.ErrorContains(t, err, "parses to a different expression")
+	var se *pgparse.SyntaxError
+	assert.False(t, errors.As(err, &se), "a Deparse failure is not the input's syntax error")
+}
+
 func TestDeparseNil(t *testing.T) {
 	_, err := pgparse.Deparse(nil)
 	require.Error(t, err)
@@ -292,8 +306,96 @@ func TestDeparseNil(t *testing.T) {
 	require.Error(t, err)
 }
 
+type visited struct {
+	kind  string
+	depth int
+}
+
+// walkAll returns every node Walk visits under the parse of expr.
+func walkAll(t *testing.T, expr string) []visited {
+	t.Helper()
+	n, err := pgparse.ParseWhere(expr)
+	require.NoError(t, err, expr)
+	var got []visited
+	require.NoError(t, pgparse.Walk(n, func(n *pgparse.Node, depth int) error {
+		got = append(got, visited{pgparse.Kind(n), depth})
+		return nil
+	}))
+	return got
+}
+
+func kinds(vs []visited) []string {
+	var ks []string
+	for _, v := range vs {
+		ks = append(ks, v.kind)
+	}
+	return ks
+}
+
+// Walk visits each node before its children, children in field order.
+func TestWalkVisitsEveryNodeInOrder(t *testing.T) {
+	assert.Equal(t, []visited{
+		{"BoolExpr", 1},
+		{"A_Expr", 2},
+		{"String", 3}, // the operator's name
+		{"FuncCall", 3},
+		{"String", 4}, // the function's name
+		{"ColumnRef", 4},
+		{"String", 5}, // the column's name
+		{"A_Const", 3},
+		{"BoolExpr", 2},
+		{"ColumnRef", 3},
+		{"String", 4},
+	}, walkAll(t, `lower(title) = 'a' AND NOT is_overdue`))
+}
+
+// Walk reaches the nodes held by messages that are not nodes themselves,
+// such as a cast's type name and a function's window, and the nodes of a
+// subquery, so a check that refuses unknown kinds sees all of them.
+func TestWalkReachesEveryNode(t *testing.T) {
+	// The type's name, pg_catalog.numeric, and its modifiers 10 and 2 sit
+	// in TypeCast's TypeName.
+	assert.Equal(t, []string{
+		"A_Expr", "String",
+		"TypeCast", "ColumnRef", "String", "String", "String", "A_Const", "A_Const",
+		"A_Const",
+	}, kinds(walkAll(t, `x::numeric(10, 2) > 0`)))
+	// The partition column sits in FuncCall's WindowDef.
+	assert.Contains(t, walkAll(t, `count(*) OVER (PARTITION BY project) > 1`), visited{"ColumnRef", 3})
+	assert.Subset(t, kinds(walkAll(t, `EXISTS (SELECT 1 FROM gray.tasks)`)),
+		[]string{"SubLink", "SelectStmt", "ResTarget", "RangeVar"})
+}
+
+func TestWalkStopsAtFirstError(t *testing.T) {
+	n, err := pgparse.ParseWhere(`a = 1 AND b = 2`)
+	require.NoError(t, err)
+	stop := errors.New("stop")
+	calls := 0
+	err = pgparse.Walk(n, func(*pgparse.Node, int) error {
+		calls++
+		if calls == 3 {
+			return stop
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, stop)
+	assert.Equal(t, 3, calls)
+}
+
+func TestKind(t *testing.T) {
+	n, err := pgparse.ParseWhere(`priority = 1`)
+	require.NoError(t, err)
+	assert.Equal(t, "A_Expr", pgparse.Kind(n))
+	assert.Empty(t, pgparse.Kind(nil))
+	assert.Empty(t, pgparse.Kind(&pgparse.Node{}))
+	require.NoError(t, pgparse.Walk(nil, func(*pgparse.Node, int) error {
+		t.Error("Walk visited a nil tree")
+		return nil
+	}))
+}
+
 // Only pgparse may import the parser library; everything else uses
-// pgparse.Node.
+// pgparse.Node, Walk and Kind.
 func TestLibraryImportedOnlyHere(t *testing.T) {
 	// go test runs a test in its package's directory.
 	here, err := filepath.Abs(".")

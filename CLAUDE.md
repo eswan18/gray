@@ -108,6 +108,15 @@ go test -count=1 ./...
 - No secret, password or connection string is ever committed. Tests generate
   their passwords at run time.
 
+### Server
+
+- `api/internal/filter/pgparse` is the only package that may import the
+  Postgres parser library, `github.com/pganalyze/pg_query_go/v6`; other
+  packages use its `Node`, `Walk` and `Kind`, and a test in it fails if
+  anything else imports the library. The library is C, so the server is
+  built with cgo because of it. Nothing the CLI will import may depend on
+  that package, so that the CLI stays pure Go.
+
 ### Tests
 
 - Tests connect as a superuser only to create the test owner role and the
