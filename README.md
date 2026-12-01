@@ -21,8 +21,13 @@ server, CLI and web app are not built yet.
   - `internal/migrate/` applies the embedded migrations.
   - `internal/schemacheck/` is the schema safety check: given a database
     connection, it lists every way the schema has become unsafe to serve
-    from, such as a table without row-level security or a view that reads
-    its tables with its owner's rights.
+    from, such as a table without row-level security or a view whose owner
+    could bypass it. Every view must be either `security_invoker` or owned
+    by `gray_views`, a role that cannot bypass row-level security. The
+    existing views are owned by `gray_views` and are not `security_invoker`,
+    and a view in `api` cannot be `security_invoker`: such a view checks its
+    tables against the role reading it, and the role that runs users'
+    filters holds no privilege on the tables.
   - `internal/testdb/` gives each test its own freshly migrated Postgres
     database.
   - `internal/dbtest/` tests the schema's behaviour: isolation between users,
@@ -59,8 +64,10 @@ superuser would hide ownership and grant mistakes.
 - Without Docker, the database tests skip with a message saying so. Set
   `GRAY_REQUIRE_DOCKER=1` to make them fail instead; CI does.
 - `TestCheckForeignTable` always skips: creating a foreign table needs a
-  foreign data wrapper, which only a superuser can create, and the tests
-  never connect as one.
+  foreign data wrapper, which only a superuser can create. The tests use a
+  superuser only to create the owner role and the test databases, and run
+  everything else, this test included, as the owner, which cannot create
+  one.
 
 ## Applying migrations
 
@@ -99,5 +106,7 @@ Never commit the password; keep it in your secret store. In `psql`, running
 password appearing in your shell history or the server's logs.
 
 Roles belong to the whole Postgres cluster, not to one database, so this is
-needed once per cluster. On Neon that means once per project: its branches
-inherit the role.
+needed once per cluster. On Neon, a branch copies its parent's roles and
+their passwords at the moment it is created and does not follow later
+changes, so only branches created after this step inherit it. Run the step
+again on any branch that was created before it.

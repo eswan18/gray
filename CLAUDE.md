@@ -25,7 +25,9 @@ go test -count=1 ./...
 - The database tests need Docker. Without it they skip; with
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
-  superuser to create and the tests never connect as one.
+  superuser to create. The tests use a superuser only to create the test owner
+  role and the test databases; everything else, this test included, runs as
+  the test owner, which is not one.
 
 ## Standing rules
 
@@ -60,10 +62,16 @@ go test -count=1 ./...
   a row is deleted by setting its `deleted_at`.
 - `gray_app`'s `UPDATE` grants are per column. A new column a user may edit
   needs its own `GRANT UPDATE (column)`. Identity and attribution columns are
-  never granted: `id`, `created_at`, `updated_at`, `idp_user_id`,
-  `personal_project_id`, `created_by`, `author_id`, `actor_id`, and the child
-  tables' `task_id`, `label_id` and `project_id`. Otherwise one
-  mass-assignment bug in the server could rewrite who a row belongs to.
+  never granted, because otherwise one mass-assignment bug in the server
+  could rewrite who a row belongs to. They are `id`, `created_at`,
+  `updated_at`, `idp_user_id`, `personal_project_id`, `created_by`,
+  `author_id` and `actor_id` on every table that has them; `task_id` and
+  `project_id` on `task_events` and `comments`; `task_id`, `label_id` and
+  `project_id` on `task_labels`; and `project_id` on `labels`. The one
+  `project_id` that is granted is `tasks.project_id`, because moving a task
+  to another project is an edit a user may make; the foreign keys'
+  `ON UPDATE CASCADE` then carries the new `project_id` to the task's
+  `task_events`, `task_labels` and `comments` rows.
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
@@ -74,10 +82,10 @@ go test -count=1 ./...
   missing or not a uuid, so every policy fails closed. Never set it for a
   whole session: Neon's pooler shares one session among many clients.
 - The `SECURITY DEFINER` functions are exactly `gray.is_project_member`,
-  `gray.ensure_user` and `gray.create_project`, each with `SET search_path =
-  gray, pg_temp`. They work only because their owner, the migrating role,
-  bypasses row-level security, which is why `gray-server migrate` refuses to
-  run as a role that does not.
+  `gray.ensure_user` and `gray.create_project`, each with
+  `SET search_path = gray, pg_temp`. They work only because their owner, the
+  migrating role, bypasses row-level security, which is why
+  `gray-server migrate` refuses to run as a role that does not.
 - `PUBLIC` may execute no function in `gray`; each role gets `EXECUTE` on
   what it needs. `gray_views` and `gray_filter` may execute only
   `gray.current_user_id` and `gray.is_project_member`.
@@ -113,8 +121,10 @@ go test -count=1 ./...
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports two checks, `Go` and `Secrets`, which branch rules match
-  by name, so keep those names stable.
+  workflow reports two checks, `Go` and `Secrets`. Once the workflow has run,
+  the `main` ruleset should require both by name, so keep those names stable:
+  a renamed check would no longer satisfy the rule, and the rule would wait
+  for a check that never reports.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 
@@ -156,10 +166,13 @@ go test -count=1 ./...
   because afterwards the migrating role, which does not inherit `gray_views`,
   can no longer grant on it. To replace a view: grant `gray_views` `CREATE`
   on the schema, `SET ROLE gray_views`, `CREATE OR REPLACE VIEW`, `RESET
-  ROLE`, then revoke the `CREATE`; `CREATE OR REPLACE` keeps the existing
-  grants. `gray_views` also needs `SELECT` on any table a view reads that it
-  cannot read yet. The tests migrate as a non-superuser, so they catch a
-  missing step.
+  ROLE`, then revoke the `CREATE`. `CREATE OR REPLACE` keeps the existing
+  grants, but it replaces the view's options with the ones the statement
+  gives, so restate `WITH (security_barrier = true)` in it or the option is
+  silently dropped. Nothing would catch that, because the safety check does
+  not look at `security_barrier`. `gray_views` also needs `SELECT` on any
+  table a view reads that it cannot read yet. The tests migrate as a
+  non-superuser, so they catch a missing grant or role step.
 - **The time zone rule lives in the `check_iana_timezone` trigger on
   `gray.users`,** which accepts only `UTC` and `Area/Location` names and
   fires on every insert and on every update of `timezone`. `gray.ensure_user`
@@ -172,10 +185,9 @@ go test -count=1 ./...
   which sets `app.current_user_id` transaction-locally as the server will.
 - **A new `SECURITY DEFINER` function must be added to `allowedDefiners` in
   `api/internal/schemacheck/check.go` and to the list in section 5.3 of the
-  schema design,** with `SET
-  search_path = gray, pg_temp`, or the safety check fails. Keep such
-  functions rare: each runs with its owner's rights, which bypass row-level
-  security.
+  schema design,** and must declare `SET search_path = gray, pg_temp`, or
+  the safety check fails. Keep such functions rare: each runs with its
+  owner's rights, which bypass row-level security.
 - **`gray_app` must be a member of `gray_filter` and of no other role,**
   directly or through another role. Any other role is one the server could
   `SET ROLE` to, escaping row-level security, and the safety check fails on

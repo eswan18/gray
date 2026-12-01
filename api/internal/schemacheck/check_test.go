@@ -284,14 +284,15 @@ func TestCheckTableInAPI(t *testing.T) {
 
 // Row-level security cannot be enabled on a foreign table, so one in gray
 // or api is a problem. Every foreign data wrapper needs a superuser to
-// create, and tests never connect as one.
+// create, and tests use a superuser only to create the owner role and the
+// databases, so this test, which runs as the owner, cannot create one.
 func TestCheckForeignTable(t *testing.T) {
 	db := testdb.Fresh(t)
 	_, err := db.Owner.Exec(context.Background(), `CREATE EXTENSION postgres_fdw`)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "42501" { // insufficient_privilege
 		t.Skip("skipping: creating a foreign table needs a foreign data wrapper, and " +
-			"postgres_fdw needs a superuser to create, which tests never connect as")
+			"postgres_fdw needs a superuser to create, which the test owner is not")
 	}
 	require.NoError(t, err)
 	ownerExec(t, db,
@@ -347,6 +348,65 @@ func TestCheckWithoutStandardConformingStrings(t *testing.T) {
 				`CREATE VIEW `+schema+`.leak AS SELECT * FROM gray.tasks`)
 			err = schemacheck.Check(ctx, conn, migrate.LatestVersion())
 			requireOneProblem(t, err, "view:", schema+".leak")
+		})
+	}
+}
+
+// A temporary object lives in its session's pg_temp_N schema, which the view
+// and definer rules skip as a system schema. A temporary view the owner
+// creates reads gray.tasks with the owner's rights, and a temporary SECURITY
+// DEFINER function is on no allowlist, yet neither is reported, whatever
+// standard_conforming_strings is on the checking connection.
+func TestCheckIgnoresTemporarySchema(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+
+	// A temporary schema's objects last only as long as the session that
+	// created them, so the owner's connection stays out of the pool, and
+	// open, until the test ends.
+	owner, err := db.Owner.Acquire(ctx)
+	require.NoError(t, err)
+	t.Cleanup(owner.Release)
+	for _, sql := range []string{
+		`CREATE TEMP VIEW temp_leak AS SELECT * FROM gray.tasks`,
+		`CREATE FUNCTION pg_temp.temp_definer() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`,
+	} {
+		_, err := owner.Exec(ctx, sql)
+		require.NoError(t, err, sql)
+	}
+	rows, err := owner.Query(ctx, `
+		SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.oid = 'pg_temp.temp_leak'::regclass
+		UNION ALL
+		SELECT n.nspname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+		WHERE p.oid = 'pg_temp.temp_definer()'::regprocedure`)
+	require.NoError(t, err)
+	schemas, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	require.Len(t, schemas, 2)
+	for _, schema := range schemas {
+		require.True(t, strings.HasPrefix(schema, "pg_temp_"), "object is in schema %s", schema)
+	}
+
+	// Through db.App, with the server's default settings.
+	require.NoError(t, check(db))
+
+	for _, setting := range []string{"on", "off"} {
+		t.Run("standard_conforming_strings "+setting, func(t *testing.T) {
+			conn, err := pgx.Connect(ctx, db.AppURL)
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				if err := conn.Close(ctx); err != nil {
+					t.Errorf("close connection: %v", err)
+				}
+			})
+			_, err = conn.Exec(ctx, `SET standard_conforming_strings = `+setting)
+			require.NoError(t, err)
+			var got string
+			require.NoError(t, conn.QueryRow(ctx, `SHOW standard_conforming_strings`).Scan(&got))
+			require.Equal(t, setting, got)
+
+			require.NoError(t, schemacheck.Check(ctx, conn, migrate.LatestVersion()))
 		})
 	}
 }
