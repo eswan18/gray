@@ -2,7 +2,7 @@
 // the real migrations as a non-superuser owner that mirrors Neon's
 // neondb_owner (spec 10).
 //
-// Each test binary starts one postgres:17-alpine container on first use;
+// Each test binary starts one postgres:18-alpine container on first use;
 // Testcontainers' reaper removes it when the binary exits. Every call then
 // creates a new database in that container. Roles are cluster-wide, so all
 // databases in one binary share gray_owner, gray_app and the rest.
@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	image     = "postgres:17-alpine"
+	image     = "postgres:18-alpine"
 	ownerRole = "gray_owner"
 	appRole   = "gray_app"
 )

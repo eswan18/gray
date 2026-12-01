@@ -55,8 +55,8 @@ That feature drives most of the security design below.
 
 ## 3. Constraints
 
-- PostgreSQL on Neon (Postgres 17 *(my call)*). No Neon-only features, so the
-  database stays portable.
+- PostgreSQL on Neon, which runs Postgres 18; the tests use the same major
+  version. No Neon-only features, so the database stays portable.
 - Neon's pooler is PgBouncer in transaction mode: no session state survives a
   transaction. The current user is set transaction-locally. Migrations use the
   direct (non-pooler) endpoint because the migration lock needs a session.
@@ -203,8 +203,8 @@ safety check passed with no platform objects tripping it; `gray_views` owned
 exactly the two views; the filter role read `api.tasks` and was refused
 everything else; and one user could not see another's task through any of
 the three relations. The test is `api/internal/dbtest/neon_test.go`, behind
-the `neon` build tag. Note the version: that branch ran Postgres 18, while
-the local tests run Postgres 17.
+the `neon` build tag. The local tests, which then ran Postgres 17, were
+moved to Postgres 18 afterwards to match.
 
 **Originally to verify, on a real Neon branch:** that `neondb_owner` can do
 this. If
@@ -377,7 +377,7 @@ project it runs in tests against the migrated database.
 
 ## 10. Tests
 
-Run against `postgres:17` in Docker through Testcontainers, built by running
+Run against `postgres:18` in Docker through Testcontainers, built by running
 the real migrations (no schema snapshot). Tests connect as `gray_app`, never
 the owner, except to seed and assert.
 

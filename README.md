@@ -51,7 +51,7 @@ go vet ./...
 go test -count=1 ./...
 ```
 
-Each test binary starts one `postgres:17-alpine` container through
+Each test binary starts one `postgres:18-alpine` container through
 Testcontainers, and each test creates its own database in it by running the
 real migrations. They run as an owner role that, like Neon's `neondb_owner`,
 can create roles and bypass row-level security but is not a superuser: a

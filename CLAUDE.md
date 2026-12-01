@@ -33,8 +33,9 @@ go test -count=1 ./...
 
 ### Database
 
-- Postgres 17; the tests use `postgres:17-alpine`. Use no Neon-only feature,
-  so the database stays portable.
+- Postgres 18, the version the production database on Neon runs; the tests
+  use `postgres:18-alpine`. Use no Neon-only feature, so the database stays
+  portable.
 - Migrations are plain SQL files, `api/migrations/NNNN_name.up.sql`, embedded
   in the binary; they live inside the Go module because Go cannot embed files
   outside it. There are no down migrations. To change the schema, add a new
