@@ -1,8 +1,9 @@
 # Gray Tasks: Command-Line Client — Design
 
 **Date:** 2026-12-01
-**Status:** draft for the owner's approval. Calls marked *(my call)* were made
-while writing and were not explicitly agreed in conversation.
+**Status:** approved by the owner on 2026-12-01. Calls marked *(my call)*
+were made while writing; the owner reviewed the list of them and accepted
+them.
 
 ## 1. What and why
 
