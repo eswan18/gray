@@ -149,7 +149,7 @@ error quotes a secret. There is no `.env` loading.
 | Variable | Required | Default | Notes |
 |---|---|---|---|
 | `DATABASE_URL` | yes | | The `gray_app` connection string; never the owner's. Secret |
-| `DATABASE_MAX_CONNS` | no | `12` | The most database connections the server opens, from 8 to 1000. Up to four filters may each hold one for a few seconds at once, so the pool needs at least four more for everything else |
+| `DATABASE_MAX_CONNS` | no | `12` | The most database connections the server opens, from 8 to 1000. Up to four filters may each hold one for a few seconds at once, so the pool needs at least four more for everything else. Signed-in requests together hold at most this many less 2, so the health check and sign-in always find a connection |
 | `IDP_BASE_URL` | yes | | Identity, for server-to-server calls |
 | `IDP_PUBLIC_URL` | yes | | Identity as browsers see it; the tokens' expected issuer |
 | `IDP_AUDIENCE` | yes | | The audience of the browser's session tokens, an `https` URI in a deployment, such as `https://app.graytasks.com` |
@@ -183,8 +183,11 @@ section 7 of the server design.
   `VALIDATION_ERROR` (400, or 405 with `Allow`), `UNAUTHORIZED` (401, or
   403 with a caller), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429),
   `TIMEOUT` (503), `DATABASE_ERROR` (500) and `UNKNOWN_ERROR` (500). `BUSY`
-  and `TIMEOUT` carry `Retry-After: 1`: try once more in a moment. A row
-  the caller may not see is 404, exactly as if it did not exist.
+  and `TIMEOUT` carry `Retry-After: 1`: try once more in a moment. `BUSY`
+  means the caller already has 4 requests in flight, or a task list found
+  no turn for its filter; `TIMEOUT` that the request, or one of its
+  statements, ran out of time. A row the caller may not see is 404,
+  exactly as if it did not exist.
 - **Strict input.** A body is one JSON object of at most 1 MiB; a member the
   route does not know, a repeated member, or one that matches only ignoring
   case is refused. A query parameter the route does not take, or one given

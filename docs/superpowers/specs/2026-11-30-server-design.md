@@ -193,9 +193,23 @@ which can quote a value from the request.
 ### 5.2 Database access
 
 - `db.WithUser(ctx, userID, fn)` opens a transaction whose first statement
-  is `SELECT set_config('app.current_user_id', $1, true)`, runs `fn`, then
-  commits, or rolls back on error or panic. `db.WithNobody` is the same with
-  no user. There is no way to run a query outside one of them.
+  is `SELECT set_config('app.current_user_id', $1, true), set_config('role',
+  'none', true), set_config('statement_timeout', '9s', true),
+  set_config('lock_timeout', '5s', true)`, runs `fn`, then commits, or rolls
+  back on error or panic. `db.WithNobody` is the same with no user. There is
+  no way to run a query outside one of them.
+- **No database work outlives its request.** That first statement bounds
+  every later statement of the transaction at 9 seconds, inside the
+  request's 10-second deadline, and every lock wait at 5 seconds, each for
+  the transaction only (never the session, which a pooler shares). A
+  filter's own 2-second timeout is set inside its savepoint, and rolling
+  the savepoint back restores the transaction's. A statement or lock
+  timeout (SQLSTATE 57014 or 55P03) is answered `TIMEOUT`. And when a
+  request's context ends during a statement, the pool sends Postgres a
+  cancel request at once, giving up the socket only 3 seconds later if the
+  statement has still not ended; pgx's default only closed the socket,
+  which left the backend running the statement while the pool opened a
+  replacement.
 - All authorization is the database's. Go never checks "may this user see
   this row"; a row RLS hides is simply not found. Known consequences to
   handle, not fight: a hidden row makes an `UPDATE` affect zero rows (answer
@@ -241,12 +255,28 @@ sign-in routes one of 30 seconds, so that nothing a request does, waiting
 for a pooled connection included, waits without bound. A server error
 answered after the deadline is 503 `TIMEOUT` (section 7.1).
 
+**Requests in flight.** Every request on a route that needs a caller takes
+one of its user's request slots after sign-in and before it touches the
+database, and gives it back when its handler returns, by a panic or a
+client that went away included: at most 4 per user at once, and at most
+`DATABASE_MAX_CONNS` less 2 for all users together. A request that finds
+no slot waits up to 2 seconds and is then `BUSY` (429, `Retry-After: 1`).
+A request holds at most one pooled connection at a time, so one user can
+hold at most 4 connections, and the probes and sign-in, which take no
+slot, always find one of the 2 left. The slots are wired from the route
+table, so no route that needs a caller can be added without them. A task
+list's filter turn (section 9.3) is taken after the slot, with no
+connection held, so the two cannot wait on each other. Probes that succeed
+are logged at `DEBUG`.
+
 On SIGTERM or SIGINT the server first goes on serving for `SHUTDOWN_DELAY`
 (default 5 s), with `GET /api/health` answering 503 and `GET /api/live`
 200, so that it is taken out of rotation while it still answers; then it
 stops accepting connections, waits up to 20 s for requests in flight,
 closes the pool and exits 0. The platform's grace period must exceed the
-delay plus 20 s.
+delay plus 20 s. A second SIGTERM or SIGINT during the delay or the drain
+stops the server at once: it closes every connection, closes the pool,
+waiting at most 2 s, and exits 1.
 
 ## 6. Sign-in
 
@@ -258,7 +288,8 @@ their personal project on first sight. This applies to **both** the browser
 and bearer paths *(my call; Haruspex refuses a bearer user it has not seen,
 but Gray's first use is the CLI)*.
 
-- `display_name` is the token's `username` claim.
+- `display_name` is the token's `username` claim, cleaned and cut to 100
+  characters, the most `PATCH /me` accepts.
 - `timezone` for a new user comes from the client: the browser sign-in
   carries it through the login redirect (`/oauth/login?tz=`), and bearer
   clients send a `Gray-Timezone` header. It is used only at creation;
@@ -411,8 +442,8 @@ Haruspex's, with the differences noted.
   | `UNAUTHORIZED` | 401 with no caller, 403 with one | Sign-in needed, or not allowed |
   | `NOT_FOUND` | 404 | No such thing, or one the caller may not see |
   | `CONFLICT` | 409 | The resource's present state forbids it, and sending it again will not help (a reopen after an edit, section 8.3) |
-  | `BUSY` | 429, `Retry-After: 1` | No room just now for a task list's filter (section 9.3); try again in a moment |
-  | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3); try again in a moment |
+  | `BUSY` | 429, `Retry-After: 1` | No room just now: the caller has too many requests in flight (section 5.3), or a task list's filter has no turn (section 9.3); try again in a moment |
+  | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3), or a statement ran past its statement or lock timeout (section 5.2); try again in a moment |
   | `DATABASE_ERROR` | 500; 503 | A database failure; 503 from `GET /api/health` when the database does not answer |
   | `UNKNOWN_ERROR` | 500; 503 | Anything else; 503 from sign-in when identity's keys are unreachable, and from `GET /api/health` while the server shuts down |
 
@@ -570,7 +601,9 @@ deleted (400).
   allowed (title, priority and overdue mode may not be null). Adding or
   removing the repeat rule must leave the row satisfying the schema's
   constraints; the server reports which field is wrong, not a raw
-  constraint name. The checks that depend on today run again when a patch
+  constraint name. A patch that gives a one-off task a rule and says
+  nothing of `repeat_mode` takes it from the user's new-task settings, as
+  creating one does. The checks that depend on today run again when a patch
   sets the rule, the due date or the overdue mode.
 - **Labels.** `PUT /tasks/{id}/labels` with `label_ids` sets the task's
   labels exactly; labels must belong to the task's project, and are locked
@@ -647,7 +680,11 @@ disagree about the date.
   latest event only after the lock. A request may name the
   `occurrence_date` it means to complete or skip; one that is not the
   current due date, like completing a completed task, is refused and
-  changes nothing, so a request sent twice completes one occurrence.
+  changes nothing, so a request sent twice completes one occurrence. So is
+  a completion that would leave the due date where the task's last
+  completion, with no edit since, put it: a `from_completion` task, which
+  re-anchors at today, completed twice in one day without
+  `occurrence_date`.
 - **The event-order guard.** An event's `occurred_at` is the time its
   transaction began (`now()`), not the time it committed. A request that
   began first and waited on the lock would otherwise log an event that
@@ -904,6 +941,12 @@ which must come before the app is shared beyond its owner, is to drive the
 policy or the view from the user's project memberships, so that no plan
 scans every user's tasks: a schema change, in a new migration.
 
+The same whole-table cost applied to resolving a task reference, which
+every task route does (section 7.2): matching a short id's prefix scanned
+`gray.tasks` before the row-level security check, so every task route's
+time grew with every user's tasks. *(In progress:)* fixed by resolving
+short ids through the primary-key index.
+
 ### 9.3 Execution
 
 A task list is three steps, so that it never waits while holding a
@@ -969,7 +1012,10 @@ kept compilation short.
   the schema or the server is not what the parser expects: it is the
   server's error, `DATABASE_ERROR`, logged at most once a second with its
   SQLSTATE and routine and never its message. For the default list any
-  filter error is the server's.
+  filter error is the server's, except a timeout or more than 50,000
+  matches: the size of the caller's own tasks, answered with a
+  `VALIDATION_ERROR` that has no `fields`, since the caller gave no filter,
+  and says to narrow the list with `where` or `project_id`.
 
 ### 9.5 Saved filters
 
@@ -1150,7 +1196,10 @@ why, so that the deviations can be reviewed in one place.
   can be evaluated over other users' rows before the row-security check,
   so a filter's time grows with the whole table. To be fixed by driving
   the policy from the user's memberships before the app is shared; the
-  owner's decision is pending.
+  owner's decision is pending. The same whole-table cost applied to
+  resolving a short task reference on every task route, not only to
+  filters; *(in progress)* fixed by resolving short ids through the
+  primary-key index.
 - **2026-12-01, filters: errors (9.4).** The design returned Postgres's own
   message for data errors. Now no Postgres message is ever relayed: the
   user gets a fixed message chosen by SQLSTATE, and only class 22, class
@@ -1233,3 +1282,25 @@ why, so that the deviations can be reviewed in one place.
 - **2026-12-01, configuration (11).** Added `DATABASE_MAX_CONNS`,
   `CLI_CLIENT_ID`, `SHUTDOWN_DELAY` and `DATABASE_URL_FILE`; `IDP_AUDIENCE`
   is an `https` URI; `SENTRY_DSN` and `WEB_DIST` are read but not yet used.
+- **2026-12-01, requests in flight bounded (5.3).** At most 4 requests in
+  flight per user on the routes that need a caller, and the pool's size
+  less 2 for all users together, each slot taken after sign-in and before
+  the database, waiting at most 2 seconds before `BUSY`. Why: only filters
+  had a limiter, and 150 parallel task reads from one user took all 12
+  connections, so `GET /api/health` answered 503 to every probe, which in
+  Kubernetes would take the only replica out of service.
+- **2026-12-01, every transaction bounded (5.2).** The first statement of
+  every transaction also sets a 9-second statement timeout and a 5-second
+  lock timeout, transaction-locally, answered `TIMEOUT`; and a request's
+  context ending sends Postgres a cancel request. Why: only filters had a
+  statement timeout, and when a request's deadline passed pgx dropped the
+  socket without cancelling, so Postgres went on running the statement
+  while the pool opened a replacement.
+- **2026-12-01, smaller corrections (5.3, 6.1, 7.3, 8.2, 9.4).** A default
+  list that is too big or too slow is a `VALIDATION_ERROR` without fields,
+  not a logged `DATABASE_ERROR`; sign-in cuts a display name to 100
+  characters, as `PATCH /me` allows, not 200; a patch that makes a task
+  repeat takes `repeat_mode` from the settings, as creating one does; a
+  `from_completion` task completed twice in a day is refused the second
+  time rather than logging a completion that moved nothing; probes that
+  succeed are logged at `DEBUG`; a second shutdown signal exits at once.

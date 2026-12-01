@@ -114,11 +114,15 @@ and, from the repository root, `make types-check`.
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
 - The current user is the transaction-local setting `app.current_user_id`,
-  set with `SELECT set_config('app.current_user_id', $1, true)` as the first
-  statement of each request's transaction, and read only through
+  set by the first statement of each request's transaction, `SELECT
+  set_config('app.current_user_id', $1, true), set_config('role', 'none',
+  true), set_config('statement_timeout', '9s', true),
+  set_config('lock_timeout', '5s', true)` (`internal/db`'s
+  `firstStatement`, which `TestFirstStatement` pins), and read only through
   `gray.current_user_id()`. That function returns `NULL` when the setting is
-  missing or not a uuid, so every policy fails closed. Never set it for a
-  whole session: Neon's pooler shares one session among many clients.
+  missing or not a uuid, so every policy fails closed. Never set it, or any
+  other setting, for a whole session: Neon's pooler shares one session
+  among many clients.
 - The `SECURITY DEFINER` functions are exactly `gray.is_project_member`,
   `gray.ensure_user` and `gray.create_project`, each with
   `SET search_path = gray, pg_temp`. They work only because their owner, the
@@ -145,7 +149,10 @@ and, from the repository root, `make types-check`.
   written against it. Add a column to it only if you are prepared to keep it
   forever, and never rename or remove one.
 - No secret, password or connection string is ever committed. Tests generate
-  their passwords at run time.
+  their passwords at run time, even ones for a database that does not
+  exist: a literal one trips the `Secrets` check. A finding in history that
+  is not a secret is silenced by its exact fingerprint in `.gitleaksignore`,
+  with a comment saying what it was; never by a path or a pattern.
 
 ### Server
 
@@ -155,8 +162,23 @@ and, from the repository root, `make types-check`.
 - pgx uses `QueryExecModeExec`, one round trip and no prepared statements,
   because the connection may be Neon's transaction-mode pooler. `db.Open`
   and `db.OpenWith` force it whatever the connection string says, and set
-  the pool's `MaxConns` explicitly (`DATABASE_MAX_CONNS`, default 12, at
-  least 8).
+  the pool's `MaxConns` explicitly (`DATABASE_MAX_CONNS`, default 12).
+  `db.OpenWith` takes any size from 1; the floor of 8 is enforced by
+  `config.Load` and again by `serve`, which refuses to start under it.
+- No database work outlives its request. Every transaction's first
+  statement sets a 9-second statement timeout and a 5-second lock timeout,
+  for the transaction only; either ending a statement (SQLSTATE 57014 or
+  55P03) is `TIMEOUT`. A filter's 2-second timeout lives inside its
+  savepoint and gives way to the transaction's when the savepoint rolls
+  back. When a request's context ends during a statement, the pool sends
+  Postgres a cancel request (`db`'s `cancelOnContextEnd`) rather than only
+  closing the socket, which would leave the backend running.
+- Every route that needs a caller takes one of its user's request slots
+  (`httpx.RequestLimiter`, wired in `api.Handler` from the route table)
+  after sign-in and before the database: at most 4 per user and
+  `DATABASE_MAX_CONNS` less 2 in all, waiting at most 2 seconds before
+  `BUSY`. A request holds at most one pooled connection at a time; keep it
+  so, or a user could hold more than 4.
 - There is no authorization in Go. Row-level security decides what a
   caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
   did not exist, and Go never compares a row's owner or member with the
@@ -216,7 +238,8 @@ and, from the repository root, `make types-check`.
 - Filter limits: input at most 2,000 bytes; tree depth at most 50 and at
   most 500 nodes; work per row at most `filter.MaxRowWork`; a 2-second
   statement timeout; at most 50,000 matching ids; one filter at a time per
-  user and four per process, waiting at most 2 seconds before `BUSY`.
+  user and four per process, waiting at most 2 seconds before `BUSY`, on
+  top of the request's own slot.
 - `api/internal/filter/pgparse` is the only package that may import the
   Postgres parser library, `github.com/pganalyze/pg_query_go/v6`; other
   packages use its `Node`, `Walk` and `Kind`, and a test in it fails if
@@ -338,9 +361,10 @@ and, from the repository root, `make types-check`.
   it. The migrating role's membership of `gray_views` is expected.
 - **A query outside `db.WithUser` or `db.WithNobody` is impossible by
   design; do not add a way.** Each is one transaction whose first statement
-  sets the current user and resets the role, and `db.Pool` exposes nothing
-  else that queries. `internal/db`'s tests (`TestPoolExposesNoWayToQuery`,
-  `TestNoOtherPackageReachesTheDatabase`) fail if a way appears.
+  sets the current user, resets the role and sets the timeouts, and
+  `db.Pool` exposes nothing else that queries. `internal/db`'s tests
+  (`TestPoolExposesNoWayToQuery`, `TestNoOtherPackageReachesTheDatabase`)
+  fail if a way appears.
 - **`42501` has two meanings.** A policy's `WITH CHECK` refusal is the
   caller's row not being found (404); a missing privilege or a function's
   own refusal is the server's bug (500). `db.AsViolation` tells them apart
@@ -364,10 +388,11 @@ and, from the repository root, `make types-check`.
   returns; an accepted filter compiled for 10 to 18 seconds. Do not remove
   `SET LOCAL jit = off` from the filter's statements, which
   `TestFilterSequence` pins.
-- **Never wait for the filter limiter while holding a database
-  connection.** A task list takes its turn between two transactions, with
-  no connection held; a turn taken inside one let one user's burst of lists
-  hold the pool and stall every other request.
+- **Never wait for the filter limiter, or a request slot, while holding a
+  database connection.** A task list takes its turn between two
+  transactions, with no connection held, and a request takes its slot
+  before its handler runs; a turn taken inside a transaction let one user's
+  burst of lists hold the pool and stall every other request.
 - **Never relay Postgres error text to a caller.** It can quote any amount
   of the data a statement read: a filter's cast of a description printed
   the whole description back. Answer with a fixed message chosen by
