@@ -317,6 +317,40 @@ func TestCheckOwnerRunView(t *testing.T) {
 	}
 }
 
+// With standard_conforming_strings off, a backslash in a string literal is an
+// escape, so a LIKE pattern written as 'pg\_temp%' loses its backslash and its
+// underscore matches any character. The check must not depend on the
+// setting: it still passes on the migrated database, and still reports a
+// view in a schema whose name differs from a system prefix only there.
+func TestCheckWithoutStandardConformingStrings(t *testing.T) {
+	for _, schema := range []string{"pgxtemp1", "pgxtoast1"} {
+		t.Run(schema, func(t *testing.T) {
+			db := testdb.Fresh(t)
+			ctx := context.Background()
+			conn, err := pgx.Connect(ctx, db.AppURL)
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				if err := conn.Close(ctx); err != nil {
+					t.Errorf("close connection: %v", err)
+				}
+			})
+			_, err = conn.Exec(ctx, `SET standard_conforming_strings = off`)
+			require.NoError(t, err)
+			var setting string
+			require.NoError(t, conn.QueryRow(ctx, `SHOW standard_conforming_strings`).Scan(&setting))
+			require.Equal(t, "off", setting)
+
+			require.NoError(t, schemacheck.Check(ctx, conn, migrate.LatestVersion()))
+
+			ownerExec(t, db,
+				`CREATE SCHEMA `+schema,
+				`CREATE VIEW `+schema+`.leak AS SELECT * FROM gray.tasks`)
+			err = schemacheck.Check(ctx, conn, migrate.LatestVersion())
+			requireOneProblem(t, err, "view:", schema+".leak")
+		})
+	}
+}
+
 // A materialized view keeps the rows it was refreshed with and is read
 // without row-level security, so one is a problem wherever it is.
 func TestCheckMaterializedView(t *testing.T) {
@@ -330,22 +364,50 @@ func TestCheckMaterializedView(t *testing.T) {
 }
 
 // Objects that belong to an extension are the platform's, not the schema's,
-// and are skipped. Each object here is reported until it joins one.
-func TestCheckIgnoresExtensionObjects(t *testing.T) {
-	db := testdb.Fresh(t)
-	ownerExec(t, db,
-		`CREATE EXTENSION pgcrypto`,
-		`CREATE VIEW public.ext_view AS SELECT * FROM gray.tasks`,
-		`CREATE MATERIALIZED VIEW public.ext_snapshot AS SELECT * FROM gray.tasks`,
-		`CREATE FUNCTION public.ext_definer() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`)
-	got := problems(t, check(db))
-	require.Len(t, got, 3, "problems before joining the extension: %q", got)
+// and are skipped, except in gray and api: there an owner could otherwise
+// hide an object from the check by adding it to an extension. Each object
+// here is reported until it joins one, and in gray and api after too.
+func TestCheckExtensionObjects(t *testing.T) {
+	for _, c := range []struct {
+		schema   string
+		reported bool
+	}{
+		{"public", false},
+		{"gray", true},
+		{"api", true},
+	} {
+		t.Run(c.schema, func(t *testing.T) {
+			db := testdb.Fresh(t)
+			view := c.schema + ".ext_view"
+			snapshot := c.schema + ".ext_snapshot"
+			definer := c.schema + ".ext_definer()"
+			ownerExec(t, db,
+				`CREATE EXTENSION pgcrypto`,
+				`CREATE VIEW `+view+` AS SELECT * FROM gray.tasks`,
+				`CREATE MATERIALIZED VIEW `+snapshot+` AS SELECT * FROM gray.tasks`,
+				`CREATE FUNCTION `+definer+` RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`)
+			before := problems(t, check(db))
+			require.Len(t, before, 3, "problems before joining the extension: %q", before)
+			for i, want := range []struct{ prefix, name string }{
+				{"view:", snapshot},
+				{"view:", view},
+				{"definer:", definer},
+			} {
+				assert.True(t, strings.HasPrefix(before[i], want.prefix), before[i])
+				assert.Contains(t, before[i], want.name)
+			}
 
-	ownerExec(t, db,
-		`ALTER EXTENSION pgcrypto ADD VIEW public.ext_view`,
-		`ALTER EXTENSION pgcrypto ADD MATERIALIZED VIEW public.ext_snapshot`,
-		`ALTER EXTENSION pgcrypto ADD FUNCTION public.ext_definer()`)
-	require.NoError(t, check(db))
+			ownerExec(t, db,
+				`ALTER EXTENSION pgcrypto ADD VIEW `+view,
+				`ALTER EXTENSION pgcrypto ADD MATERIALIZED VIEW `+snapshot,
+				`ALTER EXTENSION pgcrypto ADD FUNCTION `+definer)
+			if c.reported {
+				require.Equal(t, before, problems(t, check(db)))
+			} else {
+				require.NoError(t, check(db))
+			}
+		})
+	}
 }
 
 // An invoker view checks its tables as its caller, so its owner does not

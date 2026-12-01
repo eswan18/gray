@@ -67,8 +67,9 @@ const (
 )
 
 // allowedDefiners are the only SECURITY DEFINER functions there may be
-// outside the system schemas and extensions (spec 5.3), by schema, name and
-// argument types as oidvectortypes formats them.
+// outside the system schemas (spec 5.3), by schema, name and argument types
+// as oidvectortypes formats them. Extensions' functions are not counted,
+// except in gray and api.
 var allowedDefiners = []string{
 	"gray.create_project(text)",
 	"gray.ensure_user(text, text, text)",
@@ -275,23 +276,30 @@ func checkRLS(ctx context.Context, q Querier) ([]string, error) {
 }
 
 // userSchemas is the condition, on a pg_namespace aliased n, that limits the
-// view and definer rules to every schema but the system's own.
+// view and definer rules to every schema but the system's own. It uses
+// starts_with, not LIKE 'pg\_temp%': with standard_conforming_strings off,
+// that literal loses its backslash and its underscore matches any character,
+// which would skip a schema named pgxtemp1.
 const userSchemas = `n.nspname NOT IN ('pg_catalog', 'information_schema')
-		  AND n.nspname NOT LIKE 'pg\_toast%'
-		  AND n.nspname NOT LIKE 'pg\_temp%'`
+		  AND NOT pg_catalog.starts_with(n.nspname, 'pg_toast')
+		  AND NOT pg_catalog.starts_with(n.nspname, 'pg_temp')`
 
-// notInExtension is the condition, on an object with oid oid in catalog
-// catalog, that it does not belong to an extension. Extensions' objects are
-// the platform's, not this schema's.
-func notInExtension(catalog, oid string) string {
-	return fmt.Sprintf(`NOT EXISTS (
+// notSkippedExtensionMember is the condition, on an object with oid oid in
+// catalog catalog and in the schema of a pg_namespace aliased n, that the
+// object is in gray or api or does not belong to an extension. Extensions'
+// objects elsewhere are the platform's, not this schema's. In gray and api
+// nothing is skipped, so an object there cannot be hidden from the check by
+// adding it to an extension.
+func notSkippedExtensionMember(catalog, oid string) string {
+	return fmt.Sprintf(`(n.nspname IN ('gray', 'api') OR NOT EXISTS (
 		      SELECT 1 FROM pg_catalog.pg_depend e
 		      WHERE e.classid = '%s'::pg_catalog.regclass
 		        AND e.objid = %s
-		        AND e.deptype = 'e')`, catalog, oid)
+		        AND e.deptype = 'e'))`, catalog, oid)
 }
 
-// checkViews reports, outside the system schemas and extensions:
+// checkViews reports, outside the system schemas and skipping extensions'
+// objects except in gray and api:
 //   - every view that is neither security_invoker nor owned by gray_views
 //     (spec 5.4). Any other view reads its tables with its owner's rights,
 //     which may bypass row-level security;
@@ -317,7 +325,7 @@ func checkViews(ctx context.Context, q Querier) ([]string, error) {
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind IN ('v', 'm')
 		  AND `+userSchemas+`
-		  AND `+notInExtension("pg_catalog.pg_class", "c.oid")+`
+		  AND `+notSkippedExtensionMember("pg_catalog.pg_class", "c.oid")+`
 		ORDER BY 1`)
 	if err != nil {
 		return nil, err
@@ -338,9 +346,9 @@ func checkViews(ctx context.Context, q Querier) ([]string, error) {
 }
 
 // checkDefiners reports, in one problem per function, every SECURITY
-// DEFINER function outside the system schemas and extensions that is not on
-// the allowlist or whose search_path is not pinned to exactly gray, pg_temp
-// (spec 5.3).
+// DEFINER function outside the system schemas that is not on the allowlist
+// or whose search_path is not pinned to exactly gray, pg_temp (spec 5.3). It
+// skips extensions' functions except in gray and api.
 func checkDefiners(ctx context.Context, q Querier) ([]string, error) {
 	type definer struct {
 		Name   string
@@ -354,7 +362,7 @@ func checkDefiners(ctx context.Context, q Querier) ([]string, error) {
 		JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
 		WHERE p.prosecdef
 		  AND `+userSchemas+`
-		  AND `+notInExtension("pg_catalog.pg_proc", "p.oid")+`
+		  AND `+notSkippedExtensionMember("pg_catalog.pg_proc", "p.oid")+`
 		ORDER BY 1`)
 	if err != nil {
 		return nil, err
