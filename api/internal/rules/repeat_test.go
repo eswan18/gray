@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -174,6 +175,64 @@ func TestNextOnScheduleFollowsRFC5545Examples(t *testing.T) {
 			"FREQ=YEARLY;BYMONTH=6,7", d(1997, 6, 10),
 			[]time.Time{d(1997, 6, 10), d(1997, 7, 10), d(1998, 6, 10), d(1998, 7, 10), d(1999, 6, 10), d(1999, 7, 10)},
 		},
+		{
+			"every other month on the first and last Sunday",
+			"FREQ=MONTHLY;INTERVAL=2;BYDAY=1SU,-1SU", d(1997, 9, 7),
+			[]time.Time{d(1997, 9, 7), d(1997, 9, 28), d(1997, 11, 2), d(1997, 11, 30), d(1998, 1, 4), d(1998, 1, 25), d(1998, 3, 1), d(1998, 3, 29)},
+		},
+		{
+			"monthly on the first Friday",
+			"FREQ=MONTHLY;BYDAY=1FR", d(1997, 9, 5),
+			[]time.Time{d(1997, 9, 5), d(1997, 10, 3), d(1997, 11, 7), d(1997, 12, 5), d(1998, 1, 2), d(1998, 2, 6), d(1998, 3, 6)},
+		},
+		{
+			"the third of the month's Tuesdays, Wednesdays and Thursdays",
+			"FREQ=MONTHLY;BYDAY=TU,WE,TH;BYSETPOS=3", d(1997, 9, 4),
+			[]time.Time{d(1997, 9, 4), d(1997, 10, 7), d(1997, 11, 6)},
+		},
+		{
+			"monthly on the 2nd and 15th",
+			"FREQ=MONTHLY;BYMONTHDAY=2,15", d(1997, 9, 2),
+			[]time.Time{d(1997, 9, 2), d(1997, 9, 15), d(1997, 10, 2), d(1997, 10, 15), d(1997, 11, 2), d(1997, 11, 15)},
+		},
+		{
+			"every Tuesday, every other month",
+			"FREQ=MONTHLY;INTERVAL=2;BYDAY=TU", d(1997, 9, 2),
+			[]time.Time{
+				d(1997, 9, 2), d(1997, 9, 9), d(1997, 9, 16), d(1997, 9, 23), d(1997, 9, 30),
+				d(1997, 11, 4), d(1997, 11, 11), d(1997, 11, 18), d(1997, 11, 25),
+				d(1998, 1, 6), d(1998, 1, 13), d(1998, 1, 20), d(1998, 1, 27), d(1998, 3, 3),
+			},
+		},
+		{
+			"every other year in January, February and March",
+			"FREQ=YEARLY;INTERVAL=2;BYMONTH=1,2,3", d(1997, 3, 10),
+			[]time.Time{d(1997, 3, 10), d(1999, 1, 10), d(1999, 2, 10), d(1999, 3, 10), d(2001, 1, 10), d(2001, 2, 10), d(2001, 3, 10), d(2003, 1, 10)},
+		},
+		{
+			"every 20th Monday of the year",
+			"FREQ=YEARLY;BYDAY=20MO", d(1997, 5, 19),
+			[]time.Time{d(1997, 5, 19), d(1998, 5, 18), d(1999, 5, 17)},
+		},
+		{
+			"every Thursday in March",
+			"FREQ=YEARLY;BYMONTH=3;BYDAY=TH", d(1997, 3, 13),
+			[]time.Time{d(1997, 3, 13), d(1997, 3, 20), d(1997, 3, 27), d(1998, 3, 5), d(1998, 3, 12), d(1998, 3, 19), d(1998, 3, 26), d(1999, 3, 4)},
+		},
+		{
+			"every Thursday in June, July and August",
+			"FREQ=YEARLY;BYDAY=TH;BYMONTH=6,7,8", d(1997, 6, 5),
+			[]time.Time{
+				d(1997, 6, 5), d(1997, 6, 12), d(1997, 6, 19), d(1997, 6, 26), d(1997, 7, 3), d(1997, 7, 10),
+				d(1997, 7, 17), d(1997, 7, 24), d(1997, 7, 31), d(1997, 8, 7), d(1997, 8, 14), d(1997, 8, 21),
+				d(1997, 8, 28), d(1998, 6, 4),
+			},
+		},
+		{
+			"the first Saturday after the first Sunday of the month",
+			"FREQ=MONTHLY;BYDAY=SA;BYMONTHDAY=7,8,9,10,11,12,13", d(1997, 9, 13),
+			[]time.Time{d(1997, 9, 13), d(1997, 10, 11), d(1997, 11, 8), d(1997, 12, 13), d(1998, 1, 10), d(1998, 2, 7), d(1998, 3, 7), d(1998, 4, 11), d(1998, 5, 9), d(1998, 6, 13)},
+		},
 	}
 	for _, c := range cases {
 		n := len(c.want)
@@ -214,6 +273,62 @@ func TestNextOnScheduleMonthEnds(t *testing.T) {
 	}
 }
 
+// Combinations of parts that take different paths through the library,
+// against dates worked out by hand from RFC 5545.
+func TestNextOnScheduleCombinations(t *testing.T) {
+	d := Date
+	cases := []struct {
+		name  string
+		rule  string
+		first time.Time
+		want  []time.Time
+	}{
+		// A numbered weekday in a yearly rule counts in the year without
+		// BYMONTH, and in the month with it.
+		{"the last Sunday of the year", "FREQ=YEARLY;BYDAY=-1SU", d(2026, 1, 1),
+			[]time.Time{d(2026, 1, 1), d(2026, 12, 27), d(2027, 12, 26)}},
+		{"the fourth Thursday of the year", "FREQ=YEARLY;BYDAY=4TH", d(2026, 12, 1),
+			[]time.Time{d(2026, 12, 1), d(2027, 1, 28), d(2028, 1, 27)}},
+		{"the fourth Thursday of November", "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH", d(2026, 1, 1),
+			[]time.Time{d(2026, 1, 1), d(2026, 11, 26), d(2027, 11, 25), d(2028, 11, 23)}},
+		// BYMONTHDAY with BYDAY: both must match.
+		{"Friday the 13th, yearly", "FREQ=YEARLY;BYMONTHDAY=13;BYDAY=FR", d(2026, 1, 1),
+			[]time.Time{d(2026, 1, 1), d(2026, 2, 13), d(2026, 3, 13), d(2026, 11, 13), d(2027, 8, 13)}},
+		// BYDAY with BYSETPOS in a yearly rule picks from the whole year.
+		{"the last Monday of the year", "FREQ=YEARLY;BYDAY=MO;BYSETPOS=-1", d(2026, 1, 1),
+			[]time.Time{d(2026, 1, 1), d(2026, 12, 28), d(2027, 12, 27), d(2028, 12, 25)}},
+		{"the first Monday of January or July", "FREQ=YEARLY;BYMONTH=1,7;BYDAY=MO;BYSETPOS=1", d(2026, 12, 1),
+			[]time.Time{d(2026, 12, 1), d(2027, 1, 4), d(2028, 1, 3)}},
+		{"the last Monday of January or July", "FREQ=YEARLY;BYMONTH=1,7;BYDAY=MO;BYSETPOS=-1", d(2026, 12, 1),
+			[]time.Time{d(2026, 12, 1), d(2027, 7, 26), d(2028, 7, 31)}},
+		// BYMONTH in a weekly rule keeps the days of the week in the month,
+		// including in a week that straddles two months.
+		{"Tuesdays in January", "FREQ=WEEKLY;BYMONTH=1;BYDAY=TU", d(2026, 12, 1),
+			[]time.Time{d(2026, 12, 1), d(2027, 1, 5), d(2027, 1, 12), d(2027, 1, 19), d(2027, 1, 26), d(2028, 1, 4)}},
+		{"Tuesdays and Thursdays in March", "FREQ=WEEKLY;BYMONTH=3;BYDAY=TU,TH", d(2027, 3, 25),
+			[]time.Time{d(2027, 3, 25), d(2027, 3, 30), d(2028, 3, 2)}},
+		{"every other week in March", "FREQ=WEEKLY;INTERVAL=2;BYMONTH=3;BYDAY=MO,SU;WKST=MO", d(2027, 2, 22),
+			[]time.Time{d(2027, 2, 22), d(2027, 3, 8), d(2027, 3, 14), d(2027, 3, 22), d(2027, 3, 28), d(2028, 3, 6), d(2028, 3, 12)}},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, chain(t, c.rule, c.first, len(c.want)), c.name)
+	}
+
+	// BYMONTH in a daily rule: every day in January for three years, from
+	// RFC 5545, both ways it gives.
+	for _, rule := range []string{
+		"FREQ=DAILY;UNTIL=20000131T140000Z;BYMONTH=1",
+		"FREQ=YEARLY;UNTIL=20000131T140000Z;BYMONTH=1;BYDAY=SU,MO,TU,WE,TH,FR,SA",
+	} {
+		got := chain(t, rule, d(1998, 1, 1), 100)
+		if assert.Len(t, got, 93, rule) {
+			assert.Equal(t, d(1998, 1, 31), got[30], rule)
+			assert.Equal(t, d(1999, 1, 1), got[31], rule)
+			assert.Equal(t, d(2000, 1, 31), got[92], rule)
+		}
+	}
+}
+
 // UNTIL is inclusive of its calendar date, written as a date or as a UTC
 // date-time.
 func TestUntilIsInclusive(t *testing.T) {
@@ -231,8 +346,10 @@ func TestUntilIsInclusive(t *testing.T) {
 		{"FREQ=DAILY;UNTIL=20261204T235959Z", Date(2026, 12, 4), false},
 		// An UNTIL before the due date leaves nothing.
 		{"FREQ=DAILY;UNTIL=20261101", Date(2026, 12, 4), false},
-		// An UNTIL beyond the date range is no limit within it.
-		{"FREQ=DAILY;UNTIL=99991231", Date(2026, 12, 4), true},
+		// UNTIL at the ends of the range of dates.
+		{"FREQ=DAILY;UNTIL=22001231", Date(2200, 12, 30), true},
+		{"FREQ=DAILY;UNTIL=22001231T000000Z", Date(2200, 12, 30), true},
+		{"FREQ=DAILY;UNTIL=19000101", Date(1900, 1, 1), false},
 	}
 	for _, c := range cases {
 		got, ok, err := NextOnSchedule(c.rule, c.due)
@@ -263,6 +380,12 @@ func TestFirstOnOrAfter(t *testing.T) {
 		{"the due date stands when today is the due date", "FREQ=WEEKLY", Date(2026, 12, 1), Date(2026, 12, 1), Date(2026, 12, 1)},
 		{"the due date stands when today is before it", "FREQ=WEEKLY;BYDAY=FR", Date(2026, 12, 2), Date(2026, 11, 20), Date(2026, 12, 2)},
 		{"a due date long past", "FREQ=DAILY", Date(1900, 1, 1), Date(2200, 12, 31), Date(2200, 12, 31)},
+		// A task that is not overdue keeps its due date, even one past its
+		// rule's UNTIL; once it is overdue, nothing on or after today is.
+		{"due past UNTIL, today before it", "FREQ=WEEKLY;UNTIL=20261120", Date(2026, 12, 1), Date(2026, 11, 25), Date(2026, 12, 1)},
+		{"due past UNTIL, today on it", "FREQ=WEEKLY;UNTIL=20261120", Date(2026, 12, 1), Date(2026, 12, 1), Date(2026, 12, 1)},
+		{"due past UNTIL, today after it", "FREQ=WEEKLY;UNTIL=20261120", Date(2026, 12, 1), Date(2026, 12, 2), time.Time{}},
+		{"due not on the rule, today before it", "FREQ=MONTHLY;BYMONTHDAY=1", Date(2026, 12, 15), Date(2026, 12, 3), Date(2026, 12, 15)},
 	}
 	for _, c := range cases {
 		got, ok, err := FirstOnOrAfter(c.rule, c.due, c.today)
@@ -380,21 +503,56 @@ var neverRules = []struct {
 	{"FREQ=DAILY;INTERVAL=7;BYDAY=MO", Date(1900, 1, 2)}, // a Tuesday
 	{"FREQ=YEARLY;INTERVAL=4;BYMONTH=2;BYMONTHDAY=29", Date(1901, 1, 1)},
 	{"FREQ=MONTHLY;BYMONTHDAY=1,2;BYSETPOS=3", Date(1900, 1, 1)},
-	{"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;BYSETPOS=-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-11,-12,-13,-14,-15,-16,-17,-18,-19,-20,-21,-22,-23,-24,-25,-26,-27,-28,-29,-30,-31,-32,-33,-34,-35,-36,-37,-38,-39,-40,-41,-42,-43,-44,-45,-46,-47,-48,-49,-50,-51,-52,-53,-54,-55,-56,-57,-58,-59,-60,-61,-62,-63,-64,-65,-66,-67,-68,-69,-70,-71,-72,-73,-74,-75,-76,-77,-78,-79,-80", Date(1900, 1, 1)},
+	{"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;BYSETPOS=" + seq(-31, -1, ""), Date(1900, 1, 1)},
+	{"FREQ=MONTHLY;BYMONTH=2;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYMONTHDAY=30,31;BYSETPOS=" + seq(1, 31, ""), Date(1900, 1, 1)},
 	{"FREQ=WEEKLY;BYMONTH=2;BYDAY=MO;UNTIL=19000131", Date(1900, 1, 1)},
 }
 
-// neverBound is how long a search for a rule that never occurs may take.
-// Measured on an Apple M-series laptop, the ordinary rules above take under
-// 4ms and the one with 80 BYSETPOS positions about 7ms, or 150ms with the
-// race detector. Without the shift in search, the daily rules take 50 to
-// 65ms and the BYSETPOS one about 120ms, so this bound fails then.
-var neverBound = 25 * time.Millisecond * raceSlowdown
+// fastest returns the shortest of runs timings of f, so that a pause of the
+// machine's does not count.
+func fastest(runs int, f func()) time.Duration {
+	best := time.Duration(math.MaxInt64)
+	for range runs {
+		start := time.Now()
+		f()
+		best = min(best, time.Since(start))
+	}
+	return best
+}
 
+// A rule that never occurs returns no occurrence, and promptly. How long is
+// promptly depends on the machine, so the test compares the bounded search
+// with the library's own unbounded one in the same run. The bounded search
+// walks at most 500 years and the unbounded one up to 8,100, so it should
+// be about ten to twenty times quicker; it must be at least four times.
+// (Measured on an Apple M-series laptop: about 14ms against 230ms in all.)
 func TestNeverOccurringRulesReturnPromptly(t *testing.T) {
+	assert.LessOrEqual(t, rrule.MAXYEAR-(minDate.Year()+shiftYears), 500,
+		"a search must walk at most 500 years before the library stops")
+
+	runs := 3
+	if raceSlowdown > 1 {
+		runs = 1
+	}
 	today := Date(2026, 11, 30)
+	var bounded, unbounded time.Duration
 	for _, c := range neverRules {
-		require.NoError(t, ValidateRule(c.rule), c.rule)
+		p, err := parseRule(c.rule)
+		require.NoError(t, err, c.rule)
+		bounded += fastest(runs, func() {
+			_, ok, err := search(p.opt, c.anchor, c.anchor, p.last)
+			require.NoError(t, err, c.rule)
+			require.False(t, ok, c.rule)
+		})
+		unbounded += fastest(min(runs, 2), func() {
+			opt := p.opt
+			opt.Dtstart = c.anchor
+			opt.Until = p.last
+			r, err := rrule.NewRRule(opt)
+			require.NoError(t, err, c.rule)
+			require.True(t, r.After(c.anchor, false).IsZero(), c.rule)
+		})
+
 		calls := map[string]func() (time.Time, bool, error){
 			"NextOnSchedule": func() (time.Time, bool, error) { return NextOnSchedule(c.rule, c.anchor) },
 			"FirstOnOrAfter": func() (time.Time, bool, error) { return FirstOnOrAfter(c.rule, c.anchor, today) },
@@ -409,21 +567,14 @@ func TestNeverOccurringRulesReturnPromptly(t *testing.T) {
 			},
 		}
 		for name, call := range calls {
-			// The fastest of three runs, so a pause of the machine's does
-			// not fail the test.
-			fastest := time.Hour
-			for range 3 {
-				start := time.Now()
-				got, ok, err := call()
-				fastest = min(fastest, time.Since(start))
-				require.NoError(t, err, "%s %s", name, c.rule)
-				assert.False(t, ok, "%s %s", name, c.rule)
-				assert.True(t, got.IsZero(), "%s %s", name, c.rule)
-			}
-			t.Logf("%v %s %s", fastest, name, c.rule)
-			assert.Less(t, fastest, neverBound, "%s %s", name, c.rule)
+			got, ok, err := call()
+			require.NoError(t, err, "%s %s", name, c.rule)
+			assert.False(t, ok, "%s %s", name, c.rule)
+			assert.True(t, got.IsZero(), "%s %s", name, c.rule)
 		}
 	}
+	t.Logf("bounded %v, unbounded %v", bounded, unbounded)
+	assert.Greater(t, unbounded, 4*bounded, "the bounded search is not much quicker than the library's own")
 }
 
 // The search shifts every date by whole 400-year Gregorian cycles. These
@@ -432,7 +583,8 @@ func TestNeverOccurringRulesReturnPromptly(t *testing.T) {
 func TestShiftIsExact(t *testing.T) {
 	assert.Zero(t, shiftYears%400, "the shift must be whole Gregorian cycles")
 	assert.LessOrEqual(t, maxDate.Year()+shiftYears, rrule.MAXYEAR, "the shifted range must end before the library stops")
-	days := int(maxDate.Sub(minDate).Hours()/24) + 1
+	days := dayNumber(maxDate) - dayNumber(minDate) + 1
+	assert.Equal(t, 109_938, days)
 	assert.Greater(t, maxYields, days, "the search must allow one occurrence for every day in the range")
 
 	anchors := []time.Time{
@@ -443,7 +595,7 @@ func TestShiftIsExact(t *testing.T) {
 		p, err := parseRule(rule)
 		require.NoError(t, err, rule)
 		for _, anchor := range anchors {
-			end := p.end()
+			end := p.last
 			for _, lower := range []time.Time{anchor, anchor.AddDate(0, 0, 40), anchor.AddDate(3, 1, 0)} {
 				got, ok, err := search(p.opt, anchor, lower, end)
 				require.NoError(t, err, rule)
@@ -479,6 +631,24 @@ func TestLibraryMiscountsWeeklyBySetPos(t *testing.T) {
 	r, err := rrule.NewRRule(*opt)
 	require.NoError(t, err)
 	assert.Equal(t, Date(2026, 12, 4), r.After(Date(2026, 12, 2), false), "RFC 5545 gives 2026-12-09")
+}
+
+// ValidateRule refuses a BYDAY that mixes plain and numbered weekdays in a
+// monthly or yearly rule, because the library requires a day to match both
+// kinds where RFC 5545 makes them alternatives. FREQ=MONTHLY;BYDAY=MO,1MO
+// is every Monday by RFC 5545, but the library gives only first Mondays. If
+// an upgrade of the library fixes this, this test fails and the restriction
+// can go.
+func TestLibraryIntersectsPlainAndNumberedWeekdays(t *testing.T) {
+	opt, err := rrule.StrToROption("FREQ=MONTHLY;BYDAY=MO,1MO")
+	require.NoError(t, err)
+	opt.Dtstart = Date(2026, 12, 1)
+	r, err := rrule.NewRRule(*opt)
+	require.NoError(t, err)
+	assert.Equal(t, Date(2027, 1, 4), r.After(Date(2026, 12, 7), false), "RFC 5545 gives 2026-12-14")
+	got, ok := newNaiveEval("FREQ=MONTHLY;BYDAY=MO,1MO", Date(2026, 12, 1)).next(Date(2026, 12, 7), maxDate)
+	assert.True(t, ok)
+	assert.Equal(t, Date(2026, 12, 14), got, "the naive evaluator follows RFC 5545")
 }
 
 // The server calls these functions from many requests at once.
@@ -527,7 +697,7 @@ func FuzzRepeatRule(f *testing.F) {
 	f.Add("FREQ=MONTHLY;BYDAY=5FR;BYMONTH=2", uint32(0), uint32(0))
 	f.Add("FREQ=YEARLY;BYDAY=53MO", uint32(109000), uint32(1))
 
-	days := uint32(maxDate.Sub(minDate).Hours()/24) + 1
+	days := uint32(dayNumber(maxDate)-dayNumber(minDate)) + 1
 	f.Fuzz(func(t *testing.T, rule string, dueOffset, todayOffset uint32) {
 		verr := ValidateRule(rule) // must not panic
 		due := minDate.AddDate(0, 0, int(dueOffset%days))

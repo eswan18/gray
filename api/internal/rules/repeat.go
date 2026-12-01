@@ -92,27 +92,19 @@ type parsedRule struct {
 	// opt is the rule as the library parsed it. Each search sets its
 	// Dtstart and Until.
 	opt rrule.ROption
-	// until is the last date the rule's UNTIL allows, or zero if it has
-	// none. UNTIL is inclusive of its calendar date.
-	until time.Time
+	// last is the last date a search may return: the calendar date of the
+	// rule's UNTIL, which is inclusive, if it has one, else the end of the
+	// range of dates.
+	last time.Time
 	// hasBy is whether the rule has a BY* part, which pins it to calendar
 	// days.
 	hasBy bool
 }
 
-// end is the last date a search may return: the rule's UNTIL or the end of
-// the range, whichever is earlier.
-func (p *parsedRule) end() time.Time {
-	if !p.until.IsZero() && p.until.Before(maxDate) {
-		return p.until
-	}
-	return maxDate
-}
-
 // firstAfter returns the first occurrence of the rule anchored at anchor
 // that is strictly after lower, which must not be before anchor.
 func (p *parsedRule) firstAfter(anchor, lower time.Time) (time.Time, bool, error) {
-	return search(p.opt, anchor, lower, p.end())
+	return search(p.opt, anchor, lower, p.last)
 }
 
 // search returns the first occurrence, strictly after lower and not after
@@ -217,12 +209,19 @@ func NextAfterCompletion(rule string, mode RepeatMode, due, today time.Time) (ne
 	}
 }
 
-// FirstOnOrAfter is the first occurrence on due's schedule that is on or
-// after today (used by roll-forward). ok is false when there is none.
+// FirstOnOrAfter is where an overdue task's due date moves to when it is
+// rolled forward (spec 8.4).
 //
-// The due date counts as the schedule's first occurrence, as DTSTART does in
-// RFC 5545, so when today is not after due the result is due itself: a task
-// that is not overdue does not move.
+// When today is after due, it is the first occurrence of the rule anchored
+// at due that is on or after today, within the rule's UNTIL and the range of
+// dates; ok is false when there is none, and the task should be left as it
+// is.
+//
+// When today is not after due, the task is not overdue and it returns due
+// unchanged, with ok true, without consulting the rule: even when due is
+// past the rule's UNTIL or is not itself an occurrence, it is the date the
+// task is due, and a task that is not overdue never moves. Roll-forward
+// calls it only for a due date before today.
 func FirstOnOrAfter(rule string, due, today time.Time) (next time.Time, ok bool, err error) {
 	p, err := ruleForSearch(rule)
 	if err != nil {

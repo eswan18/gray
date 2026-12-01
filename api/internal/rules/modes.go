@@ -32,15 +32,25 @@ var (
 )
 
 // ResolveModes picks a new task's modes from the request and the user's
-// new-task defaults (spec 7.3). repeat is nil for a one-off.
+// new-task defaults (spec 7.3). It does not validate: the caller must pass
+// the result to ValidateTaskFields before storing it.
 //
-// A mode the request gives explicitly is returned as it is, even when it
-// does not suit the task: a repeat mode on a one-off, bump_next on a
-// one-off, or a value that is not a mode at all. This function does not
-// validate; ValidateTaskFields reports such a request, rather than the
-// server dropping what the user asked for in silence. Only the defaults are
-// adjusted: a one-off gets no repeat mode, and a default of bump_next, which
-// needs a repeat rule, becomes stay for a one-off.
+// repeat is:
+//   - a copy of *reqRepeat when the request gives a repeat mode, whether or
+//     not the task repeats;
+//   - else, for a repeating task, defRepeat;
+//   - else nil.
+//
+// overdue is:
+//   - *reqOverdue when the request gives an overdue mode;
+//   - else, for a one-off whose default is bump_next, which needs a repeat
+//     rule, stay;
+//   - else defOverdue.
+//
+// So a mode the request gives explicitly is returned as it is even when it
+// does not suit the task (a repeat mode or bump_next on a one-off) or is
+// not a mode at all, and ValidateTaskFields reports it, rather than the
+// server dropping what the user asked for in silence.
 func ResolveModes(repeating bool, reqRepeat, reqOverdue *string, defRepeat, defOverdue string) (repeat *string, overdue string) {
 	switch {
 	case reqRepeat != nil:

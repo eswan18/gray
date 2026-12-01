@@ -12,10 +12,14 @@ import (
 )
 
 // Limits on a repeat rule (my calls). maxInterval keeps the next
-// occurrence of every accepted rule near enough to compute.
+// occurrence of every accepted rule near enough to compute; the limits on
+// lists bound the work of each search, which grows with BYSETPOS's length.
 const (
-	maxRuleLength = 500
-	maxInterval   = 1000
+	maxRuleLength       = 500
+	maxInterval         = 1000
+	maxMonthDays        = 31
+	maxSetPositions     = 31
+	maxNumberedWeekdays = 10
 )
 
 // Limits on a task's fields. The title and description limits are the
@@ -48,20 +52,32 @@ var weekdayCodes = []string{"MO", "TU", "WE", "TH", "FR", "SA", "SU"}
 //
 // Accepted: FREQ of DAILY, WEEKLY, MONTHLY or YEARLY, with INTERVAL (1 to
 // 1000), UNTIL (a date such as 20271231, or a UTC date-time such as
-// 20271231T235959Z, inclusive of its calendar date), BYDAY, BYMONTHDAY,
-// BYMONTH, BYSETPOS and WKST, each at most once, in capitals, in at most
-// 500 characters. Refused besides: the "RRULE:" prefix and DTSTART, which
-// the stored form leaves out; COUNT, because the anchor moves on every
-// completion, so a count would restart; sub-daily frequencies and the
-// parts that select times or week and year numbers; and what RFC 5545
-// forbids, such as BYMONTHDAY in a weekly rule. Two further limits are this
-// package's: a numbered weekday within a month (in a monthly rule, or a
-// yearly rule with BYMONTH) must be from 1 to 5 or -5 to -1, since no month
-// has more and the library fails on larger numbers; and BYSETPOS is used
-// only in monthly and yearly rules, since in a daily or weekly rule it adds
-// nothing BYDAY cannot say, and the library counts a weekly rule's first
-// week from its anchor rather than from the week's start, which RFC 5545
-// does not.
+// 20271231T235959Z, inclusive of its calendar date, from 19000101 to
+// 22001231), BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS and WKST, each at most
+// once, in capitals, in at most 500 characters. A list may not repeat a
+// value, and BYMONTHDAY and BYSETPOS may list at most 31 values and BYDAY
+// at most 10 numbered weekdays, which bounds the work of each search.
+//
+// Refused besides: the "RRULE:" prefix and DTSTART, which the stored form
+// leaves out; COUNT, because the anchor moves on every completion, so a
+// count would restart; sub-daily frequencies and the parts that select
+// times or week and year numbers; and what RFC 5545 forbids, such as
+// BYMONTHDAY in a weekly rule or a numbered weekday in a daily or weekly
+// one.
+//
+// Three further limits are there because the library would otherwise give
+// the wrong dates or fail; the tests pin each of its faults, so that an
+// upgrade that fixes one is noticed:
+//   - A monthly or yearly BYDAY may not mix numbered weekdays (2MO) with
+//     plain ones (MO). RFC 5545 makes the values alternatives; the library
+//     requires a day to match both kinds.
+//   - A numbered weekday within a month (in a monthly rule, or a yearly
+//     rule with BYMONTH) must be from 1 to 5 or -5 to -1. No month has
+//     more, and the library panics on larger numbers.
+//   - BYSETPOS is used only in monthly and yearly rules. In a daily or
+//     weekly rule it adds nothing BYDAY cannot say, and the library counts
+//     a weekly rule's first week from its anchor rather than from the
+//     week's start.
 //
 // A rule can be valid and yet never occur, such as the 31st of February;
 // the functions that find occurrences then report none.
@@ -95,10 +111,14 @@ func parseRule(rule string) (*parsedRule, error) {
 		return nil, fmt.Errorf("the repeat rule could not be read: %w", err)
 	}
 
-	p := &parsedRule{opt: *opt}
-	if !opt.Until.IsZero() {
+	// Whether the rule has an UNTIL comes from its parts: the library's
+	// zero time.Time stands both for none and for 0001-01-01.
+	p := &parsedRule{opt: *opt, last: maxDate}
+	if _, ok := parts["UNTIL"]; ok {
 		y, m, d := opt.Until.UTC().Date()
-		p.until = Date(y, m, d)
+		if until := Date(y, m, d); until.Before(maxDate) {
+			p.last = until
+		}
 	}
 	for _, name := range []string{"BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS"} {
 		if _, ok := parts[name]; ok {
@@ -181,26 +201,30 @@ func checkParts(parts map[string]string) error {
 	}
 
 	if v, ok := parts["UNTIL"]; ok {
-		if !validUntil(v) {
+		until, ok := parseUntil(v)
+		if !ok {
 			return errors.New("UNTIL must be a date such as 20271231, or a UTC date and time such as 20271231T235959Z")
+		}
+		if !inRange(until) {
+			return errors.New("UNTIL must be between 19000101 and 22001231")
 		}
 	}
 
 	if v, ok := parts["BYMONTH"]; ok {
-		if !eachItem(v, func(s string) bool {
+		if err := checkList("BYMONTH", v, 12, "months", func(s string) (int, bool) {
 			n, ok := parseInt(s, false, 2)
-			return ok && n >= 1 && n <= 12
-		}) {
-			return errors.New("BYMONTH must be months from 1 to 12, separated by commas")
+			return n, ok && n >= 1 && n <= 12
+		}, "BYMONTH must be months from 1 to 12, separated by commas"); err != nil {
+			return err
 		}
 	}
 
 	if v, ok := parts["BYMONTHDAY"]; ok {
-		if !eachItem(v, func(s string) bool {
+		if err := checkList("BYMONTHDAY", v, maxMonthDays, "days", func(s string) (int, bool) {
 			n, ok := parseInt(s, true, 2)
-			return ok && n != 0 && n >= -31 && n <= 31
-		}) {
-			return errors.New("BYMONTHDAY must be days from 1 to 31 or from -31 to -1, separated by commas")
+			return n, ok && n != 0 && n >= -31 && n <= 31
+		}, "BYMONTHDAY must be days from 1 to 31 or from -31 to -1, separated by commas"); err != nil {
+			return err
 		}
 		if freq == "WEEKLY" {
 			return errors.New("BYMONTHDAY cannot be used with FREQ=WEEKLY")
@@ -214,11 +238,11 @@ func checkParts(parts map[string]string) error {
 	}
 
 	if v, ok := parts["BYSETPOS"]; ok {
-		if !eachItem(v, func(s string) bool {
+		if err := checkList("BYSETPOS", v, maxSetPositions, "positions", func(s string) (int, bool) {
 			n, ok := parseInt(s, true, 3)
-			return ok && n != 0 && n >= -366 && n <= 366
-		}) {
-			return errors.New("BYSETPOS must be positions from 1 to 366 or from -366 to -1, separated by commas")
+			return n, ok && n != 0 && n >= -366 && n <= 366
+		}, "BYSETPOS must be positions from 1 to 366 or from -366 to -1, separated by commas"); err != nil {
+			return err
 		}
 		if !monthlyOrYearly {
 			return errors.New("BYSETPOS can be used only with FREQ=MONTHLY or FREQ=YEARLY")
@@ -247,18 +271,30 @@ func checkByDay(v, freq string, parts map[string]string) error {
 	// number counts that weekday in the month; otherwise in the year.
 	withinMonth := freq == "MONTHLY" || freq == "YEARLY" && byMonth
 
+	seen := map[string]bool{}
+	plain, numbered := 0, 0
 	for _, item := range strings.Split(v, ",") {
 		if len(item) < 2 || !slices.Contains(weekdayCodes, item[len(item)-2:]) {
 			return errBadByDay
 		}
-		number := item[:len(item)-2]
-		if number == "" {
+		code, number := item[len(item)-2:], item[:len(item)-2]
+		n := 0
+		if number != "" {
+			var ok bool
+			if n, ok = parseInt(number, true, 2); !ok || n == 0 {
+				return errBadByDay
+			}
+		}
+		if key := fmt.Sprint(n, code); seen[key] {
+			return fmt.Errorf("BYDAY lists %s more than once", item)
+		} else {
+			seen[key] = true
+		}
+		if n == 0 {
+			plain++
 			continue
 		}
-		n, ok := parseInt(number, true, 2)
-		if !ok || n == 0 {
-			return errBadByDay
-		}
+		numbered++
 		switch {
 		case freq != "MONTHLY" && freq != "YEARLY":
 			return errors.New("a numbered weekday such as 2MO can be used only in a monthly or yearly rule")
@@ -268,34 +304,60 @@ func checkByDay(v, freq string, parts map[string]string) error {
 			return errors.New("in a yearly rule, a numbered weekday must be numbered from 1 to 53 or from -53 to -1")
 		}
 	}
+	// RFC 5545 makes BYDAY's values alternatives, but the library requires
+	// a day to match both a plain weekday and a numbered one, so a mix
+	// would silently give fewer dates, often none.
+	if plain > 0 && numbered > 0 {
+		return errors.New("BYDAY cannot mix numbered weekdays such as 2MO with plain ones such as MO: use one kind, or make two tasks")
+	}
+	if numbered > maxNumberedWeekdays {
+		return fmt.Errorf("BYDAY can list at most %d numbered weekdays", maxNumberedWeekdays)
+	}
 	return nil
 }
 
 var errBadByDay = errors.New("BYDAY must be weekdays such as MO,WE,FR, each with an optional number such as 2MO or -1FR, separated by commas")
 
-// validUntil reports whether v is a date (20271231) or a UTC date-time
-// (20271231T235959Z) on the calendar.
-func validUntil(v string) bool {
+// parseUntil reads a date (20271231) or a UTC date-time (20271231T235959Z)
+// and returns its calendar date.
+func parseUntil(v string) (time.Time, bool) {
+	var t time.Time
 	var err error
 	switch len(v) {
 	case len("20060102"):
-		_, err = time.Parse("20060102", v)
+		t, err = time.Parse("20060102", v)
 	case len("20060102T150405Z"):
-		_, err = time.Parse("20060102T150405Z", v)
+		t, err = time.Parse("20060102T150405Z", v)
 	default:
-		return false
+		return time.Time{}, false
 	}
-	return err == nil
+	if err != nil {
+		return time.Time{}, false
+	}
+	y, m, d := t.Date()
+	return Date(y, m, d), true
 }
 
-// eachItem reports whether every comma-separated item of v is valid.
-func eachItem(v string, valid func(string) bool) bool {
-	for _, item := range strings.Split(v, ",") {
-		if !valid(item) {
-			return false
+// checkList checks a comma-separated list of numbers: parse must accept
+// each item, no value may repeat, and there may be at most maxItems. A
+// repeated value changes nothing, and a long list makes each search slower.
+func checkList(name, v string, maxItems int, unit string, parse func(string) (int, bool), bad string) error {
+	items := strings.Split(v, ",")
+	seen := map[int]bool{}
+	for _, item := range items {
+		n, ok := parse(item)
+		if !ok {
+			return errors.New(bad)
 		}
+		if seen[n] {
+			return fmt.Errorf("%s lists %d more than once", name, n)
+		}
+		seen[n] = true
 	}
-	return true
+	if len(items) > maxItems {
+		return fmt.Errorf("%s can list at most %d %s", name, maxItems, unit)
+	}
+	return nil
 }
 
 // parseInt reads a decimal integer of 1 to maxDigits digits, with a leading
@@ -345,24 +407,35 @@ func (e FieldErrors) add(field, msg string) {
 	e[field] = append(e[field], msg)
 }
 
+// NormalizeTitle returns a title as it is to be stored: without the white
+// space around it. ValidateTaskFields checks the normalised title, so the
+// caller must store NormalizeTitle's result, not the title it was given. No
+// other field is normalised: the description is stored as given.
+func NormalizeTitle(title string) string {
+	return strings.TrimSpace(title)
+}
+
 // ValidateTaskFields checks a task's fields: the title and description
 // limits, and every CHECK constraint on gray.tasks, so that the server can
 // refuse a bad task with a message for each wrong field rather than a raw
 // constraint name. It reports every problem, keyed by the wire's field
 // names, and returns nil when there is none. A task repeats when it has a
 // rule.
+//
+// It checks the title as NormalizeTitle gives it, so the caller must store
+// the normalised title.
 func ValidateTaskFields(f TaskFields) FieldErrors {
 	errs := FieldErrors{}
 	repeating := f.RRule != nil
 
-	title := strings.TrimSpace(f.Title)
+	title := NormalizeTitle(f.Title)
 	switch {
 	case title == "":
 		errs.add("title", "title is required")
 	case utf8.RuneCountInString(title) > maxTitle:
 		errs.add("title", fmt.Sprintf("title must be at most %d characters", maxTitle))
 	}
-	if strings.ContainsRune(f.Title, 0) {
+	if strings.ContainsRune(title, 0) {
 		errs.add("title", "title must not contain the NUL character")
 	}
 

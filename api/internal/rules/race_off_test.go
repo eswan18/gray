@@ -2,6 +2,7 @@
 
 package rules
 
-// raceSlowdown scales the timing bounds in the tests: the race detector
-// slows the occurrence search by up to twenty times.
+// raceSlowdown is how much the race detector slows the occurrence search,
+// up to twenty times. The tests that repeat heavy work do less of it under
+// the race detector.
 const raceSlowdown = 1
