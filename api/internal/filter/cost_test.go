@@ -44,13 +44,13 @@ func TestCostModel(t *testing.T) {
 		{`title LIKE '%` + strings.Repeat("a", 125) + `b%'`, smallBytes, 2001 + 2000*17 + smallBytes + 1 + 128},
 		// ILIKE: lower (5) and three times LIKE's factor.
 		{`title ILIKE '%x%'`, smallBytes, 2001 + 2000*8 + smallBytes + 1 + 3},
-		// Equality of text compares bytes, at 1; ordering may call strcoll,
-		// at 6, unless an operand has a type that is not text.
+		// Equality of text compares bytes, at 1, and so does ordering,
+		// which the rebuilt SQL does under COLLATE "C".
 		{`title = 'x'`, smallBytes, 2001 + 2001*1 + smallBytes + 1},
-		{`title < 'x'`, smallBytes, 2001 + 2001*6 + smallBytes + 1},
+		{`title < 'x'`, smallBytes, 2001 + 2001*1 + smallBytes + 1},
 		{`priority < 1`, smallBytes, (smallBytes + 1) + (smallBytes+smallBytes)*1 + smallBytes + 1},
-		{`GREATEST(title, 'x')`, 2000, 2001 + 2001*6 + 2000 + 1},
-		{`'x' < ANY(labels)`, smallBytes, 20001 + 50*(1+labelBytes)*6 + smallBytes + 1},
+		{`GREATEST(title, 'x')`, 2000, 2001 + 2001*1 + 2000 + 1},
+		{`'x' < ANY(labels)`, smallBytes, 20001 + 50*(1+labelBytes)*1 + smallBytes + 1},
 		{`'x' = ANY(labels)`, smallBytes, 20001 + 50*(1+labelBytes)*1 + smallBytes + 1},
 		// strpos at ⌈(0.41 + 0.31·m)/5⌉: 1 for 3 bytes.
 		{`strpos(title, 'abc')`, smallBytes, 2001 + 2003*1 + smallBytes + 1},
@@ -60,7 +60,7 @@ func TestCostModel(t *testing.T) {
 		// to_char: 12 bytes for each byte of its format.
 		{`to_char(due_date, 'YYYY')`, 48, (smallBytes + 1) + (smallBytes + 4) + 48 + 1},
 		// BETWEEN evaluates its left side twice and orders it twice.
-		{`title BETWEEN 'a' AND 'b'`, smallBytes, 2*2001 + (2001+2001)*6 + smallBytes + 1},
+		{`title BETWEEN 'a' AND 'b'`, smallBytes, 2*2001 + (2001+2001)*1 + smallBytes + 1},
 		{`priority BETWEEN 1 AND 2`, smallBytes, 2*(smallBytes+1) + (2*smallBytes+2*smallBytes)*1 + smallBytes + 1},
 		// IN proven a single = ANY: its left side once.
 		{`priority IN (1, 2)`, smallBytes, (smallBytes + 1) + 2*(smallBytes+smallBytes) + smallBytes + 1},

@@ -759,6 +759,61 @@ func JITAttack(refs int) string {
 		strings.TrimSuffix(strings.Repeat("is_overdue, ", refs), ", ") + `) BETWEEN false AND true`
 }
 
+// OrderingAttack is a filter of the fourth review, with the title and
+// description of the task it ran on: under a glibc collation, each took
+// from 25 ms to 40 s per task, since glibc's strcoll is quadratic on a
+// letter followed by characters it ignores. Rebuilt with COLLATE "C", each
+// compares bytes.
+type OrderingAttack struct {
+	Name, Filter, Title, Description string
+}
+
+// OrderingAttacks are the fourth review's four filters.
+var OrderingAttacks = []OrderingAttack{
+	{"description of ignorables", `description < 'A'`,
+		"t", "a" + strings.Repeat("\u200b", 19_999)},
+	{"title of ignorables", `title < 'A'`,
+		"a" + strings.Repeat("\u200b", 499), ""},
+	{"title against 280 constants", `title < ALL(ARRAY[` + strings.TrimSuffix(strings.Repeat(`'A', `, 280), ", ") + `])`,
+		"a" + strings.Repeat("\u200b", 499), ""},
+	{"description of combining marks against its upper case", `description < upper(description)`,
+		"t", "a" + strings.Repeat("\u0301", 19_999)},
+}
+
+// OrderingConstructs order text in each way a filter can: a binary
+// comparison with text on either side or none, BETWEEN and NOT BETWEEN,
+// GREATEST and LEAST, ANY and ALL, over each kind of text operand. Parse
+// rebuilds each with COLLATE "C", and internal/store reads the collation
+// of each comparison from the plan.
+var OrderingConstructs = []string{
+	`title < 'A'`,
+	`'A' > title`,
+	`'a' <= 'b'`,
+	`NULL >= title`,
+	`title < description`,
+	`labels < ARRAY['a']`,
+	`labels > '{a}'`,
+	`(title || 'x') < 'y'`,
+	`coalesce(description, '') > 'a'`,
+	`lower(title) < 'a'`,
+	`labels[1] < 'a'`,
+	`priority::text < '5'`,
+	`NULLIF(title, '') < 'a'`,
+	`CASE WHEN is_ready THEN title END < 'a'`,
+	`CASE WHEN 'a' < 'b' THEN 1 END = 1`,
+	`title BETWEEN 'a' AND 'b'`,
+	`'m' NOT BETWEEN title AND description`,
+	`GREATEST(title, 'a') = 'b'`,
+	`LEAST('a', description) <> ''`,
+	`GREATEST('a', 'b') = 'b'`,
+	`upper(GREATEST(title, 'a')) = 'A'`,
+	`GREATEST(GREATEST(title, 'a'), description) < 'z'`,
+	`'x' < ANY(labels)`,
+	`title >= ALL(ARRAY['a', 'b'])`,
+	`title > SOME('{a,b}'::text[])`,
+	`(title < 'a') < (title > 'b')`,
+}
+
 // LongName is a name of the given number of parts, each a quoted
 // identifier of 40 letters, the first of a's, the second of b's, and so on.
 func LongName(parts int) string {

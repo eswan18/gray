@@ -86,7 +86,9 @@ type Expr struct {
 
 // SQL returns the filter as SQL text rebuilt from its validated parse
 // tree, never the input text. It is one expression, safe to place inside
-// "WHERE (" and ")", and Parse accepts it and rebuilds it unchanged.
+// "WHERE (" and ")". Every comparison in it that orders text carries
+// COLLATE "C" (collate.go), which a user may not write; without those
+// clauses, Parse accepts it and rebuilds it unchanged.
 func (e Expr) SQL() string { return e.sql }
 
 // Parse validates input against the allowlist (section 9.2 of the server
@@ -108,6 +110,27 @@ func Parse(input string) (Expr, error) {
 		}
 		return Expr{}, fmt.Errorf("filter: parse: %w", err)
 	}
+	return check(input, tree)
+}
+
+// parseRebuilt parses sql, which Parse rebuilt, as Parse would parse it
+// without the COLLATE "C" clauses Parse adds: it takes them out of the
+// tree and checks and rebuilds the rest. It is for the tests, which hold
+// Parse to rebuilding idempotently; it refuses any other COLLATE.
+func parseRebuilt(sql string) (Expr, error) {
+	tree, err := pgparse.ParseWhere(sql)
+	if err != nil {
+		return Expr{}, fmt.Errorf("filter: parse rebuilt SQL: %w", err)
+	}
+	if tree, err = stripCollations(tree); err != nil {
+		return Expr{}, err
+	}
+	return check(sql, tree)
+}
+
+// check is Parse after the parser: it checks tree, the parse of input,
+// against the allowlist and the budgets, and rebuilds it as SQL.
+func check(input string, tree *pgparse.Node) (Expr, error) {
 	if err := castArrayLiterals(tree); err != nil {
 		return Expr{}, err
 	}
@@ -162,6 +185,10 @@ func Parse(input string) (Expr, error) {
 			Message: "the filter would do too much work on long text, such as the description, for each task; " +
 				"use fewer or simpler operations on it"}
 	}
+	// Every ordering of text compares bytes (collate.go).
+	if err := collateOrderings(tree); err != nil {
+		return Expr{}, err
+	}
 	sql, err := pgparse.Deparse(tree)
 	switch {
 	case errors.Is(err, pgparse.ErrTooDeep):
@@ -174,8 +201,8 @@ func Parse(input string) (Expr, error) {
 	case err != nil:
 		return Expr{}, fmt.Errorf("filter: rebuild: %w", err)
 	}
-	// The rebuilt SQL is held to the input's limit, so that Parse accepts
-	// it in turn.
+	// The rebuilt SQL is held to the input's limit, so that it parses in
+	// turn.
 	if len(sql) > pgparse.MaxInputBytes {
 		return Expr{}, tooLarge("the filter is longer than %d bytes once rebuilt as SQL", pgparse.MaxInputBytes)
 	}
@@ -1463,7 +1490,7 @@ var kindRefusals = map[string]string{
 	"SubLink":       "a filter cannot contain a subquery",
 	"ParamRef":      "a filter cannot contain a parameter such as $1",
 	"RowExpr":       "a filter cannot contain a row constructor such as ROW(1, 2)",
-	"CollateClause": "a filter cannot use COLLATE",
+	"CollateClause": "a filter cannot use COLLATE; it orders text by its bytes, which is code point order",
 	"NamedArgExpr":  "a filter cannot use named arguments such as days => 3; pass arguments by position",
 	"GroupingFunc":  "a filter cannot use GROUPING",
 	"SetToDefault":  "a filter cannot use DEFAULT",

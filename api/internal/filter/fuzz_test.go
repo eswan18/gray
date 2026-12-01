@@ -20,7 +20,8 @@ import (
 // FuzzParse checks properties that hold for any input: Parse never panics
 // or crashes; an error is a *filter.Error that names no more than the
 // input has; and accepted input rebuilds to SQL that Parse accepts again,
-// unchanged, and that an independent check of its tree finds safe.
+// less its COLLATE "C" clauses, unchanged, and that an independent check of
+// its tree finds safe.
 func FuzzParse(f *testing.F) {
 	for _, s := range accepted {
 		f.Add(s)
@@ -33,6 +34,12 @@ func FuzzParse(f *testing.F) {
 	}
 	for _, p := range positions {
 		f.Add(p.input)
+	}
+	for _, s := range filtertest.OrderingConstructs {
+		f.Add(s)
+	}
+	for _, a := range filtertest.OrderingAttacks {
+		f.Add(a.Filter)
 	}
 	for _, attack := range []string{
 		filtertest.ReviewAttack("LIKE", "IN", "'1h'::interval"),
@@ -87,7 +94,7 @@ func FuzzParse(f *testing.F) {
 		if problems := sqlProblems(sql); len(problems) > 0 {
 			t.Fatalf("Parse(%q) rebuilt unsafe SQL %q: %v", input, sql, problems)
 		}
-		again, err := filter.Parse(sql)
+		again, err := filter.ParseRebuilt(sql)
 		if err != nil {
 			t.Fatalf("Parse(%q) rebuilt %q, which Parse refuses: %v", input, sql, err)
 		}
@@ -128,6 +135,9 @@ func independentCheck(sql string) string {
 	}
 	refs := map[string]int{}
 	err = pgparse.Walk(tree, func(n *pgparse.Node, depth int) error {
+		if p := orderingProblem(n); p != "" {
+			return fail(p)
+		}
 		kind := pgparse.Kind(n)
 		if !safeKinds[kind] {
 			return fail("a " + kind + " node")
@@ -251,6 +261,11 @@ func independentCheck(sql string) string {
 			if n.GetAIndices().GetIsSlice() {
 				return fail("a slice")
 			}
+		case "CollateClause":
+			names := n.GetCollateClause().GetCollname()
+			if len(names) != 1 || names[0].GetString_().GetSval() != "C" {
+				return fail("a COLLATE other than \"C\"")
+			}
 		}
 		return nil
 	})
@@ -258,6 +273,103 @@ func independentCheck(sql string) string {
 		return "a walk error: " + err.Error()
 	}
 	return problem
+}
+
+// orderingProblem says what is wrong with n if it orders values that may be
+// text without COLLATE "C" on the operand Parse puts it on, so that
+// Postgres would call the locale's strcoll, which under glibc can take
+// seconds for one comparison: the left side of <, <=, >, >= (or the right,
+// when only it is text), the tested side of BETWEEN, the scalar side of
+// ANY and ALL, and an argument of GREATEST and LEAST. It returns "" when
+// some operand is certainly not text, since Postgres then compares as that
+// type or refuses.
+func orderingProblem(n *pgparse.Node) string {
+	collated := func(m *pgparse.Node) bool { return m.GetCollateClause() != nil }
+	if a := n.GetAExpr(); a != nil {
+		op := ""
+		if names := a.GetName(); len(names) == 1 {
+			op = names[0].GetString_().GetSval()
+		}
+		l, r := a.GetLexpr(), a.GetRexpr()
+		switch kind := a.GetKind().String(); {
+		case kind == "AEXPR_OP" && ordering[op] && l != nil:
+			if !notText(l) && !notText(r) && !collated(l) && !collated(r) {
+				return "an ordering of text without COLLATE \"C\""
+			}
+		case (kind == "AEXPR_OP_ANY" || kind == "AEXPR_OP_ALL") && ordering[op]:
+			if !notText(l) && !notText(r) && !collated(l) {
+				return "an ordering of text with ANY or ALL without COLLATE \"C\""
+			}
+		case kind == "AEXPR_BETWEEN" || kind == "AEXPR_NOT_BETWEEN":
+			text := false
+			for _, b := range r.GetList().GetItems() {
+				text = text || !notText(b)
+			}
+			if text && !notText(l) && !collated(l) {
+				return "a BETWEEN of text without COLLATE \"C\""
+			}
+		}
+		return ""
+	}
+	if m := n.GetMinMaxExpr(); m != nil {
+		for _, a := range m.GetArgs() {
+			if notText(a) {
+				return ""
+			}
+		}
+		for _, a := range m.GetArgs() {
+			if collated(a) {
+				return ""
+			}
+		}
+		return "a GREATEST or LEAST of text without COLLATE \"C\""
+	}
+	return ""
+}
+
+// notText reports whether n's value is certainly of a type that is not
+// text and has no collation. Where it cannot tell, it says no.
+func notText(n *pgparse.Node) bool {
+	switch {
+	case n == nil:
+		return false
+	case n.GetAConst() != nil:
+		k := n.GetAConst()
+		return k.GetIval() != nil || k.GetFval() != nil || k.GetBoolval() != nil
+	case n.GetColumnRef() != nil:
+		f := n.GetColumnRef().GetFields()
+		return len(f) == 1 && map[string]bool{"id": true, "priority": true, "due_date": true, "due_time": true,
+			"is_overdue": true, "is_ready": true, "is_recurring": true, "completed_at": true,
+			"created_at": true, "updated_at": true}[f[0].GetString_().GetSval()]
+	case n.GetTypeCast() != nil:
+		names := n.GetTypeCast().GetTypeName().GetNames()
+		return names[len(names)-1].GetString_().GetSval() != "text"
+	case n.GetSqlvalueFunction() != nil, n.GetBoolExpr() != nil, n.GetNullTest() != nil, n.GetBooleanTest() != nil:
+		return true
+	case n.GetFuncCall() != nil:
+		names := n.GetFuncCall().GetFuncname()
+		return map[string]bool{"now": true, "date_trunc": true, "date_part": true, "extract": true, "age": true,
+			"make_date": true, "make_interval": true, "length": true, "char_length": true, "position": true,
+			"strpos": true, "starts_with": true, "abs": true, "ceil": true, "floor": true, "round": true,
+			"array_length": true, "cardinality": true, "array_position": true}[names[len(names)-1].GetString_().GetSval()]
+	case n.GetAExpr() != nil:
+		a := n.GetAExpr()
+		switch a.GetKind().String() {
+		case "AEXPR_NULLIF":
+			return notText(a.GetLexpr()) || notText(a.GetRexpr())
+		case "AEXPR_OP":
+			return !(len(a.GetName()) == 1 && a.GetName()[0].GetString_().GetSval() == "||" && a.GetLexpr() != nil)
+		}
+		return true
+	case n.GetCollateClause() != nil:
+		return notText(n.GetCollateClause().GetArg())
+	}
+	for _, branch := range valueBranches(n) {
+		if notText(branch) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkAExpr checks an operator, its kind, and the form of its operands.
@@ -480,6 +592,8 @@ func valueBranches(n *pgparse.Node) []*pgparse.Node {
 		return n.GetMinMaxExpr().GetArgs()
 	case n.GetAExpr().GetKind().String() == "AEXPR_NULLIF":
 		return []*pgparse.Node{n.GetAExpr().GetLexpr(), n.GetAExpr().GetRexpr()}
+	case n.GetCollateClause() != nil:
+		return []*pgparse.Node{n.GetCollateClause().GetArg()}
 	}
 	return nil
 }
@@ -565,6 +679,8 @@ func evaluatedSize(n *pgparse.Node) int {
 		return min(1+sum(n.GetFuncCall().GetFuncname()...)+sum(n.GetFuncCall().GetArgs()...), limit)
 	case n.GetColumnRef() != nil:
 		return min(1+sum(n.GetColumnRef().GetFields()...), limit)
+	case n.GetCollateClause() != nil:
+		return min(1+evaluatedSize(n.GetCollateClause().GetArg())+sum(n.GetCollateClause().GetCollname()...), limit)
 	}
 	return 1
 }
@@ -573,10 +689,10 @@ func evaluatedSize(n *pgparse.Node) int {
 // evaluating sql for one task, computed apart from the package's model,
 // in floating point and with rounder figures of its own: case mapping at
 // 6 a byte and 3× as long; LIKE at 1 + m/7 for a pattern of m bytes;
-// ILIKE at 6 + 3 × that; strpos at 1 + m/12; ordering (<, <=, >, >=,
-// BETWEEN, GREATEST, LEAST, and with ANY or ALL) at 6 a byte, whatever
-// the type; IN's left side once per item unless every item is an untyped
-// string or NULL; BETWEEN's twice; and every result's bytes once more. Like
+// ILIKE at 6 + 3 × that; strpos at 1 + m/12; ordering at 1, as bytes,
+// since independentCheck holds every ordering of text to COLLATE "C";
+// IN's left side once per item unless every item is an untyped string or
+// NULL; BETWEEN's twice; and every result's bytes once more. Like
 // independentCheck, it cannot see planning or JIT.
 func roughWork(sql string) float64 {
 	tree, err := pgparse.ParseWhere(sql)
@@ -655,18 +771,14 @@ func rough(n *pgparse.Node) (size, work float64) {
 			return 128, copies*lw + iw + float64(len(items))*ls + is + 129
 		case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
 			bs, bw := sum(a.GetRexpr().GetList().GetItems())
-			return 128, 2*lw + bw + 6*(2*ls+bs) + 129
+			return 128, 2*lw + bw + 2*ls + bs + 129
 		case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
 			rs, rw := rough(a.GetRexpr())
 			count, element := 50.0, 400.0
 			if !labelsColumn(a.GetRexpr()) {
 				count, element = rs, rs
 			}
-			factor := 1.0
-			if ordering[op] {
-				factor = 6
-			}
-			return 128, lw + rw + factor*count*(ls+element) + 129
+			return 128, lw + rw + count*(ls+element) + 129
 		}
 		rs, rw := rough(a.GetRexpr())
 		work := lw + rw
@@ -683,8 +795,6 @@ func rough(n *pgparse.Node) (size, work float64) {
 			return 128, work + ls*(1+constLen(a.GetRexpr())/7) + rs + 129
 		case "~~*", "!~~*":
 			return 128, work + ls*(6+3*(1+constLen(a.GetRexpr())/7)) + rs + 129
-		case "<", "<=", ">", ">=":
-			return 128, work + 6*(ls+rs) + 129
 		case "@>", "<@", "&&":
 			lc, rc := ls, rs
 			if labelsColumn(a.GetLexpr()) {
@@ -752,19 +862,18 @@ func rough(n *pgparse.Node) (size, work float64) {
 		if n.GetMinMaxExpr() != nil {
 			args = n.GetMinMaxExpr().GetArgs()
 		}
-		size, work, factor := 128.0, 0.0, 1.0
-		if n.GetMinMaxExpr() != nil {
-			factor = 6
-		}
+		size, work := 128.0, 0.0
 		for _, a := range args {
 			s, w := rough(a)
 			size = math.Max(size, s)
-			work += w + factor*s
+			work += w + s
 		}
 		return size, work + size + 1
 	case n.GetAArrayExpr() != nil:
 		s, w := sum(n.GetAArrayExpr().GetElements())
 		return s, w + 2*s + 1
+	case n.GetCollateClause() != nil:
+		return rough(n.GetCollateClause().GetArg())
 	case n.GetAIndirection() != nil:
 		_, w := rough(n.GetAIndirection().GetArg())
 		return 400, w + 801
@@ -806,6 +915,7 @@ var safeKinds = map[string]bool{
 	"A_ArrayExpr": true, "A_Indirection": true, "A_Indices": true,
 	"ColumnRef": true, "A_Const": true, "TypeCast": true, "FuncCall": true,
 	"SQLValueFunction": true, "List": true, "String": true, "Integer": true,
+	"CollateClause": true, // COLLATE "C" only, which Parse adds
 }
 
 // forbiddenFragments may not appear in any name in an accepted tree.
@@ -896,6 +1006,17 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`to_char(created_at, '` + strings.Repeat("Y", 65) + `') = ''`,
 		`btrim(description, title) = ''`,
 		`title LIKE description`,
+		// No ordering of text without COLLATE "C", and no other COLLATE.
+		`title < 'A'`,
+		`'A' > description`,
+		`(title || 'x') <= 'y'`,
+		`'x' < ANY(labels)`,
+		`title >= ALL(ARRAY['a'])`,
+		`title BETWEEN 'a' AND 'b'`,
+		`'m' NOT BETWEEN title AND 'z'`,
+		`GREATEST(title, 'a') = 'b'`,
+		`labels < ARRAY['a']`,
+		`title COLLATE "en_US" < 'A'`,
 		// No regular expression, in any form.
 		`description ~ title`,
 		`title ~ 'x'`,

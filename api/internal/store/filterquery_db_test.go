@@ -210,35 +210,12 @@ func TestColumnsMatchTheView(t *testing.T) {
 	}
 
 	// The plan's nodes, as debug_print_plan prints them, one { a node.
-	user := tdb.NewUser(t, "UTC")
-	cfg, err := pgx.ParseConfig(tdb.AppURL)
-	require.NoError(t, err)
-	var plans []string
-	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
-		if n.Message == "plan:" {
-			plans = append(plans, n.Detail)
-		}
-	}
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close(ctx) }()
+	plans := newPlanReader(t, tdb, tdb.NewUser(t, "UTC"))
 	nodes := func(where string) int {
 		t.Helper()
-		tx, err := conn.Begin(ctx)
-		require.NoError(t, err)
-		defer func() { _ = tx.Rollback(ctx) }()
-		_, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, user.String())
-		require.NoError(t, err)
-		require.NoError(t, setUpFilter(ctx, tx, "UTC"))
-		for _, s := range []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_print_plan = on`} {
-			_, err := tx.Exec(ctx, s)
-			require.NoError(t, err, s)
-		}
-		plans = nil
-		_, err = tx.Exec(ctx, "EXPLAIN "+filterSelectSQL+parseFilter(t, where).SQL()+filterEndSQL)
-		require.NoError(t, err)
-		require.Len(t, plans, 1, where)
-		return strings.Count(plans[0], "{")
+		plan, err := plans.read(parseFilter(t, where))
+		require.NoError(t, err, where)
+		return strings.Count(plan, "{")
 	}
 	for _, c := range filter.Columns {
 		// One reference more, as a test the planner cannot drop: each
@@ -251,6 +228,70 @@ func TestColumnsMatchTheView(t *testing.T) {
 		assert.LessOrEqual(t, weight, measured+measured/10+1, "the weight of %s", c)
 		t.Logf("%s: %d nodes a reference, weight %d", c, measured, weight)
 	}
+}
+
+// planReader reads the query tree and the plan a filter gets, as
+// debug_print_rewritten and debug_print_plan print them, through
+// setUpFilter, on a connection of its own as gray_app for user.
+type planReader struct {
+	t       *testing.T
+	ctx     context.Context
+	conn    *pgx.Conn
+	user    uuid.UUID
+	queries []string
+	plans   []string
+}
+
+func newPlanReader(t *testing.T, tdb *testdb.DB, user uuid.UUID) *planReader {
+	t.Helper()
+	r := &planReader{t: t, ctx: context.Background(), user: user}
+	cfg, err := pgx.ParseConfig(tdb.AppURL)
+	require.NoError(t, err)
+	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
+		switch n.Message {
+		case "plan:":
+			r.plans = append(r.plans, n.Detail)
+		case "rewritten parse tree:":
+			r.queries = append(r.queries, n.Detail)
+		}
+	}
+	r.conn, err = pgx.ConnectConfig(r.ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.conn.Close(context.Background()) })
+	return r
+}
+
+// read returns expr's plan, not indented, or the error planning it gave.
+func (r *planReader) read(expr filter.Expr) (string, error) {
+	_, plan, err := r.readBoth(expr)
+	return plan, err
+}
+
+// readBoth returns expr's rewritten query tree, before the planner folds
+// constants, and its plan.
+func (r *planReader) readBoth(expr filter.Expr) (query, plan string, err error) {
+	r.t.Helper()
+	tx, err := r.conn.Begin(r.ctx)
+	require.NoError(r.t, err)
+	defer func() { _ = tx.Rollback(r.ctx) }()
+	_, err = tx.Exec(r.ctx, `SELECT set_config('app.current_user_id', $1, true)`, r.user.String())
+	require.NoError(r.t, err)
+	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC"))
+	for _, s := range []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_pretty_print = off`,
+		`SET LOCAL debug_print_rewritten = on`, `SET LOCAL debug_print_plan = on`} {
+		_, err := tx.Exec(r.ctx, s)
+		require.NoError(r.t, err, s)
+	}
+	r.queries, r.plans = nil, nil
+	if _, err = tx.Exec(r.ctx, "EXPLAIN "+filterSelectSQL+expr.SQL()+filterEndSQL); err != nil {
+		return "", "", err
+	}
+	// Postgres may plan other statements first, such as the body of a
+	// SQL function it folds to a constant; the filter's is the last. The
+	// EXPLAIN is rewritten as itself, with the filter's query inside it.
+	require.NotEmpty(r.t, r.plans)
+	require.NotEmpty(r.t, r.queries)
+	return strings.Join(r.queries, "\n"), r.plans[len(r.plans)-1], nil
 }
 
 // The deepest nestings the cost model accepts of IN, BETWEEN and a simple

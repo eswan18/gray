@@ -46,9 +46,10 @@ func TestParseAccepts(t *testing.T) {
 			sql := e.SQL()
 			require.NotEmpty(t, sql)
 			requireSafeSQL(t, sql)
-			// Rebuilding is idempotent: the rebuilt text is accepted and
-			// rebuilds to itself.
-			again, err := filter.Parse(sql)
+			// Rebuilding is idempotent: the rebuilt text, less the
+			// COLLATE "C" that Parse adds, is accepted and rebuilds to
+			// itself.
+			again, err := filter.ParseRebuilt(sql)
 			require.NoError(t, err, "SQL() is %q", sql)
 			assert.Equal(t, sql, again.SQL())
 		})
@@ -69,6 +70,96 @@ func TestParseRejects(t *testing.T) {
 			assert.Empty(t, e.SQL())
 		})
 	}
+}
+
+// Every comparison that orders text is rebuilt with COLLATE "C" on one
+// operand, so that Postgres compares bytes rather than calling the
+// locale's strcoll; nothing else gets one. The database tests in
+// internal/store run each of these and read the collation from the plan.
+func TestOrderingsCompareBytes(t *testing.T) {
+	for input, want := range map[string]string{
+		// A binary comparison: on the text operand, else on the left.
+		`title < 'A'`:                             `title COLLATE "C" < 'A'`,
+		`'A' > title`:                             `'A' > title COLLATE "C"`,
+		`'a' <= 'b'`:                              `'a' COLLATE "C" <= 'b'`,
+		`NULL >= title`:                           `NULL >= title COLLATE "C"`,
+		`title < description`:                     `title COLLATE "C" < description`,
+		`labels < ARRAY['a']`:                     `labels COLLATE "C" < ARRAY['a']`,
+		`labels > '{a}'`:                          `labels COLLATE "C" > '{a}'`,
+		`(title || 'x') < 'y'`:                    `(title || 'x') COLLATE "C" < 'y'`,
+		`coalesce(description, '') > 'a'`:         `COALESCE(description, '') COLLATE "C" > 'a'`,
+		`lower(title) < 'a'`:                      `lower(title) COLLATE "C" < 'a'`,
+		`labels[1] < 'a'`:                         `labels[1] COLLATE "C" < 'a'`,
+		`priority::text < '5'`:                    `priority::text COLLATE "C" < '5'`,
+		`NULLIF(title, '') < 'a'`:                 `(NULLIF(title, '')) COLLATE "C" < 'a'`,
+		`CASE WHEN is_ready THEN title END < 'a'`: `CASE WHEN is_ready THEN title END COLLATE "C" < 'a'`,
+		`CASE WHEN 'a' < 'b' THEN 1 END = 1`:      `CASE WHEN 'a' COLLATE "C" < 'b' THEN 1 END = 1`,
+		// BETWEEN: on the tested operand, which Postgres copies into both
+		// comparisons.
+		`title BETWEEN 'a' AND 'b'`:             `title COLLATE "C" BETWEEN 'a' AND 'b'`,
+		`'m' NOT BETWEEN title AND description`: `'m' COLLATE "C" NOT BETWEEN title AND description`,
+		// GREATEST and LEAST: on the first text argument, else the first.
+		`GREATEST(title, 'a') = 'b'`:                        `GREATEST(title COLLATE "C", 'a') = 'b'`,
+		`LEAST('a', description) <> ''`:                     `LEAST('a', description COLLATE "C") <> ''`,
+		`GREATEST('a', 'b') = 'b'`:                          `GREATEST('a' COLLATE "C", 'b') = 'b'`,
+		`upper(GREATEST(title, 'a')) = 'A'`:                 `upper(GREATEST(title COLLATE "C", 'a')) = 'A'`,
+		`GREATEST(GREATEST(title, 'a'), description) < 'z'`: `GREATEST(GREATEST(title COLLATE "C", 'a') COLLATE "C", description) COLLATE "C" < 'z'`,
+		// ANY and ALL: on the scalar side.
+		`'x' < ANY(labels)`:             `'x' COLLATE "C" < ANY(labels)`,
+		`title >= ALL(ARRAY['a', 'b'])`: `title COLLATE "C" >= ALL(ARRAY['a', 'b'])`,
+		`title > SOME('{a,b}'::text[])`: `title COLLATE "C" > ANY('{a,b}'::text[])`,
+		// Orderings of other types are left alone.
+		`priority < 1`:                          `priority < 1`,
+		`'1' < priority`:                        `'1' < priority`,
+		`due_date < CURRENT_DATE`:               `due_date < current_date`,
+		`priority BETWEEN 1 AND 2`:              `priority BETWEEN 1 AND 2`,
+		`GREATEST(priority, 1) < 2`:             `GREATEST(priority, 1) < 2`,
+		`COALESCE(priority, 4) <= 2`:            `COALESCE(priority, 4) <= 2`,
+		`priority < ANY(ARRAY[1, 2])`:           `priority < ANY(ARRAY[1, 2])`,
+		`created_at > now() - interval '1 day'`: `created_at > (now() - '1 day'::interval)`,
+		`length(title) > 3`:                     `length(title) > 3`,
+		`(title < 'a') < (title > 'b')`:         `(title COLLATE "C" < 'a') < (title COLLATE "C" > 'b')`,
+		// Equality, and everything else that does not order, is left
+		// alone: for a deterministic collation it compares bytes.
+		`title = 'a' AND title <> 'b'`:           `title = 'a' AND title <> 'b'`,
+		`title IN ('a', 'b')`:                    `title IN ('a', 'b')`,
+		`NULLIF(title, 'a') IS NULL`:             `NULLIF(title, 'a') IS NULL`,
+		`CASE title WHEN 'a' THEN 1 END = 1`:     `CASE title WHEN 'a' THEN 1 END = 1`,
+		`title IS DISTINCT FROM 'a'`:             `title IS DISTINCT FROM 'a'`,
+		`'a' = ANY(labels)`:                      `'a' = ANY(labels)`,
+		`labels @> ARRAY['a'] OR labels = '{a}'`: `labels @> ARRAY['a'] OR labels = '{a}'`,
+		`title LIKE 'a%' OR title ILIKE 'b%'`:    `title LIKE 'a%' OR title ILIKE 'b%'`,
+		`array_position(labels, 'a') IS NULL`:    `array_position(labels, 'a') IS NULL`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			e, err := filter.Parse(input)
+			require.NoError(t, err)
+			assert.Equal(t, want, e.SQL())
+			again, err := filter.ParseRebuilt(e.SQL())
+			require.NoError(t, err)
+			assert.Equal(t, e.SQL(), again.SQL())
+		})
+	}
+	// The shared constructs and the review's attacks each get one.
+	for _, input := range filtertest.OrderingConstructs {
+		e, err := filter.Parse(input)
+		require.NoError(t, err, input)
+		assert.Contains(t, e.SQL(), `COLLATE "C"`, input)
+	}
+	for _, a := range filtertest.OrderingAttacks {
+		e, err := filter.Parse(a.Filter)
+		require.NoError(t, err, a.Name)
+		assert.Contains(t, e.SQL(), `COLLATE "C"`, a.Name)
+	}
+	// The user may not write COLLATE, not even the one Parse adds.
+	for _, input := range []string{`title COLLATE "C" < 'A'`, `title < 'A' COLLATE "C"`, `title COLLATE "en_US" < 'A'`} {
+		_, err := filter.Parse(input)
+		fe := requireError(t, err, notAllowed)
+		assert.Contains(t, fe.Message, "a filter cannot use COLLATE")
+	}
+	// And the test's own parser takes back only COLLATE "C".
+	_, err := filter.ParseRebuilt(`title COLLATE "en_US" < 'A'`)
+	assert.Error(t, err)
 }
 
 // The SQL is rebuilt from the tree: comments, spacing, case, quoting and

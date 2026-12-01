@@ -17,15 +17,23 @@ package filter
 // bounded size. Each entry below says which; the cost model then bounds
 // what they cost together, per row.
 //
+// Ordering text is not linear under every collation: glibc's strcoll is
+// quadratic on a letter followed by characters it ignores, and took 40 s
+// for one comparison of a 20,000-character description. So every
+// comparison that orders text is rebuilt with COLLATE "C", under which it
+// is memcmp (collate.go), and the cost model charges it as one. A filter's
+// ordering of text is byte order, which for UTF-8 is code point order,
+// whatever the database's locale.
+//
 // The unit that cannot be interrupted is a row's whole expression, not one
 // call: Postgres checks for the statement timeout between rows, and inside
 // a row's WHERE expression only where it runs a plan of its own (the scan
 // of a task's labels), not inside LIKE, a text search, case mapping or any
 // other function listed here, and it frees what a row's expression
-// allocates only when the row is done. So Parse bounds, from the tree alone, the bytes every
-// expression can produce and the work of evaluating a row's whole
-// expression, and refuses a filter whose work is over MaxRowWork (see "The
-// cost model" below). The bound rests on the server's limits on what a
+// allocates only when the row is done. So Parse bounds, from the tree
+// alone, the bytes every expression can produce and the work of evaluating
+// a row's whole expression, and refuses a filter whose work is over
+// MaxRowWork (see "The cost model" below). The bound rests on the server's limits on what a
 // task holds, which nothing in the database enforces: a title of at most
 // 500 characters, a description of at most 20,000, project and label names
 // of at most 100, and at most 50 labels on a task.
@@ -253,7 +261,9 @@ const (
 // binaryOperators may join two operands, under the rule given for each.
 var binaryOperators = map[string]operands{
 	// Comparisons, of scalars or of whole arrays. A comparison reads each
-	// operand at most once, so is linear in them, and returns a boolean.
+	// operand at most once, so is linear in them, and returns a boolean:
+	// equality compares bytes, and ordering does too, under the COLLATE
+	// "C" that collate.go adds where the operands may be text.
 	"=": anyOperands, "<>": anyOperands, "<": anyOperands, "<=": anyOperands,
 	">": anyOperands, ">=": anyOperands,
 	// Arithmetic on numbers, dates, times and intervals. Linear, except
@@ -630,8 +640,9 @@ func setOf(names ...string) map[string]bool {
 // Postgres keeps until the row is done.
 //
 // A unit is 5 ns of time on the reference machine: Postgres 18.7 under
-// Docker on an Apple M4, ICU collation, the costliest of the three
-// providers measured. Each factor is the worst time per byte of input
+// Docker on an Apple M4, ICU collation, the costliest of the providers
+// measured for case mapping. (glibc's case mapping measured at most 2.6 ns
+// a byte, on text of ignorable and combining characters too.) Each factor is the worst time per byte of input
 // measured, over 20 rows at the server's limits of ASCII, 2-byte and 4-byte
 // text, divided by 5 ns and rounded up, and at least 1. So MaxRowWork is
 // at most about 21 ms of a row's expression there, and the memory it
@@ -681,18 +692,12 @@ const (
 	// Postgres 18, lines 1739 to 1790), and = ANY, IN, IS DISTINCT FROM,
 	// NULLIF, a simple CASE and the array operators all call texteq
 	// (arrayfuncs.c takes the element type's equality from the type cache).
-	// The only collation a filter can reach is the database's default,
-	// which is deterministic, since a filter cannot write COLLATE.
+	// The collations a filter can reach are the database's default, which
+	// is deterministic, and the "C" of collate.go; a user cannot write
+	// COLLATE. Ordering text is a byte comparison too, under that "C"
+	// (varstr_cmp, line 1666, takes memcmp for it): 0.16 ns a byte
+	// measured under glibc, against seconds for one comparison without it.
 	copyFactor = 1
-	// orderFactor is ordering text: <, <=, >, >=, BETWEEN, GREATEST and
-	// LEAST, and the quantified comparisons, which call the collation's
-	// strcoll (varstr_cmp, line 1666) unless the two strings are equal
-	// byte for byte. ICU ordering measured 0.81 ns a byte here and
-	// 2.2 for strings that differ only in case, and up to 25 ns a byte in
-	// review for other text; charged 30. It applies wherever an operand may
-	// be text, which is wherever the model does not know a type that is not
-	// (orderingFactor).
-	orderFactor = 6
 	// upperCentinanos and lowerCentinanos are case mapping at its worst,
 	// where characters expand: ICU's upper of ΐ took 25.5 ns per input
 	// byte, its lower of İ 20.5 (ASCII 2.6 to 3.9, 4-byte text 5.0 to
