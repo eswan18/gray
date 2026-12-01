@@ -115,11 +115,14 @@ type result struct {
 	rec    *httptest.ResponseRecorder
 	caller *Caller // nil when the request reached the handler anonymous
 	called bool    // whether the request reached the handler at all
+	names  func(string) string
 }
 
+// cookie is the response cookie with logical name name, under its wire
+// name.
 func (r result) cookie(name string) *http.Cookie {
 	for _, c := range r.rec.Result().Cookies() {
-		if c.Name == name {
+		if c.Name == r.names(name) {
 			return c
 		}
 	}
@@ -129,7 +132,7 @@ func (r result) cookie(name string) *http.Cookie {
 // serve sends req through Middleware to a handler that records the caller.
 func (e *testEnv) serve(req *http.Request) result {
 	e.t.Helper()
-	var res result
+	res := result{names: e.auth.cookieName}
 	h := e.auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res.called = true
 		if c, ok := CallerFrom(r.Context()); ok {
@@ -156,8 +159,9 @@ func bearerRequest(method, token string) *http.Request {
 	return req
 }
 
-func tokenCookie(token string) *http.Cookie {
-	return &http.Cookie{Name: cookieToken, Value: token}
+// tokenCookie is the token cookie, under its wire name.
+func (e *testEnv) tokenCookie(token string) *http.Cookie {
+	return &http.Cookie{Name: e.auth.cookieName(cookieToken), Value: token}
 }
 
 // refreshCookie is the refresh_token cookie this server would set for
@@ -166,7 +170,7 @@ func (e *testEnv) refreshCookie(token string) *http.Cookie {
 	e.t.Helper()
 	sealed, ok := e.auth.sealRefresh(token)
 	require.True(e.t, ok, "no refresh cookie key")
-	return &http.Cookie{Name: cookieRefreshToken, Value: sealed}
+	return &http.Cookie{Name: e.auth.cookieName(cookieRefreshToken), Value: sealed}
 }
 
 // unseal returns the refresh token inside a refresh_token cookie's value.

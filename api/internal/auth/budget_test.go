@@ -26,30 +26,30 @@ func TestNeitherKindOfCallStarvesTheOther(t *testing.T) {
 	b := newTokenBudget(clock.Now)
 
 	for range int(callShareBurst) {
-		assert.True(t, b.take(callExchange))
+		assert.True(t, b.take(kindExchange))
 	}
-	assert.False(t, b.take(callExchange), "exchanges have used their half")
-	all, share := b.left(callRefresh)
+	assert.False(t, b.take(kindExchange), "exchanges have used their half")
+	all, share := b.left(kindRefresh)
 	assert.Equal(t, tokenEndpointBurst-callShareBurst, all)
 	assert.Equal(t, callShareBurst, share, "the refresh share is untouched")
 	for range int(callShareBurst) {
-		assert.True(t, b.take(callRefresh))
+		assert.True(t, b.take(kindRefresh))
 	}
-	assert.False(t, b.take(callRefresh))
-	assert.False(t, b.take(callExchange))
+	assert.False(t, b.take(kindRefresh))
+	assert.False(t, b.take(kindExchange))
 
 	// Each refills at half the rate.
 	clock.Advance(time.Second)
 	for range int(callShareRate) {
-		assert.True(t, b.take(callExchange))
-		assert.True(t, b.take(callRefresh))
+		assert.True(t, b.take(kindExchange))
+		assert.True(t, b.take(kindRefresh))
 	}
-	assert.False(t, b.take(callExchange))
-	assert.False(t, b.take(callRefresh))
+	assert.False(t, b.take(kindExchange))
+	assert.False(t, b.take(kindRefresh))
 
 	// Never above the burst, however long it rests.
 	clock.Advance(time.Hour)
-	all, share = b.left(callExchange)
+	all, share = b.left(kindExchange)
 	assert.Equal(t, tokenEndpointBurst, all)
 	assert.Equal(t, callShareBurst, share)
 }
@@ -59,9 +59,9 @@ func TestNeitherKindOfCallStarvesTheOther(t *testing.T) {
 func TestTheOverallBudgetBindsToo(t *testing.T) {
 	clock := newTestClock()
 	b := newTokenBudgetWith(clock.Now, 2, 2, 10, 10)
-	assert.True(t, b.take(callRefresh))
-	assert.True(t, b.take(callExchange))
-	assert.False(t, b.take(callRefresh), "the overall bucket is empty")
-	_, share := b.left(callRefresh)
+	assert.True(t, b.take(kindRefresh))
+	assert.True(t, b.take(kindExchange))
+	assert.False(t, b.take(kindRefresh), "the overall bucket is empty")
+	_, share := b.left(kindRefresh)
 	assert.Equal(t, 9.0, share, "a refused call takes nothing")
 }

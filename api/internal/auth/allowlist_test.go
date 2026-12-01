@@ -27,7 +27,7 @@ func TestAllowlistRefusesAnIDOffTheListOnBothPaths(t *testing.T) {
 	e := newEnv(t, withAllowed(invited))
 
 	assertNotInvited(t, e.serve(bearerRequest(http.MethodGet, e.idp.BearerToken(stranger, "gray:read"))))
-	assertNotInvited(t, e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(stranger)))))
+	assertNotInvited(t, e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(stranger)))))
 
 	_, found := e.userRow(stranger)
 	assert.False(t, found, "a refused caller gets no user row")
@@ -40,7 +40,7 @@ func TestAllowlistPassesAnIDOnTheList(t *testing.T) {
 	res := e.serve(bearerRequest(http.MethodGet, e.idp.BearerToken(a, "gray:read")))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, uuid.MustParse(a), res.caller.Sub)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(b))))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(b))))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, uuid.MustParse(b), res.caller.Sub)
 }
@@ -70,7 +70,7 @@ func TestACachedMappingDoesNotBypassTheAllowlist(t *testing.T) {
 	sub := idptest.NewSub()
 	e := newEnv(t, withAllowed(sub))
 	bearer := e.idp.BearerToken(sub, "gray:read")
-	session := tokenCookie(e.idp.SessionToken(sub))
+	session := e.tokenCookie(e.idp.SessionToken(sub))
 	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, bearer)).caller)
 	require.NotNil(t, e.serve(sessionRequest(http.MethodGet, session)).caller)
 	_, cached := e.auth.users.get(uuid.MustParse(sub))
@@ -99,14 +99,14 @@ func TestAnOffListSessionIsNotRefreshed(t *testing.T) {
 	e := newEnv(t, withAllowed(invited))
 
 	g := e.expiring(stranger, 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	assertNotInvited(t, res)
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
 
 	// An invited user's session is refreshed as before.
 	g = e.expiring(invited, 30*time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, 1, e.idp.RefreshCalls())
 
@@ -121,7 +121,7 @@ func TestAnOffListSessionIsNotRefreshed(t *testing.T) {
 	// token refreshed, and nothing more: the new token is the stranger's.
 	forged := e.idp.Token(idptest.TokenOptions{Sub: invited, Alg: "none", Exp: e.clock.Now().Add(30 * time.Second)})
 	g = e.expiring(stranger, 30*time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(forged), e.refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(forged), e.refreshCookie(g.Refresh)))
 	assertNotInvited(t, res)
 	assert.Nil(t, res.caller)
 	_, found := e.userRow(stranger)

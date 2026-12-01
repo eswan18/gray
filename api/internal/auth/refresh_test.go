@@ -51,7 +51,7 @@ func TestATokenNearExpiryIsRefreshed(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()
 	g := e.expiring(sub, 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 
 	require.NotNil(t, res.caller)
 	assert.Equal(t, uuid.MustParse(sub), res.caller.Sub)
@@ -81,7 +81,7 @@ func TestATokenNearExpiryIsRefreshed(t *testing.T) {
 func TestATokenWithMoreThanAMinuteLeftIsNotRefreshed(t *testing.T) {
 	e := newEnv(t)
 	g := e.expiring(idptest.NewSub(), refreshBefore+time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
@@ -92,7 +92,7 @@ func TestAnAbsentExpiredOrUnreadableTokenIsRefreshed(t *testing.T) {
 	for name, access := range map[string]func(g idptest.Tokens) *http.Cookie{
 		"absent":     func(idptest.Tokens) *http.Cookie { return nil },
 		"expired":    func(idptest.Tokens) *http.Cookie { return nil },
-		"unreadable": func(idptest.Tokens) *http.Cookie { return tokenCookie("not.a.token") },
+		"unreadable": func(idptest.Tokens) *http.Cookie { return e.tokenCookie("not.a.token") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			sub := idptest.NewSub()
@@ -102,7 +102,7 @@ func TestAnAbsentExpiredOrUnreadableTokenIsRefreshed(t *testing.T) {
 				cookies = append(cookies, c)
 			}
 			if name == "expired" {
-				cookies = append(cookies, tokenCookie(g.Access))
+				cookies = append(cookies, e.tokenCookie(g.Access))
 			}
 			res := e.serve(sessionRequest(http.MethodGet, cookies...))
 			require.NotNil(t, res.caller)
@@ -117,10 +117,10 @@ func TestAnAbsentExpiredOrUnreadableTokenIsRefreshed(t *testing.T) {
 func TestNoRefreshWithoutARefreshCookie(t *testing.T) {
 	e := newEnv(t)
 	g := e.expiring(idptest.NewSub(), 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access)))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access)))
 	assert.NotNil(t, res.caller, "the token is still good for 30 s")
 	g = e.expiring(idptest.NewSub(), -time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access)))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access)))
 	assert.Nil(t, res.caller)
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 }
@@ -128,8 +128,8 @@ func TestNoRefreshWithoutARefreshCookie(t *testing.T) {
 func TestNoRefreshWhileBackingOff(t *testing.T) {
 	e := newEnv(t)
 	g := e.expiring(idptest.NewSub(), 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh),
-		&http.Cookie{Name: cookieBackoff, Value: "1"}))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh),
+		&http.Cookie{Name: e.auth.cookieName(cookieBackoff), Value: "1"}))
 	assert.NotNil(t, res.caller, "the current token is used as it is")
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
@@ -138,8 +138,8 @@ func TestNoRefreshWhileBackingOff(t *testing.T) {
 func TestNoRefreshWithoutClientCredentials(t *testing.T) {
 	e := newEnv(t, func(c *configT) { c.IDPClientSecret = "" })
 	g := e.expiring(idptest.NewSub(), 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access),
-		&http.Cookie{Name: cookieRefreshToken, Value: g.Refresh}))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access),
+		&http.Cookie{Name: e.auth.cookieName(cookieRefreshToken), Value: g.Refresh}))
 	assert.NotNil(t, res.caller)
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 }
@@ -157,7 +157,7 @@ func TestTwentyConcurrentRefreshesMakeOneCall(t *testing.T) {
 			for i := range results {
 				cookies := []*http.Cookie{e.refreshCookie(g.Refresh)}
 				if withToken {
-					cookies = append(cookies, tokenCookie(g.Access))
+					cookies = append(cookies, e.tokenCookie(g.Access))
 				}
 				req := sessionRequest(http.MethodGet, cookies...)
 				wg.Go(func() { results[i] = e.serve(req) })
@@ -224,7 +224,7 @@ func TestASuccessIsSharedForTenSeconds(t *testing.T) {
 	e := newEnv(t)
 	g := e.expiring(idptest.NewSub(), 50*time.Second)
 	old := func() *http.Request {
-		return sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh))
+		return sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh))
 	}
 	first := e.serve(old())
 	require.NotNil(t, first.caller)
@@ -252,7 +252,7 @@ func TestADefiniteRefusalClearsTheSession(t *testing.T) {
 			e := newEnv(t)
 			e.idp.FailToken(http.StatusBadRequest, code)
 			g := e.expiring(idptest.NewSub(), 30*time.Second)
-			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+			res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 			assert.True(t, res.called)
 			assert.Nil(t, res.caller, "the sign-in is over, though the token has 30 s left")
 			assert.Equal(t, -1, maxAge(t, res.cookie(cookieToken)))
@@ -270,7 +270,7 @@ func TestADefiniteRefusalClearsTheSession(t *testing.T) {
 		_, err := other.callRefresh(context.Background(), g.Refresh)
 		require.NoError(t, err)
 
-		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+		res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 		assert.Nil(t, res.caller)
 		assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)))
 	})
@@ -301,7 +301,7 @@ func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
 			sub := idptest.NewSub()
 			g := e.expiring(sub, 30*time.Second)
 			setup(e)
-			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+			res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 			require.NotNil(t, res.caller, "the current token is still good")
 			assert.Equal(t, uuid.MustParse(sub), res.caller.Sub)
 			backoff := res.cookie(cookieBackoff)
@@ -321,7 +321,7 @@ func TestAFailureIsRememberedForTheBackoff(t *testing.T) {
 	e := newEnv(t)
 	g := e.expiring(idptest.NewSub(), 50*time.Second)
 	req := func() *http.Request {
-		return sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh))
+		return sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh))
 	}
 	e.idp.FailToken(http.StatusInternalServerError, "")
 	require.NotNil(t, e.serve(req()).cookie(cookieBackoff))
@@ -543,14 +543,14 @@ func TestAWaiterThatGoesAwayChangesNothing(t *testing.T) {
 	e.idp.DelayToken(300 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	req := sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)).WithContext(ctx)
+	req := sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)).WithContext(ctx)
 	res := e.serve(req)
 	assert.Nil(t, res.cookie(cookieBackoff))
 	assert.Nil(t, res.cookie(cookieRefreshToken))
 
 	// The refresh it started finished anyway, and its result is shared.
 	require.Eventually(t, func() bool { return e.idp.RefreshCalls() == 1 }, 2*time.Second, 5*time.Millisecond)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	require.NotNil(t, res.caller)
 	assert.NotNil(t, res.cookie(cookieToken))
 	assert.Equal(t, 1, e.idp.RefreshCalls())
@@ -598,7 +598,7 @@ func TestNothingSecretIsLogged(t *testing.T) {
 		e.idp.FailToken(fail.status, fail.code)
 		g := e.expiring(idptest.NewSub(), 30*time.Second)
 		add(g.Access, g.Refresh)
-		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+		res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 		if c := res.cookie(cookieToken); c != nil {
 			add(c.Value)
 		}
@@ -612,7 +612,7 @@ func TestNothingSecretIsLogged(t *testing.T) {
 	add(bad, stranger)
 	e.serve(bearerRequest(http.MethodGet, bad))
 	e.serve(bearerRequest(http.MethodGet, stranger))
-	e.serve(sessionRequest(http.MethodGet, tokenCookie(bad)))
+	e.serve(sessionRequest(http.MethodGet, e.tokenCookie(bad)))
 	e.idp.FailKeys(true)
 	e.auth.keys.mu.Lock()
 	e.auth.keys.fetchedAt = time.Time{}
@@ -640,7 +640,7 @@ func TestAFullRefreshTableBacksOffWithoutCallingIdentity(t *testing.T) {
 	e.idp.FailToken(http.StatusServiceUnavailable, "temporarily_unavailable")
 	for range 3 {
 		g := e.expiring(idptest.NewSub(), 30*time.Second)
-		e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+		e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	}
 	e.idp.FailToken(0, "")
 	require.Equal(t, 3, e.idp.RefreshCalls())
@@ -650,7 +650,7 @@ func TestAFullRefreshTableBacksOffWithoutCallingIdentity(t *testing.T) {
 	results := make([]result, 5)
 	var wg sync.WaitGroup
 	for i := range results {
-		req := sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh))
+		req := sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh))
 		wg.Go(func() { results[i] = e.serve(req) })
 	}
 	wg.Wait()
@@ -683,7 +683,7 @@ func TestAMalformedRefreshCookieIsRefusedWithoutACall(t *testing.T) {
 		"x", "made-up", strings.Repeat("A", 44), strings.Repeat("A", 43) + "==", strings.Repeat("A", 42) + "=",
 		strings.Repeat("A", 43) + "=" + "A", strings.Repeat("+", 43) + "=", strings.Repeat("A", 4096),
 	} {
-		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(bad)))
+		res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(bad)))
 		assert.True(t, res.called)
 		assert.Nil(t, res.caller, "%q: a refusal ends the session", bad)
 		assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)), bad)
@@ -717,13 +717,13 @@ func TestRefreshCallsToIdentityAreBudgeted(t *testing.T) {
 	share := int(callShareBurst)
 	for range share {
 		g := e.expiring(idptest.NewSub(), 30*time.Second)
-		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+		res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 		require.NotNil(t, res.cookie(cookieToken))
 	}
 	assert.Equal(t, share, e.idp.RefreshCalls())
 
 	g := e.expiring(idptest.NewSub(), 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	assert.Equal(t, share, e.idp.RefreshCalls(), "no call past the share")
 	require.NotNil(t, res.caller)
 	require.NotNil(t, res.cookie(cookieBackoff))
@@ -732,7 +732,7 @@ func TestRefreshCallsToIdentityAreBudgeted(t *testing.T) {
 	assert.False(t, e.idp.Revoked(g.Refresh))
 
 	e.clock.Advance(time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	assert.NotNil(t, res.cookie(cookieToken), "the budget refills")
 	assert.Equal(t, share+1, e.idp.RefreshCalls())
 }
@@ -765,8 +765,8 @@ func TestForgedRefreshCookiesAreRefusedLocally(t *testing.T) {
 	g := e.expiring(idptest.NewSub(), 30*time.Second)
 	for name, value := range forgedRefreshCookies(t, e, g.Refresh) {
 		t.Run(name, func(t *testing.T) {
-			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access),
-				&http.Cookie{Name: cookieRefreshToken, Value: value}))
+			res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access),
+				&http.Cookie{Name: e.auth.cookieName(cookieRefreshToken), Value: value}))
 			assert.True(t, res.called)
 			assert.Nil(t, res.caller)
 			assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)))
@@ -778,13 +778,13 @@ func TestForgedRefreshCookiesAreRefusedLocally(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 2000 {
 		value := strings.Repeat("E", 39) + fmt.Sprintf("%04d", i) + "=." + strings.Repeat("F", 43)
-		req := sessionRequest(http.MethodGet, &http.Cookie{Name: cookieRefreshToken, Value: value})
+		req := sessionRequest(http.MethodGet, &http.Cookie{Name: e.auth.cookieName(cookieRefreshToken), Value: value})
 		wg.Go(func() { e.serve(req) })
 	}
 	wg.Wait()
 
 	assert.Equal(t, 0, e.idp.TokenCalls())
-	all, share := e.auth.budget.left(callRefresh)
+	all, share := e.auth.budget.left(kindRefresh)
 	assert.Equal(t, tokenEndpointBurst, all, "no budget spent")
 	assert.Equal(t, callShareBurst, share)
 	e.auth.refresher.mu.Lock()
@@ -800,7 +800,7 @@ func TestTheRefreshCookieRoundTrips(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()
 	g := e.expiring(sub, 30*time.Second)
-	first := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	first := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	tok, ref := first.cookie(cookieToken), first.cookie(cookieRefreshToken)
 	require.NotNil(t, tok)
 	require.NotNil(t, ref)
@@ -810,8 +810,8 @@ func TestTheRefreshCookieRoundTrips(t *testing.T) {
 	assert.NotEmpty(t, code)
 
 	e.clock.Advance(time.Hour - 30*time.Second)
-	second := e.serve(sessionRequest(http.MethodGet, tokenCookie(tok.Value),
-		&http.Cookie{Name: cookieRefreshToken, Value: ref.Value}))
+	second := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(tok.Value),
+		&http.Cookie{Name: e.auth.cookieName(cookieRefreshToken), Value: ref.Value}))
 	require.NotNil(t, second.caller)
 	assert.Equal(t, uuid.MustParse(sub), second.caller.Sub)
 	assert.NotNil(t, second.cookie(cookieToken))
@@ -870,12 +870,12 @@ func TestForgedRefreshCookiesDoNotStarveRealOnes(t *testing.T) {
 	for i := range 50 * real {
 		if i%50 == 0 {
 			n := i / 50
-			req := sessionRequest(http.MethodGet, tokenCookie(grants[n].Access), e.refreshCookie(grants[n].Refresh))
+			req := sessionRequest(http.MethodGet, e.tokenCookie(grants[n].Access), e.refreshCookie(grants[n].Refresh))
 			wg.Go(func() { results[n] = e.serve(req) })
 			continue
 		}
 		forged := strings.Repeat("H", 39) + fmt.Sprintf("%04d", i) + "=." + strings.Repeat("I", 43)
-		req := sessionRequest(http.MethodGet, &http.Cookie{Name: cookieRefreshToken, Value: forged})
+		req := sessionRequest(http.MethodGet, &http.Cookie{Name: e.auth.cookieName(cookieRefreshToken), Value: forged})
 		wg.Go(func() { e.serve(req) })
 	}
 	wg.Wait()

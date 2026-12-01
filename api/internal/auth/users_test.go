@@ -83,7 +83,7 @@ func TestAReturningUsersTimezoneIsNotChanged(t *testing.T) {
 func TestASessionForAnUnknownUserCreatesItInUTC(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(sub))))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(sub))))
 	require.NotNil(t, res.caller)
 	u, found := e.userRow(sub)
 	require.True(t, found)

@@ -187,7 +187,7 @@ func TestBearerWithoutAPIResourceURLIs503(t *testing.T) {
 func TestBearerRequestsIgnoreCookies(t *testing.T) {
 	e := newEnv(t)
 	sessionSub, bearerSub := idptest.NewSub(), idptest.NewSub()
-	session := tokenCookie(e.idp.SessionToken(sessionSub))
+	session := e.tokenCookie(e.idp.SessionToken(sessionSub))
 
 	req := bearerRequest(http.MethodGet, "not-a-token")
 	req.AddCookie(session)
@@ -205,7 +205,7 @@ func TestBearerRequestsIgnoreCookies(t *testing.T) {
 	// Nor does a bearer request refresh anything.
 	g := e.idp.Grant(idptest.GrantOptions{AccessExp: e.clock.Now().Add(10 * time.Second)})
 	req = bearerRequest(http.MethodGet, e.idp.BearerToken(bearerSub, "gray:read"))
-	req.AddCookie(tokenCookie(g.Access))
+	req.AddCookie(e.tokenCookie(g.Access))
 	req.AddCookie(e.refreshCookie(g.Refresh))
 	res = e.serve(req)
 	require.NotNil(t, res.caller)
@@ -223,7 +223,7 @@ func TestTokensDoNotCrossPaths(t *testing.T) {
 	assert.False(t, res.called)
 	assert.Equal(t, http.StatusUnauthorized, res.rec.Code)
 
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.BearerToken(sub, "gray:read gray:write"))))
+	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.BearerToken(sub, "gray:read gray:write"))))
 	assert.True(t, res.called)
 	assert.Nil(t, res.caller)
 
@@ -245,7 +245,7 @@ func TestBearerDatabaseFailureIs500(t *testing.T) {
 // another site could make a signed-in request.
 func TestBearerDetectionAgreesWithCrossSite(t *testing.T) {
 	e := newEnv(t)
-	session := tokenCookie(e.idp.SessionToken(idptest.NewSub()))
+	session := e.tokenCookie(e.idp.SessionToken(idptest.NewSub()))
 	crossSite := httpx.CrossSite(testAppBase)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))

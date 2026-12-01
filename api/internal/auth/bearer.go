@@ -91,7 +91,7 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 		return
 	}
 	if !a.allowed.allows(claims.sub) {
-		slog.InfoContext(ctx, "auth: refused a bearer caller not on the allowlist", "sub", claims.sub)
+		a.logs.log(ctx, slog.LevelInfo, "auth: refused a bearer caller not on the allowlist", "sub", claims.sub)
 		httpx.WriteError(w, r, notInvited())
 		return
 	}
@@ -114,10 +114,11 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Bearer: true})))
 }
 
-// refuseToken answers 401 with challenge. reason is logged, never sent: it
-// would help someone probing with forged tokens. It never holds the token.
+// refuseToken answers 401 with challenge. reason is logged, at most once a
+// second, never sent: it would help someone probing with forged tokens. It
+// never holds the token.
 func (a *Auth) refuseToken(w http.ResponseWriter, r *http.Request, challenge, reason string) {
-	slog.InfoContext(r.Context(), "auth: refused a bearer token", "reason", reason)
+	a.logs.log(r.Context(), slog.LevelInfo, "auth: refused a bearer token", "reason", reason)
 	w.Header().Set("WWW-Authenticate", challenge)
 	httpx.WriteError(w, r, &httpx.Error{Status: http.StatusUnauthorized, Code: httpx.CodeUnauthorized,
 		Message: msgTokenRefused})

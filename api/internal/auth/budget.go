@@ -43,8 +43,8 @@ const (
 type callKind int
 
 const (
-	callRefresh callKind = iota
-	callExchange
+	kindRefresh callKind = iota
+	kindExchange
 )
 
 // bucket is a token bucket. The zero filledAt means it has not been used
@@ -91,7 +91,7 @@ func newTokenBudgetWith(now func() time.Time, rate, burst, shareRate, shareBurst
 	return &tokenBudget{
 		now:    now,
 		all:    newBucket(rate, burst),
-		shares: map[callKind]*bucket{callRefresh: &refresh, callExchange: &exchange},
+		shares: map[callKind]*bucket{kindRefresh: &refresh, kindExchange: &exchange},
 	}
 }
 

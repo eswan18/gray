@@ -21,7 +21,7 @@ import (
 // treated as signed out.
 func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	ctx := r.Context()
-	token := cookieValue(r, cookieToken)
+	token := a.cookieValue(r, cookieToken)
 	var claims tokenClaims
 	validated := false
 	if a.shouldRefresh(r, token) {
@@ -46,7 +46,7 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 		}
 	}
 	if !a.allowed.allows(claims.sub) {
-		slog.InfoContext(ctx, "auth: refused a session not on the allowlist", "sub", claims.sub)
+		a.logs.log(ctx, slog.LevelInfo, "auth: refused a session not on the allowlist", "sub", claims.sub)
 		httpx.WriteError(w, r, notInvited())
 		return
 	}
@@ -74,7 +74,7 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 	if a.cfg.IDPClientID == "" || a.cfg.IDPClientSecret == "" {
 		return false
 	}
-	if cookieValue(r, cookieRefreshToken) == "" || hasCookie(r, cookieBackoff) {
+	if a.cookieValue(r, cookieRefreshToken) == "" || a.hasCookie(r, cookieBackoff) {
 		return false
 	}
 	payload, readable := unverifiedPayload(token)
@@ -107,7 +107,7 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 	ctx := r.Context()
 	var result refreshResult
 	ok := true
-	if refreshToken, authentic := a.openRefresh(cookieValue(r, cookieRefreshToken)); authentic {
+	if refreshToken, authentic := a.openRefresh(a.cookieValue(r, cookieRefreshToken)); authentic {
 		result, ok = a.refresher.refresh(ctx, refreshToken)
 	} else {
 		// Not a cookie this server set, or not a token identity could have

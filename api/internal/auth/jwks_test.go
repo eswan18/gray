@@ -97,7 +97,7 @@ func TestAnOutageCausesOneFetchPerWindow(t *testing.T) {
 	buf.Reset()
 	for range 10 {
 		e.serve(bearerRequest(http.MethodGet, e.idp.BearerToken(idptest.NewSub(), "gray:read")))
-		e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
+		e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
 	}
 	assert.Equal(t, 2, e.idp.KeysCalls())
 	assert.NotContains(t, buf.String(), "level=ERROR")

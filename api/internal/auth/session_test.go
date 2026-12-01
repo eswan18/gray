@@ -20,7 +20,7 @@ type configT = config.Config
 func TestAGoodSessionTokenGivesACaller(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()
-	res := e.serve(sessionRequest(http.MethodPost, tokenCookie(e.idp.SessionToken(sub))))
+	res := e.serve(sessionRequest(http.MethodPost, e.tokenCookie(e.idp.SessionToken(sub))))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, uuid.MustParse(sub), res.caller.Sub)
 	assert.False(t, res.caller.Bearer)
@@ -51,7 +51,7 @@ func TestABadSessionTokenGivesNoCallerAndNoError(t *testing.T) {
 			if o.Sub == "" && name != "no sub" {
 				o.Sub = sub
 			}
-			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.Token(o))))
+			res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.Token(o))))
 			assert.True(t, res.called)
 			assert.Nil(t, res.caller)
 			assert.Equal(t, http.StatusNoContent, res.rec.Code)
@@ -67,8 +67,8 @@ func TestNoTokenCookieIsAnonymous(t *testing.T) {
 	e := newEnvNoDB(t)
 	for _, req := range []*http.Request{
 		sessionRequest(http.MethodGet),
-		sessionRequest(http.MethodGet, tokenCookie("")),
-		sessionRequest(http.MethodGet, tokenCookie("garbage")),
+		sessionRequest(http.MethodGet, e.tokenCookie("")),
+		sessionRequest(http.MethodGet, e.tokenCookie("garbage")),
 	} {
 		res := e.serve(req)
 		assert.True(t, res.called)
@@ -79,14 +79,14 @@ func TestNoTokenCookieIsAnonymous(t *testing.T) {
 func TestSessionUnreachableKeysAreAnonymous(t *testing.T) {
 	e := newEnvNoDB(t)
 	e.idp.FailKeys(true)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
 	assert.True(t, res.called)
 	assert.Nil(t, res.caller)
 }
 
 func TestSessionDatabaseFailureIs500(t *testing.T) {
 	e := newEnvNoDB(t)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
+	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
 	assert.False(t, res.called, "never treated as signed out")
 	assert.Equal(t, http.StatusInternalServerError, res.rec.Code)
 	assert.Equal(t, httpx.CodeDatabase, decodeEnvelope(t, res.rec).Error.Code)

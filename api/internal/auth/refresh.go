@@ -130,10 +130,12 @@ type refresher struct {
 	max        int
 	refusalMax int
 
+	// logs limits the "not refreshing" warnings to one a second.
+	logs *logLimiter
+
 	mu       sync.Mutex
 	flights  map[[sha256.Size]byte]*refreshFlight
 	refusals map[[sha256.Size]byte]time.Time // until when each refusal is remembered
-	warnedAt time.Time                       // the last "not refreshing" warning
 }
 
 type refreshFlight struct {
@@ -145,7 +147,7 @@ type refreshFlight struct {
 func newRefresher(call func(context.Context, string) (tokenResponse, error), now func() time.Time,
 	budget *tokenBudget) *refresher {
 	return &refresher{
-		call: call, now: now, budget: budget,
+		call: call, now: now, budget: budget, logs: newLogLimiter(now),
 		max: refreshMaxFlights, refusalMax: refusalMax,
 		flights:  map[[sha256.Size]byte]*refreshFlight{},
 		refusals: map[[sha256.Size]byte]time.Time{},
@@ -185,13 +187,15 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 			r.sweepLocked(now)
 		}
 		if len(r.flights) >= r.max {
-			r.warnLocked(ctx, now, "auth: too many refreshes at once; backing off without calling identity", key)
+			r.logs.log(ctx, slog.LevelWarn, "auth: too many refreshes at once; backing off without calling identity",
+				"key", keyHint(key))
 			r.mu.Unlock()
 			return refreshResult{outcome: refreshFailed,
 				err: fmt.Errorf("%w: too many refreshes at once", errDecidedLocally)}, true
 		}
-		if !r.budget.take(callRefresh) {
-			r.warnLocked(ctx, now, "auth: the refresh budget is spent; backing off without calling identity", key)
+		if !r.budget.take(kindRefresh) {
+			r.logs.log(ctx, slog.LevelWarn, "auth: the refresh budget is spent; backing off without calling identity",
+				"key", keyHint(key))
 			r.mu.Unlock()
 			return refreshResult{outcome: refreshFailed,
 				err: fmt.Errorf("%w: the refresh budget is spent", errDecidedLocally)}, true
@@ -211,16 +215,6 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 	case <-ctx.Done():
 		return refreshResult{}, false
 	}
-}
-
-// warnLocked logs a refresh that was not made, at most once a second, so a
-// flood does not become a flood of log lines.
-func (r *refresher) warnLocked(ctx context.Context, now time.Time, msg string, key [sha256.Size]byte) {
-	if now.Sub(r.warnedAt) < time.Second {
-		return
-	}
-	r.warnedAt = now
-	slog.WarnContext(ctx, msg, "key", keyHint(key))
 }
 
 // sweepLocked drops finished flights whose memory has run out.
@@ -289,7 +283,7 @@ func (r *refresher) run(key [sha256.Size]byte, f *refreshFlight, refreshToken st
 	}
 }
 
-// callRefresh spends refreshToken at identity's token endpoint, as a
+// kindRefresh spends refreshToken at identity's token endpoint, as a
 // confidential client (client_secret_post), within refreshTimeout. Its
 // error is errRefreshRejected only when identity answered invalid_grant.
 // Everything else, a timeout, a network error, a 5xx, a 429, any other

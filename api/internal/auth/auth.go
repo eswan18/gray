@@ -15,9 +15,12 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"io"
+	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/eswan18/gray/api/internal/config"
@@ -40,6 +43,9 @@ type Auth struct {
 
 	// The cookie MAC keys, derived from the client secret; nil without one.
 	refreshKey, signInKey []byte
+
+	// logs limits the log lines a request can cause; see logLimiter.
+	logs *logLimiter
 
 	// The timeouts of calls to identity; tests shorten them.
 	refreshTimeout  time.Duration
@@ -77,8 +83,10 @@ func New(cfg config.Config, pool *db.Pool, httpClient *http.Client) *Auth {
 	a.allowed = newAllowlist(cfg.AllowedUserIDs)
 	a.keys = newKeySet(endpoint(cfg.IDPBaseURL, jwksPath), client, a.now)
 	a.users = newUserCache(a.now)
+	a.logs = newLogLimiter(a.now)
 	a.budget = newTokenBudget(a.now)
 	a.refresher = newRefresher(a.callRefresh, a.now, a.budget)
+	a.refresher.logs = a.logs
 	a.refreshKey = deriveKey(cfg.IDPClientSecret, keyInfoRefresh)
 	a.signInKey = deriveKey(cfg.IDPClientSecret, keyInfoSignIn)
 	return a
@@ -109,4 +117,35 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 		}
 		a.serveSession(w, r, next)
 	})
+}
+
+// logInterval is how often one message may be logged through a
+// logLimiter.
+const logInterval = time.Second
+
+// logLimiter lets each message through at most once a logInterval. Every
+// log line that a request anyone can send may cause, without a call to
+// identity that the budget already bounds, is either at debug level or
+// goes through here, so no flood of requests becomes a flood of log
+// lines. Messages are constants, so the map stays small.
+type logLimiter struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func newLogLimiter(now func() time.Time) *logLimiter {
+	return &logLimiter{now: now, last: map[string]time.Time{}}
+}
+
+func (l *logLimiter) log(ctx context.Context, level slog.Level, msg string, args ...any) {
+	l.mu.Lock()
+	now := l.now()
+	if t, seen := l.last[msg]; seen && now.Sub(t) < logInterval {
+		l.mu.Unlock()
+		return
+	}
+	l.last[msg] = now
+	l.mu.Unlock()
+	slog.Log(ctx, level, msg, args...)
 }

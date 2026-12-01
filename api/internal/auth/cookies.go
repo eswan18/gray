@@ -11,9 +11,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/eswan18/gray/api/internal/config"
 )
 
-// Cookie names (design 6.2).
+// Cookie names (design 6.2). These are the logical names; on the wire every
+// one may carry the __Host- prefix, as wireName says. Code here uses only
+// the logical names, through setCookie, clearCookie, cookieValue and
+// hasCookie, which apply the prefix, so no call site can use the wrong one.
 const (
 	cookieToken        = "token"               // identity's access token
 	cookieRefreshToken = "refresh_token"       // identity's refresh token
@@ -110,15 +115,15 @@ func (a *Auth) signInCode(s signIn, expires time.Time) string {
 // state and verifier cookies is refused here, without a call.
 func (a *Auth) readSignIn(r *http.Request) (signIn, bool) {
 	s := signIn{
-		state:      cookieValue(r, cookieState),
-		verifier:   cookieValue(r, cookieVerifier),
-		returnPath: cookieValue(r, cookieReturnURL),
-		timezone:   cookieValue(r, cookieTimezone),
+		state:      a.cookieValue(r, cookieState),
+		verifier:   a.cookieValue(r, cookieVerifier),
+		returnPath: a.cookieValue(r, cookieReturnURL),
+		timezone:   a.cookieValue(r, cookieTimezone),
 	}
 	if a.signInKey == nil {
 		return signIn{}, false
 	}
-	exp, code, found := strings.Cut(cookieValue(r, cookieSignInMAC), ".")
+	exp, code, found := strings.Cut(a.cookieValue(r, cookieSignInMAC), ".")
 	if !found {
 		return signIn{}, false
 	}
@@ -144,22 +149,72 @@ const (
 	oauthCookieMaxAge = 600
 )
 
+// cookieHostPrefix is the prefix browsers keep for a host's own cookies.
+// A browser accepts a __Host- cookie only if it is Secure, has Path=/ and
+// has no Domain, and lets no other host, a sibling subdomain included, set
+// or overwrite it. Production and staging are sibling subdomains of one
+// domain, and staging is less trusted; without the prefix staging could
+// plant a session, a refresh backoff or a sign-in in progress on
+// production's visitors.
+const cookieHostPrefix = "__Host-"
+
 // secureCookies reports whether cookies carry Secure: in production, and
 // whenever the app is served over https, so that an https staging server
 // never sends a session cookie without it.
-func (a *Auth) secureCookies() bool {
-	return a.cfg.Production || strings.HasPrefix(strings.ToLower(a.cfg.AppBaseURL), "https://")
+func secureCookies(cfg config.Config) bool {
+	return cfg.Production || strings.HasPrefix(strings.ToLower(cfg.AppBaseURL), "https://")
 }
 
-// setCookie writes a cookie with the attributes every cookie here shares:
-// Path=/, HttpOnly, SameSite=Lax, no Domain, and Secure as secureCookies
-// says. The
+// wireName is the name a cookie has on the wire: logical with the __Host-
+// prefix whenever cookies are Secure, and as it is otherwise (plain-http
+// local development, where a browser would refuse a __Host- cookie). It is
+// the one place a cookie's name is decided, for setting, clearing and
+// reading alike; a read looks only at the name for the current mode, so in
+// an https deployment an unprefixed cookie, which anyone on a sibling
+// subdomain could have planted, is never even seen.
+func wireName(cfg config.Config, logical string) string {
+	if secureCookies(cfg) {
+		return cookieHostPrefix + logical
+	}
+	return logical
+}
+
+func (a *Auth) secureCookies() bool { return secureCookies(a.cfg) }
+
+func (a *Auth) cookieName(logical string) string { return wireName(a.cfg, logical) }
+
+// CookieNameSet is the wire name of each cookie this package sets.
+type CookieNameSet struct {
+	Token, RefreshToken, RefreshBackoff                   string
+	State, CodeVerifier, ReturnURL, Timezone, SignInCheck string
+}
+
+// CookieNames returns the names cookies have on the wire under cfg:
+// "__Host-token" and so on in any https deployment, "token" and so on
+// over plain http. Handlers and tests elsewhere must use it rather than
+// write a cookie name themselves.
+func CookieNames(cfg config.Config) CookieNameSet {
+	return CookieNameSet{
+		Token:          wireName(cfg, cookieToken),
+		RefreshToken:   wireName(cfg, cookieRefreshToken),
+		RefreshBackoff: wireName(cfg, cookieBackoff),
+		State:          wireName(cfg, cookieState),
+		CodeVerifier:   wireName(cfg, cookieVerifier),
+		ReturnURL:      wireName(cfg, cookieReturnURL),
+		Timezone:       wireName(cfg, cookieTimezone),
+		SignInCheck:    wireName(cfg, cookieSignInMAC),
+	}
+}
+
+// setCookie writes the cookie with logical name name, under its wire name,
+// with the attributes every cookie here shares: Path=/, HttpOnly,
+// SameSite=Lax, no Domain, and Secure as secureCookies says. The
 // value is percent-encoded, so that any value survives the round trip;
 // cookieValue decodes it. A response that sets a cookie is never cached.
 func (a *Auth) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	w.Header().Set("Cache-Control", "no-store")
 	http.SetCookie(w, &http.Cookie{
-		Name:     name,
+		Name:     a.cookieName(name),
 		Value:    url.PathEscape(value),
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -182,10 +237,11 @@ func (a *Auth) Logout(w http.ResponseWriter) {
 	a.clearCookie(w, cookieRefreshToken)
 }
 
-// cookieValue is the request cookie's value, percent-decoded, or "" when
-// the cookie is absent, empty or not validly encoded.
-func cookieValue(r *http.Request, name string) string {
-	c, err := r.Cookie(name)
+// cookieValue is the value of the request cookie with logical name name,
+// read under its wire name only, percent-decoded; "" when the cookie is
+// absent, empty or not validly encoded.
+func (a *Auth) cookieValue(r *http.Request, name string) string {
+	c, err := r.Cookie(a.cookieName(name))
 	if err != nil {
 		return ""
 	}
@@ -196,8 +252,9 @@ func cookieValue(r *http.Request, name string) string {
 	return v
 }
 
-// hasCookie reports whether the request carries the cookie at all.
-func hasCookie(r *http.Request, name string) bool {
-	_, err := r.Cookie(name)
+// hasCookie reports whether the request carries the cookie with logical
+// name name, under its wire name, at all.
+func (a *Auth) hasCookie(r *http.Request, name string) bool {
+	_, err := r.Cookie(a.cookieName(name))
 	return err == nil
 }

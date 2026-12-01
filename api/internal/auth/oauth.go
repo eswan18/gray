@@ -144,6 +144,8 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		slog.DebugContext(ctx, "auth: sign-in refused", "reason", reason)
 		a.redirect(w, pathSignInFailed)
 	}
+	// fail is a failure after a call to identity, which the budget bounds,
+	// so it may be logged each time.
 	fail := func(reason string, err error) {
 		slog.WarnContext(ctx, "auth: sign-in failed", "reason", reason, "error", err)
 		a.redirect(w, pathSignInFailed)
@@ -174,8 +176,10 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		refuse("no client credentials")
 		return
 	}
-	if !a.budget.take(callExchange) {
-		slog.WarnContext(ctx, "auth: sign-in refused: the exchange budget is spent")
+	if !a.budget.take(kindExchange) {
+		// Anyone can replay one sign-in's cookies at any rate, so this is
+		// logged at most once a second.
+		a.logs.log(ctx, slog.LevelWarn, "auth: sign-in refused: the exchange budget is spent")
 		a.redirect(w, pathSignInFailed)
 		return
 	}
@@ -190,7 +194,7 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.allowed.allows(claims.sub) {
-		slog.InfoContext(ctx, "auth: refused a sign-in not on the allowlist", "sub", claims.sub)
+		a.logs.log(ctx, slog.LevelInfo, "auth: refused a sign-in not on the allowlist", "sub", claims.sub)
 		a.redirect(w, pathNotInvited)
 		return
 	}

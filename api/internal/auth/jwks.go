@@ -37,6 +37,7 @@ const (
 	// endpoint (see budget.go). They need no budget of their own: the
 	// cache, the cooldown and the failure memory above hold them to about
 	// one every five seconds at most.
+
 	// jwksMaxBytes bounds the key set's size. Identity's is a few hundred
 	// bytes; a larger one is refused, not cut short.
 	jwksMaxBytes = 64 << 10
