@@ -40,7 +40,8 @@ type Config struct {
 	// trailing slash, and no query or fragment.
 	IDPPublicURL string
 	// IDPAudience (IDP_AUDIENCE, required) is the audience session tokens
-	// must carry: ethanswan:gray.
+	// must carry: an https URI registered with identity as a resource, such
+	// as https://app.graytasks.com.
 	IDPAudience string
 
 	// IDPClientID and IDPClientSecret (IDP_CLIENT_ID, IDP_CLIENT_SECRET;
