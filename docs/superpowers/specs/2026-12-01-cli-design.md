@@ -208,8 +208,7 @@ the CLI shows that message against the flag.
   position when one is given.
 - Regular expressions are not available in `--where` (`~`, `~*`, `!~`,
   `!~*`, `SIMILAR TO`, `SUBSTRING` with a pattern): the server refuses
-  them, and `LIKE` and `ILIKE` do the same jobs (fix round 4, in
-  progress).
+  them, and `LIKE` and `ILIKE` do the same jobs.
 
 ## 7. Output
 
@@ -454,9 +453,9 @@ against the server as it is; nothing here changes the design above.
   `BUSY` and `TIMEOUT` once after `Retry-After` and shows `CONFLICT`'s
   message. The 503 rule of 8.3 now names sign-in's code, so that it does
   not swallow `TIMEOUT`.
-- **2026-12-01, regular expressions (6.4)** *(fix round 4, in progress)*.
-  The server no longer accepts them in a filter, since their cost cannot be
-  bounded from the filter's text.
+- **2026-12-01, regular expressions (6.4).** The server no longer accepts
+  them in a filter, since their cost cannot be bounded from the filter's
+  text.
 - **2026-12-01, strict JSON (10).** The server refuses unknown request
   members and unknown or repeated query parameters, so the client must send
   only the `wire` types' members.

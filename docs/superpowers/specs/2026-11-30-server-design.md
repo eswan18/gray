@@ -796,15 +796,14 @@ has the history):
   minus an integer constant; neither side may be an array; and `IN` on a
   `time` or an `interval` must be provably a single `= ANY` (below). The
   left side of `BETWEEN` may not contain another `BETWEEN`.
-- **Regular expressions are not supported** (fix round 4, in progress).
-  The operators `~`, `~*`, `!~` and `!~*`, `SUBSTRING` with a pattern and
-  the `regexp_` functions are refused with a message pointing to `LIKE` and
-  `ILIKE`, as `SIMILAR TO` always was (fix round 4, in progress). A regular
-  expression's time is not linear in its text for every pattern, so no
-  bound on the pattern's length bounds its cost, and review measured
-  patterns costing hundreds of times what the cost model charged; they are
-  deferred until a bound can be derived from the filter's text (fix round
-  4, in progress).
+- **Regular expressions are not supported.** The operators `~`, `~*`, `!~`
+  and `!~*`, `SIMILAR TO`, `SUBSTRING` with a pattern and the `regexp_`
+  functions are all refused, with "regular expressions are not supported;
+  use LIKE or ILIKE". A regular expression's time is not linear in its text
+  for every pattern, so no bound on the pattern's length bounds its cost,
+  and review measured patterns costing hundreds of times what the cost
+  model charged; they are deferred until a bound can be derived from the
+  filter's text.
 
 **Never allowed, and each has a test:** subqueries and any reference to a
 relation (the expression may name columns of `api.tasks` and nothing
@@ -852,9 +851,9 @@ discount for short-circuiting. A filter whose work is over **`MaxRowWork`,
   `strpos` and `position` cost (0.41 + 0.31·m) ns a byte; numeric `*` and
   `/` are charged the product of their operands' digits over 1,024; every
   other operation measured under 5 ns a byte and has a factor of 1.
-  Ordering text (`<`, `<=`, `>`, `>=`, `BETWEEN`, `GREATEST`, `LEAST`)
-  calls the collation and is charged a factor of 6 (fix round 4, in
-  progress).
+  Ordering text (`<`, `<=`, `>`, `>=`, `BETWEEN`, `GREATEST`, `LEAST`,
+  and the quantified comparisons) calls the collation and is charged a
+  factor of 6; equality of text compares bytes and stays at 1.
 - **The sizes** come from the server's field limits (section 7.3) at 4
   bytes a character: a description 80,000 bytes, a title 2,000, a project
   name and one label 400, the labels 20,000; a number, date, time, boolean
@@ -877,10 +876,12 @@ discount for short-circuiting. A filter whose work is over **`MaxRowWork`,
 model: a filter may name `description` at most 4 times, `title` 8, `labels`
 8 and `project` 32; and the tree may have at most 2,000 nodes once each
 operand Postgres copies is counted once per copy (`IN`'s left side per
-item, `BETWEEN`'s twice, a simple `CASE`'s test per `WHEN`). A budget on
-the size of the plan, counting each computed column of the view at the
-number of plan nodes the view expands it into, bounds what Postgres plans
-before it reads the first row (fix round 4, in progress).
+item, `BETWEEN`'s twice, a simple `CASE`'s test per `WHEN`). The plan
+itself is bounded too, at 40,000 nodes with each column counted at the
+plan nodes the view expands one reference to it into (`is_overdue` 59,
+`labels` 66, `is_ready` 24, `due_date` 17; a test measures them from the
+migrated view): about 7 ms to plan and start on the reference machine,
+work Postgres does before it reads the first row.
 
 **What the bounds rest on.** The model's sizes are the server's field
 limits, and nothing in the database enforces those lengths: data written
@@ -922,7 +923,7 @@ database connection:
       and `now()::date` mean the user's day; `SET LOCAL search_path =
       pg_catalog, pg_temp`, because the allowlist checks names but
       Postgres resolves functions, operators and types through the search
-      path; and `SET LOCAL jit = off` (fix round 4, in progress).
+      path; and `SET LOCAL jit = off`.
    2. `SET LOCAL ROLE gray_filter`.
    3. `SELECT id FROM api.tasks WHERE (<rebuilt expression>)`, with the
       view schema-qualified, through the extended protocol so it is one
@@ -940,12 +941,12 @@ Project scoping, sorting and paging happen last because `api.tasks`
 deliberately has no project id, and limiting before them would drop tasks.
 The request's own deadline (section 5.3) bounds all of it.
 
-**JIT is off for filters** (fix round 4, in progress). Postgres compiles a
-large plan before it reads the first row, and no statement timeout stops
-that quickly: an accepted 1,830-byte filter took 10 to 18 seconds and
-610 MB with JIT on, against about 140 ms with it off, and no bound on the
-plan's size that ordinary filters fit under kept compilation short (fix
-round 4, in progress).
+**JIT is off for filters.** Postgres compiles a large plan before it reads
+the first row, and the statement timeout is checked only once the compiler
+returns: an accepted filter of under 2,000 bytes, naming `is_overdue` 160
+times, compiled for 10.6 to 18.5 seconds with JIT on, against 0.13 s with
+it off, and no bound on the plan's size that ordinary filters fit under
+kept compilation short.
 
 ### 9.4 Errors
 
@@ -1114,9 +1115,7 @@ implemented.
 ## 15. Changes during the build
 
 Each entry says what changed from the design as approved on 2026-11-30, and
-why, so that the deviations can be reviewed in one place. Entries marked
-*(fix round 4, in progress)* describe rulings whose code had not landed when
-this section was written.
+why, so that the deviations can be reviewed in one place.
 
 - **2026-12-01, filters: a cost bound for every function and operator
   (9.2).** The allowlist was narrowed so that every function and operator
@@ -1138,13 +1137,13 @@ this section was written.
   the left side once per item: a 649-byte accepted filter took about 2
   seconds and 390 MB per row. The unit that cannot be interrupted is a
   row's whole expression, so the bound must be on the row.
-- **2026-12-01, filters: regular expressions removed (9.2)** *(fix round 4,
-  in progress)*. The design allowed the regular-expression operators. Why:
+- **2026-12-01, filters: regular expressions removed (9.2).** The design
+  allowed the regular-expression operators. Why:
   review measured them hundreds of times over what the model charged, and
   their cost cannot be bounded from the pattern's text. Deferred.
 - **2026-12-01, filters: JIT off, text ordering priced, plan size bounded
-  (9.2, 9.3)** *(fix round 4, in progress)*. Why: with JIT on, an accepted
-  filter compiled for 10 to 18 seconds and 610 MB before its first row;
+  (9.2, 9.3).** Why: with JIT on, an accepted filter compiled for 10 to 18
+  seconds before its first row;
   ordering text under ICU cost up to five times what was charged; and each
   computed column of the view expands into many plan nodes.
 - **2026-12-01, filters: a known limitation (9.2).** Cheap parts of a filter

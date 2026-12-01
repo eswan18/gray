@@ -359,10 +359,11 @@ and, from the repository root, `make types-check`.
   constant of bounded size, and have its factor measured as
   `allowlist.go`'s other entries were and its result's size added to
   `cost.go`. Teach the fuzzer's independent check about it too.
-- **Filters run with JIT off** (fix round 4, in progress). Postgres compiles
-  a plan before it reads the first row, where no statement timeout stops
-  it quickly, and an accepted filter compiled for 10 to 18 seconds; do not
-  remove the `SET LOCAL jit = off` from the filter's statements.
+- **Filters run with JIT off.** Postgres compiles a plan before it reads
+  the first row, and checks the statement timeout only once the compiler
+  returns; an accepted filter compiled for 10 to 18 seconds. Do not remove
+  `SET LOCAL jit = off` from the filter's statements, which
+  `TestFilterSequence` pins.
 - **Never wait for the filter limiter while holding a database
   connection.** A task list takes its turn between two transactions, with
   no connection held; a turn taken inside one let one user's burst of lists
