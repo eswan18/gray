@@ -139,14 +139,27 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
 - **Deployment `gray`:** one container named `gray`, image
   `us-central1-docker.pkg.dev/ethans-services/containers/gray:override-required`
   (a tag that does not exist, so a missing override stalls the rollout
-  instead of running something unintended). Port 3000. Readiness and
-  liveness on `GET /api/health`. Requests 128 Mi and 5 m CPU *(my call)*,
+  instead of running something unintended). Port 3000. Readiness on
+  `GET /api/health`, which pings the database; liveness on `GET /api/live`,
+  which touches neither the database nor the pool, so that a database
+  outage or a Neon wake-up takes the pod out of rotation but never
+  restarts it (a restarted server would refuse to start until the database
+  answered). Requests 128 Mi and 5 m CPU *(my call)*,
   with a memory limit of 512 Mi so a runaway process is restarted rather
   than starving its neighbours. Security context: non-root, user 1001, no
   privilege escalation, all capabilities dropped, read-only root
   filesystem (the server writes nothing to disk; the smoke test runs the
   image read-only to prove it). It tolerates spot nodes, as the fleet does.
   A CSI volume named `secrets-store` mounted read-only on the container.
+- **Shutdown, with no `preStop` hook.** Kubernetes sends SIGTERM and
+  removes the pod from the Service's endpoints at about the same time, so
+  for a moment traffic can still arrive. The server covers that window
+  itself: on SIGTERM it keeps serving for `SHUTDOWN_DELAY` (default 5 s,
+  left at the default) with readiness answering 503 and liveness 200, then
+  stops accepting connections and drains requests for up to 20 s. A
+  `preStop` sleep is neither needed nor possible, since the runtime image
+  has no shell. `terminationGracePeriodSeconds` must exceed the delay plus
+  the 20 s drain, so 30 s is the minimum; it is set to 40 s.
 - **What previews require of the base,** each pinned by the manifest test:
   the `secrets-store` volume and its mount are present (bifrost's patch
   removes both and fails if either is missing) and are the only volume and
@@ -275,11 +288,18 @@ In `gray-{env}-env-config`. None of these values is secret.
 | `API_RESOURCE_URL` | `https://app.graytasks.com/api` | `https://staging.graytasks.com/api` |
 | `CLI_CLIENT_ID` | the production CLI client's id | the staging CLI client's id |
 | `ALLOWED_USER_IDS` | the owner's identity user id | the same |
+| `DATABASE_MAX_CONNS` | `12` | `12` |
 
-**A correction to the server design:** it gives the session audience as
-`ethanswan:gray`, copied from Haruspex. Identity accepts that form only for
-registrations that predate its resource model. Gray's audiences are the
-`https` URIs above. These are configuration values; no code changes.
+`DATABASE_MAX_CONNS` is the server's pool size, from 8 to 1,000; 12 is its
+default, stated so that a change is a visible edit. The server runs at most
+four filters at once, each holding a connection for a few seconds, and
+refuses to start with fewer than eight.
+
+**A correction to the server design,** since made there: it gave the
+session audience as `ethanswan:gray`, copied from Haruspex. Identity
+accepts that form only for registrations that predate its resource model.
+Gray's audiences are the `https` URIs above. These are configuration
+values; no code changes.
 
 The owner's identity user id is not secret and is committed in the
 ConfigMap with a comment saying whose it is.
@@ -430,3 +450,21 @@ The exact base images and their digests; probe timings; the Job's retry
 limit and deadline; resource numbers beyond those given; the layout of the
 manifest test; whether the CI image build uses the same cache as Cloud
 Build.
+
+## 16. Changes during the build
+
+What changed in this draft once the server was built, and why.
+
+- **2026-12-01, probes (6.1).** Liveness moves from `GET /api/health` to
+  the new `GET /api/live`, which never touches the database; readiness
+  stays on `/api/health`. Why: a liveness probe that pinged the database
+  would restart the pod during a Neon wake-up, and the restarted server
+  refuses to start until the database answers.
+- **2026-12-01, shutdown (6.1).** The server's own `SHUTDOWN_DELAY` takes
+  the pod out of rotation before it stops accepting connections, so no
+  `preStop` hook is used, and the grace period is set to 40 s. Why: the
+  endpoints are removed concurrently with SIGTERM, and the runtime image
+  has no shell for a `preStop` sleep.
+- **2026-12-01, configuration (8).** `DATABASE_MAX_CONNS` is listed. Why:
+  the server now sets its pool's size explicitly and refuses to start
+  below 8.

@@ -16,12 +16,17 @@ the server, with its JSON API. The CLI and web app are not built yet.
 - `api/` is the Go module `github.com/eswan18/gray/api`.
   - `cmd/gray-server/` is the server binary, with two subcommands: `serve`
     runs the API, and `migrate` applies the migrations.
+  - `cmd/gentypes/` writes the web app's TypeScript types from the Go wire
+    types (see "Generated TypeScript types").
   - `internal/api/` is the HTTP API: the route table, what each route is
     behind, and one thin handler per operation. `internal/ops/` holds the
     operations, `internal/store/` their SQL, `internal/auth/` sign-in,
-    `internal/httpx/` the HTTP plumbing, `internal/filter/` the filter
-    parser, `internal/rules/` the repeat rules, and `wire/` the request and
-    response types.
+    `internal/httpx/` the HTTP plumbing and the error codes,
+    `internal/config/` the environment, `internal/db/` the connection pool,
+    `internal/filter/` the filter's checks and cost model,
+    `internal/filter/pgparse/` the Postgres parser (the only package that
+    imports it), `internal/rules/` the repeat rules, and `wire/` the request
+    and response types, with the generated `wire/types.gen.ts`.
   - `migrations/` holds the SQL migrations, `NNNN_name.up.sql`, which are
     embedded in the binary. There are no down migrations.
   - `internal/migrate/` applies the embedded migrations.
@@ -33,19 +38,20 @@ the server, with its JSON API. The CLI and web app are not built yet.
     existing views are owned by `gray_views` and are not `security_invoker`,
     and a view in `api` cannot be `security_invoker`: such a view checks its
     tables against the role reading it, and the role that runs users'
-    filters holds no privilege on the tables.
+    filters holds no privilege on the tables. The server runs the check at
+    start-up and refuses to start if it fails.
   - `internal/testdb/` gives each test its own freshly migrated Postgres
     database.
   - `internal/dbtest/` tests the schema's behaviour: isolation between users,
     privileges, constraints, functions, the views and the filter role.
     `internal/dbtest/nologin/` is a package of its own so that its test
     binary meets a database cluster where the roles do not exist yet.
+- `Makefile` has the targets `types` and `types-check`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
-  documents and implementation plans.
-- `.github/workflows/pr-checks.yml` runs formatting, vet, the tests and a
-  secret scan of the full git history on every pull request and every push
-  to `main`. It also runs the filter parser's tests on Alpine (musl), whose
-  small default thread stacks are the parser's worst case.
+  documents and implementation plans. The server's is
+  `docs/superpowers/specs/2026-11-30-server-design.md`.
+- `.github/workflows/pr-checks.yml` is continuous integration (see
+  "Continuous integration").
 
 ## Running the tests
 
@@ -57,6 +63,8 @@ cd api
 gofmt -l .          # prints nothing when every file is formatted
 go vet ./...
 go test -count=1 ./...
+go test -race -count=1 ./...
+go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 ```
 
 Each test binary starts one `postgres:18-alpine` container through
@@ -76,6 +84,9 @@ superuser would hide ownership and grant mistakes.
   superuser only to create the owner role and the test databases. Migrations
   and seeding run as the owner, which cannot create a foreign data wrapper,
   and the behaviour under test runs as `gray_app`, the role the server uses.
+- The fuzzer writes any input that fails to
+  `api/internal/filter/testdata/fuzz/FuzzParse/`; commit it, once fixed, as a
+  seed.
 
 ## Running the server
 
@@ -90,13 +101,44 @@ that the C thread stack is large enough for the filter parser, that it can
 reach the database, and that the schema safety check passes as the role it
 connects as. It refuses to start, exiting 1, on any failure, and lists
 every problem the safety check found. It never applies migrations. It then
-listens on `HOST:PORT`. On SIGINT or SIGTERM it stops accepting
-connections, waits up to 20 seconds for requests in flight, closes its
-database connections and exits 0.
+listens on `HOST:PORT`.
 
-`GET /api/health` answers `200 {"status":"ok"}` without credentials while
-the database answers, and 503 otherwise; it pings the database at most
-once a second however often it is called.
+On SIGINT or SIGTERM it keeps serving for `SHUTDOWN_DELAY` (5 seconds by
+default) while `GET /api/health` answers 503, so that a load balancer stops
+sending it requests; then it stops accepting connections, waits up to 20
+seconds for requests in flight, closes its database connections and exits 0.
+
+Two routes need no credentials and are meant for probes:
+
+- `GET /api/live` answers `200 {"status":"ok"}` whenever the process can
+  answer at all; it never touches the database. Use it for liveness.
+- `GET /api/health` answers `200 {"status":"ok"}` while the database
+  answers, and 503 otherwise or while the server shuts down; it pings the
+  database at most once a second however often it is called. Use it for
+  readiness.
+
+### Locally
+
+1. Start Postgres 18, for example `docker run --rm -d --name gray-db -e
+   POSTGRES_PASSWORD=<a password> -p 5432:5432 postgres:18-alpine`.
+2. Apply the migrations as its superuser, `postgres`, as "Applying
+   migrations" below describes, to the database `postgres` on
+   `localhost:5432` with `sslmode=disable`.
+3. Give `gray_app` a login and a password, as "The one manual step" below
+   describes.
+4. Run `serve` with `DATABASE_URL` naming `gray_app` and its password on
+   the same database, and the other required variables. For local
+   development `APP_BASE_URL` is `http://localhost:3000`; over plain http
+   the cookies are neither `Secure` nor `__Host-` prefixed.
+   `IDP_BASE_URL`, `IDP_PUBLIC_URL` and `IDP_AUDIENCE` must be set, but
+   identity is first called when a request needs it, so the server starts
+   and answers its probes and `GET /api/v1/config` without one. Signing in
+   needs a running identity with a web client registered for
+   `http://localhost:3000/oauth/callback` and a resource for the audience.
+
+Keep every connection string and password out of the repository, and out
+of your shell history where you can: files named `.env*` are ignored by
+git.
 
 ### Configuration
 
@@ -110,17 +152,86 @@ error quotes a secret. There is no `.env` loading.
 | `DATABASE_MAX_CONNS` | no | `12` | The most database connections the server opens, from 8 to 1000. Up to four filters may each hold one for a few seconds at once, so the pool needs at least four more for everything else |
 | `IDP_BASE_URL` | yes | | Identity, for server-to-server calls |
 | `IDP_PUBLIC_URL` | yes | | Identity as browsers see it; the tokens' expected issuer |
-| `IDP_AUDIENCE` | yes | | The audience of the browser's session tokens |
-| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | no | | The web app's client at identity. Browser sign-in fails without them; the server still starts. The secret is secret |
-| `APP_BASE_URL` | yes | | This app's public origin: the OAuth redirect, and what the cross-site check compares `Origin` with |
+| `IDP_AUDIENCE` | yes | | The audience of the browser's session tokens, an `https` URI in a deployment, such as `https://app.graytasks.com` |
+| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | no | | The web app's client at identity. Browser sign-in fails without them; the server still starts. The secret also keys the seals on the refresh and sign-in cookies, so changing it signs everyone out once. The secret is secret |
+| `APP_BASE_URL` | yes | | This app's public origin, with no path: the OAuth redirect, and what the cross-site check compares `Origin` with. `https` makes cookies `Secure` and `__Host-` prefixed |
 | `API_RESOURCE_URL` | no | | The audience of bearer tokens (the CLI's). Without it bearer requests answer 503 |
 | `CLI_CLIENT_ID` | no | | The CLI's client id at identity, which `GET /api/v1/config` gives to anyone so the CLI can start a sign-in. Not secret |
 | `ALLOWED_USER_IDS` | no | | Comma-separated identity user ids (`sub`) that may sign in; empty means anyone with an identity account |
 | `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
-| `WEB_DIST` | no | `./web/dist` | The built web app, once it exists |
-| `SENTRY_DSN` | no | | Empty turns Sentry off. Secret |
+| `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving, not ready, after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
+| `WEB_DIST` | no | `./web/dist` | The built web app. Read, but not used until the web app exists |
+| `SENTRY_DSN` | no | | Read, but not used yet: Sentry is not wired in. Secret |
+
+`GRAY_REQUIRE_DOCKER` is for the tests only, and `DATABASE_URL_FILE` for
+`migrate` only (below).
+
+### The API in brief
+
+The API is JSON under `/api/v1`; the full route table and its rules are in
+section 7 of the server design.
+
+- **Callers.** A browser signs in through `/oauth/login` and holds identity's
+  tokens in cookies; the CLI sends a bearer token, which needs the scope
+  `gray:read` for `GET` and `HEAD` and `gray:write` for everything else.
+  Every request but a `GET` or `HEAD` needs `Content-Type:
+  application/json`, and a cookie request a same-origin `Origin` or
+  `Sec-Fetch-Site` too.
+- **Errors** are `{"error":{"code","message","fields"?}}`, with the codes
+  `VALIDATION_ERROR` (400, or 405 with `Allow`), `UNAUTHORIZED` (401, or
+  403 with a caller), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429),
+  `TIMEOUT` (503), `DATABASE_ERROR` (500) and `UNKNOWN_ERROR` (500). `BUSY`
+  and `TIMEOUT` carry `Retry-After: 1`: try once more in a moment. A row
+  the caller may not see is 404, exactly as if it did not exist.
+- **Strict input.** A body is one JSON object of at most 1 MiB; a member the
+  route does not know, a repeated member, or one that matches only ignoring
+  case is refused. A query parameter the route does not take, or one given
+  twice, is refused too.
+- **Output.** Ids are UUID strings, dates `YYYY-MM-DD`, times of day
+  `HH:MM`, timestamps RFC 3339 in UTC; every member is present, `null` for
+  no value, and lists are `[]`, never `null`. Lists take `limit` (default
+  200, at most 1000), `offset`, `sort` and `order`.
+- **Tasks** are named in paths by a reference: the full UUID, or a prefix of
+  at least 4 hex digits such as the task's `short_id`.
+- **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over
+  `api.tasks`, which the server checks against an allowlist and a cost
+  model, rebuilds, and runs as a role that can read only the caller's tasks.
+
+## Generated TypeScript types
+
+`api/wire/types.gen.ts` holds the TypeScript types of every request and
+response, and the union of the error codes, generated from the Go types in
+`api/wire` and the constants in `api/internal/httpx`. Never edit it by hand.
+After changing a wire type or an error code, run, from the repository root:
+
+```sh
+make types          # writes api/wire/types.gen.ts
+make types-check    # fails, showing what differs, when it is stale; CI runs it
+```
+
+A new struct in `api/wire` must be added to `wire.Types()`, and a patch
+member the server refuses as null to `wire.NonNullable()`; tests fail until
+it is. Once the web app exists the file moves to `web/src/api/types.gen.ts`
+(`TYPES_FILE` in the `Makefile`).
+
+## Continuous integration
+
+`.github/workflows/pr-checks.yml` runs on every pull request and every push
+to `main`, as three jobs:
+
+- **`Go`:** `gofmt`, `go vet`, `make types-check`, the tests, the tests
+  again under the race detector, and 30 seconds of fuzzing the filter
+  parser, all with cgo and Docker.
+- **`Go (musl)`:** the filter parser's and the filter's tests on Alpine,
+  whose small default thread stacks are the parser's worst case.
+- **`Secrets`:** a secret scan of the full git history.
+
+The `main` ruleset should require `Go` and `Secrets` by name. `Go (musl)`
+is not required yet: add it to the ruleset once it has reported on a pull
+request, since a rule that names a check that has never run waits for it
+forever. Keep all three names stable, for the same reason.
 
 ## Applying migrations
 

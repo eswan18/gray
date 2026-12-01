@@ -206,6 +206,10 @@ the CLI shows that message against the flag.
   `--all` is `--where true`.
 - A filter error is shown as the server reports it, with a caret under the
   position when one is given.
+- Regular expressions are not available in `--where` (`~`, `~*`, `!~`,
+  `!~*`, `SIMILAR TO`, `SUBSTRING` with a pattern): the server refuses
+  them, and `LIKE` and `ILIKE` do the same jobs (fix round 4, in
+  progress).
 
 ## 7. Output
 
@@ -230,6 +234,18 @@ $ gray done a3f9
 - Errors go to standard error. Exit status: 0 success, 1 failure, 2 usage.
 - An action prints what it acted on, by title, and how to undo it where an
   undo exists, so a mistaken reference is noticed immediately.
+
+**Errors from the server** arrive as the envelope
+`{"error":{"code","message","fields"?}}` (server design, section 7.1). The
+CLI shows the message, and each of `fields`' messages against its flag or
+argument. Three codes need more:
+
+- `BUSY` (429) and `TIMEOUT` (503) mean "try again in a moment". The CLI
+  waits the response's `Retry-After` seconds, retries once, and reports the
+  error if the retry fails too.
+- `CONFLICT` (409) will not succeed if repeated, as when a task was edited
+  after it was completed and so can no longer be reopened. The CLI shows
+  the message and does not retry.
 
 ## 8. Signing in
 
@@ -308,8 +324,9 @@ back, and the CLI takes the code and state from it.
   removed and the user is told to run `gray login`. Any other failure
   leaves the tokens in place and reports the error.
 - A 401 from the server triggers one refresh and one retry.
-- A 503 with `Retry-After` is reported as "the server cannot verify
-  sign-ins right now", without retrying in a loop.
+- A 503 `UNKNOWN_ERROR` with `Retry-After` is reported as "the server
+  cannot verify sign-ins right now", without retrying in a loop. A 503
+  `TIMEOUT` is handled as section 7 says.
 - A 403 saying the account has not been invited is shown as it is.
 
 ### 8.4 `gray logout`
@@ -358,6 +375,13 @@ server's packages and cgo. They live in their own package,
 `internal/clitest`, which may import both sides; the rule above is checked
 on the CLI's own dependency graph (`go list -deps ./cmd/gray`), not on its
 tests'.
+
+**The server's JSON is strict** (server design, section 7.1): it refuses a
+request body with a member it does not know, and a query parameter a route
+does not take or one given twice. So the client sends exactly the members
+of the `wire` types it imports from the same build, and never adds a field
+of its own. A `nil` slice encodes as `null`, which `PUT /tasks/{ref}/labels`
+refuses; the client sends `[]` to remove every label.
 
 ## 11. What the server must provide
 
@@ -419,3 +443,20 @@ The command-line library; the picker library (it must be pure Go); the
 keychain library; the exact table layout and colours; flag short forms not
 listed here; how shell completion fetches task references; the config
 file's key names.
+
+## 14. Changes during the build
+
+Additions made once the server was built, so that the CLI is planned
+against the server as it is; nothing here changes the design above.
+
+- **2026-12-01, server errors (7, 8.3).** The server's error envelope gained
+  `BUSY` (429), `CONFLICT` (409) and `TIMEOUT` (503); the CLI retries
+  `BUSY` and `TIMEOUT` once after `Retry-After` and shows `CONFLICT`'s
+  message. The 503 rule of 8.3 now names sign-in's code, so that it does
+  not swallow `TIMEOUT`.
+- **2026-12-01, regular expressions (6.4)** *(fix round 4, in progress)*.
+  The server no longer accepts them in a filter, since their cost cannot be
+  bounded from the filter's text.
+- **2026-12-01, strict JSON (10).** The server refuses unknown request
+  members and unknown or repeated query parameters, so the client must send
+  only the `wire` types' members.

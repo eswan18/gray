@@ -424,10 +424,13 @@ These do not block this project. Each needs a decision in the project named.
   same project" with a trigger that looks only at live rows, in place of the
   composite label foreign key; or a narrow function that moves a task and
   retires its label rows. Changing this is a constraint swap on a join
-  table, not a data migration.
+  table, not a data migration. *Resolved in migration 0006:* the trigger
+  `check_task_label_in_project` checks live rows only, and the server's
+  move retires the task's live label links before it changes the project.
 - **`bump_next` as a new-task default (server project).** A user may set it,
   but one-off tasks reject it, so the server must substitute another mode
-  when it copies the default onto a one-off task.
+  when it copies the default onto a one-off task. *Resolved in the server:*
+  it substitutes `stay`.
 - **Subtasks across projects (when subtasks are built).** `parent_task_id`
   is a single-column key, so nothing yet keeps a subtask in its parent's
   project.
@@ -439,21 +442,27 @@ These do not block this project. Each needs a decision in the project named.
   10 ms, nearly all of it calling the function for every project. That is
   fine at the scale of a few friends. The fix is a policy-only migration,
   for example a function returning the user's project ids used as
-  `project_id = ANY (...)`.
+  `project_id = ANY (...)`. The server project found a second reason to
+  make that change before the app is shared: a plan can evaluate cheap
+  parts of a user's filter over other users' rows before the policy, so a
+  filter's time grows with the whole table (server design, section 9.2).
 - **Inserts are not restricted by column (server project's first
   migration).** `gray_app` may set any column on insert, so a server bug
   could forge `created_by`, `created_at` or a chosen `id`. The server design
   adds the who-did-it checks; column-level `INSERT` grants excluding `id`,
   `created_at`, `updated_at` and `deleted_at` belong in the same migration.
+  *Resolved in migration 0006,* with both.
 - **Two small existence oracles, each needing a victim's random UUID
   (server project's first migration).** The live unique index on
   `task_labels (task_id, label_id)` answers differently depending on whether
   another user's task has a given label; adding `project_id` to it closes
   that. A client-chosen `tasks.id` can collide with an existing one; the
-  column-level `INSERT` grants close that.
+  column-level `INSERT` grants close that. *Resolved in migration 0006,*
+  with both.
 - **A due time without a due date is accepted** and is never overdue.
   `due_time` is a permanent public column, so the server project should add
-  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`.
+  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`. *Resolved in
+  migration 0006.*
 - **Migrating two databases in one cluster at the same moment can fail.**
   The migration lock is per database, while roles belong to the cluster, so
   two first-time migrations can race to create them. It does not arise on
@@ -470,3 +479,12 @@ These do not block this project. Each needs a decision in the project named.
 Exact policy SQL; index choices; the trigger for `updated_at`; the type of
 `position`; the Go module path; how tests give `gray_app` a login; whether
 the first migration is one file or several.
+
+## 14. Changes during the build
+
+- **2026-12-01, open items (12).** The server project resolved five of the
+  open items in migration 0006, or in the server itself for the
+  `bump_next` default; each is marked where it is listed. Migration 0007
+  added a lower bound on `tasks.completed_at` (1900-01-01 UTC). The policy
+  cost item gained a second reason, from the filter's review. The others
+  remain open.

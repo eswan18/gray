@@ -1,9 +1,10 @@
 # Working on Gray Tasks
 
 Standing rules and known traps for anyone changing this repository, person or
-agent. Read them before you change the schema. `README.md` says what the
-project is and how to run it; the design is in
-`docs/superpowers/specs/2026-11-30-schema-design.md`.
+agent. Read them before you change the schema or the server. `README.md`
+says what the project is and how to run it; the designs are in
+`docs/superpowers/specs/`: the schema's in `2026-11-30-schema-design.md`,
+the server's in `2026-11-30-server-design.md`.
 
 Users filter their tasks with real SQL `WHERE` clauses, so the database is the
 security boundary: roles, grants and row-level security are what keep one
@@ -17,11 +18,17 @@ Run these from `api/`, as CI does:
 gofmt -l .               # must print nothing
 go vet ./...
 go test -count=1 ./...
+go test -race -count=1 ./...
+go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 ```
+
+and, from the repository root, `make types-check`.
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
-  in the same binary, because it then finds the roles already created.
+  in the same binary, because it then finds the roles already created. A
+  second `go test` command, such as the race run, builds new binaries with
+  their own database containers, so it is safe.
 - The database tests need Docker. Without it they skip; with
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
@@ -90,15 +97,19 @@ go test -count=1 ./...
   `task_labels_label_in_project`; a plain foreign key keeps `label_id`
   pointing at a label. A soft-deleted row does not pin its task, so a task
   whose labels have been removed can move, while one with a live label
-  cannot: the cascade would carry the label to a project it is not in. The
-  server removes a task's labels before moving it.
+  cannot: the cascade would carry the label to a project it is not in. So
+  a move first retires (soft-deletes) every live `task_labels` row of the
+  task, links to deleted labels included, and then changes `project_id`;
+  deleting a label retires its live links too.
 - Saved filters live in `gray.filters` and belong to one user, not to a
   project, so its policies compare `user_id` with `gray.current_user_id()`
   where the other tables test project membership.
-- A task's `ready_lead_days` lies between 0 and 3,660 and its `due_date` and
-  `ready_date` between 1900-01-01 and 2200-12-31. Keep any new date or
-  interval a view computes with bounded too: one row whose arithmetic leaves
-  the range of a date makes every read of the view fail.
+- A task's `ready_lead_days` lies between 0 and 3,660, its `due_date` and
+  `ready_date` between 1900-01-01 and 2200-12-31, and its `completed_at` is
+  no earlier than 1900-01-01 00:00 UTC (migration 0007,
+  `tasks_completed_at_range`). Keep any new date or interval a view
+  computes with bounded too: one row whose arithmetic leaves the range of a
+  date makes every read of the view fail.
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
@@ -138,6 +149,74 @@ go test -count=1 ./...
 
 ### Server
 
+- `gray-server serve` connects as `gray_app` only. It never holds the
+  owner's credential and never applies a migration; only `gray-server
+  migrate` does, as the owner.
+- pgx uses `QueryExecModeExec`, one round trip and no prepared statements,
+  because the connection may be Neon's transaction-mode pooler. `db.Open`
+  and `db.OpenWith` force it whatever the connection string says, and set
+  the pool's `MaxConns` explicitly (`DATABASE_MAX_CONNS`, default 12, at
+  least 8).
+- There is no authorization in Go. Row-level security decides what a
+  caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
+  did not exist, and Go never compares a row's owner or member with the
+  caller.
+- A task returned to a caller is read through `gray.tasks_computed`, never
+  `gray.tasks`, so readiness, expiry and bumping are computed in one place.
+  `store` reads `gray.tasks` only for what the view cannot give: a write's
+  locking read and its checks, roll-forward's candidates, and the short ids
+  and task references, which must include deleted tasks.
+- Errors are wrapped with context and never discarded. No panics outside
+  `main`. `context.Context` is the first parameter of anything that does
+  I/O.
+- Logging is `log/slog`. Never log tokens, cookies, secrets, email
+  addresses, connection strings, filter text or filter results. A Postgres
+  error is logged by its SQLSTATE, constraint, table and routine, never by
+  its message.
+- The packages import one another only as this table says. Only two rules
+  have tests, `TestWireImports` and `TestLibraryImportedOnlyHere`; keep the
+  rest in review.
+
+  | Package | May import from this module |
+  |---|---|
+  | `wire` | nothing: the standard library and `github.com/google/uuid` only, since the CLI imports it |
+  | `config`, `db`, `httpx`, `rules`, `filter/pgparse` | nothing |
+  | `filter` | `filter/pgparse` |
+  | `store` | `filter`, `wire` |
+  | `ops` | `db`, `filter`, `rules`, `store`, `wire` |
+  | `auth` | `config`, `db`, `httpx` |
+  | `api` | `auth`, `config`, `httpx`, `ops`, `wire` |
+  | `cmd/gray-server` | what it wires; the only importer of `api` |
+  | `cmd/gentypes` | `wire` |
+
+- The error envelope is `{"error":{"code","message","fields"?}}`, and its
+  codes are the `Code` constants of `internal/httpx`: `VALIDATION_ERROR`
+  (400; 405 with `Allow`), `UNAUTHORIZED` (401 with no caller, 403 with
+  one), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429), `TIMEOUT` (503),
+  `DATABASE_ERROR` (500) and `UNKNOWN_ERROR` (500). `BUSY` and `TIMEOUT`
+  carry `Retry-After: 1`. A new code goes in `httpx`'s `const` block as a
+  string literal, in `ops`' if an operation returns it, and in
+  `api.httpError`'s conversion; then run `make types`.
+- The wire format: snake_case members; ids are UUID strings; dates
+  `YYYY-MM-DD`, times of day `HH:MM`, timestamps RFC 3339 and in UTC with
+  `Z` in responses; every member present, `null` for no value; arrays never
+  `null`; `Cache-Control: no-store` on every `/api` and `/oauth` response;
+  bodies at most 1 MiB. Lists take `limit` (default 200, at most 1000),
+  `offset`, and `sort` and `order` from an allowlist.
+- Every struct in `wire` is listed in `wire.Types()`, and every patch member
+  the server refuses as null in `wire.NonNullable()`; tests fail otherwise.
+  `api/wire/types.gen.ts` is generated from them by `make types`, and CI
+  fails when it is stale. Never edit it by hand.
+- Field limits, which the filter's cost bounds rest on: a task's title 1 to
+  500 characters after trimming; a description and a comment's body at
+  most 20,000; project, label and filter names 1 to 100 after trimming; at
+  most 50 labels on a task (`ops.MaxLabelsPerTask`). The database enforces
+  none of these lengths, so never raise one without re-deriving the
+  filter's bounds (the header of `internal/filter/allowlist.go`).
+- Filter limits: input at most 2,000 bytes; tree depth at most 50 and at
+  most 500 nodes; work per row at most `filter.MaxRowWork`; a 2-second
+  statement timeout; at most 50,000 matching ids; one filter at a time per
+  user and four per process, waiting at most 2 seconds before `BUSY`.
 - `api/internal/filter/pgparse` is the only package that may import the
   Postgres parser library, `github.com/pganalyze/pg_query_go/v6`; other
   packages use its `Node`, `Walk` and `Kind`, and a test in it fails if
@@ -171,10 +250,10 @@ go test -count=1 ./...
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports three checks, `Go`, `Go (musl)` and `Secrets`. Once the
-  workflow has run, the `main` ruleset should require all three by name, so
-  keep those names stable:
-  a renamed check would no longer satisfy the rule, and the rule would wait
+  workflow reports three checks, `Go`, `Go (musl)` and `Secrets`. The
+  `main` ruleset should require `Go` and `Secrets` by name; add `Go (musl)`
+  once it has reported on a pull request. Keep all three names stable: a
+  renamed check would no longer satisfy the rule, and the rule would wait
   for a check that never reports.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
@@ -257,14 +336,67 @@ go test -count=1 ./...
   directly or through another role. Any other role is one the server could
   `SET ROLE` to, escaping row-level security, and the safety check fails on
   it. The migrating role's membership of `gray_views` is expected.
+- **A query outside `db.WithUser` or `db.WithNobody` is impossible by
+  design; do not add a way.** Each is one transaction whose first statement
+  sets the current user and resets the role, and `db.Pool` exposes nothing
+  else that queries. `internal/db`'s tests (`TestPoolExposesNoWayToQuery`,
+  `TestNoOtherPackageReachesTheDatabase`) fail if a way appears.
+- **`42501` has two meanings.** A policy's `WITH CHECK` refusal is the
+  caller's row not being found (404); a missing privilege or a function's
+  own refusal is the server's bug (500). `db.AsViolation` tells them apart
+  by the error's routine (`ExecWithCheckOptions` is the policy), reading
+  the message only when there is no routine. A filter's `42501` is always
+  the server's.
+- **The uninterruptible unit of a filter is one row's whole `WHERE`
+  expression.** Postgres checks the statement timeout between rows, not
+  inside `LIKE`, case mapping or most other calls, and frees what a row's
+  expression allocates only when the row is done. So a filter's cost must
+  be bounded before it runs, from its text, which is what
+  `internal/filter`'s cost model does; the timeout alone bounds nothing.
+- **Never add a function or operator to the filter allowlist without a
+  measured cost factor and a size bound.** It must be free of side effects
+  and bounded in memory, take any argument that would make it costly as a
+  constant of bounded size, and have its factor measured as
+  `allowlist.go`'s other entries were and its result's size added to
+  `cost.go`. Teach the fuzzer's independent check about it too.
+- **Filters run with JIT off** (fix round 4, in progress). Postgres compiles
+  a plan before it reads the first row, where no statement timeout stops
+  it quickly, and an accepted filter compiled for 10 to 18 seconds; do not
+  remove the `SET LOCAL jit = off` from the filter's statements.
+- **Never wait for the filter limiter while holding a database
+  connection.** A task list takes its turn between two transactions, with
+  no connection held; a turn taken inside one let one user's burst of lists
+  hold the pool and stall every other request.
+- **Never relay Postgres error text to a caller.** It can quote any amount
+  of the data a statement read: a filter's cast of a description printed
+  the whole description back. Answer with a fixed message chosen by
+  SQLSTATE, as `internal/store`'s `filterErrorMessages` and `ops`' error
+  translation do.
+- **Never log filter text,** nor what a filter matched. A filter can carry
+  anything a user types, and its results are their data.
+- **`task_events.occurred_at` is the transaction's start time** (`now()`),
+  as is `updated_at`. A request that began first and waited on a lock would
+  otherwise stamp its event before the one it waited for, which is why the
+  task actions refuse a task with an event at or after their own start, and
+  roll-forward skips one: the event-order guard. Reopen's edit check
+  compares the two with `IS DISTINCT FROM`, not `>`, for the same reason.
+- **Cookie names differ between http and https.** Whenever cookies are
+  `Secure` (`ENV` production, or an `https` `APP_BASE_URL`) each name
+  carries the `__Host-` prefix, and an unprefixed cookie is ignored. Never
+  write a cookie's name; use `auth.CookieNames(cfg)`.
+- **Unknown JSON members are refused.** `httpx.DecodeJSON` refuses a member
+  the request type does not have, a repeated one, and one that matches a
+  field only ignoring case, so a new request field must be added to its
+  `wire` type before a client may send it, and a client may send nothing
+  else. Unknown and repeated query parameters are refused the same way.
 
 ## The schema safety check
 
 `api/internal/schemacheck` inspects a database through a connection and
 returns every problem it finds, not just the first, each prefixed with its
-rule. The server, once built, will run it at start-up as `gray_app` and
-refuse to start on failure. Today it runs in the tests, so a schema change
-that breaks a rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
+rule. `gray-server serve` runs it at start-up as `gray_app` and refuses to
+start on failure. The tests run it too, so a schema change that breaks a
+rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
 
 - `role:` The connected role is not a superuser, has none of `BYPASSRLS`,
   `REPLICATION`, `CREATEROLE` and `CREATEDB`, owns no relation, and is a

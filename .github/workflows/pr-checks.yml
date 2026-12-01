@@ -13,12 +13,17 @@ jobs:
     # Keep this name stable: branch rules match required checks by name.
     name: Go
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         # An explicit bash runs each step with -e and -o pipefail.
         shell: bash
         working-directory: api
+    env:
+      # The filter parser is a C library built with cgo. With cgo required,
+      # a missing C compiler fails the build instead of quietly turning cgo
+      # off.
+      CGO_ENABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +32,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
+          # The cache holds the module cache and the build cache, which
+          # holds the parser's compiled C. Its key includes the hash of
+          # go.sum, which pins the parser's version, and the runner's image
+          # and Go version; Go itself rebuilds an entry when the C compiler
+          # changes. A key is saved once, by the first run that misses it,
+          # and that run builds everything the later steps build: the
+          # tests, their race-detector builds and the fuzzer's.
+          cache: true
           cache-dependency-path: api/go.sum
+
+      - name: C toolchain
+        run: gcc --version
 
       - name: gofmt
         run: |
@@ -41,6 +57,12 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: TypeScript types are current
+        # Fails, printing what differs, when api/wire/types.gen.ts is not
+        # what make types would write.
+        working-directory: .
+        run: make types-check
+
       - name: go test
         # -count=1 bypasses the test cache, which cannot see the database,
         # and runs each test once: internal/dbtest/nologin fails on a second
@@ -50,8 +72,35 @@ jobs:
           GRAY_REQUIRE_DOCKER: "1"
         run: go test -count=1 ./...
 
+      - name: go test -race
+        # The same tests under the race detector. Each is a new binary per
+        # package, which starts its own database container, so
+        # internal/dbtest/nologin again runs once in its binary and finds no
+        # roles. The plain run above stays: it tests the build the server
+        # ships, which the parser's stack checks depend on.
+        env:
+          GRAY_REQUIRE_DOCKER: "1"
+        run: go test -race -count=1 ./...
+
+      - name: Fuzz the filter parser
+        # 30 seconds of FuzzParse, seeded with every accepted and refused
+        # filter in its tests, on top of those seeds as ordinary tests above.
+        run: go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
+
+      - name: Show a failing fuzz input
+        # The fuzzer writes an input that fails to testdata/fuzz/; print it,
+        # so it can be added to the seeds by hand.
+        if: failure()
+        run: |
+          git status --porcelain --untracked-files=all -- internal/filter/testdata/fuzz | while read -r _ path; do
+            echo "== $path"
+            cat "../$path"
+          done
+
   go-musl:
     # Keep this name stable: branch rules match required checks by name.
+    # It is not yet a required check of the main ruleset; add it once it
+    # has reported on a pull request (README.md, "Continuous integration").
     name: Go (musl)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -71,12 +120,13 @@ jobs:
       - name: go test on musl
         # The Postgres parser's C code has no guard against overflowing its
         # stack, and musl gives threads the smallest default stack, so the
-        # parser's tests, which run the worst inputs in child processes,
-        # run on musl as well. apk checks each package against the signed
-        # index of the image's Alpine release; the versions are pinned, so
-        # update them with the image when apk can no longer find them.
+        # parser's tests (internal/filter/pgparse), which run the worst
+        # inputs in child processes, and the filter's (internal/filter) run
+        # on musl as well. apk checks each package against the signed index
+        # of the image's Alpine release; the versions are pinned, so update
+        # them with the image when apk can no longer find them.
         run: |
-          docker run --rm --volume "$PWD/api:/src:ro" --workdir /src "$IMAGE" sh -euc '
+          docker run --rm --volume "$PWD/api:/src:ro" --workdir /src --env CGO_ENABLED=1 "$IMAGE" sh -euc '
             apk add --no-cache gcc=15.2.0-r5 musl-dev=1.2.6-r3
             go test -count=1 ./internal/filter/...
           '
