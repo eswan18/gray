@@ -55,19 +55,6 @@ func Unmigrated(t testing.TB) *DB {
 	return newDB(t, false)
 }
 
-// EnableAppLogin lets gray_app log in with this test binary's gray_app
-// password. Fresh calls it; a test that turns gray_app's login off calls it
-// to restore the login for later tests.
-func (db *DB) EnableAppLogin(t testing.TB) {
-	t.Helper()
-	c := getCluster(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := enableAppLogin(ctx, db.Owner, c.appPassword); err != nil {
-		t.Fatalf("testdb: %v", err)
-	}
-}
-
 // cluster is the container shared by every database in this test binary.
 type cluster struct {
 	// superURL connects as the container's superuser to the postgres
