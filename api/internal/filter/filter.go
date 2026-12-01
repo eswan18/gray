@@ -4,11 +4,13 @@
 //
 // The database runs a filter as a weak role, but that role can still call
 // functions such as set_config, which could make it another user,
-// pg_advisory_lock or pg_sleep. This package is what stops a filter from
-// calling them. It is an allowlist (allowlist.go): it walks the parse tree
-// and refuses every kind of node, every field of a node, and every name
-// that the list does not name. A kind of node it does not recognise is
-// refused, never skipped.
+// pg_advisory_lock or pg_sleep, and can still run a single function call
+// for minutes, which the statement timeout cannot interrupt. This package
+// is what stops a filter from doing either. It is an allowlist
+// (allowlist.go): it walks the parse tree and refuses every kind of node,
+// every field of a node, every name, and every shape of argument that the
+// list does not name. A kind of node it does not recognise is refused,
+// never skipped.
 //
 // The rebuilt SQL is meant to run inside
 //
@@ -21,7 +23,9 @@ package filter
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -40,6 +44,8 @@ const (
 	MaxDepth = 50
 	// MaxNodes is the most nodes a filter's parse tree may have.
 	MaxNodes = 500
+	// maxNameBytes is the most of a name a message quotes.
+	maxNameBytes = 63
 )
 
 // ErrorKind says why Parse refused a filter.
@@ -56,7 +62,7 @@ const (
 
 // Error is a filter Parse refused. Its Message is meant for the user who
 // wrote the filter: it names what was refused, and quotes nothing of the
-// input but a name.
+// input but one part of a name, of at most 63 bytes.
 type Error struct {
 	Kind    ErrorKind
 	Message string
@@ -85,9 +91,9 @@ func (e Expr) SQL() string { return e.sql }
 // Parse validates input against the allowlist (section 9.2 of the server
 // design) and rebuilds it as SQL. It returns a *Error for input that is
 // not one expression, uses something not on the list, or is over a limit:
-// MaxInputBytes of pgparse, MaxDepth, MaxNodes, or a rebuilt SQL longer
-// than pgparse.MaxInputBytes. Any other error is a failure of the parser,
-// not of the input.
+// MaxInputBytes of pgparse, MaxDepth, MaxNodes, MaxDescriptionRefs,
+// MaxTitleRefs, or a rebuilt SQL longer than pgparse.MaxInputBytes. Any
+// other error is a failure of the parser, not of the input.
 func Parse(input string) (Expr, error) {
 	if len(input) > pgparse.MaxInputBytes {
 		return Expr{}, tooLarge("the filter is longer than %d bytes", pgparse.MaxInputBytes)
@@ -109,7 +115,7 @@ func Parse(input string) (Expr, error) {
 	case total > MaxNodes:
 		return Expr{}, tooLarge("the filter has more than %d parts", MaxNodes)
 	}
-	c := &checker{input: input, offset: prefixBytes()}
+	c := newChecker(input)
 	if err := c.expr(tree); err != nil {
 		return Expr{}, err
 	}
@@ -140,8 +146,8 @@ func tooLarge(format string, args ...any) *Error {
 	return &Error{Kind: KindTooLarge, Message: fmt.Sprintf(format, args...)}
 }
 
-// errOverLimit stops measure's walk once the tree is over a limit.
-var errOverLimit = errors.New("filter: over a limit")
+// errStop stops a pgparse.Walk early.
+var errStop = errors.New("filter: stop")
 
 // measure returns the number of nodes in the tree and its depth, as
 // pgparse.Walk counts them. It stops counting once either is over its
@@ -151,11 +157,11 @@ func measure(tree *pgparse.Node) (nodes, depth int, err error) {
 		nodes++
 		depth = max(depth, d)
 		if nodes > MaxNodes || depth > MaxDepth {
-			return errOverLimit
+			return errStop
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, errOverLimit) {
+	if err != nil && !errors.Is(err, errStop) {
 		return 0, 0, fmt.Errorf("filter: measure: %w", err)
 	}
 	return nodes, depth, nil
@@ -181,11 +187,19 @@ var prefixBytes = sync.OnceValue(func() int {
 // compares that count with the number of nodes pgparse.Walk finds, so a
 // node in a field the walk does not look into is refused, not overlooked.
 type checker struct {
+	// input is the text that was parsed, used for positions and to see
+	// how an operator was written.
 	input string
 	// offset is prefixBytes, or -1 if it is unknown.
 	offset int
 	// nodes is the number of nodes consumed so far.
 	nodes int
+	// refs counts the references to each column in columnRefLimits.
+	refs map[string]int
+}
+
+func newChecker(input string) *checker {
+	return &checker{input: input, offset: prefixBytes()}
 }
 
 // expr checks n as an expression.
@@ -217,7 +231,7 @@ func (c *checker) expr(n *pgparse.Node) error {
 	case "MinMaxExpr":
 		return c.minMaxExpr(n)
 	case "A_ArrayExpr":
-		return c.exprs(n, n.GetAArrayExpr().GetElements(), 0)
+		return c.arrayExpr(n)
 	case "A_Indirection":
 		return c.indirection(n)
 	case "TypeCast":
@@ -349,18 +363,41 @@ func (c *checker) columnRef(n *pgparse.Node) error {
 			return c.refuseKind(f, pgparse.Kind(f))
 		}
 	}
-	name := strings.Join(parts, ".")
 	switch {
 	case star:
-		return c.refuse(n, fmt.Sprintf("a filter cannot use %q; name a column", name))
+		return c.refuse(n, "a filter cannot use * in place of a column; name a column")
 	case len(parts) == 0:
 		return c.refuse(n, "a filter cannot contain an empty column reference")
 	case len(parts) > 1:
-		return c.refuse(n, fmt.Sprintf("a column name cannot be qualified (%q); write the column name alone", name))
-	case !columns[name]:
-		return c.refuse(n, fmt.Sprintf("column %q does not exist; the columns are: %s", name, strings.Join(Columns, ", ")))
+		return c.refuse(n, fmt.Sprintf("column names cannot be qualified in a filter (%s)", quoted(parts[len(parts)-1])))
+	case !columns[parts[0]]:
+		return c.refuse(n, fmt.Sprintf("column %s does not exist; the columns are: %s",
+			quoted(parts[0]), strings.Join(Columns, ", ")))
+	}
+	name := parts[0]
+	if limit, ok := columnRefLimits[name]; ok {
+		if c.refs == nil {
+			c.refs = map[string]int{}
+		}
+		c.refs[name]++
+		if c.refs[name] > limit {
+			return &Error{Kind: KindTooLarge, Position: c.position(location(n)),
+				Message: fmt.Sprintf("a filter may refer to %s at most %d times", name, limit)}
+		}
 	}
 	return c.part(fields[0], "String")
+}
+
+// operatorKeywords name the operators the parser writes for SQL keywords,
+// in messages.
+var operatorKeywords = map[string]string{"~~": "LIKE", "~~*": "ILIKE", "!~~": "NOT LIKE", "!~~*": "NOT ILIKE"}
+
+// operatorName names op in a message: its keyword, or `operator "op"`.
+func operatorName(op string) string {
+	if keyword, ok := operatorKeywords[op]; ok {
+		return keyword
+	}
+	return "operator " + quoted(op)
 }
 
 func (c *checker) aExpr(n *pgparse.Node) error {
@@ -372,60 +409,79 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 	case "AEXPR_BETWEEN_SYM", "AEXPR_NOT_BETWEEN_SYM":
 		return c.refuse(n, "BETWEEN SYMMETRIC is not allowed in a filter")
 	}
-	if !aExprKinds[kind] {
+	want, ok := aExprKindOperators[kind]
+	if !ok {
 		return c.refuse(n, "a filter cannot use this operator")
 	}
 	parts, err := c.names(a.GetName())
 	if err != nil {
 		return err
 	}
-	op := strings.Join(parts, ".")
+	if len(parts) == 0 {
+		return c.refuse(n, "a filter cannot use this operator")
+	}
+	op := parts[len(parts)-1]
+	switch kind {
+	case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
+		if !quantifiedOperators[op] {
+			return c.refuse(n, fmt.Sprintf("%s cannot be used with ANY or ALL in a filter", operatorName(op)))
+		}
+		fallthrough
+	case "AEXPR_OP":
+		// OPERATOR(=) parses to the same tree as =, so only the text can
+		// tell them apart.
+		if c.writtenOperatorSyntax(a.GetLocation()) {
+			return c.refuse(n, "a filter cannot use OPERATOR(...); write the operator alone")
+		}
+	}
 	if len(parts) != 1 {
-		return c.refuse(n, fmt.Sprintf("operator %q cannot be schema-qualified in a filter", op))
+		return c.refuse(n, fmt.Sprintf("operators cannot be schema-qualified in a filter (%s)", quoted(op)))
+	}
+	if want != nil && !slices.Contains(want, op) {
+		return c.refuse(n, fmt.Sprintf("operator %s is not allowed in a filter", quoted(op)))
 	}
 	lexpr, rexpr := a.GetLexpr(), a.GetRexpr()
-	// The operator names the parser gives the SQL-syntax kinds.
-	var want []string
 	switch kind {
 	case "AEXPR_OP":
 		if lexpr == nil {
 			if !prefixOperators[op] {
-				return c.refuse(n, fmt.Sprintf("prefix operator %q is not allowed in a filter", op))
+				return c.refuse(n, fmt.Sprintf("prefix operator %s is not allowed in a filter", quoted(op)))
 			}
 			return c.expr(rexpr)
 		}
-		if !binaryOperators[op] {
-			return c.refuse(n, fmt.Sprintf("operator %q is not allowed in a filter", op))
+		rule, ok := binaryOperators[op]
+		if !ok {
+			return c.refuse(n, fmt.Sprintf("operator %s is not allowed in a filter", quoted(op)))
+		}
+		if err := c.checkOperands(n, op, rule, lexpr, rexpr); err != nil {
+			return err
 		}
 	case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
-		if !quantifiedOperators[op] {
-			return c.refuse(n, fmt.Sprintf("operator %q cannot be used with ANY or ALL in a filter", op))
+		if !isLabels(rexpr) && !isConstantArray(rexpr) {
+			return c.refuse(rexpr, "with ANY or ALL, the array must be labels or a constant array, "+
+				"such as ARRAY['a', 'b'] or '{a,b}'::text[]")
 		}
-	case "AEXPR_DISTINCT", "AEXPR_NOT_DISTINCT", "AEXPR_NULLIF":
-		want = []string{"="}
 	case "AEXPR_IN":
-		want = []string{"=", "<>"}
-	case "AEXPR_LIKE":
-		want = []string{"~~", "!~~"}
-	case "AEXPR_ILIKE":
-		want = []string{"~~*", "!~~*"}
-	case "AEXPR_BETWEEN":
-		want = []string{"BETWEEN"}
-	case "AEXPR_NOT_BETWEEN":
-		want = []string{"NOT BETWEEN"}
-	default:
-		return c.refuse(n, "a filter cannot use this operator")
-	}
-	if want != nil && !slices.Contains(want, op) {
-		return c.refuse(n, fmt.Sprintf("operator %q is not allowed in a filter", op))
-	}
-	if err := c.expr(lexpr); err != nil {
-		return err
-	}
-	switch kind {
-	case "AEXPR_IN":
+		if err := c.expr(lexpr); err != nil {
+			return err
+		}
+		// An item that refers to a column would make Postgres evaluate
+		// the left operand once for each such item.
+		for _, item := range rexpr.GetList().GetItems() {
+			if refersToColumn(item) {
+				return c.refuse(item, "the items of IN (...) cannot refer to columns in a filter")
+			}
+		}
 		return c.list(n, rexpr, 1, 0)
 	case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
+		// Postgres evaluates BETWEEN's left operand twice, so a BETWEEN
+		// inside it would double the cost at each level.
+		if containsBetween(lexpr) {
+			return c.refuse(n, "the left side of BETWEEN cannot contain another BETWEEN in a filter")
+		}
+		if err := c.expr(lexpr); err != nil {
+			return err
+		}
 		return c.list(n, rexpr, 2, 2)
 	case "AEXPR_LIKE", "AEXPR_ILIKE":
 		// The parser writes x LIKE y ESCAPE z as x LIKE
@@ -434,8 +490,147 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 			f.GetFuncname()[1].GetString_().GetSval() == "like_escape" {
 			return c.refuse(rexpr, "LIKE ... ESCAPE is not allowed in a filter")
 		}
+		if err := c.checkOperands(n, op, patternOperand, lexpr, rexpr); err != nil {
+			return err
+		}
+	}
+	if err := c.expr(lexpr); err != nil {
+		return err
 	}
 	return c.expr(rexpr)
+}
+
+// writtenOperatorSyntax reports whether the operator at location was
+// written OPERATOR(...), or its text cannot be found to tell.
+func (c *checker) writtenOperatorSyntax(location int32) bool {
+	if location < 0 || c.offset < 0 {
+		return true
+	}
+	offset := int(location) - c.offset
+	if offset < 0 || offset >= len(c.input) {
+		return true
+	}
+	text := c.input[offset:]
+	return len(text) >= len("operator") && strings.EqualFold(text[:len("operator")], "operator")
+}
+
+// checkOperands checks the operands of the binary operator op, at n,
+// against rule.
+func (c *checker) checkOperands(n *pgparse.Node, op string, rule operands, lexpr, rexpr *pgparse.Node) error {
+	switch rule {
+	case anyOperands:
+		return nil
+	case patternOperand:
+		if s := rexpr.GetAConst().GetSval(); s == nil || len(s.GetSval()) > maxPatternBytes {
+			return c.refuse(rexpr, fmt.Sprintf("the pattern of %s must be a string constant of at most %d bytes",
+				operatorName(op), maxPatternBytes))
+		}
+		return nil
+	case arrayOperands:
+		for _, operand := range []*pgparse.Node{lexpr, rexpr} {
+			if !isLabels(operand) && !isConstantArray(operand) {
+				return c.refuse(operand, fmt.Sprintf("each side of %s must be labels or a constant array, "+
+					"such as ARRAY['a', 'b'] or '{a,b}'::text[]", op))
+			}
+		}
+		if !isConstantArray(lexpr) && !isConstantArray(rexpr) {
+			return c.refuse(n, fmt.Sprintf("one side of %s must be a constant array, such as ARRAY['a', 'b']", op))
+		}
+		return nil
+	case noArrayOperands:
+		if mayBeArray(lexpr) || mayBeArray(rexpr) {
+			return c.refuse(n, fmt.Sprintf("%s cannot join arrays in a filter", op))
+		}
+		return nil
+	}
+	return c.refuse(n, fmt.Sprintf("operator %s is not allowed in a filter", quoted(op)))
+}
+
+// isLabels reports whether n is the column labels.
+func isLabels(n *pgparse.Node) bool {
+	fields := n.GetColumnRef().GetFields()
+	return len(fields) == 1 && fields[0].GetString_().GetSval() == labelsColumn
+}
+
+// isScalarConstant reports whether n is a constant, or a constant cast to a
+// type that is not an array.
+func isScalarConstant(n *pgparse.Node) bool {
+	if n.GetAConst() != nil {
+		return true
+	}
+	tc := n.GetTypeCast()
+	return tc != nil && tc.GetArg().GetAConst() != nil && len(tc.GetTypeName().GetArrayBounds()) == 0
+}
+
+// isConstantArray reports whether n is an ARRAY[...] of scalar constants,
+// or a string constant cast to an array.
+func isConstantArray(n *pgparse.Node) bool {
+	if a := n.GetAArrayExpr(); a != nil {
+		for _, e := range a.GetElements() {
+			if !isScalarConstant(e) {
+				return false
+			}
+		}
+		return true
+	}
+	tc := n.GetTypeCast()
+	return tc != nil && len(tc.GetTypeName().GetArrayBounds()) > 0 && tc.GetArg().GetAConst().GetSval() != nil
+}
+
+// mayBeArray reports whether n is, or may evaluate to, an array: the
+// labels, an ARRAY[...], a cast to an array, or a CASE, COALESCE, GREATEST,
+// LEAST or NULLIF whose value may be one of those.
+func mayBeArray(n *pgparse.Node) bool {
+	switch {
+	case n == nil:
+		return false
+	case isLabels(n), n.GetAArrayExpr() != nil:
+		return true
+	case n.GetTypeCast() != nil:
+		return len(n.GetTypeCast().GetTypeName().GetArrayBounds()) > 0
+	case n.GetCoalesceExpr() != nil:
+		return slices.ContainsFunc(n.GetCoalesceExpr().GetArgs(), mayBeArray)
+	case n.GetMinMaxExpr() != nil:
+		return slices.ContainsFunc(n.GetMinMaxExpr().GetArgs(), mayBeArray)
+	case n.GetCaseExpr() != nil:
+		e := n.GetCaseExpr()
+		return mayBeArray(e.GetDefresult()) || slices.ContainsFunc(e.GetArgs(), func(w *pgparse.Node) bool {
+			return mayBeArray(w.GetCaseWhen().GetResult())
+		})
+	case n.GetAExpr().GetKind().String() == "AEXPR_NULLIF":
+		return mayBeArray(n.GetAExpr().GetLexpr())
+	}
+	return false
+}
+
+// refersToColumn reports whether a column reference is in n's subtree.
+func refersToColumn(n *pgparse.Node) bool {
+	return containsNode(n, func(m *pgparse.Node) bool { return m.GetColumnRef() != nil })
+}
+
+// containsBetween reports whether a [NOT] BETWEEN is in n's subtree.
+func containsBetween(n *pgparse.Node) bool {
+	return containsNode(n, func(m *pgparse.Node) bool {
+		switch m.GetAExpr().GetKind().String() {
+		case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN", "AEXPR_BETWEEN_SYM", "AEXPR_NOT_BETWEEN_SYM":
+			return true
+		}
+		return false
+	})
+}
+
+// containsNode reports whether a node of n's subtree, n included,
+// satisfies match. It reports true if the walk fails, so a caller refuses.
+func containsNode(n *pgparse.Node, match func(*pgparse.Node) bool) bool {
+	found := false
+	err := pgparse.Walk(n, func(m *pgparse.Node, _ int) error {
+		if match(m) {
+			found = true
+			return errStop
+		}
+		return nil
+	})
+	return found || (err != nil && !errors.Is(err, errStop))
 }
 
 // list checks n, the right side of IN or BETWEEN, which must be a List of
@@ -453,25 +648,24 @@ func (c *checker) list(owner, n *pgparse.Node, least, most int) error {
 
 func (c *checker) boolExpr(n *pgparse.Node) error {
 	b := n.GetBoolExpr()
-	switch b.GetBoolop().String() {
-	case "AND_EXPR", "OR_EXPR":
-		return c.exprs(n, b.GetArgs(), 2)
-	case "NOT_EXPR":
-		if len(b.GetArgs()) != 1 {
-			return c.refuse(n, "a filter cannot contain this expression: NOT takes one operand")
-		}
+	op := b.GetBoolop().String()
+	switch {
+	case !boolOps[op]:
+		return c.refuse(n, "a filter cannot contain this boolean expression")
+	case op == "NOT_EXPR" && len(b.GetArgs()) != 1:
+		return c.refuse(n, "a filter cannot contain this expression: NOT takes one operand")
+	case op == "NOT_EXPR":
 		return c.expr(b.GetArgs()[0])
 	}
-	return c.refuse(n, "a filter cannot contain this boolean expression")
+	return c.exprs(n, b.GetArgs(), 2)
 }
 
 func (c *checker) nullTest(n *pgparse.Node) error {
 	t := n.GetNullTest()
-	switch t.GetNulltesttype().String() {
-	case "IS_NULL", "IS_NOT_NULL":
-		return c.expr(t.GetArg())
+	if !nullTests[t.GetNulltesttype().String()] {
+		return c.refuse(n, "a filter cannot contain this test")
 	}
-	return c.refuse(n, "a filter cannot contain this test")
+	return c.expr(t.GetArg())
 }
 
 func (c *checker) booleanTest(n *pgparse.Node) error {
@@ -514,18 +708,28 @@ func (c *checker) caseExpr(n *pgparse.Node) error {
 
 func (c *checker) minMaxExpr(n *pgparse.Node) error {
 	e := n.GetMinMaxExpr()
-	switch e.GetOp().String() {
-	case "IS_GREATEST", "IS_LEAST":
-		return c.exprs(n, e.GetArgs(), 1)
+	if !minMaxOps[e.GetOp().String()] {
+		return c.refuse(n, "a filter cannot contain this expression")
 	}
-	return c.refuse(n, "a filter cannot contain this expression")
+	return c.exprs(n, e.GetArgs(), 1)
 }
 
+// arrayExpr checks ARRAY[...], whose elements must be constants, so that
+// no array is built from a column.
+func (c *checker) arrayExpr(n *pgparse.Node) error {
+	elements := n.GetAArrayExpr().GetElements()
+	for _, e := range elements {
+		if !isScalarConstant(e) {
+			return c.refuse(e, "the elements of ARRAY[...] must be constants in a filter")
+		}
+	}
+	return c.exprs(n, elements, 0)
+}
+
+// indirection checks a subscript, which is allowed only on labels, by
+// integer constants.
 func (c *checker) indirection(n *pgparse.Node) error {
 	ind := n.GetAIndirection()
-	if err := c.expr(ind.GetArg()); err != nil {
-		return err
-	}
 	if len(ind.GetIndirection()) == 0 {
 		return c.refuse(n, "a filter cannot contain an empty subscript")
 	}
@@ -535,8 +739,8 @@ func (c *checker) indirection(n *pgparse.Node) error {
 			if err := c.part(step, kind); err != nil {
 				return err
 			}
-			if err := c.expr(step.GetAIndices().GetUidx()); err != nil {
-				return err
+			if index := step.GetAIndices().GetUidx(); index.GetAConst().GetIval() == nil {
+				return c.refuse(index, "a subscript must be an integer constant in a filter, as in labels[1]")
 			}
 		case "String":
 			return c.refuse(n, "a filter cannot select a field of a value, as in (x).field")
@@ -544,6 +748,17 @@ func (c *checker) indirection(n *pgparse.Node) error {
 			return c.refuse(n, "a filter cannot use (...).*")
 		default:
 			return c.refuseKind(step, kind)
+		}
+	}
+	if !isLabels(ind.GetArg()) {
+		return c.refuse(n, "a filter can take a subscript only of labels, as in labels[1]")
+	}
+	if err := c.expr(ind.GetArg()); err != nil {
+		return err
+	}
+	for _, step := range ind.GetIndirection() {
+		if err := c.expr(step.GetAIndices().GetUidx()); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -563,24 +778,32 @@ func (c *checker) typeCast(n *pgparse.Node) error {
 		return c.refuse(n, "a filter cannot contain a cast without a type")
 	}
 	bounds := tn.GetArrayBounds()
-	name := typeDisplayName(parts, bounds)
 	var ok bool
 	switch {
 	case len(parts) == 1:
 		ok = castTypes[parts[0]]
-	case len(parts) == 2 && parts[0] == "pg_catalog":
-		ok = keywordCastTypes[parts[1]]
+	case len(parts) == 2 && parts[0] == "pg_catalog" && keywordCastTypes[parts[1]]:
+		ok = true
+	default:
+		if _, keyword := keywordTypeNames[parts[len(parts)-1]]; !keyword || len(parts) != 2 || parts[0] != "pg_catalog" {
+			return c.refuseAt(tn.GetLocation(), fmt.Sprintf("cannot cast to a schema-qualified type in a filter (%s)",
+				quoted(parts[len(parts)-1])))
+		}
 	}
+	name := typeDisplayName(parts, bounds)
 	if ok && len(bounds) > 0 {
 		// One dimension, written [] with no size, of a listed type.
 		ok = len(bounds) == 1 && arrayCastTypes[parts[len(parts)-1]] &&
 			pgparse.Kind(bounds[0]) == "Integer" && bounds[0].GetInteger().GetIval() == -1
 	}
 	if !ok {
-		return c.refuseAt(tn.GetLocation(), fmt.Sprintf("cannot cast to %q", name))
+		return c.refuseAt(tn.GetLocation(), fmt.Sprintf("cannot cast to %s", quoted(name)))
 	}
 	if len(tn.GetTypmods()) > 0 || tn.GetTypemod() != -1 {
-		return c.refuseAt(tn.GetLocation(), fmt.Sprintf("cannot cast to %q with a type modifier", name))
+		return c.refuseAt(tn.GetLocation(), fmt.Sprintf("cannot cast to %s with a type modifier", quoted(name)))
+	}
+	if len(bounds) > 0 && tc.GetArg().GetAConst().GetSval() == nil {
+		return c.refuse(n, "a filter can cast only a string constant to text[], as in '{a,b}'::text[]")
 	}
 	if err := c.checkFields(n, tn.ProtoReflect(), "TypeName", typeNameFields); err != nil {
 		return err
@@ -594,9 +817,9 @@ func (c *checker) typeCast(n *pgparse.Node) error {
 }
 
 // typeDisplayName names a cast's type for a message, as the user most
-// likely wrote it.
+// likely wrote it: its last part, or its keyword spelling.
 func typeDisplayName(parts []string, bounds []*pgparse.Node) string {
-	name := strings.Join(parts, ".")
+	name := parts[len(parts)-1]
 	if len(parts) == 2 && parts[0] == "pg_catalog" {
 		if keyword, ok := keywordTypeNames[parts[1]]; ok {
 			name = keyword
@@ -630,28 +853,184 @@ func (c *checker) funcCall(n *pgparse.Node) error {
 	if err != nil {
 		return err
 	}
+	var name, display string
 	switch format := f.GetFuncformat().String(); {
-	case len(parts) == 1 && format == "COERCE_EXPLICIT_CALL":
+	case len(parts) == 1 && format == explicitCall:
 		// name(args), as the user wrote it.
-		if !functions[parts[0]] {
-			return c.refuse(n, fmt.Sprintf("function %q is not allowed in a filter", parts[0]))
-		}
-	case len(parts) == 2 && parts[0] == "pg_catalog" && format == "COERCE_SQL_SYNTAX":
+		name, display = parts[0], parts[0]
+	case len(parts) == 2 && parts[0] == "pg_catalog" && format == sqlSyntaxCall:
 		// SQL syntax, such as EXTRACT(year FROM d), which the parser
 		// itself writes as a call to pg_catalog.extract.
-		if _, ok := sqlSyntaxFunctions[parts[1]]; !ok || !functions[parts[1]] {
+		keyword, ok := sqlSyntaxFunctions[parts[1]]
+		if !ok {
 			if syntax, ok := sqlSyntaxNames[parts[1]]; ok {
 				return c.refuse(n, syntax+" is not allowed in a filter")
 			}
-			return c.refuse(n, fmt.Sprintf("function %q is not allowed in a filter", parts[1]))
+			return c.refuse(n, fmt.Sprintf("function %s is not allowed in a filter", quoted(parts[1])))
 		}
+		name, display = parts[1], keyword
 	case len(parts) > 1:
-		return c.refuse(n, fmt.Sprintf("function names cannot be schema-qualified in a filter (%q)",
-			strings.Join(parts, ".")))
+		return c.refuse(n, fmt.Sprintf("function names cannot be schema-qualified in a filter (%s)",
+			quoted(parts[len(parts)-1])))
 	default:
 		return c.refuse(n, "a filter cannot contain this function call")
 	}
+	fn, ok := functions[name]
+	if !ok {
+		return c.refuse(n, fmt.Sprintf("function %s is not allowed in a filter", quoted(name)))
+	}
+	// An argument of a kind that is never allowed, such as a named
+	// argument, gets its own message rather than one about the form.
+	for _, a := range f.GetArgs() {
+		if kind := pgparse.Kind(a); !exprKinds[kind] {
+			return c.refuseKind(a, kind)
+		}
+	}
+	if err := c.checkArgs(n, display, fn, f.GetArgs()); err != nil {
+		return err
+	}
 	return c.exprs(n, f.GetArgs(), 0)
+}
+
+// checkArgs refuses a call of fn, written as name, at n, whose arguments
+// fit none of fn's forms.
+func (c *checker) checkArgs(n *pgparse.Node, name string, fn function, args []*pgparse.Node) error {
+	var fitting [][]arg
+	for _, form := range fn.forms {
+		if len(form) == len(args) {
+			fitting = append(fitting, form)
+		}
+	}
+	if len(fitting) == 0 {
+		return c.refuse(n, fmt.Sprintf("%s takes %s in a filter%s", name, arities(fn.forms), fn.hint))
+	}
+	for _, form := range fitting {
+		if fits(form, args) {
+			return nil
+		}
+	}
+	// Name the first argument that no form of this length accepts.
+	for i, a := range args {
+		var wants []arg
+		accepted := false
+		for _, form := range fitting {
+			if argFits(form[i], a) {
+				accepted = true
+				break
+			}
+			if !slices.ContainsFunc(wants, func(w arg) bool { return describe(w) == describe(form[i]) }) {
+				wants = append(wants, form[i])
+			}
+		}
+		if accepted {
+			continue
+		}
+		if len(wants) == 1 {
+			return c.refuse(a, fmt.Sprintf("in %s, the %s must be %s%s", name, wants[0].role, describe(wants[0]), fn.hint))
+		}
+		descriptions := make([]string, len(wants))
+		for j, w := range wants {
+			descriptions[j] = describe(w)
+		}
+		return c.refuse(a, fmt.Sprintf("in %s, argument %d must be %s%s", name, i+1,
+			strings.Join(descriptions, " or "), fn.hint))
+	}
+	return c.refuse(n, fmt.Sprintf("the arguments of %s do not fit any form it takes in a filter%s", name, fn.hint))
+}
+
+// fits reports whether args fit form.
+func fits(form []arg, args []*pgparse.Node) bool {
+	for i, a := range args {
+		if !argFits(form[i], a) {
+			return false
+		}
+	}
+	return true
+}
+
+// argFits reports whether n is what a allows.
+func argFits(a arg, n *pgparse.Node) bool {
+	k := n.GetAConst()
+	switch a.kind {
+	case anyArg:
+		return true
+	case stringArg:
+		s := k.GetSval()
+		return s != nil && (a.maxBytes == 0 || len(s.GetSval()) <= a.maxBytes)
+	case intArg:
+		i := k.GetIval()
+		return i != nil && int64(i.GetIval()) >= a.min && int64(i.GetIval()) <= a.max
+	case numberArg:
+		if i := k.GetIval(); i != nil {
+			return math.Abs(float64(i.GetIval())) <= a.maxAbs
+		}
+		if f := k.GetFval(); f != nil {
+			v, err := strconv.ParseFloat(f.GetFval(), 64)
+			return err == nil && math.Abs(v) <= a.maxAbs
+		}
+		return false
+	case fieldArg:
+		s := k.GetSval()
+		return s != nil && a.names[strings.ToLower(s.GetSval())]
+	case labelsArg:
+		return isLabels(n)
+	}
+	return false
+}
+
+// describe says what a allows, for a message.
+func describe(a arg) string {
+	switch a.kind {
+	case stringArg:
+		if a.maxBytes > 0 {
+			return fmt.Sprintf("a string constant of at most %d bytes", a.maxBytes)
+		}
+		return "a string constant"
+	case intArg:
+		if a.min == a.max {
+			return fmt.Sprintf("the number %d", a.min)
+		}
+		return fmt.Sprintf("an integer constant from %d to %d", a.min, a.max)
+	case numberArg:
+		bound := strconv.FormatFloat(a.maxAbs, 'f', -1, 64)
+		return fmt.Sprintf("a number constant from -%s to %s", bound, bound)
+	case fieldArg:
+		names := make([]string, 0, len(a.names))
+		for name := range a.names {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		return "one of " + strings.Join(names, ", ")
+	case labelsArg:
+		return "the column labels"
+	}
+	return "an expression"
+}
+
+// arities says how many arguments forms take, for a message.
+func arities(forms [][]arg) string {
+	var counts []int
+	for _, form := range forms {
+		if !slices.Contains(counts, len(form)) {
+			counts = append(counts, len(form))
+		}
+	}
+	slices.Sort(counts)
+	plural := func(n int) string {
+		if n == 1 {
+			return "1 argument"
+		}
+		return fmt.Sprintf("%d arguments", n)
+	}
+	switch {
+	case len(counts) == 1 && counts[0] == 0:
+		return "no arguments"
+	case len(counts) == 1:
+		return plural(counts[0])
+	case len(counts) == 2:
+		return fmt.Sprintf("%d or %s", counts[0], plural(counts[1]))
+	}
+	return fmt.Sprintf("%d to %s", counts[0], plural(counts[len(counts)-1]))
 }
 
 // sqlSyntaxNames name the SQL-syntax forms that the parser writes as
@@ -668,10 +1047,17 @@ var sqlSyntaxNames = map[string]string{
 }
 
 func (c *checker) sqlValueFunction(n *pgparse.Node) error {
-	op := n.GetSqlvalueFunction().GetOp().String()
-	if !dateKeywords[op] {
-		keyword := strings.TrimSuffix(strings.TrimPrefix(op, "SVFOP_"), "_N")
+	v := n.GetSqlvalueFunction()
+	op := v.GetOp().String()
+	keyword := strings.TrimSuffix(strings.TrimPrefix(op, "SVFOP_"), "_N")
+	takesPrecision, ok := dateKeywords[op]
+	switch {
+	case !ok:
 		return c.refuse(n, keyword+" is not allowed in a filter")
+	case takesPrecision && (v.GetTypmod() < 0 || v.GetTypmod() > maxKeywordPrecision):
+		return c.refuse(n, fmt.Sprintf("the precision of %s must be from 0 to %d", keyword, maxKeywordPrecision))
+	case !takesPrecision && v.GetTypmod() != -1:
+		return c.refuse(n, keyword+" takes no precision here")
 	}
 	return nil
 }
@@ -704,6 +1090,19 @@ func (c *checker) refuseKind(n *pgparse.Node, kind string) error {
 	return c.refuse(n, fmt.Sprintf("a filter cannot contain this kind of expression (%s)", kind))
 }
 
+// quoted returns name, cut to maxNameBytes on a character boundary,
+// quoted and escaped for a message.
+func quoted(name string) string {
+	if len(name) > maxNameBytes {
+		cut := maxNameBytes
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
+	}
+	return strconv.Quote(name)
+}
+
 // refuse returns a not_allowed error at n's position in the input.
 func (c *checker) refuse(n *pgparse.Node, message string) error {
 	return c.refuseAt(location(n), message)
@@ -728,15 +1127,33 @@ func (c *checker) position(location int32) int {
 	return utf8.RuneCountInString(c.input[:offset]) + 1
 }
 
-// location returns the location field of n's message, or -1 if it has
-// none.
+// location returns the location of n or, if n has none, of the first node
+// beneath it that has one; or -1. A position is only a help to the user,
+// so a failed walk gives none rather than an error.
 func location(n *pgparse.Node) int32 {
+	found := int32(-1)
+	err := pgparse.Walk(n, func(m *pgparse.Node, _ int) error {
+		if l := ownLocation(m); l >= 0 {
+			found = l
+			return errStop
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errStop) {
+		return -1
+	}
+	return found
+}
+
+// ownLocation returns the location field of n's message, or -1 if it has
+// none.
+func ownLocation(n *pgparse.Node) int32 {
 	m := inner(n)
 	if m == nil {
 		return -1
 	}
 	fd := m.Descriptor().Fields().ByName("location")
-	if fd == nil || fd.Kind() != protoreflect.Int32Kind {
+	if fd == nil || fd.Kind() != protoreflect.Int32Kind || !m.Has(fd) {
 		return -1
 	}
 	return int32(m.Get(fd).Int())

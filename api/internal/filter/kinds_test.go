@@ -2,7 +2,9 @@ package filter
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,64 +111,65 @@ func setField(t *testing.T, m protoreflect.Message, name string, v protoreflect.
 	m.Set(fd, v)
 }
 
+// checkTree runs the whole check Parse runs on n, the parse of input.
+func checkTree(input string, n *pgparse.Node) error {
+	total, _, err := measure(n)
+	if err != nil {
+		return err
+	}
+	c := newChecker(input)
+	if err := c.expr(n); err != nil {
+		return err
+	}
+	return c.consumedAll(total)
+}
+
 // A field the parser never sets, or one a later version of the library
 // adds, is refused on every allowed kind: the walker checks fields against
-// a list, not just kinds.
+// a list, not just kinds. Each tree is accepted unchanged, so the change
+// is what is refused.
 func TestUnlistedFieldsAreRefused(t *testing.T) {
-	check := func(t *testing.T, n *pgparse.Node) {
-		t.Helper()
-		total, _, err := measure(n)
-		require.NoError(t, err)
-		c := &checker{}
-		err = c.expr(n)
-		if err == nil {
-			err = c.consumedAll(total)
-		}
-		requireNotAllowed(t, err)
+	unknown := protoreflect.RawFields{0xf8, 0x01, 0x01} // field 31, varint 1
+	for _, tc := range []struct {
+		name, expr string
+		change     func(t *testing.T, n *pgparse.Node)
+	}{
+		{"an expression in an unlisted field", `true AND true`, func(t *testing.T, n *pgparse.Node) {
+			setField(t, innerOf(n), "xpr", protoreflect.ValueOfMessage(parsed(t, `pg_sleep(1)`).ProtoReflect()))
+		}},
+		{"an unlisted flag", `title IS NULL`, func(t *testing.T, n *pgparse.Node) {
+			setField(t, innerOf(n), "argisrow", protoreflect.ValueOfBool(true))
+		}},
+		{"an unlisted scalar", `CASE WHEN true THEN 1 END = 1`, func(t *testing.T, n *pgparse.Node) {
+			setField(t, innerOf(n.GetAExpr().GetLexpr()), "casetype", protoreflect.ValueOfUint32(16))
+		}},
+		{"a TypeName flag", `title::text = 'x'`, func(t *testing.T, n *pgparse.Node) {
+			setField(t, n.GetAExpr().GetLexpr().GetTypeCast().GetTypeName().ProtoReflect(), "setof", protoreflect.ValueOfBool(true))
+		}},
+		{"a TypeName with an OID", `title::text = 'x'`, func(t *testing.T, n *pgparse.Node) {
+			setField(t, n.GetAExpr().GetLexpr().GetTypeCast().GetTypeName().ProtoReflect(), "type_oid", protoreflect.ValueOfUint32(2205))
+		}},
+		{"unknown fields", `title = 'x'`, func(t *testing.T, n *pgparse.Node) {
+			innerOf(n.GetAExpr().GetLexpr()).SetUnknown(unknown)
+		}},
+		{"unknown fields on a TypeName", `title::text = 'x'`, func(t *testing.T, n *pgparse.Node) {
+			n.GetAExpr().GetLexpr().GetTypeCast().GetTypeName().ProtoReflect().SetUnknown(unknown)
+		}},
+		{"a second column name part", `title = 'x'`, func(t *testing.T, n *pgparse.Node) {
+			col := n.GetAExpr().GetLexpr().GetColumnRef()
+			col.Fields = append(col.Fields, col.Fields[0])
+		}},
+		{"a precision on a keyword that takes none", `due_date = CURRENT_DATE`, func(t *testing.T, n *pgparse.Node) {
+			setField(t, innerOf(n.GetAExpr().GetRexpr()), "typmod", protoreflect.ValueOfInt32(3))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, checkTree(tc.expr, parsed(t, tc.expr)))
+			n := parsed(t, tc.expr)
+			tc.change(t, n)
+			requireNotAllowed(t, checkTree(tc.expr, n))
+		})
 	}
-	t.Run("an expression in an unlisted field", func(t *testing.T) {
-		n := parsed(t, `true AND true`)
-		setField(t, innerOf(n), "xpr", protoreflect.ValueOfMessage(parsed(t, `pg_sleep(1)`).ProtoReflect()))
-		check(t, n)
-	})
-	t.Run("an unlisted flag", func(t *testing.T) {
-		n := parsed(t, `title IS NULL`)
-		setField(t, innerOf(n), "argisrow", protoreflect.ValueOfBool(true))
-		check(t, n)
-	})
-	t.Run("an unlisted scalar", func(t *testing.T) {
-		n := parsed(t, `CASE WHEN true THEN 1 END = 1`)
-		setField(t, innerOf(n.GetAExpr().GetLexpr()), "casetype", protoreflect.ValueOfUint32(16))
-		check(t, n)
-	})
-	t.Run("a TypeName field", func(t *testing.T) {
-		n := parsed(t, `title::text = 'x'`)
-		tn := n.GetAExpr().GetLexpr().GetTypeCast().GetTypeName().ProtoReflect()
-		setField(t, tn, "setof", protoreflect.ValueOfBool(true))
-		check(t, n)
-	})
-	t.Run("a TypeName with an OID", func(t *testing.T) {
-		n := parsed(t, `title::text = 'x'`)
-		tn := n.GetAExpr().GetLexpr().GetTypeCast().GetTypeName().ProtoReflect()
-		setField(t, tn, "type_oid", protoreflect.ValueOfUint32(2205))
-		check(t, n)
-	})
-	t.Run("unknown fields", func(t *testing.T) {
-		n := parsed(t, `title = 'x'`)
-		innerOf(n.GetAExpr().GetLexpr()).SetUnknown(protoreflect.RawFields{0xf8, 0x01, 0x01})
-		check(t, n)
-	})
-	t.Run("unknown fields on a TypeName", func(t *testing.T) {
-		n := parsed(t, `title::text = 'x'`)
-		n.GetAExpr().GetLexpr().GetTypeCast().GetTypeName().ProtoReflect().SetUnknown(protoreflect.RawFields{0xf8, 0x01, 0x01})
-		check(t, n)
-	})
-	t.Run("a second column name part", func(t *testing.T) {
-		n := parsed(t, `title = 'x'`)
-		col := n.GetAExpr().GetLexpr().GetColumnRef()
-		col.Fields = append(col.Fields, col.Fields[0])
-		check(t, n)
-	})
 }
 
 // The walker accounts for every node beneath the root: if it skipped one,
@@ -177,14 +180,62 @@ func TestConsumedAllCountsEveryNode(t *testing.T) {
 		`CASE priority WHEN 1 THEN labels[1] ELSE NULLIF(title, '') END = 'x'`,
 		`'{a}'::text[] && labels AND priority IN (1, 2) AND priority BETWEEN 1 AND 2`,
 		`trim(both 'x' FROM title) = lower(coalesce(project, ''))`,
+		`to_char(due_date, 'YYYY') = substring(title FROM 1 FOR 4)`,
 	} {
 		n := parsed(t, expr)
 		total, _, err := measure(n)
 		require.NoError(t, err)
-		c := &checker{}
+		c := newChecker(expr)
 		require.NoError(t, c.expr(n))
 		assert.Equal(t, total, c.nodes, expr)
 		require.NoError(t, c.consumedAll(total))
 		requireNotAllowed(t, c.consumedAll(total+1))
 	}
+}
+
+// A message quotes at most maxNameBytes of a name, cut on a character
+// boundary and escaped.
+func TestQuotedCutsLongNames(t *testing.T) {
+	assert.Equal(t, `"title"`, quoted("title"))
+	assert.Equal(t, `"a\nb"`, quoted("a\nb"))
+	assert.Equal(t, `"a\x00b"`, quoted("a\x00b"))
+	cut := quoted(strings.Repeat("é", 40)) // 80 bytes; 63 would split a character
+	assert.True(t, utf8.ValidString(cut))
+	assert.Equal(t, `"`+strings.Repeat("é", 31)+`"`, cut)
+	assert.Equal(t, `"`+strings.Repeat("x", maxNameBytes)+`"`, quoted(strings.Repeat("x", 200)))
+}
+
+// Whether an operator was written OPERATOR(...) is read from the input; if
+// the text cannot be found, the answer is yes, so the operator is refused.
+func TestWrittenOperatorSyntaxFailsClosed(t *testing.T) {
+	c := newChecker("a = b")
+	require.GreaterOrEqual(t, c.offset, 0)
+	at := func(i int) int32 { return int32(c.offset + i) }
+	assert.False(t, c.writtenOperatorSyntax(at(2)))
+	assert.True(t, c.writtenOperatorSyntax(-1))
+	assert.True(t, c.writtenOperatorSyntax(at(100)))
+	assert.True(t, c.writtenOperatorSyntax(at(-1)))
+	assert.True(t, (&checker{input: "a = b", offset: -1}).writtenOperatorSyntax(at(2)))
+	c = newChecker("a oPeRaToR(=) b")
+	assert.True(t, c.writtenOperatorSyntax(at(2)))
+}
+
+// The function list is complete: every function has a form, every
+// SQL-syntax function is on it, and every constrained argument has a role
+// to name it by in messages.
+func TestFunctionFormsAreComplete(t *testing.T) {
+	for name, fn := range functions {
+		assert.NotEmpty(t, fn.forms, name)
+		for _, form := range fn.forms {
+			for _, a := range form {
+				if a.kind != anyArg {
+					assert.NotEmpty(t, a.role, "%s has an argument with no role", name)
+				}
+			}
+		}
+	}
+	for name := range sqlSyntaxFunctions {
+		assert.Contains(t, functions, name)
+	}
+	assert.NotContains(t, functions, "concat")
 }

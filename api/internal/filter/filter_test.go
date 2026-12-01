@@ -2,7 +2,9 @@ package filter_test
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -32,6 +34,18 @@ var accepted = []string{
 	`labels[1] = 'x'`,
 	`(due_date - CURRENT_DATE) < 3`,
 	`completed_at::date = CURRENT_DATE`,
+	// Ordinary filters that the cost rules of fix round 1 must keep.
+	`labels && '{a,b}'::text[]`,
+	`title ILIKE '%tax%'`,
+	`description ~* 'invoice [0-9]+'`,
+	`btrim(title, ' -') = 'x'`,
+	`to_char(due_date, 'YYYY-MM') = '2026-12'`,
+	`lower(title) || ' ' || coalesce(description, '') = 'x'`,
+	`substring(title FROM 1 FOR 3) = 'abc'`,
+	`substring(title FROM '^[A-Z]+') = 'ABC'`,
+	`cardinality(labels) > 2`,
+	`array_position(labels, 'x') IS NOT NULL`,
+	`priority = ANY(ARRAY[1,2])`,
 
 	// Every column.
 	`id IS NOT NULL AND title <> '' AND description IS NULL AND project = 'Inbox'`,
@@ -44,6 +58,9 @@ var accepted = []string{
 	`TITLE = 'x'`,
 	`"lower"(title) = 'x'`,
 	`LOWER(Title) = 'x'`,
+	// The long text columns, up to their limits.
+	`description || description || description || description = 'x'`,
+	strings.Repeat(`title = 'x' OR `, filter.MaxTitleRefs-1) + `title = 'x'`,
 
 	// Boolean logic and tests.
 	`NOT (priority = 1 AND is_overdue) OR NULL IS NULL`,
@@ -59,22 +76,32 @@ var accepted = []string{
 	// IN, BETWEEN, IS DISTINCT FROM, and their negations.
 	`priority NOT IN (3, 4)`,
 	`title IN ('a', 'b')`,
+	`due_date IN (CURRENT_DATE, CURRENT_DATE + 1)`,
 	`priority NOT BETWEEN 2 AND 4`,
+	`length(title) BETWEEN 1 AND 10`,
+	`priority BETWEEN 1 AND 2 AND due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 1`,
+	`priority BETWEEN CASE WHEN due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 1 THEN 1 ELSE 2 END AND 4`,
 	`project IS DISTINCT FROM 'Inbox'`,
 	`project IS NOT DISTINCT FROM NULL`,
-	// Arrays: literals, subscripts, ANY and ALL.
+	// Arrays: the labels, constant arrays, subscripts of the labels, ANY
+	// and ALL.
 	`labels <@ ARRAY['a'] AND labels && ARRAY['x']`,
-	`(ARRAY['a', 'b'])[1] = 'a'`,
+	`ARRAY['a'] @> labels`,
+	`ARRAY['a', 'b'] && ARRAY['b']`,
+	`labels @> '{a}'::text[]`,
+	`labels @> '{a}'::text ARRAY`,
+	`labels && ARRAY['a'::text, 'b']`,
 	`labels[1] = labels[2]`,
-	`labels[priority + 1] = 'x'`,
-	`ARRAY[ARRAY[1, 2], ARRAY[3, 4]] IS NOT NULL`,
-	`ARRAY[]::text[] = labels`,
+	`labels[-1] IS NULL`,
 	`'a' = ALL(labels)`,
 	`'a' = SOME(labels)`,
 	`'a' <> ALL(labels)`,
 	`priority < ANY(ARRAY[1, 2])`,
-	`'a%' LIKE ANY(labels)`,
-	`'^a' ~ ANY(labels)`,
+	`due_date = ANY(ARRAY[date '2026-01-01', date '2026-01-02'])`,
+	`title = ANY('{a,b}'::text[])`,
+	`labels = ARRAY['a'] OR labels IS NULL`,
+	`labels::text LIKE '%a%'`,
+	`'{a}'::text[] = labels`,
 
 	// Operators.
 	`title = 'x' OR title <> 'x' OR title != 'x'`,
@@ -82,12 +109,13 @@ var accepted = []string{
 	`priority * 2 + 1 - 3 / 1 % 2 > 0`,
 	`-priority < 0 AND +priority > 0 AND - - priority > 0`,
 	`title || 'x' = 'yx'`,
-	`labels || ARRAY['x'] = labels`,
+	`title || priority = 'x1'`,
 	`title LIKE 'a%' OR title NOT LIKE 'b%'`,
 	`title ILIKE 'c%' OR title NOT ILIKE 'd%'`,
 	`title ~~ 'a%' OR title ~~* 'a%' OR title !~~ 'a%' OR title !~~* 'a%'`,
 	`title ~ '^a' OR title ~* '^b' OR title !~ '^c' OR title !~* '^d'`,
-	`title OPERATOR(=) 'x'`,
+	`title LIKE '` + strings.Repeat("a", 256) + `'`,
+	`title ~ '` + strings.Repeat("a", 256) + `'`,
 
 	// Casts, under every spelling of each allowed type.
 	`due_date::date = CURRENT_DATE`,
@@ -102,14 +130,14 @@ var accepted = []string{
 	`priority::int = 1`,
 	`priority::integer = 1`,
 	`priority::int4 = 1`,
+	`priority::pg_catalog.int4 = 1`,
 	`CAST(priority AS integer) = 1`,
 	`priority::bigint = priority::int8`,
 	`priority::numeric > 0.5`,
 	`priority::decimal > 0.5`,
 	`'yes'::boolean`,
 	`'yes'::bool`,
-	`'{a}'::text[] = labels`,
-	`labels::text ARRAY = labels`,
+	`'{a}'::text ARRAY = labels`,
 	`date '2026-01-01' < due_date`,
 	`timestamp '2026-01-01' < created_at`,
 	`timestamptz '2026-01-01' < created_at`,
@@ -119,7 +147,7 @@ var accepted = []string{
 	`due_date = CURRENT_DATE`,
 	`due_time > CURRENT_TIME AND due_time > CURRENT_TIME(3)`,
 	`created_at < CURRENT_TIMESTAMP AND created_at < CURRENT_TIMESTAMP(0)`,
-	`due_time > LOCALTIME AND due_time > LOCALTIME(2)`,
+	`due_time > LOCALTIME AND due_time > LOCALTIME(6)`,
 	`created_at < LOCALTIMESTAMP AND created_at < LOCALTIMESTAMP(2)`,
 
 	// Constants.
@@ -130,34 +158,43 @@ var accepted = []string{
 	`title = 'a\b'`,
 	`is_ready = true AND is_overdue = false AND NULL IS NULL`,
 
-	// Every allowed function.
+	// Every allowed function, in every form it takes.
 	`now() > created_at`,
-	`date_trunc('day', due_date) = date_trunc('day', now())`,
+	`date_trunc('day', due_date) = date_trunc('DAY', now())`,
+	`date_trunc('millennium', created_at) IS NOT NULL`,
 	`date_part('dow', due_date) = 1`,
 	`extract(year FROM due_date) = 2026`,
+	`extract(isodow FROM due_date) = 1`,
+	`extract('YEAR' FROM due_date) = 2026`,
 	`"extract"('year', due_date) = 2026`,
 	`age(due_date) < interval '7 days'`,
+	`age(due_date, created_at) < interval '7 days'`,
 	`make_date(2026, 1, 1) < due_date`,
+	`make_interval() = interval '0'`,
 	`make_interval(0, 0, 0, 3) > interval '1 day'`,
+	`make_interval(1, 2, 3, 4, 5, 6, 7.5) > interval '1 day'`,
+	`make_interval(0, 0, 0, -1000000) < interval '1 day'`,
 	`to_char(due_date, 'YYYY') = '2026'`,
+	`to_char(created_at, '` + strings.Repeat("Y", 64) + `') = ''`,
 	`lower(title) = upper(title)`,
 	`length(title) > char_length(title)`,
 	`btrim(title) = ltrim(title) AND rtrim(title) = ''`,
+	`ltrim(title, 'x') = rtrim(title, '0123456789abcdef')`,
 	`trim(title) = 'x'`,
 	`trim(title, 'x') = ''`,
 	`trim(both 'x' FROM title) = ''`,
 	`trim(leading 'x' FROM title) = ''`,
 	`trim(trailing FROM title) = ''`,
 	`substring(title FROM 1 FOR 3) = substr(title, 1, 3)`,
+	`substring(title FROM 2) = substr(title, 2)`,
 	`substring(title, 1, 3) = ''`,
 	`substring(title FROM 'a.c') = ''`,
-	`substring(title SIMILAR 'a' ESCAPE '#') = ''`,
-	`left(title, 1) = right(title, 1)`,
+	`substring(title, 'a.c') = ''`,
+	`left(title, 1) = right(title, -100000)`,
 	`position('a' IN title) > strpos(title, 'b')`,
 	`"position"(title, 'a') > 0`,
-	`concat(title, 'x', priority) <> ''`,
 	`starts_with(title, 'a')`,
-	`abs(priority) = round(1.5) AND round(1.25, 1) > 1`,
+	`abs(priority) = round(1.5) AND round(1.25, 1) > 1 AND round(priority::numeric, -100) = 0`,
 	`ceil(1.2) = floor(2.2)`,
 	`array_length(labels, 1) = cardinality(labels)`,
 	`array_position(labels, 'a') = 1`,
@@ -180,14 +217,14 @@ var rejected = []rejection{
 	{`set_config('app.current_user_id', 'x', true) IS NOT NULL`, notAllowed, `function "set_config" is not allowed in a filter`},
 	{`current_setting('app.current_user_id') = 'x'`, notAllowed, `function "current_setting" is not allowed`},
 	{`pg_sleep(10) IS NULL`, notAllowed, `function "pg_sleep" is not allowed in a filter`},
-	{`pg_catalog.pg_sleep(1) IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter ("pg_catalog.pg_sleep")`},
+	{`pg_catalog.pg_sleep(1) IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter ("pg_sleep")`},
 	{`repeat('x', 1000000000) = ''`, notAllowed, `function "repeat" is not allowed`},
 	{`lpad('x', 1000000000) = ''`, notAllowed, `function "lpad" is not allowed`},
 	{`rpad('x', 1000000000) = ''`, notAllowed, `function "rpad" is not allowed`},
 	{`replace(title, 'a', 'bb') = ''`, notAllowed, `function "replace" is not allowed`},
 	{`generate_series(1, 10) = 1`, notAllowed, `function "generate_series" is not allowed`},
-	{`tasks.title = 'x'`, notAllowed, `a column name cannot be qualified ("tasks.title")`},
-	{`api.tasks.title = 'x'`, notAllowed, `a column name cannot be qualified ("api.tasks.title")`},
+	{`tasks.title = 'x'`, notAllowed, `column names cannot be qualified in a filter ("title")`},
+	{`api.tasks.title = 'x'`, notAllowed, `column names cannot be qualified in a filter ("title")`},
 	{`secret_column = 1`, notAllowed, `column "secret_column" does not exist; the columns are: id, title, description, project, labels, priority, due_date, due_time, is_overdue, is_ready, is_recurring, completed_at, created_at, updated_at`},
 	{`title = $1`, notAllowed, `a filter cannot contain a parameter such as $1`},
 	{`title::regclass IS NOT NULL`, notAllowed, `cannot cast to "regclass"`},
@@ -200,10 +237,122 @@ var rejected = []rejection{
 	{`(SELECT 1) = 1`, notAllowed, `a filter cannot contain a subquery`},
 	{`ROW(1, 2) = ROW(1, 2)`, notAllowed, `a filter cannot contain a row constructor`},
 	{`query_to_xml('select 1', true, true, '') IS NOT NULL`, notAllowed, `function "query_to_xml" is not allowed`},
-	{`title OPERATOR(pg_catalog.=) 'x'`, notAllowed, `operator "pg_catalog.=" cannot be schema-qualified in a filter`},
+	{`title OPERATOR(pg_catalog.=) 'x'`, notAllowed, `a filter cannot use OPERATOR(...); write the operator alone`},
 	{strings.Repeat("true AND ", 223)[:2001], filter.KindTooLarge, `the filter is longer than 2000 bytes`},
 	{strings.Repeat("(", 60) + strings.Repeat("NOT ", 51) + "true" + strings.Repeat(")", 60), filter.KindTooLarge, `the filter is nested more than 50 levels deep`},
 	{`due_date <`, filter.KindSyntax, `syntax error at end of input`},
+
+	// Fix round 1. The review's attacks: functions whose cost was not
+	// linear in a bounded input, with no point at which the statement
+	// timeout could stop them.
+	{`to_char(created_at, to_char(created_at, to_char(created_at, description))) = ''`, notAllowed, `in to_char, the format must be a string constant of at most 64 bytes`},
+	{`btrim(description, left(description, 10000)) = ''`, notAllowed, `in btrim, the characters to trim must be a string constant of at most 16 bytes`},
+	{`(description::text[] || description::text[]) && (upper(description)::text[])`, notAllowed, `each side of && must be labels or a constant array`},
+	{`ARRAY[description, description]::text = ''`, notAllowed, `the elements of ARRAY[...] must be constants`},
+	{`concat(ARRAY[title]) = ''`, notAllowed, `function "concat" is not allowed`},
+	{`title LIKE description`, notAllowed, `the pattern of LIKE must be a string constant of at most 256 bytes`},
+	{`description ~ title`, notAllowed, `the pattern of operator "~" must be a string constant of at most 256 bytes`},
+	{`'x' LIKE ANY (labels)`, notAllowed, `LIKE cannot be used with ANY or ALL in a filter`},
+	{`length('x','UTF8') = 1`, notAllowed, `length takes 1 argument in a filter`},
+	{`CURRENT_TIMESTAMP(99999) > created_at`, notAllowed, `the precision of CURRENT_TIMESTAMP must be from 0 to 6`},
+	{`title OPERATOR(=) 'x'`, notAllowed, `a filter cannot use OPERATOR(...); write the operator alone`},
+	{`description || description || description || description || description = ''`, filter.KindTooLarge, `a filter may refer to description at most 4 times`},
+	{strings.Repeat(`title = 'x' OR `, filter.MaxTitleRefs) + `title = 'x'`, filter.KindTooLarge, `a filter may refer to title at most 8 times`},
+	// to_char's format and the characters to trim.
+	{`to_char(due_date, '` + strings.Repeat("Y", 65) + `') = ''`, notAllowed, `in to_char, the format must be a string constant of at most 64 bytes`},
+	{`to_char(due_date) = ''`, notAllowed, `to_char takes 2 arguments in a filter`},
+	{`to_char(due_date, 'YYYY', 'x') = ''`, notAllowed, `to_char takes 2 arguments in a filter`},
+	{`ltrim(title, title) = ''`, notAllowed, `in ltrim, the characters to trim must be a string constant`},
+	{`rtrim(title, '0123456789abcdefg') = ''`, notAllowed, `in rtrim, the characters to trim must be a string constant of at most 16 bytes`},
+	{`trim(both description FROM title) = ''`, notAllowed, `in TRIM, the characters to trim must be a string constant`},
+	{`trim(leading title FROM description) = ''`, notAllowed, `in TRIM, the characters to trim must be a string constant`},
+	{`trim(title, description) = ''`, notAllowed, `in TRIM, the characters to trim must be a string constant`},
+	{`btrim(title, 'a', 'b') = ''`, notAllowed, `btrim takes 1 or 2 arguments in a filter`},
+	// Arrays built at run time.
+	{`description::text[] IS NULL`, notAllowed, `a filter can cast only a string constant to text[]`},
+	{`labels::text[] = labels`, notAllowed, `a filter can cast only a string constant to text[]`},
+	{`ARRAY[]::text[] = labels`, notAllowed, `a filter can cast only a string constant to text[]`},
+	{`ARRAY[title] IS NULL`, notAllowed, `the elements of ARRAY[...] must be constants`},
+	{`ARRAY[ARRAY['a']] IS NULL`, notAllowed, `the elements of ARRAY[...] must be constants`},
+	{`ARRAY[lower('a')] IS NULL`, notAllowed, `the elements of ARRAY[...] must be constants`},
+	{`ARRAY['{a}'::text[]] IS NULL`, notAllowed, `the elements of ARRAY[...] must be constants`},
+	{`concat(title, 'x') = ''`, notAllowed, `function "concat" is not allowed`},
+	{`labels && labels`, notAllowed, `one side of && must be a constant array`},
+	{`labels @> description::text[]`, notAllowed, `each side of @> must be labels or a constant array`},
+	{`COALESCE(labels, '{}') <@ ARRAY['a']`, notAllowed, `each side of <@ must be labels or a constant array`},
+	{`labels || 'x' = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`ARRAY['a'] || ARRAY['b'] = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`'{a}'::text[] || title = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`COALESCE(labels, labels) || COALESCE(labels, labels) = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`CASE WHEN true THEN labels END || title = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`NULLIF(labels, '{}') || 'x' = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`GREATEST(labels, '{}') || 'x' = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`'x' NOT ILIKE ALL (labels)`, notAllowed, `NOT ILIKE cannot be used with ANY or ALL in a filter`},
+	{`'^x' ~ ANY (labels)`, notAllowed, `operator "~" cannot be used with ANY or ALL in a filter`},
+	{`title = ANY(ARRAY[title])`, notAllowed, `with ANY or ALL, the array must be labels or a constant array`},
+	{`'x' = ANY('{a,b}')`, notAllowed, `with ANY or ALL, the array must be labels or a constant array`},
+	{`'x' = ANY(COALESCE(labels, '{}'))`, notAllowed, `with ANY or ALL, the array must be labels or a constant array`},
+	{`'x' = ANY(description::text[])`, notAllowed, `with ANY or ALL, the array must be labels or a constant array`},
+	{`labels[priority] = 'x'`, notAllowed, `a subscript must be an integer constant in a filter`},
+	{`labels['1'] = 'x'`, notAllowed, `a subscript must be an integer constant in a filter`},
+	{`(ARRAY['a', 'b'])[1] = 'a'`, notAllowed, `a filter can take a subscript only of labels`},
+	{`description[1] = 'x'`, notAllowed, `a filter can take a subscript only of labels`},
+	// Patterns and the text to find.
+	{`title NOT ILIKE lower('A%')`, notAllowed, `the pattern of NOT ILIKE must be a string constant`},
+	{`title ~~ title`, notAllowed, `the pattern of LIKE must be a string constant`},
+	{`title LIKE 'a' || 'b'`, notAllowed, `the pattern of LIKE must be a string constant`},
+	{`title LIKE '` + strings.Repeat("a", 257) + `'`, notAllowed, `the pattern of LIKE must be a string constant of at most 256 bytes`},
+	{`title ~ '` + strings.Repeat("a", 257) + `'`, notAllowed, `the pattern of operator "~" must be a string constant of at most 256 bytes`},
+	{`substring(title FROM title) = ''`, notAllowed, `in SUBSTRING, argument 2 must be an integer constant from -100000 to 100000 or a string constant of at most 256 bytes`},
+	{`substring(title, description) = ''`, notAllowed, `in substring, argument 2 must be an integer constant`},
+	{`substring(title SIMILAR 'a' ESCAPE '#') = ''`, notAllowed, `SUBSTRING(... SIMILAR ...) is not allowed`},
+	{`substring(title FROM 'a' FOR '#') = ''`, notAllowed, `SUBSTRING(... SIMILAR ...) is not allowed`},
+	{`substring(title FROM 1 FOR priority) = ''`, notAllowed, `in SUBSTRING, the count must be an integer constant from -100000 to 100000`},
+	// SUBSTRING(s FOR n), not standard SQL, which the parser writes with
+	// n cast to int4: not a bare integer constant.
+	{`substring(title FOR 2) = 'ab'`, notAllowed, `in SUBSTRING, the count must be an integer constant`},
+	{`substring(title, 200000) = ''`, notAllowed, `in substring, argument 2 must be`},
+	{`position(title IN description) > 0`, notAllowed, `in POSITION, the text to find must be a string constant of at most 256 bytes`},
+	{`strpos(description, title) > 0`, notAllowed, `in strpos, the text to find must be a string constant`},
+	{`strpos(title, '` + strings.Repeat("a", 257) + `') > 0`, notAllowed, `in strpos, the text to find must be a string constant of at most 256 bytes`},
+	{`starts_with(title, description)`, notAllowed, `in starts_with, the prefix must be a string constant`},
+	// The shape of every function's arguments.
+	{`lower(title, title) = 'x'`, notAllowed, `lower takes 1 argument in a filter`},
+	{`now(1) IS NULL`, notAllowed, `now takes no arguments in a filter`},
+	{`abs(1, 2) = 1`, notAllowed, `abs takes 1 argument in a filter`},
+	{`age(due_date, due_date, due_date) IS NULL`, notAllowed, `age takes 1 or 2 arguments in a filter`},
+	{`make_date(2026, 1) IS NULL`, notAllowed, `make_date takes 3 arguments in a filter`},
+	{`make_interval(1, 2, 3, 4, 5, 6, 7, 8) IS NULL`, notAllowed, `make_interval takes 0 to 7 arguments in a filter`},
+	{`make_interval(0, 0, 0, priority) IS NULL`, notAllowed, `in make_interval, the days must be a number constant from -1000000 to 1000000`},
+	{`make_interval(0, 0, 0, 2000000) IS NULL`, notAllowed, `in make_interval, the days must be a number constant`},
+	{`make_interval(0, 0, 0, 0, 0, 0, 1e9) IS NULL`, notAllowed, `in make_interval, the seconds must be a number constant`},
+	{`substr(title, priority) = ''`, notAllowed, `in substr, the start position must be an integer constant from -100000 to 100000`},
+	{`left(title, 200000) = ''`, notAllowed, `in left, the count must be an integer constant from -100000 to 100000`},
+	{`right(title, priority) = ''`, notAllowed, `in right, the count must be an integer constant`},
+	{`date_trunc(title, created_at) IS NULL`, notAllowed, `in date_trunc, the field must be one of century, day, decade`},
+	{`date_trunc('fortnight', created_at) IS NULL`, notAllowed, `in date_trunc, the field must be one of`},
+	{`date_trunc('week', created_at, 'UTC') IS NULL`, notAllowed, `date_trunc takes 2 arguments in a filter; the form with a time zone is not allowed`},
+	{`date_part(title, due_date) = 1`, notAllowed, `in date_part, the field must be one of`},
+	{`extract(fortnight FROM due_date) = 1`, notAllowed, `in EXTRACT, the field must be one of`},
+	{`round(1.5, 1000) = 1`, notAllowed, `in round, the number of decimal places must be an integer constant from -100 to 100`},
+	{`round(1.5, priority) = 1`, notAllowed, `in round, the number of decimal places must be`},
+	{`array_length(labels, 2) = 1`, notAllowed, `in array_length, the dimension must be the number 1`},
+	{`array_length(ARRAY['a'], 1) = 1`, notAllowed, `in array_length, the array must be the column labels`},
+	{`cardinality(ARRAY['a']) = 1`, notAllowed, `in cardinality, the array must be the column labels`},
+	{`array_position(labels, title) = 1`, notAllowed, `in array_position, the value to find must be a string constant`},
+	{`array_position(labels, 'a', 2) = 1`, notAllowed, `array_position takes 2 arguments in a filter`},
+	{`CURRENT_TIME(7) > due_time`, notAllowed, `the precision of CURRENT_TIME must be from 0 to 6`},
+	{`LOCALTIMESTAMP(99) > created_at`, notAllowed, `the precision of LOCALTIMESTAMP must be from 0 to 6`},
+	// OPERATOR(...), in any spelling.
+	{`title operator ( = ) 'x'`, notAllowed, `a filter cannot use OPERATOR(...)`},
+	{`title OPERATOR/**/(=) 'x'`, notAllowed, `a filter cannot use OPERATOR(...)`},
+	{`OPERATOR(-) priority = 1`, notAllowed, `a filter cannot use OPERATOR(...)`},
+	{`'x' OPERATOR(=) ANY(labels)`, notAllowed, `a filter cannot use OPERATOR(...)`},
+	// Constructs whose operand Postgres evaluates more than once.
+	{`priority IN (1, priority)`, notAllowed, `the items of IN (...) cannot refer to columns in a filter`},
+	{`title NOT IN ('a', lower(title))`, notAllowed, `the items of IN (...) cannot refer to columns in a filter`},
+	{`(priority BETWEEN 1 AND 2) BETWEEN false AND true`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN in a filter`},
+	{`(lower(CASE WHEN priority NOT BETWEEN 1 AND 2 THEN 'a' END) BETWEEN 'a' AND 'b')`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN`},
 
 	// Hostile calls a reviewer confirmed succeed as the filter role.
 	{`set_config('role', 'gray_app', true) = 'x'`, notAllowed, `function "set_config"`},
@@ -231,14 +380,14 @@ var rejected = []rejection{
 	{`SET_CONFIG('a','b',true) IS NULL`, notAllowed, `function "set_config"`},
 	{`"set_config"('a','b',true) IS NULL`, notAllowed, `function "set_config"`},
 	{`"SET_CONFIG"('a','b',true) IS NULL`, notAllowed, `function "SET_CONFIG"`},
-	{`"pg_catalog"."set_config"('a','b',true) IS NULL`, notAllowed, `schema-qualified in a filter ("pg_catalog.set_config")`},
+	{`"pg_catalog"."set_config"('a','b',true) IS NULL`, notAllowed, `schema-qualified in a filter ("set_config")`},
 	{`U&"set\005fconfig"('a','b',true) IS NULL`, notAllowed, `function "set_config"`},
 	{`set_config /* x */ ('a','b',true) IS NULL`, notAllowed, `function "set_config"`},
 	{"set_config\n\t('a','b',true) IS NULL", notAllowed, `function "set_config"`},
 	{`pg_catalog /* x */ . set_config('a','b',true) IS NULL`, notAllowed, `schema-qualified`},
 	{`'set_config'::regproc IS NULL`, notAllowed, `cannot cast to "regproc"`},
 	{`'pg_sleep'::regproc::oid > 0`, notAllowed, `cannot cast to "oid"`},
-	{`pg_catalog.int4pl(1,1) = 2`, notAllowed, `schema-qualified in a filter ("pg_catalog.int4pl")`},
+	{`pg_catalog.int4pl(1,1) = 2`, notAllowed, `schema-qualified in a filter ("int4pl")`},
 	{`int4pl(1,1) = 2`, notAllowed, `function "int4pl"`},
 	{`textcat(title, 'x') = 'y'`, notAllowed, `function "textcat"`},
 	{`now = 1`, notAllowed, `column "now" does not exist`},
@@ -247,15 +396,15 @@ var rejected = []rejection{
 	{`"Title" = 'x'`, notAllowed, `column "Title" does not exist`},
 	{`"LOWER"(title) = 'x'`, notAllowed, `function "LOWER"`},
 	{`"trim"(title) = 'x'`, notAllowed, `function "trim"`},
-	{`pg_catalog.lower(title) = 'x'`, notAllowed, `schema-qualified in a filter ("pg_catalog.lower")`},
-	{`pg_catalog.btrim(title) = 'x'`, notAllowed, `schema-qualified in a filter ("pg_catalog.btrim")`},
-	{`pg_catalog.extract('year', due_date) = 1`, notAllowed, `schema-qualified in a filter ("pg_catalog.extract")`},
-	{`gray.current_user_id() IS NULL`, notAllowed, `schema-qualified in a filter ("gray.current_user_id")`},
-	{`TREAT(title AS text) = 'x'`, notAllowed, `schema-qualified in a filter ("pg_catalog.text")`},
+	{`pg_catalog.lower(title) = 'x'`, notAllowed, `schema-qualified in a filter ("lower")`},
+	{`pg_catalog.btrim(title) = 'x'`, notAllowed, `schema-qualified in a filter ("btrim")`},
+	{`pg_catalog.extract('year', due_date) = 1`, notAllowed, `schema-qualified in a filter ("extract")`},
+	{`gray.current_user_id() IS NULL`, notAllowed, `schema-qualified in a filter ("current_user_id")`},
+	{`TREAT(title AS text) = 'x'`, notAllowed, `schema-qualified in a filter ("text")`},
 
 	// Columns: qualified, whole-row, star and system columns.
 	{`tasks IS NULL`, notAllowed, `column "tasks" does not exist`},
-	{`tasks.* IS NULL`, notAllowed, `a filter cannot use "tasks.*"; name a column`},
+	{`tasks.* IS NULL`, notAllowed, `a filter cannot use * in place of a column`},
 	{`(labels).* IS NULL`, notAllowed, `a filter cannot use (...).*`},
 	{`ctid IS NULL`, notAllowed, `column "ctid" does not exist`},
 	{`xmin = 1`, notAllowed, `column "xmin" does not exist`},
@@ -335,10 +484,10 @@ var rejected = []rejection{
 	{`labels::integer[] IS NULL`, notAllowed, `cannot cast to "integer[]"`},
 	{`labels::text[3] = labels`, notAllowed, `cannot cast to "text[3]"`},
 	{`labels::text[][] = labels`, notAllowed, `cannot cast to "text[][]"`},
-	{`title::pg_catalog.text = 'x'`, notAllowed, `cannot cast to "pg_catalog.text"`},
-	{`due_date::pg_catalog.date = CURRENT_DATE`, notAllowed, `cannot cast to "pg_catalog.date"`},
-	{`title::pg_catalog.regclass IS NULL`, notAllowed, `cannot cast to "pg_catalog.regclass"`},
-	{`title::gray.users IS NULL`, notAllowed, `cannot cast to "gray.users"`},
+	{`title::pg_catalog.text = 'x'`, notAllowed, `cannot cast to a schema-qualified type in a filter ("text")`},
+	{`due_date::pg_catalog.date = CURRENT_DATE`, notAllowed, `cannot cast to a schema-qualified type in a filter ("date")`},
+	{`title::pg_catalog.regclass IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter ("regclass")`},
+	{`title::gray.users IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter ("users")`},
 	{`priority::"integer" = 1`, notAllowed, `cannot cast to "integer"`},
 	{`priority::numeric(10,2) = 1`, notAllowed, `cannot cast to "numeric" with a type modifier`},
 	{`created_at::timestamp(0) IS NULL`, notAllowed, `cannot cast to "timestamp" with a type modifier`},
@@ -367,8 +516,8 @@ var rejected = []rejection{
 	{`title ^@ 'a'`, notAllowed, `operator "^@" is not allowed`},
 	{`title <-> 'a' > 0`, notAllowed, `operator "<->" is not allowed`},
 	{`title === 'a'`, notAllowed, `operator "===" is not allowed`},
-	{`OPERATOR(pg_catalog.-) priority = 1`, notAllowed, `operator "pg_catalog.-" cannot be schema-qualified`},
-	{`priority OPERATOR(pg_catalog.+) 1 = 2`, notAllowed, `operator "pg_catalog.+" cannot be schema-qualified`},
+	{`OPERATOR(pg_catalog.-) priority = 1`, notAllowed, `a filter cannot use OPERATOR(...)`},
+	{`priority OPERATOR(pg_catalog.+) 1 = 2`, notAllowed, `a filter cannot use OPERATOR(...)`},
 	{`priority + ANY(ARRAY[1]) = 1`, notAllowed, `operator "+" cannot be used with ANY or ALL in a filter`},
 	{`labels @> ANY(ARRAY[labels])`, notAllowed, `operator "@>" cannot be used with ANY or ALL`},
 	{`title SIMILAR TO 'a%'`, notAllowed, `SIMILAR TO is not allowed in a filter`},
@@ -385,6 +534,25 @@ var rejected = []rejection{
 	{`true; DROP TABLE x`, filter.KindSyntax, `syntax error`},
 	{`true) ORDER BY (1`, filter.KindSyntax, `expected one expression`},
 	{"true\x00", filter.KindSyntax, `NUL`},
+}
+
+// longName is a name of the given number of parts, each a quoted
+// identifier of 40 letters, the first of a's, the second of b's, and so on.
+func longName(parts int) string {
+	names := make([]string, parts)
+	for i := range names {
+		names[i] = `"` + strings.Repeat(string(rune('a'+i%26)), 40) + `"`
+	}
+	return strings.Join(names, ".")
+}
+
+// longNames are filters with a 40-part name at each place a message names
+// what it refuses, so that a message can be shown to quote one part only.
+var longNames = []rejection{
+	{longName(40) + ` = 1`, notAllowed, `column names cannot be qualified in a filter`},
+	{longName(40) + `() IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter`},
+	{`1 OPERATOR(` + longName(39) + `.=) 1`, notAllowed, `a filter cannot use OPERATOR(...)`},
+	{`1::` + longName(40) + ` IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter`},
 }
 
 // requireError checks that err is a *filter.Error of the given kind and
@@ -438,7 +606,6 @@ func TestSQLIsRebuilt(t *testing.T) {
 		"TITLE   =   'x' -- comment":                      `title = 'x'`,
 		`"title" = 'x' /* c */ AND true`:                  `title = 'x' AND true`,
 		`title != 'x'`:                                    `title <> 'x'`,
-		`title OPERATOR(=) 'x'`:                           `title = 'x'`,
 		`CAST(priority AS integer) = 1`:                   `priority::int = 1`,
 		`created_at::timestamp without time zone = now()`: `created_at::timestamp = now()`,
 		`trim(title) = 'x'`:                               `TRIM (BOTH  FROM title) = 'x'`,
@@ -600,39 +767,56 @@ func TestColumns(t *testing.T) {
 	assert.Equal(t, "is_ready AND completed_at IS NULL", filter.DefaultTaskFilter)
 }
 
-// Position is the 1-based character position in the input of the
-// construct refused, or 0.
+// positionCase is an input Parse refuses, with the position its error
+// must give.
+type positionCase struct {
+	input    string
+	position int
+}
+
+// positions are the positions Parse's errors give: the 1-based character
+// position in the input of the construct refused, or of the first thing
+// inside it that has one, or 0.
+var positions = []positionCase{
+	{`due_date <`, 11},
+	{`due_date < < 1`, 12},
+	{`pg_sleep(1) IS NULL`, 1},
+	{`title = 'x' AND pg_sleep(1) IS NULL`, 17},
+	// Multibyte characters before the refused construct: positions count
+	// characters, not bytes.
+	{`'é' = title AND pg_sleep(1) IS NULL`, 17},
+	{`'日本' = title AND pg_sleep(1) IS NULL`, 18},
+	{`'😀' = title AND nope = 1`, 17},
+	{`secret_column = 1`, 1},
+	{`title = 'x' OR secret_column = 1`, 16},
+	{`priority ^ 2 = 4`, 10},
+	{`title::regclass IS NULL`, 8},
+	{`title = 'x' AND CURRENT_USER = 'x'`, 17},
+	{`title = $1`, 9},
+	{`title = 'x' AND EXISTS (SELECT 1)`, 17},
+	{`title = 'x' AND count(*) > 1`, 17},
+	{`title = 'x' AND B'1' = B'1'`, 17},
+	{`title = 'x' AND tasks.title = 'x'`, 17},
+	{`created_at AT TIME ZONE 'UTC' > now()`, 12},
+	// The argument or operand at fault, not the call or operator.
+	{`to_char(due_date, title) = ''`, 19},
+	{`title LIKE description`, 12},
+	{`labels[priority] = 'x'`, 8},
+	{`description || description || description || description || description = ''`, 61},
+	// A subscript has no location of its own, so the first thing inside it
+	// that has one gives the position.
+	{`title = 'x' AND (title).x = 1`, 18},
+	{`(ARRAY['a'])[1] = 'a'`, 2},
+	// The parser gives AT LOCAL's call no location, so its operand gives
+	// the position.
+	{`created_at AT LOCAL > now()`, 1},
+	// Limits on the whole filter have no one position.
+	{strings.Repeat("NOT ", 60) + "true", 0},
+	{strings.Repeat("x", 2001), 0},
+}
+
 func TestErrorPositions(t *testing.T) {
-	for _, tc := range []struct {
-		input    string
-		position int
-	}{
-		{`due_date <`, 11},
-		{`due_date < < 1`, 12},
-		{`pg_sleep(1) IS NULL`, 1},
-		{`title = 'x' AND pg_sleep(1) IS NULL`, 17},
-		// Multibyte characters before the refused construct: positions
-		// count characters, not bytes.
-		{`'é' = title AND pg_sleep(1) IS NULL`, 17},
-		{`'日本' = title AND pg_sleep(1) IS NULL`, 18},
-		{`'😀' = title AND nope = 1`, 17},
-		{`secret_column = 1`, 1},
-		{`title = 'x' OR secret_column = 1`, 16},
-		{`priority ^ 2 = 4`, 10},
-		{`title::regclass IS NULL`, 8},
-		{`title = 'x' AND CURRENT_USER = 'x'`, 17},
-		{`title = $1`, 9},
-		{`title = 'x' AND EXISTS (SELECT 1)`, 17},
-		{`title = 'x' AND count(*) > 1`, 17},
-		{`title = 'x' AND B'1' = B'1'`, 17},
-		{`title = 'x' AND tasks.title = 'x'`, 17},
-		{`created_at AT TIME ZONE 'UTC' > now()`, 12},
-		// No location in the tree: the parser gives AT LOCAL's call none.
-		{`created_at AT LOCAL > now()`, 0},
-		// Limits have no one position.
-		{strings.Repeat("NOT ", 60) + "true", 0},
-		{strings.Repeat("x", 2001), 0},
-	} {
+	for _, tc := range positions {
 		t.Run(tc.input[:min(len(tc.input), 60)], func(t *testing.T) {
 			_, err := filter.Parse(tc.input)
 			require.Error(t, err)
@@ -663,10 +847,34 @@ func TestMessagesDoNotEchoInput(t *testing.T) {
 		assert.NotContains(t, err.Error(), secret)
 		assert.NotContains(t, err.Error(), "confidential")
 	}
-	for _, r := range rejected {
-		_, err := filter.Parse(r.input)
+	// Every refusal in every table is short.
+	var inputs []string
+	for _, r := range slices.Concat(rejected, longNames) {
+		inputs = append(inputs, r.input)
+	}
+	for _, p := range positions {
+		inputs = append(inputs, p.input)
+	}
+	for _, input := range inputs {
+		_, err := filter.Parse(input)
 		require.Error(t, err)
-		assert.LessOrEqual(t, len(err.Error()), 300, "%q gives %q", r.input, err)
+		assert.LessOrEqual(t, len(err.Error()), 300, "%q gives %q", input, err)
+	}
+	// A message about a name of many parts quotes the last part only, and
+	// at most 63 bytes of it.
+	last := strings.Repeat("n", 40) // the 40th part of longName(40)
+	for _, r := range longNames {
+		t.Run(r.message, func(t *testing.T) {
+			_, err := filter.Parse(r.input)
+			fe := requireError(t, err, r.kind)
+			assert.Contains(t, fe.Message, r.message)
+			assert.NotContains(t, fe.Message, strings.Repeat("a", 40), "quotes the first part")
+			assert.NotContains(t, fe.Message, strings.Repeat("b", 40), "quotes the second part")
+			assert.LessOrEqual(t, len(fe.Message), 120)
+			if !strings.Contains(r.input, "OPERATOR") {
+				assert.Contains(t, fe.Message, `"`+last+`"`)
+			}
+		})
 	}
 }
 
@@ -705,6 +913,25 @@ func TestLimits(t *testing.T) {
 		_, err = filter.Parse(in(filter.MaxNodes - 4))
 		fe := requireError(t, err, filter.KindTooLarge)
 		assert.Equal(t, "the filter has more than 500 parts", fe.Message)
+	})
+	t.Run("references to the long text columns", func(t *testing.T) {
+		refs := func(column string, n int) string {
+			return strings.Repeat(column+" = 'x' OR ", n-1) + column + " = 'x'"
+		}
+		for column, limit := range map[string]int{
+			"description": filter.MaxDescriptionRefs,
+			"title":       filter.MaxTitleRefs,
+		} {
+			_, err := filter.Parse(refs(column, limit))
+			require.NoError(t, err, "%d references to %s", limit, column)
+			_, err = filter.Parse(refs(column, limit+1))
+			fe := requireError(t, err, filter.KindTooLarge)
+			assert.Equal(t, fmt.Sprintf("a filter may refer to %s at most %d times", column, limit), fe.Message)
+			assert.NotZero(t, fe.Position)
+		}
+		// Other columns have no limit.
+		_, err := filter.Parse(refs("priority", 30))
+		require.NoError(t, err)
 	})
 	t.Run("rebuilt size", func(t *testing.T) {
 		// Each backslash is doubled in the rebuilt E'' literal, so the
