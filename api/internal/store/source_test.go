@@ -34,6 +34,13 @@ import (
 //     column but never become one.
 //  5. Every listQuery is a package-level variable whose fields are string
 //     literals, constants, or a map literal of string literals.
+//  6. The one exception to rule 3 is the function queryFilter in store's
+//     filterquery.go, which runs a user's filter. Its body must be exactly
+//     return x.Query(ctx, A + p.SQL() + B), where A and B are string
+//     literals or package-level constants and p is its one parameter of
+//     type filter.Expr, which only filter.Parse can make. No other code in
+//     store or ops may call a method named SQL with no arguments, so a
+//     filter's SQL cannot be carried into any other statement.
 //
 // What it does not catch: SQL smuggled through a method value, reflection,
 // another package, or a function that is not named as above. Those would
@@ -88,13 +95,38 @@ var q = listQuery{query: x}`, "rule 5"},
 		{"listQuery map from a variable", "store", `package store
 var x = "a"
 var q = listQuery{sorts: map[string]string{"name": x}}`, "rule 5"},
+		{"filter SQL used elsewhere in store", "store", `package store
+func f(e filter.Expr) { tx.Query(ctx, "SELECT " + e.SQL()) }`, "rule 6"},
+		{"filter SQL used in ops", "ops", `package ops
+func f(e filter.Expr) string { return e.SQL() }`, "rule 6"},
+		{"queryFilter outside filterquery.go", "store", `package store
+func queryFilter(ctx any, tx any, expr filter.Expr) (any, error) { return tx.Query(ctx, a+expr.SQL()+b) }`, "rule 3"},
+	}
+	// The same, in filterquery.go, where queryFilter is held to rule 6.
+	filterCases := []struct{ name, src string }{
+		{"a string parameter", `func queryFilter(ctx any, tx any, s string) (any, error) { return tx.Query(ctx, a+s+b) }`},
+		{"a variable joined in", `func queryFilter(ctx any, tx any, expr filter.Expr) (any, error) { return tx.Query(ctx, a+expr.SQL()+v+b) }`},
+		{"SQL of something else", `func queryFilter(ctx any, tx any, expr filter.Expr) (any, error) { return tx.Query(ctx, a+other.SQL()+b) }`},
+		{"two statements", `func queryFilter(ctx any, tx any, expr filter.Expr) (any, error) { q := a+expr.SQL()+b; return tx.Query(ctx, q) }`},
+		{"arguments too", `func queryFilter(ctx any, tx any, expr filter.Expr, x any) (any, error) { return tx.Query(ctx, a+expr.SQL()+b, x) }`},
+		{"no constant after", `func queryFilter(ctx any, tx any, expr filter.Expr) (any, error) { return tx.Query(ctx, a+expr.SQL()) }`},
+		{"Exec", `func queryFilter(ctx any, tx any, expr filter.Expr) (any, error) { return tx.Exec(ctx, a+expr.SQL()+b) }`},
+		{"another filter.Expr", `func queryFilter(ctx any, tx any, expr, other filter.Expr) (any, error) { return tx.Query(ctx, a+other.SQL()+b) }`},
+	}
+	for _, tc := range filterCases {
+		src := "package store\nconst a, b = \"x\", \"y\"\nvar v = \"z\"\n" + tc.src
+		cases = append(cases, struct{ name, pkg, src, want string }{"queryFilter: " + tc.name, "store", src, "rule 6"})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			name := "x.go"
+			if strings.HasPrefix(tc.name, "queryFilter: ") {
+				name = "filterquery.go"
+			}
 			fset := token.NewFileSet()
-			f, err := parser.ParseFile(fset, "x.go", tc.src, 0)
+			f, err := parser.ParseFile(fset, name, tc.src, 0)
 			require.NoError(t, err)
-			problems := checkSQLSource(map[string]*ast.File{"x.go": f}, tc.pkg)
+			problems := checkSQLSource(map[string]*ast.File{name: f}, tc.pkg)
 			require.NotEmpty(t, problems)
 			assert.Contains(t, strings.Join(problems, "\n"), tc.want)
 		})
@@ -116,6 +148,97 @@ func queryList(ctx any, tx any, q listQuery, p Page) {
 	f, err := parser.ParseFile(fset, "x.go", ok, 0)
 	require.NoError(t, err)
 	assert.Empty(t, checkSQLSource(map[string]*ast.File{"x.go": f}, "store"))
+
+	// And queryFilter's one allowed form, in filterquery.go.
+	okFilter := `package store
+const a, b = "x", "y"
+func queryFilter(ctx context.Context, tx pgx.Tx, expr filter.Expr) (pgx.Rows, error) {
+	return tx.Query(ctx, a+expr.SQL()+b)
+}`
+	f, err = parser.ParseFile(fset, "filterquery.go", okFilter, 0)
+	require.NoError(t, err)
+	assert.Empty(t, checkSQLSource(map[string]*ast.File{"filterquery.go": f}, "store"))
+}
+
+// filterFunc and filterFile name the one function that may join a filter's
+// SQL into a statement (rule 6).
+const (
+	filterFunc = "queryFilter"
+	filterFile = "filterquery.go"
+)
+
+// isFilterFunc reports whether fn, in the file named name, is the one
+// function rule 6 governs.
+func isFilterFunc(name string, fn *ast.FuncDecl, pkg string) bool {
+	return pkg == "store" && fn.Recv == nil && fn.Name.Name == filterFunc && filepath.Base(name) == filterFile
+}
+
+// isSQLCall reports whether e is a call x.SQL() with no arguments, and
+// returns x.
+func isSQLCall(e ast.Expr) (ast.Expr, bool) {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return nil, false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "SQL" {
+		return nil, false
+	}
+	return sel.X, true
+}
+
+// checkQueryFilter applies rule 6 to queryFilter: its body is exactly
+// return x.Query(ctx, A + p.SQL() + B), with A and B literals or constants
+// and p its one filter.Expr parameter.
+func checkQueryFilter(name string, fn *ast.FuncDecl, consts map[string]bool) []string {
+	bad := []string{name + ": rule 6: " + filterFunc + " must be exactly " +
+		"return tx.Query(ctx, CONST + expr.SQL() + CONST), with expr its one filter.Expr parameter"}
+	param := ""
+	exprs := 0
+	for _, field := range fn.Type.Params.List {
+		sel, ok := field.Type.(*ast.SelectorExpr)
+		if ok && isIdent(sel.X, "filter") && sel.Sel.Name == "Expr" {
+			exprs += len(field.Names)
+			if len(field.Names) == 1 {
+				param = field.Names[0].Name
+			}
+		}
+	}
+	if exprs != 1 || param == "" || len(fn.Body.List) != 1 {
+		return bad
+	}
+	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return bad
+	}
+	call, ok := ret.Results[0].(*ast.CallExpr)
+	if !ok || len(call.Args) != 2 {
+		return bad
+	}
+	if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Query" {
+		return bad
+	}
+	// A + p.SQL() + B parses as (A + p.SQL()) + B.
+	outer, ok := call.Args[1].(*ast.BinaryExpr)
+	if !ok || outer.Op != token.ADD {
+		return bad
+	}
+	inner, ok := outer.X.(*ast.BinaryExpr)
+	if !ok || inner.Op != token.ADD {
+		return bad
+	}
+	constant := func(e ast.Expr) bool {
+		if isStringLit(e) {
+			return true
+		}
+		id, ok := e.(*ast.Ident)
+		return ok && consts[id.Name] && !declaredIn(fn, id.Name)
+	}
+	recv, ok := isSQLCall(inner.Y)
+	if !ok || !isIdent(recv, param) || !constant(inner.X) || !constant(outer.Y) {
+		return bad
+	}
+	return nil
 }
 
 func mustAbs(t *testing.T, dir string) string {
@@ -243,12 +366,31 @@ func checkSQLSource(files map[string]*ast.File, pkg string) []string {
 			return true
 		})
 
+		// Rule 6: a filter's SQL is read nowhere but queryFilter.
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && isFilterFunc(name, fn, pkg) {
+				continue
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				if e, ok := n.(ast.Expr); ok {
+					if _, ok := isSQLCall(e); ok {
+						report(name, "rule 6", "calls SQL() outside "+filterFunc+" in "+filterFile)
+					}
+				}
+				return true
+			})
+		}
+
 		if pkg != "store" {
 			continue
 		}
 		for _, d := range f.Decls {
 			fn, ok := d.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
+				continue
+			}
+			if isFilterFunc(name, fn, pkg) {
+				problems = append(problems, checkQueryFilter(name, fn, consts)...)
 				continue
 			}
 			if fn.Name.Name == "queryList" {

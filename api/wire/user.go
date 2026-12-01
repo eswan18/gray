@@ -13,6 +13,8 @@ type User struct {
 	// gets when its request gives none (design section 7.3).
 	NewTaskRepeatMode  string `json:"new_task_repeat_mode"`
 	NewTaskOverdueMode string `json:"new_task_overdue_mode"`
+	// Today is the current date in Timezone, by the database's clock.
+	Today Date `json:"today"`
 }
 
 // UserPatch is PATCH /me: the four settings a user may change, each absent

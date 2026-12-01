@@ -1,0 +1,499 @@
+package ops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/eswan18/gray/api/internal/filter"
+	"github.com/eswan18/gray/api/internal/rules"
+	"github.com/eswan18/gray/api/internal/store"
+	"github.com/eswan18/gray/api/wire"
+)
+
+// defaultPriority is a task's priority when a request gives none, the
+// column's default.
+const defaultPriority = 4
+
+// A task reference is how a request names a task: its id, with or without
+// hyphens, or any prefix of its 32 hex digits at least 4 long, in either
+// case (design: the command-line client). It is resolved among every task
+// the caller can see, deleted ones included, in the same transaction as the
+// operation that uses it.
+
+// taskPrefix is ref as store.ResolveTask takes it: lower case, without
+// hyphens. Anything that is then not 4 to 32 hex digits matches no task.
+func taskPrefix(ref string) string {
+	return strings.ToLower(strings.ReplaceAll(ref, "-", ""))
+}
+
+// resolveTask resolves ref inside tx.
+func resolveTask(ctx context.Context, tx pgx.Tx, ref string) (uuid.UUID, error) {
+	return store.ResolveTask(ctx, tx, taskPrefix(ref))
+}
+
+// maxCandidates is how many tasks an ambiguous reference's error lists.
+const maxCandidates = 10
+
+// ambiguous is the VALIDATION_ERROR for a reference that matches more than
+// one task: on the field task, each candidate's own short id and title, or
+// "(deleted)" for a deleted one, whose title is not shown.
+func ambiguous(e *store.AmbiguousTaskError) *Error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "that reference matches %d tasks; use more of the id:", e.Matches)
+	for _, c := range e.Candidates[:min(len(e.Candidates), maxCandidates)] {
+		title := "(deleted)"
+		if c.Title != nil {
+			title = *c.Title
+		}
+		fmt.Fprintf(&b, "\n%s %s", c.ShortID, title)
+	}
+	if more := e.Matches - min(len(e.Candidates), maxCandidates); more > 0 {
+		fmt.Fprintf(&b, "\nand %d more", more)
+	}
+	return Validation("That reference matches more than one task", map[string][]string{"task": {b.String()}})
+}
+
+// failTask is fail for the task operations: it answers the task-specific
+// errors of the store and of running a filter, then hands anything else to
+// fail.
+func (o *Ops) failTask(ctx context.Context, op string, err error) error {
+	var amb *store.AmbiguousTaskError
+	var run *store.FilterRunError
+	switch {
+	case errors.As(err, &amb):
+		return ambiguous(amb)
+	case errors.Is(err, store.ErrTaskDeleted):
+		return &Error{Code: CodeNotFound, Message: "That task was deleted"}
+	case errors.Is(err, store.ErrLabelNotInProject):
+		return fieldFailure(fieldError{"label_ids", checkFields["task_labels_label_in_project"].message})
+	case errors.Is(err, store.ErrTooManyMatches):
+		return Validation(invalidFilter, map[string][]string{"where": {"This filter matches too many tasks; narrow it"}})
+	case errors.Is(err, store.ErrFilterTimeout):
+		return Validation(invalidFilter, map[string][]string{"where": {"This filter took too long"}})
+	case errors.As(err, &run):
+		// Postgres's own message, which is about the caller's filter; it is
+		// shown to them and never logged.
+		return Validation(invalidFilter, map[string][]string{"where": {run.Message}})
+	case errors.Is(err, errFilterParser):
+		o.logger().ErrorContext(ctx, "ops: the filter parser failed", "op", op)
+		return Unknown()
+	}
+	return o.fail(ctx, op, err)
+}
+
+// listPage checks a list's paging and its sort key with check, and reports
+// every problem together, before any lookup.
+func listPage(lp ListParams, check func(store.Page) error) (store.Page, error) {
+	page, err := lp.page()
+	var unknown *store.UnknownSortError
+	if !errors.As(check(store.Page{Sort: lp.Sort}), &unknown) {
+		return page, err
+	}
+	fields := map[string][]string{"sort": {sortKeysMessage(unknown.Keys)}}
+	msg := "Unknown sort key"
+	var e *Error
+	if errors.As(err, &e) {
+		for k, v := range e.Fields {
+			fields[k] = append(fields[k], v...)
+		}
+		msg = invalid
+	}
+	return store.Page{}, Validation(msg, fields)
+}
+
+// checkText adds a problem to errs when s is not valid UTF-8, which
+// Postgres text cannot hold.
+func checkText(errs fieldErrors, field string, s *string) {
+	if s != nil && !utf8.ValidString(*s) {
+		errs.add(field, field+" must be valid UTF-8")
+	}
+}
+
+// asDate converts a wire date to the form rules computes with.
+func asDate(d *wire.Date) *time.Time {
+	if d == nil {
+		return nil
+	}
+	t := d.Time()
+	return &t
+}
+
+// validateTask checks f as rules.ValidateTaskFields does, adding each
+// problem to errs. When checkBump is set, it also refuses a bump_next task
+// whose rule has no occurrence after its due date: roll-forward could never
+// move it, and would look at it again on every list for ever.
+func validateTask(errs fieldErrors, f store.TaskFields, checkBump bool) {
+	fe := rules.ValidateTaskFields(rules.TaskFields{
+		Title:         f.Title,
+		Description:   f.Description,
+		Priority:      f.Priority,
+		DueDate:       asDate(f.DueDate),
+		HasDueTime:    f.DueTime != nil,
+		ReadyDate:     asDate(f.ReadyDate),
+		ReadyLeadDays: f.ReadyLeadDays,
+		RRule:         f.RRule,
+		RepeatMode:    f.RepeatMode,
+		OverdueMode:   f.OverdueMode,
+	})
+	for field, msgs := range fe {
+		for _, m := range msgs {
+			errs.add(field, m)
+		}
+	}
+	checkText(errs, "title", &f.Title)
+	checkText(errs, "description", f.Description)
+	checkText(errs, "rrule", f.RRule)
+	if !checkBump || len(errs) > 0 || f.OverdueMode != rules.OverdueBumpNext || f.RRule == nil || f.DueDate == nil {
+		return
+	}
+	if _, ok, err := rules.NextOnSchedule(*f.RRule, f.DueDate.Time()); err == nil && !ok {
+		errs.add("rrule", "this rule has no occurrence after the due date, so a bump_next task could never "+
+			"move forward; change the rule or the due date, or use another overdue_mode")
+	}
+}
+
+// newTaskFields applies a new task's defaults to in: priority 4, and the
+// modes from the request or from defRepeat and defOverdue, the user's
+// new-task settings (rules.ResolveModes).
+func newTaskFields(in wire.TaskCreate, defRepeat, defOverdue string) store.TaskFields {
+	priority := defaultPriority
+	if in.Priority != nil {
+		priority = *in.Priority
+	}
+	repeat, overdue := rules.ResolveModes(in.RRule != nil, in.RepeatMode, in.OverdueMode, defRepeat, defOverdue)
+	return store.TaskFields{
+		Title:         rules.NormalizeTitle(in.Title),
+		Description:   in.Description,
+		Priority:      priority,
+		DueDate:       in.DueDate,
+		DueTime:       in.DueTime,
+		ReadyDate:     in.ReadyDate,
+		ReadyLeadDays: in.ReadyLeadDays,
+		RRule:         in.RRule,
+		RepeatMode:    repeat,
+		OverdueMode:   overdue,
+	}
+}
+
+// ResolveTask returns the id of the task ref names: a task id, with or
+// without hyphens, or a prefix of it of 4 to 32 hex digits, in either case.
+// It is resolved among every task the caller can see, deleted ones
+// included. No match, or a reference that is not one, is NOT_FOUND; one
+// deleted match is NOT_FOUND "That task was deleted"; more than one match is
+// a VALIDATION_ERROR on task listing them. Every task operation resolves its
+// reference this way itself, in its own transaction.
+func (o *Ops) ResolveTask(ctx context.Context, userID uuid.UUID, ref string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		var err error
+		id, err = resolveTask(ctx, tx, ref)
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, o.failTask(ctx, "resolve task", err)
+	}
+	return id, nil
+}
+
+// CreateTask makes a task, by the caller (design section 7.3). The title is
+// trimmed and required. ProjectID defaults to the caller's personal
+// project, and must be a live project the caller is a member of, else
+// NOT_FOUND. The modes default from the caller's new-task settings, with
+// stay for a one-off whose default is bump_next. Every field is checked
+// before anything is written, and each problem named by its field. A
+// repeating task needs a due date; a bump_next one needs a rule with an
+// occurrence after it. CompletedAt, for a task created already done, must
+// not be after the database's clock. LabelIDs must be live labels of the
+// task's project, else a VALIDATION_ERROR on label_ids.
+func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCreate) (wire.Task, error) {
+	// Everything but what depends on the user's settings and the clock is
+	// checked before the database is touched. The user's defaults are
+	// always valid modes, and ResolveModes never gives a one-off bump_next
+	// by default, so this finds every problem the check below would, except
+	// those two.
+	errs := fieldErrors{}
+	validateTask(errs, newTaskFields(in, string(rules.RepeatSchedule), rules.OverdueStay), false)
+	if err := errs.err(); err != nil {
+		return wire.Task{}, err
+	}
+	labelIDs := uniqueIDs(in.LabelIDs)
+
+	var t wire.Task
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		me, err := store.GetMe(ctx, tx)
+		if err != nil {
+			return err
+		}
+		f := newTaskFields(in, me.NewTaskRepeatMode, me.NewTaskOverdueMode)
+		errs := fieldErrors{}
+		validateTask(errs, f, true)
+		if in.CompletedAt != nil {
+			now, err := store.Now(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if in.CompletedAt.After(now) {
+				errs.add("completed_at", "completed_at must not be in the future")
+			}
+		}
+		if err := errs.err(); err != nil {
+			return err
+		}
+		projectID := me.PersonalProjectID
+		if in.ProjectID != nil {
+			projectID = *in.ProjectID
+		}
+		id, err := store.CreateTask(ctx, tx, projectID, f, in.CompletedAt)
+		if err != nil {
+			return err
+		}
+		if err := store.AttachLabels(ctx, tx, id, projectID, labelIDs); err != nil {
+			return err
+		}
+		t, err = store.GetTask(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return wire.Task{}, o.failTask(ctx, "create task", err)
+	}
+	return t, nil
+}
+
+// uniqueIDs is ids without repeats, in their first order.
+func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// GetTask returns the live task ref names, in a live project the caller is
+// a member of. The caller's overdue bump_next tasks are rolled forward
+// first, in the same transaction (design section 8.4).
+func (o *Ops) GetTask(ctx context.Context, userID uuid.UUID, ref string) (wire.Task, error) {
+	var t wire.Task
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		id, err := resolveTask(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		me, err := store.GetMe(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := o.roll(ctx, tx, me.Today); err != nil {
+			return err
+		}
+		t, err = store.GetTask(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return wire.Task{}, o.failTask(ctx, "get task", err)
+	}
+	return t, nil
+}
+
+// UpdateTask changes the fields of the task ref names that patch sets: an
+// absent field is left alone, null clears it, and a value sets it. Title,
+// priority and overdue_mode may not be null. The task as it would be after
+// the change is checked as CreateTask checks a new one, so a change that
+// leaves another field wrong names that field. An empty patch changes
+// nothing and returns the task. The project, completion and author are not
+// changed here.
+func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patch wire.TaskPatch) (wire.Task, error) {
+	errs := fieldErrors{}
+	if patch.Title.Set {
+		notNull(errs, "title", patch.Title.Null)
+		patch.Title.Value = rules.NormalizeTitle(patch.Title.Value)
+	}
+	if patch.Priority.Set {
+		notNull(errs, "priority", patch.Priority.Null)
+	}
+	if patch.OverdueMode.Set {
+		notNull(errs, "overdue_mode", patch.OverdueMode.Null)
+	}
+	if err := errs.err(); err != nil {
+		return wire.Task{}, err
+	}
+	empty := patch == wire.TaskPatch{}
+
+	var t wire.Task
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		id, err := resolveTask(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if !empty {
+			cur, err := store.LockTask(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			f := mergeTask(cur, patch)
+			errs := fieldErrors{}
+			validateTask(errs, f, patch.RRule.Set || patch.DueDate.Set || patch.OverdueMode.Set)
+			if err := errs.err(); err != nil {
+				return err
+			}
+			if err := store.UpdateTask(ctx, tx, id, f); err != nil {
+				return err
+			}
+		}
+		t, err = store.GetTask(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return wire.Task{}, o.failTask(ctx, "update task", err)
+	}
+	return t, nil
+}
+
+// mergeTask is cur with patch applied.
+func mergeTask(cur store.TaskFields, p wire.TaskPatch) store.TaskFields {
+	f := cur
+	if p.Title.Set {
+		f.Title = p.Title.Value
+	}
+	if p.Priority.Set {
+		f.Priority = p.Priority.Value
+	}
+	if p.OverdueMode.Set {
+		f.OverdueMode = p.OverdueMode.Value
+	}
+	apply(&f.Description, p.Description)
+	apply(&f.DueDate, p.DueDate)
+	apply(&f.DueTime, p.DueTime)
+	apply(&f.ReadyDate, p.ReadyDate)
+	apply(&f.ReadyLeadDays, p.ReadyLeadDays)
+	apply(&f.RRule, p.RRule)
+	apply(&f.RepeatMode, p.RepeatMode)
+	return f
+}
+
+// apply sets *field from o: nil for null, the value for a value, and
+// unchanged when o is absent.
+func apply[T any](field **T, o wire.Optional[T]) {
+	switch {
+	case !o.Set:
+	case o.Null:
+		*field = nil
+	default:
+		v := o.Value
+		*field = &v
+	}
+}
+
+// DeleteTask soft-deletes the task ref names, and nothing else: its labels,
+// comments and history stay, and are not found while it is deleted.
+func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) error {
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		id, err := resolveTask(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		return store.DeleteTask(ctx, tx, id)
+	})
+	if err != nil {
+		return o.failTask(ctx, "delete task", err)
+	}
+	return nil
+}
+
+// ListTasks lists the caller's tasks that a filter matches (design sections
+// 7.3 and 9). The filter is p.Where, or the saved filter p.FilterID, or,
+// when neither is given or Where is empty or white space, the default
+// filter, "is_ready AND completed_at IS NULL". Giving both is a
+// VALIDATION_ERROR. Every filter, a saved one again, is checked by
+// filter.Parse, and only what it rebuilds is run. p.ProjectID, when given,
+// must be a live project the caller is a member of, and keeps only its
+// tasks; the sort, limit and offset apply after it.
+//
+// Sort keys are due_date (the displayed due date), priority, created_at,
+// updated_at, title and completed_at, with undated tasks last in either
+// order; the default is displayed due date, priority, then creation, all
+// ascending. The id breaks ties.
+//
+// The caller's overdue bump_next tasks are rolled forward first, in the same
+// transaction. Filters take turns: one at a time per user, four at a time
+// in all; a list that does not get its turn within two seconds is a
+// VALIDATION_ERROR on where saying the server is busy.
+func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error) {
+	page, err := listPage(ListParams(p.ListParams), store.CheckTaskSort)
+	if err != nil {
+		return nil, err
+	}
+	where := ""
+	if p.Where != nil {
+		where = *p.Where
+	}
+	blank := strings.TrimSpace(where) == ""
+	if !blank && p.FilterID != nil {
+		msg := "give where or filter_id, not both"
+		return nil, Validation(invalid, map[string][]string{"where": {msg}, "filter_id": {msg}})
+	}
+	var expr filter.Expr
+	if p.FilterID == nil {
+		text := filter.DefaultTaskFilter
+		if !blank {
+			text = where
+		}
+		if expr, err = parseWhere(text); err != nil {
+			return nil, o.failTask(ctx, "list tasks", err)
+		}
+	}
+
+	release, err := o.limiter().acquire(ctx, userID)
+	if errors.Is(err, errFilterBusy) {
+		msg := "The server is busy running other filters; try again in a moment"
+		return nil, Validation(msg, map[string][]string{"where": {msg}})
+	}
+	if err != nil {
+		return nil, o.fail(ctx, "list tasks", err)
+	}
+	defer release()
+
+	var list []wire.Task
+	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		me, err := store.GetMe(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := o.roll(ctx, tx, me.Today); err != nil {
+			return err
+		}
+		if p.FilterID != nil {
+			saved, err := store.GetFilter(ctx, tx, *p.FilterID)
+			if err != nil {
+				return err
+			}
+			if expr, err = parseSaved(saved); err != nil {
+				return err
+			}
+		}
+		if p.ProjectID != nil {
+			if err := store.CheckProject(ctx, tx, *p.ProjectID); err != nil {
+				return err
+			}
+		}
+		ids, err := o.filterRun()(ctx, tx, expr, me.Timezone)
+		if err != nil {
+			return err
+		}
+		list, err = store.ListTasks(ctx, tx, ids, p.ProjectID, page)
+		return err
+	})
+	if err != nil {
+		return nil, o.failTask(ctx, "list tasks", err)
+	}
+	return list, nil
+}

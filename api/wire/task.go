@@ -8,11 +8,15 @@ import (
 )
 
 // Task is a task as the API shows it: every column of gray.tasks_computed
-// except today (design section 7.3). The operations that read and write
-// tasks, and TaskPatch, belong to a later task of the plan; this is the shape
-// they produce.
+// except today (design section 7.3), and ShortID.
 type Task struct {
-	ID             uuid.UUID  `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// ShortID is the shortest prefix of the task's id, written as 32
+	// lower-case hex digits without hyphens, that is at least 4 digits long
+	// and that no other task the caller can see shares, deleted tasks
+	// included. An operation that takes a task accepts it, or any longer
+	// prefix of the id, in place of the id. It can grow as tasks are added.
+	ShortID        string     `json:"short_id"`
 	ProjectID      uuid.UUID  `json:"project_id"`
 	ProjectName    string     `json:"project_name"`
 	Title          string     `json:"title"`
@@ -58,20 +62,51 @@ func (t Task) MarshalJSON() ([]byte, error) {
 
 // TaskCreate is POST /tasks. Title is required. A field left out takes its
 // default (design section 7.3): ProjectID the caller's personal project, and
-// the modes the caller's new-task settings.
+// the modes the caller's new-task settings. LabelIDs are labels of the
+// task's project to put on it; an id given twice counts once.
 type TaskCreate struct {
-	Title         string     `json:"title"`
-	ProjectID     *uuid.UUID `json:"project_id"`
-	Description   *string    `json:"description"`
-	Priority      *int       `json:"priority"`
-	DueDate       *Date      `json:"due_date"`
-	DueTime       *TimeOfDay `json:"due_time"`
-	ReadyDate     *Date      `json:"ready_date"`
-	ReadyLeadDays *int       `json:"ready_lead_days"`
-	RRule         *string    `json:"rrule"`
-	RepeatMode    *string    `json:"repeat_mode"`
-	OverdueMode   *string    `json:"overdue_mode"`
-	CompletedAt   *time.Time `json:"completed_at"`
+	Title         string      `json:"title"`
+	ProjectID     *uuid.UUID  `json:"project_id"`
+	Description   *string     `json:"description"`
+	Priority      *int        `json:"priority"`
+	DueDate       *Date       `json:"due_date"`
+	DueTime       *TimeOfDay  `json:"due_time"`
+	ReadyDate     *Date       `json:"ready_date"`
+	ReadyLeadDays *int        `json:"ready_lead_days"`
+	RRule         *string     `json:"rrule"`
+	RepeatMode    *string     `json:"repeat_mode"`
+	OverdueMode   *string     `json:"overdue_mode"`
+	CompletedAt   *time.Time  `json:"completed_at"`
+	LabelIDs      []uuid.UUID `json:"label_ids"`
+}
+
+// TaskPatch is PATCH /tasks/{id}: each field absent (unchanged), null
+// (cleared) or a value. Title, Priority and OverdueMode may not be null. A
+// task's project, completion, author, parent, assignee and position are not
+// changed here.
+type TaskPatch struct {
+	Title         Optional[string]    `json:"title,omitzero"`
+	Description   Optional[string]    `json:"description,omitzero"`
+	Priority      Optional[int]       `json:"priority,omitzero"`
+	DueDate       Optional[Date]      `json:"due_date,omitzero"`
+	DueTime       Optional[TimeOfDay] `json:"due_time,omitzero"`
+	ReadyDate     Optional[Date]      `json:"ready_date,omitzero"`
+	ReadyLeadDays Optional[int]       `json:"ready_lead_days,omitzero"`
+	RRule         Optional[string]    `json:"rrule,omitzero"`
+	RepeatMode    Optional[string]    `json:"repeat_mode,omitzero"`
+	OverdueMode   Optional[string]    `json:"overdue_mode,omitzero"`
+}
+
+// TaskListParams is GET /tasks: a list's paging and order, and which tasks
+// (design sections 7.3 and 9). Where is a filter expression and FilterID a
+// saved filter; at most one may be given. With neither, or with a Where that
+// is empty or only white space, the list is the default filter's.
+// ProjectID, when given, keeps only that project's tasks.
+type TaskListParams struct {
+	ListParams
+	Where     *string    `json:"where"`
+	FilterID  *uuid.UUID `json:"filter_id"`
+	ProjectID *uuid.UUID `json:"project_id"`
 }
 
 // CompleteRequest is POST /tasks/{id}/complete and /skip. OccurrenceDate,

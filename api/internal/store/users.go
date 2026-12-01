@@ -12,7 +12,10 @@ import (
 // shows; the queries name it by gray.current_user_id() as well, to say which
 // row they mean. A soft-deleted user is not found.
 
-const userColumns = `id, display_name, timezone, personal_project_id, new_task_repeat_mode, new_task_overdue_mode`
+// today is the current date in the user's time zone, the same expression
+// gray.tasks_computed uses, so Go and the views never disagree about it.
+const userColumns = `id, display_name, timezone, personal_project_id, new_task_repeat_mode, new_task_overdue_mode,
+    (now() AT TIME ZONE timezone)::date AS today`
 
 const getMeSQL = `SELECT ` + userColumns + `
 FROM gray.users
@@ -41,7 +44,7 @@ const (
 
 func scanUser(row pgx.Row, u *wire.User) error {
 	return row.Scan(&u.ID, &u.DisplayName, &u.Timezone, &u.PersonalProjectID,
-		&u.NewTaskRepeatMode, &u.NewTaskOverdueMode)
+		&u.NewTaskRepeatMode, &u.NewTaskOverdueMode, &u.Today)
 }
 
 // GetMe reads the current user's settings.

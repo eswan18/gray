@@ -40,10 +40,11 @@ func TestResponsesHaveEveryMember(t *testing.T) {
 		v    any
 		want string
 	}{
-		{"user", wire.User{ID: id1, Timezone: "UTC", PersonalProjectID: id2, NewTaskRepeatMode: "schedule", NewTaskOverdueMode: "stay"},
+		{"user", wire.User{ID: id1, Timezone: "UTC", PersonalProjectID: id2, NewTaskRepeatMode: "schedule", NewTaskOverdueMode: "stay",
+			Today: mustDate(t, 2026, 12, 1)},
 			`{"id":"11111111-1111-4111-8111-111111111111","display_name":null,"timezone":"UTC",
 			  "personal_project_id":"22222222-2222-4222-8222-222222222222",
-			  "new_task_repeat_mode":"schedule","new_task_overdue_mode":"stay"}`},
+			  "new_task_repeat_mode":"schedule","new_task_overdue_mode":"stay","today":"2026-12-01"}`},
 		{"project", wire.Project{ID: id1, Name: "P", IsPersonal: true, CreatedAt: ts, UpdatedAt: ts},
 			`{"id":"11111111-1111-4111-8111-111111111111","name":"P","is_personal":true,
 			  "created_at":"2026-12-01T09:30:00.123Z","updated_at":"2026-12-01T09:30:00.123Z"}`},
@@ -85,11 +86,11 @@ func TestTaskEncodesEmptyListsAndEveryMember(t *testing.T) {
 		"id", "project_id", "project_name", "title", "description", "priority", "due_date", "display_due_date",
 		"due_time", "ready_date", "ready_lead_days", "rrule", "repeat_mode", "overdue_mode", "completed_at",
 		"labels", "label_ids", "is_overdue", "is_ready", "is_recurring", "is_expired", "parent_task_id",
-		"assignee_id", "position", "created_by", "created_at", "updated_at",
+		"assignee_id", "position", "created_by", "created_at", "updated_at", "short_id",
 	} {
 		assert.Contains(t, m, k)
 	}
-	assert.Len(t, m, 27)
+	assert.Len(t, m, 28)
 	assert.NotContains(t, m, "today")
 	assert.Equal(t, "null", string(m["due_date"]))
 

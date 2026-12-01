@@ -1,0 +1,92 @@
+package ops
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/eswan18/gray/api/internal/rules"
+	"github.com/eswan18/gray/api/internal/store"
+	"github.com/eswan18/gray/api/wire"
+)
+
+// Limits on one roll-forward, so that one request cannot do unbounded work:
+// it moves at most rollMax tasks, and looks at most at rollLookMax, a page
+// of rollPage at a time. A task it looks at and cannot move, because its
+// rule has no occurrence left, counts against rollLookMax but not rollMax,
+// so such tasks cannot stop the others from moving unless there are more
+// than rollLookMax - rollMax of them. What is left moves on the next call.
+const (
+	rollMax     = 200
+	rollLookMax = 1000
+	rollPage    = 200
+)
+
+// RollOverdue rolls the caller's overdue bump_next tasks forward (design
+// section 8.4) and returns how many it moved: each incomplete, live task in
+// a live project whose due date is before the caller's today moves to the
+// first occurrence of its rule on or after today, with one skipped event
+// for the occurrence it was due on. A task whose rule has no such
+// occurrence, or which another transaction holds, is left as it is. It is
+// safe to run concurrently and repeatedly. ListTasks and GetTask do the same
+// first, in their own transactions.
+func (o *Ops) RollOverdue(ctx context.Context, userID uuid.UUID) (int, error) {
+	var n int
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		me, err := store.GetMe(ctx, tx)
+		if err != nil {
+			return err
+		}
+		n, err = o.roll(ctx, tx, me.Today)
+		return err
+	})
+	if err != nil {
+		return 0, o.fail(ctx, "roll overdue", err)
+	}
+	return n, nil
+}
+
+// roll is RollOverdue inside tx, with today the caller's today as the
+// database gives it. A task whose rule cannot be read is skipped, not an
+// error, so that one bad row cannot stop a list.
+func (o *Ops) roll(ctx context.Context, tx pgx.Tx, today wire.Date) (int, error) {
+	rolled, looked := 0, 0
+	var after *store.OverdueTask
+	for rolled < rollMax && looked < rollLookMax {
+		page, err := store.OverdueToRoll(ctx, tx, today, after, min(rollPage, rollLookMax-looked))
+		if err != nil {
+			return rolled, err
+		}
+		looked += len(page)
+		var moves []store.Move
+		for _, t := range page {
+			if rolled+len(moves) >= rollMax {
+				break
+			}
+			next, ok, err := rules.FirstOnOrAfter(t.RRule, t.DueDate.Time(), today.Time())
+			if err != nil {
+				o.logger().DebugContext(ctx, "ops: an overdue task's rule cannot be read", "task_id", t.ID)
+				continue
+			}
+			if !ok || !next.After(t.DueDate.Time()) {
+				continue
+			}
+			to, err := wire.NewDate(next.Date())
+			if err != nil {
+				continue
+			}
+			moves = append(moves, store.Move{TaskID: t.ID, From: t.DueDate, To: to})
+		}
+		n, err := store.RollForward(ctx, tx, moves)
+		if err != nil {
+			return rolled, err
+		}
+		rolled += n
+		if len(page) < rollPage {
+			break
+		}
+		after = &page[len(page)-1]
+	}
+	return rolled, nil
+}

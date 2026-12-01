@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -33,12 +34,20 @@ type Ops struct {
 	now func() time.Time
 	// log is where database failures are logged; nil means slog's default.
 	log *slog.Logger
+	// filters bounds how many filters run at once (limiter.go); nil means
+	// one with the default limits, made on first use.
+	filters     *filterLimiter
+	filtersOnce sync.Once
+	// runFilter runs a parsed filter inside a transaction; nil means
+	// store.TaskIDsMatching. It is a field so that tests can count or slow
+	// filter runs.
+	runFilter filterRunner
 }
 
 // New returns the operations on pool, with the real clock and slog's
 // default logger.
 func New(pool *db.Pool) *Ops {
-	return &Ops{pool: pool, now: time.Now}
+	return &Ops{pool: pool, now: time.Now, filters: newFilterLimiter(maxFiltersPerUser, maxFiltersTotal, filterWait)}
 }
 
 // The limits of a list (design section 7.1).
