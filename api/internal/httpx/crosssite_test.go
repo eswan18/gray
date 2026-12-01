@@ -114,6 +114,38 @@ func TestCrossSite(t *testing.T) {
 	}
 }
 
+// HasAuthorization is the test CrossSite exempts by: the first
+// Authorization header value, trimmed, is not empty.
+func TestHasAuthorization(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		values []string
+		want   bool
+	}{
+		{"none", nil, false},
+		{"bearer", []string{"Bearer t"}, true},
+		{"any scheme", []string{"Basic x"}, true},
+		{"empty", []string{""}, false},
+		{"white space", []string{" \t "}, false},
+		{"first empty, second set", []string{"", "Bearer t"}, false},
+		{"first set, second empty", []string{"Bearer t", ""}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", nil)
+			if c.values != nil {
+				r.Header["Authorization"] = c.values
+			}
+			assert.Equal(t, c.want, httpx.HasAuthorization(r))
+			// CrossSite exempts exactly the requests HasAuthorization accepts.
+			h := http.Header{"Content-Type": {"application/json"}}
+			if c.values != nil {
+				h["Authorization"] = c.values
+			}
+			assert.Equal(t, c.want, passes(t, appBaseURL, http.MethodPost, h))
+		})
+	}
+}
+
 func TestCrossSiteComparesPortsAndLocalhost(t *testing.T) {
 	const local = "http://localhost:3000"
 	json := "application/json"

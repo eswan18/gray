@@ -144,6 +144,30 @@ func TestWriteJSONOfAnUnencodableValue(t *testing.T) {
 	assert.Contains(t, logs.String(), "encode")
 }
 
+func TestWriteJSONFor(t *testing.T) {
+	rec := httptest.NewRecorder()
+	httpx.WriteJSONFor(rec, httptest.NewRequest(http.MethodGet, "/", nil), http.StatusOK, []int{1})
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "[1]\n", rec.Body.String())
+}
+
+// WriteJSONFor's failure log carries the request's id, method and path.
+func TestWriteJSONForLogsTheRequestID(t *testing.T) {
+	logs := captureLogs(t)
+	var id string
+	h := httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id = httpx.RequestIDFrom(r.Context())
+		httpx.WriteJSONFor(w, r, http.StatusOK, map[string]any{"f": func() {}})
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil))
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.NotEmpty(t, id)
+	assert.Contains(t, logs.String(), `"request_id":"`+id+`"`)
+	assert.Contains(t, logs.String(), `"path":"/api/v1/tasks"`)
+}
+
 func TestNoContent(t *testing.T) {
 	rec := httptest.NewRecorder()
 	httpx.NoContent(rec)

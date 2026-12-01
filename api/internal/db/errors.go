@@ -23,7 +23,7 @@ const (
 	// task_labels_label_in_project does. Constraint names it.
 	Check
 	// RLSRefusal is SQLSTATE 42501 raised by a policy's WITH CHECK: "new row
-	// violates row-level security policy". The row is one the caller may
+	// violates row-level security policy" (see AsViolation). The row is one the caller may
 	// not write, which the API answers as not found. A policy that hides a
 	// row from UPDATE is not this: that UPDATE affects no rows.
 	RLSRefusal
@@ -76,21 +76,31 @@ type Violation struct {
 	Message    string
 }
 
+// rlsRefusalRoutine is the Postgres function that raises a policy's WITH
+// CHECK failure (in execMain.c), on INSERT, on UPDATE and on INSERT ... ON
+// CONFLICT DO UPDATE. A missing privilege comes from aclcheck_error, and a
+// PL/pgSQL function's own RAISE from exec_stmt_raise. TestAsViolationOnTheRealSchema
+// checks all three against Postgres.
+const rlsRefusalRoutine = "ExecWithCheckOptions"
+
 // rlsRefusalPrefix starts every message Postgres gives a policy's WITH
-// CHECK failure: on INSERT, on UPDATE, and on INSERT ... ON CONFLICT DO
-// UPDATE, with or without the policy's name.
+// CHECK failure, with or without the policy's name, in English.
 const rlsRefusalPrefix = "new row violates row-level security policy"
 
 // AsViolation classifies err, which may be wrapped, by its SQLSTATE. It
 // reports false for nil and for any error that did not come from Postgres.
 //
 // SQLSTATE 42501 has two meanings that Postgres does not tell apart by
-// code. This is the one place the server reads an error's message: a
-// message starting "new row violates row-level security policy" is a
-// RLSRefusal, and any other 42501 is PermissionDenied. The comparison
-// assumes Postgres reports in English, as Neon and the tests do; under
-// another lc_messages a refusal would read as PermissionDenied, a 500,
-// which reveals nothing.
+// code: a policy's refusal (RLSRefusal) and anything else, a missing
+// privilege or a function's own refusal (PermissionDenied). They are told
+// apart by the error's routine, the name of the Postgres function that
+// raised it, which does not depend on the server's language:
+// ExecWithCheckOptions is a policy's refusal, and any other routine is not.
+// Only when an error names no routine is its message read, the one place the
+// server reads one: a message starting "new row violates row-level security
+// policy" is then a refusal. That fallback assumes English messages, as
+// Neon and the tests give; otherwise a refusal reads as PermissionDenied, a
+// 500, which reveals nothing.
 func AsViolation(err error) (Violation, bool) {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {
@@ -109,9 +119,14 @@ func AsViolation(err error) (Violation, bool) {
 	case "23514":
 		v.Kind = Check
 	case "42501":
-		if strings.HasPrefix(pgErr.Message, rlsRefusalPrefix) {
+		switch {
+		case pgErr.Routine == rlsRefusalRoutine:
 			v.Kind = RLSRefusal
-		} else {
+		case pgErr.Routine != "":
+			v.Kind = PermissionDenied
+		case strings.HasPrefix(pgErr.Message, rlsRefusalPrefix):
+			v.Kind = RLSRefusal
+		default:
 			v.Kind = PermissionDenied
 		}
 	case "22023":

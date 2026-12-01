@@ -2,12 +2,15 @@ package httpx
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -15,6 +18,12 @@ import (
 
 // MaxBodyBytes is the largest request body DecodeJSON accepts: 1 MiB.
 const MaxBodyBytes = 1 << 20
+
+// MaxDepth is the deepest nesting DecodeJSON accepts: at most this many
+// objects and arrays open at once, the body's own object included. No
+// request of this API comes near it, and without a cap a 1 MiB body of
+// nothing but nesting costs tens of megabytes to walk.
+const MaxDepth = 32
 
 // msgInvalidBody is the message of every body DecodeJSON refuses, whatever
 // is wrong with it.
@@ -29,37 +38,51 @@ func invalidBody() *Error { return Validation(msgInvalidBody, nil) }
 // encoding/json accepts more than the API does: it takes the last of two
 // members with one name, matches a member to a field ignoring case, and
 // quietly replaces invalid UTF-8 and lone UTF-16 surrogates with U+FFFD. So,
-// before decoding, the body is refused if, anywhere in it, at any depth:
+// before decoding, the body is walked token by token alongside dst's type,
+// and refused if, anywhere in it:
 //
 //   - it is not valid UTF-8;
-//   - an object has two members whose names are equal, or equal ignoring
-//     case as encoding/json compares them ("title" and "Title");
-//   - a string escapes a lone surrogate (\ud800), or NUL (\u0000), which
-//     Postgres text cannot hold.
+//   - it nests deeper than MaxDepth;
+//   - an object has two members with the same name. Where the object is
+//     decoded into a struct, or into nothing (a member dst does not have, or
+//     a type that decodes itself), names are compared ignoring case, as
+//     encoding/json compares them, so "title" and "Title" collide. Where it
+//     is decoded into a map or an interface (any), its names are data and
+//     are compared exactly, so "k" and "K" may both appear;
+//   - a member of an object decoded into a struct matches one of the
+//     struct's fields only ignoring case: "TITLE" for the field named
+//     "title". The struct's fields are its members as encoding/json sees
+//     them: the json tag's name or else the Go name, json:"-" left out, and
+//     an untagged embedded struct's fields promoted;
+//   - a string holds a backslash-u escape of NUL, which Postgres text cannot
+//     hold, or of a surrogate that is not a high one followed at once by a
+//     low one.
 //
-// Refused too: an empty body, a body over the cap, one that is not a JSON
-// object (null and arrays included), anything after the object, and a member
-// whose value has the wrong JSON type for its field. Each is a 400
-// VALIDATION_ERROR "Invalid request body", as an *Error. The body is read
-// from the request once and checked in memory.
+// A type that decodes itself, implementing json.Unmarshaler or
+// encoding.TextUnmarshaler (time.Time, uuid.UUID, or a later generic wrapper
+// such as an Optional[T]), is opaque: DecodeJSON cannot know what fields it
+// has, so no name inside its value is checked against fields, and the
+// objects inside it are held only to the ignoring-case uniqueness rule.
+//
+// Refused too: an empty body, one over the cap or not matching its declared
+// length, one that is not a JSON object (null and arrays included), anything
+// after the object, and a member whose value has the wrong JSON type for its
+// field. Each is a 400 VALIDATION_ERROR "Invalid request body", as an
+// *Error. The body is read from the request once, into one buffer when its
+// length is declared, and checked in memory.
 //
 // A dst that is not a non-nil pointer is the server's bug; that error is not
 // an *Error, so WriteError answers it 500.
 func DecodeJSON(r *http.Request, dst any) error {
-	if v := reflect.ValueOf(dst); v.Kind() != reflect.Pointer || v.IsNil() {
+	v := reflect.ValueOf(dst)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return fmt.Errorf("httpx: DecodeJSON needs a non-nil pointer, not %T", dst)
 	}
-	if r.Body == nil {
+	body, ok := readBody(r)
+	if !ok || !utf8.Valid(body) {
 		return invalidBody()
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBodyBytes+1))
-	if err != nil || len(body) > MaxBodyBytes {
-		return invalidBody()
-	}
-	if !utf8.Valid(body) {
-		return invalidBody()
-	}
-	if err := checkObject(body); err != nil {
+	if err := checkObject(body, v.Type()); err != nil {
 		return invalidBody()
 	}
 	if err := checkEscapes(body); err != nil {
@@ -71,11 +94,105 @@ func DecodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
+// readBody reads at most MaxBodyBytes of r's body. A declared length over
+// the cap is refused unread, and a declared length is read into one buffer
+// of exactly that size and must match the body.
+func readBody(r *http.Request) ([]byte, bool) {
+	if r.Body == nil || r.ContentLength > MaxBodyBytes {
+		return nil, false
+	}
+	limited := io.LimitReader(r.Body, MaxBodyBytes+1)
+	if r.ContentLength < 0 {
+		body, err := io.ReadAll(limited)
+		return body, err == nil && len(body) <= MaxBodyBytes
+	}
+	body := make([]byte, r.ContentLength)
+	if _, err := io.ReadFull(limited, body); err != nil {
+		return nil, false
+	}
+	var extra [1]byte
+	if n, _ := limited.Read(extra[:]); n != 0 {
+		return nil, false
+	}
+	return body, true
+}
+
+// frame is one object or array open in checkObject's walk, with what its
+// destination type says about it.
+type frame struct {
+	object   bool
+	wantName bool // in an object: the next token is a member name or '}'
+	// exact is set when the object's names are data (a map or an
+	// interface), compared as they are rather than folded.
+	exact bool
+	names map[string]struct{} // in an object: the names so far, folded unless exact
+	// fields are the members of the struct the object decodes into, or nil.
+	fields *structFields
+	// elem is what an array's elements, a map's values or an interface's
+	// insides decode into; nil means nothing known.
+	elem reflect.Type
+	// next is, in an object, what the member being read decodes into.
+	next reflect.Type
+}
+
+func newFrame(object bool, t reflect.Type) *frame {
+	f := &frame{object: object, wantName: object}
+	if object {
+		f.names = map[string]struct{}{}
+	}
+	t = decodedAs(t)
+	if t == nil {
+		return f
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		if object {
+			f.fields = fieldsOf(t)
+		}
+	case reflect.Map:
+		if object {
+			f.exact, f.elem = true, t.Elem()
+		}
+	case reflect.Interface:
+		f.exact, f.elem = object, t
+	case reflect.Slice, reflect.Array:
+		if !object {
+			f.elem = t.Elem()
+		}
+	}
+	return f
+}
+
+// member records the name of a member of f, an object, and works out what
+// its value decodes into.
+func (f *frame) member(name string) error {
+	key := name
+	if !f.exact {
+		key = foldName(name)
+	}
+	if _, dup := f.names[key]; dup {
+		return fmt.Errorf("two members are named %q", name)
+	}
+	f.names[key] = struct{}{}
+	f.wantName = false
+	f.next = f.elem
+	if f.fields != nil {
+		f.next = nil
+		if t, ok := f.fields.exact[name]; ok {
+			f.next = t
+		} else if field, ok := f.fields.folded[foldName(name)]; ok {
+			return fmt.Errorf("member %q matches the field %q only ignoring case", name, field)
+		}
+	}
+	return nil
+}
+
 // checkObject checks that body is exactly one JSON object, with nothing
-// after it, in which no object at any depth has two member names that are
-// equal ignoring case. It walks the tokens with an explicit stack, so depth
-// costs no Go stack; encoding/json's own limit on nesting still applies.
-func checkObject(body []byte) error {
+// after it, and holds to the rules DecodeJSON lists for names and depth,
+// with t the type the body decodes into. It walks the tokens with an
+// explicit stack of at most MaxDepth frames, so it stops early on deep
+// input and nesting costs no Go stack.
+func checkObject(body []byte, t reflect.Type) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	// Numbers stay text: the walk must not refuse one that is too large for
 	// a float64 in a member dst does not have.
@@ -88,14 +205,7 @@ func checkObject(body []byte) error {
 	if tok != json.Delim('{') {
 		return errors.New("the body is not a JSON object")
 	}
-
-	type frame struct {
-		object   bool
-		wantName bool            // in an object, the next token is a name or '}'
-		names    map[string]bool // in an object, the folded names so far
-	}
-	newObject := func() *frame { return &frame{object: true, wantName: true, names: map[string]bool{}} }
-	stack := []*frame{newObject()}
+	stack := []*frame{newFrame(true, t)}
 	pop := func() {
 		stack = stack[:len(stack)-1]
 		if n := len(stack); n > 0 && stack[n-1].object {
@@ -118,20 +228,22 @@ func checkObject(body []byte) error {
 			if !ok {
 				return errors.New("an object member's name is not a string")
 			}
-			folded := foldName(name)
-			if top.names[folded] {
-				return fmt.Errorf("two members are named %q ignoring case", name)
+			if err := top.member(name); err != nil {
+				return err
 			}
-			top.names[folded] = true
-			top.wantName = false
 			continue
 		}
 		// A value: an array's element or a member's.
+		into := top.elem
+		if top.object {
+			into = top.next
+		}
 		switch tok {
-		case json.Delim('{'):
-			stack = append(stack, newObject())
-		case json.Delim('['):
-			stack = append(stack, &frame{})
+		case json.Delim('{'), json.Delim('['):
+			if len(stack) >= MaxDepth {
+				return fmt.Errorf("the body nests deeper than %d", MaxDepth)
+			}
+			stack = append(stack, newFrame(tok == json.Delim('{'), into))
 		case json.Delim(']'):
 			pop()
 		default:
@@ -144,6 +256,108 @@ func checkObject(body []byte) error {
 		return errors.New("there is data after the JSON object")
 	}
 	return nil
+}
+
+var (
+	unmarshalerType     = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// decodedAs is the type whose shape decides how encoding/json reads a value
+// destined for t: t without its pointers. It is nil for nil and for a type
+// that decodes itself, a json.Unmarshaler or encoding.TextUnmarshaler,
+// through a pointer or not, whose insides are its own affair.
+func decodedAs(t reflect.Type) reflect.Type {
+	for t != nil {
+		if decodesItself(t) {
+			return nil
+		}
+		if t.Kind() != reflect.Pointer {
+			return t
+		}
+		t = t.Elem()
+	}
+	return nil
+}
+
+func decodesItself(t reflect.Type) bool {
+	if t.Implements(unmarshalerType) || t.Implements(textUnmarshalerType) {
+		return true
+	}
+	if t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface {
+		return false
+	}
+	p := reflect.PointerTo(t)
+	return p.Implements(unmarshalerType) || p.Implements(textUnmarshalerType)
+}
+
+// structFields are the members encoding/json decodes into a struct: exact
+// maps each member name to its field's type, folded maps each name's
+// foldName to the name.
+type structFields struct {
+	exact  map[string]reflect.Type
+	folded map[string]string
+}
+
+var fieldsCache sync.Map // reflect.Type -> *structFields
+
+// fieldsOf lists the members of struct t as encoding/json sees them: an
+// exported field under its json tag's name, or its Go name, json:"-" left
+// out, and the fields of an untagged embedded struct (or pointer to one)
+// promoted, a shallower field winning over a deeper one of the same name.
+// encoding/json's rules for two fields of one name at one depth are not
+// copied; that only makes the walk check a member it would ignore.
+func fieldsOf(t reflect.Type) *structFields {
+	if cached, ok := fieldsCache.Load(t); ok {
+		return cached.(*structFields)
+	}
+	f := &structFields{exact: map[string]reflect.Type{}, folded: map[string]string{}}
+	// Breadth first, so a name is first met at its shallowest depth.
+	level := []reflect.Type{t}
+	visited := map[reflect.Type]bool{}
+	for len(level) > 0 {
+		var next []reflect.Type
+		for _, st := range level {
+			if visited[st] {
+				continue
+			}
+			visited[st] = true
+			for i := range st.NumField() {
+				field := st.Field(i)
+				tag := field.Tag.Get("json")
+				if tag == "-" {
+					continue
+				}
+				name, _, _ := strings.Cut(tag, ",")
+				if field.Anonymous && name == "" {
+					ft := field.Type
+					if ft.Kind() == reflect.Pointer {
+						ft = ft.Elem()
+					}
+					if ft.Kind() == reflect.Struct {
+						next = append(next, ft)
+						continue
+					}
+				}
+				if !field.IsExported() {
+					continue
+				}
+				if name == "" {
+					name = field.Name
+				}
+				if _, taken := f.exact[name]; taken {
+					continue
+				}
+				f.exact[name] = field.Type
+				if _, taken := f.folded[foldName(name)]; !taken {
+					f.folded[foldName(name)] = name
+				}
+			}
+		}
+		level = next
+	}
+	fieldsCache.Store(t, f)
+	return f
 }
 
 // foldName folds name as encoding/json does when it matches a member to a
@@ -173,9 +387,9 @@ func foldName(name string) string {
 	return string(out)
 }
 
-// checkEscapes refuses a \u escape, in any string of body, that is NUL or a
-// surrogate not paired as a high one followed at once by a low one. body
-// must already be valid JSON.
+// checkEscapes refuses a backslash-u escape, in any string of body, that is
+// NUL or a surrogate not paired as a high one followed at once by a low one.
+// body must already be valid JSON.
 func checkEscapes(body []byte) error {
 	inString := false
 	for i := 0; i < len(body); i++ {
@@ -194,7 +408,7 @@ func checkEscapes(body []byte) error {
 			}
 			r, ok := hex4(body, i+1)
 			if !ok {
-				return errors.New("bad \\u escape")
+				return errors.New("bad backslash-u escape")
 			}
 			i += 4 // the escape's last hex digit
 			switch {
@@ -218,7 +432,8 @@ func checkEscapes(body []byte) error {
 	return nil
 }
 
-// hex4 reads the four hex digits of a \u escape starting at body[at].
+// hex4 reads the four hex digits of a backslash-u escape starting at
+// body[at].
 func hex4(body []byte, at int) (rune, bool) {
 	if at+4 > len(body) {
 		return 0, false

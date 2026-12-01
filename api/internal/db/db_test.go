@@ -237,6 +237,135 @@ func TestWithUserRollsBackOnACancelledContext(t *testing.T) {
 	assert.Zero(t, raw.Stat().AcquiredConns())
 }
 
+// A SET ROLE that buggy code leaves on the session does not carry into the
+// next transaction: the first statement also resets the role, for the
+// transaction only.
+func TestTransactionsResetALeakedRole(t *testing.T) {
+	ctx := context.Background()
+	tdb := testdb.Fresh(t)
+	user := tdb.NewUser(t, "UTC")
+	raw, pool := oneConn(t, tdb)
+
+	// The leak, as code inside fn could cause it, on the pool's one
+	// connection.
+	require.NoError(t, pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SET SESSION ROLE gray_filter`)
+		return err
+	}))
+	var session string
+	require.NoError(t, raw.QueryRow(ctx, `SELECT current_user`).Scan(&session))
+	require.Equal(t, "gray_filter", session, "the role did not leak, so the test proves nothing")
+
+	check := func(tx pgx.Tx) error {
+		var current, role string
+		require.NoError(t, tx.QueryRow(ctx, `SELECT current_user, current_setting('role')`).Scan(&current, &role))
+		assert.Equal(t, "gray_app", current)
+		assert.Equal(t, "none", role)
+		return nil
+	}
+	require.NoError(t, pool.WithUser(ctx, user, check))
+	require.NoError(t, pool.WithNobody(ctx, check))
+
+	// And it is only for the transaction: SET LOCAL ROLE inside fn, as the
+	// filter runner will, still works.
+	require.NoError(t, pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		var current string
+		_, err := tx.Exec(ctx, `SET LOCAL ROLE gray_filter`)
+		require.NoError(t, err)
+		require.NoError(t, tx.QueryRow(ctx, `SELECT current_user`).Scan(&current))
+		assert.Equal(t, "gray_filter", current)
+		return nil
+	}))
+}
+
+// fn must not end the transaction. If it tries through pgx, the attempt
+// fails and WithUser reports it and rolls back; if it sends COMMIT or
+// ROLLBACK itself, WithUser reports it, though by then what fn did before is
+// already committed or rolled back.
+func TestWithUserRefusesACallbackThatEndsTheTransaction(t *testing.T) {
+	ctx := context.Background()
+	tdb := testdb.Fresh(t)
+	user := tdb.NewUser(t, "UTC")
+	project := tdb.PersonalProject(t, user)
+	raw, pool := oneConn(t, tdb)
+	insert := func(tx pgx.Tx, name string) {
+		_, err := tx.Exec(ctx, `INSERT INTO gray.labels (project_id, name) VALUES ($1, $2)`, project, name)
+		require.NoError(t, err)
+	}
+
+	for _, c := range []struct {
+		name      string
+		end       func(tx pgx.Tx) error
+		committed bool // whether the insert before it survives
+	}{
+		{"tx.Commit", func(tx pgx.Tx) error { return tx.Commit(ctx) }, false},
+		{"tx.Rollback", func(tx pgx.Tx) error { return tx.Rollback(ctx) }, false},
+		{"COMMIT", func(tx pgx.Tx) error { _, err := tx.Exec(ctx, `COMMIT`); return err }, true},
+		{"ROLLBACK", func(tx pgx.Tx) error { _, err := tx.Exec(ctx, `ROLLBACK`); return err }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			label := "ended by " + c.name
+			// Whether fn returns the attempt's error or ignores it.
+			for _, ignore := range []bool{false, true} {
+				err := pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+					insert(tx, label)
+					endErr := c.end(tx)
+					if ignore {
+						return nil
+					}
+					return endErr
+				})
+				require.Error(t, err, "ignore=%v", ignore)
+				assert.Contains(t, err.Error(), "must not end the transaction", "ignore=%v", ignore)
+				assert.Zero(t, raw.Stat().AcquiredConns())
+				want := 0
+				if c.committed {
+					want = 1
+				}
+				assert.Equal(t, want, countLabels(t, tdb, label), "ignore=%v", ignore)
+				if c.committed {
+					// Remove it as the owner, so the second round starts clean.
+					_, err := tdb.Owner.Exec(ctx, `DELETE FROM gray.labels WHERE name = $1`, label)
+					require.NoError(t, err)
+				}
+			}
+		})
+	}
+
+	// The connection is fine afterwards.
+	require.NoError(t, pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		insert(tx, "after")
+		return nil
+	}))
+	assert.Equal(t, 1, countLabels(t, tdb, "after"))
+}
+
+// Savepoints, through tx.Begin, are fine.
+func TestWithUserAllowsSavepoints(t *testing.T) {
+	ctx := context.Background()
+	tdb := testdb.Fresh(t)
+	user := tdb.NewUser(t, "UTC")
+	project := tdb.PersonalProject(t, user)
+	pool := open(t, tdb)
+
+	require.NoError(t, pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		for name, keep := range map[string]bool{"kept savepoint": true, "dropped savepoint": false} {
+			sp, err := tx.Begin(ctx)
+			require.NoError(t, err)
+			_, err = sp.Exec(ctx, `INSERT INTO gray.labels (project_id, name) VALUES ($1, $2)`, project, name)
+			require.NoError(t, err)
+			if keep {
+				require.NoError(t, sp.Commit(ctx))
+			} else {
+				require.NoError(t, sp.Rollback(ctx))
+			}
+		}
+		return nil
+	}))
+	assert.Equal(t, 1, countLabels(t, tdb, "kept savepoint"))
+	assert.Equal(t, 0, countLabels(t, tdb, "dropped savepoint"))
+}
+
 // The transactions are READ COMMITTED even when the session's default is
 // something else.
 func TestTransactionsAreReadCommitted(t *testing.T) {

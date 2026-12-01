@@ -107,22 +107,42 @@ func allowedList(m map[string]string) string {
 	return strings.Join(out, ", ")
 }
 
-// Outside package db, nothing in the module's non-test code may import
-// pgxpool, or it could run a query with no current user. testdb is test
-// support and is exempt.
-func TestNoOtherPackageImportsPgxpool(t *testing.T) {
+// Outside package db, no non-test code in the module may reach the
+// database except through WithUser and WithNobody. This is a syntactic scan
+// of every non-test .go file under api/, except internal/db and
+// internal/testdb (test support). It fails on:
+//
+//   - importing github.com/jackc/pgx/v5/pgxpool, database/sql or
+//     github.com/jackc/pgx/v5/stdlib (internal/migrate may import the last
+//     two: it is the owner-only migrate command, which golang-migrate drives
+//     through database/sql, and never runs as gray_app);
+//   - pgx.Connect, pgx.ConnectConfig, pgconn.Connect, pgconn.ConnectConfig:
+//     a connection of its own;
+//   - any call x.Conn() with no arguments, which on a pgx.Tx gives the
+//     connection itself, to be kept past the callback;
+//   - any call x.Prepare(...), a named prepared statement, which a
+//     transaction-mode pooler cannot keep;
+//   - any mention of pgx.QueryExecMode..., which, passed as a query's first
+//     argument, would override the exec mode Open sets.
+//
+// It reads names, not types, so it does not catch the same things reached
+// another way: a method value (f := tx.Conn) or an interface that renames
+// them, reflection, an import under a dot or a name shadowed by a local
+// variable, or another driver. It can also flag an unrelated method that
+// happens to be called Conn or Prepare; rename that one.
+func TestNoOtherPackageReachesTheDatabase(t *testing.T) {
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
 			if rel == "internal/db" || rel == "internal/testdb" || d.Name() == "testdata" ||
 				(rel != "." && strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
@@ -132,17 +152,123 @@ func TestNoOtherPackageImportsPgxpool(t *testing.T) {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		if err != nil {
-			return err
+			t.Errorf("%s: %v", rel, err)
+			return nil
 		}
-		for _, imp := range f.Imports {
-			p, _ := strconv.Unquote(imp.Path.Value)
-			if p == "github.com/jackc/pgx/v5/pgxpool" {
-				t.Errorf("%s imports pgxpool; only internal/db may", path)
-			}
+		for _, problem := range databaseReaches(f, strings.HasPrefix(rel, "internal/migrate/")) {
+			t.Errorf("%s: %s; only internal/db may reach the database", fset.Position(problem.pos), problem.what)
 		}
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+type reach struct {
+	pos  token.Pos
+	what string
+}
+
+// databaseReaches lists what TestNoOtherPackageReachesTheDatabase refuses in
+// f. sqlAllowed lets database/sql and pgx's stdlib through.
+func databaseReaches(f *ast.File, sqlAllowed bool) []reach {
+	var found []reach
+	// The local names of the pgx and pgconn imports.
+	locals := map[string]string{}
+	for _, imp := range f.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		switch path {
+		case "github.com/jackc/pgx/v5/pgxpool":
+			found = append(found, reach{imp.Pos(), "imports pgxpool"})
+		case "database/sql", "github.com/jackc/pgx/v5/stdlib":
+			if !sqlAllowed {
+				found = append(found, reach{imp.Pos(), "imports " + path})
+			}
+		case "github.com/jackc/pgx/v5", "github.com/jackc/pgx/v5/pgconn":
+			local := filepath.Base(path)
+			if path == "github.com/jackc/pgx/v5" {
+				local = "pgx"
+			}
+			if imp.Name != nil {
+				local = imp.Name.Name
+			}
+			locals[local] = filepath.Base(strings.TrimSuffix(path, "/v5"))
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			pkg, ok := n.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			switch locals[pkg.Name] {
+			case "pgx":
+				if n.Sel.Name == "Connect" || n.Sel.Name == "ConnectConfig" ||
+					strings.HasPrefix(n.Sel.Name, "QueryExecMode") {
+					found = append(found, reach{n.Pos(), "uses pgx." + n.Sel.Name})
+				}
+			case "pgconn":
+				if n.Sel.Name == "Connect" || n.Sel.Name == "ConnectConfig" {
+					found = append(found, reach{n.Pos(), "uses pgconn." + n.Sel.Name})
+				}
+			}
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if (sel.Sel.Name == "Conn" && len(n.Args) == 0) || sel.Sel.Name == "Prepare" {
+				found = append(found, reach{n.Pos(), "calls ." + sel.Sel.Name + "()"})
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// The scan finds what it says it finds.
+func TestDatabaseReaches(t *testing.T) {
+	const src = `package p
+
+import (
+	"database/sql"
+	pg "github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+func f(tx pg.Tx) {
+	_, _ = pg.Connect(nil, "")
+	_, _ = pg.ConnectConfig(nil, nil)
+	_, _ = pgconn.Connect(nil, "")
+	_ = tx.Conn()
+	_, _ = tx.Prepare(nil, "s", "SELECT 1")
+	_, _ = tx.Exec(nil, "SELECT 1", pg.QueryExecModeSimpleProtocol)
+	var _ *pgxpool.Pool
+	var _ *sql.DB
+	_ = tx.Conn // a method value: not caught
+}
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
+	require.NoError(t, err)
+	var got []string
+	for _, r := range databaseReaches(f, false) {
+		got = append(got, r.what)
+	}
+	assert.ElementsMatch(t, []string{
+		"imports database/sql", "imports pgxpool", "imports github.com/jackc/pgx/v5/stdlib",
+		"uses pgx.Connect", "uses pgx.ConnectConfig", "uses pgconn.Connect",
+		"calls .Conn()", "calls .Prepare()", "uses pgx.QueryExecModeSimpleProtocol",
+	}, got)
+
+	got = nil
+	for _, r := range databaseReaches(f, true) {
+		got = append(got, r.what)
+	}
+	assert.NotContains(t, got, "imports database/sql")
+	assert.NotContains(t, got, "imports github.com/jackc/pgx/v5/stdlib")
 }

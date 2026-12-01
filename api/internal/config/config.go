@@ -21,6 +21,12 @@ import (
 )
 
 // Config is the validated environment.
+//
+// Its secret fields are plain strings. Config itself prints, logs and
+// marshals with them redacted, but fmt prints a struct's unexported fields
+// without calling their methods, so never keep a Config in an unexported
+// field of a struct that might be printed (%v, %+v), and never print such a
+// struct.
 type Config struct {
 	// DatabaseURL (DATABASE_URL, required, secret) is the gray_app
 	// connection string, never the owner's.
@@ -29,7 +35,9 @@ type Config struct {
 	// server-to-server calls.
 	IDPBaseURL string
 	// IDPPublicURL (IDP_PUBLIC_URL, required) is identity as browsers see
-	// it, and the expected token issuer.
+	// it, and the expected token issuer. It is normalised for comparing
+	// with iss exactly: scheme and host in lower case, no default port, no
+	// trailing slash, and no query or fragment.
 	IDPPublicURL string
 	// IDPAudience (IDP_AUDIENCE, required) is the audience session tokens
 	// must carry: ethanswan:gray.
@@ -41,15 +49,18 @@ type Config struct {
 	IDPClientID     string
 	IDPClientSecret string
 	// AppBaseURL (APP_BASE_URL, required) is this app's public origin,
-	// scheme://host[:port] with no trailing slash: the base of the OAuth
-	// redirect and what the cross-site check compares Origin with.
+	// normalised to scheme://host[:port] as a browser's Origin gives it:
+	// scheme and host in lower case, no default port, no trailing slash. It
+	// is the base of the OAuth redirect and what the cross-site check
+	// compares Origin with.
 	AppBaseURL string
 	// APIResourceURL (API_RESOURCE_URL, optional) is the audience of bearer
 	// tokens. Empty makes bearer requests answer 503.
 	APIResourceURL string
 
 	// AllowedUserIDs (ALLOWED_USER_IDS) are the identity user ids (sub)
-	// that may sign in, comma-separated. Empty means anyone may.
+	// that may sign in, comma-separated, without repeats. Empty means anyone
+	// may; see SignInOpen.
 	AllowedUserIDs []uuid.UUID
 
 	// Env (ENV, default local) names the environment.
@@ -87,10 +98,20 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		return v
 	}
-	urlVar := func(name, value string) {
-		if value != "" && !isHTTPURL(value) {
-			problems = append(problems, name+" must be an absolute http or https URL with a host")
+	// checkURL validates an optional or already-required URL variable and
+	// returns it normalised by normalise, when given one.
+	checkURL := func(name, value string, normalise func(name, raw string, u *url.URL) (string, string)) string {
+		if value == "" {
+			return ""
 		}
+		u, problem := parseHTTPURL(name, value)
+		if problem == "" && normalise != nil {
+			value, problem = normalise(name, value, u)
+		}
+		if problem != "" {
+			problems = append(problems, problem)
+		}
+		return value
 	}
 
 	c := Config{
@@ -110,16 +131,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	c.Production = strings.EqualFold(c.Env, "prod") || strings.EqualFold(c.Env, "production")
 
-	urlVar("IDP_BASE_URL", c.IDPBaseURL)
-	urlVar("IDP_PUBLIC_URL", c.IDPPublicURL)
-	urlVar("API_RESOURCE_URL", c.APIResourceURL)
-	if c.AppBaseURL != "" {
-		origin, problem := appOrigin(c.AppBaseURL)
-		if problem != "" {
-			problems = append(problems, problem)
-		}
-		c.AppBaseURL = origin
-	}
+	c.IDPBaseURL = checkURL("IDP_BASE_URL", c.IDPBaseURL, nil)
+	c.IDPPublicURL = checkURL("IDP_PUBLIC_URL", c.IDPPublicURL, issuer)
+	c.AppBaseURL = checkURL("APP_BASE_URL", c.AppBaseURL, origin)
+	c.APIResourceURL = checkURL("API_RESOURCE_URL", c.APIResourceURL, nil)
 
 	ids, idProblems := allowedUserIDs(get("ALLOWED_USER_IDS"))
 	c.AllowedUserIDs = ids
@@ -170,50 +185,103 @@ func orDefault(v, fallback string) string {
 	return v
 }
 
-// isHTTPURL reports whether s is an absolute http or https URL with a host.
-// Its parse error is never returned, because net/url quotes the whole
-// string, which could hold a password.
-func isHTTPURL(s string) bool {
+// parseHTTPURL checks that s is an absolute http or https URL with a host,
+// no user name or password, and a port from 1 to 65535 if it has one. Its
+// problem names the variable and never quotes the value: net/url's parse
+// error quotes the whole string, which could hold a password, so it is
+// never used.
+func parseHTTPURL(name, s string) (*url.URL, string) {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Hostname() != ""
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" {
+		return nil, name + " must be an absolute http or https URL with a host"
+	}
+	if u.User != nil {
+		return nil, name + " must not contain a user name or password"
+	}
+	if _, ok := port(u); !ok {
+		return nil, name + " must have a port from 1 to 65535, or none"
+	}
+	return u, ""
 }
 
-// appOrigin checks that s is an origin, scheme://host[:port], allowing one
-// trailing slash, which it drops.
-func appOrigin(s string) (string, string) {
-	const name = "APP_BASE_URL"
-	if !isHTTPURL(s) {
-		return "", name + " must be an absolute http or https URL with a host"
+// port is u's port as a number, 0 when it has none. ok is false for an
+// empty port after a colon, or one outside 1 to 65535.
+func port(u *url.URL) (int, bool) {
+	if strings.HasSuffix(u.Host, ":") {
+		return 0, false
 	}
-	u, _ := url.Parse(s)
-	if u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery ||
-		u.Fragment != "" || strings.Contains(s, "#") {
-		return "", name + " must be an origin, scheme://host[:port], with no user, path, query or fragment"
+	p := u.Port()
+	if p == "" {
+		return 0, true
 	}
-	return u.Scheme + "://" + u.Host, ""
+	n, err := strconv.Atoi(p)
+	return n, err == nil && n >= 1 && n <= 65535
+}
+
+// hostPort is u's scheme, host and port as an origin: scheme and host in
+// lower case, and the port only when it is not the scheme's default.
+func hostPort(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // IPv6
+	}
+	if n, _ := port(u); n != 0 && !(u.Scheme == "http" && n == 80) && !(u.Scheme == "https" && n == 443) {
+		host += ":" + strconv.Itoa(n)
+	}
+	return u.Scheme + "://" + host
+}
+
+// origin normalises APP_BASE_URL, which must be an origin,
+// scheme://host[:port], allowing one trailing slash. The cross-site check
+// compares it exactly with a browser's Origin, which is in this form.
+func origin(name, raw string, u *url.URL) (string, string) {
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return "", name + " must be an origin, scheme://host[:port], with no path, query or fragment"
+	}
+	return hostPort(u), ""
+}
+
+// issuer normalises IDP_PUBLIC_URL, which tokens' iss is compared with
+// exactly: the origin as origin gives it, and the path as written, less one
+// trailing slash. An issuer has no query or fragment.
+func issuer(name, raw string, u *url.URL) (string, string) {
+	if u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return "", name + " must have no query or fragment"
+	}
+	return hostPort(u) + strings.TrimSuffix(u.EscapedPath(), "/"), ""
 }
 
 // allowedUserIDs parses ALLOWED_USER_IDS. Each entry must be a UUID in its
-// usual 36-character form, the form identity's sub takes. A problem names
-// the entry by its position, never by its value, which could be anything
-// pasted there, an email address included.
+// usual 36-character form, the form identity's sub takes, and not the nil
+// UUID. A repeated id is dropped, the first kept. A problem names the entry
+// by its position, never by its value, which could be anything pasted
+// there, an email address included.
 func allowedUserIDs(raw string) ([]uuid.UUID, []string) {
 	ids := []uuid.UUID{}
 	if raw == "" {
 		return ids, nil
 	}
 	var problems []string
+	seen := map[uuid.UUID]bool{}
 	for i, entry := range strings.Split(raw, ",") {
 		entry = strings.TrimSpace(entry)
 		id, err := uuid.Parse(entry)
-		if err != nil || len(entry) != 36 {
+		switch {
+		case err != nil || len(entry) != 36:
 			problems = append(problems, fmt.Sprintf("ALLOWED_USER_IDS entry %d is not a UUID", i+1))
-			continue
+		case id == uuid.Nil:
+			problems = append(problems, fmt.Sprintf("ALLOWED_USER_IDS entry %d is the nil UUID", i+1))
+		case !seen[id]:
+			seen[id] = true
+			ids = append(ids, id)
 		}
-		ids = append(ids, id)
 	}
 	return ids, problems
 }
+
+// SignInOpen reports whether anyone identity knows may sign in: true when
+// ALLOWED_USER_IDS lists nobody. The server logs it at start-up.
+func (c Config) SignInOpen() bool { return len(c.AllowedUserIDs) == 0 }
 
 const redacted = "[redacted]"
 

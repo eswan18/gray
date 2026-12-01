@@ -17,31 +17,42 @@ import (
 )
 
 func TestAsViolationClassifiesBySQLState(t *testing.T) {
+	const rlsMessage = `new row violates row-level security policy for table "tasks"`
 	for _, c := range []struct {
-		code, message string
-		want          db.ViolationKind
+		code, routine, message string
+		want                   db.ViolationKind
 	}{
-		{"23505", "duplicate key value violates unique constraint", db.Unique},
-		{"23503", "insert or update violates foreign key constraint", db.ForeignKey},
-		{"23514", "new row violates check constraint", db.Check},
-		{"42501", `new row violates row-level security policy for table "tasks"`, db.RLSRefusal},
-		{"42501", `new row violates row-level security policy "p" for table "tasks"`, db.RLSRefusal},
-		{"42501", `new row violates row-level security policy (USING expression) for table "tasks"`, db.RLSRefusal},
-		{"42501", "permission denied for table tasks", db.PermissionDenied},
-		{"42501", "permission denied for column id of relation tasks", db.PermissionDenied},
-		{"42501", "only the owner may do that", db.PermissionDenied},
-		{"42501", "", db.PermissionDenied},
-		{"22023", `time zone "Mars/Olympus" is not an IANA time zone name`, db.InvalidParameter},
-		{"57014", "canceling statement due to statement timeout", db.Timeout},
-		{"40001", "could not serialize access due to concurrent update", db.SerializationFailure},
-		{"40P01", "deadlock detected", db.Deadlock},
-		{"22012", "division by zero", db.Other},
-		{"P0001", "raised", db.Other},
-		{"XX000", "internal error", db.Other},
+		{"23505", "", "duplicate key value violates unique constraint", db.Unique},
+		{"23503", "", "insert or update violates foreign key constraint", db.ForeignKey},
+		{"23514", "", "new row violates check constraint", db.Check},
+
+		// 42501 by the routine that raised it, where Postgres names one.
+		{"42501", "ExecWithCheckOptions", rlsMessage, db.RLSRefusal},
+		{"42501", "ExecWithCheckOptions", "la nouvelle ligne viole la politique", db.RLSRefusal},
+		{"42501", "aclcheck_error", "permission denied for table tasks", db.PermissionDenied},
+		{"42501", "aclcheck_error", rlsMessage, db.PermissionDenied},
+		{"42501", "exec_stmt_raise", rlsMessage, db.PermissionDenied},
+		{"42501", "exec_stmt_raise", "create_project needs a current user", db.PermissionDenied},
+		// Without one, by the message prefix.
+		{"42501", "", rlsMessage, db.RLSRefusal},
+		{"42501", "", `new row violates row-level security policy "p" for table "tasks"`, db.RLSRefusal},
+		{"42501", "", `new row violates row-level security policy (USING expression) for table "tasks"`, db.RLSRefusal},
+		{"42501", "", "permission denied for table tasks", db.PermissionDenied},
+		{"42501", "", "permission denied for column id of relation tasks", db.PermissionDenied},
+		{"42501", "", "only the owner may do that", db.PermissionDenied},
+		{"42501", "", "", db.PermissionDenied},
+
+		{"22023", "", `time zone "Mars/Olympus" is not an IANA time zone name`, db.InvalidParameter},
+		{"57014", "", "canceling statement due to statement timeout", db.Timeout},
+		{"40001", "", "could not serialize access due to concurrent update", db.SerializationFailure},
+		{"40P01", "", "deadlock detected", db.Deadlock},
+		{"22012", "", "division by zero", db.Other},
+		{"P0001", "", "raised", db.Other},
+		{"XX000", "", "internal error", db.Other},
 	} {
-		t.Run(c.code+" "+c.message, func(t *testing.T) {
+		t.Run(c.code+" "+c.routine+" "+c.message, func(t *testing.T) {
 			pgErr := &pgconn.PgError{
-				Code: c.code, Message: c.message,
+				Code: c.code, Message: c.message, Routine: c.routine,
 				ConstraintName: "some_constraint", TableName: "some_table",
 			}
 			for _, err := range []error{pgErr, fmt.Errorf("wrapped: %w", pgErr)} {
@@ -107,15 +118,31 @@ func newFixture(t *testing.T) fixture {
 // asAlice runs sql as Alice and returns the classified failure.
 func (f fixture) asAlice(t *testing.T, sql string, args ...any) db.Violation {
 	t.Helper()
+	v, _ := f.run(t, f.alice, sql, args...)
+	return v
+}
+
+// run runs sql as user, or as nobody for uuid.Nil, and returns the
+// classified failure and the routine Postgres says raised it.
+func (f fixture) run(t *testing.T, user uuid.UUID, sql string, args ...any) (db.Violation, string) {
+	t.Helper()
 	ctx := context.Background()
-	err := f.pool.WithUser(ctx, f.alice, func(tx pgx.Tx) error {
+	fn := func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, sql, args...)
 		return err
-	})
+	}
+	var err error
+	if user == uuid.Nil {
+		err = f.pool.WithNobody(ctx, fn)
+	} else {
+		err = f.pool.WithUser(ctx, user, fn)
+	}
 	require.Error(t, err)
 	v, ok := db.AsViolation(err)
 	require.True(t, ok, "not a Postgres error: %v", err)
-	return v
+	var pgErr *pgconn.PgError
+	require.True(t, errors.As(err, &pgErr))
+	return v, pgErr.Routine
 }
 
 // Each kind, produced by the real schema as gray_app.
@@ -156,25 +183,55 @@ func TestAsViolationOnTheRealSchema(t *testing.T) {
 		assert.Equal(t, "task_labels", v.Table)
 	})
 
-	// A policy's WITH CHECK refuses a task in Bob's project.
+	// A policy's WITH CHECK refuses a task in Bob's project. The routine
+	// names below are what Postgres 18 reports; AsViolation relies on them.
 	t.Run("RLSRefusal", func(t *testing.T) {
-		v := f.asAlice(t, `
+		v, routine := f.run(t, f.alice, `
 			INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
 			VALUES ($1, 'intruder', 'stay', $2)`, f.bobProject, f.alice)
 		assert.Equal(t, db.RLSRefusal, v.Kind)
+		assert.Equal(t, "ExecWithCheckOptions", routine)
 		assert.Contains(t, v.Message, "new row violates row-level security policy")
+	})
+
+	t.Run("RLSRefusal on UPDATE", func(t *testing.T) {
+		v, routine := f.run(t, f.alice, `UPDATE gray.tasks SET project_id = $2 WHERE id = $1`,
+			f.aliceTask, f.bobProject)
+		assert.Equal(t, db.RLSRefusal, v.Kind)
+		assert.Equal(t, "ExecWithCheckOptions", routine)
 	})
 
 	// gray_app has no DELETE on anything.
 	t.Run("PermissionDenied", func(t *testing.T) {
-		v := f.asAlice(t, `DELETE FROM gray.tasks WHERE id = $1`, f.aliceTask)
+		v, routine := f.run(t, f.alice, `DELETE FROM gray.tasks WHERE id = $1`, f.aliceTask)
 		assert.Equal(t, db.PermissionDenied, v.Kind)
+		assert.Equal(t, "aclcheck_error", routine)
 		assert.Contains(t, v.Message, "permission denied")
 	})
 
 	t.Run("PermissionDenied on a column", func(t *testing.T) {
-		v := f.asAlice(t, `UPDATE gray.tasks SET created_by = $2 WHERE id = $1`, f.aliceTask, f.alice)
+		v, routine := f.run(t, f.alice, `UPDATE gray.tasks SET created_by = $2 WHERE id = $1`, f.aliceTask, f.alice)
 		assert.Equal(t, db.PermissionDenied, v.Kind)
+		assert.Equal(t, "aclcheck_error", routine)
+	})
+
+	// A function's own refusal: create_project raises 42501 with no
+	// current user.
+	t.Run("PermissionDenied raised by a function", func(t *testing.T) {
+		v, routine := f.run(t, uuid.Nil, `SELECT gray.create_project('p')`)
+		assert.Equal(t, db.PermissionDenied, v.Kind)
+		assert.Equal(t, "exec_stmt_raise", routine)
+	})
+
+	// Even when its message reads like a policy's, a function's 42501 is
+	// not a policy's refusal.
+	t.Run("PermissionDenied raised with a policy's message", func(t *testing.T) {
+		v, routine := f.run(t, f.alice, `DO $$ BEGIN
+			RAISE EXCEPTION 'new row violates row-level security policy for table "tasks"'
+				USING ERRCODE = 'insufficient_privilege';
+			END $$`)
+		assert.Equal(t, db.PermissionDenied, v.Kind)
+		assert.Equal(t, "exec_stmt_raise", routine)
 	})
 
 	t.Run("InvalidParameter", func(t *testing.T) {

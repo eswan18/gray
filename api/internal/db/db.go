@@ -120,15 +120,32 @@ func (p *Pool) Ping(ctx context.Context) error {
 func (p *Pool) Close() { p.pool.Close() }
 
 // WithUser runs fn in a transaction acting as userID. The first statement
-// is SELECT set_config('app.current_user_id', $1, true): local to the
-// transaction, so it ends with it and cannot reach the next user of the
-// connection.
+// sets app.current_user_id to userID and resets the role to gray_app's,
+// both local to the transaction, so they end with it and cannot reach the
+// next user of the connection (see firstStatement).
 //
 // If fn returns nil, the transaction commits and a commit error is
 // returned. If fn returns an error, the transaction rolls back and that
 // error is returned unchanged in its chain; a failed rollback is described
 // alongside it, but errors.Is, errors.As and AsViolation still find fn's
 // error. If fn panics, the transaction rolls back and the panic carries on.
+//
+// The rules for fn:
+//
+//   - Do all its work through tx, and none after it returns: never keep tx,
+//     its connection, or rows from it past the callback.
+//   - Never end the transaction: no tx.Commit, no tx.Rollback, and no COMMIT
+//     or ROLLBACK statement. tx.Commit and tx.Rollback fail, and WithUser
+//     then rolls back and returns an error saying the callback must not end
+//     the transaction, even if fn ignored that failure. A COMMIT or ROLLBACK
+//     statement is noticed afterwards and reported the same way, but what
+//     fn did before it is already committed or rolled back.
+//   - Savepoints, through tx.Begin, are fine.
+//   - Change settings only for the transaction: SET LOCAL, or
+//     set_config(..., true). Never a session-level SET, which would outlive
+//     the transaction on a pooled connection that another request gets
+//     next. (The role and the current user are reset at the start of every
+//     transaction; nothing else is.)
 //
 // The nil UUID is refused: no user has it, and passing it is a bug.
 func (p *Pool) WithUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx) error) error {
@@ -187,17 +204,60 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 		}
 	}()
 
-	if _, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, currentUser); err != nil {
+	if _, err = tx.Exec(ctx, firstStatement, currentUser); err != nil {
 		return fmt.Errorf("db: set the current user: %w", err)
 	}
-	if err = fn(tx); err != nil {
+	guarded := &callbackTx{Tx: tx}
+	if err = fn(guarded); err != nil {
 		return err
+	}
+	if guarded.ended != "" {
+		return fmt.Errorf("%w (it called %s)", errEndedByCallback, guarded.ended)
+	}
+	// 'I' is idle: no transaction open, so fn sent COMMIT or ROLLBACK
+	// itself. What it did before that is already committed or gone; the
+	// deferred rollback is then harmless.
+	if tx.Conn().PgConn().TxStatus() == 'I' {
+		return fmt.Errorf("%w (it sent COMMIT or ROLLBACK)", errEndedByCallback)
 	}
 	// Commit ends the transaction whether or not it succeeds, so there is
 	// nothing left to roll back after it.
 	finished = true
 	if err = tx.Commit(ctx); err != nil {
+		if errors.Is(err, pgx.ErrTxClosed) {
+			return fmt.Errorf("%w: %w", errEndedByCallback, err)
+		}
 		return fmt.Errorf("db: commit: %w", err)
 	}
 	return nil
+}
+
+// firstStatement starts every transaction. It sets the current user, and
+// resets the role to gray_app's own, both for the transaction only: a
+// session-level SET ROLE that buggy code once left on the connection would
+// otherwise carry into every later transaction on it. 'none' is the value
+// SET ROLE NONE gives the role setting.
+const firstStatement = `SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true)`
+
+// errEndedByCallback is the error of a callback that ended its transaction.
+var errEndedByCallback = errors.New("db: the callback must not end the transaction")
+
+// callbackTx is the pgx.Tx a callback gets: the transaction itself, except
+// that Commit and Rollback do not end it. They fail, and the failure is
+// remembered, so WithUser rolls back and reports it even if the callback
+// ignores it. A savepoint from Begin is pgx's own and commits or rolls back
+// as usual.
+type callbackTx struct {
+	pgx.Tx
+	ended string // "Commit" or "Rollback" once the callback has tried
+}
+
+func (t *callbackTx) Commit(context.Context) error {
+	t.ended = "Commit"
+	return fmt.Errorf("%w (it called Commit)", errEndedByCallback)
+}
+
+func (t *callbackTx) Rollback(context.Context) error {
+	t.ended = "Rollback"
+	return fmt.Errorf("%w (it called Rollback)", errEndedByCallback)
 }

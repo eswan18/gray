@@ -128,11 +128,27 @@ func writeEnvelope(w http.ResponseWriter, e *Error) {
 
 // WriteJSON writes v as the whole response body with status. A value that
 // cannot be encoded is logged and answered 500 UNKNOWN_ERROR, rather than a
-// success with half a body.
+// success with half a body. Handlers should prefer WriteJSONFor, whose log
+// line names the request.
 func WriteJSON(w http.ResponseWriter, status int, v any) {
+	writeJSON(w, nil, status, v)
+}
+
+// WriteJSONFor is WriteJSON for a request: if v cannot be encoded, the log
+// line carries the request's method, path and id.
+func WriteJSONFor(w http.ResponseWriter, r *http.Request, status int, v any) {
+	writeJSON(w, r, status, v)
+}
+
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
-		slog.Error("httpx: encode response", "error", err)
+		if r == nil {
+			slog.Error("httpx: encode response", "error", err)
+		} else {
+			slog.ErrorContext(r.Context(), "httpx: encode response", "error", err,
+				"method", r.Method, "path", r.URL.Path, "request_id", requestIDOf(w, r))
+		}
 		writeEnvelope(w, Unknown())
 		return
 	}

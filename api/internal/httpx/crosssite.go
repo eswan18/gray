@@ -18,9 +18,8 @@ const msgCrossSite = "Cross-site request refused"
 // included (there is no CORS support), must have exactly one Content-Type,
 // whose media type is application/json in any case, parameters allowed; a
 // page on another site cannot send that without a preflight, which this
-// server never answers. Then, unless the request carries a non-empty
-// Authorization header, which no browser sends cross-site without that
-// preflight, it must carry Sec-Fetch-Site or Origin or both, each at most
+// server never answers. Then, unless HasAuthorization(r), a header no
+// browser sends cross-site without that preflight, it must carry Sec-Fetch-Site or Origin or both, each at most
 // once, and each must say same-origin: Sec-Fetch-Site exactly
 // "same-origin", and Origin with the scheme, host and port of appBaseURL,
 // default ports counted as written and host names compared ignoring case.
@@ -55,7 +54,7 @@ func sameOriginRequest(r *http.Request, app origin, appOK bool) bool {
 		return false
 	}
 
-	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+	if HasAuthorization(r) {
 		return true
 	}
 
@@ -73,6 +72,17 @@ func sameOriginRequest(r *http.Request, app origin, appOK bool) bool {
 		}
 	}
 	return true
+}
+
+// HasAuthorization reports whether r carries an Authorization header, as
+// both the cross-site check and the sign-in middleware decide it: the
+// header's first value, with surrounding white space trimmed, is not empty.
+// Any scheme counts; a later value is not looked at. CrossSite exempts
+// exactly these requests from its Origin rule, and the sign-in middleware
+// must treat exactly these as bearer requests that ignore cookies, so the
+// two cannot disagree about which requests are which.
+func HasAuthorization(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("Authorization")) != ""
 }
 
 // origin is a URL's scheme, host and port, normalised for comparison.

@@ -187,6 +187,9 @@ func TestLoadAllowedUserIDs(t *testing.T) {
 		{user1 + "," + user2, []uuid.UUID{id1, id2}},
 		{" " + user1 + " ,  " + user2 + " ", []uuid.UUID{id1, id2}},
 		{strings.ToUpper(user1), []uuid.UUID{id1}},
+		// Duplicates are dropped, keeping the first of each.
+		{user1 + "," + user2 + "," + user1, []uuid.UUID{id1, id2}},
+		{user2 + "," + strings.ToUpper(user2) + "," + user1, []uuid.UUID{id2, id1}},
 	} {
 		t.Run(fmt.Sprintf("%q", c.value), func(t *testing.T) {
 			cfg, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", c.value)))
@@ -219,6 +222,96 @@ func TestLoadRefusesMalformedAllowedUserID(t *testing.T) {
 	}
 }
 
+func TestLoadRefusesTheNilUUIDInAllowedUserIDs(t *testing.T) {
+	_, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", user1+", "+uuid.Nil.String())))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ALLOWED_USER_IDS entry 2 is the nil UUID")
+}
+
+func TestSignInOpen(t *testing.T) {
+	cfg, err := config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", " ")))
+	require.NoError(t, err)
+	assert.True(t, cfg.SignInOpen())
+	cfg, err = config.Load(getenv(with(complete(), "ALLOWED_USER_IDS", user1)))
+	require.NoError(t, err)
+	assert.False(t, cfg.SignInOpen())
+}
+
+var urlVariables = []string{"IDP_BASE_URL", "IDP_PUBLIC_URL", "APP_BASE_URL", "API_RESOURCE_URL"}
+
+// No URL may carry a user name or password, and the error never quotes it.
+func TestLoadRefusesUserInfoInURLs(t *testing.T) {
+	for _, name := range urlVariables {
+		for _, value := range []string{
+			"https://user:LEAKED-PW@host.example",
+			"https://LEAKED-USER@host.example",
+			"https://:LEAKED-PW@host.example",
+		} {
+			t.Run(name+"="+value, func(t *testing.T) {
+				_, err := config.Load(getenv(with(complete(), name, value)))
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), name+" must not contain a user name or password")
+				assert.NotContains(t, err.Error(), "LEAKED")
+			})
+		}
+	}
+}
+
+func TestLoadRefusesBadURLPorts(t *testing.T) {
+	for _, name := range urlVariables {
+		for _, value := range []string{
+			"https://host.example:",
+			"https://host.example:0",
+			"https://host.example:65536",
+			"https://host.example:99999",
+			"https://[::1]:",
+		} {
+			t.Run(name+"="+value, func(t *testing.T) {
+				_, err := config.Load(getenv(with(complete(), name, value)))
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), name+" must have a port from 1 to 65535, or none")
+			})
+		}
+	}
+	cfg, err := config.Load(getenv(with(complete(), "IDP_BASE_URL", "http://identity.internal:65535")))
+	require.NoError(t, err)
+	assert.Equal(t, "http://identity.internal:65535", cfg.IDPBaseURL)
+}
+
+// APP_BASE_URL and IDP_PUBLIC_URL are compared exactly with a browser's
+// Origin and a token's iss, so they are normalised: scheme and host in
+// lower case, no default port, no trailing slash.
+func TestLoadNormalisesOriginAndIssuer(t *testing.T) {
+	for _, c := range []struct{ name, value, want string }{
+		{"APP_BASE_URL", "HTTPS://Gray.Example.COM:443/", "https://gray.example.com"},
+		{"APP_BASE_URL", "http://LOCALHOST:80", "http://localhost"},
+		{"APP_BASE_URL", "http://localhost:3000/", "http://localhost:3000"},
+		{"APP_BASE_URL", "https://[::1]:443", "https://[::1]"},
+		{"APP_BASE_URL", "https://[::1]:8443", "https://[::1]:8443"},
+		{"IDP_PUBLIC_URL", "HTTPS://ID.Example.com:443/", "https://id.example.com"},
+		{"IDP_PUBLIC_URL", "https://id.example.com", "https://id.example.com"},
+		{"IDP_PUBLIC_URL", "http://id.example.com:80/realms/Gray/", "http://id.example.com/realms/Gray"},
+		{"IDP_PUBLIC_URL", "https://id.example.com:8443/x", "https://id.example.com:8443/x"},
+	} {
+		t.Run(c.name+"="+c.value, func(t *testing.T) {
+			cfg, err := config.Load(getenv(with(complete(), c.name, c.value)))
+			require.NoError(t, err)
+			got := cfg.AppBaseURL
+			if c.name == "IDP_PUBLIC_URL" {
+				got = cfg.IDPPublicURL
+			}
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	// An issuer has no query or fragment.
+	for _, value := range []string{"https://id.example.com?x=1", "https://id.example.com/#f", "https://id.example.com?"} {
+		_, err := config.Load(getenv(with(complete(), "IDP_PUBLIC_URL", value)))
+		require.Error(t, err, value)
+		assert.Contains(t, err.Error(), "IDP_PUBLIC_URL must have no query or fragment")
+	}
+}
+
 func TestLoadURLs(t *testing.T) {
 	bad := []string{
 		"not a url",
@@ -244,7 +337,8 @@ func TestLoadURLs(t *testing.T) {
 		"https://gray.example.com/app",
 		"https://gray.example.com?x=1",
 		"https://gray.example.com#top",
-		"https://user:pw@gray.example.com",
+		"https://gray.example.com#",
+		"https://gray.example.com?",
 	} {
 		t.Run("APP_BASE_URL="+value, func(t *testing.T) {
 			_, err := config.Load(getenv(with(complete(), "APP_BASE_URL", value)))

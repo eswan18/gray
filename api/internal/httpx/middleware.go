@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+	"unicode/utf8"
 )
 
 // RequestIDHeader is the response header that carries the request id.
@@ -106,10 +107,12 @@ func Logging(next http.Handler) http.Handler {
 }
 
 // Recover turns a panic in a handler into 500 UNKNOWN_ERROR, and logs the
-// panic's value and stack with the request id; the client sees neither. If
-// the response had already started, nothing more is sent. A panic with
-// http.ErrAbortHandler, how a handler aborts a response on purpose, is
-// passed on to net/http.
+// panic's type and stack with the request id; the client sees none of it.
+// The panic's value can carry anything, user data included, so it is logged
+// (as "panic") only when it is an error or a string, and then at most
+// maxPanicBytes of it. If the response had already started, nothing more is
+// sent. A panic with http.ErrAbortHandler, how a handler aborts a response
+// on purpose, is passed on to net/http.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
@@ -121,15 +124,36 @@ func Recover(next http.Handler) http.Handler {
 			if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 				panic(rec)
 			}
-			slog.ErrorContext(r.Context(), "httpx: panic in handler",
-				"panic", fmt.Sprint(rec), "stack", string(debug.Stack()),
+			attrs := []any{"panic_type", fmt.Sprintf("%T", rec)}
+			switch v := rec.(type) {
+			case error:
+				attrs = append(attrs, "panic", truncate(v.Error(), maxPanicBytes))
+			case string:
+				attrs = append(attrs, "panic", truncate(v, maxPanicBytes))
+			}
+			attrs = append(attrs, "stack", string(debug.Stack()),
 				"method", r.Method, "path", r.URL.Path, "request_id", requestIDOf(w, r))
+			slog.ErrorContext(r.Context(), "httpx: panic in handler", attrs...)
 			if sw.status == 0 {
 				writeEnvelope(sw, Unknown())
 			}
 		}()
 		next.ServeHTTP(sw, r)
 	})
+}
+
+// maxPanicBytes is the most of a panic's value Recover logs.
+const maxPanicBytes = 200
+
+// truncate shortens s to at most n bytes, cutting at a rune boundary.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // NoStore sets Cache-Control: no-store, which every /api/v1 response needs.

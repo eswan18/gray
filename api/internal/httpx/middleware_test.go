@@ -2,6 +2,7 @@ package httpx_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -121,20 +122,74 @@ func TestRecover(t *testing.T) {
 	assert.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
 	assert.NotContains(t, rec.Body.String(), "secret-panic-detail")
 
-	var panicLine, requestLine map[string]any
-	for _, line := range logLines(t, logs.String()) {
-		if _, ok := line["panic"]; ok {
+	panicLine, requestLine := splitPanicLog(t, logs.String())
+	require.NotNil(t, panicLine, logs.String())
+	assert.Equal(t, "boom: secret-panic-detail", panicLine["panic"])
+	assert.Equal(t, "string", panicLine["panic_type"])
+	assert.Contains(t, panicLine["stack"], "middleware_test.go")
+	assert.Equal(t, rec.Header().Get("X-Request-Id"), panicLine["request_id"])
+	require.NotNil(t, requestLine, logs.String())
+	assert.Equal(t, float64(http.StatusInternalServerError), requestLine["status"])
+}
+
+// splitPanicLog finds Recover's line and Logging's line among the logs.
+func splitPanicLog(t *testing.T, logs string) (panicLine, requestLine map[string]any) {
+	t.Helper()
+	for _, line := range logLines(t, logs) {
+		if _, ok := line["panic_type"]; ok {
 			panicLine = line
 		} else if _, ok := line["status"]; ok {
 			requestLine = line
 		}
 	}
-	require.NotNil(t, panicLine, logs.String())
-	assert.Equal(t, "boom: secret-panic-detail", panicLine["panic"])
-	assert.Contains(t, panicLine["stack"], "middleware_test.go")
-	assert.Equal(t, rec.Header().Get("X-Request-Id"), panicLine["request_id"])
-	require.NotNil(t, requestLine, logs.String())
-	assert.Equal(t, float64(http.StatusInternalServerError), requestLine["status"])
+	return panicLine, requestLine
+}
+
+type panicPayload struct{ Secret string }
+
+// A panic's value can carry anything, user data included, so Recover logs
+// it only when it is an error or a string, and then at most 200 bytes of it.
+// Its type and the stack are always logged.
+func TestRecoverLogsOnlySafePanicValues(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	euros := strings.Repeat(string(rune(0x20AC)), 100) // 300 bytes, three per rune
+	for _, c := range []struct {
+		name      string
+		value     any
+		wantType  string
+		wantValue any // nil: no "panic" member at all
+	}{
+		{"string", "boom", "string", "boom"},
+		{"error", errors.New("bad thing"), "*errors.errorString", "bad thing"},
+		{"long string", long, "string", long[:200]},
+		// Cut at a rune boundary: 66 runes, 198 bytes.
+		{"multi-byte string", euros, "string", euros[:198]},
+		{"struct", panicPayload{Secret: "secret-in-struct"}, "httpx_test.panicPayload", nil},
+		{"pointer", &panicPayload{Secret: "secret-in-pointer"}, "*httpx_test.panicPayload", nil},
+		{"int", 42, "int", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			h := httpx.Recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				panic(c.value)
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			assert.Equal(t, http.StatusInternalServerError, rec.Code)
+
+			line, _ := splitPanicLog(t, logs.String())
+			require.NotNil(t, line, logs.String())
+			assert.Equal(t, c.wantType, line["panic_type"])
+			assert.Contains(t, line["stack"], "middleware_test.go")
+			value, logged := line["panic"]
+			if c.wantValue == nil {
+				assert.False(t, logged, "logged %v", value)
+				assert.NotContains(t, logs.String(), "secret-in")
+				return
+			}
+			assert.Equal(t, c.wantValue, value)
+		})
+	}
 }
 
 // Once the response has started, nothing more can honestly be sent.
