@@ -328,8 +328,10 @@ clients, and the staging one would vanish at the next copy. **Clients, the
 staging ones included, are therefore registered in production's identity
 only,** and reach staging's when it is refreshed from production, as
 identity's integration guide says. Resources are keyed by their URI and may
-be registered in both. **Open question for the owner:** how and when that
-refresh is run; staging sign-in does not work until it has been.
+be registered in both. The owner refreshes staging's identity database by
+resetting its Neon branch from its parent; the runbook does that right
+after registering, and staging sign-in does not work until it has been
+done.
 
 ## 10. Database
 
@@ -387,9 +389,9 @@ refresh is run; staging sign-in does not work until it has been.
 Written out in full, with exact commands, as `docs/deploy-runbook.md`. In
 order:
 
-1. **Cloudflare:** add the `graytasks.com` zone, point the domain's
-   nameservers at Cloudflare and wait for the zone to become active; create
-   an API token for it (Zone:Read, DNS:Edit) and give it to Pulumi.
+1. **Cloudflare:** the domain is registered at Cloudflare, so its zone
+   already exists; create an API token for it (Zone:Read, DNS:Edit) and
+   give it to Pulumi.
 2. **Google Cloud:** connect the `gray` repository to Cloud Build, which
    Pulumi needs before it can create a trigger for it.
 3. **Infra:** apply the first Pulumi change (triggers, DNS token).
@@ -397,7 +399,8 @@ order:
    and make the one API call that checks previews can get `gray_app`'s
    address.
 5. **Identity:** register the resources and clients (section 9) in
-   production's identity; refresh staging's from it; note the client ids
+   production's identity; reset staging identity's Neon branch from its
+   parent; note the client ids
    and secrets.
 6. **Secrets:** add the eight values.
 7. **This repository, first merge:** the manifests, with the two CLI client
