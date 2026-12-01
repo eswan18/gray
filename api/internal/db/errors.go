@@ -1,0 +1,129 @@
+package db
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// ViolationKind is the class of a database error the server tells apart.
+// The zero value is no kind.
+type ViolationKind int
+
+const (
+	// Unique is SQLSTATE 23505: a unique constraint or index. Constraint
+	// names it, for example labels_project_id_name_live_key.
+	Unique ViolationKind = iota + 1
+	// ForeignKey is SQLSTATE 23503: a referenced row does not exist.
+	ForeignKey
+	// Check is SQLSTATE 23514: a CHECK constraint, or a trigger that raises
+	// check_violation with a constraint name, as
+	// task_labels_label_in_project does. Constraint names it.
+	Check
+	// RLSRefusal is SQLSTATE 42501 raised by a policy's WITH CHECK: "new row
+	// violates row-level security policy". The row is one the caller may
+	// not write, which the API answers as not found. A policy that hides a
+	// row from UPDATE is not this: that UPDATE affects no rows.
+	RLSRefusal
+	// PermissionDenied is any other SQLSTATE 42501: a missing table or
+	// column privilege, or a function's own refusal. It is a server bug,
+	// not the client's error.
+	PermissionDenied
+	// InvalidParameter is SQLSTATE 22023, invalid_parameter_value, as for a
+	// time zone that is not an IANA name.
+	InvalidParameter
+	// Timeout is SQLSTATE 57014, query_canceled: a statement timeout, or a
+	// cancelled request.
+	Timeout
+	// SerializationFailure is SQLSTATE 40001. The transaction may succeed
+	// if retried.
+	SerializationFailure
+	// Deadlock is SQLSTATE 40P01. The transaction may succeed if retried.
+	Deadlock
+	// Other is any other error from Postgres.
+	Other
+)
+
+var kindNames = map[ViolationKind]string{
+	Unique:               "Unique",
+	ForeignKey:           "ForeignKey",
+	Check:                "Check",
+	RLSRefusal:           "RLSRefusal",
+	PermissionDenied:     "PermissionDenied",
+	InvalidParameter:     "InvalidParameter",
+	Timeout:              "Timeout",
+	SerializationFailure: "SerializationFailure",
+	Deadlock:             "Deadlock",
+	Other:                "Other",
+}
+
+func (k ViolationKind) String() string {
+	if name, ok := kindNames[k]; ok {
+		return name
+	}
+	return fmt.Sprintf("ViolationKind(%d)", int(k))
+}
+
+// Violation is a classified error from Postgres. Constraint and Table are
+// the error's own fields, empty when Postgres sets none; Message is its
+// primary message.
+type Violation struct {
+	Kind       ViolationKind
+	Constraint string
+	Table      string
+	Message    string
+}
+
+// rlsRefusalPrefix starts every message Postgres gives a policy's WITH
+// CHECK failure: on INSERT, on UPDATE, and on INSERT ... ON CONFLICT DO
+// UPDATE, with or without the policy's name.
+const rlsRefusalPrefix = "new row violates row-level security policy"
+
+// AsViolation classifies err, which may be wrapped, by its SQLSTATE. It
+// reports false for nil and for any error that did not come from Postgres.
+//
+// SQLSTATE 42501 has two meanings that Postgres does not tell apart by
+// code. This is the one place the server reads an error's message: a
+// message starting "new row violates row-level security policy" is a
+// RLSRefusal, and any other 42501 is PermissionDenied. The comparison
+// assumes Postgres reports in English, as Neon and the tests do; under
+// another lc_messages a refusal would read as PermissionDenied, a 500,
+// which reveals nothing.
+func AsViolation(err error) (Violation, bool) {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return Violation{}, false
+	}
+	v := Violation{
+		Constraint: pgErr.ConstraintName,
+		Table:      pgErr.TableName,
+		Message:    pgErr.Message,
+	}
+	switch pgErr.Code {
+	case "23505":
+		v.Kind = Unique
+	case "23503":
+		v.Kind = ForeignKey
+	case "23514":
+		v.Kind = Check
+	case "42501":
+		if strings.HasPrefix(pgErr.Message, rlsRefusalPrefix) {
+			v.Kind = RLSRefusal
+		} else {
+			v.Kind = PermissionDenied
+		}
+	case "22023":
+		v.Kind = InvalidParameter
+	case "57014":
+		v.Kind = Timeout
+	case "40001":
+		v.Kind = SerializationFailure
+	case "40P01":
+		v.Kind = Deadlock
+	default:
+		v.Kind = Other
+	}
+	return v, true
+}

@@ -1,0 +1,203 @@
+// Package db is the connection pool and the only two ways the server runs a
+// query: WithUser and WithNobody (design section 5.2).
+//
+// Authorization is the database's. Every policy reads the current user
+// through gray.current_user_id(), which reads the transaction-local setting
+// app.current_user_id and is NULL when it is missing or not a uuid. Each of
+// WithUser and WithNobody opens a READ COMMITTED transaction whose first
+// statement sets that setting for the transaction only, runs fn inside it,
+// and commits, or rolls back on an error or a panic. Pool has no other way
+// to reach the database: no Query, no Exec, no access to the pgx pool. So no
+// query can run with a current user left over from someone else's request,
+// or with none by accident.
+//
+// Pool connects as gray_app, never as the owner, and every statement is sent
+// in pgx's QueryExecModeExec: one round trip, no prepared statements,
+// because production connects through Neon's pooler in transaction mode,
+// which may hand the server connection to another client between
+// transactions. In that mode pgx sends every parameter as text with no
+// type, and Postgres infers its type from the statement; see Open.
+package db
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Pool is the server's connection pool. Its only methods are WithUser,
+// WithNobody, Ping and Close.
+type Pool struct {
+	pool *pgxpool.Pool
+}
+
+const (
+	// connectTimeout bounds opening one connection, when the connection
+	// string sets no connect_timeout. Without it a database that stops
+	// answering holds every request for the operating system's TCP timeout.
+	connectTimeout = 5 * time.Second
+	// rollbackTimeout bounds the rollback after a failure. The rollback
+	// runs even when the request's context is already done, which may be
+	// why it is rolling back.
+	rollbackTimeout = 5 * time.Second
+)
+
+// Open creates the pool for databaseURL, the gray_app connection string. It
+// does not connect; the first query or Ping does.
+//
+// Every query runs in QueryExecModeExec, whatever the connection string
+// says. pgx then encodes each argument by its Go type and sends it as text
+// with no Postgres type, and Postgres infers the type from the statement.
+// So, in SQL written for this pool:
+//
+//   - Send a date as a "YYYY-MM-DD" string or a pgtype.Date, never a
+//     time.Time: a time.Time goes as a UTC timestamp, and Postgres takes its
+//     UTC date, which may not be the date meant.
+//   - Cast a parameter wherever Postgres cannot infer its type: an argument
+//     of a polymorphic function such as unnest($1::uuid[]), and a parameter
+//     used only in $1 IS NULL. Otherwise the statement fails with 42725 or
+//     42P18.
+//   - uuid.UUID, []uuid.UUID (registered by registerTypes), string,
+//     []string, int, []int64, bool and time.Time (for timestamptz) work as
+//     arguments. A slice of any other named type needs registering too.
+//   - Results come back as text and scan into the same Go types, and into
+//     time.Time or pgtype.Date for a date.
+//
+// The error never quotes the connection string: pgx's parse errors can
+// carry it, password and all, so they are not wrapped.
+func Open(ctx context.Context, databaseURL string) (*Pool, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, errors.New("db: DATABASE_URL is not a valid Postgres connection string")
+	}
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	if cfg.ConnConfig.ConnectTimeout == 0 {
+		cfg.ConnConfig.ConnectTimeout = connectTimeout
+	}
+	cfg.AfterConnect = registerTypes
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("db: create pool: %w", err)
+	}
+	return &Pool{pool: pool}, nil
+}
+
+// registerTypes tells a new connection's type map which Postgres type a Go
+// type is, for the types pgx cannot work out alone. In QueryExecModeExec pgx
+// knows no parameter's Postgres type, so it encodes each argument by its Go
+// type. A uuid.UUID encodes as a uuid through its underlying [16]byte, but a
+// []uuid.UUID, a slice of a named type, matches nothing and is refused
+// ("cannot find encode plan"). It touches only the client side: no
+// statement is sent, so it is safe through a pooler.
+func registerTypes(_ context.Context, conn *pgx.Conn) error {
+	conn.TypeMap().RegisterDefaultPgType(uuid.UUID{}, "uuid")
+	conn.TypeMap().RegisterDefaultPgType([]uuid.UUID{}, "_uuid")
+	return nil
+}
+
+// FromPgxPool wraps an existing pool, for tests that get one from testdb.
+// It works in any exec mode, but only Open guarantees QueryExecModeExec.
+// Closing the Pool closes p.
+func FromPgxPool(p *pgxpool.Pool) *Pool {
+	return &Pool{pool: p}
+}
+
+// Ping checks that a connection can be made and used.
+func (p *Pool) Ping(ctx context.Context) error {
+	if err := p.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("db: ping: %w", err)
+	}
+	return nil
+}
+
+// Close closes every connection. Call it once, at shutdown.
+func (p *Pool) Close() { p.pool.Close() }
+
+// WithUser runs fn in a transaction acting as userID. The first statement
+// is SELECT set_config('app.current_user_id', $1, true): local to the
+// transaction, so it ends with it and cannot reach the next user of the
+// connection.
+//
+// If fn returns nil, the transaction commits and a commit error is
+// returned. If fn returns an error, the transaction rolls back and that
+// error is returned unchanged in its chain; a failed rollback is described
+// alongside it, but errors.Is, errors.As and AsViolation still find fn's
+// error. If fn panics, the transaction rolls back and the panic carries on.
+//
+// The nil UUID is refused: no user has it, and passing it is a bug.
+func (p *Pool) WithUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	if userID == uuid.Nil {
+		return errors.New("db: WithUser called with the nil UUID")
+	}
+	return p.begin(ctx, userID.String(), fn)
+}
+
+// WithNobody is WithUser with no current user, for the few things done
+// before anyone is known: signing a user up and the start-up schema check.
+// Row-level security shows it nothing and lets it write nothing.
+//
+// It sets app.current_user_id to the empty string, transaction-locally,
+// rather than leaving it alone. gray.current_user_id() is NULL for the
+// empty string, as for a missing setting, so the policies fail closed
+// either way; but leaving it alone would inherit any value set on the
+// session, which the server never does but which, through a pooler that
+// shares a session among clients, could be someone else's. Setting it is
+// also the same first statement WithUser sends.
+func (p *Pool) WithNobody(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return p.begin(ctx, "", fn)
+}
+
+// begin is WithUser and WithNobody. It is the one place the pgx pool starts
+// a transaction; TestOnlyBeginTouchesThePool keeps it so.
+func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx) error) (err error) {
+	// READ COMMITTED is named rather than assumed, so a different
+	// default_transaction_isolation on the role or database changes
+	// nothing.
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return fmt.Errorf("db: begin transaction: %w", err)
+	}
+
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		// An error or a panic: roll back. A panic carries on unwinding after
+		// this; it is not recovered.
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		rbErr := tx.Rollback(rbCtx)
+		switch {
+		case rbErr == nil:
+		case err != nil:
+			// %v, not %w: the rollback's error must not become the one
+			// errors.As or AsViolation finds.
+			err = fmt.Errorf("%w (and the transaction did not roll back: %v)", err, rbErr)
+		default:
+			// fn panicked, so there is no error to report this with. pgx
+			// closes a connection whose rollback failed, so nothing leaks.
+			slog.ErrorContext(ctx, "db: rollback after a panic failed", "error", rbErr)
+		}
+	}()
+
+	if _, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, currentUser); err != nil {
+		return fmt.Errorf("db: set the current user: %w", err)
+	}
+	if err = fn(tx); err != nil {
+		return err
+	}
+	// Commit ends the transaction whether or not it succeeds, so there is
+	// nothing left to roll back after it.
+	finished = true
+	if err = tx.Commit(ctx); err != nil {
+		return fmt.Errorf("db: commit: %w", err)
+	}
+	return nil
+}
