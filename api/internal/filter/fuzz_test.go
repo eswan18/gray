@@ -3,10 +3,14 @@ package filter_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/filter"
 	"github.com/eswan18/gray/api/internal/filter/pgparse"
@@ -30,6 +34,14 @@ func FuzzParse(f *testing.F) {
 		f.Add(p.input)
 	}
 	for _, attack := range []string{
+		reviewAttack("LIKE", "IN", "'1h'::interval"),
+		reviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
+		reviewAttack("LIKE", "IN", "'09:00'"),
+		caseChain(39) + ` LIKE 'x'`,
+		`CASE WHEN ` + caseChain(39) + ` ILIKE '%p%' THEN 1 ELSE 1 END BETWEEN 0 AND 2`,
+		`priority IN (upper('1')::int4, 2)`,
+		`due_time IN (interval '1 hour', interval '2 hours')`,
+		`labels @> '{a}'`,
 		nestedArrayIn(`priority = 1`, 12, 4),
 		nestedArrayIn(`description LIKE '%b'`, 6, 8),
 		nestedSimpleCase(3, 8) + ` = 1`,
@@ -81,6 +93,9 @@ func FuzzParse(f *testing.F) {
 		}
 		if problem := independentCheck(sql); problem != "" {
 			t.Fatalf("Parse(%q) accepted SQL %q whose tree has %s", input, sql, problem)
+		}
+		if work := roughWork(sql); work > 2*filter.MaxRowWork {
+			t.Fatalf("Parse(%q) accepted SQL %q whose rough work is %.0f units, over twice the budget", input, sql, work)
 		}
 	})
 }
@@ -461,15 +476,24 @@ func valueBranches(n *pgparse.Node) []*pgparse.Node {
 }
 
 // numberWithExponent reports whether s, as numeric_in would read it, is a
-// number written with an exponent.
+// number written with an exponent. numeric_in allows an underscore only
+// between two digits ('1_0E1_0' is a number, '_0E0' and '0_E0' are not).
 func numberWithExponent(s string) bool {
-	t := strings.ReplaceAll(strings.TrimSpace(s), "_", "")
+	t := strings.TrimSpace(s)
+	for i, r := range t {
+		if r == '_' && (i == 0 || i == len(t)-1 || !isDigit(t[i-1]) || !isDigit(t[i+1])) {
+			return false
+		}
+	}
+	t = strings.ReplaceAll(t, "_", "")
 	if !strings.ContainsAny(t, "eE") || strings.ContainsAny(t, "xXpP") {
 		return false
 	}
 	_, err := strconv.ParseFloat(t, 64)
 	return err == nil || errors.Is(err, strconv.ErrRange)
 }
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // evaluatedSize counts n's nodes as Postgres may evaluate them, by kind:
 // the left side of IN once per item, of BETWEEN twice, and the test of a
@@ -534,6 +558,212 @@ func evaluatedSize(n *pgparse.Node) int {
 		return min(1+sum(n.GetColumnRef().GetFields()...), limit)
 	}
 	return 1
+}
+
+// roughWork is an upper bound, in the cost model's units, on the work of
+// evaluating sql for one task, computed apart from the package's model,
+// in floating point and with rounder figures of its own: case mapping at
+// 6 a byte and 3× as long; LIKE at 1 + m/7 for a pattern of m bytes;
+// ILIKE at 6 + 3 × that; a regular expression at 2; strpos at 1 + m/12;
+// IN's left side once per item unless every item is an untyped string or
+// NULL; BETWEEN's twice; and every result's bytes once more.
+func roughWork(sql string) float64 {
+	tree, err := pgparse.ParseWhere(sql)
+	if err != nil {
+		return math.Inf(1)
+	}
+	_, work := rough(tree)
+	return work
+}
+
+func rough(n *pgparse.Node) (size, work float64) {
+	sum := func(nodes []*pgparse.Node) (sizes, works float64) {
+		for _, m := range nodes {
+			s, w := rough(m)
+			sizes += s
+			works += w
+		}
+		return sizes, works
+	}
+	constLen := func(n *pgparse.Node) float64 {
+		if s := n.GetAConst().GetSval(); s != nil {
+			return float64(len(s.GetSval()))
+		}
+		return 0
+	}
+	switch {
+	case n == nil || n.GetNode() == nil:
+		return 0, 0
+	case n.GetAConst() != nil:
+		if s := n.GetAConst().GetSval(); s != nil {
+			return float64(len(s.GetSval())), 0
+		}
+		return 128, 0
+	case n.GetColumnRef() != nil:
+		f := n.GetColumnRef().GetFields()
+		size := 128.0
+		if len(f) == 1 {
+			if s, ok := map[string]float64{"description": 80000, "title": 2000, "project": 400, "labels": 20000}[f[0].GetString_().GetSval()]; ok {
+				size = s
+			}
+		}
+		return size, size + 1
+	case n.GetTypeCast() != nil:
+		s, w := rough(n.GetTypeCast().GetArg())
+		names := n.GetTypeCast().GetTypeName().GetNames()
+		last := names[len(names)-1].GetString_().GetSval()
+		size := 128.0
+		switch {
+		case len(n.GetTypeCast().GetTypeName().GetArrayBounds()) > 0:
+			size = s
+		case last == "text" || last == "numeric":
+			size = math.Max(s, 128)
+		}
+		return size, w + s + size + 1
+	case n.GetAExpr() != nil:
+		a := n.GetAExpr()
+		op := ""
+		if names := a.GetName(); len(names) > 0 {
+			op = names[len(names)-1].GetString_().GetSval()
+		}
+		ls, lw := rough(a.GetLexpr())
+		switch a.GetKind().String() {
+		case "AEXPR_IN":
+			items := a.GetRexpr().GetList().GetItems()
+			copies := float64(len(items))
+			untyped := true
+			for _, item := range items {
+				if item.GetAConst() == nil || (item.GetAConst().GetSval() == nil && !item.GetAConst().GetIsnull()) {
+					untyped = false
+				}
+			}
+			if untyped || len(items) <= 1 {
+				copies = 1
+			}
+			is, iw := sum(items)
+			return 128, copies*lw + iw + float64(len(items))*ls + is + 129
+		case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
+			bs, bw := sum(a.GetRexpr().GetList().GetItems())
+			return 128, 2*lw + bw + 2*ls + bs + 129
+		case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
+			rs, rw := rough(a.GetRexpr())
+			count, element := 50.0, 400.0
+			if !labelsColumn(a.GetRexpr()) {
+				count, element = rs, rs
+			}
+			return 128, lw + rw + count*(ls+element) + 129
+		}
+		rs, rw := rough(a.GetRexpr())
+		work := lw + rw
+		switch op {
+		case "||":
+			return ls + rs, work + 2*(ls+rs) + 1
+		case "*", "/":
+			size := ls + rs + 1024
+			return size, work + ls + rs + ls*rs/1000 + size + 1
+		case "+", "-", "%":
+			size := math.Max(ls, rs) + 1
+			return size, work + ls + rs + size + 1
+		case "~~", "!~~":
+			return 128, work + ls*(1+constLen(a.GetRexpr())/7) + rs + 129
+		case "~~*", "!~~*":
+			return 128, work + ls*(6+3*(1+constLen(a.GetRexpr())/7)) + rs + 129
+		case "~", "~*", "!~", "!~*":
+			return 128, work + 2*(ls+rs) + 129
+		case "@>", "<@", "&&":
+			lc, rc := ls, rs
+			if labelsColumn(a.GetLexpr()) {
+				lc = 50
+			}
+			if labelsColumn(a.GetRexpr()) {
+				rc = 50
+			}
+			return 128, work + lc*rs + rc*ls + 129
+		}
+		size := 128.0
+		if a.GetKind().String() == "AEXPR_NULLIF" {
+			size = math.Max(ls, rs)
+		}
+		return size, work + ls + rs + size + 1
+	case n.GetFuncCall() != nil:
+		f := n.GetFuncCall()
+		names := f.GetFuncname()
+		name := names[len(names)-1].GetString_().GetSval()
+		args := f.GetArgs()
+		sizes, works, first, last := 0.0, 0.0, 0.0, 0.0
+		for i, a := range args {
+			s, w := rough(a)
+			sizes, works = sizes+s, works+w
+			if i == 0 {
+				first = s
+			}
+		}
+		if len(args) > 0 {
+			last = constLen(args[len(args)-1])
+		}
+		switch name {
+		case "upper", "lower":
+			return 3 * first, works + 6*first + 3*first + 1
+		case "to_char":
+			size := 12 * last
+			return size, works + sizes + size + 1
+		case "strpos", "position":
+			return 128, works + first*(1+last/12) + sizes + 129
+		case "substring":
+			if len(args) == 2 && args[1].GetAConst().GetSval() != nil {
+				return first, works + 2*sizes + first + 1
+			}
+			return first, works + sizes + first + 1
+		case "btrim", "ltrim", "rtrim", "substr", "left", "right", "abs", "ceil", "floor":
+			return math.Max(first, 128), works + 2*sizes + first + 129
+		case "round":
+			return first + 228, works + sizes + first + 229
+		case "array_position":
+			return 128, works + 50*(400+last) + 129
+		}
+		return 128, works + sizes + 129
+	case n.GetCaseExpr() != nil:
+		c := n.GetCaseExpr()
+		ts, tw := rough(c.GetArg())
+		size, work := 128.0, tw
+		for _, w := range c.GetArgs() {
+			es, ew := rough(w.GetCaseWhen().GetExpr())
+			rs, rw := rough(w.GetCaseWhen().GetResult())
+			size = math.Max(size, rs)
+			work += ew + rw + ts + es + 1
+		}
+		ds, dw := rough(c.GetDefresult())
+		size = math.Max(size, ds)
+		return size, work + dw + size + 1
+	case n.GetCoalesceExpr() != nil, n.GetMinMaxExpr() != nil:
+		args := n.GetCoalesceExpr().GetArgs()
+		if n.GetMinMaxExpr() != nil {
+			args = n.GetMinMaxExpr().GetArgs()
+		}
+		size, work := 128.0, 0.0
+		for _, a := range args {
+			s, w := rough(a)
+			size = math.Max(size, s)
+			work += w + s
+		}
+		return size, work + size + 1
+	case n.GetAArrayExpr() != nil:
+		s, w := sum(n.GetAArrayExpr().GetElements())
+		return s, w + 2*s + 1
+	case n.GetAIndirection() != nil:
+		_, w := rough(n.GetAIndirection().GetArg())
+		return 400, w + 801
+	case n.GetBoolExpr() != nil:
+		s, w := sum(n.GetBoolExpr().GetArgs())
+		return 128, w + s + 129
+	case n.GetNullTest() != nil:
+		s, w := rough(n.GetNullTest().GetArg())
+		return 128, w + s + 129
+	case n.GetBooleanTest() != nil:
+		s, w := rough(n.GetBooleanTest().GetArg())
+		return 128, w + s + 129
+	}
+	return 128, 129
 }
 
 func hasNode(n *pgparse.Node, match func(*pgparse.Node) bool) bool {
@@ -601,6 +831,25 @@ var safeOperators = map[string]bool{
 	"~": true, "~*": true, "!~": true, "!~*": true,
 	"@>": true, "<@": true, "&&": true,
 	"BETWEEN": true, "NOT BETWEEN": true,
+}
+
+// The rough work estimate is an upper bound in the same units: no accepted
+// filter is over twice the budget by it, and the attacks are over the
+// budget by it too.
+func TestRoughWork(t *testing.T) {
+	for _, input := range accepted {
+		e, err := filter.Parse(input)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, roughWork(e.SQL()), float64(2*filter.MaxRowWork), input)
+	}
+	for _, attack := range []string{
+		reviewAttack("LIKE", "IN", "'09:00'"),
+		caseChain(39) + ` LIKE 'x'`,
+		`upper(upper(upper(description))) = 'x'`,
+		strings.Repeat(`upper(description) ILIKE '%x%' OR `, 3) + `true`,
+	} {
+		assert.Greater(t, roughWork(attack), float64(filter.MaxRowWork), attack)
+	}
 }
 
 // The independent check refuses what it must, so a pass means something.

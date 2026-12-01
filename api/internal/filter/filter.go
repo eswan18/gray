@@ -108,6 +108,9 @@ func Parse(input string) (Expr, error) {
 		}
 		return Expr{}, fmt.Errorf("filter: parse: %w", err)
 	}
+	if err := castArrayLiterals(tree); err != nil {
+		return Expr{}, err
+	}
 	total, depth, err := measure(tree)
 	switch {
 	case err != nil:
@@ -132,6 +135,14 @@ func Parse(input string) (Expr, error) {
 	}
 	if expanded > maxExpandedNodes {
 		return Expr{}, tooLarge("the filter is too complex: Postgres would evaluate more than %d parts of it", maxExpandedNodes)
+	}
+	// The work of a row's whole expression, which Postgres cannot
+	// interrupt (allowlist.go, "The cost model").
+	model := &costModel{}
+	if model.of(tree).work > MaxRowWork {
+		return Expr{}, &Error{Kind: KindTooLarge, Position: c.position(location(model.crossed)),
+			Message: "the filter would do too much work on long text, such as the description, for each task; " +
+				"use fewer or simpler operations on it"}
 	}
 	sql, err := pgparse.Deparse(tree)
 	switch {
@@ -584,19 +595,25 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 		}
 	case "AEXPR_IN":
 		// Postgres evaluates the left operand once only if it can build a
-		// single = ANY(ARRAY[...]) of the items: not if an item refers to
-		// a column, and not if the items are arrays, because there is no
-		// array of arrays. Then it copies the left operand for each item.
+		// single = ANY(ARRAY[...]) of the items: they must have no column
+		// in them and a common type with the left operand, and that type
+		// must have an array type, so not an array. Otherwise it copies the
+		// left operand once per item. The items must be constants, so
+		// their types are known; the cost model charges a copy per item
+		// unless the single = ANY is proven (provenSingleAny), and IN on a
+		// time or interval must be proven.
 		if mayBeArray(lexpr) {
 			return c.refuse(lexpr, "the left side of IN (...) cannot be an array in a filter")
 		}
-		for _, item := range rexpr.GetList().GetItems() {
-			if refersToColumn(item) {
-				return c.refuse(item, "the items of IN (...) cannot refer to columns in a filter")
+		items := rexpr.GetList().GetItems()
+		for _, item := range items {
+			if problem := inItemProblem(item); problem != "" {
+				return c.refuse(item, problem)
 			}
-			if mayBeArray(item) {
-				return c.refuse(item, "the items of IN (...) cannot be arrays in a filter")
-			}
+		}
+		if inLeftTypesNeedingProof[valueType(lexpr)] && !provenSingleAny(lexpr, items) {
+			return c.refuse(n, "IN (...) on a time or an interval needs items of the same type, "+
+				"such as '09:00' or TIME '09:00', in a filter")
 		}
 		if err := c.expr(lexpr); err != nil {
 			return err
@@ -627,6 +644,91 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 		return err
 	}
 	return c.expr(rexpr)
+}
+
+// inItemProblem says what is wrong with item as an item of IN (...), or
+// "": an item must be a constant (a string, a number, a boolean or NULL),
+// a constant cast to a scalar type other than interval, a date keyword, or
+// a date keyword plus or minus an integer constant.
+func inItemProblem(item *pgparse.Node) string {
+	const constantsOnly = "the items of IN (...) must be constants, such as 1, 'a' or DATE '2026-12-01', " +
+		"or CURRENT_DATE plus or minus a number, in a filter"
+	switch {
+	case item.GetAConst() != nil, item.GetSqlvalueFunction() != nil:
+		return ""
+	case item.GetTypeCast() != nil:
+		tc := item.GetTypeCast()
+		switch {
+		case tc.GetArg().GetAConst() == nil:
+			return constantsOnly
+		case len(tc.GetTypeName().GetArrayBounds()) > 0:
+			return "the items of IN (...) cannot be arrays in a filter"
+		case valueType(item) == "interval":
+			return "the items of IN (...) cannot be intervals in a filter"
+		}
+		return ""
+	case item.GetAExpr() != nil:
+		a := item.GetAExpr()
+		names := a.GetName()
+		if a.GetKind().String() == "AEXPR_OP" && len(names) == 1 &&
+			(names[0].GetString_().GetSval() == "+" || names[0].GetString_().GetSval() == "-") &&
+			a.GetLexpr().GetSqlvalueFunction() != nil && a.GetRexpr().GetAConst().GetIval() != nil {
+			return ""
+		}
+	}
+	if mayBeArray(item) {
+		return "the items of IN (...) cannot be arrays in a filter"
+	}
+	return constantsOnly
+}
+
+// castArrayLiterals rewrites labels @> '{a}', and the same with <@ and &&,
+// as labels @> '{a}'::text[]: an untyped string beside the labels in an
+// array operator is an array of text, and the rebuilt SQL says so.
+func castArrayLiterals(tree *pgparse.Node) error {
+	var found []*pgparse.Node
+	err := pgparse.Walk(tree, func(n *pgparse.Node, _ int) error {
+		a := n.GetAExpr()
+		if a == nil || a.GetKind().String() != "AEXPR_OP" || len(a.GetName()) != 1 {
+			return nil
+		}
+		switch a.GetName()[0].GetString_().GetSval() {
+		case "@>", "<@", "&&":
+			if isLabels(a.GetLexpr()) && a.GetRexpr().GetAConst().GetSval() != nil ||
+				isLabels(a.GetRexpr()) && a.GetLexpr().GetAConst().GetSval() != nil {
+				found = append(found, n)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("filter: cast array literals: %w", err)
+	}
+	for _, n := range found {
+		a := n.GetAExpr()
+		if a.GetRexpr().GetAConst().GetSval() != nil {
+			if a.Rexpr, err = castToTextArray(a.GetRexpr()); err != nil {
+				return err
+			}
+		} else if a.Lexpr, err = castToTextArray(a.GetLexpr()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// castToTextArray returns literal cast to text[], at literal's location.
+func castToTextArray(literal *pgparse.Node) (*pgparse.Node, error) {
+	cast, err := pgparse.ParseWhere("''::text[]")
+	if err != nil || cast.GetTypeCast() == nil {
+		return nil, fmt.Errorf("filter: parse the text[] cast: %v", err)
+	}
+	loc := literal.GetAConst().GetLocation()
+	tc := cast.GetTypeCast()
+	tc.Arg = literal
+	tc.Location = loc
+	tc.TypeName.Location = loc
+	return cast, nil
 }
 
 // writtenOperatorSyntax reports whether the operator at location was
@@ -786,11 +888,6 @@ func mayBeText(n *pgparse.Node) bool {
 
 // plainNumber matches a number with no exponent, as text.
 var plainNumber = regexp.MustCompile(`^[ \t\n\v\f\r]*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[ \t\n\v\f\r]*$`)
-
-// refersToColumn reports whether a column reference is in n's subtree.
-func refersToColumn(n *pgparse.Node) bool {
-	return containsNode(n, func(m *pgparse.Node) bool { return m.GetColumnRef() != nil })
-}
 
 // containsBetween reports whether a [NOT] BETWEEN is in n's subtree.
 func containsBetween(n *pgparse.Node) bool {

@@ -14,22 +14,21 @@ package filter
 // every function and operator listed must cost time and memory linear in
 // its input and return no more than a small constant multiple of it, or
 // else take the argument that would make it costly as a constant of
-// bounded size. Each entry below says which.
+// bounded size. Each entry below says which; the cost model then bounds
+// what they cost together, per row.
 //
-// The input of every call is bounded by the limits below together with
-// the server's limits on what a task holds, which nothing in the database
-// enforces: a title of at most 500 characters, a description of at most
-// 20,000, project and label names of at most 100, and at most 50 labels on
-// a task. From those, the longest text any expression in a filter can
-// produce is about 720 KB: four descriptions and eight titles, after a case
-// mapping that can triple a string's bytes (480 KB and 24 KB); every
-// reference to project (each costs at least nine bytes of the filter, as
-// in "project||", so at most 222 of them, 133 KB); eight labels (5 KB);
-// and what the filter's own 2,000 bytes can turn into, such as constants,
-// to_char results, numbers and dates as text (under 80 KB). The worst
-// single call on text that long that the statement timeout cannot
-// interrupt is LIKE with a pattern of maxPatternBytes: 55 ms on Postgres
-// 18 for 660 KB, so about 60 ms.
+// The unit that cannot be interrupted is a row's whole expression, not one
+// call: Postgres checks for the statement timeout between rows, and inside
+// a row's WHERE expression only in a few functions (a regular expression
+// can be cancelled while it runs; LIKE, a text search, case mapping and the
+// rest cannot), and it frees what a row's expression allocates only when
+// the row is done. So Parse bounds, from the tree alone, the bytes every
+// expression can produce and the work of evaluating a row's whole
+// expression, and refuses a filter whose work is over MaxRowWork (see "The
+// cost model" below). The bound rests on the server's limits on what a
+// task holds, which nothing in the database enforces: a title of at most
+// 500 characters, a description of at most 20,000, project and label names
+// of at most 100, and at most 50 labels on a task.
 //
 // Names are as the parser gives them, which is not always as the user
 // writes them: the parser folds unquoted names to lower case, spells
@@ -37,13 +36,15 @@ package filter
 // names, and writes LIKE as ~~.
 
 const (
-	// MaxDescriptionRefs, MaxTitleRefs and MaxLabelsRefs are how many
-	// times a filter may name the columns description (up to 20,000
-	// characters), title (up to 500) and labels (up to 50 labels of up to
-	// 100 characters each).
+	// MaxDescriptionRefs, MaxTitleRefs, MaxLabelsRefs and MaxProjectRefs
+	// are how many times a filter may name the columns description (up to
+	// 20,000 characters), title (up to 500), labels (up to 50 labels of up
+	// to 100 characters each) and project (up to 100). They are a second,
+	// simpler line; the cost model is what the bound rests on.
 	MaxDescriptionRefs = 4
 	MaxTitleRefs       = 8
 	MaxLabelsRefs      = 8
+	MaxProjectRefs     = 32
 
 	// maxExpandedNodes bounds the parse tree as Postgres may evaluate it:
 	// its nodes, with each operand that Postgres copies (operandCopies)
@@ -62,10 +63,8 @@ const (
 	maxTrimBytes = 16
 	// maxPatternBytes bounds a LIKE or regular-expression pattern and the
 	// text position and strpos look for. Matching m bytes against n costs
-	// up to n times m, and Postgres cannot interrupt LIKE or a text search
-	// while it runs: against 660 KB, LIKE took 125 ms with a 256-byte
-	// pattern and 55 ms with a 128-byte one, and strpos 24 ms with a
-	// 128-byte needle.
+	// up to n times m (see likePatternCentinanos), which the cost model
+	// charges; the bound keeps a single pattern from dominating it.
 	maxPatternBytes = 128
 	// maxCount bounds the counts and positions of left, right, substr and
 	// substring.
@@ -93,6 +92,7 @@ var columnRefLimits = map[string]int{
 	"description": MaxDescriptionRefs,
 	"title":       MaxTitleRefs,
 	"labels":      MaxLabelsRefs,
+	"project":     MaxProjectRefs,
 }
 
 // labelsColumn is the one column that is an array. An array is the one
@@ -249,7 +249,8 @@ var binaryOperators = map[string]operands{
 	"=": anyOperands, "<>": anyOperands, "<": anyOperands, "<=": anyOperands,
 	">": anyOperands, ">=": anyOperands,
 	// Arithmetic on numbers, dates, times and intervals. Linear, except
-	// numeric * and /, which cost the product of the operands' digits. A
+	// numeric * and /, which cost the product of the operands' digits, as
+	// the cost model charges (mulDigitsPerUnit). A
 	// number in a filter has at most 40 characters and no exponent, a cast
 	// to numeric takes no text, and round adds at most 100 digits, so the
 	// digits of every number together are at most a few times the
@@ -265,9 +266,9 @@ var binaryOperators = map[string]operands{
 	// LIKE, ILIKE and their negations, as the parser names them, and the
 	// regular-expression matches. The pattern is a constant of at most
 	// maxPatternBytes, so matching costs at most that many times the
-	// length of the text, which is at most about 720 KB (see the top of
-	// this file): about 60 ms for LIKE, which Postgres cannot interrupt
-	// (like_match.c); Postgres can cancel a regular expression while it
+	// length of the text, and the cost model charges that (likeCentinanos,
+	// regexFactor) against the row's budget: Postgres cannot interrupt LIKE
+	// (like_match.c), though it can cancel a regular expression while it
 	// compiles or runs. They return a boolean.
 	"~~": patternOperand, "~~*": patternOperand, "!~~": patternOperand,
 	"!~~*": patternOperand,
@@ -295,12 +296,16 @@ var quantifiedOperators = setOf("=", "<>", "<", "<=", ">", ">=")
 // aExprKindOperators are the kinds of A_Expr written with SQL syntax that
 // a filter may use, and for each, the operator names the parser gives it.
 // See operandCopies for which copy an operand. [NOT] IN builds a single
-// = ANY, which evaluates its left operand once, only from items with no
-// column in them whose common type has an array type; Postgres has no
-// array of arrays. So an item may not refer to a column or be an array,
-// and the left operand may not be an array. BETWEEN's left operand may not
-// contain another BETWEEN. Not SIMILAR TO, and not BETWEEN SYMMETRIC, which
-// the design does not list.
+// = ANY, which evaluates its left operand once, only when its items have no
+// column in them and share a common type with the left operand, and that
+// type has an array type (so is not an array: Postgres has no array of
+// arrays); otherwise it copies the left operand once per item. So an item
+// must be a constant, not an interval (inItemProblem), and the left
+// operand may not be an array; IN on a time or an interval must be proven
+// a single = ANY; and the cost model charges a copy per item unless it is
+// proven (provenSingleAny). BETWEEN's left operand may not contain another
+// BETWEEN. Not SIMILAR TO, and not BETWEEN SYMMETRIC, which the design does
+// not list.
 var aExprKindOperators = map[string][]string{
 	"AEXPR_DISTINCT":     {"="},           // IS DISTINCT FROM
 	"AEXPR_NOT_DISTINCT": {"="},           // IS NOT DISTINCT FROM
@@ -430,6 +435,10 @@ type function struct {
 	refused []refusedForm
 	// hint ends a message about a call that fits none of its forms.
 	hint string
+	// returns is its result's type, or "" if that depends on its
+	// arguments; cost is how its size and work are bounded.
+	returns string
+	cost    costClass
 }
 
 // refusedForm is an argument list refused with a message.
@@ -456,42 +465,43 @@ var (
 
 var functions = map[string]function{
 	// now(): the transaction's start time. No input; fixed-size result.
-	"now": {forms: [][]arg{{}}},
+	"now": {forms: [][]arg{{}}, returns: "timestamptz", cost: costFixed},
 	// date_trunc(field, value): constant time on a fixed-size date or
 	// time; the field is a constant. Not the form with a time zone, for
 	// the same reason as AT TIME ZONE.
 	"date_trunc": {forms: [][]arg{{{role: "field", kind: fieldArg, names: dateTruncFields}, anyValue}},
-		hint: "; the form with a time zone is not allowed"},
+		hint: "; the form with a time zone is not allowed", cost: costFixed},
 	// date_part(field, value) and EXTRACT(field FROM value): constant
 	// time on a fixed-size value; the field is a constant.
-	"date_part": {forms: [][]arg{{{role: "field", kind: fieldArg, names: extractFields}, anyValue}}},
-	"extract":   {forms: [][]arg{{{role: "field", kind: fieldArg, names: extractFields}, anyValue}}},
+	"date_part": {forms: [][]arg{{{role: "field", kind: fieldArg, names: extractFields}, anyValue}}, cost: costFixed},
+	"extract":   {forms: [][]arg{{{role: "field", kind: fieldArg, names: extractFields}, anyValue}}, returns: "numeric", cost: costFixed},
 	// age(a [, b]): constant time on fixed-size dates.
-	"age": {forms: [][]arg{{anyValue}, {anyValue, anyValue}}},
+	"age": {forms: [][]arg{{anyValue}, {anyValue, anyValue}}, returns: "interval", cost: costFixed},
 	// make_date(year, month, day): constant time; fixed-size result.
-	"make_date": {forms: [][]arg{{anyValue, anyValue, anyValue}}},
+	"make_date": {forms: [][]arg{{anyValue, anyValue, anyValue}}, returns: "date", cost: costFixed},
 	// make_interval(years, months, weeks, days, hours, mins, secs):
 	// constant time; fixed-size result. Each argument is a constant, so
 	// the interval is too.
-	"make_interval": {forms: makeIntervalForms()},
+	"make_interval": {forms: makeIntervalForms(), returns: "interval", cost: costFixed},
 	// to_char(value, format): linear in the value; the format is a
 	// constant of at most maxFormatBytes, and no pattern in it adds more
 	// than a few dozen characters to the result.
-	"to_char": {forms: [][]arg{{anyValue, {role: "format", kind: stringArg, maxBytes: maxFormatBytes}}}},
+	"to_char": {forms: [][]arg{{anyValue, {role: "format", kind: stringArg, maxBytes: maxFormatBytes}}},
+		returns: "text", cost: costToChar},
 	// lower, upper: linear; a character's case mapping is at most three
 	// characters, and mapping the result again does not grow it.
-	"lower": {forms: [][]arg{{anyValue}}},
-	"upper": {forms: [][]arg{{anyValue}}},
+	"lower": {forms: [][]arg{{anyValue}}, returns: "text", cost: costCaseMap},
+	"upper": {forms: [][]arg{{anyValue}}, returns: "text", cost: costCaseMap},
 	// length, char_length: linear; return a number.
-	"length":      {forms: [][]arg{{anyValue}}},
-	"char_length": {forms: [][]arg{{anyValue}}},
+	"length":      {forms: [][]arg{{anyValue}}, returns: "int4", cost: costScan},
+	"char_length": {forms: [][]arg{{anyValue}}, returns: "int4", cost: costScan},
 	// btrim, ltrim, rtrim, and TRIM(...): each character of the string is
 	// compared with each character to trim, so those are a constant of
 	// at most maxTrimBytes; without them, spaces. The result is no longer
 	// than the string.
-	"btrim": {forms: trimForms()},
-	"ltrim": {forms: trimForms()},
-	"rtrim": {forms: trimForms()},
+	"btrim": {forms: trimForms(), returns: "text", cost: costTrim},
+	"ltrim": {forms: trimForms(), returns: "text", cost: costTrim},
+	"rtrim": {forms: trimForms(), returns: "text", cost: costTrim},
 	// substring(s, start [, count]), SUBSTRING(s FROM start [FOR count])
 	// and SUBSTRING(s FOR count): linear, no longer than s.
 	// substring(s, pattern) and SUBSTRING(s FROM pattern): a regular
@@ -511,35 +521,39 @@ var functions = map[string]function{
 			message: "SUBSTRING(... SIMILAR ... ESCAPE ...), and SUBSTRING with a text pattern and FOR, " +
 				"are not allowed in a filter: they match SQL regular expressions; " +
 				"use SUBSTRING(s FROM pattern) with a POSIX regular expression"},
-	}},
+	}, returns: "text", cost: costSlice},
 	// substr(s, start [, count]): linear, no longer than s.
-	"substr": {forms: [][]arg{{anyValue, start}, {anyValue, start, count}}},
+	"substr": {forms: [][]arg{{anyValue, start}, {anyValue, start, count}}, returns: "text", cost: costSlice},
 	// left(s, n), right(s, n): linear, no longer than s.
-	"left":  {forms: [][]arg{{anyValue, count}}},
-	"right": {forms: [][]arg{{anyValue, count}}},
+	"left":  {forms: [][]arg{{anyValue, count}}, returns: "text", cost: costSlice},
+	"right": {forms: [][]arg{{anyValue, count}}, returns: "text", cost: costSlice},
 	// position(s, t), strpos(s, t), and POSITION(t IN s): the text to
 	// find is a constant of at most maxPatternBytes, so the search costs
 	// at most that many times the length of s; returns a number.
-	"position": {forms: [][]arg{{anyValue, {role: "text to find", kind: stringArg, maxBytes: maxPatternBytes}}}},
-	"strpos":   {forms: [][]arg{{anyValue, {role: "text to find", kind: stringArg, maxBytes: maxPatternBytes}}}},
+	"position": {forms: [][]arg{{anyValue, {role: "text to find", kind: stringArg, maxBytes: maxPatternBytes}}},
+		returns: "int4", cost: costSearch},
+	"strpos": {forms: [][]arg{{anyValue, {role: "text to find", kind: stringArg, maxBytes: maxPatternBytes}}},
+		returns: "int4", cost: costSearch},
 	// starts_with(s, prefix): linear in the prefix, a constant; returns a
 	// boolean.
-	"starts_with": {forms: [][]arg{{anyValue, {role: "prefix", kind: stringArg}}}},
+	"starts_with": {forms: [][]arg{{anyValue, {role: "prefix", kind: stringArg}}}, returns: "bool", cost: costScan},
 	// abs, ceil, floor: linear in a number's digits, no longer.
-	"abs":   {forms: [][]arg{{anyValue}}},
-	"ceil":  {forms: [][]arg{{anyValue}}},
-	"floor": {forms: [][]arg{{anyValue}}},
+	"abs":   {forms: [][]arg{{anyValue}}, cost: costNumber},
+	"ceil":  {forms: [][]arg{{anyValue}}, cost: costNumber},
+	"floor": {forms: [][]arg{{anyValue}}, cost: costNumber},
 	// round(n [, places]): linear; places is a constant, so the result
 	// has at most that many more digits.
 	"round": {forms: [][]arg{{anyValue}, {anyValue, {role: "number of decimal places", kind: intArg,
-		min: -maxRoundPlaces, max: maxRoundPlaces}}}},
+		min: -maxRoundPlaces, max: maxRoundPlaces}}}, cost: costRound},
 	// array_length(labels, 1), cardinality(labels): constant time, read
 	// from the array's header; return a number.
-	"array_length": {forms: [][]arg{{{role: "array", kind: labelsArg}, {role: "dimension", kind: intArg, min: 1, max: 1}}}},
-	"cardinality":  {forms: [][]arg{{{role: "array", kind: labelsArg}}}},
+	"array_length": {forms: [][]arg{{{role: "array", kind: labelsArg}, {role: "dimension", kind: intArg, min: 1, max: 1}}},
+		returns: "int4", cost: costLabelsHeader},
+	"cardinality": {forms: [][]arg{{{role: "array", kind: labelsArg}}}, returns: "int4", cost: costLabelsHeader},
 	// array_position(labels, value): compares each of at most 50 labels
 	// with a constant once; returns a number.
-	"array_position": {forms: [][]arg{{{role: "array", kind: labelsArg}, {role: "value to find", kind: stringArg}}}},
+	"array_position": {forms: [][]arg{{{role: "array", kind: labelsArg}, {role: "value to find", kind: stringArg}}},
+		returns: "int4", cost: costLabelsScan},
 }
 
 func makeIntervalForms() [][]arg {
@@ -587,3 +601,167 @@ func setOf(names ...string) map[string]bool {
 	}
 	return set
 }
+
+// The cost model. For every expression in a filter, Parse bounds the most
+// bytes its value can have (its size) and the work of evaluating it once
+// (its work, in units), and refuses a filter whose root's work is over
+// MaxRowWork. A node's work is its operands' work, each counted once for
+// every time Postgres may evaluate it (operandCopies, and IN's left side
+// once per item unless a single = ANY is proven; CASE, AND and OR earn no
+// discount for short-circuiting), plus its own cost: the sizes of its
+// inputs times its factor, plus the size of its result, which is memory
+// Postgres keeps until the row is done.
+//
+// A unit is 5 ns of time on the reference machine: Postgres 18.7 under
+// Docker on an Apple M4, ICU collation, the costliest of the three
+// providers measured. Each factor is the worst time per byte of input
+// measured, over 20 rows at the server's limits of ASCII, 2-byte and 4-byte
+// text, divided by 5 ns and rounded up, and at least 1. So MaxRowWork is
+// at most about 21 ms of a row's expression there, and the memory it
+// allocates, at a unit a byte, at most 4 MB.
+const (
+	// MaxRowWork bounds the work of a filter's whole expression for one
+	// task, in units.
+	MaxRowWork = 4 << 20
+
+	// labelBytes and labelsCount bound one label (100 characters at 4
+	// bytes) and the labels on a task.
+	labelBytes  = 400
+	labelsCount = 50
+	// smallBytes bounds a value of a fixed-size type (an integer, a
+	// number of at most 40 characters, a boolean, a date, time, timestamp
+	// or interval) and its text form; the longest, an interval's, is under
+	// 100 bytes.
+	smallBytes = 128
+	// caseExpansion bounds the bytes of upper or lower over the bytes of
+	// its input. ICU and the builtin provider's full mapping turn ΐ (2
+	// bytes) into three code points (6 bytes), the most in Unicode's
+	// SpecialCasing; an ICU locale can add more for lower (Lithuanian Ì
+	// becomes three code points, 5 bytes from 2) or turn one byte into two
+	// (Turkish I to ı); libc maps a character to one character, at most 2×
+	// the bytes. Measured: upper of ΐ 3.0×, lower of İ 1.5×.
+	caseExpansion = 3
+	// toCharItemBytes bounds to_char's result per byte of its format:
+	// formatting.c allocates DCH_MAX_ITEM_SIZ, 12 bytes, per format byte
+	// for a date or time (line 4076), and NUM_MAX_ITEM_SIZ, 8, for a number
+	// (line 6433).
+	toCharItemBytes = 12
+	// quotientDigits bounds the digits a numeric division adds: its scale
+	// is at most NUMERIC_MAX_DISPLAY_SCALE, 1,000.
+	quotientDigits = 1024
+
+	// unitCentinanos is a unit, 5 ns, in hundredths of a nanosecond; the
+	// times below are in the same hundredths, per byte of input, and a
+	// factor is a time divided by the unit and rounded up (factorOf).
+	unitCentinanos = 500
+	// copyFactor is the factor of everything not listed below, all
+	// measured at under 5 ns a byte: fetching a column, 0.32 ns a byte;
+	// copying and ||, 0.30; =, 0.33; ICU ordering, 0.81, and 2.2 for
+	// strings that differ only in case; length, 0.95;
+	// btrim with 16 characters, 4.1; = ANY, 0.76; && over 50 labels each
+	// side, 0.20 per byte of the pairs it compares; to_char, and numeric
+	// + - %.
+	copyFactor = 1
+	// upperCentinanos and lowerCentinanos are case mapping at its worst,
+	// where characters expand: ICU's upper of ΐ took 25.5 ns per input
+	// byte, its lower of İ 20.5 (ASCII 2.6 to 3.9, 4-byte text 5.0 to
+	// 5.6).
+	upperCentinanos = 2550
+	lowerCentinanos = 2048
+	// likeCentinanos and likePatternCentinanos: LIKE took 0.94 + 0.65·m ns
+	// per byte of its subject for a pattern of m bytes (82.9 ns at m =
+	// 128). ILIKE case-maps its subject with lower and then matches the
+	// result, up to caseExpansion times longer (it took 87.0 ns a byte at m
+	// = 128, and 3.4 to 5.3 with a short pattern).
+	likeCentinanos        = 94
+	likePatternCentinanos = 65
+	// searchCentinanos and searchPatternCentinanos: strpos and position
+	// took 0.41 + 0.31·m ns per byte for a needle of m bytes (40.0 at m =
+	// 128).
+	searchCentinanos        = 41
+	searchPatternCentinanos = 31
+	// regexFactor is the regular-expression operators and substring with
+	// a pattern: at most 2.1 ns a byte measured, 1.5 with backreferences,
+	// so a factor of 1; charged 2, since the patterns measured do not
+	// cover every backtracking shape (and Postgres can cancel a regular
+	// expression mid-call).
+	regexFactor = 2
+	// mulDigitsPerUnit: numeric * and / cost the product of their
+	// operands' digits; two 2,000-digit numbers multiplied in 10.6 µs, about
+	// a·b/1,900 units, charged a·b/1,024.
+	mulDigitsPerUnit = 1024
+)
+
+// columnBytes are the most bytes a column's value has: description,
+// title, project and labels from the server's limits at 4 bytes a
+// character; every other column is a fixed-size value of smallBytes.
+var columnBytes = map[string]int64{
+	"description": 80_000,
+	"title":       2_000,
+	"project":     labelBytes,
+	"labels":      labelsCount * labelBytes,
+}
+
+// costClass is how a function's result size and own cost are computed.
+type costClass int
+
+const (
+	// costFixed: a fixed-size result, computed by reading its inputs once.
+	costFixed costClass = iota
+	// costScan: a small result (a number or boolean), computed by
+	// reading its inputs once.
+	costScan
+	// costCaseMap: upper and lower, caseExpansion times as long as the
+	// input, at upperCentinanos or lowerCentinanos.
+	costCaseMap
+	// costTrim: no longer than the string, read once.
+	costTrim
+	// costSlice: left, right, substr and substring: no longer than the
+	// string, or than 4 bytes for each character of a constant,
+	// non-negative count; with a pattern, a regular expression.
+	costSlice
+	// costSearch: strpos and position, at the search factor for the
+	// needle's length.
+	costSearch
+	// costToChar: at most toCharItemBytes per byte of the format.
+	costToChar
+	// costNumber: abs, ceil and floor, as long as the number.
+	costNumber
+	// costRound: the number and up to maxRoundPlaces digits more.
+	costRound
+	// costLabelsHeader: array_length and cardinality read the array's
+	// header only.
+	costLabelsHeader
+	// costLabelsScan: array_position compares each label with the value.
+	costLabelsScan
+)
+
+// Types, for proving that IN builds a single = ANY: Postgres does when the
+// items with no column in them share a common type with the left side and
+// that type has an array type (transformAExprIn); then it evaluates the
+// left side once. A filter's IN is proven when every item is an untyped
+// literal (string or NULL, which takes the left side's type) or has the
+// left side's own type, or the left side and every item are integers or
+// numerics, whose common type is the widest of them.
+var (
+	// columnTypes are the types of the columns of api.tasks.
+	columnTypes = map[string]string{
+		"id": "uuid", "title": "text", "description": "text", "project": "text",
+		"labels": "text[]", "priority": "int2", "due_date": "date", "due_time": "time",
+		"is_overdue": "bool", "is_ready": "bool", "is_recurring": "bool",
+		"completed_at": "timestamptz", "created_at": "timestamptz", "updated_at": "timestamptz",
+	}
+	// keywordTypes are the types of the date keywords.
+	keywordTypes = map[string]string{
+		"SVFOP_CURRENT_DATE": "date", "SVFOP_CURRENT_TIME": "timetz", "SVFOP_CURRENT_TIME_N": "timetz",
+		"SVFOP_CURRENT_TIMESTAMP": "timestamptz", "SVFOP_CURRENT_TIMESTAMP_N": "timestamptz",
+		"SVFOP_LOCALTIME": "time", "SVFOP_LOCALTIME_N": "time",
+		"SVFOP_LOCALTIMESTAMP": "timestamp", "SVFOP_LOCALTIMESTAMP_N": "timestamp",
+	}
+	// numberTypes have a common type among themselves: the widest.
+	numberTypes = setOf("int2", "int4", "int8", "numeric")
+	// inLeftTypesNeedingProof are the types whose IN must be proven a
+	// single = ANY: with time or interval items, Postgres finds no common
+	// type and copies the left side once per item.
+	inLeftTypesNeedingProof = setOf("time", "timetz", "interval")
+)

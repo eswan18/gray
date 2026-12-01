@@ -217,6 +217,29 @@ var accepted = []string{
 	`labels BETWEEN '{a}' AND '{b}'`,
 	`labels = ARRAY['a'] OR labels <> '{}'`,
 	`NULLIF(title, '') || 'x' = 'yx'`,
+
+	// Fix round 3: ordinary filters within the work budget, the largest
+	// (four case-mapped descriptions matched) at 3.84 of its 4 MB.
+	`lower(description) LIKE '%x%'`,
+	`lower(description) LIKE '%x%' OR lower(description) LIKE '%y%' OR lower(description) LIKE '%z%' OR lower(description) LIKE '%w%'`,
+	`description ILIKE '%invoice%' OR title ILIKE '%invoice%'`,
+	`lower(title||' '||description) LIKE '%x%'`,
+	`description ~* 'invoice [0-9]+' AND title ~ '^[A-Z]'`,
+	`description || description || description || description LIKE '%x%'`,
+	// An untyped string beside labels in an array operator is an array.
+	`labels @> '{a}'`,
+	`labels && '{a,b}'`,
+	`labels <@ '{a,b,c}'`,
+	`'{a}' <@ labels`,
+	// IN that Postgres builds as one = ANY, each confirmed with EXPLAIN.
+	`due_time IN ('09:00', '17:00')`,
+	`due_time IN (TIME '09:00')`,
+	`due_time IN (TIME '09:00', LOCALTIME)`,
+	`priority IN (1, 2.5)`,
+	`priority IN ('1', '2')`,
+	`created_at IN (CURRENT_TIMESTAMP, '2026-01-01')`,
+	`due_date IN (CURRENT_DATE, CURRENT_DATE - 1, DATE '2026-01-01', '2026-01-02')`,
+	`is_ready IN (true, false) AND id IN ('00000000-0000-0000-0000-000000000001')`,
 }
 
 // rejection is an expression Parse must refuse, with the kind of error and
@@ -367,8 +390,8 @@ var rejected = []rejection{
 	{`OPERATOR(-) priority = 1`, notAllowed, `a filter cannot use OPERATOR(...)`},
 	{`'x' OPERATOR(=) ANY(labels)`, notAllowed, `a filter cannot use OPERATOR(...)`},
 	// Constructs whose operand Postgres evaluates more than once.
-	{`priority IN (1, priority)`, notAllowed, `the items of IN (...) cannot refer to columns in a filter`},
-	{`title NOT IN ('a', lower(title))`, notAllowed, `the items of IN (...) cannot refer to columns in a filter`},
+	{`priority IN (1, priority)`, notAllowed, `the items of IN (...) must be constants`},
+	{`title NOT IN ('a', lower(title))`, notAllowed, `the items of IN (...) must be constants`},
 	{`(priority BETWEEN 1 AND 2) BETWEEN false AND true`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN in a filter`},
 	{`(lower(CASE WHEN priority NOT BETWEEN 1 AND 2 THEN 'a' END) BETWEEN 'a' AND 'b')`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN`},
 
@@ -424,6 +447,34 @@ var rejected = []rejection{
 	{`labels LIKE 'a%'`, notAllowed, `LIKE cannot take an array in a filter`},
 	{`labels = ANY(labels)`, notAllowed, `with ANY or ALL, the left side cannot be an array in a filter`},
 	{strings.Repeat(`'a' = ANY(labels) OR `, filter.MaxLabelsRefs) + `'a' = ANY(labels)`, filter.KindTooLarge, `a filter may refer to labels at most 8 times`},
+
+	// Fix round 3. The review's attack: a costly left side of IN with
+	// interval items, which have no common type with a time, so Postgres
+	// copies the left side once per item.
+	{reviewAttack("LIKE", "IN", "'1h'::interval"), notAllowed, `the items of IN (...) cannot be intervals in a filter`},
+	{reviewAttack("ILIKE", "IN", "'1h'::interval"), notAllowed, `the items of IN (...) cannot be intervals in a filter`},
+	{reviewAttack("LIKE", "NOT IN", "'1h'::interval"), notAllowed, `the items of IN (...) cannot be intervals in a filter`},
+	// The same with items Postgres builds into one = ANY: the 40 case
+	// mappings alone are over the work budget.
+	{reviewAttack("LIKE", "IN", "'09:00'"), filter.KindTooLarge, `the filter would do too much work on long text`},
+	{`due_time IN (interval '1 hour', interval '2 hours')`, notAllowed, `the items of IN (...) cannot be intervals in a filter`},
+	{`due_time IN (TIME '09:00', DATE '2026-01-01')`, notAllowed, `IN (...) on a time or an interval needs items of the same type`},
+	{`due_time IN (CURRENT_TIME, TIME '09:00')`, notAllowed, `IN (...) on a time or an interval needs items of the same type`},
+	{`priority IN (upper('1')::int4, 2)`, notAllowed, `the items of IN (...) must be constants`},
+	{`priority IN (1 + 1, 2)`, notAllowed, `the items of IN (...) must be constants`},
+	{`due_date IN (CURRENT_DATE + priority)`, notAllowed, `the items of IN (...) must be constants`},
+	// The review's 39-deep case-mapping chain, alone and doubled by
+	// BETWEEN.
+	{caseChain(39) + ` LIKE 'x'`, filter.KindTooLarge, `the filter would do too much work on long text`},
+	{`CASE WHEN ` + caseChain(39) + ` ILIKE '%p%' THEN 1 ELSE 1 END BETWEEN 0 AND 2`, filter.KindTooLarge, `too much work on long text`},
+	{`upper(upper(upper(description))) = 'x'`, filter.KindTooLarge, `too much work on long text`},
+	{`upper(description) ILIKE '%x%' OR upper(description) ILIKE '%y%'`, filter.KindTooLarge, `too much work on long text`},
+	{`description ILIKE '%` + strings.Repeat("a", 125) + `b%'`, filter.KindTooLarge, `too much work on long text`},
+	{`upper(description || description || description || description) LIKE '%x%'`, filter.KindTooLarge, `too much work on long text`},
+	// An untyped string beside labels is an array only in an array
+	// operator; anything else is refused as before.
+	{`labels @> 1`, notAllowed, `each side of @> must be labels or a constant array`},
+	{`title @> '{a}'`, notAllowed, `each side of @> must be labels or a constant array`},
 
 	// Hostile calls a reviewer confirmed succeed as the filter role.
 	{`set_config('role', 'gray_app', true) = 'x'`, notAllowed, `function "set_config"`},
@@ -605,6 +656,29 @@ var rejected = []rejection{
 	{`true; DROP TABLE x`, filter.KindSyntax, `syntax error`},
 	{`true) ORDER BY (1`, filter.KindSyntax, `expected one expression`},
 	{"true\x00", filter.KindSyntax, `NUL`},
+}
+
+// caseChain is levels of alternating upper and lower around four
+// descriptions concatenated, as in the review's attack.
+func caseChain(levels int) string {
+	x := "(description||description||description||description)"
+	for i := range levels {
+		x = []string{"upper(", "lower("}[i%2] + x + ")"
+	}
+	return x
+}
+
+// reviewAttack is the review's 649-byte attack: a CASE whose condition
+// matches a 128-byte pattern against 40 case mappings of four
+// descriptions, yielding a time, tested with op against 19 items.
+func reviewAttack(match, op, item string) string {
+	x := "CASE WHEN " + strings.Repeat("upper(", 40) + "(description||description||description||description)" +
+		strings.Repeat(")", 40) + " " + match + " '%" + strings.Repeat("a", 125) + "b%' THEN due_time END"
+	items := make([]string, 19)
+	for i := range items {
+		items[i] = item
+	}
+	return "(" + x + ") " + op + " (" + strings.Join(items, ", ") + ")"
 }
 
 // nestedArrayIn is the review's attack: levels of IN whose left side is a
@@ -1039,6 +1113,8 @@ func TestLimits(t *testing.T) {
 		for column, limit := range map[string]int{
 			"description": filter.MaxDescriptionRefs,
 			"title":       filter.MaxTitleRefs,
+			"labels":      filter.MaxLabelsRefs,
+			"project":     filter.MaxProjectRefs,
 		} {
 			_, err := filter.Parse(refs(column, limit))
 			require.NoError(t, err, "%d references to %s", limit, column)
