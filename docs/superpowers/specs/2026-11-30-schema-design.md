@@ -308,10 +308,21 @@ should check them)*:
   completion.
 - `is_recurring`: `rrule` is set.
 
-The computed logic lives once, in an internal `security_invoker` view
-`gray.tasks_computed` that carries every column *(my call)*. The server reads
-task lists from it, and `api.tasks` selects its conservative subset from it,
-so expiry, bumping and readiness are never reimplemented in Go.
+The computed logic lives once, in an internal view `gray.tasks_computed`
+that carries every column *(my call)*. The server reads task lists from it,
+and `api.tasks` selects its conservative subset from it, so expiry, bumping
+and readiness are never reimplemented in Go.
+
+`gray.tasks_computed` is owned by `gray_views` and is **not**
+`security_invoker`, the same arrangement as `api.tasks`. (Corrected while
+building: the first draft made it an invoker view, but Postgres checks the
+tables under an invoker view as the current user even when it is reached
+through another role's view, so `gray_filter` was refused.) RLS still binds,
+because `gray_views` cannot bypass it and the policies read the caller's
+`app.current_user_id`.
+
+The four booleans are never NULL, and an undated task is neither overdue nor
+expired; an undated `bump_today` task stays undated.
 
 Columns can be added freely; renaming or removing one
 breaks saved filters, so anything not clearly permanent stays out (the
