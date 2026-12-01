@@ -33,6 +33,36 @@ func TestOpenUsesExecMode(t *testing.T) {
 	assert.Equal(t, pgx.QueryExecModeExec, p2.pool.Config().ConnConfig.DefaultQueryExecMode)
 }
 
+// The pool's size is always set explicitly: DefaultMaxConns from Open,
+// whatever the connection string says, and the configured size from
+// OpenWith. pgxpool's own default depends on the machine's CPUs, which
+// would make the room left beside the filters vary from host to host.
+func TestOpenSetsMaxConnsExplicitly(t *testing.T) {
+	const url = "postgres://gray_app:pw@127.0.0.1:1/gray?sslmode=disable"
+	p, err := Open(context.Background(), url)
+	require.NoError(t, err)
+	defer p.Close()
+	assert.Equal(t, int32(12), p.pool.Config().MaxConns)
+	assert.Equal(t, int32(DefaultMaxConns), p.pool.Config().MaxConns)
+
+	p2, err := Open(context.Background(), url+"&pool_max_conns=2")
+	require.NoError(t, err)
+	defer p2.Close()
+	assert.Equal(t, int32(DefaultMaxConns), p2.pool.Config().MaxConns, "the URL does not choose the size")
+
+	p3, err := OpenWith(context.Background(), url+"&pool_max_conns=2", Options{MaxConns: 20})
+	require.NoError(t, err)
+	defer p3.Close()
+	assert.Equal(t, int32(20), p3.pool.Config().MaxConns)
+	assert.Equal(t, pgx.QueryExecModeExec, p3.pool.Config().ConnConfig.DefaultQueryExecMode)
+
+	for _, n := range []int{-1, 1 << 31} {
+		_, err := OpenWith(context.Background(), url, Options{MaxConns: n})
+		require.Error(t, err, "MaxConns %d", n)
+		assert.NotContains(t, err.Error(), "pw@")
+	}
+}
+
 // The type system keeps every query inside WithUser or WithNobody outside
 // this package: Pool's only field is unexported, and its only methods are
 // these four. Adding a method or an exported field fails here.
@@ -116,8 +146,9 @@ func allowedList(m map[string]string) string {
 //     github.com/jackc/pgx/v5/stdlib (internal/migrate may import the last
 //     two: it is the owner-only migrate command, which golang-migrate drives
 //     through database/sql, and never runs as gray_app);
-//   - pgx.Connect, pgx.ConnectConfig, pgconn.Connect, pgconn.ConnectConfig:
-//     a connection of its own;
+//   - pgx.Connect, pgx.ConnectConfig, pgx.ConnectWithOptions, pgconn.Connect,
+//     pgconn.ConnectConfig, pgconn.ConnectWithOptions: a connection of its
+//     own;
 //   - any call x.Conn() with no arguments, which on a pgx.Tx gives the
 //     connection itself, to be kept past the callback;
 //   - any call x.Prepare(...), a named prepared statement, which a
@@ -205,12 +236,11 @@ func databaseReaches(f *ast.File, sqlAllowed bool) []reach {
 			}
 			switch locals[pkg.Name] {
 			case "pgx":
-				if n.Sel.Name == "Connect" || n.Sel.Name == "ConnectConfig" ||
-					strings.HasPrefix(n.Sel.Name, "QueryExecMode") {
+				if connects(n.Sel.Name) || strings.HasPrefix(n.Sel.Name, "QueryExecMode") {
 					found = append(found, reach{n.Pos(), "uses pgx." + n.Sel.Name})
 				}
 			case "pgconn":
-				if n.Sel.Name == "Connect" || n.Sel.Name == "ConnectConfig" {
+				if connects(n.Sel.Name) {
 					found = append(found, reach{n.Pos(), "uses pgconn." + n.Sel.Name})
 				}
 			}
@@ -226,6 +256,16 @@ func databaseReaches(f *ast.File, sqlAllowed bool) []reach {
 		return true
 	})
 	return found
+}
+
+// connects reports whether name is one of pgx's or pgconn's functions that
+// open a connection.
+func connects(name string) bool {
+	switch name {
+	case "Connect", "ConnectConfig", "ConnectWithOptions":
+		return true
+	}
+	return false
 }
 
 // The scan finds what it says it finds.
@@ -244,6 +284,8 @@ func f(tx pg.Tx) {
 	_, _ = pg.Connect(nil, "")
 	_, _ = pg.ConnectConfig(nil, nil)
 	_, _ = pgconn.Connect(nil, "")
+	_, _ = pg.ConnectWithOptions(nil, "", pg.ParseConfigOptions{})
+	_, _ = pgconn.ConnectWithOptions(nil, "", pgconn.ParseConfigOptions{})
 	_ = tx.Conn()
 	_, _ = tx.Prepare(nil, "s", "SELECT 1")
 	_, _ = tx.Exec(nil, "SELECT 1", pg.QueryExecModeSimpleProtocol)
@@ -262,6 +304,7 @@ func f(tx pg.Tx) {
 	assert.ElementsMatch(t, []string{
 		"imports database/sql", "imports pgxpool", "imports github.com/jackc/pgx/v5/stdlib",
 		"uses pgx.Connect", "uses pgx.ConnectConfig", "uses pgconn.Connect",
+		"uses pgx.ConnectWithOptions", "uses pgconn.ConnectWithOptions",
 		"calls .Conn()", "calls .Prepare()", "uses pgx.QueryExecModeSimpleProtocol",
 	}, got)
 

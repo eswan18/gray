@@ -6,16 +6,22 @@ Gray Tasks is an open-source to-do app. Its defining feature is that you
 filter your tasks with a real SQL `WHERE` clause, run against a public view
 of your tasks, instead of learning a bespoke query language.
 
-So far this repository holds the database layer: the Postgres schema, its
+So far this repository holds the database layer (the Postgres schema, its
 roles and row-level security policies, a migration runner, a schema safety
-check, and the tests that prove one user cannot reach another's data. The
-server, CLI and web app are not built yet.
+check, and the tests that prove one user cannot reach another's data) and
+the server, with its JSON API. The CLI and web app are not built yet.
 
 ## Layout
 
 - `api/` is the Go module `github.com/eswan18/gray/api`.
-  - `cmd/gray-server/` is the server binary. Its only subcommand today is
-    `migrate`.
+  - `cmd/gray-server/` is the server binary, with two subcommands: `serve`
+    runs the API, and `migrate` applies the migrations.
+  - `internal/api/` is the HTTP API: the route table, what each route is
+    behind, and one thin handler per operation. `internal/ops/` holds the
+    operations, `internal/store/` their SQL, `internal/auth/` sign-in,
+    `internal/httpx/` the HTTP plumbing, `internal/filter/` the filter
+    parser, `internal/rules/` the repeat rules, and `wire/` the request and
+    response types.
   - `migrations/` holds the SQL migrations, `NNNN_name.up.sql`, which are
     embedded in the binary. There are no down migrations.
   - `internal/migrate/` applies the embedded migrations.
@@ -71,6 +77,51 @@ superuser would hide ownership and grant mistakes.
   and seeding run as the owner, which cannot create a foreign data wrapper,
   and the behaviour under test runs as `gray_app`, the role the server uses.
 
+## Running the server
+
+From `api/`, with the configuration below in the environment:
+
+```sh
+go run ./cmd/gray-server serve
+```
+
+At start-up the server checks, in order, that the pool is large enough,
+that the C thread stack is large enough for the filter parser, that it can
+reach the database, and that the schema safety check passes as the role it
+connects as. It refuses to start, exiting 1, on any failure, and lists
+every problem the safety check found. It never applies migrations. It then
+listens on `HOST:PORT`. On SIGINT or SIGTERM it stops accepting
+connections, waits up to 20 seconds for requests in flight, closes its
+database connections and exits 0.
+
+`GET /api/health` answers `200 {"status":"ok"}` without credentials while
+the database answers, and 503 otherwise; it pings the database at most
+once a second however often it is called.
+
+### Configuration
+
+Every variable is read once at start-up. A missing required variable, or a
+malformed one, stops the server with every problem listed at once, and no
+error quotes a secret. There is no `.env` loading.
+
+| Variable | Required | Default | Notes |
+|---|---|---|---|
+| `DATABASE_URL` | yes | | The `gray_app` connection string; never the owner's. Secret |
+| `DATABASE_MAX_CONNS` | no | `12` | The most database connections the server opens, from 8 to 1000. Up to four filters may each hold one for a few seconds at once, so the pool needs at least four more for everything else |
+| `IDP_BASE_URL` | yes | | Identity, for server-to-server calls |
+| `IDP_PUBLIC_URL` | yes | | Identity as browsers see it; the tokens' expected issuer |
+| `IDP_AUDIENCE` | yes | | The audience of the browser's session tokens |
+| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | no | | The web app's client at identity. Browser sign-in fails without them; the server still starts. The secret is secret |
+| `APP_BASE_URL` | yes | | This app's public origin: the OAuth redirect, and what the cross-site check compares `Origin` with |
+| `API_RESOURCE_URL` | no | | The audience of bearer tokens (the CLI's). Without it bearer requests answer 503 |
+| `CLI_CLIENT_ID` | no | | The CLI's client id at identity, which `GET /api/v1/config` gives to anyone so the CLI can start a sign-in. Not secret |
+| `ALLOWED_USER_IDS` | no | | Comma-separated identity user ids (`sub`) that may sign in; empty means anyone with an identity account |
+| `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
+| `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
+| `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
+| `WEB_DIST` | no | `./web/dist` | The built web app, once it exists |
+| `SENTRY_DSN` | no | | Empty turns Sentry off. Secret |
+
 ## Applying migrations
 
 From `api/`, with the database owner's connection string in `DATABASE_URL`:
@@ -79,6 +130,11 @@ From `api/`, with the database owner's connection string in `DATABASE_URL`:
 DATABASE_URL='postgres://<owner-role>:<password>@<host>/<database>' go run ./cmd/gray-server migrate
 ```
 
+- Instead of `DATABASE_URL`, `DATABASE_URL_FILE` may name a file holding the
+  connection string, as a mounted secret does; the command reads it once
+  and drops one trailing newline. Set exactly one of the two: both, or
+  neither, is an error naming them. Neither the string nor the file's
+  contents is ever printed.
 - Connect as the role that owns the database (on Neon, `neondb_owner`). It
   must be a superuser or have `BYPASSRLS`, because the `SECURITY DEFINER`
   functions the migrations create run as their owner and only work if it

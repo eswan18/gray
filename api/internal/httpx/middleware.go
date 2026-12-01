@@ -113,6 +113,10 @@ func Logging(next http.Handler) http.Handler {
 // maxPanicBytes of it. If the response had already started, nothing more is
 // sent. A panic with http.ErrAbortHandler, how a handler aborts a response
 // on purpose, is passed on to net/http.
+//
+// The value's own methods are not trusted either: an error whose Error, Is
+// or Unwrap method panics is logged without its text, and that second panic
+// goes no further.
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
@@ -121,13 +125,15 @@ func Recover(next http.Handler) http.Handler {
 			if rec == nil {
 				return
 			}
-			if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+			if isAbort(rec) {
 				panic(rec)
 			}
 			attrs := []any{"panic_type", fmt.Sprintf("%T", rec)}
 			switch v := rec.(type) {
 			case error:
-				attrs = append(attrs, "panic", truncate(v.Error(), maxPanicBytes))
+				if text, ok := errorText(v); ok {
+					attrs = append(attrs, "panic", truncate(text, maxPanicBytes))
+				}
 			case string:
 				attrs = append(attrs, "panic", truncate(v, maxPanicBytes))
 			}
@@ -140,6 +146,32 @@ func Recover(next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(sw, r)
 	})
+}
+
+// isAbort reports whether a panic's value is, or wraps,
+// http.ErrAbortHandler. errors.Is calls the value's own Is and Unwrap
+// methods, so a panic in one of them is caught and counts as no.
+func isAbort(rec any) (abort bool) {
+	err, ok := rec.(error)
+	if !ok {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			abort = false
+		}
+	}()
+	return errors.Is(err, http.ErrAbortHandler)
+}
+
+// errorText is err.Error(), and false if that panics.
+func errorText(err error) (text string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			text, ok = "", false
+		}
+	}()
+	return err.Error(), true
 }
 
 // maxPanicBytes is the most of a panic's value Recover logs.
@@ -162,4 +194,58 @@ func NoStore(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// LimitBody caps every request's body at MaxBodyBytes with
+// http.MaxBytesReader. A read past the cap fails, and the server closes the
+// connection after answering, so a client cannot keep streaming a body
+// nobody reads. It must wrap the server's own ResponseWriter, before any
+// middleware wraps it, because MaxBytesReader can only tell the server to
+// close the connection through that writer.
+func LimitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeaders are set on every response. The API answers JSON and
+// redirects, never a page, so the policy allows nothing to load, frame or
+// submit; nothing this server sends can be sniffed into a script, framed, or
+// read by another origin's page. They suit an API only: the web app's pages will need their own
+// policy when the server serves them.
+var securityHeaders = [][2]string{
+	{"X-Content-Type-Options", "nosniff"},
+	{"X-Frame-Options", "DENY"},
+	{"Referrer-Policy", "no-referrer"},
+	{"Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
+	{"Cross-Origin-Resource-Policy", "same-origin"},
+}
+
+// SecurityHeaders sets securityHeaders on every response, before the
+// handler runs, so that errors, refusals and recovered panics carry them
+// too.
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		for _, kv := range securityHeaders {
+			h.Set(kv[0], kv[1])
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Deadline gives every request's context a deadline d from now, or keeps
+// an earlier one, so that nothing the request does, waiting for a database
+// connection included, can wait without bound.
+func Deadline(d time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }

@@ -614,9 +614,8 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) erro
 // ascending. The id breaks ties.
 //
 // Filters take turns: one at a time per user, four at a time in all; a list
-// that does not get its turn within two seconds is a VALIDATION_ERROR on
-// where saying the server is busy. The default filter takes its turn like
-// any other.
+// that does not get its turn within two seconds is BUSY, whichever filter
+// it runs. The default filter takes its turn like any other.
 //
 // A list is three steps, so that it never waits for its turn while holding
 // a database connection, which would let one user's burst of lists take the
@@ -694,8 +693,7 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 	// once; the deferred call gives the turn back on every way out.
 	release, err := o.limiter().acquire(ctx, userID)
 	if errors.Is(err, errFilterBusy) {
-		msg := "The server is busy running other filters; try again in a moment"
-		return nil, Validation(msg, map[string][]string{"where": {msg}})
+		return nil, Busy("The server is busy running other filters; try again in a moment")
 	}
 	if err != nil {
 		return nil, o.failTask(ctx, "list tasks", err)

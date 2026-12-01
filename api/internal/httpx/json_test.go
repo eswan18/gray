@@ -92,12 +92,34 @@ func TestDecodeJSONAccepts(t *testing.T) {
 	}, b)
 }
 
-func TestDecodeJSONIgnoresUnknownMembers(t *testing.T) {
-	b, err := decode(`{"title":"a","unknown":{"deep":[1,2,{"x":null}]},"another":1e400,` +
-		`"Hidden":"h","-":"dash","inner":{"Title":"t","NAME":"n"}}`)
-	require.NoError(t, err)
+// A member the destination struct does not have is refused, at every
+// level the struct's shape reaches: the top, a nested struct, a slice of
+// structs and a map of structs. A json:"-" field counts as absent. Inside a
+// map, an any, or a type that decodes itself, names are data and are not
+// checked against fields.
+func TestDecodeJSONRefusesUnknownMembers(t *testing.T) {
+	for name, raw := range map[string]string{
+		"top level":                  `{"title":"a","unknown":1}`,
+		"top level, null":            `{"unknown":null}`,
+		"a huge number":              `{"title":"a","another":1e400}`,
+		"a json:\"-\" field":         `{"Hidden":"h"}`,
+		"a member named -":           `{"-":"dash"}`,
+		"nested struct":              `{"nested":{"name":"a","x":1}}`,
+		"slice of structs":           `{"items":[{"name":"a"},{"name":"b","x":1}]}`,
+		"map of structs":             `{"by_name":{"k":{"name":"a","x":1}}}`,
+		"an id beside the fields":    `{"id":"i","title":"t","created_by":"someone"}`,
+		"unknown, deep inside":       `{"title":"a","unknown":{"deep":[1,2,{"x":null}]}}`,
+		"case variant of a promoted": `{"Id":"x"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := decode(raw)
+			assertInvalidBody(t, err)
+		})
+	}
+
+	b, err := decode(`{"title":"a","extra":{"anything":"v"},"anything":{"x":{"y":1}},"custom":{"Whatever":1}}`)
+	require.NoError(t, err, "names inside a map, an any or an Unmarshaler are data")
 	assert.Equal(t, "a", b.Title)
-	assert.Empty(t, b.Hidden, `a json:"-" field is never decoded`)
 }
 
 // A member's name is compared after its escapes are decoded.
@@ -217,9 +239,10 @@ func TestDecodeJSONMapAndAnyNamesAreData(t *testing.T) {
 }
 
 // nested returns a body whose top-level object holds depth-1 more
-// containers, opened by open and closed by closer, around inner.
+// containers, opened by open and closed by closer, around inner, under the
+// member "anything", which decodes into an any.
 func nested(depth int, open, inner, closer string) string {
-	return `{"x":` + strings.Repeat(open, depth-1) + inner + strings.Repeat(closer, depth-1) + `}`
+	return `{"anything":` + strings.Repeat(open, depth-1) + inner + strings.Repeat(closer, depth-1) + `}`
 }
 
 // Nesting is capped at 32 containers, the top-level object included.
@@ -254,12 +277,12 @@ func TestDecodeJSONDeepBodiesAreCheap(t *testing.T) {
 		return prefix + strings.Repeat(unit, n) + suffix
 	}
 	half := func(unit, closer string) string {
-		n := (size - len(`{"x":1}`)) / (len(unit) + len(closer))
-		return `{"x":` + strings.Repeat(unit, n-1) + `1` + strings.Repeat(closer, n-1) + `}`
+		n := (size - len(`{"anything":1}`)) / (len(unit) + len(closer))
+		return `{"anything":` + strings.Repeat(unit, n-1) + `1` + strings.Repeat(closer, n-1) + `}`
 	}
 	for name, raw := range map[string]string{
-		"1 MiB of [":          fill(`{"x":`, `[`, ``),
-		`1 MiB of {"a":`:      fill(``, `{"a":`, ``),
+		"1 MiB of [":          fill(`{"anything":`, `[`, ``),
+		`1 MiB of {"a":`:      fill(`{"anything":`, `{"a":`, ``),
 		"valid, deep arrays":  half(`[`, `]`),
 		"valid, deep objects": half(`{"a":`, `}`),
 	} {
@@ -324,6 +347,57 @@ func TestDecodeJSONBodyLengthMismatch(t *testing.T) {
 		r.ContentLength = declared
 		assertInvalidBody(t, httpx.DecodeJSON(r, &body{}))
 	}
+}
+
+// No buffer is sized from the declared length: a request that declares
+// 1 MiB and sends a few bytes costs what it sends, not what it declares.
+func TestDecodeJSONDoesNotTrustTheDeclaredLength(t *testing.T) {
+	var err error
+	allocated := totalAlloc(func() {
+		for range 20 {
+			r := request(`{"title":"a"}`)
+			r.ContentLength = httpx.MaxBodyBytes
+			err = httpx.DecodeJSON(r, &body{})
+		}
+	})
+	assertInvalidBody(t, err)
+	// Twenty preallocated buffers would be 20 MiB.
+	assert.Less(t, allocated, uint64(2<<20), "allocated %d bytes", allocated)
+	t.Logf("allocated %d bytes for 20 requests", allocated)
+}
+
+// A request whose body is cut off by http.MaxBytesReader (LimitBody) is
+// refused like any other over the cap.
+func TestDecodeJSONUnderMaxBytesReader(t *testing.T) {
+	big := `{"title":"` + strings.Repeat("a", httpx.MaxBodyBytes) + `"}`
+	r := request(big)
+	r.ContentLength = -1
+	r.Body = http.MaxBytesReader(httptest.NewRecorder(), io.NopCloser(strings.NewReader(big)), httpx.MaxBodyBytes)
+	assertInvalidBody(t, httpx.DecodeJSON(r, &body{}))
+}
+
+// DecodeJSONOrEmpty accepts a body of no bytes at all, leaving dst as it
+// was, and otherwise is DecodeJSON.
+func TestDecodeJSONOrEmpty(t *testing.T) {
+	b := body{Title: "kept"}
+	require.NoError(t, httpx.DecodeJSONOrEmpty(request(``), &b))
+	assert.Equal(t, "kept", b.Title)
+
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	require.NoError(t, httpx.DecodeJSONOrEmpty(r, &b))
+
+	require.NoError(t, httpx.DecodeJSONOrEmpty(request(`{"title":"new"}`), &b))
+	assert.Equal(t, "new", b.Title)
+
+	var none struct{}
+	require.NoError(t, httpx.DecodeJSONOrEmpty(request(`{}`), &none))
+	for _, raw := range []string{` `, `{"x":1}`, `{}x`, `null`, `[]`} {
+		assertInvalidBody(t, httpx.DecodeJSONOrEmpty(request(raw), &none))
+	}
+	// Chunked, with no bytes.
+	r = request(``)
+	r.ContentLength = -1
+	require.NoError(t, httpx.DecodeJSONOrEmpty(r, &none))
 }
 
 // The body is read from the request once: a reader that cannot be rewound

@@ -31,6 +31,9 @@ const (
 	msgNoLater         = "This task's rule has no later occurrence to skip to; complete or delete the task instead"
 	msgNotCompleted    = "Nothing to undo: the task is not completed"
 	msgNotACompletion  = "Nothing to undo: the task's most recent change was not a completion"
+	// A CONFLICT, not a VALIDATION_ERROR: the task was edited after the
+	// completion a reopen would undo.
+	msgEditedAfterCompletion = "This task was edited after it was completed; reopen is no longer possible"
 )
 
 // errNoDue is the error, the server's, of a repeating task without a due
@@ -61,6 +64,14 @@ func lockTask(ctx context.Context, tx pgx.Tx, ref string) (locked, error) {
 		return locked{}, err
 	}
 	return locked{id: id, state: state, last: last, hasLast: hasLast}, nil
+}
+
+// editedSinceCompletion reports whether the task's most recent event is a
+// completion and the task's row has been updated since, by an edit or a
+// move, which log no event. Undoing the completion would restore dates the
+// edit may have changed, so a reopen is refused.
+func (l locked) editedSinceCompletion() bool {
+	return l.hasLast && l.last.Kind == store.EventCompleted && l.last.RowChangedSince
 }
 
 // newer reports whether the task has an event that a request which began
@@ -222,7 +233,10 @@ func (o *Ops) SkipTask(ctx context.Context, userID uuid.UUID, ref string, in wir
 // Anything else, including a repeating task whose most recent event is a
 // skip, a roll-forward or an earlier reopen, is refused with "Nothing to
 // undo", so a reopen undoes exactly one completion and never steps further
-// back.
+// back. A completion followed by an edit or a move of the task, which log
+// no event, cannot be undone either: that is a CONFLICT, "This task was
+// edited after it was completed; reopen is no longer possible", since the
+// edit may have changed what the reopen would restore.
 func (o *Ops) ReopenTask(ctx context.Context, userID uuid.UUID, ref string) (wire.Task, error) {
 	var t wire.Task
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
@@ -236,6 +250,9 @@ func (o *Ops) ReopenTask(ctx context.Context, userID uuid.UUID, ref string) (wir
 		var restored *wire.Date
 		switch s := task.state; {
 		case s.CompletedAt != nil:
+			if task.editedSinceCompletion() {
+				return Conflict(msgEditedAfterCompletion)
+			}
 			if err := store.MarkIncomplete(ctx, tx, task.id); err != nil {
 				return err
 			}
@@ -244,6 +261,8 @@ func (o *Ops) ReopenTask(ctx context.Context, userID uuid.UUID, ref string) (wir
 			return Validation(msgNotCompleted, nil)
 		case !task.hasLast || task.last.Kind != store.EventCompleted || task.last.OccurrenceDate == nil:
 			return Validation(msgNotACompletion, nil)
+		case task.editedSinceCompletion():
+			return Conflict(msgEditedAfterCompletion)
 		default:
 			restored = task.last.OccurrenceDate
 			if err := store.SetDueDate(ctx, tx, task.id, *restored); err != nil {

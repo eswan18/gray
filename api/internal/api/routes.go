@@ -1,0 +1,258 @@
+// Package api is the server's HTTP API (design section 7): the route table,
+// the middleware each route runs behind, and one thin handler per
+// operation, which decodes the request, calls one internal/ops method, and
+// encodes its answer.
+//
+// Who may call what is decided in three places, none of them here: the
+// cross-site check (httpx.CrossSite) refuses a state-changing request a page
+// on another site could have sent; sign-in (auth.Middleware and
+// auth.Require) refuses a request with no caller, and a bearer token without
+// the scope its method needs; and the database's row-level security decides
+// which rows the caller may see or change. A row the caller cannot see is
+// NOT_FOUND, exactly as if it did not exist. The route table says which of
+// the first two each route is behind, and a test holds every route to it.
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"path"
+	"slices"
+	"time"
+
+	"github.com/eswan18/gray/api/internal/auth"
+	"github.com/eswan18/gray/api/internal/config"
+	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/ops"
+)
+
+// Access is what stands in front of a route.
+type Access int
+
+const (
+	// Public routes need no caller. They are behind neither the cross-site
+	// check nor sign-in, and they are all GETs that change nothing.
+	Public Access = iota + 1
+	// SignIn routes are the browser's sign-in, auth.Routes: top-level
+	// navigations that set the session themselves, behind neither the
+	// cross-site check nor sign-in.
+	SignIn
+	// SignOut is POST /logout: behind the cross-site check, so another site
+	// cannot sign a visitor out, but not behind sign-in, so a stale or
+	// refused session can always sign out.
+	SignOut
+	// User routes need a caller: the cross-site check, then
+	// auth.Middleware, then auth.Require. A bearer caller needs the route's
+	// Scope.
+	User
+)
+
+func (a Access) String() string {
+	switch a {
+	case Public:
+		return "public"
+	case SignIn:
+		return "sign-in"
+	case SignOut:
+		return "sign-out"
+	case User:
+		return "user"
+	}
+	return "unknown"
+}
+
+// The bearer scopes (design 6.3). auth.Middleware decides them by method:
+// GET and HEAD need gray:read, every other method gray:write. A route's
+// Scope records which that is; it is not a second check.
+const (
+	ScopeRead  = "gray:read"
+	ScopeWrite = "gray:write"
+)
+
+// Route is one entry of the route table.
+type Route struct {
+	// Method and Path are the route's net/http pattern. A GET route also
+	// answers HEAD.
+	Method, Path string
+	// Access is what stands in front of it.
+	Access Access
+	// Scope is the bearer scope a User route needs; empty for the others.
+	Scope string
+	// Op is what it does: the internal/ops method it calls, or a word on
+	// what it does when it calls none.
+	Op string
+
+	// handle makes the route's handler; nil for SignIn routes, which
+	// auth.Routes serves.
+	handle func(s *server) http.Handler
+}
+
+// Routes returns the route table, every route the server answers. A
+// request for any other path is NOT_FOUND, and one for a known path with
+// another method is 405.
+func Routes() []Route {
+	return slices.Clone(routeTable)
+}
+
+// routeTable is the API of design section 7.2, with GET /api/v1/config
+// (public, for the CLI) and the sign-in routes of section 6.2.
+var routeTable = []Route{
+	{Method: "GET", Path: "/api/health", Access: Public, Op: "ping the database", handle: (*server).health},
+	{Method: "GET", Path: "/api/v1/config", Access: Public, Op: "public sign-in settings", handle: (*server).publicConfig},
+
+	{Method: "GET", Path: "/oauth/login", Access: SignIn, Op: "auth: start a browser sign-in"},
+	{Method: "GET", Path: "/oauth/callback", Access: SignIn, Op: "auth: finish a browser sign-in"},
+	{Method: "POST", Path: "/api/v1/logout", Access: SignOut, Op: "auth: Logout", handle: (*server).logout},
+
+	{Method: "GET", Path: "/api/v1/me", Access: User, Scope: ScopeRead, Op: "Me", handle: (*server).getMe},
+	{Method: "PATCH", Path: "/api/v1/me", Access: User, Scope: ScopeWrite, Op: "UpdateMe", handle: (*server).updateMe},
+
+	{Method: "GET", Path: "/api/v1/projects", Access: User, Scope: ScopeRead, Op: "ListProjects", handle: (*server).listProjects},
+	{Method: "POST", Path: "/api/v1/projects", Access: User, Scope: ScopeWrite, Op: "CreateProject", handle: (*server).createProject},
+	{Method: "GET", Path: "/api/v1/projects/{id}", Access: User, Scope: ScopeRead, Op: "GetProject", handle: (*server).getProject},
+	{Method: "PATCH", Path: "/api/v1/projects/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateProject", handle: (*server).updateProject},
+	{Method: "DELETE", Path: "/api/v1/projects/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteProject", handle: (*server).deleteProject},
+
+	{Method: "GET", Path: "/api/v1/projects/{id}/labels", Access: User, Scope: ScopeRead, Op: "ListLabels", handle: (*server).listLabels},
+	{Method: "POST", Path: "/api/v1/projects/{id}/labels", Access: User, Scope: ScopeWrite, Op: "CreateLabel", handle: (*server).createLabel},
+	{Method: "PATCH", Path: "/api/v1/labels/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateLabel", handle: (*server).updateLabel},
+	{Method: "DELETE", Path: "/api/v1/labels/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteLabel", handle: (*server).deleteLabel},
+
+	{Method: "GET", Path: "/api/v1/tasks", Access: User, Scope: ScopeRead, Op: "ListTasks", handle: (*server).listTasks},
+	{Method: "POST", Path: "/api/v1/tasks", Access: User, Scope: ScopeWrite, Op: "CreateTask", handle: (*server).createTask},
+	{Method: "GET", Path: "/api/v1/tasks/{ref}", Access: User, Scope: ScopeRead, Op: "GetTask", handle: (*server).getTask},
+	{Method: "PATCH", Path: "/api/v1/tasks/{ref}", Access: User, Scope: ScopeWrite, Op: "UpdateTask", handle: (*server).updateTask},
+	{Method: "DELETE", Path: "/api/v1/tasks/{ref}", Access: User, Scope: ScopeWrite, Op: "DeleteTask", handle: (*server).deleteTask},
+	{Method: "POST", Path: "/api/v1/tasks/{ref}/complete", Access: User, Scope: ScopeWrite, Op: "CompleteTask", handle: (*server).completeTask},
+	{Method: "POST", Path: "/api/v1/tasks/{ref}/reopen", Access: User, Scope: ScopeWrite, Op: "ReopenTask", handle: (*server).reopenTask},
+	{Method: "POST", Path: "/api/v1/tasks/{ref}/skip", Access: User, Scope: ScopeWrite, Op: "SkipTask", handle: (*server).skipTask},
+	{Method: "POST", Path: "/api/v1/tasks/{ref}/move", Access: User, Scope: ScopeWrite, Op: "MoveTask", handle: (*server).moveTask},
+	{Method: "PUT", Path: "/api/v1/tasks/{ref}/labels", Access: User, Scope: ScopeWrite, Op: "SetTaskLabels", handle: (*server).setTaskLabels},
+	{Method: "GET", Path: "/api/v1/tasks/{ref}/events", Access: User, Scope: ScopeRead, Op: "ListTaskEvents", handle: (*server).listTaskEvents},
+
+	{Method: "GET", Path: "/api/v1/tasks/{ref}/comments", Access: User, Scope: ScopeRead, Op: "ListComments", handle: (*server).listComments},
+	{Method: "POST", Path: "/api/v1/tasks/{ref}/comments", Access: User, Scope: ScopeWrite, Op: "CreateComment", handle: (*server).createComment},
+	{Method: "PATCH", Path: "/api/v1/comments/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateComment", handle: (*server).updateComment},
+	{Method: "DELETE", Path: "/api/v1/comments/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteComment", handle: (*server).deleteComment},
+
+	{Method: "GET", Path: "/api/v1/filters", Access: User, Scope: ScopeRead, Op: "ListFilters", handle: (*server).listFilters},
+	{Method: "POST", Path: "/api/v1/filters", Access: User, Scope: ScopeWrite, Op: "CreateFilter", handle: (*server).createFilter},
+	{Method: "POST", Path: "/api/v1/filters/validate", Access: User, Scope: ScopeWrite, Op: "ValidateFilter", handle: (*server).validateFilter},
+	{Method: "GET", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeRead, Op: "GetFilter", handle: (*server).getFilter},
+	{Method: "PATCH", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateFilter", handle: (*server).updateFilter},
+	{Method: "DELETE", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteFilter", handle: (*server).deleteFilter},
+}
+
+const (
+	// apiTimeout is the deadline of every /api/v1 request, so that nothing
+	// it does, waiting for a pooled connection included, waits without
+	// bound. A task list's longest legitimate path is a two-second wait for
+	// its filter's turn and a filter of at most three seconds.
+	apiTimeout = 10 * time.Second
+	// signInTimeout is the deadline of the sign-in routes, longer than the
+	// fifteen seconds auth gives the code exchange.
+	signInTimeout = 30 * time.Second
+)
+
+// Pinger is what GET /api/health asks whether the database answers:
+// *db.Pool.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// Handler is the whole server: every route of the table behind its access,
+// and around them all, from the outside in, the body cap (which must see
+// the server's own ResponseWriter), the security headers, panic recovery,
+// the request id and the request log. Every /api and /oauth response says
+// Cache-Control: no-store.
+//
+// a must be the process's one *auth.Auth: it holds sign-in's caches and
+// budgets. db answers GET /api/health.
+func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) http.Handler {
+	s := newServer(o, a, db, cfg)
+	crossSite := httpx.CrossSite(cfg.AppBaseURL)
+	signIn := http.NewServeMux()
+	a.Routes(signIn)
+
+	rt := newRouter()
+	for _, route := range routeTable {
+		var h http.Handler
+		switch route.Access {
+		case Public:
+			h = route.handle(s)
+		case SignIn:
+			h = httpx.Deadline(signInTimeout)(signIn)
+		case SignOut:
+			h = httpx.Deadline(apiTimeout)(crossSite(route.handle(s)))
+		case User:
+			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(route.handle(s)))))
+		default:
+			// TestTheRouteTableIsExactly keeps every route classified; one
+			// that is not fails closed.
+			h = unclassified(route)
+		}
+		rt.handle(route.Method, route.Path, httpx.NoStore(h))
+	}
+	return httpx.LimitBody(httpx.SecurityHeaders(httpx.Recover(httpx.RequestID(httpx.Logging(rt)))))
+}
+
+// unclassified answers every request to a route with no Access with 500,
+// and logs it: it is the server's bug, and the route runs nothing.
+func unclassified(route Route) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.ErrorContext(r.Context(), "api: a route has no access and refuses every request",
+			"method", route.Method, "path", route.Path)
+		httpx.WriteError(w, r, httpx.Unknown())
+	})
+}
+
+// router sends a request to its route, and answers NOT_FOUND for a path no
+// route has and 405, with Allow, for a known path called with another
+// method, both as the error envelope rather than net/http's plain text.
+//
+// methods holds each route under its full pattern. paths holds each
+// distinct path pattern alone, only to tell a 405 from a 404: a path
+// pattern and another route's method pattern can overlap without either
+// being more specific (GET /filters/{id} and /filters/validate), which one
+// ServeMux refuses, so they cannot share one.
+type router struct {
+	methods, paths *http.ServeMux
+	allowed        map[string][]string // path pattern -> its methods, for Allow
+}
+
+func newRouter() *router {
+	return &router{methods: http.NewServeMux(), paths: http.NewServeMux(), allowed: map[string][]string{}}
+}
+
+func (rt *router) handle(method, path string, h http.Handler) {
+	rt.methods.Handle(method+" "+path, h)
+	if _, seen := rt.allowed[path]; !seen {
+		rt.paths.Handle(path, http.NotFoundHandler())
+	}
+	rt.allowed[path] = append(rt.allowed[path], method)
+	if method == http.MethodGet {
+		rt.allowed[path] = append(rt.allowed[path], http.MethodHead)
+	}
+}
+
+func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A path that is not in its clean form (a doubled slash, a dot
+	// segment) names no route. net/http would redirect it, with a body
+	// that is not the envelope; it is NOT_FOUND here like any other.
+	if p := r.URL.Path; p == "" || path.Clean(p) != p {
+		httpx.WriteError(w, r, httpx.NotFound())
+		return
+	}
+	if _, pattern := rt.methods.Handler(r); pattern != "" {
+		rt.methods.ServeHTTP(w, r)
+		return
+	}
+	if _, pattern := rt.paths.Handler(r); pattern != "" {
+		if allowed := rt.allowed[pattern]; len(allowed) > 0 {
+			httpx.MethodNotAllowed(w, r, allowed...)
+			return
+		}
+	}
+	httpx.WriteError(w, r, httpx.NotFound())
+}

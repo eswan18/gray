@@ -98,10 +98,15 @@ const (
 SELECT t.id, t.project_id, $2::text, $3::date, gray.current_user_id()
 FROM gray.tasks t WHERE t.id = $1 AND ` + taskIsLive
 
-	// The task's most recent event, and whether it was stamped at or after
-	// the start of this transaction.
-	lastEventSQL = `SELECT e.kind, e.occurrence_date, e.occurred_at >= now()
-FROM gray.task_events e
+	// The task's most recent event, whether it was stamped at or after the
+	// start of this transaction, and whether the task's row was updated
+	// after the event was written. The event's occurred_at and the row's
+	// updated_at (set by gray.set_updated_at) are both now(), the start of
+	// the transaction that wrote them, so a transaction that wrote both
+	// leaves them equal, and any later update of the row, by a transaction
+	// that began before or after, leaves them different.
+	lastEventSQL = `SELECT e.kind, e.occurrence_date, e.occurred_at >= now(), t.updated_at IS DISTINCT FROM e.occurred_at
+FROM gray.task_events e JOIN gray.tasks t ON t.id = e.task_id
 WHERE e.task_id = $1 AND e.deleted_at IS NULL
 ORDER BY e.occurred_at DESC, e.id DESC
 LIMIT 1`
@@ -135,11 +140,15 @@ func AddEvent(ctx context.Context, tx pgx.Tx, taskID uuid.UUID, kind string, on 
 
 // LastEvent is a task's most recent event. Newer is true when it was
 // stamped at or after the start of the transaction that read it: a
-// transaction that began later wrote it.
+// transaction that began later wrote it. RowChangedSince is true when the
+// task's row was updated after the transaction that wrote the event:
+// every action updates the row in the transaction that logs its event, so
+// this is an update with no event of its own, an edit or a move.
 type LastEvent struct {
-	Kind           string
-	OccurrenceDate *wire.Date
-	Newer          bool
+	Kind            string
+	OccurrenceDate  *wire.Date
+	Newer           bool
+	RowChangedSince bool
 }
 
 // LatestEvent returns a task's most recent event, and false when it has
@@ -147,7 +156,7 @@ type LastEvent struct {
 // it sees every event committed before the lock was granted.
 func LatestEvent(ctx context.Context, tx pgx.Tx, taskID uuid.UUID) (LastEvent, bool, error) {
 	var e LastEvent
-	err := noRow(tx.QueryRow(ctx, lastEventSQL, taskID).Scan(&e.Kind, &e.OccurrenceDate, &e.Newer))
+	err := noRow(tx.QueryRow(ctx, lastEventSQL, taskID).Scan(&e.Kind, &e.OccurrenceDate, &e.Newer, &e.RowChangedSince))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return LastEvent{}, false, nil

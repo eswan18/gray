@@ -30,21 +30,23 @@ const (
 // complete is an environment that sets every variable.
 func complete() map[string]string {
 	return map[string]string{
-		"DATABASE_URL":      "postgres://gray_app:" + dbSecret + "@db.example:5432/gray?sslmode=require",
-		"IDP_BASE_URL":      "http://identity.internal:8080",
-		"IDP_PUBLIC_URL":    "https://id.example.com",
-		"IDP_AUDIENCE":      "ethanswan:gray",
-		"IDP_CLIENT_ID":     "gray-web",
-		"IDP_CLIENT_SECRET": clientSecret,
-		"APP_BASE_URL":      "https://gray.example.com",
-		"API_RESOURCE_URL":  "https://gray.example.com/api",
-		"ALLOWED_USER_IDS":  user1 + "," + user2,
-		"ENV":               "prod",
-		"LOG_LEVEL":         "debug",
-		"PORT":              "8080",
-		"HOST":              "127.0.0.1",
-		"WEB_DIST":          "/srv/web",
-		"SENTRY_DSN":        "https://" + sentrySecret + "@sentry.example/1",
+		"DATABASE_URL":       "postgres://gray_app:" + dbSecret + "@db.example:5432/gray?sslmode=require",
+		"IDP_BASE_URL":       "http://identity.internal:8080",
+		"IDP_PUBLIC_URL":     "https://id.example.com",
+		"IDP_AUDIENCE":       "ethanswan:gray",
+		"IDP_CLIENT_ID":      "gray-web",
+		"IDP_CLIENT_SECRET":  clientSecret,
+		"APP_BASE_URL":       "https://gray.example.com",
+		"API_RESOURCE_URL":   "https://gray.example.com/api",
+		"ALLOWED_USER_IDS":   user1 + "," + user2,
+		"ENV":                "prod",
+		"LOG_LEVEL":          "debug",
+		"PORT":               "8080",
+		"HOST":               "127.0.0.1",
+		"WEB_DIST":           "/srv/web",
+		"SENTRY_DSN":         "https://" + sentrySecret + "@sentry.example/1",
+		"CLI_CLIENT_ID":      "gray-cli",
+		"DATABASE_MAX_CONNS": "20",
 	}
 }
 
@@ -84,22 +86,24 @@ func TestLoadCompleteEnvironment(t *testing.T) {
 	cfg, err := config.Load(getenv(complete()))
 	require.NoError(t, err)
 	assert.Equal(t, config.Config{
-		DatabaseURL:     "postgres://gray_app:" + dbSecret + "@db.example:5432/gray?sslmode=require",
-		IDPBaseURL:      "http://identity.internal:8080",
-		IDPPublicURL:    "https://id.example.com",
-		IDPAudience:     "ethanswan:gray",
-		IDPClientID:     "gray-web",
-		IDPClientSecret: clientSecret,
-		AppBaseURL:      "https://gray.example.com",
-		APIResourceURL:  "https://gray.example.com/api",
-		AllowedUserIDs:  []uuid.UUID{uuid.MustParse(user1), uuid.MustParse(user2)},
-		Env:             "prod",
-		LogLevel:        "debug",
-		Host:            "127.0.0.1",
-		WebDist:         "/srv/web",
-		SentryDSN:       "https://" + sentrySecret + "@sentry.example/1",
-		Port:            8080,
-		Production:      true,
+		DatabaseURL:      "postgres://gray_app:" + dbSecret + "@db.example:5432/gray?sslmode=require",
+		IDPBaseURL:       "http://identity.internal:8080",
+		IDPPublicURL:     "https://id.example.com",
+		IDPAudience:      "ethanswan:gray",
+		IDPClientID:      "gray-web",
+		IDPClientSecret:  clientSecret,
+		AppBaseURL:       "https://gray.example.com",
+		APIResourceURL:   "https://gray.example.com/api",
+		AllowedUserIDs:   []uuid.UUID{uuid.MustParse(user1), uuid.MustParse(user2)},
+		Env:              "prod",
+		LogLevel:         "debug",
+		Host:             "127.0.0.1",
+		WebDist:          "/srv/web",
+		SentryDSN:        "https://" + sentrySecret + "@sentry.example/1",
+		CLIClientID:      "gray-cli",
+		DatabaseMaxConns: 20,
+		Port:             8080,
+		Production:       true,
 	}, cfg)
 }
 
@@ -117,6 +121,46 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Empty(t, cfg.IDPClientSecret)
 	assert.Empty(t, cfg.APIResourceURL)
 	assert.Empty(t, cfg.SentryDSN)
+	assert.Empty(t, cfg.CLIClientID)
+	assert.Equal(t, 12, cfg.DatabaseMaxConns)
+	assert.Equal(t, config.DefaultDatabaseMaxConns, cfg.DatabaseMaxConns)
+}
+
+// DATABASE_MAX_CONNS is the pool's size. It must leave room beside the
+// filters that may run at once (four) for every other request: at least
+// eight. The value is not secret, so it is quoted.
+func TestLoadDatabaseMaxConns(t *testing.T) {
+	assert.Equal(t, 8, config.MinDatabaseMaxConns)
+	for _, c := range []struct {
+		value string
+		want  int
+		ok    bool
+	}{
+		{"", 12, true},
+		{"8", 8, true},
+		{" 30 ", 30, true},
+		{"1000", 1000, true},
+		{"7", 0, false},
+		{"0", 0, false},
+		{"-1", 0, false},
+		{"1001", 0, false},
+		{"abc", 0, false},
+		{"8.5", 0, false},
+		{"99999999999999999999", 0, false},
+	} {
+		t.Run(fmt.Sprintf("%q", c.value), func(t *testing.T) {
+			cfg, err := config.Load(getenv(with(complete(), "DATABASE_MAX_CONNS", c.value)))
+			if !c.ok {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "DATABASE_MAX_CONNS")
+				assert.Contains(t, err.Error(), fmt.Sprintf("%q", strings.TrimSpace(c.value)))
+				assert.Contains(t, err.Error(), "from 8 to 1000")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, c.want, cfg.DatabaseMaxConns)
+		})
+	}
 }
 
 func TestLoadNamesEachMissingRequiredVariable(t *testing.T) {
@@ -484,6 +528,10 @@ func TestConfigFormattingRedactsSecrets(t *testing.T) {
 	assert.Contains(t, fmt.Sprintf("%+v", cfg), "[redacted]")
 	assert.Contains(t, js.String(), "https://gray.example.com")
 	assert.Contains(t, js.String(), "[redacted]")
+	assert.Contains(t, js.String(), `"cli_client_id":"gray-cli"`)
+	assert.Contains(t, js.String(), `"database_max_conns":20`)
+	assert.Contains(t, fmt.Sprintf("%+v", cfg), `CLIClientID:"gray-cli"`)
+	assert.Contains(t, fmt.Sprintf("%+v", cfg), "DatabaseMaxConns:20")
 	assert.Contains(t, string(marshalled), "ethanswan:gray")
 }
 

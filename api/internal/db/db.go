@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,8 +49,26 @@ const (
 	rollbackTimeout = 5 * time.Second
 )
 
-// Open creates the pool for databaseURL, the gray_app connection string. It
-// does not connect; the first query or Ping does.
+// DefaultMaxConns is the pool's size when nothing else sets it: the
+// default of DATABASE_MAX_CONNS.
+const DefaultMaxConns = 12
+
+// Options are how the server sizes its pool.
+type Options struct {
+	// MaxConns is the most connections the pool opens; 0 means
+	// DefaultMaxConns. It is always set explicitly, never left to pgxpool,
+	// whose default depends on the machine's CPUs, and a pool_max_conns in
+	// the connection string is overridden.
+	MaxConns int
+}
+
+// Open is OpenWith with the default Options.
+func Open(ctx context.Context, databaseURL string) (*Pool, error) {
+	return OpenWith(ctx, databaseURL, Options{})
+}
+
+// OpenWith creates the pool for databaseURL, the gray_app connection
+// string, sized by opts. It does not connect; the first query or Ping does.
 //
 // Every query runs in QueryExecModeExec, whatever the connection string
 // says. pgx then encodes each argument by its Go type and sends it as text
@@ -71,11 +90,19 @@ const (
 //
 // The error never quotes the connection string: pgx's parse errors can
 // carry it, password and all, so they are not wrapped.
-func Open(ctx context.Context, databaseURL string) (*Pool, error) {
+func OpenWith(ctx context.Context, databaseURL string, opts Options) (*Pool, error) {
+	maxConns := opts.MaxConns
+	if maxConns == 0 {
+		maxConns = DefaultMaxConns
+	}
+	if maxConns < 1 || maxConns > math.MaxInt32 {
+		return nil, fmt.Errorf("db: the pool's size must be at least 1, not %d", maxConns)
+	}
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, errors.New("db: DATABASE_URL is not a valid Postgres connection string")
 	}
+	cfg.MaxConns = int32(maxConns)
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	if cfg.ConnConfig.ConnectTimeout == 0 {
 		cfg.ConnConfig.ConnectTimeout = connectTimeout

@@ -32,35 +32,37 @@ const msgInvalidBody = "Invalid request body"
 func invalidBody() *Error { return Validation(msgInvalidBody, nil) }
 
 // DecodeJSON reads the request body, which must be one JSON object of at
-// most MaxBodyBytes, into dst, a non-nil pointer. Members dst does not have
-// are ignored.
+// most MaxBodyBytes, into dst, a non-nil pointer. A member dst does not
+// have is refused, so a client never believes it set something the server
+// ignored.
 //
 // encoding/json accepts more than the API does: it takes the last of two
-// members with one name, matches a member to a field ignoring case, and
-// quietly replaces invalid UTF-8 and lone UTF-16 surrogates with U+FFFD. So,
-// before decoding, the body is walked token by token alongside dst's type,
-// and refused if, anywhere in it:
+// members with one name, matches a member to a field ignoring case, ignores
+// members it has no field for, and quietly replaces invalid UTF-8 and lone
+// UTF-16 surrogates with U+FFFD. So, before decoding, the body is walked
+// token by token alongside dst's type, and refused if, anywhere in it:
 //
 //   - it is not valid UTF-8;
 //   - it nests deeper than MaxDepth;
 //   - an object has two members with the same name. Where the object is
-//     decoded into a struct, or into nothing (a member dst does not have, or
-//     a type that decodes itself), names are compared ignoring case, as
-//     encoding/json compares them, so "title" and "Title" collide. Where it
-//     is decoded into a map or an interface (any), its names are data and
-//     are compared exactly, so "k" and "K" may both appear;
-//   - a member of an object decoded into a struct matches one of the
-//     struct's fields only ignoring case: "TITLE" for the field named
-//     "title". The struct's fields are its members as encoding/json sees
-//     them: the json tag's name or else the Go name, json:"-" left out, and
-//     an untagged embedded struct's fields promoted;
+//     decoded into a struct, or into a type that decodes itself, names are
+//     compared ignoring case, as encoding/json compares them, so "title"
+//     and "Title" collide. Where it is decoded into a map or an interface
+//     (any), its names are data and are compared exactly, so "k" and "K"
+//     may both appear;
+//   - a member of an object decoded into a struct is not one of the
+//     struct's fields: either it matches none at all, or it matches one
+//     only ignoring case ("TITLE" for the field named "title"). The
+//     struct's fields are its members as encoding/json sees them: the json
+//     tag's name or else the Go name, json:"-" left out, and an untagged
+//     embedded struct's fields promoted;
 //   - a string holds a backslash-u escape of NUL, which Postgres text cannot
 //     hold, or of a surrogate that is not a high one followed at once by a
 //     low one.
 //
 // A type that decodes itself, implementing json.Unmarshaler or
-// encoding.TextUnmarshaler (time.Time, uuid.UUID, or a later generic wrapper
-// such as an Optional[T]), is opaque: DecodeJSON cannot know what fields it
+// encoding.TextUnmarshaler (time.Time, uuid.UUID, or a generic wrapper such
+// as wire.Optional[T]), is opaque: DecodeJSON cannot know what fields it
 // has, so no name inside its value is checked against fields, and the
 // objects inside it are held only to the ignoring-case uniqueness rule.
 //
@@ -68,8 +70,9 @@ func invalidBody() *Error { return Validation(msgInvalidBody, nil) }
 // length, one that is not a JSON object (null and arrays included), anything
 // after the object, and a member whose value has the wrong JSON type for its
 // field. Each is a 400 VALIDATION_ERROR "Invalid request body", as an
-// *Error. The body is read from the request once, into one buffer when its
-// length is declared, and checked in memory.
+// *Error. The body is read from the request once, as it arrives: no buffer
+// is sized from the declared length, which a client could set to the cap
+// and then send nothing.
 //
 // A dst that is not a non-nil pointer is the server's bug; that error is not
 // an *Error, so WriteError answers it 500.
@@ -79,7 +82,35 @@ func DecodeJSON(r *http.Request, dst any) error {
 		return fmt.Errorf("httpx: DecodeJSON needs a non-nil pointer, not %T", dst)
 	}
 	body, ok := readBody(r)
-	if !ok || !utf8.Valid(body) {
+	if !ok {
+		return invalidBody()
+	}
+	return decodeBody(body, v, dst)
+}
+
+// DecodeJSONOrEmpty is DecodeJSON for a request whose body is optional: a
+// body of no bytes at all is accepted and leaves dst as it was. Anything
+// else, white space included, is held to DecodeJSON's rules. With dst a
+// *struct{}, it accepts exactly an empty body or {}.
+func DecodeJSONOrEmpty(r *http.Request, dst any) error {
+	v := reflect.ValueOf(dst)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return fmt.Errorf("httpx: DecodeJSONOrEmpty needs a non-nil pointer, not %T", dst)
+	}
+	body, ok := readBody(r)
+	if !ok {
+		return invalidBody()
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return decodeBody(body, v, dst)
+}
+
+// decodeBody checks body as DecodeJSON describes and decodes it into dst,
+// whose reflect.Value is v.
+func decodeBody(body []byte, v reflect.Value, dst any) error {
+	if len(body) == 0 || !utf8.Valid(body) {
 		return invalidBody()
 	}
 	if err := checkObject(body, v.Type()); err != nil {
@@ -94,25 +125,52 @@ func DecodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
+// readChunk is how much of a body readBody reads into each buffer it
+// allocates as the bytes arrive.
+const readChunk = 16 << 10
+
 // readBody reads at most MaxBodyBytes of r's body. A declared length over
-// the cap is refused unread, and a declared length is read into one buffer
-// of exactly that size and must match the body.
+// the cap is refused unread, and a body that does not match its declared
+// length is refused. Memory follows what arrives, never what is declared:
+// the body is read into buffers of readChunk bytes, allocated as it comes,
+// then joined once. Behind LimitBody, r.Body is an http.MaxBytesReader,
+// whose error on the byte after the cap ends the read here too.
 func readBody(r *http.Request) ([]byte, bool) {
 	if r.Body == nil || r.ContentLength > MaxBodyBytes {
 		return nil, false
 	}
-	limited := io.LimitReader(r.Body, MaxBodyBytes+1)
-	if r.ContentLength < 0 {
-		body, err := io.ReadAll(limited)
-		return body, err == nil && len(body) <= MaxBodyBytes
+	src := io.LimitReader(r.Body, MaxBodyBytes+1)
+	var chunks [][]byte
+	total := 0
+	for {
+		chunk := make([]byte, readChunk)
+		n, err := io.ReadFull(src, chunk)
+		if n > 0 {
+			chunks = append(chunks, chunk[:n])
+			total += n
+		}
+		if total > MaxBodyBytes {
+			return nil, false
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			break
+		}
+		if err != nil {
+			return nil, false
+		}
 	}
-	body := make([]byte, r.ContentLength)
-	if _, err := io.ReadFull(limited, body); err != nil {
+	if r.ContentLength >= 0 && int64(total) != r.ContentLength {
 		return nil, false
 	}
-	var extra [1]byte
-	if n, _ := limited.Read(extra[:]); n != 0 {
-		return nil, false
+	switch len(chunks) {
+	case 0:
+		return []byte{}, true
+	case 1:
+		return chunks[0], true
+	}
+	body := make([]byte, 0, total)
+	for _, c := range chunks {
+		body = append(body, c...)
 	}
 	return body, true
 }
@@ -126,7 +184,8 @@ type frame struct {
 	// interface), compared as they are rather than folded.
 	exact bool
 	names map[string]struct{} // in an object: the names so far, folded unless exact
-	// fields are the members of the struct the object decodes into, or nil.
+	// fields are the members of the struct the object decodes into, or nil
+	// when it does not decode into a struct.
 	fields *structFields
 	// elem is what an array's elements, a map's values or an interface's
 	// insides decode into; nil means nothing known.
@@ -177,12 +236,14 @@ func (f *frame) member(name string) error {
 	f.wantName = false
 	f.next = f.elem
 	if f.fields != nil {
-		f.next = nil
-		if t, ok := f.fields.exact[name]; ok {
-			f.next = t
-		} else if field, ok := f.fields.folded[foldName(name)]; ok {
-			return fmt.Errorf("member %q matches the field %q only ignoring case", name, field)
+		t, ok := f.fields.exact[name]
+		if !ok {
+			if field, ok := f.fields.folded[foldName(name)]; ok {
+				return fmt.Errorf("member %q matches the field %q only ignoring case", name, field)
+			}
+			return fmt.Errorf("member %q is not a field", name)
 		}
+		f.next = t
 	}
 	return nil
 }

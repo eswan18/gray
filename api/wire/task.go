@@ -137,3 +137,12 @@ func (r MoveResult) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(p)
 }
+
+// TaskLabelsRequest is PUT /tasks/{id}/labels: the labels the task is to
+// have, exactly, each a label of the task's project; an id given twice
+// counts once. label_ids must be present and not null, so that a request
+// that forgot it cannot remove every label: [] removes them all. A nil
+// LabelIDs encodes as null, which the server refuses.
+type TaskLabelsRequest struct {
+	LabelIDs []uuid.UUID `json:"label_ids"`
+}

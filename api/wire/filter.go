@@ -48,3 +48,9 @@ type FilterError struct {
 	Message  string `json:"message"`
 	Position *int   `json:"position"`
 }
+
+// FilterValidateRequest is POST /filters/validate: the filter expression to
+// check, as a saved filter's Where.
+type FilterValidateRequest struct {
+	Where string `json:"where"`
+}

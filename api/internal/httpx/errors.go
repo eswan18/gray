@@ -3,9 +3,12 @@
 // panic recovery and no-store middleware. It knows nothing about any route.
 //
 // Every error response is the envelope {"error":{"code","message","fields"?}}
-// (design section 7.1), with one of five codes: VALIDATION_ERROR (400),
+// (design section 7.1), with one of these codes: VALIDATION_ERROR (400),
 // UNAUTHORIZED (401 with no caller, 403 with one), NOT_FOUND (404),
-// DATABASE_ERROR (500) and UNKNOWN_ERROR (500).
+// CONFLICT (409: the request cannot be done in the resource's present
+// state, and sending it again will not help), BUSY (429, with Retry-After:
+// try again in a moment), DATABASE_ERROR (500) and UNKNOWN_ERROR (500).
+// Sign-in's 503s use UNKNOWN_ERROR.
 package httpx
 
 import (
@@ -17,13 +20,19 @@ import (
 	"strings"
 )
 
-// The five error codes.
+// The error codes.
 const (
 	CodeValidation   = "VALIDATION_ERROR"
 	CodeUnauthorized = "UNAUTHORIZED"
 	CodeNotFound     = "NOT_FOUND"
 	CodeDatabase     = "DATABASE_ERROR"
 	CodeUnknown      = "UNKNOWN_ERROR"
+	// CodeBusy is a request the server had no room for just now, through
+	// no fault of the request; it is answered 429 with Retry-After.
+	CodeBusy = "BUSY"
+	// CodeConflict is a request the resource's present state forbids; it
+	// is answered 409.
+	CodeConflict = "CONFLICT"
 )
 
 // contentTypeJSON is the Content-Type of every JSON response.

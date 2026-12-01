@@ -3,8 +3,8 @@
 // There is no .env loading.
 //
 // Three values are secret: DATABASE_URL, IDP_CLIENT_SECRET and SENTRY_DSN.
-// No error from Load quotes any variable's value except PORT, ENV and
-// LOG_LEVEL, which are never secret, and a Config prints, logs and marshals
+// No error from Load quotes any variable's value except PORT, ENV,
+// LOG_LEVEL and DATABASE_MAX_CONNS, which are never secret, and a Config prints, logs and marshals
 // with the secrets redacted.
 package config
 
@@ -57,6 +57,11 @@ type Config struct {
 	// APIResourceURL (API_RESOURCE_URL, optional) is the audience of bearer
 	// tokens. Empty makes bearer requests answer 503.
 	APIResourceURL string
+	// CLIClientID (CLI_CLIENT_ID, optional) is the client id the
+	// command-line client signs in with, a public client registered with
+	// identity. It is not secret: GET /api/v1/config gives it to anyone, so
+	// the client can start a sign-in. Empty means the CLI cannot sign in.
+	CLIClientID string
 
 	// AllowedUserIDs (ALLOWED_USER_IDS) are the identity user ids (sub)
 	// that may sign in, comma-separated, without repeats. Empty means anyone
@@ -79,10 +84,27 @@ type Config struct {
 	// Port (PORT, default 3000) is the port to listen on.
 	Port int
 
+	// DatabaseMaxConns (DATABASE_MAX_CONNS, default 12) is the most
+	// connections the server's pool opens to the database, from
+	// MinDatabaseMaxConns to MaxDatabaseMaxConns. Up to four filters may
+	// each hold a connection for a few seconds at once, so the pool needs
+	// room beside them for every other request.
+	DatabaseMaxConns int
+
 	// Production is true when ENV is prod or production, in any case. It
 	// turns on Secure cookies.
 	Production bool // Secure cookies
 }
+
+// The bounds and default of DATABASE_MAX_CONNS. The minimum is the four
+// filters the server runs at once (internal/ops's limiter) plus four
+// connections for everything else; a test in cmd/gray-server keeps it in
+// step with the limiter.
+const (
+	DefaultDatabaseMaxConns = 12
+	MinDatabaseMaxConns     = 8
+	MaxDatabaseMaxConns     = 1000
+)
 
 // Load reads the environment through getenv, which is os.Getenv in the
 // server and a map in tests. Every value is trimmed of surrounding white
@@ -123,11 +145,14 @@ func Load(getenv func(string) string) (Config, error) {
 		IDPClientID:     get("IDP_CLIENT_ID"),
 		IDPClientSecret: get("IDP_CLIENT_SECRET"),
 		APIResourceURL:  get("API_RESOURCE_URL"),
+		CLIClientID:     get("CLI_CLIENT_ID"),
 		Env:             orDefault(get("ENV"), "local"),
 		Host:            get("HOST"),
 		WebDist:         orDefault(get("WEB_DIST"), "./web/dist"),
 		SentryDSN:       get("SENTRY_DSN"),
 		Port:            3000,
+
+		DatabaseMaxConns: DefaultDatabaseMaxConns,
 	}
 	c.Production = strings.EqualFold(c.Env, "prod") || strings.EqualFold(c.Env, "production")
 
@@ -146,6 +171,16 @@ func Load(getenv func(string) string) (Config, error) {
 			problems = append(problems, fmt.Sprintf("PORT %q must be a number from 1 to 65535", raw))
 		} else {
 			c.Port = port
+		}
+	}
+
+	if raw := get("DATABASE_MAX_CONNS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < MinDatabaseMaxConns || n > MaxDatabaseMaxConns {
+			problems = append(problems, fmt.Sprintf("DATABASE_MAX_CONNS %q must be a number from %d to %d",
+				raw, MinDatabaseMaxConns, MaxDatabaseMaxConns))
+		} else {
+			c.DatabaseMaxConns = n
 		}
 	}
 
@@ -307,11 +342,11 @@ func (c Config) String() string {
 		return redacted
 	}
 	return fmt.Sprintf("config.Config{DatabaseURL:%s, IDPBaseURL:%q, IDPPublicURL:%q, IDPAudience:%q, "+
-		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, AllowedUserIDs:[%s], "+
-		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, SentryDSN:%s, Port:%d, Production:%t}",
+		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, CLIClientID:%q, AllowedUserIDs:[%s], "+
+		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, SentryDSN:%s, Port:%d, DatabaseMaxConns:%d, Production:%t}",
 		quoteSecret(c.DatabaseURL), c.IDPBaseURL, c.IDPPublicURL, c.IDPAudience,
-		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, strings.Join(ids, " "),
-		c.Env, c.LogLevel, c.Host, c.WebDist, quoteSecret(c.SentryDSN), c.Port, c.Production)
+		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, c.CLIClientID, strings.Join(ids, " "),
+		c.Env, c.LogLevel, c.Host, c.WebDist, quoteSecret(c.SentryDSN), c.Port, c.DatabaseMaxConns, c.Production)
 }
 
 // Format makes every fmt verb, %d and %#v included, print String, so no
@@ -335,6 +370,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("idp_client_secret", secret(c.IDPClientSecret)),
 		slog.String("app_base_url", c.AppBaseURL),
 		slog.String("api_resource_url", c.APIResourceURL),
+		slog.String("cli_client_id", c.CLIClientID),
 		slog.String("allowed_user_ids", strings.Join(ids, ",")),
 		slog.String("env", c.Env),
 		slog.String("log_level", c.LogLevel),
@@ -342,6 +378,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("web_dist", c.WebDist),
 		slog.String("sentry_dsn", secret(c.SentryDSN)),
 		slog.Int("port", c.Port),
+		slog.Int("database_max_conns", c.DatabaseMaxConns),
 		slog.Bool("production", c.Production),
 	)
 }

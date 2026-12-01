@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
@@ -147,7 +149,7 @@ func TestRunStopsOnSignal(t *testing.T) {
 			t.Setenv("DATABASE_URL", databaseURL)
 
 			code := make(chan int, 1)
-			go func() { code <- run([]string{"migrate"}) }()
+			go func() { code <- run([]string{"migrate"}, os.Getenv, io.Discard) }()
 			select {
 			case <-accepted:
 			case <-time.After(30 * time.Second):
@@ -165,4 +167,104 @@ func TestRunStopsOnSignal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Usage: exactly one of the two subcommands.
+func TestRunUsage(t *testing.T) {
+	for _, args := range [][]string{nil, {"help"}, {"serve", "now"}, {"migrate", "up"}, {"Serve"}} {
+		var out bytes.Buffer
+		assert.Equal(t, 2, run(args, func(string) string { return "" }, &out), "%q", args)
+		assert.Contains(t, out.String(), "usage: gray-server serve | gray-server migrate")
+	}
+}
+
+// env is a getenv over a map.
+func env(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
+}
+
+// The owner's connection string comes from DATABASE_URL or from the file
+// DATABASE_URL_FILE names, never both and never neither; the file loses
+// one trailing newline and nothing else.
+func TestMigrateDatabaseURL(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+	const url = "postgres://owner:pw@db.example/gray"
+	for _, c := range []struct {
+		name    string
+		vars    map[string]string
+		want    string
+		problem string
+	}{
+		{"the variable", map[string]string{"DATABASE_URL": url}, url, ""},
+		{"the file", map[string]string{"DATABASE_URL_FILE": write("plain", url)}, url, ""},
+		{"one newline trimmed", map[string]string{"DATABASE_URL_FILE": write("nl", url+"\n")}, url, ""},
+		{"a CRLF trimmed", map[string]string{"DATABASE_URL_FILE": write("crlf", url+"\r\n")}, url, ""},
+		{"only one newline trimmed", map[string]string{"DATABASE_URL_FILE": write("two", url+"\n\n")}, url + "\n", ""},
+		{"both", map[string]string{"DATABASE_URL": url, "DATABASE_URL_FILE": write("both", url)}, "",
+			"both DATABASE_URL and DATABASE_URL_FILE are set"},
+		{"neither", map[string]string{}, "", "neither DATABASE_URL nor DATABASE_URL_FILE is set"},
+		{"white space is unset", map[string]string{"DATABASE_URL": " ", "DATABASE_URL_FILE": "\t"}, "",
+			"neither DATABASE_URL nor DATABASE_URL_FILE is set"},
+		{"an empty file", map[string]string{"DATABASE_URL_FILE": write("empty", "\n")}, "", "is empty"},
+		{"a missing file", map[string]string{"DATABASE_URL_FILE": filepath.Join(dir, "missing")}, "", "cannot be read"},
+		{"a directory", map[string]string{"DATABASE_URL_FILE": dir}, "", "cannot be read"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := migrateDatabaseURL(env(c.vars), os.ReadFile)
+			if c.problem == "" {
+				require.NoError(t, err)
+				assert.Equal(t, c.want, got)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.problem)
+			assert.NotContains(t, err.Error(), "pw@", "no error quotes the connection string")
+		})
+	}
+
+	// The file is read once.
+	reads := 0
+	_, err := migrateDatabaseURL(env(map[string]string{"DATABASE_URL_FILE": "/x"}), func(string) ([]byte, error) {
+		reads++
+		return []byte(url), nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, reads)
+}
+
+// A connection string read from DATABASE_URL_FILE, with a password that
+// can be recognised, for a database that refuses the connection: the
+// command fails, and nothing it prints holds the password or the string.
+func TestMigrateFromAFileNeverPrintsIt(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close()) // nothing listens there now
+
+	b := make([]byte, 16)
+	_, err = rand.Read(b)
+	require.NoError(t, err)
+	password := "pw-" + hex.EncodeToString(b)
+	databaseURL := fmt.Sprintf("postgres://gray_owner:%s@%s/gray?sslmode=disable&connect_timeout=2", password, addr)
+	file := filepath.Join(t.TempDir(), "database_url")
+	require.NoError(t, os.WriteFile(file, []byte(databaseURL+"\n"), 0o600))
+
+	var out bytes.Buffer
+	code := run([]string{"migrate"}, env(map[string]string{"DATABASE_URL_FILE": file}), &out)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out.String(), "migration failed")
+	assert.NotContains(t, out.String(), password)
+	assert.NotContains(t, out.String(), databaseURL)
+
+	// And with both set, it refuses before connecting, naming both.
+	out.Reset()
+	code = run([]string{"migrate"}, env(map[string]string{"DATABASE_URL_FILE": file, "DATABASE_URL": databaseURL}), &out)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out.String(), "DATABASE_URL and DATABASE_URL_FILE")
+	assert.NotContains(t, out.String(), password)
 }

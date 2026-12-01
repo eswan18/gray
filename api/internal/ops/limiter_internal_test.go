@@ -173,22 +173,36 @@ func TestListTasksTakesTurns(t *testing.T) {
 		mu.Unlock()
 		return done, proceed
 	}
-	busy := func(user uuid.UUID) {
+	// A list refused for want of a turn is BUSY, not a mistake in the
+	// request: no field is blamed, whether the list is the default one or
+	// names a filter.
+	busyWith := func(user uuid.UUID, p wire.TaskListParams) {
 		t.Helper()
 		start := time.Now()
-		_, err := o.ListTasks(ctx, user, wire.TaskListParams{})
+		_, err := o.ListTasks(ctx, user, p)
 		var e *Error
 		require.True(t, errors.As(err, &e), "%v", err)
-		assert.Equal(t, CodeValidation, e.Code)
-		require.Contains(t, e.Fields, "where")
-		assert.Contains(t, e.Fields["where"][0], "busy running other filters")
+		assert.Equal(t, CodeBusy, e.Code)
+		assert.Equal(t, "BUSY", e.Code)
+		assert.Empty(t, e.Fields)
+		assert.Contains(t, e.Message, "busy running other filters")
 		assert.GreaterOrEqual(t, time.Since(start), 300*time.Millisecond)
 		assert.Less(t, time.Since(start), 2*time.Second)
+	}
+	busy := func(user uuid.UUID) {
+		t.Helper()
+		busyWith(user, wire.TaskListParams{})
 	}
 
 	a, b := tdb.NewUser(t, "UTC"), tdb.NewUser(t, "UTC")
 	doneA, proceedA := hold(a)
 	busy(a)
+	where := "priority = 1"
+	busyWith(a, wire.TaskListParams{Where: &where})
+	var saved wire.SavedFilter
+	saved, err = o.CreateFilter(ctx, a, wire.FilterCreate{Name: "p1", Where: where})
+	require.NoError(t, err)
+	busyWith(a, wire.TaskListParams{FilterID: &saved.ID})
 	_, err = o.ListTasks(ctx, b, wire.TaskListParams{Where: new(string)})
 	require.NoError(t, err)
 

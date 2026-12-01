@@ -1,13 +1,17 @@
 package httpx_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -240,4 +244,138 @@ func TestMiddlewareKeepsTheResponseControllerWorking(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	assert.NoError(t, flushErr)
 	assert.True(t, rec.Flushed)
+}
+
+// panickyError is an error whose Error method itself panics, with text
+// that must never reach a log.
+type panickyError struct{}
+
+func (panickyError) Error() string { panic("secret-from-Error") }
+
+// isPanicky is an error whose Is method panics, which errors.Is would call.
+type isPanicky struct{}
+
+func (isPanicky) Error() string { return "is-panicky" }
+func (isPanicky) Is(error) bool { panic("secret-from-Is") }
+func (isPanicky) Unwrap() error { panic("secret-from-Unwrap") }
+
+// A panic whose value is an error with a misbehaving Error, Is or Unwrap
+// method is still answered with the envelope and logged, and the method's
+// own panic goes nowhere: not to net/http, which would log it, and not to
+// the log.
+func TestRecoverGuardsAPanickingErrorValue(t *testing.T) {
+	for _, value := range []any{panickyError{}, isPanicky{}} {
+		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
+			logs := captureLogs(t)
+			h := httpx.Recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				panic(value)
+			}))
+			rec := httptest.NewRecorder()
+			assert.NotPanics(t, func() { h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil)) })
+			assert.Equal(t, http.StatusInternalServerError, rec.Code)
+			assert.Equal(t, `{"error":{"code":"UNKNOWN_ERROR","message":"Something went wrong"}}`+"\n", rec.Body.String())
+			assert.NotContains(t, logs.String(), "secret-from")
+			line, _ := splitPanicLog(t, logs.String())
+			require.NotNil(t, line, logs.String())
+			assert.Equal(t, fmt.Sprintf("%T", value), line["panic_type"])
+		})
+	}
+}
+
+// LimitBody caps every request body at MaxBodyBytes with
+// http.MaxBytesReader, so a handler that reads the body itself cannot read
+// more, and the server closes a connection whose client sends more.
+func TestLimitBody(t *testing.T) {
+	var read int
+	var readErr error
+	h := httpx.LimitBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b []byte
+		b, readErr = io.ReadAll(r.Body)
+		read = len(b)
+	}))
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/",
+		strings.NewReader(strings.Repeat("a", httpx.MaxBodyBytes))))
+	require.NoError(t, readErr)
+	assert.Equal(t, httpx.MaxBodyBytes, read)
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/",
+		strings.NewReader(strings.Repeat("a", httpx.MaxBodyBytes+1))))
+	var tooBig *http.MaxBytesError
+	require.ErrorAs(t, readErr, &tooBig)
+	assert.Equal(t, httpx.MaxBodyBytes, read)
+
+	// A request with no body is left alone.
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Body = nil
+	var body io.ReadCloser = http.NoBody
+	httpx.LimitBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = r.Body
+	})).ServeHTTP(httptest.NewRecorder(), r)
+	assert.Nil(t, body)
+}
+
+// Over a real connection, a body over the cap is answered and the
+// connection is closed, so the client cannot keep streaming into it.
+func TestLimitBodyClosesTheConnection(t *testing.T) {
+	srv := httptest.NewServer(httpx.LimitBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			httpx.WriteError(w, r, httpx.Validation("Invalid request body", nil))
+			return
+		}
+		httpx.NoContent(w)
+	})))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL, "application/json",
+		strings.NewReader(strings.Repeat("a", 2*httpx.MaxBodyBytes)))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.True(t, resp.Close, "the server did not close the connection")
+}
+
+// SecurityHeaders sets the same headers on every response, an error, a
+// success and a panic alike.
+func TestSecurityHeaders(t *testing.T) {
+	captureLogs(t)
+	want := map[string]string{
+		"X-Content-Type-Options":       "nosniff",
+		"X-Frame-Options":              "DENY",
+		"Referrer-Policy":              "no-referrer",
+		"Content-Security-Policy":      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+		"Cross-Origin-Resource-Policy": "same-origin",
+	}
+	for name, inner := range map[string]http.HandlerFunc{
+		"success": func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, http.StatusOK, map[string]int{}) },
+		"error":   func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, httpx.NotFound()) },
+		"panic":   func(w http.ResponseWriter, r *http.Request) { panic("x") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			httpx.SecurityHeaders(httpx.Recover(inner)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			for header, value := range want {
+				assert.Equal(t, value, rec.Header().Get(header), header)
+			}
+		})
+	}
+}
+
+// Deadline gives the request's context a deadline that d bounds, and keeps
+// an earlier one.
+func TestDeadline(t *testing.T) {
+	var deadline time.Time
+	var ok bool
+	h := httpx.Deadline(time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deadline, ok = r.Context().Deadline()
+	}))
+	start := time.Now()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	require.True(t, ok)
+	assert.WithinDuration(t, start.Add(time.Minute), deadline, 5*time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	want, _ := ctx.Deadline()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+	assert.Equal(t, want, deadline)
 }

@@ -295,9 +295,8 @@ func TestFilterTurnLastsAsLongAsTheDatabaseWork(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	_, err = env.o.ListTasks(ctx, env.a, wire.TaskListParams{})
 	e := codeOf(t, err)
-	assert.Equal(t, CodeValidation, e.Code)
-	require.Contains(t, e.Fields, "where")
-	assert.Contains(t, e.Fields["where"][0], "busy", "the first request's turn ended with its context")
+	assert.Equal(t, CodeBusy, e.Code, "the first request's turn ended with its context")
+	assert.Contains(t, e.Message, "busy")
 
 	elapsed := <-done
 	assert.GreaterOrEqual(t, elapsed, 1900*time.Millisecond, "the turn lasted as long as the filter ran")
