@@ -50,7 +50,12 @@ func queryIDs(sql string, ids *[]uuid.UUID) func(pgx.Tx) error {
 }
 
 func TestFilterRoleSeesOwnTasksOnly(t *testing.T) {
-	db := testdb.Fresh(t)
+	filterRoleSeesOwnTasksOnly(t, testdb.Fresh(t))
+}
+
+// filterRoleSeesOwnTasksOnly is TestFilterRoleSeesOwnTasksOnly's body, which
+// TestNeon (neon_test.go) also runs.
+func filterRoleSeesOwnTasksOnly(t *testing.T, db *testdb.DB) {
 	a, b := newAccount(t, db), newAccount(t, db)
 	var role string
 	var ids []uuid.UUID
@@ -75,7 +80,12 @@ func TestFilterRoleSeesOwnTasksOnly(t *testing.T) {
 // parser, which allows only allowlisted functions in a single expression
 // (spec 5.1), so nothing here asserts that those are blocked.
 func TestFilterRoleCannotTouchTables(t *testing.T) {
-	db := testdb.Fresh(t)
+	filterRoleCannotTouchTables(t, testdb.Fresh(t))
+}
+
+// filterRoleCannotTouchTables is TestFilterRoleCannotTouchTables' body, which
+// TestNeon (neon_test.go) also runs.
+func filterRoleCannotTouchTables(t *testing.T, db *testdb.DB) {
 	a := newAccount(t, db)
 	run := func(sql string) error {
 		return asFilter(t, db, a.user, func(tx pgx.Tx) error {
@@ -110,7 +120,12 @@ func TestFilterRoleCannotTouchTables(t *testing.T) {
 // (spec 5.4). gray_views owns nothing else and keeps no CREATE on either
 // schema once the migration has handed the views over.
 func TestApiViewOwnedByWeakRole(t *testing.T) {
-	db := testdb.Fresh(t)
+	apiViewOwnedByWeakRole(t, testdb.Fresh(t))
+}
+
+// apiViewOwnedByWeakRole is TestApiViewOwnedByWeakRole's body, which TestNeon
+// (neon_test.go) also runs. It reads only through db.Owner.
+func apiViewOwnedByWeakRole(t *testing.T, db *testdb.DB) {
 	ctx := context.Background()
 
 	var owner string
