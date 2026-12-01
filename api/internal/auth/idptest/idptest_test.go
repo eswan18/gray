@@ -336,3 +336,50 @@ func TestConfigure(t *testing.T) {
 	assert.Equal(t, idptest.DefaultClientID, cfg.IDPClientID)
 	assert.Equal(t, idptest.DefaultClientSecret, cfg.IDPClientSecret)
 }
+
+// A code or refresh token is good only for the client it was issued to, as
+// at identity; refused, it is not spent.
+func TestGrantsAreBoundToTheirClient(t *testing.T) {
+	idp := idptest.New(t)
+	idp.AddClient("other-client", "other-secret")
+
+	g := idp.Grant(idptest.GrantOptions{})
+	form := refreshForm(idp, g.Refresh)
+	form.Set("client_id", "other-client")
+	form.Set("client_secret", "other-secret")
+	a := postToken(t, idp, form)
+	assert.Equal(t, http.StatusBadRequest, a.status)
+	assert.Equal(t, "invalid_grant", a.body["error"])
+	a = postToken(t, idp, refreshForm(idp, g.Refresh))
+	assert.Equal(t, http.StatusOK, a.status, "the refused attempt did not spend it")
+
+	verifier := strings.Repeat("v", 64)
+	code := authorize(t, idp, idptest.PKCEChallenge(verifier), nil)
+	form = codeForm(idp, code, verifier)
+	form.Set("client_id", "other-client")
+	form.Set("client_secret", "other-secret")
+	a = postToken(t, idp, form)
+	assert.Equal(t, http.StatusBadRequest, a.status)
+	assert.Equal(t, "invalid_grant", a.body["error"])
+
+	// A grant made for the other client works for it, and carries its id.
+	g = idp.Grant(idptest.GrantOptions{ClientID: "other-client"})
+	assert.Equal(t, "other-client", payload(t, g.Access)["client_id"])
+	form = refreshForm(idp, g.Refresh)
+	form.Set("client_id", "other-client")
+	form.Set("client_secret", "other-secret")
+	a = postToken(t, idp, form)
+	require.Equal(t, http.StatusOK, a.status)
+	assert.Equal(t, "other-client", payload(t, a.body["access_token"].(string))["client_id"])
+}
+
+// Refresh tokens and codes have identity's shape: 32 random bytes in padded
+// base64url.
+func TestRefreshTokensHaveIdentitysShape(t *testing.T) {
+	idp := idptest.New(t)
+	g := idp.Grant(idptest.GrantOptions{})
+	assert.Regexp(t, `^[A-Za-z0-9_-]{43}=$`, g.Refresh)
+	a := postToken(t, idp, refreshForm(idp, g.Refresh))
+	require.Equal(t, http.StatusOK, a.status)
+	assert.Regexp(t, `^[A-Za-z0-9_-]{43}=$`, a.body["refresh_token"])
+}

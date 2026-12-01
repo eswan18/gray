@@ -244,8 +244,9 @@ func TestASuccessIsSharedForTenSeconds(t *testing.T) {
 	assert.True(t, e.idp.Revoked(newRefresh), "reuse revoked the sign-in")
 }
 
+// Only invalid_grant ends a session.
 func TestADefiniteRefusalClearsTheSession(t *testing.T) {
-	for _, code := range []string{"invalid_grant", "invalid_scope", "invalid_request", "unauthorized_client"} {
+	for _, code := range []string{"invalid_grant"} {
 		t.Run(code, func(t *testing.T) {
 			e := newEnv(t)
 			e.idp.FailToken(http.StatusBadRequest, code)
@@ -280,6 +281,10 @@ func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
 		"server_error":            func(e *testEnv) { e.idp.FailToken(http.StatusInternalServerError, "server_error") },
 		"temporarily_unavailable": func(e *testEnv) { e.idp.FailToken(http.StatusServiceUnavailable, "temporarily_unavailable") },
 		"invalid_client":          func(e *testEnv) { e.idp.FailToken(http.StatusUnauthorized, "invalid_client") },
+		"invalid_request":         func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "invalid_request") },
+		"unauthorized_client":     func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "unauthorized_client") },
+		"invalid_scope":           func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "invalid_scope") },
+		"an unknown code":         func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "something_new") },
 		"429 with no body":        func(e *testEnv) { e.idp.FailToken(http.StatusTooManyRequests, "") },
 		"400 with no body":        func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "") },
 		"a timeout": func(e *testEnv) {
@@ -413,18 +418,118 @@ func TestRefreshCollapseIsBounded(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
-func TestARejectionIsNotRemembered(t *testing.T) {
+// A refusal is remembered, apart from the flights and bounded on its own:
+// repeats cost no call, and a flood of refused tokens neither grows the
+// memory past its bound nor crowds a real token out of the flights.
+func TestARefusalIsRememberedApartFromTheFlights(t *testing.T) {
 	clock := newTestClock()
 	var calls atomic.Int32
-	r := newRefresher(func(context.Context, string) (tokenResponse, error) {
+	r := newRefresher(func(_ context.Context, token string) (tokenResponse, error) {
 		calls.Add(1)
+		if strings.HasPrefix(token, "real") {
+			time.Sleep(50 * time.Millisecond)
+			return tokenResponse{access: "a", expiresIn: 60}, nil
+		}
 		return tokenResponse{}, fmt.Errorf("%w: invalid_grant", errRefreshRejected)
 	}, clock.Now)
+	r.burst, r.tokens = 1e9, 1e9
+	r.refusalMax, r.max = 16, 4
+
 	for range 3 {
 		res, _ := r.refresh(context.Background(), "x")
 		assert.Equal(t, refreshRejected, res.outcome)
 	}
-	assert.EqualValues(t, 3, calls.Load())
+	assert.EqualValues(t, 1, calls.Load(), "repeats are answered from memory")
+
+	for i := range 100 {
+		res, _ := r.refresh(context.Background(), "bad-"+strconv.Itoa(i))
+		assert.Equal(t, refreshRejected, res.outcome)
+	}
+	r.mu.Lock()
+	assert.LessOrEqual(t, len(r.refusals), 16)
+	assert.Empty(t, r.flights, "refusals take no room among the flights")
+	r.mu.Unlock()
+
+	before := calls.Load()
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			res, ok := r.refresh(context.Background(), "real-token")
+			assert.True(t, ok)
+			assert.Equal(t, refreshSucceeded, res.outcome)
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, before+1, calls.Load(), "the real token's refresh is still one shared call")
+
+	clock.Advance(refusalMemory)
+	_, _ = r.refresh(context.Background(), "x")
+	assert.Equal(t, before+2, calls.Load(), "after the memory, identity is asked again")
+}
+
+// With the table of flights full, a refresh is not made at all: no call,
+// and the outcome is a failure, which backs off and keeps the cookies.
+func TestAFullFlightTableMakesNoCall(t *testing.T) {
+	clock := newTestClock()
+	var calls atomic.Int32
+	release := make(chan struct{})
+	r := newRefresher(func(context.Context, string) (tokenResponse, error) {
+		calls.Add(1)
+		<-release
+		return tokenResponse{access: "a", expiresIn: 60}, nil
+	}, clock.Now)
+	r.max = 2
+	var wg sync.WaitGroup
+	for _, token := range []string{"one", "two"} {
+		wg.Go(func() { _, _ = r.refresh(context.Background(), token) })
+	}
+	require.Eventually(t, func() bool { return calls.Load() == 2 }, 2*time.Second, 5*time.Millisecond)
+	res, ok := r.refresh(context.Background(), "three")
+	assert.True(t, ok)
+	assert.Equal(t, refreshFailed, res.outcome)
+	assert.EqualValues(t, 2, calls.Load())
+	close(release)
+	wg.Wait()
+	r.mu.Lock()
+	assert.Len(t, r.flights, 2, "no live entry was evicted")
+	r.mu.Unlock()
+}
+
+func TestRefreshRateBound(t *testing.T) {
+	assert.Equal(t, 20, refreshRate)
+	assert.Equal(t, 40, refreshBurst)
+	clock := newTestClock()
+	var calls atomic.Int32
+	r := newRefresher(func(context.Context, string) (tokenResponse, error) {
+		calls.Add(1)
+		return tokenResponse{access: "a", expiresIn: 60}, nil
+	}, clock.Now)
+	refresh := func(i int) refreshOutcome {
+		res, _ := r.refresh(context.Background(), "t"+strconv.Itoa(i))
+		return res.outcome
+	}
+	n := 0
+	for range refreshBurst {
+		assert.Equal(t, refreshSucceeded, refresh(n))
+		n++
+	}
+	assert.Equal(t, refreshFailed, refresh(n), "the burst is spent")
+	n++
+	assert.EqualValues(t, refreshBurst, calls.Load())
+
+	clock.Advance(time.Second)
+	for range refreshRate {
+		assert.Equal(t, refreshSucceeded, refresh(n))
+		n++
+	}
+	assert.Equal(t, refreshFailed, refresh(n))
+	assert.EqualValues(t, refreshBurst+refreshRate, calls.Load())
+
+	// A request joining a refresh in flight, or one remembered, takes
+	// nothing from the bucket.
+	res, _ := r.refresh(context.Background(), "t0")
+	assert.Equal(t, refreshSucceeded, res.outcome)
+	assert.EqualValues(t, refreshBurst+refreshRate, calls.Load())
 }
 
 func TestAWaiterThatGoesAwayChangesNothing(t *testing.T) {
@@ -449,7 +554,10 @@ func TestAWaiterThatGoesAwayChangesNothing(t *testing.T) {
 func TestOAuthErrorClassification(t *testing.T) {
 	for body, rejected := range map[string]bool{
 		`{"error":"invalid_grant"}`:           true,
-		`{"error":"invalid_scope"}`:           true,
+		`{"error":"invalid_scope"}`:           false,
+		`{"error":"invalid_request"}`:         false,
+		`{"error":"unauthorized_client"}`:     false,
+		`{"error":"something_new"}`:           false,
 		`{"error":"server_error"}`:            false,
 		`{"error":"temporarily_unavailable"}`: false,
 		`{"error":"invalid_client"}`:          false,
@@ -460,7 +568,7 @@ func TestOAuthErrorClassification(t *testing.T) {
 		`[]`:                                  false,
 	} {
 		code, ok := oauthErrorCode([]byte(body))
-		assert.Equal(t, rejected, ok && !retryableOAuthErrors[code], body)
+		assert.Equal(t, rejected, ok && code == refusalCode, body)
 	}
 }
 
@@ -514,4 +622,110 @@ func TestNothingSecretIsLogged(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A full table of flights must not turn the collapse off: a page whose
+// parallel requests find the token about to expire then makes no call at
+// all, keeps its cookies and backs off, and its refresh token stays good.
+func TestAFullRefreshTableBacksOffWithoutCallingIdentity(t *testing.T) {
+	e := newEnv(t)
+	e.auth.refresher.max = 3
+	// Fill the table with remembered failures, as made-up or slow refreshes
+	// while identity sheds load would.
+	e.idp.FailToken(http.StatusServiceUnavailable, "temporarily_unavailable")
+	for range 3 {
+		g := e.expiring(idptest.NewSub(), 30*time.Second)
+		e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	}
+	e.idp.FailToken(0, "")
+	require.Equal(t, 3, e.idp.RefreshCalls())
+
+	victim := idptest.NewSub()
+	g := e.expiring(victim, 30*time.Second)
+	results := make([]result, 5)
+	var wg sync.WaitGroup
+	for i := range results {
+		req := sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh))
+		wg.Go(func() { results[i] = e.serve(req) })
+	}
+	wg.Wait()
+
+	assert.Equal(t, 3, e.idp.RefreshCalls(), "no call to identity")
+	for _, r := range results {
+		require.NotNil(t, r.caller, "the current token is still good")
+		assert.Equal(t, uuid.MustParse(victim), r.caller.Sub)
+		require.NotNil(t, r.cookie(cookieBackoff))
+		assert.Equal(t, 30, r.cookie(cookieBackoff).MaxAge)
+		assert.Nil(t, r.cookie(cookieToken), "the token cookie is kept")
+		assert.Nil(t, r.cookie(cookieRefreshToken), "the refresh cookie is kept")
+	}
+	assert.False(t, e.idp.Revoked(g.Refresh))
+
+	// Once the remembered failures run out, the victim's refresh works.
+	e.clock.Advance(refreshFailureMemory)
+	res := e.serve(sessionRequest(http.MethodGet, refreshCookie(g.Refresh)))
+	require.NotNil(t, res.caller)
+	assert.NotNil(t, res.cookie(cookieToken))
+	assert.Equal(t, 4, e.idp.RefreshCalls())
+}
+
+// A refresh_token cookie that cannot be one of identity's refresh tokens is
+// refused without a call, as identity would refuse it.
+func TestAMalformedRefreshCookieIsRefusedWithoutACall(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	for _, bad := range []string{
+		"x", "made-up", strings.Repeat("A", 44), strings.Repeat("A", 43) + "==", strings.Repeat("A", 42) + "=",
+		strings.Repeat("A", 43) + "=" + "A", strings.Repeat("+", 43) + "=", strings.Repeat("A", 4096),
+	} {
+		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(bad)))
+		assert.True(t, res.called)
+		assert.Nil(t, res.caller, "%q: a refusal ends the session", bad)
+		assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)), bad)
+		assert.Equal(t, -1, maxAge(t, res.cookie(cookieToken)), bad)
+	}
+	assert.Equal(t, 0, e.idp.RefreshCalls())
+	assert.Regexp(t, refreshTokenShape, g.Refresh, "identity's real tokens pass")
+}
+
+// identity's refusal of a refresh token is remembered: presenting it again
+// clears the session without another call.
+func TestARefusalIsRememberedWithoutCallingIdentity(t *testing.T) {
+	e := newEnv(t)
+	madeUp := strings.Repeat("Q", 43) + "="
+	for range 5 {
+		res := e.serve(sessionRequest(http.MethodGet, refreshCookie(madeUp)))
+		assert.Nil(t, res.caller)
+		assert.Equal(t, -1, maxAge(t, res.cookie(cookieRefreshToken)))
+	}
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+	e.clock.Advance(refusalMemory)
+	e.serve(sessionRequest(http.MethodGet, refreshCookie(madeUp)))
+	assert.Equal(t, 2, e.idp.RefreshCalls())
+}
+
+// Refresh calls to identity are bounded process-wide: past the burst, a
+// refresh is not made, and the browser backs off with its cookies kept.
+func TestRefreshCallsToIdentityAreRateBounded(t *testing.T) {
+	e := newEnv(t)
+	for range refreshBurst {
+		g := e.expiring(idptest.NewSub(), 30*time.Second)
+		res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+		require.NotNil(t, res.cookie(cookieToken))
+	}
+	assert.Equal(t, refreshBurst, e.idp.RefreshCalls())
+
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	assert.Equal(t, refreshBurst, e.idp.RefreshCalls(), "no call past the bound")
+	require.NotNil(t, res.caller)
+	require.NotNil(t, res.cookie(cookieBackoff))
+	assert.Nil(t, res.cookie(cookieToken))
+	assert.Nil(t, res.cookie(cookieRefreshToken))
+	assert.False(t, e.idp.Revoked(g.Refresh))
+
+	e.clock.Advance(time.Second)
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	assert.NotNil(t, res.cookie(cookieToken), "the bucket refills")
+	assert.Equal(t, refreshBurst+1, e.idp.RefreshCalls())
 }

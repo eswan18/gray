@@ -35,20 +35,33 @@ func attributes(h string) map[string]string {
 	return out
 }
 
+// Secure is set in production, and whenever the app is served over https,
+// on setting and on clearing alike.
 func TestCookieAttributes(t *testing.T) {
-	for _, production := range []bool{false, true} {
-		e := newEnvNoDB(t, func(c *configT) { c.Production = production })
+	for _, c := range []struct {
+		production bool
+		base       string
+		secure     bool
+	}{
+		{false, "http://localhost:3000", false},
+		{false, "https://staging.gray.test", true},
+		{true, "http://localhost:3000", true},
+		{true, "https://gray.test", true},
+	} {
+		e := newEnvNoDB(t, func(cfg *configT) { cfg.Production, cfg.AppBaseURL = c.production, c.base })
 		rec := httptest.NewRecorder()
 		e.auth.setCookie(rec, cookieToken, "value", 3600)
-		h := setCookieHeader(t, rec, cookieToken)
-		attrs := attributes(h)
-		assert.Equal(t, "/", attrs["path"])
-		assert.Contains(t, attrs, "httponly")
-		assert.Equal(t, "Lax", attrs["samesite"])
-		assert.Equal(t, "3600", attrs["max-age"])
-		assert.NotContains(t, attrs, "domain")
-		_, secure := attrs["secure"]
-		assert.Equal(t, production, secure, "Secure only in production")
+		e.auth.clearCookie(rec, cookieRefreshToken)
+		for _, name := range []string{cookieToken, cookieRefreshToken} {
+			attrs := attributes(setCookieHeader(t, rec, name))
+			assert.Equal(t, "/", attrs["path"])
+			assert.Contains(t, attrs, "httponly")
+			assert.Equal(t, "Lax", attrs["samesite"])
+			assert.NotContains(t, attrs, "domain")
+			_, secure := attrs["secure"]
+			assert.Equal(t, c.secure, secure, "%s, production %t, %s", name, c.production, c.base)
+		}
+		assert.Equal(t, "3600", attributes(setCookieHeader(t, rec, cookieToken))["max-age"])
 		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	}
 }

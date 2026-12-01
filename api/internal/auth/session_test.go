@@ -44,6 +44,7 @@ func TestABadSessionTokenGivesNoCallerAndNoError(t *testing.T) {
 		"alg none":                        {Alg: "none"},
 		"no sub":                          {Omit: []string{"sub"}},
 		"unknown kid":                     {Kid: "no-such-key"},
+		"another client's token":          {ClientID: "another-app"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sub := idptest.NewSub()
@@ -99,6 +100,12 @@ func TestRequire(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Equal(t, httpx.CodeUnauthorized, decodeEnvelope(t, rec).Error.Code)
 	assert.Empty(t, rec.Header().Get("Location"), "never a redirect")
+	assert.Empty(t, rec.Header().Values("WWW-Authenticate"), "no challenge for a cookie request")
+
+	rec = httptest.NewRecorder()
+	ok.ServeHTTP(rec, bearerRequest(http.MethodGet, "x"))
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, "Bearer", rec.Header().Get("WWW-Authenticate"), "a bearer request is challenged")
 
 	rec = httptest.NewRecorder()
 	req := sessionRequest(http.MethodGet)

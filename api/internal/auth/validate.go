@@ -66,7 +66,8 @@ const (
 // in the future; iat, if present, a number not more than iatAllowance
 // ahead; sub a UUID; aud containing IDP_AUDIENCE and not containing
 // API_RESOURCE_URL, so that a bearer token, possibly held by a third party,
-// never becomes a browser session.
+// never becomes a browser session; and client_id equal to IDP_CLIENT_ID,
+// Gray's own web client, the only client that obtains session tokens.
 //
 // Its errors are errInvalidToken and errKeysUnreachable.
 func (a *Auth) validateSession(ctx context.Context, raw string) (tokenClaims, error) {
@@ -196,8 +197,20 @@ func (a *Auth) checkClaims(c jwt.MapClaims, path pathKind) (tokenClaims, error) 
 		}
 		out.clientID = s
 	}
-	if path == bearerPath && out.clientID == "" {
-		return out, invalid("no client_id")
+	switch path {
+	case sessionPath:
+		// Only Gray's own web client obtains session tokens, through the
+		// callback and refresh. A token another client obtained for the
+		// same audience is not a Gray session. Without a client id
+		// configured there is no browser sign-in, so no session token is
+		// good.
+		if a.cfg.IDPClientID == "" || out.clientID != a.cfg.IDPClientID {
+			return out, invalid("client_id is not this app's web client")
+		}
+	case bearerPath:
+		if out.clientID == "" {
+			return out, invalid("no client_id")
+		}
 	}
 	if v, present := c["scope"]; present {
 		s, ok := v.(string)
@@ -299,26 +312,31 @@ func numericDate(v any) (time.Time, bool) {
 	return time.Unix(int64(sec), int64(frac*1e9)), true
 }
 
-// unverifiedExp reads a token's exp without checking anything else. It is
-// used only to decide whether to refresh, never to accept a token.
-func unverifiedExp(token string) (time.Time, bool) {
+// unverifiedPayload reads a token's claims without checking anything. It
+// is used only to decide whether to refresh, never to accept a token.
+func unverifiedPayload(token string) (map[string]any, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || len(token) > maxTokenBytes {
-		return time.Time{}, false
+		return nil, false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return time.Time{}, false
+		return nil, false
 	}
 	dec := json.NewDecoder(strings.NewReader(string(payload)))
 	dec.UseNumber()
 	var c map[string]any
-	if err := dec.Decode(&c); err != nil {
-		return time.Time{}, false
+	if err := dec.Decode(&c); err != nil || c == nil {
+		return nil, false
 	}
-	v, ok := c["exp"]
+	return c, true
+}
+
+// unverifiedExp reads a token's exp without checking anything else.
+func unverifiedExp(token string) (time.Time, bool) {
+	c, ok := unverifiedPayload(token)
 	if !ok {
 		return time.Time{}, false
 	}
-	return numericDate(v)
+	return numericDate(c["exp"])
 }

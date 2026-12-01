@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // Cookie names (design 6.2).
@@ -27,8 +28,16 @@ const (
 	oauthCookieMaxAge = 600
 )
 
+// secureCookies reports whether cookies carry Secure: in production, and
+// whenever the app is served over https, so that an https staging server
+// never sends a session cookie without it.
+func (a *Auth) secureCookies() bool {
+	return a.cfg.Production || strings.HasPrefix(strings.ToLower(a.cfg.AppBaseURL), "https://")
+}
+
 // setCookie writes a cookie with the attributes every cookie here shares:
-// Path=/, HttpOnly, SameSite=Lax, no Domain, and Secure in production. The
+// Path=/, HttpOnly, SameSite=Lax, no Domain, and Secure as secureCookies
+// says. The
 // value is percent-encoded, so that any value survives the round trip;
 // cookieValue decodes it. A response that sets a cookie is never cached.
 func (a *Auth) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
@@ -39,7 +48,7 @@ func (a *Auth) setCookie(w http.ResponseWriter, name, value string, maxAge int) 
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   a.cfg.Production,
+		Secure:   a.secureCookies(),
 		SameSite: http.SameSiteLaxMode,
 	})
 }

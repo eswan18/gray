@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -87,4 +88,42 @@ func TestAllowlistAllows(t *testing.T) {
 	assert.True(t, newAllowlist([]uuid.UUID{a}).allows(a))
 	assert.False(t, newAllowlist([]uuid.UUID{a}).allows(b))
 	assert.False(t, newAllowlist([]uuid.UUID{a}).allows(uuid.Nil))
+}
+
+// An off-list user's session is not refreshed: the sub read from the
+// unverified token is enough to know the request will be refused, so no
+// call is spent and no new cookies go out with the 403. The unverified sub
+// only ever saves a call: the verified check still decides.
+func TestAnOffListSessionIsNotRefreshed(t *testing.T) {
+	invited, stranger := idptest.NewSub(), idptest.NewSub()
+	e := newEnv(t, withAllowed(invited))
+
+	g := e.expiring(stranger, 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	assertNotInvited(t, res)
+	assert.Equal(t, 0, e.idp.RefreshCalls())
+	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
+
+	// An invited user's session is refreshed as before.
+	g = e.expiring(invited, 30*time.Second)
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	require.NotNil(t, res.caller)
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+
+	// With no readable token there is nothing to read early: the refresh
+	// goes ahead, and the verified check refuses.
+	g = e.expiring(stranger, 30*time.Second)
+	res = e.serve(sessionRequest(http.MethodGet, refreshCookie(g.Refresh)))
+	assertNotInvited(t, res)
+	assert.Equal(t, 2, e.idp.RefreshCalls())
+
+	// A forged token naming the invited sub gets a stranger's refresh
+	// token refreshed, and nothing more: the new token is the stranger's.
+	forged := e.idp.Token(idptest.TokenOptions{Sub: invited, Alg: "none", Exp: e.clock.Now().Add(30 * time.Second)})
+	g = e.expiring(stranger, 30*time.Second)
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(forged), refreshCookie(g.Refresh)))
+	assertNotInvited(t, res)
+	assert.Nil(t, res.caller)
+	_, found := e.userRow(stranger)
+	assert.False(t, found)
 }

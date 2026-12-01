@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/eswan18/gray/api/internal/httpx"
 )
@@ -24,7 +25,10 @@ const (
 	msgIdentityUnreachable = "The sign-in service cannot be reached; retry shortly"
 	msgScopePrefix         = "This token does not grant "
 	challengeInvalidToken  = `Bearer error="invalid_token"`
-	retryAfterSeconds      = "30"
+	// challengeNoToken answers a request that presented no Bearer token: no
+	// error attribute (RFC 6750, section 3.1).
+	challengeNoToken  = "Bearer"
+	retryAfterSeconds = "30"
 )
 
 // bearerHeader matches "Bearer <token>": the scheme in any case, spaces, one
@@ -32,16 +36,23 @@ const (
 var bearerHeader = regexp.MustCompile(`^(?i:bearer) +([A-Za-z0-9._~+/-]+=*) *$`)
 
 // bearerToken returns the token from r's one Authorization header.
-func bearerToken(r *http.Request) (string, bool) {
+// presented reports whether the request offered a Bearer credential at
+// all: false when the scheme is another or nothing follows it, true when
+// there is something after "Bearer", or more than one header.
+func bearerToken(r *http.Request) (token string, presented, ok bool) {
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
-		return "", false
+		return "", true, false
+	}
+	scheme, rest, _ := strings.Cut(values[0], " ")
+	if !strings.EqualFold(scheme, "bearer") || strings.TrimSpace(rest) == "" {
+		return "", false, false
 	}
 	m := bearerHeader.FindStringSubmatch(values[0])
 	if m == nil {
-		return "", false
+		return "", true, false
 	}
-	return m[1], true
+	return m[1], true, true
 }
 
 // serveBearer is Middleware for a request with an Authorization header.
@@ -57,21 +68,26 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 			Message: msgBearerNotConfigured})
 		return
 	}
-	token, ok := bearerToken(r)
-	if !ok {
-		a.refuseToken(w, r, "the Authorization header is not one Bearer token")
+	token, presented, ok := bearerToken(r)
+	switch {
+	case !presented:
+		a.refuseToken(w, r, challengeNoToken, "the Authorization header holds no Bearer token")
+		return
+	case !ok:
+		a.refuseToken(w, r, challengeInvalidToken, "the Authorization header is not one Bearer token")
 		return
 	}
 	claims, err := a.validateBearer(ctx, token)
 	switch {
 	case errors.Is(err, errKeysUnreachable):
-		slog.ErrorContext(ctx, "auth: a bearer token could not be checked", "error", err)
+		// The failed fetch is logged once, where it happens.
+		slog.DebugContext(ctx, "auth: a bearer token could not be checked", "error", err)
 		w.Header().Set("Retry-After", retryAfterSeconds)
 		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusServiceUnavailable, Code: httpx.CodeUnknown,
 			Message: msgIdentityUnreachable})
 		return
 	case err != nil:
-		a.refuseToken(w, r, err.Error())
+		a.refuseToken(w, r, challengeInvalidToken, err.Error())
 		return
 	}
 	if !a.allowed.allows(claims.sub) {
@@ -98,12 +114,11 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Bearer: true})))
 }
 
-// refuseToken answers 401 with a challenge. reason is logged, never sent:
-// it would help someone probing with forged tokens. It never holds the
-// token.
-func (a *Auth) refuseToken(w http.ResponseWriter, r *http.Request, reason string) {
+// refuseToken answers 401 with challenge. reason is logged, never sent: it
+// would help someone probing with forged tokens. It never holds the token.
+func (a *Auth) refuseToken(w http.ResponseWriter, r *http.Request, challenge, reason string) {
 	slog.InfoContext(r.Context(), "auth: refused a bearer token", "reason", reason)
-	w.Header().Set("WWW-Authenticate", challengeInvalidToken)
+	w.Header().Set("WWW-Authenticate", challenge)
 	httpx.WriteError(w, r, &httpx.Error{Status: http.StatusUnauthorized, Code: httpx.CodeUnauthorized,
 		Message: msgTokenRefused})
 }

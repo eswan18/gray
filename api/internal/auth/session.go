@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -34,7 +35,8 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 		claims, err = a.validateSession(ctx, token)
 		if err != nil {
 			if errors.Is(err, errKeysUnreachable) {
-				slog.ErrorContext(ctx, "auth: a session could not be checked; treating it as signed out", "error", err)
+				// The failed fetch is logged once, where it happens.
+				slog.DebugContext(ctx, "auth: a session could not be checked; treating it as signed out", "error", err)
 			} else {
 				slog.DebugContext(ctx, "auth: session token refused", "reason", err.Error())
 			}
@@ -57,10 +59,16 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 }
 
 // shouldRefresh reports whether to refresh before validating (design 6.2):
-// the token cookie is absent, unreadable or within refreshBefore of its exp
-// (read without verifying anything, since this decides only whether to
-// refresh), a refresh_token cookie is present, no refresh_backoff cookie
-// is, and this server has client credentials to refresh with.
+// the token cookie is absent, unreadable or within refreshBefore of its exp,
+// a refresh_token cookie is present, no refresh_backoff cookie is, and this
+// server has client credentials to refresh with.
+//
+// The token is read here without verifying anything, because this decides
+// only whether to spend a call on identity, never whether anyone is signed
+// in. That includes one early exit: a readable token whose sub is off the
+// allowlist is not refreshed, since the request will be refused whatever
+// the refresh brings. The verified allowlist check after validation is the
+// one that decides; this one can only save a call.
 func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 	if a.cfg.IDPClientID == "" || a.cfg.IDPClientSecret == "" {
 		return false
@@ -68,7 +76,14 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 	if cookieValue(r, cookieRefreshToken) == "" || hasCookie(r, cookieBackoff) {
 		return false
 	}
-	exp, ok := unverifiedExp(token)
+	payload, readable := unverifiedPayload(token)
+	if !readable {
+		return true
+	}
+	if sub, err := parseSub(payload["sub"]); err == nil && !a.allowed.allows(sub) {
+		return false
+	}
+	exp, ok := numericDate(payload["exp"])
 	return !ok || exp.Sub(a.now()) <= refreshBefore
 }
 
@@ -81,14 +96,25 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 //     spent the old one. The new access token is validated as a session
 //     token; if it passes it is stored and used, and if not this is a
 //     failed refresh, below, and the token cookie keeps what it had.
-//   - A refusal (an OAuth error that is a verdict): token and refresh_token
-//     are cleared, and the request is anonymous.
+//   - A refusal (identity's invalid_grant, remembered or new, or a cookie
+//     that cannot be a refresh token at all): token and refresh_token are
+//     cleared, and the request is anonymous.
 //   - Anything else: refresh_backoff is set for 30 seconds, the cookies are
 //     kept, and the request goes on with the token it had.
 //   - The request went away while waiting: nothing changes.
 func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current string) (string, tokenClaims, bool) {
 	ctx := r.Context()
-	result, ok := a.refresher.refresh(ctx, cookieValue(r, cookieRefreshToken))
+	refreshToken := cookieValue(r, cookieRefreshToken)
+	var result refreshResult
+	ok := true
+	if refreshTokenShape.MatchString(refreshToken) {
+		result, ok = a.refresher.refresh(ctx, refreshToken)
+	} else {
+		// Not a token identity could have issued: refused as identity
+		// would refuse it, without asking.
+		result = refreshResult{outcome: refreshRejected,
+			err: fmt.Errorf("%w: the refresh_token cookie is not a refresh token", errRefreshRejected)}
+	}
 	if !ok {
 		return current, tokenClaims{}, false
 	}

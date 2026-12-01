@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -32,24 +33,51 @@ const (
 	// may have been a timeout on a refresh identity completed, so the same
 	// token must not be tried again yet.
 	refreshFailureMemory = backoffMaxAge * time.Second
-	// refreshMaxFlights bounds the refreshes in flight and remembered.
+	// refreshMaxFlights bounds the refreshes in flight and remembered. When
+	// it is reached, a new refresh is not made at all: see refresher.
 	refreshMaxFlights = 4096
+
+	// refusalMemory is how long identity's refusal of a refresh token is
+	// remembered, so that presenting it again costs no call. A refused
+	// token never becomes good again; the bound only keeps the memory small.
+	refusalMemory = 60 * time.Second
+	// refusalMax bounds the remembered refusals. They are kept apart from
+	// the flights, so a flood of bad tokens cannot crowd out a real one.
+	refusalMax = 4096
+
+	// refreshRate and refreshBurst bound the calls this process makes to
+	// identity's token endpoint for refreshes: a token bucket holding
+	// refreshBurst calls, refilled at refreshRate a second. A refresh that
+	// finds it empty is not made; the browser backs off. Anyone can send a
+	// refresh_token cookie, and each call is made with this server's client
+	// secret, so without the bound anyone could have Gray's client
+	// rate-limited or locked out at identity, for every user.
+	refreshRate  = 20
+	refreshBurst = 40
+
 	// tokenResponseMaxBytes bounds a response read from the token endpoint.
 	tokenResponseMaxBytes = 64 << 10
 )
+
+// refreshTokenShape is the form of every refresh token identity issues:
+// 32 random bytes in padded base64url (identity's generateRandomString in
+// pkg/httpserver/credentials.go), so 43 characters of the URL-safe alphabet
+// and one "=". A refresh_token cookie of any other form cannot be one, and
+// is refused without a call.
+var refreshTokenShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}=$`)
 
 // errRefreshRejected: identity has decided the grant is over. It is the one
 // refresh failure that ends a session.
 var errRefreshRejected = errors.New("auth: identity refused the refresh token")
 
-// retryableOAuthErrors are the token endpoint's error codes that are not a
-// verdict on the grant. invalid_client is one: it means this server's own
-// credentials are wrong, and ending everyone's session would not mend that.
-var retryableOAuthErrors = map[string]bool{
-	"server_error":            true,
-	"temporarily_unavailable": true,
-	"invalid_client":          true,
-}
+// refusalCode is the one token endpoint error that ends a session:
+// identity answers invalid_grant to every dead refresh token (unknown,
+// spent, revoked, expired, or issued to another client). Every other code,
+// invalid_request, invalid_client, unauthorized_client, server_error,
+// temporarily_unavailable or one not yet known, is a failure that backs off
+// and keeps the cookies, so that a mistake on Gray's side, such as a wrong
+// client secret, cannot sign everyone out.
+const refusalCode = "invalid_grant"
 
 // tokenResponse is what is used of a token endpoint answer.
 type tokenResponse struct {
@@ -84,15 +112,31 @@ type refreshResult struct {
 // is needed, and a key shared by different people would hand one person's
 // new tokens to another.
 //
+// It never calls identity unless the call can be shared. When the table of
+// flights is full, or the rate bound is used up, a refresh is not made: the
+// request backs off and keeps its cookies, and its refresh token stays
+// unspent. Making the call unshared instead would let one page's parallel
+// requests spend one token several times, and identity would end the
+// sign-in. A live entry is never evicted to make room.
+//
 // Two server processes can still both spend one token; run one replica
 // (design 6.2, known limitation).
 type refresher struct {
 	call func(ctx context.Context, refreshToken string) (tokenResponse, error)
 	now  func() time.Time
-	max  int
 
-	mu      sync.Mutex
-	flights map[[sha256.Size]byte]*refreshFlight
+	// The bounds; tests lower them.
+	max        int
+	refusalMax int
+	rate       float64 // calls a second
+	burst      float64
+
+	mu       sync.Mutex
+	flights  map[[sha256.Size]byte]*refreshFlight
+	refusals map[[sha256.Size]byte]time.Time // until when each refusal is remembered
+	tokens   float64                         // the bucket
+	filledAt time.Time                       // when tokens was last brought up to date
+	warnedAt time.Time                       // the last "not refreshing" warning
 }
 
 type refreshFlight struct {
@@ -102,15 +146,22 @@ type refreshFlight struct {
 }
 
 func newRefresher(call func(context.Context, string) (tokenResponse, error), now func() time.Time) *refresher {
-	return &refresher{call: call, now: now, max: refreshMaxFlights, flights: map[[sha256.Size]byte]*refreshFlight{}}
+	return &refresher{
+		call: call, now: now,
+		max: refreshMaxFlights, refusalMax: refusalMax, rate: refreshRate, burst: refreshBurst,
+		flights:  map[[sha256.Size]byte]*refreshFlight{},
+		refusals: map[[sha256.Size]byte]time.Time{},
+		tokens:   refreshBurst,
+	}
 }
 
 // keyHint is the start of a key, for a log line.
 func keyHint(key [sha256.Size]byte) string { return hex.EncodeToString(key[:4]) }
 
-// refresh returns the outcome of spending refreshToken: of the call in
-// flight for it, of one remembered, or of a new call. ok is false when ctx
-// ended first; the call carries on for the others.
+// refresh returns the outcome of spending refreshToken: a refusal
+// remembered for it, the call in flight or remembered for it, or a new
+// call. ok is false when ctx ended first; the call carries on for the
+// others.
 func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshResult, bool) {
 	if refreshToken == "" {
 		return refreshResult{outcome: refreshFailed, err: errors.New("no refresh token")}, true
@@ -119,21 +170,35 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 
 	r.mu.Lock()
 	now := r.now()
+	if until, ok := r.refusals[key]; ok {
+		if now.Before(until) {
+			r.mu.Unlock()
+			return refreshResult{outcome: refreshRejected,
+				err: fmt.Errorf("%w (remembered)", errRefreshRejected)}, true
+		}
+		delete(r.refusals, key)
+	}
 	f, found := r.flights[key]
 	if found && !f.expires.IsZero() && !now.Before(f.expires) {
 		delete(r.flights, key)
 		found = false
 	}
 	if !found {
-		f = &refreshFlight{done: make(chan struct{})}
 		if len(r.flights) >= r.max {
 			r.sweepLocked(now)
 		}
-		if len(r.flights) < r.max {
-			r.flights[key] = f
-		} else {
-			slog.WarnContext(ctx, "auth: too many refreshes at once; this one is not shared", "key", keyHint(key))
+		if len(r.flights) >= r.max {
+			r.warnLocked(ctx, now, "auth: too many refreshes at once; backing off without calling identity", key)
+			r.mu.Unlock()
+			return refreshResult{outcome: refreshFailed, err: errors.New("too many refreshes at once")}, true
 		}
+		if !r.takeTokenLocked(now) {
+			r.warnLocked(ctx, now, "auth: refresh rate bound reached; backing off without calling identity", key)
+			r.mu.Unlock()
+			return refreshResult{outcome: refreshFailed, err: errors.New("the refresh rate bound is reached")}, true
+		}
+		f = &refreshFlight{done: make(chan struct{})}
+		r.flights[key] = f
 		// The call does not run on the request's context: that request
 		// going away must neither fail the others waiting nor abandon a
 		// refresh identity may already have honoured.
@@ -149,6 +214,29 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 	}
 }
 
+// takeTokenLocked takes one call from the bucket, refilling it first.
+func (r *refresher) takeTokenLocked(now time.Time) bool {
+	if elapsed := now.Sub(r.filledAt).Seconds(); elapsed > 0 {
+		r.tokens = min(r.burst, r.tokens+elapsed*r.rate)
+	}
+	r.filledAt = now
+	if r.tokens < 1 {
+		return false
+	}
+	r.tokens--
+	return true
+}
+
+// warnLocked logs a refresh that was not made, at most once a second, so a
+// flood does not become a flood of log lines.
+func (r *refresher) warnLocked(ctx context.Context, now time.Time, msg string, key [sha256.Size]byte) {
+	if now.Sub(r.warnedAt) < time.Second {
+		return
+	}
+	r.warnedAt = now
+	slog.WarnContext(ctx, msg, "key", keyHint(key))
+}
+
 // sweepLocked drops finished flights whose memory has run out.
 func (r *refresher) sweepLocked(now time.Time) {
 	for k, f := range r.flights {
@@ -156,6 +244,26 @@ func (r *refresher) sweepLocked(now time.Time) {
 			delete(r.flights, k)
 		}
 	}
+}
+
+// rememberRefusalLocked records a refusal. Forgetting one costs only a
+// call, so when the memory is full after dropping expired entries, an
+// arbitrary one makes room.
+func (r *refresher) rememberRefusalLocked(key [sha256.Size]byte, now time.Time) {
+	if _, present := r.refusals[key]; !present && len(r.refusals) >= r.refusalMax {
+		for k, until := range r.refusals {
+			if !now.Before(until) {
+				delete(r.refusals, k)
+			}
+		}
+		for k := range r.refusals {
+			if len(r.refusals) < r.refusalMax {
+				break
+			}
+			delete(r.refusals, k)
+		}
+	}
+	r.refusals[key] = now.Add(refusalMemory)
 }
 
 func (r *refresher) run(key [sha256.Size]byte, f *refreshFlight, refreshToken string) {
@@ -173,13 +281,13 @@ func (r *refresher) run(key [sha256.Size]byte, f *refreshFlight, refreshToken st
 		case refreshFailed:
 			f.expires = now.Add(refreshFailureMemory)
 		default:
-			// A refusal is not remembered: a second try is refused again,
-			// and remembering refusals would let anyone fill the map with
-			// made-up tokens.
+			// A refusal leaves the flights for the refusal memory, which is
+			// bounded on its own.
 			f.expires = now
 			if r.flights[key] == f {
 				delete(r.flights, key)
 			}
+			r.rememberRefusalLocked(key, now)
 		}
 		r.mu.Unlock()
 		close(f.done)
@@ -197,10 +305,10 @@ func (r *refresher) run(key [sha256.Size]byte, f *refreshFlight, refreshToken st
 
 // callRefresh spends refreshToken at identity's token endpoint, as a
 // confidential client (client_secret_post), within refreshTimeout. Its
-// error is errRefreshRejected only when identity answered with an OAuth
-// error that is a verdict on the grant: a string code other than the three
-// retryable ones. Everything else, a timeout, a network error, a 5xx, a 429,
-// an unreadable body, a success without an access token, is no verdict.
+// error is errRefreshRejected only when identity answered invalid_grant.
+// Everything else, a timeout, a network error, a 5xx, a 429, any other
+// OAuth error, an unreadable body, a success without an access token, is no
+// verdict.
 func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.refreshTimeout)
 	defer cancel()
@@ -214,8 +322,8 @@ func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenRespo
 		return tokenResponse{}, fmt.Errorf("auth: refresh: %w", err)
 	}
 	if status < 200 || status > 299 {
-		if code, ok := oauthErrorCode(body); ok && !retryableOAuthErrors[code] {
-			return tokenResponse{}, fmt.Errorf("%w: %s", errRefreshRejected, safeCode(code))
+		if code, ok := oauthErrorCode(body); ok && code == refusalCode {
+			return tokenResponse{}, fmt.Errorf("%w: %s", errRefreshRejected, refusalCode)
 		}
 		return tokenResponse{}, fmt.Errorf("auth: refresh: identity answered %d%s", status, oauthErrorSuffix(body))
 	}

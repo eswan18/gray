@@ -36,10 +36,14 @@ func withCaller(ctx context.Context, c Caller) context.Context {
 // Require answers 401 UNAUTHORIZED "Sign-in required" to a request with no
 // caller, and passes every other request on. Put it inside Middleware. It
 // never redirects: the web app sees the 401 and sends the browser to
-// /oauth/login itself.
+// /oauth/login itself. A bearer request also gets WWW-Authenticate: Bearer;
+// a cookie request gets no challenge, which a browser would act on.
 func Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := CallerFrom(r.Context()); !ok {
+			if httpx.HasAuthorization(r) {
+				w.Header().Set("WWW-Authenticate", challengeNoToken)
+			}
 			httpx.WriteError(w, r, httpx.Unauthorized(false))
 			return
 		}

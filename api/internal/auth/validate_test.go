@@ -92,6 +92,9 @@ func TestValidateSessionRefuses(t *testing.T) {
 		"sub not a UUID":                      {Sub: "auth0|12345"},
 		"sub a braced UUID":                   {Sub: "{" + idptest.NewSub() + "}"},
 		"sub a number":                        {Claims: map[string]any{"sub": 12}},
+		"another client's token":              {ClientID: "another-app"},
+		"no client_id":                        {Omit: []string{"client_id"}},
+		"client_id not a string":              {Claims: map[string]any{"client_id": 7}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			token := e.idp.Token(o)
@@ -102,6 +105,18 @@ func TestValidateSessionRefuses(t *testing.T) {
 			assertNoSecrets(t, err.Error(), append(strings.Split(token, "."), token)...)
 		})
 	}
+}
+
+// Without IDP_CLIENT_ID there is no browser sign-in, so no session token
+// is good, even one naming the empty client.
+func TestNoSessionTokenIsGoodWithoutAClientID(t *testing.T) {
+	e := newEnvNoDB(t, func(c *configT) { c.IDPClientID = "" })
+	for _, o := range []idptest.TokenOptions{{}, {Claims: map[string]any{"client_id": ""}}, {Omit: []string{"client_id"}}} {
+		_, err := e.auth.validateSession(context.Background(), e.idp.Token(o))
+		assert.ErrorIs(t, err, errInvalidToken)
+	}
+	_, err := e.auth.validateBearer(context.Background(), e.idp.BearerToken(idptest.NewSub(), "gray:read"))
+	assert.NoError(t, err, "the bearer path does not need it")
 }
 
 func TestValidateRefusesMalformedTokens(t *testing.T) {

@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -45,13 +47,60 @@ func TestStaleKeysAreNeverUsed(t *testing.T) {
 	e.clock.Advance(jwksMaxAge)
 	err := e.session(t, e.idp.SessionToken(idptest.NewSub()))
 	assert.ErrorIs(t, err, errKeysUnreachable)
-	// Every request tries again; none falls back on the old keys.
+	assert.Equal(t, 2, e.idp.KeysCalls())
+
+	// Within the failure memory the failure is the answer, with no fetch;
+	// the old keys are not used either.
+	e.idp.FailKeys(false)
+	e.clock.Advance(jwksFailureMemory - time.Second)
 	err = e.session(t, e.idp.SessionToken(idptest.NewSub()))
 	assert.ErrorIs(t, err, errKeysUnreachable)
-	assert.Equal(t, 3, e.idp.KeysCalls())
+	assert.Equal(t, 2, e.idp.KeysCalls())
 
-	e.idp.FailKeys(false)
+	e.clock.Advance(time.Second)
 	assert.NoError(t, e.session(t, e.idp.SessionToken(idptest.NewSub())))
+	assert.Equal(t, 3, e.idp.KeysCalls())
+}
+
+// During an outage at identity, many requests make one fetch per failure
+// memory, not one each, and the failure is logged once per fetch.
+func TestAnOutageCausesOneFetchPerWindow(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	assert.Equal(t, 5*time.Second, jwksFailureMemory)
+	e := newEnvNoDB(t)
+	e.idp.FailKeys(true)
+	burst := func() {
+		var wg sync.WaitGroup
+		for range 25 {
+			wg.Go(func() {
+				_, err := e.auth.validateBearer(context.Background(), e.idp.BearerToken(idptest.NewSub(), "gray:read"))
+				assert.ErrorIs(t, err, errKeysUnreachable)
+			})
+		}
+		wg.Wait()
+		for range 25 {
+			assert.ErrorIs(t, e.session(t, e.idp.SessionToken(idptest.NewSub())), errKeysUnreachable)
+		}
+	}
+	burst()
+	assert.Equal(t, 1, e.idp.KeysCalls(), "50 requests, one fetch")
+	e.clock.Advance(jwksFailureMemory)
+	burst()
+	assert.Equal(t, 2, e.idp.KeysCalls())
+	assert.Equal(t, 2, strings.Count(buf.String(), "could not fetch identity's keys"), "logged once per fetch")
+
+	// The same through the middleware: no request logs the outage again.
+	buf.Reset()
+	for range 10 {
+		e.serve(bearerRequest(http.MethodGet, e.idp.BearerToken(idptest.NewSub(), "gray:read")))
+		e.serve(sessionRequest(http.MethodGet, tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
+	}
+	assert.Equal(t, 2, e.idp.KeysCalls())
+	assert.NotContains(t, buf.String(), "level=ERROR")
 }
 
 func TestUnknownKeyIDRefetchesAtMostOncePerCooldown(t *testing.T) {

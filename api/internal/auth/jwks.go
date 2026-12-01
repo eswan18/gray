@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -27,6 +28,10 @@ const (
 	jwksCooldown = 30 * time.Second
 	// jwksTimeout bounds one fetch.
 	jwksTimeout = 5 * time.Second
+	// jwksFailureMemory is how long a failed fetch is the answer: within
+	// it, a token that needs a fetch is told "unreachable" at once, so an
+	// outage at identity is not met with a fetch for every request.
+	jwksFailureMemory = 5 * time.Second
 	// jwksMaxBytes bounds the key set's size. Identity's is a few hundred
 	// bytes; a larger one is refused, not cut short.
 	jwksMaxBytes = 64 << 10
@@ -68,6 +73,8 @@ type keySet struct {
 	keys        map[string]*ecdsa.PublicKey // by kid
 	fetchedAt   time.Time                   // last successful fetch; zero if none
 	attemptedAt time.Time                   // start of the last fetch; zero if none
+	failedAt    time.Time                   // end of the last fetch, if it failed; zero otherwise
+	failure     error                       // that fetch's error
 	inflight    *keyFetch
 }
 
@@ -81,8 +88,9 @@ func newKeySet(url string, client *http.Client, now func() time.Time) *keySet {
 }
 
 // key returns the key with id kid. Its error is errKeysUnreachable when the
-// keys could not be fetched, and errUnknownKey when they were and none has
-// that id.
+// keys could not be fetched, or when a fetch is needed and one failed less
+// than jwksFailureMemory ago, and errUnknownKey when they were fetched and
+// none has that id.
 func (s *keySet) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) {
 	s.mu.Lock()
 	now := s.now()
@@ -97,6 +105,13 @@ func (s *keySet) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 			s.mu.Unlock()
 			return nil, errUnknownKey
 		}
+	}
+	// A fetch is needed. If one just failed, that is the answer: stale keys
+	// are never used, and an outage is not met with a fetch per request.
+	if !s.failedAt.IsZero() && now.Sub(s.failedAt) < jwksFailureMemory {
+		err := s.failure
+		s.mu.Unlock()
+		return nil, err
 	}
 	s.mu.Unlock()
 
@@ -145,9 +160,16 @@ func (s *keySet) fetch(f *keyFetch) {
 		if err == nil {
 			s.keys = keys
 			s.fetchedAt = s.now()
+			s.failedAt, s.failure = time.Time{}, nil
+		} else {
+			s.failedAt, s.failure = s.now(), err
 		}
 		s.inflight = nil
 		s.mu.Unlock()
+		if err != nil {
+			// Logged here, once a fetch, not once a request.
+			slog.Error("auth: could not fetch identity's keys", "error", err)
+		}
 		f.err = err
 		close(f.done)
 	}()

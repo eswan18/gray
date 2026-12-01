@@ -113,6 +113,12 @@ func TestBearerRefusals(t *testing.T) {
 		"scheme run into the token": "Bearer" + good,
 		"garbage":                   "Bearer not-a-token",
 	}
+	noBearerToken := map[string]bool{
+		"no token after Bearer":     true,
+		"only a space after Bearer": true,
+		"another scheme":            true,
+		"scheme run into the token": true,
+	}
 	for name, header := range cases {
 		t.Run(name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, testAppBase+"/api/v1/tasks", nil)
@@ -120,7 +126,13 @@ func TestBearerRefusals(t *testing.T) {
 			r := e.serve(req)
 			assert.False(t, r.called)
 			assert.Equal(t, http.StatusUnauthorized, r.rec.Code)
-			assert.Equal(t, `Bearer error="invalid_token"`, r.rec.Header().Get("WWW-Authenticate"))
+			want := `Bearer error="invalid_token"`
+			if noBearerToken[name] {
+				// No Bearer token was presented: no error attribute
+				// (RFC 6750, section 3.1).
+				want = "Bearer"
+			}
+			assert.Equal(t, want, r.rec.Header().Get("WWW-Authenticate"))
 			env := decodeEnvelope(t, r.rec)
 			assert.Equal(t, httpx.CodeUnauthorized, env.Error.Code)
 			if _, token, found := strings.Cut(header, " "); found && len(token) > 20 {
@@ -133,6 +145,7 @@ func TestBearerRefusals(t *testing.T) {
 		req.Header.Add("Authorization", "Bearer "+good)
 		r := e.serve(req)
 		assert.Equal(t, http.StatusUnauthorized, r.rec.Code)
+		assert.Equal(t, `Bearer error="invalid_token"`, r.rec.Header().Get("WWW-Authenticate"))
 	})
 }
 

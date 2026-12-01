@@ -214,7 +214,7 @@ func TestSignIn(t *testing.T) {
 				assert.Equal(t, http.SameSiteLaxMode, c.SameSite)
 				assert.Equal(t, "/", c.Path)
 				assert.Empty(t, c.Domain)
-				assert.Equal(t, production, c.Secure, "Secure only in production")
+				assert.True(t, c.Secure, "Secure: the app is served over https")
 			}
 			assert.Equal(t, 3600, tok.MaxAge)
 			assert.Equal(t, 30*24*60*60, ref.MaxAge)

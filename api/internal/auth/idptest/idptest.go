@@ -94,6 +94,7 @@ type IDP struct {
 	tokenDelay  time.Duration
 
 	nextUser user
+	clients  map[string]string // further clients: id to secret
 	codes    map[string]*codeGrant
 	refresh  map[string]*refreshGrant
 
@@ -112,6 +113,7 @@ type user struct{ sub, username string }
 
 type codeGrant struct {
 	user                        user
+	clientID                    string // the client it was issued to
 	challenge, redirectURI, aud string
 	scope                       string
 	used                        bool
@@ -122,11 +124,12 @@ type codeGrant struct {
 type family struct{ revoked bool }
 
 type refreshGrant struct {
-	user   user
-	aud    string
-	scope  string
-	spent  bool
-	family *family
+	user     user
+	clientID string // the client it was issued to
+	aud      string
+	scope    string
+	spent    bool
+	family   *family
 }
 
 // New starts a stub identity, closed when t ends.
@@ -140,6 +143,7 @@ func New(t testing.TB) *IDP {
 		ClientSecret: DefaultClientSecret,
 		AccessTTL:    DefaultAccessTTL,
 		now:          time.Now,
+		clients:      map[string]string{},
 		codes:        map[string]*codeGrant{},
 		refresh:      map[string]*refreshGrant{},
 		calls:        map[string]int{},
@@ -181,6 +185,25 @@ func (i *IDP) Configure(cfg *config.Config) {
 	cfg.IDPClientID = i.ClientID
 	cfg.IDPClientSecret = i.ClientSecret
 	cfg.APIResourceURL = i.Resource
+}
+
+// AddClient registers another client, with its secret. A code or refresh
+// token is good only for the client it was issued to, as at identity.
+func (i *IDP) AddClient(id, secret string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.clients[id] = secret
+}
+
+// clientSecret returns the secret of a registered client.
+func (i *IDP) clientSecret(id string) (string, bool) {
+	if id == i.ClientID {
+		return i.ClientSecret, true
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	secret, ok := i.clients[id]
+	return secret, ok
 }
 
 // SetClock replaces the clock that dates the tokens it issues.
@@ -525,6 +548,8 @@ type GrantOptions struct {
 	// Resource, when set, is the access token's audience instead of
 	// Audience, as for the command-line client.
 	Resource string
+	// ClientID is the client the sign-in belongs to; empty is ClientID.
+	ClientID string
 	// Scope is the scope claim; empty is "openid profile email".
 	Scope string
 	// AccessExp is the first access token's expiry; zero is now plus
@@ -549,25 +574,32 @@ func (i *IDP) Grant(o GrantOptions) Tokens {
 	if o.Resource != "" {
 		aud = o.Resource
 	}
+	if o.ClientID == "" {
+		o.ClientID = i.ClientID
+	}
 	u := user{sub: o.Sub, username: o.Username}
 	i.mu.Lock()
-	refresh := i.newRefreshLocked(u, aud, o.Scope, &family{})
+	refresh := i.newRefreshLocked(u, o.ClientID, aud, o.Scope, &family{})
 	ttl := i.AccessTTL
 	i.mu.Unlock()
-	access := i.Token(TokenOptions{Sub: u.sub, Username: u.username, Aud: []string{aud}, Scope: o.Scope, Exp: o.AccessExp})
+	access := i.Token(TokenOptions{Sub: u.sub, Username: u.username, Aud: []string{aud}, Scope: o.Scope,
+		Exp: o.AccessExp, ClientID: o.ClientID})
 	return Tokens{Access: access, Refresh: refresh, ExpiresIn: int(ttl / time.Second)}
 }
 
-func (i *IDP) newRefreshLocked(u user, aud, scope string, f *family) string {
+func (i *IDP) newRefreshLocked(u user, clientID, aud, scope string, f *family) string {
 	token := randomToken()
-	i.refresh[token] = &refreshGrant{user: u, aud: aud, scope: scope, family: f}
+	i.refresh[token] = &refreshGrant{user: u, clientID: clientID, aud: aud, scope: scope, family: f}
 	return token
 }
 
+// randomToken makes codes and refresh tokens as identity does
+// (generateRandomString(32) in its pkg/httpserver/credentials.go): 32
+// random bytes in padded base64url, 44 characters ending in "=".
 func randomToken() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // never fails; see crypto/rand.Read
-	return base64.RawURLEncoding.EncodeToString(b)
+	return base64.URLEncoding.EncodeToString(b)
 }
 
 // Revoked reports whether refreshToken's sign-in has been revoked.
@@ -652,9 +684,10 @@ func (i *IDP) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 	i.mu.Unlock()
 
 	redirectURI := q.Get("redirect_uri")
+	_, knownClient := i.clientSecret(q.Get("client_id"))
 	switch {
 	case q.Get("response_type") != "code",
-		q.Get("client_id") != i.ClientID,
+		!knownClient,
 		redirectURI == "",
 		q.Get("state") == "",
 		q.Get("code_challenge") == "",
@@ -673,8 +706,8 @@ func (i *IDP) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	code := randomToken()
 	i.mu.Lock()
-	i.codes[code] = &codeGrant{user: u, challenge: q.Get("code_challenge"), redirectURI: redirectURI,
-		aud: aud, scope: q.Get("scope")}
+	i.codes[code] = &codeGrant{user: u, clientID: q.Get("client_id"), challenge: q.Get("code_challenge"),
+		redirectURI: redirectURI, aud: aud, scope: q.Get("scope")}
 	i.mu.Unlock()
 
 	back := target.Query()
@@ -734,9 +767,9 @@ func (i *IDP) serveToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// client_secret_post only: the credentials are form fields.
-	if r.Header.Get("Authorization") != "" ||
-		subtle.ConstantTimeCompare([]byte(form.Get("client_id")), []byte(i.ClientID)) != 1 ||
-		subtle.ConstantTimeCompare([]byte(form.Get("client_secret")), []byte(i.ClientSecret)) != 1 {
+	secret, known := i.clientSecret(form.Get("client_id"))
+	if r.Header.Get("Authorization") != "" || !known ||
+		subtle.ConstantTimeCompare([]byte(form.Get("client_secret")), []byte(secret)) != 1 {
 		oauthError(w, http.StatusUnauthorized, "invalid_client")
 		return
 	}
@@ -759,7 +792,7 @@ func PKCEChallenge(verifier string) string {
 func (i *IDP) codeGrant(w http.ResponseWriter, form url.Values) {
 	i.mu.Lock()
 	g, ok := i.codes[form.Get("code")]
-	valid := ok && !g.used && g.redirectURI == form.Get("redirect_uri") &&
+	valid := ok && !g.used && g.clientID == form.Get("client_id") && g.redirectURI == form.Get("redirect_uri") &&
 		subtle.ConstantTimeCompare([]byte(PKCEChallenge(form.Get("code_verifier"))), []byte(g.challenge)) == 1
 	if ok {
 		// A code is spent by any attempt, as identity's are.
@@ -767,14 +800,14 @@ func (i *IDP) codeGrant(w http.ResponseWriter, form url.Values) {
 	}
 	var refresh string
 	if valid {
-		refresh = i.newRefreshLocked(g.user, g.aud, g.scope, &family{})
+		refresh = i.newRefreshLocked(g.user, g.clientID, g.aud, g.scope, &family{})
 	}
 	i.mu.Unlock()
 	if !valid {
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	i.issue(w, g.user, g.aud, g.scope, refresh)
+	i.issue(w, g.user, g.clientID, g.aud, g.scope, refresh)
 }
 
 func (i *IDP) refreshGrant(w http.ResponseWriter, form url.Values) {
@@ -783,6 +816,9 @@ func (i *IDP) refreshGrant(w http.ResponseWriter, form url.Values) {
 	var refresh string
 	switch {
 	case !ok:
+	case g.clientID != form.Get("client_id"):
+		// Issued to another client: refused, and not spent.
+		ok = false
 	case g.family.revoked:
 		ok = false
 	case g.spent:
@@ -792,21 +828,22 @@ func (i *IDP) refreshGrant(w http.ResponseWriter, form url.Values) {
 		ok = false
 	default:
 		g.spent = true
-		refresh = i.newRefreshLocked(g.user, g.aud, g.scope, g.family)
+		refresh = i.newRefreshLocked(g.user, g.clientID, g.aud, g.scope, g.family)
 	}
 	i.mu.Unlock()
 	if !ok {
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	i.issue(w, g.user, g.aud, g.scope, refresh)
+	i.issue(w, g.user, g.clientID, g.aud, g.scope, refresh)
 }
 
-func (i *IDP) issue(w http.ResponseWriter, u user, aud, scope, refresh string) {
+func (i *IDP) issue(w http.ResponseWriter, u user, clientID, aud, scope, refresh string) {
 	i.mu.Lock()
 	ttl := i.AccessTTL
 	i.mu.Unlock()
-	access := i.Token(TokenOptions{Sub: u.sub, Username: u.username, Aud: []string{aud}, Scope: scope})
+	access := i.Token(TokenOptions{Sub: u.sub, Username: u.username, Aud: []string{aud}, Scope: scope,
+		ClientID: clientID})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  access,
 		"token_type":    "Bearer",
