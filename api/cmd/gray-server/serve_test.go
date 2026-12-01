@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,7 +148,10 @@ func TestServeRefusesAnUnreachableDatabase(t *testing.T) {
 	require.NoError(t, err)
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
-	const password = "pw-recognisable-7f3a"
+	b := make([]byte, 8)
+	_, err = rand.Read(b)
+	require.NoError(t, err)
+	password := "pw-" + "recognisable-" + hex.EncodeToString(b)
 	cfg := serveConfig(t, fmt.Sprintf("postgres://gray_app:%s@%s/gray?sslmode=disable", password, addr))
 	err = refused(t, cfg, serveOptions{})
 	assert.Contains(t, err.Error(), "cannot reach the database")

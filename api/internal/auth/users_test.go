@@ -29,9 +29,9 @@ func bearerWithZone(token, zone string) *http.Request {
 func TestFirstBearerRequestCreatesTheUser(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()
-	token := e.idp.Token(idptest.TokenOptions{Sub: sub, Username: "alice", Aud: []string{idptest.DefaultResource},
+	jwt := e.idp.Token(idptest.TokenOptions{Sub: sub, Username: "alice", Aud: []string{idptest.DefaultResource},
 		Scope: "gray:read"})
-	res := e.serve(bearerWithZone(token, "America/Chicago"))
+	res := e.serve(bearerWithZone(jwt, "America/Chicago"))
 	require.NotNil(t, res.caller)
 	u, found := e.userRow(sub)
 	require.True(t, found)

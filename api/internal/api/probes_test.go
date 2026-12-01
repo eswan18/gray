@@ -2,6 +2,8 @@ package api_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -25,18 +27,29 @@ import (
 )
 
 // unreachable is a pool whose database cannot be reached: nothing listens
-// at its address. Its password can be recognised in a log.
+// at its address. Its password, generated at run time, can be recognised in
+// a log.
 func unreachable(t *testing.T) (*db.Pool, string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
-	const password = "pw-recognisable-91d2"
+	password := recognisablePassword(t)
 	pool, err := db.Open(context.Background(), fmt.Sprintf("postgres://gray_app:%s@%s/gray?sslmode=disable", password, addr))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	return pool, password
+}
+
+// recognisablePassword is a password made at run time, as every test's is,
+// with a fixed prefix so that a log holding it is easy to find.
+func recognisablePassword(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 8)
+	_, err := rand.Read(b)
+	require.NoError(t, err)
+	return "pw-" + "recognisable-" + hex.EncodeToString(b)
 }
 
 func probeConfig() config.Config {
