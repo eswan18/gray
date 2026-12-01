@@ -6,6 +6,10 @@
 // Testcontainers' reaper removes it when the binary exits. Every call then
 // creates a new database in that container. Roles are cluster-wide, so all
 // databases in one binary share gray_owner, gray_app and the rest.
+//
+// Without Docker, a test that asks for a database is skipped, unless the
+// environment variable GRAY_REQUIRE_DOCKER is 1, as it is in CI; then it
+// fails.
 package testdb
 
 import (
@@ -15,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -43,14 +48,16 @@ type DB struct {
 }
 
 // Fresh returns a new, fully migrated database with gray_app able to log in.
-// It skips the test when Docker is unavailable.
+// When Docker is unavailable it skips the test, or fails it if
+// GRAY_REQUIRE_DOCKER is 1.
 func Fresh(t testing.TB) *DB {
 	t.Helper()
 	return newDB(t, true)
 }
 
 // Unmigrated returns a new, empty database owned by gray_owner. App and
-// AppURL are unset. It skips the test when Docker is unavailable.
+// AppURL are unset. When Docker is unavailable it skips the test, or fails it
+// if GRAY_REQUIRE_DOCKER is 1.
 func Unmigrated(t testing.TB) *DB {
 	t.Helper()
 	return newDB(t, false)
@@ -82,11 +89,33 @@ var (
 // no Docker to run the container in.
 var errDockerUnavailable = errors.New("docker is unavailable")
 
+// requireDockerEnv names the environment variable that, set to 1, makes a
+// test that needs Docker fail instead of skip when Docker is unavailable. CI
+// sets it, so no database test can skip there unnoticed.
+const requireDockerEnv = "GRAY_REQUIRE_DOCKER"
+
+// dockerRequired reports whether GRAY_REQUIRE_DOCKER is set to 1.
+func dockerRequired() bool {
+	return os.Getenv(requireDockerEnv) == "1"
+}
+
+// dockerMissing ends t, which needs Docker, when Docker is unavailable
+// because of cause: it fails t when require is set and skips it otherwise.
+func dockerMissing(t testing.TB, require bool, cause error) {
+	t.Helper()
+	if require {
+		t.Fatalf("testdb: this test needs Docker, and %s=1 forbids skipping it: %v",
+			requireDockerEnv, cause)
+	} else {
+		t.Skipf("testdb: skipping, this test needs Docker: %v", cause)
+	}
+}
+
 func getCluster(t testing.TB) *cluster {
 	t.Helper()
 	clusterOnce.Do(func() { shared, sharedErr = startCluster() })
 	if errors.Is(sharedErr, errDockerUnavailable) {
-		t.Skipf("testdb: skipping, this test needs Docker: %v", sharedErr)
+		dockerMissing(t, dockerRequired(), sharedErr)
 	}
 	if sharedErr != nil {
 		t.Fatalf("testdb: %v", sharedErr)
