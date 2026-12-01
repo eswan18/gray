@@ -109,6 +109,25 @@ rebuild `(ARRAY[...])[n]`) and on tagged releases, and on Linux `go test
 the same tree. (b)'s deparser prints `'t'::boolean` as `true`, so the
 server refuses that one spelling.
 
+libpg_query's C code has no stack guard that works here. Building the parse
+tree and deparsing it both recurse as deep as the expression nests, and a
+stack overflow in C kills the process; Go's `recover` cannot catch it. On
+musl, which gives each thread 128 KB of stack by default, the deparser
+crashed on a tree 65 deep, from a 65-byte expression. Three guards follow
+from that:
+
+- The server refuses an expression longer than 2,000 bytes before parsing
+  it.
+- It refuses a tree deeper than 200 before deparsing it.
+- A C constructor, which runs before the Go runtime starts its threads,
+  raises their default stack: to 16 MB on glibc, and to 8 MB, musl's
+  ceiling, on musl.
+
+With 8 MB on musl, the smallest input that crashed the parser was 43,687
+bytes, and the deparser crashed at depth 4,295, both more than twenty times
+the limits. At start-up the server calls `pgparse.CheckStack`, which refuses
+a thread stack under 8 MB, and the parser's tests also run on Alpine in CI.
+
 The consequences:
 
 - Building the server needs a C compiler. CI's Ubuntu runner and the
@@ -186,8 +205,8 @@ are wrapped with context and never discarded; no panics outside `main`;
 
 `serve` reads config, connects, runs `schemacheck.Check` with
 `migrate.LatestVersion()`, and exits non-zero listing every problem if it
-fails. It never applies migrations. It then loads the filter parser
-(eagerly or lazily, as the spike decides) and listens.
+fails. It never applies migrations. It calls `pgparse.CheckStack` and
+exits if the C thread stack is too small for the parser, then listens.
 
 ## 6. Sign-in
 

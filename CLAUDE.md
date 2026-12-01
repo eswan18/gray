@@ -144,6 +144,13 @@ go test -count=1 ./...
   anything else imports the library. The library is C, so the server is
   built with cgo because of it. Nothing the CLI will import may depend on
   that package, so that the CLI stays pure Go.
+- The C parser has no stack guard of its own: deep enough input overflows
+  its stack and kills the process, which `recover` cannot catch. So
+  `pgparse` caps input size (`MaxInputBytes`) and tree depth (`MaxDepth`),
+  and raises the default thread stack from a C constructor; the server calls
+  `pgparse.CheckStack` at start-up. Never raise those caps without re-running
+  `TestWorstCaseShapes` on musl, which has the smallest thread stacks: the
+  `Go (musl)` check does that.
 
 ### Tests
 
@@ -164,8 +171,9 @@ go test -count=1 ./...
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports two checks, `Go` and `Secrets`. Once the workflow has run,
-  the `main` ruleset should require both by name, so keep those names stable:
+  workflow reports three checks, `Go`, `Go (musl)` and `Secrets`. Once the
+  workflow has run, the `main` ruleset should require all three by name, so
+  keep those names stable:
   a renamed check would no longer satisfy the rule, and the rule would wait
   for a check that never reports.
 - Pin every GitHub Action to a full commit SHA, with its version in a

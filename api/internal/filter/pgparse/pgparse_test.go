@@ -284,7 +284,8 @@ func TestDeparseRefusesTreeItCannotRebuild(t *testing.T) {
 		Rexpr: &pg.Node{Node: &pg.Node_AConst{AConst: &pg.A_Const{Val: &pg.A_Const_Ival{Ival: &pg.Integer{Ival: -1}}}}},
 	}}}
 	_, err := pgparse.Deparse(n)
-	require.Error(t, err)
+	require.ErrorIs(t, err, pgparse.ErrCannotRebuild)
+	assert.ErrorContains(t, err, "parses to a different expression")
 }
 
 // The deparser prints the cast 't'::boolean as true, which means the same
@@ -294,7 +295,8 @@ func TestDeparseRefusesRewrittenExpression(t *testing.T) {
 	n, err := pgparse.ParseWhere(`'t'::boolean`)
 	require.NoError(t, err)
 	_, err = pgparse.Deparse(n)
-	require.ErrorContains(t, err, "parses to a different expression")
+	require.ErrorIs(t, err, pgparse.ErrCannotRebuild)
+	assert.ErrorContains(t, err, "parses to a different expression")
 	var se *pgparse.SyntaxError
 	assert.False(t, errors.As(err, &se), "a Deparse failure is not the input's syntax error")
 }
@@ -424,7 +426,7 @@ func TestLibraryImportedOnlyHere(t *testing.T) {
 		}
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
-			if strings.HasPrefix(p, "github.com/pganalyze/") || strings.HasPrefix(p, "github.com/wasilibs/") {
+			if strings.HasPrefix(p, "github.com/pganalyze/") {
 				t.Errorf("%s imports %s; use pgparse instead", path, p)
 			}
 		}

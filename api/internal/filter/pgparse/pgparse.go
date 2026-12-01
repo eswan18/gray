@@ -5,6 +5,15 @@
 // which compiles it with cgo: a program that imports this package needs a
 // C compiler to build, and links libc. Only this package imports the
 // library; everything else uses Node, Walk and Kind.
+//
+// The C parser and deparser recurse as deep as the expression nests, with
+// no check on their stack that works here, and a stack overflow in C kills
+// the process; recover cannot catch it. So this package bounds what reaches them: ParseWhere refuses
+// input longer than MaxInputBytes, Deparse refuses a tree deeper than
+// MaxDepth, and the package raises the default stack of the threads the Go
+// runtime creates (see CheckStack). Those bounds were measured on musl,
+// whose default thread stack is the smallest; do not raise them without
+// re-running TestWorstCaseShapes there.
 package pgparse
 
 import (
@@ -25,6 +34,23 @@ import (
 // the tree's node types, such as *pg_query.Node_AExpr; each has a getter,
 // such as GetAExpr, that returns nil for every other type.
 type Node = nodes.Node
+
+const (
+	// MaxInputBytes is the longest expression ParseWhere accepts.
+	MaxInputBytes = 2000
+	// MaxDepth is the deepest tree, counted in Nodes as Walk counts them,
+	// that Deparse accepts.
+	MaxDepth = 200
+)
+
+var (
+	// ErrTooDeep is returned, wrapped, by Deparse for a tree deeper than
+	// MaxDepth.
+	ErrTooDeep = errors.New("pgparse: the expression is nested too deeply")
+	// ErrCannotRebuild is returned, wrapped, by Deparse when the SQL it
+	// rebuilds would not parse back to the same tree.
+	ErrCannotRebuild = errors.New("pgparse: the expression cannot be rebuilt as SQL")
+)
 
 // Kind returns the name of n's node type, the message its Node field
 // holds, such as "A_Expr", "FuncCall" or "ColumnRef". It returns "" for a
@@ -47,6 +73,10 @@ var nodeName = (&nodes.Node{}).ProtoReflect().Descriptor().FullName()
 // WindowDef; visit sees only the Nodes, and such a message's own fields
 // are its parent's to check. Walk stops at, and returns, the first error
 // visit returns.
+//
+// Walk recurses in Go, whose stacks grow as needed. The deepest tree
+// ParseWhere returned for any input of MaxInputBytes was 2,001 Nodes deep,
+// and protobuf refuses to unpack a parse nested past 10,000 messages.
 func Walk(n *Node, visit func(n *Node, depth int) error) error {
 	if n == nil {
 		return nil
@@ -121,11 +151,17 @@ var prefixLength = utf8.RuneCountInString(wherePrefix)
 // ParseWhere parses expr as the WHERE clause of "SELECT 1 WHERE (expr)" and
 // returns the clause's node. It returns a *SyntaxError unless the input
 // parses to exactly one SELECT statement of exactly that shape: no other
-// clause, and no second statement.
+// clause, and no second statement. It refuses input longer than
+// MaxInputBytes before the parser sees any of it.
 func ParseWhere(expr string) (*Node, error) {
+	if len(expr) > MaxInputBytes {
+		return nil, &SyntaxError{Message: fmt.Sprintf("the expression is longer than %d bytes", MaxInputBytes)}
+	}
 	return parseWhere(expr, whereSuffix)
 }
 
+// parseWhere has no limit on the input's size: Deparse uses it to check
+// text it rebuilt from a tree whose depth it has already bounded.
 func parseWhere(expr, suffix string) (*Node, error) {
 	if err := checkText(expr); err != nil {
 		return nil, err
@@ -213,11 +249,28 @@ var template = sync.OnceValues(func() (*nodes.ParseResult, error) {
 // Deparse returns SQL text for the expression n. It works from the tree
 // alone, and it checks its result: the text, wrapped in parentheses,
 // parses back to a tree equal to n apart from source positions, or Deparse
-// returns an error.
+// returns an error wrapping ErrCannotRebuild. It refuses a tree deeper than
+// MaxDepth, with an error wrapping ErrTooDeep, before the deparser sees it.
 func Deparse(n *Node) (string, error) {
 	if n.GetNode() == nil {
 		return "", errors.New("pgparse: deparse: empty node")
 	}
+	// Walk stops one level past the limit, so this costs little however
+	// deep the tree is.
+	err := Walk(n, func(_ *Node, depth int) error {
+		if depth > MaxDepth {
+			return fmt.Errorf("%w: deeper than %d", ErrTooDeep, MaxDepth)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return rebuild(n)
+}
+
+// rebuild is Deparse without its limit on depth.
+func rebuild(n *Node) (string, error) {
 	want, err := template()
 	if err != nil {
 		return "", err
@@ -239,20 +292,23 @@ func Deparse(n *Node) (string, error) {
 	back, err := parseWhere(text, ")")
 	var se *SyntaxError
 	if errors.As(err, &se) {
-		// Not wrapped: a SyntaxError from Deparse would blame the input.
-		return "", fmt.Errorf("pgparse: deparse: the rebuilt SQL does not parse: %v", se)
+		// The SyntaxError is not wrapped, because from Deparse it would
+		// blame the input.
+		return "", fmt.Errorf("%w: the rebuilt SQL does not parse: %v", ErrCannotRebuild, se)
 	}
 	if err != nil {
 		return "", err
 	}
 	if !equalIgnoringLocations(n, back) {
-		return "", errors.New("pgparse: deparse: the rebuilt SQL parses to a different expression")
+		return "", fmt.Errorf("%w: the rebuilt SQL parses to a different expression", ErrCannotRebuild)
 	}
 	return text, nil
 }
 
-// parse and deparse call the library, turning a panic in its Go code into
-// an error.
+// parse and deparse call the library. recoverInto turns a panic in the
+// library's Go code, or in protobuf's, into an error. It cannot catch a
+// fault in the C code, such as a stack overflow, which kills the process:
+// the limits on input size, tree depth and thread stack guard against that.
 func parse(sql string) (tree *nodes.ParseResult, err error) {
 	defer recoverInto(&err)
 	return nodes.Parse(sql)

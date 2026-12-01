@@ -50,6 +50,37 @@ jobs:
           GRAY_REQUIRE_DOCKER: "1"
         run: go test -count=1 ./...
 
+  go-musl:
+    # Keep this name stable: branch rules match required checks by name.
+    name: Go (musl)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      # golang:1.26.11-alpine3.24, pinned by the digest of its multi-platform
+      # index, as `docker buildx imagetools inspect golang:1.26.11-alpine3.24`
+      # prints it.
+      IMAGE: golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: go test on musl
+        # The Postgres parser's C code has no guard against overflowing its
+        # stack, and musl gives threads the smallest default stack, so the
+        # parser's tests, which run the worst inputs in child processes,
+        # run on musl as well. apk checks each package against the signed
+        # index of the image's Alpine release; the versions are pinned, so
+        # update them with the image when apk can no longer find them.
+        run: |
+          docker run --rm --volume "$PWD/api:/src:ro" --workdir /src "$IMAGE" sh -euc '
+            apk add --no-cache gcc=15.2.0-r5 musl-dev=1.2.6-r3
+            go test -count=1 ./internal/filter/...
+          '
+
   secrets:
     # Keep this name stable: branch rules match required checks by name.
     name: Secrets

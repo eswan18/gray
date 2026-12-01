@@ -38,11 +38,13 @@ server, CLI and web app are not built yet.
   documents and implementation plans.
 - `.github/workflows/pr-checks.yml` runs formatting, vet, the tests and a
   secret scan of the full git history on every pull request and every push
-  to `main`.
+  to `main`. It also runs the filter parser's tests on Alpine (musl), whose
+  small default thread stacks are the parser's worst case.
 
 ## Running the tests
 
-You need Go (the version is in `api/go.mod`) and a running Docker daemon.
+You need Go (the version is in `api/go.mod`), a C compiler, because the
+filter parser is a C library built with cgo, and a running Docker daemon.
 
 ```sh
 cd api
