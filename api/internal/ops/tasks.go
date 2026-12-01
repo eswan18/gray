@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/eswan18/gray/api/internal/filter"
 	"github.com/eswan18/gray/api/internal/rules"
@@ -21,6 +21,12 @@ import (
 // defaultPriority is a task's priority when a request gives none, the
 // column's default.
 const defaultPriority = 4
+
+// MaxLabelsPerTask is the most labels a task may have. The filter
+// allowlist's bounds on the cost of a filter assume it, and every operation
+// that puts labels on a task refuses more, counting the ids a request gives
+// before repeats are dropped.
+const MaxLabelsPerTask = 50
 
 // A task reference is how a request names a task: its id, with or without
 // hyphens, or any prefix of its 32 hex digits at least 4 long, in either
@@ -66,7 +72,9 @@ func ambiguous(e *store.AmbiguousTaskError) *Error {
 // fail.
 func (o *Ops) failTask(ctx context.Context, op string, err error) error {
 	var amb *store.AmbiguousTaskError
-	var run *store.FilterRunError
+	if msg, ok := filterFailure(err, ""); ok {
+		return Validation(invalidFilter, map[string][]string{"where": {msg}})
+	}
 	switch {
 	case errors.As(err, &amb):
 		return ambiguous(amb)
@@ -74,19 +82,68 @@ func (o *Ops) failTask(ctx context.Context, op string, err error) error {
 		return &Error{Code: CodeNotFound, Message: "That task was deleted"}
 	case errors.Is(err, store.ErrLabelNotInProject):
 		return fieldFailure(fieldError{"label_ids", checkFields["task_labels_label_in_project"].message})
-	case errors.Is(err, store.ErrTooManyMatches):
-		return Validation(invalidFilter, map[string][]string{"where": {"This filter matches too many tasks; narrow it"}})
-	case errors.Is(err, store.ErrFilterTimeout):
-		return Validation(invalidFilter, map[string][]string{"where": {"This filter took too long"}})
-	case errors.As(err, &run):
-		// Postgres's own message, which is about the caller's filter; it is
-		// shown to them and never logged.
-		return Validation(invalidFilter, map[string][]string{"where": {run.Message}})
 	case errors.Is(err, errFilterParser):
 		o.logger().ErrorContext(ctx, "ops: the filter parser failed", "op", op)
 		return Unknown()
+	case errors.Is(err, store.ErrFilterFailed) && ctx.Err() == nil:
+		o.logFilterFailure(ctx, op, err)
+		return DatabaseError()
 	}
 	return o.fail(ctx, op, err)
+}
+
+// filterFailure is the message, fit to show the caller, for a filter that
+// failed because of what it says or how much it does, and false for any
+// other error. name is the saved filter's name, or "" for a where. The
+// messages are the server's own: Postgres's would quote the values the
+// filter read.
+func filterFailure(err error, name string) (string, bool) {
+	var run *store.FilterRunError
+	subject := "This filter"
+	if name != "" {
+		subject = fmt.Sprintf("The saved filter %q", name)
+	}
+	switch {
+	case errors.Is(err, store.ErrTooManyMatches):
+		return subject + " matches too many tasks; narrow it", true
+	case errors.Is(err, store.ErrFilterTimeout):
+		return subject + " took too long", true
+	case errors.As(err, &run) && name != "":
+		return subject + " failed while running: " + run.Message, true
+	case errors.As(err, &run):
+		return run.Message, true
+	}
+	return "", false
+}
+
+// savedFilterFailure is the VALIDATION_ERROR on filter_id, naming the
+// filter, for a saved filter that failed because of what it says or how
+// much it does; any other error is returned as it is.
+func savedFilterFailure(name string, err error) error {
+	msg, ok := filterFailure(err, name)
+	if !ok {
+		return err
+	}
+	return Validation(fmt.Sprintf("The saved filter %q failed", name), map[string][]string{"filter_id": {msg}})
+}
+
+// logFilterFailure logs a filter that failed in the database for the
+// server's reasons, at most once a second (filterLogEvery), with the number
+// held back since the last line. It logs the SQLSTATE and routine, never
+// the database's message, which can quote the values the filter read.
+func (o *Ops) logFilterFailure(ctx context.Context, op string, err error) {
+	suppressed, ok := o.filterLog.allow(time.Now())
+	if !ok {
+		return
+	}
+	attrs := []any{"op", op, "suppressed", suppressed}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		attrs = append(attrs, "sqlstate", pgErr.Code, "routine", pgErr.Routine)
+	} else {
+		attrs = append(attrs, "error", err)
+	}
+	o.logger().ErrorContext(ctx, "ops: a filter failed in the database", attrs...)
 }
 
 // listPage checks a list's paging and its sort key with check, and reports
@@ -126,12 +183,14 @@ func asDate(d *wire.Date) *time.Time {
 	return &t
 }
 
-// validateTask checks f as rules.ValidateTaskFields does, adding each
-// problem to errs. When checkBump is set, it also refuses a bump_next task
-// whose rule has no occurrence after its due date: roll-forward could never
-// move it, and would look at it again on every list for ever.
-func validateTask(errs fieldErrors, f store.TaskFields, checkBump bool) {
+// validateTask checks f, and completedAt when it is not nil, as
+// rules.ValidateTaskFields does, adding each problem to errs. When checkBump
+// is set, it also refuses a bump_next task whose rule has no occurrence
+// after its due date: roll-forward could never move it, and would look at
+// it again on every list for ever.
+func validateTask(errs fieldErrors, f store.TaskFields, completedAt *time.Time, checkBump bool) {
 	fe := rules.ValidateTaskFields(rules.TaskFields{
+		CompletedAt:   completedAt,
 		Title:         f.Title,
 		Description:   f.Description,
 		Priority:      f.Priority,
@@ -220,7 +279,10 @@ func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCrea
 	// by default, so this finds every problem the check below would, except
 	// those two.
 	errs := fieldErrors{}
-	validateTask(errs, newTaskFields(in, string(rules.RepeatSchedule), rules.OverdueStay), false)
+	validateTask(errs, newTaskFields(in, string(rules.RepeatSchedule), rules.OverdueStay), in.CompletedAt, false)
+	if len(in.LabelIDs) > MaxLabelsPerTask {
+		errs.add("label_ids", fmt.Sprintf("a task may have at most %d labels", MaxLabelsPerTask))
+	}
 	if err := errs.err(); err != nil {
 		return wire.Task{}, err
 	}
@@ -234,7 +296,7 @@ func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCrea
 		}
 		f := newTaskFields(in, me.NewTaskRepeatMode, me.NewTaskOverdueMode)
 		errs := fieldErrors{}
-		validateTask(errs, f, true)
+		validateTask(errs, f, nil, true)
 		if in.CompletedAt != nil {
 			now, err := store.Now(ctx, tx)
 			if err != nil {
@@ -270,8 +332,10 @@ func (o *Ops) CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCrea
 // uniqueIDs is ids without repeats, in their first order.
 func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
 	out := make([]uuid.UUID, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
 	for _, id := range ids {
-		if !slices.Contains(out, id) {
+		if !seen[id] {
+			seen[id] = true
 			out = append(out, id)
 		}
 	}
@@ -323,6 +387,7 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 	if patch.OverdueMode.Set {
 		notNull(errs, "overdue_mode", patch.OverdueMode.Null)
 	}
+	checkPatch(errs, patch)
 	if err := errs.err(); err != nil {
 		return wire.Task{}, err
 	}
@@ -341,7 +406,7 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 			}
 			f := mergeTask(cur, patch)
 			errs := fieldErrors{}
-			validateTask(errs, f, patch.RRule.Set || patch.DueDate.Set || patch.OverdueMode.Set)
+			validateTask(errs, f, nil, patch.RRule.Set || patch.DueDate.Set || patch.OverdueMode.Set)
 			if err := errs.err(); err != nil {
 				return err
 			}
@@ -356,6 +421,78 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 		return wire.Task{}, o.failTask(ctx, "update task", err)
 	}
 	return t, nil
+}
+
+// checkPatch adds to errs every problem with a value in p that can be seen
+// without the task: each field checked alone, by rules.ValidateTaskFields
+// on a task that is valid in every other field and allows this one (a
+// repeating task for the repeat fields, a one-off for the others), keeping
+// only what it says of that field. What depends on the task's other fields
+// is checked once the task is read.
+func checkPatch(errs fieldErrors, p wire.TaskPatch) {
+	due := rules.Date(2026, 1, 1)
+	rule, mode := "FREQ=DAILY", string(rules.RepeatSchedule)
+	oneOff := func() rules.TaskFields {
+		return rules.TaskFields{Title: "t", Priority: defaultPriority, OverdueMode: rules.OverdueStay}
+	}
+	repeating := func() rules.TaskFields {
+		f := oneOff()
+		f.DueDate, f.RRule, f.RepeatMode = &due, &rule, &mode
+		return f
+	}
+	alone := func(field string, f rules.TaskFields) {
+		for _, m := range rules.ValidateTaskFields(f)[field] {
+			errs.add(field, m)
+		}
+	}
+	if v := p.Title; v.Set && !v.Null {
+		f := oneOff()
+		f.Title = v.Value
+		alone("title", f)
+		checkText(errs, "title", &v.Value)
+	}
+	if v := p.Description; v.Set && !v.Null {
+		f := oneOff()
+		f.Description = &v.Value
+		alone("description", f)
+		checkText(errs, "description", &v.Value)
+	}
+	if v := p.Priority; v.Set && !v.Null {
+		f := oneOff()
+		f.Priority = v.Value
+		alone("priority", f)
+	}
+	if v := p.DueDate; v.Set && !v.Null {
+		f := oneOff()
+		f.DueDate = asDate(&v.Value)
+		alone("due_date", f)
+	}
+	if v := p.ReadyDate; v.Set && !v.Null {
+		f := oneOff()
+		f.ReadyDate = asDate(&v.Value)
+		alone("ready_date", f)
+	}
+	if v := p.ReadyLeadDays; v.Set && !v.Null {
+		f := repeating()
+		f.ReadyLeadDays = &v.Value
+		alone("ready_lead_days", f)
+	}
+	if v := p.RRule; v.Set && !v.Null {
+		f := repeating()
+		f.RRule = &v.Value
+		alone("rrule", f)
+		checkText(errs, "rrule", &v.Value)
+	}
+	if v := p.RepeatMode; v.Set && !v.Null {
+		f := repeating()
+		f.RepeatMode = &v.Value
+		alone("repeat_mode", f)
+	}
+	if v := p.OverdueMode; v.Set && !v.Null {
+		f := repeating()
+		f.OverdueMode = v.Value
+		alone("overdue_mode", f)
+	}
 }
 
 // mergeTask is cur with patch applied.
@@ -432,37 +569,24 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 	if err != nil {
 		return nil, err
 	}
-	where := ""
-	if p.Where != nil {
-		where = *p.Where
-	}
-	blank := strings.TrimSpace(where) == ""
-	if !blank && p.FilterID != nil {
+	// A where that is there at all, even blank, beside a filter_id is both.
+	if p.Where != nil && p.FilterID != nil {
 		msg := "give where or filter_id, not both"
 		return nil, Validation(invalid, map[string][]string{"where": {msg}, "filter_id": {msg}})
 	}
 	var expr filter.Expr
 	if p.FilterID == nil {
 		text := filter.DefaultTaskFilter
-		if !blank {
-			text = where
+		if p.Where != nil && strings.TrimSpace(*p.Where) != "" {
+			text = *p.Where
 		}
 		if expr, err = parseWhere(text); err != nil {
 			return nil, o.failTask(ctx, "list tasks", err)
 		}
 	}
 
-	release, err := o.limiter().acquire(ctx, userID)
-	if errors.Is(err, errFilterBusy) {
-		msg := "The server is busy running other filters; try again in a moment"
-		return nil, Validation(msg, map[string][]string{"where": {msg}})
-	}
-	if err != nil {
-		return nil, o.fail(ctx, "list tasks", err)
-	}
-	defer release()
-
 	var list []wire.Task
+	busy := false
 	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		me, err := store.GetMe(ctx, tx)
 		if err != nil {
@@ -471,27 +595,50 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 		if _, err := o.roll(ctx, tx, me.Today); err != nil {
 			return err
 		}
+		var saved *wire.SavedFilter
 		if p.FilterID != nil {
-			saved, err := store.GetFilter(ctx, tx, *p.FilterID)
+			f, err := store.GetFilter(ctx, tx, *p.FilterID)
 			if err != nil {
 				return err
 			}
-			if expr, err = parseSaved(saved); err != nil {
+			if expr, err = parseSaved(f); err != nil {
 				return err
 			}
+			saved = &f
 		}
 		if p.ProjectID != nil {
 			if err := store.CheckProject(ctx, tx, *p.ProjectID); err != nil {
 				return err
 			}
 		}
-		ids, err := o.filterRun()(ctx, tx, expr, me.Timezone)
+
+		// The turn is taken after the roll, so the roll never holds one,
+		// and given back as soon as the database has finished with the
+		// filter, which TaskIDsMatching waits for even when ctx ends. A
+		// list that gets no turn still commits its roll.
+		release, err := o.limiter().acquire(ctx, userID)
+		if errors.Is(err, errFilterBusy) {
+			busy = true
+			return nil
+		}
 		if err != nil {
+			return err
+		}
+		ids, err := o.filterRun()(ctx, tx, expr, me.Timezone)
+		release()
+		if err != nil {
+			if saved != nil {
+				return savedFilterFailure(saved.Name, err)
+			}
 			return err
 		}
 		list, err = store.ListTasks(ctx, tx, ids, p.ProjectID, page)
 		return err
 	})
+	if busy && err == nil {
+		msg := "The server is busy running other filters; try again in a moment"
+		return nil, Validation(msg, map[string][]string{"where": {msg}})
+	}
 	if err != nil {
 		return nil, o.failTask(ctx, "list tasks", err)
 	}

@@ -16,14 +16,26 @@ import (
 // $3[i], and logs one skipped event for each task it moved, by the current
 // user, for the occurrence it skipped: the old due date. Dates go as text,
 // since pgx has no array type for wire.Date.
+//
+// It locks only the rows it moves, and skips a row another transaction has
+// locked: that one is rolling it, or editing it, and either way this one
+// leaves it alone rather than wait. A row another transaction has already
+// moved and committed no longer has its old due date when it is locked,
+// which Postgres checks again on the newest version, so no task is moved,
+// or its skip logged, twice.
 const rollForwardSQL = `WITH moves AS (
     SELECT m.id, m.old_due, m.new_due
     FROM unnest($1::uuid[], $2::date[], $3::date[]) AS m(id, old_due, new_due)
+), locked AS (
+    SELECT t.id
+    FROM gray.tasks t JOIN moves ON moves.id = t.id
+    WHERE t.due_date = moves.old_due AND t.completed_at IS NULL
+      AND t.overdue_mode = 'bump_next' AND ` + taskIsLive + `
+    FOR UPDATE OF t SKIP LOCKED
 ), moved AS (
     UPDATE gray.tasks AS t SET due_date = moves.new_due
-    FROM moves
+    FROM moves JOIN locked ON locked.id = moves.id
     WHERE t.id = moves.id AND t.due_date = moves.old_due
-      AND t.deleted_at IS NULL AND t.completed_at IS NULL
     RETURNING t.id, t.project_id, moves.old_due
 )
 INSERT INTO gray.task_events (task_id, project_id, kind, occurrence_date, actor_id)
@@ -36,10 +48,10 @@ type Move struct {
 	From, To wire.Date
 }
 
-// RollForward applies moves, which the caller has locked with
-// OverdueToRoll, in one statement, logging a skipped event for each, and
-// returns how many it moved. A task whose due date is no longer From is
-// left alone.
+// RollForward applies moves, found with OverdueToRoll, in one statement,
+// logging a skipped event for each, and returns how many it moved. A task
+// whose due date is no longer From, that is no longer overdue bump_next and
+// live, or that another transaction holds, is left alone.
 func RollForward(ctx context.Context, tx pgx.Tx, moves []Move) (int, error) {
 	if len(moves) == 0 {
 		return 0, nil

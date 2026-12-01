@@ -104,6 +104,7 @@ var checkFields = map[string]fieldError{
 	"tasks_due_date_range":                 {"due_date", "due_date must be between 1900-01-01 and 2200-12-31"},
 	"tasks_ready_date_range":               {"ready_date", "ready_date must be between 1900-01-01 and 2200-12-31"},
 	"tasks_due_time_needs_due_date":        {"due_time", "a due time needs a due date"},
+	"tasks_completed_at_range":             {"completed_at", "completed_at must not be before 1900-01-01T00:00:00Z"},
 }
 
 // fail turns err, the error that ended operation op, into the *Error its

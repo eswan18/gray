@@ -379,7 +379,9 @@ func TestFirstOnOrAfter(t *testing.T) {
 		{"month end", "FREQ=MONTHLY;BYMONTHDAY=-1", Date(2026, 10, 31), Date(2027, 2, 3), Date(2027, 2, 28)},
 		{"the due date stands when today is the due date", "FREQ=WEEKLY", Date(2026, 12, 1), Date(2026, 12, 1), Date(2026, 12, 1)},
 		{"the due date stands when today is before it", "FREQ=WEEKLY;BYDAY=FR", Date(2026, 12, 2), Date(2026, 11, 20), Date(2026, 12, 2)},
-		{"a due date long past", "FREQ=DAILY", Date(1900, 1, 1), Date(2200, 12, 31), Date(2200, 12, 31)},
+		{"a due date long past", "FREQ=DAILY", Date(1980, 1, 1), Date(2026, 12, 1), Date(2026, 12, 1)},
+		// Past maxRollOccurrences occurrences the search gives up.
+		{"a due date too long past", "FREQ=DAILY", Date(1900, 1, 1), Date(2200, 12, 31), time.Time{}},
 		// A task that is not overdue keeps its due date, even one past its
 		// rule's UNTIL; once it is overdue, nothing on or after today is.
 		{"due past UNTIL, today before it", "FREQ=WEEKLY;UNTIL=20261120", Date(2026, 12, 1), Date(2026, 11, 25), Date(2026, 12, 1)},
@@ -433,7 +435,9 @@ func TestOccurrencesStayInTheDateRange(t *testing.T) {
 	}
 	// Without a range of its own, 1900-01-01 plus 290 years would be the
 	// library's default end; the range's end applies instead.
-	got, ok, err = FirstOnOrAfter("FREQ=DAILY", Date(1900, 1, 1), Date(2195, 1, 1))
+	// (FirstOnOrAfter cannot show this: it reads at most maxRollOccurrences
+	// occurrences, about 55 years of a daily rule.)
+	got, ok, err = NextAfterCompletion("FREQ=DAILY", RepeatAfterToday, Date(1900, 1, 1), Date(2194, 12, 31))
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, Date(2195, 1, 1), got)

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,11 +56,18 @@ var ErrTooManyMatches = errors.New("store: the filter matches too many tasks")
 // its statement timeout.
 var ErrFilterTimeout = errors.New("store: the filter took too long")
 
+// ErrFilterFailed marks a filter that failed in the database for a reason
+// that is the server's, not the filter's: a missing privilege, a lost
+// connection, a shortage of resources, an internal error, or anything the
+// table below does not list. The database's own error is wrapped too, so its
+// SQLSTATE can be logged.
+var ErrFilterFailed = errors.New("store: the filter failed in the database")
+
 // FilterRunError is a filter that the database refused to run because of
-// what it says, such as a date that is not one, a division by zero, or an
-// operator its types do not have. Message is Postgres's own message, which
-// for these errors is about the filter and the caller's own tasks, and so
-// fit to show the user who wrote it, though never to log.
+// what it says, such as a date that is not one, a division by zero, or a
+// cast its types do not have. Message is the server's own fixed message for
+// Code, from filterErrorMessages: Postgres's message is never used, since it
+// can quote any amount of the values the filter read.
 type FilterRunError struct {
 	Code    string
 	Message string
@@ -72,11 +77,62 @@ func (e *FilterRunError) Error() string {
 	return "store: the database refused the filter (SQLSTATE " + e.Code + ")"
 }
 
-// filterUserCodes are the SQLSTATEs, besides class 22 (data exceptions), of
-// a filter's own mistake: undefined column, undefined function or
-// operator, datatype mismatch, ambiguous function or operator, and
-// indeterminate datatype.
-var filterUserCodes = []string{"42703", "42883", "42804", "42725", "42P18"}
+// genericFilterError is the message for the filter's own errors that
+// filterErrorMessages does not name.
+const genericFilterError = "the filter failed while running"
+
+// filterErrorMessages are the SQLSTATEs a filter that filter.Parse accepted
+// can raise because of what it says, each with the message the user gets.
+// filterErrorClasses gives the message for the rest of a class that is the
+// filter's own: data exceptions (22), syntax and access rule errors (42,
+// except 42501, a missing privilege, which is the server's), and program
+// limits (54). 0A000, a feature not supported, is the filter's too, for
+// example date_trunc('week', ...) of an interval. Every other code is the
+// server's.
+var (
+	filterErrorMessages = map[string]string{
+		"22P02": "a value could not be converted to the type it is cast or compared to",
+		"22007": "a value could not be read as a date, time or interval",
+		"22008": "a date or time is out of range",
+		"22003": "a number is out of range",
+		"22012": "division by zero",
+		"22015": "an interval is out of range",
+		"2201B": "a regular expression is not valid",
+		"22023": "a function was given a value it does not accept",
+		"22011": "a substring position or length is not valid",
+		"22021": "a value contains a character that is not valid",
+		"2202E": "an array subscript is out of range",
+		"42703": "a column does not exist",
+		"42883": "a function or operator does not exist for these types; add a cast",
+		"42804": "the types of the values do not match",
+		"42846": "a value cannot be cast to that type",
+		"42725": "a function or operator call is ambiguous; add a cast",
+		"42P18": "the type of a value could not be determined; add a cast",
+		"0A000": "the filter uses something the database does not support there",
+	}
+	filterErrorClasses = map[string]string{
+		"22": genericFilterError,
+		"42": genericFilterError,
+		"54": "the filter is too complex",
+	}
+)
+
+// filterErrorMessage is the message for SQLSTATE code when it is the
+// filter's own error, and false when it is the server's.
+func filterErrorMessage(code string) (string, bool) {
+	if code == "42501" || len(code) != 5 {
+		return "", false
+	}
+	if m, ok := filterErrorMessages[code]; ok {
+		return m, true
+	}
+	m, ok := filterErrorClasses[code[:2]]
+	return m, ok
+}
+
+// filterQueryTimeout bounds the filter's statements from the server's side,
+// a little after the statement timeout ends them in the database.
+const filterQueryTimeout = 3 * time.Second
 
 // TaskIDsMatching runs expr inside tx, the caller's db.WithUser transaction,
 // and returns the ids of the tasks in api.tasks it matches (design section
@@ -90,14 +146,25 @@ var filterUserCodes = []string{"42703", "42883", "42804", "42725", "42P18"}
 // error says so and tx must not be used again: the caller's callback must
 // return the error, so that db.WithUser rolls the transaction back.
 //
+// The statements run on a context of their own, detached from ctx with a
+// 3-second deadline, so that a request that ends while its filter runs
+// does not return before the database has finished with the filter: the
+// caller's turn of its filter limiter lasts as long as the work does.
+//
 // A filter that matches more than MaxFilterMatches tasks is
 // ErrTooManyMatches; one that times out is ErrFilterTimeout; one the
-// database refuses for what it says is a *FilterRunError. Any other error
-// is the server's, not the filter's.
+// database refuses for what it says is a *FilterRunError. A failure that is
+// the server's wraps ErrFilterFailed.
 func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) (ids []uuid.UUID, err error) {
 	if expr == (filter.Expr{}) {
 		return nil, errors.New("store: TaskIDsMatching needs a filter from filter.Parse")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, wrap("run a filter", err)
+	}
+	reqCtx := ctx
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), filterQueryTimeout)
+	defer cancel()
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return nil, wrap("open the filter's savepoint", err)
@@ -130,7 +197,7 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 
 	rows, err := queryFilter(ctx, sp, expr)
 	if err != nil {
-		return nil, filterError(ctx, err)
+		return nil, filterError(reqCtx, ctx, err)
 	}
 	defer rows.Close()
 	ids = []uuid.UUID{}
@@ -145,7 +212,7 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, filterError(ctx, err)
+		return nil, filterError(reqCtx, ctx, err)
 	}
 	return ids, nil
 }
@@ -160,18 +227,23 @@ func queryFilter(ctx context.Context, tx pgx.Tx, expr filter.Expr) (pgx.Rows, er
 	return tx.Query(ctx, filterSelectSQL+expr.SQL()+filterEndSQL)
 }
 
-// filterError classifies an error from running a filter. The request's own
-// end is passed through: a cancelled request also raises 57014.
-func filterError(ctx context.Context, err error) error {
-	var pgErr *pgconn.PgError
-	if ctx.Err() != nil || !errors.As(err, &pgErr) {
+// filterError classifies an error from running a filter, on the query's
+// context queryCtx for the request's context reqCtx. A request that has
+// ended is passed through as it is, so that it is not taken for the
+// filter's fault or logged as the server's.
+func filterError(reqCtx, queryCtx context.Context, err error) error {
+	if reqCtx.Err() != nil {
 		return wrap("run a filter", err)
 	}
-	switch {
-	case pgErr.Code == "57014":
-		return ErrFilterTimeout
-	case strings.HasPrefix(pgErr.Code, "22") || slices.Contains(filterUserCodes, pgErr.Code):
-		return &FilterRunError{Code: pgErr.Code, Message: pgErr.Message}
+	var pgErr *pgconn.PgError
+	if queryCtx.Err() != nil || !errors.As(err, &pgErr) {
+		return wrap("run a filter", fmt.Errorf("%w: %w", ErrFilterFailed, err))
 	}
-	return wrap("run a filter", err)
+	if pgErr.Code == "57014" {
+		return ErrFilterTimeout
+	}
+	if msg, ok := filterErrorMessage(pgErr.Code); ok {
+		return &FilterRunError{Code: pgErr.Code, Message: msg}
+	}
+	return wrap("run a filter", fmt.Errorf("%w: %w", ErrFilterFailed, err))
 }

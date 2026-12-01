@@ -59,10 +59,10 @@ func TestDefaultListIsReadyAndIncomplete(t *testing.T) {
 	got := e.list(e.a, wire.TaskListParams{Where: strp("true")})
 	assert.ElementsMatch(t, []uuid.UUID{ready.ID, readyToday.ID, later.ID, completed.ID}, taskIDs(got))
 
-	// A blank where beside a saved filter is not "both".
+	// A saved filter in place of where.
 	f, err := e.ops.CreateFilter(e.ctx, e.a, wire.FilterCreate{Name: "done", Where: "completed_at IS NOT NULL"})
 	require.NoError(t, err)
-	got = e.list(e.a, wire.TaskListParams{Where: strp("  "), FilterID: &f.ID})
+	got = e.list(e.a, wire.TaskListParams{FilterID: &f.ID})
 	assert.Equal(t, []uuid.UUID{completed.ID}, taskIDs(got))
 }
 
@@ -216,16 +216,18 @@ func TestListFilterErrors(t *testing.T) {
 	cases := []struct {
 		where, contains string
 	}{
+		// Parse's refusals carry its own message; a run's failure, the
+		// server's fixed message for its SQLSTATE, never Postgres's.
 		{"due_date <", "at position"},
 		{"nope = 1", `column "nope" does not exist`},
 		{"1/0 = 1", "division by zero"},
-		{"due_date = 'not a date'", "invalid input syntax for type date"},
-		{"title ~ '('", "invalid regular expression"},
-		{"lower(priority) = 'x'", "function lower(smallint) does not exist"},
-		{"due_time + 1 = due_time", "operator does not exist"},
-		{"CASE WHEN true THEN 1 ELSE CURRENT_DATE END IS NULL", "cannot be matched"},
-		{"NULL + NULL IS NULL", "is not unique"},
-		{"ARRAY[] IS NULL", "cannot determine type of empty array"},
+		{"due_date = 'not a date'", "could not be read as a date"},
+		{"title ~ '('", "regular expression is not valid"},
+		{"lower(priority) = 'x'", "function or operator does not exist for these types"},
+		{"due_time + 1 = due_time", "function or operator does not exist for these types"},
+		{"CASE WHEN true THEN 1 ELSE CURRENT_DATE END IS NULL", "types of the values do not match"},
+		{"NULL + NULL IS NULL", "is ambiguous"},
+		{"ARRAY[] IS NULL", "could not be determined"},
 		{"pg_sleep(1) IS NULL", `function "pg_sleep" is not allowed`},
 		{strings.Repeat("true AND ", 300), "longer than 2000 bytes"},
 		{"title = 'a\xffb'", "valid UTF-8"},

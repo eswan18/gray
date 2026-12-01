@@ -377,6 +377,13 @@ var constraintCases = map[string]fieldCase{
 		validOneOff, func(f *TaskFields) { f.DueDate = ptr(Date(1899, 12, 31)) },
 		"due_date", "due_date must be between 1900-01-01 and 2200-12-31",
 	},
+	"tasks_completed_at_range": {
+		validOneOff, func(f *TaskFields) {
+			// 1900-01-01T00:30+01:00 is 1899-12-31T23:30Z: compared in UTC.
+			f.CompletedAt = ptr(time.Date(1900, 1, 1, 0, 30, 0, 0, time.FixedZone("+01", 3600)))
+		},
+		"completed_at", "completed_at must not be before 1900-01-01T00:00:00Z",
+	},
 	"tasks_ready_date_range": {
 		validOneOff, func(f *TaskFields) { f.ReadyDate = ptr(Date(2201, 1, 1)) },
 		"ready_date", "ready_date must be between 1900-01-01 and 2200-12-31",

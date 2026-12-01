@@ -42,6 +42,14 @@ type Ops struct {
 	// store.TaskIDsMatching. It is a field so that tests can count or slow
 	// filter runs.
 	runFilter filterRunner
+	// filterLog holds back the log line of a filter that failed for the
+	// server's reasons to about one a second (limiter.go).
+	filterLog logGate
+	// rollBudget is how long one roll-forward may spend searching rules; 0
+	// means rollBudget's constant. rollSearch is the search; nil means
+	// rules.FirstOnOrAfter. Both are fields so that tests can slow a roll.
+	rollBudget time.Duration
+	rollSearch func(rule string, due, today time.Time) (time.Time, bool, error)
 }
 
 // New returns the operations on pool, with the real clock and slog's

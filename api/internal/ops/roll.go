@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,13 @@ const (
 	rollPage    = 200
 )
 
+// rollBudget is how long one roll-forward may spend searching rules. It is
+// checked before each search but the first, so every roll moves something
+// when something can move; when it runs out, the moves found so far are
+// applied and the rest wait for the next roll. Together with the bound on
+// each search (rules.FirstOnOrAfter) it bounds a roll's work.
+const rollBudget = 100 * time.Millisecond
+
 // RollOverdue rolls the caller's overdue bump_next tasks forward (design
 // section 8.4) and returns how many it moved: each incomplete, live task in
 // a live project whose due date is before the caller's today moves to the
@@ -38,6 +46,8 @@ func (o *Ops) RollOverdue(ctx context.Context, userID uuid.UUID) (int, error) {
 		if err != nil {
 			return err
 		}
+		// TODO(#2): in a shared project, the caller's today decides when
+		// the other members' tasks are overdue; settle this with sharing.
 		n, err = o.roll(ctx, tx, me.Today)
 		return err
 	})
@@ -48,13 +58,29 @@ func (o *Ops) RollOverdue(ctx context.Context, userID uuid.UUID) (int, error) {
 }
 
 // roll is RollOverdue inside tx, with today the caller's today as the
-// database gives it. A task whose rule cannot be read is skipped, not an
-// error, so that one bad row cannot stop a list.
+// database gives it (TODO(#2): the caller's, even for another member's task
+// in a shared project). A task whose rule cannot be read is skipped, not an
+// error, so that one bad row cannot stop a list. It locks only the tasks it
+// moves (store.RollForward); one whose rule has ended is not even read
+// (store.OverdueToRoll).
 func (o *Ops) roll(ctx context.Context, tx pgx.Tx, today wire.Date) (int, error) {
-	rolled, looked := 0, 0
+	budget := o.rollBudget
+	if budget == 0 {
+		budget = rollBudget
+	}
+	search := o.rollSearch
+	if search == nil {
+		search = rules.FirstOnOrAfter
+	}
+	spent, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	rolled, looked, searched := 0, 0, 0
+	outOfTime := false
 	var after *store.OverdueTask
-	for rolled < rollMax && looked < rollLookMax {
-		page, err := store.OverdueToRoll(ctx, tx, today, after, min(rollPage, rollLookMax-looked))
+	for !outOfTime && rolled < rollMax && looked < rollLookMax {
+		limit := min(rollPage, rollLookMax-looked)
+		page, err := store.OverdueToRoll(ctx, tx, today, after, limit)
 		if err != nil {
 			return rolled, err
 		}
@@ -64,7 +90,12 @@ func (o *Ops) roll(ctx context.Context, tx pgx.Tx, today wire.Date) (int, error)
 			if rolled+len(moves) >= rollMax {
 				break
 			}
-			next, ok, err := rules.FirstOnOrAfter(t.RRule, t.DueDate.Time(), today.Time())
+			if searched > 0 && spent.Err() != nil {
+				outOfTime = true
+				break
+			}
+			searched++
+			next, ok, err := search(t.RRule, t.DueDate.Time(), today.Time())
 			if err != nil {
 				o.logger().DebugContext(ctx, "ops: an overdue task's rule cannot be read", "task_id", t.ID)
 				continue
@@ -83,7 +114,7 @@ func (o *Ops) roll(ctx context.Context, tx pgx.Tx, today wire.Date) (int, error)
 			return rolled, err
 		}
 		rolled += n
-		if len(page) < rollPage {
+		if len(page) < limit {
 			break
 		}
 		after = &page[len(page)-1]

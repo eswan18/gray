@@ -70,7 +70,9 @@ WHERE t.id = $1`
 	// unless $3 names that key. The empty key is the default order:
 	// displayed due date with undated tasks last, then priority, then
 	// creation. Due and completion dates sort undated tasks last in either
-	// direction. The id is always the last term.
+	// direction. The id is always the last term. The key due_date sorts by
+	// the displayed due date, display_due_date, on purpose: it is the date
+	// the user sees, and the one api.tasks calls due_date.
 	listTasksSQL = `WITH ` + shortIDs + `
 SELECT ` + taskColumns + `
 FROM gray.tasks_computed t JOIN short_ids s ON s.id = t.id
@@ -391,19 +393,26 @@ func ResolveTask(ctx context.Context, tx pgx.Tx, prefix string) (uuid.UUID, erro
 // may move (design section 8.4): live, in a live project, not completed,
 // bump_next with a rule, and due before $1, the caller's today. They come in
 // due date and id order, after the key ($2, $4) when $2 is not NULL, so a
-// caller can page through them. Each row is locked until the transaction
-// ends, and a row another transaction has locked is skipped: that
-// transaction is rolling it, or editing it, and either way this one leaves
-// it alone. A row whose lock was waited for is not: SKIP LOCKED never waits.
+// caller can page through them.
+//
+// A task whose rule has ended, its UNTIL date before today, can never move
+// again, and the design leaves it as it is; so it is left out here, rather
+// than read and searched again on every roll, where enough of them, due
+// first, would keep every other task from rolling. A rule's UNTIL is its
+// only part written UNTIL=YYYYMMDD, with an optional time after it, so the
+// eight digits compare with today's as text, which cannot fail on a rule
+// written by other means.
+//
+// Nothing is locked here: RollForward locks only the rows it moves.
 const overdueToRollSQL = `SELECT t.id, t.rrule, t.due_date
 FROM gray.tasks t
 WHERE ` + taskIsLive + `
   AND t.completed_at IS NULL AND t.overdue_mode = 'bump_next' AND t.rrule IS NOT NULL
   AND t.due_date < $1::date
+  AND coalesce(substring(t.rrule FROM 'UNTIL=([0-9]{8})') >= to_char($1::date, 'YYYYMMDD'), true)
   AND ($2::date IS NULL OR (t.due_date, t.id) > ($2::date, $4::uuid))
 ORDER BY t.due_date, t.id
-LIMIT $3
-FOR UPDATE OF t SKIP LOCKED`
+LIMIT $3`
 
 // OverdueTask is a task roll-forward may move: its id, rule and due date.
 type OverdueTask struct {
@@ -412,10 +421,10 @@ type OverdueTask struct {
 	DueDate wire.Date
 }
 
-// OverdueToRoll returns, and locks, up to limit of the caller's overdue
-// bump_next tasks, due before today, in due date and id order. after, when
-// not nil, is the last task of the previous page: only tasks after it come
-// back.
+// OverdueToRoll returns up to limit of the caller's overdue bump_next
+// tasks, due before today, whose rule has not ended, in due date and id
+// order, without locking them. after, when not nil, is the last task of the
+// previous page: only tasks after it come back.
 func OverdueToRoll(ctx context.Context, tx pgx.Tx, today wire.Date, after *OverdueTask, limit int) ([]OverdueTask, error) {
 	var afterDue *wire.Date
 	afterID := uuid.Nil

@@ -19,12 +19,16 @@ import (
 )
 
 // hostileFilters are filters that must never run. The first part is every
-// input of the rejected table in internal/filter's tests, copied as it
-// stood when the allowlist was last tightened, except the empty filter,
-// which a task list takes as the default; the rest are the end-to-end
-// additions: calls a filter role could make that change the session, take
-// locks, signal or write, and filters whose cost is not bounded by the size
-// of a row.
+// input of the rejected table in internal/filter's filter_test.go as of
+// commit 634eca3 ("fix: bound the cost of every function and operator a
+// filter may use"), except the empty filter, which a task list takes as the
+// default, and with one row changed to follow a change to the allowlist
+// made since: SUBSTRING(title FOR n) with a constant n is now allowed, so
+// its refused form is SUBSTRING(title FOR priority). The internal/filter
+// tables are not reachable from this package, so this is a copy; refresh it
+// when they change. The rest are the end-to-end additions: calls a filter
+// role could make that change the session, take locks, signal or write,
+// and filters whose cost is not bounded by the size of a row.
 var hostileFilters = []string{
 	`id IN (SELECT id FROM gray.tasks)`,
 	`EXISTS (SELECT 1)`,
@@ -115,7 +119,7 @@ var hostileFilters = []string{
 	`substring(title SIMILAR 'a' ESCAPE '#') = ''`,
 	`substring(title FROM 'a' FOR '#') = ''`,
 	`substring(title FROM 1 FOR priority) = ''`,
-	`substring(title FOR 2) = 'ab'`,
+	`substring(title FOR priority) = 'ab'`,
 	`substring(title, 200000) = ''`,
 	`position(title IN description) > 0`,
 	`strpos(description, title) > 0`,
@@ -327,43 +331,129 @@ var hostileFilters = []string{
 }
 
 // ordinaryFilters are filters a user might write, each accepted by
-// filter.Parse and each matching some of the tasks seedAlike makes.
+// filter.Parse and each matching some of the tasks seedAlike makes, so that
+// running one as A while B's matching tasks exist shows whether any of B's
+// come back. Together they use every allowed function, every allowed
+// operator family, CASE, COALESCE, NULLIF, GREATEST, LEAST, IN, BETWEEN, IS
+// [NOT] DISTINCT FROM, ANY and ALL, array literals and subscripts, every
+// allowed cast and the date keywords.
 var ordinaryFilters = []string{
+	// The default, everything, and the design's examples.
 	`true`,
 	filter.DefaultTaskFilter,
-	`title = 'x'`,
-	`title <> 'nothing'`,
-	`title ILIKE '%a%'`,
-	`'urgent' = ANY(labels)`,
-	`labels @> ARRAY['urgent']`,
-	`priority IN (1, 2)`,
-	`priority BETWEEN 1 AND 4`,
 	`due_date < CURRENT_DATE + 7`,
-	`due_date IS NULL`,
-	`coalesce(description, '') ~* 'tax'`,
-	`date_trunc('week', created_at) <= date_trunc('week', now())`,
-	`lower(title) = 'x'`,
-	`NOT is_overdue`,
+	`'urgent' = ANY(labels)`,
+	`title ILIKE '%task%' AND NOT is_overdue`,
 	`CASE WHEN priority = 1 THEN true ELSE false END`,
-	`created_at < now()`,
-	`project = 'Personal'`,
-	`cardinality(labels) >= 0`,
-	`id IS NOT NULL AND completed_at IS NOT NULL`,
+	`due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 7`,
+	`labels @> ARRAY['urgent']`,
+	`coalesce(description, '') ~* 'tax'`,
+	`date_trunc('week', created_at) = date_trunc('week', now())`,
+	`priority IN (1, 2)`,
+	`labels[1] = 'urgent'`,
+	`(due_date - CURRENT_DATE) < 3`,
+	`completed_at::date <= CURRENT_DATE`,
+	// Columns.
+	`id IS NOT NULL AND title <> '' AND project = 'Personal'`,
+	`is_recurring AND NOT is_ready`,
+	`completed_at IS NULL AND created_at <= now()`,
+	`due_time IS NOT NULL AND updated_at >= created_at`,
+	`"title" = 'x'`,
+	`LOWER(Title) = 'x'`,
+	// Boolean logic and tests.
+	`NOT (priority = 1 AND is_overdue) OR NULL IS NULL`,
+	`is_overdue IS NOT TRUE`,
+	`is_overdue IS FALSE OR is_ready IS TRUE`,
+	// CASE, COALESCE, NULLIF, GREATEST, LEAST.
+	`CASE priority WHEN 1 THEN true WHEN 2 THEN false END`,
+	`COALESCE(due_date, CURRENT_DATE) >= CURRENT_DATE`,
+	`NULLIF(description, '') IS NULL`,
+	`GREATEST(priority, 1) = LEAST(priority, 4)`,
+	// IN, BETWEEN, IS DISTINCT FROM.
+	`priority NOT IN (3, 4)`,
+	`title IN ('x', 'done')`,
+	`priority NOT BETWEEN 2 AND 4`,
+	`length(title) BETWEEN 1 AND 3`,
+	`project IS NOT DISTINCT FROM 'Personal'`,
+	`project IS DISTINCT FROM 'Inbox'`,
+	// Arrays.
+	`labels && '{urgent,b}'::text[]`,
+	`labels <@ ARRAY['urgent', 'other']`,
+	`'urgent' = ALL(labels)`,
+	`priority < ANY(ARRAY[2, 3])`,
+	`priority = ANY(ARRAY[1, 2])`,
+	`title = ANY('{x,done}'::text[])`,
+	`cardinality(labels) > 0`,
+	`array_length(labels, 1) = 1`,
+	`array_position(labels, 'urgent') IS NOT NULL`,
+	// Operators.
+	`priority * 2 + 1 - 3 / 1 % 2 > 0`,
+	`-priority < 0`,
+	`title || 'y' = 'xy'`,
+	`lower(title) || ' ' || coalesce(description, '') ILIKE 'x %'`,
+	`title LIKE 'x%' OR title NOT LIKE 'zz%'`,
+	`title ~ '^a' OR title ~* '^X'`,
+	`description ~* 'invoice [0-9]+'`,
+	// Casts.
+	`due_date::date = CURRENT_DATE`,
+	`CAST(due_time AS time) >= '00:00'::time`,
+	`created_at::timestamptz < CURRENT_TIMESTAMP + interval '1 day'`,
+	`created_at::timestamp < LOCALTIMESTAMP + interval '1 day'`,
+	`'1 day'::interval < interval '2 days'`,
+	`priority::text = '1'`,
+	`priority::bigint = priority::int8`,
+	`priority::numeric > 0.5`,
+	`date '2020-01-01' < due_date`,
+	`'yes'::boolean AND priority::integer = 1`,
+	// Date keywords and functions.
+	`(due_time <= LOCALTIME OR due_time > LOCALTIME) AND CURRENT_TIME IS NOT NULL`,
+	`now() > created_at - interval '1 minute'`,
+	`date_part('year', created_at) >= 2026`,
+	`extract(year FROM created_at) >= 2026`,
+	`age(created_at) < interval '1 day'`,
+	`make_date(2000, 1, 1) < due_date`,
+	`make_interval(0, 0, 0, 3) > interval '1 day'`,
+	`to_char(due_date, 'YYYY') >= '2026'`,
+	// Text functions.
+	`upper(title) = 'X'`,
+	`char_length(title) = 1`,
+	`trim(title) = 'x'`,
+	`trim(both 'x' FROM title) = ''`,
+	`btrim(title, ' -') = 'x'`,
+	`ltrim(title, 'x') = ''`,
+	`rtrim(title, 'x') = ''`,
+	`substring(title FROM 1 FOR 1) = 'x'`,
+	`substring(title FROM '^[a-z]+') = 'a'`,
+	`substr(title, 1, 1) = 'x'`,
+	`left(title, 1) = right(title, 1)`,
+	`position('task' IN title) > 0`,
+	`strpos(title, 'task') > 0`,
+	`starts_with(title, 'a ')`,
+	// Number functions.
+	`abs(priority) = 1`,
+	`round(priority::numeric / 3, 1) > 0`,
+	`ceil(priority / 2.0) = 1`,
+	`floor(priority / 2.0) = 0`,
 }
 
 // seedAlike gives user the same handful of tasks the other user has, and
-// returns their ids.
+// returns their ids: one due today at 09:00 with a label and a description,
+// one with no date, one completed, and one weekly that is not yet ready.
 func (e *env) seedAlike(user uuid.UUID) []uuid.UUID {
 	e.t.Helper()
 	label, err := e.ops.CreateLabel(e.ctx, user, e.personal(user), wire.LabelCreate{Name: "urgent"})
 	require.NoError(e.t, err)
 	today := e.today(user)
+	soon := addDays(e.t, today, 3)
 	done := e.today(user).Time()
+	at := mustTimeOfDay(e.t, 9, 0)
 	return []uuid.UUID{
-		e.mustCreate(user, wire.TaskCreate{Title: "x", Priority: intp(1), Description: strp("pay tax"),
-			DueDate: &today, LabelIDs: []uuid.UUID{label.ID}}).ID,
+		e.mustCreate(user, wire.TaskCreate{Title: "x", Priority: intp(1), Description: strp("pay tax invoice 42"),
+			DueDate: &today, DueTime: &at, LabelIDs: []uuid.UUID{label.ID}}).ID,
 		e.mustCreate(user, wire.TaskCreate{Title: "a task", Priority: intp(3)}).ID,
-		e.mustCreate(user, wire.TaskCreate{Title: "done", CompletedAt: &done}).ID,
+		e.mustCreate(user, wire.TaskCreate{Title: "done", Priority: intp(4), CompletedAt: &done}).ID,
+		e.mustCreate(user, wire.TaskCreate{Title: "Weekly", Priority: intp(2), RRule: strp("FREQ=WEEKLY"),
+			DueDate: &soon, ReadyLeadDays: intp(1)}).ID,
 	}
 }
 
@@ -403,6 +493,7 @@ func TestOrdinaryFiltersSeeOnlyTheCallersTasks(t *testing.T) {
 	e := newEnv(t)
 	mine := e.seedAlike(e.a)
 	theirs := e.seedAlike(e.b)
+	require.GreaterOrEqual(t, len(ordinaryFilters), 60)
 	for _, where := range ordinaryFilters {
 		a, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: &where})
 		require.NoError(t, err, where)

@@ -62,6 +62,21 @@ const shiftYears = 19 * 400
 // is there so that a mistake in that reasoning ends in an error, not a hang.
 const maxYields = 110_000
 
+// maxRollOccurrences bounds the occurrences one FirstOnOrAfter search reads,
+// far below maxYields. Roll-forward makes that search for many tasks in one
+// request, and the search reads every occurrence from the due date on, so a
+// dense rule with a due date long past reads one occurrence a day for
+// decades. 20,000 is about 55 years of a daily rule; a task overdue longer
+// than that, by that many occurrences, stays where it is, as a task whose
+// rule has ended does. The densest valid rule reads 20,000 in a few
+// milliseconds. A rule that never occurs reads none, and its search is
+// bounded by the years it walks (shiftYears).
+const maxRollOccurrences = 20_000
+
+// errSearchLimit is searchUpTo's answer when it has read its limit of
+// occurrences without passing lower.
+var errSearchLimit = errors.New("rules: the occurrence search read its limit of occurrences")
+
 // isCivil reports whether t is a date as this package represents it.
 func isCivil(t time.Time) bool {
 	return t.Location() == time.UTC &&
@@ -114,6 +129,16 @@ func (p *parsedRule) firstAfter(anchor, lower time.Time) (time.Time, bool, error
 // The library panics on some rules ValidateRule refuses. In case another
 // slips through, a panic becomes an error.
 func search(opt rrule.ROption, anchor, lower, end time.Time) (next time.Time, ok bool, err error) {
+	next, ok, err = searchUpTo(opt, anchor, lower, end, maxYields)
+	if errors.Is(err, errSearchLimit) {
+		return time.Time{}, false, errors.New("rules: the occurrence search passed its bound")
+	}
+	return next, ok, err
+}
+
+// searchUpTo is search, reading at most limit occurrences; reading that
+// many without passing lower is errSearchLimit.
+func searchUpTo(opt rrule.ROption, anchor, lower, end time.Time, limit int) (next time.Time, ok bool, err error) {
 	if !lower.Before(end) {
 		return time.Time{}, false, nil
 	}
@@ -131,7 +156,7 @@ func search(opt rrule.ROption, anchor, lower, end time.Time) (next time.Time, ok
 	}
 	shiftedLower := lower.AddDate(shiftYears, 0, 0)
 	occurrence := r.Iterator()
-	for range maxYields {
+	for range limit {
 		v, more := occurrence()
 		if !more {
 			return time.Time{}, false, nil
@@ -141,7 +166,7 @@ func search(opt rrule.ROption, anchor, lower, end time.Time) (next time.Time, ok
 			return Date(y, m, d), true, nil
 		}
 	}
-	return time.Time{}, false, errors.New("rules: the occurrence search passed its bound")
+	return time.Time{}, false, errSearchLimit
 }
 
 // ruleForSearch parses a stored rule for one of the functions below.
@@ -215,7 +240,8 @@ func NextAfterCompletion(rule string, mode RepeatMode, due, today time.Time) (ne
 // When today is after due, it is the first occurrence of the rule anchored
 // at due that is on or after today, within the rule's UNTIL and the range of
 // dates; ok is false when there is none, and the task should be left as it
-// is.
+// is. ok is false too when the search reads maxRollOccurrences occurrences
+// without reaching today, so that no one search is long.
 //
 // When today is not after due, the task is not overdue and it returns due
 // unchanged, with ok true, without consulting the rule: even when due is
@@ -236,5 +262,9 @@ func FirstOnOrAfter(rule string, due, today time.Time) (next time.Time, ok bool,
 	if !today.After(due) {
 		return due, true, nil
 	}
-	return p.firstAfter(due, today.AddDate(0, 0, -1))
+	next, ok, err = searchUpTo(p.opt, due, today.AddDate(0, 0, -1), p.last, maxRollOccurrences)
+	if errors.Is(err, errSearchLimit) {
+		return time.Time{}, false, nil
+	}
+	return next, ok, err
 }

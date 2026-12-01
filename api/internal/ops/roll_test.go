@@ -196,12 +196,13 @@ func TestRollIsCapped(t *testing.T) {
 	e := newEnv(t)
 	project := e.personal(e.a)
 	today := e.today(e.a)
-	// 300 tasks whose rule has ended, due earliest, which roll-forward looks
-	// at first and cannot move, then 205 it can.
+	// 1,000 tasks whose rule has ended, due earliest, which no roll can
+	// move, then 205 it can. The ended ones must not keep the others from
+	// rolling.
 	_, err := e.tdb.Owner.Exec(e.ctx, `
 		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by, due_date, rrule, repeat_mode)
 		SELECT $1, 'ended', 'bump_next', $2, $3::date - 100, 'FREQ=DAILY;UNTIL=' || to_char($3::date - 90, 'YYYYMMDD'), 'schedule'
-		FROM generate_series(1, 300)`, project, e.a, today.String())
+		FROM generate_series(1, 1000)`, project, e.a, today.String())
 	require.NoError(t, err)
 	_, err = e.tdb.Owner.Exec(e.ctx, `
 		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by, due_date, rrule, repeat_mode)
@@ -215,5 +216,6 @@ func TestRollIsCapped(t *testing.T) {
 		assert.Equal(t, want, n)
 	}
 	assert.Equal(t, 205, e.ownerCount(`SELECT count(*) FROM gray.task_events`))
+	assert.Equal(t, 1000, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'ended' AND due_date = $1::date - 100`, today.String()))
 	assert.Equal(t, 0, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'live' AND due_date <> $1::date`, today.String()))
 }

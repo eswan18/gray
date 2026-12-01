@@ -134,3 +134,30 @@ func (o *Ops) filterRun() filterRunner {
 	}
 	return store.TaskIDsMatching
 }
+
+// filterLogEvery is how often, at most, a filter that failed for the
+// server's reasons is logged. Any user can make a filter fail, so without a
+// limit the log could be flooded.
+const filterLogEvery = time.Second
+
+// logGate lets a log line through at most once every filterLogEvery, and
+// counts the lines it held back since the last one let through. Its zero
+// value is ready to use.
+type logGate struct {
+	mu         sync.Mutex
+	last       time.Time
+	suppressed int
+}
+
+// allow reports whether a line may be logged at now, and if so how many
+// were held back before it.
+func (g *logGate) allow(now time.Time) (suppressed int, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.last.IsZero() && now.Sub(g.last) < filterLogEvery {
+		g.suppressed++
+		return 0, false
+	}
+	suppressed, g.suppressed, g.last = g.suppressed, 0, now
+	return suppressed, true
+}

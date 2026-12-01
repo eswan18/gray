@@ -398,7 +398,14 @@ type TaskFields struct {
 	RRule         *string
 	RepeatMode    *string
 	OverdueMode   string
+	// CompletedAt, when not nil, must not be before 1900-01-01T00:00:00Z
+	// (tasks_completed_at_range). Whether it is in the future depends on
+	// the clock, which this package does not read; the caller checks that.
+	CompletedAt *time.Time
 }
+
+// minCompletedAt is the earliest completed_at the database allows.
+var minCompletedAt = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // FieldErrors maps a field's name on the wire to what is wrong with it.
 type FieldErrors map[string][]string
@@ -456,6 +463,11 @@ func ValidateTaskFields(f TaskFields) FieldErrors {
 	// tasks_due_date_range, tasks_ready_date_range
 	checkDateField(errs, "due_date", f.DueDate)
 	checkDateField(errs, "ready_date", f.ReadyDate)
+
+	// tasks_completed_at_range
+	if f.CompletedAt != nil && f.CompletedAt.Before(minCompletedAt) {
+		errs.add("completed_at", "completed_at must not be before "+minCompletedAt.Format(time.RFC3339))
+	}
 
 	// tasks_due_time_needs_due_date
 	if f.HasDueTime && f.DueDate == nil {
