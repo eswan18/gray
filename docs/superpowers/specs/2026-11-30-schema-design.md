@@ -193,7 +193,21 @@ straight after, and the migration
 role must be able to `SET ROLE gray_views` (on Postgres 16+ the creator of a
 role gets `ADMIN` on it but not `SET`, so the migration grants it to itself).
 
-**Verify first, on a real Neon branch:** that `neondb_owner` can do this. If
+**Verified on Neon, 2026-12-01:** the arrangement above is the one in use;
+the fallback was not needed. On a throwaway Neon branch (Postgres 18.7),
+`neondb_owner` (not a superuser; `BYPASSRLS` and `CREATEROLE`) ran all five
+migrations, including creating the roles, granting itself `SET` on
+`gray_views` and handing both views over. `gray_app` could log in with a
+password set through SQL and was a member of `gray_filter` only; the schema
+safety check passed with no platform objects tripping it; `gray_views` owned
+exactly the two views; the filter role read `api.tasks` and was refused
+everything else; and one user could not see another's task through any of
+the three relations. The test is `api/internal/dbtest/neon_test.go`, behind
+the `neon` build tag. Note the version: that branch ran Postgres 18, while
+the local tests run Postgres 17.
+
+**Originally to verify, on a real Neon branch:** that `neondb_owner` can do
+this. If
 it cannot, the fallback is `security_invoker` views plus `SELECT` on the base
 tables for `gray_filter`, relying on the parser and RLS. The owner has
 **pre-approved** this fallback: RLS still limits a filter to the user's own
