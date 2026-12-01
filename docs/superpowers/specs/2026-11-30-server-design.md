@@ -399,6 +399,20 @@ disagree about the date.
   Rejected with a validation error: sub-daily frequencies, and `COUNT`
   (because the anchor moves on every completion, a count would restart; an
   end date does the same job).
+- Found while building: `WKST` (the week's first day) is also accepted and
+  honoured. A leading `RRULE:` is refused with a message saying to leave it
+  off. `UNTIL` must fall between 1900 and 2200, `INTERVAL` is at most 1,000,
+  a rule is at most 500 bytes, and a list may not repeat a value.
+- Three rule shapes are refused because the recurrence library computes
+  them differently from the iCalendar standard, and a wrong date is worse
+  than a refusal: `BYSETPOS` in a rule that is not monthly or yearly; a
+  monthly or yearly `BYDAY` that mixes plain and numbered weekdays ("every
+  Sunday and the last Friday" must be two tasks); and a numbered weekday
+  beyond the fifth. A test pins each of the library's deviations, so an
+  upgrade that fixes one is noticed and the refusal can be lifted. The
+  common rules are unaffected and tested: every weekday, the last Friday of
+  the month in either spelling, the first and third Monday, the last day of
+  the month, every two weeks.
 
 ### 8.2 Completing
 
