@@ -1,0 +1,241 @@
+// Package rules holds the date arithmetic of repeating tasks and the
+// validation of a task's fields (spec section 8). It is pure: no I/O, no
+// clock, and no other package of this module, so it can be tested
+// exhaustively without a database. "Today" is always a parameter.
+//
+// A date is a time.Time at 00:00:00 UTC; Date builds one. Every function
+// that takes a date refuses any other time.Time, including midnight in
+// another zone, so a caller holding a local time gets an error rather than
+// the day before or after.
+//
+// A repeat rule is an iCalendar RRULE value without DTSTART; the task's due
+// date is its anchor. It is parsed and expanded by
+// github.com/teambition/rrule-go, which follows RFC 5545: a monthly rule
+// anchored on the 31st skips the months without one, and a yearly rule on
+// 29 February recurs only in leap years.
+package rules
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	rrule "github.com/teambition/rrule-go"
+)
+
+// Date returns the date y-m-d as this package represents it: 00:00 UTC.
+// Like time.Date, it normalises a day outside the month.
+func Date(year int, month time.Month, day int) time.Time {
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+// The range of dates the database allows for a task (the tasks_due_date_range
+// and tasks_ready_date_range constraints). No function here takes or returns
+// a date outside it.
+var (
+	minDate = Date(1900, 1, 1)
+	maxDate = Date(2200, 12, 31)
+)
+
+// shiftYears is how far the search moves every date it hands the library:
+// nineteen whole 400-year cycles of the Gregorian calendar.
+//
+// The library looks for a rule's next occurrence until it finds one or
+// passes the year 9999, and checks UNTIL only against occurrences it finds.
+// So for a rule that can never occur, such as FREQ=MONTHLY;BYMONTH=2;
+// BYMONTHDAY=31, it walks every day or month up to 9999, which from today
+// takes tens of milliseconds and from 1900 more. Shifted, the last date
+// allowed, 2200-12-31, falls in 9800, and no search walks more than about
+// 500 years.
+//
+// The calendar repeats exactly every 400 years: 146,097 days, which is
+// 20,871 weeks. Weekdays, leap years and the lengths of months, which is
+// everything a rule can depend on, are the same after the shift, so the
+// occurrences are the same dates shifted. TestShiftIsExact checks this
+// against the library run without the shift.
+const shiftYears = 19 * 400
+
+// maxYields bounds the occurrences one search reads from the library. A
+// rule yields at most one occurrence a day, since sub-daily rules and times
+// of day are refused, and every occurrence the search reads lies within the
+// range of dates, which holds 109,938 days. The bound is never reached; it
+// is there so that a mistake in that reasoning ends in an error, not a hang.
+const maxYields = 110_000
+
+// isCivil reports whether t is a date as this package represents it.
+func isCivil(t time.Time) bool {
+	return t.Location() == time.UTC &&
+		t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 && t.Nanosecond() == 0
+}
+
+// inRange reports whether the date t lies within the range the database
+// allows.
+func inRange(t time.Time) bool {
+	return !t.Before(minDate) && !t.After(maxDate)
+}
+
+// civilDate checks that the parameter called name is a date within the
+// range and returns it.
+func civilDate(name string, t time.Time) (time.Time, error) {
+	if !isCivil(t) {
+		return time.Time{}, fmt.Errorf("rules: %s %s is not a date: it must be 00:00 UTC", name, t)
+	}
+	if !inRange(t) {
+		return time.Time{}, fmt.Errorf("rules: %s %s is outside %s to %s",
+			name, t.Format(time.DateOnly), minDate.Format(time.DateOnly), maxDate.Format(time.DateOnly))
+	}
+	return t, nil
+}
+
+// parsedRule is a rule that ValidateRule accepts, ready to search.
+type parsedRule struct {
+	// opt is the rule as the library parsed it. Each search sets its
+	// Dtstart and Until.
+	opt rrule.ROption
+	// until is the last date the rule's UNTIL allows, or zero if it has
+	// none. UNTIL is inclusive of its calendar date.
+	until time.Time
+	// hasBy is whether the rule has a BY* part, which pins it to calendar
+	// days.
+	hasBy bool
+}
+
+// end is the last date a search may return: the rule's UNTIL or the end of
+// the range, whichever is earlier.
+func (p *parsedRule) end() time.Time {
+	if !p.until.IsZero() && p.until.Before(maxDate) {
+		return p.until
+	}
+	return maxDate
+}
+
+// firstAfter returns the first occurrence of the rule anchored at anchor
+// that is strictly after lower, which must not be before anchor.
+func (p *parsedRule) firstAfter(anchor, lower time.Time) (time.Time, bool, error) {
+	return search(p.opt, anchor, lower, p.end())
+}
+
+// search returns the first occurrence, strictly after lower and not after
+// end, of the rule opt anchored at anchor. All three are dates, and lower
+// is not before anchor. ok is false when there is none.
+//
+// The library panics on some rules ValidateRule refuses. In case another
+// slips through, a panic becomes an error.
+func search(opt rrule.ROption, anchor, lower, end time.Time) (next time.Time, ok bool, err error) {
+	if !lower.Before(end) {
+		return time.Time{}, false, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			next, ok, err = time.Time{}, false, fmt.Errorf("rules: the recurrence library failed: %v", r)
+		}
+	}()
+
+	opt.Dtstart = anchor.AddDate(shiftYears, 0, 0)
+	opt.Until = end.AddDate(shiftYears, 0, 0)
+	r, err := rrule.NewRRule(opt)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("rules: %w", err)
+	}
+	shiftedLower := lower.AddDate(shiftYears, 0, 0)
+	occurrence := r.Iterator()
+	for range maxYields {
+		v, more := occurrence()
+		if !more {
+			return time.Time{}, false, nil
+		}
+		if v.After(shiftedLower) {
+			y, m, d := v.AddDate(-shiftYears, 0, 0).Date()
+			return Date(y, m, d), true, nil
+		}
+	}
+	return time.Time{}, false, errors.New("rules: the occurrence search passed its bound")
+}
+
+// ruleForSearch parses a stored rule for one of the functions below.
+func ruleForSearch(rule string) (*parsedRule, error) {
+	p, err := parseRule(rule)
+	if err != nil {
+		return nil, fmt.Errorf("rules: invalid repeat rule: %w", err)
+	}
+	return p, nil
+}
+
+// NextOnSchedule is the next occurrence strictly after due (used by skip).
+// ok is false when the rule has no further occurrence, which includes one
+// after 2200-12-31.
+func NextOnSchedule(rule string, due time.Time) (next time.Time, ok bool, err error) {
+	p, err := ruleForSearch(rule)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if due, err = civilDate("due", due); err != nil {
+		return time.Time{}, false, err
+	}
+	return p.firstAfter(due, due)
+}
+
+// NextAfterCompletion is the due date after completing the occurrence due on
+// due, per spec 8.2. ok is false when the rule has no further occurrence.
+//
+//   - RepeatSchedule: the next occurrence strictly after due, which may
+//     still be before today.
+//   - RepeatAfterToday: the first occurrence on due's schedule strictly
+//     after the later of today and due, so a task completed early still
+//     advances.
+//   - RepeatFromCompletion: for a rule with no BY* part, the first
+//     occurrence strictly after today of the rule anchored at today, which
+//     may be before due; a rule with a BY* part behaves as
+//     RepeatAfterToday.
+func NextAfterCompletion(rule string, mode RepeatMode, due, today time.Time) (next time.Time, ok bool, err error) {
+	p, err := ruleForSearch(rule)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if due, err = civilDate("due", due); err != nil {
+		return time.Time{}, false, err
+	}
+	if today, err = civilDate("today", today); err != nil {
+		return time.Time{}, false, err
+	}
+	later := due
+	if today.After(due) {
+		later = today
+	}
+	switch mode {
+	case RepeatSchedule:
+		return p.firstAfter(due, due)
+	case RepeatAfterToday:
+		return p.firstAfter(due, later)
+	case RepeatFromCompletion:
+		if p.hasBy {
+			return p.firstAfter(due, later)
+		}
+		return p.firstAfter(today, today)
+	default:
+		return time.Time{}, false, fmt.Errorf("rules: unknown repeat mode %q", mode)
+	}
+}
+
+// FirstOnOrAfter is the first occurrence on due's schedule that is on or
+// after today (used by roll-forward). ok is false when there is none.
+//
+// The due date counts as the schedule's first occurrence, as DTSTART does in
+// RFC 5545, so when today is not after due the result is due itself: a task
+// that is not overdue does not move.
+func FirstOnOrAfter(rule string, due, today time.Time) (next time.Time, ok bool, err error) {
+	p, err := ruleForSearch(rule)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if due, err = civilDate("due", due); err != nil {
+		return time.Time{}, false, err
+	}
+	if today, err = civilDate("today", today); err != nil {
+		return time.Time{}, false, err
+	}
+	if !today.After(due) {
+		return due, true, nil
+	}
+	return p.firstAfter(due, today.AddDate(0, 0, -1))
+}
