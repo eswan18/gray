@@ -364,6 +364,7 @@ func TestFunctionGrants(t *testing.T) {
 		"gray.create_project(text)":          {true, false, false, false},
 		"gray.check_iana_timezone()":         {false, false, false, false},
 		"gray.check_task_label_in_project()": {false, false, false, false},
+		"gray.check_task_label_count()":      {false, false, false, false},
 		"gray.set_updated_at()":              {false, false, false, false},
 	}
 	for fn, canExecute := range want {
