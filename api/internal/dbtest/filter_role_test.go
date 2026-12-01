@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,12 +15,23 @@ import (
 
 // asFilter runs fn as user in a gray_app transaction that has switched to
 // gray_filter, as the server runs a user's filter (spec 5.1). Like AsUser,
-// it commits when fn returns nil and returns fn's error otherwise.
+// it commits when fn returns nil and returns fn's error otherwise. A switch
+// that did not take fails the test, so fn never runs as gray_app.
 func asFilter(t *testing.T, db *testdb.DB, user uuid.UUID, fn func(pgx.Tx) error) error {
 	t.Helper()
 	return db.AsUser(t, user, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(context.Background(), `SET LOCAL ROLE gray_filter`); err != nil {
+		ctx := context.Background()
+		if _, err := tx.Exec(ctx, `SET LOCAL ROLE gray_filter`); err != nil {
 			return err
+		}
+		var role string
+		if err := tx.QueryRow(ctx, `SELECT current_user`).Scan(&role); err != nil {
+			return err
+		}
+		// assert, not require: callers run this from subtests with their
+		// parent's t, where FailNow must not be called.
+		if !assert.Equal(t, "gray_filter", role, "current_user after SET LOCAL ROLE gray_filter") {
+			return errors.New("asFilter: the switch to gray_filter did not take")
 		}
 		return fn(tx)
 	})
