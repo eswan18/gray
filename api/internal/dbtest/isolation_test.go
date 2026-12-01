@@ -170,7 +170,7 @@ func TestNobodySeesNothing(t *testing.T) {
 	}
 }
 
-// Review Focus 2: a setting that is not a uuid fails closed, without error.
+// A setting that is not a uuid fails closed, without error.
 func TestMalformedSettingIsNobody(t *testing.T) {
 	db := testdb.Fresh(t)
 	newAccount(t, db)
@@ -183,9 +183,9 @@ func TestMalformedSettingIsNobody(t *testing.T) {
 	}
 }
 
-// Review Focus 3: a task cannot be moved into a project its user is not a
-// member of. The task has no label, since a labelled task cannot change
-// project at all (spec 12).
+// A task cannot be moved into a project its user is not a member of. The
+// task has no label, since a labelled task cannot change project at all
+// (spec 12).
 func TestCannotMoveTaskIntoForeignProject(t *testing.T) {
 	db := testdb.Fresh(t)
 	ctx := context.Background()

@@ -26,8 +26,9 @@ go test -count=1 ./...
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
   superuser to create. The tests use a superuser only to create the test owner
-  role and the test databases; everything else, this test included, runs as
-  the test owner, which is not one.
+  role and the test databases. Migrations and seeding run as the test owner,
+  which is not a superuser and so cannot create a foreign data wrapper, and
+  the behaviour under test runs as `gray_app`, the role the server uses.
 
 ## Standing rules
 
@@ -70,9 +71,13 @@ go test -count=1 ./...
   `project_id` on `task_events` and `comments`; `task_id`, `label_id` and
   `project_id` on `task_labels`; and `project_id` on `labels`. The one
   `project_id` that is granted is `tasks.project_id`, because moving a task
-  to another project is an edit a user may make; the foreign keys'
-  `ON UPDATE CASCADE` then carries the new `project_id` to the task's
-  `task_events`, `task_labels` and `comments` rows.
+  to another project is an edit a user may make. The foreign keys'
+  `ON UPDATE CASCADE` carries the move to the task's `task_events` and
+  `comments` rows. A task with any `task_labels` row, even a soft-deleted
+  one, cannot move at all: the cascade would give that row a `project_id`
+  its label does not have, which the label's foreign key refuses. That stays
+  so until the constraint is replaced, as section 12 of the schema design
+  describes.
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
@@ -170,10 +175,15 @@ go test -count=1 ./...
   ROLE`, then revoke the `CREATE`. `CREATE OR REPLACE` keeps the existing
   grants, but it replaces the view's options with the ones the statement
   gives, so restate `WITH (security_barrier = true)` in it or the option is
-  silently dropped. Nothing would catch that, because the safety check does
-  not look at `security_barrier`. `gray_views` also needs `SELECT` on any
-  table a view reads that it cannot read yet. The tests migrate as a
-  non-superuser, so they catch a missing grant or role step.
+  dropped. The safety check does not look at `security_barrier`;
+  `TestViewOptions` in `api/internal/dbtest/view_test.go` does. It asserts
+  that `api.tasks` and `gray.tasks_computed` are the only views and that each
+  has exactly the option `security_barrier=true`, so it fails on a dropped
+  option, and a new view must be added to it. `gray_views` also needs
+  `SELECT` on any table a view reads that it cannot read yet. The tests
+  migrate as a non-superuser, so a missing grant or role step fails them,
+  and so does a view that loses `security_barrier` or is left with the wrong
+  owner.
 - **The time zone rule lives in the `check_iana_timezone` trigger on
   `gray.users`,** which accepts only `UTC` and `Area/Location` names and
   fires on every insert and on every update of `timezone`. `gray.ensure_user`
@@ -202,11 +212,16 @@ rule. The server, once built, will run it at start-up as `gray_app` and
 refuse to start on failure. Today it runs in the tests, so a schema change
 that breaks a rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
 
-- `role:` The connected role is not a superuser, has no `BYPASSRLS`, owns no
-  relation, and is a member, directly or through other roles, of no role but
-  `gray_filter`. `gray_views` and `gray_filter` exist, are not superusers,
-  have no `BYPASSRLS`, cannot log in, and are members of no role.
-  `gray_views` owns nothing but views in `gray` and `api`.
+- `role:` The connected role is not a superuser, has none of `BYPASSRLS`,
+  `REPLICATION`, `CREATEROLE` and `CREATEDB`, owns no relation, and is a
+  member, directly or through other roles, of no role but `gray_filter`.
+  `gray_views` and `gray_filter` exist, are not superusers, have none of
+  those four attributes, cannot log in, and are members of no role.
+  `gray_views` owns nothing but views in `gray` and `api`. Each role with
+  faults gets one problem that lists them all. The tests cannot give a role
+  `REPLICATION` or `CREATEDB`, because only a role that has the attribute
+  may grant it and the test owner has neither, so those two are covered by
+  `api/internal/schemacheck/roles_test.go` instead.
 - `rls:` Every table and partitioned table in `gray` has row-level security
   enabled and forced and at least one policy. Any table in `api` is a
   problem, and so is any foreign table in `gray` or `api`, because

@@ -98,6 +98,7 @@ func TestCheckAsOwnerFails(t *testing.T) {
 	err := schemacheck.Check(context.Background(), db.Owner, migrate.LatestVersion())
 	problem := requireOneProblem(t, err, "role:", owner)
 	assert.Contains(t, problem, "BYPASSRLS")
+	assert.Contains(t, problem, "CREATEROLE")
 	assert.Contains(t, problem, "owns")
 	assert.Contains(t, problem, "gray_views")
 }
@@ -197,15 +198,22 @@ func TestCheckViewsRoleOwnsViewElsewhere(t *testing.T) {
 	requireOneProblem(t, check(db), "role:", "gray_views", "view public.views_owned")
 }
 
+// REPLICATION and CREATEDB are missing here: the test owner, like Neon's
+// neondb_owner, has neither, and Postgres lets only a role that has one of
+// them give it to another. TestRoleAttributeProblems, in roles_test.go,
+// covers them.
 func TestCheckRoleAttributes(t *testing.T) {
 	for _, c := range []struct {
 		role, do, undo, want string
 	}{
 		{"gray_filter", "LOGIN", "NOLOGIN", "can log in"},
 		{"gray_filter", "BYPASSRLS", "NOBYPASSRLS", "BYPASSRLS"},
+		{"gray_filter", "CREATEROLE", "NOCREATEROLE", "CREATEROLE"},
 		{"gray_views", "LOGIN", "NOLOGIN", "can log in"},
 		{"gray_views", "BYPASSRLS", "NOBYPASSRLS", "BYPASSRLS"},
+		{"gray_views", "CREATEROLE", "NOCREATEROLE", "CREATEROLE"},
 		{"gray_app", "BYPASSRLS", "NOBYPASSRLS", "BYPASSRLS"},
+		{"gray_app", "CREATEROLE", "NOCREATEROLE", "CREATEROLE"},
 	} {
 		t.Run(c.role+" "+c.do, func(t *testing.T) {
 			db := testdb.Fresh(t)
@@ -213,6 +221,20 @@ func TestCheckRoleAttributes(t *testing.T) {
 				fmt.Sprintf(`ALTER ROLE %s %s`, c.role, c.do),
 				fmt.Sprintf(`ALTER ROLE %s %s`, c.role, c.undo))
 			requireOneProblem(t, check(db), "role:", c.role, c.want)
+		})
+	}
+}
+
+// A role with several attributes it must not have is one problem that lists
+// them all.
+func TestCheckRoleAttributesCombined(t *testing.T) {
+	for _, role := range []string{"gray_app", "gray_filter"} {
+		t.Run(role, func(t *testing.T) {
+			db := testdb.Fresh(t)
+			alterRoles(t, db,
+				fmt.Sprintf(`ALTER ROLE %s BYPASSRLS CREATEROLE`, role),
+				fmt.Sprintf(`ALTER ROLE %s NOBYPASSRLS NOCREATEROLE`, role))
+			requireOneProblem(t, check(db), "role:", role, "BYPASSRLS", "CREATEROLE")
 		})
 	}
 }

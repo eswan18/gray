@@ -1,4 +1,5 @@
--- Access hardening (spec 5.3), from the review of 0003:
+-- Access hardening (spec 5.3). This migration tightens three of the access
+-- rules 0003 set up:
 --
 -- 1. gray_app updates only the columns a user may edit. Identity and
 --    provenance columns are never updatable, so one mass-assignment bug in
@@ -14,9 +15,13 @@
 --
 -- Never updatable: id, created_at, updated_at (the trigger sets it),
 -- created_by, author_id, actor_id, idp_user_id, personal_project_id, and the
--- children's task_id, label_id and project_id. Moving a task still moves its
--- children: the foreign keys' ON UPDATE CASCADE runs with the child table
--- owner's rights. Revoking the table-wide UPDATE first leaves only the
+-- children's task_id, label_id and project_id. tasks.project_id stays
+-- updatable, and the foreign keys' ON UPDATE CASCADE, which runs with the
+-- child table owner's rights, carries a task's move to its task_events and
+-- comments rows. A task with any task_labels row, even a soft-deleted one,
+-- cannot move at all, and will not until task_labels' foreign key to labels
+-- is replaced: the cascade would give that row a project_id its label does
+-- not have (see 0002). Revoking the table-wide UPDATE first leaves only the
 -- column grants that follow.
 REVOKE UPDATE ON gray.users, gray.projects, gray.tasks, gray.labels,
     gray.task_labels, gray.comments FROM gray_app;

@@ -65,9 +65,9 @@ superuser would hide ownership and grant mistakes.
   `GRAY_REQUIRE_DOCKER=1` to make them fail instead; CI does.
 - `TestCheckForeignTable` always skips: creating a foreign table needs a
   foreign data wrapper, which only a superuser can create. The tests use a
-  superuser only to create the owner role and the test databases, and run
-  everything else, this test included, as the owner, which cannot create
-  one.
+  superuser only to create the owner role and the test databases. Migrations
+  and seeding run as the owner, which cannot create a foreign data wrapper,
+  and the behaviour under test runs as `gray_app`, the role the server uses.
 
 ## Applying migrations
 
@@ -87,8 +87,55 @@ DATABASE_URL='postgres://<owner-role>:<password>@<host>/<database>' go run ./cmd
   started together apply each migration once. It exits 0 only when the
   database ends at the newest migration in the binary and is not marked
   dirty, and 1 on any error.
+- The command gives up after 10 minutes, and stops at once on SIGINT or
+  SIGTERM, exiting 1 in either case. What it logs then does not include the
+  connection string.
 - Keep the connection string out of the repository. Files named `.env*` are
   ignored by git.
+
+### When a migration fails
+
+The runner, golang-migrate, records each migration as started before it
+runs it: it sets the version in `public.schema_migrations` to that
+migration's version, marked dirty, and clears the mark only when the
+migration has finished. A version is the number at the start of a
+migration's file name, so `0004_access_hardening.up.sql` is version 4.
+
+So when a migration fails, the database is left recorded at the failing
+version and marked dirty. `gray-server migrate` exits 1 and logs Postgres's
+error together with the text of the failing migration. Every later run
+refuses to go on: it exits 1 and logs, for version 4,
+`Dirty database version 4. Fix and force version.` The schema safety check
+reports the same state as a `migration:` problem.
+
+There are no down migrations, so recovery is by hand:
+
+1. Find and fix the cause of the failure.
+2. Repair whatever the failed migration left half-done. The runner sends
+   each migration file to Postgres as one batch of statements, which
+   Postgres runs as a single transaction, so a migration that failed on one
+   of its statements normally left none of its changes behind. If the
+   command was stopped instead, by its time limit, a signal or the platform,
+   the migration may have committed just before the stop. Check which of its
+   changes exist. The database must end either exactly as the previous
+   migration left it or exactly as the failed migration would have; undo or
+   complete by hand anything in between.
+3. As the database owner, record the last migration that is fully applied,
+   and clear the mark. For example, if migration 4 left nothing behind:
+
+   ```sql
+   UPDATE public.schema_migrations SET version = 3, dirty = false;
+   ```
+
+   If migration 4 was in fact fully applied, set `version = 4` instead. If
+   no migration is fully applied, because the first one failed, delete the
+   row: `DELETE FROM public.schema_migrations;`.
+4. Run `gray-server migrate` again. It applies every migration after the
+   recorded version.
+
+The message's advice to "force" a version refers to the `force` command of
+golang-migrate's own command-line tool, which this project does not ship;
+the `UPDATE` in step 3 does the same thing.
 
 ## The one manual step
 

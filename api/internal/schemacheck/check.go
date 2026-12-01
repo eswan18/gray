@@ -79,25 +79,76 @@ var allowedDefiners = []string{
 // pinnedSearchPath is the search_path every SECURITY DEFINER function sets.
 var pinnedSearchPath = []string{"gray", "pg_temp"}
 
+// roleAttributes are the pg_roles attributes that none of the roles the role
+// rule looks at may have. SUPERUSER and BYPASSRLS skip row-level security.
+// REPLICATION lets a role read every table's changes through logical
+// decoding, which row-level security does not cover. CREATEROLE and CREATEDB
+// let it make roles and databases, which the server and the filters never
+// need. The fields are matched to the query's columns by name, so each
+// attribute is read from the column of the same name.
+type roleAttributes struct {
+	Super       bool `db:"rolsuper"`
+	BypassRLS   bool `db:"rolbypassrls"`
+	Replication bool `db:"rolreplication"`
+	CreateRole  bool `db:"rolcreaterole"`
+	CreateDB    bool `db:"rolcreatedb"`
+}
+
+// faults describes each attribute a has, in a fixed order.
+func (a roleAttributes) faults() []string {
+	var faults []string
+	for _, f := range []struct {
+		has  bool
+		text string
+	}{
+		{a.Super, "is a superuser"},
+		{a.BypassRLS, "has BYPASSRLS"},
+		{a.Replication, "has REPLICATION"},
+		{a.CreateRole, "has CREATEROLE"},
+		{a.CreateDB, "has CREATEDB"},
+	} {
+		if f.has {
+			faults = append(faults, f.text)
+		}
+	}
+	return faults
+}
+
+// connectedRole is the pg_roles row of the role the check runs as, with the
+// relations it owns and the roles it is a member of, other than gray_filter.
+type connectedRole struct {
+	Name string `db:"rolname"`
+	roleAttributes
+	Owned    []string `db:"owned"`
+	MemberOf []string `db:"member_of"`
+}
+
+// weakRole is the pg_roles row of gray_views or gray_filter, with the roles
+// it is a member of. Exists is false, and every attribute false, when the
+// role is missing.
+type weakRole struct {
+	Name   string `db:"name"`
+	Exists bool   `db:"role_exists"`
+	roleAttributes
+	CanLogin bool     `db:"rolcanlogin"`
+	MemberOf []string `db:"member_of"`
+}
+
 // checkRoles reports, in one problem per role:
-//   - the connected role when it is a superuser, has BYPASSRLS, owns any
+//   - the connected role when it has any of roleAttributes, owns any
 //     relation, or is a member, directly or through other roles, of any role
 //     but itself and gray_filter. A role it is a member of is one it could
 //     SET ROLE to, escaping row-level security or becoming the views' owner;
-//   - gray_views and gray_filter when either is missing, is a superuser, has
-//     BYPASSRLS, can log in or is a member of any role, and gray_views when
-//     it owns anything but views in gray and api.
+//   - gray_views and gray_filter when either is missing, has any of
+//     roleAttributes, can log in or is a member of any role, and gray_views
+//     when it owns anything but views in gray and api.
 //
 // Other roles' membership of gray_views is not a problem: the migration owner
 // must be able to SET ROLE gray_views to hand it the views.
 func checkRoles(ctx context.Context, q Querier) ([]string, error) {
-	type connectedRole struct {
-		Name             string
-		Super, BypassRLS bool
-		Owned, MemberOf  []string
-	}
-	connected, err := collect(ctx, q, pgx.RowToStructByPos[connectedRole], `
-		SELECT r.rolname, r.rolsuper, r.rolbypassrls,
+	connected, err := collect(ctx, q, pgx.RowToStructByName[connectedRole], `
+		SELECT r.rolname, r.rolsuper, r.rolbypassrls, r.rolreplication,
+		       r.rolcreaterole, r.rolcreatedb,
 		       coalesce((
 		           SELECT pg_catalog.array_agg(
 		                      pg_catalog.format('%I.%I', n.nspname, c.relname)
@@ -105,14 +156,14 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 		           FROM pg_catalog.pg_class c
 		           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		           WHERE c.relowner = r.oid
-		       ), '{}'),
+		       ), '{}') AS owned,
 		       coalesce((
 		           SELECT pg_catalog.array_agg(m.rolname::pg_catalog.text ORDER BY m.rolname)
 		           FROM pg_catalog.pg_roles m
 		           WHERE m.oid <> r.oid
 		             AND m.rolname <> $1
 		             AND pg_catalog.pg_has_role(r.oid, m.oid, 'MEMBER')
-		       ), '{}')
+		       ), '{}') AS member_of
 		FROM pg_catalog.pg_roles r
 		WHERE r.rolname = CURRENT_USER`, filterRole)
 	if err != nil {
@@ -121,47 +172,9 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 	if len(connected) != 1 {
 		return nil, fmt.Errorf("found %d pg_roles rows for the connected role, want 1", len(connected))
 	}
+	problems := connectedRoleProblems(connected[0])
 
-	var problems []string
-	me := connected[0]
-	var issues []string
-	if me.Super {
-		issues = append(issues, "is a superuser")
-	}
-	if me.BypassRLS {
-		issues = append(issues, "has BYPASSRLS")
-	}
-	if len(me.Owned) > 0 {
-		issues = append(issues, "owns relations: "+sample(me.Owned, 3))
-	}
-	if len(me.MemberOf) > 0 {
-		issues = append(issues, fmt.Sprintf("is a member of %s (it may be a member of %s only)",
-			strings.Join(me.MemberOf, ", "), filterRole))
-	}
-	if len(issues) > 0 {
-		problems = append(problems, fmt.Sprintf("role: %s (the connected role) %s",
-			me.Name, strings.Join(issues, "; ")))
-	}
-
-	type weakRole struct {
-		Name                       string
-		Exists                     bool
-		Super, BypassRLS, CanLogin bool
-		MemberOf                   []string
-	}
-	weak, err := collect(ctx, q, pgx.RowToStructByPos[weakRole], `
-		SELECT w.name, r.oid IS NOT NULL,
-		       coalesce(r.rolsuper, false), coalesce(r.rolbypassrls, false),
-		       coalesce(r.rolcanlogin, false),
-		       coalesce((
-		           SELECT pg_catalog.array_agg(m.rolname::pg_catalog.text ORDER BY m.rolname)
-		           FROM pg_catalog.pg_roles m
-		           WHERE m.oid <> r.oid
-		             AND pg_catalog.pg_has_role(r.oid, m.oid, 'MEMBER')
-		       ), '{}')
-		FROM (VALUES ($1::pg_catalog.text), ($2::pg_catalog.text)) AS w (name)
-		LEFT JOIN pg_catalog.pg_roles r ON r.rolname = w.name
-		ORDER BY w.name`, filterRole, viewsRole)
+	weak, err := readWeakRoles(ctx, q, []string{filterRole, viewsRole})
 	if err != nil {
 		return nil, err
 	}
@@ -195,32 +208,72 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 	}
 
 	for _, r := range weak {
-		if !r.Exists {
-			problems = append(problems, fmt.Sprintf("role: %s does not exist", r.Name))
-			continue
-		}
-		var issues []string
-		if r.Super {
-			issues = append(issues, "is a superuser")
-		}
-		if r.BypassRLS {
-			issues = append(issues, "has BYPASSRLS")
-		}
-		if r.CanLogin {
-			issues = append(issues, "can log in")
-		}
-		if len(r.MemberOf) > 0 {
-			issues = append(issues, fmt.Sprintf("is a member of %s (it may be a member of no role)",
-				strings.Join(r.MemberOf, ", ")))
-		}
-		if r.Name == viewsRole && len(viewsOwns) > 0 {
-			issues = append(issues, "owns more than views in gray and api: "+strings.Join(viewsOwns, ", "))
-		}
-		if len(issues) > 0 {
-			problems = append(problems, fmt.Sprintf("role: %s %s", r.Name, strings.Join(issues, "; ")))
-		}
+		problems = append(problems, weakRoleProblems(r, viewsOwns)...)
 	}
 	return problems, nil
+}
+
+// readWeakRoles reads the pg_roles rows of the roles named, in name order,
+// with a row whose Exists is false for each one that is missing.
+func readWeakRoles(ctx context.Context, q Querier, names []string) ([]weakRole, error) {
+	return collect(ctx, q, pgx.RowToStructByName[weakRole], `
+		SELECT w.name, r.oid IS NOT NULL AS role_exists,
+		       coalesce(r.rolsuper, false) AS rolsuper,
+		       coalesce(r.rolbypassrls, false) AS rolbypassrls,
+		       coalesce(r.rolreplication, false) AS rolreplication,
+		       coalesce(r.rolcreaterole, false) AS rolcreaterole,
+		       coalesce(r.rolcreatedb, false) AS rolcreatedb,
+		       coalesce(r.rolcanlogin, false) AS rolcanlogin,
+		       coalesce((
+		           SELECT pg_catalog.array_agg(m.rolname::pg_catalog.text ORDER BY m.rolname)
+		           FROM pg_catalog.pg_roles m
+		           WHERE m.oid <> r.oid
+		             AND pg_catalog.pg_has_role(r.oid, m.oid, 'MEMBER')
+		       ), '{}') AS member_of
+		FROM pg_catalog.unnest($1::pg_catalog.text[]) AS w (name)
+		LEFT JOIN pg_catalog.pg_roles r ON r.rolname = w.name
+		ORDER BY w.name`, names)
+}
+
+// connectedRoleProblems returns one problem listing every fault of the
+// connected role me, or none.
+func connectedRoleProblems(me connectedRole) []string {
+	issues := me.faults()
+	if len(me.Owned) > 0 {
+		issues = append(issues, "owns relations: "+sample(me.Owned, 3))
+	}
+	if len(me.MemberOf) > 0 {
+		issues = append(issues, fmt.Sprintf("is a member of %s (it may be a member of %s only)",
+			strings.Join(me.MemberOf, ", "), filterRole))
+	}
+	if len(issues) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("role: %s (the connected role) %s", me.Name, strings.Join(issues, "; "))}
+}
+
+// weakRoleProblems returns one problem listing every fault of r, which is
+// gray_views or gray_filter, or none. viewsOwns lists what gray_views owns
+// beyond views in gray and api.
+func weakRoleProblems(r weakRole, viewsOwns []string) []string {
+	if !r.Exists {
+		return []string{fmt.Sprintf("role: %s does not exist", r.Name)}
+	}
+	issues := r.faults()
+	if r.CanLogin {
+		issues = append(issues, "can log in")
+	}
+	if len(r.MemberOf) > 0 {
+		issues = append(issues, fmt.Sprintf("is a member of %s (it may be a member of no role)",
+			strings.Join(r.MemberOf, ", ")))
+	}
+	if r.Name == viewsRole && len(viewsOwns) > 0 {
+		issues = append(issues, "owns more than views in gray and api: "+strings.Join(viewsOwns, ", "))
+	}
+	if len(issues) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("role: %s %s", r.Name, strings.Join(issues, "; "))}
 }
 
 // checkRLS reports, in one problem per table:

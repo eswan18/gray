@@ -30,7 +30,8 @@ import (
 // ctx bounds connecting and the privilege check; golang-migrate itself takes
 // no context.
 //
-// Errors never contain databaseURL.
+// Errors never contain the password or the full connection string. They may
+// name the host, the role and the database, as pgx's connection errors do.
 func Up(ctx context.Context, databaseURL string) (err error) {
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {

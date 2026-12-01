@@ -52,7 +52,7 @@ func TestConstraints(t *testing.T) {
 		{"repeating without repeat mode", repeating(cols{"repeat_mode": nil}), "tasks_repeating_needs_repeat_mode"},
 		{"repeating with ready date", repeating(cols{"ready_date": "2026-12-01"}), "tasks_ready_date_one_off_only"},
 		{"unknown overdue mode", cols{"overdue_mode": "later"}, "tasks_overdue_mode_check"},
-		// Value lists and ranges the brief's table leaves untested.
+		// The value list of repeat_mode and the range of ready_lead_days.
 		{"unknown repeat mode", repeating(cols{"repeat_mode": "weekly"}), "tasks_repeat_mode_check"},
 		{"negative lead days", repeating(cols{"ready_lead_days": -1}), "tasks_ready_lead_days_check"},
 	}
@@ -103,8 +103,9 @@ func TestConstraints(t *testing.T) {
 		})
 	}
 
-	// Review Focus 1: an unknown zone makes the check expression raise, so
-	// the error is not a check violation.
+	// An unknown zone is refused by the check_iana_timezone trigger, which
+	// fires before the table's CHECK and raises invalid_parameter_value, not a
+	// check violation.
 	t.Run("invalid timezone", func(t *testing.T) {
 		_, err := insertUserWithTimezone(ctx, db, "Mars/Phobos")
 		requirePgError(t, err, invalidParameterValue, "")
@@ -115,8 +116,9 @@ func TestConstraints(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Review Focus 5: a task_labels row cannot name a project that matches
-	// both its task and its label.
+	// A label can be attached only to a task in the label's own project: a
+	// task_labels row cannot name a project that matches both its task and
+	// its label.
 	t.Run("label from another project", func(t *testing.T) {
 		a, b := insertProject(t, db, user), insertProject(t, db, user)
 		task := mustInsertTask(t, db, a)
@@ -138,7 +140,8 @@ func TestConstraints(t *testing.T) {
 		requirePgError(t, err, uniqueViolation, "labels_project_id_name_live_key")
 	})
 
-	// Review Focus 5: only live labels hold their name.
+	// Only live labels hold their name: once a label is soft-deleted, a new
+	// label in the same project may take it.
 	t.Run("label name reuse", func(t *testing.T) {
 		p := insertProject(t, db, user)
 		label := insertLabel(t, db, p, "errands")
@@ -150,8 +153,8 @@ func TestConstraints(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Review Focus 3: the composite foreign keys carry a task's move to its
-	// children.
+	// The composite foreign keys carry a task's move to its comments and
+	// events. A task with a label cannot move; the next test shows it.
 	t.Run("task moves project", func(t *testing.T) {
 		a, b := insertProject(t, db, user), insertProject(t, db, user)
 		task := mustInsertTask(t, db, a)
