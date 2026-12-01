@@ -99,21 +99,21 @@ func TestAnOffListSessionIsNotRefreshed(t *testing.T) {
 	e := newEnv(t, withAllowed(invited))
 
 	g := e.expiring(stranger, 30*time.Second)
-	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	assertNotInvited(t, res)
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
 
 	// An invited user's session is refreshed as before.
 	g = e.expiring(invited, 30*time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	require.NotNil(t, res.caller)
 	assert.Equal(t, 1, e.idp.RefreshCalls())
 
 	// With no readable token there is nothing to read early: the refresh
 	// goes ahead, and the verified check refuses.
 	g = e.expiring(stranger, 30*time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, e.refreshCookie(g.Refresh)))
 	assertNotInvited(t, res)
 	assert.Equal(t, 2, e.idp.RefreshCalls())
 
@@ -121,7 +121,7 @@ func TestAnOffListSessionIsNotRefreshed(t *testing.T) {
 	// token refreshed, and nothing more: the new token is the stranger's.
 	forged := e.idp.Token(idptest.TokenOptions{Sub: invited, Alg: "none", Exp: e.clock.Now().Add(30 * time.Second)})
 	g = e.expiring(stranger, 30*time.Second)
-	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(forged), refreshCookie(g.Refresh)))
+	res = e.serve(sessionRequest(http.MethodGet, tokenCookie(forged), e.refreshCookie(g.Refresh)))
 	assertNotInvited(t, res)
 	assert.Nil(t, res.caller)
 	_, found := e.userRow(stranger)

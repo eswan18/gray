@@ -206,7 +206,7 @@ func TestBearerRequestsIgnoreCookies(t *testing.T) {
 	g := e.idp.Grant(idptest.GrantOptions{AccessExp: e.clock.Now().Add(10 * time.Second)})
 	req = bearerRequest(http.MethodGet, e.idp.BearerToken(bearerSub, "gray:read"))
 	req.AddCookie(tokenCookie(g.Access))
-	req.AddCookie(refreshCookie(g.Refresh))
+	req.AddCookie(e.refreshCookie(g.Refresh))
 	res = e.serve(req)
 	require.NotNil(t, res.caller)
 	assert.Equal(t, 0, e.idp.RefreshCalls())

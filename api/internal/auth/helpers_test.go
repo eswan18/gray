@@ -160,8 +160,21 @@ func tokenCookie(token string) *http.Cookie {
 	return &http.Cookie{Name: cookieToken, Value: token}
 }
 
-func refreshCookie(token string) *http.Cookie {
-	return &http.Cookie{Name: cookieRefreshToken, Value: token}
+// refreshCookie is the refresh_token cookie this server would set for
+// token: sealed with its code.
+func (e *testEnv) refreshCookie(token string) *http.Cookie {
+	e.t.Helper()
+	sealed, ok := e.auth.sealRefresh(token)
+	require.True(e.t, ok, "no refresh cookie key")
+	return &http.Cookie{Name: cookieRefreshToken, Value: sealed}
+}
+
+// unseal returns the refresh token inside a refresh_token cookie's value.
+func (e *testEnv) unseal(value string) string {
+	e.t.Helper()
+	token, ok := e.auth.openRefresh(value)
+	require.True(e.t, ok, "not a refresh cookie this server set")
+	return token
 }
 
 // userRow reads the gray.users row for an identity sub, as the owner, which

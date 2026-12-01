@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,7 +106,8 @@ func TestLoginRedirectsToIdentity(t *testing.T) {
 	verifier := responseCookie(rec, cookieVerifier)
 	ret := responseCookie(rec, cookieReturnURL)
 	tz := responseCookie(rec, cookieTimezone)
-	for _, c := range []*http.Cookie{state, verifier, ret, tz} {
+	signature := responseCookie(rec, cookieSignInMAC)
+	for _, c := range []*http.Cookie{state, verifier, ret, tz, signature} {
 		require.NotNil(t, c)
 		assert.Equal(t, oauthCookieMaxAge, c.MaxAge, c.Name)
 		assert.True(t, c.HttpOnly)
@@ -218,7 +221,7 @@ func TestSignIn(t *testing.T) {
 			}
 			assert.Equal(t, 3600, tok.MaxAge)
 			assert.Equal(t, 30*24*60*60, ref.MaxAge)
-			for _, name := range []string{cookieState, cookieVerifier, cookieReturnURL, cookieTimezone, cookieBackoff} {
+			for _, name := range []string{cookieState, cookieVerifier, cookieReturnURL, cookieTimezone, cookieSignInMAC, cookieBackoff} {
 				c := responseCookie(rec, name)
 				require.NotNil(t, c, name)
 				assert.Equal(t, -1, c.MaxAge, "%s is cleared", name)
@@ -244,7 +247,10 @@ func TestSignIn(t *testing.T) {
 			assert.Equal(t, 0, e.idp.UserinfoCalls())
 
 			// The session works.
-			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(tok.Value), refreshCookie(ref.Value)))
+			// The refresh cookie carries its code, and round-trips.
+			assert.True(t, strings.HasPrefix(ref.Value, e.unseal(ref.Value)+"."))
+			res := e.serve(sessionRequest(http.MethodGet, tokenCookie(tok.Value),
+				&http.Cookie{Name: cookieRefreshToken, Value: ref.Value}))
 			require.NotNil(t, res.caller)
 			assert.Equal(t, u.id, res.caller.UserID)
 		})
@@ -380,16 +386,6 @@ func TestACodeIsExchangedOnce(t *testing.T) {
 	assertNoSessionCookies(t, rec)
 }
 
-func TestCallbackChecksTheReturnPathAgain(t *testing.T) {
-	e := newEnv(t)
-	rec := e.callback(t, e.login(url.Values{"returnUrl": {"/tasks"}}), func(r *http.Request) {
-		dropCookie(r, cookieReturnURL)
-		r.AddCookie(&http.Cookie{Name: cookieReturnURL, Value: url.PathEscape("//evil.example/")})
-	})
-	assertRedirect(t, rec, "/")
-	assert.NotNil(t, responseCookie(rec, cookieToken))
-}
-
 func TestCallbackFallsBackToUTC(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()
@@ -399,4 +395,150 @@ func TestCallbackFallsBackToUTC(t *testing.T) {
 	u, found := e.userRow(sub)
 	require.True(t, found)
 	assert.Equal(t, "UTC", u.timezone)
+}
+
+// /oauth/login makes no call to identity or the database, however often it
+// is called.
+func TestLoginMakesNoCall(t *testing.T) {
+	e := newEnvNoDB(t)
+	for range 200 {
+		rec := e.login(url.Values{"returnUrl": {"/x"}, "tz": {"UTC"}})
+		require.Equal(t, http.StatusTemporaryRedirect, rec.Code)
+		require.NotNil(t, responseCookie(rec, cookieSignInMAC))
+	}
+	assert.Zero(t, e.idp.KeysCalls()+e.idp.TokenCalls()+e.idp.AuthorizeCalls()+e.idp.UserinfoCalls())
+}
+
+func setCookie(r *http.Request, name, value string) {
+	dropCookie(r, name)
+	r.AddCookie(&http.Cookie{Name: name, Value: value})
+}
+
+// The callback refuses, before anything else and without a call, sign-in
+// cookies that /oauth/login did not set as they are, or that have expired.
+func TestCallbackRefusesSignInCookiesItDidNotSet(t *testing.T) {
+	other := func(e *testEnv) *Auth {
+		c := e.cfg
+		c.IDPClientSecret = "another-secret"
+		a := New(c, e.pool, nil)
+		a.nowFn = e.clock.Now
+		return a
+	}
+	cases := map[string]func(e *testEnv, r *http.Request){
+		"no oauth_mac cookie":   func(_ *testEnv, r *http.Request) { dropCookie(r, cookieSignInMAC) },
+		"a changed return path": func(_ *testEnv, r *http.Request) { setCookie(r, cookieReturnURL, url.PathEscape("/elsewhere")) },
+		"a return path to elsewhere": func(_ *testEnv, r *http.Request) {
+			setCookie(r, cookieReturnURL, url.PathEscape("//evil.example/"))
+		},
+		"a changed time zone": func(_ *testEnv, r *http.Request) { setCookie(r, cookieTimezone, "Asia/Tokyo") },
+		"a removed time zone": func(_ *testEnv, r *http.Request) { dropCookie(r, cookieTimezone) },
+		"a changed verifier":  func(_ *testEnv, r *http.Request) { setCookie(r, cookieVerifier, strings.Repeat("v", 86)) },
+		"the attacker's own state, in cookie and query": func(_ *testEnv, r *http.Request) {
+			setCookie(r, cookieState, "attacker-state")
+			q := r.URL.Query()
+			q.Set("state", "attacker-state")
+			r.URL.RawQuery = q.Encode()
+		},
+		"a changed expiry": func(_ *testEnv, r *http.Request) {
+			c, _ := r.Cookie(cookieSignInMAC)
+			_, code, _ := strings.Cut(c.Value, ".")
+			setCookie(r, cookieSignInMAC, "99999999999."+code)
+		},
+		"signed with another secret": func(e *testEnv, r *http.Request) {
+			a := other(e)
+			s := signIn{state: cookieOf(r, cookieState), verifier: cookieOf(r, cookieVerifier),
+				returnPath: cookieOf(r, cookieReturnURL), timezone: cookieOf(r, cookieTimezone)}
+			setCookie(r, cookieSignInMAC, a.signInCode(s, e.clock.Now().Add(time.Minute)))
+		},
+		"expired": func(e *testEnv, _ *http.Request) { e.clock.Advance(oauthCookieMaxAge * time.Second) },
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			login := e.login(url.Values{"returnUrl": {"/tasks"}, "tz": {"Europe/Paris"}})
+			rec := e.callback(t, login, func(r *http.Request) { edit(e, r) })
+			assertRedirect(t, rec, "/?error=sign_in_failed")
+			assertNoSessionCookies(t, rec)
+			assert.Equal(t, 0, e.idp.TokenCalls(), "refused without a call")
+			assert.Equal(t, 0, e.userCount())
+		})
+	}
+}
+
+func cookieOf(r *http.Request, name string) string {
+	return cookieValue(r, name)
+}
+
+// A code that is not of identity's shape is refused without a call.
+func TestCallbackRefusesACodeOfTheWrongShape(t *testing.T) {
+	e := newEnv(t)
+	for _, code := range []string{"abc", strings.Repeat("A", 44), strings.Repeat("A", 43) + "==",
+		strings.Repeat("A", 42) + "=", strings.Repeat("+", 43) + "=", strings.Repeat("A", 4096)} {
+		rec := e.callback(t, e.login(nil), func(r *http.Request) {
+			q := r.URL.Query()
+			q.Set("code", code)
+			r.URL.RawQuery = q.Encode()
+		})
+		assertRedirect(t, rec, "/?error=sign_in_failed")
+		assertNoSessionCookies(t, rec)
+	}
+	assert.Equal(t, 0, e.idp.TokenCalls())
+}
+
+// A flood of made-up callbacks, with the attacker's own state and verifier
+// cookies and well-shaped codes, makes no call to identity at all.
+func TestAFloodOfMadeUpCallbacksMakesNoCall(t *testing.T) {
+	e := newEnvNoDB(t)
+	var wg sync.WaitGroup
+	for i := range 500 {
+		code := strings.Repeat("J", 39) + fmt.Sprintf("%04d", i) + "="
+		req := httptest.NewRequest(http.MethodGet, testAppBase+"/oauth/callback?"+url.Values{
+			"code": {code}, "state": {"s"}}.Encode(), nil)
+		req.AddCookie(&http.Cookie{Name: cookieState, Value: "s"})
+		req.AddCookie(&http.Cookie{Name: cookieVerifier, Value: strings.Repeat("v", 86)})
+		if i%2 == 0 {
+			req.AddCookie(&http.Cookie{Name: cookieSignInMAC, Value: "99999999999.AAAA"})
+		}
+		wg.Go(func() {
+			rec := e.route(req)
+			assert.Equal(t, testAppBase+"/?error=sign_in_failed", rec.Header().Get("Location"))
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, 0, e.idp.TokenCalls())
+	all, share := e.auth.budget.left(callExchange)
+	assert.Equal(t, tokenEndpointBurst, all, "no budget spent")
+	assert.Equal(t, callShareBurst, share)
+}
+
+// Genuine sign-in cookies from /oauth/login with made-up codes do reach
+// identity, but only within the exchange share of the budget; past it the
+// callback fails without a call, and refreshes keep their own share.
+func TestExchangesDrawOnTheirShareOfTheBudget(t *testing.T) {
+	e := newEnv(t)
+	share := int(callShareBurst)
+	for i := range share + 5 {
+		madeUp := strings.Repeat("K", 39) + fmt.Sprintf("%04d", i) + "="
+		rec := e.callback(t, e.login(nil), func(r *http.Request) {
+			q := r.URL.Query()
+			q.Set("code", madeUp)
+			r.URL.RawQuery = q.Encode()
+		})
+		assertRedirect(t, rec, "/?error=sign_in_failed")
+	}
+	assert.Equal(t, share, e.idp.CodeCalls(), "identity was called only within the exchange share")
+
+	// A real sign-in now fails too, without a call, until the budget refills.
+	rec := e.callback(t, e.login(nil), nil)
+	assertRedirect(t, rec, "/?error=sign_in_failed")
+	assert.Equal(t, share, e.idp.CodeCalls())
+	e.clock.Advance(time.Second)
+	rec = e.callback(t, e.login(nil), nil)
+	assert.NotNil(t, responseCookie(rec, cookieToken), "the share refills")
+
+	// Refreshes were never short of budget.
+	g := e.expiring(idptest.NewSub(), 30*time.Second)
+	res := e.serve(sessionRequest(http.MethodGet, tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
+	assert.NotNil(t, res.cookie(cookieToken))
+	assert.Equal(t, 1, e.idp.RefreshCalls())
 }

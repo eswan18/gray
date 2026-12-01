@@ -45,30 +45,27 @@ const (
 	// the flights, so a flood of bad tokens cannot crowd out a real one.
 	refusalMax = 4096
 
-	// refreshRate and refreshBurst bound the calls this process makes to
-	// identity's token endpoint for refreshes: a token bucket holding
-	// refreshBurst calls, refilled at refreshRate a second. A refresh that
-	// finds it empty is not made; the browser backs off. Anyone can send a
-	// refresh_token cookie, and each call is made with this server's client
-	// secret, so without the bound anyone could have Gray's client
-	// rate-limited or locked out at identity, for every user.
-	refreshRate  = 20
-	refreshBurst = 40
-
 	// tokenResponseMaxBytes bounds a response read from the token endpoint.
 	tokenResponseMaxBytes = 64 << 10
 )
 
-// refreshTokenShape is the form of every refresh token identity issues:
-// 32 random bytes in padded base64url (identity's generateRandomString in
-// pkg/httpserver/credentials.go), so 43 characters of the URL-safe alphabet
-// and one "=". A refresh_token cookie of any other form cannot be one, and
-// is refused without a call.
-var refreshTokenShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}=$`)
+// identityTokenShape is the form of every refresh token and authorization
+// code identity issues: both are 32 random bytes in padded base64url
+// (generateRandomString(32), in identity's pkg/httpserver/credentials.go),
+// so 43 characters of the URL-safe alphabet and one "=". Anything else
+// cannot be one, and is refused without a call.
+var identityTokenShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}=$`)
 
-// errRefreshRejected: identity has decided the grant is over. It is the one
-// refresh failure that ends a session.
+// errRefreshRejected: identity has decided the grant is over, or the
+// refresh cookie cannot be one this server set. It is the one refresh
+// failure that ends a session.
 var errRefreshRejected = errors.New("auth: identity refused the refresh token")
+
+// errDecidedLocally marks an outcome reached without calling identity: a
+// forged or malformed cookie, a remembered refusal, a full table or a spent
+// budget. Anyone can cause these at will, so they are logged at debug
+// level, or at most once a second, never once a request.
+var errDecidedLocally = errors.New("decided without calling identity")
 
 // refusalCode is the one token endpoint error that ends a session:
 // identity answers invalid_grant to every dead refresh token (unknown,
@@ -113,7 +110,8 @@ type refreshResult struct {
 // new tokens to another.
 //
 // It never calls identity unless the call can be shared. When the table of
-// flights is full, or the rate bound is used up, a refresh is not made: the
+// flights is full, or the budget's refresh share is spent, a refresh is not
+// made: the
 // request backs off and keeps its cookies, and its refresh token stays
 // unspent. Making the call unshared instead would let one page's parallel
 // requests spend one token several times, and identity would end the
@@ -125,17 +123,16 @@ type refresher struct {
 	call func(ctx context.Context, refreshToken string) (tokenResponse, error)
 	now  func() time.Time
 
+	// budget is the shared budget for calls to the token endpoint.
+	budget *tokenBudget
+
 	// The bounds; tests lower them.
 	max        int
 	refusalMax int
-	rate       float64 // calls a second
-	burst      float64
 
 	mu       sync.Mutex
 	flights  map[[sha256.Size]byte]*refreshFlight
 	refusals map[[sha256.Size]byte]time.Time // until when each refusal is remembered
-	tokens   float64                         // the bucket
-	filledAt time.Time                       // when tokens was last brought up to date
 	warnedAt time.Time                       // the last "not refreshing" warning
 }
 
@@ -145,13 +142,13 @@ type refreshFlight struct {
 	expires time.Time     // zero while in flight
 }
 
-func newRefresher(call func(context.Context, string) (tokenResponse, error), now func() time.Time) *refresher {
+func newRefresher(call func(context.Context, string) (tokenResponse, error), now func() time.Time,
+	budget *tokenBudget) *refresher {
 	return &refresher{
-		call: call, now: now,
-		max: refreshMaxFlights, refusalMax: refusalMax, rate: refreshRate, burst: refreshBurst,
+		call: call, now: now, budget: budget,
+		max: refreshMaxFlights, refusalMax: refusalMax,
 		flights:  map[[sha256.Size]byte]*refreshFlight{},
 		refusals: map[[sha256.Size]byte]time.Time{},
-		tokens:   refreshBurst,
 	}
 }
 
@@ -174,7 +171,7 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 		if now.Before(until) {
 			r.mu.Unlock()
 			return refreshResult{outcome: refreshRejected,
-				err: fmt.Errorf("%w (remembered)", errRefreshRejected)}, true
+				err: fmt.Errorf("%w: %w: remembered", errRefreshRejected, errDecidedLocally)}, true
 		}
 		delete(r.refusals, key)
 	}
@@ -190,12 +187,14 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 		if len(r.flights) >= r.max {
 			r.warnLocked(ctx, now, "auth: too many refreshes at once; backing off without calling identity", key)
 			r.mu.Unlock()
-			return refreshResult{outcome: refreshFailed, err: errors.New("too many refreshes at once")}, true
+			return refreshResult{outcome: refreshFailed,
+				err: fmt.Errorf("%w: too many refreshes at once", errDecidedLocally)}, true
 		}
-		if !r.takeTokenLocked(now) {
-			r.warnLocked(ctx, now, "auth: refresh rate bound reached; backing off without calling identity", key)
+		if !r.budget.take(callRefresh) {
+			r.warnLocked(ctx, now, "auth: the refresh budget is spent; backing off without calling identity", key)
 			r.mu.Unlock()
-			return refreshResult{outcome: refreshFailed, err: errors.New("the refresh rate bound is reached")}, true
+			return refreshResult{outcome: refreshFailed,
+				err: fmt.Errorf("%w: the refresh budget is spent", errDecidedLocally)}, true
 		}
 		f = &refreshFlight{done: make(chan struct{})}
 		r.flights[key] = f
@@ -212,19 +211,6 @@ func (r *refresher) refresh(ctx context.Context, refreshToken string) (refreshRe
 	case <-ctx.Done():
 		return refreshResult{}, false
 	}
-}
-
-// takeTokenLocked takes one call from the bucket, refilling it first.
-func (r *refresher) takeTokenLocked(now time.Time) bool {
-	if elapsed := now.Sub(r.filledAt).Seconds(); elapsed > 0 {
-		r.tokens = min(r.burst, r.tokens+elapsed*r.rate)
-	}
-	r.filledAt = now
-	if r.tokens < 1 {
-		return false
-	}
-	r.tokens--
-	return true
 }
 
 // warnLocked logs a refresh that was not made, at most once a second, so a

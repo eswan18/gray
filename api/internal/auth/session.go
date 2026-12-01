@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -104,24 +105,24 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 //   - The request went away while waiting: nothing changes.
 func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current string) (string, tokenClaims, bool) {
 	ctx := r.Context()
-	refreshToken := cookieValue(r, cookieRefreshToken)
 	var result refreshResult
 	ok := true
-	if refreshTokenShape.MatchString(refreshToken) {
+	if refreshToken, authentic := a.openRefresh(cookieValue(r, cookieRefreshToken)); authentic {
 		result, ok = a.refresher.refresh(ctx, refreshToken)
 	} else {
-		// Not a token identity could have issued: refused as identity
-		// would refuse it, without asking.
-		result = refreshResult{outcome: refreshRejected,
-			err: fmt.Errorf("%w: the refresh_token cookie is not a refresh token", errRefreshRejected)}
+		// Not a cookie this server set, or not a token identity could have
+		// issued: refused as identity would refuse it, without asking, and
+		// without touching the budget or the table.
+		result = refreshResult{outcome: refreshRejected, err: fmt.Errorf(
+			"%w: %w: the refresh_token cookie is not one this server set", errRefreshRejected, errDecidedLocally)}
 	}
 	if !ok {
 		return current, tokenClaims{}, false
 	}
 	switch result.outcome {
 	case refreshSucceeded:
-		if result.tokens.refresh != "" {
-			a.setCookie(w, cookieRefreshToken, result.tokens.refresh, refreshTokenMaxAge)
+		if sealed, ok := a.sealRefresh(result.tokens.refresh); ok {
+			a.setCookie(w, cookieRefreshToken, sealed, refreshTokenMaxAge)
 		}
 		claims, err := a.validateSession(ctx, result.tokens.access)
 		if err != nil {
@@ -132,13 +133,22 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 		a.setCookie(w, cookieToken, result.tokens.access, tokenMaxAge(result.tokens.expiresIn, claims.exp, a.now()))
 		return result.tokens.access, claims, true
 	case refreshRejected:
-		slog.InfoContext(ctx, "auth: identity refused a refresh token; ending the session", "error", result.err)
+		logRefresh(ctx, slog.LevelInfo, "auth: refresh refused; ending the session", result.err)
 		a.clearCookie(w, cookieToken)
 		a.clearCookie(w, cookieRefreshToken)
 		return "", tokenClaims{}, false
 	default:
-		slog.WarnContext(ctx, "auth: refresh failed; keeping the session and backing off", "error", result.err)
+		logRefresh(ctx, slog.LevelWarn, "auth: refresh failed; keeping the session and backing off", result.err)
 		a.setCookie(w, cookieBackoff, "1", backoffMaxAge)
 		return current, tokenClaims{}, false
 	}
+}
+
+// logRefresh logs a refresh's outcome at level, or at debug level when it
+// was decided without calling identity: those anyone can cause at will.
+func logRefresh(ctx context.Context, level slog.Level, msg string, err error) {
+	if errors.Is(err, errDecidedLocally) {
+		level = slog.LevelDebug
+	}
+	slog.Log(ctx, level, msg, "error", err)
 }

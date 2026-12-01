@@ -35,7 +35,11 @@ type Auth struct {
 
 	allowed   allowlist
 	users     *userCache
+	budget    *tokenBudget
 	refresher *refresher
+
+	// The cookie MAC keys, derived from the client secret; nil without one.
+	refreshKey, signInKey []byte
 
 	// The timeouts of calls to identity; tests shorten them.
 	refreshTimeout  time.Duration
@@ -73,7 +77,10 @@ func New(cfg config.Config, pool *db.Pool, httpClient *http.Client) *Auth {
 	a.allowed = newAllowlist(cfg.AllowedUserIDs)
 	a.keys = newKeySet(endpoint(cfg.IDPBaseURL, jwksPath), client, a.now)
 	a.users = newUserCache(a.now)
-	a.refresher = newRefresher(a.callRefresh, a.now)
+	a.budget = newTokenBudget(a.now)
+	a.refresher = newRefresher(a.callRefresh, a.now, a.budget)
+	a.refreshKey = deriveKey(cfg.IDPClientSecret, keyInfoRefresh)
+	a.signInKey = deriveKey(cfg.IDPClientSecret, keyInfoSignIn)
 	return a
 }
 
