@@ -14,8 +14,22 @@ package filter
 // every function and operator listed must cost time and memory linear in
 // its input and return no more than a small constant multiple of it, or
 // else take the argument that would make it costly as a constant of
-// bounded size. Each entry below says which. The limits at the top bound
-// the input itself.
+// bounded size. Each entry below says which.
+//
+// The input of every call is bounded by the limits below together with
+// the server's limits on what a task holds, which nothing in the database
+// enforces: a title of at most 500 characters, a description of at most
+// 20,000, project and label names of at most 100, and at most 50 labels on
+// a task. From those, the longest text any expression in a filter can
+// produce is about 720 KB: four descriptions and eight titles, after a case
+// mapping that can triple a string's bytes (480 KB and 24 KB); every
+// reference to project (each costs at least nine bytes of the filter, as
+// in "project||", so at most 222 of them, 133 KB); eight labels (5 KB);
+// and what the filter's own 2,000 bytes can turn into, such as constants,
+// to_char results, numbers and dates as text (under 80 KB). The worst
+// single call on text that long that the statement timeout cannot
+// interrupt is LIKE with a pattern of maxPatternBytes: 55 ms on Postgres
+// 18 for 660 KB, so about 60 ms.
 //
 // Names are as the parser gives them, which is not always as the user
 // writes them: the parser folds unquoted names to lower case, spells
@@ -23,14 +37,23 @@ package filter
 // names, and writes LIKE as ~~.
 
 const (
-	// MaxDescriptionRefs and MaxTitleRefs are how many times a filter may
-	// name the two long text columns, description (up to 20,000
-	// characters) and title (up to 500). Every string a filter computes
-	// is built from these, the labels, and its own constants, so these
-	// bound the input of every function in it.
+	// MaxDescriptionRefs, MaxTitleRefs and MaxLabelsRefs are how many
+	// times a filter may name the columns description (up to 20,000
+	// characters), title (up to 500) and labels (up to 50 labels of up to
+	// 100 characters each).
 	MaxDescriptionRefs = 4
 	MaxTitleRefs       = 8
+	MaxLabelsRefs      = 8
 
+	// maxExpandedNodes bounds the parse tree as Postgres may evaluate it:
+	// its nodes, with each operand that Postgres copies (operandCopies)
+	// counted once for each copy.
+	maxExpandedNodes = 2000
+
+	// maxNumberChars bounds a number written in a filter, after its sign;
+	// a number may not have an exponent. numeric_in reads "1e131071" as a
+	// number of 131,072 digits.
+	maxNumberChars = 40
 	// maxFormatBytes bounds to_char's format, which sets the length of
 	// its result.
 	maxFormatBytes = 64
@@ -38,12 +61,12 @@ const (
 	// which they compare with every character of the string.
 	maxTrimBytes = 16
 	// maxPatternBytes bounds a LIKE or regular-expression pattern and the
-	// text position and strpos look for. Matching m bytes against n
-	// costs up to n times m, and LIKE cannot be cancelled while it runs:
-	// measured on Postgres 18 against 80,000 characters, a 1,900-byte
-	// pattern took 100 ms for LIKE and 650 ms to compile as a regular
-	// expression, and a 256-byte one 18 ms and 2 ms.
-	maxPatternBytes = 256
+	// text position and strpos look for. Matching m bytes against n costs
+	// up to n times m, and Postgres cannot interrupt LIKE or a text search
+	// while it runs: against 660 KB, LIKE took 125 ms with a 256-byte
+	// pattern and 55 ms with a 128-byte one, and strpos 24 ms with a
+	// 128-byte needle.
+	maxPatternBytes = 128
 	// maxCount bounds the counts and positions of left, right, substr and
 	// substring.
 	maxCount = 100_000
@@ -69,13 +92,25 @@ var columns = setOf(Columns...)
 var columnRefLimits = map[string]int{
 	"description": MaxDescriptionRefs,
 	"title":       MaxTitleRefs,
+	"labels":      MaxLabelsRefs,
 }
 
 // labelsColumn is the one column that is an array. An array is the one
-// value whose operations can be quadratic, so where an operator or
-// function takes an array, it must be this column or a constant array
-// from the filter's own text.
+// value whose operations can be quadratic, and Postgres has no array of
+// arrays, so where an operator or function takes an array, it must be this
+// column or a constant array from the filter's own text; and an array may
+// not be cast to a scalar, concatenated, or stand where a scalar belongs.
 const labelsColumn = "labels"
+
+// textColumns and textFunctions are where text a user wrote can come from
+// in a filter, apart from string constants. A cast to numeric may not take
+// any of them, because numeric_in reads an exponent: from 8 characters of
+// a title it would make a number of 131,072 digits.
+var (
+	textColumns   = setOf("id", "title", "description", "project", "labels")
+	textFunctions = setOf("to_char", "lower", "upper", "btrim", "ltrim", "rtrim",
+		"substring", "substr", "left", "right")
+)
 
 // exprKinds are the kinds of node that may stand as an expression. Each
 // computes a value from its children alone. Every other kind is refused,
@@ -134,9 +169,10 @@ var nodeFields = map[string][]string{
 // type_oid.
 var typeNameFields = []string{"names", "typemod", "array_bounds", "location"}
 
-// The accepted values of the other nodes' enumerations. Each of these
-// nodes evaluates each of its operands at most once, so costs no more than
-// its operands together.
+// The accepted values of the other nodes' enumerations. Postgres
+// evaluates each operand of these nodes at most once (parse_expr.c makes
+// no copy of it, and the planner's simplifications in clauses.c make
+// none), so each costs no more than its operands together.
 var (
 	// boolOps: AND, OR and NOT.
 	boolOps = setOf("AND_EXPR", "OR_EXPR", "NOT_EXPR")
@@ -148,6 +184,34 @@ var (
 	// minMaxOps: GREATEST and LEAST.
 	minMaxOps = setOf("IS_GREATEST", "IS_LEAST")
 )
+
+// operandCopies are the constructs whose operand Postgres may evaluate more
+// than once, found by reading parse_expr.c and clauses.c of Postgres 18:
+// [NOT] IN evaluates its left operand once per item when it cannot build a
+// single = ANY (transformAExprIn copies it per item), and [NOT] BETWEEN
+// evaluates it twice (transformAExprBetween copies it before analysing
+// either copy). A simple CASE, CASE x WHEN ..., evaluates x once, but the
+// planner copies a constant x into every WHEN; it is counted per WHEN to be
+// safe. Nothing else in a filter is copied: NULLIF, IS DISTINCT FROM,
+// COALESCE, GREATEST and LEAST use each operand once, and the planner
+// inlines a SQL function whose parameter is used twice only if the
+// argument costs at most ten operators (inline_function); the allowed SQL
+// functions (age, date_part, round(numeric)) use each parameter once. The
+// tree, so counted, may have at most maxExpandedNodes nodes.
+var operandCopies = map[string]copies{
+	"AEXPR_IN":          {operand: "lexpr", perItem: true},
+	"AEXPR_BETWEEN":     {operand: "lexpr", times: 2},
+	"AEXPR_NOT_BETWEEN": {operand: "lexpr", times: 2},
+	"CaseExpr":          {operand: "arg", perItem: true},
+}
+
+// copies says which operand of a construct Postgres may copy, and how
+// many times: once per item of its list or WHEN of its CASE, or times.
+type copies struct {
+	operand string
+	perItem bool
+	times   int
+}
 
 // The values of a FuncCall's funcformat that a filter may use: a call the
 // user wrote as name(args), and one the parser made from SQL syntax such as
@@ -168,71 +232,75 @@ type operands int
 const (
 	// anyOperands: any allowed expressions.
 	anyOperands operands = iota
+	// scalarOperands: neither operand is, or may be, an array.
+	scalarOperands
 	// patternOperand: the right operand is a string constant of at most
-	// maxPatternBytes.
+	// maxPatternBytes, and the left operand is not an array.
 	patternOperand
 	// arrayOperands: each operand is the column labels or a constant
 	// array, and at least one is a constant array.
 	arrayOperands
-	// noArrayOperands: neither operand is, or may be, an array.
-	noArrayOperands
 )
 
 // binaryOperators may join two operands, under the rule given for each.
 var binaryOperators = map[string]operands{
-	// Comparisons. A comparison reads each operand at most once, so is
-	// linear in them, and returns a boolean.
+	// Comparisons, of scalars or of whole arrays. A comparison reads each
+	// operand at most once, so is linear in them, and returns a boolean.
 	"=": anyOperands, "<>": anyOperands, "<": anyOperands, "<=": anyOperands,
 	">": anyOperands, ">=": anyOperands,
-	// Arithmetic on numbers, dates, times and intervals. Linear in the
-	// operands, except numeric * and /, which cost the product of the
-	// operands' digits; a numeric here comes from the filter's text or
-	// the columns, so has at most about 90,000 digits, and the product of
-	// two 40,000-digit numbers took 4 ms on Postgres 18. The result has at
-	// most the operands' digits together. Not ^, |/, ||/, @ or the bitwise
+	// Arithmetic on numbers, dates, times and intervals. Linear, except
+	// numeric * and /, which cost the product of the operands' digits. A
+	// number in a filter has at most 40 characters and no exponent, a cast
+	// to numeric takes no text, and round adds at most 100 digits, so the
+	// digits of every number together are at most a few times the
+	// filter's 2,000 bytes; two 40,000-digit numbers multiplied in 4 ms on
+	// Postgres 18. A product has at most its operands' digits together, a
+	// quotient at most 1,000 more. Not ^, |/, ||/, @, !! or the bitwise
 	// operators, which the design does not list.
-	"+": anyOperands, "-": anyOperands, "*": anyOperands, "/": anyOperands,
-	"%": anyOperands,
+	"+": scalarOperands, "-": scalarOperands, "*": scalarOperands,
+	"/": scalarOperands, "%": scalarOperands,
 	// Concatenation of text: linear, and exactly as long as its operands.
-	// Not of arrays, which would let a filter build arrays for the
-	// quadratic array operators.
-	"||": noArrayOperands,
+	// Not of arrays.
+	"||": scalarOperands,
 	// LIKE, ILIKE and their negations, as the parser names them, and the
 	// regular-expression matches. The pattern is a constant of at most
 	// maxPatternBytes, so matching costs at most that many times the
-	// length of the text; Postgres can cancel a regular expression while
-	// it compiles or runs, but not LIKE. They return a boolean.
+	// length of the text, which is at most about 720 KB (see the top of
+	// this file): about 60 ms for LIKE, which Postgres cannot interrupt
+	// (like_match.c); Postgres can cancel a regular expression while it
+	// compiles or runs. They return a boolean.
 	"~~": patternOperand, "~~*": patternOperand, "!~~": patternOperand,
 	"!~~*": patternOperand,
 	"~":    patternOperand, "~*": patternOperand, "!~": patternOperand,
 	"!~*": patternOperand,
 	// Contains, is contained by, overlaps. Each costs the product of the
-	// arrays' lengths, so one array is a constant from the filter's text
-	// and the other the labels or another constant. They return a
+	// arrays' lengths: one array is a constant from the filter's text and
+	// the other the labels, at most 50, or another constant. They return a
 	// boolean.
 	"@>": arrayOperands, "<@": arrayOperands, "&&": arrayOperands,
 }
 
-// prefixOperators may stand before one operand: unary plus and minus,
-// linear and the size of the operand.
+// prefixOperators may stand before one operand, which is not an array:
+// unary plus and minus, linear and the size of the operand.
 var prefixOperators = setOf("+", "-")
 
 // quantifiedOperators may be used with ANY or ALL, as in
-// 'a' = ANY(labels). Each compares its left operand with every element of
-// the array once, and the array must be the labels or a constant array, so
-// the cost is linear in both. Not the LIKE and regular-expression
-// operators, which would match a column's text against every label as a
-// pattern.
+// 'a' = ANY(labels). Each compares its left operand, which is not an
+// array, with every element of the array once, and the array must be the
+// labels (at most 50) or a constant array, so the cost is linear in both.
+// Not the LIKE and regular-expression operators, which would use each
+// label as a pattern.
 var quantifiedOperators = setOf("=", "<>", "<", "<=", ">", ">=")
 
 // aExprKindOperators are the kinds of A_Expr written with SQL syntax that
 // a filter may use, and for each, the operator names the parser gives it.
-// Each evaluates its operands once, except [NOT] BETWEEN, which Postgres
-// rewrites to evaluate its left operand twice; so that left operand may
-// not contain another BETWEEN, or the cost would double at each level.
-// [NOT] IN evaluates its left operand once only when no item of its list
-// refers to a column, so the items may not. Not SIMILAR TO, and not
-// BETWEEN SYMMETRIC, which the design does not list.
+// See operandCopies for which copy an operand. [NOT] IN builds a single
+// = ANY, which evaluates its left operand once, only from items with no
+// column in them whose common type has an array type; Postgres has no
+// array of arrays. So an item may not refer to a column or be an array,
+// and the left operand may not be an array. BETWEEN's left operand may not
+// contain another BETWEEN. Not SIMILAR TO, and not BETWEEN SYMMETRIC, which
+// the design does not list.
 var aExprKindOperators = map[string][]string{
 	"AEXPR_DISTINCT":     {"="},           // IS DISTINCT FROM
 	"AEXPR_NOT_DISTINCT": {"="},           // IS NOT DISTINCT FROM
@@ -247,12 +315,16 @@ var aExprKindOperators = map[string][]string{
 	"AEXPR_OP_ALL":       nil,             // quantifiedOperators with ALL
 }
 
-// Casts. A cast parses text into a date, time, number, interval or array,
-// or formats a value as text: linear in its input, with a result no more
-// than a few times as long (an array of labels as text gains quotes and
-// escapes). Not the reg* types, which look names up in the catalog, nor
-// oid, name, xml, json, jsonb, bytea, money, char, varchar, smallint or the
-// floating-point types.
+// Casts. A cast parses text into a date, time, number, interval or
+// array, or formats a scalar as text. Parsing is linear in the text; a
+// date, time, timestamp, interval, integer or boolean has a fixed size,
+// and a numeric's digits are no more than the text's characters, because
+// a cast to numeric takes no text that can hold an exponent (see
+// textColumns). Formatting gives at most a few times the characters of the
+// value's own text form. An array may not be cast to a scalar: labels::text
+// quotes and escapes every label. Not the reg* types, which look names up
+// in the catalog, nor oid, name, xml, json, jsonb, bytea, money, char,
+// varchar, smallint or the floating-point types.
 var (
 	// castTypes are the types a filter may cast to, by their names in
 	// pg_catalog, written unqualified: date, time, timestamp, timestamptz,
@@ -275,6 +347,12 @@ var (
 	// array of: text[] only, and only a string constant, as in
 	// '{a,b}'::text[], so that no array is built from a column.
 	arrayCastTypes = setOf("text")
+	// numericType is the one type whose size a cast's input sets.
+	numericType = "numeric"
+	// integerCastTypes are the types a cast of an integer constant may
+	// name and still count as an integer constant, as the parser writes
+	// SUBSTRING(s FOR n).
+	integerCastTypes = setOf("int4", "int8")
 )
 
 // dateKeywords are the SQL keywords a filter may use, as the parser names
@@ -305,20 +383,24 @@ var dateKeywords = map[string]bool{
 // argument lists given for it, which pins its arity and so which of
 // pg_catalog's functions of that name it can be: an untyped string could
 // otherwise reach an overload outside the type list, as length('x',
-// 'UTF8') reaches length(bytea, name). See section 9.2 of the server
-// design for what is deliberately absent (set_config, current_setting,
-// pg_sleep, the advisory locks, pg_notify, the large-object and file
-// functions, and repeat, lpad, rpad, replace and concat).
+// 'UTF8') reaches length(bytea, name). An argument that may be any value
+// may not be an array, except where a form names the labels. See section
+// 9.2 of the server design for what is deliberately absent (set_config,
+// current_setting, pg_sleep, the advisory locks, pg_notify, the
+// large-object and file functions, and repeat, lpad, rpad, replace and
+// concat); no function that raises to a power, takes a factorial, or
+// repeats or pads text is on the list.
 
 // argKind is what an argument of a function may be.
 type argKind int
 
 const (
-	// anyArg: any allowed expression.
+	// anyArg: any allowed expression that is not an array.
 	anyArg argKind = iota
 	// stringArg: a string constant, of at most maxBytes if that is not 0.
 	stringArg
-	// intArg: an integer constant from min to max.
+	// intArg: an integer constant from min to max, or one cast to an
+	// integer type.
 	intArg
 	// numberArg: a number constant whose magnitude is at most maxAbs.
 	numberArg
@@ -343,8 +425,17 @@ type arg struct {
 type function struct {
 	// forms are the argument lists it may take, each by position.
 	forms [][]arg
-	// hint ends a message about a call that fits none of them.
+	// refused are argument lists that are refused with their own
+	// message, because the general one would not say why.
+	refused []refusedForm
+	// hint ends a message about a call that fits none of its forms.
 	hint string
+}
+
+// refusedForm is an argument list refused with a message.
+type refusedForm struct {
+	form    []arg
+	message string
 }
 
 var (
@@ -358,8 +449,9 @@ var (
 		"hour", "isodow", "isoyear", "julian", "microseconds", "millennium",
 		"milliseconds", "minute", "month", "quarter", "second", "timezone",
 		"timezone_hour", "timezone_minute", "week", "year")
-	count = arg{role: "count", kind: intArg, min: -maxCount, max: maxCount}
-	start = arg{role: "start position", kind: intArg, min: -maxCount, max: maxCount}
+	count     = arg{role: "count", kind: intArg, min: -maxCount, max: maxCount}
+	start     = arg{role: "start position", kind: intArg, min: -maxCount, max: maxCount}
+	anyString = arg{kind: stringArg}
 )
 
 var functions = map[string]function{
@@ -383,11 +475,11 @@ var functions = map[string]function{
 	// the interval is too.
 	"make_interval": {forms: makeIntervalForms()},
 	// to_char(value, format): linear in the value; the format is a
-	// constant of at most maxFormatBytes, and each of its patterns adds at
-	// most a few dozen characters to the result.
+	// constant of at most maxFormatBytes, and no pattern in it adds more
+	// than a few dozen characters to the result.
 	"to_char": {forms: [][]arg{{anyValue, {role: "format", kind: stringArg, maxBytes: maxFormatBytes}}}},
 	// lower, upper: linear; a character's case mapping is at most three
-	// characters.
+	// characters, and mapping the result again does not grow it.
 	"lower": {forms: [][]arg{{anyValue}}},
 	"upper": {forms: [][]arg{{anyValue}}},
 	// length, char_length: linear; return a number.
@@ -400,16 +492,26 @@ var functions = map[string]function{
 	"btrim": {forms: trimForms()},
 	"ltrim": {forms: trimForms()},
 	"rtrim": {forms: trimForms()},
-	// substring(s, start [, count]) and SUBSTRING(s FROM start FOR
-	// count): linear, no longer than s. substring(s, pattern) and
-	// SUBSTRING(s FROM pattern): a regular expression, with the pattern a
-	// constant as for ~. Not the SQL regular-expression form,
-	// SUBSTRING(s SIMILAR p ESCAPE e), whose tree is the three-text form.
+	// substring(s, start [, count]), SUBSTRING(s FROM start [FOR count])
+	// and SUBSTRING(s FOR count): linear, no longer than s.
+	// substring(s, pattern) and SUBSTRING(s FROM pattern): a regular
+	// expression, with the pattern a constant as for ~. Not the SQL
+	// regular-expression form, SUBSTRING(s SIMILAR p ESCAPE e), which
+	// parses to the same tree as SUBSTRING(s FROM p FOR e).
 	"substring": {forms: [][]arg{
 		{anyValue, start},
 		{anyValue, {role: "pattern", kind: stringArg, maxBytes: maxPatternBytes}},
 		{anyValue, start, count},
-	}, hint: "; SUBSTRING(... SIMILAR ...) is not allowed"},
+	}, refused: []refusedForm{
+		{form: []arg{anyValue, anyValue, anyString},
+			message: "SUBSTRING(... SIMILAR ... ESCAPE ...), and SUBSTRING with a text pattern and FOR, " +
+				"are not allowed in a filter: they match SQL regular expressions; " +
+				"use SUBSTRING(s FROM pattern) with a POSIX regular expression"},
+		{form: []arg{anyValue, anyString, anyValue},
+			message: "SUBSTRING(... SIMILAR ... ESCAPE ...), and SUBSTRING with a text pattern and FOR, " +
+				"are not allowed in a filter: they match SQL regular expressions; " +
+				"use SUBSTRING(s FROM pattern) with a POSIX regular expression"},
+	}},
 	// substr(s, start [, count]): linear, no longer than s.
 	"substr": {forms: [][]arg{{anyValue, start}, {anyValue, start, count}}},
 	// left(s, n), right(s, n): linear, no longer than s.
@@ -435,8 +537,8 @@ var functions = map[string]function{
 	// from the array's header; return a number.
 	"array_length": {forms: [][]arg{{{role: "array", kind: labelsArg}, {role: "dimension", kind: intArg, min: 1, max: 1}}}},
 	"cardinality":  {forms: [][]arg{{{role: "array", kind: labelsArg}}}},
-	// array_position(labels, value): compares each label with a constant
-	// once, so linear in both; returns a number.
+	// array_position(labels, value): compares each of at most 50 labels
+	// with a constant once; returns a number.
 	"array_position": {forms: [][]arg{{{role: "array", kind: labelsArg}, {role: "value to find", kind: stringArg}}}},
 }
 
@@ -464,10 +566,11 @@ func trimForms() [][]arg {
 // the list above, and its arguments are checked the same way: EXTRACT(field
 // FROM x) is extract(field, x); TRIM([BOTH] chars FROM s) and TRIM(s, chars)
 // are btrim(s, chars), TRIM(LEADING ...) ltrim and TRIM(TRAILING ...)
-// rtrim; SUBSTRING(s FROM start FOR count) is substring(s, start, count);
-// and POSITION(t IN s) is position(s, t). Every other SQL-syntax form is
-// refused: AT TIME ZONE and AT LOCAL (timezone), OVERLAY, NORMALIZE,
-// IS NORMALIZED, COLLATION FOR, SYSTEM_USER, XMLEXISTS and OVERLAPS.
+// rtrim; SUBSTRING(s FROM start FOR count) is substring(s, start, count),
+// and SUBSTRING(s FOR count) substring(s, 1, count::int4); and POSITION(t
+// IN s) is position(s, t). Every other SQL-syntax form is refused: AT TIME
+// ZONE and AT LOCAL (timezone), OVERLAY, NORMALIZE, IS NORMALIZED,
+// COLLATION FOR, SYSTEM_USER, XMLEXISTS and OVERLAPS.
 var sqlSyntaxFunctions = map[string]string{
 	"extract":   "EXTRACT",
 	"btrim":     "TRIM",

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,8 +93,9 @@ func (e Expr) SQL() string { return e.sql }
 // design) and rebuilds it as SQL. It returns a *Error for input that is
 // not one expression, uses something not on the list, or is over a limit:
 // MaxInputBytes of pgparse, MaxDepth, MaxNodes, MaxDescriptionRefs,
-// MaxTitleRefs, or a rebuilt SQL longer than pgparse.MaxInputBytes. Any
-// other error is a failure of the parser, not of the input.
+// MaxTitleRefs, MaxLabelsRefs, the expanded-size budget, or a rebuilt SQL
+// longer than pgparse.MaxInputBytes. Any other error is a failure of the
+// parser, not of the input.
 func Parse(input string) (Expr, error) {
 	if len(input) > pgparse.MaxInputBytes {
 		return Expr{}, tooLarge("the filter is longer than %d bytes", pgparse.MaxInputBytes)
@@ -121,6 +123,15 @@ func Parse(input string) (Expr, error) {
 	}
 	if err := c.consumedAll(total); err != nil {
 		return Expr{}, err
+	}
+	// A budget on the tree as Postgres may evaluate it, apart from the
+	// rules above that keep Postgres from copying operands.
+	expanded, err := expandedSize(tree)
+	if err != nil {
+		return Expr{}, err
+	}
+	if expanded > maxExpandedNodes {
+		return Expr{}, tooLarge("the filter is too complex: Postgres would evaluate more than %d parts of it", maxExpandedNodes)
 	}
 	sql, err := pgparse.Deparse(tree)
 	switch {
@@ -165,6 +176,76 @@ func measure(tree *pgparse.Node) (nodes, depth int, err error) {
 		return 0, 0, fmt.Errorf("filter: measure: %w", err)
 	}
 	return nodes, depth, nil
+}
+
+// expandedSize returns the number of nodes in tree as Postgres may
+// evaluate it: each node once, except that each operand operandCopies
+// names counts once for every copy Postgres may make of it, inside any
+// copy of its own parent. It stops counting just past maxExpandedNodes, so
+// a tree that would expand exponentially costs no more to measure than its
+// own size.
+//
+// pgparse.Walk visits each node before its children, with its depth, so
+// the node on a stack whose depth is one less is a node's parent.
+func expandedSize(tree *pgparse.Node) (int, error) {
+	type entry struct {
+		n     *pgparse.Node
+		depth int
+		size  int
+	}
+	var stack []entry
+	total := 0
+	pop := func() {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if len(stack) == 0 {
+			total = top.size
+			return
+		}
+		parent := &stack[len(stack)-1]
+		parent.size = min(parent.size+copiesOf(parent.n, top.n)*top.size, maxExpandedNodes+1)
+	}
+	err := pgparse.Walk(tree, func(n *pgparse.Node, depth int) error {
+		for len(stack) > 0 && stack[len(stack)-1].depth >= depth {
+			pop()
+		}
+		stack = append(stack, entry{n: n, depth: depth, size: 1})
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("filter: expanded size: %w", err)
+	}
+	for len(stack) > 0 {
+		pop()
+	}
+	return total, nil
+}
+
+// copiesOf returns how many times Postgres may evaluate child, a node
+// directly beneath parent, each time it evaluates parent: from
+// operandCopies, or 1.
+func copiesOf(parent, child *pgparse.Node) int {
+	if a := parent.GetAExpr(); a != nil {
+		c, ok := operandCopies[a.GetKind().String()]
+		if !ok || c.operand != "lexpr" || child != a.GetLexpr() {
+			return 1
+		}
+		if c.perItem {
+			return max(len(a.GetRexpr().GetList().GetItems()), 1)
+		}
+		return c.times
+	}
+	if e := parent.GetCaseExpr(); e != nil {
+		c, ok := operandCopies["CaseExpr"]
+		if !ok || c.operand != "arg" || child != e.GetArg() {
+			return 1
+		}
+		if c.perItem {
+			return max(len(e.GetArgs()), 1)
+		}
+		return c.times
+	}
+	return 1
 }
 
 // prefixBytes is the number of bytes pgparse parses before the input. A
@@ -345,8 +426,42 @@ func (c *checker) aConst(n *pgparse.Node) error {
 	if k.GetIsnull() == (k.GetVal() != nil) {
 		return c.refuse(n, "a filter cannot contain this constant")
 	}
+	// The parser gives an integer that fits 32 bits as ival, and every
+	// other number as the text of fval.
+	if f := k.GetFval(); f != nil {
+		if problem := numberProblem(f.GetFval()); problem != "" {
+			return c.refuse(n, problem)
+		}
+	}
+	// Postgres may read an untyped string constant as a number, as in
+	// '1e131071' * 2, so a string that numeric_in would read with an
+	// exponent is refused too.
+	if s := k.GetSval(); s != nil && exponentNumber.MatchString(s.GetSval()) {
+		return c.refuse(n, "a filter cannot contain a number with an exponent, even in quotes")
+	}
 	return nil
 }
+
+// numberProblem says what is wrong with text, a number as the parser
+// wrote it, or "".
+func numberProblem(text string) string {
+	digits := strings.TrimLeft(text, "+-")
+	radix := len(digits) > 1 && digits[0] == '0' && strings.ContainsRune("xXoObB", rune(digits[1]))
+	switch {
+	case !radix && strings.ContainsAny(digits, "eE"):
+		return "a filter cannot contain a number with an exponent, such as 1e5; write the number out"
+	case len(digits) > maxNumberChars:
+		return fmt.Sprintf("a filter cannot contain a number longer than %d characters", maxNumberChars)
+	}
+	return ""
+}
+
+// exponentNumber matches text that numeric_in reads as a number with an
+// exponent: optional space and sign, digits with an optional point and
+// underscores, e and an exponent, and optional space, and nothing else.
+// Space is what C's isspace accepts, as numeric_in skips it, vertical tab
+// included; Go's \s leaves out the vertical tab.
+var exponentNumber = regexp.MustCompile(`(?i)^[ \t\n\v\f\r]*[+-]?(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)e[+-]?[0-9][0-9_]*[ \t\n\v\f\r]*$`)
 
 func (c *checker) columnRef(n *pgparse.Node) error {
 	fields := n.GetColumnRef().GetFields()
@@ -447,6 +562,9 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 			if !prefixOperators[op] {
 				return c.refuse(n, fmt.Sprintf("prefix operator %s is not allowed in a filter", quoted(op)))
 			}
+			if mayBeArray(rexpr) {
+				return c.refuse(n, fmt.Sprintf("%s cannot take an array in a filter", operatorName(op)))
+			}
 			return c.expr(rexpr)
 		}
 		rule, ok := binaryOperators[op]
@@ -461,16 +579,27 @@ func (c *checker) aExpr(n *pgparse.Node) error {
 			return c.refuse(rexpr, "with ANY or ALL, the array must be labels or a constant array, "+
 				"such as ARRAY['a', 'b'] or '{a,b}'::text[]")
 		}
-	case "AEXPR_IN":
-		if err := c.expr(lexpr); err != nil {
-			return err
+		if mayBeArray(lexpr) {
+			return c.refuse(lexpr, "with ANY or ALL, the left side cannot be an array in a filter")
 		}
-		// An item that refers to a column would make Postgres evaluate
-		// the left operand once for each such item.
+	case "AEXPR_IN":
+		// Postgres evaluates the left operand once only if it can build a
+		// single = ANY(ARRAY[...]) of the items: not if an item refers to
+		// a column, and not if the items are arrays, because there is no
+		// array of arrays. Then it copies the left operand for each item.
+		if mayBeArray(lexpr) {
+			return c.refuse(lexpr, "the left side of IN (...) cannot be an array in a filter")
+		}
 		for _, item := range rexpr.GetList().GetItems() {
 			if refersToColumn(item) {
 				return c.refuse(item, "the items of IN (...) cannot refer to columns in a filter")
 			}
+			if mayBeArray(item) {
+				return c.refuse(item, "the items of IN (...) cannot be arrays in a filter")
+			}
+		}
+		if err := c.expr(lexpr); err != nil {
+			return err
 		}
 		return c.list(n, rexpr, 1, 0)
 	case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
@@ -525,6 +654,9 @@ func (c *checker) checkOperands(n *pgparse.Node, op string, rule operands, lexpr
 			return c.refuse(rexpr, fmt.Sprintf("the pattern of %s must be a string constant of at most %d bytes",
 				operatorName(op), maxPatternBytes))
 		}
+		if mayBeArray(lexpr) {
+			return c.refuse(lexpr, fmt.Sprintf("%s cannot take an array in a filter", operatorName(op)))
+		}
 		return nil
 	case arrayOperands:
 		for _, operand := range []*pgparse.Node{lexpr, rexpr} {
@@ -537,9 +669,9 @@ func (c *checker) checkOperands(n *pgparse.Node, op string, rule operands, lexpr
 			return c.refuse(n, fmt.Sprintf("one side of %s must be a constant array, such as ARRAY['a', 'b']", op))
 		}
 		return nil
-	case noArrayOperands:
+	case scalarOperands:
 		if mayBeArray(lexpr) || mayBeArray(rexpr) {
-			return c.refuse(n, fmt.Sprintf("%s cannot join arrays in a filter", op))
+			return c.refuse(n, fmt.Sprintf("%s cannot take an array in a filter", operatorName(op)))
 		}
 		return nil
 	}
@@ -579,7 +711,9 @@ func isConstantArray(n *pgparse.Node) bool {
 
 // mayBeArray reports whether n is, or may evaluate to, an array: the
 // labels, an ARRAY[...], a cast to an array, or a CASE, COALESCE, GREATEST,
-// LEAST or NULLIF whose value may be one of those.
+// LEAST or NULLIF any of whose operands may be one of those. No allowed
+// function returns an array, and every operator but a comparison refuses
+// an array operand, so nothing else can be one.
 func mayBeArray(n *pgparse.Node) bool {
 	switch {
 	case n == nil:
@@ -598,10 +732,60 @@ func mayBeArray(n *pgparse.Node) bool {
 			return mayBeArray(w.GetCaseWhen().GetResult())
 		})
 	case n.GetAExpr().GetKind().String() == "AEXPR_NULLIF":
-		return mayBeArray(n.GetAExpr().GetLexpr())
+		// NULLIF('{a}', labels) is an array: an untyped constant takes
+		// the other operand's type.
+		return mayBeArray(n.GetAExpr().GetLexpr()) || mayBeArray(n.GetAExpr().GetRexpr())
 	}
 	return false
 }
+
+// mayBeText reports whether n's value may be text a user wrote, which
+// could hold an exponent: a column of textColumns or an element of
+// labels; a function of textFunctions; a cast to text; ||; a string
+// constant that is not a plain number; or a CASE, COALESCE, GREATEST,
+// LEAST or NULLIF that may yield one of those. Any other function,
+// operator, cast or test returns a number, date, time, interval or
+// boolean, whatever its arguments.
+func mayBeText(n *pgparse.Node) bool {
+	switch {
+	case n == nil:
+		return false
+	case n.GetColumnRef() != nil:
+		fields := n.GetColumnRef().GetFields()
+		return len(fields) != 1 || textColumns[fields[0].GetString_().GetSval()]
+	case n.GetAConst() != nil:
+		s := n.GetAConst().GetSval()
+		return s != nil && (len(s.GetSval()) > maxNumberChars || !plainNumber.MatchString(s.GetSval()))
+	case n.GetFuncCall() != nil:
+		names := n.GetFuncCall().GetFuncname()
+		return len(names) == 0 || textFunctions[names[len(names)-1].GetString_().GetSval()]
+	case n.GetTypeCast() != nil:
+		names := n.GetTypeCast().GetTypeName().GetNames()
+		return len(names) == 0 || names[len(names)-1].GetString_().GetSval() == "text"
+	case n.GetAExpr() != nil:
+		a := n.GetAExpr()
+		names := a.GetName()
+		if a.GetKind().String() == "AEXPR_NULLIF" {
+			return mayBeText(a.GetLexpr()) || mayBeText(a.GetRexpr())
+		}
+		return len(names) == 1 && names[0].GetString_().GetSval() == "||"
+	case n.GetAIndirection() != nil:
+		return mayBeText(n.GetAIndirection().GetArg())
+	case n.GetCoalesceExpr() != nil:
+		return slices.ContainsFunc(n.GetCoalesceExpr().GetArgs(), mayBeText)
+	case n.GetMinMaxExpr() != nil:
+		return slices.ContainsFunc(n.GetMinMaxExpr().GetArgs(), mayBeText)
+	case n.GetCaseExpr() != nil:
+		e := n.GetCaseExpr()
+		return mayBeText(e.GetDefresult()) || slices.ContainsFunc(e.GetArgs(), func(w *pgparse.Node) bool {
+			return mayBeText(w.GetCaseWhen().GetResult())
+		})
+	}
+	return false
+}
+
+// plainNumber matches a number with no exponent, as text.
+var plainNumber = regexp.MustCompile(`^[ \t\n\v\f\r]*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[ \t\n\v\f\r]*$`)
 
 // refersToColumn reports whether a column reference is in n's subtree.
 func refersToColumn(n *pgparse.Node) bool {
@@ -805,6 +989,13 @@ func (c *checker) typeCast(n *pgparse.Node) error {
 	if len(bounds) > 0 && tc.GetArg().GetAConst().GetSval() == nil {
 		return c.refuse(n, "a filter can cast only a string constant to text[], as in '{a,b}'::text[]")
 	}
+	if len(bounds) == 0 && mayBeArray(tc.GetArg()) {
+		return c.refuse(n, fmt.Sprintf("a filter cannot cast an array to %s", quoted(name)))
+	}
+	if parts[len(parts)-1] == numericType && mayBeText(tc.GetArg()) {
+		return c.refuse(n, "a filter can cast to numeric only a number, not text, "+
+			"because text can hold an exponent")
+	}
 	if err := c.checkFields(n, tn.ProtoReflect(), "TypeName", typeNameFields); err != nil {
 		return err
 	}
@@ -909,6 +1100,11 @@ func (c *checker) checkArgs(n *pgparse.Node, name string, fn function, args []*p
 			return nil
 		}
 	}
+	for _, r := range fn.refused {
+		if len(r.form) == len(args) && fits(r.form, args) {
+			return c.refuse(n, r.message)
+		}
+	}
 	// Name the first argument that no form of this length accepts.
 	for i, a := range args {
 		var wants []arg
@@ -925,7 +1121,7 @@ func (c *checker) checkArgs(n *pgparse.Node, name string, fn function, args []*p
 		if accepted {
 			continue
 		}
-		if len(wants) == 1 {
+		if len(wants) == 1 && wants[0].role != "" {
 			return c.refuse(a, fmt.Sprintf("in %s, the %s must be %s%s", name, wants[0].role, describe(wants[0]), fn.hint))
 		}
 		descriptions := make([]string, len(wants))
@@ -953,13 +1149,13 @@ func argFits(a arg, n *pgparse.Node) bool {
 	k := n.GetAConst()
 	switch a.kind {
 	case anyArg:
-		return true
+		return !mayBeArray(n)
 	case stringArg:
 		s := k.GetSval()
 		return s != nil && (a.maxBytes == 0 || len(s.GetSval()) <= a.maxBytes)
 	case intArg:
-		i := k.GetIval()
-		return i != nil && int64(i.GetIval()) >= a.min && int64(i.GetIval()) <= a.max
+		i, ok := integerConstant(n)
+		return ok && i >= a.min && i <= a.max
 	case numberArg:
 		if i := k.GetIval(); i != nil {
 			return math.Abs(float64(i.GetIval())) <= a.maxAbs
@@ -978,9 +1174,31 @@ func argFits(a arg, n *pgparse.Node) bool {
 	return false
 }
 
+// integerConstant returns the value of n if it is an integer constant,
+// or one cast to an integer type, as the parser writes the count of
+// SUBSTRING(s FOR n).
+func integerConstant(n *pgparse.Node) (int64, bool) {
+	if tc := n.GetTypeCast(); tc != nil {
+		names := tc.GetTypeName().GetNames()
+		if len(tc.GetTypeName().GetArrayBounds()) > 0 || len(names) == 0 || len(names) > 2 ||
+			(len(names) == 2 && names[0].GetString_().GetSval() != "pg_catalog") ||
+			!integerCastTypes[names[len(names)-1].GetString_().GetSval()] {
+			return 0, false
+		}
+		n = tc.GetArg()
+	}
+	i := n.GetAConst().GetIval()
+	if i == nil {
+		return 0, false
+	}
+	return int64(i.GetIval()), true
+}
+
 // describe says what a allows, for a message.
 func describe(a arg) string {
 	switch a.kind {
+	case anyArg:
+		return "a value that is not an array"
 	case stringArg:
 		if a.maxBytes > 0 {
 			return fmt.Sprintf("a string constant of at most %d bytes", a.maxBytes)

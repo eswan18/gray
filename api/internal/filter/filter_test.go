@@ -100,7 +100,6 @@ var accepted = []string{
 	`due_date = ANY(ARRAY[date '2026-01-01', date '2026-01-02'])`,
 	`title = ANY('{a,b}'::text[])`,
 	`labels = ARRAY['a'] OR labels IS NULL`,
-	`labels::text LIKE '%a%'`,
 	`'{a}'::text[] = labels`,
 
 	// Operators.
@@ -114,8 +113,8 @@ var accepted = []string{
 	`title ILIKE 'c%' OR title NOT ILIKE 'd%'`,
 	`title ~~ 'a%' OR title ~~* 'a%' OR title !~~ 'a%' OR title !~~* 'a%'`,
 	`title ~ '^a' OR title ~* '^b' OR title !~ '^c' OR title !~* '^d'`,
-	`title LIKE '` + strings.Repeat("a", 256) + `'`,
-	`title ~ '` + strings.Repeat("a", 256) + `'`,
+	`title LIKE '` + strings.Repeat("a", 128) + `'`,
+	`title ~ '` + strings.Repeat("a", 128) + `'`,
 
 	// Casts, under every spelling of each allowed type.
 	`due_date::date = CURRENT_DATE`,
@@ -152,7 +151,7 @@ var accepted = []string{
 
 	// Constants.
 	`priority = 0x1F OR priority = 0o17 OR priority = 0b101 OR priority = 1_000`,
-	`priority = 99999999999999999999 OR priority = 1.5e3 OR priority = .5 OR priority = -1`,
+	`priority = 99999999999999999999 OR priority = 0.5 OR priority = .5 OR priority = -3`,
 	`E'a\nb' <> title AND U&'\0041' <> title AND $$it's$$ <> title AND $t$x$t$ <> title`,
 	`title = '-- not a comment' OR title = '/* nor this */' OR title = ')'`,
 	`title = 'a\b'`,
@@ -198,6 +197,26 @@ var accepted = []string{
 	`ceil(1.2) = floor(2.2)`,
 	`array_length(labels, 1) = cardinality(labels)`,
 	`array_position(labels, 'a') = 1`,
+
+	// Fix round 2: ordinary filters the new rules must keep.
+	`priority IN (1,2,3)`,
+	`project IN ('a','b')`,
+	`priority NOT IN (1, 2)`,
+	`(priority IN (1, 2)) IN (true, false)`,
+	`((priority IN (1, 2)) IN (true, false)) NOT IN (false)`,
+	`substring(title FOR 3) = 'abc'`,
+	`substring(title FROM 2 FOR 3) = 'abc'`,
+	strings.Repeat(`'a' = ANY(labels) OR `, filter.MaxLabelsRefs-1) + `'a' = ANY(labels)`,
+	`priority < 1234567890123456789012345678901234567890`,
+	`priority < -1234567890123456789012345678901234567890`,
+	`priority > 0.5 AND priority > -3`,
+	`title = '1e5 widgets' OR title = 'version 2e'`,
+	`'1.5'::numeric > priority AND priority::numeric / 3 > 0`,
+	`extract(epoch FROM created_at)::numeric > 0`,
+	`length(title)::numeric > 0 AND (priority + 1)::numeric > 0`,
+	`labels BETWEEN '{a}' AND '{b}'`,
+	`labels = ARRAY['a'] OR labels <> '{}'`,
+	`NULLIF(title, '') || 'x' = 'yx'`,
 }
 
 // rejection is an expression Parse must refuse, with the kind of error and
@@ -248,10 +267,10 @@ var rejected = []rejection{
 	{`to_char(created_at, to_char(created_at, to_char(created_at, description))) = ''`, notAllowed, `in to_char, the format must be a string constant of at most 64 bytes`},
 	{`btrim(description, left(description, 10000)) = ''`, notAllowed, `in btrim, the characters to trim must be a string constant of at most 16 bytes`},
 	{`(description::text[] || description::text[]) && (upper(description)::text[])`, notAllowed, `each side of && must be labels or a constant array`},
-	{`ARRAY[description, description]::text = ''`, notAllowed, `the elements of ARRAY[...] must be constants`},
+	{`ARRAY[description, description]::text = ''`, notAllowed, `a filter cannot cast an array to "text"`},
 	{`concat(ARRAY[title]) = ''`, notAllowed, `function "concat" is not allowed`},
-	{`title LIKE description`, notAllowed, `the pattern of LIKE must be a string constant of at most 256 bytes`},
-	{`description ~ title`, notAllowed, `the pattern of operator "~" must be a string constant of at most 256 bytes`},
+	{`title LIKE description`, notAllowed, `the pattern of LIKE must be a string constant of at most 128 bytes`},
+	{`description ~ title`, notAllowed, `the pattern of operator "~" must be a string constant of at most 128 bytes`},
 	{`'x' LIKE ANY (labels)`, notAllowed, `LIKE cannot be used with ANY or ALL in a filter`},
 	{`length('x','UTF8') = 1`, notAllowed, `length takes 1 argument in a filter`},
 	{`CURRENT_TIMESTAMP(99999) > created_at`, notAllowed, `the precision of CURRENT_TIMESTAMP must be from 0 to 6`},
@@ -280,13 +299,13 @@ var rejected = []rejection{
 	{`labels && labels`, notAllowed, `one side of && must be a constant array`},
 	{`labels @> description::text[]`, notAllowed, `each side of @> must be labels or a constant array`},
 	{`COALESCE(labels, '{}') <@ ARRAY['a']`, notAllowed, `each side of <@ must be labels or a constant array`},
-	{`labels || 'x' = labels`, notAllowed, `|| cannot join arrays in a filter`},
-	{`ARRAY['a'] || ARRAY['b'] = labels`, notAllowed, `|| cannot join arrays in a filter`},
-	{`'{a}'::text[] || title = labels`, notAllowed, `|| cannot join arrays in a filter`},
-	{`COALESCE(labels, labels) || COALESCE(labels, labels) = labels`, notAllowed, `|| cannot join arrays in a filter`},
-	{`CASE WHEN true THEN labels END || title = labels`, notAllowed, `|| cannot join arrays in a filter`},
-	{`NULLIF(labels, '{}') || 'x' = labels`, notAllowed, `|| cannot join arrays in a filter`},
-	{`GREATEST(labels, '{}') || 'x' = labels`, notAllowed, `|| cannot join arrays in a filter`},
+	{`labels || 'x' = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`ARRAY['a'] || ARRAY['b'] = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`'{a}'::text[] || title = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`COALESCE(labels, labels) || COALESCE(labels, labels) = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`CASE WHEN true THEN labels END || title = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`NULLIF(labels, '{}') || 'x' = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`GREATEST(labels, '{}') || 'x' = labels`, notAllowed, `operator "||" cannot take an array in a filter`},
 	{`'x' NOT ILIKE ALL (labels)`, notAllowed, `NOT ILIKE cannot be used with ANY or ALL in a filter`},
 	{`'^x' ~ ANY (labels)`, notAllowed, `operator "~" cannot be used with ANY or ALL in a filter`},
 	{`title = ANY(ARRAY[title])`, notAllowed, `with ANY or ALL, the array must be labels or a constant array`},
@@ -301,20 +320,19 @@ var rejected = []rejection{
 	{`title NOT ILIKE lower('A%')`, notAllowed, `the pattern of NOT ILIKE must be a string constant`},
 	{`title ~~ title`, notAllowed, `the pattern of LIKE must be a string constant`},
 	{`title LIKE 'a' || 'b'`, notAllowed, `the pattern of LIKE must be a string constant`},
-	{`title LIKE '` + strings.Repeat("a", 257) + `'`, notAllowed, `the pattern of LIKE must be a string constant of at most 256 bytes`},
-	{`title ~ '` + strings.Repeat("a", 257) + `'`, notAllowed, `the pattern of operator "~" must be a string constant of at most 256 bytes`},
-	{`substring(title FROM title) = ''`, notAllowed, `in SUBSTRING, argument 2 must be an integer constant from -100000 to 100000 or a string constant of at most 256 bytes`},
+	{`title LIKE '` + strings.Repeat("a", 129) + `'`, notAllowed, `the pattern of LIKE must be a string constant of at most 128 bytes`},
+	{`title ~ '` + strings.Repeat("a", 129) + `'`, notAllowed, `the pattern of operator "~" must be a string constant of at most 128 bytes`},
+	{`substring(title FROM title) = ''`, notAllowed, `in SUBSTRING, argument 2 must be an integer constant from -100000 to 100000 or a string constant of at most 128 bytes`},
 	{`substring(title, description) = ''`, notAllowed, `in substring, argument 2 must be an integer constant`},
-	{`substring(title SIMILAR 'a' ESCAPE '#') = ''`, notAllowed, `SUBSTRING(... SIMILAR ...) is not allowed`},
-	{`substring(title FROM 'a' FOR '#') = ''`, notAllowed, `SUBSTRING(... SIMILAR ...) is not allowed`},
+	{`substring(title SIMILAR 'a' ESCAPE '#') = ''`, notAllowed, `they match SQL regular expressions`},
+	{`substring(title FROM 'a' FOR '#') = ''`, notAllowed, `they match SQL regular expressions`},
+	{`substring(title FROM 'a' FOR 3) = ''`, notAllowed, `they match SQL regular expressions`},
 	{`substring(title FROM 1 FOR priority) = ''`, notAllowed, `in SUBSTRING, the count must be an integer constant from -100000 to 100000`},
-	// SUBSTRING(s FOR n), not standard SQL, which the parser writes with
-	// n cast to int4: not a bare integer constant.
-	{`substring(title FOR 2) = 'ab'`, notAllowed, `in SUBSTRING, the count must be an integer constant`},
+	{`substring(title FOR priority) = 'ab'`, notAllowed, `in SUBSTRING, the count must be an integer constant`},
 	{`substring(title, 200000) = ''`, notAllowed, `in substring, argument 2 must be`},
-	{`position(title IN description) > 0`, notAllowed, `in POSITION, the text to find must be a string constant of at most 256 bytes`},
+	{`position(title IN description) > 0`, notAllowed, `in POSITION, the text to find must be a string constant of at most 128 bytes`},
 	{`strpos(description, title) > 0`, notAllowed, `in strpos, the text to find must be a string constant`},
-	{`strpos(title, '` + strings.Repeat("a", 257) + `') > 0`, notAllowed, `in strpos, the text to find must be a string constant of at most 256 bytes`},
+	{`strpos(title, '` + strings.Repeat("a", 129) + `') > 0`, notAllowed, `in strpos, the text to find must be a string constant of at most 128 bytes`},
 	{`starts_with(title, description)`, notAllowed, `in starts_with, the prefix must be a string constant`},
 	// The shape of every function's arguments.
 	{`lower(title, title) = 'x'`, notAllowed, `lower takes 1 argument in a filter`},
@@ -353,6 +371,59 @@ var rejected = []rejection{
 	{`title NOT IN ('a', lower(title))`, notAllowed, `the items of IN (...) cannot refer to columns in a filter`},
 	{`(priority BETWEEN 1 AND 2) BETWEEN false AND true`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN in a filter`},
 	{`(lower(CASE WHEN priority NOT BETWEEN 1 AND 2 THEN 'a' END) BETWEEN 'a' AND 'b')`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN`},
+
+	// Fix round 2. IN with arrays, which Postgres cannot turn into one
+	// = ANY, so it copies the left operand once per item.
+	{nestedArrayIn(`priority = 1`, 1, 4), notAllowed, `the left side of IN (...) cannot be an array in a filter`},
+	{nestedArrayIn(`priority = 1`, 12, 4), notAllowed, `the left side of IN (...) cannot be an array in a filter`},
+	{nestedArrayIn(`description LIKE '%b'`, 6, 8), notAllowed, `the left side of IN (...) cannot be an array in a filter`},
+	{`labels IN ('{a}', '{b}')`, notAllowed, `the left side of IN (...) cannot be an array in a filter`},
+	{`COALESCE(labels, '{}') NOT IN ('{a}')`, notAllowed, `the left side of IN (...) cannot be an array`},
+	{`title IN ('{a}'::text[], '{b}'::text[])`, notAllowed, `the items of IN (...) cannot be arrays in a filter`},
+	{`title IN (ARRAY['a'], ARRAY['b'])`, notAllowed, `the items of IN (...) cannot be arrays in a filter`},
+	{`title IN ('a', NULLIF('{b}', ARRAY['c']))`, notAllowed, `the items of IN (...) cannot be arrays in a filter`},
+	// Constructs Postgres copies, within the rules but over the budget.
+	{nestedSimpleCase(3, 8) + ` = 1`, filter.KindTooLarge, `Postgres would evaluate more than 2000 parts of it`},
+	{`(` + nestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`, filter.KindTooLarge, `Postgres would evaluate more than 2000 parts of it`},
+	{nestedScalarIn(6, 8), filter.KindTooLarge, `Postgres would evaluate more than 2000 parts of it`},
+	// Numbers with exponents, or too long.
+	{`priority < 1e131071`, notAllowed, `a filter cannot contain a number with an exponent`},
+	{`priority < 1E5`, notAllowed, `a filter cannot contain a number with an exponent`},
+	{`priority < 1e-5`, notAllowed, `a filter cannot contain a number with an exponent`},
+	{`priority = 1.5e3`, notAllowed, `a filter cannot contain a number with an exponent`},
+	{`priority < -1e5`, notAllowed, `a filter cannot contain a number with an exponent`},
+	{`priority < 12345678901234567890123456789012345678901`, notAllowed, `a filter cannot contain a number longer than 40 characters`},
+	{`priority < 1234567890123456789012345678901234567890.5`, notAllowed, `longer than 40 characters`},
+	{`'1e131071' * 2 > 0`, notAllowed, `a filter cannot contain a number with an exponent, even in quotes`},
+	{`round(' -1.5E+9 ', 2) > 0`, notAllowed, `a number with an exponent, even in quotes`},
+	{`'1e131071'::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	// numeric_in skips any C space, vertical tab included.
+	{"round('\v1e131071', 2) > 0", notAllowed, `a filter cannot contain a number with an exponent, even in quotes`},
+	{"round('\v0E0')", notAllowed, `a filter cannot contain a number with an exponent, even in quotes`},
+	{"'\v1e5\f' * 2 > 0", notAllowed, `a filter cannot contain a number with an exponent, even in quotes`},
+	{`title IN ('1e5', 'b')`, notAllowed, `a filter cannot contain a number with an exponent, even in quotes`},
+	{`CASE WHEN true THEN title END::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`NULLIF(priority::text, title)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`title::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`description::decimal > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`(priority::text || 'e9')::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`to_char(due_date, 'YYYY')::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`labels[1]::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`'abc'::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	// Arrays cast to scalars, and where scalars belong.
+	{`labels::text LIKE '%a%'`, notAllowed, `a filter cannot cast an array to "text"`},
+	{`CAST(labels AS text) = ''`, notAllowed, `a filter cannot cast an array to "text"`},
+	{`labels::varchar = ''`, notAllowed, `cannot cast to "varchar"`},
+	{`'{a}'::text[]::text = ''`, notAllowed, `a filter cannot cast an array to "text"`},
+	{`COALESCE(labels, '{}')::text = ''`, notAllowed, `a filter cannot cast an array to "text"`},
+	{`NULLIF('{a,b}', labels) || NULLIF('{c}', labels) = ''`, notAllowed, `operator "||" cannot take an array in a filter`},
+	{`length(labels) > 1`, notAllowed, `in length, argument 1 must be a value that is not an array`},
+	{`to_char(labels, 'x') = ''`, notAllowed, `in to_char, argument 1 must be a value that is not an array`},
+	{`labels + 1 IS NULL`, notAllowed, `operator "+" cannot take an array in a filter`},
+	{`- labels IS NULL`, notAllowed, `operator "-" cannot take an array in a filter`},
+	{`labels LIKE 'a%'`, notAllowed, `LIKE cannot take an array in a filter`},
+	{`labels = ANY(labels)`, notAllowed, `with ANY or ALL, the left side cannot be an array in a filter`},
+	{strings.Repeat(`'a' = ANY(labels) OR `, filter.MaxLabelsRefs) + `'a' = ANY(labels)`, filter.KindTooLarge, `a filter may refer to labels at most 8 times`},
 
 	// Hostile calls a reviewer confirmed succeed as the filter role.
 	{`set_config('role', 'gray_app', true) = 'x'`, notAllowed, `function "set_config"`},
@@ -534,6 +605,53 @@ var rejected = []rejection{
 	{`true; DROP TABLE x`, filter.KindSyntax, `syntax error`},
 	{`true) ORDER BY (1`, filter.KindSyntax, `expected one expression`},
 	{"true\x00", filter.KindSyntax, `NUL`},
+}
+
+// nestedArrayIn is the review's attack: levels of IN whose left side is a
+// CASE yielding labels and whose items are arrays, around leaf.
+func nestedArrayIn(leaf string, levels, items int) string {
+	arrays := make([]string, items)
+	for i := range arrays {
+		arrays[i] = fmt.Sprintf("ARRAY['%c']", 'a'+i)
+	}
+	x := leaf
+	for range levels {
+		x = "(CASE WHEN " + x + " THEN labels END)IN(" + strings.Join(arrays, ",") + ")"
+	}
+	return x
+}
+
+// nestedSimpleCase is levels of CASE x WHEN ..., each with the given
+// number of WHEN arms, whose test is the level beneath; Postgres may copy
+// a test into each arm.
+func nestedSimpleCase(levels, arms int) string {
+	x := "priority"
+	for range levels {
+		var b strings.Builder
+		b.WriteString("CASE " + x)
+		for i := range arms {
+			fmt.Fprintf(&b, " WHEN %d THEN %d", i, i)
+		}
+		b.WriteString(" END")
+		x = b.String()
+	}
+	return x
+}
+
+// nestedScalarIn is levels of IN of scalar constants, each the left side
+// of the next; Postgres may copy a left side once per item.
+func nestedScalarIn(levels, items int) string {
+	numbers := make([]string, items)
+	bools := make([]string, items)
+	for i := range numbers {
+		numbers[i] = fmt.Sprint(i)
+		bools[i] = []string{"true", "false"}[i%2]
+	}
+	x := "priority IN (" + strings.Join(numbers, ", ") + ")"
+	for range levels - 1 {
+		x = "(" + x + ") IN (" + strings.Join(bools, ", ") + ")"
+	}
+	return x
 }
 
 // longName is a name of the given number of parts, each a quoted

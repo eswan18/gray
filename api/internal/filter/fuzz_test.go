@@ -2,6 +2,8 @@ package filter_test
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -26,6 +28,19 @@ func FuzzParse(f *testing.F) {
 	}
 	for _, p := range positions {
 		f.Add(p.input)
+	}
+	for _, attack := range []string{
+		nestedArrayIn(`priority = 1`, 12, 4),
+		nestedArrayIn(`description LIKE '%b'`, 6, 8),
+		nestedSimpleCase(3, 8) + ` = 1`,
+		`(` + nestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`,
+		nestedScalarIn(6, 8),
+		`priority < 1e131071`,
+		`'1e131071' * 2 > 0`,
+		`(labels::text || labels::text) LIKE '%a%'`,
+		`NULLIF('{a,b}', labels) || NULLIF('{c}', labels) = ''`,
+	} {
+		f.Add(attack)
 	}
 	f.Fuzz(func(t *testing.T, input string) {
 		e, err := filter.Parse(input)
@@ -79,6 +94,9 @@ func independentCheck(sql string) string {
 	if err != nil {
 		return "a parse error: " + err.Error()
 	}
+	if size := evaluatedSize(tree); size > 2000 {
+		return fmt.Sprintf("an evaluated size of %d", size)
+	}
 	problem := ""
 	fail := func(p string) error {
 		problem = p
@@ -122,6 +140,13 @@ func independentCheck(sql string) string {
 			if p := checkCallArgs(name, fc.GetArgs()); p != "" {
 				return fail(p)
 			}
+			if name != "array_length" && name != "cardinality" && name != "array_position" {
+				for _, a := range fc.GetArgs() {
+					if arrayValued(a) {
+						return fail("an array passed to " + name)
+					}
+				}
+			}
 		case "ColumnRef":
 			fields := n.GetColumnRef().GetFields()
 			if len(fields) != 1 || !safeColumns[fields[0].GetString_().GetSval()] {
@@ -129,7 +154,7 @@ func independentCheck(sql string) string {
 			}
 			name := fields[0].GetString_().GetSval()
 			refs[name]++
-			if limit, ok := map[string]int{"description": 4, "title": 8}[name]; ok && refs[name] > limit {
+			if limit, ok := map[string]int{"description": 4, "title": 8, "labels": 8}[name]; ok && refs[name] > limit {
 				return fail("too many references to " + name)
 			}
 		case "TypeCast":
@@ -149,6 +174,11 @@ func independentCheck(sql string) string {
 				if tc.GetArg().GetAConst().GetSval() == nil {
 					return fail("an array cast of something other than a string constant")
 				}
+			} else if arrayValued(tc.GetArg()) {
+				return fail("an array cast to " + last)
+			}
+			if last == "numeric" && textValued(tc.GetArg()) {
+				return fail("text cast to numeric")
 			}
 		case "A_ArrayExpr":
 			for _, e := range n.GetAArrayExpr().GetElements() {
@@ -179,8 +209,19 @@ func independentCheck(sql string) string {
 				return fail("a keyword precision out of range")
 			}
 		case "A_Const":
-			if n.GetAConst().GetBsval() != nil {
+			k := n.GetAConst()
+			if k.GetBsval() != nil {
 				return fail("a bit string")
+			}
+			if f := k.GetFval(); f != nil {
+				digits := strings.TrimLeft(f.GetFval(), "+-")
+				hex := strings.HasPrefix(strings.ToLower(digits), "0x")
+				if len(digits) > 40 || (!hex && strings.ContainsAny(digits, "eE")) {
+					return fail("the number " + f.GetFval())
+				}
+			}
+			if sv := k.GetSval(); sv != nil && numberWithExponent(sv.GetSval()) {
+				return fail("a quoted number with an exponent")
 			}
 		case "A_Indices":
 			if n.GetAIndices().GetIsSlice() {
@@ -207,9 +248,18 @@ func checkAExpr(n *pgparse.Node) string {
 		return "the operator " + op
 	}
 	l, r := a.GetLexpr(), a.GetRexpr()
+	switch op {
+	case "+", "-", "*", "/", "%", "||", "~~", "~~*", "!~~", "!~~*", "~", "~*", "!~", "!~*":
+		if arrayValued(l) || arrayValued(r) {
+			return "an array operand of " + op
+		}
+	}
 	switch kind {
 	case "AEXPR_OP":
 	case "AEXPR_OP_ANY", "AEXPR_OP_ALL":
+		if arrayValued(l) {
+			return "an array left of ANY or ALL"
+		}
 		if !map[string]bool{"=": true, "<>": true, "<": true, "<=": true, ">": true, ">=": true}[op] {
 			return op + " with ANY or ALL"
 		}
@@ -218,9 +268,15 @@ func checkAExpr(n *pgparse.Node) string {
 		}
 	case "AEXPR_LIKE", "AEXPR_ILIKE", "AEXPR_DISTINCT", "AEXPR_NOT_DISTINCT", "AEXPR_NULLIF":
 	case "AEXPR_IN":
+		if arrayValued(l) {
+			return "an array left of IN"
+		}
 		for _, item := range r.GetList().GetItems() {
 			if hasNode(item, func(m *pgparse.Node) bool { return m.GetColumnRef() != nil }) {
 				return "an IN item that refers to a column"
+			}
+			if arrayValued(item) {
+				return "an array IN item"
 			}
 		}
 	case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
@@ -232,7 +288,7 @@ func checkAExpr(n *pgparse.Node) string {
 	}
 	switch op {
 	case "~~", "~~*", "!~~", "!~~*", "~", "~*", "!~", "!~*":
-		if !stringConstant(r, 256) {
+		if !stringConstant(r, 128) {
 			return "a pattern that is not a short string constant"
 		}
 	case "@>", "<@", "&&":
@@ -264,13 +320,13 @@ func checkCallArgs(name string, args []*pgparse.Node) string {
 			return name + " with characters that are not a short string constant"
 		}
 	case "position", "strpos":
-		if len(args) != 2 || !stringConstant(args[1], 256) {
+		if len(args) != 2 || !stringConstant(args[1], 128) {
 			return name + " looking for text that is not a short string constant"
 		}
 	case "substring":
 		switch {
-		case len(args) == 2 && (args[1].GetAConst().GetIval() != nil || stringConstant(args[1], 256)):
-		case len(args) == 3 && args[1].GetAConst().GetIval() != nil && args[2].GetAConst().GetIval() != nil:
+		case len(args) == 2 && (integer(args[1]) || stringConstant(args[1], 128)):
+		case len(args) == 3 && integer(args[1]) && integer(args[2]):
 		default:
 			return "substring with a computed pattern or the SIMILAR form"
 		}
@@ -315,6 +371,169 @@ func constantArray(n *pgparse.Node) bool {
 	}
 	tc := n.GetTypeCast()
 	return tc != nil && len(tc.GetTypeName().GetArrayBounds()) > 0 && tc.GetArg().GetAConst().GetSval() != nil
+}
+
+// integer reports whether n is an integer constant, possibly cast to int4
+// or int8.
+func integer(n *pgparse.Node) bool {
+	if tc := n.GetTypeCast(); tc != nil {
+		names := tc.GetTypeName().GetNames()
+		last := names[len(names)-1].GetString_().GetSval()
+		if len(tc.GetTypeName().GetArrayBounds()) > 0 || (last != "int4" && last != "int8") {
+			return false
+		}
+		n = tc.GetArg()
+	}
+	return n.GetAConst().GetIval() != nil
+}
+
+// arrayValued reports whether n may evaluate to an array.
+func arrayValued(n *pgparse.Node) bool {
+	switch {
+	case n == nil:
+		return false
+	case labelsColumn(n), n.GetAArrayExpr() != nil:
+		return true
+	case n.GetTypeCast() != nil:
+		return len(n.GetTypeCast().GetTypeName().GetArrayBounds()) > 0
+	}
+	for _, branch := range valueBranches(n) {
+		if arrayValued(branch) {
+			return true
+		}
+	}
+	return false
+}
+
+// textValued reports whether n may evaluate to text from the user: a text
+// column, a string-returning function, a cast to text, ||, a subscript of
+// the labels, or a string that is not a plain number.
+func textValued(n *pgparse.Node) bool {
+	switch {
+	case n == nil:
+		return false
+	case n.GetColumnRef() != nil:
+		f := n.GetColumnRef().GetFields()
+		return len(f) != 1 || map[string]bool{"id": true, "title": true, "description": true,
+			"project": true, "labels": true}[f[0].GetString_().GetSval()]
+	case n.GetAConst().GetSval() != nil:
+		text := n.GetAConst().GetSval().GetSval()
+		_, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		return err != nil || strings.ContainsAny(text, "eEnNiIxX")
+	case n.GetFuncCall() != nil:
+		names := n.GetFuncCall().GetFuncname()
+		return map[string]bool{"to_char": true, "lower": true, "upper": true, "btrim": true, "ltrim": true,
+			"rtrim": true, "substring": true, "substr": true, "left": true, "right": true}[names[len(names)-1].GetString_().GetSval()]
+	case n.GetTypeCast() != nil:
+		names := n.GetTypeCast().GetTypeName().GetNames()
+		return names[len(names)-1].GetString_().GetSval() == "text"
+	case n.GetAIndirection() != nil:
+		return true
+	case n.GetAExpr() != nil && len(n.GetAExpr().GetName()) == 1 && n.GetAExpr().GetName()[0].GetString_().GetSval() == "||":
+		return true
+	}
+	for _, branch := range valueBranches(n) {
+		if textValued(branch) {
+			return true
+		}
+	}
+	return false
+}
+
+// valueBranches are the operands whose value n may take: CASE's results,
+// COALESCE's, GREATEST's and LEAST's arguments, and NULLIF's operands.
+func valueBranches(n *pgparse.Node) []*pgparse.Node {
+	switch {
+	case n.GetCaseExpr() != nil:
+		branches := []*pgparse.Node{n.GetCaseExpr().GetDefresult()}
+		for _, w := range n.GetCaseExpr().GetArgs() {
+			branches = append(branches, w.GetCaseWhen().GetResult())
+		}
+		return branches
+	case n.GetCoalesceExpr() != nil:
+		return n.GetCoalesceExpr().GetArgs()
+	case n.GetMinMaxExpr() != nil:
+		return n.GetMinMaxExpr().GetArgs()
+	case n.GetAExpr().GetKind().String() == "AEXPR_NULLIF":
+		return []*pgparse.Node{n.GetAExpr().GetLexpr(), n.GetAExpr().GetRexpr()}
+	}
+	return nil
+}
+
+// numberWithExponent reports whether s, as numeric_in would read it, is a
+// number written with an exponent.
+func numberWithExponent(s string) bool {
+	t := strings.ReplaceAll(strings.TrimSpace(s), "_", "")
+	if !strings.ContainsAny(t, "eE") || strings.ContainsAny(t, "xXpP") {
+		return false
+	}
+	_, err := strconv.ParseFloat(t, 64)
+	return err == nil || errors.Is(err, strconv.ErrRange)
+}
+
+// evaluatedSize counts n's nodes as Postgres may evaluate them, by kind:
+// the left side of IN once per item, of BETWEEN twice, and the test of a
+// simple CASE once per WHEN. It is written apart from the package's
+// expandedSize, by recursion over the kinds rather than from a walk.
+func evaluatedSize(n *pgparse.Node) int {
+	const limit = 1 << 20
+	sum := func(nodes ...*pgparse.Node) int {
+		total := 0
+		for _, m := range nodes {
+			total = min(total+evaluatedSize(m), limit)
+		}
+		return total
+	}
+	times := func(k, size int) int { return min(k*size, limit) }
+	switch {
+	case n == nil || n.GetNode() == nil:
+		return 0
+	case n.GetAExpr() != nil:
+		a := n.GetAExpr()
+		left := evaluatedSize(a.GetLexpr())
+		switch a.GetKind().String() {
+		case "AEXPR_IN":
+			left = times(len(a.GetRexpr().GetList().GetItems()), left)
+		case "AEXPR_BETWEEN", "AEXPR_NOT_BETWEEN":
+			left = times(2, left)
+		}
+		return min(1+sum(a.GetName()...)+left+sum(a.GetRexpr()), limit)
+	case n.GetCaseExpr() != nil:
+		e := n.GetCaseExpr()
+		total := 1 + times(max(len(e.GetArgs()), 1), evaluatedSize(e.GetArg())) + evaluatedSize(e.GetDefresult())
+		for _, w := range e.GetArgs() {
+			total = min(total+1+sum(w.GetCaseWhen().GetExpr(), w.GetCaseWhen().GetResult()), limit)
+		}
+		return total
+	case n.GetList() != nil:
+		return min(1+sum(n.GetList().GetItems()...), limit)
+	case n.GetBoolExpr() != nil:
+		return min(1+sum(n.GetBoolExpr().GetArgs()...), limit)
+	case n.GetNullTest() != nil:
+		return min(1+sum(n.GetNullTest().GetArg()), limit)
+	case n.GetBooleanTest() != nil:
+		return min(1+sum(n.GetBooleanTest().GetArg()), limit)
+	case n.GetCoalesceExpr() != nil:
+		return min(1+sum(n.GetCoalesceExpr().GetArgs()...), limit)
+	case n.GetMinMaxExpr() != nil:
+		return min(1+sum(n.GetMinMaxExpr().GetArgs()...), limit)
+	case n.GetAArrayExpr() != nil:
+		return min(1+sum(n.GetAArrayExpr().GetElements()...), limit)
+	case n.GetAIndirection() != nil:
+		total := 1 + evaluatedSize(n.GetAIndirection().GetArg())
+		for _, step := range n.GetAIndirection().GetIndirection() {
+			total = min(total+1+evaluatedSize(step.GetAIndices().GetUidx()), limit)
+		}
+		return total
+	case n.GetTypeCast() != nil:
+		tn := n.GetTypeCast().GetTypeName()
+		return min(1+evaluatedSize(n.GetTypeCast().GetArg())+sum(tn.GetNames()...)+sum(tn.GetArrayBounds()...), limit)
+	case n.GetFuncCall() != nil:
+		return min(1+sum(n.GetFuncCall().GetFuncname()...)+sum(n.GetFuncCall().GetArgs()...), limit)
+	case n.GetColumnRef() != nil:
+		return min(1+sum(n.GetColumnRef().GetFields()...), limit)
+	}
+	return 1
 }
 
 func hasNode(n *pgparse.Node, match func(*pgparse.Node) bool) bool {
@@ -432,6 +651,24 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`(priority BETWEEN 1 AND 2) BETWEEN false AND true`,
 		`description || description || description || description || description = ''`,
 		strings.Repeat(`title = 'x' OR `, 8) + `title = 'x'`,
+		// The cost rules of fix round 2.
+		nestedArrayIn(`priority = 1`, 1, 4),
+		nestedArrayIn(`priority = 1`, 12, 4),
+		nestedSimpleCase(3, 8) + ` = 1`,
+		`(` + nestedSimpleCase(3, 6) + `) BETWEEN 1 AND 2`,
+		nestedScalarIn(6, 8),
+		`labels IN ('{a}', '{b}')`,
+		`title IN (ARRAY['a'], ARRAY['b'])`,
+		`priority < 1e5`,
+		`priority < 12345678901234567890123456789012345678901`,
+		`'1e131071' * 2 > 0`,
+		`title::numeric > 0`,
+		`labels::text = ''`,
+		`NULLIF('{a,b}', labels) || NULLIF('{c}', labels) = ''`,
+		`length(labels) > 1`,
+		`labels LIKE 'a%'`,
+		strings.Repeat(`'a' = ANY(labels) OR `, 8) + `'a' = ANY(labels)`,
+		`title LIKE '` + strings.Repeat("a", 129) + `'`,
 	} {
 		if independentCheck(sql) == "" {
 			t.Errorf("the independent check accepts %q", sql)

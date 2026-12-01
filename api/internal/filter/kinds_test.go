@@ -239,3 +239,57 @@ func TestFunctionFormsAreComplete(t *testing.T) {
 	}
 	assert.NotContains(t, functions, "concat")
 }
+
+// The expanded-size budget stands on its own: computed on trees that the
+// other rules would refuse, it still counts each operand Postgres copies
+// once per copy, so the review's attack is over budget even without the
+// rule about arrays in IN.
+func TestExpandedSize(t *testing.T) {
+	size := func(t *testing.T, expr string) int {
+		t.Helper()
+		n, err := expandedSize(parsed(t, expr))
+		require.NoError(t, err)
+		return n
+	}
+	// Counted by hand, as pgparse.Walk counts nodes.
+	assert.Equal(t, 5, size(t, `priority = 1`))           // A_Expr, its name, ColumnRef and its name, A_Const
+	assert.Equal(t, 12, size(t, `priority IN (1, 2, 3)`)) // the ColumnRef and its name three times
+	assert.Equal(t, 9, size(t, `priority BETWEEN 1 AND 2`))
+	assert.Equal(t, 11, size(t, `CASE priority WHEN 1 THEN 2 WHEN 3 THEN 4 END`))
+	assert.Equal(t, 23, size(t, `(priority IN (1, 2)) IN (true, false)`))
+
+	// The review's attack, and its variant with LIKE at the leaf, are far
+	// over the budget; one level of it is not.
+	review := func(leaf string, levels, items int) string {
+		arrays := make([]string, items)
+		for i := range arrays {
+			arrays[i] = "ARRAY['a']"
+		}
+		x := leaf
+		for range levels {
+			x = "(CASE WHEN " + x + " THEN labels END)IN(" + strings.Join(arrays, ",") + ")"
+		}
+		return x
+	}
+	assert.Less(t, size(t, review(`priority = 1`, 1, 4)), maxExpandedNodes)
+	assert.Greater(t, size(t, review(`priority = 1`, 12, 4)), maxExpandedNodes)
+	assert.Greater(t, size(t, review(`description LIKE '%b'`, 6, 8)), maxExpandedNodes)
+	// The count stops just past the budget, so it cannot overflow.
+	assert.Equal(t, maxExpandedNodes+1, size(t, review(`priority = 1`, 12, 4)))
+}
+
+// Without the rule about arrays in IN, the budget alone refuses the
+// review's attack: a checker that skips that rule is simulated by measuring
+// the attack tree after the rest of Parse would have accepted it.
+func TestBudgetRefusesAttackWithoutInRule(t *testing.T) {
+	x := `priority = 1`
+	for range 12 {
+		x = "(CASE WHEN " + x + " THEN priority END)IN(1,2,3,4)"
+	}
+	// This scalar form passes every rule but the budget.
+	_, err := Parse(x)
+	fe := &Error{}
+	require.ErrorAs(t, err, &fe)
+	assert.Equal(t, KindTooLarge, fe.Kind)
+	assert.Contains(t, fe.Message, "Postgres would evaluate more than")
+}
