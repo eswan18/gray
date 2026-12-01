@@ -1,9 +1,8 @@
 # Gray Tasks: Deployment — Design
 
 **Date:** 2026-12-01
-**Status:** draft for the owner's approval, revised after a builder's check
-against the platform's repositories. Calls marked *(my call)* were made
-while writing and were not explicitly agreed in conversation.
+**Status:** approved by the owner on 2026-12-01, including forward-only
+rollback past a migration and one replica per environment.
 
 ## 1. What and why
 
