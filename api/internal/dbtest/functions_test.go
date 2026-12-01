@@ -104,7 +104,8 @@ func TestEnsureUserUsesNewTaskDefaults(t *testing.T) {
 }
 
 // The users table's check accepts any zone Postgres does, abbreviations
-// included; ensure_user accepts only IANA Area/Location names and UTC.
+// included; its time zone trigger accepts only IANA Area/Location names and
+// UTC, and ensure_user relies on the trigger.
 func TestEnsureUserAcceptsOnlyIANATimezones(t *testing.T) {
 	db := testdb.Fresh(t)
 	for _, c := range []struct {
@@ -118,6 +119,10 @@ func TestEnsureUserAcceptsOnlyIANATimezones(t *testing.T) {
 		{"PDT", false},     // an abbreviation only
 		{"UTC+3", false},   // a POSIX offset
 		{"Mars/Phobos", false},
+		// Where the zone directory has them (Debian's does; this image's
+		// does not), pg_timezone_names lists these copies of every zone.
+		{"posix/America/Chicago", false},
+		{"right/America/Chicago", false},
 	} {
 		t.Run(c.timezone, func(t *testing.T) {
 			idp := "tz|" + uuid.NewString()
@@ -135,8 +140,31 @@ func TestEnsureUserAcceptsOnlyIANATimezones(t *testing.T) {
 			require.NoError(t, db.Owner.QueryRow(context.Background(),
 				`SELECT timezone FROM gray.users WHERE id = $1`, user).Scan(&stored))
 			assert.Equal(t, c.timezone, stored)
+
+			// A returning user is refused a bad zone too.
+			_, err = ensureUser(db, idp, "EST")
+			requirePgError(t, err, invalidParameterValue, "")
 		})
 	}
+}
+
+// The time zone rule binds every write to users.timezone, not only
+// ensure_user's.
+func TestTimezoneUpdatesMustBeIANA(t *testing.T) {
+	db := testdb.Fresh(t)
+	user := db.NewUser(t, "UTC")
+	update := `UPDATE gray.users SET timezone = $2 WHERE id = $1`
+
+	_, err := execAs(t, db, user, update, user, "EST")
+	requirePgError(t, err, invalidParameterValue, "")
+
+	n, err := execAs(t, db, user, update, user, "Europe/Paris")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "rows affected")
+
+	// The owner is bound too.
+	_, err = insertUserWithTimezone(context.Background(), db, "EST")
+	requirePgError(t, err, invalidParameterValue, "")
 }
 
 func TestCreateProjectNeedsAUser(t *testing.T) {
@@ -209,6 +237,29 @@ func TestCurrentUserID(t *testing.T) {
 	assert.Nil(t, asNobody, "no setting")
 	assert.Nil(t, asEmpty, "empty setting")
 	assert.Nil(t, asMalformed, "malformed setting")
+}
+
+// current_user_id runs with its caller's search_path, on which pg_temp comes
+// first for type names unless listed. Its names are bound when it is created,
+// so a temporary type named uuid changes nothing.
+func TestCurrentUserIDIgnoresCallerSearchPath(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	user := uuid.New()
+	var got *uuid.UUID
+	err := db.AsUser(t, user, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `CREATE TYPE pg_temp.uuid AS (shadow int)`); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT gray.current_user_id()`).Scan(&got); err != nil {
+			return err
+		}
+		return errRollback // drop the type with the transaction
+	})
+	require.ErrorIs(t, err, errRollback)
+	if assert.NotNil(t, got) {
+		assert.Equal(t, user, *got)
+	}
 }
 
 // The SECURITY DEFINER allowlist (spec 5.3). Any other definer function, in

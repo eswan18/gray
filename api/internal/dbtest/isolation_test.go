@@ -23,10 +23,17 @@ const insufficientPrivilege = "42501"
 var grayTables = []string{"users", "projects", "project_members", "tasks",
 	"task_events", "labels", "task_labels", "comments"}
 
-// appCanUpdate lists the tables gray_app holds UPDATE on.
-var appCanUpdate = map[string]bool{
-	"users": true, "projects": true, "tasks": true,
-	"labels": true, "task_labels": true, "comments": true,
+// edits is an ordinary edit of each table: on a table gray_app may update, it
+// sets a column gray_app may update.
+var edits = map[string]string{
+	"users":           "display_name = 'edited'",
+	"projects":        "name = 'edited'",
+	"project_members": "role = 'member'",
+	"tasks":           "title = 'edited'",
+	"task_events":     "kind = 'skipped'",
+	"labels":          "name = 'edited'",
+	"task_labels":     "deleted_at = NULL",
+	"comments":        "body = 'edited'",
 }
 
 // account is a user with one row in every table, keyed by table name in
@@ -110,7 +117,7 @@ func TestUsersAreIsolated(t *testing.T) {
 	for _, table := range grayTables {
 		t.Run(table, func(t *testing.T) {
 			name := pgx.Identifier{"gray", table}.Sanitize()
-			touch := fmt.Sprintf(`UPDATE %s SET updated_at = now() WHERE id = $1`, name)
+			edit := fmt.Sprintf(`UPDATE %s SET %s WHERE id = $1`, name, edits[table])
 			softDelete := fmt.Sprintf(`UPDATE %s SET deleted_at = now() WHERE id = $1`, name)
 
 			t.Run("read", func(t *testing.T) {
@@ -124,14 +131,14 @@ func TestUsersAreIsolated(t *testing.T) {
 				row       uuid.UUID
 				want      int64
 			}{
-				{"update", touch, b.rows[table], 0},
+				{"update", edit, b.rows[table], 0},
 				{"soft delete", softDelete, b.rows[table], 0},
 				// A policy that hid deleted rows would refuse this (spec 5.3).
 				{"own soft delete", softDelete, a.rows[table], 1},
 			} {
 				t.Run(c.name, func(t *testing.T) {
 					n, err := execAs(t, db, a.user, c.sql, c.row)
-					if !appCanUpdate[table] {
+					if len(appUpdatableColumns[table]) == 0 {
 						requirePermissionDenied(t, err)
 						return
 					}
@@ -193,6 +200,72 @@ func TestCannotMoveTaskIntoForeignProject(t *testing.T) {
 	_, err := execAs(t, db, a.user,
 		`UPDATE gray.tasks SET project_id = $1 WHERE id = $2`, b.project, task)
 	requirePolicyViolation(t, err)
+}
+
+// The WITH CHECK half of an UPDATE policy on its own. An UPDATE that reads no
+// column of its table (no WHERE, no RETURNING) is checked against the UPDATE
+// policies only. One that reads a column is also checked against the SELECT
+// policies, which refuse a foreign project by themselves, so
+// TestCannotMoveTaskIntoForeignProject cannot tell whether WITH CHECK works.
+func TestUpdateCheckRefusesForeignProject(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	user, stranger := db.NewUser(t, "UTC"), db.NewUser(t, "UTC")
+	project, foreign := db.PersonalProject(t, user), db.PersonalProject(t, stranger)
+
+	// The user's only task and only label, attached to nothing, so moving
+	// them could fail for no other reason.
+	require.NoError(t, db.AsUser(t, user, func(tx pgx.Tx) error {
+		s := idScanner{tx: tx}
+		s.id(`INSERT INTO gray.tasks (project_id, title, overdue_mode)
+			VALUES ($1, 'unlabelled', 'stay') RETURNING id`, project)
+		s.id(`INSERT INTO gray.labels (project_id, name) VALUES ($1, 'unused') RETURNING id`,
+			project)
+		return s.err
+	}))
+
+	t.Run("tasks", func(t *testing.T) {
+		_, err := execAs(t, db, user, `UPDATE gray.tasks SET project_id = $1`, foreign)
+		requirePolicyViolation(t, err)
+	})
+
+	// gray_app may not update labels.project_id, so the grant refuses first.
+	// Granting it in this test's own database reaches the policy beneath,
+	// which must hold should a later grant widen.
+	t.Run("labels", func(t *testing.T) {
+		move := `UPDATE gray.labels SET project_id = $1`
+		_, err := execAs(t, db, user, move, foreign)
+		requirePermissionDenied(t, err)
+
+		_, err = db.Owner.Exec(ctx, `GRANT UPDATE (project_id) ON gray.labels TO gray_app`)
+		require.NoError(t, err)
+		_, err = execAs(t, db, user, move, foreign)
+		requirePolicyViolation(t, err)
+	})
+}
+
+// Every UPDATE policy tests the new row as it tests the old one. Outside
+// tasks, gray_app can set no column a policy reads, so no probe as gray_app
+// reaches those WITH CHECK clauses; this pins them on every table.
+func TestUpdatePoliciesCheckNewRowsLikeOld(t *testing.T) {
+	db := testdb.Fresh(t)
+	rows, err := db.Owner.Query(context.Background(), `
+		SELECT tablename::text, coalesce(qual, ''), coalesce(with_check, '')
+		FROM pg_policies
+		WHERE schemaname = 'gray' AND cmd = 'UPDATE'
+		ORDER BY tablename`)
+	require.NoError(t, err)
+	type policy struct{ Table, Using, Check string }
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[policy])
+	require.NoError(t, err)
+
+	tables := make([]string, len(got))
+	for i, p := range got {
+		tables[i] = p.Table
+		assert.NotEmpty(t, p.Using, "%s: UPDATE policy has no USING", p.Table)
+		assert.Equal(t, p.Using, p.Check, "%s: WITH CHECK differs from USING", p.Table)
+	}
+	assert.Equal(t, []string{"comments", "labels", "projects", "task_labels", "tasks", "users"}, tables)
 }
 
 func TestSharedProjectIsVisibleToBothMembers(t *testing.T) {

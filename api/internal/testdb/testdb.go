@@ -285,6 +285,10 @@ func (db *DB) inAppTx(t testing.TB, setting *string, fn func(tx pgx.Tx) error) e
 	if err != nil {
 		t.Fatalf("testdb: begin %s transaction: %v", appRole, err)
 	}
+	// Releases the connection if fn panics or calls t.FailNow, which return
+	// past the rollback and commit below. After either of those it is a no-op
+	// whose error (pgx.ErrTxClosed) is deliberately ignored.
+	defer func() { _ = tx.Rollback(ctx) }()
 	if setting != nil {
 		_, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, *setting)
 		if err != nil {
