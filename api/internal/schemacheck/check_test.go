@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -47,6 +48,15 @@ func alterRoles(t *testing.T, db *testdb.DB, do, undo string) {
 			t.Errorf("undo %q: %v", do, err)
 		}
 	})
+}
+
+// createRole creates a NOLOGIN role with attrs as the owner and drops it,
+// with every membership it is part of, when the test ends.
+func createRole(t *testing.T, db *testdb.DB, name, attrs string) {
+	t.Helper()
+	alterRoles(t, db,
+		fmt.Sprintf(`CREATE ROLE %s NOLOGIN %s`, name, attrs),
+		fmt.Sprintf(`DROP ROLE %s`, name))
 }
 
 // problems returns the problems in err, which must be a *schemacheck.Error.
@@ -89,7 +99,7 @@ func TestCheckAsOwnerFails(t *testing.T) {
 	problem := requireOneProblem(t, err, "role:", owner)
 	assert.Contains(t, problem, "BYPASSRLS")
 	assert.Contains(t, problem, "owns")
-	assert.Contains(t, problem, "member of gray_views")
+	assert.Contains(t, problem, "gray_views")
 }
 
 func TestCheckAppRoleOwnsRelation(t *testing.T) {
@@ -110,18 +120,58 @@ func TestCheckAppRoleOwnsRelation(t *testing.T) {
 // The app must never be able to become the views' owner, directly or
 // through another role.
 func TestCheckAppRoleMemberOfViewsRole(t *testing.T) {
-	for _, c := range []struct{ name, grantee string }{
-		{"direct", "gray_app"},
-		{"through gray_filter", "gray_filter"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			db := testdb.Fresh(t)
-			alterRoles(t, db,
-				`GRANT gray_views TO `+c.grantee,
-				`REVOKE gray_views FROM `+c.grantee)
-			requireOneProblem(t, check(db), "role:", "gray_app", "member of gray_views")
-		})
+	t.Run("direct", func(t *testing.T) {
+		db := testdb.Fresh(t)
+		alterRoles(t, db, `GRANT gray_views TO gray_app`, `REVOKE gray_views FROM gray_app`)
+		requireOneProblem(t, check(db), "role:", "gray_app", "member of", "gray_views")
+	})
+	t.Run("through another role", func(t *testing.T) {
+		db := testdb.Fresh(t)
+		createRole(t, db, "gray_test_mid", "")
+		ownerExec(t, db, `GRANT gray_views TO gray_test_mid`, `GRANT gray_test_mid TO gray_app`)
+		requireOneProblem(t, check(db), "role:", "gray_app", "member of", "gray_views", "gray_test_mid")
+	})
+}
+
+// A role the app can become, by any chain of memberships, would let it
+// escape row-level security with one SET ROLE. Only gray_filter is allowed.
+func TestCheckAppRoleMemberOfStrongRole(t *testing.T) {
+	t.Run("direct", func(t *testing.T) {
+		db := testdb.Fresh(t)
+		createRole(t, db, "gray_test_strong", "BYPASSRLS")
+		ownerExec(t, db, `GRANT gray_test_strong TO gray_app`)
+		requireOneProblem(t, check(db), "role:", "gray_app", "member of", "gray_test_strong")
+	})
+	t.Run("through another role", func(t *testing.T) {
+		db := testdb.Fresh(t)
+		createRole(t, db, "gray_test_strong", "BYPASSRLS")
+		createRole(t, db, "gray_test_mid", "")
+		ownerExec(t, db, `GRANT gray_test_strong TO gray_test_mid`, `GRANT gray_test_mid TO gray_app`)
+		requireOneProblem(t, check(db), "role:", "gray_app", "member of", "gray_test_mid", "gray_test_strong")
+	})
+}
+
+// gray_filter must be a member of no role. gray_app is a member of
+// gray_filter, so it gains the same membership, which is a second, separate
+// problem: gray_app could SET ROLE to it.
+func TestCheckFilterRoleMemberOfRole(t *testing.T) {
+	db := testdb.Fresh(t)
+	createRole(t, db, "gray_test_other", "")
+	ownerExec(t, db, `GRANT gray_test_other TO gray_filter`)
+	got := problems(t, check(db))
+	require.Len(t, got, 2, "problems: %q", got)
+	for i, role := range []string{"gray_app", "gray_filter"} {
+		assert.True(t, strings.HasPrefix(got[i], "role: "+role+" "), got[i])
+		assert.Contains(t, got[i], "member of")
+		assert.Contains(t, got[i], "gray_test_other")
 	}
+}
+
+func TestCheckViewsRoleMemberOfRole(t *testing.T) {
+	db := testdb.Fresh(t)
+	createRole(t, db, "gray_test_other", "")
+	ownerExec(t, db, `GRANT gray_test_other TO gray_views`)
+	requireOneProblem(t, check(db), "role:", "gray_views", "member of", "gray_test_other")
 }
 
 // The view owner's membership of gray_views (it can SET ROLE to it) is
@@ -133,6 +183,18 @@ func TestCheckViewsRoleOwnsTable(t *testing.T) {
 		`ALTER TABLE gray.tasks OWNER TO gray_views`,
 		`REVOKE CREATE ON SCHEMA gray FROM gray_views`)
 	requireOneProblem(t, check(db), "role:", "gray_views", "table gray.tasks")
+}
+
+// gray_views may own views in gray and api only. The view rule accepts this
+// view, since gray_views owns it; the role rule does not.
+func TestCheckViewsRoleOwnsViewElsewhere(t *testing.T) {
+	db := testdb.Fresh(t)
+	ownerExec(t, db,
+		`CREATE VIEW public.views_owned AS SELECT 1 AS x`,
+		`GRANT CREATE ON SCHEMA public TO gray_views`,
+		`ALTER VIEW public.views_owned OWNER TO gray_views`,
+		`REVOKE CREATE ON SCHEMA public FROM gray_views`)
+	requireOneProblem(t, check(db), "role:", "gray_views", "view public.views_owned")
 }
 
 func TestCheckRoleAttributes(t *testing.T) {
@@ -193,12 +255,58 @@ func TestCheckTableWithoutPolicy(t *testing.T) {
 	assert.NotContains(t, problem, "not forced")
 }
 
+func TestCheckPartitionedTableWithoutRLS(t *testing.T) {
+	db := testdb.Fresh(t)
+	ownerExec(t, db, `CREATE TABLE gray.parted (id int) PARTITION BY RANGE (id)`)
+	requireOneProblem(t, check(db), "rls:", "gray.parted", "not enabled", "not forced", "no policy")
+}
+
+// Schema api holds only views, so a table there is a problem however well
+// its row-level security is set up.
+func TestCheckTableInAPI(t *testing.T) {
+	t.Run("with row-level security", func(t *testing.T) {
+		db := testdb.Fresh(t)
+		ownerExec(t, db,
+			`CREATE TABLE api.stray (id int)`,
+			`ALTER TABLE api.stray ENABLE ROW LEVEL SECURITY`,
+			`ALTER TABLE api.stray FORCE ROW LEVEL SECURITY`,
+			`CREATE POLICY stray_select ON api.stray FOR SELECT USING (true)`)
+		problem := requireOneProblem(t, check(db), "rls:", "api.stray", "only views")
+		assert.NotContains(t, problem, "not enabled")
+	})
+	t.Run("without row-level security", func(t *testing.T) {
+		db := testdb.Fresh(t)
+		ownerExec(t, db, `CREATE TABLE api.stray (id int)`)
+		requireOneProblem(t, check(db), "rls:", "api.stray", "only views",
+			"not enabled", "not forced", "no policy")
+	})
+}
+
+// Row-level security cannot be enabled on a foreign table, so one in gray
+// or api is a problem. Every foreign data wrapper needs a superuser to
+// create, and tests never connect as one.
+func TestCheckForeignTable(t *testing.T) {
+	db := testdb.Fresh(t)
+	_, err := db.Owner.Exec(context.Background(), `CREATE EXTENSION postgres_fdw`)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42501" { // insufficient_privilege
+		t.Skip("skipping: creating a foreign table needs a foreign data wrapper, and " +
+			"postgres_fdw needs a superuser to create, which tests never connect as")
+	}
+	require.NoError(t, err)
+	ownerExec(t, db,
+		`CREATE SERVER loopback FOREIGN DATA WRAPPER postgres_fdw`,
+		`CREATE FOREIGN TABLE gray.remote (id int) SERVER loopback`)
+	requireOneProblem(t, check(db), "rls:", "gray.remote", "foreign table")
+}
+
 // A view the owner runs reads the tables with the owner's rights, which
 // bypass row-level security.
 func TestCheckOwnerRunView(t *testing.T) {
 	for _, c := range []struct{ name, sql string }{
 		{"api.leak", `CREATE VIEW api.leak AS SELECT * FROM gray.tasks`},
 		{"gray.leak", `CREATE VIEW gray.leak AS SELECT * FROM gray.tasks`},
+		{"public.leak", `CREATE VIEW public.leak AS SELECT * FROM gray.tasks`},
 		{"api.leak", `CREATE VIEW api.leak WITH (security_invoker = off) AS SELECT * FROM gray.tasks`},
 	} {
 		t.Run(c.sql, func(t *testing.T) {
@@ -207,6 +315,37 @@ func TestCheckOwnerRunView(t *testing.T) {
 			requireOneProblem(t, check(db), "view:", c.name)
 		})
 	}
+}
+
+// A materialized view keeps the rows it was refreshed with and is read
+// without row-level security, so one is a problem wherever it is.
+func TestCheckMaterializedView(t *testing.T) {
+	for _, name := range []string{"gray.snapshot", "api.snapshot", "public.snapshot"} {
+		t.Run(name, func(t *testing.T) {
+			db := testdb.Fresh(t)
+			ownerExec(t, db, `CREATE MATERIALIZED VIEW `+name+` AS SELECT * FROM gray.tasks`)
+			requireOneProblem(t, check(db), "view:", name, "materialized view")
+		})
+	}
+}
+
+// Objects that belong to an extension are the platform's, not the schema's,
+// and are skipped. Each object here is reported until it joins one.
+func TestCheckIgnoresExtensionObjects(t *testing.T) {
+	db := testdb.Fresh(t)
+	ownerExec(t, db,
+		`CREATE EXTENSION pgcrypto`,
+		`CREATE VIEW public.ext_view AS SELECT * FROM gray.tasks`,
+		`CREATE MATERIALIZED VIEW public.ext_snapshot AS SELECT * FROM gray.tasks`,
+		`CREATE FUNCTION public.ext_definer() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`)
+	got := problems(t, check(db))
+	require.Len(t, got, 3, "problems before joining the extension: %q", got)
+
+	ownerExec(t, db,
+		`ALTER EXTENSION pgcrypto ADD VIEW public.ext_view`,
+		`ALTER EXTENSION pgcrypto ADD MATERIALIZED VIEW public.ext_snapshot`,
+		`ALTER EXTENSION pgcrypto ADD FUNCTION public.ext_definer()`)
+	require.NoError(t, check(db))
 }
 
 // An invoker view checks its tables as its caller, so its owner does not
@@ -226,6 +365,8 @@ func TestCheckExtraDefiner(t *testing.T) {
 		{"gray.extra()", `CREATE FUNCTION gray.extra() RETURNS int
 			LANGUAGE sql SECURITY DEFINER SET search_path = gray, pg_temp AS 'SELECT 1'`},
 		{"api.extra()", `CREATE FUNCTION api.extra() RETURNS int
+			LANGUAGE sql SECURITY DEFINER SET search_path = gray, pg_temp AS 'SELECT 1'`},
+		{"public.extra()", `CREATE FUNCTION public.extra() RETURNS int
 			LANGUAGE sql SECURITY DEFINER SET search_path = gray, pg_temp AS 'SELECT 1'`},
 		// An overload of an allowed name is not one of the allowed three.
 		{"gray.create_project(text, text)", `CREATE FUNCTION gray.create_project(a text, b text) RETURNS uuid
@@ -287,6 +428,12 @@ func TestCheckDirty(t *testing.T) {
 	db := testdb.Fresh(t)
 	ownerExec(t, db, `UPDATE public.schema_migrations SET dirty = true`)
 	requireOneProblem(t, check(db), "migration:", "dirty: true")
+}
+
+func TestCheckNoMigrationRecorded(t *testing.T) {
+	db := testdb.Fresh(t)
+	ownerExec(t, db, `DELETE FROM public.schema_migrations`)
+	requireOneProblem(t, check(db), "migration:", "0 rows", fmt.Sprint(migrate.LatestVersion()))
 }
 
 func TestCheckReportsEveryProblem(t *testing.T) {

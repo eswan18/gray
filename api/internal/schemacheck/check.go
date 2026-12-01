@@ -66,9 +66,9 @@ const (
 	filterRole = "gray_filter"
 )
 
-// allowedDefiners are the only SECURITY DEFINER functions there may be in
-// gray or api (spec 5.3), by schema, name and argument types as
-// oidvectortypes formats them.
+// allowedDefiners are the only SECURITY DEFINER functions there may be
+// outside the system schemas and extensions (spec 5.3), by schema, name and
+// argument types as oidvectortypes formats them.
 var allowedDefiners = []string{
 	"gray.create_project(text)",
 	"gray.ensure_user(text, text, text)",
@@ -80,11 +80,12 @@ var pinnedSearchPath = []string{"gray", "pg_temp"}
 
 // checkRoles reports, in one problem per role:
 //   - the connected role when it is a superuser, has BYPASSRLS, owns any
-//     relation, or is a member of gray_views, directly or through other
-//     roles, so that it could become the views' owner;
+//     relation, or is a member, directly or through other roles, of any role
+//     but itself and gray_filter. A role it is a member of is one it could
+//     SET ROLE to, escaping row-level security or becoming the views' owner;
 //   - gray_views and gray_filter when either is missing, is a superuser, has
-//     BYPASSRLS or can log in, and gray_views when it owns anything but views
-//     in gray and api.
+//     BYPASSRLS, can log in or is a member of any role, and gray_views when
+//     it owns anything but views in gray and api.
 //
 // Other roles' membership of gray_views is not a problem: the migration owner
 // must be able to SET ROLE gray_views to hand it the views.
@@ -92,8 +93,7 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 	type connectedRole struct {
 		Name             string
 		Super, BypassRLS bool
-		Owned            []string
-		ViewsMember      bool
+		Owned, MemberOf  []string
 	}
 	connected, err := collect(ctx, q, pgx.RowToStructByPos[connectedRole], `
 		SELECT r.rolname, r.rolsuper, r.rolbypassrls,
@@ -106,12 +106,14 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 		           WHERE c.relowner = r.oid
 		       ), '{}'),
 		       coalesce((
-		           SELECT pg_catalog.pg_has_role(r.oid, v.oid, 'MEMBER')
-		           FROM pg_catalog.pg_roles v
-		           WHERE v.rolname = $1
-		       ), false)
+		           SELECT pg_catalog.array_agg(m.rolname::pg_catalog.text ORDER BY m.rolname)
+		           FROM pg_catalog.pg_roles m
+		           WHERE m.oid <> r.oid
+		             AND m.rolname <> $1
+		             AND pg_catalog.pg_has_role(r.oid, m.oid, 'MEMBER')
+		       ), '{}')
 		FROM pg_catalog.pg_roles r
-		WHERE r.rolname = CURRENT_USER`, viewsRole)
+		WHERE r.rolname = CURRENT_USER`, filterRole)
 	if err != nil {
 		return nil, err
 	}
@@ -131,11 +133,12 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 	if len(me.Owned) > 0 {
 		issues = append(issues, "owns relations: "+sample(me.Owned, 3))
 	}
-	if me.ViewsMember {
-		issues = append(issues, "is a member of "+viewsRole+", so it could become the views' owner")
+	if len(me.MemberOf) > 0 {
+		issues = append(issues, fmt.Sprintf("is a member of %s (it may be a member of %s only)",
+			strings.Join(me.MemberOf, ", "), filterRole))
 	}
 	if len(issues) > 0 {
-		problems = append(problems, fmt.Sprintf("role: %s, the connected role, %s",
+		problems = append(problems, fmt.Sprintf("role: %s (the connected role) %s",
 			me.Name, strings.Join(issues, "; ")))
 	}
 
@@ -143,11 +146,18 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 		Name                       string
 		Exists                     bool
 		Super, BypassRLS, CanLogin bool
+		MemberOf                   []string
 	}
 	weak, err := collect(ctx, q, pgx.RowToStructByPos[weakRole], `
 		SELECT w.name, r.oid IS NOT NULL,
 		       coalesce(r.rolsuper, false), coalesce(r.rolbypassrls, false),
-		       coalesce(r.rolcanlogin, false)
+		       coalesce(r.rolcanlogin, false),
+		       coalesce((
+		           SELECT pg_catalog.array_agg(m.rolname::pg_catalog.text ORDER BY m.rolname)
+		           FROM pg_catalog.pg_roles m
+		           WHERE m.oid <> r.oid
+		             AND pg_catalog.pg_has_role(r.oid, m.oid, 'MEMBER')
+		       ), '{}')
 		FROM (VALUES ($1::pg_catalog.text), ($2::pg_catalog.text)) AS w (name)
 		LEFT JOIN pg_catalog.pg_roles r ON r.rolname = w.name
 		ORDER BY w.name`, filterRole, viewsRole)
@@ -157,8 +167,11 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 
 	// pg_shdepend records the owner of every object, in this database or
 	// shared, that belongs to a role other than the bootstrap superuser.
+	// pg_identify_object always qualifies the name; pg_describe_object
+	// leaves the schema off an object visible on the search_path.
 	viewsOwns, err := collect(ctx, q, pgx.RowTo[string], `
-		SELECT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid)
+		SELECT (SELECT o.type || ' ' || o.identity
+		        FROM pg_catalog.pg_identify_object(d.classid, d.objid, d.objsubid) o)
 		FROM pg_catalog.pg_shdepend d
 		JOIN pg_catalog.pg_roles r ON r.oid = d.refobjid
 		WHERE d.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
@@ -195,6 +208,10 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 		if r.CanLogin {
 			issues = append(issues, "can log in")
 		}
+		if len(r.MemberOf) > 0 {
+			issues = append(issues, fmt.Sprintf("is a member of %s (it may be a member of no role)",
+				strings.Join(r.MemberOf, ", ")))
+		}
 		if r.Name == viewsRole && len(viewsOwns) > 0 {
 			issues = append(issues, "owns more than views in gray and api: "+strings.Join(viewsOwns, ", "))
 		}
@@ -205,28 +222,42 @@ func checkRoles(ctx context.Context, q Querier) ([]string, error) {
 	return problems, nil
 }
 
-// checkRLS reports, in one problem per table, every table in gray whose
-// row-level security is not enabled, not forced, or has no policy.
+// checkRLS reports, in one problem per table:
+//   - every table in gray whose row-level security is not enabled, not
+//     forced, or has no policy;
+//   - every table in api, which holds only views, with the same faults;
+//   - every foreign table in gray or api, since row-level security cannot be
+//     enabled on one.
 func checkRLS(ctx context.Context, q Querier) ([]string, error) {
 	type table struct {
 		Name                    string
+		InAPI, Foreign          bool
 		Enabled, Forced, Policy bool
 	}
 	tables, err := collect(ctx, q, pgx.RowToStructByPos[table], `
 		SELECT pg_catalog.format('%I.%I', n.nspname, c.relname),
+		       n.nspname = 'api', c.relkind = 'f',
 		       c.relrowsecurity, c.relforcerowsecurity,
 		       EXISTS (SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid)
 		FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'gray'
-		  AND c.relkind IN ('r', 'p')
+		WHERE n.nspname IN ('gray', 'api')
+		  AND c.relkind IN ('r', 'p', 'f')
 		ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
 	var problems []string
 	for _, t := range tables {
+		if t.Foreign {
+			problems = append(problems, fmt.Sprintf(
+				"rls: foreign table %s: row-level security cannot be enabled on a foreign table", t.Name))
+			continue
+		}
 		var issues []string
+		if t.InAPI {
+			issues = append(issues, "schema api holds only views")
+		}
 		if !t.Enabled {
 			issues = append(issues, "row-level security is not enabled")
 		}
@@ -243,19 +274,40 @@ func checkRLS(ctx context.Context, q Querier) ([]string, error) {
 	return problems, nil
 }
 
-// checkViews reports every view in gray or api that is neither
-// security_invoker nor owned by gray_views (spec 5.4). Any other view reads
-// its tables with its owner's rights, which may bypass row-level security.
+// userSchemas is the condition, on a pg_namespace aliased n, that limits the
+// view and definer rules to every schema but the system's own.
+const userSchemas = `n.nspname NOT IN ('pg_catalog', 'information_schema')
+		  AND n.nspname NOT LIKE 'pg\_toast%'
+		  AND n.nspname NOT LIKE 'pg\_temp%'`
+
+// notInExtension is the condition, on an object with oid oid in catalog
+// catalog, that it does not belong to an extension. Extensions' objects are
+// the platform's, not this schema's.
+func notInExtension(catalog, oid string) string {
+	return fmt.Sprintf(`NOT EXISTS (
+		      SELECT 1 FROM pg_catalog.pg_depend e
+		      WHERE e.classid = '%s'::pg_catalog.regclass
+		        AND e.objid = %s
+		        AND e.deptype = 'e')`, catalog, oid)
+}
+
+// checkViews reports, outside the system schemas and extensions:
+//   - every view that is neither security_invoker nor owned by gray_views
+//     (spec 5.4). Any other view reads its tables with its owner's rights,
+//     which may bypass row-level security;
+//   - every materialized view. It holds the rows it was refreshed with and
+//     is read without row-level security.
 func checkViews(ctx context.Context, q Querier) ([]string, error) {
 	type view struct {
-		Name, Owner string
-		Invoker     bool
+		Name, Owner           string
+		Materialized, Invoker bool
 	}
 	// Postgres stores a view's options as written ("on", "yes", "1", ...),
 	// so security_invoker is read by casting it to boolean.
 	views, err := collect(ctx, q, pgx.RowToStructByPos[view], `
 		SELECT pg_catalog.format('%I.%I', n.nspname, c.relname),
 		       pg_catalog.pg_get_userbyid(c.relowner),
+		       c.relkind = 'm',
 		       coalesce((
 		           SELECT o.option_value::pg_catalog.bool
 		           FROM pg_catalog.pg_options_to_table(c.reloptions) o
@@ -263,15 +315,20 @@ func checkViews(ctx context.Context, q Querier) ([]string, error) {
 		       ), false)
 		FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname IN ('gray', 'api')
-		  AND c.relkind = 'v'
+		WHERE c.relkind IN ('v', 'm')
+		  AND `+userSchemas+`
+		  AND `+notInExtension("pg_catalog.pg_class", "c.oid")+`
 		ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
 	var problems []string
 	for _, v := range views {
-		if !v.Invoker && v.Owner != viewsRole {
+		switch {
+		case v.Materialized:
+			problems = append(problems, fmt.Sprintf(
+				"view: materialized view %s is read without row-level security; none may exist", v.Name))
+		case !v.Invoker && v.Owner != viewsRole:
 			problems = append(problems, fmt.Sprintf(
 				"view: %s is neither security_invoker nor owned by %s (its owner is %s)",
 				v.Name, viewsRole, v.Owner))
@@ -281,8 +338,9 @@ func checkViews(ctx context.Context, q Querier) ([]string, error) {
 }
 
 // checkDefiners reports, in one problem per function, every SECURITY
-// DEFINER function in gray or api that is not on the allowlist or whose
-// search_path is not pinned to exactly gray, pg_temp (spec 5.3).
+// DEFINER function outside the system schemas and extensions that is not on
+// the allowlist or whose search_path is not pinned to exactly gray, pg_temp
+// (spec 5.3).
 func checkDefiners(ctx context.Context, q Querier) ([]string, error) {
 	type definer struct {
 		Name   string
@@ -295,7 +353,8 @@ func checkDefiners(ctx context.Context, q Querier) ([]string, error) {
 		FROM pg_catalog.pg_proc p
 		JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
 		WHERE p.prosecdef
-		  AND n.nspname IN ('gray', 'api')
+		  AND `+userSchemas+`
+		  AND `+notInExtension("pg_catalog.pg_proc", "p.oid")+`
 		ORDER BY 1`)
 	if err != nil {
 		return nil, err
