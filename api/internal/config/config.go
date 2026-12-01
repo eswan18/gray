@@ -89,7 +89,9 @@ type Config struct {
 	// connections the server's pool opens to the database, from
 	// MinDatabaseMaxConns to MaxDatabaseMaxConns. Up to four filters may
 	// each hold a connection for a few seconds at once, so the pool needs
-	// room beside them for every other request.
+	// room beside them for every other request. internal/api also sizes
+	// its request slots from it: signed-in requests together hold at most
+	// this many less two, which the probes and sign-in keep.
 	DatabaseMaxConns int
 
 	// Production is true when ENV is prod or production, in any case. It

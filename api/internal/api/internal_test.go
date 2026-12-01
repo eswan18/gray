@@ -3,11 +3,13 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -228,3 +230,137 @@ func TestUserHandlersCheckTheCallerThemselves(t *testing.T) {
 	assert.Equal(t, `{"error":{"code":"UNAUTHORIZED","message":"Sign-in required"}}`+"\n", rec.Body.String())
 	assert.False(t, ran)
 }
+
+// Every User route of the table takes one of its caller's request slots
+// before it runs, and no other route takes one: the slots are wired from the
+// route table, so a User route added later is behind them too. With the
+// caller's only slot held by a request on a probe route, each User route
+// answers BUSY without running, while the other routes, another user, and
+// an anonymous caller are not held up.
+func TestTheRouteTableLimitsEveryUserRoute(t *testing.T) {
+	saved := routeTable
+	t.Cleanup(func() { routeTable = saved })
+	entered, leave := make(chan struct{}), make(chan struct{})
+	routeTable = append(append([]Route{}, saved...),
+		Route{Method: "GET", Path: "/api/v1/probe-hold", Access: User, Scope: ScopeRead,
+			handle: func(*server) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					entered <- struct{}{}
+					<-leave
+					httpx.NoContent(w)
+				})
+			}})
+
+	tdb := testdb.Fresh(t)
+	idp := idptest.New(t)
+	cfg := config.Config{AppBaseURL: "https://gray.test", Env: "test", AllowedUserIDs: []uuid.UUID{}}
+	idp.Configure(&cfg)
+	pool, err := db.Open(context.Background(), tdb.AppURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	var limiter *httpx.RequestLimiter
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg, func(s *server) {
+		require.Equal(t, maxRequestsPerUser, 4)
+		assert.Equal(t, config.DefaultDatabaseMaxConns-2, userRequestSlots(cfg))
+		s.requests = httpx.NewRequestLimiter(1, 10, 50*time.Millisecond)
+		limiter = s.requests
+	})
+
+	alice := idp.BearerToken(idptest.NewSub(), "gray:read gray:write")
+	bob := idp.BearerToken(idptest.NewSub(), "gray:read gray:write")
+	do := func(method, target, token string) *httptest.ResponseRecorder {
+		var body io.Reader
+		if method != http.MethodGet {
+			body = strings.NewReader(`{}`)
+		}
+		req := httptest.NewRequest(method, "https://gray.test"+target, body)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", "https://gray.test")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	// Each signs in once first, so that the requests below find them.
+	require.Equal(t, http.StatusOK, do("GET", "/api/v1/me", alice).Code)
+	require.Equal(t, http.StatusOK, do("GET", "/api/v1/me", bob).Code)
+
+	held := make(chan int, 1)
+	go func() { held <- do("GET", "/api/v1/probe-hold", alice).Code }()
+	<-entered
+	require.Equal(t, 1, limiter.InUse())
+
+	users := 0
+	for _, route := range saved {
+		target := strings.ReplaceAll(strings.ReplaceAll(route.Path, "{id}", uuid.NewString()), "{ref}", "0123abcd")
+		rec := do(route.Method, target, alice)
+		if route.Access == User {
+			users++
+			assert.Equal(t, http.StatusTooManyRequests, rec.Code, "%s %s: %s", route.Method, route.Path, rec.Body)
+			assert.Contains(t, rec.Body.String(), `"code":"BUSY"`, "%s %s", route.Method, route.Path)
+			assert.Equal(t, "1", rec.Header().Get("Retry-After"), "%s %s", route.Method, route.Path)
+			// Another user, and nobody, are not held up by alice's slot.
+			assert.NotEqual(t, http.StatusTooManyRequests, do(route.Method, target, bob).Code, "%s %s", route.Method, route.Path)
+			assert.Equal(t, http.StatusUnauthorized, do(route.Method, target, "").Code, "%s %s", route.Method, route.Path)
+			continue
+		}
+		assert.NotEqual(t, http.StatusTooManyRequests, rec.Code, "%s %s takes a slot", route.Method, route.Path)
+	}
+	assert.Equal(t, 32, users, "every User route was tried")
+	close(leave)
+	assert.Equal(t, http.StatusNoContent, <-held)
+	assert.Zero(t, limiter.InUse())
+}
+
+// The two probes, and nothing else, are quiet: a probe that succeeds is
+// logged at DEBUG, since the platform calls it every few seconds, and one
+// that fails at its usual level.
+func TestOnlyTheProbesAreQuiet(t *testing.T) {
+	var quiet []string
+	for _, r := range routeTable {
+		if r.quiet {
+			quiet = append(quiet, r.Method+" "+r.Path)
+		}
+	}
+	assert.Equal(t, []string{"GET /api/health", "GET /api/live"}, quiet)
+
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	cfg := config.Config{AppBaseURL: "https://gray.test"}
+	pool, err := db.Open(context.Background(), "postgres://u:p@127.0.0.1:1/d?connect_timeout=1")
+	require.NoError(t, err)
+	defer pool.Close()
+	var down bool
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pingerFunc(func(context.Context) error {
+		if down {
+			return errors.New("down")
+		}
+		return nil
+	}), cfg)
+	level := func(target string) string {
+		buf.Reset()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://gray.test"+target, nil))
+		for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+			if strings.Contains(line, `"msg":"http request"`) {
+				return regexp.MustCompile(`"level":"([A-Z]+)"`).FindStringSubmatch(line)[1]
+			}
+		}
+		return ""
+	}
+	assert.Equal(t, "DEBUG", level("/api/health"))
+	assert.Equal(t, "DEBUG", level("/api/live"))
+	assert.Equal(t, "INFO", level("/api/v1/config"))
+	down = true
+	time.Sleep(healthTTL + 100*time.Millisecond)
+	assert.Equal(t, "WARN", level("/api/health"), "a failing probe is not quiet")
+}
+
+type pingerFunc func(context.Context) error
+
+func (f pingerFunc) Ping(ctx context.Context) error { return f(ctx) }

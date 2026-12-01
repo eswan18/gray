@@ -10,8 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -21,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/migrate"
+	"github.com/eswan18/gray/api/internal/testdb"
 )
 
 // bufferLogger returns a logger that writes to the returned buffer.
@@ -267,4 +270,78 @@ func TestMigrateFromAFileNeverPrintsIt(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, out.String(), "DATABASE_URL and DATABASE_URL_FILE")
 	assert.NotContains(t, out.String(), password)
+}
+
+// The serve command's signals: the first ends the context, which starts the
+// shutdown, and the second closes abort, which cuts it short. Before them,
+// neither is done.
+func TestShutdownSignals(t *testing.T) {
+	sigs := make(chan os.Signal, 2)
+	ctx, abort, stop := shutdownSignals(sigs)
+	defer stop()
+	isClosed := func(c <-chan struct{}) bool {
+		select {
+		case <-c:
+			return true
+		case <-time.After(200 * time.Millisecond):
+			return false
+		}
+	}
+	assert.False(t, isClosed(ctx.Done()))
+	assert.False(t, isClosed(abort))
+	sigs <- syscall.SIGTERM
+	assert.True(t, isClosed(ctx.Done()), "the first signal starts the shutdown")
+	assert.False(t, isClosed(abort), "the first signal does not cut it short")
+	sigs <- os.Interrupt
+	assert.True(t, isClosed(abort), "the second signal cuts it short")
+}
+
+// gray-server serve, sent SIGTERM twice while it waits out a minute's
+// shutdown delay, exits 1 at once. The signals are sent only once it
+// answers, after it has started handling them, so they cannot reach the
+// test binary's default handler.
+func TestRunServeStopsAtOnceOnASecondSignal(t *testing.T) {
+	tdb := testdb.Fresh(t)
+	vars, _ := serveEnv(t, tdb.AppURL)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+	vars["HOST"], vars["PORT"], vars["SHUTDOWN_DELAY"] = "127.0.0.1", strconv.Itoa(port), "60s"
+	for k, v := range vars {
+		t.Setenv(k, v)
+	}
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	code := make(chan int, 1)
+	go func() { code <- run([]string{"serve"}, os.Getenv, io.Discard) }()
+	live := fmt.Sprintf("http://127.0.0.1:%d/api/live", port)
+	require.Eventually(t, func() bool {
+		resp, err := http.Get(live)
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 30*time.Second, 20*time.Millisecond, "serve never answered")
+
+	self, err := os.FindProcess(os.Getpid())
+	require.NoError(t, err)
+	require.NoError(t, self.Signal(syscall.SIGTERM))
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case c := <-code:
+		t.Fatalf("serve exited %d on the first signal, during the delay", c)
+	default:
+	}
+	start := time.Now()
+	require.NoError(t, self.Signal(syscall.SIGTERM))
+	select {
+	case c := <-code:
+		assert.Equal(t, 1, c)
+		assert.Less(t, time.Since(start), 5*time.Second)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop on the second signal")
+	}
 }

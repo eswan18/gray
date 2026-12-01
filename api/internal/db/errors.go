@@ -35,7 +35,8 @@ const (
 	// time zone that is not an IANA name.
 	InvalidParameter
 	// Timeout is SQLSTATE 57014, query_canceled: a statement timeout, or a
-	// cancelled request.
+	// cancelled request; or SQLSTATE 55P03, lock_not_available: a lock
+	// timeout (see firstStatement).
 	Timeout
 	// SerializationFailure is SQLSTATE 40001. The transaction may succeed
 	// if retried.
@@ -131,7 +132,7 @@ func AsViolation(err error) (Violation, bool) {
 		}
 	case "22023":
 		v.Kind = InvalidParameter
-	case "57014":
+	case "57014", "55P03":
 		v.Kind = Timeout
 	case "40001":
 		v.Kind = SerializationFailure

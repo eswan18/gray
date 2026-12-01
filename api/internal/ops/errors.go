@@ -27,10 +27,11 @@ const (
 	// a reopen after the completion it would undo has been overtaken by an
 	// edit. Sending it again will not help.
 	CodeConflict = "CONFLICT"
-	// CodeTimeout is a request that ran out of time. No operation returns
-	// it: the HTTP layer answers it, 503, when a request's deadline passes
-	// during an operation, which then returns DATABASE_ERROR. It is here so
-	// that this list is every code of the envelope.
+	// CodeTimeout is a request that ran out of time: a statement that ran
+	// past the transaction's statement timeout, or waited past its lock
+	// timeout (internal/db's firstStatement). The HTTP layer also answers it
+	// when a request's deadline passes during an operation, which then
+	// returns DATABASE_ERROR. The client may send it again in a moment.
 	CodeTimeout = "TIMEOUT"
 )
 
@@ -67,6 +68,12 @@ func Unauthorized() *Error {
 // Busy is a BUSY: try again in a moment.
 func Busy(message string) *Error {
 	return &Error{Code: CodeBusy, Message: message}
+}
+
+// Timeout is a TIMEOUT: the database gave up on a statement that ran or
+// waited too long.
+func Timeout() *Error {
+	return &Error{Code: CodeTimeout, Message: "The request took too long; try again in a moment"}
 }
 
 // Conflict is a CONFLICT.
@@ -117,6 +124,15 @@ var checkFields = map[string]fieldError{
 	// A label not in the task's project, or one the caller cannot see,
 	// which the trigger cannot tell apart.
 	"task_labels_label_in_project": {"label_ids", "a label must belong to the task's project"},
+	// A 51st live label on a task, which the label-count trigger refuses
+	// (migration 0008).
+	"task_labels_max_per_task": {"label_ids", "a task may have at most 50 labels"},
+
+	// The field limits the filter's cost bound rests on (migration 0008).
+	"tasks_title_length":       {"title", "title must be at most 500 characters"},
+	"tasks_description_length": {"description", "description must be at most 20,000 characters"},
+	"projects_name_length":     {"name", "name must be at most 100 characters"},
+	"labels_name_length":       {"name", "name must be at most 100 characters"},
 
 	"tasks_priority_check":                 {"priority", "priority must be 1, 2, 3 or 4"},
 	"tasks_ready_lead_days_check":          {"ready_lead_days", "ready_lead_days must be from 0 to 3660"},
@@ -188,6 +204,16 @@ func (o *Ops) translate(ctx context.Context, op string, err error, writesTimezon
 	if ctx.Err() != nil {
 		o.logger().DebugContext(ctx, "ops: request ended during a database call", "op", op, "cause", ctx.Err())
 		return DatabaseError()
+	}
+	// The statement or lock timeout every transaction sets ended a
+	// statement: the database was slow or another request held a lock for
+	// too long. Nothing is wrong with the request, and nothing with the
+	// server that a warning does not say.
+	if ok && v.Kind == db.Timeout {
+		var pgErr *pgconn.PgError
+		errors.As(err, &pgErr)
+		o.logger().WarnContext(ctx, "ops: a statement ran out of time", "op", op, "sqlstate", pgErr.Code)
+		return Timeout()
 	}
 	o.logFailure(ctx, op, err, v, ok)
 	return DatabaseError()

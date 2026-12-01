@@ -148,6 +148,47 @@ func TestCompleteRepeatingModes(t *testing.T) {
 	}
 }
 
+// A from_completion task re-anchors at today, so a second completion on the
+// same day, sent without occurrence_date, would leave the due date where the
+// first put it and log a second completion of nothing. It is refused, as a
+// completion of an occurrence already completed is, and changes nothing.
+// After a reopen, or on a task never completed, a completion that leaves the
+// due date where it is is still a completion.
+func TestCompleteFromCompletionTwiceInADay(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	tomorrow := addDays(t, today, 1)
+	rule, mode := "FREQ=DAILY", "from_completion"
+	task := e.mustCreate(e.a, wire.TaskCreate{Title: "daily", DueDate: &today, RRule: &rule, RepeatMode: &mode})
+
+	got, err := e.complete(e.a, task.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	_, err = e.complete(e.a, task.ShortID, nil)
+	requireRefused(t, err, changed)
+	assert.Equal(t, tomorrow, *e.get(e.a, task.ShortID).DueDate)
+	assert.Equal(t, []event{{"completed", today.String(), e.a}}, e.events(task.ID))
+
+	// Reopened, it can be completed again, once.
+	_, err = e.ops.ReopenTask(e.ctx, e.a, task.ShortID)
+	require.NoError(t, err)
+	got, err = e.complete(e.a, task.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	_, err = e.complete(e.a, task.ShortID, nil)
+	requireRefused(t, err, changed)
+	assert.Len(t, e.events(task.ID), 3)
+
+	// A task due tomorrow that was never completed: completing it today
+	// leaves it due tomorrow, as the rule says, and is logged.
+	early := e.mustCreate(e.a, wire.TaskCreate{Title: "early", DueDate: &tomorrow, RRule: &rule, RepeatMode: &mode})
+	got, err = e.complete(e.a, early.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	assert.Equal(t, []event{{"completed", tomorrow.String(), e.a}}, e.events(early.ID))
+}
+
 // A rule with no occurrence after the one completed ends the task: it is
 // completed, its due date stays, and it can be neither completed nor
 // skipped again.

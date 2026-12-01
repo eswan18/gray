@@ -489,3 +489,103 @@ func TestShutdownStopsBeingReadyFirst(t *testing.T) {
 	assert.GreaterOrEqual(t, time.Since(stopping), delay, "the delay came before the drain")
 	assert.Equal(t, -1, status("/api/live"), "stopped")
 }
+
+// gray_app's connections to tdb's database, as the owner sees them.
+func appBackends(t *testing.T, tdb *testdb.DB) int {
+	t.Helper()
+	var n int
+	require.NoError(t, tdb.Owner.QueryRow(context.Background(), `
+		SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename = 'gray_app'`).Scan(&n))
+	return n
+}
+
+// A second SIGTERM or SIGINT, during the shutdown delay or during the
+// drain, stops the server at once: serve closes the connections and the
+// pool and returns an error, so the process exits non-zero, rather than
+// swallowing the signal and waiting out the delay and the drain.
+func TestASecondSignalStopsAtOnce(t *testing.T) {
+	for _, phase := range []string{"delay", "drain"} {
+		t.Run(phase, func(t *testing.T) {
+			tdb := testdb.Fresh(t)
+			idp := idptest.New(t)
+			cfg := serveConfig(t, tdb.AppURL)
+			idp.Configure(&cfg)
+			before := appBackends(t, tdb)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			abort := make(chan struct{})
+			ready := make(chan net.Addr, 1)
+			done := make(chan error, 1)
+			opts := serveOptions{abort: abort, ready: func(a net.Addr) { ready <- a }}
+			if phase == "delay" {
+				opts.shutdownDelay = time.Minute
+			}
+			go func() { done <- serve(ctx, quietLogger(), cfg, opts) }()
+			var base string
+			select {
+			case a := <-ready:
+				base = "http://" + a.String()
+			case err := <-done:
+				t.Fatalf("serve stopped: %v", err)
+			}
+
+			if phase == "drain" {
+				// A request in flight that would take five seconds: a task
+				// read waiting on a lock the owner holds until the lock
+				// timeout ends it.
+				token := idp.BearerToken(idptest.NewSub(), "gray:read gray:write")
+				req, err := http.NewRequest(http.MethodPost, base+"/api/v1/tasks", strings.NewReader(`{"title":"t"}`))
+				require.NoError(t, err)
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				var task struct {
+					ID string `json:"id"`
+				}
+				require.NoError(t, json.NewDecoder(resp.Body).Decode(&task))
+				resp.Body.Close()
+				lock, err := tdb.Owner.Begin(context.Background())
+				require.NoError(t, err)
+				defer func() { _ = lock.Rollback(context.Background()) }()
+				_, err = lock.Exec(context.Background(), `LOCK TABLE gray.task_labels IN ACCESS EXCLUSIVE MODE`)
+				require.NoError(t, err)
+				read, err := http.NewRequest(http.MethodGet, base+"/api/v1/tasks/"+task.ID, nil)
+				require.NoError(t, err)
+				read.Header.Set("Authorization", "Bearer "+token)
+				go func() {
+					if r, err := http.DefaultClient.Do(read); err == nil {
+						r.Body.Close()
+					}
+				}()
+				require.Eventually(t, func() bool {
+					var waiting int
+					err := tdb.Owner.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting)
+					return err == nil && waiting > 0
+				}, 10*time.Second, 10*time.Millisecond, "the request never waited on the lock")
+			}
+
+			cancel()
+			time.Sleep(300 * time.Millisecond)
+			select {
+			case err := <-done:
+				t.Fatalf("serve returned on the first signal: %v", err)
+			default:
+			}
+			aborted := time.Now()
+			close(abort)
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "second signal")
+			case <-time.After(10 * time.Second):
+				t.Fatal("serve did not return on the second signal")
+			}
+			assert.Less(t, time.Since(aborted), 3*time.Second, "serve waited out the %s", phase)
+			// The pool is closed: gray_app holds no more connections than
+			// before the server started.
+			require.Eventually(t, func() bool { return appBackends(t, tdb) <= before },
+				3*time.Second, 20*time.Millisecond, "the server's connections outlived it")
+		})
+	}
+}

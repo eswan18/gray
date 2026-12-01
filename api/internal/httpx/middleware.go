@@ -88,7 +88,8 @@ func PathForLog(r *http.Request) string {
 // Logging writes one line per request when it ends: method, path (as
 // PathForLog gives it), status, duration and request id; at error level
 // for a 5xx but 503, which says "not now", at warn level for a 503, and at
-// info level otherwise. It never logs headers, cookies, the query string
+// info level otherwise, except that a request marked Quiet that succeeded
+// (a status below 400) is logged at debug level. It never logs headers, cookies, the query string
 // or a body: a query string can carry a filter or an OAuth code. A request
 // whose handler panicked before responding is logged as the 500 Recover
 // sends, and one whose client went away before anything was written as
@@ -98,6 +99,7 @@ func Logging(next http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
 		returned := false
+		hint := &logHint{}
 		defer func() {
 			status := sw.status
 			if status == 0 {
@@ -116,6 +118,8 @@ func Logging(next http.Handler) http.Handler {
 				level = slog.LevelWarn
 			case status >= 500:
 				level = slog.LevelError
+			case hint.quiet && status < 400:
+				level = slog.LevelDebug
 			}
 			slog.LogAttrs(r.Context(), level, "http request",
 				slog.String("method", r.Method),
@@ -125,8 +129,30 @@ func Logging(next http.Handler) http.Handler {
 				slog.String("request_id", requestIDOf(w, r)),
 			)
 		}()
-		next.ServeHTTP(sw, r)
+		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), logHintKey{}, hint)))
 		returned = true
+	})
+}
+
+// logHint is what a handler inside Logging tells it about its request's
+// line. The handler runs on Logging's goroutine and has returned before
+// Logging reads it.
+type logHint struct {
+	quiet bool
+}
+
+type logHintKey struct{}
+
+// Quiet marks its requests as ones Logging logs at debug level when they
+// succeed: the probes, which a platform sends every few seconds and which
+// would otherwise fill the log with lines that say nothing. A failure is
+// logged at its usual level. Outside Logging it does nothing.
+func Quiet(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := r.Context().Value(logHintKey{}).(*logHint); ok {
+			h.quiet = true
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

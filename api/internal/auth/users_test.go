@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -175,6 +176,24 @@ func TestDisplayNameIsCleaned(t *testing.T) {
 	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, token)).caller)
 	u, _ = e.userRow(sub)
 	assert.Nil(t, u.displayName, "no username claim: no display name")
+}
+
+// A display name taken at sign-in is at most 100 characters, the most
+// PATCH /me accepts, cut at a character boundary however many bytes each
+// takes, so that what sign-in stores can always be sent back unchanged.
+func TestDisplayNameIsCutToWhatMeAccepts(t *testing.T) {
+	assert.Equal(t, 100, maxDisplayName)
+	for _, c := range []struct{ in, want string }{
+		{strings.Repeat("é", 150), strings.Repeat("é", 100)},
+		{strings.Repeat("日本", 60), strings.Repeat("日本", 50)},
+		{strings.Repeat("a", 99) + "😀😀", strings.Repeat("a", 99) + "😀"},
+		{strings.Repeat("x", 100), strings.Repeat("x", 100)},
+		{strings.Repeat("y", 99) + " z", strings.Repeat("y", 99)},
+	} {
+		got := cleanDisplayName(c.in)
+		assert.Equal(t, c.want, got)
+		assert.True(t, utf8.ValidString(got))
+	}
 }
 
 func TestTimezoneShape(t *testing.T) {

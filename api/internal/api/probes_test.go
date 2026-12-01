@@ -103,6 +103,10 @@ func TestHealthLogsWhyTheDatabaseDidNotAnswer(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(out, `"msg":"api: the database did not answer the health check"`), out)
 	assert.Contains(t, out, `"level":"WARN"`)
 	assert.Contains(t, out, "dial", "the reason is logged")
+	// With the pool's counts, which say whether the pool was full.
+	assert.Contains(t, out, `"pool_acquired":0`)
+	assert.Contains(t, out, `"pool_idle":0`)
+	assert.Contains(t, out, `"pool_max":12`)
 	assert.NotContains(t, out, password)
 	assert.NotContains(t, out, "postgres://")
 }

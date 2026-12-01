@@ -299,3 +299,24 @@ func TestTaskJSONMatchesTheGoldenFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(want), got)
 }
+
+// The display name sign-in takes from a long username is one PATCH /me
+// accepts: both stop at 100 characters, so a client can send back the name
+// it read.
+func TestASignedInDisplayNameRoundTrips(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	long := strings.Repeat("é", 150)
+	c := &client{e: e, kind: bearer, sub: sub, token: e.idp.Token(idptest.TokenOptions{Sub: sub, Username: long,
+		Aud: []string{e.idp.Resource}, Scope: "gray:read gray:write", ClientID: "gray-cli"})}
+	var me wire.User
+	c.mustDo(t, http.MethodGet, path("me"), nil, &me)
+	require.NotNil(t, me.DisplayName)
+	assert.Equal(t, strings.Repeat("é", 100), *me.DisplayName)
+
+	var patched wire.User
+	c.mustDo(t, http.MethodPatch, path("me"), map[string]string{"display_name": *me.DisplayName}, &patched)
+	assert.Equal(t, me.DisplayName, patched.DisplayName)
+	c.do(http.MethodPatch, path("me"), map[string]string{"display_name": *me.DisplayName + "é"}).
+		requireError(t, http.StatusBadRequest, "VALIDATION_ERROR")
+}

@@ -34,7 +34,7 @@ func TestLabelRoundTrip(t *testing.T) {
 	assert.Equal(t, project, created.ProjectID)
 	assert.Equal(t, time.UTC, created.CreatedAt.Location())
 
-	got, err := e.ops.GetLabel(e.ctx, e.a, created.ID)
+	got, err := e.getLabel(e.a, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
 
@@ -53,7 +53,7 @@ func TestLabelRoundTrip(t *testing.T) {
 	assert.Equal(t, updated, same)
 
 	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, created.ID))
-	_, err = e.ops.GetLabel(e.ctx, e.a, created.ID)
+	_, err = e.getLabel(e.a, created.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateLabel(e.ctx, e.a, created.ID, wire.LabelPatch{Name: wire.Some("x")})
 	requireNotFound(t, err)
@@ -79,7 +79,7 @@ func TestLabelIsolation(t *testing.T) {
 	la, err := e.ops.CreateLabel(e.ctx, e.a, pa, wire.LabelCreate{Name: "A's"})
 	require.NoError(t, err)
 
-	_, err = e.ops.GetLabel(e.ctx, e.b, la.ID)
+	_, err = e.getLabel(e.b, la.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateLabel(e.ctx, e.b, la.ID, wire.LabelPatch{Name: wire.Some("B was here")})
 	requireNotFound(t, err)
@@ -101,7 +101,7 @@ func TestLabelIsolation(t *testing.T) {
 	assert.Empty(t, list)
 
 	// And A's label is untouched.
-	got, err := e.ops.GetLabel(e.ctx, e.a, la.ID)
+	got, err := e.getLabel(e.a, la.ID)
 	require.NoError(t, err)
 	assert.Equal(t, la, got)
 	list, err = e.ops.ListLabels(e.ctx, e.a, pa, ops.ListParams{})

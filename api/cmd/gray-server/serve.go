@@ -71,6 +71,9 @@ type serveOptions struct {
 	checkStack func() error
 	// identity is the HTTP client for calls to identity; nil is a new one.
 	identity *http.Client
+	// abort, once closed, cuts a shutdown short: the second SIGINT or
+	// SIGTERM. nil never closes.
+	abort <-chan struct{}
 }
 
 // runServe is the serve command: it reads the configuration from getenv,
@@ -133,7 +136,9 @@ func shutdownDelayFrom(getenv func(string) string) (time.Duration, error) {
 // opts.shutdownDelay with GET /api/health answering 503 (GET /api/live
 // still 200), so that it is taken out of rotation; then it stops accepting
 // connections, waits up to drainTimeout for requests in flight, and closes
-// the pool. A refusal returns an error and listens on nothing.
+// the pool. If opts.abort closes during the delay or the drain, it closes
+// every connection and the pool at once and returns an error. A refusal
+// returns an error and listens on nothing.
 func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts serveOptions) error {
 	if cfg.DatabaseMaxConns < config.MinDatabaseMaxConns {
 		return fmt.Errorf("refusing to start: DATABASE_MAX_CONNS is %d, under the %d needed for the filters that may run at once and everything else",
@@ -152,7 +157,14 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
-	defer pool.Close()
+	// An aborted shutdown closes the pool itself, without waiting for it
+	// without bound (abortShutdown).
+	aborted := false
+	defer func() {
+		if !aborted {
+			pool.Close()
+		}
+	}()
 	if err := checkDatabase(ctx, pool); err != nil {
 		return err
 	}
@@ -183,20 +195,58 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 	draining.Store(true)
 	if opts.shutdownDelay > 0 {
 		logger.Info("shutting down: no longer ready; still serving", "delay", opts.shutdownDelay)
-		time.Sleep(opts.shutdownDelay)
+		select {
+		case <-time.After(opts.shutdownDelay):
+		case <-opts.abort:
+			aborted = true
+			return abortShutdown(logger, srv, pool, "the shutdown delay")
+		}
 	}
 	logger.Info("shutting down: draining requests in flight", "timeout", drainTimeout)
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
-	if err := srv.Shutdown(drain); err != nil {
-		logger.Error("requests were still in flight when the drain ended; closing them", "error", err)
-		_ = srv.Close()
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- srv.Shutdown(drain) }()
+	select {
+	case err := <-shutdown:
+		if err != nil {
+			logger.Error("requests were still in flight when the drain ended; closing them", "error", err)
+			_ = srv.Close()
+		}
+	case <-opts.abort:
+		aborted = true
+		return abortShutdown(logger, srv, pool, "the drain")
 	}
 	if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// abortCloseTimeout bounds how long a shutdown cut short waits for the pool
+// to close. Closing the connections ends the requests' contexts, which
+// cancels their statements, so it is usually at once.
+const abortCloseTimeout = 2 * time.Second
+
+// abortShutdown stops the server at once, during phase, on a second signal:
+// it closes every connection, so the requests in flight end and their
+// statements are cancelled, then closes the pool, waiting at most
+// abortCloseTimeout, and returns the error that makes the process exit 1.
+func abortShutdown(logger *slog.Logger, srv *http.Server, pool *db.Pool, phase string) error {
+	logger.Warn("shutting down at once: a second signal during " + phase)
+	_ = srv.Close()
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(abortCloseTimeout):
+		logger.Error("the database pool did not close in time; exiting anyway", "timeout", abortCloseTimeout)
+	}
+	return errors.New("stopped at once by a second signal during " + phase)
 }
 
 // checkDatabase connects, then runs the schema safety check as the role

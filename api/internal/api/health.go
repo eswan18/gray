@@ -35,11 +35,18 @@ func newHealthCheck(db Pinger) *healthCheck {
 	return &healthCheck{db: db, now: time.Now}
 }
 
+// poolStats is what *db.Pool also has: the pool's counts, which a failed
+// health check logs, so that a full pool can be told from a database that
+// does not answer.
+type poolStats interface {
+	Stats() (acquired, idle, max int32)
+}
+
 // check reports whether the database answered a ping. The ping does not
 // end with ctx: its answer is shared, so one caller going away must not
 // make it a failure for the others. A failed ping is logged at WARN, so at
-// most once a healthTTL; the pool's errors name the host, user and
-// database, never the password or the connection string.
+// most once a healthTTL, with the pool's counts; the pool's errors name the
+// host, user and database, never the password or the connection string.
 func (h *healthCheck) check(ctx context.Context) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -50,7 +57,12 @@ func (h *healthCheck) check(ctx context.Context) bool {
 	defer cancel()
 	err := h.db.Ping(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "api: the database did not answer the health check", "error", err)
+		attrs := []any{"error", err}
+		if p, ok := h.db.(poolStats); ok {
+			acquired, idle, max := p.Stats()
+			attrs = append(attrs, "pool_acquired", acquired, "pool_idle", idle, "pool_max", max)
+		}
+		slog.WarnContext(ctx, "api: the database did not answer the health check", attrs...)
 	}
 	h.ok = err == nil
 	h.at = h.now()

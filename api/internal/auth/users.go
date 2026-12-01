@@ -23,8 +23,9 @@ const (
 	fallbackTimezone = "UTC"
 	maxTimezoneLen   = 64
 	// maxDisplayName bounds the display name taken from the username
-	// claim, in characters.
-	maxDisplayName = 200
+	// claim, in characters: the most PATCH /api/v1/me accepts (internal/ops),
+	// so that a name sign-in stored can be sent back unchanged.
+	maxDisplayName = 100
 
 	// userCacheTTL is how long a sub's Gray user id is remembered. The
 	// mapping never changes once made, so the bound is only there to keep
@@ -99,7 +100,7 @@ func timezoneShapeOK(s string) bool {
 
 // cleanDisplayName makes the username claim fit to store: valid UTF-8, no
 // control characters (Postgres text cannot hold NUL), trimmed, and at most
-// maxDisplayName characters.
+// maxDisplayName characters, cut at a character boundary and trimmed again.
 func cleanDisplayName(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	s = strings.Map(func(r rune) rune {

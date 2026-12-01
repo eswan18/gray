@@ -70,7 +70,8 @@ func TestErrorTranslation(t *testing.T) {
 		{"timezone", pgErr("22023", ""), true, CodeValidation,
 			map[string][]string{"timezone": {"not a recognised timezone"}}, false},
 		{"22023 elsewhere", pgErr("22023", ""), false, CodeDatabase, nil, true},
-		{"timeout", pgErr("57014", ""), false, CodeDatabase, nil, true},
+		{"statement timeout", pgErr("57014", ""), false, CodeTimeout, nil, false},
+		{"lock timeout", pgErr("55P03", ""), false, CodeTimeout, nil, false},
 		{"serialization", pgErr("40001", ""), false, CodeDatabase, nil, true},
 		{"deadlock", pgErr("40P01", ""), false, CodeDatabase, nil, true},
 		{"other", pgErr("22P02", ""), false, CodeDatabase, nil, true},
@@ -184,4 +185,11 @@ func TestMappedConstraintsExist(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 	assert.False(t, strings.Contains(fmt.Sprint(checkFields), marker))
+
+	// The database's refusals say what the server's own checks say.
+	assert.Equal(t, tooManyLabelsMsg(), checkFields["task_labels_max_per_task"].message)
+	errs := fieldErrors{}
+	normalizeText(errs, "name", strings.Repeat("x", maxName+1), maxName)
+	assert.Equal(t, errs["name"], []string{checkFields["projects_name_length"].message})
+	assert.Equal(t, errs["name"], []string{checkFields["labels_name_length"].message})
 }

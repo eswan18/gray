@@ -8,7 +8,8 @@
 // serve runs the HTTP API (see serve.go) with the configuration the
 // environment gives (internal/config). It refuses to start against a
 // database the schema safety check finds unsafe, and stops gracefully on
-// SIGINT or SIGTERM. It exits 0 after a clean stop and 1 otherwise.
+// SIGINT or SIGTERM, or at once on a second one. It exits 0 after a clean
+// stop and 1 otherwise, a stop cut short by a second signal included.
 //
 // migrate applies every pending migration to the database named by the
 // owner's connection string, given either in DATABASE_URL or in the file
@@ -28,6 +29,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -51,9 +53,12 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "serve":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		sigs := make(chan os.Signal, 2)
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+		ctx, abort, stop := shutdownSignals(sigs)
 		defer stop()
-		return runServe(ctx, getenv, stderr, serveOptions{})
+		return runServe(ctx, getenv, stderr, serveOptions{abort: abort})
 	case "migrate":
 		logger := slog.New(slog.NewTextHandler(stderr, nil))
 		// The connection string holds the owner's password: never log it.
@@ -68,6 +73,39 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+}
+
+// shutdownSignals watches sigs for the serve command. The first signal
+// ends ctx, which starts the graceful shutdown: the delay, then the drain.
+// The second closes abort, which cuts it short (serveOptions.abort): a
+// person who presses Ctrl-C twice, or a platform that sends SIGTERM again,
+// means now. stop ends the watch.
+func shutdownSignals(sigs <-chan os.Signal) (ctx context.Context, abort <-chan struct{}, stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	aborted := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-sigs:
+			case <-done:
+				return
+			}
+			if i == 0 {
+				cancel()
+				continue
+			}
+			close(aborted)
+			return
+		}
+	}()
+	var once sync.Once
+	return ctx, aborted, func() {
+		once.Do(func() {
+			close(done)
+			cancel()
+		})
 	}
 }
 

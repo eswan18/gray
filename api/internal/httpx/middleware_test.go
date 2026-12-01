@@ -117,6 +117,38 @@ func TestLoggingAServerErrorAtErrorLevel(t *testing.T) {
 	}
 }
 
+// A request marked Quiet, a probe the platform sends every few seconds, is
+// logged at DEBUG when it succeeds, and at its usual level when it does not;
+// a request not marked is logged as usual.
+func TestLoggingAQuietRequest(t *testing.T) {
+	for _, c := range []struct {
+		quiet  bool
+		status int
+		level  string
+	}{
+		{true, http.StatusOK, "DEBUG"},
+		{true, http.StatusServiceUnavailable, "WARN"},
+		{true, http.StatusInternalServerError, "ERROR"},
+		{true, http.StatusNotFound, "INFO"},
+		{false, http.StatusOK, "INFO"},
+	} {
+		logs := captureLogs(t)
+		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(c.status) })
+		if c.quiet {
+			h = httpx.Quiet(h)
+		}
+		httpx.Logging(h).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		lines := logLines(t, logs.String())
+		require.Len(t, lines, 1)
+		assert.Equal(t, c.level, lines[0]["level"], "quiet %v, status %d", c.quiet, c.status)
+	}
+	// Quiet outside Logging changes nothing and does not fail.
+	rec := httptest.NewRecorder()
+	httpx.Quiet(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
 // The logged path is cut to 256 bytes at a rune boundary: an anonymous
 // request for a 64 KiB path is not 64 KiB of log.
 func TestLoggingCutsTheLoggedPath(t *testing.T) {

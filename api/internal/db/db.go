@@ -17,6 +17,14 @@
 // which may hand the server connection to another client between
 // transactions. In that mode pgx sends every parameter as text with no
 // type, and Postgres infers its type from the statement; see Open.
+//
+// No database work outlives its request. The first statement of every
+// transaction also sets a statement timeout (statementTimeout) and a lock
+// timeout (lockTimeout), for the transaction only, so Postgres itself ends
+// a statement that runs or waits too long; and when a request's context
+// ends during a statement, the pool sends Postgres a cancel request for it
+// rather than only closing the socket, which would leave the backend
+// running the statement to its end while the pool opened a replacement.
 package db
 
 import (
@@ -29,11 +37,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Pool is the server's connection pool. Its only methods are WithUser,
-// WithNobody, Ping and Close.
+// WithNobody, Ping, Stats and Close.
 type Pool struct {
 	pool *pgxpool.Pool
 }
@@ -47,6 +57,11 @@ const (
 	// runs even when the request's context is already done, which may be
 	// why it is rolling back.
 	rollbackTimeout = 5 * time.Second
+	// cancelDeadlineDelay is how long after a statement's context ends the
+	// pool gives up on the connection's socket, closing it, when the cancel
+	// request it sends at once has not ended the statement by then: the
+	// database or the network is not answering.
+	cancelDeadlineDelay = 3 * time.Second
 )
 
 // DefaultMaxConns is the pool's size when nothing else sets it: the
@@ -108,11 +123,24 @@ func OpenWith(ctx context.Context, databaseURL string, opts Options) (*Pool, err
 		cfg.ConnConfig.ConnectTimeout = connectTimeout
 	}
 	cfg.AfterConnect = registerTypes
+	cfg.ConnConfig.BuildContextWatcherHandler = cancelOnContextEnd
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("db: create pool: %w", err)
 	}
 	return &Pool{pool: pool}, nil
+}
+
+// cancelOnContextEnd is how a connection reacts when the context of the
+// statement it is running ends: it sends Postgres a cancel request at once,
+// which ends the statement in the database and leaves the connection
+// usable, and, if the statement has still not ended cancelDeadlineDelay
+// later, closes the socket. pgx's default only does the second, at once,
+// and Postgres, which notices a closed socket only when it next writes to
+// it, goes on running the statement, holding its locks and its share of
+// the database, while the pool opens a replacement.
+func cancelOnContextEnd(conn *pgconn.PgConn) ctxwatch.Handler {
+	return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: cancelDeadlineDelay}
 }
 
 // registerTypes tells a new connection's type map which Postgres type a Go
@@ -143,13 +171,22 @@ func (p *Pool) Ping(ctx context.Context) error {
 	return nil
 }
 
+// Stats is how many of the pool's connections are in use now, how many
+// are open and idle, and how many it may open at most: what a log line
+// needs to say whether the pool was full.
+func (p *Pool) Stats() (acquired, idle, max int32) {
+	s := p.pool.Stat()
+	return s.AcquiredConns(), s.IdleConns(), s.MaxConns()
+}
+
 // Close closes every connection. Call it once, at shutdown.
 func (p *Pool) Close() { p.pool.Close() }
 
 // WithUser runs fn in a transaction acting as userID. The first statement
-// sets app.current_user_id to userID and resets the role to gray_app's,
-// both local to the transaction, so they end with it and cannot reach the
-// next user of the connection (see firstStatement).
+// sets app.current_user_id to userID, resets the role to gray_app's, and
+// sets the statement and lock timeouts, all local to the transaction, so
+// they end with it and cannot reach the next user of the connection (see
+// firstStatement).
 //
 // If fn returns nil, the transaction commits and a commit error is
 // returned. If fn returns an error, the transaction rolls back and that
@@ -259,12 +296,35 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 	return nil
 }
 
-// firstStatement starts every transaction. It sets the current user, and
-// resets the role to gray_app's own, both for the transaction only: a
-// session-level SET ROLE that buggy code once left on the connection would
-// otherwise carry into every later transaction on it. 'none' is the value
-// SET ROLE NONE gives the role setting.
-const firstStatement = `SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true)`
+// firstStatement starts every transaction, in one round trip. Each of its
+// settings is for the transaction only (set_config's third argument):
+//
+//   - It sets the current user.
+//   - It resets the role to gray_app's own: a session-level SET ROLE that
+//     buggy code once left on the connection would otherwise carry into
+//     every later transaction on it. 'none' is the value SET ROLE NONE
+//     gives the role setting.
+//   - It bounds every later statement of the transaction at
+//     statementTimeout, so that no statement runs on after its request's
+//     10-second deadline. A filter sets its own shorter timeout inside a
+//     savepoint, which rolling the savepoint back undoes, back to this one.
+//   - It bounds every wait for a lock at lockTimeout, so that a request
+//     queued behind another's row lock gives up well within its deadline.
+//
+// A statement or lock timeout ends the statement with SQLSTATE 57014 or
+// 55P03, both db.Timeout.
+const firstStatement = `SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true), ` +
+	`set_config('statement_timeout', '` + statementTimeout + `', true), ` +
+	`set_config('lock_timeout', '` + lockTimeout + `', true)`
+
+// The statement and lock timeouts of every transaction, as Postgres reads
+// a duration. The statement timeout ends a statement a second before the
+// request's own deadline (internal/api's apiTimeout); the lock timeout is
+// shorter, so a request that waited on a lock still has time to answer.
+const (
+	statementTimeout = "9s"
+	lockTimeout      = "5s"
+)
 
 // errEndedByCallback is the error of a callback that ended its transaction.
 var errEndedByCallback = errors.New("db: the callback must not end the transaction")

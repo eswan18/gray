@@ -77,34 +77,46 @@ func TestAMissingViewIsTheServersError(t *testing.T) {
 	assert.NotContains(t, env.logs.String(), `"api.tasks"`)
 }
 
-// The default list runs the server's own filter, so however it fails, the
-// failure is the server's: a DATABASE_ERROR, logged at ERROR, never a
-// VALIDATION_ERROR about a filter the caller did not give. A where that
-// fails in the same ways is the caller's.
+// The default list runs the server's own filter, so it never reports a
+// filter error on where, about a filter the caller did not give. That the
+// filter failed for what it says is the server's fault: a DATABASE_ERROR,
+// logged at ERROR. That it matched too many tasks or took too long is the
+// size of the caller's data: the same VALIDATION_ERROR a where gets, but
+// with no fields, saying how to narrow the list, and not logged as an
+// error. A where that fails in the same ways is the caller's, on where.
 func TestTheDefaultListNeverReportsAFilterError(t *testing.T) {
 	t.Parallel()
-	for name, cause := range map[string]error{
-		"run error":     &store.FilterRunError{Code: "22012", Message: "division by zero"},
-		"too many":      store.ErrTooManyMatches,
-		"took too long": store.ErrFilterTimeout,
+	for name, c := range map[string]struct {
+		cause   error
+		code    string
+		message string
+	}{
+		"run error":     {&store.FilterRunError{Code: "22012", Message: "division by zero"}, CodeDatabase, "Database error"},
+		"too many":      {store.ErrTooManyMatches, CodeValidation, "The default filter matches too many tasks; narrow the list with where or project_id"},
+		"took too long": {store.ErrFilterTimeout, CodeValidation, "The default filter took too long; narrow the list with where or project_id"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			env := newOpsEnv(t)
 			ctx := context.Background()
-			env.o.runFilter = func(context.Context, pgx.Tx, filter.Expr, string) ([]uuid.UUID, error) { return nil, cause }
+			env.o.runFilter = func(context.Context, pgx.Tx, filter.Expr, string) ([]uuid.UUID, error) { return nil, c.cause }
 
 			blank := "   "
 			for _, p := range []wire.TaskListParams{{}, {Where: &blank}} {
 				_, err := env.o.ListTasks(ctx, env.a, p)
 				e := codeOf(t, err)
-				assert.Equal(t, CodeDatabase, e.Code)
+				assert.Equal(t, c.code, e.Code)
+				assert.Equal(t, c.message, e.Message)
 				assert.Empty(t, e.Fields)
 			}
 			errs := logLines(t, env.logs.String(), "ERROR")
-			require.Len(t, errs, 1)
-			assert.Equal(t, "list tasks", errs[0]["op"])
-			assert.Equal(t, true, errs[0]["default_filter"])
+			if c.code == CodeDatabase {
+				require.Len(t, errs, 1)
+				assert.Equal(t, "list tasks", errs[0]["op"])
+				assert.Equal(t, true, errs[0]["default_filter"])
+			} else {
+				assert.Empty(t, errs, "the size of the caller's data is no error of the server's")
+			}
 
 			where := "true"
 			_, err := env.o.ListTasks(ctx, env.a, wire.TaskListParams{Where: &where})

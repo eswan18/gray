@@ -26,7 +26,7 @@ func TestCommentRoundTrip(t *testing.T) {
 	assert.Equal(t, e.a, created.AuthorID)
 	assert.Equal(t, time.UTC, created.CreatedAt.Location())
 
-	got, err := e.ops.GetComment(e.ctx, e.a, created.ID)
+	got, err := e.getComment(e.a, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
 
@@ -51,7 +51,7 @@ func TestCommentRoundTrip(t *testing.T) {
 	assert.Equal(t, []wire.Comment{updated, second}, list)
 
 	require.NoError(t, e.ops.DeleteComment(e.ctx, e.a, created.ID))
-	_, err = e.ops.GetComment(e.ctx, e.a, created.ID)
+	_, err = e.getComment(e.a, created.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateComment(e.ctx, e.a, created.ID, wire.CommentPatch{Body: wire.Some("x")})
 	requireNotFound(t, err)
@@ -77,7 +77,7 @@ func TestCommentIsolation(t *testing.T) {
 	ca, err := e.ops.CreateComment(e.ctx, e.a, taskA.String(), wire.CommentCreate{Body: "A says"})
 	require.NoError(t, err)
 
-	_, err = e.ops.GetComment(e.ctx, e.b, ca.ID)
+	_, err = e.getComment(e.b, ca.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateComment(e.ctx, e.b, ca.ID, wire.CommentPatch{Body: wire.Some("B was here")})
 	requireNotFound(t, err)
@@ -98,7 +98,7 @@ func TestCommentIsolation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
-	got, err := e.ops.GetComment(e.ctx, e.a, ca.ID)
+	got, err := e.getComment(e.a, ca.ID)
 	require.NoError(t, err)
 	assert.Equal(t, ca, got)
 	assert.Zero(t, e.ownerCount(`SELECT count(*) FROM gray.comments WHERE body IN ('sneaky', 'nowhere', 'B was here')`))
@@ -124,7 +124,7 @@ func TestOnlyTheAuthorEditsAComment(t *testing.T) {
 		list, err := e.ops.ListComments(e.ctx, user, task.String(), ops.ListParams{})
 		require.NoError(t, err)
 		assert.Equal(t, []wire.Comment{ca, cb}, list)
-		got, err := e.ops.GetComment(e.ctx, user, ca.ID)
+		got, err := e.getComment(user, ca.ID)
 		require.NoError(t, err)
 		assert.Equal(t, ca, got)
 	}
@@ -138,10 +138,10 @@ func TestOnlyTheAuthorEditsAComment(t *testing.T) {
 	requireNotFound(t, err)
 	requireNotFound(t, e.ops.DeleteComment(e.ctx, e.a, cb.ID))
 
-	got, err := e.ops.GetComment(e.ctx, e.a, ca.ID)
+	got, err := e.getComment(e.a, ca.ID)
 	require.NoError(t, err)
 	assert.Equal(t, ca, got)
-	got, err = e.ops.GetComment(e.ctx, e.b, cb.ID)
+	got, err = e.getComment(e.b, cb.ID)
 	require.NoError(t, err)
 	assert.Equal(t, cb, got)
 
@@ -169,7 +169,7 @@ func TestCommentsOfADeletedTask(t *testing.T) {
 	requireNotFound(t, err)
 	_, err = e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "D"})
 	requireNotFound(t, err)
-	_, err = e.ops.GetComment(e.ctx, e.a, c.ID)
+	_, err = e.getComment(e.a, c.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateComment(e.ctx, e.a, c.ID, wire.CommentPatch{Body: wire.Some("C2")})
 	requireNotFound(t, err)

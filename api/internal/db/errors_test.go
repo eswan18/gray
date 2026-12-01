@@ -44,6 +44,8 @@ func TestAsViolationClassifiesBySQLState(t *testing.T) {
 
 		{"22023", "", `time zone "Mars/Olympus" is not an IANA time zone name`, db.InvalidParameter},
 		{"57014", "", "canceling statement due to statement timeout", db.Timeout},
+		{"57014", "", "canceling statement due to user request", db.Timeout},
+		{"55P03", "", "canceling statement due to lock timeout", db.Timeout},
 		{"40001", "", "could not serialize access due to concurrent update", db.SerializationFailure},
 		{"40P01", "", "deadlock detected", db.Deadlock},
 		{"22012", "", "division by zero", db.Other},

@@ -92,6 +92,20 @@ func (l locked) current(on *wire.Date) error {
 	return nil
 }
 
+// completedAgain reports whether completing the task, which would move its
+// due date to next, would complete again what its last completion already
+// did: next is the due date it has now, and its most recent event is a
+// completion with no edit since. Only from_completion can give that, which
+// re-anchors at today: completed twice on one day, the second completion
+// would move nothing and log a completion of no occurrence. A task never
+// completed, or reopened since, has another latest event, and an edited
+// one has changed since, so a completion that leaves either where it is
+// still counts.
+func (l locked) completedAgain(next wire.Date) bool {
+	return l.state.DueDate != nil && *l.state.DueDate == next &&
+		l.hasLast && l.last.Kind == store.EventCompleted && !l.last.RowChangedSince
+}
+
 // repeat is the rule, repeat mode and due date of a repeating task.
 func (l locked) repeat() (rule string, mode rules.RepeatMode, due wire.Date, err error) {
 	s := l.state
@@ -121,7 +135,9 @@ func unusableRule() error {
 // a task another request has changed first are each refused with
 // VALIDATION_ERROR "This occurrence was already completed or the task has
 // changed", and nothing changes: so the same completion sent twice at once
-// completes one occurrence, not two.
+// completes one occurrence, not two. So is a completion that would leave
+// the due date where the task's last completion put it (completedAgain):
+// a from_completion task completed twice in a day.
 func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest) (wire.Task, error) {
 	var t wire.Task
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
@@ -154,6 +170,9 @@ func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in
 				to, err := wire.NewDate(next.Date())
 				if err != nil {
 					return fmt.Errorf("ops: the next occurrence: %w", err)
+				}
+				if task.completedAgain(to) {
+					return Validation(msgChanged, nil)
 				}
 				if err := store.SetDueDate(ctx, tx, task.id, to); err != nil {
 					return err

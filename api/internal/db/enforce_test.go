@@ -12,8 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -63,16 +65,82 @@ func TestOpenSetsMaxConnsExplicitly(t *testing.T) {
 	}
 }
 
+// A cancelled or expired context makes the pool ask Postgres to cancel the
+// statement, instead of only giving up on the socket and leaving the backend
+// to run the statement to its end; and the socket is given up too, a little
+// later, in case the cancel request is lost.
+func TestOpenCancelsStatementsWhenTheContextEnds(t *testing.T) {
+	p, err := Open(context.Background(), "postgres://gray_app:pw@127.0.0.1:1/gray?sslmode=disable")
+	require.NoError(t, err)
+	defer p.Close()
+	build := p.pool.Config().ConnConfig.BuildContextWatcherHandler
+	require.NotNil(t, build)
+	h, ok := build(&pgconn.PgConn{}).(*pgconn.CancelRequestContextWatcherHandler)
+	require.True(t, ok, "the handler is %T", build(&pgconn.PgConn{}))
+	assert.Zero(t, h.CancelRequestDelay, "the cancel request is sent at once")
+	assert.Equal(t, cancelDeadlineDelay, h.DeadlineDelay)
+	assert.Greater(t, h.DeadlineDelay, time.Second)
+}
+
+// TestFirstStatement pins the statement that starts every transaction, and
+// that begin sends it first, before fn runs: it sets the current user,
+// resets the role, and bounds every statement and every lock wait, each for
+// the transaction only (set_config's third argument true; never a session
+// setting, which would outlive the transaction on a pooled connection).
+func TestFirstStatement(t *testing.T) {
+	assert.Equal(t, "SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true), "+
+		"set_config('statement_timeout', '9s', true), set_config('lock_timeout', '5s', true)", firstStatement)
+
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "db.go", nil, 0)
+	require.NoError(t, err)
+	var begin *ast.FuncDecl
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == "begin" {
+			begin = fd
+		}
+	}
+	require.NotNil(t, begin)
+	// The calls on tx, in source order, outside the deferred rollback.
+	var calls []string
+	ast.Inspect(begin.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.DeferStmt); ok {
+			return false
+		}
+		ce, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := ce.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "tx" {
+			var args []string
+			for _, a := range ce.Args {
+				if id, ok := a.(*ast.Ident); ok {
+					args = append(args, id.Name)
+				}
+			}
+			calls = append(calls, sel.Sel.Name+"("+strings.Join(args, ", ")+")")
+		}
+		return true
+	})
+	require.NotEmpty(t, calls)
+	assert.Equal(t, "Exec(ctx, firstStatement, currentUser)", calls[0], "begin's first statement")
+}
+
 // The type system keeps every query inside WithUser or WithNobody outside
 // this package: Pool's only field is unexported, and its only methods are
-// these four. Adding a method or an exported field fails here.
+// these five, of which Stats returns only counts. Adding a method or an
+// exported field fails here.
 func TestPoolExposesNoWayToQuery(t *testing.T) {
 	typ := reflect.TypeFor[*Pool]()
 	var methods []string
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	assert.Equal(t, []string{"Close", "Ping", "WithNobody", "WithUser"}, methods)
+	assert.Equal(t, []string{"Close", "Ping", "Stats", "WithNobody", "WithUser"}, methods)
 
 	st := typ.Elem()
 	for i := range st.NumField() {
@@ -82,15 +150,15 @@ func TestPoolExposesNoWayToQuery(t *testing.T) {
 
 // Inside this package, the only use of the pgx pool that can start work on
 // it, other than Ping and Close, is the BeginTx in begin, which WithUser and
-// WithNobody share. Every x.pool in the package's code must be the receiver
-// of one of those three calls, in that function, so the field cannot be
-// aliased or passed on either.
+// WithNobody share; Stats only reads its counts. Every x.pool in the
+// package's code must be the receiver of one of those four calls, in that
+// function, so the field cannot be aliased or passed on either.
 func TestOnlyBeginTouchesThePool(t *testing.T) {
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 
-	allowed := map[string]string{"BeginTx": "begin", "Ping": "Ping", "Close": "Close"}
+	allowed := map[string]string{"BeginTx": "begin", "Ping": "Ping", "Close": "Close", "Stat": "Stats"}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue

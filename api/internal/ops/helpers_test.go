@@ -2,6 +2,7 @@ package ops_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,7 +13,9 @@ import (
 
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/testdb"
+	"github.com/eswan18/gray/api/wire"
 )
 
 // env is one test database with two users, A and B, and an Ops on a pool
@@ -82,6 +85,38 @@ func requireField(t *testing.T, err error, field string, contains ...string) *op
 func (e *env) asUser(user uuid.UUID, fn func(tx pgx.Tx) error) {
 	e.t.Helper()
 	require.NoError(e.t, e.tdb.AsUser(e.t, user, fn))
+}
+
+// getLabel reads a live label as user, through gray_app and row-level
+// security, as the label routes find one; NOT_FOUND when user cannot see it.
+func (e *env) getLabel(user, id uuid.UUID) (wire.Label, error) {
+	var l wire.Label
+	err := e.tdb.AsUser(e.t, user, func(tx pgx.Tx) error {
+		var err error
+		l, err = store.GetLabel(e.ctx, tx, id)
+		return err
+	})
+	return l, asNotFound(err)
+}
+
+// getComment reads a live comment as user, as getLabel reads a label.
+func (e *env) getComment(user, id uuid.UUID) (wire.Comment, error) {
+	var c wire.Comment
+	err := e.tdb.AsUser(e.t, user, func(tx pgx.Tx) error {
+		var err error
+		c, err = store.GetComment(e.ctx, tx, id)
+		return err
+	})
+	return c, asNotFound(err)
+}
+
+// asNotFound is err, with the store's not-found as the operations answer
+// it.
+func asNotFound(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return ops.NotFound()
+	}
+	return err
 }
 
 // seedTask inserts a one-off task in projectID as user, through gray_app and

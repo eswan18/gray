@@ -40,7 +40,11 @@ func taskPrefix(ref string) string {
 	return strings.ToLower(strings.ReplaceAll(ref, "-", ""))
 }
 
-// resolveTask resolves ref inside tx.
+// resolveTask resolves ref inside tx, the transaction of the operation that
+// uses it. No match, or a reference that is not one, is NOT_FOUND; one
+// deleted match is NOT_FOUND "That task was deleted" (store.ErrTaskDeleted);
+// more than one match is a VALIDATION_ERROR on task listing them
+// (ambiguous), as failTask translates them.
 func resolveTask(ctx context.Context, tx pgx.Tx, ref string) (uuid.UUID, error) {
 	return store.ResolveTask(ctx, tx, taskPrefix(ref))
 }
@@ -115,6 +119,22 @@ func filterFailure(err error, saved bool) (string, bool) {
 		return run.Message, true
 	}
 	return "", false
+}
+
+// defaultFilterTooBig is the VALIDATION_ERROR of a default list whose
+// filter matched more than store.MaxFilterMatches tasks or ran past its
+// timeout, and nil for any other error. Either is the size of the caller's
+// data, not the server's fault, so it is the error a where gets for the
+// same, but with no field to name, since the caller gave no filter; the
+// message says how to narrow the list instead.
+func defaultFilterTooBig(err error) *Error {
+	switch {
+	case errors.Is(err, store.ErrTooManyMatches):
+		return Validation("The default filter matches too many tasks; narrow the list with where or project_id", nil)
+	case errors.Is(err, store.ErrFilterTimeout):
+		return Validation("The default filter took too long; narrow the list with where or project_id", nil)
+	}
+	return nil
 }
 
 // savedFilterFailure is the VALIDATION_ERROR on filter_id, naming the
@@ -284,26 +304,6 @@ func newTaskFields(in wire.TaskCreate, defRepeat, defOverdue string) store.TaskF
 	}
 }
 
-// ResolveTask returns the id of the task ref names: a task id, with or
-// without hyphens, or a prefix of it of 4 to 32 hex digits, in either case.
-// It is resolved among every task the caller can see, deleted ones
-// included. No match, or a reference that is not one, is NOT_FOUND; one
-// deleted match is NOT_FOUND "That task was deleted"; more than one match is
-// a VALIDATION_ERROR on task listing them. Every task operation resolves its
-// reference this way itself, in its own transaction.
-func (o *Ops) ResolveTask(ctx context.Context, userID uuid.UUID, ref string) (uuid.UUID, error) {
-	var id uuid.UUID
-	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		var err error
-		id, err = resolveTask(ctx, tx, ref)
-		return err
-	})
-	if err != nil {
-		return uuid.Nil, o.failTask(ctx, "resolve task", err)
-	}
-	return id, nil
-}
-
 // CreateTask makes a task, by the caller (design section 7.3). The title is
 // trimmed and required. ProjectID defaults to the caller's personal
 // project, and must be a live project the caller is a member of, else
@@ -412,7 +412,9 @@ func (o *Ops) GetTask(ctx context.Context, userID uuid.UUID, ref string) (wire.T
 
 // UpdateTask changes the fields of the task ref names that patch sets: an
 // absent field is left alone, null clears it, and a value sets it. Title,
-// priority and overdue_mode may not be null. The task as it would be after
+// priority and overdue_mode may not be null. A patch that gives a one-off
+// task a rule and says nothing of repeat_mode sets it from the caller's
+// new-task settings, as CreateTask does. The task as it would be after
 // the change is checked as CreateTask checks a new one, so a change that
 // leaves another field wrong names that field. An empty patch changes
 // nothing and returns the task. The project, completion and author are not
@@ -450,14 +452,21 @@ func (o *Ops) UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patc
 			// what it depends on, so that a task left as an older server
 			// allowed can still be renamed.
 			var today *wire.Date
+			var me wire.User
 			if patch.RRule.Set || patch.DueDate.Set || patch.OverdueMode.Set {
-				me, err := store.GetMe(ctx, tx)
-				if err != nil {
+				if me, err = store.GetMe(ctx, tx); err != nil {
 					return err
 				}
 				today = &me.Today
 			}
 			f := mergeTask(cur, patch)
+			// A one-off given a rule, and no repeat mode, takes the caller's
+			// new-task mode, as a task created repeating does. (patch.RRule
+			// is set, so me was read.)
+			if cur.RRule == nil && f.RRule != nil && !patch.RepeatMode.Set {
+				mode := me.NewTaskRepeatMode
+				f.RepeatMode = &mode
+			}
 			errs := fieldErrors{}
 			validateTask(errs, f, nil, today)
 			if err := errs.err(); err != nil {
@@ -604,7 +613,10 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) erro
 // when neither is given or Where is empty or white space, the default
 // filter, "is_ready AND completed_at IS NULL". Giving both is a
 // VALIDATION_ERROR. Every filter, a saved one again, is checked by
-// filter.Parse, and only what it rebuilds is run. p.ProjectID, when given,
+// filter.Parse, and only what it rebuilds is run. A default list whose
+// filter matches more than 50,000 tasks or takes too long is a
+// VALIDATION_ERROR with no fields, as a where's is with one; any other
+// failure of the default filter is the server's. p.ProjectID, when given,
 // must be a live project the caller is a member of, and keeps only its
 // tasks; the sort, limit and offset apply after it.
 //
@@ -712,6 +724,11 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 		ids, err := o.filterRun()(ctx, tx, expr, me.Timezone)
 		release()
 		if _, mistake := filterFailure(err, false); mistake && isDefault {
+			if e := defaultFilterTooBig(err); e != nil {
+				o.logger().DebugContext(ctx, "ops: the default filter was too big for the caller's tasks",
+					"op", "list tasks", "cause", err)
+				return e
+			}
 			o.logFilterFailure(ctx, "list tasks", err, "default_filter", true)
 			return DatabaseError()
 		}

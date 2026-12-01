@@ -58,20 +58,6 @@ func (o *Ops) CreateComment(ctx context.Context, userID uuid.UUID, ref string, i
 	return c, nil
 }
 
-// GetComment returns a live comment of a live task the caller can see.
-func (o *Ops) GetComment(ctx context.Context, userID, commentID uuid.UUID) (wire.Comment, error) {
-	var c wire.Comment
-	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		var err error
-		c, err = store.GetComment(ctx, tx, commentID)
-		return err
-	})
-	if err != nil {
-		return wire.Comment{}, o.fail(ctx, "get comment", err)
-	}
-	return c, nil
-}
-
 // UpdateComment edits the body of a comment the caller wrote, under
 // CreateComment's rules; the body may not be null. Anyone else's comment is
 // NOT_FOUND, even to another member of the project, who can read it. An

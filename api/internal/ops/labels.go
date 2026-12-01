@@ -52,21 +52,6 @@ func (o *Ops) CreateLabel(ctx context.Context, userID, projectID uuid.UUID, in w
 	return l, nil
 }
 
-// GetLabel returns a live label of a live project the caller is a member
-// of.
-func (o *Ops) GetLabel(ctx context.Context, userID, labelID uuid.UUID) (wire.Label, error) {
-	var l wire.Label
-	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		var err error
-		l, err = store.GetLabel(ctx, tx, labelID)
-		return err
-	})
-	if err != nil {
-		return wire.Label{}, o.fail(ctx, "get label", err)
-	}
-	return l, nil
-}
-
 // UpdateLabel renames a label, under CreateLabel's rules for the name, which
 // may not be null. A label never changes project. An empty patch changes
 // nothing and returns the label.

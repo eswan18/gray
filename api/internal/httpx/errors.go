@@ -42,8 +42,12 @@ const (
 	CodeTimeout = "TIMEOUT"
 )
 
-// retryAfterTimeout is the Retry-After, in seconds, of a TIMEOUT.
-const retryAfterTimeout = "1"
+// retryAfterTimeout and retryAfterBusy are the Retry-After, in seconds, of
+// a TIMEOUT and of a BUSY.
+const (
+	retryAfterTimeout = "1"
+	retryAfterBusy    = "1"
+)
 
 // contentTypeJSON is the Content-Type of every JSON response.
 const contentTypeJSON = "application/json; charset=utf-8"
@@ -100,6 +104,12 @@ func Unknown() *Error {
 func Timeout() *Error {
 	return &Error{Status: http.StatusServiceUnavailable, Code: CodeTimeout,
 		Message: "The request took too long; try again in a moment"}
+}
+
+// Busy is a 429 BUSY: the server had no room for the request just now. Its
+// writer sets Retry-After.
+func Busy(message string) *Error {
+	return &Error{Status: http.StatusTooManyRequests, Code: CodeBusy, Message: message}
 }
 
 // WriteError writes err as the envelope. An *Error, found with errors.As,

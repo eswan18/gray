@@ -45,8 +45,9 @@ const (
 	// refused session can always sign out.
 	SignOut
 	// User routes need a caller: the cross-site check, then
-	// auth.Middleware, then auth.Require. A bearer caller needs the route's
-	// Scope.
+	// auth.Middleware, then auth.Require, then one of the caller's request
+	// slots (limit.go), taken before the route touches the database. A
+	// bearer caller needs the route's Scope.
 	User
 )
 
@@ -88,6 +89,9 @@ type Route struct {
 	// handle makes the route's handler; nil for SignIn routes, which
 	// auth.Routes serves.
 	handle func(s *server) http.Handler
+	// quiet is a probe's: the platform calls it every few seconds, so its
+	// request line is logged at DEBUG when it succeeds (httpx.Quiet).
+	quiet bool
 }
 
 // Routes returns the route table, every route the server answers. A
@@ -100,8 +104,8 @@ func Routes() []Route {
 // routeTable is the API of design section 7.2, with GET /api/v1/config
 // (public, for the CLI) and the sign-in routes of section 6.2.
 var routeTable = []Route{
-	{Method: "GET", Path: "/api/health", Access: Public, Op: "readiness: ping the database", handle: (*server).health},
-	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live},
+	{Method: "GET", Path: "/api/health", Access: Public, Op: "readiness: ping the database", handle: (*server).health, quiet: true},
+	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live, quiet: true},
 	{Method: "GET", Path: "/api/v1/config", Access: Public, Op: "public sign-in settings", handle: (*server).publicConfig},
 
 	{Method: "GET", Path: "/oauth/login", Access: SignIn, Op: "auth: start a browser sign-in"},
@@ -175,7 +179,8 @@ func Draining(draining func() bool) Option {
 	return func(s *server) { s.draining = draining }
 }
 
-// Handler is the whole server: every route of the table behind its access,
+// Handler is the whole server: every route of the table behind its access
+// (a User route behind its caller's request slots too, and no other route),
 // and around them all, from the outside in, the body cap (which must see
 // the server's own ResponseWriter), the security headers, panic recovery,
 // the request id and the request log. Every /api and /oauth response says
@@ -190,6 +195,7 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 		opt(s)
 	}
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
+	limit := s.requests.Limit(callerKey)
 	signIn := http.NewServeMux()
 	a.Routes(signIn)
 
@@ -207,11 +213,14 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 		case SignOut:
 			h = httpx.Deadline(apiTimeout)(crossSite(route.handle(s)))
 		case User:
-			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(route.handle(s)))))
+			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(limit(route.handle(s))))))
 		default:
 			// TestTheRouteTableIsExactly keeps every route classified; one
 			// that is not fails closed.
 			h = unclassified(route)
+		}
+		if route.quiet {
+			h = httpx.Quiet(h)
 		}
 		rt.handle(route.Method, route.Path, httpx.NoStore(h))
 	}

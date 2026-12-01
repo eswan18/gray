@@ -110,6 +110,52 @@ func TestCreateTaskModesFromSettings(t *testing.T) {
 	assert.Equal(t, "schedule", *explicit.RepeatMode)
 }
 
+// A patch that gives a one-off task a rule fills its repeat_mode from the
+// caller's settings when the patch gives none, as creating a repeating task
+// does; one that gives one, or names it null, is taken as it is; and a task
+// that already repeats keeps its own mode when its rule changes.
+func TestUpdateTaskRepeatModeFromSettings(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	_, err := e.ops.UpdateMe(e.ctx, e.a, wire.UserPatch{NewTaskRepeatMode: wire.Some("from_completion")})
+	require.NoError(t, err)
+	today := e.today(e.a)
+
+	// Created repeating without a mode: the settings' mode.
+	created := e.mustCreate(e.a, wire.TaskCreate{Title: "created", RRule: strp("FREQ=DAILY"), DueDate: &today})
+	require.NotNil(t, created.RepeatMode)
+	assert.Equal(t, "from_completion", *created.RepeatMode)
+
+	// Made repeating by a patch without a mode: the same.
+	oneOff := e.mustCreate(e.a, wire.TaskCreate{Title: "once", DueDate: &today})
+	require.Nil(t, oneOff.RepeatMode)
+	patched, err := e.ops.UpdateTask(e.ctx, e.a, oneOff.ID.String(), wire.TaskPatch{RRule: wire.Some("FREQ=WEEKLY")})
+	require.NoError(t, err)
+	require.NotNil(t, patched.RepeatMode)
+	assert.Equal(t, "from_completion", *patched.RepeatMode)
+	assert.True(t, patched.IsRecurring)
+
+	// A mode the patch gives wins.
+	other := e.mustCreate(e.a, wire.TaskCreate{Title: "other", DueDate: &today})
+	patched, err = e.ops.UpdateTask(e.ctx, e.a, other.ID.String(),
+		wire.TaskPatch{RRule: wire.Some("FREQ=WEEKLY"), RepeatMode: wire.Some("schedule")})
+	require.NoError(t, err)
+	assert.Equal(t, "schedule", *patched.RepeatMode)
+
+	// A mode the patch names null is refused, as before.
+	third := e.mustCreate(e.a, wire.TaskCreate{Title: "third", DueDate: &today})
+	_, err = e.ops.UpdateTask(e.ctx, e.a, third.ID.String(),
+		wire.TaskPatch{RRule: wire.Some("FREQ=WEEKLY"), RepeatMode: wire.Null[string]()})
+	requireField(t, err, "repeat_mode")
+
+	// A task that repeats already keeps its mode when its rule changes.
+	_, err = e.ops.UpdateMe(e.ctx, e.a, wire.UserPatch{NewTaskRepeatMode: wire.Some("after_today")})
+	require.NoError(t, err)
+	patched, err = e.ops.UpdateTask(e.ctx, e.a, created.ID.String(), wire.TaskPatch{RRule: wire.Some("FREQ=MONTHLY")})
+	require.NoError(t, err)
+	assert.Equal(t, "from_completion", *patched.RepeatMode)
+}
+
 func TestCreateTaskValidation(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -273,8 +319,6 @@ func TestTaskIsolation(t *testing.T) {
 		_, err = e.ops.UpdateTask(e.ctx, e.b, ref, wire.TaskPatch{})
 		requireNotFound(t, err)
 		requireNotFound(t, e.ops.DeleteTask(e.ctx, e.b, ref))
-		_, err = e.ops.ResolveTask(e.ctx, e.b, ref)
-		requireNotFound(t, err)
 	}
 	list, err := e.ops.ListTasks(e.ctx, e.b, wire.TaskListParams{Where: strp("true")})
 	require.NoError(t, err)
@@ -513,17 +557,17 @@ func TestTaskReferences(t *testing.T) {
 		"9999-0001":                            x6,
 	}
 	for ref, want := range resolves {
-		id, err := e.ops.ResolveTask(e.ctx, e.a, ref)
+		got, err := e.ops.GetTask(e.ctx, e.a, ref)
 		if want == uuid.Nil {
 			requireNotFound(t, err)
 			continue
 		}
 		require.NoError(t, err, ref)
-		assert.Equal(t, want, id, ref)
+		assert.Equal(t, want, got.ID, ref)
 	}
-	id, err := e.ops.ResolveTask(e.ctx, e.b, "abcdef0123456789aaaaab")
+	got, err := e.ops.GetTask(e.ctx, e.b, "abcdef0123456789aaaaab")
 	require.NoError(t, err)
-	assert.Equal(t, bTask, id)
+	assert.Equal(t, bTask, got.ID)
 
 	// Not hex, too short or too long: not found.
 	for _, ref := range []string{"", "abc", "zzzz", "abcd ", " abcd", "abcdef0123456789aaaaaaaaaaaaaaaaa", "abcd%", "ab_d"} {
