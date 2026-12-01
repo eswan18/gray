@@ -1,0 +1,389 @@
+# Gray Tasks: Schema, Roles and Migrations — Design
+
+**Date:** 2026-11-30
+**Status:** approved by the owner on 2026-11-30. Calls marked *(my call)*
+were made while writing; the owner reviewed the list of them and accepted
+them.
+
+## 1. What and why
+
+Gray Tasks ("task management that fades into the background") is a to-do app
+the owner plans to share with friends and may commercialize. The code will be
+open source for at least a while.
+
+This document covers **project 1 of 5**: the database schema, its roles and
+access rules, the migration runner, and the tests that prove the access rules
+hold. The owner wants special care here because the schema is the hardest
+thing to change later. The later projects, each with its own design, are:
+2. the Go server (API, sign-in, filter parser), 3. the CLI, 4. the React web
+front end, 5. deploy (Pulumi, k8s, bifrost previews).
+
+The defining product feature is that users filter their tasks with **real SQL
+`WHERE` clauses** instead of a bespoke query language. The owner writes
+Todoist filters regularly and finds a custom language arbitrarily limiting.
+That feature drives most of the security design below.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+- Tables, views, roles, grants and row-level security (RLS) policies for
+  users, projects, membership, tasks, completion history, labels and comments.
+- A public, deliberately conservative `tasks` view that user-written filters
+  run against, decoupled from the tables underneath.
+- A migration runner inside the Go binary, shaped to fit the existing
+  software factory (initContainer on deploy, owner role for migrations only,
+  bifrost previews on Neon branches).
+- A schema safety check, usable both at server startup and in tests.
+- Isolation tests for every table and view, run as the real app role.
+
+**Non-goals (this project)**
+
+- HTTP API, sign-in, the filter parser, CLI, web UI, deployment.
+- Sections, attachments, reminders, sharing UI, offline or on-device
+  filtering. Subtasks, manual ordering and assignees get columns now but no
+  behaviour.
+- The mechanism that rolls "bump to next repeat" tasks forward (section 6.4).
+- Down migrations. Roll forward only, as Haruspex does.
+
+**Anti-goals**
+
+- An app role that can bypass RLS, silently or otherwise.
+- Any secret (password, connection string) in the repository.
+- Hard deletes. Everything is soft delete, always.
+- Public view columns we are not prepared to keep forever.
+
+## 3. Constraints
+
+- PostgreSQL on Neon (Postgres 17 *(my call)*). No Neon-only features, so the
+  database stays portable.
+- Neon's pooler is PgBouncer in transaction mode: no session state survives a
+  transaction. The current user is set transaction-locally. Migrations use the
+  direct (non-pooler) endpoint because the migration lock needs a session.
+- Neon's console-created owner role (`neondb_owner`) can bypass RLS. Only
+  migrations connect as it.
+- Sign-in is the owner's existing identity service; users are keyed on its
+  user ID.
+- Must fit bifrost previews: one app role and one migrate role per database,
+  one `DATABASE_URL` for the app, a `migrate` command in the image.
+
+## 4. Approaches considered
+
+**Filter language.** Chosen: a SQL `WHERE` clause over a public view, parsed
+and allowlisted by the server (project 2). Rejected: full `SELECT` from day
+one (larger attack surface, results the UI cannot render as tasks; it can be
+added later on the same machinery); a custom language (what the owner wants
+to avoid); an existing expression language such as CEL (still something to
+learn, plus a translator to build). Accepted trade-offs: filters run only on
+the server, saved filters tie us to Postgres, and the view is a compatibility
+promise.
+
+**Ownership.** Chosen: every task belongs to a project; each user has one
+personal project, which is an ordinary project with one member. Rejected:
+some tasks owned by users and some by projects, which complicates every
+policy and query.
+
+**Repeating tasks.** Chosen: one task row whose due date advances, plus an
+append-only log of completions and skips. The task ID stays stable and
+comments stay attached. Rejected: a new row per occurrence.
+
+**Migrations.** Chosen: plain SQL files embedded in the Go binary, run by a
+subcommand. Rejected: kysely TypeScript as in Haruspex, which would keep a
+Node runtime in the image for one job.
+
+## 5. Roles and access model
+
+### 5.1 Roles
+
+| Role | Login | Purpose |
+|---|---|---|
+| `neondb_owner` (or the local owner) | yes | Owns everything. Migrations only. |
+| `gray_app` | yes | The server. `SELECT`/`INSERT`/`UPDATE` on tables, subject to RLS. **No `DELETE` grant on anything** *(my call)*, which enforces soft delete at the privilege level. |
+| `gray_views` | never | Owns the public views. `SELECT` on the tables it reads, subject to RLS. *(my call, see 5.4)* |
+| `gray_filter` | never | Runs user-written filters. `USAGE` on schema `api`, `SELECT` on its views, and `EXECUTE` on exactly the helper functions those views and their policies call (5.3). Nothing else. |
+
+All three `gray_*` roles are `NOSUPERUSER NOBYPASSRLS NOCREATEDB
+NOCREATEROLE NOINHERIT` and own no tables.
+
+Roles and every grant are created by migrations. Role creation is idempotent
+(roles are cluster-wide) and sets **no password**; `gray_app` is created
+`NOLOGIN`. Enabling login and setting its password is a one-time manual step
+per Neon project (`ALTER ROLE gray_app LOGIN PASSWORD ...`); Neon branches,
+and so previews, inherit it. Migrations revoke the default `PUBLIC`
+privileges on both schemas.
+
+`gray_app` is granted membership in `gray_filter` so the server can run a
+filter with `SET LOCAL ROLE gray_filter` inside the request's transaction
+*(my call)*. That keeps one connection string, which bifrost's preview model
+requires.
+
+The role switch is a second layer, not the guarantee. An expression could
+undo it, or impersonate another user, by calling `set_config('role', ...)` or
+`set_config('app.current_user_id', ...)`. What prevents that is project 2's
+parser, which must allow only a single expression built from an **allowlist
+of functions** that excludes `set_config` and anything else that changes
+session state. Where the migration role is allowed to, migrations also revoke
+`EXECUTE` on `set_config` from `PUBLIC` and grant it to `gray_app` only; on
+Neon the owner may not be permitted to, so nothing may depend on it.
+
+### 5.2 Schemas
+
+*(my call)* Tables live in schema `gray`; the public views live in schema
+`api`. `gray_filter` has no privileges on `gray` at all.
+
+### 5.3 Row-level security
+
+- Every table in `gray` has `ENABLE` and `FORCE ROW LEVEL SECURITY`.
+- The server opens each request in a transaction whose first statement is
+  `SELECT set_config('app.current_user_id', $1, true)`.
+- A helper `gray.current_user_id()` returns that setting as a `uuid`, or
+  `NULL` when it is missing or empty. Every policy compares against it, so an
+  unset user matches no rows (fail closed).
+- Access is by project membership from day one: a row is visible and
+  writable when its project has a `project_members` row for the current user.
+  `users` rows are visible to their own user.
+  Co-members cannot see each other's `users` rows yet *(my call)*; allowing
+  it for shared projects later is a policy change with no data migration.
+- **Policies do not filter on `deleted_at`** *(my call)*. Postgres checks an
+  updated row against the `SELECT` policies too, so a policy that hid deleted
+  rows would make the soft-delete `UPDATE` itself fail. Views and the
+  server's queries filter deleted rows instead (section 7).
+- `SECURITY DEFINER` functions are limited to a short named allowlist, each
+  with a pinned `search_path`; the safety check (section 8) fails on any
+  function outside it. The initial list *(my call)*:
+  - `gray.is_project_member(project_id)`: a policy on `project_members`
+    that queries `project_members` recurses, so membership is tested here.
+  - `gray.ensure_user(idp_user_id, display_name, timezone)`: first sign-in,
+    where no user row exists yet. Creates the user, the personal project and
+    its membership atomically and returns the user ID.
+  - `gray.create_project(name)`: creates a project and its creator's `owner`
+    membership together, since nobody is a member of a project that does not
+    exist yet.
+- `gray_app` gets no direct `INSERT`/`UPDATE` on `project_members` for now
+  *(my call)*: memberships are written only by the functions above. Adding
+  and removing members belongs to the sharing project.
+- These functions only work if their owner bypasses RLS, which is true of
+  `neondb_owner` and of the test owner (section 10). The migrate command
+  checks this and fails otherwise.
+- Migrations revoke `EXECUTE` from `PUBLIC` on every function in `gray` and
+  grant it per role: `gray_filter` gets only `current_user_id` and
+  `is_project_member`; `gray_app` gets all of them.
+
+### 5.4 Views (a correction to the conversation)
+
+In conversation I said every view would be `security_invoker`. That does not
+work with a filter role limited to views: an invoker view needs its caller to
+hold `SELECT` on the underlying tables. Instead:
+
+- Views in `api` are owned by `gray_views`, are **not** `security_invoker`,
+  and are `security_barrier`. They run with `gray_views`' rights. Because
+  `gray_views` is not the table owner and cannot bypass RLS, the policies
+  still apply, and they still read the caller's `app.current_user_id`.
+- The safety check requires every view to be either `security_invoker` or
+  owned by `gray_views`, and requires `gray_views` to be as weak as 5.1 says.
+
+- Functions inside a view run as the **caller**, not the view owner; only
+  table access uses the owner's rights. So the view must not call a function
+  that reads a table the caller cannot (see 6.4).
+
+Giving `gray_views` ownership needs two grants that a superuser never
+notices: `gray_views` must hold `CREATE` on schema `api`, and the migration
+role must be able to `SET ROLE gray_views` (on Postgres 16+ the creator of a
+role gets `ADMIN` on it but not `SET`, so the migration grants it to itself).
+
+**Verify first, on a real Neon branch:** that `neondb_owner` can do this. If
+it cannot, the fallback is `security_invoker` views plus `SELECT` on the base
+tables for `gray_filter`, relying on the parser and RLS. The owner has
+**pre-approved** this fallback: RLS still limits a filter to the user's own
+rows, and the loss is the column barrier. The builder must report which of
+the two ended up in use.
+
+## 6. Tables
+
+Common to every table *(my call unless noted)*: `id uuid primary key default
+gen_random_uuid()`, `created_at` and `updated_at timestamptz` (the latter
+maintained by a trigger), and `deleted_at timestamptz` (soft delete; the
+owner's decision). Enumerations are `text` with `CHECK` constraints, not
+Postgres enum types, because they are easier to migrate.
+
+### 6.1 `users`
+
+`idp_user_id text unique not null`, `display_name text`, `timezone text not
+null` (IANA name), `personal_project_id uuid` (references `projects`),
+`new_task_repeat_mode text not null`, `new_task_overdue_mode text not null`.
+
+The last two are the owner's "defaults for new tasks". They are copied onto a
+task at creation; changing them never changes existing tasks. A new user
+starts with `schedule` and `stay` (agreed with the owner). No email is
+stored *(my call)*: identity owns it.
+
+### 6.2 `projects`, `project_members`
+
+`projects`: `name text not null`, `created_by uuid` (user).
+`project_members`: `project_id`, `user_id`, `role text` (`owner` or
+`member`), unique on the pair. Nothing distinguishes a personal project
+except `users.personal_project_id`.
+
+### 6.3 `tasks`
+
+| Column | Type | Notes |
+|---|---|---|
+| `project_id` | uuid, not null | |
+| `title` | text, not null | |
+| `description` | text | |
+| `priority` | smallint, not null, default 4 | 1 (highest) to 4 *(my call on scale)* |
+| `due_date` | date | The **scheduled** date; never overwritten by a bump to today |
+| `due_time` | time | Optional. Interpreted in the viewer's timezone |
+| `ready_date` | date | One-off tasks only: hidden before this date |
+| `ready_lead_days` | integer | Repeating tasks only: ready this many days before due. The UI may present weeks |
+| `rrule` | text | iCalendar recurrence rule; null for a one-off |
+| `repeat_mode` | text | `schedule` (previous due + rule), `after_today` (first occurrence after today), `from_completion` (completion day + interval) |
+| `overdue_mode` | text, not null | `stay`, `bump_today`, `bump_next`, `expire` |
+| `completed_at` | timestamptz | Set when a one-off is completed or a repeating task's rule ends |
+| `created_by` | uuid | |
+| `parent_task_id` | uuid | Reserved for subtasks; unused |
+| `position` | text or numeric | Reserved for manual ordering; unused |
+| `assignee_id` | uuid | Reserved; unused |
+
+Constraints:
+
+- `rrule` set requires `due_date` and `repeat_mode`; `rrule` null requires
+  `repeat_mode` null.
+- `overdue_mode = 'bump_next'` requires `rrule`.
+- `ready_date` requires `rrule` null; `ready_lead_days` requires `rrule` set.
+
+"Ready" replaces the earlier word "visible" at the owner's request.
+
+### 6.4 Overdue behaviour
+
+"Today" is the current date in the current user's timezone. Views compute it
+by joining the current user's `users` row in the view body, not through a
+function, because of the caller rule in 5.4.
+
+- `stay`: nothing changes; the task is overdue.
+- `bump_today`: computed in the view as `greatest(due_date, today)`. Nothing
+  is stored, so the schedule's anchor is never lost.
+- `expire`: gone for good once the due date has passed. Computed in the view
+  by leaving the task out *(my call: the row stays, the view excludes it)*.
+- `bump_next`: needs a stored change, because Postgres cannot evaluate
+  iCalendar rules. Something outside the database advances `due_date` and
+  logs a `skipped` event. **Who does that is deliberately left open**: the
+  owner is unsure about doing it when a user's tasks are loaded and is open
+  to a background Kubernetes job later. The schema does not depend on the
+  answer.
+
+### 6.5 `task_events`
+
+Append-only log: `task_id`, `kind` (`completed` or `skipped`),
+`occurrence_date date` (the due date that was completed or skipped),
+`occurred_at timestamptz`, `actor_id uuid`. `gray_app` gets `SELECT` and
+`INSERT` only. The owner needs completions tracked but does not need rich
+querying of them, so this table is not in the public view set yet.
+
+### 6.6 `labels`, `task_labels`, `comments`
+
+`labels`: `project_id`, `name`, unique per project among live rows (labels
+are per project, the owner's decision). `task_labels`: `task_id`, `label_id`.
+`comments`: `task_id`, `author_id`, `body text not null`.
+
+## 7. The public `tasks` view
+
+`api.tasks`, one row per live, non-expired task the current user can see:
+
+`id`, `title`, `description`, `project` (the project's name), `labels`
+(`text[]`), `priority`, `due_date` (the displayed date, after `bump_today`),
+`due_time`, `is_overdue`, `is_ready`, `is_recurring`, `completed_at`,
+`created_at`, `updated_at`.
+
+Definitions *(my calls; these are permanent public columns, so the owner
+should check them)*:
+
+- Completed tasks **are** in the view, with `completed_at` set. Soft-deleted
+  and expired tasks are not.
+- `is_overdue`: the task is not completed and its displayed due date is
+  before today, or it has a `due_time` and that moment has passed. A
+  `bump_today` task is therefore never overdue by date, only by time of day.
+- `is_ready`: true when there is no ready date or lead, or when the ready
+  point (the date, or due date minus lead) is today or earlier. It ignores
+  completion.
+- `is_recurring`: `rrule` is set.
+
+The computed logic lives once, in an internal `security_invoker` view
+`gray.tasks_computed` that carries every column *(my call)*. The server reads
+task lists from it, and `api.tasks` selects its conservative subset from it,
+so expiry, bumping and readiness are never reimplemented in Go.
+
+Columns can be added freely; renaming or removing one
+breaks saved filters, so anything not clearly permanent stays out (the
+owner's rule). Internal IDs other than the task's own, the modes, the raw
+rule and the reserved columns are all left out for that reason.
+
+## 8. Schema safety check
+
+A Go package that, given a connection, fails with every problem listed
+unless:
+
+- the connected role is not a superuser, has no `BYPASSRLS`, and owns no
+  relation;
+- every table in `gray` has RLS enabled and forced, and at least one policy;
+- every view satisfies 5.4;
+- no `SECURITY DEFINER` function exists outside the allowlist in 5.3, and
+  `PUBLIC` holds `EXECUTE` on no function in `gray`;
+- the applied migration version equals the newest one in the build, and is
+  not marked dirty.
+
+Project 2 calls it at server startup and refuses to boot on failure. In this
+project it runs in tests against the migrated database.
+
+## 9. Migrations
+
+- Plain SQL files in `api/migrations/`, embedded in the Go binary.
+- Run by a subcommand of the server binary (`gray-server migrate`), reading
+  the owner connection string from the environment. Exit code 0 only when
+  every migration applied **and** the safety check's migration-version rule
+  passes, matching the contract bifrost and the Haruspex initContainer rely
+  on.
+- It must take a lock so two pods starting together apply each migration
+  once.
+- Recommended tool: `golang-migrate` with its embedded-file source, because
+  identity already uses it. The builder may choose otherwise.
+
+## 10. Tests
+
+Run against `postgres:17` in Docker through Testcontainers, built by running
+the real migrations (no schema snapshot). Tests connect as `gray_app`, never
+the owner, except to seed and assert.
+
+Migrations run in tests as a **non-superuser** owner with `CREATEROLE` and
+`BYPASSRLS`, mirroring `neondb_owner`. A superuser would hide the ownership
+and grant problems in 5.4.
+
+- **Isolation:** for every table and for `api.tasks`, user A cannot read,
+  insert into, update or soft-delete user B's rows, and a transaction with no
+  current user sees nothing.
+- **Filter role:** after `SET LOCAL ROLE gray_filter`, selecting from
+  `api.tasks` works and returns only the current user's tasks; selecting from
+  any `gray` table fails.
+- **Privileges:** `gray_app` cannot `DELETE` from any table or modify
+  `task_events` rows.
+- **Constraints:** each rule in 6.3 rejects the bad combination.
+- **View logic:** `bump_today`, `expire`, `is_ready` and `is_overdue` across
+  timezones either side of midnight.
+- **Safety check:** passes on the migrated database; fails when a table
+  without RLS, an owner-run view or an extra `SECURITY DEFINER` function is
+  added.
+
+## 11. Layout
+
+*(my call, following Haruspex)* One repository: `api/` (the Go module) and
+later `cli/` and `web/`. This project creates `api/` with the migrate
+subcommand, the safety-check package, a test-database package, and the
+migrations in `api/migrations/`. (Changed while planning from
+`db/migrations/`: Go can only embed files inside its own module.) CI
+includes secret scanning.
+
+## 12. Left to the builder
+
+Exact policy SQL; index choices; the trigger for `updated_at`; the type of
+`position`; the Go module path; how tests give `gray_app` a login; whether
+the first migration is one file or several.
