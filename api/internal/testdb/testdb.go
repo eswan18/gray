@@ -1,0 +1,366 @@
+// Package testdb gives tests their own Postgres database, built by running
+// the real migrations as a non-superuser owner that mirrors Neon's
+// neondb_owner (spec 10).
+//
+// Each test binary starts one postgres:18-alpine container on first use;
+// Testcontainers' reaper removes it when the binary exits. Every call then
+// creates a new database in that container. Roles are cluster-wide, so all
+// databases in one binary share gray_owner, gray_app and the rest.
+//
+// Without Docker, a test that asks for a database is skipped, unless the
+// environment variable GRAY_REQUIRE_DOCKER is 1, as it is in CI; then it
+// fails.
+package testdb
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/eswan18/gray/api/internal/migrate"
+)
+
+const (
+	image     = "postgres:18-alpine"
+	ownerRole = "gray_owner"
+	appRole   = "gray_app"
+)
+
+// DB is one test database. Owner connects as gray_owner, which owns
+// everything and bypasses row-level security; use it only to seed and
+// assert. App connects as gray_app.
+type DB struct {
+	OwnerURL, AppURL string
+	Owner, App       *pgxpool.Pool
+}
+
+// Fresh returns a new, fully migrated database with gray_app able to log in.
+// When Docker is unavailable it skips the test, or fails it if
+// GRAY_REQUIRE_DOCKER is 1.
+func Fresh(t testing.TB) *DB {
+	t.Helper()
+	return newDB(t, true)
+}
+
+// Unmigrated returns a new, empty database owned by gray_owner. App and
+// AppURL are unset. When Docker is unavailable it skips the test, or fails it
+// if GRAY_REQUIRE_DOCKER is 1.
+func Unmigrated(t testing.TB) *DB {
+	t.Helper()
+	return newDB(t, false)
+}
+
+// cluster is the container shared by every database in this test binary.
+type cluster struct {
+	// superURL connects as the container's superuser to the postgres
+	// database. It is used only to create gray_owner and test databases.
+	superURL      *url.URL
+	ownerPassword string
+	// appPassword is generated once per binary and never rotated: roles are
+	// cluster-wide, so changing it would break earlier databases' AppURL.
+	appPassword string
+}
+
+var (
+	clusterOnce sync.Once
+	shared      *cluster
+	sharedErr   error
+
+	// roleMu serialises the steps that change cluster-wide roles. Concurrent
+	// migrations in different databases would race to create and alter the
+	// same role rows.
+	roleMu sync.Mutex
+)
+
+// errDockerUnavailable marks a cluster start that failed because there is
+// no Docker to run the container in.
+var errDockerUnavailable = errors.New("docker is unavailable")
+
+// requireDockerEnv names the environment variable that, set to 1, makes a
+// test that needs Docker fail instead of skip when Docker is unavailable. CI
+// sets it, so no database test can skip there unnoticed.
+const requireDockerEnv = "GRAY_REQUIRE_DOCKER"
+
+// dockerRequired reports whether GRAY_REQUIRE_DOCKER is set to 1.
+func dockerRequired() bool {
+	return os.Getenv(requireDockerEnv) == "1"
+}
+
+// dockerMissing ends t, which needs Docker, when Docker is unavailable
+// because of cause: it fails t when require is set and skips it otherwise.
+func dockerMissing(t testing.TB, require bool, cause error) {
+	t.Helper()
+	if require {
+		t.Fatalf("testdb: this test needs Docker, and %s=1 forbids skipping it: %v",
+			requireDockerEnv, cause)
+	} else {
+		t.Skipf("testdb: skipping, this test needs Docker: %v", cause)
+	}
+}
+
+func getCluster(t testing.TB) *cluster {
+	t.Helper()
+	clusterOnce.Do(func() { shared, sharedErr = startCluster() })
+	if errors.Is(sharedErr, errDockerUnavailable) {
+		dockerMissing(t, dockerRequired(), sharedErr)
+	}
+	if sharedErr != nil {
+		t.Fatalf("testdb: %v", sharedErr)
+	}
+	return shared
+}
+
+func startCluster() (*cluster, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	if err := dockerHealth(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", errDockerUnavailable, err)
+	}
+
+	superPassword, err := randomHex(16)
+	if err != nil {
+		return nil, err
+	}
+	ctr, err := postgres.Run(ctx, image,
+		postgres.WithDatabase("postgres"),
+		postgres.WithUsername("postgres"),
+		postgres.WithPassword(superPassword),
+		postgres.BasicWaitStrategies(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("start %s container: %w", image, err)
+	}
+	connString, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		return nil, fmt.Errorf("get container connection string: %w", err)
+	}
+	superURL, err := url.Parse(connString)
+	if err != nil {
+		return nil, fmt.Errorf("parse container connection string: %w", err)
+	}
+
+	c := &cluster{superURL: superURL}
+	if c.ownerPassword, err = randomHex(16); err != nil {
+		return nil, err
+	}
+	if c.appPassword, err = randomHex(16); err != nil {
+		return nil, err
+	}
+
+	// The test owner mirrors neondb_owner: it can create roles and bypasses
+	// RLS, but is not a superuser (spec 10).
+	err = c.superExec(ctx, fmt.Sprintf(
+		`CREATE ROLE %s LOGIN CREATEROLE BYPASSRLS NOSUPERUSER PASSWORD '%s'`,
+		ownerRole, c.ownerPassword))
+	if err != nil {
+		return nil, fmt.Errorf("create %s: %w", ownerRole, err)
+	}
+	return c, nil
+}
+
+// dockerHealth reports whether a Docker daemon is reachable.
+func dockerHealth(ctx context.Context) (err error) {
+	provider, err := testcontainers.ProviderDefault.GetProvider()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, provider.Close()) }()
+	return provider.Health(ctx)
+}
+
+func newDB(t testing.TB, migrated bool) *DB {
+	t.Helper()
+	c := getCluster(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	suffix, err := randomHex(8)
+	if err != nil {
+		t.Fatalf("testdb: %v", err)
+	}
+	name := "gray_test_" + suffix
+	err = c.superExec(ctx, fmt.Sprintf(`CREATE DATABASE %s OWNER %s`,
+		pgx.Identifier{name}.Sanitize(), ownerRole))
+	if err != nil {
+		t.Fatalf("testdb: create database %s: %v", name, err)
+	}
+
+	db := &DB{OwnerURL: c.url(ownerRole, c.ownerPassword, name)}
+	if migrated {
+		roleMu.Lock()
+		err := migrate.Up(ctx, db.OwnerURL)
+		roleMu.Unlock()
+		if err != nil {
+			t.Fatalf("testdb: migrate database %s: %v", name, err)
+		}
+	}
+
+	db.Owner = connect(t, ctx, db.OwnerURL, ownerRole)
+	if !migrated {
+		return db
+	}
+
+	if err := enableAppLogin(ctx, db.Owner, c.appPassword); err != nil {
+		t.Fatalf("testdb: %v", err)
+	}
+	db.AppURL = c.url(appRole, c.appPassword, name)
+	db.App = connect(t, ctx, db.AppURL, appRole)
+	return db
+}
+
+// enableAppLogin runs as gray_owner, which created gray_app and so holds
+// ADMIN OPTION on it.
+func enableAppLogin(ctx context.Context, owner *pgxpool.Pool, password string) error {
+	roleMu.Lock()
+	defer roleMu.Unlock()
+	_, err := owner.Exec(ctx, fmt.Sprintf(`ALTER ROLE %s LOGIN PASSWORD '%s'`, appRole, password))
+	if err != nil {
+		return fmt.Errorf("enable %s login: %w", appRole, err)
+	}
+	return nil
+}
+
+// connect opens a pool, checks that it can log in, and closes it when the
+// test ends.
+func connect(t testing.TB, ctx context.Context, connString, role string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(ctx, connString)
+	if err != nil {
+		t.Fatalf("testdb: open %s pool: %v", role, err)
+	}
+	t.Cleanup(pool.Close)
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("testdb: connect as %s: %v", role, err)
+	}
+	return pool
+}
+
+// NewUser signs up a new user through gray.ensure_user, as gray_app, with a
+// random idp_user_id, and returns the user's id.
+func (db *DB) NewUser(t testing.TB, timezone string) uuid.UUID {
+	t.Helper()
+	suffix, err := randomHex(16)
+	if err != nil {
+		t.Fatalf("testdb: %v", err)
+	}
+	var id uuid.UUID
+	err = db.App.QueryRow(context.Background(), `SELECT gray.ensure_user($1, $2, $3)`,
+		"test|"+suffix, "Test user", timezone).Scan(&id)
+	if err != nil {
+		t.Fatalf("testdb: create user: %v", err)
+	}
+	return id
+}
+
+// PersonalProject returns the personal project of userID, read as that user.
+func (db *DB) PersonalProject(t testing.TB, userID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	err := db.AsUser(t, userID, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(),
+			`SELECT personal_project_id FROM gray.users WHERE id = $1`, userID).Scan(&id)
+	})
+	if err != nil {
+		t.Fatalf("testdb: read personal project of user %s: %v", userID, err)
+	}
+	return id
+}
+
+// AsUser runs fn in a gray_app transaction whose app.current_user_id is
+// userID, set transaction-locally as the server sets it (spec 5.3). It
+// commits when fn returns nil and rolls back otherwise, and returns fn's or
+// the commit's error.
+func (db *DB) AsUser(t testing.TB, userID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	setting := userID.String()
+	return db.inAppTx(t, &setting, fn)
+}
+
+// AsNobody is AsUser for a transaction that never sets app.current_user_id.
+func (db *DB) AsNobody(t testing.TB, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	return db.inAppTx(t, nil, fn)
+}
+
+// AsSetting is AsUser with app.current_user_id set to raw, which need not be
+// a uuid.
+func (db *DB) AsSetting(t testing.TB, raw string, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	return db.inAppTx(t, &raw, fn)
+}
+
+// inAppTx begins a transaction on App, sets app.current_user_id to *setting
+// for that transaction unless setting is nil, and runs fn. It commits when fn
+// returns nil and rolls back otherwise, and returns fn's or the commit's
+// error. Failing to begin, to set the setting or to roll back fails the test.
+func (db *DB) inAppTx(t testing.TB, setting *string, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.App.Begin(ctx)
+	if err != nil {
+		t.Fatalf("testdb: begin %s transaction: %v", appRole, err)
+	}
+	// Releases the connection if fn panics or calls t.FailNow, which return
+	// past the rollback and commit below. After either of those it is a no-op
+	// whose error (pgx.ErrTxClosed) is deliberately ignored.
+	defer func() { _ = tx.Rollback(ctx) }()
+	if setting != nil {
+		_, err = tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, *setting)
+		if err != nil {
+			rollback(t, ctx, tx)
+			t.Fatalf("testdb: set app.current_user_id: %v", err)
+		}
+	}
+	if err := fn(tx); err != nil {
+		rollback(t, ctx, tx)
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func rollback(t testing.TB, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("testdb: roll back %s transaction: %v", appRole, err)
+	}
+}
+
+func (c *cluster) superExec(ctx context.Context, sql string) (err error) {
+	conn, err := pgx.Connect(ctx, c.superURL.String())
+	if err != nil {
+		return fmt.Errorf("connect as superuser: %w", err)
+	}
+	defer func() { err = errors.Join(err, conn.Close(ctx)) }()
+	_, err = conn.Exec(ctx, sql)
+	return err
+}
+
+// url returns a connection string to database on the container as role.
+func (c *cluster) url(role, password, database string) string {
+	u := *c.superURL
+	u.User = url.UserPassword(role, password)
+	u.Path = "/" + database
+	return u.String()
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate random bytes: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}

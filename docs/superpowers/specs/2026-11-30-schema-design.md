@@ -55,8 +55,8 @@ That feature drives most of the security design below.
 
 ## 3. Constraints
 
-- PostgreSQL on Neon (Postgres 17 *(my call)*). No Neon-only features, so the
-  database stays portable.
+- PostgreSQL on Neon, which runs Postgres 18; the tests use the same major
+  version. No Neon-only features, so the database stays portable.
 - Neon's pooler is PgBouncer in transaction mode: no session state survives a
   transaction. The current user is set transaction-locally. Migrations use the
   direct (non-pooler) endpoint because the migration lock needs a session.
@@ -187,11 +187,27 @@ hold `SELECT` on the underlying tables. Instead:
   that reads a table the caller cannot (see 6.4).
 
 Giving `gray_views` ownership needs two grants that a superuser never
-notices: `gray_views` must hold `CREATE` on schema `api`, and the migration
+notices: `gray_views` must hold `CREATE` on the view's schema (`api`, and
+`gray` for the internal view) at the moment of the hand-over, revoked
+straight after, and the migration
 role must be able to `SET ROLE gray_views` (on Postgres 16+ the creator of a
 role gets `ADMIN` on it but not `SET`, so the migration grants it to itself).
 
-**Verify first, on a real Neon branch:** that `neondb_owner` can do this. If
+**Verified on Neon, 2026-12-01:** the arrangement above is the one in use;
+the fallback was not needed. On a throwaway Neon branch (Postgres 18.7),
+`neondb_owner` (not a superuser; `BYPASSRLS` and `CREATEROLE`) ran all five
+migrations, including creating the roles, granting itself `SET` on
+`gray_views` and handing both views over. `gray_app` could log in with a
+password set through SQL and was a member of `gray_filter` only; the schema
+safety check passed with no platform objects tripping it; `gray_views` owned
+exactly the two views; the filter role read `api.tasks` and was refused
+everything else; and one user could not see another's task through any of
+the three relations. The test is `api/internal/dbtest/neon_test.go`, behind
+the `neon` build tag. The local tests, which then ran Postgres 17, were
+moved to Postgres 18 afterwards to match.
+
+**Originally to verify, on a real Neon branch:** that `neondb_owner` can do
+this. If
 it cannot, the fallback is `security_invoker` views plus `SELECT` on the base
 tables for `gray_filter`, relying on the parser and RLS. The owner has
 **pre-approved** this fallback: RLS still limits a filter to the user's own
@@ -308,10 +324,21 @@ should check them)*:
   completion.
 - `is_recurring`: `rrule` is set.
 
-The computed logic lives once, in an internal `security_invoker` view
-`gray.tasks_computed` that carries every column *(my call)*. The server reads
-task lists from it, and `api.tasks` selects its conservative subset from it,
-so expiry, bumping and readiness are never reimplemented in Go.
+The computed logic lives once, in an internal view `gray.tasks_computed`
+that carries every column *(my call)*. The server reads task lists from it,
+and `api.tasks` selects its conservative subset from it, so expiry, bumping
+and readiness are never reimplemented in Go.
+
+`gray.tasks_computed` is owned by `gray_views` and is **not**
+`security_invoker`, the same arrangement as `api.tasks`. (Corrected while
+building: the first draft made it an invoker view, but Postgres checks the
+tables under an invoker view as the current user even when it is reached
+through another role's view, so `gray_filter` was refused.) RLS still binds,
+because `gray_views` cannot bypass it and the policies read the caller's
+`app.current_user_id`.
+
+The four booleans are never NULL, and an undated task is neither overdue nor
+expired; an undated `bump_today` task stays undated.
 
 Columns can be added freely; renaming or removing one
 breaks saved filters, so anything not clearly permanent stays out (the
@@ -323,8 +350,11 @@ rule and the reserved columns are all left out for that reason.
 A Go package that, given a connection, fails with every problem listed
 unless:
 
-- the connected role is not a superuser, has no `BYPASSRLS`, and owns no
-  relation;
+- the connected role is not a superuser, has none of `BYPASSRLS`,
+  `REPLICATION`, `CREATEROLE` or `CREATEDB`, owns no relation, and is a
+  member of no role but `gray_filter`; `gray_views` and `gray_filter` have
+  none of those attributes either, cannot log in, and are members of no
+  role;
 - every table in `gray` has RLS enabled and forced, and at least one policy;
 - every view satisfies 5.4;
 - no `SECURITY DEFINER` function exists outside the allowlist in 5.3, and
@@ -350,7 +380,7 @@ project it runs in tests against the migrated database.
 
 ## 10. Tests
 
-Run against `postgres:17` in Docker through Testcontainers, built by running
+Run against `postgres:18` in Docker through Testcontainers, built by running
 the real migrations (no schema snapshot). Tests connect as `gray_app`, never
 the owner, except to seed and assert.
 
@@ -382,7 +412,60 @@ migrations in `api/migrations/`. (Changed while planning from
 `db/migrations/`: Go can only embed files inside its own module.) CI
 includes secret scanning.
 
-## 12. Left to the builder
+## 12. Known open items (found while building)
+
+These do not block this project. Each needs a decision in the project named.
+
+- **Moving a labelled task (server project).** `task_labels` ties each row to
+  both its task's project and its label's project. Removing a label is a soft
+  delete, so the dead row still binds the task to the old project, and
+  `gray_app` cannot hard-delete it. A task that has ever had a label
+  therefore cannot change project. Candidate fixes: enforce "label in the
+  same project" with a trigger that looks only at live rows, in place of the
+  composite label foreign key; or a narrow function that moves a task and
+  retires its label rows. Changing this is a constraint swap on a join
+  table, not a data migration.
+- **`bump_next` as a new-task default (server project).** A user may set it,
+  but one-off tasks reject it, so the server must substitute another mode
+  when it copies the default onto a one-off task.
+- **Subtasks across projects (when subtasks are built).** `parent_task_id`
+  is a single-column key, so nothing yet keeps a subtask in its parent's
+  project.
+
+- **Policy cost grows with the number of projects (server project, before
+  real load).** Every policy calls `gray.is_project_member` once per row,
+  and Postgres can neither inline nor index it. Measured with 2,002 projects
+  and 200,000 tasks, one user's read of `gray.tasks_computed` took about
+  10 ms, nearly all of it calling the function for every project. That is
+  fine at the scale of a few friends. The fix is a policy-only migration,
+  for example a function returning the user's project ids used as
+  `project_id = ANY (...)`.
+- **Inserts are not restricted by column (server project's first
+  migration).** `gray_app` may set any column on insert, so a server bug
+  could forge `created_by`, `created_at` or a chosen `id`. The server design
+  adds the who-did-it checks; column-level `INSERT` grants excluding `id`,
+  `created_at`, `updated_at` and `deleted_at` belong in the same migration.
+- **Two small existence oracles, each needing a victim's random UUID
+  (server project's first migration).** The live unique index on
+  `task_labels (task_id, label_id)` answers differently depending on whether
+  another user's task has a given label; adding `project_id` to it closes
+  that. A client-chosen `tasks.id` can collide with an existing one; the
+  column-level `INSERT` grants close that.
+- **A due time without a due date is accepted** and is never overdue.
+  `due_time` is a permanent public column, so the server project should add
+  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`.
+- **Migrating two databases in one cluster at the same moment can fail.**
+  The migration lock is per database, while roles belong to the cluster, so
+  two first-time migrations can race to create them. It does not arise on
+  Neon, where each branch is its own cluster; the tests serialise it.
+- **What the safety check does not enforce.** It checks structure, not
+  content: any single policy on a table satisfies it; it does not check the
+  grants of `gray_app` and `gray_filter`, `security_barrier` on the views,
+  or who may execute `ensure_user` and `create_project`. Tests pin all of
+  these for the migrated state, so a bad migration fails CI, but drift made
+  by hand in a live database would not stop the server from starting.
+
+## 13. Left to the builder
 
 Exact policy SQL; index choices; the trigger for `updated_at`; the type of
 `position`; the Go module path; how tests give `gray_app` a login; whether
