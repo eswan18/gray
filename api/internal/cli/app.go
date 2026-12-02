@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -37,7 +38,11 @@ type Env struct {
 	Timezone  string // the machine's IANA zone; "" when unknown
 	Now       func() time.Time
 	Version   string
-	// Later tasks add HTTP (2), Keychain (3), Locker, LockWait (4),
+	// HTTP is the client every request to the server and to identity goes
+	// through. client.New copies it and follows no redirects. Tests use
+	// fakeapi.LoopbackOnly, which reaches no real host.
+	HTTP *http.Client
+	// Later tasks add Keychain (3), Locker, LockWait (4),
 	// OpenBrowser, Listen, LoginWait (5) and MakeRaw (11).
 }
 
@@ -61,6 +66,7 @@ func SystemEnv(version string) (Env, error) {
 		Timezone:       prefs.MachineTimezone(prefs.SystemTZSource()),
 		Now:            time.Now,
 		Version:        version,
+		HTTP:           &http.Client{},
 	}
 	if env.StdoutTerminal {
 		if width, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
@@ -138,7 +144,21 @@ func (e Env) withDefaults() Env {
 	if e.Now == nil {
 		e.Now = time.Now
 	}
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Transport: noHTTP{}}
+	}
 	return e
+}
+
+// noHTTP is the transport of an Env given no HTTP client: it refuses every
+// request, reaching nothing.
+type noHTTP struct{}
+
+func (noHTTP) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
+	return nil, errors.New("no HTTP client is configured")
 }
 
 // app is one invocation's state, shared by its commands.

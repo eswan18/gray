@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 )
 
 // testNow is every test Env's clock: 2026-12-01, a Tuesday.
@@ -39,6 +41,7 @@ func newTestEnv(t testing.TB) *testEnv {
 		Timezone:  "UTC",
 		Now:       func() time.Time { return testNow },
 		Version:   "test",
+		HTTP:      fakeapi.LoopbackOnly(),
 	}
 	return e
 }

@@ -235,6 +235,8 @@ func TestSystemEnv(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, dir, v)
 	require.NotNil(t, env.Now)
+	require.NotNil(t, env.HTTP)
+	assert.Nil(t, env.HTTP.CheckRedirect, "client.New sets its own")
 	if !env.StdoutTerminal {
 		assert.Zero(t, env.Width)
 	}
@@ -249,4 +251,19 @@ func TestExitStatus(t *testing.T) {
 	assert.Equal(t, 1, ExitFailure)
 	assert.Equal(t, 2, ExitUsage)
 	assert.Equal(t, "x", (&UsageError{Msg: "x"}).Error())
+}
+
+func TestEnvWithoutHTTPReachesNothing(t *testing.T) {
+	// An Env a caller left without an HTTP client gets one that refuses
+	// every request, so a forgotten field never reaches a real server.
+	env := Env{}.withDefaults()
+	require.NotNil(t, env.HTTP)
+	resp, err := env.HTTP.Get("http://127.0.0.1:9/")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	assert.ErrorContains(t, err, "no HTTP client")
+
+	// Every test Env has the loopback-only client.
+	assert.NotNil(t, newTestEnv(t).env.HTTP)
 }

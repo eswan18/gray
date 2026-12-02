@@ -1,0 +1,95 @@
+package fakeapi
+
+import (
+	"github.com/eswan18/gray/api/wire"
+)
+
+// Route is one route of the API that the command-line client calls, and what
+// the fake holds a request to it to, as the server does.
+type Route struct {
+	// Method and Pattern are the route's net/http pattern, as the server's
+	// route table (api.Routes) writes it.
+	Method, Pattern string
+	// Body is a zero value of the wire type the body decodes into, strictly
+	// (httpx.DecodeJSON), or nil for a route that takes no body: none, or
+	// {} for a route that is not a GET, as the server's noBody allows.
+	Body any
+	// BodyOptional is set when the body may be left out entirely
+	// (httpx.DecodeJSONOrEmpty): complete and skip.
+	BodyOptional bool
+	// Query lists the query parameters the route takes; any other, or one
+	// given twice, is refused.
+	Query []string
+	// Public is set for the one route that needs no sign-in and must be
+	// sent no token: GET /api/v1/config.
+	Public bool
+
+	// check is a rule of the route's own beyond the body's shape, returning
+	// a field and its problem, or "" when the body is fine.
+	check func(body any) (field, problem string)
+}
+
+// The parameters of a list, and of the task list.
+var (
+	listParams     = []string{"limit", "offset", "sort", "order"}
+	taskListParams = []string{"where", "filter_id", "project_id", "limit", "offset", "sort", "order"}
+)
+
+// routes is every route the client calls, and nothing else (server design
+// 7.2). Task 5's drift test checks it against the server's route table.
+var routes = []Route{
+	{Method: "GET", Pattern: "/api/v1/config", Public: true},
+
+	{Method: "GET", Pattern: "/api/v1/me"},
+	{Method: "PATCH", Pattern: "/api/v1/me", Body: wire.UserPatch{}},
+
+	{Method: "GET", Pattern: "/api/v1/projects", Query: listParams},
+	{Method: "POST", Pattern: "/api/v1/projects", Body: wire.ProjectCreate{}},
+	{Method: "PATCH", Pattern: "/api/v1/projects/{id}", Body: wire.ProjectPatch{}},
+	{Method: "DELETE", Pattern: "/api/v1/projects/{id}"},
+
+	{Method: "GET", Pattern: "/api/v1/projects/{id}/labels", Query: listParams},
+	{Method: "POST", Pattern: "/api/v1/projects/{id}/labels", Body: wire.LabelCreate{}},
+	{Method: "PATCH", Pattern: "/api/v1/labels/{id}", Body: wire.LabelPatch{}},
+	{Method: "DELETE", Pattern: "/api/v1/labels/{id}"},
+
+	{Method: "GET", Pattern: "/api/v1/tasks", Query: taskListParams},
+	{Method: "POST", Pattern: "/api/v1/tasks", Body: wire.TaskCreate{}},
+	{Method: "GET", Pattern: "/api/v1/tasks/{ref}"},
+	{Method: "PATCH", Pattern: "/api/v1/tasks/{ref}", Body: wire.TaskPatch{}},
+	{Method: "DELETE", Pattern: "/api/v1/tasks/{ref}"},
+	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/complete", Body: wire.CompleteRequest{}, BodyOptional: true},
+	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/skip", Body: wire.CompleteRequest{}, BodyOptional: true},
+	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/reopen"},
+	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/move", Body: wire.MoveRequest{}},
+	{Method: "PUT", Pattern: "/api/v1/tasks/{ref}/labels", Body: wire.TaskLabelsRequest{}, check: labelIDsPresent},
+
+	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/comments", Query: listParams},
+	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/comments", Body: wire.CommentCreate{}},
+
+	{Method: "GET", Pattern: "/api/v1/filters", Query: listParams},
+	{Method: "POST", Pattern: "/api/v1/filters", Body: wire.FilterCreate{}},
+	{Method: "POST", Pattern: "/api/v1/filters/validate", Body: wire.FilterValidateRequest{}},
+	{Method: "GET", Pattern: "/api/v1/filters/{id}"},
+	{Method: "DELETE", Pattern: "/api/v1/filters/{id}"},
+}
+
+// Routes returns the fake's route table: every route the client calls.
+func Routes() []Route {
+	out := make([]Route, len(routes))
+	for i, r := range routes {
+		r.Query = append([]string(nil), r.Query...)
+		out[i] = r
+	}
+	return out
+}
+
+// labelIDsPresent is PUT /tasks/{ref}/labels's own rule: label_ids must be
+// present and not null, so that a request that forgot it cannot remove
+// every label.
+func labelIDsPresent(body any) (string, string) {
+	if req, ok := body.(*wire.TaskLabelsRequest); ok && req.LabelIDs == nil {
+		return "label_ids", "label_ids is required; use [] to remove every label"
+	}
+	return "", ""
+}
