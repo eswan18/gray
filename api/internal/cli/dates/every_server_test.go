@@ -1,0 +1,120 @@
+package dates_test
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/cli/dates"
+	"github.com/eswan18/gray/api/internal/rules"
+)
+
+// The server's own rule validator decides which rules a task may have
+// (internal/rules, which is pure Go: no cgo, no database). The CLI's binary
+// may not import it; its tests may. Every rule a preset makes must be one
+// the server accepts, and the CLI's bounds must be the server's.
+
+var weekdayNames = [][2]string{{"mon", "monday"}, {"tue", "tuesday"}, {"wed", "wednesday"}, {"thu", "thursday"},
+	{"fri", "friday"}, {"sat", "saturday"}, {"sun", "sunday"}}
+
+// presetInputs is a broad table of presets: every word, every interval of
+// every unit with and without leading zeros, and every set of weekdays in
+// a shuffled order, with mixed names and case.
+func presetInputs() []string {
+	in := []string{"day", "week", "month", "year", "weekday", "month-end", "DAY", "Month-End", "WeekDay"}
+	for n := 1; n <= 1000; n++ {
+		for _, u := range "dwmyDWMY" {
+			in = append(in, fmt.Sprintf("%d%c", n, u))
+		}
+	}
+	for _, n := range []int{1, 7, 42, 999, 1000} {
+		in = append(in, fmt.Sprintf("%04dd", n)) // at most four digits, leading zeros allowed
+	}
+	for _, n := range []int{1, 7, 42, 999} {
+		in = append(in, fmt.Sprintf("0%dw", n))
+	}
+	r := rand.New(rand.NewPCG(7, 1))
+	for set := 1; set < 1<<7; set++ {
+		var names []string
+		for i, n := range weekdayNames {
+			if set&(1<<i) != 0 {
+				name := n[r.IntN(2)]
+				if r.IntN(3) == 0 {
+					name = strings.ToUpper(name)
+				}
+				names = append(names, name)
+			}
+		}
+		r.Shuffle(len(names), func(i, j int) { names[i], names[j] = names[j], names[i] })
+		if r.IntN(4) == 0 {
+			names = append(names, names[0]) // a repeat counts once
+		}
+		in = append(in, strings.Join(names, ","))
+	}
+	return in
+}
+
+func TestEveryAgreesWithTheServer(t *testing.T) {
+	inputs := presetInputs()
+	require.Greater(t, len(inputs), 8000)
+	for _, in := range inputs {
+		rule, none, err := dates.Every(in)
+		require.NoError(t, err, "%q", in)
+		require.False(t, none)
+		assert.NoError(t, rules.ValidateRule(rule), "the server refuses %q's rule %q", in, rule)
+		assert.NotRegexp(t, `INTERVAL=1(;|$)`, rule, "%q: INTERVAL=1 is left out", in)
+	}
+}
+
+// TestTheCLIsBoundsAreTheServers: the largest interval and lead the CLI
+// takes are the largest the server takes.
+func TestTheCLIsBoundsAreTheServers(t *testing.T) {
+	assert.NoError(t, rules.ValidateRule("FREQ=DAILY;INTERVAL=1000"))
+	assert.Error(t, rules.ValidateRule("FREQ=DAILY;INTERVAL=1001"))
+	_, _, err := dates.Every("1000d")
+	assert.NoError(t, err)
+	_, _, err = dates.Every("1001d")
+	assert.Error(t, err)
+
+	lead := func(days int) rules.FieldErrors {
+		due := mustTime(t)
+		rule, mode := "FREQ=DAILY", "schedule"
+		return rules.ValidateTaskFields(rules.TaskFields{Title: "x", Priority: 4, DueDate: &due, RRule: &rule,
+			RepeatMode: &mode, OverdueMode: "stay", ReadyLeadDays: &days})
+	}
+	assert.Empty(t, lead(3660))
+	assert.NotEmpty(t, lead(3661)["ready_lead_days"])
+	days, _, err := dates.Lead("3660d")
+	assert.NoError(t, err)
+	assert.Equal(t, 3660, days)
+	_, _, err = dates.Lead("3661d")
+	assert.Error(t, err)
+}
+
+// FuzzEveryAgainstTheServer: whatever the input, a rule Every gives is one
+// the server accepts.
+func FuzzEveryAgainstTheServer(f *testing.F) {
+	for _, in := range presetInputs()[:200] {
+		f.Add(in)
+	}
+	f.Add("mon,tue,wed,thu,fri,sat,sun,mon")
+	f.Fuzz(func(t *testing.T, in string) {
+		rule, none, err := dates.Every(in)
+		if err != nil || none {
+			return
+		}
+		if verr := rules.ValidateRule(rule); verr != nil {
+			t.Fatalf("Every(%q) = %q, which the server refuses: %v", in, rule, verr)
+		}
+	})
+}
+
+func mustTime(t *testing.T) time.Time {
+	t.Helper()
+	return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+}
