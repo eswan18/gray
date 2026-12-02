@@ -15,14 +15,21 @@ const EnvConfigDir = "GRAY_CONFIG_DIR"
 // ConfigDir returns gray's configuration directory: GRAY_CONFIG_DIR when it
 // is set, and otherwise "gray" in the user's configuration directory
 // (os.UserConfigDir: ~/Library/Application Support on macOS,
-// $XDG_CONFIG_HOME or ~/.config on Linux).
+// $XDG_CONFIG_HOME or ~/.config on Linux). It must be an absolute path: a
+// relative one would follow the working directory.
 func ConfigDir(getenv func(string) string) (string, error) {
 	if dir := getenv(EnvConfigDir); dir != "" {
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("%s must be an absolute path, not %q", EnvConfigDir, dir)
+		}
 		return dir, nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("finding the configuration directory (set %s to choose one): %w", EnvConfigDir, err)
+	}
+	if !filepath.IsAbs(base) {
+		return "", fmt.Errorf("finding the configuration directory (set %s to choose one): %q is not an absolute path", EnvConfigDir, base)
 	}
 	return filepath.Join(base, "gray"), nil
 }

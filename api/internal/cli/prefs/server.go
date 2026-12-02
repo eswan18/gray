@@ -3,11 +3,11 @@ package prefs
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ParseServer checks a server's URL and returns it normalized: scheme and
@@ -37,6 +37,11 @@ func ParseServer(raw string) (*url.URL, error) {
 	}
 	if u.Host == "" {
 		return nil, fmt.Errorf("%s://: the server address has no host", u.Scheme)
+	}
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		// Lower-casing it would follow Unicode's rules, not DNS's (İ becomes
+		// i), and its punycode form would name the same server differently.
+		return nil, errors.New("the server's host name is not ASCII: write an international name in its punycode form (xn--...)")
 	}
 	host, port, err := normalizeHost(u)
 	if err != nil {
@@ -110,14 +115,16 @@ func joinHostPort(host, port string) string {
 }
 
 // IsLoopback reports whether u's host is a loopback address: localhost, an
-// address in 127.0.0.0/8, or ::1.
+// address in 127.0.0.0/8, or ::1. An IPv4 address written as IPv6
+// (::ffff:127.0.0.1) is not one: the rule is about addresses as they are
+// written, and that form is never needed.
 func IsLoopback(u *url.URL) bool {
 	host := u.Hostname()
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	ip, err := netip.ParseAddr(host)
+	return err == nil && !ip.Is4In6() && ip.IsLoopback()
 }
 
 // ServerKey identifies a server: "scheme://host[:port]", in lower case, with

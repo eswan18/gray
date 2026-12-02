@@ -8,6 +8,7 @@ package prefs
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -84,9 +85,10 @@ func LoadFile(configDir string) (File, error) {
 }
 
 // Save writes f to config.toml in configDir, creating the directory (mode
-// 0700) if needed. It writes a temporary file (mode 0600) in the directory
-// and renames it over config.toml, so a reader sees the old file or the new
-// one, never part of one.
+// 0700) if needed. It writes a temporary file (mode 0600) beside the file
+// and renames it over it, so a reader sees the old file or the new one,
+// never part of one. A config.toml that is a symbolic link stays one: the
+// file it names, followed to the end, is replaced.
 func (f File) Save(configDir string) error {
 	if configDir == "" {
 		return errors.New("no configuration directory is set")
@@ -98,8 +100,11 @@ func (f File) Save(configDir string) error {
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		return fmt.Errorf("creating %s: %w", configDir, err)
 	}
-	path := filepath.Join(configDir, FileName)
-	tmp, err := os.CreateTemp(configDir, "."+FileName+".*")
+	path, err := followLinks(filepath.Join(configDir, FileName))
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
@@ -110,6 +115,69 @@ func (f File) Save(configDir string) error {
 		return errors.Join(fmt.Errorf("replacing %s: %w", path, err), removeTemp(tmp.Name()))
 	}
 	return nil
+}
+
+// maxLinks is how many symbolic links followLinks follows before it gives
+// up, as the kernel does.
+const maxLinks = 40
+
+// followLinks returns the file path names once every symbolic link on the
+// way is followed: path itself when it is no link or does not exist, and
+// otherwise the file at the end, which need not exist yet.
+func followLinks(path string) (string, error) {
+	start := path
+	for range maxLinks {
+		fi, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && fi.Mode()&fs.ModeSymlink == 0 {
+			return path, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("reading %s: %w", path, err)
+		}
+		dest, err := os.Readlink(path)
+		if err != nil {
+			return "", fmt.Errorf("reading the link %s: %w", path, err)
+		}
+		if !filepath.IsAbs(dest) {
+			dest = filepath.Join(filepath.Dir(path), dest)
+		}
+		path = dest
+	}
+	return "", fmt.Errorf("%s: too many levels of symbolic links", start)
+}
+
+// LockFileName is the lock UpdateFile holds in the configuration directory.
+const LockFileName = "config.lock"
+
+// UpdateFile reads config.toml in configDir, lets change change it, and
+// saves it, holding an exclusive lock on config.lock in configDir
+// throughout (on darwin and linux; elsewhere there is no lock yet), so that
+// two gray commands changing different keys at once both keep their change.
+// Waiting for the lock ends with ctx. If change fails, nothing is saved.
+func UpdateFile(ctx context.Context, configDir string, change func(*File) error) error {
+	if configDir == "" {
+		return errors.New("no configuration directory is set")
+	}
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		return fmt.Errorf("creating %s: %w", configDir, err)
+	}
+	lockPath := filepath.Join(configDir, LockFileName)
+	lock, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", lockPath, err)
+	}
+	defer lock.Close()
+	if err := lockFile(ctx, lock); err != nil {
+		return fmt.Errorf("locking %s: %w", lockPath, err)
+	}
+	f, err := LoadFile(configDir)
+	if err == nil {
+		err = change(&f)
+	}
+	if err == nil {
+		err = f.Save(configDir)
+	}
+	return errors.Join(err, unlockFile(lock))
 }
 
 func writeAndClose(f *os.File, data []byte) error {
@@ -215,6 +283,10 @@ type Prefs struct {
 	JSON            bool
 	Color           string // "auto", "always" or "never"
 	ColorFromFlag   bool   // --color was given; only then may "always" override NO_COLOR
+	// ServerErr says why Server is nil when config.toml's server could not
+	// be used: the file could not be read, or its server is bad. Only
+	// ResolveLenient sets it.
+	ServerErr error
 }
 
 // A LayerError is a bad value, and the layer that gave it.
@@ -288,6 +360,46 @@ func Resolve(flags Flags, lookupEnv func(string) (string, bool), file File) (Pre
 	}
 	if err := checkColor(p.Color); err != nil {
 		return Prefs{}, &LayerError{Layer: layer, Err: err}
+	}
+	return p, nil
+}
+
+// ResolveLenient is Resolve for a command that must run whatever
+// config.toml holds (config, version, help and completion). Flags and the
+// environment are held to Resolve's rules. A bad value of the file's is
+// left out, its key taking its default, except the server, which fails
+// closed: a bad one, or a file that could not be read at all (fileErr),
+// leaves no server, never the default, unless a flag or GRAY_SERVER gives
+// one. ServerErr then says why.
+func ResolveLenient(flags Flags, lookupEnv func(string) (string, bool), file File, fileErr error) (Prefs, error) {
+	if lookupEnv == nil {
+		lookupEnv = func(string) (string, bool) { return "", false }
+	}
+	var usable File
+	var serverErr error
+	if fileErr != nil {
+		serverErr = fileErr
+	} else {
+		if file.Server != nil {
+			if _, err := ParseServer(*file.Server); *file.Server == "" || err == nil {
+				usable.Server = file.Server
+			} else {
+				serverErr = &LayerError{Layer: layerFile, Err: err}
+			}
+		}
+		if checkOutput(file.Output) == nil {
+			usable.Output = file.Output
+		}
+		if checkColor(file.Color) == nil {
+			usable.Color = file.Color
+		}
+	}
+	p, err := Resolve(flags, lookupEnv, usable)
+	if err != nil {
+		return Prefs{}, err
+	}
+	if _, fromEnv := lookupEnv(EnvServer); serverErr != nil && flags.Server == nil && !fromEnv {
+		p.Server, p.ServerEmptiedBy, p.ServerErr = nil, "", serverErr
 	}
 	return p, nil
 }

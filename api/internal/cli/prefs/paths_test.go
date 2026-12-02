@@ -25,6 +25,19 @@ func TestConfigDir(t *testing.T) {
 		assert.Equal(t, dir, got)
 	})
 
+	t.Run("a relative GRAY_CONFIG_DIR is refused", func(t *testing.T) {
+		for _, rel := range []string{"gray", "./gray", "../x/gray"} {
+			_, err := prefs.ConfigDir(func(k string) string {
+				if k == "GRAY_CONFIG_DIR" {
+					return rel
+				}
+				return ""
+			})
+			require.Error(t, err, rel)
+			assert.Contains(t, err.Error(), "GRAY_CONFIG_DIR must be an absolute path")
+		}
+	})
+
 	t.Run("the user's configuration directory", func(t *testing.T) {
 		base, err := os.UserConfigDir()
 		if err != nil {

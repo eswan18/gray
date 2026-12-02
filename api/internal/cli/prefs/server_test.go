@@ -25,6 +25,8 @@ func TestParseServer(t *testing.T) {
 		{"http://[::1]:3000", "http://[::1]:3000"},
 		{"http://[0:0:0:0:0:0:0:1]:3000", "http://[::1]:3000"},
 		{"https://[2001:db8::1]", "https://[2001:db8::1]"},
+		{"https://xn--bcher-kva.de", "https://xn--bcher-kva.de"},
+		{"https://XN--BCHER-KVA.de", "https://xn--bcher-kva.de"},
 	}
 	for _, tt := range accepted {
 		t.Run("accepts "+tt.raw, func(t *testing.T) {
@@ -56,6 +58,21 @@ func TestParseServer(t *testing.T) {
 		{"https://x.test:70000", "port"},
 		{"https://x.test:abc", "not a valid URL"},
 		{" https://x.test", "not a valid URL"},
+		{"file:///etc/passwd", "host"},
+		{"file://host/x", "https"},
+		{"javascript:alert(1)", "https://"},
+		{"JavaScript://x/%0aalert(1)", "https"},
+		{"http://0.0.0.0:3000", "loopback"},
+		{"http://[::]:3000", "loopback"},
+		{"http://127.1:3000", "loopback"},
+		{"http://127.0.0.1.evil.example", "loopback"},
+		{"http://[::ffff:127.0.0.1]:3000", "loopback"},
+		// A host that is not ASCII: Go would fold it its own way (\u0130 to i),
+		// and its punycode form would get another state directory.
+		{"https://\u0130bm.com", "punycode"},
+		{"https://b\u00fccher.de", "punycode"},
+		{"https://b%C3%BCcher.de", "punycode"},
+		{"https://B\u00dcCHER.de", "punycode"},
 	}
 	for _, tt := range refused {
 		t.Run("refuses "+tt.raw, func(t *testing.T) {
@@ -85,6 +102,14 @@ func TestIsLoopback(t *testing.T) {
 		{"128.0.0.1", false},
 		{"[::2]", false},
 		{"", false},
+		{"0.0.0.0", false},
+		{"[::]", false},
+		{"127.1", false},
+		{"127.0.0.1.evil.example", false},
+		// An IPv4-mapped IPv6 address is refused: the plan's loopback is
+		// 127.0.0.0/8, ::1 and localhost, written as such.
+		{"[::ffff:127.0.0.1]", false},
+		{"[::ffff:7f00:1]:3000", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.host, func(t *testing.T) {

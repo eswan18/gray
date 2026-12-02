@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -212,12 +213,39 @@ func TestConfigCommand(t *testing.T) {
 
 		entries, err := os.ReadDir(e.env.ConfigDir)
 		require.NoError(t, err)
-		require.Len(t, entries, 1)
-		assert.Equal(t, "config.toml", entries[0].Name())
+		var names []string
+		for _, en := range entries {
+			names = append(names, en.Name())
+		}
+		assert.Equal(t, []string{"config.lock", "config.toml"}, names, "the file and its lock, and no temporary file")
 		for _, dir := range []string{home, cwd} {
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)
 			assert.Empty(t, entries, "%s must stay empty", dir)
 		}
 	})
+}
+
+func TestConcurrentConfigSetsLoseNoKey(t *testing.T) {
+	// Three `gray config set` at once, of different keys: each reads the
+	// file, changes its key and saves, under config.lock, so none undoes
+	// another's change.
+	e := newTestEnv(t)
+	outputs, colors := []string{"text", "json"}, []string{"auto", "always", "never"}
+	for round := range 100 {
+		want := prefs.File{Output: outputs[round%2], Color: colors[round%3]}
+		server := fmt.Sprintf("https://r%d.test", round)
+		want.Server = &server
+		results := make(chan result, 3)
+		for _, kv := range [][2]string{{"server", server}, {"output", want.Output}, {"color", want.Color}} {
+			go func() { results <- e.run("config", "set", kv[0], kv[1]) }()
+		}
+		for range 3 {
+			r := <-results
+			require.Equal(t, ExitOK, r.code, r.stderr)
+		}
+		got, err := prefs.LoadFile(e.env.ConfigDir)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "round %d", round)
+	}
 }

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +17,9 @@ import (
 // not the preferences in effect.
 func newConfigCmd(a *app) *cobra.Command {
 	path := filepath.Join(a.env.ConfigDir, prefs.FileName)
+	if a.env.ConfigDir == "" {
+		path = prefs.FileName + " (no configuration directory was found)"
+	}
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "Read and write this machine's preferences",
@@ -57,7 +62,7 @@ func (a *app) configGet(_ *cobra.Command, args []string) error {
 		}
 		keys = args
 	}
-	f, err := prefs.LoadFile(a.env.ConfigDir)
+	f, err := a.loadFile()
 	if err != nil {
 		return err
 	}
@@ -105,7 +110,11 @@ func (a *app) configGet(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-func (a *app) configSet(_ *cobra.Command, args []string) error {
+// configLockWait is how long `config set` waits for another gray command
+// that is changing config.toml.
+const configLockWait = 10 * time.Second
+
+func (a *app) configSet(cmd *cobra.Command, args []string) error {
 	key, value := args[0], args[1]
 	// Check the key and value before touching the file, so that a mistake
 	// is a usage error whatever the file holds.
@@ -113,12 +122,17 @@ func (a *app) configSet(_ *cobra.Command, args []string) error {
 	if err := check.Set(key, value); err != nil {
 		return &UsageError{Msg: err.Error()}
 	}
-	f, err := prefs.LoadFile(a.env.ConfigDir)
-	if err != nil {
-		return err
+	if a.env.ConfigDir == "" {
+		return a.noConfigDir()
 	}
-	if err := f.Set(key, value); err != nil {
-		return &UsageError{Msg: err.Error()}
-	}
-	return f.Save(a.env.ConfigDir)
+	ctx, cancel := context.WithTimeout(cmd.Context(), configLockWait)
+	defer cancel()
+	// Read, change and save under config.lock, so that two commands setting
+	// different keys at once both keep their change.
+	return prefs.UpdateFile(ctx, a.env.ConfigDir, func(f *prefs.File) error {
+		if err := f.Set(key, value); err != nil {
+			return &UsageError{Msg: err.Error()}
+		}
+		return nil
+	})
 }

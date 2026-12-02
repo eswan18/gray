@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 )
 
@@ -35,9 +36,14 @@ type Env struct {
 	// Set-but-empty and unset differ only for GRAY_SERVER.
 	LookupEnv func(string) (string, bool)
 	ConfigDir string
-	Timezone  string // the machine's IANA zone; "" when unknown
-	Now       func() time.Time
-	Version   string
+	// ConfigDirErr says why ConfigDir is "": no configuration directory
+	// could be found (no HOME, or a relative GRAY_CONFIG_DIR). Help,
+	// version and completion still run; a command that needs the directory
+	// fails with it.
+	ConfigDirErr error
+	Timezone     string // the machine's IANA zone; "" when unknown
+	Now          func() time.Time
+	Version      string
 	// HTTP is the client every request to the server and to identity goes
 	// through. client.New copies it and follows no redirects. Tests use
 	// fakeapi.LoopbackOnly, which reaches no real host.
@@ -49,11 +55,11 @@ type Env struct {
 // SystemEnv returns the Env of the running process: its standard streams and
 // whether each is a terminal, stdout's width, its environment, gray's
 // configuration directory, the machine's time zone, the clock and version.
+//
+// A configuration directory that cannot be found is no error here: it is
+// left in ConfigDirErr, so that `gray --help` still runs.
 func SystemEnv(version string) (Env, error) {
-	dir, err := prefs.ConfigDir(os.Getenv)
-	if err != nil {
-		return Env{}, err
-	}
+	dir, dirErr := prefs.ConfigDir(os.Getenv)
 	env := Env{
 		Stdin:          os.Stdin,
 		Stdout:         os.Stdout,
@@ -63,6 +69,7 @@ func SystemEnv(version string) (Env, error) {
 		StderrTerminal: isTerminal(os.Stderr),
 		LookupEnv:      os.LookupEnv,
 		ConfigDir:      dir,
+		ConfigDirErr:   dirErr,
 		Timezone:       prefs.MachineTimezone(prefs.SystemTZSource()),
 		Now:            time.Now,
 		Version:        version,
@@ -110,11 +117,17 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 	if err == nil {
 		return ExitOK
 	}
-	if ctx.Err() != nil {
+	// A request that is not repeatable, interrupted or timed out after it
+	// was sent, may have been applied: say so, interrupted or not.
+	unknown := errors.Is(err, client.ErrOutcomeUnknown)
+	if ctx.Err() != nil && !unknown {
 		fmt.Fprintln(env.Stderr, "interrupted")
 		return ExitFailure
 	}
 	fmt.Fprintf(env.Stderr, "error: %v\n", err)
+	if unknown {
+		fmt.Fprintln(env.Stderr, msgOutcomeUnknown)
+	}
 	code := ExitStatus(err)
 	if code == ExitUsage {
 		path := root.CommandPath()
@@ -125,6 +138,11 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 	}
 	return code
 }
+
+// msgOutcomeUnknown follows an error after which a change may or may not
+// have been made. Task 6's render.Error replaces it with one naming how to
+// check.
+const msgOutcomeUnknown = "The change may or may not have been made; check before trying again."
 
 // withDefaults fills what a caller left nil with something that touches
 // nothing of the real process.
@@ -183,11 +201,34 @@ func (a *app) server() (*url.URL, error) {
 	if a.prefs.Server != nil {
 		return a.prefs.Server, nil
 	}
+	if a.prefs.ServerErr != nil {
+		// Only a command that tolerates a bad config.toml gets here; it never
+		// falls back to the default server.
+		return nil, fmt.Errorf("no server can be used: %w; pass --server URL or set GRAY_SERVER", a.prefs.ServerErr)
+	}
 	if a.prefs.ServerEmptiedBy == "" {
 		return nil, errors.New("no server is set")
 	}
 	return nil, fmt.Errorf("no server is set (it was emptied by %s): pass --server URL, or remove the empty setting to use %s",
 		a.prefs.ServerEmptiedBy, prefs.DefaultServer)
+}
+
+// loadFile reads config.toml, or says why there is no configuration
+// directory to read it from.
+func (a *app) loadFile() (prefs.File, error) {
+	if a.env.ConfigDir == "" {
+		return prefs.File{}, a.noConfigDir()
+	}
+	return prefs.LoadFile(a.env.ConfigDir)
+}
+
+// noConfigDir is the error of a command that needs the configuration
+// directory when there is none.
+func (a *app) noConfigDir() error {
+	if a.env.ConfigDirErr != nil {
+		return a.env.ConfigDirErr
+	}
+	return fmt.Errorf("no configuration directory is set; set %s to choose one", prefs.EnvConfigDir)
 }
 
 // writeJSON writes v as one line of JSON.

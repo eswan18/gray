@@ -12,10 +12,11 @@ import (
 )
 
 // annConfigFileOptional marks a command, and every command under it, that
-// runs even when config.toml is malformed or holds a bad value, resolving
-// its preferences without the file: `config`, which is how a bad value is
-// fixed, and `version`, which needs nothing from the file. Flags and the
-// environment are checked for every command.
+// runs even when config.toml is malformed or holds a bad value, or there is
+// no configuration directory, keeping each of the file's values that is
+// good (prefs.ResolveLenient): `config`, which is how a bad value is fixed,
+// `version`, `help` and `completion`, which need nothing from the file.
+// Flags and the environment are checked for every command.
 const annConfigFileOptional = "gray:config-file-optional"
 
 // newRootCmd builds the command tree's root: gray's persistent flags, and
@@ -60,6 +61,17 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 func finishTree(root *cobra.Command) {
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
+	// Help and the completion scripts need nothing from config.toml, and a
+	// completion script sourced from a shell profile must not fail at every
+	// shell start because of it.
+	for _, c := range root.Commands() {
+		if c.Name() == "help" || c.Name() == "completion" {
+			if c.Annotations == nil {
+				c.Annotations = map[string]string{}
+			}
+			c.Annotations[annConfigFileOptional] = "true"
+		}
+	}
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {
 		if c.HasSubCommands() && !c.Runnable() {
@@ -130,13 +142,16 @@ func (a *app) setUp(cmd *cobra.Command) error {
 		a.log = slog.New(slog.NewTextHandler(a.env.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	flags := a.prefsFlags(cmd)
-	file, err := prefs.LoadFile(a.env.ConfigDir)
+	file, fileErr := a.loadFile()
 	var p prefs.Prefs
+	err := fileErr
 	if err == nil {
 		p, err = prefs.Resolve(flags, a.env.LookupEnv, file)
 	}
-	if err != nil && configFileOptional(cmd) {
-		p, err = prefs.Resolve(flags, a.env.LookupEnv, prefs.File{})
+	if err != nil && toleratesBadConfig(cmd) {
+		// Keep each of the file's values that is good; a bad or unreadable
+		// server leaves none, never the default.
+		p, err = prefs.ResolveLenient(flags, a.env.LookupEnv, file, fileErr)
 	}
 	if err != nil {
 		var le *prefs.LayerError
@@ -170,6 +185,20 @@ func (a *app) prefsFlags(cmd *cobra.Command) prefs.Flags {
 		f.Color = &c
 	}
 	return f
+}
+
+// toleratesBadConfig reports whether cmd runs whatever config.toml holds,
+// and when there is no configuration directory: a command carrying
+// annConfigFileOptional or under one, gray alone (which prints its help),
+// and cobra's request for completions, which a shell makes at each Tab.
+func toleratesBadConfig(cmd *cobra.Command) bool {
+	switch {
+	case configFileOptional(cmd), !cmd.HasParent():
+		return true
+	case cmd.Name() == cobra.ShellCompRequestCmd, cmd.Name() == cobra.ShellCompNoDescRequestCmd:
+		return true
+	}
+	return false
 }
 
 // configFileOptional reports whether cmd or a command above it carries

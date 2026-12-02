@@ -1,6 +1,7 @@
 package prefs_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -438,4 +439,149 @@ func TestSetValidates(t *testing.T) {
 	t.Run("the keys", func(t *testing.T) {
 		assert.Equal(t, []string{"server", "output", "color"}, prefs.Keys)
 	})
+}
+
+func TestSaveReplacesTheFileWhole(t *testing.T) {
+	// Save writes a new file and renames it over config.toml, so a reader
+	// holding the old one still sees all of it, and a crash mid-write never
+	// leaves half a file. A Save that wrote in place would change the old
+	// file, which a hard link to it shows.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("color = \"never\"\n"), 0o600))
+	old := filepath.Join(dir, "old")
+	require.NoError(t, os.Link(path, old))
+
+	f := prefs.File{Output: "json"}
+	require.NoError(t, f.Save(dir))
+	data, err := os.ReadFile(old)
+	require.NoError(t, err)
+	assert.Equal(t, "color = \"never\"\n", string(data), "the old file is untouched")
+	got, err := prefs.LoadFile(dir)
+	require.NoError(t, err)
+	assert.Equal(t, f, got)
+}
+
+func TestSaveFollowsASymlink(t *testing.T) {
+	// A config.toml that links to a file elsewhere (a dotfiles repository)
+	// stays a link: the file it names is replaced.
+	dir := t.TempDir()
+	dotfiles := filepath.Join(t.TempDir(), "dotfiles")
+	require.NoError(t, os.MkdirAll(dotfiles, 0o700))
+	target := filepath.Join(dotfiles, "gray.toml")
+	require.NoError(t, os.WriteFile(target, []byte("color = \"never\"\n"), 0o600))
+	link := filepath.Join(dir, "config.toml")
+	require.NoError(t, os.Symlink(filepath.Join("..", filepath.Base(filepath.Dir(dotfiles)), "dotfiles", "gray.toml"), link))
+	if _, err := os.Stat(link); err != nil {
+		// The relative link only resolves when both temporary directories
+		// share a parent; otherwise use an absolute one.
+		require.NoError(t, os.Remove(link))
+		require.NoError(t, os.Symlink(target, link))
+	}
+
+	f, err := prefs.LoadFile(dir)
+	require.NoError(t, err)
+	require.NoError(t, f.Set("output", "json"))
+	require.NoError(t, f.Save(dir))
+
+	fi, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.NotZero(t, fi.Mode()&os.ModeSymlink, "config.toml is still a link")
+	data, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "output = \"json\"\ncolor = \"never\"\n", string(data))
+	entries, err := os.ReadDir(dotfiles)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temporary file is left beside the target")
+
+	// A link to a file that does not exist yet is followed too.
+	dir2 := t.TempDir()
+	missing := filepath.Join(dotfiles, "new.toml")
+	require.NoError(t, os.Symlink(missing, filepath.Join(dir2, "config.toml")))
+	require.NoError(t, (prefs.File{Color: "always"}).Save(dir2))
+	data, err = os.ReadFile(missing)
+	require.NoError(t, err)
+	assert.Equal(t, "color = \"always\"\n", string(data))
+}
+
+func TestUpdateFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gray")
+	require.NoError(t, prefs.UpdateFile(context.Background(), dir, func(f *prefs.File) error { return f.Set("color", "never") }))
+	require.NoError(t, prefs.UpdateFile(context.Background(), dir, func(f *prefs.File) error { return f.Set("output", "json") }))
+	got, err := prefs.LoadFile(dir)
+	require.NoError(t, err)
+	assert.Equal(t, prefs.File{Output: "json", Color: "never"}, got)
+
+	// A change that fails leaves the file as it was.
+	boom := errors.New("boom")
+	err = prefs.UpdateFile(context.Background(), dir, func(f *prefs.File) error {
+		f.Color = "always"
+		return boom
+	})
+	assert.ErrorIs(t, err, boom)
+	got, err = prefs.LoadFile(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "never", got.Color)
+}
+
+func TestResolveLenient(t *testing.T) {
+	// For a command that runs whatever config.toml holds: flags and the
+	// environment are held to the rules; a bad value of the file's is left
+	// out, its key taking its default, but a bad server, or a file that
+	// cannot be read, leaves no server at all, never the default.
+	good := "https://valid.test"
+	bad := "http://example.com"
+	unreadable := errors.New("/x/config.toml: toml: line 1: expected value")
+	tests := []struct {
+		name      string
+		flags     prefs.Flags
+		env       map[string]string
+		file      prefs.File
+		fileErr   error
+		server    string // "" for none
+		serverErr string // a phrase of ServerErr, "" for none
+		json      bool
+		color     string
+		err       string // a phrase of Resolve's error, "" for none
+	}{
+		{name: "a bad colour keeps the good server", file: prefs.File{Server: &good, Output: "json", Color: "purple"},
+			server: good, json: true, color: "auto"},
+		{name: "a bad server leaves none", file: prefs.File{Server: &bad, Color: "never"},
+			serverErr: "config.toml: ", color: "never"},
+		{name: "an unreadable file leaves no server", fileErr: unreadable,
+			serverErr: "expected value", color: "auto"},
+		{name: "GRAY_SERVER beats an unreadable file", fileErr: unreadable, env: map[string]string{"GRAY_SERVER": good},
+			server: good, color: "auto"},
+		{name: "--server beats a bad server", flags: prefs.Flags{Server: &good}, file: prefs.File{Server: &bad},
+			server: good, color: "auto"},
+		{name: "an empty server in the file is no error", file: prefs.File{Server: new(string)}, color: "auto"},
+		{name: "a bad GRAY_COLOR is still an error", env: map[string]string{"GRAY_COLOR": "purple"}, fileErr: unreadable,
+			err: "GRAY_COLOR"},
+		{name: "a bad --server is still an error", flags: prefs.Flags{Server: &bad}, err: "--server"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := prefs.ResolveLenient(tt.flags, env(tt.env), tt.file, tt.fileErr)
+			if tt.err != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.err)
+				return
+			}
+			require.NoError(t, err)
+			if tt.server == "" {
+				assert.Nil(t, p.Server, "never the default server")
+			} else {
+				require.NotNil(t, p.Server)
+				assert.Equal(t, tt.server, p.Server.String())
+			}
+			if tt.serverErr == "" {
+				assert.NoError(t, p.ServerErr)
+			} else {
+				require.Error(t, p.ServerErr)
+				assert.Contains(t, p.ServerErr.Error(), tt.serverErr)
+			}
+			assert.Equal(t, tt.json, p.JSON)
+			assert.Equal(t, tt.color, p.Color)
+		})
+	}
 }
