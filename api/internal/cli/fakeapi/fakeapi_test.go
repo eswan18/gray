@@ -123,7 +123,7 @@ func TestFakeAPIRefusesUnknownQuery(t *testing.T) {
 		{"/api/v1/projects?colour=red", "colour", "not a parameter of this request"},
 		{"/api/v1/projects?limit=1&limit=2", "limit", "limit was given more than once"},
 		{"/api/v1/me?limit=1", "limit", "not a parameter of this request"},
-		{"/api/v1/tasks?where=", "where", "where is empty"},
+		{"/api/v1/tasks?limit=", "limit", "limit must be a whole number"},
 		{"/api/v1/tasks?where=%zz", "query", "the query string is not valid"},
 	}
 	for _, r := range rows {
@@ -187,16 +187,17 @@ func TestFakeAPIChecksHeaders(t *testing.T) {
 	resp.Body.Close()
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 
-	// The public route sent a token.
+	// The public route takes a token and ignores it, as the server's does.
+	s.Reply("GET", "/api/v1/config", OK(wire.PublicConfig{Environment: "test"}))
 	status, _, _ = send(t, s, "GET", "/api/v1/config", "", tok)
-	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, http.StatusOK, status)
 
 	// A malformed id, and a path that is not clean.
 	status, _, _ = send(t, s, "DELETE", "/api/v1/projects/not-a-uuid", "", tok)
 	assert.Equal(t, http.StatusNotFound, status)
 	status, _, _ = send(t, s, "GET", "/api/v1/tasks/a3f9/../b", "", tok)
 	assert.Equal(t, http.StatusNotFound, status)
-	assert.Len(t, s.Violations(), 5)
+	assert.Len(t, s.Violations(), 4)
 }
 
 func TestFakeAPIAnswersInOrderPerExactPath(t *testing.T) {

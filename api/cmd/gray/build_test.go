@@ -333,3 +333,46 @@ func TestGuardNeverDownloads(t *testing.T) {
 		"go: github.com/x/y@v1.0.0: module lookup disabled by GOPROXY=off")
 	assert.Contains(t, msg, "go mod download")
 }
+
+// buildGray builds the gray binary with cgo off into a temporary directory
+// and returns its path.
+func buildGray(t *testing.T) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "gray")
+	goCommand(t, []string{"CGO_ENABLED=0"}, "build", "-o", out, ".")
+	return out
+}
+
+func TestGODEBUGThatPrintsHeadersIsRefused(t *testing.T) {
+	// GODEBUG=http2debug makes Go's HTTP/2 client print every request's
+	// headers, the Authorization header among them, which no redaction can
+	// reach: gray refuses to run under it, with one line saying why.
+	gray := buildGray(t)
+	run := func(godebug string) (int, string, string) {
+		cmd := exec.Command(gray, "version")
+		cmd.Env = append(os.Environ(), "GODEBUG="+godebug, "GRAY_CONFIG_DIR="+t.TempDir())
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		code := 0
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		} else {
+			require.NoError(t, err)
+		}
+		return code, stdout.String(), stderr.String()
+	}
+	for _, v := range []string{"http2debug=1", "http2debug=2", "madvdontneed=1,http2debug=2", "http1debug=1"} {
+		code, stdout, stderr := run(v)
+		assert.Equal(t, 1, code, v)
+		assert.Empty(t, stdout, v)
+		assert.Equal(t, 1, strings.Count(stderr, "\n"), "one line: %q", stderr)
+		assert.Contains(t, stderr, "GODEBUG", v)
+	}
+	for _, v := range []string{"", "http2debug=0", "madvdontneed=1"} {
+		code, stdout, stderr := run(v)
+		assert.Equal(t, 0, code, "%s: %s", v, stderr)
+		assert.Contains(t, stdout, "gray ", v)
+	}
+}

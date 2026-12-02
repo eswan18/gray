@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"testing"
@@ -138,6 +139,13 @@ func testOptions(t *testing.T, server string, ts TokenSource, s *sleeps, mod ...
 		f(&o)
 	}
 	return o
+}
+
+// spare marks r as a reply the test queues to show that it is never asked
+// for, so that the fake does not fail the test for leaving it.
+func spare(r fakeapi.Reply) fakeapi.Reply {
+	r.Optional = true
+	return r
 }
 
 // requests is how many requests the fake has seen.
@@ -287,10 +295,18 @@ func methods() []method {
 }
 
 // roundTrip is an in-memory http.RoundTripper, for the tests that run in a
-// synctest bubble, where a real socket would not count as blocked.
+// synctest bubble, where a real socket would not count as blocked. Like a
+// real transport it reports, through the request's httptrace hooks, that
+// the request's headers were written: every request it is given reaches
+// its function.
 type roundTrip func(*http.Request) (*http.Response, error)
 
-func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	if trace := httptrace.ContextClientTrace(r.Context()); trace != nil && trace.WroteHeaders != nil {
+		trace.WroteHeaders()
+	}
+	return f(r)
+}
 
 // memAnswer is an in-memory response of status with body, as JSON.
 func memAnswer(r *http.Request, status int, body string, header ...string) *http.Response {

@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,7 +64,18 @@ type Env struct {
 //
 // A configuration directory that cannot be found is no error here: it is
 // left in ConfigDirErr, so that `gray --help` still runs.
+//
+// It also readies the process. The standard logger is sent nowhere: net/http
+// writes some events to it, quoting what a server sent, which can be a
+// request's own Authorization header echoed back ("Unsolicited response
+// received on idle HTTP channel…"). And a GODEBUG that makes Go print every
+// request's headers is refused (checkGODEBUG), since nothing could redact
+// them.
 func SystemEnv(version string) (Env, error) {
+	if err := checkGODEBUG(os.Getenv("GODEBUG")); err != nil {
+		return Env{}, err
+	}
+	log.SetOutput(io.Discard)
 	dir, dirErr := prefs.ConfigDir(os.Getenv)
 	env := Env{
 		Stdin:          os.Stdin,
@@ -89,6 +102,23 @@ func SystemEnv(version string) (Env, error) {
 }
 
 func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
+// headerDumps are the GODEBUG settings under which Go's HTTP client prints
+// requests' headers to stderr: http2debug for HTTP/2, and http1debug,
+// which no Go release reads today, refused all the same.
+var headerDumps = []string{"http2debug", "http1debug"}
+
+// checkGODEBUG refuses a GODEBUG (godebug, its value) that sets any of
+// headerDumps to anything but 0. The error is one line.
+func checkGODEBUG(godebug string) error {
+	for _, setting := range strings.Split(godebug, ",") {
+		name, value, _ := strings.Cut(strings.TrimSpace(setting), "=")
+		if slices.Contains(headerDumps, name) && value != "0" {
+			return fmt.Errorf("GODEBUG's %s setting makes Go print every request's headers, your sign-in among them; run gray without it", name)
+		}
+	}
+	return nil
+}
 
 // Run runs gray with args, the arguments after the program's name, and
 // returns its exit status. It prints an error, and for a usage error how to

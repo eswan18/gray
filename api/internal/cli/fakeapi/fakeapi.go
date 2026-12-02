@@ -29,7 +29,9 @@ import (
 	"net/url"
 	"path"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +49,11 @@ type Server struct {
 	srv    *httptest.Server
 	mux    *http.ServeMux
 	routes map[string]Route // by "METHOD pattern"
+	// paths has each path pattern alone, to tell a known path called with
+	// another method (405) from an unknown one (404), as the server's
+	// router does; allowed is each pattern's methods, for Allow.
+	paths   *http.ServeMux
+	allowed map[string][]string
 
 	mu         sync.Mutex
 	queues     map[string][]Reply // by "METHOD path", the path as sent
@@ -74,6 +81,10 @@ type Reply struct {
 	// Header is added to the answer, and may replace the fake's own
 	// X-Request-Id and Content-Type.
 	Header http.Header
+	// Optional marks a reply the test does not require to be asked for.
+	// Any other reply still queued when a New fake's test ends fails it:
+	// the request it was for was never sent.
+	Optional bool
 }
 
 // OK is a 200 answer with v.
@@ -102,8 +113,17 @@ type envelopeError struct {
 	Fields  map[string][]string `json:"fields,omitempty"`
 }
 
+// SignInUnavailable is the server's answer when identity's keys are out of
+// its reach: 503 UNKNOWN_ERROR with Retry-After: 30 (auth/bearer.go).
+func SignInUnavailable() Reply {
+	r := Err(http.StatusServiceUnavailable, "UNKNOWN_ERROR", "The sign-in service cannot be reached; retry shortly", nil)
+	r.Header = http.Header{"Retry-After": {"30"}}
+	return r
+}
+
 // New starts a fake for t, closed at t's cleanup, when every violation it
-// recorded fails t.
+// recorded, and every reply queued and never asked for that is not
+// Optional, fails t.
 func New(t testing.TB) *Server {
 	t.Helper()
 	s := start()
@@ -112,8 +132,35 @@ func New(t testing.TB) *Server {
 		for _, v := range s.Violations() {
 			t.Errorf("fakeapi: %s", v)
 		}
+		for _, u := range s.Unconsumed() {
+			t.Errorf("fakeapi: %s", u)
+		}
 	})
 	return s
+}
+
+// Unconsumed describes each path with replies queued and not yet asked for,
+// leaving out Optional ones, in order of method and path.
+func (s *Server) Unconsumed() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for key, q := range s.queues {
+		n := 0
+		for _, r := range q {
+			if !r.Optional {
+				n++
+			}
+		}
+		switch {
+		case n == 1:
+			out = append(out, key+": 1 queued reply was never asked for")
+		case n > 1:
+			out = append(out, fmt.Sprintf("%s: %d queued replies were never asked for", key, n))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // NewRecorder starts a fake that only records its violations, for tests
@@ -121,11 +168,19 @@ func New(t testing.TB) *Server {
 func NewRecorder() *Server { return start() }
 
 func start() *Server {
-	s := &Server{mux: http.NewServeMux(), routes: map[string]Route{}, queues: map[string][]Reply{}}
+	s := &Server{mux: http.NewServeMux(), routes: map[string]Route{}, queues: map[string][]Reply{},
+		paths: http.NewServeMux(), allowed: map[string][]string{}}
 	for _, r := range routes {
 		key := r.Method + " " + r.Pattern
 		s.routes[key] = r
 		s.mux.Handle(key, s.route(r))
+		if _, seen := s.allowed[r.Pattern]; !seen {
+			s.paths.Handle(r.Pattern, http.NotFoundHandler())
+		}
+		s.allowed[r.Pattern] = append(s.allowed[r.Pattern], r.Method)
+		if r.Method == http.MethodGet {
+			s.allowed[r.Pattern] = append(s.allowed[r.Pattern], http.MethodHead)
+		}
 	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.srv.URL
@@ -195,6 +250,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, pattern := s.mux.Handler(r); pattern == "" {
+		if _, path := s.paths.Handler(r); path != "" {
+			w.Header().Set("Allow", strings.Join(s.allowed[path], ", "))
+			s.refuse(w, r, what+": the path takes "+strings.Join(s.allowed[path], ", "),
+				&httpx.Error{Status: http.StatusMethodNotAllowed, Code: httpx.CodeValidation, Message: "Method not allowed"})
+			return
+		}
 		s.refuse(w, r, what+": no route", httpx.NotFound())
 		return
 	}
@@ -206,12 +267,21 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 func (s *Server) route(rt Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		what := r.Method + " " + r.URL.EscapedPath()
-		if problem, e := checkRequest(rt, r); problem != "" {
+		if problem, e, challenge := checkRequest(rt, r); problem != "" {
+			if challenge != "" {
+				w.Header().Set("WWW-Authenticate", challenge)
+			}
 			s.refuse(w, r, what+": "+problem, e)
 			return
 		}
 		s.mu.Lock()
-		key := r.Method + " " + r.URL.EscapedPath()
+		method := r.Method
+		if method == http.MethodHead {
+			// The server answers HEAD from the GET route's handler, and
+			// net/http drops the body; so does the fake, from GET's queue.
+			method = http.MethodGet
+		}
+		key := method + " " + r.URL.EscapedPath()
 		q := s.queues[key]
 		var rep Reply
 		ok := len(q) > 0
@@ -227,22 +297,29 @@ func (s *Server) route(rt Route) http.Handler {
 	})
 }
 
-// checkRequest holds r to rt's rules and returns the first problem, and the
-// error the server would answer it with, or "" and nil.
-func checkRequest(rt Route, r *http.Request) (string, *httpx.Error) {
+// checkRequest holds r to rt's rules and returns the first problem, the
+// error the server would answer it with, and the WWW-Authenticate challenge
+// it would send with it, if any; or "", nil and "".
+func checkRequest(rt Route, r *http.Request) (string, *httpx.Error, string) {
+	// httpx.CrossSite: a write needs one Content-Type: application/json,
+	// and, without an Authorization header, an Origin or Sec-Fetch-Site of
+	// the app's own, which a command-line client never sends.
+	crossSite := &httpx.Error{Status: http.StatusForbidden, Code: httpx.CodeUnauthorized, Message: "Cross-site request refused"}
+	hasAuth := httpx.HasAuthorization(r)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		cts := r.Header.Values("Content-Type")
 		if mt, _, err := mime.ParseMediaType(strings.Join(cts, ",")); len(cts) != 1 || err != nil || mt != "application/json" {
-			return "a write must say Content-Type: application/json, once", &httpx.Error{
-				Status: http.StatusForbidden, Code: httpx.CodeUnauthorized, Message: "Cross-site request refused"}
+			return "a write must say Content-Type: application/json, once", crossSite, ""
+		}
+		if !hasAuth {
+			return "a write with no Authorization header", crossSite, ""
 		}
 	}
-	auth := r.Header.Values("Authorization")
-	switch {
-	case rt.Public && len(auth) > 0:
-		return "a public route was sent a token", httpx.Validation("fakeapi: a public route takes no token", nil)
-	case !rt.Public && (len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") || strings.TrimSpace(auth[0][len("Bearer "):]) == ""):
-		return "a route that needs a caller was sent no bearer token", httpx.Unauthorized(false)
+	// A public route is behind no sign-in: a token there is ignored.
+	if !rt.Public {
+		if problem, e, challenge := checkBearer(r, hasAuth); problem != "" {
+			return problem, e, challenge
+		}
 	}
 	for _, name := range []string{"id", "ref"} {
 		if !strings.Contains(rt.Pattern, "{"+name+"}") {
@@ -250,22 +327,62 @@ func checkRequest(rt Route, r *http.Request) (string, *httpx.Error) {
 		}
 		v := r.PathValue(name)
 		if name == "id" && (len(v) != 36 || uuid.Validate(v) != nil) || v == "" {
-			return fmt.Sprintf("{%s} %q is not one", name, v), httpx.NotFound()
+			return fmt.Sprintf("{%s} %q is not one", name, v), httpx.NotFound(), ""
 		}
 	}
 	if fields := checkQuery(r.URL.RawQuery, rt.Query); len(fields) > 0 {
-		return fmt.Sprintf("the query is refused: %v", fields), httpx.Validation("Invalid request parameters", fields)
+		return fmt.Sprintf("the query is refused: %v", fields), httpx.Validation("Invalid request parameters", fields), ""
 	}
 	if problem, e := checkBody(rt, r); problem != "" {
-		return problem, e
+		return problem, e, ""
 	}
-	return "", nil
+	return "", nil, ""
 }
 
-// checkQuery returns what is wrong with the query string, as the server's
-// query function words it, by parameter: one the route does not take, one
-// given twice, a string that does not parse. It also refuses an empty value,
-// which the client never sends.
+// bearerHeader is the server's pattern of one bearer token (auth/bearer.go).
+var bearerHeader = regexp.MustCompile(`^(?i:bearer) +([A-Za-z0-9._~+/-]+=*) *$`)
+
+// checkBearer holds r's Authorization to the server's sign-in rules (auth's
+// Require, serveBearer and refuseToken): none at all is 401 "Sign-in
+// required" with no challenge; a scheme other than Bearer, or Bearer and
+// nothing, 401 "Token not accepted" with the challenge Bearer; more than one
+// header, or a Bearer value that is not one token, the same with
+// invalid_token. Any well-formed token is accepted: the fake checks no
+// signature. It returns the problem, the error and the challenge.
+func checkBearer(r *http.Request, hasAuth bool) (string, *httpx.Error, string) {
+	if !hasAuth {
+		return "a route that needs a caller was sent no Authorization", httpx.Unauthorized(false), ""
+	}
+	refused := &httpx.Error{Status: http.StatusUnauthorized, Code: httpx.CodeUnauthorized, Message: "Token not accepted"}
+	const invalid = `Bearer error="invalid_token"`
+	values := r.Header.Values("Authorization")
+	if len(values) != 1 {
+		return "more than one Authorization header", refused, invalid
+	}
+	scheme, rest, _ := strings.Cut(values[0], " ")
+	if !strings.EqualFold(scheme, "bearer") || strings.TrimSpace(rest) == "" {
+		return "an Authorization header that is not a bearer token", refused, "Bearer"
+	}
+	if !bearerHeader.MatchString(values[0]) {
+		return "a bearer value that is not one token", refused, invalid
+	}
+	return "", nil, ""
+}
+
+// maxParamName is the longest parameter name the server names in a refusal;
+// a longer one is reported as "query" (api/params.go).
+const maxParamName = 64
+
+// maxWhereBytes is the longest where the server takes (api/tasks.go).
+const maxWhereBytes = 2000
+
+// checkQuery returns what is wrong with the query string, by parameter, as
+// the server words it (api/params.go and api/tasks.go). First the string
+// must parse, and every parameter be the route's and given once, which
+// alone is reported if anything is wrong. Then limit and offset must be
+// whole numbers, filter_id and project_id UUIDs in their usual form, and
+// where at most 2,000 bytes. An empty value is no fault of itself, as at
+// the server: an empty where, sort or order is the default.
 func checkQuery(raw string, allowed []string) map[string][]string {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
@@ -273,13 +390,35 @@ func checkQuery(raw string, allowed []string) map[string][]string {
 	}
 	fields := map[string][]string{}
 	for name, vs := range values {
+		key := name
+		if len(key) > maxParamName {
+			key = "query"
+		}
 		switch {
 		case !slices.Contains(allowed, name):
-			fields[name] = append(fields[name], "not a parameter of this request")
+			fields[key] = append(fields[key], "not a parameter of this request")
 		case len(vs) > 1:
-			fields[name] = append(fields[name], name+" was given more than once")
-		case vs[0] == "":
-			fields[name] = append(fields[name], name+" is empty")
+			fields[key] = append(fields[key], name+" was given more than once")
+		}
+	}
+	if len(fields) > 0 {
+		return fields
+	}
+	for _, name := range []string{"limit", "offset"} {
+		if v, ok := values[name]; ok {
+			if _, err := strconv.Atoi(v[0]); err != nil {
+				fields[name] = append(fields[name], name+" must be a whole number")
+			}
+		}
+	}
+	if v, ok := values["where"]; ok && len(v[0]) > maxWhereBytes {
+		fields["where"] = append(fields["where"], fmt.Sprintf("where must be at most %d bytes", maxWhereBytes))
+	}
+	for _, name := range []string{"filter_id", "project_id"} {
+		if v, ok := values[name]; ok {
+			if _, err := uuid.Parse(v[0]); err != nil || len(v[0]) != 36 {
+				fields[name] = append(fields[name], name+" must be a UUID")
+			}
 		}
 	}
 	return fields

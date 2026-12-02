@@ -73,7 +73,7 @@ func TestTimeoutIsRetriedOnlyWhenRepeatable(t *testing.T) {
 	for _, m := range methods() {
 		t.Run(m.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.fake.Reply(m.verb, m.path, timeout, timeout)
+			h.fake.Reply(m.verb, m.path, timeout, spare(timeout))
 			err := m.call(context.Background(), h.c)
 			var ae *APIError
 			require.ErrorAs(t, err, &ae)
@@ -105,7 +105,7 @@ func TestWaitHonoursCancellation(t *testing.T) {
 				return ctx.Err()
 			}
 		})
-		h.fake.Reply("GET", "/api/v1/tasks/a3f9", fakeapi.Err(429, "BUSY", "busy", nil), fakeapi.OK(fakeapi.Task()))
+		h.fake.Reply("GET", "/api/v1/tasks/a3f9", fakeapi.Err(429, "BUSY", "busy", nil), spare(fakeapi.OK(fakeapi.Task())))
 		_, err := h.c.GetTask(ctx, "a3f9")
 		assert.Same(t, context.Canceled, err)
 		assert.Equal(t, 1, h.requests())
@@ -274,7 +274,7 @@ func TestUnauthorizedRenewsOnce(t *testing.T) {
 
 	// A 401 after the renew sends nothing more.
 	h = newHarness(t)
-	h.fake.Reply("GET", "/api/v1/tasks/a3f9", unauthorized, unauthorized, fakeapi.OK(fakeapi.Task()))
+	h.fake.Reply("GET", "/api/v1/tasks/a3f9", unauthorized, unauthorized, spare(fakeapi.OK(fakeapi.Task())))
 	_, err = h.c.GetTask(ctx, "a3f9")
 	var ae *APIError
 	require.ErrorAs(t, err, &ae)
@@ -286,7 +286,7 @@ func TestUnauthorizedRenewsOnce(t *testing.T) {
 	h = newHarness(t)
 	sentinel := errors.New("your sign-in has ended")
 	h.tokens.renewErr = sentinel
-	h.fake.Reply("GET", "/api/v1/tasks/a3f9", unauthorized, fakeapi.OK(fakeapi.Task()))
+	h.fake.Reply("GET", "/api/v1/tasks/a3f9", unauthorized, spare(fakeapi.OK(fakeapi.Task())))
 	_, err = h.c.GetTask(ctx, "a3f9")
 	assert.Same(t, sentinel, err)
 	assert.Equal(t, 1, h.requests())
@@ -520,7 +520,7 @@ func TestAtMostThreeSends(t *testing.T) {
 
 	// The other order: TIMEOUT, then 401, then 401 stops at three as well.
 	h = newHarness(t)
-	h.fake.Reply("GET", "/api/v1/tasks/a3f9", timeout, unauthorized, unauthorized, fakeapi.OK(fakeapi.Task()))
+	h.fake.Reply("GET", "/api/v1/tasks/a3f9", timeout, unauthorized, unauthorized, spare(fakeapi.OK(fakeapi.Task())))
 	_, err = h.c.GetTask(ctx, "a3f9")
 	require.ErrorAs(t, err, &ae)
 	assert.True(t, ae.SignInRejected())

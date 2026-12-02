@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,7 +105,7 @@ func TestEveryEnvelopeCode(t *testing.T) {
 		{
 			name: "503 TIMEOUT then 200",
 			replies: []fakeapi.Reply{
-				fakeapi.Err(503, "TIMEOUT", "The request took too long; try again in a moment", nil), task},
+				fakeapi.Err(503, "TIMEOUT", "The request took too long; try again in a moment", nil), spare(task)},
 			get:    want{ok: true, requests: 2},
 			create: want{status: 503, code: "TIMEOUT", requests: 1, applied: true},
 		},
@@ -193,48 +194,102 @@ func TestEveryEnvelopeCode(t *testing.T) {
 func TestMalformedResponses(t *testing.T) {
 	const marker = "BODY-MARKER-QX7"
 	html := http.Header{"Content-Type": {"text/html; charset=utf-8"}}
-	rows := []struct {
+	type row struct {
 		name   string
 		reply  fakeapi.Reply
-		call   string // "get", "list" or "delete"
+		call   string // "get", "list", "delete", "create" or "move"
+		status int
+		reason string
+		// unknown: the request is not repeatable and the answer cannot show
+		// it was refused, so it may have been applied (ErrOutcomeUnknown).
+		unknown bool
+	}
+	rows := []row{
+		{"a 502 HTML page from a proxy", fakeapi.Reply{Status: 502, Header: html,
+			Raw: []byte("<html><body>" + marker + " Bad Gateway</body></html>")}, "get", 502, "not JSON", false},
+		{"a 500 JSON body without an error member", fakeapi.Reply{Status: 500,
+			Raw: []byte(`{"message":"` + marker + `"}`)}, "get", 500, "not Gray's error format", false},
+		{"an envelope with an empty code", fakeapi.Reply{Status: 400,
+			Raw: []byte(`{"error":{"code":"","message":"` + marker + `"}}`)}, "get", 400, "no code", false},
+		{"an envelope without a message", fakeapi.Reply{Status: 400,
+			Raw: []byte(`{"error":{"code":"` + marker + `"}}`)}, "get", 400, "no message", false},
+		{"an error that is not JSON though it says so", fakeapi.Reply{Status: 500,
+			Raw: []byte(marker)}, "get", 500, "not JSON", false},
+		{"a 200 with Content-Type text/html", fakeapi.Reply{Status: 200, Header: html,
+			Raw: []byte(`{"title":"` + marker + `"}`)}, "get", 200, "not JSON", false},
+		{"a 200 with truncated JSON", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"title":"` + marker)}, "get", 200, "cut short", false},
+		{"a 200 with JSON followed by more", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"title":"a"} {"title":"` + marker + `"}`)}, "get", 200, "more after", false},
+		{"a 200 with JSON followed by garbage", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"title":"a"}` + marker)}, "get", 200, "more after", false},
+		{"a 200 null where a list is expected", fakeapi.Reply{Status: 200, Raw: []byte("null\n")},
+			"list", 200, "not a list", false},
+		{"a 200 object where a list is expected", fakeapi.Reply{Status: 200, Raw: []byte(`{"x":"` + marker + `"}`)},
+			"list", 200, "not a list", false},
+		{"a 200 null where an object is expected", fakeapi.Reply{Status: 200, Raw: []byte("null")},
+			"get", 200, "not an object", false},
+		{"a 200 of the wrong shape", fakeapi.Reply{Status: 200, Raw: []byte(`{"priority":"` + marker + `"}`)},
+			"get", 200, "shape", false},
+		{"a 200 with an empty body", fakeapi.Reply{Status: 200, Raw: []byte{}}, "get", 200, "no body", false},
+		{"a 200 body over MaxBody", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"title":"` + strings.Repeat(marker, 100) + `"}`)}, "get", 200, "larger than 1 KiB", false},
+		{"an error body over MaxBody", fakeapi.Reply{Status: 500,
+			Raw: []byte(`{"error":{"code":"X","message":"` + strings.Repeat(marker, 100) + `"}}`)}, "get", 500, "larger than 1 KiB", false},
+		{"a 200 with a body where 204 is expected", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"x":"` + marker + `"}`)}, "delete", 200, "where none was expected", true},
+		{"a 204 where a body is expected", fakeapi.NoContent(), "get", 204, "no body", false},
+		{"a 201 where 200 is expected", fakeapi.Reply{Status: 201, Raw: []byte(taskJSON)}, "get", 201, "unexpected status", false},
+		{"a 200 holding the error envelope", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"error":{"code":"NOT_FOUND","message":"` + marker + `"}}`)}, "get", 200, "error", false},
+		{"a 200 empty object", fakeapi.Reply{Status: 200, Raw: []byte(`{}`)}, "get", 200, "no id", false},
+		{"a 200 whose id is zero", fakeapi.Reply{Status: 200,
+			Raw: []byte(strings.Replace(taskJSON, "a3f9c2e0-0000-4000-8000-000000000001", "00000000-0000-0000-0000-000000000000", 1))},
+			"get", 200, "no id", false},
+	}
+	// A write that is not repeatable, answered with a success that cannot be
+	// read, or with a server error that is not Gray's (a gateway's page),
+	// may have been applied. A 4xx that is not Gray's is a proxy's or a
+	// firewall's refusal before the server: it was not.
+	writes := []struct {
+		name   string
+		reply  fakeapi.Reply
 		status int
 		reason string
 	}{
-		{"a 502 HTML page from a proxy", fakeapi.Reply{Status: 502, Header: html,
-			Raw: []byte("<html><body>" + marker + " Bad Gateway</body></html>")}, "get", 502, "not JSON"},
-		{"a 500 JSON body without an error member", fakeapi.Reply{Status: 500,
-			Raw: []byte(`{"message":"` + marker + `"}`)}, "get", 500, "not Gray's error format"},
-		{"an envelope with an empty code", fakeapi.Reply{Status: 400,
-			Raw: []byte(`{"error":{"code":"","message":"` + marker + `"}}`)}, "get", 400, "no code"},
-		{"an envelope without a message", fakeapi.Reply{Status: 400,
-			Raw: []byte(`{"error":{"code":"` + marker + `"}}`)}, "get", 400, "no message"},
-		{"an error that is not JSON though it says so", fakeapi.Reply{Status: 500,
-			Raw: []byte(marker)}, "get", 500, "not JSON"},
-		{"a 200 with Content-Type text/html", fakeapi.Reply{Status: 200, Header: html,
-			Raw: []byte(`{"title":"` + marker + `"}`)}, "get", 200, "not JSON"},
-		{"a 200 with truncated JSON", fakeapi.Reply{Status: 200,
-			Raw: []byte(`{"title":"` + marker)}, "get", 200, "cut short"},
-		{"a 200 with JSON followed by more", fakeapi.Reply{Status: 200,
-			Raw: []byte(`{"title":"a"} {"title":"` + marker + `"}`)}, "get", 200, "more after"},
-		{"a 200 with JSON followed by garbage", fakeapi.Reply{Status: 200,
-			Raw: []byte(`{"title":"a"}` + marker)}, "get", 200, "more after"},
-		{"a 200 null where a list is expected", fakeapi.Reply{Status: 200, Raw: []byte("null\n")},
-			"list", 200, "not a list"},
-		{"a 200 object where a list is expected", fakeapi.Reply{Status: 200, Raw: []byte(`{"x":"` + marker + `"}`)},
-			"list", 200, "not a list"},
-		{"a 200 null where an object is expected", fakeapi.Reply{Status: 200, Raw: []byte("null")},
-			"get", 200, "not an object"},
-		{"a 200 of the wrong shape", fakeapi.Reply{Status: 200, Raw: []byte(`{"priority":"` + marker + `"}`)},
-			"get", 200, "shape"},
-		{"a 200 with an empty body", fakeapi.Reply{Status: 200, Raw: []byte{}}, "get", 200, "no body"},
-		{"a 200 body over MaxBody", fakeapi.Reply{Status: 200,
-			Raw: []byte(`{"title":"` + strings.Repeat(marker, 100) + `"}`)}, "get", 200, "larger than 1 KiB"},
-		{"an error body over MaxBody", fakeapi.Reply{Status: 500,
-			Raw: []byte(`{"error":{"code":"X","message":"` + strings.Repeat(marker, 100) + `"}}`)}, "get", 500, "larger than 1 KiB"},
-		{"a 200 with a body where 204 is expected", fakeapi.Reply{Status: 200,
-			Raw: []byte(`{"x":"` + marker + `"}`)}, "delete", 200, "where none was expected"},
-		{"a 204 where a body is expected", fakeapi.NoContent(), "get", 204, "no body"},
-		{"a 201 where 200 is expected", fakeapi.Reply{Status: 201, Raw: []byte(taskJSON)}, "get", 201, "unexpected status"},
+		{"a 200 cut short", fakeapi.Reply{Status: 200, Raw: []byte(`{"title":"` + marker)}, 200, "cut short"},
+		{"a 200 that is not JSON", fakeapi.Reply{Status: 200, Header: html, Raw: []byte("<p>" + marker)}, 200, "not JSON"},
+		{"a 200 over MaxBody", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"title":"` + strings.Repeat(marker, 100) + `"}`)}, 200, "larger than 1 KiB"},
+		{"a 200 empty object", fakeapi.Reply{Status: 200, Raw: []byte(`{}`)}, 200, "no id"},
+		{"a 200 holding the error envelope", fakeapi.Reply{Status: 200,
+			Raw: []byte(`{"error":{"code":"VALIDATION_ERROR","message":"` + marker + `"}}`)}, 200, "error"},
+		{"a 502 gateway page", fakeapi.Reply{Status: 502, Header: html, Raw: []byte("<h1>" + marker)}, 502, "not JSON"},
+		{"a 503 that is not the envelope", fakeapi.Reply{Status: 503, Header: html, Raw: []byte(marker)}, 503, "not JSON"},
+		{"a 504 gateway timeout", fakeapi.Reply{Status: 504, Header: html, Raw: []byte(marker)}, 504, "not JSON"},
+		{"a 500 JSON that is not the envelope", fakeapi.Reply{Status: 500, Raw: []byte(`{"message":"` + marker + `"}`)}, 500, "not Gray's error format"},
+		{"a 500 error body over MaxBody", fakeapi.Reply{Status: 500,
+			Raw: []byte(`{"error":{"code":"X","message":"` + strings.Repeat(marker, 100) + `"}}`)}, 500, "larger than 1 KiB"},
+	}
+	for _, w := range writes {
+		for _, call := range []string{"create", "move", "delete"} {
+			status, reason := w.status, w.reason
+			if call == "delete" && status == 200 {
+				// A delete expects 204 and no body: any 200 is wrong.
+				reason = ""
+			}
+			rows = append(rows, row{w.name + " to a " + call, w.reply, call, status, reason, true})
+		}
+		rows = append(rows, row{w.name + " to a get", w.reply, "get", w.status, w.reason, false})
+	}
+	for _, refusal := range []struct {
+		name   string
+		status int
+	}{{"a proxy's 403 page", 403}, {"a proxy's 413 page", 413}, {"a 404 page from elsewhere", 404}} {
+		reply := fakeapi.Reply{Status: refusal.status, Header: html, Raw: []byte("<p>" + marker)}
+		for _, call := range []string{"create", "move", "delete"} {
+			rows = append(rows, row{refusal.name + " to a " + call, reply, call, refusal.status, "not JSON", false})
+		}
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -250,6 +305,12 @@ func TestMalformedResponses(t *testing.T) {
 			case "delete":
 				h.fake.Reply("DELETE", "/api/v1/tasks/a3f9", row.reply)
 				err = h.c.DeleteTask(context.Background(), "a3f9")
+			case "create":
+				h.fake.Reply("POST", "/api/v1/tasks", row.reply)
+				_, err = h.c.CreateTask(context.Background(), wire.TaskCreate{Title: "Buy milk"})
+			case "move":
+				h.fake.Reply("POST", "/api/v1/tasks/a3f9/move", row.reply)
+				_, err = h.c.MoveTask(context.Background(), "a3f9", wire.MoveRequest{ProjectID: fakeapi.Work.ID})
 			}
 			var re *ResponseError
 			require.ErrorAs(t, err, &re)
@@ -259,6 +320,8 @@ func TestMalformedResponses(t *testing.T) {
 			assert.Contains(t, err.Error(), strconv.Itoa(row.status))
 			assert.Contains(t, err.Error(), row.reason)
 			assert.NotContains(t, err.Error(), marker)
+			assert.Equal(t, row.unknown, re.MayHaveApplied)
+			assert.Equal(t, row.unknown, errors.Is(err, ErrOutcomeUnknown), "outcome unknown")
 			assert.Equal(t, 1, h.requests(), "an answer that is not Gray's is never retried")
 		})
 	}
@@ -517,4 +580,29 @@ func (e *endless) Read(p []byte) (int, error) {
 	}
 	e.read += int64(len(p))
 	return len(p), nil
+}
+
+func TestServerTextIsCut(t *testing.T) {
+	// No string the server sends reaches an error longer than a few KiB, cut
+	// between characters, never inside one, and marked as cut.
+	h := newHarness(t)
+	long := strings.Repeat("é", 50_000) // two bytes each
+	h.fake.Reply("GET", "/api/v1/tasks/a3f9", fakeapi.Reply{Status: 400, Raw: []byte(
+		`{"error":{"code":"` + strings.Repeat("C", 20_000) + `","message":"` + long + `","fields":{"` +
+			strings.Repeat("f", 20_000) + `":["` + long + `"]}}}`)})
+	_, err := h.c.GetTask(context.Background(), "a3f9")
+	var ae *APIError
+	require.ErrorAs(t, err, &ae)
+	cut := []string{ae.Code, ae.Message, err.Error()}
+	for name, msgs := range ae.Fields {
+		cut = append(cut, name)
+		cut = append(cut, msgs...)
+	}
+	require.Len(t, cut, 5)
+	for _, s := range cut {
+		assert.LessOrEqual(t, len(s), maxServerText+len(cutMarker))
+		assert.True(t, utf8.ValidString(s))
+		assert.True(t, strings.HasSuffix(s, cutMarker), "%.40q…", s)
+	}
+	assert.Equal(t, strings.Repeat("é", 10), ae.Message[:20], "the start is kept")
 }

@@ -1,0 +1,110 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/fakeapi"
+	"github.com/eswan18/gray/api/internal/cli/prefs"
+)
+
+func TestSystemEnvSilencesTheStandardLogger(t *testing.T) {
+	// net/http writes some events to the standard logger, quoting what the
+	// server sent: SystemEnv sends it nowhere.
+	old := log.Writer()
+	t.Cleanup(func() { log.SetOutput(old) })
+	_, err := SystemEnv("v")
+	require.NoError(t, err)
+	assert.Equal(t, io.Discard, log.Writer())
+}
+
+func TestCheckGODEBUG(t *testing.T) {
+	for _, v := range []string{"", "madvdontneed=1", "http2debug=0", "x=1,http2debug=0", "http2client=0"} {
+		assert.NoError(t, checkGODEBUG(v), v)
+	}
+	for _, v := range []string{"http2debug=1", "http2debug=2", "madvdontneed=1,http2debug=2", "http1debug=1", " http2debug=1"} {
+		err := checkGODEBUG(v)
+		require.Error(t, err, v)
+		assert.Contains(t, err.Error(), "GODEBUG")
+		assert.NotContains(t, err.Error(), "\n")
+	}
+}
+
+const envStdlogChild = "GRAY_TEST_STDLOG_CHILD"
+
+func TestNoTokenReachesStderrThroughNetHTTP(t *testing.T) {
+	// A server that sends bytes after its answer's Content-Length, echoing
+	// the request's Authorization header: net/http reads them on the idle
+	// connection and logs "Unsolicited response received on idle HTTP
+	// channel starting with …" through the standard logger, to stderr,
+	// quoting them. In the process SystemEnv set up, nothing of that is
+	// written. The child is this test binary.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestNoTokenReachesStderrThroughNetHTTPChild$", "-test.count=1", "-test.v")
+	cmd.Env = append(os.Environ(), envStdlogChild+"=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.Contains(t, string(out), "--- PASS: TestNoTokenReachesStderrThroughNetHTTPChild", "%s", out)
+	assert.NotContains(t, string(out), "Bearer ", "%s", out)
+	assert.NotContains(t, string(out), "tok-", "%s", out)
+}
+
+func TestNoTokenReachesStderrThroughNetHTTPChild(t *testing.T) {
+	if os.Getenv(envStdlogChild) != "1" {
+		t.Skip("run by TestNoTokenReachesStderrThroughNetHTTP")
+	}
+	// The standard logger writes to stderr, as in any process, until
+	// SystemEnv runs.
+	log.SetOutput(os.Stderr)
+	env, err := SystemEnv("test")
+	require.NoError(t, err)
+
+	me, err := json.Marshal(fakeapi.Me())
+	require.NoError(t, err)
+	closed := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(me), me)
+		fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nX-Echo: %s\r\n\r\n", r.Header.Get("Authorization"))
+		_ = buf.Flush()
+		// net/http logs what it found, then closes the connection: wait
+		// for that, so that the log line, if any, has been written.
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_, _ = io.Copy(io.Discard, conn)
+		close(closed)
+	}))
+	defer srv.Close()
+
+	u, err := prefs.ParseServer(srv.URL)
+	require.NoError(t, err)
+	b := make([]byte, 20)
+	_, err = rand.Read(b)
+	require.NoError(t, err)
+	tok := "tok-" + hex.EncodeToString(b)
+	c := client.New(client.Options{Server: u, Tokens: staticTokens{tok: tok}, HTTP: env.HTTP})
+	_, err = c.Me(context.Background())
+	require.NoError(t, err)
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("net/http never closed the connection")
+	}
+}

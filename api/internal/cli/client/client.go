@@ -20,11 +20,15 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 )
@@ -82,6 +86,11 @@ type Client struct {
 	// broken is set when a required option is missing; every request
 	// fails with it, and nothing is sent.
 	broken error
+	// proxy is the host and port of the proxy requests to the server go
+	// through, or ""; proxySecrets are its user name and password, which
+	// no error may show.
+	proxy        string
+	proxySecrets []string
 }
 
 // New returns a Client. A missing Server or HTTP is not a panic: every
@@ -125,8 +134,39 @@ func New(o Options) *Client {
 		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		hc.Jar = nil
 		c.http = &hc
+		if p := proxyFor(&hc, c.server); p != nil {
+			c.proxy = p.Host
+			if p.User != nil {
+				pass, _ := p.User.Password()
+				c.proxySecrets = []string{p.User.Username(), pass}
+			}
+		}
 	}
 	return c
+}
+
+// proxyFor returns the proxy hc's transport sends requests to server
+// through: HTTPS_PROXY and its kin for the default transport, a loopback
+// server never. With a transport that is not an *http.Transport it cannot
+// tell, and says none. Through a proxy, an https server is reached only by
+// a CONNECT tunnel: net/http never sends an https request to a proxy in
+// the clear (TestAProxyOnlyTunnels).
+func proxyFor(hc *http.Client, server *url.URL) *url.URL {
+	rt := hc.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	tr, ok := rt.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		return nil
+	}
+	req := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: server.Scheme, Host: server.Host, Path: "/"},
+		Header: http.Header{}}
+	p, err := tr.Proxy(req)
+	if err != nil {
+		return nil
+	}
+	return p
 }
 
 // Result is a decoded answer.
@@ -169,10 +209,72 @@ func do[T any](ctx context.Context, cl *Client, c call) (Result[T], error) {
 		return Result[T]{}, err
 	}
 	var v T
-	if reason := decodeValue(ans.body, &v); reason != "" {
-		return Result[T]{}, &ResponseError{Status: ans.status, RequestID: ans.requestID, Reason: reason}
+	reason := decodeValue(ans.body, &v)
+	if reason == "" {
+		reason = objectProblem(ans.body, &v)
+	}
+	if reason != "" {
+		return Result[T]{}, responseError(ans.status, ans.requestID, reason, c.kind)
 	}
 	return Result[T]{Value: v, Raw: ans.body, RequestID: ans.requestID}, nil
+}
+
+// The reasons objectProblem gives.
+const (
+	reasonHoldsError = "a success that holds an error"
+	reasonNoID       = "the answer has no id"
+)
+
+var uuidType = reflect.TypeFor[uuid.UUID]()
+
+// objectProblem says why a decoded object answer v, a pointer, is not one
+// the server sends as a success, or "": a success never holds the error
+// envelope's member, and an object that has an id (or holds one that has,
+// as a move's answer holds its task) has a real one, so an empty {} is no
+// answer. A list's items are not looked at.
+func objectProblem(body []byte, v any) string {
+	rv := reflect.ValueOf(v).Elem()
+	if rv.Kind() != reflect.Struct {
+		return ""
+	}
+	var doc struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if !declaresMember(rv.Type(), "error") && json.Unmarshal(body, &doc) == nil && doc.Error != nil {
+		return reasonHoldsError
+	}
+	if zeroID(rv) {
+		return reasonNoID
+	}
+	for i := range rv.NumField() {
+		if f := rv.Field(i); rv.Type().Field(i).IsExported() && f.Kind() == reflect.Struct && zeroID(f) {
+			return reasonNoID
+		}
+	}
+	return ""
+}
+
+// declaresMember reports whether t, a struct, has a JSON member named name, as
+// wire.FilterValidation has "error".
+func declaresMember(t reflect.Type, name string) bool {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if tag == "" {
+			tag = f.Name
+		}
+		if f.IsExported() && strings.EqualFold(tag, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// zeroID reports whether v, a struct, has a field ID of type uuid.UUID that
+// is zero.
+func zeroID(v reflect.Value) bool {
+	f := v.FieldByName("ID")
+	return f.IsValid() && f.Type() == uuidType && f.IsZero()
 }
 
 // send sends c under the retry policy and returns its successful answer,
@@ -250,28 +352,32 @@ func (cl *Client) attempt(ctx context.Context, c call, token string, n int, toke
 
 	actx, cancel := context.WithTimeout(ctx, cl.attemptTimeout)
 	defer cancel()
-	req, err := cl.request(actx, c, token)
+	// Whether the request's headers were written: only then can the server
+	// have acted on it.
+	var wrote atomic.Bool
+	trace := &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }}
+	req, err := cl.request(httptrace.WithClientTrace(actx, trace), c, token)
 	if err != nil {
 		return nil, err
 	}
 	start := time.Now()
 	resp, err := cl.http.Do(req)
 	if err != nil {
-		return nil, cl.transportError(ctx, actx, c, n, start, err, tokens)
+		return nil, cl.transportError(ctx, actx, c, n, start, err, tokens, wrote.Load())
 	}
 	defer resp.Body.Close()
 	ans := &answer{status: resp.StatusCode, header: resp.Header, requestID: requestID(resp.Header, tokens)}
 	if resp.ContentLength > cl.maxBody {
 		cl.logAttempt(ctx, c, n, start, ans)
-		return nil, &ResponseError{Status: ans.status, RequestID: ans.requestID, Reason: tooLarge(cl.maxBody)}
+		return nil, responseError(ans.status, ans.requestID, tooLarge(cl.maxBody), c.kind)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, cl.maxBody+1))
 	if err != nil {
-		return nil, cl.transportError(ctx, actx, c, n, start, err, tokens)
+		return nil, cl.transportError(ctx, actx, c, n, start, err, tokens, true)
 	}
 	cl.logAttempt(ctx, c, n, start, ans)
 	if int64(len(body)) > cl.maxBody {
-		return nil, &ResponseError{Status: ans.status, RequestID: ans.requestID, Reason: tooLarge(cl.maxBody)}
+		return nil, responseError(ans.status, ans.requestID, tooLarge(cl.maxBody), c.kind)
 	}
 	ans.body = body
 	return ans, nil
@@ -315,36 +421,33 @@ func (cl *Client) request(ctx context.Context, c call, token string) (*http.Requ
 
 // transportError is the error of an attempt that got no complete answer. It
 // keeps only the cause beneath net/http's *url.Error, which holds the URL.
-func (cl *Client) transportError(ctx, actx context.Context, c call, n int, start time.Time, err error, tokens []string) error {
+// sent says whether the request's headers were written: a request that never
+// left (no connection, a TLS failure, a proxy that refused the tunnel, a
+// header net/http refused) cannot have been applied.
+func (cl *Client) transportError(ctx, actx context.Context, c call, n int, start time.Time, err error, tokens []string, sent bool) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		err = ue.Err
 	}
-	unsent := neverSent(err)
 	if ctxErr := actx.Err(); ctxErr != nil {
 		// The attempt's timeout, or the caller's context, ended it; say so
 		// plainly, whatever net/http called it.
 		err = ctxErr
 	} else {
-		err = &causeError{msg: clean(redact(err.Error(), tokens)), err: err}
+		secrets := append(append([]string(nil), tokens...), cl.proxySecrets...)
+		err = &causeError{msg: serverText(err.Error(), secrets), err: err}
 	}
 	te := &TransportError{
 		Server:         cl.serverKey,
+		Proxy:          cl.proxy,
 		Err:            err,
 		Timeout:        errors.Is(actx.Err(), context.DeadlineExceeded),
-		MayHaveApplied: c.kind == once && !unsent,
+		MayHaveApplied: c.kind == once && sent,
 	}
 	cl.log.LogAttrs(ctx, slog.LevelDebug, "request failed",
 		slog.String("method", c.method), slog.String("path", c.path), slog.Duration("duration", time.Since(start)),
 		slog.Int("attempt", n), slog.String("error", te.Error()))
 	return te
-}
-
-// neverSent reports whether err shows that the request never left: the
-// connection could not be made.
-func neverSent(err error) bool {
-	var oe *net.OpError
-	return errors.As(err, &oe) && oe.Op == "dial"
 }
 
 // logAttempt logs one answered attempt: never a header, a query or a body.
@@ -357,9 +460,7 @@ func (cl *Client) logAttempt(ctx context.Context, c call, n int, start time.Time
 // check turns an answer that ends the request into nil, for the success the
 // call expects, or its error.
 func (cl *Client) check(ans *answer, c call, st state) error {
-	bad := func(reason string) error {
-		return &ResponseError{Status: ans.status, RequestID: ans.requestID, Reason: reason}
-	}
+	bad := func(reason string) error { return responseError(ans.status, ans.requestID, reason, c.kind) }
 	switch s := ans.status; {
 	case s >= 400:
 		return cl.errorAnswer(ans, c, st)
@@ -389,9 +490,9 @@ func (cl *Client) check(ans *answer, c call, st state) error {
 func (cl *Client) errorAnswer(ans *answer, c call, st state) error {
 	env, reason := readEnvelope(ans)
 	if reason != "" {
-		return &ResponseError{Status: ans.status, RequestID: ans.requestID, Reason: reason}
+		return responseError(ans.status, ans.requestID, reason, c.kind)
 	}
-	code := clean(redact(*env.Code, st.tokens))
+	code := serverText(*env.Code, st.tokens)
 	if ans.status == http.StatusServiceUnavailable && *env.Code == CodeUnknown && ans.header.Get("Retry-After") != "" {
 		return &SignInUnavailableError{RequestID: ans.requestID}
 	}
@@ -399,16 +500,16 @@ func (cl *Client) errorAnswer(ans *answer, c call, st state) error {
 	if len(env.Fields) > 0 {
 		fields = make(map[string][]string, len(env.Fields))
 		for name, msgs := range env.Fields {
-			key := clean(redact(name, st.tokens))
+			key := serverText(name, st.tokens)
 			for _, m := range msgs {
-				fields[key] = append(fields[key], cleanLines(redact(m, st.tokens)))
+				fields[key] = append(fields[key], serverLines(m, st.tokens))
 			}
 		}
 	}
 	return &APIError{
 		Status:         ans.status,
 		Code:           code,
-		Message:        clean(redact(*env.Message, st.tokens)),
+		Message:        serverText(*env.Message, st.tokens),
 		Fields:         fields,
 		RequestID:      ans.requestID,
 		Retried:        st.retried,
