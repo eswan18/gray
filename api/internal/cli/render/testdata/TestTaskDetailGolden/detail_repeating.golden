@@ -2,7 +2,7 @@
 
   Due       Sat (2026-12-05)
   Ready     2 days before each due date
-  Repeats   FREQ=WEEKLY;BYDAY=SA (after-today)
+  Repeats   every week on Sat (after-today)
   Overdue   bump-next
   Priority  p4
   Project   Inbox

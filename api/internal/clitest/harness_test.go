@@ -466,6 +466,46 @@ func (h *Harness) OwnTaskTitles(t *testing.T, sub string) []string {
 	return titles
 }
 
+// TaskRow is a task's row as a test asserts on it: dates as YYYY-MM-DD and
+// the time as HH:MM, and its live labels' names, sorted.
+type TaskRow struct {
+	Title         string
+	Description   *string
+	Priority      int
+	DueDate       *string
+	DueTime       *string
+	ReadyDate     *string
+	ReadyLeadDays *int
+	RRule         *string
+	RepeatMode    *string
+	OverdueMode   string
+	ProjectID     uuid.UUID
+	Deleted       bool
+	UpdatedAt     time.Time
+	Labels        []string
+}
+
+// OwnTask is the row of the task id, which must be in one of the projects
+// of the user identity knows as sub: it fails the test when the task is
+// not one of theirs, so a test can never assert on another's row.
+func (h *Harness) OwnTask(t *testing.T, sub string, id uuid.UUID) TaskRow {
+	t.Helper()
+	var r TaskRow
+	err := h.DB.Owner.QueryRow(context.Background(), `
+		SELECT t.title, t.description, t.priority, t.due_date::text, to_char(t.due_time, 'HH24:MI'),
+		       t.ready_date::text, t.ready_lead_days, t.rrule, t.repeat_mode, t.overdue_mode, t.project_id,
+		       t.deleted_at IS NOT NULL, t.updated_at,
+		       ARRAY(SELECT l.name FROM gray.task_labels tl JOIN gray.labels l ON l.id = tl.label_id
+		             WHERE tl.task_id = t.id AND tl.deleted_at IS NULL ORDER BY l.name)
+		FROM gray.tasks t WHERE t.id = $2 AND t.`+ownScopes["gray.tasks"], sub, id).Scan(
+		&r.Title, &r.Description, &r.Priority, &r.DueDate, &r.DueTime, &r.ReadyDate, &r.ReadyLeadDays, &r.RRule,
+		&r.RepeatMode, &r.OverdueMode, &r.ProjectID, &r.Deleted, &r.UpdatedAt, &r.Labels)
+	if err != nil {
+		t.Fatalf("clitest: the task %s of %s: %v", id, sub, err)
+	}
+	return r
+}
+
 // Requests is every request the server received, as "METHOD path", in
 // order.
 func (h *Harness) Requests() []string {

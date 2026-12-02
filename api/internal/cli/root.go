@@ -50,7 +50,8 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 	pf.StringVar(&a.flags.color, "color", "auto", "`WHEN` to use colour: auto, always or never")
 	pf.BoolVarP(&a.flags.verbose, "verbose", "v", false, "log each request to standard error")
 
-	root.AddCommand(newVersionCmd(a), newConfigCmd(a), newLoginCmd(a), newLogoutCmd(a), newWhoamiCmd(a))
+	root.AddCommand(newVersionCmd(a), newConfigCmd(a), newLoginCmd(a), newLogoutCmd(a), newWhoamiCmd(a),
+		newAddCmd(a), newListCmd(a), newShowCmd(a))
 	return root
 }
 

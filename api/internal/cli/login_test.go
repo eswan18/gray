@@ -594,6 +594,22 @@ func TestNoSecretInAnyOutput(t *testing.T) {
 				fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil))
 		}, args: []string{"whoami"}, code: ExitFailure},
 		{name: "logout", before: func(t *testing.T, s *signInEnv) {}, args: []string{"logout"}},
+		{name: "add with labels, timed out", before: func(t *testing.T, s *signInEnv) {
+			s.replyMe(fakeapi.Me())
+			s.fake.Reply(http.MethodGet, "/api/v1/projects/"+fakeapi.Inbox.ID.String()+"/labels",
+				fakeapi.OK([]wire.Label{label("errand", fakeapi.Inbox)}))
+			s.fake.Reply(http.MethodPost, "/api/v1/tasks", timeout())
+		}, args: []string{"add", "x", "-l", "errand", "--due", "fri"}, code: ExitFailure},
+		{name: "ls with a filter refused", before: func(t *testing.T, s *signInEnv) {
+			s.replyMe(fakeapi.Me())
+			s.fake.Reply(http.MethodGet, "/api/v1/tasks", invalid("Invalid filter", map[string][]string{"where": {"x"}}))
+			s.fake.Reply(http.MethodPost, "/api/v1/filters/validate", refusal("syntax", "syntax error at end of input", 11))
+		}, args: []string{"ls", "--where", "due_date <"}, code: ExitFailure},
+		{name: "show of an ambiguous reference", before: func(t *testing.T, s *signInEnv) {
+			s.replyMe(fakeapi.Me())
+			s.fake.Reply(http.MethodGet, "/api/v1/tasks/a3f9", invalid("That reference matches more than one task",
+				map[string][]string{"task": {"that reference matches 2 tasks; use more of the id:", "a3f9a x", "a3f9b y"}}))
+		}, args: []string{"show", "a3f9"}, code: ExitFailure},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newSignInEnv(t)

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/eswan18/gray/api/internal/cli/dates"
 	"github.com/eswan18/gray/api/internal/cli/termtext"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -85,7 +86,12 @@ func detailRows(t wire.Task, o Options) []kv {
 		rows = append(rows, kv{"Ready", leadText(*t.ReadyLeadDays), ""})
 	}
 	if t.RRule != nil {
-		v := termtext.Clean(*t.RRule)
+		// A rule a preset could have made is put into words; any other is
+		// shown as it is.
+		v, ok := dates.Describe(*t.RRule)
+		if !ok {
+			v = termtext.Clean(*t.RRule)
+		}
 		if t.RepeatMode != nil {
 			v += " (" + modeText(*t.RepeatMode) + ")"
 		}

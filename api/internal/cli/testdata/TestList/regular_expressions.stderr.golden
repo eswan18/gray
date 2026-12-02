@@ -1,0 +1,4 @@
+  title ~ 'milk'
+        ^
+error: regular expressions are not supported; use LIKE or ILIKE
+hint: LIKE and ILIKE match patterns: title ILIKE '%milk%' finds "milk" anywhere in the title, in any case.

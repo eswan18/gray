@@ -1,0 +1,4 @@
+  title < 'b' COLLATE "en_US"
+              ^
+error: a filter cannot use COLLATE; it orders text by its bytes, which is code point order
+hint: Text compares by code point, so "B" < "a"; compare lower(title) to ignore case.

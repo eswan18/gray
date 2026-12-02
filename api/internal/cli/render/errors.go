@@ -88,6 +88,18 @@ func Unknown(err error, what, check string) error {
 	return &unknownError{err: err, what: what, check: check}
 }
 
+// ListError is an error that names several things, one to a line: the
+// projects a name could mean, the references that did not resolve. Error
+// writes its message as usual and then each of Items on a line of its own,
+// cleaned and indented, wherever the ListError is in the error's chain.
+// Its Error() is the message alone.
+type ListError struct {
+	Message string
+	Items   []string
+}
+
+func (e *ListError) Error() string { return e.Message }
+
 // Error writes err for a person, on stderr: a first line "error: …" and,
 // below it, what the error type has more:
 //
@@ -103,6 +115,8 @@ func Unknown(err error, what, check string) error {
 //     could not read, to a request that is not repeatable): what happened,
 //     that the change may or may not have been made (or what Unknown
 //     says), and how to check.
+//   - a *ListError anywhere in the chain: each of its items, on a line of
+//     its own, indented.
 //   - *client.ResponseError and *client.SignInUnavailableError: the request
 //     id, when there is one.
 //   - signin.SignedOutError and signin.ErrNotSignedIn: fixed wording.
@@ -155,6 +169,12 @@ func Error(w io.Writer, err error, fields FieldNames, o Options) {
 
 	if isSignedOut {
 		add(msgSignedOutWhy)
+	}
+	var list *ListError
+	if errors.As(err, &list) {
+		for _, item := range list.Items {
+			add(strings.TrimRight("  "+termtext.Clean(item), " "))
+		}
 	}
 	if isAPI {
 		for _, f := range fields.order(api.Fields) {

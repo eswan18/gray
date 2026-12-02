@@ -1,0 +1,2 @@
+error: list takes no arguments (got "milk"); give a filter with --where
+Run 'gray list --help' for usage.

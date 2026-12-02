@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -191,7 +192,15 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 		fmt.Fprintln(env.Stderr, "interrupted")
 		return ExitFailure
 	}
-	render.Error(env.Stderr, err, a.fields, render.Options{})
+	// Whoever reads stdout has gone (gray ls | head -1): there is nobody to
+	// tell. (On a Unix stdout the process ends on SIGPIPE before this.)
+	if errors.Is(err, syscall.EPIPE) {
+		return ExitFailure
+	}
+	var shown *shownError
+	if !errors.As(err, &shown) {
+		render.Error(env.Stderr, err, a.fields, render.Options{})
+	}
 	code := ExitStatus(err)
 	if code == ExitUsage {
 		path := root.CommandPath()

@@ -261,6 +261,15 @@ func TestTaskDetailGolden(t *testing.T) {
 			t.Description = ptr("line one\x1b[2J\n  Status    completed\nhidden\u200btext \u202eevil")
 		}), opts(80)},
 		{"detail_wide", task("0d4c", "Cafe\u0301 au lait with the 👨\u200d👩\u200d👧 牛乳", due("2027-04-15"), labels("買い物")), opts(80)},
+		// A rule no preset makes is shown as it is, not put into words.
+		{"detail_rrule_as_it_is", task("5e1d", "Pay rent", due("2026-12-25"), weekly, func(t *wire.Task) {
+			t.RRule = ptr("FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1")
+			t.RepeatMode = ptr("schedule")
+		}), opts(80)},
+		{"detail_every_weekday", task("5e1e", "Stand-up", due("2026-12-02"), weekly, func(t *wire.Task) {
+			t.RRule = ptr("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
+			t.RepeatMode = ptr("schedule")
+		}), opts(80)},
 	}
 	for _, tt := range rows {
 		t.Run(tt.name, func(t *testing.T) {
@@ -468,6 +477,12 @@ func TestErrorGolden(t *testing.T) {
 			}}, FieldNames{{"task", "REF"}}},
 		{"error_plain", errors.New("no server is set"), nil},
 		{"error_long", errors.New(strings.Repeat("all work and no play ", 200)), nil},
+		{"error_list", &ListError{Message: `2 projects are named "Home"; give one by its id`,
+			Items: []string{"1b0c0000-0000-4000-8000-000000000001  Home", "3c0a0000-0000-4000-8000-000000000002  HOME"}}, nil},
+		{"error_list_wrapped", fmt.Errorf("--project: %w", &ListError{Message: "2 projects are named \"Home\"",
+			Items: []string{"1b0c0000-0000-4000-8000-000000000001  Home"}}), nil},
+		{"error_list_hostile", &ListError{Message: "names\x1b[2J\nerror: forged",
+			Items: []string{"one\nerror: forged", "\x1b]0;pwned\x07two\u202e", "  indented  kept"}}, nil},
 	}
 	for _, tt := range rows {
 		t.Run(tt.name, func(t *testing.T) {
@@ -739,7 +754,8 @@ func TestRenderReadsNoClock(t *testing.T) {
 		"slices": true, "sort": true, "strconv": true, "strings": true, "time": true, "unicode": true,
 		"unicode/utf8": true, "github.com/google/uuid": true, "github.com/eswan18/gray/api/wire": true,
 		"github.com/eswan18/gray/api/internal/cli/client": true, "github.com/eswan18/gray/api/internal/cli/signin": true,
-		"github.com/eswan18/gray/api/internal/cli/termtext": true}
+		"github.com/eswan18/gray/api/internal/cli/termtext": true,
+		"github.com/eswan18/gray/api/internal/cli/dates":    true}
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	fset := token.NewFileSet()
@@ -798,4 +814,29 @@ func TestOnlyRenderWritesEscapes(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Greater(t, checked, 20)
+}
+
+// An error after which a change may or may not have been made says so, and
+// how to check, on a line of its own.
+func TestUnknownSaysHowToCheck(t *testing.T) {
+	timeout := &client.APIError{Status: 503, Code: client.CodeTimeout, Message: "The request took too long; try again in a moment",
+		MayHaveApplied: true}
+	var b bytes.Buffer
+	Error(&b, Unknown(timeout, "the task may or may not have been added", "gray ls"), nil, Options{})
+	assert.Equal(t, "error: The server took too long to answer; the task may or may not have been added.\n"+
+		"Check with: gray ls\n", b.String())
+
+	b.Reset()
+	Error(&b, timeout, nil, Options{})
+	assert.Equal(t, "error: The server took too long to answer; the change may or may not have been made.\n"+
+		"Check whether it was made before you try again.\n", b.String())
+}
+
+// A ListError's items each get a line of their own, below its message,
+// cleaned and indented, wherever the error is in the chain.
+func TestListErrorItems(t *testing.T) {
+	var b bytes.Buffer
+	Error(&b, fmt.Errorf("--label: %w", &ListError{Message: "two labels", Items: []string{"a\nb", "c"}}), nil, Options{})
+	assert.Equal(t, "error: --label: two labels\n  a b\n  c\n", b.String())
+	assert.Equal(t, "two labels", (&ListError{Message: "two labels", Items: []string{"x"}}).Error())
 }

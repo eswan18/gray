@@ -28,9 +28,10 @@ var ErrOutcomeUnknown = errors.New("client: the request may or may not have been
 // Message, Code and RequestID are cleaned (termtext.Clean): each is one
 // line that cannot run an escape sequence, move the cursor, reorder or hide
 // text, or forge another line. A field's name is cleaned likewise. A
-// field's message keeps its line breaks, as newlines, since the candidates
-// of an ambiguous task reference come one to a line, but each of its lines
-// is cleaned the same way. Any token the request carried is replaced with [redacted]
+// field's message keeps its line breaks, as newlines, but each of its lines
+// is cleaned the same way; a command that shows the server's lines as data
+// cleans each to one line (the candidates of an ambiguous task reference
+// come one to an element of the field task, and cli.asRefError does so). Any token the request carried is replaced with [redacted]
 // wherever the server's text repeats it.
 type APIError struct {
 	Status         int

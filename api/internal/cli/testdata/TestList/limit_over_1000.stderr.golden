@@ -1,0 +1,2 @@
+error: --limit "1001": give a whole number from 1 to 1000
+Run 'gray list --help' for usage.

@@ -1,0 +1,2 @@
+error: --due "2026-02-30": 2026-02-30 is not a date (February 2026 has 28 days). Use one of: today, tomorrow, yesterday, a weekday (mon … sun), +3d, +2w, +1m, +1y, 2026-12-05, 12-05, none.
+Run 'gray add --help' for usage.

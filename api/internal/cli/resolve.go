@@ -1,0 +1,464 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/render"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
+	"github.com/eswan18/gray/api/wire"
+)
+
+// Naming things (design 5 and 6.1). A task is named by a reference, which
+// the server resolves; a project, a label or a saved filter by its exact
+// name, ignoring case, or by its full id, which gray resolves from the
+// server's lists. Nothing is ever matched by a prefix of its id but a
+// task, and a name that could mean two things is an error that lists them.
+
+// Reference lengths (design 5): a prefix of an id of 4 to 32 hex digits.
+const (
+	minRefDigits = 4
+	maxRefDigits = 32
+)
+
+// parseRef reads a task reference as the server takes one (design 5): 4 to
+// 32 hex digits, case and hyphens ignored, which a full id is too. It
+// returns the reference lower case without hyphens. Anything else is a
+// *UsageError, so that a mistyped reference sends nothing.
+func parseRef(s string) (string, error) {
+	ref := strings.ToLower(strings.ReplaceAll(s, "-", ""))
+	if len(ref) < minRefDigits || len(ref) > maxRefDigits || !isHex(ref) {
+		return "", &UsageError{Msg: fmt.Sprintf("%s is not a task reference: give its short id as gray shows it "+
+			"(4 to 32 hex digits, such as a3f9), or its full id", quoteArg(s))}
+	}
+	return ref, nil
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// maxQuotedArg is how much of an argument an error quotes, in runes.
+const maxQuotedArg = 40
+
+// quoteArg is an argument as an error quotes it: a Go string literal, so
+// that nothing in it is shown raw, of at most maxQuotedArg runes.
+func quoteArg(s string) string {
+	if r := []rune(s); len(r) > maxQuotedArg {
+		return strconv.Quote(string(r[:maxQuotedArg])) + "…"
+	}
+	return strconv.Quote(s)
+}
+
+// fullID reads s as a full id: 36 characters with hyphens, or 32 hex
+// digits, in either case. A prefix is never one.
+func fullID(s string) (uuid.UUID, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) != 36 && len(s) != 32 {
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(s)
+	return id, err == nil
+}
+
+// msgDeleted is the server's message for a reference whose one match is
+// deleted (server design 7.2).
+const msgDeleted = "That task was deleted"
+
+// refKind is what was wrong with a reference the server could not resolve
+// to one live task.
+type refKind int
+
+const (
+	refNotFound refKind = iota + 1
+	refDeleted
+	refAmbiguous
+)
+
+// refError is a reference the server answered without one live task: none
+// matches it, its one match is deleted, or it matches several, whose
+// candidates the server lists (one to an element of fields.task, each made
+// one line here). Shown alone, it is the server's answer as Run shows it;
+// tasksByRefs lists several.
+type refError struct {
+	ref   string // as given
+	kind  refKind
+	lines []string // refAmbiguous: the server's lines, each one cleaned line
+	api   *client.APIError
+}
+
+func (e *refError) Error() string {
+	switch e.kind {
+	case refNotFound:
+		return "no task matches " + e.ref
+	case refDeleted:
+		return e.api.Message
+	}
+	return e.api.Error()
+}
+
+// Unwrap is the server's answer; for an ambiguous reference, rewritten so
+// that Run shows the candidates under REF, one to a line.
+func (e *refError) Unwrap() error { return e.api }
+
+// item is e as one line of a list of references and the lines below it.
+func (e *refError) item() []string {
+	switch e.kind {
+	case refNotFound:
+		return []string{e.ref + ": no task matches"}
+	case refDeleted:
+		return []string{e.ref + ": " + e.api.Message}
+	}
+	out := []string{e.ref + ": " + e.lines[0]}
+	for _, l := range e.lines[1:] {
+		out = append(out, "  "+l)
+	}
+	return out
+}
+
+// asRefError makes the server's answer to GET /tasks/{ref} a *refError
+// when it says the reference names no one live task, and returns any
+// other error as it is.
+func asRefError(ref string, err error) error {
+	var api *client.APIError
+	if !errors.As(err, &api) {
+		return err
+	}
+	switch {
+	case api.Status == http.StatusNotFound && api.Code == client.CodeNotFound && api.Message == msgDeleted:
+		return &refError{ref: ref, kind: refDeleted, api: api}
+	case api.Status == http.StatusNotFound && api.Code == client.CodeNotFound:
+		return &refError{ref: ref, kind: refNotFound, api: api}
+	case api.Status == http.StatusBadRequest && api.Code == client.CodeValidation && len(api.Fields["task"]) > 0:
+		lines := candidateLines(api.Fields["task"])
+		shown := *api
+		shown.Fields = map[string][]string{"task": {strings.Join(lines, "\n")}}
+		return &refError{ref: ref, kind: refAmbiguous, lines: lines, api: &shown}
+	}
+	return err
+}
+
+// candidateLines are the server's lines of an ambiguous reference (how many
+// matched, then each candidate, then how many more), each cleaned to one
+// line: whatever a title held, it cannot add a line of its own. A server
+// before the list was data sent the lines in one element, joined by
+// newlines around raw titles; that is shown as one line, since no line in
+// it can be told from a forged one.
+func candidateLines(msgs []string) []string {
+	lines := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		lines = append(lines, termtext.CleanCut(m, maxShown))
+	}
+	return lines
+}
+
+// taskByRef is GET /tasks/{ref}: the task ref names, or why it names none.
+// ref is checked for shape first (parseRef), and a malformed one sends
+// nothing. A reference that matches no task, a deleted task or several
+// tasks is a *refError.
+func (a *app) taskByRef(ctx context.Context, c *client.Client, ref string) (client.Result[wire.Task], error) {
+	parsed, err := parseRef(ref)
+	if err != nil {
+		return client.Result[wire.Task]{}, err
+	}
+	r, err := c.GetTask(ctx, parsed)
+	if err != nil {
+		return client.Result[wire.Task]{}, asRefError(ref, err)
+	}
+	return r, nil
+}
+
+// tasksByRefs resolves every reference before anything is done to any
+// task: each is checked for shape first, so that one malformed reference
+// sends nothing; then each is fetched, one at a time, in the order given.
+// A task named twice is returned once. If any reference names no one live
+// task, it returns an error listing each that does not, and no task;
+// any other failure ends it at once.
+func (a *app) tasksByRefs(ctx context.Context, c *client.Client, refs []string) ([]wire.Task, error) {
+	for _, ref := range refs {
+		if _, err := parseRef(ref); err != nil {
+			return nil, err
+		}
+	}
+	var tasks []wire.Task
+	var failed []*refError
+	seen := map[uuid.UUID]bool{}
+	for _, ref := range refs {
+		r, err := a.taskByRef(ctx, c, ref)
+		var re *refError
+		switch {
+		case errors.As(err, &re):
+			failed = append(failed, re)
+			continue
+		case err != nil:
+			return nil, err
+		}
+		if !seen[r.Value.ID] {
+			seen[r.Value.ID] = true
+			tasks = append(tasks, r.Value)
+		}
+	}
+	switch {
+	case len(failed) == 0:
+		return tasks, nil
+	case len(refs) == 1:
+		return nil, failed[0]
+	}
+	var items []string
+	for _, f := range failed {
+		items = append(items, f.item()...)
+	}
+	return nil, &render.ListError{
+		Message: fmt.Sprintf("%d of the %d references did not name one task; nothing was done", len(failed), len(refs)),
+		Items:   items,
+	}
+}
+
+// named is a project, a label or a saved filter as name resolution sees it.
+type named struct {
+	id   uuid.UUID
+	name string
+}
+
+// resolveName finds what nameOrID names among things: the one whose full
+// id it is, else the ones whose name it is ignoring case (and white space
+// around it). Of several so named, the one spelled exactly as given is
+// meant, if there is one. It returns the index of the match, or the
+// indexes of every candidate when there is none or more than one.
+func resolveName(things []named, nameOrID string) (int, []int) {
+	if id, ok := fullID(nameOrID); ok {
+		for i, t := range things {
+			if t.id == id {
+				return i, nil
+			}
+		}
+	}
+	name := strings.TrimSpace(nameOrID)
+	var matches []int
+	for i, t := range things {
+		if strings.EqualFold(t.name, name) {
+			matches = append(matches, i)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	var exact []int
+	for _, i := range matches {
+		if things[i].name == name {
+			exact = append(exact, i)
+		}
+	}
+	if len(exact) == 1 {
+		return exact[0], nil
+	}
+	return -1, matches
+}
+
+// resolveProject finds the project nameOrID names among ps: by its full
+// id, or by its name ignoring case (design 6.1). None is an error that
+// says where to look; several are an error listing each with its id, by
+// which one can be named.
+func resolveProject(ps []wire.Project, nameOrID string) (wire.Project, error) {
+	things := make([]named, len(ps))
+	for i, p := range ps {
+		things[i] = named{p.ID, p.Name}
+	}
+	i, candidates := resolveName(things, nameOrID)
+	switch {
+	case i >= 0:
+		return ps[i], nil
+	case len(candidates) == 0:
+		return wire.Project{}, fmt.Errorf("no project named %s (see gray project list)", quoteArg(strings.TrimSpace(nameOrID)))
+	}
+	items := make([]string, len(candidates))
+	for k, c := range candidates {
+		items[k] = ps[c].ID.String() + "  " + ps[c].Name
+	}
+	return wire.Project{}, &render.ListError{
+		Message: fmt.Sprintf("%d projects are named %s; give one by its id", len(candidates), quoteArg(strings.TrimSpace(nameOrID))),
+		Items:   items,
+	}
+}
+
+// resolveLabels finds each of names among ls, the labels of the task's
+// project, in the order given: by full id, or by name ignoring case.
+// project is how the project is named in a message: its name, or "" for
+// the personal project. A name that is not there is an error saying how to
+// create it, never a label created for it (design 6.1); several such are
+// listed, one to a line.
+func resolveLabels(ls []wire.Label, names []string, project string) ([]wire.Label, error) {
+	things := make([]named, len(ls))
+	for i, l := range ls {
+		things[i] = named{l.ID, l.Name}
+	}
+	where, flag := "your personal project", ""
+	if project != "" {
+		where, flag = "project "+project, " --project "+shellWord(project)
+	}
+	var out []wire.Label
+	var missing []string
+	for _, n := range names {
+		i, candidates := resolveName(things, n)
+		switch {
+		case i >= 0:
+			out = append(out, ls[i])
+			continue
+		case len(candidates) > 1:
+			items := make([]string, len(candidates))
+			for k, c := range candidates {
+				items[k] = ls[c].Name + "  " + ls[c].ID.String()
+			}
+			return nil, &render.ListError{
+				Message: fmt.Sprintf("%d labels in %s are named %s; give one by its exact name or its id",
+					len(candidates), where, quoteArg(strings.TrimSpace(n))),
+				Items: items,
+			}
+		}
+		missing = append(missing, strings.TrimSpace(n))
+	}
+	switch len(missing) {
+	case 0:
+		return out, nil
+	case 1:
+		return nil, fmt.Errorf("no label %s in %s; create it with: gray label add %s%s",
+			quoteArg(missing[0]), where, shellWord(missing[0]), flag)
+	}
+	items := make([]string, len(missing))
+	for k, m := range missing {
+		items[k] = "gray label add " + shellWord(m) + flag
+	}
+	return nil, &render.ListError{
+		Message: fmt.Sprintf("%d labels are not in %s; create them first", len(missing), where),
+		Items:   items,
+	}
+}
+
+// resolveFilter finds the saved filter name names among fs: by its full
+// id, or by its name ignoring case.
+func resolveFilter(fs []wire.SavedFilter, name string) (wire.SavedFilter, error) {
+	things := make([]named, len(fs))
+	for i, f := range fs {
+		things[i] = named{f.ID, f.Name}
+	}
+	i, candidates := resolveName(things, name)
+	switch {
+	case i >= 0:
+		return fs[i], nil
+	case len(candidates) == 0:
+		return wire.SavedFilter{}, fmt.Errorf("no saved filter named %s (see gray filter list)", quoteArg(strings.TrimSpace(name)))
+	}
+	items := make([]string, len(candidates))
+	for k, c := range candidates {
+		items[k] = fs[c].ID.String() + "  " + fs[c].Name
+	}
+	return wire.SavedFilter{}, &render.ListError{
+		Message: fmt.Sprintf("%d saved filters are named %s; give one by its exact name or its id",
+			len(candidates), quoteArg(strings.TrimSpace(name))),
+		Items: items,
+	}
+}
+
+// pageSize is how many a lookup asks for at once: the most a list gives.
+const pageSize = 1000
+
+// allPages gets every page of a list, pageSize at a time, until a page is
+// not full: one request for anyone with fewer than pageSize of them.
+func allPages[T any](ctx context.Context, get func(context.Context, wire.ListParams) (client.Result[[]T], error)) ([]T, error) {
+	var all []T
+	for offset := 0; ; offset += pageSize {
+		r, err := get(ctx, wire.ListParams{Limit: pageSize, Offset: offset})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, r.Value...)
+		if len(r.Value) < pageSize {
+			return all, nil
+		}
+	}
+}
+
+// project finds the project nameOrID names: a full id as it is, with no
+// request; a name from the caller's projects (GET /projects).
+func (a *app) project(ctx context.Context, c *client.Client, nameOrID string) (wire.Project, error) {
+	if id, ok := fullID(nameOrID); ok {
+		return wire.Project{ID: id, Name: id.String()}, nil
+	}
+	ps, err := allPages(ctx, c.ListProjects)
+	if err != nil {
+		return wire.Project{}, err
+	}
+	return resolveProject(ps, nameOrID)
+}
+
+// labelsOf is every label of project id (GET /projects/{id}/labels). A
+// project the server does not find is named in the error by shown.
+func (a *app) labelsOf(ctx context.Context, c *client.Client, id uuid.UUID, shown string) ([]wire.Label, error) {
+	ls, err := allPages(ctx, func(ctx context.Context, lp wire.ListParams) (client.Result[[]wire.Label], error) {
+		return c.ListLabels(ctx, id, lp)
+	})
+	if err != nil {
+		return nil, projectNotFound(err, shown)
+	}
+	return ls, nil
+}
+
+// projectNotFound says which project a NOT_FOUND was about: one given by
+// an id that is not the caller's, or one deleted since it was looked up.
+func projectNotFound(err error, shown string) error {
+	var api *client.APIError
+	if shown != "" && errors.As(err, &api) && api.Status == http.StatusNotFound {
+		return &notFoundError{msg: fmt.Sprintf("no project %s was found (see gray project list)", quoteArg(shown)), err: err}
+	}
+	return err
+}
+
+// notFoundError is the server's NOT_FOUND, said of what was not found.
+type notFoundError struct {
+	msg string
+	err error
+}
+
+func (e *notFoundError) Error() string { return e.msg }
+func (e *notFoundError) Unwrap() error { return e.err }
+
+// filter finds the saved filter name names: a full id as it is, with no
+// request (known is then false: its expression is not known); a name from
+// the caller's filters (GET /filters).
+func (a *app) filter(ctx context.Context, c *client.Client, name string) (f wire.SavedFilter, known bool, err error) {
+	if id, ok := fullID(name); ok {
+		return wire.SavedFilter{ID: id}, false, nil
+	}
+	fs, err := allPages(ctx, c.ListFilters)
+	if err != nil {
+		return wire.SavedFilter{}, false, err
+	}
+	f, err = resolveFilter(fs, name)
+	return f, err == nil, err
+}
+
+// safeWord is a word a shell takes as it is.
+var safeWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+
+// shellWord is s as one word of a command a person can paste into a POSIX
+// shell: as it is when that is safe, else in single quotes.
+func shellWord(s string) string {
+	if safeWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
