@@ -1,0 +1,12 @@
+# Gray's base: what every environment shares, and all that a bifrost preview
+# renders. bifrost fetches this directory alone, so every reference here
+# must be a plain relative path inside it. The base has nothing about
+# migrations and no service account: staging and production add those in
+# their overlays, and previews migrate in an initContainer bifrost adds.
+# api/internal/deploytest pins what bifrost requires of it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml
+  - configmap.yaml
