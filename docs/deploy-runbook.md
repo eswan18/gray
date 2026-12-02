@@ -8,10 +8,10 @@ requests these steps merge:
 
 | Pull request | Repository | Merged in step |
 |---|---|---|
-| I1: triggers, DNS token and solver | infra | 3 |
+| I1: 2nd-gen repository, regional triggers, DNS token and solver | infra | 3 |
 | G1: image, manifests, CI | gray | 7 |
 | G2: the seed image | gray | 8 |
-| B1: the registry entry | bifrost | 11 |
+| B1: regional Cloud Build triggers in bifrost, and the registry entry | bifrost | 11 |
 | I2: uptime check, tunnel record | infra | 13 |
 
 Each step says what to run, what success looks like, and what to do if it
@@ -108,23 +108,87 @@ cert-manager needs a token scoped to it to issue staging's certificate.
 makes the DNS-01 challenge hang in step 10, with no clear error. Roll the
 token (dashboard → the token → Roll) and repeat 3.
 
-## 2. Google Cloud: connect the repository to Cloud Build
+## 2. Google Cloud: a 2nd-gen GitHub connection for Cloud Build
 
-Pulumi cannot create a trigger for a repository Cloud Build has not been
-connected to.
+Gray's triggers use a Cloud Build **2nd-gen** repository connection, where the
+rest of the fleet still uses the 1st-gen GitHub App mapping. You make the
+connection once, by hand; Pulumi then adds the `gray` repository under it and
+both triggers (step 3). The connection belongs to the `eswan18` GitHub
+account, not to Gray, so when the other `eswan18` services move to 2nd gen,
+reuse it: each needs only a repository under it. Repositories of the
+`Footstrike` organisation would need a connection of their own.
 
-Console → project `ethans-services` → **Cloud Build → Repositories → 1st
-gen → Connect repository**. Region **global**, source **GitHub (Cloud Build
-GitHub App)** → **Continue**, sign in to GitHub if asked, account
-`eswan18`. If `eswan18/gray` is not listed, follow **Edit repositories on
-GitHub** and give the Google Cloud Build app access to `gray`, then come
-back. Select `eswan18/gray`, tick the acknowledgement, **Connect**, and on
-the trigger page choose **Done**: Pulumi creates the triggers.
+A connection cannot be global, and a trigger must be in its repository's
+region, so the connection is in **`us-central1`**, the cluster's and the
+registry's region, and so are both of Gray's triggers.
 
-**Success:** `eswan18/gray` is listed among the 1st-gen repositories.
+1. Console → project `ethans-services` → **Cloud Build → Repositories** →
+   the **2nd gen** tab → **Create host connection** → provider **GitHub**.
+   Region **`us-central1`**, name **`github-eswan18`** (exactly: Pulumi refers
+   to it by this name). Leave encryption at its default. **Connect**.
+2. GitHub asks you to authorise the Cloud Build GitHub App for your account:
+   **Authorize**. Cloud Build stores the resulting token as a secret in Secret
+   Manager in `ethans-services` itself. Then choose where the app is
+   installed: the `eswan18` account. If it is already installed there (the
+   fleet's 1st-gen triggers use the same app), pick that installation. Either
+   way, make sure its repository access includes `gray` (GitHub → Settings →
+   Applications → Google Cloud Build → Configure → Repository access).
+3. Back on the Repositories page, do **not** link the repository: Pulumi
+   creates it in step 3.
+4. Check the connection finished:
 
-**If it fails:** step 3's `pulumi up` then fails to create `gray-build`
-with a message about the repository mapping; return here.
+   ```sh
+   gcloud builds connections describe github-eswan18 --region=us-central1 --project=ethans-services \
+     --format='value(installationState.stage)'
+   ```
+
+   Expect `COMPLETE`. (If that prints nothing, run the command without
+   `--format` and look for `installationState`.)
+5. Check that the Cloud Build service agent can read the connection's token.
+   This prints only the secret's resource name and its readers, never the
+   token:
+
+   ```sh
+   token_version="$(gcloud builds connections describe github-eswan18 --region=us-central1 \
+     --project=ethans-services --format='value(githubConfig.authorizerCredential.oauthTokenSecretVersion)')"
+   printf '%s\n' "$token_version"      # projects/…/secrets/<name>/versions/<n>
+   token_secret="$(printf '%s' "$token_version" | sed -E 's#^projects/[^/]+/secrets/([^/]+)/.*$#\1#')"
+   gcloud secrets get-iam-policy "$token_secret" --project=ethans-services --format=json \
+     | jq -r '.bindings[]? | select(.role == "roles/secretmanager.secretAccessor") | .members[]'
+   ```
+
+   Expect `serviceAccount:service-754418346661@gcp-sa-cloudbuild.iam.gserviceaccount.com`.
+   If it is not listed, grant it:
+
+   ```sh
+   gcloud secrets add-iam-policy-binding "$token_secret" --project=ethans-services \
+     --member=serviceAccount:service-754418346661@gcp-sa-cloudbuild.iam.gserviceaccount.com \
+     --role=roles/secretmanager.secretAccessor
+   ```
+
+   Never read this secret's value: it is your GitHub token.
+
+**Success:** `github-eswan18` is listed on the **2nd gen** tab in
+`us-central1`, its state is `COMPLETE`, and the service agent can read its
+token.
+
+**If it fails:** a state of `PENDING_USER_OAUTH` or `PENDING_INSTALL_APP`
+means GitHub's half was not finished. Open the link that
+`gcloud builds connections describe github-eswan18 --region=us-central1 --project=ethans-services --format='value(installationState.actionUri)'`
+prints and complete it. A connection made in another region or under another
+name: delete it (**Repositories → 2nd gen → the connection → Delete**) and
+make it again as above. Step 3's `pulumi up` fails to create `gray-repository`
+until this step is right.
+
+**Fallback (only if you decided not to change bifrost yet; the plan's open
+question 11):** `gray-preview-build` stays a 1st-gen, global trigger, so
+`eswan18/gray` must also be connected the 1st-gen way. Console → **Cloud
+Build → Repositories → 1st gen → Connect repository**, region **global**,
+source **GitHub (Cloud Build GitHub App)** → **Continue**, account
+`eswan18`, select `eswan18/gray` (if it is not listed, **Edit repositories on
+GitHub** and give the app access to `gray`), tick the acknowledgement,
+**Connect**, then **Done** on the trigger page. Expect `eswan18/gray` among the
+1st-gen repositories.
 
 ## 3. Infra: the first Pulumi change
 
@@ -133,24 +197,32 @@ with a message about the repository mapping; return here.
    cd <infra-checkout> && git switch main && git pull
    pulumi preview
    ```
-   Expect exactly four changes: `+ gray-build` and `+ gray-preview-build`
-   (`gcp:cloudbuild:Trigger`), `+ cloudflare-dns-token-gray`
-   (`kubernetes:core/v1:Secret`) and `~ letsencrypt-dns01` (its `spec`). If
-   anything else appears, stop: something has drifted.
+   Expect exactly five changes: `+ gray-repository`
+   (`gcp:cloudbuildv2:Repository`), `+ gray-build` and `+ gray-preview-build`
+   (`gcp:cloudbuild:Trigger`, both in `us-central1`),
+   `+ cloudflare-dns-token-gray` (`kubernetes:core/v1:Secret`) and
+   `~ letsencrypt-dns01` (its `spec`). If anything else appears, stop:
+   something has drifted. The connection itself is not among them: it is
+   yours (step 2), and Pulumi only names it.
 3. `pulumi up`.
 
-**Success:**
+**Success:** Gray's triggers are regional, so every command names the region:
 
 ```sh
-gcloud builds triggers describe gray-build --project=ethans-services --format='value(name,github.push.branch)'
-gcloud builds triggers describe gray-preview-build --project=ethans-services --format='value(name)'
+gcloud builds triggers describe gray-build --region=us-central1 --project=ethans-services \
+  --format='value(name,repositoryEventConfig.push.branch)'
+gcloud builds triggers describe gray-preview-build --region=us-central1 --project=ethans-services --format='value(name)'
 kubectl get clusterissuer letsencrypt-dns01 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 ```
 
-print `gray-build ^main$`, `gray-preview-build` and `True`.
+print `gray-build ^main$`, `gray-preview-build` and `True`. Under the fallback,
+`gray-preview-build` is global: describe it without `--region`.
 
-**If it fails:** a trigger error naming the repository means step 2; a
-missing config key means step 1's commit is not on `main`.
+**If it fails:** `gray-repository` failing to create, naming the connection,
+means step 2 (no connection called `github-eswan18` in `us-central1`, or not
+`COMPLETE`). A trigger error about the repository's region means the
+connection is in another region (step 2, "If it fails"). A missing config
+key means step 1's commit is not on `main`.
 
 ## 4. Neon: bootstrap production, create staging, check previews
 
@@ -502,8 +574,12 @@ that creates it (4b, 4e, 4f or 5b).
    to the implementing agent.
 2. When `Go`, `Go (musl)`, `Secrets` and `Image` pass, mark the pull request
    ready and merge it. Merging starts `gray-build`.
-3. ```sh
-   gcloud builds list --project=ethans-services --filter='substitutions.TRIGGER_NAME="gray-build"' \
+3. Gray's builds run in `us-central1`; without `--region` the list shows only
+   global builds, and Gray's would seem missing.
+
+   ```sh
+   gcloud builds list --region=us-central1 --project=ethans-services \
+     --filter='substitutions.TRIGGER_NAME="gray-build"' \
      --limit=1 --format='table(id,status,substitutions.SHORT_SHA)'
    gcloud artifacts docker tags list us-central1-docker.pkg.dev/ethans-services/containers/gray \
      --project=ethans-services --format='value(tag)'
@@ -511,10 +587,15 @@ that creates it (4b, 4e, 4f or 5b).
 
 **Success:** the build is `SUCCESS`, and its `SHORT_SHA` is among the tags
 (with `buildcache`). That SHA is `<first-sha>`. Nothing is deployed yet.
+bifrost shows no build badge for Gray until PR B1 is deployed (step 11).
 
-**If it fails:** `gcloud builds log <id> --project=ethans-services` shows
-why. Fix it in a new pull request; the first successful build is then
-`<first-sha>`. If no build started, the trigger is missing (step 3).
+**If it fails:** `gcloud builds log <id> --region=us-central1 --project=ethans-services`
+shows why. Fix it in a new pull request; the first successful build is then
+`<first-sha>`. If no build started, check the trigger (step 3) and that the
+connection's GitHub App installation can see `gray` (step 2). If the build
+ran but no tag carries its SHA, `SHORT_SHA` was empty (it builds a tag from
+it): report it, because the 2nd-gen trigger then needs its tag from another
+substitution.
 
 ## 8. Gray, the second merge: the seed image
 
@@ -629,7 +710,15 @@ for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w '%{http_code} ' https://app
 more request redirects again. `/oauth/login` only sets sign-in cookies and
 redirects; these requests call nothing.
 
-## 11. Bifrost: the registry entry
+## 11. Bifrost: regional triggers and the registry entry
+
+PR B1 does two things: it teaches bifrost to find, run and read Cloud Build
+triggers and builds outside the `global` location (Gray's are in
+`us-central1`), and it adds Gray to the registry. Without the first, Gray's
+previews cannot build, and Gray has no build badge, pipeline link or
+`bif status` build line. The other services' triggers are global, and bifrost
+calls them exactly as before. Under the fallback (step 2), PR B1 holds only the
+registry entry.
 
 1. **Verify the parent branch by endpoint, not by name.**
 
@@ -655,8 +744,9 @@ redirects; these requests call nothing.
    cd <bifrost-checkout> && git switch main && git pull && make install
    ```
 
-**Success:** `bif status gray` lists staging and production on Gray images,
-and bifrost shows a Gray card. Previews copy staging's synced Secret; check
+**Success:** `bif status gray` lists staging and production on Gray images
+and Gray's latest build, and bifrost shows a Gray card with a build badge and
+a pipeline link that opens `us-central1`'s build history. Previews copy staging's synced Secret; check
 it holds exactly the three keys, without reading any value:
 
 ```sh
@@ -665,10 +755,27 @@ kubectl -n gray-staging get secret gray-staging-secrets -o json | jq -r '.data |
 
 Then, if previews are on, try one: `bif preview up <a gray branch>`; when it
 is ready, on the tailnet, `curl -sS https://gray-<tag>.preview.footstrike.run/api/health`
-answers `{"status":"ok"}`; then `bif preview down <tag>`.
+answers `{"status":"ok"}`; then `bif preview down <tag>`. This is the first
+run of a 2nd-gen manual trigger for a branch, so also confirm it built your
+branch, not `main`:
+
+```sh
+gcloud builds list --region=us-central1 --project=ethans-services \
+  --filter='substitutions.TRIGGER_NAME="gray-preview-build"' --limit=1 \
+  --format='table(id,status,substitutions.BRANCH_NAME,substitutions.SHORT_SHA)'
+```
+
+`BRANCH_NAME` must be the branch you named. If it is `main`, the trigger ignores
+the branch bifrost passes: report it, since previews would then show `main`.
 
 **If it fails:** `bif` says `gray` is unknown: rebuild it (4). A preview
-fails at its Neon stage: step 4g's answer has changed. It fails waiting for
+fails with "no preview build trigger configured for gray": the deployed
+bifrost predates PR B1, or `gray-preview-build` is not in `us-central1`
+(step 3). It fails starting or reading Gray's build: `gcloud builds list
+--region=us-central1 --project=ethans-services --filter='substitutions.TRIGGER_NAME="gray-preview-build"' --limit=3`
+shows whether Cloud Build ran it and on which branch; a permission error
+names what bifrost's account lacks, which infra does not yet grant (the plan,
+open question 12). A preview fails at its Neon stage: step 4g's answer has changed. It fails waiting for
 pods: `kubectl -n preview-<tag> logs deploy/gray -c migrate`, then
 `-c gray`. It fails copying the secret: staging's pod is not running, and
 the synced Secret exists only while a pod mounts its class.
