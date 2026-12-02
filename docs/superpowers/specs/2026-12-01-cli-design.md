@@ -391,7 +391,8 @@ Additions to the server plan, all small:
 2. **Prefix resolution** on every `/api/v1/tasks/{id}` endpoint: a full
    UUID or a reference as defined in section 5, resolved among all the
    caller's tasks including deleted ones. Ambiguity is a `VALIDATION_ERROR`
-   whose message lists the candidates' longer references and titles; a
+   whose `fields.task` lists the candidates' longer references and titles,
+   one to an element, each title on one line (server design, 7.2); a
    single deleted match is `NOT_FOUND` with a message saying it was
    deleted.
 5. **Labels on creation.** Creating a task accepts `label_ids`, applied in

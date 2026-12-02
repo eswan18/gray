@@ -1003,7 +1003,8 @@ func TestTaskActionsResolveReferences(t *testing.T) {
 	}
 	for name, call := range calls {
 		ve := requireField(t, call("abcd"), "task", "matches 2 tasks")
-		assert.Contains(t, ve.Fields["task"][0], "\nabcd0 first", name)
+		assert.Equal(t, []string{"that reference matches 2 tasks; use more of the id:", "abcd0 first", "abcd1 second"},
+			ve.Fields["task"], name)
 		ve = requireCode(t, call("dddd"), ops.CodeNotFound)
 		assert.Equal(t, "That task was deleted", ve.Message, name)
 		requireNotFound(t, call("zzzz"))

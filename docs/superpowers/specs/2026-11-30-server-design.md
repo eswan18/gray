@@ -601,7 +601,13 @@ as the task's `short_id` (CLI design, section 5). It is resolved among
 every task the caller can see, deleted ones included: no match is 404, a
 single deleted match is 404 "That task was deleted", and more than one is a
 `VALIDATION_ERROR` whose `fields.task` lists the candidates with longer
-references.
+references. That list is data, one line to an element: first how many
+tasks matched, then each candidate as its own short id, a space and its
+title (or `(deleted)`), up to ten, then `and N more` when there are more.
+A title there is one line, its control characters and line and paragraph
+separators each a space, and at most 80 characters, a longer one cut and
+ended with `…`, so that no title can add a line or pass for another
+candidate in a client that prints the list.
 
 `GET /tasks` takes `limit`, `offset`, `sort`, `order`, `where` (a filter of
 at most 2,000 bytes before URL-escaping), `filter_id` and `project_id`;

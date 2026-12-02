@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -52,23 +53,54 @@ func resolveTask(ctx context.Context, tx pgx.Tx, ref string) (uuid.UUID, error) 
 // maxCandidates is how many tasks an ambiguous reference's error lists.
 const maxCandidates = 10
 
+// maxCandidateTitle is the most of a candidate's title, in characters, that
+// an ambiguous reference's error shows.
+const maxCandidateTitle = 80
+
 // ambiguous is the VALIDATION_ERROR for a reference that matches more than
-// one task: on the field task, each candidate's own short id and title, or
-// "(deleted)" for a deleted one, whose title is not shown.
+// one task. Its message names no task. Its field task is a list, one line
+// to an element: how many tasks matched; then each candidate, in id order,
+// as its own short id, a space and its title (candidateTitle), or
+// "(deleted)" for a deleted one, whose title is not shown; then, when not
+// every match is listed, how many more. The candidates are data, an element
+// each, never text joined around a title, so that no title can add a line
+// or pass for another candidate in a client that prints the list.
 func ambiguous(e *store.AmbiguousTaskError) *Error {
-	var b strings.Builder
-	fmt.Fprintf(&b, "that reference matches %d tasks; use more of the id:", e.Matches)
-	for _, c := range e.Candidates[:min(len(e.Candidates), maxCandidates)] {
+	listed := e.Candidates[:min(len(e.Candidates), maxCandidates)]
+	lines := make([]string, 0, len(listed)+2)
+	lines = append(lines, fmt.Sprintf("that reference matches %d tasks; use more of the id:", e.Matches))
+	for _, c := range listed {
 		title := "(deleted)"
 		if c.Title != nil {
-			title = *c.Title
+			title = candidateTitle(*c.Title)
 		}
-		fmt.Fprintf(&b, "\n%s %s", c.ShortID, title)
+		lines = append(lines, c.ShortID+" "+title)
 	}
-	if more := e.Matches - min(len(e.Candidates), maxCandidates); more > 0 {
-		fmt.Fprintf(&b, "\nand %d more", more)
+	if more := e.Matches - len(listed); more > 0 {
+		lines = append(lines, fmt.Sprintf("and %d more", more))
 	}
-	return Validation("That reference matches more than one task", map[string][]string{"task": {b.String()}})
+	return Validation("That reference matches more than one task", map[string][]string{"task": lines})
+}
+
+// candidateTitle is a title as an ambiguous reference's error shows it: one
+// line, each control character (C0, DEL and C1, which hold every line break
+// but two) and the line and paragraph separators each a space, and at most
+// maxCandidateTitle characters, a longer title cut and ended with "…".
+func candidateTitle(title string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range title {
+		if n == maxCandidateTitle {
+			b.WriteString("…")
+			break
+		}
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			r = ' '
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return b.String()
 }
 
 // failTask is fail for the task operations: it answers the task-specific
