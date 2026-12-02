@@ -233,6 +233,13 @@ task at creation; changing them never changes existing tasks. A new user
 starts with `schedule` and `stay` (agreed with the owner). No email is
 stored *(my call)*: identity owns it.
 
+*Added by the server project, migration 0010:* `username text`, identity's
+username, NULL when unknown and otherwise 1 to 100 characters
+(`users_username_length`). Sign-in stores it from the access token, as the
+signed-in user, through `gray_app`'s `UPDATE (username)` grant under the
+`users_update` policy; `gray.ensure_user` is unchanged (server design,
+section 6.1).
+
 ### 6.2 `projects`, `project_members`
 
 `projects`: `name text not null`, `created_by uuid` (user).
@@ -267,6 +274,14 @@ Constraints:
   `repeat_mode` null.
 - `overdue_mode = 'bump_next'` requires `rrule`.
 - `ready_date` requires `rrule` null; `ready_lead_days` requires `rrule` set.
+- *Added by the server project:* `due_time` requires `due_date`, the
+  lead and the dates are bounded (migration 0006), `completed_at` is no
+  earlier than 1900-01-01 UTC (0007), and the title is at most 500
+  characters and the description at most 20,000 (0008), the sizes the
+  filter's cost bound rests on (server design, section 9.2).
+
+Migration 0009 indexes `(project_id, id)`, in place of `project_id` alone,
+so that short ids and task references read one project's rows at a time.
 
 "Ready" replaces the earlier word "visible" at the owner's request.
 
@@ -301,6 +316,18 @@ querying of them, so this table is not in the public view set yet.
 `labels`: `project_id`, `name`, unique per project among live rows (labels
 are per project, the owner's decision). `task_labels`: `task_id`, `label_id`.
 `comments`: `task_id`, `author_id`, `body text not null`.
+
+*Added by the server project, migration 0008:* a project's and a label's
+name are at most 100 characters, and a task has at most 50 live
+`task_labels` rows. A `CHECK` sees one row, so the trigger
+`check_task_label_count` counts a task's live links whenever a row becomes
+one, raising 23514 as `task_labels_max_per_task`. It locks the task's row
+`FOR NO KEY UPDATE` before counting, so two writers adding links at once
+wait for each other; that makes the count exact at `READ COMMITTED`, the
+level of every server transaction, and only there (at `REPEATABLE READ` it
+would read an older snapshot). It runs as the writer, not `SECURITY
+DEFINER`, and, like every trigger function, holds no `EXECUTE` grant:
+Postgres does not check that privilege when a trigger fires.
 
 ## 7. The public `tasks` view
 
@@ -493,3 +520,17 @@ the first migration is one file or several.
   added a lower bound on `tasks.completed_at` (1900-01-01 UTC). The policy
   cost item gained a second reason, from the filter's review. The others
   remain open.
+- **2026-12-01, the server project's later migrations (6.1, 6.3, 6.6).**
+  Migration 0008 puts the field limits the filter's cost bound rests on in
+  the database: length `CHECK`s on a task's title (500) and description
+  (20,000) and on project and label names (100), and the trigger
+  `check_task_label_count` for at most 50 live labels on a task. Migration
+  0009 replaces the index on `tasks (project_id)` with one on
+  `(project_id, id)`, for short ids and task references. Migration 0010
+  adds `users.username`, identity's username, which `gray_app` may update
+  on the current user's own row only, through a column grant.
+- **2026-12-01, the safety check (8).** The server project added the
+  `collation:` rule, which refuses a default or column collation under
+  which comparing text takes time no length bounds, or a nondeterministic
+  column collation. Databases are created with the builtin provider's
+  `C.UTF-8`.

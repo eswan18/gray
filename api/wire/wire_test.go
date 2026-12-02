@@ -42,7 +42,7 @@ func TestResponsesHaveEveryMember(t *testing.T) {
 	}{
 		{"user", wire.User{ID: id1, Timezone: "UTC", PersonalProjectID: id2, NewTaskRepeatMode: "schedule", NewTaskOverdueMode: "stay",
 			Today: mustDate(t, 2026, 12, 1)},
-			`{"id":"11111111-1111-4111-8111-111111111111","display_name":null,"timezone":"UTC",
+			`{"id":"11111111-1111-4111-8111-111111111111","username":"","display_name":null,"timezone":"UTC",
 			  "personal_project_id":"22222222-2222-4222-8222-222222222222",
 			  "new_task_repeat_mode":"schedule","new_task_overdue_mode":"stay","today":"2026-12-01"}`},
 		{"project", wire.Project{ID: id1, Name: "P", IsPersonal: true, CreatedAt: ts, UpdatedAt: ts},

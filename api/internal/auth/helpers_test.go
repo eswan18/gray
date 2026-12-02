@@ -187,14 +187,16 @@ type userRow struct {
 	id          uuid.UUID
 	timezone    string
 	displayName *string
+	username    *string
+	updatedAt   time.Time
 }
 
 func (e *testEnv) userRow(sub string) (userRow, bool) {
 	e.t.Helper()
 	var u userRow
 	err := e.tdb.Owner.QueryRow(context.Background(),
-		`SELECT id, timezone, display_name FROM gray.users WHERE idp_user_id = $1`, sub).
-		Scan(&u.id, &u.timezone, &u.displayName)
+		`SELECT id, timezone, display_name, username, updated_at FROM gray.users WHERE idp_user_id = $1`, sub).
+		Scan(&u.id, &u.timezone, &u.displayName, &u.username, &u.updatedAt)
 	if err == pgx.ErrNoRows {
 		return userRow{}, false
 	}

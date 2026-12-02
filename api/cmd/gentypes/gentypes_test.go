@@ -110,6 +110,19 @@ func TestGoldenTypes(t *testing.T) {
 }
 `, renderType(t, wire.MoveResult{}))
 
+	// The username is a string, "" when unknown, never null.
+	assert.Equal(t, `export interface User {
+  id: UUID;
+  username: string;
+  display_name: string | null;
+  timezone: string;
+  personal_project_id: UUID;
+  new_task_repeat_mode: string;
+  new_task_overdue_mode: string;
+  today: DateString;
+}
+`, renderType(t, wire.User{}))
+
 	// An embedded struct is a base interface, as encoding/json promotes
 	// its members.
 	assert.Equal(t, `export interface TaskListParams extends ListParams {

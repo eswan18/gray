@@ -320,3 +320,59 @@ func TestASignedInDisplayNameRoundTrips(t *testing.T) {
 	c.do(http.MethodPatch, path("me"), map[string]string{"display_name": *me.DisplayName + "é"}).
 		requireError(t, http.StatusBadRequest, "VALIDATION_ERROR")
 }
+
+// usernameClient is a CLI user, with both scopes, whose access tokens carry
+// the username claim name.
+func (e *env) usernameClient(name string) *client {
+	sub := idptest.NewSub()
+	return &client{e: e, kind: bearer, sub: sub, token: e.idp.Token(idptest.TokenOptions{Sub: sub,
+		Aud: []string{e.idp.Resource}, Scope: "gray:read gray:write", ClientID: "gray-cli",
+		Claims: map[string]any{"username": name}})}
+}
+
+// GET /me answers the identity username sign-in stored, from a bearer
+// token or a browser's sign-in, and PATCH /me answers it too; a user whose
+// username is unknown gets "".
+func TestMeAnswersTheUsername(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	var me wire.User
+	e.usernameClient("alice_1").mustDo(t, http.MethodGet, path("me"), nil, &me)
+	assert.Equal(t, "alice_1", me.Username)
+
+	browser := e.signIn(t, "bob_2", "UTC")
+	browser.mustDo(t, http.MethodGet, path("me"), nil, &me)
+	assert.Equal(t, "bob_2", me.Username)
+	browser.mustDo(t, http.MethodPatch, path("me"), map[string]string{"timezone": "Europe/Paris"}, &me)
+	assert.Equal(t, "bob_2", me.Username)
+
+	resp := e.usernameClient(strings.Repeat("x", 101)).do(http.MethodGet, path("me"), nil)
+	require.Equal(t, http.StatusOK, resp.Code, "%s", resp.Body)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(resp.Body, &raw))
+	assert.JSONEq(t, `""`, string(raw["username"]), "unknown is the empty string, never null")
+}
+
+// The username is identity's, not the user's: PATCH /me refuses it as a
+// member it does not know, whatever else the body holds, and changes
+// nothing.
+func TestPatchMeRefusesTheUsername(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	c := e.usernameClient("alice_1")
+	var before wire.User
+	c.mustDo(t, http.MethodGet, path("me"), nil, &before)
+	for _, body := range []string{
+		`{"username":"mallory"}`,
+		`{"username":null}`,
+		`{"display_name":"A","username":"mallory"}`,
+		`{"Username":"mallory"}`,
+	} {
+		c.do(http.MethodPatch, path("me"), body).
+			requireError(t, http.StatusBadRequest, "VALIDATION_ERROR", "Invalid request body")
+	}
+	var after wire.User
+	c.mustDo(t, http.MethodGet, path("me"), nil, &after)
+	assert.Equal(t, before, after)
+	assert.Equal(t, "alice_1", after.Username)
+}

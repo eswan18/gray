@@ -237,6 +237,8 @@ func TestSignIn(t *testing.T) {
 			assert.Equal(t, "Europe/Paris", u.timezone)
 			require.NotNil(t, u.displayName)
 			assert.Equal(t, "alice", *u.displayName)
+			require.NotNil(t, u.username, "sign-in stores identity's username")
+			assert.Equal(t, "alice", *u.username)
 
 			// The code exchange: confidential client, the PKCE verifier, the
 			// same redirect_uri. Identity checked the verifier.

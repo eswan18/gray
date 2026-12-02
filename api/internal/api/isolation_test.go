@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/api"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -136,6 +137,61 @@ func TestTwoUsersNeverSeeEachOthersData(t *testing.T) {
 	}
 
 	assert.Equal(t, before, e.snapshot(t, alice, a), "Alice's rows are as they were")
+}
+
+// A user's identity username is seen by that user alone. Bob calls every
+// route of the route table, each route that names a row once with each of
+// Alice's ids or her task's reference and once with his own, and no answer
+// holds Alice's username, while his GET /me holds his. A filter cannot
+// name it: api.tasks has no such column.
+func TestAUsernameIsSeenOnlyByItsOwner(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const secret = "alice_zq7x"
+	alice, bob := e.usernameClient(secret), e.usernameClient("bob_1")
+	a := e.aliceWorld(t, alice)
+	var me wire.User
+	alice.mustDo(t, http.MethodGet, path("me"), nil, &me)
+	require.Equal(t, secret, me.Username)
+	var bobsTask wire.Task
+	bob.mustDo(t, http.MethodPost, path("tasks"), map[string]string{"title": "Bob's"}, &bobsTask)
+	bob.mustDo(t, http.MethodGet, path("me"), nil, &me)
+	assert.Equal(t, "bob_1", me.Username)
+
+	values := map[string][]string{
+		"{id}":  {a.project, a.label, a.comment, a.filter, a.personal, bobsTask.ProjectID.String()},
+		"{ref}": {a.task.ShortID, bobsTask.ShortID},
+	}
+	calls := 0
+	for _, r := range api.Routes() {
+		if r.Access == api.SignIn {
+			continue // a browser's redirects, which answer with no data
+		}
+		paths := []string{r.Path}
+		for placeholder, vs := range values {
+			if strings.Contains(r.Path, placeholder) {
+				paths = nil
+				for _, v := range vs {
+					paths = append(paths, strings.Replace(r.Path, placeholder, v, 1))
+				}
+			}
+		}
+		for _, p := range paths {
+			var body any
+			if r.Method != http.MethodGet {
+				body = "{}"
+			}
+			resp := bob.do(r.Method, p, body)
+			calls++
+			assert.NotContains(t, string(resp.Body), secret, "%s %s", r.Method, p)
+		}
+	}
+	assert.Greater(t, calls, 50)
+
+	resp := bob.do(http.MethodGet, path("tasks")+"?"+url.Values{"where": {"username = '" + secret + "'"}}.Encode(), nil)
+	env := resp.requireError(t, http.StatusBadRequest, "VALIDATION_ERROR")
+	assert.Contains(t, env.Error.Fields["where"][0], "username")
+	assert.NotContains(t, string(resp.Body), secret)
 }
 
 // snapshot is everything of Alice's, as she sees it and as the owner sees

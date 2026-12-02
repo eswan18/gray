@@ -80,7 +80,13 @@ and, from the repository root, `make types-check`.
   on `labels`. The one `project_id` that is granted is `tasks.project_id`,
   because moving a task to another project is an edit a user may make. The
   foreign keys' `ON UPDATE CASCADE` carries the move to the task's
-  `task_events`, `comments` and `task_labels` rows.
+  `task_events`, `comments` and `task_labels` rows. `users.username`,
+  identity's username, is granted too (migration 0010), though no request
+  may set it: sign-in stores it, as the signed-in user under the
+  `users_update` policy, which allows that user's own row only, and it
+  decides nothing about who owns a row or who may sign in (`id`,
+  `idp_user_id` and the allowlist's `sub` do, and stay ungranted).
+  `wire.UserPatch` has no such member, so `PATCH /me` refuses it.
 - `gray_app`'s `INSERT` grants are per column too, so a new column a request
   may set needs its own `GRANT INSERT (column)`. `id`, `created_at`,
   `updated_at` and `deleted_at` are never granted, so a server bug can

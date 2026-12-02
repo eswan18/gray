@@ -4,8 +4,12 @@ import "github.com/google/uuid"
 
 // User is the signed-in user's own settings: GET /me.
 type User struct {
-	ID          uuid.UUID `json:"id"`
-	DisplayName *string   `json:"display_name"`
+	ID uuid.UUID `json:"id"`
+	// Username is the identity service's username for the signed-in
+	// account, as sign-in last stored it, and "" when it is unknown. It is
+	// identity's, not a setting: UserPatch has no such member.
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name"`
 	// Timezone is an IANA name, such as Europe/Paris or UTC.
 	Timezone          string    `json:"timezone"`
 	PersonalProjectID uuid.UUID `json:"personal_project_id"`

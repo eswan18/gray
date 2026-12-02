@@ -196,6 +196,100 @@ func TestDisplayNameIsCutToWhatMeAccepts(t *testing.T) {
 	}
 }
 
+// usernameToken is a bearer token for sub whose username claim is name.
+func (e *testEnv) usernameToken(sub, name string) string {
+	return e.idp.Token(idptest.TokenOptions{Sub: sub, Aud: []string{idptest.DefaultResource}, Scope: "gray:read",
+		Claims: map[string]any{"username": name}})
+}
+
+// Sign-in stores identity's username, the access token's username claim,
+// as the user's first request creates the user, without asking identity
+// for anything more.
+func TestSignInStoresTheUsername(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, "alice_1"))).caller)
+	u, found := e.userRow(sub)
+	require.True(t, found)
+	require.NotNil(t, u.username)
+	assert.Equal(t, "alice_1", *u.username)
+	assert.Zero(t, e.idp.UserinfoCalls())
+}
+
+// When identity's username changes, the first lookup of the user after
+// the cache's minute, from a bearer token or a session, stores the new
+// one; a lookup whose username has not changed writes nothing.
+func TestALaterSignInUpdatesTheUsername(t *testing.T) {
+	e := newEnv(t)
+	sub := idptest.NewSub()
+	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, "alice"))).caller)
+	first, _ := e.userRow(sub)
+	require.NotNil(t, first.username)
+
+	// Within the minute the database is not asked.
+	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, "alice_2"))).caller)
+	u, _ := e.userRow(sub)
+	assert.Equal(t, "alice", *u.username)
+
+	// The same name again: no write.
+	e.clock.Advance(userCacheTTL)
+	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, "alice"))).caller)
+	u, _ = e.userRow(sub)
+	assert.Equal(t, first, u, "nothing written, updated_at included")
+
+	// A new name, from a browser session.
+	e.clock.Advance(userCacheTTL)
+	session := e.idp.Token(idptest.TokenOptions{Sub: sub, Username: "alice_renamed"})
+	require.NotNil(t, e.serve(sessionRequest(http.MethodGet, e.tokenCookie(session))).caller)
+	u, _ = e.userRow(sub)
+	require.NotNil(t, u.username)
+	assert.Equal(t, "alice_renamed", *u.username)
+	assert.Equal(t, first.displayName, u.displayName, "the display name is the user's, set once")
+}
+
+// A username sign-in cannot store as it is, because it is longer than 100
+// characters, holds a control, format or other unprintable character, or
+// is empty or blank, is not stored, changed or cut: the user's username is
+// then unknown (NULL), even if an earlier one was stored. One of exactly
+// 100 characters, of any width, is stored as it is.
+func TestAnUnusableUsernameIsNotStored(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{
+		strings.Repeat("a", 101),
+		strings.Repeat("é", 101),
+		"al\x00ice",
+		"al\nice",
+		"al\u007fice",
+		"al‮ice", // right-to-left override, a format character
+		"al​ice", // zero-width space, a format character
+		"al ice", // line separator
+		"",
+		"   ",
+	} {
+		sub := idptest.NewSub()
+		require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, "alice"))).caller)
+		e.clock.Advance(userCacheTTL)
+		require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, name))).caller, "%q", name)
+		u, _ := e.userRow(sub)
+		assert.Nil(t, u.username, "%q", name)
+	}
+	for _, name := range []string{strings.Repeat("a", 100), strings.Repeat("😀", 100), "Zoë O'Brien-Smith"} {
+		sub := idptest.NewSub()
+		require.NotNil(t, e.serve(bearerRequest(http.MethodGet, e.usernameToken(sub, name))).caller)
+		u, _ := e.userRow(sub)
+		require.NotNil(t, u.username, "%q", name)
+		assert.Equal(t, name, *u.username)
+	}
+
+	// No username claim at all: unknown.
+	sub := idptest.NewSub()
+	token := e.idp.Token(idptest.TokenOptions{Sub: sub, Aud: []string{idptest.DefaultResource}, Scope: "gray:read",
+		Omit: []string{"username"}})
+	require.NotNil(t, e.serve(bearerRequest(http.MethodGet, token)).caller)
+	u, _ := e.userRow(sub)
+	assert.Nil(t, u.username)
+}
+
 func TestTimezoneShape(t *testing.T) {
 	for zone, ok := range map[string]bool{
 		"UTC": true, "America/Chicago": true, "America/Argentina/Buenos_Aires": true,

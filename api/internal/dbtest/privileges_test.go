@@ -61,9 +61,11 @@ func TestAppRoleCannotWriteMemberships(t *testing.T) {
 // UPDATE. Never among them: id, created_at, updated_at (the trigger sets it),
 // created_by, author_id, actor_id, idp_user_id, personal_project_id,
 // filters.user_id, and the children's task_id, label_id and project_id.
+// users.username is identity's username, which only sign-in writes, on the
+// signed-in user's own row (migration 0010).
 var appUpdatableColumns = map[string][]string{
 	"users": {"display_name", "timezone", "new_task_repeat_mode",
-		"new_task_overdue_mode", "deleted_at"},
+		"new_task_overdue_mode", "deleted_at", "username"},
 	"projects":        {"name", "deleted_at"},
 	"project_members": nil,
 	"tasks": {"project_id", "title", "description", "priority", "due_date", "due_time",
@@ -150,6 +152,7 @@ func TestAppRoleCannotRewriteIdentityColumns(t *testing.T) {
 		{"users", "idp_user_id", "victim|" + uuid.NewString(), false},
 		{"users", "personal_project_id", b.project, false},
 		{"users", "display_name", "Renamed", true},
+		{"users", "username", "renamed", true},
 		{"users", "timezone", "Europe/Paris", true},
 		{"users", "new_task_repeat_mode", "after_today", true},
 		{"users", "new_task_overdue_mode", "expire", true},

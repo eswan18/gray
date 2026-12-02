@@ -220,6 +220,7 @@ export interface TaskPatch {
 
 export interface User {
   id: UUID;
+  username: string;
   display_name: string | null;
   timezone: string;
   personal_project_id: UUID;

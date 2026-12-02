@@ -211,6 +211,11 @@ section 7 of the server design.
   `HH:MM`, timestamps RFC 3339 in UTC; every member is present, `null` for
   no value, and lists are `[]`, never `null`. Lists take `limit` (default
   200, at most 1000), `offset`, `sort` and `order`.
+- **Me.** `GET /api/v1/me` answers the caller's settings and `username`,
+  the identity service's username for the account, which sign-in stores
+  from identity's token (`""` when unknown). `PATCH /api/v1/me` changes
+  the settings; the username is identity's, and a body naming it is
+  refused.
 - **Tasks** are named in paths by a reference: the full UUID, or a prefix of
   at least 4 hex digits such as the task's `short_id`.
 - **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over

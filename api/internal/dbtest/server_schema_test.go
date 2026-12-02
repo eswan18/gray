@@ -658,6 +658,74 @@ func insertSQL(name string, values cols) (string, []any) {
 		strings.Join(names, ", "), strings.Join(params, ", ")), args
 }
 
+// users.username (migration 0010) is identity's username, which sign-in
+// writes as gray_app on the signed-in user's own row. It is 1 to 100
+// characters or NULL; a user can neither read nor write another's; and no
+// SECURITY DEFINER function, nor anything gray_filter can read, has it.
+func TestUsernameColumn(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	a, b := newAccount(t, db), newAccount(t, db)
+	const set = `UPDATE gray.users SET username = $2 WHERE id = $1`
+
+	for _, ch := range widths {
+		n, err := execAs(t, db, a.user, set, a.user, strings.Repeat(ch, 100))
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, n)
+		_, err = execAs(t, db, a.user, set, a.user, strings.Repeat(ch, 101))
+		requirePgError(t, err, checkViolation, "users_username_length")
+	}
+	_, err := execAs(t, db, a.user, set, a.user, "")
+	requirePgError(t, err, checkViolation, "users_username_length")
+	n, err := execAs(t, db, a.user, set, a.user, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n)
+
+	// Another user's row: not found, to read or to write.
+	require.NoError(t, db.AsUser(t, a.user, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, set, a.user, "alice")
+		return err
+	}))
+	n, err = execAs(t, db, b.user, set, a.user, "mallory")
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	require.NoError(t, db.AsUser(t, b.user, func(tx pgx.Tx) error {
+		var names []string
+		rows, err := tx.Query(ctx, `SELECT coalesce(username, '') FROM gray.users`)
+		if err != nil {
+			return err
+		}
+		names, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		assert.NotContains(t, names, "alice")
+		return err
+	}))
+	var stored string
+	require.NoError(t, db.Owner.QueryRow(ctx, `SELECT username FROM gray.users WHERE id = $1`, a.user).Scan(&stored))
+	assert.Equal(t, "alice", stored)
+
+	// ensure_user keeps its signature, so the definer allowlist is
+	// unchanged; neither view has the column.
+	var columns []string
+	rows, err := db.Owner.Query(ctx, `
+		SELECT n.nspname || '.' || c.relname
+		FROM pg_attribute a
+		JOIN pg_class c ON c.oid = a.attrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE a.attname = 'username' AND NOT a.attisdropped AND n.nspname IN ('api', 'gray')`)
+	require.NoError(t, err)
+	columns, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gray.users"}, columns)
+	var signatures []string
+	rows, err = db.Owner.Query(ctx, `
+		SELECT pg_catalog.oidvectortypes(p.proargtypes) FROM pg_proc p
+		WHERE p.pronamespace = 'gray'::regnamespace AND p.proname = 'ensure_user'`)
+	require.NoError(t, err)
+	signatures, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"text, text, text"}, signatures)
+}
+
 // The safety check the server runs at start-up passes on the migrated
 // database.
 func TestSafetyCheckStillPasses(t *testing.T) {

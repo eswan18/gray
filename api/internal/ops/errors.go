@@ -120,6 +120,9 @@ var checkFields = map[string]fieldError{
 	"users_timezone_check":              {"timezone", "not a recognised timezone"},
 	"users_new_task_repeat_mode_check":  {"new_task_repeat_mode", "new_task_repeat_mode must be schedule, after_today or from_completion"},
 	"users_new_task_overdue_mode_check": {"new_task_overdue_mode", "new_task_overdue_mode must be stay, bump_today, bump_next or expire"},
+	// No operation writes the username, which only sign-in stores, after
+	// its own check (migration 0010); listed so that every CHECK is.
+	"users_username_length": {"username", "username must be 1 to 100 characters"},
 
 	// A label not in the task's project, or one the caller cannot see,
 	// which the trigger cannot tell apart.

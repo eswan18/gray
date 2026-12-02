@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,9 @@ const (
 	// claim, in characters: the most PATCH /api/v1/me accepts (internal/ops),
 	// so that a name sign-in stored can be sent back unchanged.
 	maxDisplayName = 100
+	// maxUsername is the longest username claim stored as the username, in
+	// characters: users_username_length's bound (migration 0010).
+	maxUsername = 100
 
 	// userCacheTTL is how long a sub's Gray user id is remembered. The
 	// mapping never changes once made, so the bound is only there to keep
@@ -58,7 +62,8 @@ const (
 // user; neither changes a returning one. A zone of the wrong shape is not
 // sent; UTC is. If the database refuses the zone (SQLSTATE 22023, as for
 // EST or EST5EDT, which are not Area/Location names), it tries once more
-// with UTC.
+// with UTC. Then, as that user, it brings the user's stored username up to
+// date with the claim (ensureUser).
 //
 // Any other error is the database's, and the request must fail with 500:
 // it is never treated as signed out.
@@ -186,19 +191,65 @@ func (l *lookups) turn(ctx context.Context, wait time.Duration) (release func(),
 	}
 }
 
+// setUsernameSQL stores $1 as the current user's username, or NULL for
+// none, only when it differs from what is stored, so that a returning user
+// whose username has not changed costs no write. gray_app may update the
+// column, and the users_update policy limits it to the current user's own
+// row (migration 0010).
+const setUsernameSQL = `UPDATE gray.users SET username = $1::text
+WHERE id = gray.current_user_id() AND deleted_at IS NULL AND username IS DISTINCT FROM $1::text`
+
+// ensureUser finds or creates the Gray user for sub with gray.ensure_user,
+// and then, in a transaction of that user's, stores the username claim as
+// the user's username (usableUsername), or NULL when it is not one the
+// server stores. username is the claim from a token that auth has
+// validated, so it is identity's, never the client's.
 func (a *Auth) ensureUser(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error) {
-	var name *string
+	var display *string
 	if n := cleanDisplayName(username); n != "" {
-		name = &n
+		display = &n
 	}
 	var id uuid.UUID
 	err := a.pool.WithNobody(ctx, func(tx pgx.Tx) error {
 		// The canonical form of sub is stored, so that the row is found by
 		// the id, as the allowlist compares it, however identity spells it.
 		return tx.QueryRow(ctx, `SELECT gray.ensure_user($1::text, $2::text, $3::text)`,
-			sub.String(), name, timezone).Scan(&id)
+			sub.String(), display, timezone).Scan(&id)
 	})
-	return id, err
+	if err != nil {
+		return uuid.Nil, err
+	}
+	var name *string
+	if usableUsername(username) {
+		name = &username
+	}
+	err = a.pool.WithUser(ctx, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, setUsernameSQL, name)
+		return err
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("store the username: %w", err)
+	}
+	return id, nil
+}
+
+// usableUsername reports whether the username claim s is stored as it is:
+// valid UTF-8, not blank, at most maxUsername characters, and every
+// character printable (a letter, mark, number, punctuation, symbol or the
+// ASCII space), so no control or format character, such as NUL, a newline
+// or a right-to-left override. Anything else is stored as unknown rather
+// than cut or cleaned: a username is an identifier, and a changed one could
+// be another person's.
+func usableUsername(s string) bool {
+	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > maxUsername {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // timezoneShapeOK is a cheap first look at a client's zone before the

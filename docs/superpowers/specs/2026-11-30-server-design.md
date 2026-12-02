@@ -314,6 +314,27 @@ but Gray's first use is the CLI)*.
 
 - `display_name` is the token's `username` claim, cleaned and cut to 100
   characters, the most `PATCH /me` accepts.
+- `username` (migration 0010) is identity's username, which `GET /me`
+  answers ("" when unknown). Every lookup that misses the cache, after
+  `ensure_user`, stores the token's `username` claim in a transaction of
+  the user's own (`UPDATE gray.users SET username = ... WHERE id =
+  gray.current_user_id()`, writing only when it differs), so a user who
+  signs in with a changed username has it stored. The claim is in every
+  access token identity issues, signed, and read from identity's records
+  at every code exchange and refresh, so no call to identity is needed. A
+  claim that is longer than 100 characters, blank, or holds a character
+  that is not printable (a control or format character, such as a newline
+  or a right-to-left override) is not stored, changed or cut: the
+  username becomes unknown (NULL), since a cut or cleaned identifier could
+  be someone else's. `gray_app` holds `UPDATE (username)`, and
+  `gray.ensure_user` is unchanged, so the `SECURITY DEFINER` allowlist is
+  too; the grant is safe because a username decides nothing (rows belong
+  to users by id, sign-in finds a user by `idp_user_id`, the allowlist
+  compares `sub`) and the policy confines the write to the user's own row.
+  It is not a setting: `PATCH /me` refuses it as an unknown member. It
+  is not reachable from a filter (`api.tasks` is unchanged). *Known
+  limitation:* while an access token issued before a rename is still valid
+  (an hour at most), a lookup made with it stores the old username again.
 - The mapping is cached for 60 seconds. A miss is looked up once for all
   the requests that ask at the same moment, and at most 2 lookups run at
   once (section 5.3).
@@ -1079,7 +1100,9 @@ saving it.
 Each is a new migration with the same standing rules as project 1 (RLS
 enabled and forced, policies, column-level grants, isolation tests, the
 safety check still passing). Items 1 to 12 are migration
-`0006_server_schema`, and item 13 is `0007_completed_at_check`.
+`0006_server_schema`, item 13 is `0007_completed_at_check`, items 14 and
+15 are `0008_field_limits`, item 16 is `0009_task_neighbour_index` and
+item 17 is `0010_user_username`.
 
 1. **`gray.filters`:** `user_id`, `name`, `where_clause`, `position`; unique
    live name per user; visible and writable only by its owner.
@@ -1126,6 +1149,30 @@ safety check still passing). Items 1 to 12 are migration
     `gray.tasks`, the bound the server already applies to a task created
     completed, so that a row written by other means cannot carry a
     timestamp centuries away.
+14. **Field limits in the database** (found while building): `CHECK`s
+    that a task's title is at most 500 characters and its description at
+    most 20,000 (`tasks_title_length`, `tasks_description_length`), and a
+    project's and a label's name at most 100 (`projects_name_length`,
+    `labels_name_length`), counted as `char_length`. The filter's cost
+    bound rests on these sizes (section 9.2), so no write path may exceed
+    them.
+15. **At most 50 live labels on a task**, which a `CHECK` cannot count:
+    the trigger `check_task_label_count` on `task_labels`, raising 23514
+    as `task_labels_max_per_task` when a row becomes a live link of a task
+    that has 50. It first locks the task's row `FOR NO KEY UPDATE`, so two
+    writers adding links at once count each other's; that is exact at
+    `READ COMMITTED`, the level of every server transaction, and only
+    there (at `REPEATABLE READ` the count reads an older snapshot). It
+    runs as the writer, under row-level security, and is not `SECURITY
+    DEFINER`; like the other trigger functions it holds no `EXECUTE`
+    grant, which Postgres does not check when a trigger fires.
+    `TestFieldLimitsAgree` (`internal/dbtest`) holds items 14 and 15, the
+    Go limits and the cost model's sizes to one another.
+16. **An index on `tasks (project_id, id)`**, replacing the one on
+    `project_id`, for short ids and task references (section 9.2).
+17. **`users.username`**, identity's username (section 6.1): nullable,
+    1 to 100 characters (`users_username_length`), and `UPDATE` granted to
+    `gray_app` on that column only.
 
 ## 11. Configuration
 
@@ -1378,3 +1425,10 @@ why, so that the deviations can be reviewed in one place.
   members optional. The server reads absent and null alike, as before.
   Why: the command-line client builds its requests from these types, and
   should send only what it sets.
+- **2026-12-01, the username (6.1, 7.2, 10).** `GET /me`'s `User` gains
+  `username`, identity's username, stored at sign-in from the access
+  token's claim in `users.username` (migration 0010) through a column
+  grant, with no change to `gray.ensure_user`. Why: the command-line
+  client's `whoami` and sign-in show the identity username, where the
+  display name is the user's to change. A claim the server would have to
+  cut or clean is stored as unknown instead.

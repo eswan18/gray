@@ -13,9 +13,10 @@ import (
 // row they mean. A soft-deleted user is not found.
 
 // today is the current date in the user's time zone, the same expression
-// gray.tasks_computed uses, so Go and the views never disagree about it.
-const userColumns = `id, display_name, timezone, personal_project_id, new_task_repeat_mode, new_task_overdue_mode,
-    (now() AT TIME ZONE timezone)::date AS today`
+// gray.tasks_computed uses, so Go and the views never disagree about it. A
+// username that is unknown (NULL) is "".
+const userColumns = `id, coalesce(username, '') AS username, display_name, timezone, personal_project_id,
+    new_task_repeat_mode, new_task_overdue_mode, (now() AT TIME ZONE timezone)::date AS today`
 
 const getMeSQL = `SELECT ` + userColumns + `
 FROM gray.users
@@ -43,7 +44,7 @@ const (
 )
 
 func scanUser(row pgx.Row, u *wire.User) error {
-	return row.Scan(&u.ID, &u.DisplayName, &u.Timezone, &u.PersonalProjectID,
+	return row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Timezone, &u.PersonalProjectID,
 		&u.NewTaskRepeatMode, &u.NewTaskOverdueMode, &u.Today)
 }
 
