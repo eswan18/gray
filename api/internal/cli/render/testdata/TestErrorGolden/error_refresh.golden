@@ -1,0 +1,1 @@
+error: could not renew the sign-in: the identity service answered 400 invalid_request: bad�[2J request. The identity service may have acted on it; gray kept this machine's sign-in, and if it was spent, the next gray command will say so and ask you to run gray login

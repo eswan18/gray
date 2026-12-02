@@ -181,7 +181,8 @@ func TestInterruptedWriteIsReported(t *testing.T) {
 		r := e.runWith(ctx, []func(*app) *cobra.Command{call}, "call")
 		assert.Equal(t, ExitFailure, r.code)
 		if create {
-			assert.Equal(t, "error: interrupted before "+srv.URL+" answered\n"+msgOutcomeUnknown+"\n", r.stderr)
+			assert.Equal(t, "error: interrupted before "+srv.URL+" answered; the change may or may not have been made.\n"+
+				"Check whether it was made before you try again.\n", r.stderr)
 		} else {
 			assert.Equal(t, "interrupted\n", r.stderr)
 		}

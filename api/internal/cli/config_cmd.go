@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/render"
 )
 
 // newConfigCmd builds `gray config`, which reads and writes config.toml in
@@ -101,7 +102,9 @@ func (a *app) configGet(_ *cobra.Command, args []string) error {
 	for _, e := range entries {
 		line := e.key + " = " + strconv.Quote(e.value)
 		if len(args) == 1 {
-			line = e.value
+			// The bare value, for scripts; config.toml is text from the
+			// disk, so it is cleaned like the server's.
+			line = render.Clean(e.value)
 		}
 		if _, err := fmt.Fprintln(a.env.Stdout, line); err != nil {
 			return fmt.Errorf("writing: %w", err)

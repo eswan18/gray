@@ -7,8 +7,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 )
 
 // ErrNoTokenSource is the error of a request that needs a signed-in client,
@@ -24,13 +25,12 @@ var ErrOutcomeUnknown = errors.New("client: the request may or may not have been
 // APIError is the server's answer in its error envelope,
 // {"error":{"code","message","fields"?}}.
 //
-// Message, Code and RequestID are cleaned: control characters, Unicode's
-// bidirectional controls and invalid UTF-8 become U+FFFD, and tab, carriage
-// return and newline a space, so each is one line that cannot move the
-// cursor or forge another line. A field's name is cleaned likewise. A
-// field's message keeps its newlines, since the candidates of an ambiguous
-// task reference come one to a line, but each of its lines is cleaned the
-// same way. Any token the request carried is replaced with [redacted]
+// Message, Code and RequestID are cleaned (termtext.Clean): each is one
+// line that cannot run an escape sequence, move the cursor, reorder or hide
+// text, or forge another line. A field's name is cleaned likewise. A
+// field's message keeps its line breaks, as newlines, since the candidates
+// of an ambiguous task reference come one to a line, but each of its lines
+// is cleaned the same way. Any token the request carried is replaced with [redacted]
 // wherever the server's text repeats it.
 type APIError struct {
 	Status         int
@@ -184,7 +184,7 @@ func (e *TransportError) Error() string {
 	case errors.Is(e.Err, context.Canceled):
 		return fmt.Sprintf("interrupted before %s answered", server)
 	}
-	return fmt.Sprintf("no answer from %s: %s", server, clean(e.Err.Error()))
+	return fmt.Sprintf("no answer from %s: %s", server, termtext.Clean(e.Err.Error()))
 }
 
 func (e *TransportError) Unwrap() error { return e.Err }
@@ -207,49 +207,6 @@ func (e *causeError) As(target any) bool   { return errors.As(e.err, target) }
 // Is makes errors.Is(err, ErrOutcomeUnknown) true when MayHaveApplied is.
 func (e *TransportError) Is(target error) bool {
 	return target == ErrOutcomeUnknown && e.MayHaveApplied
-}
-
-// clean makes s one line that is safe to print on a terminal: control
-// characters (C0, DEL, C1), Unicode's bidirectional controls and invalid
-// UTF-8 become U+FFFD; tab, carriage return and newline become a space.
-func clean(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		switch {
-		case r == '\t' || r == '\r' || r == '\n':
-			b.WriteByte(' ')
-		case r == utf8.RuneError && size <= 1, unicode.IsControl(r), isBidiControl(r):
-			b.WriteRune(utf8.RuneError)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// cleanLines is clean for each line of s, keeping the newlines between them.
-func cleanLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = clean(l)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// isBidiControl reports whether r is one of Unicode's bidirectional
-// formatting characters, which can make text show in another order than it
-// is read.
-func isBidiControl(r rune) bool {
-	switch {
-	case r == 0x061C, r == 0x200E, r == 0x200F:
-		return true
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return false
 }
 
 // redacted is what a token is replaced with in the server's text.
@@ -333,17 +290,13 @@ const (
 	cutMarker     = "… [cut]"
 )
 
-// cut keeps at most maxServerText bytes of s, ending between characters,
-// and marks a string it shortened.
+// cut keeps at most maxServerText bytes of s, which is clean, ending
+// between grapheme clusters, and marks a string it shortened.
 func cut(s string) string {
 	if len(s) <= maxServerText {
 		return s
 	}
-	i := maxServerText
-	for i > 0 && !utf8.RuneStart(s[i]) {
-		i--
-	}
-	return s[:i] + cutMarker
+	return termtext.CutBytes(s, maxServerText) + cutMarker
 }
 
 // serverText is s, from the server, as an error may hold it: redacted,
@@ -351,12 +304,13 @@ func cut(s string) string {
 // maxServerText, so that redaction never reads megabytes; a token across
 // that cut keeps no more than its part before it, which is redacted.
 func serverText(s string, tokens []string) string {
-	return cut(clean(redact(precut(s), tokens)))
+	return cut(termtext.Clean(redact(precut(s), tokens)))
 }
 
-// serverLines is serverText keeping s's newlines, each line cleaned.
+// serverLines is serverText keeping s's line breaks, as newlines, each
+// line cleaned.
 func serverLines(s string, tokens []string) string {
-	return cut(cleanLines(redact(precut(s), tokens)))
+	return cut(strings.Join(termtext.Lines(redact(precut(s), tokens)), "\n"))
 }
 
 func precut(s string) string {
@@ -371,9 +325,9 @@ const maxRequestID = 128
 
 // requestID is the answer's X-Request-Id, redacted, cleaned and cut short.
 func requestID(h http.Header, tokens []string) string {
-	id := clean(redact(precut(h.Get("X-Request-Id")), tokens))
+	id := termtext.Clean(redact(precut(h.Get("X-Request-Id")), tokens))
 	if utf8.RuneCountInString(id) > maxRequestID {
-		id = string([]rune(id)[:maxRequestID])
+		id = termtext.CutRunes(id, maxRequestID)
 	}
 	return id
 }

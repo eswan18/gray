@@ -4,18 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"text/tabwriter"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/store"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -169,13 +167,13 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	name := whoName(me.Value)
 	if last, ok, err := st.LastAccount(); err == nil && ok && last.ID != me.Value.ID.String() {
 		a.notice(fmt.Sprintf("This is a different account from the one last signed in here (%s → %s).",
-			cleanLine(last.Name, maxShown), name))
+			termtext.CleanCut(last.Name, maxShown), name))
 	}
 	if err := st.SaveAccount(store.Account{ID: me.Value.ID.String(), Name: name}); err != nil {
 		a.notice("note: could not record which account signed in: " + err.Error())
 	}
 	if a.prefs.JSON {
-		return writeRaw(a.env.Stdout, me.Raw)
+		return render.JSON(a.env.Stdout, me.Raw)
 	}
 	where := "The sign-in is stored in the keychain."
 	if k, _, err := st.Kind(); err == nil && k == store.KindFile {
@@ -242,17 +240,17 @@ func (a *app) whoami(ctx context.Context) error {
 		return err
 	}
 	if a.prefs.JSON {
-		return writeRaw(a.env.Stdout, me.Raw)
+		return render.JSON(a.env.Stdout, me.Raw)
 	}
 	server, err := a.server()
 	if err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(a.env.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Server\t%s\n", server)
-	fmt.Fprintf(tw, "User\t%s\n", whoName(me.Value))
-	fmt.Fprintf(tw, "Timezone\t%s\n", cleanLine(me.Value.Timezone, maxShown))
-	return tw.Flush()
+	return render.KeyValues(a.env.Stdout, [][2]string{
+		{"Server", server.String()},
+		{"User", whoName(me.Value)},
+		{"Timezone", termtext.CleanCut(me.Value.Timezone, maxShown)},
+	}, a.renderOptions(&me.Value))
 }
 
 // whoName is the name gray shows for the signed-in account: its username
@@ -260,72 +258,17 @@ func (a *app) whoami(ctx context.Context) error {
 // before the server returned usernames), else "(no username)". It is the
 // server's text, cleaned for the terminal.
 func whoName(u wire.User) string {
-	if name := cleanLine(u.Username, maxShown); strings.TrimSpace(name) != "" {
+	if name := termtext.CleanCut(u.Username, maxShown); strings.TrimSpace(name) != "" {
 		return name
 	}
 	if u.DisplayName != nil {
-		if name := cleanLine(*u.DisplayName, maxShown); strings.TrimSpace(name) != "" {
+		if name := termtext.CleanCut(*u.DisplayName, maxShown); strings.TrimSpace(name) != "" {
 			return name
 		}
 	}
 	return "(no username)"
 }
 
-// writeRaw writes a body the server sent exactly, ending with one newline:
-// --json output is never altered.
-func writeRaw(w io.Writer, raw []byte) error {
-	if len(raw) == 0 || raw[len(raw)-1] != '\n' {
-		raw = append(raw[:len(raw):len(raw)], '\n')
-	}
-	if _, err := w.Write(raw); err != nil {
-		return fmt.Errorf("writing: %w", err)
-	}
-	return nil
-}
-
-// maxShown bounds one value of the server's that gray shows on a line.
+// maxShown bounds one value of the server's that gray shows on a line, in
+// columns.
 const maxShown = 200
-
-// cleanLine makes text from the server or identity one line that is safe
-// on a terminal, of at most max runes (Global Constraints): control
-// characters (C0, DEL, C1), Unicode's bidirectional controls and invalid
-// UTF-8 become U+FFFD; tab, carriage return and newline become a space;
-// text cut short ends in "…". Task 6's render.Clean takes its place.
-func cleanLine(s string, max int) string {
-	keep := max
-	if utf8.RuneCountInString(s) > max {
-		keep = max - 1
-	}
-	var b strings.Builder
-	n := 0
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		if n == keep {
-			b.WriteRune('…')
-			break
-		}
-		n++
-		switch {
-		case r == '\t' || r == '\r' || r == '\n':
-			b.WriteByte(' ')
-		case r == utf8.RuneError && size <= 1, unicode.IsControl(r), isBidiControl(r):
-			b.WriteRune(utf8.RuneError)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// isBidiControl reports whether r is one of Unicode's bidirectional
-// formatting characters.
-func isBidiControl(r rune) bool {
-	switch {
-	case r == 0x061C, r == 0x200E, r == 0x200F:
-		return true
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return false
-}

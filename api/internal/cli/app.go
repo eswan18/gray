@@ -24,8 +24,10 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/store"
+	"github.com/eswan18/gray/api/wire"
 )
 
 // Env is everything gray takes from the process and the operating system.
@@ -184,10 +186,7 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 		fmt.Fprintln(env.Stderr, "interrupted")
 		return ExitFailure
 	}
-	fmt.Fprintf(env.Stderr, "error: %v\n", err)
-	if unknown {
-		fmt.Fprintln(env.Stderr, msgOutcomeUnknown)
-	}
+	render.Error(env.Stderr, err, a.fields, render.Options{})
 	code := ExitStatus(err)
 	if code == ExitUsage {
 		path := root.CommandPath()
@@ -198,11 +197,6 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 	}
 	return code
 }
-
-// msgOutcomeUnknown follows an error after which a change may or may not
-// have been made. Task 6's render.Error replaces it with one naming how to
-// check.
-const msgOutcomeUnknown = "The change may or may not have been made; check before trying again."
 
 // withDefaults fills what a caller left nil with something that touches
 // nothing of the real process.
@@ -280,6 +274,10 @@ type app struct {
 	prefs prefs.Prefs // resolved before any command runs
 	log   *slog.Logger
 	flags globalFlags
+	// fields are the running command's flags and arguments that a server's
+	// field errors are shown against (render.Error); a command sets them
+	// before it sends a request. nil shows the server's own names.
+	fields render.FieldNames
 }
 
 // globalFlags are the persistent flags' values.
@@ -326,14 +324,33 @@ func (a *app) noConfigDir() error {
 	return fmt.Errorf("no configuration directory is set; set %s to choose one", prefs.EnvConfigDir)
 }
 
-// writeJSON writes v as one line of JSON.
+// writeJSON writes v as one line of JSON, through render.JSON like every
+// JSON gray prints.
 func writeJSON(w io.Writer, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("encoding JSON: %w", err)
 	}
-	if _, err := w.Write(append(data, '\n')); err != nil {
-		return fmt.Errorf("writing: %w", err)
+	return render.JSON(w, data)
+}
+
+// renderOptions are how a command renders its result on stdout, for the
+// account me (nil when the command did not ask GET /me): colour as
+// render.UseColor decides for stdout (never with --json), stdout's width,
+// the account's today, and its time zone for timestamps, or nil (UTC,
+// labelled) when this machine cannot load that zone.
+func (a *app) renderOptions(me *wire.User) render.Options {
+	noColor, _ := a.env.LookupEnv("NO_COLOR")
+	term, _ := a.env.LookupEnv("TERM")
+	o := render.Options{
+		Color: !a.prefs.JSON && render.UseColor(a.prefs.Color, a.prefs.ColorFromFlag, a.env.StdoutTerminal, noColor, term),
+		Width: a.env.Width,
 	}
-	return nil
+	if me != nil {
+		o.Today = me.Today
+		if loc, err := time.LoadLocation(me.Timezone); err == nil && me.Timezone != "" {
+			o.Location = loc
+		}
+	}
+	return o
 }

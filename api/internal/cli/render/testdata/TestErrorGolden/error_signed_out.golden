@@ -1,0 +1,2 @@
+error: your sign-in has ended; run "gray login"
+The identity service ended it (it was revoked, it expired, or it was used elsewhere), and this machine's copy was removed.

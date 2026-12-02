@@ -2,8 +2,8 @@ package signin
 
 import (
 	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 )
 
 // Text from outside gray (identity's error descriptions, a stored record's
@@ -14,48 +14,9 @@ import (
 // maxIdentityText is how much of identity's own wording an error keeps.
 const maxIdentityText = 200
 
-// cleanText makes s one line that is safe on a terminal, at most max runes:
-// control characters (C0, DEL, C1), Unicode's bidirectional controls and
-// invalid UTF-8 become U+FFFD; tab, carriage return and newline become a
-// space. Text cut short ends in "…", within the max.
-func cleanText(s string, max int) string {
-	keep := max
-	if utf8.RuneCountInString(s) > max {
-		keep = max - 1
-	}
-	var b strings.Builder
-	n := 0
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		if n == keep {
-			b.WriteRune('…')
-			break
-		}
-		n++
-		switch {
-		case r == '\t' || r == '\r' || r == '\n':
-			b.WriteByte(' ')
-		case r == utf8.RuneError && size <= 1, unicode.IsControl(r), isBidiControl(r):
-			b.WriteRune(utf8.RuneError)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// isBidiControl reports whether r is one of Unicode's bidirectional
-// formatting characters.
-func isBidiControl(r rune) bool {
-	switch {
-	case r == 0x061C, r == 0x200E, r == 0x200F:
-		return true
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return false
-}
+// cleanText makes s one line that is safe on a terminal, of at most max
+// columns (termtext.CleanCut): text cut short ends in "…", within the max.
+func cleanText(s string, max int) string { return termtext.CleanCut(s, max) }
 
 // redacted replaces a secret in text gray shows.
 const redacted = "[redacted]"

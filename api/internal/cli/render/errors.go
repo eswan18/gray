@@ -1,0 +1,197 @@
+package render
+
+import (
+	"errors"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
+)
+
+// maxErrorWidth bounds one line of an error, in columns: an error's text
+// can quote a keychain's or a file system's message of any length.
+const maxErrorWidth = 2000
+
+// FieldName is the flag or argument a command shows a server field's
+// errors against: Field is the server's name (due_date), Shown the
+// command's (--due).
+type FieldName struct{ Field, Shown string }
+
+// FieldNames are a command's fields, in the order the command lists them:
+// Error shows the fields of a server's error in this order, then any
+// others alphabetically.
+type FieldNames []FieldName
+
+// shown is the name f has in names, or its own name.
+func (names FieldNames) shown(f string) string {
+	for _, n := range names {
+		if n.Field == f {
+			return n.Shown
+		}
+	}
+	return f
+}
+
+// order is the server's fields in the order Error shows them.
+func (names FieldNames) order(fields map[string][]string) []string {
+	var out, rest []string
+	for _, n := range names {
+		if _, ok := fields[n.Field]; ok && !slices.Contains(out, n.Field) {
+			out = append(out, n.Field)
+		}
+	}
+	for f := range fields {
+		if !slices.Contains(out, f) {
+			rest = append(rest, f)
+		}
+	}
+	slices.Sort(rest)
+	return append(out, rest...)
+}
+
+// The sentences Error adds.
+const (
+	msgTookTooLong  = "The server took too long to answer"
+	msgMayHaveBeen  = "the change may or may not have been made"
+	msgCheckFirst   = "Check whether it was made before you try again."
+	msgBusyTwice    = "The server is busy with your other requests; try again in a moment."
+	msgRetried      = "(gray asked twice: the server was busy or slow the first time.)"
+	msgSignedOut    = `your sign-in has ended; run "gray login"`
+	msgSignedOutWhy = "The identity service ended it (it was revoked, it expired, or it was used elsewhere), " +
+		"and this machine's copy was removed."
+	msgNotSignedIn = `not signed in; run "gray login"`
+)
+
+// unknownError is an error after which a change may or may not have been
+// made, with what may or may not have happened and how to check.
+type unknownError struct {
+	err         error
+	what, check string
+}
+
+func (e *unknownError) Error() string { return e.err.Error() }
+func (e *unknownError) Unwrap() error { return e.err }
+
+// Unknown wraps err with what a command would say may or may not have
+// happened ("the task may or may not have been added") and the command
+// that checks ("gray ls"). When err's outcome is unknown
+// (client.ErrOutcomeUnknown), Error says both; otherwise they are not
+// shown, so a command may wrap every error of a request that is not
+// repeatable.
+func Unknown(err error, what, check string) error {
+	if err == nil {
+		return nil
+	}
+	return &unknownError{err: err, what: what, check: check}
+}
+
+// Error writes err for a person, on stderr: a first line "error: …" and,
+// below it, what the error type has more:
+//
+//   - a server's error (*client.APIError): its message, then each field's
+//     messages against the flag or argument fields names, in that order and
+//     then alphabetically, the lines of a message indented under its first;
+//     then the hint that this gray may be newer than the server, a request
+//     id for a server error (5xx), and a sentence when the answer came to a
+//     second try. BUSY on the second try says the server is busy with the
+//     person's other requests.
+//   - an error after which a change may or may not have been made
+//     (client.ErrOutcomeUnknown: a TIMEOUT, no answer, or an answer gray
+//     could not read, to a request that is not repeatable): what happened,
+//     that the change may or may not have been made (or what Unknown
+//     says), and how to check.
+//   - *client.ResponseError and *client.SignInUnavailableError: the request
+//     id, when there is one.
+//   - signin.SignedOutError and signin.ErrNotSignedIn: fixed wording.
+//
+// Anything else is "error: " and its message. Every line is cleaned, and
+// none is wider than 2,000 columns.
+func Error(w io.Writer, err error, fields FieldNames, o Options) {
+	if err == nil {
+		return
+	}
+	var lines []string
+	add := func(s string) { lines = append(lines, termtext.Truncate(s, maxErrorWidth)) }
+
+	var (
+		api  *client.APIError
+		resp *client.ResponseError
+		una  *client.SignInUnavailableError
+		unk  *unknownError
+	)
+	isAPI := errors.As(err, &api)
+	errors.As(err, &unk)
+	unknown := errors.Is(err, client.ErrOutcomeUnknown)
+
+	// The error itself, without a command's Unknown around it.
+	inner := err
+	if unk != nil && err == error(unk) {
+		inner = unk.err
+	}
+	var signedOut *signin.SignedOutError
+	isSignedOut := errors.As(inner, &signedOut) && inner == error(signedOut)
+	headline := termtext.Clean(err.Error())
+	switch {
+	case isAPI && inner == error(api) && api.Code == client.CodeBusy && api.Retried:
+		headline = msgBusyTwice
+	case isAPI && inner == error(api) && api.MayHaveApplied:
+		headline = msgTookTooLong
+	case inner == signin.ErrNotSignedIn:
+		headline = msgNotSignedIn
+	case isSignedOut:
+		headline = msgSignedOut
+	}
+	if unknown {
+		what := msgMayHaveBeen
+		if unk != nil && termtext.Visible(unk.what) {
+			what = termtext.Clean(unk.what)
+		}
+		headline = strings.TrimSuffix(headline, ".") + "; " + what + "."
+	}
+	add("error: " + headline)
+
+	if isSignedOut {
+		add(msgSignedOutWhy)
+	}
+	if isAPI {
+		for _, f := range fields.order(api.Fields) {
+			label := "  " + termtext.Clean(fields.shown(f)) + ": "
+			indent := strings.Repeat(" ", termtext.Width(label))
+			for _, msg := range api.Fields[f] {
+				for i, line := range termtext.Lines(msg) {
+					if i == 0 {
+						add(strings.TrimRight(label+line, " "))
+					} else {
+						add(strings.TrimRight(indent+line, " "))
+					}
+				}
+			}
+		}
+		if hint := api.Hint(); hint != "" {
+			add(termtext.Clean(hint))
+		}
+		if api.Retried && api.Code != client.CodeBusy {
+			add(msgRetried)
+		}
+		if api.Status >= 500 && api.RequestID != "" {
+			add("Request id: " + termtext.Clean(api.RequestID))
+		}
+	}
+	if errors.As(err, &resp) && resp.RequestID != "" {
+		add("Request id: " + termtext.Clean(resp.RequestID))
+	}
+	if errors.As(err, &una) && una.RequestID != "" {
+		add("Request id: " + termtext.Clean(una.RequestID))
+	}
+	if unknown {
+		if unk != nil && termtext.Visible(unk.check) {
+			add("Check with: " + termtext.Clean(unk.check))
+		} else {
+			add(msgCheckFirst)
+		}
+	}
+	_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
+}

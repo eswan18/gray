@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 )
 
 // secretService is the bus name of the Secret Service, which GNOME Keyring,
@@ -100,18 +102,8 @@ func checkBusAddress(addr string) error {
 	return nil
 }
 
-// cleanTransport keeps a transport's name short and printable.
-func cleanTransport(s string) string {
-	if len(s) > 32 {
-		s = s[:32]
-	}
-	return strings.Map(func(r rune) rune {
-		if r < ' ' || r > '~' {
-			return '?'
-		}
-		return r
-	}, s)
-}
+// cleanTransport keeps a transport's name short and safe to print.
+func cleanTransport(s string) string { return termtext.CleanCut(s, 32) }
 
 // keychainFileAdvice is how a refusal of the Secret Service ends.
 const keychainFileAdvice = "; if the keychain cannot be used here, set GRAY_TOKEN_STORE=file to keep the sign-in in a file"

@@ -551,11 +551,12 @@ func TestServerTextIsCleaned(t *testing.T) {
 		assert.NotContains(t, s, "\r")
 		assert.NotContains(t, s, "\t")
 	}
-	assert.Equal(t, "\ufffd]0;pwned\ufffd \ufffdevil\ufffd2J  error: forged line", ae.Message)
+	// The CR LF before "error:" is one line break, so one space.
+	assert.Equal(t, "\ufffd]0;pwned\ufffd \ufffdevil\ufffd2J error: forged line", ae.Message)
 	// A field message keeps its lines, each clean: the candidates of an
 	// ambiguous reference are one to a line.
 	assert.Equal(t, []string{"that reference matches 2 tasks; use more of the id:\na3f9 Buy \ufffd[31mmilk\na3f8 " +
-		"\ufffd]0;pwned\ufffd \ufffdevil\ufffd2J \nerror: forged line"}, ae.Fields["task"])
+		"\ufffd]0;pwned\ufffd \ufffdevil\ufffd2J\nerror: forged line"}, ae.Fields["task"])
 	assert.Equal(t, []string{"x"}, ae.Fields["bad field"])
 	assert.Equal(t, "id-\ufffd"+strings.Repeat("x", 124), ae.RequestID, "cleaned, and cut to 128 characters")
 }

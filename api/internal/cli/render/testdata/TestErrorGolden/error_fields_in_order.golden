@@ -1,0 +1,7 @@
+error: Invalid request
+  TITLE: title is required
+  --priority: priority must be 1, 2, 3 or 4
+  --priority: and another
+  --due: d
+  alpha: a
+  zeta: z
