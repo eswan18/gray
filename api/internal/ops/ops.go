@@ -54,6 +54,14 @@ type Ops struct {
 	rollSearch func(rule string, due, today time.Time) (time.Time, bool, error)
 }
 
+// clock is o.now, or the real clock for an Ops not made by New.
+func (o *Ops) clock() time.Time {
+	if o.now == nil {
+		return time.Now()
+	}
+	return o.now()
+}
+
 // New returns the operations on pool, with the real clock and slog's
 // default logger.
 func New(pool *db.Pool) *Ops {

@@ -93,6 +93,19 @@ func (s *served) run(h http.Handler, r *http.Request) {
 	}()
 }
 
+// waitFinished waits until n of the requests have been answered, failing
+// the test after 10 seconds: a busy machine can start a waiting request
+// late, so a test waits for the refusals rather than sleeping past the
+// limiter's wait.
+func (s *served) waitFinished(t *testing.T, n int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.recs) >= n
+	}, 10*time.Second, time.Millisecond, "fewer than %d requests were answered", n)
+}
+
 func (s *served) statuses() map[int]int {
 	s.wg.Wait()
 	out := map[int]int{}
@@ -116,7 +129,7 @@ func TestRequestLimiterCapsOneUser(t *testing.T) {
 	}
 	g.waitIn(t, 4)
 	// The other eight are waiting, and are refused when the wait runs out.
-	time.Sleep(400 * time.Millisecond)
+	s.waitFinished(t, 8)
 	assert.Equal(t, int32(4), g.in.Load())
 	close(g.open)
 	got := s.statuses()
@@ -171,7 +184,7 @@ func TestRequestLimiterTotal(t *testing.T) {
 		s.run(h, requestFor(context.Background(), "bob"))
 	}
 	g.waitIn(t, 2)
-	time.Sleep(400 * time.Millisecond)
+	s.waitFinished(t, 2)
 	assert.Equal(t, int32(6), g.in.Load(), "the total is six")
 	close(g.open)
 	assert.Equal(t, map[int]int{http.StatusNoContent: 6, http.StatusTooManyRequests: 2}, s.statuses())
@@ -291,7 +304,7 @@ func TestNewRequestLimiterCountsNonsenseAsOne(t *testing.T) {
 		s.run(h, requestFor(context.Background(), "alice"))
 		s.run(h, requestFor(context.Background(), "bob"))
 		g.waitIn(t, 1)
-		time.Sleep(200 * time.Millisecond)
+		s.waitFinished(t, 1)
 		close(g.open)
 		assert.Equal(t, map[int]int{http.StatusNoContent: 1, http.StatusTooManyRequests: 1}, s.statuses(), "%v", c)
 	}

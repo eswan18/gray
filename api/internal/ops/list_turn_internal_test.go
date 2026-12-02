@@ -70,10 +70,12 @@ func TestListWaitsForItsTurnHoldingNoConnection(t *testing.T) {
 		  AND xact_start IS NOT NULL AND pid <> pg_backend_pid()`).Scan(&inTx))
 	assert.LessOrEqual(t, inTx, maxFiltersPerUser, "connections in a transaction while the lists wait")
 
+	// Had it waited for A's turn, which A holds until release below, it would
+	// have waited the limiter's 10 s; 5 s leaves a busy machine room.
 	start := time.Now()
 	_, err = o.ListTasks(ctx, b, wire.TaskListParams{})
 	require.NoError(t, err)
-	assert.Less(t, time.Since(start), time.Second, "B's list waited for A's")
+	assert.Less(t, time.Since(start), 5*time.Second, "B's list waited for A's")
 
 	release()
 	for range n {

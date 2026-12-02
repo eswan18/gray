@@ -279,21 +279,25 @@ func TestShutdownSignals(t *testing.T) {
 	sigs := make(chan os.Signal, 2)
 	ctx, abort, stop := shutdownSignals(sigs)
 	defer stop()
-	isClosed := func(c <-chan struct{}) bool {
+	// within reports whether c is closed within wait. A channel that should
+	// be closed gets seconds, which a busy machine may need to run the
+	// goroutine that closes it; one that should stay open, 200 ms.
+	within := func(c <-chan struct{}, wait time.Duration) bool {
 		select {
 		case <-c:
 			return true
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(wait):
 			return false
 		}
 	}
-	assert.False(t, isClosed(ctx.Done()))
-	assert.False(t, isClosed(abort))
+	const stays, closes = 200 * time.Millisecond, 10 * time.Second
+	assert.False(t, within(ctx.Done(), stays))
+	assert.False(t, within(abort, stays))
 	sigs <- syscall.SIGTERM
-	assert.True(t, isClosed(ctx.Done()), "the first signal starts the shutdown")
-	assert.False(t, isClosed(abort), "the first signal does not cut it short")
+	assert.True(t, within(ctx.Done(), closes), "the first signal starts the shutdown")
+	assert.False(t, within(abort, stays), "the first signal does not cut it short")
 	sigs <- os.Interrupt
-	assert.True(t, isClosed(abort), "the second signal cuts it short")
+	assert.True(t, within(abort, closes), "the second signal cuts it short")
 }
 
 // gray-server serve, sent SIGTERM twice while it waits out a minute's

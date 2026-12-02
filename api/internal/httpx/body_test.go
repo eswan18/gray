@@ -74,7 +74,9 @@ func TestBodyBufferBoundsEachUser(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, bodyRequest("alice", strings.NewReader("{}"), 2))
 	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
-	assert.Less(t, time.Since(start), 100*time.Millisecond)
+	// At once, not after a wait such as the request limiter's 2 s (the held
+	// bodies are let go only below), with room for a busy machine.
+	assert.Less(t, time.Since(start), time.Second)
 	assert.Equal(t, "1", rec.Header().Get("Retry-After"))
 	assert.Equal(t, "close", rec.Header().Get("Connection"))
 	assert.Contains(t, rec.Body.String(), `"code":"BUSY"`)

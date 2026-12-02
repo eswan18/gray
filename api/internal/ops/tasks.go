@@ -155,7 +155,7 @@ func savedFilterFailure(name string, err error) error {
 // quote the values the filter read; an error that is not Postgres's is the
 // server's own or pgx's, which quote nothing of the filter's.
 func (o *Ops) logFilterFailure(ctx context.Context, op string, err error, extra ...any) {
-	suppressed, ok := o.filterLog.allow(time.Now())
+	suppressed, ok := o.filterLog.allow(o.clock())
 	if !ok {
 		return
 	}

@@ -92,11 +92,20 @@ func TestFilterMistakesAreNotLoggedAsErrors(t *testing.T) {
 
 // A filter run that fails for a reason that is the server's is a
 // DATABASE_ERROR, logged without the database's message, and at most about
-// once a second however often it happens.
+// once a second however often it happens. The clock stands still while ten
+// lists fail, as it would on a machine quick enough to run them within a
+// second, and then moves on 1.1 s.
 func TestServerFilterErrorsAreLoggedAtMostOnceASecond(t *testing.T) {
 	t.Parallel()
 	env := newOpsEnv(t)
 	ctx := context.Background()
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	env.o.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
 	env.o.runFilter = func(context.Context, pgx.Tx, filter.Expr, string) ([]uuid.UUID, error) {
 		return nil, fmt.Errorf("%w: %w", store.ErrFilterFailed,
 			&pgconn.PgError{Code: "42501", Message: "permission denied " + marker, Routine: "aclcheck_error"})
@@ -110,7 +119,9 @@ func TestServerFilterErrorsAreLoggedAtMostOnceASecond(t *testing.T) {
 	assert.Contains(t, env.logs.String(), `"sqlstate":"42501"`)
 	assert.NotContains(t, env.logs.String(), marker)
 
-	time.Sleep(1100 * time.Millisecond)
+	mu.Lock()
+	now = now.Add(1100 * time.Millisecond)
+	mu.Unlock()
 	_, err := env.o.ListTasks(ctx, env.a, wire.TaskListParams{})
 	assert.Equal(t, CodeDatabase, codeOf(t, err).Code)
 	assert.Equal(t, 2, errorLines())
@@ -320,7 +331,9 @@ func TestListRollsBeforeTakingItsTurn(t *testing.T) {
 
 // A request that ends while its filter runs keeps its turn until the
 // database has finished with the filter, so the limiter counts the
-// database's work, not the requests still waiting for it.
+// database's work, not the requests still waiting for it. The request ends
+// once its filter waits in the database, not at a fixed time: a busy
+// machine can take longer than any fixed time to get the filter there.
 func TestFilterTurnLastsAsLongAsTheDatabaseWork(t *testing.T) {
 	t.Parallel()
 	env := newOpsEnv(t)
@@ -335,7 +348,7 @@ func TestFilterTurnLastsAsLongAsTheDatabaseWork(t *testing.T) {
 	_, err = lock.Exec(ctx, `LOCK TABLE gray.labels IN ACCESS EXCLUSIVE MODE`)
 	require.NoError(t, err)
 
-	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	short, cancel := context.WithCancel(ctx)
 	defer cancel()
 	start := time.Now()
 	done := make(chan time.Duration, 1)
@@ -344,7 +357,8 @@ func TestFilterTurnLastsAsLongAsTheDatabaseWork(t *testing.T) {
 		done <- time.Since(start)
 	}()
 
-	time.Sleep(700 * time.Millisecond)
+	waitForALockWait(t, env.tdb, "the filter never waited on the lock")
+	cancel()
 	_, err = env.o.ListTasks(ctx, env.a, wire.TaskListParams{})
 	e := codeOf(t, err)
 	assert.Equal(t, CodeBusy, e.Code, "the first request's turn ended with its context")
