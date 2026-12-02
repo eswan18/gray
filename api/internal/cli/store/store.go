@@ -1,0 +1,249 @@
+package store
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
+)
+
+// Kind is where a server's tokens are stored.
+type Kind string
+
+const (
+	KindKeychain Kind = "keychain"
+	KindFile     Kind = "file"
+)
+
+// Options say where a Store keeps one server's tokens.
+type Options struct {
+	Dir      string // prefs.ServerDir: absolute
+	Account  string // prefs.ServerKey: the keychain entry's account
+	Keychain Keychain
+	Notice   func(msg string) // one line for the user; never holds a token
+}
+
+// A Store keeps one server's tokens. There is one source of truth per
+// server (design 8.2): the record, <Dir>/store, says which store holds the
+// tokens, and Load follows it and nothing else.
+//
+// Every write is whole: the keychain entry is replaced in one call, and a
+// file is written beside its old self and renamed over it, so two gray
+// commands reading and writing at once never see part of a record. Save and
+// Delete change more than one thing, so callers that may run at once hold
+// the server's lock around them (Task 4).
+type Store struct {
+	o Options
+}
+
+// Open returns the Store o describes. It touches nothing until it is used.
+func Open(o Options) *Store { return &Store{o: o} }
+
+// Kind reports which store the record names, and whether there is a record
+// at all. A record naming neither is ErrCorrupt.
+func (s *Store) Kind() (k Kind, recorded bool, err error) {
+	if err := s.check(); err != nil {
+		return "", false, err
+	}
+	path := s.path(recordFile)
+	data, err := readPrivate(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	switch k := Kind(strings.TrimSuffix(string(data), "\n")); k {
+	case KindKeychain, KindFile:
+		return k, true, nil
+	}
+	return "", false, fmt.Errorf("%s: %w", path, ErrCorrupt)
+}
+
+// Load returns the stored tokens, from the store the record names. With no
+// record, or no tokens where it points, ok is false: not signed in. A
+// keychain that cannot be read is an error; the file is not read instead.
+func (s *Store) Load() (t Tokens, ok bool, err error) {
+	k, recorded, err := s.Kind()
+	if err != nil || !recorded {
+		return Tokens{}, false, err
+	}
+	var data []byte
+	where := s.path(tokensFile)
+	switch k {
+	case KindKeychain:
+		v, err := s.keychain().Get(KeychainService, s.o.Account)
+		if errors.Is(err, ErrNotInKeychain) {
+			return Tokens{}, false, nil
+		}
+		if err != nil {
+			return Tokens{}, false, fmt.Errorf("the keychain could not be read: %w", err)
+		}
+		data, where = []byte(v), "the keychain entry for "+s.o.Account
+	case KindFile:
+		data, err = readPrivate(where)
+		if errors.Is(err, fs.ErrNotExist) {
+			return Tokens{}, false, nil
+		}
+		if err != nil {
+			return Tokens{}, false, err
+		}
+	}
+	t, err = decodeTokens(where, data)
+	if err != nil {
+		return Tokens{}, false, err
+	}
+	return t, true, nil
+}
+
+// Save stores t, replacing what was stored:
+//
+//   - Recorded "file": the file.
+//   - Recorded "keychain", or no record (or one that cannot be read, so
+//     that gray login can always store a sign-in): the keychain. When there
+//     is no record yet, "keychain" is recorded after the entry is written.
+//   - When the keychain does not exist here (ErrKeychainUnavailable), and
+//     only then: the file, then the record "file", and a notice naming the
+//     file. If the keychain was recorded, its old entry is removed as well.
+//   - A keychain that exists and refuses is an error: nothing moves to a
+//     file the user did not choose, and the record is unchanged.
+//
+// The server's directory is made 0700 first. No error or notice holds a
+// token.
+func (s *Store) Save(t Tokens) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	value, err := encodeTokens(t)
+	if err != nil {
+		return err
+	}
+	k, recorded, err := s.Kind()
+	if err != nil {
+		recorded = false
+	}
+	if err := ensureDir(s.o.Dir); err != nil {
+		return err
+	}
+	if recorded && k == KindFile {
+		return writePrivate(s.o.Dir, tokensFile, value)
+	}
+
+	kerr := s.keychain().Set(KeychainService, s.o.Account, string(value))
+	if kerr == nil {
+		if recorded {
+			return nil
+		}
+		if err := s.record(KindKeychain); err != nil {
+			return err
+		}
+		// A tokens.json an older state left behind is no copy to keep.
+		_ = removeFile(s.path(tokensFile))
+		return nil
+	}
+	if !errors.Is(kerr, ErrKeychainUnavailable) {
+		msg := redact(kerr.Error(), string(value), base64.StdEncoding.EncodeToString(value), t.Access, t.Refresh)
+		if recorded {
+			return fmt.Errorf("the keychain refused to store the new sign-in: %s", msg)
+		}
+		return fmt.Errorf("the keychain refused to store the sign-in: %s; nothing was stored", msg)
+	}
+
+	if err := writePrivate(s.o.Dir, tokensFile, value); err != nil {
+		return err
+	}
+	if err := s.record(KindFile); err != nil {
+		return err
+	}
+	path := s.path(tokensFile)
+	if recorded {
+		_ = s.keychain().Delete(KeychainService, s.o.Account) // the old tokens; it is gone, most likely
+		s.notice("note: the keychain is no longer available; your sign-in is now stored in " + path + ", readable only by you")
+	} else {
+		s.notice("note: no keychain is available; your sign-in is stored in " + path + ", readable only by you")
+	}
+	return nil
+}
+
+// Delete removes every copy of the tokens, the keychain entry and the file,
+// whatever the record says, and then the record. With nothing stored it
+// does nothing and returns nil. A copy that cannot be removed is an error,
+// and the record is then kept. A keychain that does not exist here holds
+// nothing, unless the record says it does: then the error says so.
+func (s *Store) Delete() error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	k, recorded, kindErr := s.Kind()
+	var errs []error
+	err := s.keychain().Delete(KeychainService, s.o.Account)
+	switch {
+	case err == nil, errors.Is(err, ErrNotInKeychain):
+	case errors.Is(err, ErrKeychainUnavailable) && (kindErr != nil || !recorded || k != KindKeychain):
+	default:
+		errs = append(errs, fmt.Errorf("removing the sign-in from the keychain: %w", err))
+	}
+	if err := removeFile(s.path(tokensFile)); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return removeFile(s.path(recordFile))
+}
+
+// record writes the record, after the tokens: an interruption leaves at
+// worst stored tokens with no record, which Load reports as not signed in.
+func (s *Store) record(k Kind) error {
+	if err := writePrivate(s.o.Dir, serverFile, []byte(s.o.Account+"\n")); err != nil {
+		return err
+	}
+	return writePrivate(s.o.Dir, recordFile, []byte(string(k)+"\n"))
+}
+
+func (s *Store) check() error {
+	if !filepath.IsAbs(s.o.Dir) {
+		return fmt.Errorf("store: the server's directory must be an absolute path, not %q", s.o.Dir)
+	}
+	if s.o.Account == "" {
+		return errors.New("store: no keychain account")
+	}
+	return nil
+}
+
+func (s *Store) path(name string) string { return filepath.Join(s.o.Dir, name) }
+
+func (s *Store) keychain() Keychain {
+	if s.o.Keychain == nil {
+		return missingKeychain{}
+	}
+	return s.o.Keychain
+}
+
+func (s *Store) notice(msg string) {
+	if s.o.Notice != nil {
+		s.o.Notice(msg)
+	}
+}
+
+// missingKeychain stands in for a Keychain the caller did not give: it
+// refuses every call, so that nothing is moved to a file by mistake.
+type missingKeychain struct{}
+
+var errNoKeychainGiven = errors.New("store: no keychain was given")
+
+func (missingKeychain) Get(string, string) (string, error) { return "", errNoKeychainGiven }
+func (missingKeychain) Set(string, string, string) error   { return errNoKeychainGiven }
+func (missingKeychain) Delete(string, string) error        { return errNoKeychainGiven }
+
+// redact replaces each secret in msg with "[redacted]".
+func redact(msg string, secrets ...string) string {
+	for _, s := range secrets {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, redacted)
+		}
+	}
+	return msg
+}

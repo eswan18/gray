@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/cli/store"
 )
 
 // failCmd is a command whose run returns a plain error.
@@ -237,6 +239,7 @@ func TestSystemEnv(t *testing.T) {
 	require.NotNil(t, env.Now)
 	require.NotNil(t, env.HTTP)
 	assert.Nil(t, env.HTTP.CheckRedirect, "client.New sets its own")
+	assert.NotNil(t, env.Keychain, "the system keychain; nothing is asked of it here")
 	if !env.StdoutTerminal {
 		assert.Zero(t, env.Width)
 	}
@@ -266,4 +269,21 @@ func TestEnvWithoutHTTPReachesNothing(t *testing.T) {
 
 	// Every test Env has the loopback-only client.
 	assert.NotNil(t, newTestEnv(t).env.HTTP)
+}
+
+func TestEnvWithoutKeychainStoresNothing(t *testing.T) {
+	// An Env a caller left without a keychain gets one that refuses every
+	// call. It refuses rather than saying there is no keychain, so a store
+	// given it fails instead of quietly writing tokens to a file.
+	env := Env{}.withDefaults()
+	require.NotNil(t, env.Keychain)
+	err := env.Keychain.Set(store.KeychainService, "https://x.test", "v")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, store.ErrKeychainUnavailable)
+	_, err = env.Keychain.Get(store.KeychainService, "https://x.test")
+	assert.Error(t, err)
+	assert.Error(t, env.Keychain.Delete(store.KeychainService, "https://x.test"))
+
+	// Every test Env has an in-memory keychain.
+	assert.NotNil(t, newTestEnv(t).env.Keychain)
 }

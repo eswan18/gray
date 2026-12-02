@@ -22,6 +22,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/store"
 )
 
 // Env is everything gray takes from the process and the operating system.
@@ -48,7 +49,10 @@ type Env struct {
 	// through. client.New copies it and follows no redirects. Tests use
 	// fakeapi.LoopbackOnly, which reaches no real host.
 	HTTP *http.Client
-	// Later tasks add Keychain (3), Locker, LockWait (4),
+	// Keychain is where tokens are stored when the machine has a keychain
+	// (store.SystemKeychain). Tests use storetest.MemoryKeychain.
+	Keychain store.Keychain
+	// Later tasks add Locker, LockWait (4),
 	// OpenBrowser, Listen, LoginWait (5) and MakeRaw (11).
 }
 
@@ -74,6 +78,7 @@ func SystemEnv(version string) (Env, error) {
 		Now:            time.Now,
 		Version:        version,
 		HTTP:           &http.Client{},
+		Keychain:       store.SystemKeychain(),
 	}
 	if env.StdoutTerminal {
 		if width, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
@@ -165,8 +170,22 @@ func (e Env) withDefaults() Env {
 	if e.HTTP == nil {
 		e.HTTP = &http.Client{Transport: noHTTP{}}
 	}
+	if e.Keychain == nil {
+		e.Keychain = unsetKeychain{}
+	}
 	return e
 }
+
+// unsetKeychain is the keychain of an Env given none: it refuses every call.
+// It refuses, rather than saying there is no keychain, so that a store given
+// it fails instead of writing tokens to a file.
+type unsetKeychain struct{}
+
+var errUnsetKeychain = errors.New("no keychain is configured")
+
+func (unsetKeychain) Get(string, string) (string, error) { return "", errUnsetKeychain }
+func (unsetKeychain) Set(string, string, string) error   { return errUnsetKeychain }
+func (unsetKeychain) Delete(string, string) error        { return errUnsetKeychain }
 
 // noHTTP is the transport of an Env given no HTTP client: it refuses every
 // request, reaching nothing.

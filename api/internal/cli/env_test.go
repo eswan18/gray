@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
+	"github.com/eswan18/gray/api/internal/cli/store/storetest"
 )
 
 // testNow is every test Env's clock: 2026-12-01, a Tuesday.
@@ -21,8 +22,9 @@ var testNow = time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
 const testServer = "http://127.0.0.1:9"
 
 // testEnv is an Env for tests: buffers for the streams, no terminal, a fresh
-// configuration directory, a fixed clock, and an environment of its own that
-// names testServer. Tests change vars and env before calling run.
+// configuration directory, an in-memory keychain, a fixed clock, and an
+// environment of its own that names testServer. Tests change vars and env
+// before calling run.
 type testEnv struct {
 	t    testing.TB
 	vars map[string]string
@@ -42,6 +44,7 @@ func newTestEnv(t testing.TB) *testEnv {
 		Now:       func() time.Time { return testNow },
 		Version:   "test",
 		HTTP:      fakeapi.LoopbackOnly(),
+		Keychain:  storetest.NewMemoryKeychain(),
 	}
 	return e
 }
