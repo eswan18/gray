@@ -32,6 +32,14 @@ spec:
     spec:
       serviceAccountName: gray-prod-migrate-ksa
       restartPolicy: Never
+      # No service account token: migrate never calls the Kubernetes API, and
+      # the CSI driver's GCP provider mints its own token for this account.
+      automountServiceAccountToken: false
+      # The container runtime's default seccomp profile, as the application's
+      # pod.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       # No spot toleration: a spot preemption must never cut a migration off
       # and leave the database dirty.
       containers:

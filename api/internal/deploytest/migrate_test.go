@@ -58,6 +58,7 @@ func TestMigrateJobSpec(t *testing.T) {
 		assert.Equal(t, onlyContainer(t, grayDeployment(t, objs), "gray")["securityContext"], c["securityContext"])
 		assert.Equal(t, appSecurityContext, c["securityContext"])
 		assert.NotContains(t, spec, "tolerations", "a spot preemption could cut a migration off")
+		assertPodHardened(t, job)
 		assert.Equal(t, map[string]any{"requests": map[string]any{"memory": "64Mi", "cpu": "5m"},
 			"limits": map[string]any{"memory": "256Mi"}}, c["resources"])
 

@@ -159,6 +159,7 @@ func TestBaseRendersAsABifrostPreview(t *testing.T) {
 	assert.Equal(t, previewImage, c["image"])
 	assert.Equal(t, wantEnvFrom, c["envFrom"])
 	assert.Equal(t, appSecurityContext, c["securityContext"], "the preview keeps the base's security context")
+	assertPodHardened(t, d)
 
 	inits, _ := spec["initContainers"].([]any)
 	require.Len(t, inits, 1)

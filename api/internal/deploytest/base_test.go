@@ -1,6 +1,7 @@
 package deploytest
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -263,6 +264,26 @@ var appSecurityContext = map[string]any{
 func TestBaseSecurityContext(t *testing.T) {
 	c := onlyContainer(t, grayDeployment(t, baseObjs(t)), "gray")
 	assert.Equal(t, appSecurityContext, c["securityContext"])
+}
+
+// assertPodHardened checks the pod-level settings every pod of Gray's has:
+// no service account token mounted, since neither the server nor migrate
+// calls the Kubernetes API (the CSI driver's GCP provider mints its own
+// token for the pod's account, and GKE's metadata server needs none), and
+// the container runtime's default seccomp profile.
+func assertPodHardened(t *testing.T, o obj) {
+	t.Helper()
+	spec := podSpec(t, o)
+	id := fmt.Sprintf("%v %v", o["kind"], get(o, "metadata", "name"))
+	assert.Equal(t, false, spec["automountServiceAccountToken"], "%s mounts a service account token", id)
+	assert.Equal(t, map[string]any{"seccompProfile": map[string]any{"type": "RuntimeDefault"}},
+		spec["securityContext"], "%s: the pod's security context", id)
+}
+
+// The server's pod mounts no service account token and runs under the
+// runtime's default seccomp profile.
+func TestBasePodHardening(t *testing.T) {
+	assertPodHardened(t, grayDeployment(t, baseObjs(t)))
 }
 
 // The pod may run on spot nodes, as the fleet's do.

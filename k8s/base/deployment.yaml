@@ -28,6 +28,16 @@ spec:
       # server covers the moment after SIGTERM itself, and the image has no
       # shell to sleep in.
       terminationGracePeriodSeconds: 40
+      # No service account token in the pod: the server never calls the
+      # Kubernetes API. The CSI driver's GCP provider mints its own token for
+      # the pod's service account (TokenRequest, under its own RBAC), and
+      # GKE's metadata server needs none.
+      automountServiceAccountToken: false
+      # The container runtime's default seccomp profile; Docker applies its
+      # own default too, so the image's smoke test runs under one.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       tolerations:
         - key: cloud.google.com/gke-spot
           operator: Equal
