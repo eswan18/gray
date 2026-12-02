@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -30,6 +31,41 @@ func (e *env) projectCount(t *testing.T) int {
 	require.NoError(t, e.tdb.Owner.QueryRow(context.Background(),
 		`SELECT count(*) FROM gray.projects WHERE deleted_at IS NULL`).Scan(&n))
 	return n
+}
+
+// A create request's optional members may be left out, as the wire types
+// encode them, or sent as null, as they once encoded them: the server
+// answers both alike. A member it does not know is still refused.
+func TestCreateRequestsTakeAbsentAndNullAlike(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	c := e.user()
+
+	var omitted, nulls wire.Task
+	c.mustDo(t, http.MethodPost, path("tasks"), wire.TaskCreate{Title: "t"}, &omitted)
+	c.mustDo(t, http.MethodPost, path("tasks"), `{"title":"t","project_id":null,"description":null,
+		"priority":null,"due_date":null,"due_time":null,"ready_date":null,"ready_lead_days":null,"rrule":null,
+		"repeat_mode":null,"overdue_mode":null,"completed_at":null,"label_ids":null}`, &nulls)
+	ids := []string{omitted.ShortID, nulls.ShortID}
+	for _, task := range []*wire.Task{&omitted, &nulls} {
+		task.ID, task.ShortID, task.CreatedAt, task.UpdatedAt = uuid.Nil, "", time.Time{}, time.Time{}
+	}
+	assert.Equal(t, omitted, nulls)
+
+	var f1, f2 wire.SavedFilter
+	c.mustDo(t, http.MethodPost, path("filters"), wire.FilterCreate{Name: "a", Where: "true"}, &f1)
+	c.mustDo(t, http.MethodPost, path("filters"), `{"name":"b","where":"true","position":null}`, &f2)
+	assert.Nil(t, f1.Position)
+	assert.Nil(t, f2.Position)
+
+	for i, body := range []any{wire.CompleteRequest{}, `{"occurrence_date":null}`} {
+		var done wire.Task
+		c.mustDo(t, http.MethodPost, path("tasks", ids[i], "complete"), body, &done)
+		assert.NotNil(t, done.CompletedAt)
+	}
+
+	c.do(http.MethodPost, path("tasks"), `{"title":"t","label_id":null}`).
+		requireError(t, http.StatusBadRequest, "VALIDATION_ERROR", "Invalid request body")
 }
 
 // Every body the API refuses, refused before anything is written, with the

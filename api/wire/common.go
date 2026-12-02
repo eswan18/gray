@@ -18,6 +18,11 @@
 //   - A patch type's fields are Optional, which tells a member that is absent
 //     from one that is null and from one with a value. Each such field is
 //     tagged omitzero, so that encoding a patch leaves out what is absent.
+//   - A create request's optional members, and those of the other requests
+//     with optional members, are pointers or slices tagged omitzero: nil is
+//     left out when encoded, so a client never sends null for a member it
+//     did not set, and the server reads an absent member and a null one
+//     alike. Responses tag nothing omitzero: every member is present.
 package wire
 
 import (

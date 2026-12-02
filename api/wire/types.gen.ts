@@ -45,13 +45,13 @@ export interface CommentPatch {
 }
 
 export interface CompleteRequest {
-  occurrence_date: DateString | null;
+  occurrence_date?: DateString | null;
 }
 
 export interface FilterCreate {
   name: string;
   where: string;
-  position: string | null;
+  position?: string | null;
 }
 
 export interface FilterError {
@@ -172,18 +172,18 @@ export interface Task {
 
 export interface TaskCreate {
   title: string;
-  project_id: UUID | null;
-  description: string | null;
-  priority: number | null;
-  due_date: DateString | null;
-  due_time: TimeString | null;
-  ready_date: DateString | null;
-  ready_lead_days: number | null;
-  rrule: string | null;
-  repeat_mode: string | null;
-  overdue_mode: string | null;
-  completed_at: DateTime | null;
-  label_ids: UUID[];
+  project_id?: UUID | null;
+  description?: string | null;
+  priority?: number | null;
+  due_date?: DateString | null;
+  due_time?: TimeString | null;
+  ready_date?: DateString | null;
+  ready_lead_days?: number | null;
+  rrule?: string | null;
+  repeat_mode?: string | null;
+  overdue_mode?: string | null;
+  completed_at?: DateTime | null;
+  label_ids?: UUID[];
 }
 
 export interface TaskEvent {
@@ -200,9 +200,9 @@ export interface TaskLabelsRequest {
 }
 
 export interface TaskListParams extends ListParams {
-  where: string | null;
-  filter_id: UUID | null;
-  project_id: UUID | null;
+  where?: string | null;
+  filter_id?: UUID | null;
+  project_id?: UUID | null;
 }
 
 export interface TaskPatch {

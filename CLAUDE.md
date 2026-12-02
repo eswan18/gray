@@ -230,10 +230,17 @@ and, from the repository root, `make types-check`.
   `api.httpError`'s conversion; then run `make types`.
 - The wire format: snake_case members; ids are UUID strings; dates
   `YYYY-MM-DD`, times of day `HH:MM`, timestamps RFC 3339 and in UTC with
-  `Z` in responses; every member present, `null` for no value; arrays never
-  `null`; `Cache-Control: no-store` on every `/api` and `/oauth` response;
-  bodies at most 1 MiB. Lists take `limit` (default 200, at most 1000),
-  `offset`, and `sort` and `order` from an allowlist.
+  `Z` in responses; every member of a response present, `null` for no
+  value; arrays never `null`; `Cache-Control: no-store` on every `/api`
+  and `/oauth` response; bodies at most 1 MiB. Lists take `limit`
+  (default 200, at most 1000), `offset`, and `sort` and `order` from an
+  allowlist.
+- In a request type, a patch member is a `wire.Optional` and every other
+  optional member a pointer or slice, each tagged `omitzero`, so that a
+  client encoding one (the CLI imports `wire`) leaves out what it did not
+  set rather than sending `null`. The server reads an absent member and a
+  `null` one alike, except in a patch, where `null` clears. No response
+  type is tagged `omitzero` or `omitempty`.
 - Every struct in `wire` is listed in `wire.Types()`, and every patch member
   the server refuses as null in `wire.NonNullable()`; tests fail otherwise.
   `api/wire/types.gen.ts` is generated from them by `make types`, and CI

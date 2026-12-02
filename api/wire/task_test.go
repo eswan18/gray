@@ -56,7 +56,7 @@ func TestTaskCreateDecodesLabelIDs(t *testing.T) {
 }
 
 // TaskListParams carries ListParams' members at its own level, as a query
-// string would.
+// string would, and leaves out what is nil.
 func TestTaskListParamsShape(t *testing.T) {
 	where := "true"
 	got, err := json.Marshal(wire.TaskListParams{
@@ -65,7 +65,7 @@ func TestTaskListParamsShape(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"limit":5,"offset":10,"sort":"priority","order":"desc","where":"true",
-		"filter_id":null,"project_id":"11111111-1111-4111-8111-111111111111"}`, string(got))
+		"project_id":"11111111-1111-4111-8111-111111111111"}`, string(got))
 }
 
 func TestFilterRequestTypes(t *testing.T) {

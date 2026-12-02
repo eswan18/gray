@@ -33,9 +33,9 @@ func renderType(t *testing.T, v any) string {
 	return text
 }
 
-// Three representative types, written out by hand from their Go
-// definitions: a response with every kind of member, a patch, and a type
-// that holds another.
+// Representative types, written out by hand from their Go definitions: a
+// response with every kind of member, a patch, a create request, a type
+// that holds another, and one that embeds another.
 func TestGoldenTypes(t *testing.T) {
 	assert.Equal(t, `export interface Task {
   id: UUID;
@@ -85,6 +85,25 @@ func TestGoldenTypes(t *testing.T) {
 }
 `, renderType(t, wire.TaskPatch{}))
 
+	// A create request's optional members may be left out, as encoding a
+	// nil one does, or null, which the server reads as absent.
+	assert.Equal(t, `export interface TaskCreate {
+  title: string;
+  project_id?: UUID | null;
+  description?: string | null;
+  priority?: number | null;
+  due_date?: DateString | null;
+  due_time?: TimeString | null;
+  ready_date?: DateString | null;
+  ready_lead_days?: number | null;
+  rrule?: string | null;
+  repeat_mode?: string | null;
+  overdue_mode?: string | null;
+  completed_at?: DateTime | null;
+  label_ids?: UUID[];
+}
+`, renderType(t, wire.TaskCreate{}))
+
 	assert.Equal(t, `export interface MoveResult {
   task: Task;
   removed_labels: string[];
@@ -94,9 +113,9 @@ func TestGoldenTypes(t *testing.T) {
 	// An embedded struct is a base interface, as encoding/json promotes
 	// its members.
 	assert.Equal(t, `export interface TaskListParams extends ListParams {
-  where: string | null;
-  filter_id: UUID | null;
-  project_id: UUID | null;
+  where?: string | null;
+  filter_id?: UUID | null;
+  project_id?: UUID | null;
 }
 `, renderType(t, wire.TaskListParams{}))
 }

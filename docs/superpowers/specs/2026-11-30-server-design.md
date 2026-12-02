@@ -495,7 +495,10 @@ Haruspex's, with the differences noted.
   request body". A route with no body (`DELETE`, reopen, logout) takes no
   body or `{}`; complete and skip take an optional one. Every method but
   `GET` and `HEAD` needs `Content-Type: application/json`, even with no
-  body (section 6.4).
+  body (section 6.4). An optional member of a create request, or of
+  complete's, may be left out or sent as null, which mean the same; the
+  `wire` types leave a nil one out when they encode it, so the command-line
+  client, which imports them, sends only what it sets.
 - **Query strings are strict.** A route takes only its own parameters,
   each at most once, and a route with none takes no query string; anything
   else is 400 "Invalid request parameters" naming the parameter. The two
@@ -1369,3 +1372,9 @@ why, so that the deviations can be reviewed in one place.
   as the deployed and local databases are. Why: under a glibc locale one
   comparison of a description took 37 to 40 s, past every timeout, and
   nothing interrupted it.
+- **2026-12-01, requests without nulls (7.1).** The `wire` create types,
+  `CompleteRequest` and `TaskListParams` leave a nil optional member out
+  when encoded, where they wrote `null`; the TypeScript types mark those
+  members optional. The server reads absent and null alike, as before.
+  Why: the command-line client builds its requests from these types, and
+  should send only what it sets.

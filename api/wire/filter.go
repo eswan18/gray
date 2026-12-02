@@ -19,11 +19,12 @@ type SavedFilter struct {
 }
 
 // FilterCreate is POST /filters. Name and Where are required; Position is
-// optional.
+// optional: a nil one is left out when encoded, and the server reads absent
+// and null alike.
 type FilterCreate struct {
 	Name     string  `json:"name"`
 	Where    string  `json:"where"`
-	Position *string `json:"position"`
+	Position *string `json:"position,omitzero"`
 }
 
 // FilterPatch is PATCH /filters/{id}. Name and Where may not be null;

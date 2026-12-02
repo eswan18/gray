@@ -64,20 +64,24 @@ func (t Task) MarshalJSON() ([]byte, error) {
 // default (design section 7.3): ProjectID the caller's personal project, and
 // the modes the caller's new-task settings. LabelIDs are labels of the
 // task's project to put on it; an id given twice counts once.
+//
+// Every member but title is optional: nil, or a nil LabelIDs, is left out
+// when encoded (omitzero), and the server reads a member that is absent or
+// null alike.
 type TaskCreate struct {
 	Title         string      `json:"title"`
-	ProjectID     *uuid.UUID  `json:"project_id"`
-	Description   *string     `json:"description"`
-	Priority      *int        `json:"priority"`
-	DueDate       *Date       `json:"due_date"`
-	DueTime       *TimeOfDay  `json:"due_time"`
-	ReadyDate     *Date       `json:"ready_date"`
-	ReadyLeadDays *int        `json:"ready_lead_days"`
-	RRule         *string     `json:"rrule"`
-	RepeatMode    *string     `json:"repeat_mode"`
-	OverdueMode   *string     `json:"overdue_mode"`
-	CompletedAt   *time.Time  `json:"completed_at"`
-	LabelIDs      []uuid.UUID `json:"label_ids"`
+	ProjectID     *uuid.UUID  `json:"project_id,omitzero"`
+	Description   *string     `json:"description,omitzero"`
+	Priority      *int        `json:"priority,omitzero"`
+	DueDate       *Date       `json:"due_date,omitzero"`
+	DueTime       *TimeOfDay  `json:"due_time,omitzero"`
+	ReadyDate     *Date       `json:"ready_date,omitzero"`
+	ReadyLeadDays *int        `json:"ready_lead_days,omitzero"`
+	RRule         *string     `json:"rrule,omitzero"`
+	RepeatMode    *string     `json:"repeat_mode,omitzero"`
+	OverdueMode   *string     `json:"overdue_mode,omitzero"`
+	CompletedAt   *time.Time  `json:"completed_at,omitzero"`
+	LabelIDs      []uuid.UUID `json:"label_ids,omitzero"`
 }
 
 // TaskPatch is PATCH /tasks/{id}: each field absent (unchanged), null
@@ -101,19 +105,21 @@ type TaskPatch struct {
 // (design sections 7.3 and 9). Where is a filter expression and FilterID a
 // saved filter; at most one may be given. With neither, or with a Where that
 // is empty or only white space, the list is the default filter's.
-// ProjectID, when given, keeps only that project's tasks.
+// ProjectID, when given, keeps only that project's tasks. The server reads
+// them from the query string; a nil one is left out when encoded.
 type TaskListParams struct {
 	ListParams
-	Where     *string    `json:"where"`
-	FilterID  *uuid.UUID `json:"filter_id"`
-	ProjectID *uuid.UUID `json:"project_id"`
+	Where     *string    `json:"where,omitzero"`
+	FilterID  *uuid.UUID `json:"filter_id,omitzero"`
+	ProjectID *uuid.UUID `json:"project_id,omitzero"`
 }
 
 // CompleteRequest is POST /tasks/{id}/complete and /skip. OccurrenceDate,
 // when given, must be the task's current due date, so that a stale request,
-// or the same request sent twice, completes nothing more.
+// or the same request sent twice, completes nothing more. A nil one is left
+// out when encoded; the server reads absent and null alike.
 type CompleteRequest struct {
-	OccurrenceDate *Date `json:"occurrence_date"`
+	OccurrenceDate *Date `json:"occurrence_date,omitzero"`
 }
 
 // MoveRequest is POST /tasks/{id}/move.
