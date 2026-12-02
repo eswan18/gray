@@ -1,0 +1,72 @@
+# Gray's two ArgoCD Applications. They are applied once, by hand, with
+# kubectl (docs/deploy-runbook.md, step 9), and only after the second merge
+# (step 8), which adds the seed image to both: until then neither names a
+# real image. Applied too early, each would render the base's
+# override-required tag, which cannot be pulled, so the migrate Job could not
+# start and no Deployment would be created; nothing unintended runs.
+#
+# Deleting an Application does not delete its workloads: there is no
+# resources-finalizer.argocd.argoproj.io finalizer, so its objects are
+# orphaned, and deleting the namespace is what removes them (with selfHeal
+# on, delete the Application first, or ArgoCD recreates the namespace).
+# There is no CreateNamespace sync option: each overlay carries its own
+# Namespace, in the first sync wave. The repository is public, so ArgoCD
+# needs no credential to read it.
+#
+# retry: ArgoCD does not otherwise retry a failed automated sync of the same
+# commit, so one transient migration failure (the database waking, the
+# migration lock held) would leave the environment stuck until the next
+# commit. Five attempts, 30 s doubling to at most 10 minutes apart.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gray-staging
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/eswan18/gray
+    targetRevision: main
+    path: k8s/staging
+    # The seed image (spec.source.kustomize.images) is added by the second
+    # merge, once the first build exists (runbook step 8).
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gray-staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gray-prod
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/eswan18/gray
+    targetRevision: main
+    path: k8s/prod
+    # The seed image (spec.source.kustomize.images) is added by the second
+    # merge, once the first build exists (runbook step 8).
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gray-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
