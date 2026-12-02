@@ -1,0 +1,31 @@
+# Staging's wiring of the base's Deployment: its sync wave (after the migrate
+# Job), its service account, its environment and its secrets class. No env:
+# everything comes through envFrom, as in the base.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gray
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  template:
+    spec:
+      serviceAccountName: gray-staging-ksa
+      containers:
+        - name: gray
+          # envFrom has no merge key, so this list replaces the base's. A
+          # later source's key replaces an earlier one's.
+          envFrom:
+            - configMapRef:
+                name: gray-config
+            - configMapRef:
+                name: gray-staging-env-config
+            - secretRef:
+                name: gray-staging-secrets
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: gray-staging-secrets

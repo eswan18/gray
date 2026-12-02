@@ -1,0 +1,33 @@
+# Staging on its own domain, as Haruspex's staging is served. The shared
+# ingress-nginx controller sits behind a Tailscale LoadBalancer
+# (staging-ingress.<tailnet>.ts.net); staging.graytasks.com is a DNS-only
+# CNAME to it, so it resolves publicly but only tailnet members can reach it,
+# while still presenting a browser-valid certificate. cert-manager's
+# ingress-shim creates the Certificate from the tls block, issued by DNS-01
+# with the graytasks.com Cloudflare token (infra's letsencrypt-dns01
+# ClusterIssuer). In wave 1, so that waiting for its address never delays
+# the migrate Job.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gray-staging-ingress
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-dns01
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: staging.graytasks.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gray
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - staging.graytasks.com
+      secretName: staging-graytasks-com-tls

@@ -1,0 +1,7 @@
+# Here, not ArgoCD's CreateNamespace, so that it is in the first sync wave.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gray-prod
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"

@@ -79,42 +79,47 @@ func rendered(t *testing.T, objs []obj) string {
 	return b.String()
 }
 
-// serverDuration reads the time.Duration constant name from
-// api/cmd/gray-server/serve.go, which must be written as <n> * time.Second
+// serverDuration reads the time.Duration constant name from the server's
+// command, api/cmd/gray-server, where it must be written as <n> * time.Second
 // or <n> * time.Minute, so that the manifests' timings are checked against
 // the server's own rather than against a copy of them.
 func serverDuration(t *testing.T, name string) time.Duration {
 	t.Helper()
-	file := filepath.Join(repoRoot(t), "api", "cmd", "gray-server", "serve.go")
-	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	files, err := filepath.Glob(filepath.Join(repoRoot(t), "api", "cmd", "gray-server", "*.go"))
 	require.NoError(t, err)
-	var found *time.Duration
-	ast.Inspect(f, func(n ast.Node) bool {
-		spec, ok := n.(*ast.ValueSpec)
-		if !ok {
-			return true
+	var found []time.Duration
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
 		}
-		for i, id := range spec.Names {
-			if id.Name != name || i >= len(spec.Values) {
-				continue
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		require.NoError(t, err)
+		ast.Inspect(f, func(n ast.Node) bool {
+			spec, ok := n.(*ast.ValueSpec)
+			if !ok {
+				return true
 			}
-			mul, ok := spec.Values[i].(*ast.BinaryExpr)
-			require.True(t, ok && mul.Op == token.MUL, "%s in serve.go is not <n> * time.<unit>", name)
-			lit, ok := mul.X.(*ast.BasicLit)
-			require.True(t, ok && lit.Kind == token.INT, "%s in serve.go is not <n> * time.<unit>", name)
-			sel, ok := mul.Y.(*ast.SelectorExpr)
-			require.True(t, ok, "%s in serve.go is not <n> * time.<unit>", name)
-			n, err := strconv.Atoi(lit.Value)
-			require.NoError(t, err)
-			unit := map[string]time.Duration{"Second": time.Second, "Minute": time.Minute}[sel.Sel.Name]
-			require.NotZero(t, unit, "%s in serve.go has the unit %s", name, sel.Sel.Name)
-			d := time.Duration(n) * unit
-			found = &d
-		}
-		return true
-	})
-	require.NotNil(t, found, "no constant %s in %s", name, file)
-	return *found
+			for i, id := range spec.Names {
+				if id.Name != name || i >= len(spec.Values) {
+					continue
+				}
+				mul, ok := spec.Values[i].(*ast.BinaryExpr)
+				require.True(t, ok && mul.Op == token.MUL, "%s is not <n> * time.<unit>", name)
+				lit, ok := mul.X.(*ast.BasicLit)
+				require.True(t, ok && lit.Kind == token.INT, "%s is not <n> * time.<unit>", name)
+				sel, ok := mul.Y.(*ast.SelectorExpr)
+				require.True(t, ok, "%s is not <n> * time.<unit>", name)
+				n, err := strconv.Atoi(lit.Value)
+				require.NoError(t, err)
+				unit := map[string]time.Duration{"Second": time.Second, "Minute": time.Minute}[sel.Sel.Name]
+				require.NotZero(t, unit, "%s has the unit %s", name, sel.Sel.Name)
+				found = append(found, time.Duration(n)*unit)
+			}
+			return true
+		})
+	}
+	require.Len(t, found, 1, "want exactly one constant %s in api/cmd/gray-server", name)
+	return found[0]
 }
 
 // unsafeKustomizeRef mirrors bifrost's guard of the same name

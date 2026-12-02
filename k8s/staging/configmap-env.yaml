@@ -1,0 +1,31 @@
+# Staging's configuration (design section 8). None of it is secret; the
+# secrets come from gray-staging-secrets. bifrost reads this file's data as
+# every preview's starting environment, then sets APP_BASE_URL to the
+# preview's own address (its registry entry for gray).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gray-staging-env-config
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  ENV: "staging"
+  APP_BASE_URL: "https://staging.graytasks.com"
+  # Identity as browsers see it, and the issuer of its tokens; staging's
+  # identity is on the tailnet.
+  IDP_PUBLIC_URL: "https://identity-staging.tailc06f30.ts.net"
+  # Identity inside the cluster, for the server's own calls.
+  IDP_BASE_URL: "http://identity.identity-staging.svc.cluster.local"
+  # The audience of session tokens and of bearer tokens: the resources
+  # registered with identity for staging.
+  IDP_AUDIENCE: "https://staging.graytasks.com"
+  API_RESOURCE_URL: "https://staging.graytasks.com/api"
+  # The id of the staging command-line client ("Gray CLI (staging)"), a
+  # public client: GET /api/v1/config gives it to anyone. Not secret.
+  CLI_CLIENT_ID: "dV0mhHkXBWQ1H0FMX_HI9XtDOqp_gIVeYTTyjXN2TWo="
+  # The owner's identity user id (sub): the only account that may sign in.
+  # Not secret.
+  ALLOWED_USER_IDS: "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
+  # The server's pool size, its default, stated so that a change is a
+  # visible edit. It refuses to start below 8.
+  DATABASE_MAX_CONNS: "12"

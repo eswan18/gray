@@ -1,0 +1,21 @@
+# Staging: the base, plus what this environment adds. ArgoCD's Application
+# gray-staging (k8s/argocd/applications.yaml) syncs it. Sync waves order a
+# sync: the namespace, service accounts, secret classes and ConfigMaps (wave
+# -1); then the migrate Job, a Sync hook (wave 0); then the Deployment and
+# the Ingress (wave 1). ArgoCD starts a wave only once the one before is
+# healthy, so the Deployment changes only after the Job has succeeded, and a
+# failed migration leaves the running pod serving.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gray-staging
+resources:
+  - ../base
+  - namespace.yaml
+  - service-accounts.yaml
+  - configmap-env.yaml
+  - secret-provider-class.yaml
+  - secret-provider-class-migrate.yaml
+  - migrate-job.yaml
+  - ingress.yaml
+patches:
+  - path: deployment-patch.yaml
