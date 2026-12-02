@@ -49,16 +49,22 @@ func TestLimiterOnePerUser(t *testing.T) {
 	require.NoError(t, err)
 	releaseB()
 
-	// A waiting request gets the turn when it is given back.
+	// A waiting request gets the turn when it is given back. The wait is
+	// long, so that a busy machine's late release still comes within it,
+	// and the release is over before the limiter is read: it gives the slot
+	// back before it forgets the user, and the waiter can run in between.
+	released := make(chan struct{})
 	go func() {
+		defer close(released)
 		time.Sleep(20 * time.Millisecond)
 		release()
 	}()
-	l.wait = time.Second
+	l.wait = 10 * time.Second
 	again, err := l.acquire(ctx, a)
 	require.NoError(t, err)
 	again()
 	again() // a second release changes nothing
+	<-released
 
 	assert.Empty(t, l.users, "a user's slots are dropped when nobody holds or waits for them")
 	assert.Zero(t, len(l.total))
