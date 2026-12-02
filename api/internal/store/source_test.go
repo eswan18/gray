@@ -608,8 +608,9 @@ func declaredIn(fn *ast.FuncDecl, name string) bool {
 
 // TestFilterSequence pins the statements that run a filter: setUpFilter
 // runs exactly the five settings, in order, each a constant with the
-// expected text, and TaskIDsMatching opens the savepoint, sets up the
-// filter in it, and runs the filter in it, in that order. JIT goes off
+// expected text, and TaskIDsMatching, through taskIDsMatching with the
+// server's 3-second deadline, opens the savepoint, sets up the filter in
+// it, and runs the filter in it, in that order. JIT goes off
 // before the role changes, inside the savepoint, so that rolling back the
 // savepoint restores it with the rest.
 func TestFilterSequence(t *testing.T) {
@@ -673,7 +674,13 @@ func TestFilterSequence(t *testing.T) {
 	}
 	assert.Equal(t, []string{"filterTimeoutSQL", "filterTimezoneSQL", "filterSearchPathSQL", "filterJITSQL", "filterRoleSQL"}, execs)
 
-	run := funcs["TaskIDsMatching"]
+	exported := funcs["TaskIDsMatching"]
+	require.NotNil(t, exported)
+	inner := calls(exported)
+	require.Len(t, inner, 1)
+	assert.Equal(t, call{name: "taskIDsMatching", args: []string{"ctx", "tx", "expr", "timezone", "filterQueryTimeout"}}, inner[0])
+
+	run := funcs["taskIDsMatching"]
 	require.NotNil(t, run)
 	var order []string
 	for _, c := range calls(run) {

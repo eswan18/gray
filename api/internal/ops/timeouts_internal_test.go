@@ -53,14 +53,9 @@ func TestAFiltersTimeoutGivesWayToTheTransactions(t *testing.T) {
 	_, err = env.o.ListTasks(ctx, env.a, wire.TaskListParams{Where: &where})
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), 4*time.Second, "the filter's own timeout ended it")
-	// Its own 2-second timeout, normally; under heavy load the store's
-	// 3-second bound from the server's side can end it first, which is the
-	// server's error. Either way the savepoint is rolled back.
-	if e := codeOf(t, err); e.Code == CodeValidation {
-		assert.Contains(t, e.Fields["where"], "This filter took too long", "%v", err)
-	} else {
-		assert.Equal(t, CodeDatabase, e.Code, "%v", err)
-	}
+	// Its own 2-second timeout, or under load the store's 3-second bound
+	// from the server's side: either is the filter's timeout.
+	assert.Contains(t, codeOf(t, err).Fields["where"], "This filter took too long", "%v", err)
 	require.NoError(t, lock.Rollback(ctx))
 
 	require.Len(t, seen, 3)

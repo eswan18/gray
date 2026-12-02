@@ -1016,7 +1016,10 @@ database connection:
       view schema-qualified, through the extended protocol so it is one
       statement, refusing with a validation error if more than 50,000 ids
       come back *(my call)*. The server bounds these statements at 3
-      seconds from its own side too.
+      seconds from its own side too; under load that bound can end the
+      filter before its statement timeout does, and either way the
+      filter has run out of time and the answer is the same ("took too
+      long", section 9.4).
    4. Roll back to the savepoint, which restores the role and every
       setting above at once. It runs even when the request has ended, bounded
       at 5 seconds; if it fails, the whole transaction is rolled back.

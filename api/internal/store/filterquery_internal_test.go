@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -119,7 +120,23 @@ func TestFilterErrorTable(t *testing.T) {
 		var run *FilterRunError
 		assert.False(t, errors.As(err, &run))
 	}
-	// Nor is the query's own deadline running out.
+	// The query's own deadline running out, from the server's side, is the
+	// filter's timeout, as its statement timeout is, whichever fired first
+	// and whatever error the query then returned.
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	for _, err := range []error{
+		&pgconn.PgError{Code: "57014", Message: marker},
+		&pgconn.PgError{Code: "22012", Message: marker},
+		fmt.Errorf("timeout: %w", context.DeadlineExceeded),
+		errors.New("conn closed"),
+	} {
+		got := filterError(context.Background(), expired, err)
+		assert.ErrorIs(t, got, ErrFilterTimeout, "%v", err)
+		assert.NotErrorIs(t, got, ErrFilterFailed, "%v", err)
+	}
+	// A query context cancelled rather than out of time is not the
+	// filter's; TaskIDsMatching never cancels it before the query ends.
 	for _, code := range []string{"57014", "22012"} {
 		err := filterError(context.Background(), done, &pgconn.PgError{Code: code, Message: marker})
 		assert.NotErrorIs(t, err, ErrFilterTimeout)

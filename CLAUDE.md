@@ -170,10 +170,13 @@ and, from the repository root, `make types-check`.
   for the transaction only; either ending a statement (SQLSTATE 57014 or
   55P03) is `TIMEOUT`. A filter's 2-second timeout lives inside its
   savepoint and gives way to the transaction's when the savepoint rolls
-  back. When a request's context ends during a statement, the pool sends
-  Postgres a cancel request at once and keeps the connection (`db`'s
-  `cancelOnContextEnd`); pgx's default closes the connection instead,
-  cancelling as it closes, so the pool must open another.
+  back; `store` also ends a filter's statements 3 seconds in from its own
+  side, and a filter ended by either bound is the filter's "took too
+  long", never a server error. When a request's context ends during a
+  statement, the pool sends Postgres a cancel request at once and keeps
+  the connection (`db`'s `cancelOnContextEnd`); pgx's default closes the
+  connection instead, cancelling as it closes, so the pool must open
+  another.
 - Every route that needs a caller takes one of its user's request slots
   (`httpx.RequestLimiter`, wired in `api.Handler` from the route table)
   after sign-in and before the database: at most 4 per user and

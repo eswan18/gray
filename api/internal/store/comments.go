@@ -30,10 +30,6 @@ const (
 FROM gray.comments c
 WHERE c.task_id = $1 AND c.deleted_at IS NULL AND ` + commentTaskIsLive
 
-	getCommentSQL = `SELECT ` + commentColumns + `
-FROM gray.comments c
-WHERE c.id = $1 AND c.deleted_at IS NULL AND ` + commentTaskIsLive
-
 	// Inserts nothing, and so returns no row, unless the task is live and
 	// the caller can see it. The author is the current user, as the
 	// comments_insert policy also requires.
@@ -43,7 +39,9 @@ RETURNING ` + commentColumns
 
 	// A live comment the current user wrote: what an edit that changes
 	// nothing returns, so that it too is not found for anyone else.
-	getOwnCommentSQL = getCommentSQL + ` AND c.author_id = gray.current_user_id()`
+	getOwnCommentSQL = `SELECT ` + commentColumns + `
+FROM gray.comments c
+WHERE c.id = $1 AND c.deleted_at IS NULL AND c.author_id = gray.current_user_id() AND ` + commentTaskIsLive
 
 	editCommentSQL = `UPDATE gray.comments AS c SET body = $2
 WHERE c.id = $1 AND c.deleted_at IS NULL AND c.author_id = gray.current_user_id() AND ` + commentTaskIsLive + `
@@ -92,13 +90,6 @@ func ListComments(ctx context.Context, tx pgx.Tx, taskID uuid.UUID, page Page) (
 	}
 	list, err := collect(rows, scanComment)
 	return list, wrap("list comments", err)
-}
-
-// GetComment reads a live comment of a live task.
-func GetComment(ctx context.Context, tx pgx.Tx, id uuid.UUID) (wire.Comment, error) {
-	var c wire.Comment
-	err := noRow(scanComment(tx.QueryRow(ctx, getCommentSQL, id), &c))
-	return c, wrap("read a comment", err)
 }
 
 // CreateComment adds the current user's comment to a live task the caller

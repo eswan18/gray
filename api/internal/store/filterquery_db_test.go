@@ -139,6 +139,55 @@ func runTimed(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) ti
 	return elapsed
 }
 
+// A filter that runs out of time is ErrFilterTimeout whichever bound ends
+// it: the server's own deadline as well as its statement timeout. The
+// owner holds a lock on a table api.tasks reads, so the filter waits; with
+// the server's deadline shortened to 200 ms it fires long before the
+// 2-second statement timeout. The transaction is usable afterwards, as
+// gray_app with its own statement timeout, and then the statement timeout
+// ends the same filter, with the same answer.
+func TestAFilterOutOfTimeIsAlwaysTheFiltersTimeout(t *testing.T) {
+	t.Parallel()
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, tdb.AppURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	user := tdb.NewUser(t, "UTC")
+
+	lock, err := tdb.Owner.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Rollback(ctx) })
+	_, err = lock.Exec(ctx, `LOCK TABLE gray.labels IN ACCESS EXCLUSIVE MODE`)
+	require.NoError(t, err)
+
+	expr := parseFilter(t, "true")
+	afterwards := func(tx pgx.Tx) {
+		t.Helper()
+		var role, timeout string
+		require.NoError(t, tx.QueryRow(ctx,
+			`SELECT current_user, current_setting('statement_timeout')`).Scan(&role, &timeout))
+		assert.Equal(t, "gray_app", role)
+		assert.Equal(t, "9s", timeout)
+	}
+	err = pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		start := time.Now()
+		_, err := taskIDsMatching(ctx, tx, expr, "UTC", 200*time.Millisecond)
+		assert.ErrorIs(t, err, ErrFilterTimeout)
+		assert.NotErrorIs(t, err, ErrFilterFailed)
+		assert.Less(t, time.Since(start), 1500*time.Millisecond, "the server's deadline ended it")
+		afterwards(tx)
+
+		start = time.Now()
+		_, err = TaskIDsMatching(ctx, tx, expr, "UTC")
+		assert.ErrorIs(t, err, ErrFilterTimeout)
+		assert.GreaterOrEqual(t, time.Since(start), 2*time.Second, "the statement timeout ended it")
+		afterwards(tx)
+		return nil
+	})
+	require.NoError(t, err)
+}
+
 // The review's filter that took 10.6 to 18.5 s to compile with JIT runs
 // without JIT, in milliseconds, even in a transaction that would compile
 // everything; and JIT is back on afterwards. A control shows JIT would

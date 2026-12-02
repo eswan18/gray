@@ -99,15 +99,25 @@ func (e *env) getLabel(user, id uuid.UUID) (wire.Label, error) {
 	return l, asNotFound(err)
 }
 
-// getComment reads a live comment as user, as getLabel reads a label.
+// getComment reads a live comment of a live task as user, through gray_app
+// and row-level security, as ListComments finds one; NOT_FOUND when user
+// cannot see it.
 func (e *env) getComment(user, id uuid.UUID) (wire.Comment, error) {
 	var c wire.Comment
 	err := e.tdb.AsUser(e.t, user, func(tx pgx.Tx) error {
-		var err error
-		c, err = store.GetComment(e.ctx, tx, id)
+		err := tx.QueryRow(e.ctx, `
+			SELECT c.id, c.task_id, c.author_id, c.body, c.created_at, c.updated_at
+			FROM gray.comments c
+			WHERE c.id = $1 AND c.deleted_at IS NULL
+			  AND EXISTS (SELECT 1 FROM gray.tasks_computed t WHERE t.id = c.task_id)`, id).
+			Scan(&c.ID, &c.TaskID, &c.AuthorID, &c.Body, &c.CreatedAt, &c.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ops.NotFound()
+		}
+		c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()
 		return err
 	})
-	return c, asNotFound(err)
+	return c, err
 }
 
 // asNotFound is err, with the store's not-found as the operations answer

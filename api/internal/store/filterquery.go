@@ -148,7 +148,8 @@ func filterErrorMessage(code string) (string, bool) {
 }
 
 // filterQueryTimeout bounds the filter's statements from the server's side,
-// a little after the statement timeout ends them in the database.
+// a little after the statement timeout ends them in the database. Under
+// load either can fire first; a filter ended by either is ErrFilterTimeout.
 const filterQueryTimeout = 3 * time.Second
 
 // TaskIDsMatching runs expr inside tx, the caller's db.WithUser transaction,
@@ -169,10 +170,20 @@ const filterQueryTimeout = 3 * time.Second
 // caller's turn of its filter limiter lasts as long as the work does.
 //
 // A filter that matches more than MaxFilterMatches tasks is
-// ErrTooManyMatches; one that times out is ErrFilterTimeout; one the
-// database refuses for what it says is a *FilterRunError. A failure that is
-// the server's wraps ErrFilterFailed.
-func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) (ids []uuid.UUID, err error) {
+// ErrTooManyMatches; one that runs out of time is ErrFilterTimeout,
+// whether its 2-second statement timeout ended it in the database or the
+// 3-second deadline ended it from the server's side, which under load can
+// come first; one the database refuses for what it says is a
+// *FilterRunError. A failure that is the server's wraps ErrFilterFailed.
+func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) ([]uuid.UUID, error) {
+	return taskIDsMatching(ctx, tx, expr, timezone, filterQueryTimeout)
+}
+
+// taskIDsMatching is TaskIDsMatching with queryTimeout as the server's own
+// deadline on the filter's statements, which a test shortens to make it
+// fire before the statement timeout.
+func taskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string,
+	queryTimeout time.Duration) (ids []uuid.UUID, err error) {
 	if expr == (filter.Expr{}) {
 		return nil, errors.New("store: TaskIDsMatching needs a filter from filter.Parse")
 	}
@@ -180,7 +191,7 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 		return nil, wrap("run a filter", err)
 	}
 	reqCtx := ctx
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), filterQueryTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queryTimeout)
 	defer cancel()
 	sp, err := tx.Begin(ctx)
 	if err != nil {
@@ -259,10 +270,16 @@ func queryFilter(ctx context.Context, tx pgx.Tx, expr filter.Expr) (pgx.Rows, er
 // filterError classifies an error from running a filter, on the query's
 // context queryCtx for the request's context reqCtx. A request that has
 // ended is passed through as it is, so that it is not taken for the
-// filter's fault or logged as the server's.
+// filter's fault or logged as the server's. A query whose own deadline has
+// passed ran out of time, whatever error it returned: the cancel that the
+// deadline sent, the statement timeout that fired at the same moment, or a
+// connection given up on.
 func filterError(reqCtx, queryCtx context.Context, err error) error {
 	if reqCtx.Err() != nil {
 		return wrap("run a filter", err)
+	}
+	if errors.Is(queryCtx.Err(), context.DeadlineExceeded) {
+		return ErrFilterTimeout
 	}
 	var pgErr *pgconn.PgError
 	if queryCtx.Err() != nil || !errors.As(err, &pgErr) {
