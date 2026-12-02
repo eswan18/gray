@@ -153,7 +153,8 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
   start-up checks of the database have passed, so a pod that answers had a
   migrated, checked database behind it when it started; and Kubernetes
   takes a terminating pod out of the endpoints whatever its probe says.
-  `/api/health` stays, for checks by hand. Requests 128 Mi and 5 m CPU *(my call)*,
+  `/api/health` stays, for checks by hand.
+  Requests 128 Mi and 5 m CPU *(my call)*,
   with a memory limit of 512 Mi so a runaway process is restarted rather
   than starving its neighbours. Security context: non-root, user 1001, no
   privilege escalation, all capabilities dropped, read-only root
