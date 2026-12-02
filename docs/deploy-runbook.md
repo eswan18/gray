@@ -151,17 +151,23 @@ registry's region, and so are both of Gray's triggers.
    ```sh
    token_version="$(gcloud builds connections describe github-eswan18 --region=us-central1 \
      --project=ethans-services --format='value(githubConfig.authorizerCredential.oauthTokenSecretVersion)')"
-   printf '%s\n' "$token_version"      # projects/…/secrets/<name>/versions/<n>
-   token_secret="$(printf '%s' "$token_version" | sed -E 's#^projects/[^/]+/secrets/([^/]+)/.*$#\1#')"
-   gcloud secrets get-iam-policy "$token_secret" --project=ethans-services --format=json \
+   printf '%s\n' "$token_version"      # projects/…/locations/us-central1/secrets/<name>/versions/<n>
+   token_secret="$(printf '%s' "$token_version" | sed -E 's#^.*/secrets/([^/]+)/.*$#\1#')"
+   CLOUDSDK_API_ENDPOINT_OVERRIDES_SECRETMANAGER=https://secretmanager.us-central1.rep.googleapis.com/ \
+   gcloud secrets get-iam-policy "$token_secret" --location=us-central1 --project=ethans-services --format=json \
      | jq -r '.bindings[]? | select(.role == "roles/secretmanager.secretAccessor") | .members[]'
    ```
+
+   Cloud Build stores the token as a REGIONAL secret in `us-central1`, which
+   is why the command names the location and the regional endpoint; the
+   global endpoint answers "does not match the expected format".
 
    Expect `serviceAccount:service-754418346661@gcp-sa-cloudbuild.iam.gserviceaccount.com`.
    If it is not listed, grant it:
 
    ```sh
-   gcloud secrets add-iam-policy-binding "$token_secret" --project=ethans-services \
+   CLOUDSDK_API_ENDPOINT_OVERRIDES_SECRETMANAGER=https://secretmanager.us-central1.rep.googleapis.com/ \
+   gcloud secrets add-iam-policy-binding "$token_secret" --location=us-central1 --project=ethans-services \
      --member=serviceAccount:service-754418346661@gcp-sa-cloudbuild.iam.gserviceaccount.com \
      --role=roles/secretmanager.secretAccessor
    ```
