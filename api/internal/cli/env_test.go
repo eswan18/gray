@@ -51,8 +51,17 @@ func newTestEnv(t testing.TB) *testEnv {
 		Locker:    signin.FileLocker(),
 		Listen:    net.Listen,
 		LoginWait: deadline,
+		After:     afterAtOnce,
 	}
 	return e
+}
+
+// afterAtOnce is Env.After for tests: gray login's hold passes at once.
+// signin's tests move a clock through it.
+func afterAtOnce(time.Duration) <-chan time.Time {
+	c := make(chan time.Time, 1)
+	c <- testNow
+	return c
 }
 
 // deadline bounds every wait in these tests; none is reached when they

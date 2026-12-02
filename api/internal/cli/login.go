@@ -108,17 +108,22 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 		HTTP:        a.env.HTTP,
 		Wait:        a.env.LoginWait,
 		Now:         a.env.Now,
+		After:       a.env.After,
 	}
 	if noBrowser {
 		o.OpenBrowser = nil
 	}
-	tokens, err := signin.Login(ctx, o)
+	pending, err := signin.LoginOpen(ctx, o)
 	if err != nil {
 		return err
 	}
+	// The listener serves until the sign-in is confirmed: a second request
+	// for the sign-in address before then means it may not be this
+	// person's.
+	defer func() { _ = pending.Close() }()
 	// Only the store's writes hold the lock: the browser's wait spends
 	// nothing another gray could be spending.
-	if err := a.withLock(ctx, server, func() error { return st.Save(tokens) }); err != nil {
+	if err := a.withLock(ctx, server, func() error { return st.Save(pending.Tokens()) }); err != nil {
 		return fmt.Errorf("storing the sign-in: %w", err)
 	}
 
@@ -126,6 +131,12 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	me, err := a.newClient(server, sess).Me(ctx)
 	if err != nil {
 		return a.unconfirmedSignIn(ctx, server, st, err)
+	}
+	if err := pending.Close(); err != nil {
+		if derr := a.withLock(ctx, server, st.Delete); derr != nil {
+			return errors.Join(fmt.Errorf("%w; and the sign-in stored meanwhile could not be removed", err), derr)
+		}
+		return fmt.Errorf("%w (the sign-in stored meanwhile was removed)", err)
 	}
 	name := whoName(me.Value)
 	if last, ok, err := st.LastAccount(); err == nil && ok && last.ID != me.Value.ID.String() {

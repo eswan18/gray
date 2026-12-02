@@ -126,6 +126,7 @@ func TestASecondRequestForTheSignInAddressEndsTheSignIn(t *testing.T) {
 	p := get(noFollow(), m.start)
 	require.NoError(t, p.err)
 	assert.Equal(t, http.StatusGone, p.status)
+	assert.Contains(t, p.body, "cancelled for safety")
 	assert.NotContains(t, p.body, m.state)
 	assert.Empty(t, p.header.Get("Location"))
 	assertPageHeaders(t, p)

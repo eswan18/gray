@@ -7,6 +7,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -692,4 +695,91 @@ func TestWhoName(t *testing.T) {
 	} {
 		assert.Equal(t, tt.want, whoName(tt.u), "%q", tt.u.Username)
 	}
+}
+
+func TestLoginRemovesASignInTakenOverDuringIt(t *testing.T) {
+	// The sign-in address asked for a second time before login has its
+	// result means what answered may not be this person's browser: nothing
+	// is kept, whether the second request comes while the code is
+	// exchanged or while the new sign-in is checked with the server.
+	second := func(t *testing.T, s *signInEnv) {
+		t.Helper()
+		require.Len(t, s.browser.opened, 1)
+		p, err := noFollow().Get(s.browser.opened[0])
+		require.NoError(t, err)
+		_ = p.Body.Close()
+	}
+
+	t.Run("while the code is exchanged", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.ident.onCode = func() { second(t, s) }
+		s.replyConfig()
+		r := s.run("login")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "something else on this machine asked for the sign-in address")
+		assert.NotContains(t, r.stdout, "Signed in")
+		_, ok := s.stored(t)
+		assert.False(t, ok, "nothing is stored")
+		assert.Empty(t, s.env.Keychain.(interface{ Entries() map[string]string }).Entries())
+	})
+
+	t.Run("while the server is asked who signed in", func(t *testing.T) {
+		s := newSignInEnv(t)
+		// GET /me goes through a front that first asks for the sign-in
+		// address again.
+		fakeURL, err := url.Parse(s.fake.URL)
+		require.NoError(t, err)
+		toFake := httputil.NewSingleHostReverseProxy(fakeURL)
+		front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/me" {
+				second(t, s)
+			}
+			toFake.ServeHTTP(w, r)
+		}))
+		t.Cleanup(front.Close)
+		s.vars["GRAY_SERVER"] = front.URL
+		pc := s.publicConfig()
+		resource := front.URL + "/api"
+		pc.APIResourceURL = &resource
+		s.fake.Reply(http.MethodGet, "/api/v1/config", fakeapi.OK(pc))
+		s.replyMe(fakeapi.Me())
+
+		r := s.run("login")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "something else on this machine asked for the sign-in address")
+		assert.NotContains(t, r.stdout, "Signed in")
+		u, err := prefs.ParseServer(front.URL)
+		require.NoError(t, err)
+		st := store.Open(store.Options{ConfigDir: s.env.ConfigDir, Dir: prefs.ServerDir(s.env.ConfigDir, u),
+			Account: prefs.ServerKey(u), Keychain: s.env.Keychain})
+		_, ok, err := st.Load()
+		require.NoError(t, err)
+		assert.False(t, ok, "the sign-in stored meanwhile is removed")
+		assert.Empty(t, s.env.Keychain.(interface{ Entries() map[string]string }).Entries())
+		_, recorded, err := st.LastAccount()
+		require.NoError(t, err)
+		assert.False(t, recorded, "the account is not recorded as this machine's")
+	})
+}
+
+func TestLoginWhenAStrangerWinsTheRace(t *testing.T) {
+	// The residual: a stranger who read the sign-in address, asked for it
+	// first and was faster than the browser all the way, while the browser
+	// took longer than the hold to start, has its account signed in. What
+	// the person sees then is the account named on the last line, and the
+	// notice that it is not the account last signed in here.
+	s := newSignInEnv(t)
+	s.login(t) // ethan, earlier
+	r := s.run("logout")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+
+	mallory := fakeapi.Me()
+	mallory.ID = uuid.MustParse("0e7a0000-0000-4000-8000-00000000000f")
+	mallory.Username = "mallory"
+	s.replyConfig()
+	s.replyMe(mallory)
+	r = s.run("login")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "This is a different account from the one last signed in here (ethan → mallory).")
+	assert.Equal(t, "Signed in to "+s.fake.URL+" as mallory.\n", lastLine(r.stdout))
 }

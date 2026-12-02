@@ -28,12 +28,35 @@ type LoginOptions struct {
 	HTTP        *http.Client  // for identity's token endpoint; copied, and follows no redirect
 	Wait        time.Duration // how long to wait for the browser; 0: DefaultLoginWait
 	Now         func() time.Time
-	Random      io.Reader // nil: crypto/rand
+	// After is time.After (nil), for the hold after the sign-in address is
+	// served; tests give a clock of their own.
+	After  func(time.Duration) <-chan time.Time
+	Hold   time.Duration // 0: StartHold; below 0: none
+	Random io.Reader     // nil: crypto/rand
 }
 
 // DefaultLoginWait is how long Login waits for the sign-in to come back
 // (design 8.1 step 4).
 const DefaultLoginWait = 3 * time.Minute
+
+// StartHold is how long after the sign-in address was first served an
+// accepted answer waits before its code is exchanged.
+//
+// Why: the address can be read from the browser opener's arguments by
+// another user of the machine (ps), who may ask for it before the browser,
+// sign in at identity as themselves and send their callback at once,
+// before the browser has even started and so before any second request
+// for the address could be noticed. During the hold the browser's own
+// request still arrives, and, being the second, ends the sign-in. A person
+// takes longer than this to sign in and approve, so an honest sign-in
+// rarely waits.
+//
+// What remains: a stranger who wins the race to the address and to the
+// callback, while the person's browser takes longer than the hold to
+// start, can still have gray sign in to the stranger's account. gray login
+// names the account on its last line, and says when it is not the account
+// last signed in here: that is then the person's only signal.
+const StartHold = 5 * time.Second
 
 // The sign-in's fixed parts.
 const (
@@ -111,19 +134,74 @@ func (e *AuthorizationError) Error() string {
 // a token, the code or the verifier; only the authorization address shown
 // when no browser opened holds the state and the challenge, as any
 // authorization address must, on the person's own terminal.
+// Login is LoginOpen followed by Close: the sign-in, kept only if the
+// sign-in address was not asked for again before the listener closed.
 func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
-	if err := ctx.Err(); err != nil {
+	p, err := LoginOpen(ctx, o)
+	if err != nil {
 		return store.Tokens{}, err
+	}
+	if err := p.Close(); err != nil {
+		return store.Tokens{}, err
+	}
+	return p.Tokens(), nil
+}
+
+// Pending is a sign-in LoginOpen made whose listener still serves: until
+// Close, a second request for the sign-in address is still seen, and means
+// the sign-in is not this person's to keep. A caller stores the tokens,
+// confirms them with the server, and calls Close before it says the
+// sign-in worked.
+type Pending struct {
+	// tokens is behind a function, as Session's state is: no printer looks
+	// inside one.
+	tokens func() store.Tokens
+	f      *flow
+	l      *listener
+}
+
+// Tokens is the sign-in.
+func (p *Pending) Tokens() store.Tokens { return p.tokens() }
+
+// Close stops the listener. It returns ErrSignInAddressTaken if the sign-in
+// address was asked for a second time at any point: the caller must then
+// not keep the tokens (remove them if it stored them). Calling it again is
+// harmless.
+func (p *Pending) Close() error {
+	p.l.stop()
+	if p.f.wasIntruded() {
+		return ErrSignInAddressTaken
+	}
+	return nil
+}
+
+// A Pending never shows its tokens.
+func (p *Pending) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
+func (p *Pending) String() string             { return redacted }
+func (p *Pending) GoString() string           { return "signin.Pending{" + redacted + "}" }
+
+// holdText says how long the hold has left, in whole seconds.
+func holdText(d time.Duration) string {
+	n := int((d + time.Second - 1) / time.Second)
+	if n == 1 {
+		return "1 second"
+	}
+	return strconv.Itoa(n) + " seconds"
+}
+
+func LoginOpen(ctx context.Context, o LoginOptions) (*Pending, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	switch {
 	case o.Listen == nil:
-		return store.Tokens{}, errors.New("signin: Login needs Listen")
+		return nil, errors.New("signin: Login needs Listen")
 	case o.HTTP == nil:
-		return store.Tokens{}, errors.New("signin: Login needs an HTTP client")
+		return nil, errors.New("signin: Login needs an HTTP client")
 	case o.Identity.PublicURL == nil || o.Identity.ClientID == "" || o.Identity.Issuer == "" || o.Identity.Resource == "":
-		return store.Tokens{}, errors.New("signin: Login needs the Identity CheckPublicConfig gives")
+		return nil, errors.New("signin: Login needs the Identity CheckPublicConfig gives")
 	case o.OpenBrowser == nil && o.Paste == nil:
-		return store.Tokens{}, errors.New("signin: Login needs a browser to open or a pasted address to read")
+		return nil, errors.New("signin: Login needs a browser to open or a pasted address to read")
 	}
 	wait := o.Wait
 	if wait <= 0 {
@@ -137,25 +215,33 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 	if prompt == nil {
 		prompt = io.Discard
 	}
+	after := o.After
+	if after == nil {
+		after = time.After
+	}
+	hold := o.Hold
+	if hold == 0 {
+		hold = StartHold
+	}
 
 	ln, err := o.Listen("tcp", listenAddress)
 	if err != nil {
-		return store.Tokens{}, fmt.Errorf("could not listen on 127.0.0.1 for the browser's answer: %w", err)
+		return nil, fmt.Errorf("could not listen on 127.0.0.1 for the browser's answer: %w", err)
 	}
 	port, err := loopbackPort(ln.Addr())
 	if err != nil {
 		_ = ln.Close()
-		return store.Tokens{}, err
+		return nil, err
 	}
 	state, err := randomString(o.Random)
 	if err != nil {
 		_ = ln.Close()
-		return store.Tokens{}, fmt.Errorf("making the sign-in's state: %w", err)
+		return nil, fmt.Errorf("making the sign-in's state: %w", err)
 	}
 	verifier, challenge, err := NewPKCE(o.Random)
 	if err != nil {
 		_ = ln.Close()
-		return store.Tokens{}, err
+		return nil, err
 	}
 	startPath := ""
 	if o.OpenBrowser != nil {
@@ -165,7 +251,7 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 		random, err := randomString(o.Random)
 		if err != nil {
 			_ = ln.Close()
-			return store.Tokens{}, fmt.Errorf("making the sign-in address: %w", err)
+			return nil, fmt.Errorf("making the sign-in address: %w", err)
 		}
 		startPath = "/start/" + random
 	}
@@ -182,9 +268,14 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 		"code_challenge_method": {"S256"},
 		"resource":              {o.Identity.Resource},
 	}.Encode()
-	f := newFlow(host, state, authURL, startPath)
+	f := newFlow(host, state, authURL, startPath, now)
 	l := startListener(ln, f)
-	defer l.stop()
+	handedBack := false
+	defer func() {
+		if !handedBack {
+			l.stop()
+		}
+	}()
 
 	var pasted chan pasteResult
 	if o.OpenBrowser != nil {
@@ -195,7 +286,7 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 			// serving it, and if something has asked already, it is not
 			// one.
 			if f.stopStart() {
-				return store.Tokens{}, ErrSignInAddressTaken
+				return nil, ErrSignInAddressTaken
 			}
 			fmt.Fprintf(prompt, "Could not open a browser (%s). To sign in from another machine instead, "+
 				"run gray login --no-browser.\n", cleanText(err.Error(), maxIdentityText))
@@ -212,39 +303,58 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 	var q url.Values
 	select {
 	case <-f.intruded:
-		return store.Tokens{}, ErrSignInAddressTaken
+		return nil, ErrSignInAddressTaken
 	case q = <-f.answers:
 	case p := <-pasted:
 		if p.err != nil {
-			return store.Tokens{}, p.err
+			return nil, p.err
 		}
 		f.claim() // a callback that arrives now is refused
 		if q, err = f.parsePasted(p.text); err != nil {
-			return store.Tokens{}, err
+			return nil, err
 		}
 	case <-timer.C:
 		if wait == DefaultLoginWait {
-			return store.Tokens{}, ErrLoginTimedOut
+			return nil, ErrLoginTimedOut
 		}
-		return store.Tokens{}, &loginTimeoutError{wait: wait}
+		return nil, &loginTimeoutError{wait: wait}
 	case <-ctx.Done():
-		return store.Tokens{}, ctx.Err()
+		return nil, ctx.Err()
 	}
-	// One answer is accepted: stop listening at once. The answer's own
-	// connection stays open for its page.
-	l.closeListener()
+	// One answer is accepted; the listener goes on serving, so that a
+	// second request for the sign-in address is still seen: the answer's
+	// own connection waits for its page, and every other callback is
+	// refused.
+	if left := f.holdLeft(hold); left > 0 {
+		fmt.Fprintf(prompt, "Finishing the sign-in in %s, so that nothing else on this machine can take it over…\n",
+			holdText(left))
+		select {
+		case <-after(left):
+		case <-f.intruded:
+		case <-ctx.Done():
+			f.page <- pageFailed
+			return nil, ctx.Err()
+		}
+	}
 	if f.wasIntruded() {
-		// The second request for the sign-in address and an answer came
-		// together, and the select took the answer: it may be the other
-		// asker's. (Once an answer is accepted the listener takes no new
-		// connection, so no request for the address can come later.)
+		// The address was asked for again before anything was redeemed:
+		// the answer may be the other asker's.
 		f.page <- pageFailed
-		return store.Tokens{}, ErrSignInAddressTaken
+		return nil, ErrSignInAddressTaken
 	}
 
 	tokens, kind, err := finish(ctx, o.Identity, identityHTTP(o.HTTP), now, q, redirectURI, verifier, state, challenge)
+	if err == nil && f.wasIntruded() {
+		// Asked for again while the code was exchanged: nothing is handed
+		// back to keep.
+		tokens, kind, err = store.Tokens{}, pageFailed, ErrSignInAddressTaken
+	}
 	f.page <- kind
-	return tokens, err
+	if err != nil {
+		return nil, err
+	}
+	handedBack = true
+	return &Pending{tokens: func() store.Tokens { return tokens }, f: f, l: l}, nil
 }
 
 // showAuthorizationAddress shows identity's authorization address on the

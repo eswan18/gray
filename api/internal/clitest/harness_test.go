@@ -201,6 +201,13 @@ func (h *Harness) RunEnv(mod func(*cli.Env), args ...string) Result {
 		OpenBrowser: h.browse,
 		Listen:      net.Listen,
 		LoginWait:   deadline,
+		// gray login's hold (signin.StartHold) passes at once; signin's
+		// tests move a clock through it.
+		After: func(time.Duration) <-chan time.Time {
+			c := make(chan time.Time, 1)
+			c <- h.Now()
+			return c
+		},
 	}
 	if mod != nil {
 		mod(&env)

@@ -69,6 +69,9 @@ type Env struct {
 	// LoginWait is how long gray login waits for the browser; 0 is
 	// signin.DefaultLoginWait.
 	LoginWait time.Duration
+	// After is time.After, for gray login's hold after the sign-in address
+	// is served (signin.StartHold). Tests give one that fires at once.
+	After func(time.Duration) <-chan time.Time
 	// Task 11 adds MakeRaw.
 }
 
@@ -109,6 +112,7 @@ func SystemEnv(version string) (Env, error) {
 		Locker:         signin.FileLocker(),
 		OpenBrowser:    signin.OpenBrowser,
 		Listen:         net.Listen,
+		After:          time.After,
 	}
 	if env.StdoutTerminal {
 		if width, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
@@ -229,6 +233,9 @@ func (e Env) withDefaults() Env {
 	}
 	if e.OpenBrowser == nil {
 		e.OpenBrowser = func(string) error { return errors.New("no browser is configured") }
+	}
+	if e.After == nil {
+		e.After = time.After
 	}
 	if e.Listen == nil {
 		e.Listen = func(string, string) (net.Listener, error) { return nil, errors.New("no listener is configured") }

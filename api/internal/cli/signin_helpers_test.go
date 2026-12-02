@@ -186,6 +186,9 @@ type identityRecorder struct {
 
 	mu     sync.Mutex
 	tokens []string
+	// onCode, when set, runs when a code exchange reaches the token
+	// endpoint, before it is answered.
+	onCode func()
 }
 
 func newIdentityRecorder(t *testing.T, idp *idptest.IDP) *identityRecorder {
@@ -206,6 +209,14 @@ func (r *identityRecorder) issued() []string {
 
 func (r *identityRecorder) serve(w http.ResponseWriter, req *http.Request) {
 	body, _ := io.ReadAll(req.Body)
+	if req.URL.Path == "/oauth/token" && strings.Contains(string(body), "grant_type=authorization_code") {
+		r.mu.Lock()
+		hook := r.onCode
+		r.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
 	fwd, err := http.NewRequest(req.Method, r.idp.URL()+req.URL.RequestURI(), bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)

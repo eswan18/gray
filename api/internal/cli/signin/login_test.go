@@ -33,7 +33,14 @@ func loginOptions(t *testing.T, idp *idptest.IDP, b *browser, l *listenRecorder,
 		Listen:   l.listen,
 		HTTP:     fakeapi.LoopbackOnly(),
 		Now:      func() time.Time { return testNow },
-		Wait:     deadline, // a test that fails ends in 20 s, not 3 minutes
+		// The hold after the sign-in address is served (StartHold) passes
+		// at once; hold_test.go moves a clock through it.
+		After: func(time.Duration) <-chan time.Time {
+			c := make(chan time.Time, 1)
+			c <- testNow
+			return c
+		},
+		Wait: deadline, // a test that fails ends in 20 s, not 3 minutes
 	}
 	if b != nil {
 		o.OpenBrowser = b.open

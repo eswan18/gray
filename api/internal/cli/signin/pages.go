@@ -17,6 +17,7 @@ const (
 	pageSignedIn pageKind = iota
 	pageCancelled
 	pageFailed
+	pageTaken // the sign-in address asked for a second time
 )
 
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
@@ -39,6 +40,8 @@ var pageTexts = map[pageKind]pageText{
 	pageSignedIn:  {"Signed in to Gray", "You can close this tab and return to the terminal."},
 	pageCancelled: {"Sign-in was cancelled", "Nothing was stored. You can close this tab; run gray login to try again."},
 	pageFailed:    {"Sign-in failed", "Nothing was stored. You can close this tab; the terminal says what went wrong."},
+	pageTaken: {"Sign-in cancelled for safety", "Something else on this machine asked for this sign-in too, " +
+		"so it was cancelled for safety and nothing was kept. You can close this tab; run gray login again."},
 }
 
 // pages are the rendered pages, made once.
@@ -68,10 +71,14 @@ func setPageHeaders(w http.ResponseWriter) {
 }
 
 // writePage writes the result page, closing the connection after it.
-func writePage(w http.ResponseWriter, kind pageKind) {
+func writePage(w http.ResponseWriter, kind pageKind) { writePageStatus(w, http.StatusOK, kind) }
+
+// writePageStatus writes a page with status, closing the connection after
+// it.
+func writePageStatus(w http.ResponseWriter, status int, kind pageKind) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Connection", "close")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	_, _ = w.Write(pages[kind])
 }
 
@@ -80,11 +87,4 @@ func refuse(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusBadRequest)
 	_, _ = w.Write([]byte("Bad request\n"))
-}
-
-// gone answers /start once it has been used.
-func gone(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusGone)
-	_, _ = w.Write([]byte("This sign-in address has been used. Run gray login again to sign in.\n"))
 }

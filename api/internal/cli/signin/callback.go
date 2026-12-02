@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // flow is one sign-in's listener: it serves the sign-in address once, and
@@ -19,8 +20,14 @@ import (
 // whoever holds them can use to have gray accept a sign-in of their own
 // account (PKCE does not stop it: their code is issued against the
 // challenge, and gray's verifier redeems it). So it is served once, and a
-// second request for it ends the sign-in (intruded): one of the two was
-// not this sign-in's browser. With no browser opened, there is none.
+// second request for it, at any time before the sign-in is kept, ends the
+// sign-in (intruded): one of the two was not this sign-in's browser. The
+// second is answered with a page saying the sign-in was cancelled for
+// safety, which is what the person's browser shows when the stranger was
+// first. With no browser opened, there is none. An accepted answer waits
+// out a hold after the address was first served (StartHold, in Login), and
+// the listener serves until the sign-in is kept or dropped, so that the
+// browser's own request is still seen.
 //
 // A request is refused, 400 with no detail, unless it is a GET, its Host is
 // exactly 127.0.0.1:<port> (so that a page elsewhere cannot reach the
@@ -37,6 +44,7 @@ type flow struct {
 	// startPath is the sign-in address's path, "/start/<random>", or ""
 	// when no browser is opened and there is none.
 	startPath string
+	now       func() time.Time
 
 	// answers carries the accepted callback's query to Login; page carries
 	// back the page to show for it.
@@ -48,18 +56,20 @@ type flow struct {
 	// time, before an answer was accepted: Login then ends the sign-in.
 	intruded chan struct{}
 
-	mu       sync.Mutex
-	started  bool // the sign-in address has been answered
-	startOff bool // the sign-in address is no longer served (the browser did not open)
-	claimed  bool // an answer has been accepted, from the listener or pasted
+	mu        sync.Mutex
+	started   bool      // the sign-in address has been answered
+	startedAt time.Time // when it was first answered
+	startOff  bool      // the sign-in address is no longer served (the browser did not open)
+	claimed   bool      // an answer has been accepted, from the listener or pasted
 }
 
-func newFlow(host, state, authURL, startPath string) *flow {
+func newFlow(host, state, authURL, startPath string, now func() time.Time) *flow {
 	return &flow{
 		host:      host,
 		state:     state,
 		authURL:   authURL,
 		startPath: startPath,
+		now:       now,
 		answers:   make(chan url.Values, 1),
 		page:      make(chan pageKind, 1),
 		done:      make(chan struct{}),
@@ -86,8 +96,8 @@ func (f *flow) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // start sends the browser on to identity's authorization page, once. The
 // state and the challenge travel in that redirect, not in the address gray
 // gives the browser, whose arguments another user of the machine may read.
-// A second request, before an answer was accepted, ends the sign-in: what
-// made one of the two has the state.
+// A second request ends the sign-in, whenever it comes while the listener
+// serves: what made one of the two has the state.
 func (f *flow) start(w http.ResponseWriter) {
 	f.mu.Lock()
 	if f.startOff {
@@ -95,18 +105,30 @@ func (f *flow) start(w http.ResponseWriter) {
 		refuse(w)
 		return
 	}
-	used, claimed := f.started, f.claimed
-	f.started = true
-	if used && !claimed {
+	used := f.started
+	if !used {
+		f.started, f.startedAt = true, f.now()
+	} else {
 		f.intrude()
 	}
 	f.mu.Unlock()
-	if used || claimed {
-		gone(w)
+	if used {
+		writePageStatus(w, http.StatusGone, pageTaken)
 		return
 	}
 	w.Header().Set("Location", f.authURL)
 	w.WriteHeader(http.StatusFound)
+}
+
+// holdLeft is how much of hold, counted from when the sign-in address was
+// first served, is left; 0 when it was never served.
+func (f *flow) holdLeft(hold time.Duration) time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.started || hold <= 0 {
+		return 0
+	}
+	return f.startedAt.Add(hold).Sub(f.now())
 }
 
 // intrude closes intruded, once; f.mu is held.
