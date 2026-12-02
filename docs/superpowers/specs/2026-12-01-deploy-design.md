@@ -451,6 +451,11 @@ order:
   make sign-ins fail while it lasts.
 - A preview's application can read the owner credential for its own
   database branch.
+- The owner credential's separation holds against the application's pod,
+  its service account and the namespace's default account, but not against
+  cluster components that can create pods in the namespace: ArgoCD, and
+  bifrost's own service account, could run a pod under the migrate account
+  and read it.
 - Staging and previews show identity's consent screen.
 - A long migration: the migrate command gives up after ten minutes, and a
   second migration starting while one runs waits only fifteen seconds for

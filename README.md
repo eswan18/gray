@@ -387,6 +387,10 @@ forward. The runbook's "Rolling back" says how.
   addresses can still make sign-ins fail while it lasts.
 - A preview's application can read the owner credential for its own
   database branch.
+- The owner credential is kept from the application's pod, its service
+  account and the namespace's default account, but not from cluster
+  components that can create pods in the namespace (ArgoCD, and bifrost's
+  own service account).
 - Staging and previews show identity's consent screen.
 - The migrate command gives up after ten minutes, and a second migration
   starting while one runs waits only fifteen seconds for its lock;

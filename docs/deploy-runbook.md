@@ -574,10 +574,12 @@ that creates it (4b, 4e, 4f or 5b).
 
 ## 7. Gray, the first merge
 
-1. PR G1 already carries both command-line client ids from step 5c, and
-   your identity user id. Check them before merging:
+1. PR G1 (#20) already carries both command-line client ids from step 5c,
+   and your identity user id. Check them before merging, on the pull
+   request's branch, since the files are not on `main` yet:
 
    ```sh
+   cd <gray-checkout> && gh pr checkout 20
    grep -H -E 'CLI_CLIENT_ID|ALLOWED_USER_IDS' k8s/prod/configmap-env.yaml k8s/staging/configmap-env.yaml
    ```
 
@@ -637,9 +639,22 @@ expected.
 
 ## 9. ArgoCD: apply the Applications
 
+First check that the seed names an image that exists. The tests check only
+the tag's form, and a mistyped SHA would leave both environments in
+`ImagePullBackOff` through long retries:
+
 ```sh
 cd <gray-checkout> && git switch main && git pull
-grep -c 'containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:' k8s/argocd/applications.yaml   # 2
+grep -o 'containers/gray:[0-9a-f]*$' k8s/argocd/applications.yaml   # twice, both <first-sha>
+gcloud artifacts docker images describe \
+  us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha> --project=ethans-services
+```
+
+It must describe the image (with its digest). If it says the image is not
+found, the seed is wrong: correct it on `main` (step 8) before going on.
+Then apply:
+
+```sh
 kubectl apply -f k8s/argocd/applications.yaml -f k8s/argocd/image-updater.yaml
 kubectl -n argocd get applications gray-staging gray-prod -w
 ```
@@ -668,7 +683,8 @@ Shortly after, staging's Image Updater moves it to PR G2's build:
 | What you see | Cause and fix |
 |---|---|
 | The `gray-migrate` Job's pod `ImagePullBackOff` on `override-required`, and no Deployment | No seed image: step 8. The Job never starts, so nothing else changes; its deadline ends it after 25 minutes |
-| Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, sync from ArgoCD's UI to retry at once |
+| Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, to retry at once, terminate the running operation first (ArgoCD's UI: the Application, then **Terminate** on the running sync), then **Sync** |
+| A manual sync fails at once, "another operation is already in progress" | A sync, waiting on the `gray-migrate` hook, is still running. Terminate it first (ArgoCD's UI: the Application, then **Terminate**), then sync |
 | Job `Failed` | `kubectl logs job/gray-migrate`; for "dirty", see "When a migration fails" in `README.md`. The Deployment was not changed |
 | Pod `CreateContainerConfigError: secret "gray-prod-secrets" not found` | Normal for a few seconds: the CSI driver creates the Secret when the pod's volume mounts. If it lasts, `kubectl describe pod` shows the mount failure |
 | Pod exits 1, log says `refusing to start` | The log lists every problem: `migration:` (the database is not at this build's migration), `collation:` (step 4c), `role:` (`gray_app` has an attribute or membership it must not; never create roles in Neon's console) |
@@ -730,7 +746,7 @@ for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w '%{http_code} ' https://app
 more request redirects again. `/oauth/login` only sets sign-in cookies and
 redirects; these requests call nothing.
 
-## 11. Bifrost: regional triggers and the registry entry
+## 11. Bifrost: the registry entry
 
 PR B1 adds Gray to bifrost's registry. bifrost already finds, runs and reads
 Cloud Build triggers and builds outside the `global` location, which Gray's
@@ -747,12 +763,42 @@ promoted.
    console → Gray's project → **Branches → staging → Computes** must show
    the same id. If not, staging's address names another branch: fix it
    (step 4f) first.
-2. On PR B1's branch, replace `GRAY-NEON-PROJECT-ID` with
-   `<neon-project-id>` and `GRAY-NEON-DATABASE` with `<gray-db>`, in both
-   `internal/registry/registry.yaml` and `internal/registry/registry_test.go`
-   (or ask the implementing agent). If step 4g failed, remove the entry's
-   `preview:` block and its assertions instead, leaving `gray` a fleet member
-   without previews.
+2. Check PR B1's entry in `internal/registry/registry.yaml` (and the
+   assertions in `registry_test.go`) against what a preview of Gray needs.
+   Gray's Neon project is `delicate-lake-93475504` and its database
+   `neondb` (step 4); step 4g showed Neon returns `gray_app`'s address, so
+   the entry keeps its `preview:` block:
+
+   ```yaml
+   gray:
+     urls:
+       staging: https://staging.graytasks.com
+       prod: https://app.graytasks.com
+     preview:
+       neon:
+         project: delicate-lake-93475504
+         database: neondb
+         role: gray_app
+         migrateRole: neondb_owner
+         parent: staging
+       migrate: ["/app/gray-server", "migrate"]
+       env:
+         APP_BASE_URL: "{{ url self }}"
+         IDP_BASE_URL: "{{ internalUrl identity }}"
+         IDP_PUBLIC_URL: "{{ url identity }}"
+   ```
+
+   - `APP_BASE_URL` is required: without it a preview's sign-in redirects
+     to staging. `IDP_BASE_URL` and `IDP_PUBLIC_URL` are optional: unless
+     identity is in the same preview they resolve to staging's own values.
+   - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `CLI_CLIENT_ID`,
+     `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or `DATABASE_URL_FILE`.
+     Each of the first six inherits staging's value from
+     `k8s/staging/configmap-env.yaml`, and `DATABASE_URL_FILE` beside the
+     `DATABASE_URL` bifrost gives the migrate initContainer would make
+     `migrate` refuse to run.
+   - No `required:`, `baseDir` or `stagingDir`: the fleet's `base` and
+     `staging` are Gray's.
 3. When its checks pass, merge it. Wait for `bif status bifrost` to show
    staging on the new commit, then `bif promote bifrost`.
 4. Rebuild your local `bif`, which carries the registry it was built with:

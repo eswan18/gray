@@ -10,8 +10,12 @@
 # orphaned, and deleting the namespace is what removes them (with selfHeal
 # on, delete the Application first, or ArgoCD recreates the namespace).
 # There is no CreateNamespace sync option: each overlay carries its own
-# Namespace, in the first sync wave. The repository is public, so ArgoCD
-# needs no credential to read it.
+# Namespace, in the first sync wave. The repository is public, but ArgoCD
+# still reads it with a credential: infra's credential template for
+# https://github.com/eswan18 (the Secret github-eswan18-repocreds, a
+# personal access token) matches it by prefix. If that token expires,
+# these Applications stop syncing with an authentication error, as the
+# fleet's private repositories do, until it is renewed in infra.
 #
 # retry: ArgoCD does not otherwise retry a failed automated sync of the same
 # commit, so one transient migration failure (the database waking, the

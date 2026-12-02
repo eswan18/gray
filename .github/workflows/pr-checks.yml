@@ -74,10 +74,12 @@ jobs:
       - name: Install kustomize
         # For the manifest tests, as the Secrets job installs gitleaks: the
         # pinned release, checked against its SHA-256 before it is unpacked,
-        # put on PATH for the steps after this one.
+        # put on PATH for the steps after this one. A failed download is
+        # tried three more times, so a moment's trouble at GitHub does not
+        # fail the required check.
         run: |
           archive="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
-          curl --fail --silent --show-error --location --proto '=https' \
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --retry-all-errors \
             --output "$RUNNER_TEMP/$archive" \
             "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/${archive}"
           echo "${KUSTOMIZE_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
