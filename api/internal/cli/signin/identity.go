@@ -360,6 +360,11 @@ type tokenAnswer struct {
 	expiresIn       int64 // seconds
 	scope           string
 	hasScope        bool
+	// problem says why an answer whose tokens are usable is not a usable
+	// answer: a token type other than Bearer, or no expires_in from a
+	// second to a day. A sign-in refuses it; a refresh keeps its refresh
+	// token, since the old one is spent (refreshTokens).
+	problem string
 }
 
 // maxExpiresIn bounds expires_in: identity's access tokens last an hour.
@@ -367,10 +372,12 @@ const maxExpiresIn = 24 * 60 * 60
 
 // readTokenAnswer checks a's status and body. A status other than 200 is a
 // *TokenEndpointError with identity's code and description; a 200 must be
-// one JSON object with token_type Bearer in any case, an access token that
-// is an RFC 6750 bearer token, and expires_in from 1 to a day. Whether a
-// refresh token and the scopes must be there is the caller's to decide. The
-// access token is never parsed. secrets are redacted from identity's text.
+// one JSON object with an access token that is an RFC 6750 bearer token,
+// and a refresh token, if any, that is one too. A token_type other than
+// Bearer (in any case) or an expires_in that is not from 1 to a day is the
+// answer's problem, which the caller decides about. Whether a refresh token
+// and the scopes must be there is the caller's to decide too. The access
+// token is never parsed. secrets are redacted from identity's text.
 func readTokenAnswer(a answer, secrets ...string) (tokenAnswer, error) {
 	if a.status != http.StatusOK {
 		return tokenAnswer{}, endpointError(a, secrets)
@@ -392,17 +399,10 @@ func readTokenAnswer(a answer, secrets ...string) (tokenAnswer, error) {
 	if dec.More() {
 		return bad("there is more after its JSON answer")
 	}
-	if raw.TokenType == nil || !strings.EqualFold(*raw.TokenType, "Bearer") {
-		return bad("its token is not a Bearer token")
-	}
 	if raw.AccessToken == nil || !bearerToken(*raw.AccessToken) {
 		return bad("its answer has no usable access token")
 	}
-	n, err := strconv.ParseInt(string(raw.ExpiresIn), 10, 64)
-	if err != nil || n < 1 || n > maxExpiresIn {
-		return bad("its answer has no expires_in from 1 second to a day")
-	}
-	out := tokenAnswer{access: *raw.AccessToken, expiresIn: n}
+	out := tokenAnswer{access: *raw.AccessToken}
 	if raw.RefreshToken != nil {
 		if *raw.RefreshToken != "" && !bearerToken(*raw.RefreshToken) {
 			return bad("its refresh token is not one gray can keep")
@@ -411,6 +411,15 @@ func readTokenAnswer(a answer, secrets ...string) (tokenAnswer, error) {
 	}
 	if raw.Scope != nil {
 		out.scope, out.hasScope = *raw.Scope, true
+	}
+	n, err := strconv.ParseInt(string(raw.ExpiresIn), 10, 64)
+	switch {
+	case raw.TokenType == nil || !strings.EqualFold(*raw.TokenType, "Bearer"):
+		out.problem = "its token is not a Bearer token"
+	case err != nil || n < 1 || n > maxExpiresIn:
+		out.problem = "its answer has no expires_in from 1 second to a day"
+	default:
+		out.expiresIn = n
 	}
 	return out, nil
 }

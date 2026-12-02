@@ -177,15 +177,21 @@ func (e *notSignedInError) Error() string {
 func (e *notSignedInError) Unwrap() error { return signin.ErrNotSignedIn }
 
 // rejectedError is the server refusing a sign-in even after it was
-// renewed: the tokens are out of date, and only a new sign-in will do.
+// renewed: the tokens are out of date, and only a new sign-in will do. err
+// is the server's answer (a 401 after renewing), or
+// signin.ErrRenewedTokenRejected (a 401 for a token renewed moments ago).
 type rejectedError struct {
 	server string
-	err    *client.APIError
+	err    error
 }
 
 func (e *rejectedError) Error() string {
-	return fmt.Sprintf("%s refused this machine's sign-in (%s), even after renewing it; run \"gray login\" to sign in again",
-		e.server, e.err.Error())
+	var api *client.APIError
+	if errors.As(e.err, &api) {
+		return fmt.Sprintf("%s refused this machine's sign-in (%s), even after renewing it; run \"gray login\" to sign in again",
+			e.server, api.Error())
+	}
+	return fmt.Sprintf("%s refused this machine's sign-in, even after renewing it; run \"gray login\" to sign in again", e.server)
 }
 
 func (e *rejectedError) Unwrap() error { return e.err }
@@ -209,6 +215,8 @@ func (a *app) signInError(server *url.URL, err error) error {
 		return &notSignedInError{server: prefs.ServerKey(server), others: a.otherSignIns(server)}
 	case errors.As(err, &api) && api.SignInRejected():
 		return &rejectedError{server: prefs.ServerKey(server), err: api}
+	case errors.Is(err, signin.ErrRenewedTokenRejected):
+		return &rejectedError{server: prefs.ServerKey(server), err: err}
 	}
 	return err
 }

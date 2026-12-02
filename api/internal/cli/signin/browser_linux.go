@@ -9,7 +9,10 @@ import (
 )
 
 // xdgOpenDirs are where xdg-open is looked for, in order: the system's own
-// directories, never PATH, which the environment could point anywhere.
+// directories, rather than PATH, so that gray chooses which xdg-open runs.
+// That is as far as gray's choice goes: xdg-open is itself a shell script,
+// which consults PATH and $BROWSER to choose the browser it starts. Anyone
+// who can set those for the person already controls the person's shell.
 var xdgOpenDirs = []string{"/usr/bin", "/bin", "/usr/local/bin"}
 
 // xdgOpen is the xdg-open found, once.
@@ -18,7 +21,9 @@ var xdgOpen = sync.OnceValues(func() (string, error) { return findXDGOpen(xdgOpe
 // OpenBrowser opens u, which must be an http or https address, in the
 // default browser with xdg-open, without waiting for it. Without a
 // graphical display (neither DISPLAY nor WAYLAND_DISPLAY set), as over SSH,
-// it does nothing and says so: xdg-open would start a text-mode browser.
+// it starts nothing and says so: xdg-open would start a text-mode browser.
+// Login then shows the authorization address and suggests gray login
+// --no-browser.
 func OpenBrowser(u string) error {
 	if err := checkBrowserURL(u); err != nil {
 		return err

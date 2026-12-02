@@ -75,9 +75,10 @@ func TestLoginEndToEnd(t *testing.T) {
 	assert.Equal(t, "tcp", l.network)
 	assert.Equal(t, "127.0.0.1:0", l.address)
 
-	// The browser was sent to /start and nothing else.
+	// The browser was sent to /start, at a random path, and nothing else.
 	require.Len(t, b.opened, 1)
-	assert.Equal(t, "http://127.0.0.1:"+port+"/start", <-b.opened)
+	start := <-b.opened
+	assert.Regexp(t, `^http://127\.0\.0\.1:`+port+`/start/[A-Za-z0-9_-]{43}$`, start)
 
 	// The authorization request.
 	require.Len(t, idp.AuthorizeRequests(), 1)
@@ -126,7 +127,7 @@ func TestLoginEndToEnd(t *testing.T) {
 
 	// The person was told what is happening, and nothing secret.
 	assert.Contains(t, prompt.String(), "Opening a browser to sign in")
-	assert.Contains(t, prompt.String(), "http://127.0.0.1:"+port+"/start")
+	assert.Contains(t, prompt.String(), start, "the person may open the address by hand")
 	assert.Empty(t, containsAny(prompt.String(), map[string]string{
 		"state": q.Get("state"), "challenge": q.Get("code_challenge"), "verifier": form.Get("code_verifier"),
 		"code": form.Get("code"), "access": tokens.Access.Reveal(), "refresh": tokens.Refresh.Reveal(),
@@ -139,6 +140,7 @@ func TestLoginEndToEnd(t *testing.T) {
 type manualRun struct {
 	run      *loginRun
 	port     string
+	start    string // the sign-in address the browser was given
 	authURL  string
 	state    string
 	callback string // identity's redirect back, with code, state and iss
@@ -162,6 +164,7 @@ func startManual(t *testing.T, idp *idptest.IDP, mod ...func(*signin.LoginOption
 		t.Fatal("the browser was never opened")
 	}
 	m.port = l.port(t)
+	m.start = start
 	p := get(noFollow(), start)
 	require.NoError(t, p.err)
 	require.Equal(t, http.StatusFound, p.status)
@@ -279,16 +282,11 @@ func TestLoginServesEachAddressOnce(t *testing.T) {
 	m := startManual(t, idp)
 	base := "http://127.0.0.1:" + m.port
 
-	// /start has been used: a second time is 410, and gives away nothing.
-	p := get(noFollow(), base+"/start")
-	require.NoError(t, p.err)
-	assert.Equal(t, http.StatusGone, p.status)
-	assert.NotContains(t, p.body, m.state)
-	assert.Empty(t, p.header.Get("Location"))
-	assertPageHeaders(t, p)
-
-	// Anything but /start and /callback, and anything but GET, is refused.
-	for _, path := range []string{"/other", "/", "/callback/", "/start/x", "//callback"} {
+	// Anything but the sign-in address and /callback, and anything but
+	// GET, is refused, and does not end the wait. (A second request for the
+	// sign-in address ends it: TestASecondRequestForTheSignInAddressEndsTheSignIn.)
+	var p page
+	for _, path := range []string{"/other", "/", "/callback/", "/start", "/start/x", "//callback"} {
 		p = get(noFollow(), base+path+"?"+queryOf(t, m.callback).Encode())
 		require.NoError(t, p.err, path)
 		assert.Equal(t, http.StatusBadRequest, p.status, path)
@@ -397,25 +395,6 @@ func TestLoginInterrupted(t *testing.T) {
 	_, err = signin.Login(ctx, o)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, l.listeners)
-}
-
-func TestLoginBrowserDoesNotOpen(t *testing.T) {
-	idp := newIDP(t)
-	l := &listenRecorder{}
-	prompt := &syncBuffer{}
-	o := loginOptions(t, idp, nil, l, prompt)
-	o.OpenBrowser = func(string) error { return errors.New("no display\x1b[2J") }
-	run := startLogin(context.Background(), o)
-	waitFor(t, "the fallback line", func() bool { return strings.Contains(prompt.String(), "Could not open a browser") })
-	start := "http://127.0.0.1:" + l.port(t) + "/start"
-	assert.Contains(t, prompt.String(), start)
-	assert.NotContains(t, prompt.String(), "\x1b")
-
-	b := newBrowser()
-	require.NoError(t, b.open(start))
-	_, err := run.wait(t)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, b.last(t).status)
 }
 
 func TestLoginPortInUse(t *testing.T) {

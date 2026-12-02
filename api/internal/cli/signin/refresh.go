@@ -16,6 +16,11 @@ import (
 // token is allowed (the new sign-in then ends with its access token), since
 // the old one is spent whatever the answer holds. ExpiresAt counts from
 // issued, a time taken before the request was sent.
+//
+// An answer with a problem (readTokenAnswer) but usable tokens, a refresh
+// token among them, is not thrown away, since the old refresh token is
+// spent: the new sign-in is returned with its access token taken as expired
+// (ExpiresAt is issued), with a *partialAnswerError saying what is wrong.
 func refreshTokens(ctx context.Context, hc *http.Client, id Identity, t store.Tokens, issued time.Time) (store.Tokens, error) {
 	endpoint := id.TokenEndpoint()
 	a, err := postForm(ctx, hc, endpoint, url.Values{
@@ -30,19 +35,33 @@ func refreshTokens(ctx context.Context, hc *http.Client, id Identity, t store.To
 	if err != nil {
 		return store.Tokens{}, err
 	}
+	if ta.problem != "" && ta.refresh == "" {
+		return store.Tokens{}, &TokenEndpointError{Status: a.status, Reason: ta.problem}
+	}
 	scope := t.Scope
 	if ta.hasScope {
 		scope = ta.scope
 	}
-	return store.Tokens{
+	next := store.Tokens{
 		Access:    store.NewSecret(ta.access),
 		Refresh:   store.NewSecret(ta.refresh),
 		ExpiresAt: issued.Add(time.Duration(ta.expiresIn) * time.Second),
 		Scope:     scope,
 		ClientID:  id.ClientID,
 		TokenURL:  endpoint,
-	}, nil
+	}
+	if ta.problem != "" {
+		return next, &partialAnswerError{err: &TokenEndpointError{Status: a.status, Reason: ta.problem}}
+	}
+	return next, nil
 }
+
+// partialAnswerError is a refresh answered with a problem whose new tokens
+// are usable all the same (refreshTokens).
+type partialAnswerError struct{ err *TokenEndpointError }
+
+func (e *partialAnswerError) Error() string { return e.err.Error() }
+func (e *partialAnswerError) Unwrap() error { return e.err }
 
 // outcomeUnknown reports whether a failed refresh may have been applied
 // at identity, spending the refresh token: the request was sent and no

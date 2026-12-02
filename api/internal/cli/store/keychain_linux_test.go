@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"sync/atomic"
@@ -23,10 +22,11 @@ func TestNoSessionBusMeansNoKeychainAndNoAutolaunch(t *testing.T) {
 	// found through PATH, leaving a bus daemon behind. SystemKeychain looks
 	// for a bus without starting one, and finding none, says there is no
 	// keychain without asking go-keyring, so the store uses its file.
-	u, err := user.Current()
-	require.NoError(t, err)
+	// os.Getuid, not user.Current: without cgo, user.Current needs a
+	// passwd entry, which a container's uid may not have.
+	uid := strconv.Itoa(os.Getuid())
 	for _, name := range []string{"bus", "dbus-session"} {
-		if p := filepath.Join("/run/user", u.Uid, name); fileExists(p) {
+		if p := filepath.Join("/run/user", uid, name); fileExists(p) {
 			t.Skipf("this machine has a session bus (%s); the test needs a machine without one, such as a container", p)
 		}
 	}

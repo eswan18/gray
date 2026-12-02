@@ -61,7 +61,7 @@ func TestLoginPrintsWhoIsSignedIn(t *testing.T) {
 		// The browser was sent to the listener's /start, and through it to
 		// identity and back; GET /me was sent with the new token.
 		require.Len(t, s.browser.opened, 1)
-		assert.Regexp(t, `^http://127\.0\.0\.1:\d+/start$`, s.browser.opened[0])
+		assert.Regexp(t, `^http://127\.0\.0\.1:\d+/start/[A-Za-z0-9_-]{43}$`, s.browser.opened[0])
 		assert.Equal(t, []int{http.StatusOK}, s.browser.callbackStatuses())
 		reqs := s.fake.Requests()
 		require.Len(t, reqs, 2)
@@ -496,6 +496,19 @@ func TestWhoami(t *testing.T) {
 		assert.Equal(t, "error: "+s.fake.URL+" refused this machine's sign-in (Token not accepted), even after renewing it; "+
 			"run \"gray login\" to sign in again\n", r.stderr)
 		assert.Equal(t, 1, s.idp.RefreshCalls(), "renewed once")
+	})
+
+	t.Run("the server rejects a sign-in renewed moments ago", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		s.env.Now = func() time.Time { return testNow.Add(time.Hour) }
+		s.replyConfig()
+		s.fake.Reply(http.MethodGet, "/api/v1/me", fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil))
+		r := s.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Equal(t, "error: "+s.fake.URL+" refused this machine's sign-in, even after renewing it; "+
+			"run \"gray login\" to sign in again\n", r.stderr)
+		assert.Equal(t, 1, s.idp.RefreshCalls(), "the new token is not renewed again")
 	})
 
 	t.Run("identity changed since login", func(t *testing.T) {

@@ -61,6 +61,11 @@ var (
 	ErrStateMismatch  = errors.New("the sign-in answer does not belong to this sign-in; nothing was stored")
 	ErrIssuerMismatch = errors.New("the sign-in answer came from another identity service; nothing was stored")
 	ErrIssuerMissing  = errors.New("the sign-in answer did not say which identity service sent it (iss); nothing was stored")
+	// ErrSignInAddressTaken is a sign-in address asked for twice: one of
+	// the two was not this sign-in's browser, and holds what it needs to
+	// sign gray in to an account of its own.
+	ErrSignInAddressTaken = errors.New("something else on this machine asked for the sign-in address, so this sign-in " +
+		"was stopped before it could be taken over; nothing was stored. Run gray login again")
 )
 
 // loginTimeoutError is ErrLoginTimedOut after a wait other than the
@@ -85,20 +90,27 @@ func (e *AuthorizationError) Error() string {
 
 // Login signs in through the browser (design 8.1 steps 2 to 4) and returns
 // the tokens, for the caller to store. It listens on 127.0.0.1 at a port
-// the system chooses, sends the browser to http://127.0.0.1:<port>/start
-// (or, without OpenBrowser, shows identity's authorization address to open
-// anywhere and reads the address the browser ends at from Paste), and waits
-// for the answer: exactly one callback with this sign-in's state, from
-// identity (iss), with a code. It exchanges the code, as a public client
-// with the PKCE verifier, at identity's token endpoint, and shows the
-// browser a page that says only whether the sign-in worked.
+// the system chooses, sends the browser to the sign-in address,
+// http://127.0.0.1:<port>/start/<random>, which redirects it to identity,
+// and waits for the answer: exactly one callback with this sign-in's
+// state, from identity (iss), with a code. It exchanges the code, as a
+// public client with the PKCE verifier, at identity's token endpoint, and
+// shows the browser a page that says only whether the sign-in worked.
+//
+// Without OpenBrowser, or when it fails, there is no sign-in address: the
+// prompt shows identity's authorization address, to open in a browser on
+// this machine (whose callback reaches the listener) or any other, and
+// Paste is read for the address that browser ends at. The sign-in address
+// is answered once; a second request for it ends the sign-in with
+// ErrSignInAddressTaken (see flow).
 //
 // It gives up after Wait, or when ctx ends. The listener is closed as soon
 // as an answer is accepted, and in every case before Login returns.
 //
 // Nothing it writes to Prompt, puts in an error or shows the browser holds
-// a token, the code or the verifier; only the --no-browser instructions
-// hold the state and the challenge, as any authorization address must.
+// a token, the code or the verifier; only the authorization address shown
+// when no browser opened holds the state and the challenge, as any
+// authorization address must, on the person's own terminal.
 func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 	if err := ctx.Err(); err != nil {
 		return store.Tokens{}, err
@@ -145,6 +157,18 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 		_ = ln.Close()
 		return store.Tokens{}, err
 	}
+	startPath := ""
+	if o.OpenBrowser != nil {
+		// The sign-in address's path is as unguessable as the state: a
+		// program that has not seen the browser's arguments cannot ask for
+		// it before the browser does.
+		random, err := randomString(o.Random)
+		if err != nil {
+			_ = ln.Close()
+			return store.Tokens{}, fmt.Errorf("making the sign-in address: %w", err)
+		}
+		startPath = "/start/" + random
+	}
 
 	host := "127.0.0.1:" + strconv.Itoa(port)
 	redirectURI := "http://" + host + "/callback"
@@ -158,29 +182,37 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 		"code_challenge_method": {"S256"},
 		"resource":              {o.Identity.Resource},
 	}.Encode()
-	f := newFlow(host, state, authURL)
+	f := newFlow(host, state, authURL, startPath)
 	l := startListener(ln, f)
 	defer l.stop()
 
 	var pasted chan pasteResult
 	if o.OpenBrowser != nil {
-		start := "http://" + host + "/start"
-		fmt.Fprintf(prompt, "Opening a browser to sign in…\nIf it does not open, visit %s\n", start)
+		start := "http://" + host + startPath
+		fmt.Fprintf(prompt, "Opening a browser to sign in…\n")
 		if err := o.OpenBrowser(start); err != nil {
-			fmt.Fprintf(prompt, "Could not open a browser (%s). Visit %s to sign in.\n",
-				cleanText(err.Error(), maxIdentityText), start)
+			// No browser of this sign-in will ask for the address: stop
+			// serving it, and if something has asked already, it is not
+			// one.
+			if f.stopStart() {
+				return store.Tokens{}, ErrSignInAddressTaken
+			}
+			fmt.Fprintf(prompt, "Could not open a browser (%s). To sign in from another machine instead, "+
+				"run gray login --no-browser.\n", cleanText(err.Error(), maxIdentityText))
+			pasted = showAuthorizationAddress(prompt, authURL, o.Paste)
+		} else {
+			fmt.Fprintf(prompt, "If it does not open, visit %s\n", start)
 		}
 	} else {
-		fmt.Fprintf(prompt, "Open this address in a browser, on this machine or any other, and sign in:\n\n  %s\n\n"+
-			"Afterwards the browser is sent to an address on 127.0.0.1, which may not load.\n"+
-			"Copy that whole address from the browser's address bar and paste it here:\n", authURL)
-		pasted = readPaste(o.Paste)
+		pasted = showAuthorizationAddress(prompt, authURL, o.Paste)
 	}
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	var q url.Values
 	select {
+	case <-f.intruded:
+		return store.Tokens{}, ErrSignInAddressTaken
 	case q = <-f.answers:
 	case p := <-pasted:
 		if p.err != nil {
@@ -201,10 +233,33 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 	// One answer is accepted: stop listening at once. The answer's own
 	// connection stays open for its page.
 	l.closeListener()
+	if f.wasIntruded() {
+		// The second request for the sign-in address and an answer came
+		// together, and the select took the answer: it may be the other
+		// asker's. (Once an answer is accepted the listener takes no new
+		// connection, so no request for the address can come later.)
+		f.page <- pageFailed
+		return store.Tokens{}, ErrSignInAddressTaken
+	}
 
-	tokens, kind, err := finish(ctx, o.Identity, identityHTTP(o.HTTP), now, q, redirectURI, verifier, state)
+	tokens, kind, err := finish(ctx, o.Identity, identityHTTP(o.HTTP), now, q, redirectURI, verifier, state, challenge)
 	f.page <- kind
 	return tokens, err
+}
+
+// showAuthorizationAddress shows identity's authorization address on the
+// person's terminal, when no browser was opened for the sign-in address,
+// and, when paste is not nil, reads the address the browser ends at from
+// it.
+func showAuthorizationAddress(prompt io.Writer, authURL string, paste io.Reader) chan pasteResult {
+	if paste == nil {
+		fmt.Fprintf(prompt, "Open this address in a browser on this machine and sign in:\n\n  %s\n\n", authURL)
+		return nil
+	}
+	fmt.Fprintf(prompt, "Open this address in a browser, on this machine or any other, and sign in:\n\n  %s\n\n"+
+		"Afterwards the browser is sent to an address on 127.0.0.1, which may not load.\n"+
+		"Copy that whole address from the browser's address bar and paste it here:\n", authURL)
+	return readPaste(paste)
 }
 
 // finish checks an accepted answer and exchanges its code: iss, which
@@ -212,7 +267,7 @@ func Login(ctx context.Context, o LoginOptions) (store.Tokens, error) {
 // server gave (it is the issuer the server checks tokens against), then any
 // error, then the code. It returns the page to show for it.
 func finish(ctx context.Context, id Identity, hc *http.Client, now func() time.Time, q url.Values,
-	redirectURI, verifier, state string,
+	redirectURI, verifier, state, challenge string,
 ) (store.Tokens, pageKind, error) {
 	switch iss := q["iss"]; {
 	case len(iss) == 0 || (len(iss) == 1 && iss[0] == ""):
@@ -225,9 +280,12 @@ func finish(ctx context.Context, id Identity, hc *http.Client, now func() time.T
 		if code == "access_denied" {
 			return store.Tokens{}, pageCancelled, ErrLoginCancelled
 		}
+		// What identity, or whatever sent this, says is shown: anything of
+		// this sign-in it quotes is not.
+		secrets := append([]string{state, verifier, challenge}, q["code"]...)
 		return store.Tokens{}, pageFailed, &AuthorizationError{
-			Code:        cleanText(redact(code, state), 64),
-			Description: cleanText(redact(q.Get("error_description"), state), maxIdentityText),
+			Code:        cleanText(redact(code, secrets...), 64),
+			Description: cleanText(redact(q.Get("error_description"), secrets...), maxIdentityText),
 		}
 	}
 	codes := q["code"]
@@ -265,6 +323,9 @@ func exchange(ctx context.Context, id Identity, hc *http.Client, now func() time
 		return store.Tokens{}, fmt.Errorf("exchanging the sign-in's code: %w", err)
 	}
 	ta, err := readTokenAnswer(a, code, verifier, state)
+	if err == nil && ta.problem != "" {
+		err = &TokenEndpointError{Status: a.status, Reason: ta.problem}
+	}
 	if err != nil {
 		return store.Tokens{}, fmt.Errorf("exchanging the sign-in's code: %w", err)
 	}

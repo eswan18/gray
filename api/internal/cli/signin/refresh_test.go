@@ -332,13 +332,19 @@ func TestKeychainRefusesAfterARefresh(t *testing.T) {
 	stored, _ := f.stored(t)
 	sameTokens(t, seed, stored)
 
-	// The rest of this command uses the tokens in memory, even after a 401.
+	// The rest of this command uses the tokens in memory. A 401 for them
+	// is the server refusing the sign-in (they were renewed moments ago),
+	// and they are renewed only once they expire.
 	again, err := s.Token(context.Background())
 	require.NoError(t, err)
 	sameToken(t, got, again, "access token")
 	assert.Equal(t, 1, f.idp.RefreshCalls())
 	f.kc.Fail("set", nil)
-	renewed, err := s.Renew(context.Background(), got)
+	_, err = s.Renew(context.Background(), got)
+	require.ErrorIs(t, err, signin.ErrRenewedTokenRejected)
+	assert.Equal(t, 1, f.idp.RefreshCalls())
+	f.advance(time.Hour)
+	renewed, err := s.Token(context.Background())
 	require.NoError(t, err)
 	differentToken(t, got, renewed, "access token")
 	assert.Equal(t, 2, f.idp.RefreshCalls(), "the refresh used the tokens in memory")
@@ -552,4 +558,47 @@ func TestSigninLeavesTheLoggersAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, log.Writer() == stdWriter, "the standard logger was changed")
 	assert.True(t, slog.Default() == slogDefault, "slog's default was changed")
+}
+
+func TestAShortLivedTokenIsRefreshedOnce(t *testing.T) {
+	// identity's access tokens could live less than the refresh margin: one
+	// this Session has just obtained is used, not refreshed again at each
+	// request.
+	idp := newIDP(t)
+	idp.AccessTTL = 30 * time.Second
+	f := newSessionFixture(t, idp, "")
+	f.seed(t, 10*time.Second)
+	s := f.session()
+	first, err := s.Token(context.Background())
+	require.NoError(t, err)
+	for range 4 {
+		got, err := s.Token(context.Background())
+		require.NoError(t, err)
+		sameToken(t, first, got, "access token")
+	}
+	assert.Equal(t, 1, idp.RefreshCalls())
+
+	// Once it has expired, it is refreshed again.
+	f.advance(31 * time.Second)
+	_, err = s.Token(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 2, idp.RefreshCalls())
+}
+
+func TestRenewDoesNotRefreshATokenJustRefreshed(t *testing.T) {
+	// Token refreshed, and the server refused the new token: refreshing it
+	// again would only spend another refresh token. The server is refusing
+	// the sign-in.
+	f := newSessionFixture(t, newIDP(t), "")
+	f.seed(t, 30*time.Second)
+	s := f.session()
+	tok, err := s.Token(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, f.idp.RefreshCalls())
+	_, err = s.Renew(context.Background(), tok)
+	require.ErrorIs(t, err, signin.ErrRenewedTokenRejected)
+	assert.Equal(t, 1, f.idp.RefreshCalls())
+	stored, ok := f.stored(t)
+	require.True(t, ok, "the sign-in is kept")
+	sameToken(t, tok, stored.Access.Reveal(), "access token")
 }

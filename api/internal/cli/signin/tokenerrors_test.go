@@ -32,7 +32,11 @@ type answerRow struct {
 	signsOut bool
 	// unknown: a refresh answered so may have spent the refresh token.
 	unknown bool
-	want    string // in the error
+	// savesNew: a refresh answered so is not usable as it is, but its new
+	// refresh token is, and is stored (the old one is spent), with an
+	// access token taken as expired.
+	savesNew bool
+	want     string // in the error
 }
 
 func jsonAnswer(status int, body map[string]any) func(http.ResponseWriter, string) {
@@ -87,13 +91,17 @@ func answerRows(t *testing.T, elsewhere string) []answerRow {
 			b["refresh_token"] = "ref\n" + randomHex(t, 8)
 		})), unknown: true, want: "refresh token"},
 		{name: "200 of another token type", write: jsonAnswer(200, tokenBody(t, func(b map[string]any) { b["token_type"] = "mac" })),
-			unknown: true, want: "not a Bearer token"},
+			savesNew: true, want: "not a Bearer token"},
 		{name: "200 with expires_in 0", write: jsonAnswer(200, tokenBody(t, func(b map[string]any) { b["expires_in"] = 0 })),
-			unknown: true, want: "expires_in"},
+			savesNew: true, want: "expires_in"},
 		{name: "200 with expires_in a string", write: jsonAnswer(200, tokenBody(t, func(b map[string]any) { b["expires_in"] = "3600" })),
-			unknown: true, want: "expires_in"},
+			savesNew: true, want: "expires_in"},
 		{name: "200 with expires_in of years", write: jsonAnswer(200, tokenBody(t, func(b map[string]any) { b["expires_in"] = 1e9 })),
-			unknown: true, want: "expires_in"},
+			savesNew: true, want: "expires_in"},
+		{name: "200 of another token type and no refresh token", write: jsonAnswer(200, tokenBody(t, func(b map[string]any) {
+			b["token_type"] = "mac"
+			delete(b, "refresh_token")
+		})), unknown: true, want: "not a Bearer token"},
 		{name: "200 with more after the JSON", write: func(w http.ResponseWriter, _ string) {
 			data, _ := json.Marshal(tokenBody(t, nil))
 			raw(200, "application/json", string(data)+"{}")(w, "")
@@ -186,7 +194,8 @@ func TestTokenEndpointAnswersAtRefresh(t *testing.T) {
 			p.setToken(func(w http.ResponseWriter, r *http.Request, _ func() page) {
 				row.write(w, r.PostForm.Get("refresh_token"))
 			})
-			got, err := f.session().Token(context.Background())
+			sess := f.session()
+			got, err := sess.Token(context.Background())
 			stored, ok := f.stored(t)
 			switch {
 			case row.refreshOK:
@@ -198,6 +207,23 @@ func TestTokenEndpointAnswersAtRefresh(t *testing.T) {
 				var so *signin.SignedOutError
 				require.ErrorAs(t, err, &so)
 				assert.False(t, ok, "the tokens were kept")
+				return
+			case row.savesNew:
+				// The old refresh token is spent: the new one is kept, so
+				// that the next command can use it, with its access token
+				// taken as expired, and the problem is reported.
+				var re *signin.RefreshError
+				require.ErrorAs(t, err, &re)
+				assert.False(t, re.Unknown)
+				assert.Contains(t, err.Error(), row.want)
+				assert.Contains(t, err.Error(), "kept")
+				require.True(t, ok)
+				differentToken(t, seed.Refresh.Reveal(), stored.Refresh.Reveal(), "refresh token")
+				assert.False(t, stored.ExpiresAt.After(f.clock()), "the new access token is taken as expired: %s", stored.ExpiresAt)
+				// This command does not spend the new one too: one refresh.
+				_, err = sess.Token(context.Background())
+				assert.Error(t, err)
+				assert.Equal(t, 1, p.tokenCalls())
 				return
 			}
 			var re *signin.RefreshError

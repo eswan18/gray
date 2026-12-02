@@ -129,7 +129,7 @@ func TestLoginOverTheMemoryListener(t *testing.T) {
 			done <- err
 		}()
 		start := <-opened
-		assert.Equal(t, "http://127.0.0.1:40000/start", start)
+		assert.Regexp(t, `^http://127\.0\.0\.1:40000/start/[A-Za-z0-9_-]{43}$`, start)
 		client := &http.Client{
 			Transport:     &http.Transport{DialContext: ln.dial},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

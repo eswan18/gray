@@ -51,6 +51,10 @@ const (
 
 var (
 	ErrNotSignedIn = errors.New("not signed in")
+	// ErrRenewedTokenRejected is the server refusing an access token this
+	// Session renewed moments ago: renewing it again would only spend
+	// another refresh token. The server is refusing the sign-in.
+	ErrRenewedTokenRejected = errors.New("the server refused the sign-in even though it was renewed moments ago")
 	// ErrStoreTimedOut is a read or write of the stored sign-in that did
 	// not finish within StoreTimeout.
 	ErrStoreTimedOut = errors.New("the stored sign-in did not answer in time")
@@ -76,6 +80,9 @@ type RefreshError struct {
 	// Repeat: this command already tried to refresh with this refresh
 	// token and failed, so it was not sent again.
 	Repeat bool
+	// SavedNew: identity's answer had a problem but carried a new refresh
+	// token, which was stored, since the old one is spent.
+	SavedNew bool
 }
 
 func (e *RefreshError) Error() string {
@@ -83,6 +90,8 @@ func (e *RefreshError) Error() string {
 	switch {
 	case e.Repeat:
 		return msg + " (not tried again in this command, so as not to spend the sign-in twice)"
+	case e.SavedNew:
+		return msg + "; its new refresh token was kept, so the next gray command can renew the sign-in with it"
 	case e.Unknown:
 		return msg + ". The identity service may have acted on it; gray kept this machine's sign-in, " +
 			"and if it was spent, the next gray command will say so and ask you to run gray login"
@@ -163,6 +172,10 @@ type sessionState struct {
 	// unsaved: cur came from a refresh the store refused; only this
 	// Session has it, and the store holds the spent sign-in before it.
 	unsaved bool
+	// obtained: cur came from this Session's own refresh. It is used until
+	// it expires, however short its life (identity's could be shorter than
+	// RefreshMargin), and a 401 for it is not renewed again.
+	obtained bool
 	// identity is this run's checked /config, once fetched.
 	identity *Identity
 	// failed are the refresh tokens whose refresh failed in this Session,
@@ -206,7 +219,7 @@ func (s *Session) Token(ctx context.Context) (string, error) {
 		return "", err
 	}
 	fresh := func(t store.Tokens) bool { return !t.ExpiresWithin(s.o.Now(), RefreshMargin) }
-	if fresh(t) {
+	if fresh(t) || (s.state().obtained && s.o.Now().Before(t.ExpiresAt)) {
 		return t.Access.Reveal(), nil
 	}
 	if t.Refresh.IsEmpty() {
@@ -231,6 +244,9 @@ func (s *Session) Renew(ctx context.Context, rejected string) (string, error) {
 	st := s.state()
 	if t.Access.Reveal() != rejected {
 		return t.Access.Reveal(), nil
+	}
+	if st.obtained {
+		return "", ErrRenewedTokenRejected
 	}
 	if !st.unsaved {
 		stored, ok, err := s.load(ctx)
@@ -261,7 +277,7 @@ func (s *Session) current(ctx context.Context) (store.Tokens, error) {
 	if !ok {
 		return store.Tokens{}, ErrNotSignedIn
 	}
-	st.cur = &t
+	st.cur, st.obtained = &t, false
 	return t, nil
 }
 
@@ -294,7 +310,7 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 			st.cur = nil
 			return "", ErrNotSignedIn
 		}
-		st.cur = &stored
+		st.cur, st.obtained = &stored, false
 		if usable(stored) {
 			return stored.Access.Reveal(), nil
 		}
@@ -318,20 +334,24 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 	defer cancel()
 	next, err := refreshTokens(rctx, s.hc, id, t, s.o.Now())
 	var te *TokenEndpointError
+	var partial *partialAnswerError
 	switch {
 	case err == nil:
-		if serr := s.save(next); serr != nil {
-			s.notice("warning: the renewed sign-in could not be stored (" + cleanText(serr.Error(), 300) + "). " +
-				"This command goes on with it, but the old one is spent, so the next gray command will need gray login.")
-			st.unsaved = true
-		} else {
-			st.unsaved = false
-		}
-		st.cur = &next
+		s.keep(next)
+		st.cur, st.obtained = &next, true
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		return next.Access.Reveal(), nil
+	case errors.As(err, &partial):
+		// The old refresh token is spent and the answer's new one is
+		// usable: keep it, its access token taken as expired, for the
+		// next command, which renews with it; this one does not.
+		re := &RefreshError{Err: partial.err, SavedNew: true}
+		s.keep(next)
+		st.cur, st.obtained = &next, false
+		st.failed[sha256.Sum256([]byte(next.Refresh.Reveal()))] = re
+		return "", re
 	case errors.As(err, &te) && te.InvalidGrant():
 		st.cur, st.unsaved = nil, false
 		if derr := s.remove(); derr != nil {
@@ -343,6 +363,19 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 		st.failed[key] = re
 		return "", re
 	}
+}
+
+// keep stores next, a renewed sign-in, or, when the store refuses it, keeps
+// it for this command only and says that the next will need gray login.
+func (s *Session) keep(next store.Tokens) {
+	st := s.state()
+	if serr := s.save(next); serr != nil {
+		s.notice("warning: the renewed sign-in could not be stored (" + cleanText(serr.Error(), 300) + "). " +
+			"This command goes on with it, but the old one is spent, so the next gray command will need gray login.")
+		st.unsaved = true
+		return
+	}
+	st.unsaved = false
 }
 
 // serverIdentity is this run's checked /config, fetched once.
