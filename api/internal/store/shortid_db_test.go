@@ -369,9 +369,16 @@ func TestShortIDsReadOnlyTheCallersTasks(t *testing.T) {
 	require.NoError(t, tdb.AsUser(t, a, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT gray.create_project('second')`).Scan(&second)
 	}))
-	// The caller's 24 tasks in two projects, 4 of them deleted.
-	_, err = tdb.Owner.Exec(ctx, `INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
-		SELECT CASE WHEN g % 2 = 0 THEN $1 ELSE $2 END::uuid, 'a' || g, 'stay', $3
+	// The caller's 24 tasks in two projects, 4 of them deleted. Each id is
+	// random but for its first four hex digits, which are g * 2730 (0aaa,
+	// 1554, … fff0): spread over the whole range, and different for each
+	// task, so that the four digits resolved below match the target alone
+	// among the caller's tasks. With all 32 digits random, another of the
+	// 24 shared the target's four now and then (about once in 2,800 runs),
+	// and the reference was ambiguous.
+	_, err = tdb.Owner.Exec(ctx, `INSERT INTO gray.tasks (id, project_id, title, overdue_mode, created_by)
+		SELECT (lpad(to_hex(g * 2730), 4, '0') || substr(replace(gen_random_uuid()::text, '-', ''), 5))::uuid,
+		       CASE WHEN g % 2 = 0 THEN $1 ELSE $2 END::uuid, 'a' || g, 'stay', $3
 		FROM generate_series(1, 24) g`, pa, second, a)
 	require.NoError(t, err)
 	_, err = tdb.Owner.Exec(ctx, `UPDATE gray.tasks SET deleted_at = now()
@@ -381,6 +388,12 @@ func TestShortIDsReadOnlyTheCallersTasks(t *testing.T) {
 	require.NoError(t, tdb.Owner.QueryRow(ctx, `SELECT id FROM gray.tasks
 		WHERE created_by = $1 AND deleted_at IS NULL ORDER BY id OFFSET 10 LIMIT 1`, a).Scan(&target))
 	prefix := hexOf(target)[:4]
+	// The precondition of resolving by prefix below: no other task of the
+	// caller's, deleted ones included, starts with it.
+	var sharing int
+	require.NoError(t, tdb.Owner.QueryRow(ctx, `SELECT count(*) FROM gray.tasks
+		WHERE created_by = $1 AND left(replace(id::text, '-', ''), 4) = $2`, a, prefix).Scan(&sharing))
+	require.Equal(t, 1, sharing, "the caller's tasks starting with %s", prefix)
 	// The other user's 20,000, in one of 200 projects: half random, half
 	// sharing target's first four digits.
 	_, err = tdb.Owner.Exec(ctx, `WITH p AS (
