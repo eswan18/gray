@@ -20,6 +20,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/cli/signin/signintest"
 	"github.com/eswan18/gray/api/internal/cli/store"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -150,8 +151,30 @@ func newBrowser() *browser {
 	return &browser{client: fakeapi.LoopbackOnly(), opened: make(chan string, 8), done: make(chan struct{}, 8)}
 }
 
-// open is LoginOptions.OpenBrowser.
+// viaPage is an opener that reads the start page, as the browser would,
+// and hands open the address the page sends the browser to.
+func viaPage(t testing.TB, open func(address string) error) func(path string) error {
+	return func(path string) error {
+		address, err := signintest.PageAddress(path)
+		if err != nil {
+			t.Errorf("the start page: %v", err)
+			return err
+		}
+		return open(address)
+	}
+}
+
+// open is LoginOptions.OpenBrowser: it reads the start page at u, when u
+// is one, and loads the address it sends the browser to; otherwise it
+// loads u.
 func (b *browser) open(u string) error {
+	if strings.HasSuffix(u, ".html") {
+		address, err := signintest.PageAddress(u)
+		if err != nil {
+			return err
+		}
+		u = address
+	}
 	b.opened <- u
 	go func() {
 		p := get(b.client, u)

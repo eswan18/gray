@@ -1,11 +1,17 @@
 package clitest
 
 import (
+	"bytes"
 	"context"
+	"encoding"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -144,64 +150,104 @@ func TestClientCallsEveryRouteOfTheServer(t *testing.T) {
 	sorted := func(key string) wire.ListParams { p := page; p.Sort = key; return p }
 	ptr := func(s string) *string { return &s }
 
-	_, err = c.PublicConfig(ctx)
+	// Each answer's members are the wire type's: one the client's type does
+	// not know, or one it has that the server left out, fails here, not in
+	// some later command that reads it.
+	members := func(what string, raw []byte, v any) {
+		t.Helper()
+		for _, p := range memberProblems(t, raw, v) {
+			t.Errorf("%s: %s", what, p)
+		}
+	}
+	pc, err := c.PublicConfig(ctx)
 	ok(err, "PublicConfig")
+	members("PublicConfig", pc.Raw, pc.Value)
 	me, err := c.Me(ctx)
 	ok(err, "Me")
-	_, err = c.UpdateMe(ctx, wire.UserPatch{DisplayName: wire.Some("Drift")})
+	members("Me", me.Raw, me.Value)
+	upd, err := c.UpdateMe(ctx, wire.UserPatch{DisplayName: wire.Some("Drift")})
 	ok(err, "UpdateMe")
+	members("UpdateMe", upd.Raw, upd.Value)
 	today := me.Value.Today
 
-	_, err = c.ListProjects(ctx, sorted("name"))
+	projects, err := c.ListProjects(ctx, sorted("name"))
 	ok(err, "ListProjects")
+	members("ListProjects", projects.Raw, projects.Value)
 	project, err := c.CreateProject(ctx, wire.ProjectCreate{Name: "Drift"})
 	ok(err, "CreateProject")
-	_, err = c.UpdateProject(ctx, project.Value.ID, wire.ProjectPatch{Name: wire.Some("Drift 2")})
+	members("CreateProject", project.Raw, project.Value)
+	pu, err := c.UpdateProject(ctx, project.Value.ID, wire.ProjectPatch{Name: wire.Some("Drift 2")})
 	ok(err, "UpdateProject")
+	members("UpdateProject", pu.Raw, pu.Value)
 	_, err = c.ListLabels(ctx, project.Value.ID, sorted("name"))
 	ok(err, "ListLabels")
 	label, err := c.CreateLabel(ctx, project.Value.ID, wire.LabelCreate{Name: "errand"})
 	ok(err, "CreateLabel")
-	_, err = c.UpdateLabel(ctx, label.Value.ID, wire.LabelPatch{Name: wire.Some("errands")})
+	members("CreateLabel", label.Raw, label.Value)
+	lu, err := c.UpdateLabel(ctx, label.Value.ID, wire.LabelPatch{Name: wire.Some("errands")})
 	ok(err, "UpdateLabel")
+	members("UpdateLabel", lu.Raw, lu.Value)
+	labels, err := c.ListLabels(ctx, project.Value.ID, sorted("name"))
+	ok(err, "ListLabels")
+	members("ListLabels", labels.Raw, labels.Value)
 
 	task, err := c.CreateTask(ctx, wire.TaskCreate{Title: "Drift", ProjectID: &project.Value.ID, DueDate: &today,
 		LabelIDs: []uuid.UUID{label.Value.ID}})
 	ok(err, "CreateTask")
+	members("CreateTask", task.Raw, task.Value)
 	ref := task.Value.ShortID
-	_, err = c.ListTasks(ctx, wire.TaskListParams{ListParams: sorted("due_date"), Where: ptr("title ILIKE '%drift%'"),
+	tasks, err := c.ListTasks(ctx, wire.TaskListParams{ListParams: sorted("due_date"), Where: ptr("title ILIKE '%drift%'"),
 		ProjectID: &project.Value.ID})
 	ok(err, "ListTasks")
-	_, err = c.GetTask(ctx, ref)
+	members("ListTasks", tasks.Raw, tasks.Value)
+	got, err := c.GetTask(ctx, ref)
 	ok(err, "GetTask")
-	_, err = c.UpdateTask(ctx, ref, wire.TaskPatch{Title: wire.Some("Drift 2")})
+	members("GetTask", got.Raw, got.Value)
+	tu, err := c.UpdateTask(ctx, ref, wire.TaskPatch{Title: wire.Some("Drift 2")})
 	ok(err, "UpdateTask")
-	_, err = c.SetTaskLabels(ctx, ref, []uuid.UUID{label.Value.ID})
+	members("UpdateTask", tu.Raw, tu.Value)
+	tl, err := c.SetTaskLabels(ctx, ref, []uuid.UUID{label.Value.ID})
 	ok(err, "SetTaskLabels")
-	_, err = c.CreateComment(ctx, ref, wire.CommentCreate{Body: "a comment"})
+	members("SetTaskLabels", tl.Raw, tl.Value)
+	comment, err := c.CreateComment(ctx, ref, wire.CommentCreate{Body: "a comment"})
 	ok(err, "CreateComment")
-	_, err = c.ListComments(ctx, ref, sorted("created_at"))
+	members("CreateComment", comment.Raw, comment.Value)
+	comments, err := c.ListComments(ctx, ref, sorted("created_at"))
 	ok(err, "ListComments")
-	_, err = c.CompleteTask(ctx, ref, wire.CompleteRequest{OccurrenceDate: &today})
+	members("ListComments", comments.Raw, comments.Value)
+	done, err := c.CompleteTask(ctx, ref, wire.CompleteRequest{OccurrenceDate: &today})
 	ok(err, "CompleteTask")
-	_, err = c.ReopenTask(ctx, ref)
+	members("CompleteTask", done.Raw, done.Value)
+	reopened, err := c.ReopenTask(ctx, ref)
 	ok(err, "ReopenTask")
+	members("ReopenTask", reopened.Raw, reopened.Value)
 
 	repeating, err := c.CreateTask(ctx, wire.TaskCreate{Title: "Water plants", DueDate: &today, RRule: ptr("FREQ=DAILY")})
 	ok(err, "CreateTask (repeating)")
-	_, err = c.SkipTask(ctx, repeating.Value.ID.String(), wire.CompleteRequest{OccurrenceDate: &today})
+	members("CreateTask (repeating)", repeating.Raw, repeating.Value)
+	skipped, err := c.SkipTask(ctx, repeating.Value.ID.String(), wire.CompleteRequest{OccurrenceDate: &today})
 	ok(err, "SkipTask")
-	_, err = c.MoveTask(ctx, repeating.Value.ID.String(), wire.MoveRequest{ProjectID: project.Value.ID})
+	members("SkipTask", skipped.Raw, skipped.Value)
+	moved, err := c.MoveTask(ctx, repeating.Value.ID.String(), wire.MoveRequest{ProjectID: project.Value.ID})
 	ok(err, "MoveTask")
+	members("MoveTask", moved.Raw, moved.Value)
 
 	filter, err := c.CreateFilter(ctx, wire.FilterCreate{Name: "everything", Where: "true"})
 	ok(err, "CreateFilter")
-	_, err = c.ListFilters(ctx, sorted("position"))
+	members("CreateFilter", filter.Raw, filter.Value)
+	filters, err := c.ListFilters(ctx, sorted("position"))
 	ok(err, "ListFilters")
-	_, err = c.GetFilter(ctx, filter.Value.ID)
+	members("ListFilters", filters.Raw, filters.Value)
+	gf, err := c.GetFilter(ctx, filter.Value.ID)
 	ok(err, "GetFilter")
-	_, err = c.ValidateFilter(ctx, "due_date < today")
+	members("GetFilter", gf.Raw, gf.Value)
+	valid, err := c.ValidateFilter(ctx, "due_date < today")
 	ok(err, "ValidateFilter")
+	members("ValidateFilter", valid.Raw, valid.Value)
+	invalid, err := c.ValidateFilter(ctx, "due_date <")
+	ok(err, "ValidateFilter (an error)")
+	require.NotNil(t, invalid.Value.Error, "the refusal carries its error")
+	members("ValidateFilter (an error)", invalid.Raw, invalid.Value)
 	_, err = c.ListTasks(ctx, wire.TaskListParams{ListParams: sorted("title"), FilterID: &filter.Value.ID})
 	ok(err, "ListTasks (filter_id)")
 	ok(c.DeleteFilter(ctx, filter.Value.ID), "DeleteFilter")
@@ -254,4 +300,89 @@ func TestFakeAPIAgreesWithTheServer(t *testing.T) {
 			assert.Equal(t, p.Fields, e.Fields, p.Source)
 		})
 	}
+}
+
+// memberProblems compares raw, a body the real server answered with
+// success, with the wire type of v: an object must have exactly the type's
+// members (a response carries every member, null for no value), arrays
+// are checked by their first element, and objects inside are checked the
+// same way. A type that reads its own JSON (a date, an id, a time) is a
+// value, not looked inside.
+func memberProblems(t *testing.T, raw []byte, v any) []string {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var body any
+	require.NoError(t, dec.Decode(&body))
+	return membersOf("", body, reflect.TypeOf(v))
+}
+
+var (
+	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+func membersOf(path string, body any, typ reflect.Type) []string {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if body == nil || reflect.PointerTo(typ).Implements(jsonUnmarshaler) || reflect.PointerTo(typ).Implements(textUnmarshaler) {
+		return nil
+	}
+	switch typ.Kind() {
+	case reflect.Struct:
+		obj, ok := body.(map[string]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: the server sent %T where the client's %s is an object", path, body, typ)}
+		}
+		fields := jsonMembers(typ)
+		var out []string
+		for k := range obj {
+			if _, ok := fields[k]; !ok {
+				out = append(out, fmt.Sprintf("%s: the server sent %q, which the client's %s does not have", path, k, typ))
+			}
+		}
+		for k, ft := range fields {
+			v, ok := obj[k]
+			if !ok {
+				out = append(out, fmt.Sprintf("%s: the server did not send %q, which the client's %s has", path, k, typ))
+				continue
+			}
+			out = append(out, membersOf(path+"."+k, v, ft)...)
+		}
+		sort.Strings(out)
+		return out
+	case reflect.Slice, reflect.Array:
+		arr, ok := body.([]any)
+		if !ok {
+			return []string{fmt.Sprintf("%s: the server sent %T where the client's %s is an array", path, body, typ)}
+		}
+		if len(arr) > 0 {
+			return membersOf(path+"[0]", arr[0], typ.Elem())
+		}
+	}
+	return nil
+}
+
+// jsonMembers is the JSON member names of a struct type and their types,
+// as encoding/json reads them: tagged names, embedded structs' members.
+func jsonMembers(typ reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		tag := f.Tag.Get("json")
+		name, _, _ := strings.Cut(tag, ",")
+		switch {
+		case name == "-" || !f.IsExported() && !f.Anonymous:
+		case f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct:
+			for k, v := range jsonMembers(f.Type) {
+				out[k] = v
+			}
+		case name == "":
+			out[f.Name] = f.Type
+		default:
+			out[name] = f.Type
+		}
+	}
+	return out
 }

@@ -53,3 +53,15 @@ func (s *Store) LastAccount() (Account, bool, error) {
 	}
 	return a, true, nil
 }
+
+// ForgetAccount removes the record of the account last signed in, which
+// Delete keeps (gray logout --forget). None recorded is no error.
+func (s *Store) ForgetAccount() error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	if err := checkTree(s.o.ConfigDir, s.o.Dir); err != nil {
+		return err
+	}
+	return removeFile(s.path(accountFile))
+}

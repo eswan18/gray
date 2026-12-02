@@ -3,6 +3,7 @@
 package storetest
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -62,6 +63,21 @@ func (m *MemoryKeychain) Delete(service, account string) error {
 		return err
 	}
 	delete(m.entries, key(service, account))
+	return nil
+}
+
+// Probe is store.Prober's: the error a get, set or delete fails with when
+// it is store.ErrKeychainUnavailable (a machine with no keychain), and nil
+// otherwise. It is recorded as a call, "probe".
+func (m *MemoryKeychain) Probe() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, "probe")
+	for _, op := range []string{"get", "set", "delete"} {
+		if err := m.fail[op]; errors.Is(err, store.ErrKeychainUnavailable) {
+			return err
+		}
+	}
 	return nil
 }
 

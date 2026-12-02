@@ -38,6 +38,7 @@ var osFileSets = []string{
 	"store/keychain", // the keychain, should go-keyring need replacing on macOS (Task 3)
 	"signin/lock",    // the cross-process lock (Task 4)
 	"signin/browser", // opening the browser (Task 4)
+	"signin/page",    // where the start page is written, and that only its owner can read it (Task 5 review)
 }
 
 // targetOSes are the operating systems gray is built or compiled for.

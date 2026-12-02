@@ -61,6 +61,7 @@ type flow struct {
 	startedAt time.Time // when it was first answered
 	startOff  bool      // the sign-in address is no longer served (the browser did not open)
 	claimed   bool      // an answer has been accepted, from the listener or pasted
+	onStart   func()    // runs once the sign-in address is first served: removes the start page
 }
 
 func newFlow(host, state, authURL, startPath string, now func() time.Time) *flow {
@@ -106,18 +107,30 @@ func (f *flow) start(w http.ResponseWriter) {
 		return
 	}
 	used := f.started
+	var onStart func()
 	if !used {
 		f.started, f.startedAt = true, f.now()
+		onStart = f.onStart
 	} else {
 		f.intrude()
 	}
 	f.mu.Unlock()
+	if onStart != nil {
+		onStart()
+	}
 	if used {
 		writePageStatus(w, http.StatusGone, pageTaken)
 		return
 	}
 	w.Header().Set("Location", f.authURL)
 	w.WriteHeader(http.StatusFound)
+}
+
+// setOnStart has fn run once the sign-in address is first served.
+func (f *flow) setOnStart(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onStart = fn
 }
 
 // holdLeft is how much of hold, counted from when the sign-in address was

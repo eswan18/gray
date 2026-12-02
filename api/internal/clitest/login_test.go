@@ -186,10 +186,7 @@ func TestNotInvitedThroughTheServer(t *testing.T) {
 	_, ok := h.Tokens(t)
 	assert.False(t, ok, "no tokens are left")
 	assert.Empty(t, h.Keychain.Entries())
-	var n int
-	require.NoError(t, h.DB.Owner.QueryRow(context.Background(),
-		`SELECT count(*) FROM gray.users WHERE idp_user_id = $1`, uninvited).Scan(&n))
-	assert.Zero(t, n, "no account was made")
+	assert.Zero(t, h.OwnCount(t, uninvited, "gray.users"), "no account was made")
 
 	// The invited account signs in.
 	h.Login(t, invited, "insider")
@@ -266,6 +263,8 @@ func TestTwoUsersNeverSeeEachOther(t *testing.T) {
 	status, body = bob.Get(t, "/api/v1/tasks?where=true")
 	require.Equal(t, http.StatusOK, status, "%s", body)
 	assert.NotContains(t, string(body), "secret plan")
+	assert.Equal(t, []string{"alice's secret plan"}, alice.OwnTaskTitles(t, aliceSub))
+	assert.Empty(t, bob.OwnTaskTitles(t, bobSub))
 
 	// Bob signing out of his machine leaves Alice's signed in.
 	r = bob.Run("logout")

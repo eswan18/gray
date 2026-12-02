@@ -37,7 +37,7 @@ func TestTheSignInAddressIsUnguessable(t *testing.T) {
 	idp := newIDP(t)
 	opened := make(chan string, 1)
 	o := loginOptions(t, idp, nil, &listenRecorder{}, io.Discard)
-	o.OpenBrowser = func(u string) error { opened <- u; return nil }
+	o.OpenBrowser = viaPage(t, func(u string) error { opened <- u; return nil })
 	run := startLogin(context.Background(), o)
 	var start string
 	select {
@@ -95,7 +95,7 @@ func TestAStrangerAtTheSignInAddressFirstEndsTheSignIn(t *testing.T) {
 	idp := newIDP(t)
 	opened := make(chan string, 1)
 	o := loginOptions(t, idp, nil, &listenRecorder{}, io.Discard)
-	o.OpenBrowser = func(u string) error { opened <- u; return nil }
+	o.OpenBrowser = viaPage(t, func(u string) error { opened <- u; return nil })
 	run := startLogin(context.Background(), o)
 	start := <-opened
 
@@ -182,7 +182,7 @@ func TestABrowserThatDoesNotOpen(t *testing.T) {
 			o := loginOptions(t, idp, nil, l, prompt)
 			o.Paste = paste
 			given := make(chan string, 1)
-			o.OpenBrowser = func(u string) error { given <- u; return errors.New("no display\x1b[2J") }
+			o.OpenBrowser = viaPage(t, func(u string) error { given <- u; return errors.New("no display\x1b[2J") })
 			run := startLogin(context.Background(), o)
 			authURL := waitForAuthorizeURL(t, idp, prompt)
 			assert.Contains(t, prompt.String(), "Could not open a browser (no display")
@@ -223,13 +223,13 @@ func TestTheSignInAddressTakenBeforeTheBrowserFailed(t *testing.T) {
 	// state, and the sign-in ends.
 	idp := newIDP(t)
 	o := loginOptions(t, idp, nil, &listenRecorder{}, io.Discard)
-	o.OpenBrowser = func(u string) error {
+	o.OpenBrowser = viaPage(t, func(u string) error {
 		p := get(noFollow(), u)
 		if p.err != nil || p.status != http.StatusFound {
 			t.Errorf("the stranger did not get the redirect: %v %d", p.err, p.status)
 		}
 		return errors.New("no browser here")
-	}
+	})
 	_, err := signin.Login(context.Background(), o)
 	require.ErrorIs(t, err, signin.ErrSignInAddressTaken)
 	assert.Zero(t, idp.TokenCalls())

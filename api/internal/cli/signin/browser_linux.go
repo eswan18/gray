@@ -18,14 +18,20 @@ var xdgOpenDirs = []string{"/usr/bin", "/bin", "/usr/local/bin"}
 // xdgOpen is the xdg-open found, once.
 var xdgOpen = sync.OnceValues(func() (string, error) { return findXDGOpen(xdgOpenDirs) })
 
-// OpenBrowser opens u, which must be an http or https address, in the
-// default browser with xdg-open, without waiting for it. Without a
-// graphical display (neither DISPLAY nor WAYLAND_DISPLAY set), as over SSH,
-// it starts nothing and says so: xdg-open would start a text-mode browser.
-// Login then shows the authorization address and suggests gray login
-// --no-browser.
-func OpenBrowser(u string) error {
-	if err := checkBrowserURL(u); err != nil {
+// OpenBrowser opens the local page at path, the start page, with
+// xdg-open, in the application for text/html (xdg-mime), which is the
+// default browser unless the person chose another; without waiting for it.
+// xdg-open reads a path and a file:// address alike; the path is given.
+// Without a graphical display (neither DISPLAY nor WAYLAND_DISPLAY set), as
+// over SSH, it starts nothing and says so: xdg-open would start a text-mode
+// browser. Login then shows the authorization address and suggests gray
+// login --no-browser.
+//
+// A browser confined by snap or flatpak may not be able to read the page;
+// it then says the file cannot be found, and the person opens the address
+// gray login prints, or runs gray login --no-browser.
+func OpenBrowser(path string) error {
+	if err := checkPage(path); err != nil {
 		return err
 	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
@@ -35,7 +41,7 @@ func OpenBrowser(u string) error {
 	if err != nil {
 		return err
 	}
-	return startBrowser(program, u)
+	return startBrowser(program, path)
 }
 
 // findXDGOpen returns the first xdg-open in dirs that is a regular,

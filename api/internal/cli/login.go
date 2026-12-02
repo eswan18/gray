@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -48,20 +47,31 @@ gray login prints which it used, and the account it signed in as.`,
 }
 
 func newLogoutCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var forget bool
+	cmd := &cobra.Command{
 		Use:   "logout",
 		Short: "Remove this machine's sign-in for the server",
 		Long: `Removes this machine's stored sign-in for the server. The session at the
 identity service is not revoked; it ends when its refresh token expires.
 
 It sends nothing to the server or to the identity service, and succeeds
-when there is no sign-in to remove.`,
+when there is no sign-in to remove. It removes every copy, in the keychain
+and in the file, whatever GRAY_TOKEN_STORE says.
+
+gray also remembers which account last signed in to the server: its id at
+the server and its name, no secret, in a file named account in the
+server's directory under gray's configuration directory
+(servers/<a hash of the server's address>/account). logout keeps it, since
+it is how the next gray login can tell you that a different account signed
+in. --forget removes it too.`,
 		Args: cobra.NoArgs,
 		// Signing out must work whatever config.toml holds, as long as the
 		// server is known.
 		Annotations: map[string]string{annConfigFileOptional: "true"},
-		RunE:        func(cmd *cobra.Command, _ []string) error { return a.logout(cmd.Context()) },
+		RunE:        func(cmd *cobra.Command, _ []string) error { return a.logout(cmd.Context(), forget) },
 	}
+	cmd.Flags().BoolVar(&forget, "forget", false, "also forget the account last signed in to the server")
+	return cmd
 }
 
 func newWhoamiCmd(a *app) *cobra.Command {
@@ -92,6 +102,11 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	if err != nil {
 		return err
 	}
+	// A sign-in that could not be kept is refused now, before the browser
+	// opens and identity spends a code on it.
+	if err := st.Ready(); err != nil {
+		return err
+	}
 	id, err := checkedIdentity(ctx, a.publicClient(server), server)
 	if err != nil {
 		return err
@@ -99,6 +114,7 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	o := signin.LoginOptions{
 		Identity:    id,
 		OpenBrowser: a.env.OpenBrowser,
+		PageDir:     a.env.PageDir,
 		Paste:       a.env.Stdin,
 		Prompt:      a.env.Stderr,
 		Listen:      a.env.Listen,
@@ -130,38 +146,34 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 		Notice:   a.notice,
 	})
 	me, meErr := a.newClient(server, mem).Me(ctx)
-	// Whatever GET /me answered, an intruded sign-in ends here, with
-	// nothing stored.
-	if err := pending.Taken(); err != nil {
+	// The decision: the listener closes, and with it the last word on
+	// whether the sign-in address was asked for twice. Nothing that comes
+	// later can change it, and nothing is stored before it. An intruded
+	// sign-in ends here, whatever GET /me answered.
+	if err := pending.Close(); err != nil {
 		return err
 	}
-	if meErr != nil && refusedSignIn(meErr) {
-		// Not invited, or refused even after renewing: nothing to keep.
-		var api *client.APIError
-		errors.As(meErr, &api)
-		return &notKeptError{err: api}
+	if meErr != nil {
+		if refusedSignIn(meErr) {
+			// Not invited, or refused even after renewing: nothing to keep.
+			var api *client.APIError
+			errors.As(meErr, &api)
+			return &notKeptError{err: api}
+		}
+		// The account the sign-in is for is what gray names on its last
+		// line, the person's one sign of a sign-in as someone else: one the
+		// server did not confirm is not kept, whatever kept the server from
+		// answering.
+		return &unconfirmedError{err: meErr}
 	}
 	tokens, ok := mem.Tokens()
 	if !ok {
-		return fmt.Errorf("signed in to %s, but the sign-in ended before it could be stored: %w", server, meErr)
+		return fmt.Errorf("signed in to %s, but the sign-in ended before it could be stored; nothing was stored", server)
 	}
 	// Only the store's write holds the lock: the browser's wait and the
 	// check with the server spend nothing another gray could be spending.
 	if err := a.withLock(ctx, server, func() error { return st.Save(tokens) }); err != nil {
 		return fmt.Errorf("storing the sign-in: %w", err)
-	}
-	// The last check, as the listener closes: a second request for the
-	// address since the store's write means it must go again.
-	if err := pending.Close(); err != nil {
-		if derr := a.withLock(ctx, server, st.Delete); derr != nil {
-			return errors.Join(fmt.Errorf("%w; and the sign-in stored meanwhile could not be removed", err), derr)
-		}
-		return fmt.Errorf("%w (the sign-in stored meanwhile was removed)", err)
-	}
-	if meErr != nil {
-		// Any other failure may be the server's passing trouble: the
-		// sign-in is kept.
-		return fmt.Errorf("signed in to %s, but it could not say as whom: %w", server, meErr)
 	}
 
 	name := whoName(me.Value)
@@ -194,6 +206,15 @@ func refusedSignIn(err error) bool {
 		((api.Status == http.StatusForbidden && api.Code == client.CodeUnauthorized) || api.SignInRejected())
 }
 
+// unconfirmedError is a sign-in whose account the server did not confirm
+// (GET /me failed without refusing it): it is not kept.
+type unconfirmedError struct{ err error }
+
+func (e *unconfirmedError) Error() string {
+	return "could not confirm which account signed in; nothing was stored; run gray login again (" + e.err.Error() + ")"
+}
+func (e *unconfirmedError) Unwrap() error { return e.err }
+
 // notKeptError is the server's refusal of a sign-in login has just made,
 // and removed again.
 type notKeptError struct{ err *client.APIError }
@@ -201,12 +222,14 @@ type notKeptError struct{ err *client.APIError }
 func (e *notKeptError) Error() string { return e.err.Error() + "; the sign-in was not kept" }
 func (e *notKeptError) Unwrap() error { return e.err }
 
-func (a *app) logout(ctx context.Context) error {
+func (a *app) logout(ctx context.Context, forget bool) error {
 	server, err := a.server()
 	if err != nil {
 		return err
 	}
-	st, err := a.store(server)
+	// logout removes every copy whatever GRAY_TOKEN_STORE says, so a value
+	// it cannot read does not stop it.
+	st, err := a.storeChoosing(server, true)
 	if err != nil {
 		return err
 	}
@@ -214,7 +237,13 @@ func (a *app) logout(ctx context.Context) error {
 	err = a.withLock(ctx, server, func() error {
 		_, recorded, kerr := st.Kind()
 		was = recorded || kerr != nil
-		return st.Delete()
+		if err := st.Delete(); err != nil {
+			return err
+		}
+		if forget {
+			return st.ForgetAccount()
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("signing out of %s: %w", server, err)
@@ -222,9 +251,16 @@ func (a *app) logout(ctx context.Context) error {
 	if a.prefs.JSON {
 		return nil
 	}
-	msg := "Not signed in to %s.\n"
-	if was {
+	var msg string
+	switch {
+	case was && forget:
+		msg = "Signed out of %s on this machine, and forgot the account last signed in here.\n"
+	case was:
 		msg = "Signed out of %s on this machine.\n"
+	case forget:
+		msg = "Not signed in to %s; forgot the account last signed in here.\n"
+	default:
+		msg = "Not signed in to %s.\n"
 	}
 	_, err = fmt.Fprintf(a.env.Stdout, msg, server)
 	return err
@@ -256,13 +292,15 @@ func (a *app) whoami(ctx context.Context) error {
 // whoName is the name gray shows for the signed-in account: its username
 // at the identity service, else its display name (an account created
 // before the server returned usernames), else "(no username)". It is the
-// server's text, cleaned for the terminal.
+// server's text, cleaned for the terminal; a name that shows nothing
+// visible (white space, invisible characters, only what cleaning
+// replaced) counts as none.
 func whoName(u wire.User) string {
-	if name := termtext.CleanCut(u.Username, maxShown); strings.TrimSpace(name) != "" {
+	if name := termtext.CleanCut(u.Username, maxShown); termtext.Visible(name) {
 		return name
 	}
 	if u.DisplayName != nil {
-		if name := termtext.CleanCut(*u.DisplayName, maxShown); strings.TrimSpace(name) != "" {
+		if name := termtext.CleanCut(*u.DisplayName, maxShown); termtext.Visible(name) {
 			return name
 		}
 	}

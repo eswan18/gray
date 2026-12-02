@@ -77,6 +77,7 @@ func TestLoginTimesOut(t *testing.T) {
 		o := signin.LoginOptions{
 			Identity:    identityAt(t, "http://127.0.0.1:7"),
 			OpenBrowser: func(string) error { return nil }, // the browser does nothing
+			PageDir:     t.TempDir(),
 			Prompt:      io.Discard,
 			Listen:      func(string, string) (net.Listener, error) { return ln, nil },
 			HTTP:        &http.Client{Transport: refuseAll{}},
@@ -96,6 +97,7 @@ func TestLoginWaitIsTheOption(t *testing.T) {
 		o := signin.LoginOptions{
 			Identity:    identityAt(t, "http://127.0.0.1:7"),
 			OpenBrowser: func(string) error { return nil },
+			PageDir:     t.TempDir(),
 			Prompt:      io.Discard,
 			Listen:      func(string, string) (net.Listener, error) { return ln, nil },
 			HTTP:        &http.Client{Transport: refuseAll{}},
@@ -117,7 +119,8 @@ func TestLoginOverTheMemoryListener(t *testing.T) {
 		opened := make(chan string, 1)
 		o := signin.LoginOptions{
 			Identity:    identityAt(t, "http://127.0.0.1:7"),
-			OpenBrowser: func(u string) error { opened <- u; return nil },
+			OpenBrowser: viaPage(t, func(u string) error { opened <- u; return nil }),
+			PageDir:     t.TempDir(),
 			Prompt:      io.Discard,
 			Listen:      func(string, string) (net.Listener, error) { return ln, nil },
 			HTTP:        &http.Client{Transport: refuseAll{}},

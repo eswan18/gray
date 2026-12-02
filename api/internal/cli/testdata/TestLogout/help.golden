@@ -2,13 +2,22 @@ Removes this machine's stored sign-in for the server. The session at the
 identity service is not revoked; it ends when its refresh token expires.
 
 It sends nothing to the server or to the identity service, and succeeds
-when there is no sign-in to remove.
+when there is no sign-in to remove. It removes every copy, in the keychain
+and in the file, whatever GRAY_TOKEN_STORE says.
+
+gray also remembers which account last signed in to the server: its id at
+the server and its name, no secret, in a file named account in the
+server's directory under gray's configuration directory
+(servers/<a hash of the server's address>/account). logout keeps it, since
+it is how the next gray login can tell you that a different account signed
+in. --forget removes it too.
 
 Usage:
   gray logout [flags]
 
 Flags:
-  -h, --help   help for logout
+      --forget   also forget the account last signed in to the server
+  -h, --help     help for logout
 
 Global Flags:
       --color WHEN   WHEN to use colour: auto, always or never (default "auto")

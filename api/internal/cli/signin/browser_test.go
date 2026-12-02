@@ -12,20 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCheckBrowserURL(t *testing.T) {
-	for _, ok := range []string{"http://127.0.0.1:40000/start", "https://id.test/oauth/authorize?a=b&c=d"} {
-		assert.NoError(t, checkBrowserURL(ok), ok)
-	}
-	for _, bad := range []string{
-		"-a Calculator", "--args", "file:///etc/passwd", "javascript:alert(1)", "http://", "http://x/ y",
-		"http://x/\x1b[31m", "http://x/\n", "", "ftp://x/",
-	} {
-		assert.Error(t, checkBrowserURL(bad), "%q", bad)
-	}
-}
-
-// The address reaches the program as its one argument, byte for byte, with
-// nothing between them to read it: no shell.
+// The page's path reaches the program as its one argument, byte for byte,
+// with nothing between them to read it: no shell.
 func TestStartBrowserPassesOneArgument(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake browser is a shell script")
@@ -37,8 +25,8 @@ func TestStartBrowserPassesOneArgument(t *testing.T) {
 	out := filepath.Join(dir, "argv")
 	program := filepath.Join(dir, "browser")
 	require.NoError(t, os.WriteFile(program, []byte("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > \""+out+".tmp\"\nmv \""+out+".tmp\" \""+out+"\"\n"), 0o700))
-	u := "http://127.0.0.1:40000/start?x=$(touch%20pwned);`id`&y='z'"
-	require.NoError(t, checkBrowserURL(u))
+	u := "/tmp/gray-sign-in-$(touch pwned);`id`'z'/sign-in.html"
+	require.NoError(t, checkPage(u))
 	require.NoError(t, startBrowser(program, u))
 	end := time.Now().Add(20 * time.Second)
 	var data []byte
@@ -54,7 +42,17 @@ func TestStartBrowserPassesOneArgument(t *testing.T) {
 }
 
 func TestStartBrowserReportsAMissingProgram(t *testing.T) {
-	err := startBrowser(filepath.Join(t.TempDir(), "no-such-browser"), "http://127.0.0.1:1/start")
+	err := startBrowser(filepath.Join(t.TempDir(), "no-such-browser"), "/tmp/gray-sign-in-1/sign-in.html")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no-such-browser")
+}
+
+func TestOnlyAPageIsOpened(t *testing.T) {
+	for _, p := range []string{"/tmp/gray-sign-in-1/sign-in.html", "/var/folders/x y/T/gray-sign-in-2/sign-in.html"} {
+		assert.NoError(t, checkPage(p), p)
+	}
+	for _, p := range []string{"http://127.0.0.1:4000/start/abc", "file:///tmp/a/sign-in.html", "-a Terminal",
+		"tmp/sign-in.html", "/tmp/../etc/sign-in.html", "/tmp/sign-in.txt", "/tmp/a\nb.html", "/tmp/a\x1b.html", ""} {
+		assert.Error(t, checkPage(p), "%q", p)
+	}
 }

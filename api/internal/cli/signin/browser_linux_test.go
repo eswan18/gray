@@ -35,7 +35,7 @@ func TestFindXDGOpen(t *testing.T) {
 func TestNoDisplayNoBrowser(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
-	err := OpenBrowser("http://127.0.0.1:40000/start")
+	err := OpenBrowser("/run/user/1000/gray-sign-in-1/sign-in.html")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DISPLAY")
 }

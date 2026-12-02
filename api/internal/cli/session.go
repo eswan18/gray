@@ -14,6 +14,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/store"
 )
@@ -31,17 +32,27 @@ const lockFile = "lock"
 // configuration directory, and on a GRAY_TOKEN_STORE that is neither
 // "file" nor "keychain", which, as a bad GRAY_SERVER, is a failure (exit 1)
 // and not a usage error.
-func (a *app) store(server *url.URL) (*store.Store, error) {
+func (a *app) store(server *url.URL) (*store.Store, error) { return a.storeChoosing(server, false) }
+
+// storeChoosing is store; when lenient, a GRAY_TOKEN_STORE it cannot read
+// is a warning on stderr, and the store chooses as if it were unset: for
+// logout, which removes every copy, wherever it is.
+func (a *app) storeChoosing(server *url.URL, lenient bool) (*store.Store, error) {
 	if a.env.ConfigDir == "" {
 		return nil, a.noConfigDir()
 	}
 	choice := store.ChooseAuto
 	if v, ok := a.env.LookupEnv(store.EnvTokenStore); ok {
 		c, err := store.ParseChoice(v)
-		if err != nil {
+		switch {
+		case err == nil:
+			choice = c
+		case lenient:
+			a.notice(render.Clean(fmt.Sprintf("warning: %s=%q is ignored here, and every copy of the sign-in is removed (%v)",
+				store.EnvTokenStore, v, err)))
+		default:
 			return nil, err
 		}
-		choice = c
 	}
 	return store.Open(store.Options{
 		ConfigDir: a.env.ConfigDir,

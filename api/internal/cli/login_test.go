@@ -292,16 +292,19 @@ func TestLoginWhenNotInvited(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("another failure of /me keeps the sign-in", func(t *testing.T) {
+	t.Run("another failure of /me keeps nothing either", func(t *testing.T) {
+		// The review's ruling: a sign-in whose account the server did not
+		// confirm, for whatever reason, is not kept
+		// (TestLoginStoresNothingUnlessTheServerConfirmsTheAccount).
 		s := newSignInEnv(t)
 		s.replyConfig()
 		s.fake.Reply(http.MethodGet, "/api/v1/me", fakeapi.Err(http.StatusInternalServerError, "UNKNOWN_ERROR", "Something went wrong", nil))
 		r := s.run("login")
 		assert.Equal(t, ExitFailure, r.code)
 		assert.Contains(t, r.stderr, "Something went wrong")
-		assert.Contains(t, r.stderr, "signed in to "+s.fake.URL)
+		assert.Contains(t, r.stderr, "could not confirm which account signed in; nothing was stored")
 		_, ok := s.stored(t)
-		assert.True(t, ok, "a sign-in the server could not confirm for another reason is kept")
+		assert.False(t, ok)
 	})
 }
 
@@ -441,7 +444,7 @@ func TestWhoami(t *testing.T) {
 		{name: "neither", me: named("", &empty)},
 		{name: "neither, display name null", me: named("", nil)},
 		{name: "control characters", me: func() wire.User {
-			u := named("eth\x1b[31man‮\r\n", &display)
+			u := named("eth\x1b[31man\u202E\r\n", &display)
 			u.Timezone = "America/\x07Chicago"
 			return u
 		}()},
@@ -690,8 +693,8 @@ func TestWhoName(t *testing.T) {
 		{wire.User{DisplayName: &display}, "Ethan"},
 		{wire.User{DisplayName: &blank}, "(no username)"},
 		{wire.User{}, "(no username)"},
-		{wire.User{Username: "a‮b\x00c\td"}, "a�b�c d"},
-		{wire.User{Username: "\xff"}, "�"},
+		{wire.User{Username: "a\u202Eb\x00c\td"}, "a\uFFFDb\uFFFDc d"},
+		{wire.User{Username: "\xff"}, "(no username)"}, // only what cleaning replaced shows nothing
 	} {
 		assert.Equal(t, tt.want, whoName(tt.u), "%q", tt.u.Username)
 	}
@@ -951,35 +954,6 @@ func TestACrashBeforeTheSaveLeavesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok)
 	assert.Zero(t, s.keychainSets())
-}
-
-func TestASecondRequestAfterTheStoreIsWrittenRemovesIt(t *testing.T) {
-	// The sign-in address asked for again after the server confirmed the
-	// account, as the sign-in is being stored: the listener still serves
-	// until login has its result, so it is seen, and what was stored is
-	// removed.
-	s := newSignInEnv(t)
-	st := s.meFront(t, func(http.ResponseWriter, *http.Request) bool { return false })
-	s.replyMe(fakeapi.Me())
-	asked := false
-	s.env.Locker = watchingLocker{inner: signin.FileLocker(), before: func() error {
-		if !asked {
-			asked = true
-			s.askAgain(t)
-		}
-		return nil
-	}}
-	r := s.run("login")
-	assert.Equal(t, ExitFailure, r.code)
-	assert.Contains(t, r.stderr, "something else on this machine asked for the sign-in address")
-	assert.Contains(t, r.stderr, "the sign-in stored meanwhile was removed")
-	assert.NotContains(t, r.stdout, "Signed in")
-	_, ok, err := st.Load()
-	require.NoError(t, err)
-	assert.False(t, ok)
-	_, recorded, err := st.LastAccount()
-	require.NoError(t, err)
-	assert.False(t, recorded)
 }
 
 func TestLoginWhenTheKeychainRefuses(t *testing.T) {

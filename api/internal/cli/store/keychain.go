@@ -87,9 +87,19 @@ func (b boundedKeychain) Delete(service, account string) error {
 // the server's prefs.ServerKey (the plan's call).
 const KeychainService = "gray"
 
+// Prober is a Keychain that can say, cheaply and without asking the person
+// anything, whether a keychain exists here at all: ErrKeychainUnavailable
+// when it does not. A keychain that exists may still refuse a call.
+type Prober interface {
+	Probe() error
+}
+
 // NoKeychain is a Keychain that does not exist: every call fails with
 // ErrKeychainUnavailable, so a store given it keeps its tokens in the file.
 type NoKeychain struct{}
+
+// Probe is ErrKeychainUnavailable.
+func (NoKeychain) Probe() error { return ErrKeychainUnavailable }
 
 func (NoKeychain) Get(string, string) (string, error) { return "", ErrKeychainUnavailable }
 func (NoKeychain) Set(string, string, string) error   { return ErrKeychainUnavailable }
@@ -159,6 +169,10 @@ func (k systemKeychain) Delete(service, account string) error {
 	}
 	return keychainError(err)
 }
+
+// Probe says whether a keychain exists here, as every call first checks:
+// on Linux, a session bus with a Secret Service on it; on macOS, always.
+func (k systemKeychain) Probe() error { return k.check() }
 
 func (k systemKeychain) check() error {
 	if k.probe == nil {

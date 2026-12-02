@@ -40,7 +40,8 @@ func loginOptions(t *testing.T, idp *idptest.IDP, b *browser, l *listenRecorder,
 			c <- testNow
 			return c
 		},
-		Wait: deadline, // a test that fails ends in 20 s, not 3 minutes
+		Wait:    deadline, // a test that fails ends in 20 s, not 3 minutes
+		PageDir: t.TempDir(),
 	}
 	if b != nil {
 		o.OpenBrowser = b.open
@@ -159,7 +160,7 @@ func startManual(t *testing.T, idp *idptest.IDP, mod ...func(*signin.LoginOption
 	b := &browser{opened: make(chan string, 1), done: make(chan struct{}, 1)}
 	l := &listenRecorder{}
 	o := loginOptions(t, idp, nil, l, io.Discard)
-	o.OpenBrowser = func(u string) error { b.opened <- u; return nil }
+	o.OpenBrowser = viaPage(t, func(u string) error { b.opened <- u; return nil })
 	for _, m := range mod {
 		m(&o)
 	}
@@ -363,7 +364,7 @@ func TestLoginUserCancels(t *testing.T) {
 func TestLoginCallbackWithAnError(t *testing.T) {
 	idp := newIDP(t)
 	m := startManual(t, idp)
-	description := "<script>alert(1)</script>\x1b[31m‮" + strings.Repeat("é", 300)
+	description := "<script>alert(1)</script>\x1b[31m\u202E" + strings.Repeat("é", 300)
 	u := "http://127.0.0.1:" + m.port + "/callback?" + url.Values{
 		"error": {"server_error\x07"}, "error_description": {description}, "state": {m.state}, "iss": {idp.Issuer},
 	}.Encode()

@@ -124,7 +124,7 @@ func heldLogin(t *testing.T, idp *idptest.IDP, prompt io.Writer) (*openRun, *fak
 	o := loginOptions(t, idp, nil, &listenRecorder{}, prompt)
 	o.Now, o.After = clock.Now, clock.After
 	o.Hold = 0 // StartHold
-	o.OpenBrowser = func(u string) error { opened <- u; return nil }
+	o.OpenBrowser = viaPage(t, func(u string) error { opened <- u; return nil })
 	run := startLoginOpen(context.Background(), o)
 	select {
 	case start := <-opened:

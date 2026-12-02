@@ -43,6 +43,7 @@ func newTestEnv(t testing.TB) *testEnv {
 			return v, ok
 		},
 		ConfigDir: filepath.Join(t.TempDir(), "config"),
+		PageDir:   t.TempDir(),
 		Timezone:  "UTC",
 		Now:       func() time.Time { return testNow },
 		Version:   "test",

@@ -21,6 +21,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/signin/signintest"
 	"github.com/eswan18/gray/api/internal/cli/store"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -257,7 +258,8 @@ func noFollow() *http.Client {
 	return c
 }
 
-// testBrowser is Env.OpenBrowser for tests: it loads the address in the
+// testBrowser is Env.OpenBrowser for tests: it reads the start page, as a
+// browser would, and loads the address the page sends it to in the
 // background, following every redirect, as a browser gray opened would:
 // /start, identity's authorization page (which signs in at once as
 // idp.SignInAs says), and the callback. With wrongStateFirst it first
@@ -270,8 +272,9 @@ type testBrowser struct {
 	onOpen func()
 
 	mu     sync.Mutex
-	opened []string
-	pages  []int // the status of each callback it loaded
+	paths  []string // the start pages' paths, as the opener was given them
+	opened []string // the addresses the pages sent the browser to
+	pages  []int    // the status of each callback it loaded
 	errs   []error
 	wg     sync.WaitGroup
 }
@@ -290,11 +293,16 @@ func newTestBrowser(t *testing.T) *testBrowser {
 	return b
 }
 
-func (b *testBrowser) open(u string) error {
+func (b *testBrowser) open(path string) error {
 	if b.onOpen != nil {
 		b.onOpen()
 	}
+	u, err := signintest.PageAddress(path)
+	if err != nil {
+		return err
+	}
 	b.mu.Lock()
+	b.paths = append(b.paths, path)
 	b.opened = append(b.opened, u)
 	b.mu.Unlock()
 	b.wg.Add(1)

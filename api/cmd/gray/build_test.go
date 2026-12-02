@@ -46,6 +46,7 @@ var forbiddenPrefixes = []string{
 var testOnly = []string{
 	module + "/internal/cli/fakeapi",
 	module + "/internal/cli/store/storetest",
+	module + "/internal/cli/signin/signintest",
 	module + "/internal/cli/internal/golden",
 }
 

@@ -62,9 +62,14 @@ type Env struct {
 	// is how long a command waits for it; 0 is signin.LockWait.
 	Locker   signin.Locker
 	LockWait time.Duration
-	// OpenBrowser opens an address in the person's browser
-	// (signin.OpenBrowser). Tests follow the address themselves.
-	OpenBrowser func(url string) error
+	// OpenBrowser opens a local page, by its absolute path, in the person's
+	// browser (signin.OpenBrowser): gray login's start page, which sends the
+	// browser to the sign-in address. Tests read the page and follow it
+	// themselves.
+	OpenBrowser func(path string) error
+	// PageDir is where gray login writes its start page; "" is the
+	// person's runtime or temporary directory. Tests give their own.
+	PageDir string
 	// Listen is net.Listen: where gray login waits for the browser's answer,
 	// on 127.0.0.1.
 	Listen func(network, address string) (net.Listener, error)

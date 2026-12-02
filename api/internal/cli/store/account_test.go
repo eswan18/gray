@@ -37,3 +37,13 @@ func TestTheLastAccountOutlivesTheSignIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
+
+func TestForgetAccount(t *testing.T) {
+	st := newFixture(t, storetest.NewMemoryKeychain()).store
+	require.NoError(t, st.ForgetAccount(), "none recorded is no error")
+	require.NoError(t, st.SaveAccount(store.Account{ID: "u1", Name: "ethan"}))
+	require.NoError(t, st.ForgetAccount())
+	_, ok, err := st.LastAccount()
+	require.NoError(t, err)
+	assert.False(t, ok)
+}

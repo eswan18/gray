@@ -377,6 +377,47 @@ func (s *Store) fixServer() error {
 	return writePrivate(s.o.Dir, serverFile, []byte(s.o.Account+"\n"))
 }
 
+// Ready checks, cheaply and without asking the person anything, that a
+// sign-in saved now could be kept: the directories on the way are sound;
+// under GRAY_TOKEN_STORE=keychain, a keychain exists here (Prober); and
+// where the file would be used, the file store is supported. gray login
+// calls it before the browser opens, so that a sign-in it could not keep
+// is refused before identity spends a code on it. A keychain that exists
+// but refuses, as a locked one does, is found out only by Save.
+func (s *Store) Ready() error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	if err := checkTree(s.o.ConfigDir, s.o.Dir); err != nil {
+		return err
+	}
+	if s.o.Choice == ChooseFile {
+		return fileStoreCheck() // the keychain is never asked
+	}
+	var probe error
+	if p, ok := s.o.Keychain.(Prober); ok {
+		probe = p.Probe()
+	}
+	switch s.o.Choice {
+	case ChooseKeychain:
+		if probe == nil {
+			return nil
+		}
+		why := ""
+		if probe.Error() != ErrKeychainUnavailable.Error() {
+			why = " (" + probe.Error() + ")"
+		}
+		return fmt.Errorf("%s=keychain, but no keychain is available here%s; set %s=file to keep the sign-in in a file: %w",
+			EnvTokenStore, why, EnvTokenStore, ErrKeychainUnavailable)
+	}
+	if errors.Is(probe, ErrKeychainUnavailable) {
+		if err := fileStoreCheck(); err != nil {
+			return fmt.Errorf("no keychain is available here, and %w", err)
+		}
+	}
+	return nil
+}
+
 // TokensPath is where the file store keeps the tokens.
 func (s *Store) TokensPath() string { return s.path(tokensFile) }
 

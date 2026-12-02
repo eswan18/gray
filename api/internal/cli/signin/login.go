@@ -20,14 +20,20 @@ import (
 
 // LoginOptions configure a Login.
 type LoginOptions struct {
-	Identity    Identity               // from CheckPublicConfig: where to sign in, and as which client
-	OpenBrowser func(url string) error // nil with --no-browser
-	Paste       io.Reader              // read for a pasted address when OpenBrowser is nil
-	Prompt      io.Writer              // instructions for the person (stderr); nil writes nothing
-	Listen      func(network, address string) (net.Listener, error)
-	HTTP        *http.Client  // for identity's token endpoint; copied, and follows no redirect
-	Wait        time.Duration // how long to wait for the browser; 0: DefaultLoginWait
-	Now         func() time.Time
+	Identity Identity // from CheckPublicConfig: where to sign in, and as which client
+	// OpenBrowser opens the local page at path (an absolute path to an
+	// .html file) in the person's browser: the start page, which sends the
+	// browser to the sign-in address (page.go). nil with --no-browser.
+	OpenBrowser func(path string) error
+	// PageDir is where the start page's directory is made; "" is the
+	// person's runtime or temporary directory (pageBase).
+	PageDir string
+	Paste   io.Reader // read for a pasted address when OpenBrowser is nil
+	Prompt  io.Writer // instructions for the person (stderr); nil writes nothing
+	Listen  func(network, address string) (net.Listener, error)
+	HTTP    *http.Client  // for identity's token endpoint; copied, and follows no redirect
+	Wait    time.Duration // how long to wait for the browser; 0: DefaultLoginWait
+	Now     func() time.Time
 	// After is time.After (nil), for the hold after the sign-in address is
 	// served; tests give a clock of their own.
 	After  func(time.Duration) <-chan time.Time
@@ -42,20 +48,17 @@ const DefaultLoginWait = 3 * time.Minute
 // StartHold is how long after the sign-in address was first served an
 // accepted answer waits before its code is exchanged.
 //
-// Why: the address can be read from the browser opener's arguments by
-// another user of the machine (ps), who may ask for it before the browser,
-// sign in at identity as themselves and send their callback at once,
-// before the browser has even started and so before any second request
-// for the address could be noticed. During the hold the browser's own
-// request still arrives, and, being the second, ends the sign-in. A person
-// takes longer than this to sign in and approve, so an honest sign-in
-// rarely waits.
+// Why: were the address learned by another user of the machine, they could
+// ask for it before the browser, sign in at identity as themselves and send
+// their callback at once, before the browser has even started and so
+// before any second request for the address could be noticed. During the
+// hold the browser's own request still arrives, and, being the second,
+// ends the sign-in. A person takes longer than this to sign in and
+// approve, so an honest sign-in rarely waits.
 //
-// What remains: a stranger who wins the race to the address and to the
-// callback, while the person's browser takes longer than the hold to
-// start, can still have gray sign in to the stranger's account. gray login
-// names the account on its last line, and says when it is not the account
-// last signed in here: that is then the person's only signal.
+// The address is no longer in any program's arguments (page.go): learning
+// it takes reading the person's own private directory. The hold stays as
+// defence in depth.
 const StartHold = 5 * time.Second
 
 // The sign-in's fixed parts.
@@ -291,19 +294,40 @@ func LoginOpen(ctx context.Context, o LoginOptions) (*Pending, error) {
 	var pasted chan pasteResult
 	if o.OpenBrowser != nil {
 		start := "http://" + host + startPath
-		fmt.Fprintf(prompt, "Opening a browser to sign in…\n")
-		if err := o.OpenBrowser(start); err != nil {
-			// No browser of this sign-in will ask for the address: stop
-			// serving it, and if something has asked already, it is not
-			// one.
-			if f.stopStart() {
-				return nil, ErrSignInAddressTaken
-			}
-			fmt.Fprintf(prompt, "Could not open a browser (%s). To sign in from another machine instead, "+
-				"run gray login --no-browser.\n", cleanText(err.Error(), maxIdentityText))
+		base := o.PageDir
+		if base == "" {
+			base = pageBase()
+		}
+		removeStalePages(base, now())
+		path, removePage, err := writeStartPage(base, start)
+		if err != nil {
+			// No page, no browser: as with --no-browser, the address is
+			// never served, and the authorization address is shown.
+			f.stopStart()
+			fmt.Fprintf(prompt, "Could not write the page that opens the sign-in (%s). To sign in from another "+
+				"machine instead, run gray login --no-browser.\n", cleanText(err.Error(), maxIdentityText))
 			pasted = showAuthorizationAddress(prompt, authURL, o.Paste)
 		} else {
-			fmt.Fprintf(prompt, "If it does not open, visit %s\n", start)
+			// The page goes once the address is served, and in any case
+			// when LoginOpen returns.
+			defer removePage()
+			f.setOnStart(removePage)
+			fmt.Fprintf(prompt, "Opening a browser to sign in…\n")
+			if err := o.OpenBrowser(path); err != nil {
+				removePage()
+				// No browser of this sign-in will ask for the address: stop
+				// serving it, and if something has asked already, it is not
+				// one.
+				if f.stopStart() {
+					return nil, ErrSignInAddressTaken
+				}
+				fmt.Fprintf(prompt, "Could not open a browser (%s). To sign in from another machine instead, "+
+					"run gray login --no-browser.\n", cleanText(err.Error(), maxIdentityText))
+				pasted = showAuthorizationAddress(prompt, authURL, o.Paste)
+			} else {
+				fmt.Fprintf(prompt, "If the browser does not show the sign-in, open this address in a browser on "+
+					"this machine: %s\n", start)
+			}
 		}
 	} else {
 		pasted = showAuthorizationAddress(prompt, authURL, o.Paste)

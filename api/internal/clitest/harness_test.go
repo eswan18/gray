@@ -17,7 +17,14 @@
 // Every test gets its own server and stub identity, and signs in as its own
 // user (idptest.NewSub), so tests are isolated though every test of the
 // binary shares one database: the container and its migration are paid
-// once.
+// once. Assert on the database through what is the test's user's
+// (OwnCount, OwnTaskTitles), never by counting a whole table: other
+// tests' rows are there too.
+//
+// Tests that use the harness may not run in parallel (t.Parallel): every
+// server shares one pool of database connections, and each server's
+// request limiter assumes it has the pool to itself. New fails such a
+// test at once.
 package clitest
 
 import (
@@ -34,6 +41,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/eswan18/gray/api/internal/api"
@@ -43,6 +51,7 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/cli/signin/signintest"
 	"github.com/eswan18/gray/api/internal/cli/store"
 	"github.com/eswan18/gray/api/internal/cli/store/storetest"
 	"github.com/eswan18/gray/api/internal/config"
@@ -74,6 +83,8 @@ type Harness struct {
 	// ConfigDir and Keychain are this machine's: Machine makes another.
 	ConfigDir string
 	Keychain  *storetest.MemoryKeychain
+	// PageDir is where this machine's gray login writes its start page.
+	PageDir string
 
 	w *world
 }
@@ -115,6 +126,7 @@ func AllowOnly(subs ...string) Option {
 // test without Docker, or fails it when GRAY_REQUIRE_DOCKER is 1.
 func New(t *testing.T, opts ...Option) *Harness {
 	t.Helper()
+	notParallel(t)
 	start := time.Now()
 	tdb, pool := shared(t)
 
@@ -150,8 +162,26 @@ func New(t *testing.T, opts ...Option) *Harness {
 		ServerURL: w.srv.URL,
 		ConfigDir: filepath.Join(t.TempDir(), "config"),
 		Keychain:  storetest.NewMemoryKeychain(),
+		PageDir:   t.TempDir(),
 		w:         w,
 	}
+}
+
+// errParallel is New's refusal of a test that runs in parallel.
+const errParallel = "clitest: a test that uses the harness may not call t.Parallel: every server shares one pool " +
+	"of database connections, and each server's request limiter assumes it has the pool to itself"
+
+// notParallel fails t at once if it, or a test above it, runs in parallel,
+// and makes a later t.Parallel fail. It uses t.Setenv, which the testing
+// package refuses in a parallel test, and which then refuses t.Parallel.
+func notParallel(t *testing.T) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("%s (%v)", errParallel, r)
+		}
+	}()
+	t.Setenv("GRAY_CLITEST_NOT_PARALLEL", "1")
 }
 
 // Machine is another machine using the same server and identity: its own
@@ -199,6 +229,7 @@ func (h *Harness) RunEnv(mod func(*cli.Env), args ...string) Result {
 		Keychain:    h.Keychain,
 		Locker:      signin.FileLocker(),
 		OpenBrowser: h.browse,
+		PageDir:     h.PageDir,
 		Listen:      net.Listen,
 		LoginWait:   deadline,
 		// gray login's hold (signin.StartHold) passes at once; signin's
@@ -243,11 +274,16 @@ func (h *Harness) LoginEnv(t *testing.T, sub, username string, mod func(*cli.Env
 	}
 }
 
-// browse is the scripted browser, every Env's OpenBrowser: in the
-// background, as a browser gray started would, it loads the address and
-// follows its redirects, to identity's authorization page, which signs in
-// at once as SignInAs named, and back to gray's listener.
-func (h *Harness) browse(u string) error {
+// browse is the scripted browser, every Env's OpenBrowser: it reads the
+// start page at path, and in the background, as a browser gray started
+// would, it loads the address the page sends it to and follows the
+// redirects, to identity's authorization page, which signs in at once as
+// SignInAs named, and back to gray's listener.
+func (h *Harness) browse(path string) error {
+	u, err := signintest.PageAddress(path)
+	if err != nil {
+		return err
+	}
 	client := fakeapi.LoopbackOnly()
 	go func() {
 		resp, err := client.Get(u)
@@ -378,6 +414,56 @@ func (h *Harness) SeedTask(t *testing.T, userID, id uuid.UUID, title string) {
 	if tag.RowsAffected() != 1 {
 		t.Fatalf("clitest: seeding task %s: no user %s", id, userID)
 	}
+}
+
+// ownScopes say, for each table OwnCount knows, which of its rows are the
+// user's whose identity user id is $1: theirs, or in a project they are a
+// member of.
+var ownScopes = map[string]string{
+	"gray.users":           `idp_user_id = $1`,
+	"gray.project_members": `user_id = (SELECT id FROM gray.users WHERE idp_user_id = $1)`,
+	"gray.filters":         `user_id = (SELECT id FROM gray.users WHERE idp_user_id = $1)`,
+	"gray.projects":        `id IN ` + ownProjects,
+	"gray.tasks":           `project_id IN ` + ownProjects,
+	"gray.labels":          `project_id IN ` + ownProjects,
+	"gray.task_labels":     `project_id IN ` + ownProjects,
+	"gray.comments":        `project_id IN ` + ownProjects,
+	"gray.task_events":     `project_id IN ` + ownProjects,
+}
+
+const ownProjects = `(SELECT pm.project_id FROM gray.project_members pm JOIN gray.users u ON u.id = pm.user_id
+	WHERE u.idp_user_id = $1)`
+
+// OwnCount counts the rows of table, deleted ones included, that are the
+// user's identity knows as sub: theirs, or in their projects. Every test
+// of the binary shares the database, so a count of a whole table includes
+// other tests' rows; count through this instead.
+func (h *Harness) OwnCount(t *testing.T, sub, table string) int {
+	t.Helper()
+	where, ok := ownScopes[table]
+	if !ok {
+		t.Fatalf("clitest: OwnCount does not know the table %s", table)
+	}
+	var n int
+	if err := h.DB.Owner.QueryRow(context.Background(), `SELECT count(*) FROM `+table+` WHERE `+where, sub).Scan(&n); err != nil {
+		t.Fatalf("clitest: counting %s of %s: %v", table, sub, err)
+	}
+	return n
+}
+
+// OwnTaskTitles is the titles of the live tasks in sub's projects, sorted.
+func (h *Harness) OwnTaskTitles(t *testing.T, sub string) []string {
+	t.Helper()
+	rows, err := h.DB.Owner.Query(context.Background(), `SELECT title FROM gray.tasks
+		WHERE deleted_at IS NULL AND `+ownScopes["gray.tasks"]+` ORDER BY title`, sub)
+	if err != nil {
+		t.Fatalf("clitest: the tasks of %s: %v", sub, err)
+	}
+	titles, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("clitest: the tasks of %s: %v", sub, err)
+	}
+	return titles
 }
 
 // Requests is every request the server received, as "METHOD path", in
