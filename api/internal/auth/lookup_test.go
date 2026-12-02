@@ -96,12 +96,14 @@ func TestColdCacheLookupsCollapseIntoOne(t *testing.T) {
 
 // Many new users at once look up at most MaxUserLookups at a time, holding
 // no more connections than that, and all are signed in. Twenty rounds of
-// lookups queue behind one another, so each waits up to a minute for its
-// turn rather than lookupWait's 2 s, which a slow machine's twenty rounds
-// outlast (TestALookupWithNoTurnIsBusy tests that wait).
+// lookups queue behind one another, so each may wait a minute for its turn
+// and take a minute in all, rather than lookupWait's 2 s and
+// lookupTimeout's 5 s, which a slow machine's twenty rounds outlast: the
+// bound on lookups at once is under test here, not those
+// (TestALookupWithNoTurnIsBusy tests the wait).
 func TestLookupsOfManyUsersShareABound(t *testing.T) {
 	e := newEnv(t)
-	e.auth.lookupWait = time.Minute
+	e.auth.lookupWait, e.auth.lookupTimeout = time.Minute, time.Minute
 	var s slowEnsure
 	s.install(e, 20*time.Millisecond)
 	stop := make(chan struct{})
