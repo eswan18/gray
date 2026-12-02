@@ -176,6 +176,10 @@ type sessionState struct {
 	// it expires, however short its life (identity's could be shorter than
 	// RefreshMargin), and a 401 for it is not renewed again.
 	obtained bool
+	// memory: the Session holds a sign-in that is not stored
+	// (NewMemorySession). It never reads or writes the store, nor takes the
+	// lock: no other gray has the sign-in to spend.
+	memory bool
 	// identity is this run's checked /config, once fetched.
 	identity *Identity
 	// failed are the refresh tokens whose refresh failed in this Session,
@@ -203,6 +207,32 @@ func NewSession(o SessionOptions) *Session {
 		s.hc = identityHTTP(o.HTTP)
 	}
 	return s
+}
+
+// NewMemorySession returns a Session over t, a sign-in held in memory and
+// not stored: gray login's, while the server confirms it. It never reads
+// or writes the store and takes no lock, whatever o says; a refresh it
+// makes is kept in memory, and Tokens gives it, for the caller to store.
+func NewMemorySession(t store.Tokens, o SessionOptions) *Session {
+	o.Store, o.Locker = nil, nil
+	s := NewSession(o)
+	st := s.state()
+	st.cur, st.unsaved, st.memory = &t, true, true
+	return s
+}
+
+// Tokens is the sign-in this Session holds now, if any: for a memory
+// Session, what to store once it is confirmed.
+func (s *Session) Tokens() (store.Tokens, bool) {
+	if err := s.take(context.Background()); err != nil {
+		return store.Tokens{}, false
+	}
+	defer s.give()
+	st := s.state()
+	if st.cur == nil {
+		return store.Tokens{}, false
+	}
+	return *st.cur, true
 }
 
 // Token returns an access token that does not expire within RefreshMargin,
@@ -284,20 +314,22 @@ func (s *Session) current(ctx context.Context) (store.Tokens, error) {
 // refresh is steps 1 to 6 of the Session's comment. usable reports
 // whether a sign-in found under the lock can be used as it is.
 func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (string, error) {
-	if s.o.Locker == nil || s.o.Store == nil || s.hc == nil {
+	st := s.state()
+	if s.hc == nil || (!st.memory && (s.o.Locker == nil || s.o.Store == nil)) {
 		return "", errors.New("signin: the session cannot renew without a store, a lock and an HTTP client")
 	}
 	id, err := s.serverIdentity(ctx)
 	if err != nil {
 		return "", err
 	}
-	unlock, err := s.o.Locker.Lock(ctx, s.o.LockPath, s.o.LockWait)
-	if err != nil {
-		return "", err
+	if !st.memory {
+		unlock, err := s.o.Locker.Lock(ctx, s.o.LockPath, s.o.LockWait)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = unlock() }()
 	}
-	defer func() { _ = unlock() }()
 
-	st := s.state()
 	var t store.Tokens
 	if st.unsaved {
 		t = *st.cur
@@ -354,6 +386,9 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 		return "", re
 	case errors.As(err, &te) && te.InvalidGrant():
 		st.cur, st.unsaved = nil, false
+		if st.memory {
+			return "", &SignedOutError{}
+		}
 		if derr := s.remove(); derr != nil {
 			return "", errors.Join(&SignedOutError{}, fmt.Errorf("this machine's copy could not be removed: %w", derr))
 		}
@@ -369,6 +404,9 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 // it for this command only and says that the next will need gray login.
 func (s *Session) keep(next store.Tokens) {
 	st := s.state()
+	if st.memory {
+		return // the caller stores it, once confirmed
+	}
 	if serr := s.save(next); serr != nil {
 		s.notice("warning: the renewed sign-in could not be stored (" + cleanText(serr.Error(), 300) + "). " +
 			"This command goes on with it, but the old one is spent, so the next gray command will need gray login.")

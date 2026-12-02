@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"text/tabwriter"
 	"unicode"
@@ -117,27 +116,56 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	if err != nil {
 		return err
 	}
-	// The listener serves until the sign-in is confirmed: a second request
-	// for the sign-in address before then means it may not be this
-	// person's.
+	// The listener serves until login has its result: a second request
+	// for the sign-in address before then means the sign-in may not be
+	// this person's, and nothing of it is kept.
 	defer func() { _ = pending.Close() }()
-	// Only the store's writes hold the lock: the browser's wait spends
-	// nothing another gray could be spending.
-	if err := a.withLock(ctx, server, func() error { return st.Save(pending.Tokens()) }); err != nil {
+
+	// The server confirms the sign-in before anything is stored, so that
+	// no other gray can use it, and no crash can leave it, before it is
+	// known to be this person's: GET /me with the tokens in memory (a
+	// refresh meanwhile stays in memory too).
+	mem := signin.NewMemorySession(pending.Tokens(), signin.SessionOptions{
+		Identity: func(context.Context) (signin.Identity, error) { return id, nil },
+		HTTP:     a.env.HTTP,
+		Now:      a.env.Now,
+		Notice:   a.notice,
+	})
+	me, meErr := a.newClient(server, mem).Me(ctx)
+	// Whatever GET /me answered, an intruded sign-in ends here, with
+	// nothing stored.
+	if err := pending.Taken(); err != nil {
+		return err
+	}
+	if meErr != nil && refusedSignIn(meErr) {
+		// Not invited, or refused even after renewing: nothing to keep.
+		var api *client.APIError
+		errors.As(meErr, &api)
+		return &notKeptError{err: api}
+	}
+	tokens, ok := mem.Tokens()
+	if !ok {
+		return fmt.Errorf("signed in to %s, but the sign-in ended before it could be stored: %w", server, meErr)
+	}
+	// Only the store's write holds the lock: the browser's wait and the
+	// check with the server spend nothing another gray could be spending.
+	if err := a.withLock(ctx, server, func() error { return st.Save(tokens) }); err != nil {
 		return fmt.Errorf("storing the sign-in: %w", err)
 	}
-
-	sess := a.session(server, st, func(context.Context) (signin.Identity, error) { return id, nil })
-	me, err := a.newClient(server, sess).Me(ctx)
-	if err != nil {
-		return a.unconfirmedSignIn(ctx, server, st, err)
-	}
+	// The last check, as the listener closes: a second request for the
+	// address since the store's write means it must go again.
 	if err := pending.Close(); err != nil {
 		if derr := a.withLock(ctx, server, st.Delete); derr != nil {
 			return errors.Join(fmt.Errorf("%w; and the sign-in stored meanwhile could not be removed", err), derr)
 		}
 		return fmt.Errorf("%w (the sign-in stored meanwhile was removed)", err)
 	}
+	if meErr != nil {
+		// Any other failure may be the server's passing trouble: the
+		// sign-in is kept.
+		return fmt.Errorf("signed in to %s, but it could not say as whom: %w", server, meErr)
+	}
+
 	name := whoName(me.Value)
 	if last, ok, err := st.LastAccount(); err == nil && ok && last.ID != me.Value.ID.String() {
 		a.notice(fmt.Sprintf("This is a different account from the one last signed in here (%s → %s).",
@@ -159,22 +187,13 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	return err
 }
 
-// unconfirmedSignIn is login's answer when GET /me fails with the new
-// sign-in. A server that refuses the account (403: not invited) or the
-// sign-in itself (401 even after renewing it) leaves nothing worth keeping,
-// so it is removed; any other failure keeps it, since it may be the
-// server's passing trouble.
-func (a *app) unconfirmedSignIn(ctx context.Context, server *url.URL, st *store.Store, err error) error {
+// refusedSignIn reports whether GET /me's error is the server refusing the
+// account (403: not invited) or the sign-in itself (401 even after
+// renewing it): a sign-in with nothing worth keeping.
+func refusedSignIn(err error) bool {
 	var api *client.APIError
-	refused := errors.As(err, &api) &&
+	return errors.As(err, &api) &&
 		((api.Status == http.StatusForbidden && api.Code == client.CodeUnauthorized) || api.SignInRejected())
-	if !refused {
-		return fmt.Errorf("signed in to %s, but it could not say as whom: %w", server, err)
-	}
-	if derr := a.withLock(ctx, server, st.Delete); derr != nil {
-		return errors.Join(fmt.Errorf("%w; the sign-in could not be removed", api), derr)
-	}
-	return &notKeptError{err: api}
 }
 
 // notKeptError is the server's refusal of a sign-in login has just made,

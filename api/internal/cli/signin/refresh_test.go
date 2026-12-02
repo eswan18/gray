@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 	"github.com/eswan18/gray/api/internal/cli/signin"
@@ -601,4 +602,37 @@ func TestRenewDoesNotRefreshATokenJustRefreshed(t *testing.T) {
 	stored, ok := f.stored(t)
 	require.True(t, ok, "the sign-in is kept")
 	sameToken(t, tok, stored.Access.Reveal(), "access token")
+}
+
+func TestAMemorySessionNeverTouchesTheStore(t *testing.T) {
+	// gray login checks a new sign-in with the server before storing it:
+	// the Session it uses holds the tokens in memory, and a refresh it
+	// makes meanwhile is kept there too, never written, and takes no lock.
+	f := newSessionFixture(t, newIDP(t), "")
+	g := f.idp.Grant(idptest.GrantOptions{ClientID: cliClient, Resource: f.idp.Resource, Scope: "gray:read gray:write"})
+	tok := store.Tokens{Access: store.NewSecret(g.Access), Refresh: store.NewSecret(g.Refresh),
+		ExpiresAt: f.clock().Add(10 * time.Second), Scope: "gray:read gray:write",
+		ClientID: f.id.ClientID, TokenURL: f.id.TokenEndpoint()}
+	s := signin.NewMemorySession(tok, f.options(func(o *signin.SessionOptions) {
+		o.Store, o.Locker, o.LockPath = nil, nil, ""
+	}))
+	got, err := s.Token(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.idp.RefreshCalls(), "near its expiry, it was refreshed")
+	differentToken(t, g.Access, got, "access token")
+	cur, ok := s.Tokens()
+	require.True(t, ok)
+	sameToken(t, got, cur.Access.Reveal(), "access token held")
+	differentToken(t, g.Refresh, cur.Refresh.Reveal(), "refresh token held")
+
+	_, stored := f.stored(t)
+	assert.False(t, stored, "nothing was stored")
+	assert.NoDirExists(t, f.dir, "nothing was written, not even the lock")
+	assert.Empty(t, f.kc.Calls(), "the keychain was never asked")
+
+	// A fresh token is used as it is.
+	again, err := s.Token(context.Background())
+	require.NoError(t, err)
+	sameToken(t, got, again, "access token")
+	assert.Equal(t, 1, f.idp.RefreshCalls())
 }

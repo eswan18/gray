@@ -188,9 +188,11 @@ func TestTheHoldStopsAStrangerWhoIsFirst(t *testing.T) {
 			pending, err := run.wait(t)
 			require.NoError(t, err)
 			assert.Equal(t, 1, idp.CodeCalls())
+			require.NoError(t, pending.Taken(), "not taken yet")
 			browser := get(noFollow(), start)
 			require.NoError(t, browser.err)
 			assert.Contains(t, browser.body, "cancelled for safety")
+			require.ErrorIs(t, pending.Taken(), signin.ErrSignInAddressTaken, "Taken says so, and keeps listening")
 			require.ErrorIs(t, pending.Close(), signin.ErrSignInAddressTaken)
 		})
 	}

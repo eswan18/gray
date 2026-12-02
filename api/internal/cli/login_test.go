@@ -783,3 +783,218 @@ func TestLoginWhenAStrangerWinsTheRace(t *testing.T) {
 	assert.Contains(t, r.stderr, "This is a different account from the one last signed in here (ethan → mallory).")
 	assert.Equal(t, "Signed in to "+s.fake.URL+" as mallory.\n", lastLine(r.stdout))
 }
+
+// meFront puts a server in front of the fake, as GRAY_SERVER, whose GET
+// /api/v1/me runs hook first: hook may answer itself (true) or let the fake
+// answer. It queues /config for the front and returns the front's store.
+func (s *signInEnv) meFront(t *testing.T, hook func(w http.ResponseWriter, r *http.Request) bool) *store.Store {
+	t.Helper()
+	fakeURL, err := url.Parse(s.fake.URL)
+	require.NoError(t, err)
+	toFake := httputil.NewSingleHostReverseProxy(fakeURL)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/me" && hook(w, r) {
+			return
+		}
+		toFake.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	s.vars["GRAY_SERVER"] = front.URL
+	pc := s.publicConfig()
+	resource := front.URL + "/api"
+	pc.APIResourceURL = &resource
+	s.fake.Reply(http.MethodGet, "/api/v1/config", fakeapi.OK(pc))
+	u, err := prefs.ParseServer(front.URL)
+	require.NoError(t, err)
+	return store.Open(store.Options{ConfigDir: s.env.ConfigDir, Dir: prefs.ServerDir(s.env.ConfigDir, u),
+		Account: prefs.ServerKey(u), Keychain: s.env.Keychain})
+}
+
+// askAgain asks for the sign-in address a second time, as a stranger, or
+// the person's browser after a stranger, would.
+func (s *signInEnv) askAgain(t *testing.T) {
+	t.Helper()
+	require.Len(t, s.browser.opened, 1)
+	resp, err := noFollow().Get(s.browser.opened[0])
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+}
+
+// keychainSets counts the keychain's writes so far.
+func (s *signInEnv) keychainSets() int {
+	n := 0
+	for _, c := range s.env.Keychain.(interface{ Calls() []string }).Calls() {
+		if strings.HasPrefix(c, "set ") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAnIntrudedSignInIsNeverStored(t *testing.T) {
+	// The sign-in address asked for again while the server is asked who
+	// signed in, and that request failing: whatever the failure, an
+	// intruded sign-in ends with nothing stored.
+	for _, tt := range []struct {
+		name   string
+		answer func(w http.ResponseWriter)
+	}{
+		{"500", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":{"code":"UNKNOWN_ERROR","message":"Something went wrong"}}`)
+		}},
+		{"403 not invited", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"UNAUTHORIZED","message":"This account has not been invited to Gray yet"}}`)
+		}},
+		{"no answer", func(w http.ResponseWriter) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSignInEnv(t)
+			st := s.meFront(t, func(w http.ResponseWriter, _ *http.Request) bool {
+				s.askAgain(t)
+				tt.answer(w)
+				return true
+			})
+			r := s.run("login")
+			assert.Equal(t, ExitFailure, r.code)
+			assert.Contains(t, r.stderr, "something else on this machine asked for the sign-in address")
+			assert.NotContains(t, r.stdout, "Signed in")
+			_, ok, err := st.Load()
+			require.NoError(t, err)
+			assert.False(t, ok, "nothing is stored")
+			assert.Zero(t, s.keychainSets(), "nothing was ever written")
+		})
+	}
+}
+
+// watchingLocker is a signin.Locker over the real file lock that runs
+// before first at each Lock.
+type watchingLocker struct {
+	inner  signin.Locker
+	before func() error
+}
+
+func (l watchingLocker) Lock(ctx context.Context, path string, wait time.Duration) (func() error, error) {
+	if err := l.before(); err != nil {
+		return nil, err
+	}
+	return l.inner.Lock(ctx, path, wait)
+}
+
+// successWatch is a stdout that checks the store when the success line
+// is written.
+type successWatch struct {
+	bytes.Buffer
+	onSuccess func()
+}
+
+func (w *successWatch) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "Signed in to") {
+		w.onSuccess()
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestNoOtherGraySeesTheSignInBeforeItIsConfirmed(t *testing.T) {
+	// Another gray reads the store at every step of a login: while the
+	// code is exchanged, while the server is asked who signed in, and as
+	// the lock is taken to store it. It finds nothing until the sign-in is
+	// confirmed; it is stored exactly once, before the success line.
+	s := newSignInEnv(t)
+	var other *store.Store
+	signedIn := func() bool {
+		_, ok, err := other.Load()
+		require.NoError(t, err)
+		return ok
+	}
+	looked := map[string]bool{}
+	s.ident.onCode = func() { looked["exchange"] = signedIn() }
+	other = s.meFront(t, func(http.ResponseWriter, *http.Request) bool {
+		looked["/me"] = signedIn()
+		return false
+	})
+	s.replyMe(fakeapi.Me())
+	s.env.Locker = watchingLocker{inner: signin.FileLocker(), before: func() error {
+		looked["the lock to store"] = signedIn()
+		return nil
+	}}
+	stdout := &successWatch{onSuccess: func() { looked["the success line"] = signedIn() }}
+	env := s.env
+	env.Stdout, env.Stderr = stdout, io.Discard
+	code := run(context.Background(), env, []string{"login"})
+	require.Equal(t, ExitOK, code)
+	assert.Equal(t, map[string]bool{"exchange": false, "/me": false, "the lock to store": false, "the success line": true}, looked)
+	assert.Equal(t, 1, s.keychainSets(), "stored exactly once")
+}
+
+func TestACrashBeforeTheSaveLeavesNothing(t *testing.T) {
+	// gray dies after the server confirmed the account and before the
+	// sign-in was stored (here: taking the lock to store it fails): nothing
+	// is stored, since nothing was written before.
+	s := newSignInEnv(t)
+	st := s.meFront(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	s.replyMe(fakeapi.Me())
+	s.env.Locker = watchingLocker{inner: signin.FileLocker(), before: func() error {
+		return errors.New("killed")
+	}}
+	r := s.run("login")
+	assert.Equal(t, ExitFailure, r.code)
+	_, ok, err := st.Load()
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Zero(t, s.keychainSets())
+}
+
+func TestASecondRequestAfterTheStoreIsWrittenRemovesIt(t *testing.T) {
+	// The sign-in address asked for again after the server confirmed the
+	// account, as the sign-in is being stored: the listener still serves
+	// until login has its result, so it is seen, and what was stored is
+	// removed.
+	s := newSignInEnv(t)
+	st := s.meFront(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	s.replyMe(fakeapi.Me())
+	asked := false
+	s.env.Locker = watchingLocker{inner: signin.FileLocker(), before: func() error {
+		if !asked {
+			asked = true
+			s.askAgain(t)
+		}
+		return nil
+	}}
+	r := s.run("login")
+	assert.Equal(t, ExitFailure, r.code)
+	assert.Contains(t, r.stderr, "something else on this machine asked for the sign-in address")
+	assert.Contains(t, r.stderr, "the sign-in stored meanwhile was removed")
+	assert.NotContains(t, r.stdout, "Signed in")
+	_, ok, err := st.Load()
+	require.NoError(t, err)
+	assert.False(t, ok)
+	_, recorded, err := st.LastAccount()
+	require.NoError(t, err)
+	assert.False(t, recorded)
+}
+
+func TestLoginWhenTheKeychainRefuses(t *testing.T) {
+	// The confirmed sign-in cannot be stored: login fails saying so, and
+	// nothing is stored anywhere else.
+	s := newSignInEnv(t)
+	s.env.Keychain.(interface{ Fail(string, error) }).Fail("set", errors.New("User interaction is not allowed."))
+	s.replyConfig()
+	s.replyMe(fakeapi.Me())
+	r := s.run("login")
+	assert.Equal(t, ExitFailure, r.code)
+	assert.Contains(t, r.stderr, "error: storing the sign-in: the keychain refused to store the sign-in")
+	assert.Contains(t, r.stderr, "nothing was stored")
+	assert.NotContains(t, r.stdout, "Signed in")
+	_, ok := s.stored(t)
+	assert.False(t, ok)
+	assert.NoFileExists(t, s.tokenStore(t).TokensPath())
+}

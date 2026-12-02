@@ -163,6 +163,17 @@ type Pending struct {
 // Tokens is the sign-in.
 func (p *Pending) Tokens() store.Tokens { return p.tokens() }
 
+// Taken returns ErrSignInAddressTaken if the sign-in address has been asked
+// for a second time so far, and nil otherwise; the listener goes on
+// serving. A caller checks it before storing the sign-in, and Close's
+// answer after.
+func (p *Pending) Taken() error {
+	if p.f.wasIntruded() {
+		return ErrSignInAddressTaken
+	}
+	return nil
+}
+
 // Close stops the listener. It returns ErrSignInAddressTaken if the sign-in
 // address was asked for a second time at any point: the caller must then
 // not keep the tokens (remove them if it stored them). Calling it again is
