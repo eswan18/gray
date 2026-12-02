@@ -124,18 +124,24 @@ every problem the safety check found. It never applies migrations. It then
 listens on `HOST:PORT`.
 
 On SIGINT or SIGTERM it keeps serving for `SHUTDOWN_DELAY` (5 seconds by
-default) while `GET /api/health` answers 503, so that a load balancer stops
-sending it requests; then it stops accepting connections, waits up to 20
-seconds for requests in flight, closes its database connections and exits 0.
+default), so that whatever routes requests to it can stop doing so (it
+answers 503 on `GET /api/health` meanwhile); then it stops accepting
+connections, waits up to 20 seconds for requests in flight, closes its
+database connections and exits 0.
 
-Two routes need no credentials and are meant for probes:
+Two routes need no credentials:
 
 - `GET /api/live` answers `200 {"status":"ok"}` whenever the process can
-  answer at all; it never touches the database. Use it for liveness.
+  answer at all; it never touches the database. Use it for every probe and
+  every periodic check: the deployment's start-up, liveness and readiness
+  probes all ask it.
 - `GET /api/health` answers `200 {"status":"ok"}` while the database
   answers, and 503 otherwise or while the server shuts down; it pings the
-  database at most once a second however often it is called. Use it for
-  readiness.
+  database at most once a second however often it is called. Use it by
+  hand. Never point a probe, an uptime check or anything else periodic at
+  it: each call that pings wakes the database, and calls every few seconds
+  keep a database that suspends when idle, as Neon's does, from ever
+  suspending.
 
 ### Locally
 
@@ -385,8 +391,11 @@ forward. The runbook's "Rolling back" says how.
 - The migrate command gives up after ten minutes, and a second migration
   starting while one runs waits only fifteen seconds for its lock;
   revisit both before a migration that rewrites a large table.
-- Neon's free tier suspends an idle database, so the first request after a
-  pause is slow.
+- Neon's free tier suspends a compute after 5 minutes without activity, and
+  nothing in the deployment keeps it awake, so the first request after a
+  pause waits for the database to resume (a few hundred milliseconds, by
+  Neon's account). A resume slower than the server's 5-second connect
+  timeout would fail that one request with `500 DATABASE_ERROR`.
 
 ## Applying migrations
 

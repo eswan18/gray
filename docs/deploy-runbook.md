@@ -836,7 +836,16 @@ Only now that production answers, so that it does not alert in the meantime.
    On PR I2's branch, set the "Config version" row of
    `docs/cloudflare-tunnel.md` to that `version=` with today's date, and
    check the logged configuration includes `app.graytasks.com`.
-2. Merge PR I2, then:
+2. In `<infra-checkout>`, on PR I2's branch, check that its entry asks
+   `/api/live`, never `/api/health`: the check runs every minute from three
+   regions, and `/api/health` pings the database, so it would keep Neon's
+   compute from ever suspending.
+
+   ```sh
+   grep -n '"gray"' __main__.py     # "gray": ("app.graytasks.com", "/api/live"),
+   ```
+
+3. Merge PR I2, then:
 
    ```sh
    cd <infra-checkout> && git switch main && git pull
@@ -847,8 +856,9 @@ Only now that production answers, so that it does not alert in the meantime.
 **Success:** Cloud Monitoring → **Uptime checks** → "gray prod health" is
 passing from all three regions within a few minutes.
 
-**If it fails:** a failing check while `curl https://app.graytasks.com/api/health`
-answers 200 is the checker's path or host; compare with Haruspex's entry.
+**If it fails:** a failing check while `curl https://app.graytasks.com/api/live`
+answers 200 is the checker's path or host; compare with Haruspex's entry,
+but keep the path `/api/live`.
 
 ## Rolling back
 

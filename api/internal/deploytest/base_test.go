@@ -207,19 +207,29 @@ func TestBaseDeploymentShape(t *testing.T) {
 	assert.Equal(t, map[string]any{"app": "gray"}, get(d, "spec", "template", "metadata", "labels"))
 }
 
-// Liveness and the start-up probe ask /api/live, which never touches the
-// database, so a database outage or a Neon wake-up never restarts the pod;
-// readiness asks /api/health. All are HTTP GETs on 3000. The start-up probe
-// gives the server longer than its own start-up timeout to begin listening.
+// Every probe asks /api/live, an HTTP GET on 3000 that never touches the
+// database. None may ask /api/health, which pings the database: a probe
+// every few seconds would keep Neon's compute from ever suspending, in
+// staging, production and every preview. Readiness on /api/live loses
+// nothing: with one replica there is no other pod to send requests to; the
+// server listens only once its start-up checks of the database have
+// passed; and a terminating pod leaves the Service's endpoints whatever its
+// probe says. The start-up probe gives the server longer than its own
+// start-up timeout to begin listening.
 func TestBaseProbes(t *testing.T) {
 	c := onlyContainer(t, grayDeployment(t, baseObjs(t)), "gray")
-	for probe, path := range map[string]string{"startupProbe": "/api/live", "livenessProbe": "/api/live", "readinessProbe": "/api/health"} {
+	for _, probe := range []string{"startupProbe", "livenessProbe", "readinessProbe"} {
 		p, ok := c[probe].(map[string]any)
 		require.True(t, ok, "no %s", probe)
-		assert.Equal(t, map[string]any{"path": path, "port": 3000}, p["httpGet"], probe)
+		assert.Equal(t, map[string]any{"path": "/api/live", "port": 3000}, p["httpGet"],
+			"%s: only /api/live, which never touches the database", probe)
 		for _, other := range []string{"exec", "tcpSocket", "grpc"} {
 			assert.NotContains(t, p, other, probe)
 		}
+	}
+	for _, file := range manifestFiles(t) {
+		assert.NotContains(t, rendered(t, readYAML(t, file)), "/api/health",
+			"%s: a periodic call of /api/health keeps the database awake", file)
 	}
 	startup := c["startupProbe"].(map[string]any)
 	period, _ := startup["periodSeconds"].(int)

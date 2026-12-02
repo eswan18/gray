@@ -21,11 +21,12 @@ spec:
       labels:
         app: gray
     spec:
-      # Longer than the server's shutdown: on SIGTERM it keeps serving, with
-      # /api/health answering 503, for SHUTDOWN_DELAY (5 s, the default, which
-      # no manifest changes), then drains requests for up to 20 s. There is
-      # no preStop hook: the server covers the moment after SIGTERM itself,
-      # and the image has no shell to sleep in.
+      # Longer than the server's shutdown: on SIGTERM it keeps serving for
+      # SHUTDOWN_DELAY (5 s, the default, which no manifest changes), while
+      # Kubernetes takes the terminating pod out of the Service's endpoints,
+      # then drains requests for up to 20 s. There is no preStop hook: the
+      # server covers the moment after SIGTERM itself, and the image has no
+      # shell to sleep in.
       terminationGracePeriodSeconds: 40
       tolerations:
         - key: cloud.google.com/gke-spot
@@ -57,9 +58,12 @@ spec:
               port: 3000
             periodSeconds: 2
             failureThreshold: 30
-          # /api/live never touches the database, so a database outage or a
-          # Neon wake-up never restarts the pod: a restarted server would
-          # refuse to start until the database answered.
+          # Every probe asks /api/live, which never touches the database. So a
+          # database outage or a Neon wake-up never restarts the pod (a
+          # restarted server would refuse to start until the database
+          # answered), and no probe keeps Neon's compute awake: /api/health
+          # pings the database, and asked every few seconds it would stop the
+          # compute from ever suspending.
           livenessProbe:
             httpGet:
               path: /api/live
@@ -67,11 +71,16 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
-          # /api/health pings the database, and answers 503 while the server
-          # shuts down, which takes the pod out of the Service's endpoints.
+          # Readiness on /api/live too. With one replica, taking the only pod
+          # out of the Service while the database is unreachable gains
+          # nothing: requests fail either way. The server listens only once
+          # its start-up checks of the database have passed, so a pod that
+          # answers has had a migrated, checked database behind it; and
+          # Kubernetes takes a terminating pod out of the endpoints whatever
+          # its probe says.
           readinessProbe:
             httpGet:
-              path: /api/health
+              path: /api/live
               port: 3000
             periodSeconds: 5
             timeoutSeconds: 3
