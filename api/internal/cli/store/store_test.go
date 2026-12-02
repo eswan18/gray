@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -506,4 +507,54 @@ func TestARelativeDirectoryIsRefused(t *testing.T) {
 	assert.ErrorContains(t, err, "absolute path")
 	assert.ErrorContains(t, s.Delete(), "absolute path")
 	assert.NoDirExists(t, "servers")
+}
+
+// A stored sign-in names its server in <dir>/server. One that names another
+// server, or none, is not used: it was not written by this gray for this
+// server, and its tokens or token endpoint could be anyone's.
+func TestARecordForAnotherServerIsNotUsed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, f *fixture)
+	}{
+		{"another server", func(t *testing.T, f *fixture) {
+			writePrivate(t, filepath.Join(f.srv.dir, "server"), []byte("https://evil.test\n"))
+		}},
+		{"a server with no newline", func(t *testing.T, f *fixture) {
+			writePrivate(t, filepath.Join(f.srv.dir, "server"), []byte(f.srv.account))
+		}},
+		{"no server file", func(t *testing.T, f *fixture) {
+			require.NoError(t, os.Remove(filepath.Join(f.srv.dir, "server")))
+		}},
+	} {
+		for _, kind := range []string{"keychain", "file"} {
+			t.Run(tc.name+" in the "+kind, func(t *testing.T) {
+				kc := storetest.NewMemoryKeychain()
+				if kind == "file" {
+					kc.Fail("set", noService)
+				}
+				f := newFixture(t, kc)
+				tok := newTokens(t)
+				require.NoError(t, f.store.Save(tok))
+				tc.setup(t, f)
+
+				_, ok, err := f.store.Load()
+				require.Error(t, err)
+				assert.ErrorIs(t, err, store.ErrCorrupt)
+				assert.False(t, ok)
+				assert.Contains(t, err.Error(), filepath.Join(f.srv.dir, "server"))
+				assert.Contains(t, err.Error(), f.srv.account)
+				assert.NotContains(t, err.Error(), "evil.test")
+				for _, s := range secretsOf(tok) {
+					assert.NotContains(t, err.Error(), s)
+				}
+
+				// gray login's save repairs it.
+				next := newTokens(t)
+				require.NoError(t, f.store.Save(next))
+				assert.Equal(t, next, f.mustLoad(t))
+				assert.Equal(t, f.srv.account+"\n", string(readFile(t, filepath.Join(f.srv.dir, "server"))))
+			})
+		}
+	}
 }

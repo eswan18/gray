@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,24 @@ func TestSystemEnvSilencesTheStandardLogger(t *testing.T) {
 	_, err := SystemEnv("v")
 	require.NoError(t, err)
 	assert.Equal(t, io.Discard, log.Writer())
+}
+
+// Nothing a command does may send the standard logger, or slog's default,
+// anywhere again: net/http's dumps (with a request's Authorization header)
+// go to them. Run, with --verbose, leaves both as SystemEnv left them. Task
+// 5 adds login to the commands checked here.
+func TestRunLeavesTheLoggersAlone(t *testing.T) {
+	old := log.Writer()
+	t.Cleanup(func() { log.SetOutput(old) })
+	_, err := SystemEnv("v")
+	require.NoError(t, err)
+	slogDefault := slog.Default()
+	for _, args := range [][]string{{"version"}, {"--verbose", "version"}, {"config", "get"}, {"--help"}} {
+		r := newTestEnv(t).run(args...)
+		require.Equal(t, 0, r.code, "%v: %s", args, r.stderr)
+		assert.True(t, log.Writer() == io.Discard, "%v sent the standard logger somewhere", args)
+		assert.True(t, slog.Default() == slogDefault, "%v changed slog's default", args)
+	}
 }
 
 func TestCheckGODEBUG(t *testing.T) {
