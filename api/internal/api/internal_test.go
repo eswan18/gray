@@ -261,7 +261,8 @@ func TestTheRouteTableLimitsEveryUserRoute(t *testing.T) {
 	var limiter *httpx.RequestLimiter
 	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg, func(s *server) {
 		require.Equal(t, maxRequestsPerUser, 4)
-		assert.Equal(t, config.DefaultDatabaseMaxConns-2, userRequestSlots(cfg))
+		assert.Equal(t, config.DefaultDatabaseMaxConns-4, userRequestSlots(cfg))
+		assert.Equal(t, 4, userRequestSlots(config.Config{DatabaseMaxConns: config.MinDatabaseMaxConns}))
 		s.requests = httpx.NewRequestLimiter(1, 10, 50*time.Millisecond)
 		limiter = s.requests
 	})

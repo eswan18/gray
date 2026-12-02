@@ -163,14 +163,26 @@ func TestASlowStatementEndsAtTheStatementTimeout(t *testing.T) {
 }
 
 // When a request's context ends during a statement, the pool asks Postgres
-// to cancel the statement, rather than only closing its socket and leaving
-// the backend to run on: shortly after, no backend runs it, and the pool
-// still works.
+// to cancel the statement at once and keeps the connection: shortly after,
+// no backend runs the statement, and the next transaction runs on the same
+// backend. (pgx's default gives up on the socket and closes the
+// connection, cancelling as it closes, so the pool must open another.)
 func TestAnEndedContextCancelsTheStatement(t *testing.T) {
 	t.Parallel()
 	tdb := testdb.Fresh(t)
 	user := tdb.NewUser(t, "UTC")
-	pool := open(t, tdb)
+	// One connection, so every transaction is known to share it.
+	pool, err := db.OpenWith(context.Background(), tdb.AppURL, db.Options{MaxConns: 1})
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	backend := func() int32 {
+		var pid int32
+		require.NoError(t, pool.WithUser(context.Background(), user, func(tx pgx.Tx) error {
+			return tx.QueryRow(context.Background(), `SELECT pg_backend_pid()`).Scan(&pid)
+		}))
+		return pid
+	}
+	before := backend()
 
 	for name, end := range map[string]func() (context.Context, context.CancelFunc){
 		"cancelled": func() (context.Context, context.CancelFunc) {
@@ -194,10 +206,7 @@ func TestAnEndedContextCancelsTheStatement(t *testing.T) {
 			require.Error(t, err)
 			assert.Less(t, time.Since(start), 3*time.Second, "the statement was not ended")
 			eventuallyNoBackend(t, tdb, marker, time.Second)
+			assert.Equal(t, before, backend(), "the connection was closed, not kept")
 		})
 	}
-	require.NoError(t, pool.WithUser(context.Background(), user, func(tx pgx.Tx) error {
-		_, err := tx.Exec(context.Background(), `SELECT 1`)
-		return err
-	}))
 }

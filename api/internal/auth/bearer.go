@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
@@ -60,7 +62,8 @@ func bearerToken(r *http.Request) (token string, presented, ok bool) {
 // bearer tokens are not configured or identity's keys are unreachable, 401
 // for a missing or bad token, 403 for a caller off the allowlist or a token
 // without the scope the method needs, and 500 when the database cannot say
-// who the caller is. The request's cookies are never read.
+// who the caller is (429 BUSY when it has no turn to ask). The request's
+// cookies are never read.
 func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	ctx := r.Context()
 	if a.cfg.APIResourceURL == "" {
@@ -107,8 +110,7 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 	}
 	userID, err := a.mapUser(ctx, claims.sub, claims.username, r.Header.Get(headerTimezone))
 	if err != nil {
-		slog.ErrorContext(ctx, "auth: could not map a bearer caller to a Gray user", "error", err, "sub", claims.sub)
-		httpx.WriteError(w, r, httpx.Database())
+		a.userNotFound(w, r, err, "auth: could not map a bearer caller to a Gray user", claims.sub)
 		return
 	}
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Bearer: true})))
@@ -122,4 +124,27 @@ func (a *Auth) refuseToken(w http.ResponseWriter, r *http.Request, challenge, re
 	w.Header().Set("WWW-Authenticate", challenge)
 	httpx.WriteError(w, r, &httpx.Error{Status: http.StatusUnauthorized, Code: httpx.CodeUnauthorized,
 		Message: msgTokenRefused})
+}
+
+// msgLookupBusy is the BUSY of a request whose user lookup found no turn.
+const msgLookupBusy = "Too many sign-ins at once; try again in a moment"
+
+// userNotFound answers a request whose caller mapUser could not map: BUSY,
+// with Retry-After, when the lookup found no turn; nothing, or TIMEOUT, as
+// WriteError decides, when the request itself ended while it waited; and
+// otherwise 500 DATABASE_ERROR, logged as msg.
+func (a *Auth) userNotFound(w http.ResponseWriter, r *http.Request, err error, msg string, sub uuid.UUID) {
+	ctx := r.Context()
+	switch {
+	case errors.Is(err, errLookupBusy):
+		a.logs.log(ctx, slog.LevelWarn, "auth: a user lookup found no turn")
+		w.Header().Set("Retry-After", "1")
+		httpx.WriteError(w, r, httpx.Busy(msgLookupBusy))
+	case ctx.Err() != nil:
+		slog.DebugContext(ctx, "auth: the request ended while its user was looked up", "error", err)
+		httpx.WriteError(w, r, httpx.Database())
+	default:
+		slog.ErrorContext(ctx, msg, "error", err, "sub", sub)
+		httpx.WriteError(w, r, httpx.Database())
+	}
 }

@@ -1,9 +1,14 @@
 package api_test
 
 import (
+	"bufio"
 	"context"
+	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -128,9 +133,10 @@ func TestOneUsersBurstLeavesThePoolToOthers(t *testing.T) {
 	assert.Equal(t, map[int]int{http.StatusTooManyRequests: 146, http.StatusServiceUnavailable: 4}, got)
 }
 
-// All users together hold at most the pool's size less two, so the
-// readiness probe, and sign-in, which take no slot, always find a
-// connection, however many users are busy at once.
+// All users together hold at most the pool's size less four, two for
+// sign-in's lookups of users and two kept back, so the readiness probe,
+// which takes no slot, always finds a connection, however many users are
+// busy at once.
 func TestBusyUsersLeaveConnectionsForHealth(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -168,6 +174,96 @@ func TestBusyUsersLeaveConnectionsForHealth(t *testing.T) {
 		assert.Equal(t, http.StatusOK, code, "health check %d of %d", i+1, len(health))
 	}
 	assert.GreaterOrEqual(t, len(health), 10)
-	assert.LessOrEqual(t, most, 10, "users held more than the pool less two")
-	assert.Equal(t, map[int]int{http.StatusTooManyRequests: 8, http.StatusServiceUnavailable: 10}, total)
+	assert.LessOrEqual(t, most, 8, "users held more than the pool less four")
+	assert.Equal(t, map[int]int{http.StatusTooManyRequests: 10, http.StatusServiceUnavailable: 8}, total)
+}
+
+// stall opens a connection to addr and sends a request with a 100-byte body
+// as c, but only the first few bytes of the body: a client that sends its
+// body slowly, or never.
+func stall(t *testing.T, addr string, c *client) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	_, err = fmt.Fprintf(conn, "POST /api/v1/tasks HTTP/1.1\r\nHost: gray.test\r\nAuthorization: Bearer %s\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"title\":", c.token)
+	require.NoError(t, err)
+	return conn
+}
+
+// statusOf reads the status of the response on conn, waiting at most wait.
+func statusOf(t *testing.T, conn net.Conn, wait time.Duration) (int, time.Duration) {
+	t.Helper()
+	start := time.Now()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(wait)))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return 0, time.Since(start)
+	}
+	resp.Body.Close()
+	return resp.StatusCode, time.Since(start)
+}
+
+// A request's body is read before it takes a request slot, under a short
+// read deadline, and only a few at a time per user: so clients that send
+// their bodies slowly hold no slot. Three users each stalling four bodies
+// do not make another user's prompt request wait or answer BUSY; a fifth
+// stalled body of one user is BUSY at once; a request of that user with no
+// body is not held up; and each stalled body is refused when the deadline
+// passes.
+func TestSlowBodiesHoldNoSlots(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	srv := httptest.NewServer(e.h)
+	t.Cleanup(srv.Close)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	slow := []*client{e.user(), e.user(), e.user()}
+	prompt := e.user()
+	for _, c := range append(slow, prompt) {
+		require.Equal(t, http.StatusOK, c.do(http.MethodGet, path("me"), nil).Code)
+	}
+
+	start := time.Now()
+	var stalled []net.Conn
+	for _, c := range slow {
+		for range 4 {
+			stalled = append(stalled, stall(t, addr, c))
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+
+	// Another user, at once.
+	do := func(c *client, method, target, body string) (int, time.Duration) {
+		req, err := http.NewRequest(method, srv.URL+target, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Content-Type", "application/json")
+		begin := time.Now()
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		return resp.StatusCode, time.Since(begin)
+	}
+	code, took := do(prompt, http.MethodPost, path("projects"), `{"name":"prompt"}`)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Less(t, took, time.Second, "the prompt request waited behind slow bodies")
+
+	// A slow user's request with no body is not held up either.
+	code, took = do(slow[0], http.MethodGet, path("me"), "")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Less(t, took, time.Second)
+
+	// A fifth slow body of one user is BUSY at once.
+	fifth := stall(t, addr, slow[0])
+	code, took = statusOf(t, fifth, 5*time.Second)
+	assert.Equal(t, http.StatusTooManyRequests, code)
+	assert.Less(t, took, time.Second)
+
+	// Each stalled body is refused once the read deadline passes.
+	for _, conn := range stalled {
+		code, _ := statusOf(t, conn, 5*time.Second)
+		assert.Equal(t, http.StatusBadRequest, code)
+	}
+	assert.Less(t, time.Since(start), 4*time.Second, "the bodies were not cut off at their deadline")
 }

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -39,31 +40,150 @@ const (
 // their personal project, on first sight (design 6.1). The caller must
 // already have checked the allowlist.
 //
-// It calls gray.ensure_user inside WithNobody: there is no current user yet,
-// and the function, SECURITY DEFINER, finds or creates the row itself.
-// username becomes the display name and timezone the zone of a new user;
-// neither changes a returning one. A zone of the wrong shape is not sent;
-// UTC is. If the database refuses the zone (SQLSTATE 22023, as for EST or
-// EST5EDT, which are not Area/Location names), it tries once more with UTC.
+// A sub not in the cache is looked up in the database once, however many
+// requests ask at the same moment: the first starts the lookup, the others
+// wait for its answer (single flight, per sub). The lookup is no one
+// request's: it runs on its own, bounded by lookupTimeout, so a request
+// that is cancelled or runs out of time stops waiting, with its context's
+// error, without failing the others. Lookups also take turns, at most
+// MaxUserLookups at once for the whole process, each waiting at most
+// lookupWait for its turn and failing with errLookupBusy after that: a
+// lookup holds a pooled connection, and it happens before the request has
+// a request slot, so without the turns a burst of new users, or of
+// requests from one after its cache entry expired, could take the pool.
 //
-// Any error is the database's, and the request must fail with 500: it is
-// never treated as signed out.
+// The lookup calls gray.ensure_user inside WithNobody: there is no current
+// user yet, and the function, SECURITY DEFINER, finds or creates the row
+// itself. username becomes the display name and timezone the zone of a new
+// user; neither changes a returning one. A zone of the wrong shape is not
+// sent; UTC is. If the database refuses the zone (SQLSTATE 22023, as for
+// EST or EST5EDT, which are not Area/Location names), it tries once more
+// with UTC.
+//
+// Any other error is the database's, and the request must fail with 500:
+// it is never treated as signed out.
 func (a *Auth) mapUser(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error) {
 	if id, ok := a.users.get(sub); ok {
 		return id, nil
 	}
+	c := a.lookups.join(sub, func(c *lookupCall) {
+		// The request's values (its id, for the log) but not its end.
+		go a.lookUp(context.WithoutCancel(ctx), sub, username, timezone, c)
+	})
+	select {
+	case <-c.done:
+		return c.id, c.err
+	case <-ctx.Done():
+		return uuid.Nil, fmt.Errorf("auth: waiting for the Gray user: %w", ctx.Err())
+	}
+}
+
+// lookUp is the one lookup of sub that every caller of mapUser in the
+// meantime waits for: it takes a turn, finds or creates the user, caches
+// the answer, and then tells the waiters.
+func (a *Auth) lookUp(ctx context.Context, sub uuid.UUID, username, timezone string, c *lookupCall) {
+	defer func() {
+		// It runs outside any request, where no middleware would recover a
+		// panic; one becomes the waiters' error instead of the process's
+		// end.
+		if r := recover(); r != nil {
+			c.id, c.err = uuid.Nil, fmt.Errorf("auth: the user lookup panicked: %v", r)
+		}
+		a.lookups.leave(sub)
+		close(c.done)
+	}()
+	ctx, cancel := context.WithTimeout(ctx, a.lookupTimeout)
+	defer cancel()
+	release, err := a.lookups.turn(ctx, a.lookupWait)
+	if err != nil {
+		c.err = err
+		return
+	}
+	defer release()
 	if !timezoneShapeOK(timezone) {
 		timezone = fallbackTimezone
 	}
-	id, err := a.ensureUser(ctx, sub, username, timezone)
+	id, err := a.ensure(ctx, sub, username, timezone)
 	if v, ok := db.AsViolation(err); ok && v.Kind == db.InvalidParameter && timezone != fallbackTimezone {
-		id, err = a.ensureUser(ctx, sub, username, fallbackTimezone)
+		id, err = a.ensure(ctx, sub, username, fallbackTimezone)
 	}
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("auth: find or create the Gray user: %w", err)
+		c.err = fmt.Errorf("auth: find or create the Gray user: %w", err)
+		return
 	}
 	a.users.put(sub, id)
-	return id, nil
+	c.id = id
+}
+
+// MaxUserLookups is how many lookups of Gray users, each holding a pooled
+// connection, may run at once in the process. They take no request slot,
+// so internal/api leaves this many connections out of the slots it hands
+// out, besides those it keeps for the probes.
+const MaxUserLookups = 2
+
+const (
+	// lookupWait is the longest a lookup waits for its turn.
+	lookupWait = 2 * time.Second
+	// lookupTimeout bounds a whole lookup, its wait for a turn included,
+	// from when the first request asked.
+	lookupTimeout = 5 * time.Second
+)
+
+// errLookupBusy is a lookup that found no turn within lookupWait. The
+// request is answered BUSY, and the next one tries again.
+var errLookupBusy = errors.New("auth: too many sign-in lookups at once")
+
+// lookups is the single flight of user lookups, by sub, and their turns.
+type lookups struct {
+	turns chan struct{}
+	mu    sync.Mutex
+	calls map[uuid.UUID]*lookupCall
+}
+
+// lookupCall is one lookup in flight: its answer, set before done closes.
+type lookupCall struct {
+	done chan struct{}
+	id   uuid.UUID
+	err  error
+}
+
+func newLookups() *lookups {
+	return &lookups{turns: make(chan struct{}, MaxUserLookups), calls: map[uuid.UUID]*lookupCall{}}
+}
+
+// join returns sub's lookup in flight, or starts one with start.
+func (l *lookups) join(sub uuid.UUID, start func(*lookupCall)) *lookupCall {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c, ok := l.calls[sub]; ok {
+		return c
+	}
+	c := &lookupCall{done: make(chan struct{})}
+	l.calls[sub] = c
+	start(c)
+	return c
+}
+
+// leave forgets sub's lookup, so that the next cache miss starts another.
+func (l *lookups) leave(sub uuid.UUID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.calls, sub)
+}
+
+// turn waits at most wait for one of the turns, and returns the function
+// that gives it back.
+func (l *lookups) turn(ctx context.Context, wait time.Duration) (release func(), err error) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case l.turns <- struct{}{}:
+		return func() { <-l.turns }, nil
+	case <-timer.C:
+		return nil, errLookupBusy
+	case <-ctx.Done():
+		return nil, fmt.Errorf("auth: waiting for a lookup's turn: %w", ctx.Err())
+	}
 }
 
 func (a *Auth) ensureUser(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error) {

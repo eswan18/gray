@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -199,7 +200,11 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.mapUser(ctx, claims.sub, claims.username, sign.timezone); err != nil {
-		slog.ErrorContext(ctx, "auth: could not map a sign-in to a Gray user", "error", err, "sub", claims.sub)
+		level := slog.LevelError
+		if errors.Is(err, errLookupBusy) || ctx.Err() != nil {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "auth: could not map a sign-in to a Gray user", "error", err, "sub", claims.sub)
 		a.redirect(w, pathSignInFailed)
 		return
 	}

@@ -14,10 +14,12 @@ import (
 //
 //   - one user holds at most maxRequestsPerUser connections, however many
 //     requests they send at once;
-//   - all users together hold at most the pool's size less reservedConns,
-//     so that GET /api/health and sign-in, which take no slot, always find
-//     a connection, and the readiness probe does not fail because one user
-//     is busy.
+//   - all users together hold at most the pool's size less reservedConns
+//     and less auth.MaxUserLookups, the connections sign-in's lookups of
+//     users may hold (they come before a request has a caller, so they take
+//     no slot): so GET /api/health, which takes none either, always finds a
+//     connection, and the readiness probe does not fail because users are
+//     busy.
 //
 // A request that finds no slot waits at most requestWait, within its
 // 10-second deadline, and is then BUSY. A task list that runs a filter also
@@ -30,15 +32,32 @@ const (
 	requestWait        = 2 * time.Second
 )
 
+// A request's body is read before it takes its slot (httpx.BodyBuffer), so
+// that a client sending its body slowly holds no slot: at most
+// maxBodiesPerUser bodies at once per user, so at most that many times
+// httpx.MaxBodyBytes of a user's bodies in memory, each within
+// bodyReadTimeout. The timeout matches requestWait: a request spends at
+// most 2 seconds on each wait before it does any work, well inside its
+// 10-second deadline, and 2 seconds is still ample for the bodies Gray
+// takes, whose largest real one, a 20,000-character description, is under
+// 100 KB, under half a megabit a second; even a whole MiB needs only about
+// four.
+const (
+	maxBodiesPerUser = 4
+	bodyReadTimeout  = 2 * time.Second
+)
+
 // userRequestSlots is how many User requests may be in flight at once in
 // all: the pool's size, from the same DATABASE_MAX_CONNS that sizes it,
-// less reservedConns. A Config that does not set it has the default pool.
+// less reservedConns and auth.MaxUserLookups; 4 for the smallest pool
+// config allows, 8 for the default. A Config that does not set it has the
+// default pool.
 func userRequestSlots(cfg config.Config) int {
 	conns := cfg.DatabaseMaxConns
 	if conns == 0 {
 		conns = config.DefaultDatabaseMaxConns
 	}
-	return conns - reservedConns
+	return conns - reservedConns - auth.MaxUserLookups
 }
 
 // callerKey is the request's caller, which auth.Require has made sure of,

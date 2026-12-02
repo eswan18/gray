@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/httpx"
@@ -50,6 +52,15 @@ type Auth struct {
 	// The timeouts of calls to identity; tests shorten them.
 	refreshTimeout  time.Duration
 	exchangeTimeout time.Duration
+
+	// lookups shares and bounds the database lookups of Gray users
+	// (users.go); ensure is the lookup itself, ensureUser unless a test
+	// replaces it; lookupWait and lookupTimeout are lookupWait's and
+	// lookupTimeout's constants unless a test shortens them.
+	lookups       *lookups
+	ensure        func(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error)
+	lookupWait    time.Duration
+	lookupTimeout time.Duration
 
 	// nowFn is the clock; tests replace it.
 	nowFn func() time.Time
@@ -87,6 +98,9 @@ func New(cfg config.Config, pool *db.Pool, httpClient *http.Client) *Auth {
 	a.budget = newTokenBudget(a.now)
 	a.refresher = newRefresher(a.callRefresh, a.now, a.budget)
 	a.refresher.logs = a.logs
+	a.lookups = newLookups()
+	a.ensure = a.ensureUser
+	a.lookupWait, a.lookupTimeout = lookupWait, lookupTimeout
 	a.refreshKey = deriveKey(cfg.IDPClientSecret, keyInfoRefresh)
 	a.signInKey = deriveKey(cfg.IDPClientSecret, keyInfoSignIn)
 	return a

@@ -23,8 +23,7 @@
 // timeout (lockTimeout), for the transaction only, so Postgres itself ends
 // a statement that runs or waits too long; and when a request's context
 // ends during a statement, the pool sends Postgres a cancel request for it
-// rather than only closing the socket, which would leave the backend
-// running the statement to its end while the pool opened a replacement.
+// at once and keeps the connection (cancelOnContextEnd).
 package db
 
 import (
@@ -135,10 +134,11 @@ func OpenWith(ctx context.Context, databaseURL string, opts Options) (*Pool, err
 // statement it is running ends: it sends Postgres a cancel request at once,
 // which ends the statement in the database and leaves the connection
 // usable, and, if the statement has still not ended cancelDeadlineDelay
-// later, closes the socket. pgx's default only does the second, at once,
-// and Postgres, which notices a closed socket only when it next writes to
-// it, goes on running the statement, holding its locks and its share of
-// the database, while the pool opens a replacement.
+// later, gives up on the socket, which closes the connection. pgx's default
+// gives up on the socket at once: it closes the connection, sending a
+// cancel request as it closes (pgconn's asyncClose), so every request that
+// runs out of time costs the pool a connection and a new one to replace it,
+// and the cancel is only as good as that close.
 func cancelOnContextEnd(conn *pgconn.PgConn) ctxwatch.Handler {
 	return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: cancelDeadlineDelay}
 }

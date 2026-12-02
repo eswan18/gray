@@ -45,9 +45,10 @@ const (
 	// refused session can always sign out.
 	SignOut
 	// User routes need a caller: the cross-site check, then
-	// auth.Middleware, then auth.Require, then one of the caller's request
-	// slots (limit.go), taken before the route touches the database. A
-	// bearer caller needs the route's Scope.
+	// auth.Middleware, then auth.Require, then the request's body read into
+	// memory, then one of the caller's request slots (limit.go), taken
+	// before the route touches the database. A bearer caller needs the
+	// route's Scope.
 	User
 )
 
@@ -195,7 +196,7 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 		opt(s)
 	}
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
-	limit := s.requests.Limit(callerKey)
+	buffer, limit := s.bodies.Buffer(callerKey), s.requests.Limit(callerKey)
 	signIn := http.NewServeMux()
 	a.Routes(signIn)
 
@@ -213,7 +214,7 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 		case SignOut:
 			h = httpx.Deadline(apiTimeout)(crossSite(route.handle(s)))
 		case User:
-			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(limit(route.handle(s))))))
+			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(buffer(limit(route.handle(s)))))))
 		default:
 			// TestTheRouteTableIsExactly keeps every route classified; one
 			// that is not fails closed.

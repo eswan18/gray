@@ -52,8 +52,7 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 	}
 	userID, err := a.mapUser(ctx, claims.sub, claims.username, "")
 	if err != nil {
-		slog.ErrorContext(ctx, "auth: could not map a session to a Gray user", "error", err, "sub", claims.sub)
-		httpx.WriteError(w, r, httpx.Database())
+		a.userNotFound(w, r, err, "auth: could not map a session to a Gray user", claims.sub)
 		return
 	}
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub})))

@@ -26,13 +26,16 @@ type server struct {
 	// draining reports whether the server is shutting down; nil is never.
 	draining func() bool
 	// requests bounds the requests in flight on the User routes, per user
-	// and in all (limit.go).
+	// and in all, and bodies reads their bodies before they take a slot
+	// (limit.go).
 	requests *httpx.RequestLimiter
+	bodies   *httpx.BodyBuffer
 }
 
 func newServer(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) *server {
 	return &server{ops: o, auth: a, public: publicConfigOf(cfg), healthCheck: newHealthCheck(db),
-		requests: httpx.NewRequestLimiter(maxRequestsPerUser, userRequestSlots(cfg), requestWait)}
+		requests: httpx.NewRequestLimiter(maxRequestsPerUser, userRequestSlots(cfg), requestWait),
+		bodies:   httpx.NewBodyBuffer(maxBodiesPerUser, bodyReadTimeout)}
 }
 
 // userHandler is a handler for a User route: it gets the caller's Gray user
