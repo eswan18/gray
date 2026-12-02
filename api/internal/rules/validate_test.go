@@ -392,10 +392,18 @@ var constraintCases = map[string]fieldCase{
 		validOneOff, func(f *TaskFields) { f.HasDueTime = true },
 		"due_time", "a due time needs a due date",
 	},
+	"tasks_title_length": {
+		validOneOff, func(f *TaskFields) { f.Title = strings.Repeat("ü", 501) },
+		"title", "title must be at most 500 characters",
+	},
+	"tasks_description_length": {
+		validOneOff, func(f *TaskFields) { f.Description = ptr(strings.Repeat("é", 20001)) },
+		"description", "description must be at most 20,000 characters",
+	},
 }
 
-// otherCases cover the rules that are not database constraints: the field
-// limits, and the repeat rule itself.
+// otherCases cover the rules that are not database constraints, such as a
+// title that is blank or holds NUL, and the repeat rule itself.
 var otherCases = map[string]fieldCase{
 	"empty title": {
 		validOneOff, func(f *TaskFields) { f.Title = "" },
@@ -405,17 +413,9 @@ var otherCases = map[string]fieldCase{
 		validOneOff, func(f *TaskFields) { f.Title = " \t\n " },
 		"title", "title is required",
 	},
-	"long title": {
-		validOneOff, func(f *TaskFields) { f.Title = strings.Repeat("ü", 501) },
-		"title", "title must be at most 500 characters",
-	},
 	"title with NUL": {
 		validOneOff, func(f *TaskFields) { f.Title = "a\x00b" },
 		"title", "title must not contain the NUL character",
-	},
-	"long description": {
-		validOneOff, func(f *TaskFields) { f.Description = ptr(strings.Repeat("é", 20001)) },
-		"description", "description must be at most 20,000 characters",
 	},
 	"description with NUL": {
 		validOneOff, func(f *TaskFields) { f.Description = ptr("a\x00b") },
