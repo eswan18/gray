@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/store"
 )
 
@@ -53,8 +55,21 @@ type Env struct {
 	// Keychain is where tokens are stored when the machine has a keychain
 	// (store.SystemKeychain). Tests use storetest.MemoryKeychain.
 	Keychain store.Keychain
-	// Later tasks add Locker, LockWait (4),
-	// OpenBrowser, Listen, LoginWait (5) and MakeRaw (11).
+	// Locker takes the cross-process lock that serialises a refresh, and
+	// login's and logout's writes to the store (signin.FileLocker). LockWait
+	// is how long a command waits for it; 0 is signin.LockWait.
+	Locker   signin.Locker
+	LockWait time.Duration
+	// OpenBrowser opens an address in the person's browser
+	// (signin.OpenBrowser). Tests follow the address themselves.
+	OpenBrowser func(url string) error
+	// Listen is net.Listen: where gray login waits for the browser's answer,
+	// on 127.0.0.1.
+	Listen func(network, address string) (net.Listener, error)
+	// LoginWait is how long gray login waits for the browser; 0 is
+	// signin.DefaultLoginWait.
+	LoginWait time.Duration
+	// Task 11 adds MakeRaw.
 }
 
 // SystemEnv returns the Env of the running process: its standard streams and
@@ -91,6 +106,9 @@ func SystemEnv(version string) (Env, error) {
 		Version:        version,
 		HTTP:           &http.Client{},
 		Keychain:       store.SystemKeychain(),
+		Locker:         signin.FileLocker(),
+		OpenBrowser:    signin.OpenBrowser,
+		Listen:         net.Listen,
 	}
 	if env.StdoutTerminal {
 		if width, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
@@ -154,6 +172,7 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 	if err == nil {
 		return ExitOK
 	}
+	err = a.explainSignIn(err)
 	// A request that is not repeatable, interrupted or timed out after it
 	// was sent, may have been applied: say so, interrupted or not.
 	unknown := errors.Is(err, client.ErrOutcomeUnknown)
@@ -205,7 +224,25 @@ func (e Env) withDefaults() Env {
 	if e.Keychain == nil {
 		e.Keychain = unsetKeychain{}
 	}
+	if e.Locker == nil {
+		e.Locker = unsetLocker{}
+	}
+	if e.OpenBrowser == nil {
+		e.OpenBrowser = func(string) error { return errors.New("no browser is configured") }
+	}
+	if e.Listen == nil {
+		e.Listen = func(string, string) (net.Listener, error) { return nil, errors.New("no listener is configured") }
+	}
 	return e
+}
+
+// unsetLocker is the lock of an Env given none: it refuses, so that nothing
+// that needs the lock (a refresh, login's and logout's writes) runs without
+// it.
+type unsetLocker struct{}
+
+func (unsetLocker) Lock(context.Context, string, time.Duration) (func() error, error) {
+	return nil, errors.New("no sign-in lock is configured")
 }
 
 // unsetKeychain is the keychain of an Env given none: it refuses every call.

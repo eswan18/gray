@@ -1,0 +1,682 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/cli/fakeapi"
+	"github.com/eswan18/gray/api/internal/cli/internal/golden"
+	"github.com/eswan18/gray/api/internal/cli/prefs"
+	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/cli/store"
+	"github.com/eswan18/gray/api/wire"
+)
+
+// placeholders replaces, in output, the fake's directory under the
+// configuration directory with SERVERDIR, the configuration directory with
+// CONFIG and the fake's address with SERVER, so that a golden holds no
+// port, no name derived from one, and no temporary path.
+func (s *signInEnv) placeholders(out string) string {
+	if u, err := prefs.ParseServer(s.fake.URL); err == nil {
+		out = strings.ReplaceAll(out, prefs.ServerDir(s.env.ConfigDir, u), "SERVERDIR")
+	}
+	out = strings.ReplaceAll(out, s.env.ConfigDir, "CONFIG")
+	return strings.ReplaceAll(out, s.fake.URL, "SERVER")
+}
+
+func TestLoginPrintsWhoIsSignedIn(t *testing.T) {
+	t.Run("text", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.replyConfig()
+		s.replyMe(fakeapi.Me())
+		r := s.run("login")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		golden.Check(t, "TestLoginPrintsWhoIsSignedIn/text", []byte(s.placeholders(r.stdout)))
+
+		// The keychain holds the sign-in, and the record says so.
+		k, recorded, err := s.tokenStore(t).Kind()
+		require.NoError(t, err)
+		assert.True(t, recorded)
+		assert.Equal(t, store.KindKeychain, k)
+		assert.Contains(t, s.env.Keychain.(interface{ Entries() map[string]string }).Entries(),
+			store.KeychainService+"/"+prefs.ServerKey(s.server(t)))
+		tok, ok := s.stored(t)
+		require.True(t, ok)
+		assert.Equal(t, cliClient, tok.ClientID)
+		assert.Equal(t, s.idp.Issuer+"/oauth/token", tok.TokenURL)
+		assert.True(t, tok.ExpiresAt.Equal(testNow.Add(time.Hour)), "%s", tok.ExpiresAt)
+
+		// The browser was sent to the listener's /start, and through it to
+		// identity and back; GET /me was sent with the new token.
+		require.Len(t, s.browser.opened, 1)
+		assert.Regexp(t, `^http://127\.0\.0\.1:\d+/start$`, s.browser.opened[0])
+		assert.Equal(t, []int{http.StatusOK}, s.browser.callbackStatuses())
+		reqs := s.fake.Requests()
+		require.Len(t, reqs, 2)
+		assert.Equal(t, "/api/v1/config", reqs[0].Path)
+		assert.Empty(t, reqs[0].Header.Get("Authorization"))
+		assert.Equal(t, "/api/v1/me", reqs[1].Path)
+		assert.True(t, reqs[1].Header.Get("Authorization") == "Bearer "+tok.Access.Reveal(), "GET /me carries the new token")
+		assert.Equal(t, 1, s.idp.CodeCalls())
+	})
+
+	t.Run("json", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.replyConfig()
+		body := s.replyMe(fakeapi.Me())
+		r := s.run("login", "--json")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, string(body), r.stdout, "--json prints /me's body exactly")
+	})
+
+	t.Run("the file store, by GRAY_TOKEN_STORE", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.vars[store.EnvTokenStore] = "file"
+		s.replyConfig()
+		s.replyMe(fakeapi.Me())
+		r := s.run("login")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		golden.Check(t, "TestLoginPrintsWhoIsSignedIn/file", []byte(s.placeholders(r.stdout)))
+		k, _, err := s.tokenStore(t).Kind()
+		require.NoError(t, err)
+		assert.Equal(t, store.KindFile, k)
+		assert.Empty(t, s.env.Keychain.(interface{ Calls() []string }).Calls(), "the keychain is never asked")
+	})
+
+	t.Run("--no-browser reads the pasted address", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.replyConfig()
+		s.replyMe(fakeapi.Me())
+		// The person opens the printed address in a browser elsewhere, and
+		// pastes the address it ends at.
+		pr, pw := io.Pipe()
+		s.env.Stdin = pr
+		stderr := &lockedBuffer{}
+		done := make(chan result, 1)
+		go func() {
+			var stdout bytes.Buffer
+			env := s.env
+			env.Stdout, env.Stderr = &stdout, stderr
+			code := run(context.Background(), env, []string{"login", "--no-browser"})
+			done <- result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+		}()
+		var authURL string
+		waitFor(t, "the authorization address", func() bool {
+			for _, line := range strings.Split(stderr.String(), "\n") {
+				if strings.Contains(line, "/oauth/authorize?") {
+					authURL = strings.TrimSpace(line)
+					return true
+				}
+			}
+			return false
+		})
+		resp, err := noFollow().Get(authURL)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		_, err = pw.Write([]byte(resp.Header.Get("Location") + "\n"))
+		require.NoError(t, err)
+		var r result
+		select {
+		case r = <-done:
+		case <-time.After(deadline):
+			t.Fatal("login never returned")
+		}
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "Signed in to "+s.fake.URL+" as ethan.\n", lastLine(r.stdout))
+		assert.Empty(t, s.browser.opened, "no browser is opened")
+	})
+}
+
+func TestLoginHoldsTheLockOnlyToStore(t *testing.T) {
+	// The browser's wait spends nothing, so another gray may refresh
+	// meanwhile: the lock is free while the browser is out, and taken once,
+	// around the store's write.
+	s := newSignInEnv(t)
+	locks := newLockRecorder()
+	s.env.Locker = locks
+	free := false
+	s.browser.onOpen = func() {
+		unlock, err := signin.FileLocker().Lock(context.Background(), s.lockPath(t), time.Nanosecond)
+		if err == nil {
+			free = true
+			_ = unlock()
+		}
+	}
+	s.replyConfig()
+	s.replyMe(fakeapi.Me())
+	r := s.run("login")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.True(t, free, "the lock was free while the browser was out")
+	assert.Equal(t, []string{s.lockPath(t)}, locks.paths)
+}
+
+func TestLoginSaysWhenAnotherAccountSignsIn(t *testing.T) {
+	s := newSignInEnv(t)
+	s.login(t) // ethan
+	r := s.run("logout")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+
+	// The same account again: no notice.
+	s.replyConfig()
+	s.replyMe(fakeapi.Me())
+	r = s.run("login")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.NotContains(t, r.stderr, "different account")
+
+	// Another account, even after logout: the notice, then the account last.
+	other := fakeapi.Me()
+	other.ID = uuid.MustParse("0e7a0000-0000-4000-8000-000000000002")
+	other.Username = "mallory"
+	s.replyConfig()
+	s.replyMe(other)
+	r = s.run("login")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "This is a different account from the one last signed in here (ethan → mallory).\n")
+	assert.Equal(t, "Signed in to "+s.fake.URL+" as mallory.\n", lastLine(r.stdout))
+
+	// --json records the account too, and the notice goes to stderr.
+	s.replyConfig()
+	s.replyMe(fakeapi.Me())
+	r = s.run("login", "--json")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "(mallory → ethan)")
+	s.replyConfig()
+	s.replyMe(other)
+	r = s.run("login")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "(ethan → mallory)")
+}
+
+func TestLoginRefusals(t *testing.T) {
+	nullClient := func(s *signInEnv) wire.PublicConfig { pc := s.publicConfig(); pc.CLIClientID = nil; return pc }
+	nullResource := func(s *signInEnv) wire.PublicConfig { pc := s.publicConfig(); pc.APIResourceURL = nil; return pc }
+	otherOrigin := func(s *signInEnv) wire.PublicConfig {
+		pc := s.publicConfig()
+		other := "https://elsewhere.example/api"
+		pc.APIResourceURL = &other
+		return pc
+	}
+	for _, tt := range []struct {
+		name   string
+		setUp  func(s *signInEnv)
+		args   []string
+		config func(s *signInEnv) wire.PublicConfig // nil: no request is made
+		code   int
+		msg    string
+	}{
+		{name: "--server is not https", args: []string{"--server", "http://example.com"}, code: ExitUsage, msg: "--server: "},
+		{name: "GRAY_SERVER is not https", setUp: func(s *signInEnv) { s.vars["GRAY_SERVER"] = "http://example.com" },
+			code: ExitFailure, msg: "GRAY_SERVER: "},
+		{name: "config.toml's server is not https", setUp: func(s *signInEnv) {
+			delete(s.vars, "GRAY_SERVER")
+			writeConfig(s.t.(*testing.T), s.testEnv, "server = \"http://example.com\"\n")
+		}, code: ExitFailure, msg: "config.toml"},
+		{name: "cli_client_id is null", config: nullClient, code: ExitFailure,
+			msg: "this server is not set up for the command-line client (CLI_CLIENT_ID is empty)"},
+		{name: "api_resource_url is null", config: nullResource, code: ExitFailure,
+			msg: "this server does not accept command-line sign-ins (API_RESOURCE_URL is empty)"},
+		{name: "the resource is on another origin", config: otherOrigin, code: ExitFailure, msg: "elsewhere.example"},
+		{name: "stdin is not a terminal", setUp: func(s *signInEnv) { s.env.StdinTerminal = false },
+			code: ExitUsage, msg: "gray login needs a terminal"},
+		{name: "stderr is not a terminal", setUp: func(s *signInEnv) { s.env.StderrTerminal = false },
+			code: ExitUsage, msg: "gray login needs a terminal"},
+		{name: "GRAY_TOKEN_STORE is neither file nor keychain", setUp: func(s *signInEnv) { s.vars[store.EnvTokenStore] = "vault" },
+			code: ExitFailure, msg: "GRAY_TOKEN_STORE must be"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSignInEnv(t)
+			if tt.setUp != nil {
+				tt.setUp(s)
+			}
+			if tt.config != nil {
+				s.fake.Reply(http.MethodGet, "/api/v1/config", fakeapi.OK(tt.config(s)))
+			}
+			r := s.run(append([]string{"login"}, tt.args...)...)
+			assert.Equal(t, tt.code, r.code, r.stderr)
+			assert.Contains(t, r.stderr, tt.msg)
+			assert.Empty(t, r.stdout)
+			wantRequests := 0
+			if tt.config != nil {
+				wantRequests = 1
+			}
+			assert.Len(t, s.fake.Requests(), wantRequests)
+			assert.Zero(t, s.idp.AuthorizeCalls()+s.idp.TokenCalls(), "identity is never reached")
+			assert.Empty(t, s.browser.opened)
+			assert.Empty(t, s.env.Keychain.(interface{ Entries() map[string]string }).Entries())
+		})
+	}
+}
+
+func TestLoginWhenNotInvited(t *testing.T) {
+	t.Run("403: the account is not on the server's allowlist", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.replyConfig()
+		s.fake.Reply(http.MethodGet, "/api/v1/me",
+			fakeapi.Err(http.StatusForbidden, "UNAUTHORIZED", "This account has not been invited to Gray yet", nil))
+		r := s.run("login")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Equal(t, "error: This account has not been invited to Gray yet; the sign-in was not kept\n",
+			lastLine(r.stderr))
+		assert.Empty(t, r.stdout)
+		_, ok := s.stored(t)
+		assert.False(t, ok, "the new tokens are removed")
+		assert.Empty(t, s.env.Keychain.(interface{ Entries() map[string]string }).Entries())
+	})
+
+	t.Run("401 even after renewing: the server refuses the sign-in", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.replyConfig()
+		s.fake.Reply(http.MethodGet, "/api/v1/me",
+			fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil),
+			fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil))
+		r := s.run("login")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "Token not accepted")
+		assert.Contains(t, r.stderr, "the sign-in was not kept")
+		_, ok := s.stored(t)
+		assert.False(t, ok)
+	})
+
+	t.Run("another failure of /me keeps the sign-in", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.replyConfig()
+		s.fake.Reply(http.MethodGet, "/api/v1/me", fakeapi.Err(http.StatusInternalServerError, "UNKNOWN_ERROR", "Something went wrong", nil))
+		r := s.run("login")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "Something went wrong")
+		assert.Contains(t, r.stderr, "signed in to "+s.fake.URL)
+		_, ok := s.stored(t)
+		assert.True(t, ok, "a sign-in the server could not confirm for another reason is kept")
+	})
+}
+
+// lockRecorder is a signin.Locker over the real file lock that records each
+// lock asked for.
+type lockRecorder struct {
+	inner signin.Locker
+	mu    chan struct{}
+	paths []string
+	waits []time.Duration
+}
+
+func newLockRecorder() *lockRecorder {
+	return &lockRecorder{inner: signin.FileLocker(), mu: make(chan struct{}, 1)}
+}
+
+func (l *lockRecorder) Lock(ctx context.Context, path string, wait time.Duration) (func() error, error) {
+	l.mu <- struct{}{}
+	l.paths = append(l.paths, path)
+	l.waits = append(l.waits, wait)
+	<-l.mu
+	return l.inner.Lock(ctx, path, wait)
+}
+
+func TestLogout(t *testing.T) {
+	t.Run("signed in", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		locks := newLockRecorder()
+		s.env.Locker = locks
+		s.env.LockWait = 7 * time.Second
+		requests, idpCalls := len(s.fake.Requests()), s.idp.TokenCalls()+s.idp.AuthorizeCalls()
+		r := s.run("logout")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "Signed out of SERVER on this machine.\n", s.placeholders(r.stdout))
+		assert.Empty(t, r.stderr)
+		_, ok := s.stored(t)
+		assert.False(t, ok)
+		assert.Empty(t, s.env.Keychain.(interface{ Entries() map[string]string }).Entries(), "every copy is removed")
+		assert.Len(t, s.fake.Requests(), requests, "no request to the server")
+		assert.Equal(t, idpCalls, s.idp.TokenCalls()+s.idp.AuthorizeCalls(), "no request to identity")
+		assert.Equal(t, []string{s.lockPath(t)}, locks.paths, "the sign-in lock is held around the removal")
+		assert.Equal(t, []time.Duration{7 * time.Second}, locks.waits)
+	})
+
+	t.Run("not signed in", func(t *testing.T) {
+		s := newSignInEnv(t)
+		r := s.run("logout")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "Not signed in to SERVER.\n", s.placeholders(r.stdout))
+		assert.Empty(t, s.fake.Requests())
+	})
+
+	t.Run("--json prints nothing", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		r := s.run("logout", "--json")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Empty(t, r.stdout)
+		_, ok := s.stored(t)
+		assert.False(t, ok)
+	})
+
+	t.Run("the lock is held by another gray", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		unlock, err := signin.FileLocker().Lock(context.Background(), s.lockPath(t), time.Second)
+		require.NoError(t, err)
+		defer func() { _ = unlock() }()
+		// The smallest wait: one try, then the timeout, with no waiting.
+		s.env.LockWait = time.Nanosecond
+		r := s.run("logout")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "sign-in lock")
+		_, ok := s.stored(t)
+		assert.True(t, ok, "the tokens are still stored")
+	})
+
+	t.Run("the keychain refuses, in file mode", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.vars[store.EnvTokenStore] = "file"
+		s.login(t)
+		kc := s.env.Keychain.(interface {
+			Fail(string, error)
+			Calls() []string
+		})
+		kc.Fail("get", errors.New("the keychain is locked"))
+		kc.Fail("delete", errors.New("the keychain is locked"))
+		r := s.run("logout")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "Signed out of SERVER on this machine.\n", s.placeholders(r.stdout))
+		_, err := os.Stat(s.tokenStore(t).TokensPath())
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Empty(t, kc.Calls(), "in file mode the keychain is never asked")
+	})
+
+	t.Run("with a broken config file", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		writeConfig(t, s.testEnv, "server = \ncolor = [\n")
+		r := s.run("logout")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "Signed out of SERVER on this machine.\n", s.placeholders(r.stdout))
+		_, ok := s.stored(t)
+		assert.False(t, ok)
+
+		// With no server but the broken file's, it says how to name one.
+		delete(s.vars, "GRAY_SERVER")
+		r = s.run("logout")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "pass --server URL or set GRAY_SERVER")
+	})
+
+	t.Run("help", func(t *testing.T) {
+		r := newTestEnv(t).run("logout", "--help")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		golden.Check(t, "TestLogout/help", []byte(r.stdout))
+		assert.Contains(t, strings.Join(strings.Fields(r.stdout), " "), "Removes this machine's stored sign-in for the server. "+
+			"The session at the identity service is not revoked; it ends when its refresh token expires.")
+	})
+}
+
+func TestWhoami(t *testing.T) {
+	named := func(username string, display *string) wire.User {
+		u := fakeapi.Me()
+		u.Username, u.DisplayName = username, display
+		return u
+	}
+	display := "Ethan"
+	empty := ""
+	for _, tt := range []struct {
+		name string
+		me   wire.User
+	}{
+		{name: "username", me: named("ethan", &display)},
+		{name: "display name, before usernames", me: named("", &display)},
+		{name: "neither", me: named("", &empty)},
+		{name: "neither, display name null", me: named("", nil)},
+		{name: "control characters", me: func() wire.User {
+			u := named("eth\x1b[31man‮\r\n", &display)
+			u.Timezone = "America/\x07Chicago"
+			return u
+		}()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSignInEnv(t)
+			s.login(t)
+			s.replyMe(tt.me)
+			r := s.run("whoami")
+			require.Equal(t, ExitOK, r.code, r.stderr)
+			golden.Check(t, "TestWhoami/"+strings.ReplaceAll(tt.name, " ", "_"), []byte(s.placeholders(r.stdout)))
+			assert.Empty(t, r.stderr)
+		})
+	}
+
+	t.Run("json", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		body := s.replyMe(named("eth\x1b[31man", &display))
+		r := s.run("whoami", "--json")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, string(body), r.stdout, "--json is /me's bytes, never cleaned")
+	})
+
+	t.Run("not signed in", func(t *testing.T) {
+		s := newSignInEnv(t)
+		r := s.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Equal(t, "error: not signed in to SERVER; run \"gray login\"\n", s.placeholders(r.stderr))
+		assert.Empty(t, r.stdout)
+		assert.Empty(t, s.fake.Requests(), "no request is sent")
+	})
+
+	t.Run("signed in to another server", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		other := fakeapi.New(t)
+		s.vars["GRAY_SERVER"] = other.URL
+		r := s.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Equal(t, "error: not signed in to "+other.URL+"; run \"gray login\" (this machine is signed in to "+
+			s.fake.URL+": pass --server "+s.fake.URL+" to use it)\n", r.stderr)
+		assert.Empty(t, other.Requests())
+	})
+
+	t.Run("the server rejects the sign-in even after renewing it", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		s.replyConfig()
+		s.fake.Reply(http.MethodGet, "/api/v1/me",
+			fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil),
+			fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil))
+		r := s.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Equal(t, "error: "+s.fake.URL+" refused this machine's sign-in (Token not accepted), even after renewing it; "+
+			"run \"gray login\" to sign in again\n", r.stderr)
+		assert.Equal(t, 1, s.idp.RefreshCalls(), "renewed once")
+	})
+
+	t.Run("identity changed since login", func(t *testing.T) {
+		s := newSignInEnv(t)
+		s.login(t)
+		s.env.Now = func() time.Time { return testNow.Add(time.Hour) }
+		pc := s.publicConfig()
+		other := "gray-cli-2"
+		pc.CLIClientID = &other
+		s.fake.Reply(http.MethodGet, "/api/v1/config", fakeapi.OK(pc))
+		r := s.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "error: the server now signs in through")
+		assert.Contains(t, r.stderr, "run gray login to sign in again")
+		assert.Zero(t, s.idp.RefreshCalls())
+	})
+}
+
+func TestNoSecretInAnyOutput(t *testing.T) {
+	// The standard logger is where net/http writes what it finds odd,
+	// quoting what it was sent; here it is captured too.
+	var stdlog lockedBuffer
+	old := log.Writer()
+	log.SetOutput(&stdlog)
+	t.Cleanup(func() { log.SetOutput(old) })
+
+	later := func(s *signInEnv) {
+		s.env.Now = func() time.Time { return testNow.Add(59*time.Minute + 30*time.Second) }
+	}
+	for _, tt := range []struct {
+		name string
+		// before runs after a sign-in (unless noLogin), and queues the
+		// command's answers.
+		noLogin bool
+		before  func(t *testing.T, s *signInEnv)
+		args    []string
+		code    int
+	}{
+		{name: "login", noLogin: true, before: func(t *testing.T, s *signInEnv) { s.replyConfig(); s.replyMe(fakeapi.Me()) },
+			args: []string{"login"}},
+		{name: "login with a wrong state first", noLogin: true, before: func(t *testing.T, s *signInEnv) {
+			s.browser.wrongStateFirst = true
+			s.replyConfig()
+			s.replyMe(fakeapi.Me())
+		}, args: []string{"login"}},
+		{name: "login whose code exchange fails", noLogin: true, before: func(t *testing.T, s *signInEnv) {
+			s.idp.FailToken(http.StatusBadRequest, "invalid_grant")
+			s.replyConfig()
+		}, args: []string{"login"}, code: ExitFailure},
+		{name: "whoami with a fresh token", before: func(t *testing.T, s *signInEnv) { s.replyMe(fakeapi.Me()) },
+			args: []string{"whoami"}},
+		{name: "whoami needing a refresh", before: func(t *testing.T, s *signInEnv) {
+			later(s)
+			s.replyConfig()
+			s.replyMe(fakeapi.Me())
+		}, args: []string{"whoami"}},
+		{name: "whoami whose refresh gets invalid_grant", before: func(t *testing.T, s *signInEnv) {
+			later(s)
+			s.replyConfig()
+			s.idp.FailToken(http.StatusBadRequest, "invalid_grant")
+		}, args: []string{"whoami"}, code: ExitFailure},
+		{name: "whoami whose refresh gets 503", before: func(t *testing.T, s *signInEnv) {
+			later(s)
+			s.replyConfig()
+			s.idp.FailToken(http.StatusServiceUnavailable, "temporarily_unavailable")
+		}, args: []string{"whoami"}, code: ExitFailure},
+		{name: "whoami whose keychain refuses to save", before: func(t *testing.T, s *signInEnv) {
+			later(s)
+			s.replyConfig()
+			s.replyMe(fakeapi.Me())
+			s.env.Keychain.(interface{ Fail(string, error) }).Fail("set", errors.New("the keychain refused"))
+		}, args: []string{"whoami"}},
+		{name: "whoami answered 401 twice", before: func(t *testing.T, s *signInEnv) {
+			s.replyConfig()
+			s.fake.Reply(http.MethodGet, "/api/v1/me",
+				fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil),
+				fakeapi.Err(http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted", nil))
+		}, args: []string{"whoami"}, code: ExitFailure},
+		{name: "logout", before: func(t *testing.T, s *signInEnv) {}, args: []string{"logout"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSignInEnv(t)
+			var out strings.Builder
+			if !tt.noLogin {
+				s.replyConfig()
+				s.replyMe(fakeapi.Me())
+				r := s.run("--verbose", "login")
+				require.Equal(t, ExitOK, r.code, r.stderr)
+				out.WriteString(r.stdout + r.stderr)
+			}
+			if tt.before != nil {
+				tt.before(t, s)
+			}
+			before := s.secrets(t)
+			r := s.run(append([]string{"--verbose"}, tt.args...)...)
+			assert.Equal(t, tt.code, r.code, r.stderr)
+			if tt.args[0] != "logout" { // which sends nothing, so logs nothing
+				assert.Contains(t, r.stderr, "level=DEBUG", "the verbose log is on")
+			}
+			out.WriteString(r.stdout + r.stderr)
+			secrets := s.secrets(t)
+			for k, v := range before {
+				secrets["before: "+k] = v
+			}
+			require.NotEmpty(t, secrets)
+			assert.Empty(t, leaks(out.String(), secrets), "%s", out.String())
+			assert.Empty(t, leaks(stdlog.String(), secrets), "the standard logger: %s", stdlog.String())
+		})
+	}
+}
+
+func TestEveryCommandReachesOnlyItsServer(t *testing.T) {
+	// The default server is a real one. A test Env that names none reaches
+	// nothing: its HTTP client refuses every host that is not a loopback
+	// address, before any dial, so login and whoami fail instead of
+	// reaching app.graytasks.com.
+	e := newTestEnv(t)
+	delete(e.vars, "GRAY_SERVER")
+	e.env.StdinTerminal, e.env.StderrTerminal = true, true
+	e.env.OpenBrowser = func(string) error { t.Error("no browser may be opened"); return nil }
+	r := e.run("login")
+	assert.Equal(t, ExitFailure, r.code)
+	assert.Contains(t, r.stderr, "app.graytasks.com")
+	assert.Contains(t, r.stderr, "only a loopback address")
+
+	// A sign-in stored for the default server: whoami's request is refused
+	// the same way.
+	u, err := prefs.ParseServer(prefs.DefaultServer)
+	require.NoError(t, err)
+	st := store.Open(store.Options{ConfigDir: e.env.ConfigDir, Dir: prefs.ServerDir(e.env.ConfigDir, u),
+		Account: prefs.ServerKey(u), Keychain: e.env.Keychain})
+	require.NoError(t, st.Save(store.Tokens{Access: store.NewSecret("acc-" + randomHex(t, 16)),
+		Refresh: store.NewSecret("ref-" + randomHex(t, 16)), ExpiresAt: testNow.Add(time.Hour),
+		Scope: "gray:read gray:write", ClientID: cliClient, TokenURL: "https://identity.example/oauth/token"}))
+	r = e.run("whoami")
+	assert.Equal(t, ExitFailure, r.code)
+	assert.Contains(t, r.stderr, "only a loopback address")
+}
+
+func TestCommandsThatNeedNoServerBuildNoClient(t *testing.T) {
+	// version, config and the completion scripts never resolve a sign-in:
+	// with GRAY_TOKEN_STORE unusable, which only building a store reads,
+	// they still succeed.
+	for _, args := range [][]string{{"version"}, {"config", "get"}, {"completion", "bash"}, {"--help"}, {"login", "--help"}} {
+		e := newTestEnv(t)
+		e.vars[store.EnvTokenStore] = "vault"
+		e.env.Locker = refusingLocker{t: t}
+		r := e.run(args...)
+		assert.Equal(t, ExitOK, r.code, "%v: %s", args, r.stderr)
+	}
+}
+
+// refusingLocker fails the test if any lock is taken.
+type refusingLocker struct{ t *testing.T }
+
+func (l refusingLocker) Lock(context.Context, string, time.Duration) (func() error, error) {
+	l.t.Error("a command that needs no server took the sign-in lock")
+	return nil, errors.New("no lock here")
+}
+
+func TestLoginHelpNamesTheTokenStore(t *testing.T) {
+	r := newTestEnv(t).run("login", "--help")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	golden.Check(t, "TestLoginHelpNamesTheTokenStore/help", []byte(r.stdout))
+	assert.Contains(t, r.stdout, "GRAY_TOKEN_STORE=file")
+	assert.Contains(t, r.stdout, "GRAY_TOKEN_STORE=keychain")
+}
+
+func TestWhoName(t *testing.T) {
+	display, blank := "Ethan", "   "
+	for _, tt := range []struct {
+		u    wire.User
+		want string
+	}{
+		{wire.User{Username: "ethan", DisplayName: &display}, "ethan"},
+		{wire.User{DisplayName: &display}, "Ethan"},
+		{wire.User{DisplayName: &blank}, "(no username)"},
+		{wire.User{}, "(no username)"},
+		{wire.User{Username: "a‮b\x00c\td"}, "a�b�c d"},
+		{wire.User{Username: "\xff"}, "�"},
+	} {
+		assert.Equal(t, tt.want, whoName(tt.u), "%q", tt.u.Username)
+	}
+}

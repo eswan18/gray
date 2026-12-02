@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/store"
 )
 
@@ -61,6 +62,7 @@ func TestExitStatuses(t *testing.T) {
 		{name: "a bad --color", args: []string{"--color", "purple", "version"}, help: "gray version", msg: "--color: "},
 		{name: "a bad --server", args: []string{"version", "--server", "http://example.com"}, help: "gray version", msg: "--server: "},
 		{name: "a bad flag on a command of its own", args: []string{"needs-server", "--server", "https://x/api"}, help: "gray needs-server", msg: "path"},
+		{name: "a bad --server on whoami", args: []string{"whoami", "--server", "http://example.com"}, help: "gray whoami", msg: "--server: "},
 	}
 	for _, tt := range usage {
 		t.Run(tt.name, func(t *testing.T) {
@@ -83,6 +85,34 @@ func TestExitStatuses(t *testing.T) {
 		r := newTestEnv(t).runWith(context.Background(), extra, "fail")
 		assert.Equal(t, ExitFailure, r.code)
 		assert.Equal(t, "error: boom\n", r.stderr)
+	})
+
+	t.Run("whoami with the server emptied by --server", func(t *testing.T) {
+		e := newTestEnv(t)
+		fake := fakeapi.New(t)
+		e.vars["GRAY_SERVER"] = fake.URL
+		r := e.run("whoami", "--server", "")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "error: no server is set (it was emptied by --server)")
+		assert.NotContains(t, r.stderr, "--help")
+		assert.Empty(t, fake.Requests(), "no request is sent")
+	})
+
+	t.Run("whoami with a bad GRAY_SERVER or config.toml server is a failure", func(t *testing.T) {
+		e := newTestEnv(t)
+		e.vars["GRAY_SERVER"] = "http://example.com"
+		r := e.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "error: GRAY_SERVER: ")
+
+		e = newTestEnv(t)
+		delete(e.vars, "GRAY_SERVER")
+		require.NoError(t, os.MkdirAll(e.env.ConfigDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(e.env.ConfigDir, "config.toml"), []byte("server = \"http://example.com\"\n"), 0o600))
+		r = e.run("whoami")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Contains(t, r.stderr, "config.toml")
+		assert.NotContains(t, r.stderr, "--help")
 	})
 
 	t.Run("a bad GRAY_SERVER is a failure, not a usage error", func(t *testing.T) {

@@ -19,6 +19,10 @@ const (
 	tokensFile = "tokens.json" // the file store
 	recordFile = "store"       // which store holds the tokens: "keychain" or "file"
 	serverFile = "server"      // the server's key, so a person can tell the directories apart
+	// accountFile names the account last signed in to the server, which is
+	// no secret: it outlives logout, so that gray login can say when
+	// another account signs in.
+	accountFile = "account"
 	// writingFile is locked shared by every write while its temporary file
 	// exists, and exclusively by cleanTemps: it holds nothing.
 	writingFile = ".writing"
@@ -134,7 +138,8 @@ func writePrivate(dir, name string, data []byte) error {
 var beforeRename func()
 
 // tempPrefixes are the starts of the names of the store's temporary files.
-var tempPrefixes = []string{"." + tokensFile + ".tmp-", "." + recordFile + ".tmp-", "." + serverFile + ".tmp-"}
+var tempPrefixes = []string{"." + tokensFile + ".tmp-", "." + recordFile + ".tmp-", "." + serverFile + ".tmp-",
+	"." + accountFile + ".tmp-"}
 
 // cleanTemps removes from dir the temporary files that a gray which died
 // while writing left behind: the store's names only, regular files of the

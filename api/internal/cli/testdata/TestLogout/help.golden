@@ -1,0 +1,17 @@
+Removes this machine's stored sign-in for the server. The session at the
+identity service is not revoked; it ends when its refresh token expires.
+
+It sends nothing to the server or to the identity service, and succeeds
+when there is no sign-in to remove.
+
+Usage:
+  gray logout [flags]
+
+Flags:
+  -h, --help   help for logout
+
+Global Flags:
+      --color WHEN   WHEN to use colour: auto, always or never (default "auto")
+      --json         print the server's JSON, for scripts
+      --server URL   the server's URL (default https://app.graytasks.com)
+  -v, --verbose      log each request to standard error

@@ -23,17 +23,36 @@ var version = "dev"
 // terminal closed under gray sends. A refresh in progress is stored first.
 var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
+// msgStopNow is what gray says when a second stop signal ends it at once.
+const msgStopNow = "interrupted again: stopping now. If gray was renewing your sign-in, " +
+	"the next gray command may ask you to run gray login."
+
 func main() {
-	// While the notification is installed, a second interrupt does not kill
-	// the process: gray finishes storing a refreshed sign-in first.
-	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
+	ctx, cancel := context.WithCancel(context.Background())
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, stopSignals...)
+	go watchSignals(sigs, cancel, func() {
+		fmt.Fprintln(os.Stderr, msgStopNow)
+		os.Exit(cli.ExitFailure)
+	})
 	env, err := cli.SystemEnv(version)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		stop()
 		os.Exit(cli.ExitFailure)
 	}
 	code := cli.Run(ctx, env, os.Args[1:])
-	stop()
+	signal.Stop(sigs)
+	cancel()
 	os.Exit(code)
+}
+
+// watchSignals ends the command at the first stop signal: cancel, after
+// which gray finishes storing a refresh in progress (which can take as long
+// as identity's answer and the keychain's) and stops. A second stop signal
+// does not wait for that: exit, at once.
+func watchSignals(sigs <-chan os.Signal, cancel, exit func()) {
+	<-sigs
+	cancel()
+	<-sigs
+	exit()
 }

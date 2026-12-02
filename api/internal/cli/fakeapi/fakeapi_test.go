@@ -296,6 +296,7 @@ func TestFixtures(t *testing.T) {
 	assert.Equal(t, "America/Chicago", Me().Timezone)
 	require.NotNil(t, Me().DisplayName)
 	assert.Equal(t, "Ethan", *Me().DisplayName)
+	assert.Equal(t, "ethan", Me().Username)
 
 	overdue := Task(Due("2026-11-28"))
 	assert.True(t, overdue.IsOverdue)

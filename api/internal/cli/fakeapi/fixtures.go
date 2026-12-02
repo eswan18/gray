@@ -26,12 +26,13 @@ var (
 		CreatedAt: created, UpdatedAt: created}
 )
 
-// Me is the signed-in user, as GET /me answers: display name "Ethan", time
-// zone America/Chicago, today 2026-12-01.
+// Me is the signed-in user, as GET /me answers: username "ethan", display
+// name "Ethan", time zone America/Chicago, today 2026-12-01.
 func Me() wire.User {
 	name := "Ethan"
 	return wire.User{
 		ID:                 meID,
+		Username:           "ethan",
 		DisplayName:        &name,
 		Timezone:           "America/Chicago",
 		PersonalProjectID:  Inbox.ID,

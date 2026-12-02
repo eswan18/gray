@@ -36,20 +36,37 @@ func TestSystemEnvSilencesTheStandardLogger(t *testing.T) {
 
 // Nothing a command does may send the standard logger, or slog's default,
 // anywhere again: net/http's dumps (with a request's Authorization header)
-// go to them. Run, with --verbose, leaves both as SystemEnv left them. Task
-// 5 adds login to the commands checked here.
+// go to them. Run, with --verbose, leaves both as SystemEnv left them, for
+// every command, the sign-in's among them.
 func TestRunLeavesTheLoggersAlone(t *testing.T) {
 	old := log.Writer()
 	t.Cleanup(func() { log.SetOutput(old) })
 	_, err := SystemEnv("v")
 	require.NoError(t, err)
 	slogDefault := slog.Default()
-	for _, args := range [][]string{{"version"}, {"--verbose", "version"}, {"config", "get"}, {"--help"}} {
-		r := newTestEnv(t).run(args...)
+	check := func(args []string, r result) {
+		t.Helper()
 		require.Equal(t, 0, r.code, "%v: %s", args, r.stderr)
 		assert.True(t, log.Writer() == io.Discard, "%v sent the standard logger somewhere", args)
 		assert.True(t, slog.Default() == slogDefault, "%v changed slog's default", args)
 	}
+	for _, args := range [][]string{{"version"}, {"--verbose", "version"}, {"config", "get"}, {"--help"}} {
+		check(args, newTestEnv(t).run(args...))
+	}
+
+	s := newSignInEnv(t)
+	s.replyConfig()
+	s.replyMe(fakeapi.Me())
+	check([]string{"--verbose", "login"}, s.run("--verbose", "login"))
+	s.replyMe(fakeapi.Me())
+	check([]string{"--verbose", "whoami"}, s.run("--verbose", "whoami"))
+	// A refresh too: an hour on, the token needs renewing.
+	s.env.Now = func() time.Time { return testNow.Add(time.Hour) }
+	s.replyConfig()
+	s.replyMe(fakeapi.Me())
+	check([]string{"--verbose", "whoami", "(refreshing)"}, s.run("--verbose", "whoami"))
+	require.Equal(t, 1, s.idp.RefreshCalls())
+	check([]string{"--verbose", "logout"}, s.run("--verbose", "logout"))
 }
 
 func TestCheckGODEBUG(t *testing.T) {
