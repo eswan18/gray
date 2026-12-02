@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -609,12 +610,15 @@ func declaredIn(fn *ast.FuncDecl, name string) bool {
 // TestFilterSequence pins the statements that run a filter: setUpFilter
 // runs exactly the five settings, in order, each a constant with the
 // expected text, and TaskIDsMatching, through taskIDsMatching with the
-// server's 3-second deadline, opens the savepoint, sets up the filter in
-// it, and runs the filter in it, in that order. JIT goes off
-// before the role changes, inside the savepoint, so that rolling back the
-// savepoint restores it with the rest.
+// filter's 2-second statement timeout and the server's 3-second deadline,
+// opens the savepoint, sets up the filter in it, and runs the filter in
+// it, in that order. JIT goes off first, so that no statement after it is
+// compiled, and inside the savepoint, so that rolling back the savepoint
+// restores it with the rest.
 func TestFilterSequence(t *testing.T) {
-	assert.Equal(t, `SET LOCAL statement_timeout = '2s'`, filterTimeoutSQL)
+	assert.Equal(t, `SELECT set_config('statement_timeout', $1, true)`, filterTimeoutSQL)
+	assert.Equal(t, 2*time.Second, filterStatementTimeout)
+	assert.Equal(t, 3*time.Second, filterQueryTimeout)
 	assert.Equal(t, `SELECT set_config('TimeZone', $1, true)`, filterTimezoneSQL)
 	assert.Equal(t, `SET LOCAL search_path = pg_catalog, pg_temp`, filterSearchPathSQL)
 	assert.Equal(t, `SET LOCAL jit = off`, filterJITSQL)
@@ -672,13 +676,13 @@ func TestFilterSequence(t *testing.T) {
 			execs = append(execs, c.args[1])
 		}
 	}
-	assert.Equal(t, []string{"filterTimeoutSQL", "filterTimezoneSQL", "filterSearchPathSQL", "filterJITSQL", "filterRoleSQL"}, execs)
+	assert.Equal(t, []string{"filterJITSQL", "filterTimeoutSQL", "filterTimezoneSQL", "filterSearchPathSQL", "filterRoleSQL"}, execs)
 
 	exported := funcs["TaskIDsMatching"]
 	require.NotNil(t, exported)
 	inner := calls(exported)
 	require.Len(t, inner, 1)
-	assert.Equal(t, call{name: "taskIDsMatching", args: []string{"ctx", "tx", "expr", "timezone", "filterQueryTimeout"}}, inner[0])
+	assert.Equal(t, call{name: "taskIDsMatching", args: []string{"ctx", "tx", "expr", "timezone", "filterStatementTimeout", "filterQueryTimeout"}}, inner[0])
 
 	run := funcs["taskIDsMatching"]
 	require.NotNil(t, run)

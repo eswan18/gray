@@ -285,10 +285,10 @@ func TestTheFilterRoleIsRefusedEverythingElse(t *testing.T) {
 			sp, err := tx.Begin(ctx)
 			require.NoError(t, err)
 			for _, step := range []string{
-				`SET LOCAL statement_timeout = '2s'`,
+				`SET LOCAL jit = off`,
+				`SELECT set_config('statement_timeout', '2s', true)`,
 				`SELECT set_config('TimeZone', 'UTC', true)`,
 				`SET LOCAL search_path = pg_catalog, pg_temp`,
-				`SET LOCAL jit = off`,
 				`SET LOCAL ROLE gray_filter`,
 			} {
 				_, err := sp.Exec(ctx, step)

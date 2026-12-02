@@ -83,7 +83,7 @@ func explainFilter(t *testing.T, ctx context.Context, tx pgx.Tx, options string,
 	sp, err := tx.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sp.Rollback(ctx)) }()
-	require.NoError(t, setUpFilter(ctx, sp, "UTC"))
+	require.NoError(t, setUpFilter(ctx, sp, "UTC", filterStatementTimeout))
 	rows, err := sp.Query(ctx, "EXPLAIN ("+options+") "+filterSelectSQL+expr.SQL()+filterEndSQL)
 	require.NoError(t, err)
 	var lines []string
@@ -139,13 +139,31 @@ func runTimed(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) ti
 	return elapsed
 }
 
+// withinTheTimeout bounds how long one of these tests' filters may take on
+// the worst task, through TaskIDsMatching or as EXPLAIN's planning and
+// execution: the filter's own statement timeout. What these tests rest on
+// is the plan, which is the same on any machine: no JIT section, and as
+// many = ANY and copies of each leaf as the cost model assumes. The time is
+// a backstop, and the wall clock measures the machine as much as the
+// filter: the review's 160-way filter, 0.13 s on an idle laptop, took 0.6
+// s on a busy CI runner and 1 s with four test binaries sharing one core,
+// where a bound of 500 ms failed. The failure the backstop is for, JIT
+// compiling that filter, took 10.6 to 18.5 s, so 2 s still catches it five
+// times over. A looser bound would add nothing: a filter that outlasts its
+// statement timeout is ErrFilterTimeout, which runTimed and explainFilter
+// fail on.
+const withinTheTimeout = filterStatementTimeout
+
 // A filter that runs out of time is ErrFilterTimeout whichever bound ends
 // it: the server's own deadline as well as its statement timeout. The
 // owner holds a lock on a table api.tasks reads, so the filter waits; with
-// the server's deadline shortened to 200 ms it fires long before the
-// 2-second statement timeout. The transaction is usable afterwards, as
-// gray_app with its own statement timeout, and then the statement timeout
-// ends the same filter, with the same answer.
+// the server's deadline at 1 s and the statement timeout at a minute, only
+// the deadline can end it. (A deadline of 200 ms, as this once had, can
+// pass during the statements that set the filter up on a busy machine, and
+// end the run with another error.) The transaction is usable afterwards,
+// as gray_app with its own statement timeout, and then the production
+// timeouts end the same filter, with the same answer, no sooner than the
+// 2-second statement timeout.
 func TestAFilterOutOfTimeIsAlwaysTheFiltersTimeout(t *testing.T) {
 	t.Parallel()
 	tdb := testdb.Fresh(t)
@@ -172,26 +190,66 @@ func TestAFilterOutOfTimeIsAlwaysTheFiltersTimeout(t *testing.T) {
 	}
 	err = pool.WithUser(ctx, user, func(tx pgx.Tx) error {
 		start := time.Now()
-		_, err := taskIDsMatching(ctx, tx, expr, "UTC", 200*time.Millisecond)
+		_, err := taskIDsMatching(ctx, tx, expr, "UTC", time.Minute, time.Second)
 		assert.ErrorIs(t, err, ErrFilterTimeout)
 		assert.NotErrorIs(t, err, ErrFilterFailed)
-		assert.Less(t, time.Since(start), 1500*time.Millisecond, "the server's deadline ended it")
+		assert.Less(t, time.Since(start), 30*time.Second, "the server's deadline ended it, not the statement timeout")
 		afterwards(tx)
 
 		start = time.Now()
 		_, err = TaskIDsMatching(ctx, tx, expr, "UTC")
 		assert.ErrorIs(t, err, ErrFilterTimeout)
-		assert.GreaterOrEqual(t, time.Since(start), 2*time.Second, "the statement timeout ended it")
+		assert.GreaterOrEqual(t, time.Since(start), 2*time.Second, "no sooner than the statement timeout")
 		afterwards(tx)
 		return nil
 	})
 	require.NoError(t, err)
 }
 
+// setUpFilter sets the statement timeout it is given, as Postgres reads it
+// back, and refuses one under a millisecond, which Postgres would take for
+// no timeout at all, before it runs anything.
+func TestSetUpFilterSetsTheStatementTimeout(t *testing.T) {
+	t.Parallel()
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, tdb.AppURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	user := tdb.NewUser(t, "UTC")
+	err = pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		for timeout, want := range map[time.Duration]string{
+			filterStatementTimeout:  "2s",
+			1500 * time.Millisecond: "1500ms",
+			time.Minute:             "1min",
+		} {
+			sp, err := tx.Begin(ctx)
+			require.NoError(t, err)
+			require.NoError(t, setUpFilter(ctx, sp, "UTC", timeout))
+			var got string
+			require.NoError(t, sp.QueryRow(ctx, `SELECT current_setting('statement_timeout')`).Scan(&got))
+			assert.Equal(t, want, got)
+			require.NoError(t, sp.Rollback(ctx))
+		}
+		sp, err := tx.Begin(ctx)
+		require.NoError(t, err)
+		for _, timeout := range []time.Duration{0, time.Millisecond - 1, -time.Second} {
+			assert.Error(t, setUpFilter(ctx, sp, "UTC", timeout), "%v", timeout)
+		}
+		var role, got string
+		require.NoError(t, sp.QueryRow(ctx, `SELECT current_user, current_setting('statement_timeout')`).Scan(&role, &got))
+		assert.Equal(t, "gray_app", role, "nothing ran")
+		assert.Equal(t, "9s", got, "nothing ran")
+		return sp.Rollback(ctx)
+	})
+	require.NoError(t, err)
+}
+
 // The review's filter that took 10.6 to 18.5 s to compile with JIT runs
-// without JIT, in milliseconds, even in a transaction that would compile
-// everything; and JIT is back on afterwards. A control shows JIT would
-// have run.
+// without JIT, its plan has no JIT section, and it finishes within its
+// statement timeout (withinTheTimeout), even in a transaction that would
+// compile everything; and JIT is back on afterwards. A control shows JIT
+// would have run.
 func TestFilterNeverCompilesWithJIT(t *testing.T) {
 	t.Parallel()
 	_, pool, user := worstTask(t)
@@ -211,12 +269,13 @@ func TestFilterNeverCompilesWithJIT(t *testing.T) {
 		warmUp(t, ctx, tx)
 		got := explainJSON(t, ctx, tx, expr)
 		assert.False(t, got.JIT, "the filter was compiled with JIT")
-		assert.Less(t, got.PlanningMS+got.ExecutionMS, 500.0)
+		assert.Less(t, got.PlanningMS+got.ExecutionMS, float64(withinTheTimeout.Milliseconds()))
 		t.Logf("160-way filter, JIT off: planning %.1f ms, execution %.1f ms on the worst task, planner memory %.0f kB",
 			got.PlanningMS, got.ExecutionMS, got.PlanningMemoryKB)
 
 		elapsed := runTimed(t, ctx, tx, expr)
-		assert.Less(t, elapsed, 500*time.Millisecond)
+		assert.Less(t, elapsed, withinTheTimeout)
+		t.Logf("160-way filter, JIT off: %v through TaskIDsMatching", elapsed.Round(time.Millisecond))
 		var jit string
 		require.NoError(t, tx.QueryRow(ctx, `SHOW jit`).Scan(&jit))
 		assert.Equal(t, "on", jit)
@@ -325,7 +384,7 @@ func (r *planReader) readBoth(expr filter.Expr) (query, plan string, err error) 
 	defer func() { _ = tx.Rollback(r.ctx) }()
 	_, err = tx.Exec(r.ctx, `SELECT set_config('app.current_user_id', $1, true)`, r.user.String())
 	require.NoError(r.t, err)
-	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC"))
+	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC", filterStatementTimeout))
 	for _, s := range []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_pretty_print = off`,
 		`SET LOCAL debug_print_rewritten = on`, `SET LOCAL debug_print_plan = on`} {
 		_, err := tx.Exec(r.ctx, s)
@@ -344,10 +403,12 @@ func (r *planReader) readBoth(expr filter.Expr) (query, plan string, err error) 
 }
 
 // The deepest nestings the cost model accepts of IN, BETWEEN and a simple
-// CASE, each around the costliest leaf it accepts in them, run on the
-// worst task in well under the statement timeout, and Postgres plans them
-// as the model assumes: each IN as one = ANY, evaluating its left side
-// once, BETWEEN's left side twice, and CASE's test once.
+// CASE, each around the costliest leaf it accepts in them, are planned as
+// the model assumes: each IN as one = ANY, evaluating its left side once,
+// BETWEEN's left side twice, and CASE's test once. That is what the model's
+// bound rests on, and a plan that copied a leaf for each item would fail
+// here on the count of copies long before it was slow. Each also runs on
+// the worst task within its statement timeout (withinTheTimeout).
 func TestFilterModelOnTheWorstTask(t *testing.T) {
 	t.Parallel()
 	_, pool, user := worstTask(t)
@@ -402,7 +463,7 @@ func TestFilterModelOnTheWorstTask(t *testing.T) {
 			expr := parseFilter(t, where)
 
 			elapsed := runTimed(t, ctx, tx, expr)
-			assert.Less(t, elapsed, 500*time.Millisecond, "%s around %s, %d levels", f.name, leaf, levels)
+			assert.Less(t, elapsed, withinTheTimeout, "%s around %s, %d levels", f.name, leaf, levels)
 			got := explainJSON(t, ctx, tx, expr)
 			assert.False(t, got.JIT)
 
@@ -418,8 +479,9 @@ func TestFilterModelOnTheWorstTask(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// The three attacks of the earlier reviews: Parse refuses each, or it runs
-// on the worst task in well under the statement timeout, without JIT.
+// The three attacks of the earlier reviews: Parse refuses each, or its plan
+// on the worst task has no JIT section and it runs within its statement
+// timeout (withinTheTimeout).
 func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 	t.Parallel()
 	_, pool, user := worstTask(t)
@@ -448,7 +510,7 @@ func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 				continue
 			}
 			elapsed := runTimed(t, ctx, tx, expr)
-			assert.Less(t, elapsed, 500*time.Millisecond, name)
+			assert.Less(t, elapsed, withinTheTimeout, name)
 			got := explainJSON(t, ctx, tx, expr)
 			assert.False(t, got.JIT, name)
 			t.Logf("%s: accepted; %v through TaskIDsMatching; planning %.1f ms, execution %.1f ms",

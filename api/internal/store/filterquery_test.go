@@ -174,7 +174,10 @@ func TestTaskIDsMatchingUsesTheGivenTimeZone(t *testing.T) {
 }
 
 // At most 50,000 ids: one more is ErrTooManyMatches, and the transaction is
-// left as it was.
+// left as it was. The runs have a minute, not 2 and 3 seconds: reading
+// 50,001 rows through api.tasks takes about 0.3 s on one idle core of an
+// Apple M4, but took over 2 s on a busy CI runner, where the timeout
+// answered first and this tested the wrong limit.
 func TestTaskIDsMatchingCapsTheMatches(t *testing.T) {
 	t.Parallel()
 	tdb, pool, a, _, _ := filterDB(t)
@@ -187,15 +190,16 @@ func TestTaskIDsMatchingCapsTheMatches(t *testing.T) {
 	expr := mustParse(t, "true")
 	err = pool.WithUser(ctx, a, func(tx pgx.Tx) error {
 		before := readState(t, ctx, tx)
-		ids, err := store.TaskIDsMatching(ctx, tx, expr, "UTC")
+		ids, err := store.TaskIDsMatchingWithin(ctx, tx, expr, "UTC", time.Minute)
 		require.NoError(t, err)
 		assert.Len(t, ids, store.MaxFilterMatches)
+		assert.Equal(t, before, readState(t, ctx, tx))
 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
 			VALUES ($1, 'one more', 'stay', gray.current_user_id())`, project)
 		require.NoError(t, err)
-		ids, err = store.TaskIDsMatching(ctx, tx, expr, "UTC")
+		ids, err = store.TaskIDsMatchingWithin(ctx, tx, expr, "UTC", time.Minute)
 		assert.ErrorIs(t, err, store.ErrTooManyMatches)
 		assert.Nil(t, ids)
 		assert.Equal(t, before, readState(t, ctx, tx))

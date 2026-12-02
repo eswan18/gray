@@ -94,9 +94,10 @@ func requireBytewise(t *testing.T, plan, c string, ops map[string]bool, where st
 	return under
 }
 
-// The review's four filters, each on the task it was measured on, run in
-// well under the statement timeout, and every comparison in each that
-// orders text is under "C".
+// The review's four filters, each on the task it was measured on: every
+// comparison in each that orders text is under "C", in the query and in the
+// plan, and each runs within its statement timeout (withinTheTimeout; the
+// failure that "C" prevents took 40 s for one comparison).
 func TestOrderingAttacksCompareBytes(t *testing.T) {
 	t.Parallel()
 	tdb := testdb.Fresh(t)
@@ -123,7 +124,7 @@ func TestOrderingAttacksCompareBytes(t *testing.T) {
 			ids, err := TaskIDsMatching(ctx, tx, expr, "UTC")
 			elapsed := time.Since(start)
 			require.NoError(t, err, a.Name)
-			assert.Less(t, elapsed, 500*time.Millisecond, a.Name)
+			assert.Less(t, elapsed, withinTheTimeout, a.Name)
 
 			query, plan, err := plans.readBoth(expr)
 			require.NoError(t, err, a.Name)

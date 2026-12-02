@@ -33,3 +33,13 @@ func CountFilterRuns(o *Ops) *atomic.Int64 {
 func UnlimitedRollTime(o *Ops) {
 	o.rollBudget = time.Hour
 }
+
+// FailFilterRuns makes every filter o runs fail with err without reaching
+// the database, so that a test in ops_test can show how a filter's limits
+// are answered without the data, and the time, it takes to reach them.
+// Call it before o is used.
+func FailFilterRuns(o *Ops, err error) {
+	o.runFilter = func(context.Context, pgx.Tx, filter.Expr, string) ([]uuid.UUID, error) {
+		return nil, err
+	}
+}

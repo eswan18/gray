@@ -1060,12 +1060,13 @@ database connection:
    `Retry-After: 1`). The default list takes a turn like any other.
 3. A second `WithUser` transaction runs the filter inside a savepoint, and
    gives the turn back as soon as the database has finished with it:
-   1. `SET LOCAL statement_timeout` to 2 seconds *(my call)*; set the
-      transaction's `TimeZone` to the user's timezone, so `CURRENT_DATE`
-      and `now()::date` mean the user's day; `SET LOCAL search_path =
-      pg_catalog, pg_temp`, because the allowlist checks names but
-      Postgres resolves functions, operators and types through the search
-      path; and `SET LOCAL jit = off`.
+   1. `SET LOCAL jit = off`, first, so that none of the statements after
+      it is compiled either; set the statement timeout to 2 seconds *(my
+      call)*; set the transaction's `TimeZone` to the user's timezone, so
+      `CURRENT_DATE` and `now()::date` mean the user's day; and `SET LOCAL
+      search_path = pg_catalog, pg_temp`, because the allowlist checks
+      names but Postgres resolves functions, operators and types through
+      the search path.
    2. `SET LOCAL ROLE gray_filter`.
    3. `SELECT id FROM api.tasks WHERE (<rebuilt expression>)`, with the
       view schema-qualified, through the extended protocol so it is one
@@ -1477,3 +1478,10 @@ why, so that the deviations can be reviewed in one place.
   list rolled one of its two overdue tasks. Why: the budget bounds the
   searches, as the design says; the database's work is bounded by the caps
   on tasks and by the statement timeout.
+- **2026-12-01, the filter's settings (9.3).** JIT goes off first, and the
+  statement timeout is set with `set_config`, so that a test of another
+  limit can give a filter more time. Why: in a transaction that compiles
+  everything, as the JIT tests use, the `set_config` statements before
+  `jit = off` were compiled too, and on a busy runner one ran past the 2 s
+  timeout; and the test of the 50,000-match cap, run under the production
+  timeouts, timed out on a slow machine before it reached the cap.

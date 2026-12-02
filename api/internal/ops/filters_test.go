@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -276,15 +277,19 @@ func TestFilterUsesTheUsersTimeZone(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{wTask.ID}, taskIDs(e.list(west, wire.TaskListParams{Where: where})))
 }
 
+// A where that matches more than store.MaxFilterMatches tasks is the
+// caller's VALIDATION_ERROR on where. The runner answers ErrTooManyMatches
+// at once: store's TestTaskIDsMatchingCapsTheMatches reaches the cap with
+// 50,001 real tasks, under timeouts long enough for any machine. Run here,
+// under the production timeouts, a slow machine timed out before it read
+// them all, and this test saw the other limit.
 func TestFilterMatchingTooManyTasks(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	_, err := e.tdb.Owner.Exec(e.ctx, `
-		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
-		SELECT $1, 't', 'stay', $2 FROM generate_series(1, 50001)`, e.personal(e.a), e.a)
-	require.NoError(t, err)
-	_, err = e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: strp("true")})
-	requireField(t, err, "where", "too many tasks")
+	ops.FailFilterRuns(e.ops, store.ErrTooManyMatches)
+	_, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: strp("true")})
+	ve := requireField(t, err, "where")
+	assert.Equal(t, []string{"This filter matches too many tasks; narrow it"}, ve.Fields["where"])
 }
 
 func TestSavedFilterRoundTrip(t *testing.T) {

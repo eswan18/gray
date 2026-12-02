@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,10 +25,11 @@ import (
 // MaxFilterMatches is the most task ids a filter may match.
 const MaxFilterMatches = 50_000
 
-// The statements that run a filter, in order, inside a savepoint. The
-// statement timeout bounds the filter, CURRENT_DATE and now()::date mean the
-// user's day, every unqualified function, operator and type name means
-// pg_catalog's, JIT compilation is off, and the filter runs as gray_filter.
+// The statements that run a filter, in order, inside a savepoint. JIT
+// compilation is off, the statement timeout bounds the filter
+// (filterStatementTimeout, passed as its argument), CURRENT_DATE and
+// now()::date mean the user's day, every unqualified function, operator
+// and type name means pg_catalog's, and the filter runs as gray_filter.
 // Each is transaction-local, and rolling back to the savepoint undoes all
 // five together.
 //
@@ -39,12 +41,15 @@ const MaxFilterMatches = 50_000
 // reference to is_overdue is 59 nodes. Review measured 10.6 to 18.5 s for
 // a filter of under 2,000 bytes naming it 160 times, against 0.13 s with
 // JIT off. Filters run over one user's tasks and lose nothing by it. It is
-// set before the role, as a setting of the server's.
+// set before the role, as a setting of the server's, and first, so that
+// the two set_config statements after it are never compiled either: SET
+// is not planned, but a SELECT is, and in a transaction that compiles
+// everything one took over 2 s on a busy machine.
 const (
-	filterTimeoutSQL    = `SET LOCAL statement_timeout = '2s'`
+	filterJITSQL        = `SET LOCAL jit = off`
+	filterTimeoutSQL    = `SELECT set_config('statement_timeout', $1, true)`
 	filterTimezoneSQL   = `SELECT set_config('TimeZone', $1, true)`
 	filterSearchPathSQL = `SET LOCAL search_path = pg_catalog, pg_temp`
-	filterJITSQL        = `SET LOCAL jit = off`
 	filterRoleSQL       = `SET LOCAL ROLE gray_filter`
 )
 
@@ -147,22 +152,28 @@ func filterErrorMessage(code string) (string, bool) {
 	return m, ok
 }
 
-// filterQueryTimeout bounds the filter's statements from the server's side,
-// a little after the statement timeout ends them in the database. Under
-// load either can fire first; a filter ended by either is ErrFilterTimeout.
-const filterQueryTimeout = 3 * time.Second
+// filterStatementTimeout is the filter's statement timeout, which ends it
+// in the database. filterQueryTimeout bounds the filter's statements from
+// the server's side, a little after the statement timeout ends them in the
+// database. Under load either can fire first; a filter ended by either is
+// ErrFilterTimeout.
+const (
+	filterStatementTimeout = 2 * time.Second
+	filterQueryTimeout     = 3 * time.Second
+)
 
 // TaskIDsMatching runs expr inside tx, the caller's db.WithUser transaction,
 // and returns the ids of the tasks in api.tasks it matches (design section
 // 9.3). timezone is the user's, an IANA name read from the database.
 //
-// It opens a savepoint; in it sets a 2-second statement timeout, the time
-// zone, a search path of pg_catalog and pg_temp, JIT off, and the role
-// gray_filter (setUpFilter); runs the filter; and always rolls back to the
-// savepoint, whether the filter succeeded or failed. That undoes the five
-// settings together and leaves tx usable after a failed filter. If the rollback itself fails, the
-// error says so and tx must not be used again: the caller's callback must
-// return the error, so that db.WithUser rolls the transaction back.
+// It opens a savepoint; in it turns JIT off and sets a 2-second statement
+// timeout, the time zone, a search path of pg_catalog and pg_temp, and the
+// role gray_filter (setUpFilter); runs the filter; and always rolls back to
+// the savepoint, whether the filter succeeded or failed. That undoes the
+// five settings together and leaves tx usable after a failed filter. If
+// the rollback itself fails, the error says so and tx must not be used
+// again: the caller's callback must return the error, so that db.WithUser
+// rolls the transaction back.
 //
 // The statements run on a context of their own, detached from ctx with a
 // 3-second deadline, so that a request that ends while its filter runs
@@ -176,14 +187,17 @@ const filterQueryTimeout = 3 * time.Second
 // come first; one the database refuses for what it says is a
 // *FilterRunError. A failure that is the server's wraps ErrFilterFailed.
 func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) ([]uuid.UUID, error) {
-	return taskIDsMatching(ctx, tx, expr, timezone, filterQueryTimeout)
+	return taskIDsMatching(ctx, tx, expr, timezone, filterStatementTimeout, filterQueryTimeout)
 }
 
-// taskIDsMatching is TaskIDsMatching with queryTimeout as the server's own
-// deadline on the filter's statements, which a test shortens to make it
-// fire before the statement timeout.
+// taskIDsMatching is TaskIDsMatching with statementTimeout as the filter's
+// statement timeout and queryTimeout as the server's own deadline on its
+// statements. A test shortens queryTimeout to make it fire before the
+// statement timeout, or lengthens both when it tests another limit, such
+// as the cap on matches, so that a slow machine's timeout cannot answer
+// first.
 func taskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string,
-	queryTimeout time.Duration) (ids []uuid.UUID, err error) {
+	statementTimeout, queryTimeout time.Duration) (ids []uuid.UUID, err error) {
 	if expr == (filter.Expr{}) {
 		return nil, errors.New("store: TaskIDsMatching needs a filter from filter.Parse")
 	}
@@ -210,7 +224,7 @@ func taskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 		}
 	}()
 
-	if err := setUpFilter(ctx, sp, timezone); err != nil {
+	if err := setUpFilter(ctx, sp, timezone, statementTimeout); err != nil {
 		return nil, err
 	}
 	rows, err := queryFilter(ctx, sp, expr)
@@ -236,10 +250,18 @@ func taskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 }
 
 // setUpFilter runs the statements before a filter, in order, in sp, the
-// filter's savepoint. The tests run a filter's EXPLAIN after it, so that
+// filter's savepoint, with statementTimeout as its statement timeout. A
+// timeout under a millisecond is refused, since Postgres would take 0 for
+// no timeout at all. The tests run a filter's EXPLAIN after it, so that
 // they see the plan the filter gets.
-func setUpFilter(ctx context.Context, sp pgx.Tx, timezone string) error {
-	if _, err := sp.Exec(ctx, filterTimeoutSQL); err != nil {
+func setUpFilter(ctx context.Context, sp pgx.Tx, timezone string, statementTimeout time.Duration) error {
+	if statementTimeout < time.Millisecond {
+		return fmt.Errorf("store: a filter's statement timeout of %v is under a millisecond", statementTimeout)
+	}
+	if _, err := sp.Exec(ctx, filterJITSQL); err != nil {
+		return wrap("turn off JIT for the filter", err)
+	}
+	if _, err := sp.Exec(ctx, filterTimeoutSQL, strconv.FormatInt(statementTimeout.Milliseconds(), 10)+"ms"); err != nil {
 		return wrap("set the filter's timeout", err)
 	}
 	if _, err := sp.Exec(ctx, filterTimezoneSQL, timezone); err != nil {
@@ -247,9 +269,6 @@ func setUpFilter(ctx context.Context, sp pgx.Tx, timezone string) error {
 	}
 	if _, err := sp.Exec(ctx, filterSearchPathSQL); err != nil {
 		return wrap("set the filter's search path", err)
-	}
-	if _, err := sp.Exec(ctx, filterJITSQL); err != nil {
-		return wrap("turn off JIT for the filter", err)
 	}
 	if _, err := sp.Exec(ctx, filterRoleSQL); err != nil {
 		return wrap("set the filter's role", err)
