@@ -20,13 +20,13 @@ func refreshTokens(ctx context.Context, hc *http.Client, id Identity, t store.To
 	endpoint := id.TokenEndpoint()
 	a, err := postForm(ctx, hc, endpoint, url.Values{
 		"grant_type":    {"refresh_token"},
-		"refresh_token": {t.Refresh},
+		"refresh_token": {t.Refresh.Reveal()},
 		"client_id":     {id.ClientID},
-	}, t.Refresh, t.Access)
+	}, t.Refresh.Reveal(), t.Access.Reveal())
 	if err != nil {
 		return store.Tokens{}, err
 	}
-	ta, err := readTokenAnswer(a, t.Refresh, t.Access)
+	ta, err := readTokenAnswer(a, t.Refresh.Reveal(), t.Access.Reveal())
 	if err != nil {
 		return store.Tokens{}, err
 	}
@@ -35,8 +35,8 @@ func refreshTokens(ctx context.Context, hc *http.Client, id Identity, t store.To
 		scope = ta.scope
 	}
 	return store.Tokens{
-		Access:    ta.access,
-		Refresh:   ta.refresh,
+		Access:    store.NewSecret(ta.access),
+		Refresh:   store.NewSecret(ta.refresh),
 		ExpiresAt: issued.Add(time.Duration(ta.expiresIn) * time.Second),
 		Scope:     scope,
 		ClientID:  id.ClientID,

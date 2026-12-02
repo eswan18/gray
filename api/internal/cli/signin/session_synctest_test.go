@@ -124,9 +124,9 @@ func newBubbleSession(t *testing.T) *bubbleSession {
 		notices: &notices{},
 	}
 	t.Cleanup(func() { close(b.kc.stop) })
-	b.st = store.Open(store.Options{Dir: dir, Account: prefs.ServerKey(server), Keychain: b.kc})
+	b.st = store.Open(store.Options{ConfigDir: configOf(dir), Dir: dir, Account: prefs.ServerKey(server), Keychain: b.kc})
 	id := identityAt(t, "http://127.0.0.1:7")
-	b.seed = store.Tokens{Access: "acc-" + randomHex(t, 16), Refresh: "ref-" + randomHex(t, 16),
+	b.seed = store.Tokens{Access: store.NewSecret("acc-" + randomHex(t, 16)), Refresh: store.NewSecret("ref-" + randomHex(t, 16)),
 		ExpiresAt: time.Now().Add(30 * time.Second), Scope: "gray:read gray:write", ClientID: id.ClientID,
 		TokenURL: id.TokenEndpoint()}
 	require.NoError(t, b.st.Save(b.seed))
@@ -199,22 +199,20 @@ func TestStoreTimeoutUnderTheLock(t *testing.T) {
 	t.Run("reading", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			b := newBubbleSession(t)
-			// Renew's first read works; the read under the lock stalls.
+			// Token's first read works; the read under the lock stalls.
 			calls := 0
-			b.kc.MemoryKeychain = storetest.NewMemoryKeychain()
-			require.NoError(t, b.st.Save(b.seed))
 			stallSecond := &countingKeychain{stallingKeychain: b.kc, stallAfter: 1, calls: &calls}
 			b.session = signin.NewSession(signin.SessionOptions{
-				Store: store.Open(store.Options{Dir: filepath.Dir(b.lock), Account: prefs.ServerKey(mustServer(t, testServer)),
-					Keychain: stallSecond}),
+				Store: store.Open(store.Options{ConfigDir: configOf(filepath.Dir(b.lock)), Dir: filepath.Dir(b.lock),
+					Account: prefs.ServerKey(mustServer(t, testServer)), Keychain: stallSecond}),
 				Identity: func(context.Context) (signin.Identity, error) { return identityAt(t, "http://127.0.0.1:7"), nil },
 				Locker:   signin.FileLocker(), LockPath: b.lock, HTTP: &http.Client{Transport: b.tokens},
 			})
 			start := time.Now()
 			_, err := b.session.Token(context.Background())
-			require.ErrorIs(t, err, signin.ErrStoreTimedOut)
-			assert.Equal(t, signin.StoreTimeout, time.Since(start))
-			assert.Contains(t, err.Error(), "unlocked")
+			require.ErrorIs(t, err, store.ErrKeychainTimedOut, "the store's own bound on each keychain call")
+			assert.Equal(t, store.KeychainTimeout, time.Since(start))
+			assert.Contains(t, err.Error(), "unlock")
 			assert.Equal(t, 0, b.tokens.count(), "a refresh was sent")
 			assert.True(t, b.lockIsFree(t), "the lock was kept")
 		})
@@ -226,8 +224,8 @@ func TestStoreTimeoutUnderTheLock(t *testing.T) {
 			start := time.Now()
 			got, err := b.session.Token(context.Background())
 			require.NoError(t, err, "the renewed sign-in is used for this command")
-			assert.Equal(t, signin.StoreTimeout, time.Since(start))
-			differentToken(t, b.seed.Access, got, "access token")
+			assert.Equal(t, store.KeychainTimeout, time.Since(start))
+			differentToken(t, b.seed.Access.Reveal(), got, "access token")
 			require.Len(t, b.notices.all(), 1)
 			assert.Contains(t, b.notices.all()[0], "did not answer in time")
 			assert.Contains(t, b.notices.all()[0], "gray login")
@@ -236,6 +234,24 @@ func TestStoreTimeoutUnderTheLock(t *testing.T) {
 			require.NoError(t, err)
 			sameToken(t, got, again, "access token")
 			assert.Equal(t, 1, b.tokens.count())
+		})
+	})
+	t.Run("the Session's own backstop", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			b := newBubbleSession(t)
+			calls := 0
+			stallSecond := &countingKeychain{stallingKeychain: b.kc, stallAfter: 1, calls: &calls}
+			b.session = signin.NewSession(signin.SessionOptions{
+				Store: store.Open(store.Options{ConfigDir: configOf(filepath.Dir(b.lock)), Dir: filepath.Dir(b.lock),
+					Account: prefs.ServerKey(mustServer(t, testServer)), Keychain: stallSecond, KeychainTimeout: time.Hour}),
+				Identity: func(context.Context) (signin.Identity, error) { return identityAt(t, "http://127.0.0.1:7"), nil },
+				Locker:   signin.FileLocker(), LockPath: b.lock, HTTP: &http.Client{Transport: b.tokens},
+			})
+			start := time.Now()
+			_, err := b.session.Token(context.Background())
+			require.ErrorIs(t, err, signin.ErrStoreTimedOut)
+			assert.Equal(t, signin.StoreTimeout, time.Since(start))
+			assert.True(t, b.lockIsFree(t), "the lock was kept")
 		})
 	})
 }

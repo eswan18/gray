@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // The files of a server's directory (prefs.ServerDir) that the store
@@ -17,6 +19,9 @@ const (
 	tokensFile = "tokens.json" // the file store
 	recordFile = "store"       // which store holds the tokens: "keychain" or "file"
 	serverFile = "server"      // the server's key, so a person can tell the directories apart
+	// writingFile is locked shared by every write while its temporary file
+	// exists, and exclusively by cleanTemps: it holds nothing.
+	writingFile = ".writing"
 )
 
 // readPrivate reads a file of the store: a regular file, not a symbolic
@@ -77,7 +82,17 @@ func checkType(path string, fi fs.FileInfo) error {
 // name. A reader sees the old file or the new one, never part of either,
 // and a hard link to the old file keeps the old content. A symbolic link at
 // dir/name is refused, never written through or replaced.
+//
+// From before the temporary file is created until it is renamed, the
+// write holds the directory's writing lock shared (holdWriting), so that
+// cleanTemps, which needs it exclusively, never takes a file another gray
+// is writing for one a gray that died left behind.
 func writePrivate(dir, name string, data []byte) error {
+	release, err := holdWriting(dir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	path := filepath.Join(dir, name)
 	fi, err := os.Lstat(path)
 	switch {
@@ -99,6 +114,9 @@ func writePrivate(dir, name string, data []byte) error {
 	if err == nil {
 		err = tmp.Sync()
 	}
+	if err == nil && beforeRename != nil {
+		beforeRename()
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -109,6 +127,46 @@ func writePrivate(dir, name string, data []byte) error {
 		return errors.Join(fmt.Errorf("writing %s: %w", path, err), removeFile(tmp.Name()))
 	}
 	return nil
+}
+
+// beforeRename, when set (by tests), runs after a temporary file is
+// written and synced and before it is renamed into place.
+var beforeRename func()
+
+// tempPrefixes are the starts of the names of the store's temporary files.
+var tempPrefixes = []string{"." + tokensFile + ".tmp-", "." + recordFile + ".tmp-", "." + serverFile + ".tmp-"}
+
+// cleanTemps removes from dir the temporary files that a gray which died
+// while writing left behind: the store's names only, regular files of the
+// user's own only, never through a symbolic link (removeOrphan). It does so
+// only when it can take the writing lock exclusively at once, which no
+// write in progress allows, so a file another gray is writing now is left
+// alone; otherwise it does nothing this time. A leftover can hold a whole
+// record, tokens and all.
+func cleanTemps(dir string) error {
+	release, ok := tryCleaning(dir)
+	if !ok {
+		return nil
+	}
+	defer release()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", dir, err)
+	}
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		if !slices.ContainsFunc(tempPrefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+			continue
+		}
+		if err := removeOrphan(filepath.Join(dir, name)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // createTemp creates a new file in dir for name, with O_EXCL and mode 0600,

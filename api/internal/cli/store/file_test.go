@@ -45,7 +45,13 @@ func TestFilePermissions(t *testing.T) {
 			}
 			entries, err := os.ReadDir(f.srv.dir)
 			require.NoError(t, err)
-			assert.Len(t, entries, 3, "no temporary file is left behind")
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			assert.ElementsMatch(t, []string{"tokens.json", "store", "server", ".writing"}, names,
+				"no temporary file is left behind")
+			assert.Equal(t, fs.FileMode(0o600), perm(t, filepath.Join(f.srv.dir, ".writing")))
 		})
 	})
 
@@ -64,7 +70,7 @@ func TestFilePermissions(t *testing.T) {
 			tok := newTokens(t)
 			require.NoError(t, f.store.Save(tok))
 			assert.Equal(t, fs.FileMode(0o600), perm(t, f.tokensPath()))
-			assert.Equal(t, tok, f.mustLoad(t))
+			sameTokens(t, tok, f.mustLoad(t))
 		})
 	})
 
@@ -89,7 +95,7 @@ func TestLoadRefusesAFileOthersCanRead(t *testing.T) {
 			got, ok, err := f.store.Load()
 			require.Error(t, err)
 			assert.False(t, ok)
-			assert.Empty(t, got.Access)
+			assert.True(t, got.Access.IsEmpty())
 			assert.Contains(t, err.Error(), f.tokensPath())
 			assert.Contains(t, err.Error(), "chmod 600 "+f.tokensPath())
 			for _, secret := range secretsOf(tok) {
@@ -123,7 +129,7 @@ func TestSymlinksAreRefused(t *testing.T) {
 		got, ok, err := f.store.Load()
 		require.Error(t, err)
 		assert.False(t, ok)
-		assert.Empty(t, got.Access)
+		assert.True(t, got.Access.IsEmpty())
 		assert.Contains(t, err.Error(), "symbolic link")
 		assert.Contains(t, err.Error(), f.tokensPath())
 
@@ -133,7 +139,7 @@ func TestSymlinksAreRefused(t *testing.T) {
 		fi, err := os.Lstat(f.tokensPath())
 		require.NoError(t, err)
 		assert.Equal(t, fs.ModeSymlink, fi.Mode().Type(), "the link is left as it was")
-		assert.Equal(t, tok.Access, readTokensAt(t, elsewhere), "nothing is written through it")
+		assert.True(t, tok.Access.Reveal() == readTokensAt(t, elsewhere), "nothing is written through it")
 	})
 
 	t.Run("the record", func(t *testing.T) {
@@ -172,7 +178,7 @@ func TestSaveReplacesTheFileWhole(t *testing.T) {
 	require.NoError(t, os.Link(f.tokensPath(), link))
 
 	require.NoError(t, f.store.Save(newTokens(t)))
-	assert.Equal(t, first.Access, readTokensAt(t, link))
+	assert.True(t, first.Access.Reveal() == readTokensAt(t, link), "the link was replaced")
 }
 
 func TestOnlyRegularFilesAreRead(t *testing.T) {

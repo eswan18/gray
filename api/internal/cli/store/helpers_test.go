@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/cli/prefs"
@@ -38,8 +39,8 @@ var expiry = time.Date(2026, 12, 1, 10, 30, 0, 0, time.UTC)
 func newTokens(t testing.TB) store.Tokens {
 	t.Helper()
 	return store.Tokens{
-		Access:    "acc-" + randomHex(t, 24),
-		Refresh:   "ref-" + randomHex(t, 16),
+		Access:    store.NewSecret("acc-" + randomHex(t, 24)),
+		Refresh:   store.NewSecret("ref-" + randomHex(t, 16)),
 		ExpiresAt: expiry,
 		Scope:     "gray:read gray:write",
 		ClientID:  "gray-cli",
@@ -49,26 +50,40 @@ func newTokens(t testing.TB) store.Tokens {
 
 // secretsOf are the strings of t that must never be shown.
 func secretsOf(t store.Tokens) []string {
-	out := []string{t.Access}
-	if t.Refresh != "" {
-		out = append(out, t.Refresh)
+	out := []string{t.Access.Reveal()}
+	if !t.Refresh.IsEmpty() {
+		out = append(out, t.Refresh.Reveal())
 	}
 	return out
+}
+
+// sameTokens compares two sign-ins member by member. Tokens are never
+// compared with testify's Equal, whose failure message would print them;
+// this says only which member differs.
+func sameTokens(t testing.TB, want, got store.Tokens) {
+	t.Helper()
+	assert.True(t, want.Access.Reveal() == got.Access.Reveal(), "the access token differs")
+	assert.True(t, want.Refresh.Reveal() == got.Refresh.Reveal(), "the refresh token differs")
+	assert.True(t, want.ExpiresAt.Equal(got.ExpiresAt), "expiry: want %s, got %s", want.ExpiresAt, got.ExpiresAt)
+	assert.Equal(t, want.Scope, got.Scope)
+	assert.Equal(t, want.ClientID, got.ClientID)
+	assert.Equal(t, want.TokenURL, got.TokenURL)
 }
 
 // server is one server's place in a configuration directory, as the CLI
 // computes it.
 type server struct {
-	url     *url.URL
-	account string // prefs.ServerKey
-	dir     string // prefs.ServerDir
+	configDir string
+	url       *url.URL
+	account   string // prefs.ServerKey
+	dir       string // prefs.ServerDir
 }
 
 func newServer(t testing.TB, configDir, raw string) server {
 	t.Helper()
 	u, err := prefs.ParseServer(raw)
 	require.NoError(t, err)
-	return server{url: u, account: prefs.ServerKey(u), dir: prefs.ServerDir(configDir, u)}
+	return server{configDir: configDir, url: u, account: prefs.ServerKey(u), dir: prefs.ServerDir(configDir, u)}
 }
 
 // notices collects what a Store tells the user.
@@ -99,7 +114,11 @@ type fixture struct {
 
 func newFixture(t testing.TB, kc store.Keychain) *fixture {
 	t.Helper()
-	return newFixtureAt(t, filepath.Join(t.TempDir(), "config"), "https://app.test", kc)
+	// A test's directory is private, whatever the umask it was made under:
+	// the store refuses a world-writable one above its own.
+	base := t.TempDir()
+	require.NoError(t, os.Chmod(base, 0o700))
+	return newFixtureAt(t, filepath.Join(base, "config"), "https://app.test", kc)
 }
 
 func newFixtureAt(t testing.TB, configDir, rawServer string, kc store.Keychain) *fixture {
@@ -112,7 +131,8 @@ func newFixtureAt(t testing.TB, configDir, rawServer string, kc store.Keychain) 
 // open opens another Store on the fixture's server, as another gray command
 // would.
 func (f *fixture) open() *store.Store {
-	return store.Open(store.Options{Dir: f.srv.dir, Account: f.srv.account, Keychain: f.kc, Notice: f.notices.add})
+	return store.Open(store.Options{ConfigDir: f.srv.configDir, Dir: f.srv.dir, Account: f.srv.account, Keychain: f.kc,
+		Notice: f.notices.add})
 }
 
 func (f *fixture) tokensPath() string { return filepath.Join(f.srv.dir, "tokens.json") }
@@ -144,6 +164,12 @@ func writePrivate(t testing.TB, path string, data []byte) {
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	}
 	require.NoError(t, os.WriteFile(path, data, 0o600))
+}
+
+// equalTokens reports whether a and b are the same sign-in.
+func equalTokens(a, b store.Tokens) bool {
+	return a.Access.Reveal() == b.Access.Reveal() && a.Refresh.Reveal() == b.Refresh.Reveal() &&
+		a.ExpiresAt.Equal(b.ExpiresAt) && a.Scope == b.Scope && a.ClientID == b.ClientID && a.TokenURL == b.TokenURL
 }
 
 // readTokensAt returns the access token of the record in the file at path.

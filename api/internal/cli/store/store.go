@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Kind is where a server's tokens are stored.
@@ -19,12 +20,22 @@ const (
 
 // Options say where a Store keeps one server's tokens.
 type Options struct {
-	Dir      string // prefs.ServerDir: absolute
-	Account  string // prefs.ServerKey: the keychain entry's account
-	Keychain Keychain
-	Notice   func(msg string) // one line for the user; never holds a token
-	Choice   Choice           // GRAY_TOKEN_STORE: where Save puts the tokens
+	// ConfigDir is gray's configuration directory, absolute; Dir must be
+	// inside it. Every directory from the root down to Dir is checked
+	// (checkTree).
+	ConfigDir string
+	Dir       string // prefs.ServerDir: absolute
+	Account   string // prefs.ServerKey: the keychain entry's account
+	Keychain  Keychain
+	Notice    func(msg string) // one line for the user; never holds a token
+	Choice    Choice           // GRAY_TOKEN_STORE: where Save puts the tokens
+	// KeychainTimeout bounds each keychain call; 0 is KeychainTimeout.
+	KeychainTimeout time.Duration
 }
+
+// fileStoreCheck says whether this system can keep a file private
+// (fileStoreSupported); tests replace it.
+var fileStoreCheck = fileStoreSupported
 
 // A Store keeps one server's tokens. There is one source of truth per
 // server (design 8.2): the record, <Dir>/store, says which store holds the
@@ -46,6 +57,9 @@ func Open(o Options) *Store { return &Store{o: o} }
 // at all. A record naming neither is ErrCorrupt.
 func (s *Store) Kind() (k Kind, recorded bool, err error) {
 	if err := s.check(); err != nil {
+		return "", false, err
+	}
+	if err := checkTree(s.o.ConfigDir, s.o.Dir); err != nil {
 		return "", false, err
 	}
 	path := s.path(recordFile)
@@ -92,6 +106,9 @@ func (s *Store) Load() (t Tokens, ok bool, err error) {
 		}
 		data, where = []byte(v), "the keychain entry for "+s.o.Account
 	case KindFile:
+		if err := fileStoreCheck(); err != nil {
+			return Tokens{}, false, err
+		}
 		data, err = readPrivate(where)
 		if errors.Is(err, fs.ErrNotExist) {
 			return Tokens{}, false, nil
@@ -100,7 +117,7 @@ func (s *Store) Load() (t Tokens, ok bool, err error) {
 			return Tokens{}, false, err
 		}
 	}
-	t, err = decodeTokens(where, data)
+	t, err = decodeTokens(where, data, s.o.Account)
 	if err != nil {
 		return Tokens{}, false, err
 	}
@@ -122,13 +139,17 @@ func (s *Store) Load() (t Tokens, ok bool, err error) {
 //   - A keychain that exists and refuses is an error: nothing moves to a
 //     file the user did not choose, and the record is unchanged.
 //
-// The server's directory is made 0700 first. No error or notice holds a
-// token.
+// The directories on the way are checked (checkTree), and the server's is
+// made 0700, first. Temporary files a gray that died while saving left
+// behind are removed (cleanTemps). A file is written only where the file
+// store is supported (fileStoreSupported). When the sign-in moves from one
+// store to the other, an old copy that cannot be removed is reported. No
+// error or notice holds a token.
 func (s *Store) Save(t Tokens) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	value, err := encodeTokens(t)
+	value, err := encodeTokens(t, s.o.Account)
 	if err != nil {
 		return err
 	}
@@ -136,9 +157,10 @@ func (s *Store) Save(t Tokens) error {
 	if err != nil {
 		recorded = false
 	}
-	if err := ensureDir(s.o.Dir); err != nil {
+	if err := ensureDir(s.o.ConfigDir, s.o.Dir); err != nil {
 		return err
 	}
+	_ = cleanTemps(s.o.Dir) // best effort; Delete reports what it cannot remove
 	switch s.o.Choice {
 	case ChooseFile:
 		return s.saveChosenFile(value, k, recorded)
@@ -146,6 +168,9 @@ func (s *Store) Save(t Tokens) error {
 		return s.saveChosenKeychain(t, value, k, recorded)
 	}
 	if recorded && k == KindFile {
+		if err := fileStoreCheck(); err != nil {
+			return err
+		}
 		if err := writePrivate(s.o.Dir, tokensFile, value); err != nil {
 			return err
 		}
@@ -161,17 +186,23 @@ func (s *Store) Save(t Tokens) error {
 			return err
 		}
 		// A tokens.json an older state left behind is no copy to keep.
-		_ = removeFile(s.path(tokensFile))
+		s.removedOldFile()
 		return nil
 	}
+	if errors.Is(kerr, ErrKeychainTimedOut) {
+		return keychainTimedOut(kerr, recorded)
+	}
 	if !errors.Is(kerr, ErrKeychainUnavailable) {
-		msg := redact(kerr.Error(), string(value), base64.StdEncoding.EncodeToString(value), t.Access, t.Refresh)
+		msg := redact(kerr.Error(), string(value), base64.StdEncoding.EncodeToString(value), t.Access.Reveal(), t.Refresh.Reveal())
 		if recorded {
 			return fmt.Errorf("the keychain refused to store the new sign-in: %s", msg)
 		}
 		return fmt.Errorf("the keychain refused to store the sign-in: %s; nothing was stored", msg)
 	}
 
+	if err := fileStoreCheck(); err != nil {
+		return fmt.Errorf("no keychain is available here, and %w", err)
+	}
 	if err := writePrivate(s.o.Dir, tokensFile, value); err != nil {
 		return err
 	}
@@ -180,7 +211,7 @@ func (s *Store) Save(t Tokens) error {
 	}
 	path := s.path(tokensFile)
 	if recorded {
-		_ = s.keychain().Delete(KeychainService, s.o.Account) // the old tokens; it is gone, most likely
+		s.removedOldEntry() // the old tokens; the keychain is gone, most likely
 		s.notice("note: the keychain is no longer available; your sign-in is now stored in " + path + ", readable only by you")
 	} else {
 		s.notice("note: no keychain is available; your sign-in is stored in " + path + ", readable only by you")
@@ -193,25 +224,41 @@ func (s *Store) Save(t Tokens) error {
 // does nothing and returns nil. A copy that cannot be removed is an error,
 // and the record is then kept. A keychain that does not exist here holds
 // nothing, unless the record says it does: then the error says so.
+//
+// When the record says the file holds the tokens, a keychain that refuses
+// or does not answer is told in a notice, not an error: the keychain was
+// only being checked for an old copy, and the sign-in itself is removed.
+// Temporary files a gray that died while saving left behind, which can hold
+// whole records, are removed too.
 func (s *Store) Delete() error {
 	if err := s.check(); err != nil {
 		return err
 	}
+	if err := checkTree(s.o.ConfigDir, s.o.Dir); err != nil {
+		return err
+	}
 	k, recorded, kindErr := s.Kind()
+	inKeychain := kindErr == nil && recorded && k == KindKeychain
+	inFile := kindErr == nil && recorded && k == KindFile
 	var errs []error
 	var err error
-	if s.o.Choice != ChooseFile || (kindErr == nil && recorded && k == KindKeychain) {
+	if s.o.Choice != ChooseFile || inKeychain {
 		// Under ChooseFile the keychain is left alone, unless the record
 		// says the tokens are there.
 		err = s.keychain().Delete(KeychainService, s.o.Account)
 	}
 	switch {
 	case err == nil, errors.Is(err, ErrNotInKeychain):
-	case errors.Is(err, ErrKeychainUnavailable) && (kindErr != nil || !recorded || k != KindKeychain):
+	case errors.Is(err, ErrKeychainUnavailable) && !inKeychain:
+	case inFile:
+		s.notice("note: the keychain could not be checked for an old copy of this sign-in (" + err.Error() + ")")
 	default:
 		errs = append(errs, fmt.Errorf("removing the sign-in from the keychain: %w", err))
 	}
 	if err := removeFile(s.path(tokensFile)); err != nil {
+		errs = append(errs, err)
+	}
+	if err := cleanTemps(s.o.Dir); err != nil {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
@@ -231,6 +278,9 @@ func (s *Store) record(k Kind) error {
 
 // saveChosenFile is Save under ChooseFile.
 func (s *Store) saveChosenFile(value []byte, k Kind, recorded bool) error {
+	if err := fileStoreCheck(); err != nil {
+		return err
+	}
 	if err := writePrivate(s.o.Dir, tokensFile, value); err != nil {
 		return err
 	}
@@ -242,7 +292,7 @@ func (s *Store) saveChosenFile(value []byte, k Kind, recorded bool) error {
 	}
 	path := s.path(tokensFile)
 	if recorded && k == KindKeychain {
-		_ = s.keychain().Delete(KeychainService, s.o.Account) // the old tokens
+		s.removedOldEntry() // the old tokens
 		s.notice("note: as " + EnvTokenStore + "=file asks, your sign-in is now stored in " + path + ", readable only by you")
 	} else {
 		s.notice("note: as " + EnvTokenStore + "=file asks, your sign-in is stored in " + path + ", readable only by you")
@@ -253,7 +303,10 @@ func (s *Store) saveChosenFile(value []byte, k Kind, recorded bool) error {
 // saveChosenKeychain is Save under ChooseKeychain.
 func (s *Store) saveChosenKeychain(t Tokens, value []byte, k Kind, recorded bool) error {
 	if kerr := s.keychain().Set(KeychainService, s.o.Account, string(value)); kerr != nil {
-		msg := redact(kerr.Error(), string(value), base64.StdEncoding.EncodeToString(value), t.Access, t.Refresh)
+		if errors.Is(kerr, ErrKeychainTimedOut) {
+			return keychainTimedOut(kerr, recorded)
+		}
+		msg := redact(kerr.Error(), string(value), base64.StdEncoding.EncodeToString(value), t.Access.Reveal(), t.Refresh.Reveal())
 		outcome := "nothing was stored"
 		if recorded {
 			outcome = "the new sign-in was not stored"
@@ -269,8 +322,35 @@ func (s *Store) saveChosenKeychain(t Tokens, value []byte, k Kind, recorded bool
 	if err := s.record(KindKeychain); err != nil {
 		return err
 	}
-	_ = removeFile(s.path(tokensFile)) // a copy in the file is no copy to keep
+	s.removedOldFile() // a copy in the file is no copy to keep
 	return nil
+}
+
+// keychainTimedOut is Save's error for a keychain that did not answer. Its
+// text holds nothing of the keychain's, so it needs no redaction.
+func keychainTimedOut(err error, recorded bool) error {
+	if recorded {
+		return fmt.Errorf("the keychain did not store the new sign-in: %w", err)
+	}
+	return fmt.Errorf("the keychain did not store the sign-in: %w; nothing was stored", err)
+}
+
+// removedOldEntry removes the keychain's copy of a sign-in that has moved
+// to the file, and tells the person if it could not.
+func (s *Store) removedOldEntry() {
+	if err := s.keychain().Delete(KeychainService, s.o.Account); err != nil && !errors.Is(err, ErrNotInKeychain) {
+		s.notice("note: the old copy of this sign-in in the keychain could not be removed (" + err.Error() +
+			"); remove the entry for " + s.o.Account + " under \"" + KeychainService + "\" yourself")
+	}
+}
+
+// removedOldFile removes the file's copy of a sign-in that has moved to the
+// keychain, and tells the person if it could not.
+func (s *Store) removedOldFile() {
+	if err := removeFile(s.path(tokensFile)); err != nil {
+		s.notice("note: the old copy of this sign-in in " + s.path(tokensFile) + " could not be removed (" + err.Error() +
+			"); remove it yourself")
+	}
 }
 
 // checkServer refuses a record that does not name this Store's server.
@@ -301,6 +381,9 @@ func (s *Store) fixServer() error {
 func (s *Store) TokensPath() string { return s.path(tokensFile) }
 
 func (s *Store) check() error {
+	if !filepath.IsAbs(s.o.ConfigDir) {
+		return fmt.Errorf("store: the configuration directory must be an absolute path, not %q", s.o.ConfigDir)
+	}
 	if !filepath.IsAbs(s.o.Dir) {
 		return fmt.Errorf("store: the server's directory must be an absolute path, not %q", s.o.Dir)
 	}
@@ -312,11 +395,17 @@ func (s *Store) check() error {
 
 func (s *Store) path(name string) string { return filepath.Join(s.o.Dir, name) }
 
+// keychain is the Store's keychain, each call bounded by its timeout.
 func (s *Store) keychain() Keychain {
-	if s.o.Keychain == nil {
-		return missingKeychain{}
+	k := s.o.Keychain
+	if k == nil {
+		k = missingKeychain{}
 	}
-	return s.o.Keychain
+	d := s.o.KeychainTimeout
+	if d <= 0 {
+		d = KeychainTimeout
+	}
+	return boundedKeychain{k: k, d: d}
 }
 
 func (s *Store) notice(msg string) {

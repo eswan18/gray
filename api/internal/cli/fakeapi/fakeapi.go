@@ -333,6 +333,9 @@ func checkRequest(rt Route, r *http.Request) (string, *httpx.Error, string) {
 	if fields := checkQuery(r.URL.RawQuery, rt.Query); len(fields) > 0 {
 		return fmt.Sprintf("the query is refused: %v", fields), httpx.Validation("Invalid request parameters", fields), ""
 	}
+	if e := checkPage(rt, r.URL.Query()); e != nil {
+		return fmt.Sprintf("the page is refused: %v", e.Fields), e, ""
+	}
 	if problem, e := checkBody(rt, r); problem != "" {
 		return problem, e, ""
 	}
@@ -422,6 +425,50 @@ func checkQuery(raw string, allowed []string) map[string][]string {
 		}
 	}
 	return fields
+}
+
+// maxLimit is the most rows a list gives (ops.MaxLimit).
+const maxLimit = 1000
+
+// checkPage holds a list's paging and sort key to the server's rules
+// (internal/ops/ops.go ListParams.page and tasks.go listPage): limit from 0
+// to 1,000, offset not negative, order asc or desc, and sort one of the
+// list's keys. Each problem is "Invalid request"; an unknown sort key alone
+// is "Unknown sort key". checkQuery has already found limit and offset
+// whole numbers.
+func checkPage(rt Route, values url.Values) *httpx.Error {
+	if rt.Sorts == nil {
+		return nil
+	}
+	fields := map[string][]string{}
+	if v := values.Get("limit"); v != "" {
+		switch n, _ := strconv.Atoi(v); {
+		case n < 0:
+			fields["limit"] = append(fields["limit"], "limit must not be negative")
+		case n > maxLimit:
+			fields["limit"] = append(fields["limit"], fmt.Sprintf("limit must be at most %d", maxLimit))
+		}
+	}
+	if n, _ := strconv.Atoi(values.Get("offset")); n < 0 {
+		fields["offset"] = append(fields["offset"], "offset must not be negative")
+	}
+	switch values.Get("order") {
+	case "", "asc", "desc":
+	default:
+		fields["order"] = append(fields["order"], "order must be asc or desc")
+	}
+	sort := values.Get("sort")
+	badSort := sort != "" && !slices.Contains(rt.Sorts, sort)
+	if badSort && (rt.SortWithPage || len(fields) == 0) {
+		fields["sort"] = []string{"sort must be one of " + strings.Join(rt.Sorts, ", ")}
+		if len(fields) == 1 {
+			return httpx.Validation("Unknown sort key", fields)
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return httpx.Validation("Invalid request", fields)
 }
 
 // checkBody decodes r's body into rt's wire type as the server does.

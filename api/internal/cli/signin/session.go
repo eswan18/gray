@@ -40,10 +40,13 @@ type SessionOptions struct {
 // before use (design 8.3).
 const RefreshMargin = 60 * time.Second
 
-// The defaults of SessionOptions.RefreshTimeout and StoreTimeout.
+// The defaults of SessionOptions.RefreshTimeout and StoreTimeout. The store
+// bounds each keychain call itself (store.KeychainTimeout), and a save that
+// moves a sign-in makes two; StoreTimeout is the backstop above both, for
+// whatever else could stall a read or write of the store.
 const (
 	DefaultRefreshTimeout = 15 * time.Second
-	StoreTimeout          = 60 * time.Second
+	StoreTimeout          = 2*store.KeychainTimeout + 5*time.Second
 )
 
 var (
@@ -204,9 +207,9 @@ func (s *Session) Token(ctx context.Context) (string, error) {
 	}
 	fresh := func(t store.Tokens) bool { return !t.ExpiresWithin(s.o.Now(), RefreshMargin) }
 	if fresh(t) {
-		return t.Access, nil
+		return t.Access.Reveal(), nil
 	}
-	if t.Refresh == "" {
+	if t.Refresh.IsEmpty() {
 		return "", ErrNotSignedIn
 	}
 	return s.refresh(ctx, fresh)
@@ -226,8 +229,8 @@ func (s *Session) Renew(ctx context.Context, rejected string) (string, error) {
 		return "", err
 	}
 	st := s.state()
-	if t.Access != rejected {
-		return t.Access, nil
+	if t.Access.Reveal() != rejected {
+		return t.Access.Reveal(), nil
 	}
 	if !st.unsaved {
 		stored, ok, err := s.load(ctx)
@@ -237,12 +240,12 @@ func (s *Session) Renew(ctx context.Context, rejected string) (string, error) {
 		case !ok:
 			st.cur = nil
 			return "", ErrNotSignedIn
-		case stored.Access != rejected:
+		case stored.Access.Reveal() != rejected:
 			st.cur = &stored
-			return stored.Access, nil
+			return stored.Access.Reveal(), nil
 		}
 	}
-	return s.refresh(ctx, func(t store.Tokens) bool { return t.Access != rejected })
+	return s.refresh(ctx, func(t store.Tokens) bool { return t.Access.Reveal() != rejected })
 }
 
 // current is the sign-in this Session last saw, or the stored one.
@@ -293,18 +296,18 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 		}
 		st.cur = &stored
 		if usable(stored) {
-			return stored.Access, nil
+			return stored.Access.Reveal(), nil
 		}
 		t = stored
 	}
-	if t.Refresh == "" {
+	if t.Refresh.IsEmpty() {
 		return "", ErrNotSignedIn
 	}
 	if t.TokenURL != id.TokenEndpoint() || t.ClientID != id.ClientID {
 		return "", &IdentityChangedError{Was: describeEndpoint(t.TokenURL, t.ClientID),
 			Now: describeEndpoint(id.TokenEndpoint(), id.ClientID)}
 	}
-	key := sha256.Sum256([]byte(t.Refresh))
+	key := sha256.Sum256([]byte(t.Refresh.Reveal()))
 	if prev := st.failed[key]; prev != nil {
 		return "", &RefreshError{Err: prev.Err, Unknown: prev.Unknown, Repeat: true}
 	}
@@ -328,7 +331,7 @@ func (s *Session) refresh(ctx context.Context, usable func(store.Tokens) bool) (
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return next.Access, nil
+		return next.Access.Reveal(), nil
 	case errors.As(err, &te) && te.InvalidGrant():
 		st.cur, st.unsaved = nil, false
 		if derr := s.remove(); derr != nil {

@@ -363,7 +363,8 @@ func TestGODEBUGThatPrintsHeadersIsRefused(t *testing.T) {
 		}
 		return code, stdout.String(), stderr.String()
 	}
-	for _, v := range []string{"http2debug=1", "http2debug=2", "madvdontneed=1,http2debug=2", "http1debug=1"} {
+	for _, v := range []string{"http2debug=1", "http2debug=2", "madvdontneed=1,http2debug=2", "http1debug=1",
+		"xhttp2debug=2", "foo=http2debug=2"} {
 		code, stdout, stderr := run(v)
 		assert.Equal(t, 1, code, v)
 		assert.Empty(t, stdout, v)

@@ -36,7 +36,7 @@ func TestFirstSaveUsesTheKeychain(t *testing.T) {
 	require.True(t, ok, "the entry is service gray, account ServerKey: %v", entries)
 	var members map[string]any
 	require.NoError(t, json.Unmarshal([]byte(value), &members))
-	assert.Equal(t, tok.Access, members["access_token"])
+	assert.True(t, members["access_token"] == tok.Access.Reveal(), "access_token")
 
 	k, recorded := f.kind(t)
 	assert.True(t, recorded)
@@ -45,7 +45,7 @@ func TestFirstSaveUsesTheKeychain(t *testing.T) {
 	assert.Equal(t, f.srv.account+"\n", string(readFile(t, filepath.Join(f.srv.dir, "server"))))
 	assert.NoFileExists(t, f.tokensPath())
 	assert.Empty(t, f.notices.all())
-	assert.Equal(t, tok, f.mustLoad(t))
+	sameTokens(t, tok, f.mustLoad(t))
 }
 
 func TestFirstSaveFallsBackToAFileWithOneNotice(t *testing.T) {
@@ -70,7 +70,7 @@ func TestFirstSaveFallsBackToAFileWithOneNotice(t *testing.T) {
 	next := newTokens(t)
 	require.NoError(t, f.store.Save(next))
 	assert.Len(t, f.notices.all(), 1)
-	assert.Equal(t, next, f.mustLoad(t))
+	sameTokens(t, next, f.mustLoad(t))
 	for _, n := range f.notices.all() {
 		for _, secret := range append(secretsOf(tok), secretsOf(next)...) {
 			assert.NotContains(t, n, secret)
@@ -106,7 +106,7 @@ func TestTheRecordIsFollowed(t *testing.T) {
 		require.NoError(t, f.store.Save(newTokens(t)))
 		// A tokens.json beside it, as an older state might have left.
 		other := newTokens(t)
-		data, err := json.Marshal(map[string]any{"access_token": other.Access, "refresh_token": other.Refresh,
+		data, err := json.Marshal(map[string]any{"access_token": other.Access.Reveal(), "refresh_token": other.Refresh.Reveal(),
 			"client_id": other.ClientID, "token_url": other.TokenURL})
 		require.NoError(t, err)
 		writePrivate(t, f.tokensPath(), data)
@@ -117,7 +117,7 @@ func TestTheRecordIsFollowed(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "the keychain could not be read")
 			assert.False(t, ok)
-			assert.Empty(t, got.Access, "the file is not read")
+			assert.True(t, got.Access.IsEmpty(), "the file is not read")
 			for _, secret := range secretsOf(other) {
 				assert.NotContains(t, err.Error(), secret)
 			}
@@ -145,7 +145,7 @@ func TestTheRecordIsFollowed(t *testing.T) {
 
 		next := newTokens(t)
 		require.NoError(t, f.store.Save(next))
-		assert.Equal(t, next, f.mustLoad(t))
+		sameTokens(t, next, f.mustLoad(t))
 		_, _, err := f.store.Kind()
 		require.NoError(t, err)
 		assert.Len(t, kc.Calls(), before, "calls: %v", kc.Calls()[before:])
@@ -176,10 +176,18 @@ func TestKeychainFailureAfterARefreshMovesToTheFile(t *testing.T) {
 			if !deleteFails {
 				assert.Empty(t, kc.Entries())
 			}
-			require.Len(t, f.notices.all(), 1)
+			// An old entry that could not be removed is said so, not
+			// ignored (review S8).
+			notices := f.notices.all()
+			want := 1
+			if deleteFails {
+				want = 2
+				assert.Contains(t, notices[0], "the old copy of this sign-in in the keychain could not be removed")
+			}
+			require.Len(t, notices, want)
 			assert.Equal(t, "note: the keychain is no longer available; your sign-in is now stored in "+f.tokensPath()+", readable only by you",
-				f.notices.all()[0])
-			assert.Equal(t, next, f.mustLoad(t))
+				notices[want-1])
+			sameTokens(t, next, f.mustLoad(t))
 		})
 	}
 }
@@ -200,7 +208,7 @@ func TestKeychainRefusalAfterARefreshKeepsTheRecord(t *testing.T) {
 	k, _ := f.kind(t)
 	assert.Equal(t, store.KindKeychain, k)
 	assert.Empty(t, f.notices.all())
-	assert.Equal(t, first, f.mustLoad(t))
+	sameTokens(t, first, f.mustLoad(t))
 }
 
 func TestDeleteRemovesEverything(t *testing.T) {
@@ -298,14 +306,14 @@ func TestServersSideBySide(t *testing.T) {
 	require.NoError(t, b.store.Save(tb))
 	assert.Len(t, kc.Entries(), 2)
 	assert.NotEqual(t, a.srv.dir, b.srv.dir)
-	assert.Equal(t, ta, a.mustLoad(t))
-	assert.Equal(t, tb, b.mustLoad(t))
+	sameTokens(t, ta, a.mustLoad(t))
+	sameTokens(t, tb, b.mustLoad(t))
 
 	require.NoError(t, a.store.Delete())
 	_, ok, err := a.store.Load()
 	require.NoError(t, err)
 	assert.False(t, ok)
-	assert.Equal(t, tb, b.mustLoad(t))
+	sameTokens(t, tb, b.mustLoad(t))
 
 	// File stores side by side too.
 	none := store.NoKeychain{}
@@ -316,15 +324,15 @@ func TestServersSideBySide(t *testing.T) {
 	require.NoError(t, d.store.Save(td))
 	require.NoError(t, c.store.Delete())
 	assert.NoFileExists(t, c.tokensPath())
-	assert.Equal(t, td, d.mustLoad(t))
-	assert.Equal(t, tb, b.mustLoad(t))
+	sameTokens(t, td, d.mustLoad(t))
+	sameTokens(t, tb, b.mustLoad(t))
 }
 
 func TestCorruptStoreIsAnError(t *testing.T) {
 	const msg = "the stored sign-in cannot be read; run gray login"
 	garbage := "garbage-" + randomHex(t, 12)
 	good := newTokens(t)
-	goodJSON, err := json.Marshal(map[string]any{"access_token": good.Access, "client_id": "c", "token_url": "u"})
+	goodJSON, err := json.Marshal(map[string]any{"access_token": good.Access.Reveal(), "client_id": "c", "token_url": "u"})
 	require.NoError(t, err)
 
 	type setup func(t *testing.T, f *fixture, kc *storetest.MemoryKeychain)
@@ -375,15 +383,15 @@ func TestCorruptStoreIsAnError(t *testing.T) {
 			assert.ErrorIs(t, err, store.ErrCorrupt)
 			assert.Contains(t, err.Error(), msg)
 			assert.NotContains(t, err.Error(), garbage)
-			assert.NotContains(t, err.Error(), good.Access)
+			assert.NotContains(t, err.Error(), good.Access.Reveal())
 			assert.False(t, ok)
-			assert.Empty(t, got.Access)
+			assert.True(t, got.Access.IsEmpty())
 
 			// gray login stores a sign-in again, whatever was there.
 			kc.Fail("set", nil)
 			next := newTokens(t)
 			require.NoError(t, f.store.Save(next))
-			assert.Equal(t, next, f.mustLoad(t))
+			sameTokens(t, next, f.mustLoad(t))
 		})
 	}
 }
@@ -440,13 +448,13 @@ func TestConcurrentSavesNeverTear(t *testing.T) {
 	require.NoError(t, f.store.Save(first))
 
 	const writers, saves, readers = 4, 8, 4
-	saved := map[string]store.Tokens{first.Access: first}
+	saved := map[string]store.Tokens{first.Access.Reveal(): first}
 	batches := make([][]store.Tokens, writers)
 	for w := range batches {
 		for range saves {
 			tok := newTokens(t)
 			batches[w] = append(batches[w], tok)
-			saved[tok.Access] = tok
+			saved[tok.Access.Reveal()] = tok
 		}
 	}
 	var writing sync.WaitGroup
@@ -475,7 +483,7 @@ func TestConcurrentSavesNeverTear(t *testing.T) {
 				case !ok:
 					errs <- errors.New("a load found nothing stored")
 					return
-				case saved[got.Access] != got:
+				case !equalTokens(saved[got.Access.Reveal()], got):
 					errs <- errors.New("a load returned a record that was never saved")
 					return
 				}
@@ -552,7 +560,7 @@ func TestARecordForAnotherServerIsNotUsed(t *testing.T) {
 				// gray login's save repairs it.
 				next := newTokens(t)
 				require.NoError(t, f.store.Save(next))
-				assert.Equal(t, next, f.mustLoad(t))
+				sameTokens(t, next, f.mustLoad(t))
 				assert.Equal(t, f.srv.account+"\n", string(readFile(t, filepath.Join(f.srv.dir, "server"))))
 			})
 		}

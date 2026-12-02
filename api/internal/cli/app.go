@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -104,16 +103,19 @@ func SystemEnv(version string) (Env, error) {
 func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
 // headerDumps are the GODEBUG settings under which Go's HTTP client prints
-// requests' headers to stderr: http2debug for HTTP/2, and http1debug,
-// which no Go release reads today, refused all the same.
-var headerDumps = []string{"http2debug", "http1debug"}
+// requests' headers to stderr: http2debug=1 and =2 for HTTP/2, and
+// http1debug, which no Go release reads today, refused all the same.
+// net/http looks for them anywhere in the value (strings.Contains), not by
+// setting name, so they are looked for the same way: xhttp2debug=2 turns
+// the dumps on as surely as http2debug=2.
+var headerDumps = []string{"http2debug=1", "http2debug=2", "http1debug"}
 
-// checkGODEBUG refuses a GODEBUG (godebug, its value) that sets any of
-// headerDumps to anything but 0. The error is one line.
+// checkGODEBUG refuses a GODEBUG (godebug, its value) that holds any of
+// headerDumps anywhere. The error is one line.
 func checkGODEBUG(godebug string) error {
-	for _, setting := range strings.Split(godebug, ",") {
-		name, value, _ := strings.Cut(strings.TrimSpace(setting), "=")
-		if slices.Contains(headerDumps, name) && value != "0" {
+	for _, dump := range headerDumps {
+		if strings.Contains(godebug, dump) {
+			name, _, _ := strings.Cut(dump, "=")
 			return fmt.Errorf("GODEBUG's %s setting makes Go print every request's headers, your sign-in among them; run gray without it", name)
 		}
 	}

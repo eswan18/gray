@@ -288,8 +288,8 @@ func exchange(ctx context.Context, id Identity, hc *http.Client, now func() time
 		scope = ta.scope
 	}
 	return store.Tokens{
-		Access:    ta.access,
-		Refresh:   ta.refresh,
+		Access:    store.NewSecret(ta.access),
+		Refresh:   store.NewSecret(ta.refresh),
 		ExpiresAt: issued.Add(time.Duration(ta.expiresIn) * time.Second),
 		Scope:     scope,
 		ClientID:  id.ClientID,

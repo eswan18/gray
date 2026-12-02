@@ -84,7 +84,7 @@ func helperRefresh() int {
 		return 1
 	}
 	dir := os.Getenv(envDir)
-	st := store.Open(store.Options{Dir: dir, Account: prefs.ServerKey(server), Keychain: store.NoKeychain{}})
+	st := store.Open(store.Options{ConfigDir: configOf(dir), Dir: dir, Account: prefs.ServerKey(server), Keychain: store.NoKeychain{}})
 	for end := time.Now().Add(deadline); ; time.Sleep(time.Millisecond) {
 		if _, err := os.Stat(os.Getenv(envGo)); err == nil {
 			break
@@ -180,7 +180,7 @@ func TestTwoProcessesRefreshOnce(t *testing.T) {
 	g := newGate()
 	p.setToken(g.hold)
 	f := newSessionFixture(t, idp, p.URL)
-	st := store.Open(store.Options{Dir: f.dir, Account: prefs.ServerKey(f.server), Keychain: store.NoKeychain{}})
+	st := store.Open(store.Options{ConfigDir: configOf(f.dir), Dir: f.dir, Account: prefs.ServerKey(f.server), Keychain: store.NoKeychain{}})
 	seedGrant := f.seed(t, 0) // made at identity; stored again below, in the file, with the real clock
 	require.NoError(t, f.store().Delete())
 	seed := seedGrant
@@ -221,12 +221,12 @@ func TestTwoProcessesRefreshOnce(t *testing.T) {
 	stored, ok, err := st.Load()
 	require.NoError(t, err)
 	require.True(t, ok)
-	sum := sha256.Sum256([]byte(stored.Access))
+	sum := sha256.Sum256([]byte(stored.Access.Reveal()))
 	assert.True(t, hex.EncodeToString(sum[:])[:12] == digestA, "the stored token is not the one they print")
-	assert.False(t, idp.Revoked(stored.Refresh), "the sign-in was revoked")
+	assert.False(t, idp.Revoked(stored.Refresh.Reveal()), "the sign-in was revoked")
 	for _, out := range []string{a.stdout.String(), b.stdout.String(), a.errText(), b.errText()} {
 		assert.Empty(t, containsAny(out, map[string]string{
-			"old access": seed.Access, "old refresh": seed.Refresh, "new access": stored.Access, "new refresh": stored.Refresh,
+			"old access": seed.Access.Reveal(), "old refresh": seed.Refresh.Reveal(), "new access": stored.Access.Reveal(), "new refresh": stored.Refresh.Reveal(),
 		}))
 	}
 }

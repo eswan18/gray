@@ -62,9 +62,11 @@ func TestAFileAnotherUserOwnsIsRefused(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("needs root to give a file to another user")
 	}
-	dir := filepath.Join(t.TempDir(), "server")
-	s := Open(Options{Dir: dir, Account: "https://app.test", Keychain: NoKeychain{}})
-	require.NoError(t, s.Save(Tokens{Access: "acc-" + randomHex(t, 8), ClientID: "c", TokenURL: "u"}))
+	config := t.TempDir()
+	dir := filepath.Join(config, "server")
+	s := Open(Options{ConfigDir: config, Dir: dir, Account: "https://app.test", Keychain: NoKeychain{}})
+	require.NoError(t, s.Save(Tokens{Access: NewSecret("acc-" + randomHex(t, 8)), ClientID: "c",
+		TokenURL: "https://id.test/oauth/token", ExpiresAt: time.Date(2026, 12, 1, 10, 30, 0, 0, time.UTC)}))
 	path := filepath.Join(dir, "tokens.json")
 	require.NoError(t, os.Lchown(path, 4242, 4242))
 	_, ok, err := s.Load()

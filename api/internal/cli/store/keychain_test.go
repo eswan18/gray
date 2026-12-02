@@ -47,14 +47,14 @@ func TestKeychainValueFitsTheMacOSLimit(t *testing.T) {
 	})
 	require.Len(t, grant.Refresh, 44)
 	tok := Tokens{
-		Access:    grant.Access,
-		Refresh:   grant.Refresh,
+		Access:    NewSecret(grant.Access),
+		Refresh:   NewSecret(grant.Refresh),
 		ExpiresAt: time.Date(2026, 12, 1, 10, 30, 0, 123456789, time.UTC),
 		Scope:     "gray:read gray:write",
 		ClientID:  "gray-cli",
 		TokenURL:  "https://identity.some-long-organisation-name.example.com/oauth/token",
 	}
-	value, err := encodeTokens(tok)
+	value, err := encodeTokens(tok, "https://"+strings.Repeat("h", 253)+":65535")
 	require.NoError(t, err)
 	t.Logf("the stored JSON is %d bytes", len(value))
 	assert.Less(t, len(value), 3000)
@@ -345,13 +345,14 @@ func TestRealKeychainChild(t *testing.T) {
 			assert.ErrorIs(t, err, ErrNotInKeychain, "the test entry is gone")
 		}
 	})
-	dir := filepath.Join(t.TempDir(), "server")
+	config := t.TempDir()
+	dir := filepath.Join(config, "server")
 	var notices []string
-	s := Open(Options{Dir: dir, Account: account, Keychain: kc, Notice: func(m string) { notices = append(notices, m) }})
+	s := Open(Options{ConfigDir: config, Dir: dir, Account: account, Keychain: kc, Notice: func(m string) { notices = append(notices, m) }})
 	newTokens := func() Tokens {
 		return Tokens{
-			Access:    "acc-" + randomHex(t, 300),
-			Refresh:   "ref-" + randomHex(t, 20),
+			Access:    NewSecret("acc-" + randomHex(t, 300)),
+			Refresh:   NewSecret("ref-" + randomHex(t, 20)),
 			ExpiresAt: time.Date(2026, 12, 1, 10, 30, 0, 0, time.UTC),
 			Scope:     "gray:read gray:write",
 			ClientID:  "gray-cli",
@@ -382,13 +383,13 @@ func TestRealKeychainChild(t *testing.T) {
 		got, ok, err := s.Load()
 		require.NoError(t, err)
 		require.True(t, ok)
-		assert.Equal(t, last, got)
+		assert.True(t, last.Access.Reveal() == got.Access.Reveal() && last.Refresh.Reveal() == got.Refresh.Reveal(), "the loaded tokens differ")
 
 		raw, err := kc.Get(KeychainService, account)
 		require.NoError(t, err)
 		var members map[string]any
 		require.NoError(t, json.Unmarshal([]byte(raw), &members), "the entry is the record's JSON")
-		assert.Equal(t, last.Access, members["access_token"])
+		assert.True(t, members["access_token"] == last.Access.Reveal(), "access_token")
 	}
 
 	require.NoError(t, s.Delete())

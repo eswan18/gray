@@ -23,6 +23,13 @@ type Route struct {
 	// Public is set for the one route that needs no sign-in and must be
 	// sent no token: GET /api/v1/config.
 	Public bool
+	// Sorts are a list's sort keys, sorted, as the server's store lists
+	// them; nil for a route that is not a list.
+	Sorts []string
+	// SortWithPage: the server reports an unknown sort key together with
+	// paging problems (ops' listPage: tasks and filters); otherwise paging
+	// is checked first, and the sort key only once paging is fine.
+	SortWithPage bool
 
 	// check is a rule of the route's own beyond the body's shape, returning
 	// a field and its problem, or "" when the body is fine.
@@ -35,6 +42,15 @@ var (
 	taskListParams = []string{"where", "filter_id", "project_id", "limit", "offset", "sort", "order"}
 )
 
+// The sort keys of each list (internal/store: projects.go, labels.go,
+// comments.go and filters.go's sorts, and tasks.go's taskSortKeys).
+var (
+	nameSorts    = []string{"created_at", "name", "updated_at"}
+	commentSorts = []string{"created_at", "updated_at"}
+	filterSorts  = []string{"created_at", "name", "position", "updated_at"}
+	taskSorts    = []string{"completed_at", "created_at", "due_date", "priority", "title", "updated_at"}
+)
+
 // routes is every route the client calls, and nothing else (server design
 // 7.2). Task 5's drift test checks it against the server's route table.
 var routes = []Route{
@@ -43,17 +59,17 @@ var routes = []Route{
 	{Method: "GET", Pattern: "/api/v1/me"},
 	{Method: "PATCH", Pattern: "/api/v1/me", Body: wire.UserPatch{}},
 
-	{Method: "GET", Pattern: "/api/v1/projects", Query: listParams},
+	{Method: "GET", Pattern: "/api/v1/projects", Query: listParams, Sorts: nameSorts},
 	{Method: "POST", Pattern: "/api/v1/projects", Body: wire.ProjectCreate{}},
 	{Method: "PATCH", Pattern: "/api/v1/projects/{id}", Body: wire.ProjectPatch{}},
 	{Method: "DELETE", Pattern: "/api/v1/projects/{id}"},
 
-	{Method: "GET", Pattern: "/api/v1/projects/{id}/labels", Query: listParams},
+	{Method: "GET", Pattern: "/api/v1/projects/{id}/labels", Query: listParams, Sorts: nameSorts},
 	{Method: "POST", Pattern: "/api/v1/projects/{id}/labels", Body: wire.LabelCreate{}},
 	{Method: "PATCH", Pattern: "/api/v1/labels/{id}", Body: wire.LabelPatch{}},
 	{Method: "DELETE", Pattern: "/api/v1/labels/{id}"},
 
-	{Method: "GET", Pattern: "/api/v1/tasks", Query: taskListParams},
+	{Method: "GET", Pattern: "/api/v1/tasks", Query: taskListParams, Sorts: taskSorts, SortWithPage: true},
 	{Method: "POST", Pattern: "/api/v1/tasks", Body: wire.TaskCreate{}},
 	{Method: "GET", Pattern: "/api/v1/tasks/{ref}"},
 	{Method: "PATCH", Pattern: "/api/v1/tasks/{ref}", Body: wire.TaskPatch{}},
@@ -64,10 +80,10 @@ var routes = []Route{
 	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/move", Body: wire.MoveRequest{}},
 	{Method: "PUT", Pattern: "/api/v1/tasks/{ref}/labels", Body: wire.TaskLabelsRequest{}, check: labelIDsPresent},
 
-	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/comments", Query: listParams},
+	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/comments", Query: listParams, Sorts: commentSorts},
 	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/comments", Body: wire.CommentCreate{}},
 
-	{Method: "GET", Pattern: "/api/v1/filters", Query: listParams},
+	{Method: "GET", Pattern: "/api/v1/filters", Query: listParams, Sorts: filterSorts, SortWithPage: true},
 	{Method: "POST", Pattern: "/api/v1/filters", Body: wire.FilterCreate{}},
 	{Method: "POST", Pattern: "/api/v1/filters/validate", Body: wire.FilterValidateRequest{}},
 	{Method: "GET", Pattern: "/api/v1/filters/{id}"},
@@ -79,6 +95,7 @@ func Routes() []Route {
 	out := make([]Route, len(routes))
 	for i, r := range routes {
 		r.Query = append([]string(nil), r.Query...)
+		r.Sorts = append([]string(nil), r.Sorts...)
 		out[i] = r
 	}
 	return out

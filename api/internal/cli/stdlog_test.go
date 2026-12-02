@@ -53,10 +53,13 @@ func TestRunLeavesTheLoggersAlone(t *testing.T) {
 }
 
 func TestCheckGODEBUG(t *testing.T) {
-	for _, v := range []string{"", "madvdontneed=1", "http2debug=0", "x=1,http2debug=0", "http2client=0"} {
+	for _, v := range []string{"", "madvdontneed=1", "http2debug=0", "x=1,http2debug=0", "http2client=0", "xhttp2debug=0"} {
 		assert.NoError(t, checkGODEBUG(v), v)
 	}
-	for _, v := range []string{"http2debug=1", "http2debug=2", "madvdontneed=1,http2debug=2", "http1debug=1", " http2debug=1"} {
+	// net/http finds the setting anywhere in the value (strings.Contains),
+	// so the check does too.
+	for _, v := range []string{"http2debug=1", "http2debug=2", "madvdontneed=1,http2debug=2", "http1debug=1", " http2debug=1",
+		"xhttp2debug=2", "foo=http2debug=2", "foo=http2debug=1,bar=1", "http1debug=0", "x_http1debug=1"} {
 		err := checkGODEBUG(v)
 		require.Error(t, err, v)
 		assert.Contains(t, err.Error(), "GODEBUG")

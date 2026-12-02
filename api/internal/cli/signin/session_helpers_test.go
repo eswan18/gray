@@ -33,11 +33,15 @@ func differentToken(t testing.TB, a, b, what string) {
 	assert.True(t, a != b, "the %s did not change", what)
 }
 
+// configOf is the configuration directory of a server's directory,
+// <config>/servers/<hash> (prefs.ServerDir).
+func configOf(serverDir string) string { return filepath.Dir(filepath.Dir(serverDir)) }
+
 // sameTokens compares two sign-ins member by member.
 func sameTokens(t testing.TB, want, got store.Tokens) {
 	t.Helper()
-	sameToken(t, want.Access, got.Access, "access token")
-	sameToken(t, want.Refresh, got.Refresh, "refresh token")
+	sameToken(t, want.Access.Reveal(), got.Access.Reveal(), "access token")
+	sameToken(t, want.Refresh.Reveal(), got.Refresh.Reveal(), "refresh token")
 	assert.True(t, want.ExpiresAt.Equal(got.ExpiresAt), "expiry: want %s, got %s", want.ExpiresAt, got.ExpiresAt)
 	assert.Equal(t, want.Scope, got.Scope)
 	assert.Equal(t, want.ClientID, got.ClientID)
@@ -101,7 +105,7 @@ func newSessionFixture(t *testing.T, idp *idptest.IDP, publicURL string) *sessio
 }
 
 func (f *sessionFixture) store() *store.Store {
-	return store.Open(store.Options{Dir: f.dir, Account: prefs.ServerKey(f.server), Keychain: f.kc})
+	return store.Open(store.Options{ConfigDir: configOf(f.dir), Dir: f.dir, Account: prefs.ServerKey(f.server), Keychain: f.kc})
 }
 
 func (f *sessionFixture) clock() time.Time {
@@ -137,7 +141,7 @@ func (f *sessionFixture) seed(t *testing.T, left time.Duration) store.Tokens {
 	t.Helper()
 	g := f.idp.Grant(idptest.GrantOptions{ClientID: cliClient, Resource: f.idp.Resource, Scope: "gray:read gray:write"})
 	tok := store.Tokens{
-		Access: g.Access, Refresh: g.Refresh, ExpiresAt: f.clock().Add(left), Scope: "gray:read gray:write",
+		Access: store.NewSecret(g.Access), Refresh: store.NewSecret(g.Refresh), ExpiresAt: f.clock().Add(left), Scope: "gray:read gray:write",
 		ClientID: f.id.ClientID, TokenURL: f.id.TokenEndpoint(),
 	}
 	require.NoError(t, f.store().Save(tok))

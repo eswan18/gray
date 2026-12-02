@@ -42,7 +42,7 @@ func TestFreshTokenIsNotRefreshed(t *testing.T) {
 	seed := f.seed(t, 2*time.Minute)
 	got, err := f.session().Token(context.Background())
 	require.NoError(t, err)
-	sameToken(t, seed.Access, got, "access token")
+	sameToken(t, seed.Access.Reveal(), got, "access token")
 	assert.Equal(t, 0, f.idp.RefreshCalls())
 	assert.Equal(t, 0, f.configCount(), "a fresh token needs no /config")
 }
@@ -61,23 +61,23 @@ func TestTokenNearExpiryIsRefreshed(t *testing.T) {
 	require.Len(t, reqs, 1)
 	assert.Equal(t, []string{"refresh_token"}, reqs[0]["grant_type"])
 	assert.Equal(t, []string{cliClient}, reqs[0]["client_id"])
-	sameToken(t, seed.Refresh, reqs[0].Get("refresh_token"), "refresh token sent")
+	sameToken(t, seed.Refresh.Reveal(), reqs[0].Get("refresh_token"), "refresh token sent")
 	assert.Len(t, reqs[0], 3, "no secret, no resource")
 
 	now, ok := f.stored(t)
 	require.True(t, ok)
-	sameToken(t, now.Access, got, "access token returned")
-	differentToken(t, seed.Access, now.Access, "access token")
-	differentToken(t, seed.Refresh, now.Refresh, "refresh token")
+	sameToken(t, now.Access.Reveal(), got, "access token returned")
+	differentToken(t, seed.Access.Reveal(), now.Access.Reveal(), "access token")
+	differentToken(t, seed.Refresh.Reveal(), now.Refresh.Reveal(), "refresh token")
 	assert.True(t, now.ExpiresAt.Equal(testNow.Add(time.Hour)), "%s", now.ExpiresAt)
 	assert.Equal(t, cliClient, now.ClientID)
 	assert.Equal(t, f.id.TokenEndpoint(), now.TokenURL)
 	assert.Equal(t, "gray:read gray:write", now.Scope)
-	assert.False(t, f.idp.Revoked(now.Refresh))
+	assert.False(t, f.idp.Revoked(now.Refresh.Reveal()))
 
 	// The spent refresh token is stored nowhere.
-	assert.Empty(t, f.filesHold(t, seed.Refresh))
-	assert.False(t, f.keychainHolds(seed.Refresh))
+	assert.Empty(t, f.filesHold(t, seed.Refresh.Reveal()))
+	assert.False(t, f.keychainHolds(seed.Refresh.Reveal()))
 }
 
 func TestInvalidGrantSignsOut(t *testing.T) {
@@ -153,8 +153,8 @@ func TestMissingNewRefreshToken(t *testing.T) {
 	require.NoError(t, err)
 	stored, ok := f.stored(t)
 	require.True(t, ok)
-	sameToken(t, stored.Access, got, "access token")
-	assert.Empty(t, stored.Refresh)
+	sameToken(t, stored.Access.Reveal(), got, "access token")
+	assert.Empty(t, stored.Refresh.Reveal())
 	assert.Equal(t, 1, p.tokenCalls())
 
 	// At its expiry there is nothing to refresh with.
@@ -192,12 +192,12 @@ func TestRefreshOutlivesTheCommand(t *testing.T) {
 	}
 	stored, ok := f.stored(t)
 	require.True(t, ok)
-	differentToken(t, seed.Refresh, stored.Refresh, "stored refresh token")
-	assert.False(t, idp.Revoked(stored.Refresh))
+	differentToken(t, seed.Refresh.Reveal(), stored.Refresh.Reveal(), "stored refresh token")
+	assert.False(t, idp.Revoked(stored.Refresh.Reveal()))
 
 	got, err := f.session().Token(context.Background())
 	require.NoError(t, err)
-	sameToken(t, stored.Access, got, "access token")
+	sameToken(t, stored.Access.Reveal(), got, "access token")
 	assert.Equal(t, 1, p.tokenCalls())
 }
 
@@ -207,24 +207,24 @@ func TestRenewUsesWhatAnotherProcessStored(t *testing.T) {
 	s := f.session()
 	got, err := s.Token(context.Background())
 	require.NoError(t, err)
-	sameToken(t, seed.Access, got, "access token")
+	sameToken(t, seed.Access.Reveal(), got, "access token")
 
 	other := f.seed(t, 50*time.Minute) // another gray stored a new sign-in
-	got, err = s.Renew(context.Background(), seed.Access)
+	got, err = s.Renew(context.Background(), seed.Access.Reveal())
 	require.NoError(t, err)
-	sameToken(t, other.Access, got, "access token")
+	sameToken(t, other.Access.Reveal(), got, "access token")
 	assert.Equal(t, 0, f.idp.RefreshCalls())
 }
 
 func TestRenewOfTheStoredTokenRefreshes(t *testing.T) {
 	f := newSessionFixture(t, newIDP(t), "")
 	seed := f.seed(t, 50*time.Minute)
-	got, err := f.session().Renew(context.Background(), seed.Access)
+	got, err := f.session().Renew(context.Background(), seed.Access.Reveal())
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.idp.RefreshCalls())
-	differentToken(t, seed.Access, got, "access token")
+	differentToken(t, seed.Access.Reveal(), got, "access token")
 	stored, _ := f.stored(t)
-	sameToken(t, stored.Access, got, "access token")
+	sameToken(t, stored.Access.Reveal(), got, "access token")
 }
 
 func TestTwoSessionsInOneProcess(t *testing.T) {
@@ -260,7 +260,7 @@ func TestTwoSessionsInOneProcess(t *testing.T) {
 	sameToken(t, results[0], results[1], "token of the two sessions")
 	assert.Equal(t, 1, p.tokenCalls())
 	stored, _ := f.stored(t)
-	assert.False(t, idp.Revoked(stored.Refresh))
+	assert.False(t, idp.Revoked(stored.Refresh.Reveal()))
 }
 
 // A refresh whose answer never came may have been applied: the refresh
@@ -290,7 +290,7 @@ func TestUnknownOutcomeIsNotRetried(t *testing.T) {
 		require.ErrorAs(t, err, &re)
 		assert.True(t, re.Repeat)
 	}
-	_, err = s.Renew(context.Background(), seed.Access)
+	_, err = s.Renew(context.Background(), seed.Access.Reveal())
 	require.ErrorAs(t, err, &re)
 	assert.True(t, re.Repeat)
 	assert.Equal(t, 1, p.tokenCalls())
@@ -302,7 +302,7 @@ func TestUnknownOutcomeIsNotRetried(t *testing.T) {
 	require.ErrorAs(t, err, &so)
 	_, ok := f.stored(t)
 	assert.False(t, ok)
-	assert.True(t, idp.Revoked(seed.Refresh))
+	assert.True(t, idp.Revoked(seed.Refresh.Reveal()))
 	assert.Equal(t, 2, p.tokenCalls())
 }
 
@@ -317,7 +317,7 @@ func TestKeychainRefusesAfterARefresh(t *testing.T) {
 	s := f.session()
 	got, err := s.Token(context.Background())
 	require.NoError(t, err)
-	differentToken(t, seed.Access, got, "access token")
+	differentToken(t, seed.Access.Reveal(), got, "access token")
 	assert.Equal(t, 1, f.idp.RefreshCalls())
 
 	require.Len(t, f.notices.all(), 1)
@@ -343,8 +343,8 @@ func TestKeychainRefusesAfterARefresh(t *testing.T) {
 	differentToken(t, got, renewed, "access token")
 	assert.Equal(t, 2, f.idp.RefreshCalls(), "the refresh used the tokens in memory")
 	stored, _ = f.stored(t)
-	sameToken(t, renewed, stored.Access, "stored access token")
-	revoked := f.idp.Revoked(stored.Refresh)
+	sameToken(t, renewed, stored.Access.Reveal(), "stored access token")
+	revoked := f.idp.Revoked(stored.Refresh.Reveal())
 	assert.False(t, revoked, "the old, spent refresh token was sent")
 }
 
@@ -392,7 +392,10 @@ func TestForgedTokenEndpointIsNeverUsed(t *testing.T) {
 		require.NoError(t, f.store().Save(seed))
 		for _, call := range []func(s *signin.Session) error{
 			func(s *signin.Session) error { _, err := s.Token(context.Background()); return err },
-			func(s *signin.Session) error { _, err := s.Renew(context.Background(), seed.Access); return err },
+			func(s *signin.Session) error {
+				_, err := s.Renew(context.Background(), seed.Access.Reveal())
+				return err
+			},
 		} {
 			err := call(f.session())
 			var ic *signin.IdentityChangedError
@@ -464,7 +467,7 @@ func TestSessionIsNeverFormatted(t *testing.T) {
 	// where a dump of the Session's store could reach them, as the real
 	// keychain never does.
 	f := newSessionFixture(t, newIDP(t), "")
-	fileStore := store.Open(store.Options{Dir: f.dir, Account: prefs.ServerKey(f.server), Keychain: store.NoKeychain{}})
+	fileStore := store.Open(store.Options{ConfigDir: configOf(f.dir), Dir: f.dir, Account: prefs.ServerKey(f.server), Keychain: store.NoKeychain{}})
 	seed := f.seed(t, 30*time.Second)
 	require.NoError(t, f.store().Delete())
 	require.NoError(t, fileStore.Save(seed))
@@ -476,11 +479,11 @@ func TestSessionIsNeverFormatted(t *testing.T) {
 	})
 	got, err := s.Token(context.Background()) // the session now holds tokens
 	require.NoError(t, err)
-	secrets := map[string]string{"old access": seed.Access, "old refresh": seed.Refresh, "new access": got}
+	secrets := map[string]string{"old access": seed.Access.Reveal(), "old refresh": seed.Refresh.Reveal(), "new access": got}
 	stored, ok, err := fileStore.Load()
 	require.NoError(t, err)
 	require.True(t, ok)
-	secrets["new refresh"] = stored.Refresh
+	secrets["new refresh"] = stored.Refresh.Reveal()
 
 	var out []string
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%T", "%p", "%d", "%t"} {

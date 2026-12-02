@@ -14,8 +14,8 @@ import (
 // openWith opens another Store on the fixture's server with a choice of
 // store, as a gray command run under GRAY_TOKEN_STORE would.
 func (f *fixture) openWith(choice store.Choice) *store.Store {
-	return store.Open(store.Options{Dir: f.srv.dir, Account: f.srv.account, Keychain: f.kc, Notice: f.notices.add,
-		Choice: choice})
+	return store.Open(store.Options{ConfigDir: f.srv.configDir, Dir: f.srv.dir, Account: f.srv.account, Keychain: f.kc,
+		Notice: f.notices.add, Choice: choice})
 }
 
 func TestParseChoice(t *testing.T) {
@@ -54,7 +54,7 @@ func TestChooseFileNeverAsksTheKeychain(t *testing.T) {
 	got, ok, err := s.Load()
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, tok, got)
+	sameTokens(t, tok, got)
 
 	// Later saves say nothing more, and Delete leaves the keychain alone.
 	require.NoError(t, s.Save(newTokens(t)))
@@ -80,7 +80,7 @@ func TestChooseFileMovesASignInOutOfTheKeychain(t *testing.T) {
 	assert.Equal(t, store.KindFile, k)
 	require.Len(t, f.notices.all(), 1)
 	assert.Contains(t, f.notices.all()[0], "now stored in "+f.tokensPath())
-	assert.Equal(t, next, f.mustLoad(t))
+	sameTokens(t, next, f.mustLoad(t))
 }
 
 func TestChooseKeychainNeverFallsBackToAFile(t *testing.T) {
@@ -110,7 +110,7 @@ func TestChooseKeychainMovesASignInOutOfTheFile(t *testing.T) {
 	k, _ := f.kind(t)
 	assert.Equal(t, store.KindKeychain, k)
 	assert.Len(t, kc.Entries(), 1)
-	assert.Equal(t, next, f.mustLoad(t))
+	sameTokens(t, next, f.mustLoad(t))
 }
 
 // Whatever was chosen, Load follows the record: a sign-in stored before the
@@ -123,5 +123,5 @@ func TestLoadFollowsTheRecordWhateverTheChoice(t *testing.T) {
 	got, ok, err := f.openWith(store.ChooseFile).Load()
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, tok, got)
+	sameTokens(t, tok, got)
 }

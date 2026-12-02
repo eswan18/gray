@@ -159,7 +159,7 @@ func TestTokenEndpointAnswersAtLogin(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			assert.Empty(t, tokens.Access)
+			assert.Empty(t, tokens.Access.Reveal())
 			assert.Contains(t, page.body, "Sign-in failed")
 			assert.Contains(t, err.Error(), row.want)
 			for _, s := range secrets {
@@ -192,7 +192,7 @@ func TestTokenEndpointAnswersAtRefresh(t *testing.T) {
 			case row.refreshOK:
 				require.NoError(t, err)
 				require.True(t, ok)
-				sameToken(t, stored.Access, got, "access token")
+				sameToken(t, stored.Access.Reveal(), got, "access token")
 				return
 			case row.signsOut:
 				var so *signin.SignedOutError
@@ -206,7 +206,7 @@ func TestTokenEndpointAnswersAtRefresh(t *testing.T) {
 			require.True(t, ok, "the tokens were removed")
 			sameTokens(t, seed, stored)
 			assert.Contains(t, err.Error(), row.want)
-			for _, s := range []string{seed.Access, seed.Refresh} {
+			for _, s := range []string{seed.Access.Reveal(), seed.Refresh.Reveal()} {
 				assert.False(t, holdsPartOf(err.Error(), s), "the error holds part of a token: %s", err)
 			}
 			assert.False(t, controlCharacter.MatchString(err.Error()), "%q", err.Error())

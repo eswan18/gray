@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -30,6 +31,57 @@ var ErrNotInKeychain = errors.New("store: not in the keychain")
 // any other error, and the store reports it rather than moving the tokens
 // to a file the user did not choose.
 var ErrKeychainUnavailable = errors.New("no keychain is available")
+
+// KeychainTimeout bounds every call a Store makes to its keychain: an
+// unlock prompt nobody answers, or a Secret Service that never replies,
+// is a refusal after it (ErrKeychainTimedOut), never a hang.
+const KeychainTimeout = 60 * time.Second
+
+// ErrKeychainTimedOut matches the error of a keychain call that did not
+// finish within the Store's timeout. It is a refusal: the store does not
+// fall back to a file for it.
+var ErrKeychainTimedOut = errors.New("the keychain did not answer in time")
+
+// boundedKeychain is k with each call bounded by d. A call that times out
+// is left running in the background; its result is dropped.
+type boundedKeychain struct {
+	k Keychain
+	d time.Duration
+}
+
+func (b boundedKeychain) call(f func() (string, error)) (string, error) {
+	type result struct {
+		v   string
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := f()
+		ch <- result{v, err}
+	}()
+	t := time.NewTimer(b.d)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.v, r.err
+	case <-t.C:
+		return "", fmt.Errorf("%w: no answer within %s (is it waiting for you to unlock it?)", ErrKeychainTimedOut, b.d)
+	}
+}
+
+func (b boundedKeychain) Get(service, account string) (string, error) {
+	return b.call(func() (string, error) { return b.k.Get(service, account) })
+}
+
+func (b boundedKeychain) Set(service, account, secret string) error {
+	_, err := b.call(func() (string, error) { return "", b.k.Set(service, account, secret) })
+	return err
+}
+
+func (b boundedKeychain) Delete(service, account string) error {
+	_, err := b.call(func() (string, error) { return "", b.k.Delete(service, account) })
+	return err
+}
 
 // KeychainService is the service of gray's keychain entries; the account is
 // the server's prefs.ServerKey (the plan's call).

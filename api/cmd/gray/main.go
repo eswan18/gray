@@ -19,10 +19,14 @@ import (
 // version is set by `make cli` with -ldflags "-X main.version=...".
 var version = "dev"
 
+// stopSignals end a command cleanly: Ctrl-C, SIGTERM, and SIGHUP, which a
+// terminal closed under gray sends. A refresh in progress is stored first.
+var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
 func main() {
 	// While the notification is installed, a second interrupt does not kill
 	// the process: gray finishes storing a refreshed sign-in first.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	env, err := cli.SystemEnv(version)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

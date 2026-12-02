@@ -31,9 +31,9 @@ func TestSessionIsTheClientsTokenSource(t *testing.T) {
 
 	reqs := api.Requests()
 	require.Len(t, reqs, 2)
-	sameToken(t, "Bearer "+seed.Access, reqs[0].Header.Get("Authorization"), "first request's token")
+	sameToken(t, "Bearer "+seed.Access.Reveal(), reqs[0].Header.Get("Authorization"), "first request's token")
 	stored, _ := f.stored(t)
-	differentToken(t, seed.Access, stored.Access, "access token")
-	sameToken(t, "Bearer "+stored.Access, reqs[1].Header.Get("Authorization"), "retry's token")
+	differentToken(t, seed.Access.Reveal(), stored.Access.Reveal(), "access token")
+	sameToken(t, "Bearer "+stored.Access.Reveal(), reqs[1].Header.Get("Authorization"), "retry's token")
 	assert.Equal(t, 1, f.idp.RefreshCalls())
 }

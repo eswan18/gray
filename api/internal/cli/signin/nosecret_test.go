@@ -67,10 +67,10 @@ func TestNoTokenInAnyError(t *testing.T) {
 		if mod != nil {
 			opts = append(opts, mod)
 		}
-		err := call(f.session(opts...), seed.Access)
-		secrets := map[string]string{"access": seed.Access, "refresh": seed.Refresh}
+		err := call(f.session(opts...), seed.Access.Reveal())
+		secrets := map[string]string{"access": seed.Access.Reveal(), "refresh": seed.Refresh.Reveal()}
 		if now, ok, lerr := f.store().Load(); lerr == nil && ok {
-			secrets["stored access"], secrets["stored refresh"] = now.Access, now.Refresh
+			secrets["stored access"], secrets["stored refresh"] = now.Access.Reveal(), now.Refresh.Reveal()
 		}
 		return outcome{err: err, notices: f.notices.all(), secrets: secrets}
 	}

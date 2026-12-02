@@ -107,8 +107,8 @@ func TestLoginEndToEnd(t *testing.T) {
 	assert.Equal(t, 1, idp.CodeCalls())
 
 	// What is returned, for the store.
-	assert.NotEmpty(t, tokens.Access)
-	assert.NotEmpty(t, tokens.Refresh)
+	assert.NotEmpty(t, tokens.Access.Reveal())
+	assert.NotEmpty(t, tokens.Refresh.Reveal())
 	assert.Equal(t, testNow.Add(idptest.DefaultAccessTTL), tokens.ExpiresAt)
 	assert.Equal(t, "gray:read gray:write", tokens.Scope)
 	assert.Equal(t, cliClient, tokens.ClientID)
@@ -129,7 +129,7 @@ func TestLoginEndToEnd(t *testing.T) {
 	assert.Contains(t, prompt.String(), "http://127.0.0.1:"+port+"/start")
 	assert.Empty(t, containsAny(prompt.String(), map[string]string{
 		"state": q.Get("state"), "challenge": q.Get("code_challenge"), "verifier": form.Get("code_verifier"),
-		"code": form.Get("code"), "access": tokens.Access, "refresh": tokens.Refresh,
+		"code": form.Get("code"), "access": tokens.Access.Reveal(), "refresh": tokens.Refresh.Reveal(),
 	}))
 }
 
@@ -483,7 +483,7 @@ func TestLoginNoBrowserPaste(t *testing.T) {
 		require.NoError(t, err)
 		tokens, err := run.wait(t)
 		require.NoError(t, err)
-		assert.NotEmpty(t, tokens.Refresh)
+		assert.NotEmpty(t, tokens.Refresh.Reveal())
 		assert.Equal(t, 1, idp.CodeCalls())
 		// The verifier never left the process: the instructions hold the
 		// challenge, as any authorization request must, and not the verifier.
@@ -551,7 +551,7 @@ func TestLoginTokenExchangeFails(t *testing.T) {
 	var te *signin.TokenEndpointError
 	require.ErrorAs(t, err, &te)
 	assert.Equal(t, http.StatusInternalServerError, te.Status)
-	assert.Empty(t, tokens.Access)
+	assert.Empty(t, tokens.Access.Reveal())
 	assert.Contains(t, b.last(t).body, "Sign-in failed")
 }
 
@@ -570,7 +570,7 @@ func TestLoginRefusesNarrowerScope(t *testing.T) {
 	tokens, err := signin.Login(context.Background(), loginOptions(t, idp, b, &listenRecorder{}, io.Discard))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gray:write")
-	assert.Empty(t, tokens.Access)
+	assert.Empty(t, tokens.Access.Reveal())
 	assert.Contains(t, b.last(t).body, "Sign-in failed")
 }
 
