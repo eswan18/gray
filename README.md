@@ -32,8 +32,9 @@ the server, with its JSON API. The CLI and web app are not built yet.
   - `internal/migrate/` applies the embedded migrations.
   - `internal/schemacheck/` is the schema safety check: given a database
     connection, it lists every way the schema has become unsafe to serve
-    from, such as a table without row-level security or a view whose owner
-    could bypass it. Every view must be either `security_invoker` or owned
+    from, such as a table without row-level security, a view whose owner
+    could bypass it, or a default collation under which comparing text
+    takes time no length bounds. Every view must be either `security_invoker` or owned
     by `gray_views`, a role that cannot bypass row-level security. The
     existing views are owned by `gray_views` and are not `security_invoker`,
     and a view in `api` cannot be `security_invoker`: such a view checks its
@@ -121,13 +122,26 @@ Two routes need no credentials and are meant for probes:
 
 1. Start Postgres 18, for example `docker run --rm -d --name gray-db -e
    POSTGRES_PASSWORD=<a password> -p 5432:5432 postgres:18-alpine`.
-2. Apply the migrations as its superuser, `postgres`, as "Applying
-   migrations" below describes, to the database `postgres` on
-   `localhost:5432` with `sslmode=disable`.
-3. Give `gray_app` a login and a password, as "The one manual step" below
+2. Create a database the server will accept. Its default collation must
+   be one under which comparing text takes time bounded by its length (the
+   safety check's `collation:` rule): the image's default, libc's
+   `en_US.utf8`, is refused, so the database `postgres` will not do.
+   Create one from `template0` with the builtin provider's `C.UTF-8`, which
+   sorts text by code point:
+
+   ```sh
+   docker exec gray-db psql -U postgres -c \
+     "CREATE DATABASE gray TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'"
+   ```
+
+   ICU, and libc's `C`, `POSIX` or `C.UTF-8`, are accepted too.
+3. Apply the migrations as its superuser, `postgres`, as "Applying
+   migrations" below describes, to the database `gray` on `localhost:5432`
+   with `sslmode=disable`.
+4. Give `gray_app` a login and a password, as "The one manual step" below
    describes.
-4. Run `serve` with `DATABASE_URL` naming `gray_app` and its password on
-   the same database, and the other required variables. For local
+5. Run `serve` with `DATABASE_URL` naming `gray_app` and its password on
+   the database `gray`, and the other required variables. For local
    development `APP_BASE_URL` is `http://localhost:3000`; over plain http
    the cookies are neither `Secure` nor `__Host-` prefixed.
    `IDP_BASE_URL`, `IDP_PUBLIC_URL` and `IDP_AUDIENCE` must be set, but

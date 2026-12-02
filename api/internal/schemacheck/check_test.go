@@ -340,6 +340,39 @@ func TestCheckOwnerRunView(t *testing.T) {
 	}
 }
 
+// A database whose default collation is a libc locale other than C, POSIX
+// or C.UTF-8 is refused, with that one problem, by the check as a whole.
+// postgres:18-alpine accepts en_US.utf8 as a name; musl's strcoll compares
+// it as bytes, but the rule goes by the name, since glibc's does not.
+// TestCheckPassesOnMigratedDatabase is the other side: every test database
+// is created with the builtin provider's C.UTF-8.
+func TestCheckDatabaseWithUnboundedCollation(t *testing.T) {
+	db := testdb.FreshLibc(t, "en_US.utf8")
+	requireOneProblem(t, check(db), "collation: the database's default collation is libc", `"en_US.utf8"`,
+		"cannot be bounded")
+}
+
+// A column in gray with an unbounded collation, or a nondeterministic one,
+// is refused by the check as a whole, one problem each; a column with C or
+// the builtin provider's C.UTF-8 is not.
+func TestCheckColumnsWithUnsafeCollations(t *testing.T) {
+	db := testdb.Fresh(t)
+	ownerExec(t, db,
+		`CREATE COLLATION gray.probe_libc (provider = libc, locale = 'en_US.utf8')`,
+		`CREATE COLLATION gray.probe_ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)`,
+		`ALTER TABLE gray.comments
+			ADD COLUMN probe_libc text COLLATE gray.probe_libc,
+			ADD COLUMN probe_ci text COLLATE gray.probe_ci,
+			ADD COLUMN probe_c text COLLATE "C",
+			ADD COLUMN probe_builtin text COLLATE pg_c_utf8`)
+	got := problems(t, check(db))
+	require.Len(t, got, 2, "problems: %q", got)
+	assert.Equal(t, "collation: column gray.comments.probe_ci has collation gray.probe_ci, which is nondeterministic; "+
+		"the filter prices equality of text as a byte comparison", got[0])
+	assert.True(t, strings.HasPrefix(got[1],
+		`collation: column gray.comments.probe_libc has collation gray.probe_libc, libc "en_US.utf8"; `), got[1])
+}
+
 // With standard_conforming_strings off, a backslash in a string literal is an
 // escape, so a LIKE pattern written as 'pg\_temp%' loses its backslash and its
 // underscore matches any character. The check must not depend on the

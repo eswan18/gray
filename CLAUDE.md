@@ -275,6 +275,10 @@ and, from the repository root, `make types-check`.
 - `internal/dbtest/nologin` must stay alone in its package. It needs a
   cluster where the roles do not exist yet, and any other test in its binary
   could create them first.
+- `testdb` creates every database with the builtin provider's `C.UTF-8`,
+  which the `collation:` rule requires, so text in a test database sorts by
+  code point (`'B' < 'a'`), as in production. No test may expect a
+  locale's order.
 
 ### Repository
 
@@ -453,6 +457,19 @@ rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
   allowlist, matched by schema, name and argument types, and sets
   `search_path` to exactly `gray, pg_temp`.
 - `execute:` `PUBLIC` holds `EXECUTE` on no function in `gray`.
+- `collation:` The database's default collation, and that of every column
+  in `gray` and `api` that has one of its own, is the builtin provider's,
+  ICU's, or libc's `C`, `POSIX` or `C.UTF-8`, and every such column's is
+  deterministic. Under glibc's other locales `strcoll` is quadratic on a
+  letter followed by characters it ignores (one comparison of a
+  20,000-character description took 40 s, uninterruptibly), and the
+  filter's cost model prices equality of text as a byte comparison. The
+  filter orders text under `COLLATE "C"` whatever the database's
+  collation (`internal/filter/collate.go`), but `gray.tasks_computed`
+  sorts a task's labels by name under the database's. Every test database
+  is created from `template0` with `LOCALE_PROVIDER builtin BUILTIN_LOCALE
+  'C.UTF-8'`, as README's local database and the deployed one are;
+  `testdb.FreshLibc` makes one with a libc locale, which the rule refuses.
 - `migration:` `public.schema_migrations` has one row, at the newest
   migration in the build, not marked dirty.
 

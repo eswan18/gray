@@ -359,6 +359,11 @@ unless:
 - every view satisfies 5.4;
 - no `SECURITY DEFINER` function exists outside the allowlist in 5.3, and
   `PUBLIC` holds `EXECUTE` on no function in `gray`;
+- *(added by the server project)* the database's default collation, and
+  that of every column in `gray` and `api` with one of its own, is the
+  builtin provider's, ICU's or libc's `C`, `POSIX` or `C.UTF-8`, and every
+  such column's is deterministic (the `collation:` rule; server design,
+  section 9.2);
 - the applied migration version equals the newest one in the build, and is
   not marked dirty.
 

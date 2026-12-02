@@ -37,26 +37,22 @@ func TestBoundedCollation(t *testing.T) {
 	}
 }
 
-// On a migrated database, the rule reports the database's default
-// collation exactly when the decision refuses it, naming its provider and
-// locale, and no column, since the migrations set no collation. The test
-// cluster's databases are libc en_US.utf8 on musl, whose strcoll is
-// strcmp, but the rule goes by the name, so it reports them.
+// On a migrated test database, created with the builtin provider's
+// C.UTF-8, the rule reports nothing; on one created with libc's
+// en_US.utf8 it reports the database's default collation, naming its
+// provider and locale. The migrations set no column's collation, so it
+// reports no column on either. musl's strcoll for en_US.utf8 compares
+// bytes, but the rule goes by the name, since glibc's does not.
 func TestCollationRuleOnMigratedDatabase(t *testing.T) {
-	db := testdb.Fresh(t)
 	ctx := context.Background()
-	var provider, collate string
-	require.NoError(t, db.App.QueryRow(ctx,
-		`SELECT datlocprovider::text, datcollate FROM pg_database WHERE datname = current_database()`).Scan(&provider, &collate))
-	problems, err := checkCollation(ctx, db.App)
+	problems, err := checkCollation(ctx, testdb.Fresh(t).App)
 	require.NoError(t, err)
-	if boundedCollation(provider, collate) {
-		assert.Empty(t, problems)
-		return
-	}
+	assert.Empty(t, problems)
+
+	problems, err = checkCollation(ctx, testdb.FreshLibc(t, "en_US.utf8").App)
+	require.NoError(t, err)
 	require.Len(t, problems, 1, "%v", problems)
-	assert.True(t, strings.HasPrefix(problems[0], "collation: the database's default collation is "+providerName(provider)), problems[0])
-	assert.Contains(t, problems[0], `"`+collate+`"`)
+	assert.True(t, strings.HasPrefix(problems[0], `collation: the database's default collation is libc "en_US.utf8"; `), problems[0])
 	assert.Contains(t, problems[0], "cannot be bounded")
 }
 
@@ -79,19 +75,9 @@ func TestCollationRuleOnColumns(t *testing.T) {
 		_, err := db.Owner.Exec(ctx, s)
 		require.NoError(t, err, s)
 	}
-	var dbProvider, dbCollate string
-	require.NoError(t, db.App.QueryRow(ctx,
-		`SELECT datlocprovider::text, datcollate FROM pg_database WHERE datname = current_database()`).Scan(&dbProvider, &dbCollate))
 	problems, err := checkCollation(ctx, db.App)
 	require.NoError(t, err)
-	var columns []string
-	for _, p := range problems {
-		if strings.HasPrefix(p, "collation: column ") {
-			columns = append(columns, p)
-		}
-	}
-	require.Len(t, columns, 2, "%v", problems)
-	assert.Contains(t, columns[0], "gray.collation_probe.ci has collation gray.probe_ci, which is nondeterministic")
-	assert.Contains(t, columns[1], `gray.collation_probe.libc has collation gray.probe_libc, libc "en_US.utf8"`)
-	assert.Len(t, problems, len(columns)+map[bool]int{true: 0, false: 1}[boundedCollation(dbProvider, dbCollate)])
+	require.Len(t, problems, 2, "%v", problems)
+	assert.Contains(t, problems[0], "collation: column gray.collation_probe.ci has collation gray.probe_ci, which is nondeterministic")
+	assert.Contains(t, problems[1], `collation: column gray.collation_probe.libc has collation gray.probe_libc, libc "en_US.utf8"`)
 }

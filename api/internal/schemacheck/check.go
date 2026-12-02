@@ -22,8 +22,8 @@ type Querier interface {
 }
 
 // Error lists every problem found, not just the first. Each problem starts
-// with its rule's prefix (role:, rls:, view:, definer:, execute: or
-// migration:) and names the object it is about.
+// with its rule's prefix (role:, rls:, view:, definer:, execute:,
+// collation: or migration:) and names the object it is about.
 type Error struct{ Problems []string }
 
 func (e *Error) Error() string {
@@ -43,6 +43,7 @@ func Check(ctx context.Context, q Querier, wantVersion uint) error {
 		{"view", checkViews},
 		{"definer", checkDefiners},
 		{"execute", checkExecute},
+		{"collation", checkCollation},
 		{"migration", func(ctx context.Context, q Querier) ([]string, error) {
 			return checkMigration(ctx, q, wantVersion)
 		}},

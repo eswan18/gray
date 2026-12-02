@@ -79,6 +79,17 @@ func TestServeRefusesADatabaseWithRLSOff(t *testing.T) {
 	assert.Contains(t, err.Error(), "gray.comments")
 }
 
+// A database whose default collation is libc's en_US.utf8, under which a
+// text comparison's time cannot be bounded: serve refuses, naming the rule
+// and the locale.
+func TestServeRefusesADatabaseWithAnUnboundedCollation(t *testing.T) {
+	tdb := testdb.FreshLibc(t, "en_US.utf8")
+	err := refused(t, serveConfig(t, tdb.AppURL), serveOptions{})
+	assert.Contains(t, err.Error(), "refusing to start")
+	assert.Contains(t, err.Error(), "collation: the database's default collation is libc")
+	assert.Contains(t, err.Error(), "en_US.utf8")
+}
+
 // An empty database, never migrated: serve refuses.
 func TestServeRefusesAnUnmigratedDatabase(t *testing.T) {
 	migrated := testdb.Fresh(t) // so gray_app exists and can log in

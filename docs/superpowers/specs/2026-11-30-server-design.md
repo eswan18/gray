@@ -244,7 +244,12 @@ which can quote a value from the request.
    `DATABASE_MAX_CONNS` (default 12), whatever the connection string says;
 5. pings the database and runs `schemacheck.Check` with
    `migrate.LatestVersion()` inside `WithNobody`, as `gray_app`, both
-   within 30 seconds, and refuses to start listing every problem;
+   within 30 seconds, and refuses to start listing every problem. The
+   check's rules are those of the schema design (section 8): `role:`,
+   `rls:`, `view:`, `definer:`, `execute:` and `migration:`, and
+   `collation:`, added by this project (section 9.2, "Collations"), which
+   refuses a default or column collation under which comparing text takes
+   time no length bounds;
 6. listens on `HOST:PORT`.
 
 Any refusal exits 1 having listened on nothing.
@@ -911,8 +916,25 @@ discount for short-circuiting. A filter whose work is over **`MaxRowWork`,
   `/` are charged the product of their operands' digits over 1,024; every
   other operation measured under 5 ns a byte and has a factor of 1.
   Ordering text (`<`, `<=`, `>`, `>=`, `BETWEEN`, `GREATEST`, `LEAST`,
-  and the quantified comparisons) calls the collation and is charged a
-  factor of 6; equality of text compares bytes and stays at 1.
+  and the ordering `ANY` and `ALL`) is rebuilt with `COLLATE "C"` on one
+  operand, under which Postgres compares with `memcmp`, and is charged as
+  a byte comparison, as equality of text is. So a filter orders text in
+  byte order, which for UTF-8 is code point order (`'B' < 'a'`), whatever
+  the database's collation.
+- **Collations.** Under glibc's locales `strcoll` is quadratic on a letter
+  followed by characters it ignores: `description < 'A'` took 37 to 40 s
+  for one task, past the statement timeout, and nothing interrupted it.
+  `COLLATE "C"` keeps a filter's own orderings away from it; the safety
+  check's `collation:` rule (section 5.3) keeps the rest bounded. It
+  refuses to start on a database whose default collation is not the
+  builtin provider's, ICU's, or libc's `C`, `POSIX` or `C.UTF-8`, or with a
+  column in `gray` or `api` whose collation is not one of those or is
+  nondeterministic (equality is priced as a byte comparison, which only a
+  deterministic collation makes it). The database's collation still
+  applies where no filter reaches: `gray.tasks_computed` sorts a task's
+  labels by name under it, and `upper`, `lower` and `ILIKE` map case under
+  it, which is linear. The deployed database, README's local one and
+  every test database are created with the builtin provider's `C.UTF-8`.
 - **The sizes** come from the server's field limits (section 7.3) at 4
   bytes a character: a description 80,000 bytes, a title 2,000, a project
   name and one label 400, the labels 20,000; a number, date, time, boolean
@@ -1335,3 +1357,12 @@ why, so that the deviations can be reviewed in one place.
   `from_completion` task completed twice in a day is refused the second
   time rather than logging a completion that moved nothing; probes that
   succeed are logged at `DEBUG`; a second shutdown signal exits at once.
+- **2026-12-01, collations (5.3, 9.2).** A filter orders text under
+  `COLLATE "C"`, so in code point order (`'B' < 'a'`), and the cost model
+  charges that as a byte comparison, where the design left ordering to
+  the database's collation and charged it a factor of 6. The safety check
+  gains the `collation:` rule, which `serve` enforces at start-up, and
+  every test database is created with the builtin provider's `C.UTF-8`,
+  as the deployed and local databases are. Why: under a glibc locale one
+  comparison of a description took 37 to 40 s, past every timeout, and
+  nothing interrupted it.

@@ -63,8 +63,8 @@ func checkCollation(ctx context.Context, q Querier) ([]string, error) {
 		Provider, Collate, Locale string
 	}
 	dbs, err := collect(ctx, q, pgx.RowToStructByPos[database], `
-		SELECT datlocprovider::text, datcollate, coalesce(datlocale, '')
-		FROM pg_catalog.pg_database WHERE datname = current_database()`)
+		SELECT datlocprovider::pg_catalog.text, datcollate, coalesce(datlocale, '')
+		FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()`)
 	if err != nil {
 		return nil, err
 	}
@@ -82,9 +82,9 @@ func checkCollation(ctx context.Context, q Querier) ([]string, error) {
 		Deterministic                                bool
 	}
 	columns, err := collect(ctx, q, pgx.RowToStructByPos[column], `
-		SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname),
-		       format('%I.%I', cn.nspname, co.collname),
-		       co.collprovider::text, coalesce(co.collcollate, ''), coalesce(co.colllocale, ''),
+		SELECT pg_catalog.format('%I.%I.%I', n.nspname, c.relname, a.attname),
+		       pg_catalog.format('%I.%I', cn.nspname, co.collname),
+		       co.collprovider::pg_catalog.text, coalesce(co.collcollate, ''), coalesce(co.colllocale, ''),
 		       co.collisdeterministic
 		FROM pg_catalog.pg_attribute a
 		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid

@@ -25,12 +25,14 @@ import (
 // compares under the collation "C", whose varstr_cmp is memcmp, and no
 // filter gets a collation error from the clauses.
 //
-// The test cluster runs postgres:18-alpine, whose musl strcoll is strcmp
-// whatever the locale, so the attacks are fast here with or without the
-// clauses: these tests prove that the rebuilt SQL is valid and gets the
-// collation it should, not the bound under glibc. That was measured by
-// hand on Debian's postgres:18 with a libc en_US.utf8 database (the
-// report of the filter's fix round 5).
+// Every test database is created with the builtin provider's C.UTF-8,
+// which compares by code point, and the cluster is postgres:18-alpine,
+// whose musl strcoll is strcmp whatever the locale, so the attacks are
+// fast here with or without the clauses: these tests prove that the
+// rebuilt SQL is valid and gets the collation it should, not the bound
+// under glibc. That was measured by hand on Debian's postgres:18 with a
+// libc en_US.utf8 database, where one comparison without the clause took
+// 37 to 40 s.
 
 // orderingNodes finds, in a plan as debug_print_plan prints it (which
 // breaks its lines at spaces), the comparisons that order a collatable type: OpExpr and
