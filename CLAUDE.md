@@ -171,14 +171,20 @@ and, from the repository root, `make types-check`.
   55P03) is `TIMEOUT`. A filter's 2-second timeout lives inside its
   savepoint and gives way to the transaction's when the savepoint rolls
   back. When a request's context ends during a statement, the pool sends
-  Postgres a cancel request (`db`'s `cancelOnContextEnd`) rather than only
-  closing the socket, which would leave the backend running.
+  Postgres a cancel request at once and keeps the connection (`db`'s
+  `cancelOnContextEnd`); pgx's default closes the connection instead,
+  cancelling as it closes, so the pool must open another.
 - Every route that needs a caller takes one of its user's request slots
   (`httpx.RequestLimiter`, wired in `api.Handler` from the route table)
   after sign-in and before the database: at most 4 per user and
-  `DATABASE_MAX_CONNS` less 2 in all, waiting at most 2 seconds before
-  `BUSY`. A request holds at most one pooled connection at a time; keep it
-  so, or a user could hold more than 4.
+  `DATABASE_MAX_CONNS` less 4 in all, waiting at most 2 seconds before
+  `BUSY`. Its body is read before the slot (`httpx.BodyBuffer`: 2-second
+  read deadline, 4 bodies per user), so a slow body holds no slot.
+  Sign-in's user lookups, which come before any slot, run once per subject
+  however many requests ask (single flight) and at most
+  `auth.MaxUserLookups` (2) at once; the 4 connections the slots leave are
+  those 2 and 2 for the probes. A request holds at most one pooled
+  connection at a time; keep it so, or a user could hold more than 4.
 - There is no authorization in Go. Row-level security decides what a
   caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
   did not exist, and Go never compares a row's owner or member with the

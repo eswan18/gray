@@ -206,10 +206,11 @@ which can quote a value from the request.
   the savepoint back restores the transaction's. A statement or lock
   timeout (SQLSTATE 57014 or 55P03) is answered `TIMEOUT`. And when a
   request's context ends during a statement, the pool sends Postgres a
-  cancel request at once, giving up the socket only 3 seconds later if the
-  statement has still not ended; pgx's default only closed the socket,
-  which left the backend running the statement while the pool opened a
-  replacement.
+  cancel request at once and keeps the connection, giving up the socket
+  only 3 seconds later if the statement has still not ended. pgx's default
+  gave up the socket at once and closed the connection, sending a cancel
+  request only as part of the close, so every request that ran out of time
+  cost the pool a connection and a new one to replace it.
 - All authorization is the database's. Go never checks "may this user see
   this row"; a row RLS hides is simply not found. Known consequences to
   handle, not fight: a hidden row makes an `UPDATE` affect zero rows (answer
@@ -259,15 +260,33 @@ answered after the deadline is 503 `TIMEOUT` (section 7.1).
 one of its user's request slots after sign-in and before it touches the
 database, and gives it back when its handler returns, by a panic or a
 client that went away included: at most 4 per user at once, and at most
-`DATABASE_MAX_CONNS` less 2 for all users together. A request that finds
-no slot waits up to 2 seconds and is then `BUSY` (429, `Retry-After: 1`).
-A request holds at most one pooled connection at a time, so one user can
-hold at most 4 connections, and the probes and sign-in, which take no
-slot, always find one of the 2 left. The slots are wired from the route
-table, so no route that needs a caller can be added without them. A task
-list's filter turn (section 9.3) is taken after the slot, with no
-connection held, so the two cannot wait on each other. Probes that succeed
-are logged at `DEBUG`.
+`DATABASE_MAX_CONNS` less 4 for all users together (8 of the default 12, 4
+of the smallest pool allowed). A request that finds no slot waits up to 2
+seconds and is then `BUSY` (429, `Retry-After: 1`). A request holds at most
+one pooled connection at a time, so one user can hold at most 4
+connections. Of the 4 connections the slots leave, 2 are for sign-in's
+lookups of users and 2 for the probes, which take no slot. The slots are
+wired from the route table, so no route that needs a caller can be added
+without them. A task list's filter turn (section 9.3) is taken after the
+slot, with no connection held, so the two cannot wait on each other.
+Probes that succeed are logged at `DEBUG`.
+
+A request's body is read into memory before it takes its slot, within a
+2-second read deadline set on the connection, and at most 4 bodies per user
+at once (so at most 4 MiB of one user's bodies), the next being `BUSY` at
+once. So a client that sends its body slowly, or never, holds no slot, and
+nobody else's request waits on it; when the deadline passes it gets 400
+`VALIDATION_ERROR` and the connection closes. Requests with no body skip
+it. 2 seconds matches the slot's wait, and is ample for Gray's bodies,
+whose largest real one is under 100 KB.
+
+Sign-in's lookup of the Gray user (section 6.1) comes before the request
+has a caller, so before any slot, and holds a connection. A cache miss for
+a subject is looked up once however many requests ask at the same moment
+(a single flight per subject), in a lookup of its own bounded at 5 seconds,
+so that a waiting request that is cancelled stops waiting without failing
+the others; and at most 2 lookups run at once in the process, each waiting
+at most 2 seconds for its turn before `BUSY`.
 
 On SIGTERM or SIGINT the server first goes on serving for `SHUTDOWN_DELAY`
 (default 5 s), with `GET /api/health` answering 503 and `GET /api/live`
@@ -290,6 +309,9 @@ but Gray's first use is the CLI)*.
 
 - `display_name` is the token's `username` claim, cleaned and cut to 100
   characters, the most `PATCH /me` accepts.
+- The mapping is cached for 60 seconds. A miss is looked up once for all
+  the requests that ask at the same moment, and at most 2 lookups run at
+  once (section 5.3).
 - `timezone` for a new user comes from the client: the browser sign-in
   carries it through the login redirect (`/oauth/login?tz=`), and bearer
   clients send a `Gray-Timezone` header. It is used only at creation;
@@ -442,7 +464,7 @@ Haruspex's, with the differences noted.
   | `UNAUTHORIZED` | 401 with no caller, 403 with one | Sign-in needed, or not allowed |
   | `NOT_FOUND` | 404 | No such thing, or one the caller may not see |
   | `CONFLICT` | 409 | The resource's present state forbids it, and sending it again will not help (a reopen after an edit, section 8.3) |
-  | `BUSY` | 429, `Retry-After: 1` | No room just now: the caller has too many requests in flight (section 5.3), or a task list's filter has no turn (section 9.3); try again in a moment |
+  | `BUSY` | 429, `Retry-After: 1` | No room just now: the caller has too many requests or request bodies in flight, or too many new sign-ins are being looked up (section 5.3), or a task list's filter has no turn (section 9.3); try again in a moment |
   | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3), or a statement ran past its statement or lock timeout (section 5.2); try again in a moment |
   | `DATABASE_ERROR` | 500; 503 | A database failure; 503 from `GET /api/health` when the database does not answer |
   | `UNKNOWN_ERROR` | 500; 503 | Anything else; 503 from sign-in when identity's keys are unreachable, and from `GET /api/health` while the server shuts down |
@@ -1284,18 +1306,27 @@ why, so that the deviations can be reviewed in one place.
   is an `https` URI; `SENTRY_DSN` and `WEB_DIST` are read but not yet used.
 - **2026-12-01, requests in flight bounded (5.3).** At most 4 requests in
   flight per user on the routes that need a caller, and the pool's size
-  less 2 for all users together, each slot taken after sign-in and before
-  the database, waiting at most 2 seconds before `BUSY`. Why: only filters
-  had a limiter, and 150 parallel task reads from one user took all 12
-  connections, so `GET /api/health` answered 503 to every probe, which in
-  Kubernetes would take the only replica out of service.
+  less 4 for all users together, each slot taken after sign-in and before
+  the database, waiting at most 2 seconds before `BUSY`. A request's body
+  is read before its slot, within 2 seconds and at most 4 at once per
+  user. Sign-in's user lookups collapse into one per subject and run at
+  most 2 at once, which is two of the four connections the slots leave.
+  Why: only filters had a limiter, and 150 parallel task reads from one
+  user took all 12 connections, so `GET /api/health` answered 503 to every
+  probe, which in Kubernetes would take the only replica out of service;
+  and, found after, a slot held while a slow client sent its body, and a
+  burst of cold-cache sign-ins, each took connections or slots outside the
+  cap.
 - **2026-12-01, every transaction bounded (5.2).** The first statement of
   every transaction also sets a 9-second statement timeout and a 5-second
   lock timeout, transaction-locally, answered `TIMEOUT`; and a request's
-  context ending sends Postgres a cancel request. Why: only filters had a
-  statement timeout, and when a request's deadline passed pgx dropped the
-  socket without cancelling, so Postgres went on running the statement
-  while the pool opened a replacement.
+  context ending sends Postgres a cancel request at once and keeps the
+  connection. Why: only filters had a statement timeout, so nothing but a
+  request's context bounded a statement, and when that ended pgx closed
+  the connection, cancelling the statement only as part of the close, and
+  the pool opened a replacement. (Review read this as "no cancel at all";
+  pgx v5.13's close does send one, so the gain is the timeouts in the
+  database and a connection kept, not a backend saved.)
 - **2026-12-01, smaller corrections (5.3, 6.1, 7.3, 8.2, 9.4).** A default
   list that is too big or too slow is a `VALIDATION_ERROR` without fields,
   not a logged `DATABASE_ERROR`; sign-in cuts a display name to 100
