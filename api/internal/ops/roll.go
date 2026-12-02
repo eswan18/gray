@@ -29,6 +29,12 @@ const (
 // when something can move; when it runs out, the moves found so far are
 // applied and the rest wait for the next roll. Together with the bound on
 // each search (rules.FirstOnOrAfter) it bounds a roll's work.
+//
+// Only the searches count against it, not the time spent waiting for the
+// database between them: that is bounded by rollLookMax and rollMax and by
+// the transaction's statement timeout. When the database's time counted, a
+// slow first page (over 100 ms on a busy CI runner) used up the budget
+// before the second search, so every roll moved one task.
 const rollBudget = 100 * time.Millisecond
 
 // RollOverdue rolls the caller's overdue bump_next tasks forward (design
@@ -72,8 +78,8 @@ func (o *Ops) roll(ctx context.Context, tx pgx.Tx, today wire.Date) (int, error)
 	if search == nil {
 		search = rules.FirstOnOrAfter
 	}
-	spent, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
+	// spent is the time the searches have taken so far.
+	var spent time.Duration
 
 	rolled, looked, searched := 0, 0, 0
 	outOfTime := false
@@ -90,12 +96,14 @@ func (o *Ops) roll(ctx context.Context, tx pgx.Tx, today wire.Date) (int, error)
 			if rolled+len(moves) >= rollMax {
 				break
 			}
-			if searched > 0 && spent.Err() != nil {
+			if searched > 0 && spent >= budget {
 				outOfTime = true
 				break
 			}
 			searched++
+			start := time.Now()
 			next, ok, err := search(t.RRule, t.DueDate.Time(), today.Time())
+			spent += time.Since(start)
 			if err != nil {
 				o.logger().DebugContext(ctx, "ops: an overdue task's rule cannot be read", "task_id", t.ID)
 				continue

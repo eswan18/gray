@@ -48,7 +48,8 @@ type Ops struct {
 	filterLog logGate
 	// rollBudget is how long one roll-forward may spend searching rules; 0
 	// means rollBudget's constant. rollSearch is the search; nil means
-	// rules.FirstOnOrAfter. Both are fields so that tests can slow a roll.
+	// rules.FirstOnOrAfter. Both are fields so that tests can slow a roll,
+	// or give it a budget no machine runs out of, to test its other limits.
 	rollBudget time.Duration
 	rollSearch func(rule string, due, today time.Time) (time.Time, bool, error)
 }

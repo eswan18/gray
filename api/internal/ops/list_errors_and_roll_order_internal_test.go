@@ -166,6 +166,9 @@ func TestRollPagesInItsOrder(t *testing.T) {
 	seedOverdue(t, env.tdb, env.a, 100, 2, "FREQ=HOURLY")
 	seedOverdue(t, env.tdb, env.a, 60, 3, "FREQ=HOURLY")
 	movable := seedOverdue(t, env.tdb, env.a, 5, 5, "FREQ=DAILY")
+	// 265 searches: the paging is under test, not the time budget, which
+	// they can use up under the race detector on a slow machine.
+	env.o.rollBudget = time.Hour
 	n, err := env.o.RollOverdue(ctx, env.a)
 	require.NoError(t, err)
 	assert.Equal(t, 5, n)

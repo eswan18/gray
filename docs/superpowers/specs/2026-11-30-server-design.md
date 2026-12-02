@@ -799,7 +799,8 @@ Its work is bounded, so that one request cannot do unbounded work:
 - Searching the rules has a time budget of 100 ms per roll, checked before
   each search but the first, so every roll makes progress; when it runs
   out, the moves found so far are applied and the rest wait for the next
-  roll.
+  roll. Only the searches count against it, not the database's time,
+  which the caps above bound.
 - Each search jumps the rule's anchor forward by whole periods before it
   walks, so its work does not grow with how long the task has been
   overdue, and it reads at most 20,000 occurrences (about 55 years of a
@@ -1469,3 +1470,10 @@ why, so that the deviations can be reviewed in one place.
   client's `whoami` and sign-in show the identity username, where the
   display name is the user's to change. A claim the server would have to
   cut or clean is stored as unknown instead.
+- **2026-12-01, roll-forward's budget counts only the searches (8.4).** It
+  was a deadline from the start of the roll, so the database's time used it
+  up: on a busy CI runner the first page took over 100 ms and each roll
+  moved one task of 205, and on one CPU shared by four test binaries a
+  list rolled one of its two overdue tasks. Why: the budget bounds the
+  searches, as the design says; the database's work is bounded by the caps
+  on tasks and by the statement timeout.

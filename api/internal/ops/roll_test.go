@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -171,6 +172,9 @@ func TestRollSkipsAnUnreadableRule(t *testing.T) {
 func TestRollIsSafeConcurrently(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	// Every task must move, whichever roll moves it: the time budget, which
+	// a slow machine can run out of, is not what this tests.
+	ops.UnlimitedRollTime(e.ops)
 	project := e.personal(e.a)
 	// B shares A's project, so A's and B's lists both roll its tasks, each
 	// holding its own turn of the filter limiter.
@@ -217,9 +221,14 @@ func TestRollIsSafeConcurrently(t *testing.T) {
 	assert.Equal(t, 60, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE due_date = $1::date`, today.String()))
 }
 
+// The caps on tasks bind, and only they: with a time budget no machine runs
+// out of, which the budget's own tests (filter_logs_and_roll_internal_test)
+// leave at its 100 ms. With both at once, a slow machine's budget ran out
+// first and this tested neither.
 func TestRollIsCapped(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	ops.UnlimitedRollTime(e.ops)
 	project := e.personal(e.a)
 	today := e.today(e.a)
 	// 1,000 tasks whose rule has ended, due earliest, which no roll can

@@ -162,6 +162,21 @@ func ownerCount(t *testing.T, tdb *testdb.DB, sql string, args ...any) int {
 	return n
 }
 
+// waitForALockWait waits until one of gray_app's statements in tdb's
+// database waits on a lock, failing the test after 10 seconds. It asks as
+// gray_app, which sees its own sessions' wait events, as the owner does not.
+func waitForALockWait(t *testing.T, tdb *testdb.DB, msg string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, tdb.App.QueryRow(context.Background(), `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND usename = current_user
+			  AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting))
+		return waiting > 0
+	}, 10*time.Second, 5*time.Millisecond, msg)
+}
+
 // A roll that runs out of its time budget stops searching, and what it
 // moved so far is applied and committed; the next roll goes on.
 func TestRollBudgetCommitsPartialWork(t *testing.T) {
@@ -191,6 +206,43 @@ func TestRollBudgetCommitsPartialWork(t *testing.T) {
 		total += n
 	}
 	assert.Equal(t, 10, ownerCount(t, env.tdb, `SELECT count(*) FROM gray.task_events`))
+}
+
+// Only the searches count against the budget, not the time the roll waits
+// for the database: a roll whose first page waits on a lock for three times
+// its budget still moves every task it finds. When the wait counted, it
+// moved one task a roll, which is what a slow CI runner showed.
+func TestRollBudgetCountsOnlyTheSearches(t *testing.T) {
+	t.Parallel()
+	env := newOpsEnv(t)
+	ctx := context.Background()
+	seedOverdue(t, env.tdb, env.a, 3, 3, "FREQ=DAILY")
+	env.o.rollBudget = 100 * time.Millisecond
+
+	// The owner holds a lock on gray.tasks, which the roll's page reads and
+	// GetMe, before it, does not.
+	lock, err := env.tdb.Owner.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Rollback(ctx) })
+	_, err = lock.Exec(ctx, `LOCK TABLE gray.tasks IN ACCESS EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := env.o.RollOverdue(ctx, env.a)
+		done <- result{n, err}
+	}()
+	// Once the roll waits on the lock, it waits 300 ms more.
+	waitForALockWait(t, env.tdb, "the roll never waited on the lock")
+	time.Sleep(300 * time.Millisecond)
+	require.NoError(t, lock.Rollback(ctx))
+
+	got := <-done
+	require.NoError(t, got.err)
+	assert.Equal(t, 3, got.n)
 }
 
 // The roll locks only the rows it moves: a task it looked at and could not
