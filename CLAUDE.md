@@ -153,6 +153,13 @@ and, from the repository root, `make types-check`.
   missing or not a uuid, so every policy fails closed. Never set it, or any
   other setting, for a whole session: Neon's pooler shares one session
   among many clients.
+- The server's pool closes a connection after 4 minutes unused
+  (`maxConnIdleTime` in `internal/db`) and keeps no minimum open
+  (`MinConns` and `MinIdleConns` 0), whatever the connection string says;
+  `TestOpenDropsIdleConnectionsBeforeTheDatabaseSuspends` pins both. Neon
+  suspends a compute after 5 minutes of inactivity and may count an open
+  idle connection as activity, so never raise the idle time to 5 minutes or
+  more, set a minimum, or add anything that uses a connection at idle.
 - The `SECURITY DEFINER` functions are exactly `gray.is_project_member`,
   `gray.ensure_user` and `gray.create_project`, each with
   `SET search_path = gray, pg_temp`. They work only because their owner, the

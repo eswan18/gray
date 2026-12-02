@@ -465,8 +465,11 @@ order:
 - Neon's free tier suspends a compute after 5 minutes of inactivity, and
   nothing in the deployment keeps it awake: no probe and no uptime check
   touches the database, and the server's pool sends nothing on an idle
-  connection. So the first request after an idle period waits for Neon to
-  resume the compute, which Neon gives as a few hundred milliseconds. The
+  connection and closes one after 4 minutes unused (4 to 5, as it checks
+  once a minute), keeping no minimum open, in case Neon counts an open idle
+  connection as activity. So the first request after an idle period waits
+  for Neon to resume the compute, which Neon gives as a few hundred
+  milliseconds. The
   server allows 5 seconds to open a connection (when the connection string
   sets no `connect_timeout`) and 10 seconds for each `/api/v1` request (30
   for sign-in), so a resume within that only slows the request. A resume

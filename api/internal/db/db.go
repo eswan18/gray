@@ -61,6 +61,15 @@ const (
 	// request it sends at once has not ended the statement by then: the
 	// database or the network is not answering.
 	cancelDeadlineDelay = 3 * time.Second
+	// maxConnIdleTime is how long a connection may sit unused before the
+	// pool closes it. The database platform (Neon) suspends a compute after
+	// 5 minutes of inactivity and may count an open idle connection as
+	// activity, so the pool must let its idle connections go inside that
+	// window; pgxpool's default, 30 minutes, could hold a compute awake for
+	// half an hour after the last request. pgxpool checks once a minute, so
+	// a connection is closed after 4 to 5 minutes unused. MinConns and
+	// MinIdleConns stay 0, so nothing is reopened at idle.
+	maxConnIdleTime = 4 * time.Minute
 )
 
 // DefaultMaxConns is the pool's size when nothing else sets it: the
@@ -117,6 +126,12 @@ func OpenWith(ctx context.Context, databaseURL string, opts Options) (*Pool, err
 		return nil, errors.New("db: DATABASE_URL is not a valid Postgres connection string")
 	}
 	cfg.MaxConns = int32(maxConns)
+	// Idle connections go before the database platform would suspend an
+	// idle compute, and none are kept or reopened at idle, whatever the
+	// connection string says (maxConnIdleTime).
+	cfg.MaxConnIdleTime = maxConnIdleTime
+	cfg.MinConns = 0
+	cfg.MinIdleConns = 0
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	if cfg.ConnConfig.ConnectTimeout == 0 {
 		cfg.ConnConfig.ConnectTimeout = connectTimeout
