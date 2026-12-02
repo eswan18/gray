@@ -8,8 +8,10 @@ of your tasks, instead of learning a bespoke query language.
 
 So far this repository holds the database layer (the Postgres schema, its
 roles and row-level security policies, a migration runner, a schema safety
-check, and the tests that prove one user cannot reach another's data) and
-the server, with its JSON API. The CLI and web app are not built yet.
+check, and the tests that prove one user cannot reach another's data), the
+server, with its JSON API, and what deploys it: the image, its Cloud Build
+configurations and the Kubernetes manifests (see "Deploying"). The CLI and
+web app are not built yet.
 
 ## Layout
 
@@ -47,7 +49,19 @@ the server, with its JSON API. The CLI and web app are not built yet.
     privileges, constraints, functions, the views and the filter role.
     `internal/dbtest/nologin/` is a package of its own so that its test
     binary meets a database cluster where the roles do not exist yet.
-- `Makefile` has the targets `types` and `types-check`.
+  - `internal/deploytest/` tests the deployment's files: the Cloud Build
+    configurations and the Kubernetes manifests, rendered with `kustomize`
+    as ArgoCD and bifrost render them. It is test-only.
+- `Dockerfile` builds the server's image; `.dockerignore` is an allow-list
+  that sends only `api/` to the build.
+- `scripts/smoke-image.sh` is the image's smoke test.
+- `cloudbuild.yaml` and `cloudbuild-preview.yaml` are the mainline and the
+  preview builds Cloud Build runs.
+- `k8s/` holds the Kubernetes manifests: `base/` (what every environment
+  and every preview shares), the `staging/` and `prod/` overlays, and
+  `argocd/` (the Applications and staging's Image Updater, applied by hand).
+- `Makefile` has the targets `types`, `types-check`, `image` and
+  `smoke-image`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
   documents and implementation plans. The server's is
   `docs/superpowers/specs/2026-11-30-server-design.md`.
@@ -80,6 +94,11 @@ superuser would hide ownership and grant mistakes.
   created.
 - Without Docker, the database tests skip with a message saying so. Set
   `GRAY_REQUIRE_DOCKER=1` to make them fail instead; CI does.
+- The manifest tests (`internal/deploytest`) need `kustomize` on your
+  `PATH`, at the version CI pins (5.8.2, in
+  `.github/workflows/pr-checks.yml`). Without it they skip with a message
+  saying so; set `GRAY_REQUIRE_KUSTOMIZE=1` to make them fail instead, as
+  CI does. They need no Docker.
 - `TestCheckForeignTable` always skips: creating a foreign table needs a
   foreign data wrapper, which only a superuser can create. The tests use a
   superuser only to create the owner role and the test databases. Migrations
@@ -249,19 +268,125 @@ it is. Once the web app exists the file moves to `web/src/api/types.gen.ts`
 ## Continuous integration
 
 `.github/workflows/pr-checks.yml` runs on every pull request and every push
-to `main`, as three jobs:
+to `main`, as four jobs:
 
 - **`Go`:** `gofmt`, `go vet`, `make types-check`, the tests, the tests
   again under the race detector, and 30 seconds of fuzzing the filter
-  parser, all with cgo and Docker.
+  parser, all with cgo and Docker. It installs a pinned `kustomize`,
+  checked against its SHA-256, so the manifest tests run here too and
+  cannot skip.
 - **`Go (musl)`:** the filter parser's and the filter's tests on Alpine,
   whose small default thread stacks are the parser's worst case.
+- **`Image`:** builds the image from the `Dockerfile`, with no registry
+  and no cache, and runs `scripts/smoke-image.sh` against it. It pushes
+  nothing.
 - **`Secrets`:** a secret scan of the full git history.
 
 The `main` ruleset should require `Go` and `Secrets` by name. `Go (musl)`
-is not required yet: add it to the ruleset once it has reported on a pull
-request, since a rule that names a check that has never run waits for it
-forever. Keep all three names stable, for the same reason.
+and `Image` are not required yet: add each to the ruleset once it has
+reported on a pull request, since a rule that names a check that has never
+run waits for it forever. Keep all four names stable, for the same reason.
+
+## Deploying
+
+Gray runs on the owner's GKE platform, deployed by ArgoCD: staging at
+`https://staging.graytasks.com`, reachable only on the tailnet, and
+production at `https://app.graytasks.com`, through a Cloudflare tunnel.
+`docs/deploy-runbook.md` is the owner's runbook for everything done by
+hand, including the first deploy and rolling back; the design is
+`docs/superpowers/specs/2026-12-01-deploy-design.md`.
+
+### From a merge to staging and production
+
+1. Every push to `main` runs Cloud Build's `gray-build` trigger (2nd gen,
+   in `us-central1`) on `cloudbuild.yaml`. It builds the image and pushes
+   it as `us-central1-docker.pkg.dev/ethans-services/containers/gray:<short SHA>`,
+   with the short SHA stamped into the binary, which logs it as `build`
+   when it starts. A build with no `SHORT_SHA` fails rather than push an
+   untagged image.
+2. Staging's Image Updater (`k8s/argocd/image-updater.yaml`) sets the
+   `gray-staging` Application's image to the newest tag that is a bare
+   short SHA, which only that build pushes.
+3. ArgoCD syncs `k8s/staging` with that image, in sync waves: first the
+   namespace, the service accounts, the secret classes and the ConfigMaps;
+   then the `gray-migrate` Job, an ArgoCD `Sync` hook, which runs
+   `gray-server migrate` under its own identity with the owner's
+   connection string as a file (`DATABASE_URL_FILE`); then the Deployment,
+   which starts one new pod and stops the old one once the new one is
+   ready. If the Job fails, the Deployment is not touched and the running
+   pod keeps serving; ArgoCD retries the sync up to five times.
+4. Production has no Image Updater. `bif promote gray` gives `gray-prod` the
+   image staging runs, and ArgoCD does the same in `gray-prod`.
+
+### Previews
+
+bifrost's `bif preview up <branch>` runs the manual `gray-preview-build`
+trigger on `cloudbuild-preview.yaml`, which tags the image
+`preview-<short SHA>` (never taken by the Image Updater) and reads the
+mainline layer cache without writing it. It then renders `k8s/base` alone
+with an overlay of its own: a `preview-<tag>` namespace, its image, the
+environment from `k8s/staging/configmap-env.yaml` with `APP_BASE_URL` set
+to the preview's address, a copy of staging's synced Secret pointing at a
+Neon branch of its own, and a `migrate` initContainer that connects as the
+owner. So the base must keep to
+what that renderer needs: a Deployment and a container both named `gray`,
+running the fleet's `gray` image; exactly one volume, `secrets-store`,
+mounted once; no `env:` on the container, only `envFrom`; exactly one
+ConfigMap; nothing about migrations and no service account; and only
+plain relative references inside `k8s/base`.
+
+### Configuration
+
+| Variables | Where they are set |
+|---|---|
+| `PORT` | `gray-config` (`k8s/base/configmap.yaml`) |
+| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
+| `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
+| `DATABASE_URL_FILE` | the `gray-migrate` Job only, naming the file its own class mounts |
+
+`SHUTDOWN_DELAY`, `LOG_LEVEL`, `HOST`, `WEB_DIST` and `SENTRY_DSN` are not
+set, so they keep their defaults. The pod's 40-second grace period is
+sized for `SHUTDOWN_DELAY`'s default of 5 seconds plus the 20-second
+drain. No ConfigMap may hold a secret or `DATABASE_URL_FILE`.
+
+### Checking the deployment's files
+
+```sh
+cd api && GRAY_REQUIRE_KUSTOMIZE=1 go test -count=1 ./internal/deploytest/
+make smoke-image                          # from the root; needs docker, curl and openssl
+make smoke-image PLATFORM=linux/amd64     # the cluster's architecture, emulated on an arm64 machine
+```
+
+The manifest tests render every overlay, the base on its own and the base
+as bifrost renders a preview, and check what a careless edit would break:
+the preview constraints above, the sync waves, that the owner's connection
+string reaches only the Job and only as a file, that each environment
+names only its own secrets, and that each environment's and a preview's
+configuration loads through `internal/config`.
+
+### Rolling back
+
+Rollback is forward-only past a migration: the server refuses to start
+unless the database is at exactly its own migration, so once the migrate
+Job has applied a release's migration, no earlier image can run. A release
+with no migration rolls back normally; for one with a migration, fix
+forward. The runbook's "Rolling back" says how.
+
+### Known limits
+
+- One replica: sign-in's refresh handling needs a shared store before a
+  second.
+- No rollback past a migration.
+- The edge's rate limit on sign-in is per address, so a flood from many
+  addresses can still make sign-ins fail while it lasts.
+- A preview's application can read the owner credential for its own
+  database branch.
+- Staging and previews show identity's consent screen.
+- The migrate command gives up after ten minutes, and a second migration
+  starting while one runs waits only fifteen seconds for its lock;
+  revisit both before a migration that rewrites a large table.
+- Neon's free tier suspends an idle database, so the first request after a
+  pause is slow.
 
 ## Applying migrations
 

@@ -11,7 +11,7 @@ requests these steps merge:
 | I1: 2nd-gen repository, regional triggers, DNS token and solver | infra | 3 |
 | G1: image, manifests, CI | gray | 7 |
 | G2: the seed image | gray | 8 |
-| B1: regional Cloud Build triggers in bifrost, and the registry entry | bifrost | 11 |
+| B1: the registry entry (bifrost already reads regional triggers, since bifrost #97) | bifrost | 11 |
 | I2: uptime check, tunnel record | infra | 13 |
 
 Each step says what to run, what success looks like, and what to do if it
@@ -574,10 +574,15 @@ that creates it (4b, 4e, 4f or 5b).
 
 ## 7. Gray, the first merge
 
-1. On PR G1's branch, set `CLI_CLIENT_ID` in `k8s/prod/configmap-env.yaml`
-   to the **Gray CLI** id and in `k8s/staging/configmap-env.yaml` to the
-   **Gray CLI (staging)** id (step 5c). Commit and push, or give both ids
-   to the implementing agent.
+1. PR G1 already carries both command-line client ids from step 5c, and
+   your identity user id. Check them before merging:
+
+   ```sh
+   grep -H -E 'CLI_CLIENT_ID|ALLOWED_USER_IDS' k8s/prod/configmap-env.yaml k8s/staging/configmap-env.yaml
+   ```
+
+   `k8s/prod/configmap-env.yaml` must name the **Gray CLI** client and
+   `k8s/staging/configmap-env.yaml` the **Gray CLI (staging)** client.
 2. When `Go`, `Go (musl)`, `Secrets` and `Image` pass, mark the pull request
    ready and merge it. Merging starts `gray-build`.
 3. Gray's builds run in `us-central1`; without `--region` the list shows only
@@ -599,27 +604,36 @@ bifrost shows no build badge for Gray until PR B1 is deployed (step 11).
 shows why. Fix it in a new pull request; the first successful build is then
 `<first-sha>`. If no build started, check the trigger (step 3) and that the
 connection's GitHub App installation can see `gray` (step 2). If the build
-ran but no tag carries its SHA, `SHORT_SHA` was empty (it builds a tag from
-it): report it, because the 2nd-gen trigger then needs its tag from another
-substitution.
+failed at once with `SHORT_SHA is '', not a short commit SHA`, the 2nd-gen
+trigger did not set `SHORT_SHA`: the build refuses to push an image without
+its commit's tag. Report it, because the build files then need the tag from
+another substitution.
 
 ## 8. Gray, the second merge: the seed image
 
 Without a real image named in the Applications, the first sync's Job could
 not pull its image and nothing would start. Give `<first-sha>` to the
-implementing agent (plan Task 8, PR G2), or edit it yourself: in
-`k8s/argocd/applications.yaml`, in **both** Applications, under
-`spec.source`:
+implementing agent (plan Task 8, PR G2), or make the change yourself on a
+branch, as one commit with both parts:
 
-```yaml
-    kustomize:
-      images:
-        - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
-```
+1. In `k8s/argocd/applications.yaml`, in **both** Applications, replace the
+   two comment lines under `spec.source` that say the seed is added by the
+   second merge with:
 
-**Success:** CI passes (`TestApplicationsSeedImage` checks the entry) and
-PR G2 merges. It builds a second image, which staging will move to after
-step 9; that is expected.
+   ```yaml
+       kustomize:
+         images:
+           - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
+   ```
+
+2. In `api/internal/deploytest/argocd_test.go`, change `const seeded = false`
+   to `const seeded = true`. While it is false, the test refuses any seed;
+   once it is true, it requires one in each Application.
+
+**Success:** CI passes: `TestApplicationsSeedImage` requires exactly one
+seed in each Application, a bare short SHA, the same in both. PR G2 merges.
+It builds a second image, which staging will move to after step 9; that is
+expected.
 
 ## 9. ArgoCD: apply the Applications
 
@@ -639,9 +653,9 @@ for `gray-prod` and `gray-staging`:
 
 ```sh
 kubectl -n gray-prod get job gray-migrate                # COMPLETIONS 1/1
-kubectl -n gray-prod logs job/gray-migrate               # msg="database is up to date"
+kubectl -n gray-prod logs job/gray-migrate               # msg="database is up to date" version=… build=<first-sha>
 kubectl -n gray-prod rollout status deploy/gray          # successfully rolled out
-kubectl -n gray-prod logs deploy/gray | grep -E '"msg":"(starting|listening)"'
+kubectl -n gray-prod logs deploy/gray | grep -E '"msg":"(starting|listening)"'   # "build":"<first-sha>" on starting
 kubectl -n gray-prod port-forward svc/gray 8080:80 &
 sleep 2; curl -s localhost:8080/api/health; kill %1      # {"status":"ok"}
 ```
@@ -653,7 +667,7 @@ Shortly after, staging's Image Updater moves it to PR G2's build:
 
 | What you see | Cause and fix |
 |---|---|
-| Deployment pod `ImagePullBackOff` on `override-required` | No seed image: step 8 |
+| The `gray-migrate` Job's pod `ImagePullBackOff` on `override-required`, and no Deployment | No seed image: step 8. The Job never starts, so nothing else changes; its deadline ends it after 25 minutes |
 | Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, sync from ArgoCD's UI to retry at once |
 | Job `Failed` | `kubectl logs job/gray-migrate`; for "dirty", see "When a migration fails" in `README.md`. The Deployment was not changed |
 | Pod `CreateContainerConfigError: secret "gray-prod-secrets" not found` | Normal for a few seconds: the CSI driver creates the Secret when the pod's volume mounts. If it lasts, `kubectl describe pod` shows the mount failure |
@@ -718,13 +732,10 @@ redirects; these requests call nothing.
 
 ## 11. Bifrost: regional triggers and the registry entry
 
-PR B1 does two things: it teaches bifrost to find, run and read Cloud Build
-triggers and builds outside the `global` location (Gray's are in
-`us-central1`), and it adds Gray to the registry. Without the first, Gray's
-previews cannot build, and Gray has no build badge, pipeline link or
-`bif status` build line. The other services' triggers are global, and bifrost
-calls them exactly as before. Under the fallback (step 2), PR B1 holds only the
-registry entry.
+PR B1 adds Gray to bifrost's registry. bifrost already finds, runs and reads
+Cloud Build triggers and builds outside the `global` location, which Gray's
+`us-central1` triggers need: that change (bifrost #97) is merged and
+promoted.
 
 1. **Verify the parent branch by endpoint, not by name.**
 
@@ -775,9 +786,11 @@ gcloud builds list --region=us-central1 --project=ethans-services \
 the branch bifrost passes: report it, since previews would then show `main`.
 
 **If it fails:** `bif` says `gray` is unknown: rebuild it (4). A preview
-fails with "no preview build trigger configured for gray": the deployed
-bifrost predates PR B1, or `gray-preview-build` is not in `us-central1`
-(step 3). It fails starting or reading Gray's build: `gcloud builds list
+fails with "no preview build trigger configured for gray": the running
+bifrost did not find `gray-preview-build` when it started, since it lists
+triggers once, at start-up. Either the trigger is not in `us-central1`
+(step 3), or listing that location failed then, which bifrost's log says;
+restart bifrost once that is fixed. It fails starting or reading Gray's build: `gcloud builds list
 --region=us-central1 --project=ethans-services --filter='substitutions.TRIGGER_NAME="gray-preview-build"' --limit=3`
 shows whether Cloud Build ran it and on which branch; a permission error
 names what bifrost's account lacks, which infra does not yet grant (the plan,
