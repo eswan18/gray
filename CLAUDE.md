@@ -359,6 +359,13 @@ who can reach what.
   entry for `gray`, under `env`. Every key a manifest sets must be one
   `config.Load` reads; `TestEnvironmentVariablesAreOnesTheServerReads`
   fails otherwise.
+- Every probe, and every uptime or other periodic check, asks
+  `GET /api/live`, never `GET /api/health`: `/api/health` pings the
+  database, and a call every few seconds or every minute keeps Neon's
+  compute from ever suspending, which on the free tier exhausts the month's
+  compute and then suspends production. `TestBaseProbes` refuses
+  `/api/health` anywhere under `k8s/`. Nothing the server does on its own,
+  on a timer or at idle, may touch the database either.
 - The image runs as user 1001 with a read-only root file system, so the
   server must never write to disk.
 - Every image the build or CI pulls is pinned by digest, with its tag and
