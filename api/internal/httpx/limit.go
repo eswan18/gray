@@ -119,25 +119,41 @@ func (l *RequestLimiter) acquire(ctx context.Context, key string) (release func(
 		l.mu.Unlock()
 	}
 
+	// A free slot is taken at once, before the wait is looked at: when a
+	// slot and the timer are both ready, select picks either, so a request
+	// delayed past its wait before it got here, as on a starved CPU, would
+	// otherwise be refused a slot nobody holds.
+	if err := ctx.Err(); err != nil {
+		leave()
+		return nil, err
+	}
 	select {
 	case u.slots <- struct{}{}:
-	case <-timer.C:
-		leave()
-		return nil, errNoSlot
-	case <-ctx.Done():
-		leave()
-		return nil, ctx.Err()
+	default:
+		select {
+		case u.slots <- struct{}{}:
+		case <-timer.C:
+			leave()
+			return nil, errNoSlot
+		case <-ctx.Done():
+			leave()
+			return nil, ctx.Err()
+		}
 	}
 	select {
 	case l.total <- struct{}{}:
-	case <-timer.C:
-		<-u.slots
-		leave()
-		return nil, errNoSlot
-	case <-ctx.Done():
-		<-u.slots
-		leave()
-		return nil, ctx.Err()
+	default:
+		select {
+		case l.total <- struct{}{}:
+		case <-timer.C:
+			<-u.slots
+			leave()
+			return nil, errNoSlot
+		case <-ctx.Done():
+			<-u.slots
+			leave()
+			return nil, ctx.Err()
+		}
 	}
 	var once sync.Once
 	return func() {

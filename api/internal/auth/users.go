@@ -177,8 +177,19 @@ func (l *lookups) leave(sub uuid.UUID) {
 }
 
 // turn waits at most wait for one of the turns, and returns the function
-// that gives it back.
+// that gives it back. A free turn is taken at once, before the wait is
+// looked at: when a turn and the timer are both ready, select picks either,
+// so a lookup delayed past its wait before it got here would otherwise be
+// refused a turn nobody holds.
 func (l *lookups) turn(ctx context.Context, wait time.Duration) (release func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("auth: waiting for a lookup's turn: %w", err)
+	}
+	select {
+	case l.turns <- struct{}{}:
+		return func() { <-l.turns }, nil
+	default:
+	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {

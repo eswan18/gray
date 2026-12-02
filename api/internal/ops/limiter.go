@@ -85,26 +85,41 @@ func (l *filterLimiter) acquire(ctx context.Context, user uuid.UUID) (release fu
 	}
 
 	// The user's own slot first, so that one user's waiting requests do not
-	// hold slots of the total while they wait.
+	// hold slots of the total while they wait. A free slot is taken at once,
+	// before the wait is looked at: when a slot and the timer are both
+	// ready, select picks either, so a request delayed past its wait before
+	// it got here would otherwise be refused a slot nobody holds.
+	if err := ctx.Err(); err != nil {
+		leave()
+		return nil, err
+	}
 	select {
 	case u.slots <- struct{}{}:
-	case <-timer.C:
-		leave()
-		return nil, errFilterBusy
-	case <-ctx.Done():
-		leave()
-		return nil, ctx.Err()
+	default:
+		select {
+		case u.slots <- struct{}{}:
+		case <-timer.C:
+			leave()
+			return nil, errFilterBusy
+		case <-ctx.Done():
+			leave()
+			return nil, ctx.Err()
+		}
 	}
 	select {
 	case l.total <- struct{}{}:
-	case <-timer.C:
-		<-u.slots
-		leave()
-		return nil, errFilterBusy
-	case <-ctx.Done():
-		<-u.slots
-		leave()
-		return nil, ctx.Err()
+	default:
+		select {
+		case l.total <- struct{}{}:
+		case <-timer.C:
+			<-u.slots
+			leave()
+			return nil, errFilterBusy
+		case <-ctx.Done():
+			<-u.slots
+			leave()
+			return nil, ctx.Err()
+		}
 	}
 	var once sync.Once
 	return func() {

@@ -281,6 +281,24 @@ func TestRequestLimiterWaiterThatGoesAway(t *testing.T) {
 	assert.Zero(t, l.Users(), "a user's slots go once nobody holds or waits for one")
 }
 
+// A free slot is taken even when the wait has run out too, as it has for a
+// request a starved CPU delayed past its wait before it reached the
+// limiter: with no wait at all, every request to an idle limiter is served.
+// (select picks at random among ready cases; without taking a free slot
+// first, three in four of these were refused.)
+func TestRequestLimiterTakesAFreeSlotWhateverTheWait(t *testing.T) {
+	l := httpx.NewRequestLimiter(1, 1, 0)
+	h := l.Limit(keyOf)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for i := range 200 {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, requestFor(context.Background(), "alice"))
+		require.Equal(t, http.StatusNoContent, rec.Code, "request %d", i)
+	}
+	assert.Zero(t, l.InUse())
+}
+
 // A request with no key is the server's bug, since the limiter stands
 // behind sign-in: it is refused with 500 and never runs.
 func TestRequestLimiterRefusesARequestWithoutAKey(t *testing.T) {

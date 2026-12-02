@@ -92,6 +92,22 @@ func TestLimiterFourInAll(t *testing.T) {
 	assert.Zero(t, len(l.total))
 }
 
+// A free slot is taken even when the wait has run out too, as it has for a
+// list a starved CPU delayed past its wait before it reached the limiter:
+// with no wait at all, every turn of an idle limiter is given. (select picks
+// at random among ready cases; without taking a free slot first, three in
+// four of these were refused.)
+func TestLimiterTakesAFreeSlotWhateverTheWait(t *testing.T) {
+	l := newFilterLimiter(1, 1, 0)
+	for i := range 200 {
+		release, err := l.acquire(context.Background(), uuid.New())
+		require.NoError(t, err, "turn %d", i)
+		release()
+	}
+	assert.Empty(t, l.users)
+	assert.Zero(t, len(l.total))
+}
+
 func TestLimiterStopsWaitingWhenTheRequestEnds(t *testing.T) {
 	l := newFilterLimiter(1, 1, time.Minute)
 	a := uuid.New()

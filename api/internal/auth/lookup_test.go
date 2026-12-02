@@ -186,3 +186,18 @@ func TestACancelledFirstRequestDoesNotFailTheOthers(t *testing.T) {
 	assert.Equal(t, u.id, r2.caller.UserID)
 	assert.Equal(t, int32(1), s.calls.Load())
 }
+
+// A free turn is taken even when the wait has run out too, as it has for a
+// lookup a starved CPU delayed past its wait before it asked: with no wait
+// at all, every turn of idle lookups is given. (select picks at random
+// among ready cases; without taking a free turn first, half of these were
+// refused.)
+func TestALookupTakesAFreeTurnWhateverTheWait(t *testing.T) {
+	l := newLookups()
+	for i := range 200 {
+		release, err := l.turn(context.Background(), 0)
+		require.NoError(t, err, "turn %d", i)
+		release()
+	}
+	assert.Empty(t, l.turns)
+}
