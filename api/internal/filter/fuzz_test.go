@@ -1001,7 +1001,7 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`(SELECT 1) = 1`,
 		`title = $1`,
 		`created_at AT TIME ZONE 'UTC' > now()`,
-		// The cost rules of fix round 1.
+		// The bounds on each function's arguments.
 		`to_char(created_at, description) = ''`,
 		`to_char(created_at, '` + strings.Repeat("Y", 65) + `') = ''`,
 		`btrim(description, title) = ''`,
@@ -1045,7 +1045,8 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`(priority BETWEEN 1 AND 2) BETWEEN false AND true`,
 		`description || description || description || description || description = ''`,
 		strings.Repeat(`title = 'x' OR `, 8) + `title = 'x'`,
-		// The cost rules of fix round 2.
+		// IN and CASE that copy an operand, arrays where scalars belong,
+		// numbers with exponents, and casts of text to numeric.
 		filtertest.NestedArrayIn(`priority = 1`, 1, 4),
 		filtertest.NestedArrayIn(`priority = 1`, 12, 4),
 		filtertest.NestedSimpleCase(3, 8) + ` = 1`,

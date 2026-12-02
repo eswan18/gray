@@ -33,10 +33,13 @@ package filter
 // allocates only when the row is done. So Parse bounds, from the tree
 // alone, the bytes every expression can produce and the work of evaluating
 // a row's whole expression, and refuses a filter whose work is over
-// MaxRowWork (see "The cost model" below). The bound rests on the server's limits on what a
-// task holds, which nothing in the database enforces: a title of at most
-// 500 characters, a description of at most 20,000, project and label names
-// of at most 100, and at most 50 labels on a task.
+// MaxRowWork (see "The cost model" below). The bound rests on the limits on
+// what a task holds, which the server enforces and the database enforces
+// too (migration 0008's CHECK constraints and label-count trigger): a
+// title of at most 500 characters, a description of at most 20,000,
+// project and label names of at most 100, and at most 50 live labels on a
+// task. TestFieldLimitsAgree (internal/dbtest) fails if the database's
+// limits, the server's and the sizes below disagree.
 //
 // Names are as the parser gives them, which is not always as the user
 // writes them: the parser folds unquoted names to lower case, spells

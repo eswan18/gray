@@ -197,10 +197,12 @@ section 7 of the server design.
   `VALIDATION_ERROR` (400, or 405 with `Allow`), `UNAUTHORIZED` (401, or
   403 with a caller), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429),
   `TIMEOUT` (503), `DATABASE_ERROR` (500) and `UNKNOWN_ERROR` (500). `BUSY`
-  and `TIMEOUT` carry `Retry-After: 1`: try once more in a moment. `BUSY`
-  means the caller already has 4 requests, or 4 request bodies, in flight,
-  too many sign-ins are being looked up at once, or a task list found no
-  turn for its filter; `TIMEOUT` that the request, or one of its
+  and `TIMEOUT` carry `Retry-After: 1`: a client, the CLI included, should
+  treat both as retryable and send the request again after that second.
+  `BUSY` means the caller already has 4 requests, or 4 request bodies, in
+  flight (each user may have 4 at once), too many sign-ins are being
+  looked up at once, or a task list found no turn for its filter (one
+  filter at a time per user); `TIMEOUT` that the request, or one of its
   statements, ran out of time. A row the caller may not see is 404,
   exactly as if it did not exist.
 - **Strict input.** A body is one JSON object of at most 1 MiB; a member the
@@ -221,6 +223,11 @@ section 7 of the server design.
 - **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over
   `api.tasks`, which the server checks against an allowlist and a cost
   model, rebuilds, and runs as a role that can read only the caller's tasks.
+  A filter compares text in byte order, which is Unicode code point order,
+  whatever the language: `'B' < 'a'`, and `'Z' < 'a' < 'é'`. Regular
+  expressions (`~`, `SIMILAR TO`, the `regexp_` functions) are not
+  supported; use `LIKE` or `ILIKE`. A filter that runs out of its time is
+  a `VALIDATION_ERROR` saying it took too long.
 
 ## Generated TypeScript types
 

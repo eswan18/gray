@@ -107,6 +107,24 @@ and, from the repository root, `make types-check`.
   a move first retires (soft-deletes) every live `task_labels` row of the
   task, links to deleted labels included, and then changes `project_id`;
   deleting a label retires its live links too.
+- A task has at most 50 live `task_labels` rows: the
+  `check_task_label_count` trigger (migration 0008) counts the task's
+  live links whenever a row becomes one, raising 23514 as
+  `task_labels_max_per_task`. It first locks the task's row `FOR NO KEY
+  UPDATE`, so two writers adding links at once wait for each other, and
+  the second's count, a new statement, sees the first's links. That is
+  sound at `READ COMMITTED`, the level of every server transaction; at
+  `REPEATABLE READ` the count reads the transaction's snapshot and can
+  miss a link committed after it. Keep every transaction that writes
+  `task_labels` at `READ COMMITTED`. Like every trigger function in `gray`
+  it holds no `EXECUTE` grant, since Postgres does not check that
+  privilege when a trigger fires (`TestFunctionGrants`).
+- Short ids and task references read `gray.tasks` one of the caller's
+  projects at a time, through the index on `(project_id, id)` (migration
+  0009), so their cost depends on the caller's own tasks, never on other
+  users'. Keep the row comparisons with the project that only that index
+  can serve (`internal/store/tasks.go`): written as a bound on `id`
+  alone, Postgres may walk the primary key through other users' tasks.
 - Saved filters live in `gray.filters` and belong to one user, not to a
   project, so its policies compare `user_id` with `gray.current_user_id()`
   where the other tables test project membership.
@@ -255,8 +273,14 @@ and, from the repository root, `make types-check`.
   500 characters after trimming; a description and a comment's body at
   most 20,000; project, label and filter names 1 to 100 after trimming; at
   most 50 labels on a task (`ops.MaxLabelsPerTask`). The database enforces
-  none of these lengths, so never raise one without re-deriving the
-  filter's bounds (the header of `internal/filter/allowlist.go`).
+  the maxima a filter can reach too (migration 0008): the title, the
+  description, project and label names, and the 50 live labels. The
+  server's rules beyond them (not blank after trimming, no NUL, a
+  comment's and a filter's lengths) are Go's alone. `TestFieldLimitsAgree`
+  (`internal/dbtest`) fails when the database's limits, the Go limits and
+  the cost model's sizes disagree; never raise one without re-deriving the
+  filter's bounds (the header of `internal/filter/allowlist.go`) and
+  adding a migration.
 - Filter limits: input at most 2,000 bytes; tree depth at most 50 and at
   most 500 nodes; work per row at most `filter.MaxRowWork`; a 2-second
   statement timeout; at most 50,000 matching ids; one filter at a time per

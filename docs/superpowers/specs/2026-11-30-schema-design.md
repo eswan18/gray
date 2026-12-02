@@ -324,8 +324,10 @@ name are at most 100 characters, and a task has at most 50 live
 one, raising 23514 as `task_labels_max_per_task`. It locks the task's row
 `FOR NO KEY UPDATE` before counting, so two writers adding links at once
 wait for each other; that makes the count exact at `READ COMMITTED`, the
-level of every server transaction, and only there (at `REPEATABLE READ` it
-would read an older snapshot). It runs as the writer, not `SECURITY
+level of every server transaction, where the second writer's count is a
+new statement that sees the first's links. At `REPEATABLE READ` it would
+read the transaction's snapshot and could miss them, so the lock is safe
+at `READ COMMITTED` only. It runs as the writer, not `SECURITY
 DEFINER`, and, like every trigger function, holds no `EXECUTE` grant:
 Postgres does not check that privilege when a trigger fires.
 

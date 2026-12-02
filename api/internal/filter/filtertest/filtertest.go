@@ -29,7 +29,8 @@ var Accepted = []string{
 	`labels[1] = 'x'`,
 	`(due_date - CURRENT_DATE) < 3`,
 	`completed_at::date = CURRENT_DATE`,
-	// Ordinary filters that the cost rules of fix round 1 must keep.
+	// Ordinary filters that the bound on every function's and operator's
+	// cost must keep.
 	`labels && '{a,b}'::text[]`,
 	`title ILIKE '%tax%'`,
 	`description ILIKE '%invoice%'`,
@@ -188,7 +189,7 @@ var Accepted = []string{
 	`array_length(labels, 1) = cardinality(labels)`,
 	`array_position(labels, 'a') = 1`,
 
-	// Fix round 2: ordinary filters the new rules must keep.
+	// Ordinary filters that the rules on IN, numbers and arrays must keep.
 	`priority IN (1,2,3)`,
 	`project IN ('a','b')`,
 	`priority NOT IN (1, 2)`,
@@ -208,7 +209,7 @@ var Accepted = []string{
 	`labels = ARRAY['a'] OR labels <> '{}'`,
 	`NULLIF(title, '') || 'x' = 'yx'`,
 
-	// Fix round 3: ordinary filters within the work budget, the largest
+	// Ordinary filters within the cost model's work budget, the largest
 	// (four case-mapped descriptions matched) at 3.84 of its 4 MB.
 	`lower(description) LIKE '%x%'`,
 	`lower(description) LIKE '%x%' OR lower(description) LIKE '%y%' OR lower(description) LIKE '%z%' OR lower(description) LIKE '%w%'`,
@@ -279,9 +280,9 @@ var Rejected = []Rejection{
 	{strings.Repeat("(", 60) + strings.Repeat("NOT ", 51) + "true" + strings.Repeat(")", 60), filter.KindTooLarge, `the filter is nested more than 50 levels deep`},
 	{`due_date <`, filter.KindSyntax, `syntax error at end of input`},
 
-	// Fix round 1. The review's attacks: functions whose cost was not
-	// linear in a bounded input, with no point at which the statement
-	// timeout could stop them.
+	// The review's attacks: functions whose cost was not linear in a
+	// bounded input, with no point at which the statement timeout could
+	// stop them.
 	{`to_char(created_at, to_char(created_at, to_char(created_at, description))) = ''`, notAllowed, `in to_char, the format must be a string constant of at most 64 bytes`},
 	{`btrim(description, left(description, 10000)) = ''`, notAllowed, `in btrim, the characters to trim must be a string constant of at most 16 bytes`},
 	{`(description::text[] || description::text[]) && (upper(description)::text[])`, notAllowed, `each side of && must be labels or a constant array`},
@@ -390,7 +391,7 @@ var Rejected = []Rejection{
 	{`(priority BETWEEN 1 AND 2) BETWEEN false AND true`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN in a filter`},
 	{`(lower(CASE WHEN priority NOT BETWEEN 1 AND 2 THEN 'a' END) BETWEEN 'a' AND 'b')`, notAllowed, `the left side of BETWEEN cannot contain another BETWEEN`},
 
-	// Fix round 2. IN with arrays, which Postgres cannot turn into one
+	// IN with arrays, which Postgres cannot turn into one
 	// = ANY, so it copies the left operand once per item.
 	{NestedArrayIn(`priority = 1`, 1, 4), notAllowed, `the left side of IN (...) cannot be an array in a filter`},
 	{NestedArrayIn(`priority = 1`, 12, 4), notAllowed, `the left side of IN (...) cannot be an array in a filter`},
@@ -443,7 +444,7 @@ var Rejected = []Rejection{
 	{`labels = ANY(labels)`, notAllowed, `with ANY or ALL, the left side cannot be an array in a filter`},
 	{strings.Repeat(`'a' = ANY(labels) OR `, filter.MaxLabelsRefs) + `'a' = ANY(labels)`, filter.KindTooLarge, `a filter may refer to labels at most 8 times`},
 
-	// Fix round 3. The review's attack: a costly left side of IN with
+	// The review's attack: a costly left side of IN with
 	// interval items, which have no common type with a time, so Postgres
 	// copies the left side once per item.
 	{ReviewAttack("LIKE", "IN", "'1h'::interval"), notAllowed, `the items of IN (...) cannot be intervals in a filter`},
@@ -652,7 +653,7 @@ var Rejected = []Rejection{
 	{`true) ORDER BY (1`, filter.KindSyntax, `expected one expression`},
 	{"true\x00", filter.KindSyntax, `NUL`},
 
-	// Fix round 4: no regular expression in any form, however written.
+	// No regular expression in any form, however written.
 	{`coalesce(description, '') ~* 'tax'`, notAllowed, regex},
 	{`title ~ '^a'`, notAllowed, regex},
 	{`title ~* '^b'`, notAllowed, regex},
@@ -672,7 +673,7 @@ var Rejected = []Rejection{
 	{`regexp_count(title, 'a') > 0`, notAllowed, regex},
 	{`textregexeq(title, 'a')`, notAllowed, regex},
 	{`similar_to_escape('a') = ''`, notAllowed, regex},
-	// Fix round 4: the plan, with each computed column at its weight in the
+	// The plan, with each computed column at its weight in the
 	// view, and the labels' subqueries, counted as Postgres copies them.
 	{`GREATEST(` + strings.Repeat(`is_overdue, `, 149) + `is_overdue) IN (1, 2, 3, 4, 5)`, filter.KindTooLarge,
 		`the filter is too complex for the database to plan`},

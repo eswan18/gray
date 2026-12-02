@@ -627,9 +627,12 @@ deleted (400).
   filter's cost bounds rest on (section 9.2): a title is 1 to 500
   characters after trimming; a description and a comment's body at most
   20,000; a project, label or saved filter's name 1 to 100 after trimming;
-  a task has at most 50 labels. None may contain NUL. The database enforces
-  none of these lengths, so data written by other means would void the
-  filter's bounds.
+  a task has at most 50 labels. None may contain NUL. The database
+  enforces the maxima a filter can reach too (section 10, items 14 and
+  15): a title's 500, a description's 20,000, a project's and a label's
+  100, and 50 live labels a task, so data written by other means cannot
+  void the filter's bounds. The rest (not blank, no NUL, a comment's and a
+  saved filter's lengths) is the server's alone.
 - **Listing.** `GET /tasks` takes `where` (a filter expression), or
   `filter_id` (a saved filter), plus optional `project_id`. With neither,
   the filter is the built-in default `is_ready AND completed_at IS NULL`.
@@ -988,9 +991,13 @@ plan nodes the view expands one reference to it into (`is_overdue` 59,
 migrated view): about 7 ms to plan and start on the reference machine,
 work Postgres does before it reads the first row.
 
-**What the bounds rest on.** The model's sizes are the server's field
-limits, and nothing in the database enforces those lengths: data written
-by other means would void the bound. Any function or operator added to the
+**What the bounds rest on.** The model's sizes are the field limits of
+section 7.3, which the server enforces on every write and the database
+enforces too (migration 0008: length `CHECK`s on the title, the
+description and project and label names, and a trigger for 50 live labels
+a task), so data written by other means cannot void the bound;
+`TestFieldLimitsAgree` fails if the database's limits, the server's and
+the model's sizes disagree. Any function or operator added to the
 allowlist must be free of side effects, have a measured cost factor and a
 bound on its result's size, and take as a bounded constant any argument
 that would make it costly.
@@ -999,21 +1006,44 @@ The SQL that runs is **rebuilt from the validated tree**, never the user's
 text. The rebuilt SQL must parse back to the same tree, and is refused if
 it is longer than 2,000 bytes.
 
-**Known limitation: other users' rows.** Postgres may evaluate cheap,
-leakproof parts of a filter, such as comparisons, in the scan of
-`gray.tasks` before the row-level security check, and so over other users'
-rows. Nothing is returned or leaked that way, but a filter's time then
-grows with the whole table rather than with the user's own tasks, which is
-a cost that scales with every user's data and a timing signal. The fix,
-which must come before the app is shared beyond its owner, is to drive the
-policy or the view from the user's project memberships, so that no plan
-scans every user's tasks: a schema change, in a new migration.
+**Known limitation: other users' rows.** Three costs that the app's
+owner alone can live with, but other users could not:
 
-The same whole-table cost applied to resolving a task reference, which
-every task route does (section 7.2): matching a short id's prefix scanned
-`gray.tasks` before the row-level security check, so every task route's
-time grew with every user's tasks. *(In progress:)* fixed by resolving
-short ids through the primary-key index.
+- **The plan may scan every user's tasks.** The row-security policies
+  decide a task's visibility by calling `gray.is_project_member`, whose
+  selectivity the planner cannot estimate, so once the tables have
+  statistics the plan of a list's filter step (section 9.3) may read all
+  of `gray.tasks` and apply the policy to each row.
+- **A filter's cheap parts may run over other users' rows.** Postgres may
+  evaluate cheap, leakproof parts of the filter, such as comparisons, in
+  that scan before the policy. Nothing is returned that way, but the
+  filter's time then depends on other users' data, not only the caller's:
+  a cost that scales with everyone's tasks, and a timing signal.
+- **Label filters are slow.** A filter costs about 0.4 ms per task for
+  each reference to `labels`.
+
+All three are to be fixed together, before the app is shared with other
+users, by a redesign of the policies and the view that drives them from
+the caller's project memberships, so that no plan reads another user's
+tasks: a schema change, in a new migration. Meanwhile the bounds above
+hold for each row the filter is evaluated on, and the statement timeout
+bounds the whole. The view's own sort of a task's labels, by name, runs
+under the database's collation, not `COLLATE "C"`; the `collation:` rule
+(section 5.3) keeps that collation one whose comparisons are bounded.
+
+Short ids and task references no longer share the whole-table cost
+(migration 0009). A task's short id comes from its nearest neighbours in
+id order among the tasks the caller can see, deleted ones included, and a
+reference matches a range of ids among the same tasks. Both read
+`gray.tasks` one of the caller's projects at a time, through the index on
+`(project_id, id)`, with bounds written as row comparisons with the
+project, which only that index can serve: one index descent per project
+for each neighbour, and one range per project for a reference. So the
+rows they read, and the short ids they give, depend on the caller's tasks
+alone and never on another user's, and their cost grows with the number
+of the caller's projects. Before, matching a prefix along the primary key
+read other users' tasks too, so every task route's time grew with every
+user's tasks.
 
 ### 9.3 Execution
 
@@ -1160,9 +1190,11 @@ item 17 is `0010_user_username`.
     the trigger `check_task_label_count` on `task_labels`, raising 23514
     as `task_labels_max_per_task` when a row becomes a live link of a task
     that has 50. It first locks the task's row `FOR NO KEY UPDATE`, so two
-    writers adding links at once count each other's; that is exact at
-    `READ COMMITTED`, the level of every server transaction, and only
-    there (at `REPEATABLE READ` the count reads an older snapshot). It
+    writers adding links at once count each other's. The lock is safe at
+    `READ COMMITTED` only, the level of every server transaction: there
+    the second writer's count is a new statement that sees the first's
+    links, where at `REPEATABLE READ` it reads the transaction's snapshot
+    and could miss them. It
     runs as the writer, under row-level security, and is not `SECURITY
     DEFINER`; like the other trigger functions it holds no `EXECUTE`
     grant, which Postgres does not check when a trigger fires.
@@ -1289,14 +1321,17 @@ why, so that the deviations can be reviewed in one place.
   seconds before its first row;
   ordering text under ICU cost up to five times what was charged; and each
   computed column of the view expands into many plan nodes.
-- **2026-12-01, filters: a known limitation (9.2).** Cheap parts of a filter
-  can be evaluated over other users' rows before the row-security check,
-  so a filter's time grows with the whole table. To be fixed by driving
-  the policy from the user's memberships before the app is shared; the
-  owner's decision is pending. The same whole-table cost applied to
-  resolving a short task reference on every task route, not only to
-  filters; *(in progress)* fixed by resolving short ids through the
-  primary-key index.
+- **2026-12-01, filters: a known limitation (9.2).** Once the tables have
+  statistics, a list's filter step may scan every user's tasks, cheap
+  parts of a filter can then be evaluated over other users' rows before
+  the row-security check, so a filter's time grows with the whole table,
+  and a label filter costs about 0.4 ms per task per reference to
+  `labels`. All three are to be fixed together by a redesign of the
+  policies and the view, driven from the caller's memberships, before the
+  app is shared with other users. The same whole-table cost applied to
+  resolving a short task reference on every task route; that is fixed
+  (migration 0009): short ids and references read the caller's tasks one
+  project at a time through the index on `(project_id, id)`.
 - **2026-12-01, filters: errors (9.4).** The design returned Postgres's own
   message for data errors. Now no Postgres message is ever relayed: the
   user gets a fixed message chosen by SQLSTATE, and only class 22, class
@@ -1313,7 +1348,9 @@ why, so that the deviations can be reviewed in one place.
 - **2026-12-01, field limits stated (7.3).** Title 500 characters,
   description and comment 20,000, names 100, at most 50 labels a task,
   repeating tasks due no more than 50 years ago. Why: the filter's bounds
-  rest on them, and the database enforces none of the lengths.
+  rest on them. The database enforced none of the lengths at first;
+  migration 0008 added the ones a filter can reach (section 10, items 14
+  and 15).
 - **2026-12-01, strict requests (7.1).** Unknown JSON members are refused,
   where the design ignored them; unknown and repeated query parameters are
   refused. Why: a client should never believe it set something the server
