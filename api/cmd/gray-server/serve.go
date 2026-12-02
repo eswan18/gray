@@ -1,0 +1,288 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/eswan18/gray/api/internal/api"
+	"github.com/eswan18/gray/api/internal/auth"
+	"github.com/eswan18/gray/api/internal/config"
+	"github.com/eswan18/gray/api/internal/db"
+	"github.com/eswan18/gray/api/internal/filter/pgparse"
+	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/migrate"
+	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/schemacheck"
+)
+
+const (
+	// startupTimeout bounds connecting to the database and the schema
+	// safety check at start-up.
+	startupTimeout = 30 * time.Second
+	// drainTimeout is how long, on SIGTERM or SIGINT, the server waits for
+	// requests in flight before it closes their connections.
+	drainTimeout = 20 * time.Second
+	// defaultShutdownDelay and maxShutdownDelay bound SHUTDOWN_DELAY: how
+	// long the server keeps serving, while saying it is not ready, before
+	// it stops accepting connections.
+	defaultShutdownDelay = 5 * time.Second
+	maxShutdownDelay     = time.Minute
+)
+
+// The HTTP server's own limits. Every /api/v1 request also has a 10-second
+// deadline of its own (internal/api), and the sign-in routes one of 30
+// seconds, so the write timeout is longer than both.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 45 * time.Second
+	idleTimeout       = 2 * time.Minute
+	// maxHeaderBytes bounds the request line and headers: a filter in the
+	// query string is at most 2,000 bytes before escaping, and the cookies
+	// hold a few tokens.
+	maxHeaderBytes = 64 << 10
+)
+
+// serveOptions are what a test may replace. Their zero value is
+// production's except shutdownDelay, which runServe sets from
+// SHUTDOWN_DELAY.
+type serveOptions struct {
+	// shutdownDelay is how long, once ctx ends, the server goes on serving
+	// with GET /api/health answering 503, so that a load balancer takes it
+	// out of rotation before it stops accepting connections.
+	shutdownDelay time.Duration
+	// listen opens the listener; nil is net.Listen.
+	listen func(network, address string) (net.Listener, error)
+	// ready, when set, is told the address once the server is listening.
+	ready func(addr net.Addr)
+	// checkStack checks the C thread stack the filter parser needs; nil is
+	// pgparse.CheckStack.
+	checkStack func() error
+	// identity is the HTTP client for calls to identity; nil is a new one.
+	identity *http.Client
+	// abort, once closed, cuts a shutdown short: the second SIGINT or
+	// SIGTERM. nil never closes.
+	abort <-chan struct{}
+}
+
+// runServe is the serve command: it reads the configuration from getenv,
+// logs JSON to stderr at its level, and serves until ctx ends. It returns
+// the exit code: 0 after a clean shutdown, 1 when the server refuses to
+// start or stops on an error.
+//
+// Besides internal/config's variables it reads SHUTDOWN_DELAY (see
+// shutdownDelayFrom), which only this command uses.
+func runServe(ctx context.Context, getenv func(string) string, stderr io.Writer, opts serveOptions) int {
+	cfg, err := config.Load(getenv)
+	if err == nil {
+		opts.shutdownDelay, err = shutdownDelayFrom(getenv)
+	}
+	if err != nil {
+		// These errors name variables and never quote a secret.
+		slog.New(slog.NewJSONHandler(stderr, nil)).Error("refusing to start: the configuration is not valid", "error", err)
+		return 1
+	}
+	// Every line logged with a request's context carries its id, so that a
+	// database error's line can be matched with the request's own.
+	logger := slog.New(httpx.RequestIDHandler(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()})))
+	// The packages log through slog's default.
+	slog.SetDefault(logger)
+	if err := serve(ctx, logger, cfg, opts); err != nil {
+		logger.Error("the server stopped", "error", err)
+		return 1
+	}
+	return 0
+}
+
+// shutdownDelayFrom reads SHUTDOWN_DELAY: a Go duration such as 5s or
+// 1500ms, from 0 to a minute; unset is 5 s. The platform's grace period for
+// stopping the process must exceed it plus the 20-second drain.
+func shutdownDelayFrom(getenv func(string) string) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv("SHUTDOWN_DELAY"))
+	if raw == "" {
+		return defaultShutdownDelay, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 || d > maxShutdownDelay {
+		return 0, fmt.Errorf("config: SHUTDOWN_DELAY %q must be a duration from 0s to %s, such as 5s", raw, maxShutdownDelay)
+	}
+	return d, nil
+}
+
+// serve starts the server and runs it until ctx ends (design section 5.3).
+// In order, it:
+//
+//  1. refuses a pool too small for the filters that may run at once
+//     beside every other request (DATABASE_MAX_CONNS);
+//  2. refuses a C thread stack too small for the filter parser
+//     (pgparse.CheckStack), which has no guard of its own;
+//  3. connects to the database as gray_app;
+//  4. runs the schema safety check as that role, and refuses to start on
+//     any problem, logging every one;
+//  5. listens on HOST:PORT.
+//
+// It never applies a migration. When ctx ends it first goes on serving for
+// opts.shutdownDelay with GET /api/health answering 503 (GET /api/live
+// still 200), so that it is taken out of rotation; then it stops accepting
+// connections, waits up to drainTimeout for requests in flight, and closes
+// the pool. If opts.abort closes during the delay or the drain, it closes
+// every connection and the pool at once and returns an error. A refusal
+// returns an error and listens on nothing.
+func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts serveOptions) error {
+	if cfg.DatabaseMaxConns < config.MinDatabaseMaxConns {
+		return fmt.Errorf("refusing to start: DATABASE_MAX_CONNS is %d, under the %d needed for the filters that may run at once and everything else",
+			cfg.DatabaseMaxConns, config.MinDatabaseMaxConns)
+	}
+	checkStack := opts.checkStack
+	if checkStack == nil {
+		checkStack = pgparse.CheckStack
+	}
+	if err := checkStack(); err != nil {
+		return fmt.Errorf("refusing to start: the filter parser's stack: %w", err)
+	}
+	logger.Info("starting", "config", cfg, "sign_in_open", cfg.SignInOpen(), "migration", migrate.LatestVersion())
+
+	pool, err := db.OpenWith(ctx, cfg.DatabaseURL, db.Options{MaxConns: cfg.DatabaseMaxConns})
+	if err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
+	}
+	// An aborted shutdown closes the pool itself, without waiting for it
+	// without bound (abortShutdown).
+	aborted := false
+	defer func() {
+		if !aborted {
+			pool.Close()
+		}
+	}()
+	if err := checkDatabase(ctx, pool); err != nil {
+		return err
+	}
+
+	var draining atomic.Bool
+	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), pool, cfg, api.Draining(draining.Load))
+	listen := opts.listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	ln, err := listen("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
+	if err != nil {
+		return fmt.Errorf("refusing to start: listen: %w", err)
+	}
+	srv := newHTTPServer(handler, logger)
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	logger.Info("listening", "address", ln.Addr().String())
+	if opts.ready != nil {
+		opts.ready(ln.Addr())
+	}
+
+	select {
+	case err := <-served:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+	draining.Store(true)
+	if opts.shutdownDelay > 0 {
+		logger.Info("shutting down: no longer ready; still serving", "delay", opts.shutdownDelay)
+		select {
+		case <-time.After(opts.shutdownDelay):
+		case <-opts.abort:
+			aborted = true
+			return abortShutdown(logger, srv, pool, "the shutdown delay")
+		}
+	}
+	logger.Info("shutting down: draining requests in flight", "timeout", drainTimeout)
+	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+	defer cancel()
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- srv.Shutdown(drain) }()
+	select {
+	case err := <-shutdown:
+		if err != nil {
+			logger.Error("requests were still in flight when the drain ended; closing them", "error", err)
+			_ = srv.Close()
+		}
+	case <-opts.abort:
+		aborted = true
+		return abortShutdown(logger, srv, pool, "the drain")
+	}
+	if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", err)
+	}
+	logger.Info("stopped")
+	return nil
+}
+
+// abortCloseTimeout bounds how long a shutdown cut short waits for the pool
+// to close. Closing the connections ends the requests' contexts, which
+// cancels their statements, so it is usually at once.
+const abortCloseTimeout = 2 * time.Second
+
+// abortShutdown stops the server at once, during phase, on a second signal:
+// it closes every connection, so the requests in flight end and their
+// statements are cancelled, then closes the pool, waiting at most
+// abortCloseTimeout, and returns the error that makes the process exit 1.
+func abortShutdown(logger *slog.Logger, srv *http.Server, pool *db.Pool, phase string) error {
+	logger.Warn("shutting down at once: a second signal during " + phase)
+	_ = srv.Close()
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(abortCloseTimeout):
+		logger.Error("the database pool did not close in time; exiting anyway", "timeout", abortCloseTimeout)
+	}
+	return errors.New("stopped at once by a second signal during " + phase)
+}
+
+// checkDatabase connects, then runs the schema safety check as the role
+// the server serves with. Any problem refuses the start, and the error
+// lists every problem the check found, each naming its rule and object.
+func checkDatabase(ctx context.Context, pool *db.Pool) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	if err := pool.Ping(ctx); err != nil {
+		// pgx's connection errors name the host, user and database, never
+		// the password.
+		return fmt.Errorf("refusing to start: cannot reach the database: %w", err)
+	}
+	err := pool.WithNobody(ctx, func(tx pgx.Tx) error {
+		return schemacheck.Check(ctx, tx, migrate.LatestVersion())
+	})
+	var unsafe *schemacheck.Error
+	if errors.As(err, &unsafe) {
+		return fmt.Errorf("refusing to start: %w", unsafe)
+	}
+	if err != nil {
+		return fmt.Errorf("refusing to start: the schema safety check could not run: %w", err)
+	}
+	return nil
+}
+
+// newHTTPServer is the server for handler, with every timeout and limit
+// set: none of net/http's defaults bounds a slow client.
+func newHTTPServer(handler http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+}

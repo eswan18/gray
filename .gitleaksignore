@@ -1,0 +1,19 @@
+# Findings gitleaks reports in this repository's history that are not
+# secrets. Each line is one finding's exact fingerprint,
+# <commit>:<file>:<rule>:<line>, so it silences that finding in that commit
+# only; the same value anywhere else is still reported. The history is never
+# rewritten, so these stay. Never add a path or a pattern here, and never a
+# real credential: rotate it instead.
+
+# A test password for a database that did not exist, written as a literal in
+# api/internal/api/probes_test.go before the test generated it at run time.
+# It was a test fixture, never a credential.
+28dd2a47cc8d4e2f7173edfe5358b9b4b6287376:api/internal/api/probes_test.go:generic-api-key:35
+
+# The same, in api/cmd/gray-server/serve_test.go: a test fixture, never a
+# credential.
+f0158506c63e931e9ed4f540a0a0d0477e58db4c:api/cmd/gray-server/serve_test.go:generic-api-key:148
+
+# The time zone "America/Chicago" beside a variable named token in
+# api/internal/auth/users_test.go: a test fixture, never a credential.
+fb31351603a4f218b0f1acbaf688f9ebba85b533:api/internal/auth/users_test.go:generic-api-key:34

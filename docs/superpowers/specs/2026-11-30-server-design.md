@@ -3,7 +3,8 @@
 **Date:** 2026-11-30
 **Status:** approved by the owner on 2026-11-30. Calls marked *(my call)*
 were made while writing; the owner reviewed the list of them and accepted
-them.
+them. Revised on 2026-12-01 to describe what was built; section 15 lists
+every change made during the build, and why, for the owner's review.
 
 ## 1. What and why
 
@@ -80,6 +81,65 @@ allowed as mitigations); otherwise use (b) with a well-cached build.
 Rejected: a hand-written expression parser (a custom language whose grammar
 would drift from Postgres's).
 
+**Spike result.** Measured on an Apple M4 (10 cores) with Go 1.26.0, for
+(a) `github.com/wasilibs/go-pgquery` (libpg_query compiled to WebAssembly,
+run by wazero) and (b) `github.com/pganalyze/pg_query_go/v6` v6.2.5 (cgo):
+
+- *Cold build*, with an empty build cache: a package that imports the
+  library took 3.3 s for (a), built with `CGO_ENABLED=0`, and 5.1 s for
+  (b), against 1.5 s for one that imports only `fmt`. The whole `api`
+  module goes from 6.2 s to 8.8 s with (b); (a) added 0.6 s. With cgo
+  enabled, (a) compiles libpg_query's C code as well, because it takes its
+  tree types from pg_query_go.
+- *Start-up per test binary*, for a test that parses one expression:
+  0.45 s for (a), which compiles its WebAssembly module on first use
+  (0.19 s with wazero's compilation cache warm); 0.004 s for (b).
+- *Time per parse* of a 200-byte expression, over 1,000 parses: 109 µs for
+  (a), 38 µs for (b).
+- *Peak memory* of that test binary: about 300 MB for (a), while it
+  compiles the module; 14 MB for (b).
+
+Both embed the Postgres 17.7 grammar, while production runs Postgres 18.
+Every construct section 9.2 allows parses and rebuilds exactly under it, so
+the difference affects none of them. **Chosen: (b).** The rule above would
+pick (a), whose start-up is under one second, but it assumed that (b)'s
+cold build costs minutes, not seconds. (b) is better on start-up, which
+every test run pays, on memory, on its deparser (the one in (a) cannot
+rebuild `(ARRAY[...])[n]`) and on tagged releases, and on Linux `go test
+-race` needs cgo anyway. The server checks that rebuilt SQL parses back to
+the same tree. (b)'s deparser prints `'t'::boolean` as `true`, so the
+server refuses that one spelling.
+
+libpg_query's C code has no stack guard that works here. Building the parse
+tree and deparsing it both recurse as deep as the expression nests, and a
+stack overflow in C kills the process; Go's `recover` cannot catch it. On
+musl, which gives each thread 128 KB of stack by default, the deparser
+crashed on a tree 66 deep, from a 65-byte expression. Three guards follow
+from that:
+
+- The server refuses an expression longer than 2,000 bytes before parsing
+  it.
+- It refuses a tree deeper than 200 before deparsing it.
+- A C constructor, which runs before the Go runtime starts its threads,
+  raises their default stack: to 16 MB on glibc, and to 8 MB, musl's
+  ceiling, on musl.
+
+With 8 MB on musl, the smallest input that crashed the parser was 43,687
+bytes, about twenty times the size limit. The deparser crashed earliest on
+nested `JSON_OBJECT`, at depth 3,437 on musl and about 2,950 on macOS,
+roughly fifteen to seventeen times the depth limit. At start-up the server
+calls `pgparse.CheckStack`, which refuses a thread stack under 8 MB, and the
+parser's tests also run on Alpine in CI.
+
+The consequences:
+
+- Building the server needs a C compiler. CI's Ubuntu runner and the
+  Debian-based `golang` image have one; the Alpine image does not.
+- The server binary links libc, so its runtime image cannot be a
+  from-scratch static image unless the server is linked statically.
+- Cross-compiling the server needs a cross C toolchain.
+- The CLI does not import the parser, and stays pure Go.
+
 **Rolling `bump_next` tasks forward.** Chosen: the server does it when it
 loads a user's tasks, inside that user's own request, as a separate
 operation a job can call later. Rejected for now: a background job, which
@@ -101,33 +161,56 @@ Under `api/`, mirroring Haruspex. Existing packages are marked.
 
 | Package | Job |
 |---|---|
-| `cmd/gray-server` | `main`. Subcommands `serve` (new) and `migrate` (exists). Wires every package |
-| `cmd/gentypes` | Writes the web app's TypeScript types from the Go wire types |
-| `internal/config` | Every environment variable, read and validated once; all problems reported together |
+| `cmd/gray-server` | `main`. Subcommands `serve` and `migrate`. Wires every package |
+| `cmd/gentypes` | Writes the web app's TypeScript types from the Go wire types and the error codes (`make types`) |
+| `internal/config` | The environment variables, read and validated once; all problems reported together |
 | `internal/db` | The pool, `WithUser`, `WithNobody`, and classification of database errors |
-| `internal/migrate`, `internal/schemacheck`, `internal/testdb` | Exist |
-| `internal/auth` | Sessions, token validation, refresh, the OAuth routes, the bearer gate |
-| `internal/httpx` | JSON in and out, the error envelope, the cross-site check, request id, logging, panic recovery |
+| `internal/migrate`, `internal/schemacheck`, `internal/testdb` | From project 1: the migration runner, the schema safety check, a freshly migrated database per test |
+| `internal/auth` | Sessions, token validation, refresh, the OAuth routes, the bearer gate; `auth/idptest` is a stub identity for tests |
+| `internal/httpx` | JSON in and out, the error envelope and its codes, the cross-site check, request id, logging, panic recovery, the body cap, security headers, request deadlines |
 | `internal/rules` | Pure functions, no I/O: repeat-rule validation and next-occurrence math, resolving a new task's modes, request validation |
-| `internal/filter` | Pure, no I/O: parse a `WHERE` clause, check it against the allowlist, rebuild SQL |
-| `internal/store` | SQL, one file per table or view; plain pgx, parameterised; sort keys from an allowlist |
-| `internal/ops` | One method per operation. Everything else is a thin caller of it |
-| `internal/api` | HTTP handlers: decode, call one `ops` method, encode |
-| `wire` | **Not** under `internal/`: the request and response types, so the CLI can import them |
+| `internal/filter` | Pure, no I/O: parse a `WHERE` clause, check it against the allowlist, bound its cost, rebuild SQL |
+| `internal/filter/pgparse` | The only package that imports the Postgres parser (C, through cgo): parse, walk, rebuild, and the guards on the C stack |
+| `internal/store` | SQL, one file per table or view; plain pgx, parameterised; sort keys from an allowlist; the one statement that runs a filter |
+| `internal/ops` | One method per operation, the filter limiter and roll-forward. Everything else is a thin caller of it |
+| `internal/api` | The route table and the HTTP handlers: decode, call one `ops` method, encode |
+| `wire` | **Not** under `internal/`: the request and response types, so the CLI can import them. It imports only the standard library and `github.com/google/uuid` |
 
-Import rules: `rules` and `filter` import nothing else from this module;
-`store` imports `db` only; `ops` may import `rules`, `filter`, `store`, `db`,
-`wire`; `api` imports `ops`, `httpx`, `wire`; nothing imports `api`. Errors
-are wrapped with context and never discarded; no panics outside `main`;
-`context.Context` comes first in anything that does I/O; logging is
-`log/slog` and never logs tokens, cookies, secrets or filter results.
+Import rules, as the code has them: `rules` imports nothing else from this
+module, and `filter` imports only `filter/pgparse`; `wire`, `config`, `db`
+and `httpx` import nothing from it; `store` imports `filter` (a filter's
+rebuilt SQL is a `filter.Expr`) and `wire`; `ops` imports `db`, `filter`,
+`rules`, `store` and `wire`; `auth` imports `config`, `db` and `httpx`;
+`api` imports `auth`, `config`, `httpx`, `ops` and `wire`; only
+`cmd/gray-server` imports `api`, and `cmd/gentypes` imports only `wire`.
+Errors are wrapped with context and never discarded; no panics outside
+`main`; `context.Context` comes first in anything that does I/O; logging is
+`log/slog` and never logs tokens, cookies, secrets, email addresses,
+connection strings, filter text or filter results. A Postgres error is
+logged by its SQLSTATE, constraint, table and routine, never by its message,
+which can quote a value from the request.
 
 ### 5.2 Database access
 
 - `db.WithUser(ctx, userID, fn)` opens a transaction whose first statement
-  is `SELECT set_config('app.current_user_id', $1, true)`, runs `fn`, then
-  commits, or rolls back on error or panic. `db.WithNobody` is the same with
-  no user. There is no way to run a query outside one of them.
+  is `SELECT set_config('app.current_user_id', $1, true), set_config('role',
+  'none', true), set_config('statement_timeout', '9s', true),
+  set_config('lock_timeout', '5s', true)`, runs `fn`, then commits, or rolls
+  back on error or panic. `db.WithNobody` is the same with no user. There is
+  no way to run a query outside one of them.
+- **No database work outlives its request.** That first statement bounds
+  every later statement of the transaction at 9 seconds, inside the
+  request's 10-second deadline, and every lock wait at 5 seconds, each for
+  the transaction only (never the session, which a pooler shares). A
+  filter's own 2-second timeout is set inside its savepoint, and rolling
+  the savepoint back restores the transaction's. A statement or lock
+  timeout (SQLSTATE 57014 or 55P03) is answered `TIMEOUT`. And when a
+  request's context ends during a statement, the pool sends Postgres a
+  cancel request at once and keeps the connection, giving up the socket
+  only 3 seconds later if the statement has still not ended. pgx's default
+  gave up the socket at once and closed the connection, sending a cancel
+  request only as part of the close, so every request that ran out of time
+  cost the pool a connection and a new one to replace it.
 - All authorization is the database's. Go never checks "may this user see
   this row"; a row RLS hides is simply not found. Known consequences to
   handle, not fight: a hidden row makes an `UPDATE` affect zero rows (answer
@@ -135,9 +218,12 @@ are wrapped with context and never discarded; no panics outside `main`;
   row violates row-level security policy" (answer 404).
 - SQLSTATE 42501 has a second meaning: a missing table or column privilege,
   or a function's own refusal. That is a server bug, not a user error; it
-  answers 500 and is logged. The two are told apart by the message prefix,
-  the one place message text is consulted, because Postgres gives them the
-  same code.
+  answers 500 and is logged. Postgres gives the two the same code, so they
+  are told apart by the error's routine, the Postgres function that raised
+  it: `ExecWithCheckOptions` is a policy's refusal, any other routine is
+  not. Only an error that names no routine has its message read, the one
+  place message text is consulted: "new row violates row-level security
+  policy" is then a refusal.
 - Reads of tasks go through `gray.tasks_computed`, never the base table, so
   expiry, bumping and readiness are never reimplemented in Go.
 - Database errors are classified by SQLSTATE (unique, foreign key, check,
@@ -146,10 +232,75 @@ are wrapped with context and never discarded; no panics outside `main`;
 
 ### 5.3 Start-up
 
-`serve` reads config, connects, runs `schemacheck.Check` with
-`migrate.LatestVersion()`, and exits non-zero listing every problem if it
-fails. It never applies migrations. It then loads the filter parser
-(eagerly or lazily, as the spike decides) and listens.
+`serve` never applies migrations. In order, it:
+
+1. reads the configuration (section 11), listing every problem at once;
+2. refuses a `DATABASE_MAX_CONNS` under 8: the four filters that may run
+   at once (section 9.3) plus four connections for everything else (a test
+   keeps the minimum in step with the limiter);
+3. calls `pgparse.CheckStack`, and refuses to start if the C thread stack
+   is under 8 MB;
+4. opens the pool as `gray_app`, with `MaxConns` set explicitly to
+   `DATABASE_MAX_CONNS` (default 12), whatever the connection string says;
+5. pings the database and runs `schemacheck.Check` with
+   `migrate.LatestVersion()` inside `WithNobody`, as `gray_app`, both
+   within 30 seconds, and refuses to start listing every problem. The
+   check's rules are those of the schema design (section 8): `role:`,
+   `rls:`, `view:`, `definer:`, `execute:` and `migration:`, and
+   `collation:`, added by this project (section 9.2, "Collations"), which
+   refuses a default or column collation under which comparing text takes
+   time no length bounds;
+6. listens on `HOST:PORT`.
+
+Any refusal exits 1 having listened on nothing.
+
+The HTTP server reads headers within 5 s and a request within 30 s, writes
+within 45 s, keeps idle connections 2 minutes and takes headers of at most
+64 KiB. Every `/api/v1` request has a deadline of 10 seconds, and the
+sign-in routes one of 30 seconds, so that nothing a request does, waiting
+for a pooled connection included, waits without bound. A server error
+answered after the deadline is 503 `TIMEOUT` (section 7.1).
+
+**Requests in flight.** Every request on a route that needs a caller takes
+one of its user's request slots after sign-in and before it touches the
+database, and gives it back when its handler returns, by a panic or a
+client that went away included: at most 4 per user at once, and at most
+`DATABASE_MAX_CONNS` less 4 for all users together (8 of the default 12, 4
+of the smallest pool allowed). A request that finds no slot waits up to 2
+seconds and is then `BUSY` (429, `Retry-After: 1`). A request holds at most
+one pooled connection at a time, so one user can hold at most 4
+connections. Of the 4 connections the slots leave, 2 are for sign-in's
+lookups of users and 2 for the probes, which take no slot. The slots are
+wired from the route table, so no route that needs a caller can be added
+without them. A task list's filter turn (section 9.3) is taken after the
+slot, with no connection held, so the two cannot wait on each other.
+Probes that succeed are logged at `DEBUG`.
+
+A request's body is read into memory before it takes its slot, within a
+2-second read deadline set on the connection, and at most 4 bodies per user
+at once (so at most 4 MiB of one user's bodies), the next being `BUSY` at
+once. So a client that sends its body slowly, or never, holds no slot, and
+nobody else's request waits on it; when the deadline passes it gets 400
+`VALIDATION_ERROR` and the connection closes. Requests with no body skip
+it. 2 seconds matches the slot's wait, and is ample for Gray's bodies,
+whose largest real one is under 100 KB.
+
+Sign-in's lookup of the Gray user (section 6.1) comes before the request
+has a caller, so before any slot, and holds a connection. A cache miss for
+a subject is looked up once however many requests ask at the same moment
+(a single flight per subject), in a lookup of its own bounded at 5 seconds,
+so that a waiting request that is cancelled stops waiting without failing
+the others; and at most 2 lookups run at once in the process, each waiting
+at most 2 seconds for its turn before `BUSY`.
+
+On SIGTERM or SIGINT the server first goes on serving for `SHUTDOWN_DELAY`
+(default 5 s), with `GET /api/health` answering 503 and `GET /api/live`
+200, so that it is taken out of rotation while it still answers; then it
+stops accepting connections, waits up to 20 s for requests in flight,
+closes the pool and exits 0. The platform's grace period must exceed the
+delay plus 20 s. A second SIGTERM or SIGINT during the delay or the drain
+stops the server at once: it closes every connection, closes the pool,
+waiting at most 2 s, and exits 1.
 
 ## 6. Sign-in
 
@@ -161,7 +312,32 @@ their personal project on first sight. This applies to **both** the browser
 and bearer paths *(my call; Haruspex refuses a bearer user it has not seen,
 but Gray's first use is the CLI)*.
 
-- `display_name` is the token's `username` claim.
+- `display_name` is the token's `username` claim, cleaned and cut to 100
+  characters, the most `PATCH /me` accepts.
+- `username` (migration 0010) is identity's username, which `GET /me`
+  answers ("" when unknown). Every lookup that misses the cache, after
+  `ensure_user`, stores the token's `username` claim in a transaction of
+  the user's own (`UPDATE gray.users SET username = ... WHERE id =
+  gray.current_user_id()`, writing only when it differs), so a user who
+  signs in with a changed username has it stored. The claim is in every
+  access token identity issues, signed, and read from identity's records
+  at every code exchange and refresh, so no call to identity is needed. A
+  claim that is longer than 100 characters, blank, or holds a character
+  that is not printable (a control or format character, such as a newline
+  or a right-to-left override) is not stored, changed or cut: the
+  username becomes unknown (NULL), since a cut or cleaned identifier could
+  be someone else's. `gray_app` holds `UPDATE (username)`, and
+  `gray.ensure_user` is unchanged, so the `SECURITY DEFINER` allowlist is
+  too; the grant is safe because a username decides nothing (rows belong
+  to users by id, sign-in finds a user by `idp_user_id`, the allowlist
+  compares `sub`) and the policy confines the write to the user's own row.
+  It is not a setting: `PATCH /me` refuses it as an unknown member. It
+  is not reachable from a filter (`api.tasks` is unchanged). *Known
+  limitation:* while an access token issued before a rename is still valid
+  (an hour at most), a lookup made with it stores the old username again.
+- The mapping is cached for 60 seconds. A miss is looked up once for all
+  the requests that ask at the same moment, and at most 2 lookups run at
+  once (section 5.3).
 - `timezone` for a new user comes from the client: the browser sign-in
   carries it through the login redirect (`/oauth/login?tz=`), and bearer
   clients send a `Gray-Timezone` header. It is used only at creation;
@@ -197,34 +373,74 @@ but Gray's first use is the CLI)*.
 
 Copied from Haruspex, minus impersonation:
 
-- `GET /oauth/login?returnUrl=&tz=` sets state, PKCE verifier and return-path
-  cookies (600 s) and redirects to identity with `scope=openid profile
-  email` and S256 PKCE. `GET /oauth/callback` exchanges the code as a
-  confidential client, validates the access token, ensures the user, sets the
-  cookies and redirects to the return path. Return paths are validated as
-  same-origin relative paths.
+- `GET /oauth/login?returnUrl=&tz=` sets state, PKCE verifier, return-path
+  and time-zone cookies (600 s) and redirects to identity with `scope=openid
+  profile email` and S256 PKCE. It makes no outbound call and touches no
+  database. `GET /oauth/callback` exchanges the code as a confidential
+  client, validates the access token, ensures the user, sets the cookies and
+  redirects to the return path. Return paths are validated as same-origin
+  relative paths.
+- **The sign-in cookies are signed.** `/oauth/login` also sets
+  `oauth_mac`, an expiry and an HMAC-SHA256 over the expiry and the other
+  sign-in cookies. Before anything else the callback refuses, without a
+  call to identity, sign-in cookies that are missing, changed, signed with
+  another key or expired, and a code that is not of identity's shape (44
+  characters: 43 of base64url and `=`).
 - Cookies: `token` (the access token; Max-Age its `expires_in`),
   `refresh_token` (30 days), `refresh_backoff` (30 s after a failed
-  refresh). All `Path=/`, `HttpOnly`, `SameSite=Lax`, no `Domain`, `Secure`
-  in production.
+  refresh), and the sign-in cookies. All `Path=/`, `HttpOnly`,
+  `SameSite=Lax`, no `Domain`. They are `Secure` whenever `ENV` is `prod`
+  or `production` or `APP_BASE_URL` is `https`, and then every name carries
+  the `__Host-` prefix (`__Host-token` and so on), so that a sibling
+  subdomain, such as staging beside production, cannot plant one; in that
+  mode an unprefixed cookie is ignored. Over plain http, for local
+  development, the names are unprefixed. Code names a cookie only through
+  `auth.CookieNames(cfg)`.
+- **The `refresh_token` cookie is sealed**: its value is the token and an
+  HMAC-SHA256 of it, keyed from `IDP_CLIENT_SECRET` by HKDF (the sign-in
+  cookies use a second key derived the same way). A cookie Gray did not set
+  is refused locally and never reaches identity. Rotating the secret
+  therefore signs everyone out once; with no secret, browser sign-in is
+  unavailable.
 - Every request validates the token: ES256 only; keys from identity's JWKS
-  (cached 10 min, 30 s cooldown on unknown key ids, 5 s fetch timeout, stale
-  keys never used); `iss` equals `IDP_PUBLIC_URL`; `exp` required with no
-  skew; `sub` required; `aud` contains `IDP_AUDIENCE` (`ethanswan:gray`) and
-  does **not** contain the bearer audience.
+  (cached 10 min, 30 s cooldown on unknown key ids, 5 s fetch timeout, a
+  failed fetch remembered for 5 s, stale keys never used); `iss` equals
+  `IDP_PUBLIC_URL`; `exp` required with no skew; `iat`, if present, at most
+  60 s in the future; `sub` required; `client_id` equal to `IDP_CLIENT_ID`;
+  `aud` contains `IDP_AUDIENCE` and does **not** contain the bearer
+  audience. The session audience is an `https` URI, as identity requires of
+  a new resource: `https://app.graytasks.com` in production and
+  `https://staging.graytasks.com` in staging.
 - Refresh when the token is within 60 s of expiry or unreadable and a
-  refresh cookie is present with no backoff cookie. Concurrent refreshes in
-  one process are collapsed (identity's refresh tokens are single-use), and
-  a success is shared for 10 s. Both are keyed on a hash of the **refresh
-  token**, never on the access token alone: the access-token cookie has
-  usually expired by the time a refresh is needed, and an empty key would
-  hand one user's new tokens to another. Only a definite OAuth refusal
-  clears the session; any other failure sets the backoff and keeps the
-  current token.
+  refresh cookie is present with no backoff cookie, unless the token names
+  a `sub` off the allowlist. Concurrent refreshes in one process are
+  collapsed (identity's refresh tokens are single-use), and a success is
+  shared for 10 s. Both are keyed on a hash of the **refresh token**, never
+  on the access token alone: the access-token cookie has usually expired by
+  the time a refresh is needed, and an empty key would hand one user's new
+  tokens to another. Only identity's `invalid_grant` clears the session,
+  and it is remembered for 60 s; any other failure sets the backoff and
+  keeps the current token.
+- **One budget for calls to identity's token endpoint.** Identity allows
+  each caller 300 requests a minute across its token and key endpoints,
+  and every call from Gray comes from one address. So code exchanges and
+  refreshes draw on one process-wide budget of 2 calls a second with a
+  burst of 20, and each kind on its own half of it, so neither can starve
+  the other. When a share is spent identity is not called: a refresh backs
+  off and keeps its cookies, and a sign-in fails with
+  `/?error=sign_in_failed`.
 - **Known limitation** *(my call, the same one Haruspex lives with)*: the
-  collapse is per process. Two server processes serving the same browser at
-  the same moment can both spend one refresh token, which signs the user
-  out. Run one replica until a mechanism shared across processes exists.
+  collapse, the refusal memory and the budget are per process. Two server
+  processes serving the same browser at the same moment can both spend one
+  refresh token, which signs the user out, and each would spend the whole
+  budget. Run one replica until a mechanism shared across processes exists.
+- **Known limitation: a flood of sign-in attempts.** Anyone can fetch
+  genuine sign-in cookies from `/oauth/login` and replay them to the
+  callback with made-up, well-shaped codes; each spends the exchange share,
+  and while it is spent real sign-ins fail. Sessions and refreshes are
+  unaffected, and it recovers a second after the flood ends. Only the edge
+  can stop it: the deployment rate-limits `/oauth/login` and
+  `/oauth/callback` per client address (deploy design, section 7).
 - The server never redirects to login; it answers 401 and the web app
   redirects.
 - `POST /api/v1/logout` expires `token` **and** `refresh_token` *(my call;
@@ -232,9 +448,11 @@ Copied from Haruspex, minus impersonation:
 
 ### 6.3 Bearer (the CLI)
 
-- Any `Authorization` header makes the request a bearer request, and cookies
-  are then ignored entirely. These two facts must remain one test, because
-  the cross-site check exempts bearer requests.
+- An `Authorization` header whose first value is not empty after trimming
+  white space (`httpx.HasAuthorization`) makes the request a bearer
+  request, and cookies are then ignored entirely. The cross-site check uses
+  the same function, because it exempts bearer requests, and one test pins
+  the two together.
 - The token must be ES256 with header `typ: at+jwt`; `exp`, `iat`, `sub`,
   `client_id` present; `iss` equal to `IDP_PUBLIC_URL`; `aud` containing
   `API_RESOURCE_URL` exactly.
@@ -250,10 +468,11 @@ Copied from Haruspex, minus impersonation:
 ### 6.4 Cross-site check
 
 As Haruspex: `GET` and `HEAD` pass. Every other method must send
-`Content-Type: application/json`. Unless the request has an `Authorization`
-header, it must also carry `Sec-Fetch-Site` and/or `Origin`, and each one
-present must say same-origin against `APP_BASE_URL`. Failures get 403 before
-authentication runs.
+`Content-Type: application/json`. Unless the request is a bearer request
+(`httpx.HasAuthorization`, section 6.3), it must also carry
+`Sec-Fetch-Site` and/or `Origin`, and each one present must say
+same-origin against `APP_BASE_URL`. Failures get 403 before authentication
+runs.
 
 ## 7. The API
 
@@ -261,38 +480,138 @@ authentication runs.
 
 Haruspex's, with the differences noted.
 
-- Errors: `{"error":{"code","message","fields"?}}` with codes
-  `VALIDATION_ERROR` (400), `UNAUTHORIZED` (401 with no caller, 403 with
-  one), `NOT_FOUND` (404), `DATABASE_ERROR` (500), `UNKNOWN_ERROR` (500).
-  `fields` maps a field name to a list of messages.
-- Success is 200 with the bare value, or 204. Every `/api/v1` response has
-  `Cache-Control: no-store`. Names are snake_case. Responses include every
-  member, `null` for no value; arrays are never null. Unknown request
-  members are ignored; duplicate or case-variant member names are refused.
-  Bodies are capped at 1 MiB.
+- Errors: `{"error":{"code","message","fields"?}}`. `fields` maps a field
+  name to a list of messages. The codes, declared in `internal/httpx` (and
+  read from there into the web app's types by `cmd/gentypes`):
+
+  | Code | Status | Meaning |
+  |---|---|---|
+  | `VALIDATION_ERROR` | 400; 405 | The request is wrong; 405, with `Allow`, for a known path and the wrong method |
+  | `UNAUTHORIZED` | 401 with no caller, 403 with one | Sign-in needed, or not allowed |
+  | `NOT_FOUND` | 404 | No such thing, or one the caller may not see |
+  | `CONFLICT` | 409 | The resource's present state forbids it, and sending it again will not help (a reopen after an edit, section 8.3) |
+  | `BUSY` | 429, `Retry-After: 1` | No room just now: the caller has too many requests or request bodies in flight, or too many new sign-ins are being looked up (section 5.3), or a task list's filter has no turn (section 9.3); try again in a moment |
+  | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3), or a statement ran past its statement or lock timeout (section 5.2); try again in a moment |
+  | `DATABASE_ERROR` | 500; 503 | A database failure; 503 from `GET /api/health` when the database does not answer |
+  | `UNKNOWN_ERROR` | 500; 503 | Anything else; 503 from sign-in when identity's keys are unreachable, and from `GET /api/health` while the server shuts down |
+
+  A server error answered after the request's deadline is sent as
+  `TIMEOUT`; a 4xx found in time is kept. A client that went away is sent
+  nothing. A 500's message is fixed, whatever went wrong.
+- Success is 200 with the bare value (a create answers 200, not 201), or
+  204. Names are snake_case. Responses include every member, `null` for no
+  value; arrays are never null; a list is a bare JSON array.
+- Every response carries `X-Request-Id`, which the server's log lines for
+  that request carry too, and the security headers
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src
+  'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` and
+  `Cross-Origin-Resource-Policy: same-origin`. Every `/api` and `/oauth`
+  response has `Cache-Control: no-store`.
+- **Request bodies are strict.** A body is one JSON object of at most
+  1 MiB, nested at most 32 deep, in valid UTF-8. A member the request type
+  does not have is refused, as are two members of one name and a member
+  that matches a field only ignoring case, so that a client never believes
+  it set something the server ignored. Every refusal is 400 "Invalid
+  request body". A route with no body (`DELETE`, reopen, logout) takes no
+  body or `{}`; complete and skip take an optional one. Every method but
+  `GET` and `HEAD` needs `Content-Type: application/json`, even with no
+  body (section 6.4). An optional member of a create request, or of
+  complete's, may be left out or sent as null, which mean the same; the
+  `wire` types leave a nil one out when they encode it, so the command-line
+  client, which imports them, sends only what it sets.
+- **Query strings are strict.** A route takes only its own parameters,
+  each at most once, and a route with none takes no query string; anything
+  else is 400 "Invalid request parameters" naming the parameter. The two
+  probes, `GET /api/health` and `GET /api/live`, take any query string.
+- An unknown path is 404, and so is a path that is not in canonical form
+  (`//`, `.`, `..`), rather than net/http's redirect.
 - **Different from Haruspex:** ids are UUID strings. Dates are `YYYY-MM-DD`
   and times of day are `HH:MM`, both without a zone (they are read in the
   user's timezone). Timestamps are RFC 3339, UTC with `Z` in responses.
 - A row the caller cannot see is 404, never 403, so the API does not reveal
   that it exists.
-- Lists take `limit` (default 200, maximum 1000) and `offset` *(my call)*,
-  and `sort`/`order` with keys from an allowlist.
+- Lists take `limit` (absent or 0 is the default of 200; maximum 1000) and
+  `offset` *(my call)*, and `sort`/`order` with keys from an allowlist.
 
 ### 7.2 Endpoints
 
-All under `/api/v1` unless shown.
+This is `api.Routes()`; a test holds a copy of it and fails if a route is
+added, removed or reclassified in one place and not the other. Access:
 
-| Area | Endpoints |
-|---|---|
-| Health | `GET /api/health` (no auth; checks the database answers) |
-| Session | `GET /me`, `PATCH /me` (display name, timezone, the two new-task defaults), `POST /logout`, `GET /config` (environment name) |
-| Projects | `GET /projects`, `POST /projects`, `GET`/`PATCH`/`DELETE /projects/{id}` |
-| Labels | `GET`/`POST /projects/{id}/labels`, `PATCH`/`DELETE /labels/{id}` |
-| Tasks | `GET /tasks`, `POST /tasks`, `GET`/`PATCH`/`DELETE /tasks/{id}` |
-| Task actions | `POST /tasks/{id}/complete`, `/reopen`, `/skip`, `/move`; `PUT /tasks/{id}/labels` |
-| Comments | `GET`/`POST /tasks/{id}/comments`, `PATCH`/`DELETE /comments/{id}` |
-| History | `GET /tasks/{id}/events` |
-| Filters | `GET`/`POST /filters`, `GET`/`PATCH`/`DELETE /filters/{id}`, `POST /filters/validate` |
+- **public**: no credentials; behind neither the cross-site check nor
+  sign-in.
+- **sign-in**: `auth`'s routes, top-level navigations that set the session
+  themselves; behind neither.
+- **sign-out**: behind the cross-site check, not sign-in, so a stale or
+  refused session can always sign out.
+- **user**: the cross-site check, then sign-in (`auth.Middleware`, then
+  `auth.Require`).
+
+A bearer caller of a user route needs the scope its method needs: `GET`
+and `HEAD` need `gray:read`, every other method `gray:write`. So `POST
+/filters/validate`, which changes nothing, needs `gray:write`. A cookie
+session has both scopes.
+
+| Method | Path | Access | Bearer scope | Operation | Success |
+|---|---|---|---|---|---|
+| GET | `/api/health` | public | | readiness: ping the database, one answer shared for a second; 503 while the server shuts down | 200 `{"status":"ok"}`; 503 envelope |
+| GET | `/api/live` | public | | liveness: answer without touching the database or the pool | 200 `{"status":"ok"}` |
+| GET | `/api/v1/config` | public | | public sign-in settings | 200 `PublicConfig` |
+| GET | `/oauth/login` | sign-in | | start a browser sign-in | 307 |
+| GET | `/oauth/callback` | sign-in | | finish a browser sign-in | 307 |
+| POST | `/api/v1/logout` | sign-out | | expire `token` and `refresh_token` | 204 |
+| GET | `/api/v1/me` | user | gray:read | `Me` | 200 `User` |
+| PATCH | `/api/v1/me` | user | gray:write | `UpdateMe` (`UserPatch`) | 200 `User` |
+| GET | `/api/v1/projects` | user | gray:read | `ListProjects` | 200 `Project[]` |
+| POST | `/api/v1/projects` | user | gray:write | `CreateProject` (`ProjectCreate`) | 200 `Project` |
+| GET | `/api/v1/projects/{id}` | user | gray:read | `GetProject` | 200 `Project` |
+| PATCH | `/api/v1/projects/{id}` | user | gray:write | `UpdateProject` (`ProjectPatch`) | 200 `Project` |
+| DELETE | `/api/v1/projects/{id}` | user | gray:write | `DeleteProject` (soft) | 204 |
+| GET | `/api/v1/projects/{id}/labels` | user | gray:read | `ListLabels` | 200 `Label[]` |
+| POST | `/api/v1/projects/{id}/labels` | user | gray:write | `CreateLabel` (`LabelCreate`) | 200 `Label` |
+| PATCH | `/api/v1/labels/{id}` | user | gray:write | `UpdateLabel` (`LabelPatch`) | 200 `Label` |
+| DELETE | `/api/v1/labels/{id}` | user | gray:write | `DeleteLabel` (soft) | 204 |
+| GET | `/api/v1/tasks` | user | gray:read | `ListTasks` | 200 `Task[]` |
+| POST | `/api/v1/tasks` | user | gray:write | `CreateTask` (`TaskCreate`) | 200 `Task` |
+| GET | `/api/v1/tasks/{ref}` | user | gray:read | `GetTask` | 200 `Task` |
+| PATCH | `/api/v1/tasks/{ref}` | user | gray:write | `UpdateTask` (`TaskPatch`) | 200 `Task` |
+| DELETE | `/api/v1/tasks/{ref}` | user | gray:write | `DeleteTask` (soft) | 204 |
+| POST | `/api/v1/tasks/{ref}/complete` | user | gray:write | `CompleteTask` (`CompleteRequest`, body optional) | 200 `Task` |
+| POST | `/api/v1/tasks/{ref}/reopen` | user | gray:write | `ReopenTask` (no body, or `{}`) | 200 `Task` |
+| POST | `/api/v1/tasks/{ref}/skip` | user | gray:write | `SkipTask` (`CompleteRequest`, body optional) | 200 `Task` |
+| POST | `/api/v1/tasks/{ref}/move` | user | gray:write | `MoveTask` (`MoveRequest`) | 200 `MoveResult` |
+| PUT | `/api/v1/tasks/{ref}/labels` | user | gray:write | `SetTaskLabels` (`TaskLabelsRequest`; `label_ids` required, `[]` clears) | 200 `Task` |
+| GET | `/api/v1/tasks/{ref}/events` | user | gray:read | `ListTaskEvents` | 200 `TaskEvent[]` |
+| GET | `/api/v1/tasks/{ref}/comments` | user | gray:read | `ListComments` | 200 `Comment[]` |
+| POST | `/api/v1/tasks/{ref}/comments` | user | gray:write | `CreateComment` (`CommentCreate`) | 200 `Comment` |
+| PATCH | `/api/v1/comments/{id}` | user | gray:write | `UpdateComment` (`CommentPatch`) | 200 `Comment` |
+| DELETE | `/api/v1/comments/{id}` | user | gray:write | `DeleteComment` (soft) | 204 |
+| GET | `/api/v1/filters` | user | gray:read | `ListFilters` | 200 `SavedFilter[]` |
+| POST | `/api/v1/filters` | user | gray:write | `CreateFilter` (`FilterCreate`) | 200 `SavedFilter` |
+| POST | `/api/v1/filters/validate` | user | gray:write | `ValidateFilter` (`FilterValidateRequest`) | 200 `FilterValidation` |
+| GET | `/api/v1/filters/{id}` | user | gray:read | `GetFilter` | 200 `SavedFilter` |
+| PATCH | `/api/v1/filters/{id}` | user | gray:write | `UpdateFilter` (`FilterPatch`) | 200 `SavedFilter` |
+| DELETE | `/api/v1/filters/{id}` | user | gray:write | `DeleteFilter` (soft) | 204 |
+
+The types are `wire`'s. `{id}` is a UUID in its 36-character form;
+anything else is 404. `{ref}` is a **task reference**: a full UUID, or a
+prefix of one of 4 to 32 hexadecimal digits, case and hyphens ignored, such
+as the task's `short_id` (CLI design, section 5). It is resolved among
+every task the caller can see, deleted ones included: no match is 404, a
+single deleted match is 404 "That task was deleted", and more than one is a
+`VALIDATION_ERROR` whose `fields.task` lists the candidates with longer
+references.
+
+`GET /tasks` takes `limit`, `offset`, `sort`, `order`, `where` (a filter of
+at most 2,000 bytes before URL-escaping), `filter_id` and `project_id`;
+every other list takes the first four; every other route takes no query
+string.
+
+`GET /api/v1/config` answers, to anyone, `environment` (`ENV`),
+`idp_public_url`, `cli_client_id` (null when unset) and `api_resource_url`
+(null when unset): what a client needs to start a sign-in. None of it is
+secret.
 
 Every `DELETE` is a soft delete. A user's personal project cannot be
 deleted (400).
@@ -302,7 +621,18 @@ deleted (400).
 - **A task on the wire** carries every column of `gray.tasks_computed`
   except `today`: the stored fields, plus `project_name`, `labels` (names),
   `label_ids`, `display_due_date`, `is_overdue`, `is_ready`, `is_recurring`,
-  `is_expired`.
+  `is_expired`. It also carries `short_id`, its shortest unique reference
+  (section 7.2).
+- **Field limits** *(the plan's call)*, which the server enforces and the
+  filter's cost bounds rest on (section 9.2): a title is 1 to 500
+  characters after trimming; a description and a comment's body at most
+  20,000; a project, label or saved filter's name 1 to 100 after trimming;
+  a task has at most 50 labels. None may contain NUL. The database
+  enforces the maxima a filter can reach too (section 10, items 14 and
+  15): a title's 500, a description's 20,000, a project's and a label's
+  100, and 50 live labels a task, so data written by other means cannot
+  void the filter's bounds. The rest (not blank, no NUL, a comment's and a
+  saved filter's lengths) is the server's alone.
 - **Listing.** `GET /tasks` takes `where` (a filter expression), or
   `filter_id` (a saved filter), plus optional `project_id`. With neither,
   the filter is the built-in default `is_ready AND completed_at IS NULL`.
@@ -313,18 +643,35 @@ deleted (400).
   personal project. `overdue_mode` and `repeat_mode` default from the user's
   new-task settings; if the default overdue mode is `bump_next` and the task
   does not repeat, `stay` is used (an open item from the schema spec). A
-  repeating task requires a due date. `completed_at` may be supplied, not in
-  the future, so a later import can create finished tasks.
-- **Editing.** `PATCH` changes any subset of the editable fields. Adding or
+  repeating task requires a due date, no more than 50 years before today,
+  which bounds every search of its rule. A `bump_next` task's rule must
+  have an occurrence after its due date and, when it is overdue, one on or
+  after today, or roll-forward could never move it. `label_ids` puts labels
+  on the task in the same transaction. `completed_at` may be supplied, not
+  in the future and not before 1900-01-01 00:00 UTC (also a `CHECK`,
+  migration 0007), so a later import can create finished tasks.
+- **Editing.** `PATCH` changes any subset of the editable fields; a member
+  that is absent leaves its field alone, and null clears it where null is
+  allowed (title, priority and overdue mode may not be null). Adding or
   removing the repeat rule must leave the row satisfying the schema's
   constraints; the server reports which field is wrong, not a raw
-  constraint name.
+  constraint name. A patch that gives a one-off task a rule and says
+  nothing of `repeat_mode` takes it from the user's new-task settings, as
+  creating one does. The checks that depend on today run again when a patch
+  sets the rule, the due date or the overdue mode.
 - **Labels.** `PUT /tasks/{id}/labels` with `label_ids` sets the task's
-  labels exactly; labels must belong to the task's project.
-- **Moving.** `POST /tasks/{id}/move` with `project_id` removes the task's
-  labels (labels belong to a project), then moves the task with its comments
-  and history, and returns the names of the labels removed. This needs the
-  schema change in section 10.
+  labels exactly; labels must belong to the task's project, and are locked
+  while the links are written so that a label deleted at the same moment
+  cannot be attached. `label_ids` must be present and not null; `[]`
+  removes every label.
+- **Moving.** `POST /tasks/{id}/move` with `project_id` retires every live
+  label link of the task (labels belong to a project), links to deleted
+  labels included, then moves the task with its comments and history, and
+  returns the names of the live labels removed. This needs the schema
+  change in section 10.
+- **History.** Completing, skipping, reopening and roll-forward write
+  events. A move and a change of labels write none yet: the schema's event
+  kinds have none for them, and adding one needs a migration.
 
 ## 8. Repeats and overdue behaviour
 
@@ -342,6 +689,20 @@ disagree about the date.
   Rejected with a validation error: sub-daily frequencies, and `COUNT`
   (because the anchor moves on every completion, a count would restart; an
   end date does the same job).
+- Found while building: `WKST` (the week's first day) is also accepted and
+  honoured. A leading `RRULE:` is refused with a message saying to leave it
+  off. `UNTIL` must fall between 1900 and 2200, `INTERVAL` is at most 1,000,
+  a rule is at most 500 bytes, and a list may not repeat a value.
+- Three rule shapes are refused because the recurrence library computes
+  them differently from the iCalendar standard, and a wrong date is worse
+  than a refusal: `BYSETPOS` in a rule that is not monthly or yearly; a
+  monthly or yearly `BYDAY` that mixes plain and numbered weekdays ("every
+  Sunday and the last Friday" must be two tasks); and a numbered weekday
+  beyond the fifth. A test pins each of the library's deviations, so an
+  upgrade that fixes one is noticed and the refusal can be lifted. The
+  common rules are unaffected and tested: every weekday, the last Friday of
+  the month in either spelling, the first and third Monday, the last day of
+  the month, every two weeks.
 
 ### 8.2 Completing
 
@@ -369,6 +730,25 @@ disagree about the date.
   No rule is rewritten on save.
 - The due time and the ready lead are unchanged; the ready point moves with
   the due date.
+- **Concurrency.** Every action locks the task's row first and reads its
+  latest event only after the lock. A request may name the
+  `occurrence_date` it means to complete or skip; one that is not the
+  current due date, like completing a completed task, is refused and
+  changes nothing, so a request sent twice completes one occurrence. So is
+  a completion that would leave the due date where the task's last
+  completion, with no edit since, put it: a `from_completion` task, which
+  re-anchors at today, completed twice in one day without
+  `occurrence_date`.
+- **The event-order guard.** An event's `occurred_at` is the time its
+  transaction began (`now()`), not the time it committed. A request that
+  began first and waited on the lock would otherwise log an event that
+  sorts before the one it waited for, and a reopen would undo the wrong
+  completion. So complete, skip and reopen refuse a task that already has
+  an event stamped at or after their own transaction's start ("The task has
+  changed since this request began; try again" for reopen), and
+  roll-forward leaves such a task alone. If the database clock stepped
+  backwards, actions on recently changed tasks would be refused for the
+  size of the step.
 
 ### 8.3 Skipping and reopening
 
@@ -386,6 +766,13 @@ disagree about the date.
     further back.
   - Both log a `reopened` event (a new kind; section 10) whose occurrence
     date is the restored due date. Events are never edited or removed.
+  - When the most recent event is a completion and the task was changed
+    after it, by an edit or a move (its `updated_at` differs from the
+    completion's `occurred_at`), reopen is refused with `CONFLICT` (409):
+    "This task was edited after it was completed; reopen is no longer
+    possible". Restoring the old due date would undo the edit silently. A
+    task created already completed, with no completion event, reopens as
+    before.
 
 ### 8.4 Rolling forward
 
@@ -393,10 +780,32 @@ disagree about the date.
 due date is before today, sets each due date to the first occurrence on its
 schedule that is **today or later**, and logs one `skipped` event per task
 (not one per missed occurrence). If the rule has no such occurrence, the
-task is left as it is. It locks the rows it changes and is safe to run
+task is left as it is. It locks only the rows it moves (`FOR UPDATE SKIP
+LOCKED`, re-checking each task's old due date) and is safe to run
 concurrently and repeatedly. The list and single-task read operations call
-it first. Nothing else about it is specific to a request, so a job can call
-it later.
+it first, the list in a short transaction of its own that commits before
+the filter runs (section 9.3). Nothing else about it is specific to a
+request, so a job can call it later.
+
+Its work is bounded, so that one request cannot do unbounded work:
+
+- It moves at most 200 tasks and looks at most at 1,000, read 200 at a
+  time. A task it looks at and cannot move counts towards the 1,000 only.
+- Tasks whose rule has ended (its `UNTIL` is before today) are not selected
+  at all.
+- Candidates come most recently overdue first (`due_date DESC`, then id),
+  so a handful of long-stuck tasks cannot keep a newly overdue one from
+  moving.
+- Searching the rules has a time budget of 100 ms per roll, checked before
+  each search but the first, so every roll makes progress; when it runs
+  out, the moves found so far are applied and the rest wait for the next
+  roll. Only the searches count against it, not the database's time,
+  which the caps above bound.
+- Each search jumps the rule's anchor forward by whole periods before it
+  walks, so its work does not grow with how long the task has been
+  overdue, and it reads at most 20,000 occurrences (about 55 years of a
+  daily rule), a backstop that, if reached, leaves the task where it is.
+  Validation keeps repeating tasks within 50 years of today (section 7.3).
 
 ## 9. Filters
 
@@ -410,76 +819,306 @@ filters.
 
 Input is at most 2,000 bytes. It is parsed as the `WHERE` clause of a
 `SELECT`; the result must be exactly one statement of exactly that shape.
-The expression's parse tree is then walked, and **anything not on the
-allowlist is rejected** (no blocklist):
+The tree may be at most 50 deep and have at most 500 nodes *(my call)*. The
+tree is then walked, and **anything not on the allowlist is refused**: no
+blocklist. The allowlist is data, in `internal/filter/allowlist.go`, apart
+from the walker. A kind of node, a field set on a node, an operator, a
+function, a cast's type or a keyword that it does not name is refused,
+including anything a later version of the parser adds, and a node the
+walker did not examine fails a count against the parser's own walk.
 
-- **Columns:** unqualified names that are columns of `api.tasks`.
-- **Constants, boolean logic, `IS [NOT] NULL`, `IS [NOT] TRUE/FALSE`,
-  `CASE`, `COALESCE`, `NULLIF`, `GREATEST`, `LEAST`, `IN (list)`,
-  `BETWEEN`, `IS DISTINCT FROM`, array literals, array subscripts,
-  `= ANY(array)` and `= ALL(array)`.**
-- **Operators:** comparison, arithmetic, `||`, `LIKE`/`ILIKE` and their
-  negations, the regular-expression match operators, and the array
-  operators `@>`, `<@`, `&&`.
-- **Casts** to: `date`, `time`, `timestamp`, `timestamptz`, `interval`,
-  `text`, `integer`, `bigint`, `numeric`, `boolean`, `text[]`.
-- **Date keywords:** `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`,
-  `LOCALTIME`, `LOCALTIMESTAMP`.
-- **Functions**, unqualified, with no `OVER`, `FILTER`, `DISTINCT` or
-  `ORDER BY`: `now`, `date_trunc`, `date_part`, `extract`, `age`,
-  `make_date`, `make_interval`, `to_char`, `lower`, `upper`, `length`,
-  `char_length`, `trim`, `btrim`, `ltrim`, `rtrim`, `substring`, `substr`,
-  `left`, `right`, `position`, `strpos`, `concat`, `starts_with`,
-  `abs`, `round`, `ceil`, `floor`, `array_length`, `cardinality`,
-  `array_position`.
+**Allowed:**
 
-Never allowed, and each gets a test: subqueries and any reference to a
-relation (the expression may name columns of `api.tasks` and nothing else),
-parameters (`$1`), set-returning functions, schema-qualified names,
-`set_config`, `current_setting`, `pg_sleep`, the advisory-lock functions
-(a session-level lock would outlive the request on a pooled connection and
-could block migrations), `pg_notify`, the large-object functions, anything
-reading files or other databases,
-and string builders that can allocate without bound (`repeat`, `lpad`,
-`rpad`, and `replace`, which multiplies length when nested and can reach
-Postgres's allocation limit before the timeout fires). Any function added
-later must be checked for the same property. The tree is also limited in depth and node count *(my call: 50 and
-500)*.
+- **Columns:** the 14 columns of `api.tasks`, unqualified. Not a system
+  column, not the row itself.
+- **Constants:** integers, decimals of at most 40 characters and with no
+  exponent (`1e131071` would be a number of 131,072 digits; a quoted number
+  with an exponent is refused too, since Postgres may read it as one),
+  strings, booleans and `NULL`.
+- **Logic and comparisons:** `AND`, `OR`, `NOT`, `IS [NOT] NULL`,
+  `IS [NOT] TRUE/FALSE`, `CASE`, `COALESCE`, `NULLIF`, `GREATEST`, `LEAST`,
+  `IS [NOT] DISTINCT FROM`, `[NOT] IN (list)` and `[NOT] BETWEEN`.
+- **Operators,** each written alone, never as `OPERATOR(...)`: comparison
+  (`= <> < <= > >=`), arithmetic (`+ - * / %`, and prefix `+ -`), `||` on
+  text, `LIKE` and `ILIKE` and their negations, and the array operators
+  `@>`, `<@` and `&&`; `ANY`, `ALL` and `SOME` with the comparisons only.
+- **Casts,** with no type modifier, to `date`, `time`, `timestamp`,
+  `timestamptz`, `interval`, `text`, `integer`, `bigint`, `numeric`,
+  `boolean`, and `text[]`.
+- **Date keywords:** `CURRENT_DATE`, and `CURRENT_TIME`,
+  `CURRENT_TIMESTAMP`, `LOCALTIME` and `LOCALTIMESTAMP`, each with an
+  optional precision from 0 to 6.
+- **Functions,** unqualified, with positional arguments and no `OVER`,
+  `FILTER`, `DISTINCT`, `ORDER BY`, `WITHIN GROUP`, `VARIADIC` or `(*)`:
+  `now`, `date_trunc`, `date_part`, `extract`, `age`, `make_date`,
+  `make_interval`, `to_char`, `lower`, `upper`, `length`, `char_length`,
+  `btrim`, `ltrim`, `rtrim`, `substring`, `substr`, `left`, `right`,
+  `position`, `strpos`, `starts_with`, `abs`, `round`, `ceil`, `floor`,
+  `array_length`, `cardinality` and `array_position`, and the SQL forms
+  `EXTRACT`, `TRIM`, `SUBSTRING` and `POSITION`. Each function's argument
+  lists are fixed, which pins which of Postgres's functions of that name it
+  can reach.
+
+**Narrowed while building,** so that no single call is costly (section 15
+has the history):
+
+- An argument that would make a call costly must be a constant of bounded
+  size: a `LIKE` or `ILIKE` pattern, and the text `position` and `strpos`
+  look for, at most 128 bytes, with no `ESCAPE`; `to_char`'s format at most
+  64 bytes; the characters `btrim`, `ltrim` and `rtrim` remove at most 16
+  bytes; the counts and positions of `left`, `right`, `substr` and
+  `substring` integers from −100,000 to 100,000; `round`'s places from −100
+  to 100; each argument of `make_interval` a number of at most 1,000,000;
+  the field of `date_trunc`, `date_part` and `EXTRACT` a constant from a
+  fixed list.
+- Arrays come only from the column `labels` or from constants: `ARRAY[...]`
+  of constants, a string constant cast to `text[]`, and subscripts only on
+  `labels` by an integer constant. An array operator joins `labels` and a
+  constant array, or two constants; `ANY` and `ALL` take one of those; and
+  `array_length`, `cardinality` and `array_position` take `labels` only. An
+  array may not be cast to a scalar, joined with `||`, or used where a
+  scalar belongs. An untyped string beside `labels` in an array operator, as
+  in `labels @> '{a}'`, is accepted and rebuilt with an explicit
+  `::text[]` cast.
+- A cast to `numeric` may not take text a user wrote (a title, a
+  description, a label, or text a function made of them), since numeric
+  reads an exponent.
+- The items of `IN (...)` must be literal constants, a literal cast to a
+  scalar type other than `interval`, or date keywords, alone or plus or
+  minus an integer constant; neither side may be an array; and `IN` on a
+  `time` or an `interval` must be provably a single `= ANY` (below). The
+  left side of `BETWEEN` may not contain another `BETWEEN`.
+- **Regular expressions are not supported.** The operators `~`, `~*`, `!~`
+  and `!~*`, `SIMILAR TO`, `SUBSTRING` with a pattern and the `regexp_`
+  functions are all refused, with "regular expressions are not supported;
+  use LIKE or ILIKE". A regular expression's time is not linear in its text
+  for every pattern, so no bound on the pattern's length bounds its cost,
+  and review measured patterns costing hundreds of times what the cost
+  model charged; they are deferred until a bound can be derived from the
+  filter's text.
+
+**Never allowed, and each has a test:** subqueries and any reference to a
+relation (the expression may name columns of `api.tasks` and nothing
+else), parameters (`$1`), set-returning functions, schema-qualified names
+(only the parser's own `pg_catalog` names for the SQL forms and keyword
+types are accepted), `set_config`, `current_setting`, `pg_sleep`, the
+advisory-lock functions (a session-level lock would outlive the request on
+a pooled connection and could block migrations), `pg_notify`, the
+large-object functions, anything reading files or other databases, string
+builders that can allocate without bound (`repeat`, `lpad`, `rpad`,
+`replace`, `concat`, `format`), and operators that raise to a power or
+take a factorial (`^`, `|/`, `||/`, `@`, `!!`). Also refused: `COLLATE`,
+`ROW(...)`, named arguments, `AT TIME ZONE`, `BETWEEN SYMMETRIC`,
+`IS UNKNOWN`, array slices, and the spelling `'t'::boolean`, which the
+rebuild would change.
+
+**Why cost is bounded before the filter runs.** Postgres checks for the
+statement timeout between rows, and inside a row's `WHERE` expression only
+where it runs a plan of its own (the subquery behind `labels`), not inside
+`LIKE`, a text search, case mapping or the other functions listed. It also
+frees what a row's expression allocates only when the row is done. So the
+unit that cannot be interrupted is one row's whole `WHERE` expression, and
+its time and memory must be bounded from the filter's text alone.
+
+**The cost model** (`internal/filter/cost.go`). For every node, Parse
+bounds from the tree two figures: its **size**, the most bytes its value
+can have, and its **work**, in units, to evaluate it once. A node's work is
+its operands' work, each counted once for every time Postgres may evaluate
+it, plus its own: the sizes of its inputs times its factor, plus the size
+of its result (memory kept until the row is done), plus one. Duplication
+multiplies: `IN`'s left side counts once per item unless a single `= ANY`
+is proven, and `BETWEEN`'s left side twice; `CASE`, `AND` and `OR` earn no
+discount for short-circuiting. A filter whose work is over **`MaxRowWork`,
+4,194,304 units**, is refused as too large.
+
+- **The unit** is 5 ns on the reference machine (Postgres 18.7 in Docker
+  on an Apple M4, in an ICU database, the costliest collation provider
+  measured), so `MaxRowWork` is about 21 ms of a row's expression there and,
+  at a unit a byte, at most 4 MB of the memory it allocates.
+- **The factors are measured, and kept as data:** each is the worst time
+  per input byte measured over ASCII, 2-byte and 4-byte text at the
+  server's limits, divided by 5 ns and rounded up. `upper` is 6 and
+  `lower` 5; `LIKE` with an m-byte pattern costs (0.94 + 0.65·m) ns a byte,
+  17 at 128 bytes; `ILIKE` is `lower`'s factor plus three times `LIKE`'s;
+  `strpos` and `position` cost (0.41 + 0.31·m) ns a byte; numeric `*` and
+  `/` are charged the product of their operands' digits over 1,024; every
+  other operation measured under 5 ns a byte and has a factor of 1.
+  Ordering text (`<`, `<=`, `>`, `>=`, `BETWEEN`, `GREATEST`, `LEAST`,
+  and the ordering `ANY` and `ALL`) is rebuilt with `COLLATE "C"` on one
+  operand, under which Postgres compares with `memcmp`, and is charged as
+  a byte comparison, as equality of text is. So a filter orders text in
+  byte order, which for UTF-8 is code point order (`'B' < 'a'`), whatever
+  the database's collation.
+- **Collations.** Under glibc's locales `strcoll` is quadratic on a letter
+  followed by characters it ignores: `description < 'A'` took 37 to 40 s
+  for one task, past the statement timeout, and nothing interrupted it.
+  `COLLATE "C"` keeps a filter's own orderings away from it; the safety
+  check's `collation:` rule (section 5.3) keeps the rest bounded. It
+  refuses to start on a database whose default collation is not the
+  builtin provider's, ICU's, or libc's `C`, `POSIX` or `C.UTF-8`, or with a
+  column in `gray` or `api` whose collation is not one of those or is
+  nondeterministic (equality is priced as a byte comparison, which only a
+  deterministic collation makes it). The database's collation still
+  applies where no filter reaches: `gray.tasks_computed` sorts a task's
+  labels by name under it, and `upper`, `lower` and `ILIKE` map case under
+  it, which is linear. The deployed database, README's local one and
+  every test database are created with the builtin provider's `C.UTF-8`.
+- **The sizes** come from the server's field limits (section 7.3) at 4
+  bytes a character: a description 80,000 bytes, a title 2,000, a project
+  name and one label 400, the labels 20,000; a number, date, time, boolean
+  or interval and its text 128; a constant its literal's length; `||` the
+  sum of its operands; `upper` and `lower` three times their input (the
+  most Unicode's case mapping expands); `to_char` 12 bytes per byte of its
+  format; `round` 100 digits more, a quotient 1,024.
+- **Proven `= ANY`.** Postgres builds `IN` as one `= ANY`, which evaluates
+  the left side once, only when the items share a common type with it;
+  otherwise it copies the left side once per item. The model proves it
+  from static types (the left side's type known and every item untyped or
+  of that type, or all of them integers and numerics), and charges a copy
+  per item when it cannot.
+- **Measured:** the worst filter the model accepts took 4.07 ms and 1.4 MB
+  per row, about a quarter of its bound. The largest ordinary filter, four
+  `lower(description) LIKE '%x%'` terms joined by `OR`, uses 92% of the
+  budget.
+
+**Secondary caps,** a simpler second line that does not depend on the
+model: a filter may name `description` at most 4 times, `title` 8, `labels`
+8 and `project` 32; and the tree may have at most 2,000 nodes once each
+operand Postgres copies is counted once per copy (`IN`'s left side per
+item, `BETWEEN`'s twice, a simple `CASE`'s test per `WHEN`). The plan
+itself is bounded too, at 40,000 nodes with each column counted at the
+plan nodes the view expands one reference to it into (`is_overdue` 59,
+`labels` 66, `is_ready` 24, `due_date` 17; a test measures them from the
+migrated view): about 7 ms to plan and start on the reference machine,
+work Postgres does before it reads the first row.
+
+**What the bounds rest on.** The model's sizes are the field limits of
+section 7.3, which the server enforces on every write and the database
+enforces too (migration 0008: length `CHECK`s on the title, the
+description and project and label names, and a trigger for 50 live labels
+a task), so data written by other means cannot void the bound;
+`TestFieldLimitsAgree` fails if the database's limits, the server's and
+the model's sizes disagree. Any function or operator added to the
+allowlist must be free of side effects, have a measured cost factor and a
+bound on its result's size, and take as a bounded constant any argument
+that would make it costly.
 
 The SQL that runs is **rebuilt from the validated tree**, never the user's
-text.
+text. The rebuilt SQL must parse back to the same tree, and is refused if
+it is longer than 2,000 bytes.
+
+**Known limitation: other users' rows.** Three costs that the app's
+owner alone can live with, but other users could not:
+
+- **The plan may scan every user's tasks.** The row-security policies
+  decide a task's visibility by calling `gray.is_project_member`, whose
+  selectivity the planner cannot estimate, so once the tables have
+  statistics the plan of a list's filter step (section 9.3) may read all
+  of `gray.tasks` and apply the policy to each row.
+- **A filter's cheap parts may run over other users' rows.** Postgres may
+  evaluate cheap, leakproof parts of the filter, such as comparisons, in
+  that scan before the policy. Nothing is returned that way, but the
+  filter's time then depends on other users' data, not only the caller's:
+  a cost that scales with everyone's tasks, and a timing signal.
+- **Label filters are slow.** A filter costs about 0.4 ms per task for
+  each reference to `labels`.
+
+All three are to be fixed together, before the app is shared with other
+users, by a redesign of the policies and the view that drives them from
+the caller's project memberships, so that no plan reads another user's
+tasks: a schema change, in a new migration. Meanwhile the bounds above
+hold for each row the filter is evaluated on, and the statement timeout
+bounds the whole. The view's own sort of a task's labels, by name, runs
+under the database's collation, not `COLLATE "C"`; the `collation:` rule
+(section 5.3) keeps that collation one whose comparisons are bounded.
+
+Short ids and task references no longer share the whole-table cost
+(migration 0009). A task's short id comes from its nearest neighbours in
+id order among the tasks the caller can see, deleted ones included, and a
+reference matches a range of ids among the same tasks. Both read
+`gray.tasks` one of the caller's projects at a time, through the index on
+`(project_id, id)`, with bounds written as row comparisons with the
+project, which only that index can serve: one index descent per project
+for each neighbour, and one range per project for a reference. So the
+rows they read, and the short ids they give, depend on the caller's tasks
+alone and never on another user's, and their cost grows with the number
+of the caller's projects. Before, matching a prefix along the primary key
+read other users' tasks too, so every task route's time grew with every
+user's tasks.
 
 ### 9.3 Execution
 
-Inside the request's `WithUser` transaction:
+A task list is three steps, so that it never waits while holding a
+database connection:
 
-1. `SET LOCAL statement_timeout` to 2 seconds *(my call)*; set the
-   transaction's `TimeZone` to the user's timezone, so `CURRENT_DATE` and
-   `now()::date` mean the user's day; and `SET LOCAL search_path =
-   pg_catalog, pg_temp`. The allowlist checks names, but Postgres resolves
-   functions, operators and types through the search path, so the path must
-   contain nothing but the system catalog while the expression runs.
-2. `SET LOCAL ROLE gray_filter`.
-3. `SELECT id FROM api.tasks WHERE (<rebuilt expression>)`, with the view
-   schema-qualified and **no limit**, refusing with a validation error if
-   more than 50,000 ids come back *(my call)*.
-4. `RESET ROLE`, restore the settings, and as `gray_app` select the full
-   tasks from `gray.tasks_computed` for those ids, applying the optional
-   `project_id`, then the sort, then `limit` and `offset`.
+1. A short `WithUser` transaction rolls the user's tasks forward (section
+   8.4), looks up and parses a saved filter, checks `project_id`, and
+   commits.
+2. The filter takes its turn from a limiter, with no connection held: one
+   filter at a time per user and four at a time per process. A list that
+   does not get its turn within 2 seconds is refused with `BUSY` (429,
+   `Retry-After: 1`). The default list takes a turn like any other.
+3. A second `WithUser` transaction runs the filter inside a savepoint, and
+   gives the turn back as soon as the database has finished with it:
+   1. `SET LOCAL jit = off`, first, so that none of the statements after
+      it is compiled either; set the statement timeout to 2 seconds *(my
+      call)*; set the transaction's `TimeZone` to the user's timezone, so
+      `CURRENT_DATE` and `now()::date` mean the user's day; and `SET LOCAL
+      search_path = pg_catalog, pg_temp`, because the allowlist checks
+      names but Postgres resolves functions, operators and types through
+      the search path.
+   2. `SET LOCAL ROLE gray_filter`.
+   3. `SELECT id FROM api.tasks WHERE (<rebuilt expression>)`, with the
+      view schema-qualified, through the extended protocol so it is one
+      statement, refusing with a validation error if more than 50,000 ids
+      come back *(my call)*. The server bounds these statements at 3
+      seconds from its own side too; under load that bound can end the
+      filter before its statement timeout does, and either way the
+      filter has run out of time and the answer is the same ("took too
+      long", section 9.4).
+   4. Roll back to the savepoint, which restores the role and every
+      setting above at once. It runs even when the request has ended, bounded
+      at 5 seconds; if it fails, the whole transaction is rolled back.
+   5. As `gray_app`, select the full tasks from `gray.tasks_computed` for
+      those ids, applying the optional `project_id`, then the sort, then
+      `limit` and `offset`.
 
-Project scoping, sorting and paging happen in step 4 because `api.tasks`
+Project scoping, sorting and paging happen last because `api.tasks`
 deliberately has no project id, and limiting before them would drop tasks.
-The Go context carries its own deadline as well.
+The request's own deadline (section 5.3) bounds all of it.
+
+**JIT is off for filters.** Postgres compiles a large plan before it reads
+the first row, and the statement timeout is checked only once the compiler
+returns: an accepted filter of under 2,000 bytes, naming `is_overdue` 160
+times, compiled for 10.6 to 18.5 seconds with JIT on, against 0.13 s with
+it off, and no bound on the plan's size that ordinary filters fit under
+kept compilation short.
 
 ### 9.4 Errors
 
-A parse failure reports the position. A disallowed construct names it
-("function `pg_sleep` is not allowed"). Postgres errors during execution are
-translated by SQLSTATE: undefined column, undefined function or operator,
-and data errors (bad date, division by zero, bad regular expression) return
-`VALIDATION_ERROR` with Postgres's own message, which is safe for those
-classes; a timeout returns "this filter took too long"; anything else
-returns a generic message and is logged.
+- A filter that is refused is a `VALIDATION_ERROR` "Invalid filter" with
+  `fields.where` holding the reason and, when known, ` (at position N)`,
+  in characters. A refusal names the construct ("function `pg_sleep` is
+  not allowed"), quotes at most the last part of a name, and is at most
+  300 bytes; it never echoes the filter. `POST /filters/validate` answers
+  `valid`, or the error's `kind` (`syntax`, `not_allowed`, `too_large`, or
+  `internal` for a failure of the parser itself), message and position.
+- **Postgres's message is never relayed,** for any error: it can quote any
+  amount of the data the filter read. A filter's own errors while running
+  are the data exceptions (class 22), the program limits (class 54),
+  `0A000`, and five type errors of class 42 that only running the filter
+  finds (`42883`, `42804`, `42846`, `42725`, `42P18`). Each gets a fixed
+  message of the server's, chosen by SQLSTATE, as a `VALIDATION_ERROR` on
+  `where`, or on `filter_id` naming the saved filter. A timeout is "took
+  too long", and more than 50,000 matches "matches too many tasks".
+- Every other SQLSTATE, `42501` and the rest of class 42 included, means
+  the schema or the server is not what the parser expects: it is the
+  server's error, `DATABASE_ERROR`, logged at most once a second with its
+  SQLSTATE and routine and never its message. For the default list any
+  filter error is the server's, except a timeout or more than 50,000
+  matches: the size of the caller's own tasks, answered with a
+  `VALIDATION_ERROR` that has no `fields`, since the caller gave no filter,
+  and says to narrow the list with `where` or `project_id`.
 
 ### 9.5 Saved filters
 
@@ -492,7 +1131,10 @@ saving it.
 
 Each is a new migration with the same standing rules as project 1 (RLS
 enabled and forced, policies, column-level grants, isolation tests, the
-safety check still passing).
+safety check still passing). Items 1 to 12 are migration
+`0006_server_schema`, item 13 is `0007_completed_at_check`, items 14 and
+15 are `0008_field_limits`, item 16 is `0009_task_neighbour_index` and
+item 17 is `0010_user_username`.
 
 1. **`gray.filters`:** `user_id`, `name`, `where_clause`, `position`; unique
    live name per user; visible and writable only by its owner.
@@ -502,7 +1144,7 @@ safety check still passing).
    on `label_id` plus a trigger that requires a **live** `task_labels` row's
    label to be in the row's project. Soft-deleted rows no longer pin a task
    to its old project; a live label still blocks a move, which is why the
-   move operation removes labels first.
+   move operation retires the task's live label links first.
 4. **Who-did-it columns** (raised in project 1's review): the insert
    policies on `tasks`, `comments`, `task_events` and the functions that
    create projects require `created_by`, `author_id` and `actor_id` to be
@@ -534,24 +1176,67 @@ safety check still passing).
    `gray.current_user_id` and `gray.is_project_member` from `gray_views`,
    which never calls them (functions in views and policies run as the
    caller).
+13. **`completed_at` lower bound** (found while building): `CHECK
+    (completed_at >= TIMESTAMPTZ '1900-01-01 00:00:00+00')` on
+    `gray.tasks`, the bound the server already applies to a task created
+    completed, so that a row written by other means cannot carry a
+    timestamp centuries away.
+14. **Field limits in the database** (found while building): `CHECK`s
+    that a task's title is at most 500 characters and its description at
+    most 20,000 (`tasks_title_length`, `tasks_description_length`), and a
+    project's and a label's name at most 100 (`projects_name_length`,
+    `labels_name_length`), counted as `char_length`. The filter's cost
+    bound rests on these sizes (section 9.2), so no write path may exceed
+    them.
+15. **At most 50 live labels on a task**, which a `CHECK` cannot count:
+    the trigger `check_task_label_count` on `task_labels`, raising 23514
+    as `task_labels_max_per_task` when a row becomes a live link of a task
+    that has 50. It first locks the task's row `FOR NO KEY UPDATE`, so two
+    writers adding links at once count each other's. The lock is safe at
+    `READ COMMITTED` only, the level of every server transaction: there
+    the second writer's count is a new statement that sees the first's
+    links, where at `REPEATABLE READ` it reads the transaction's snapshot
+    and could miss them. It
+    runs as the writer, under row-level security, and is not `SECURITY
+    DEFINER`; like the other trigger functions it holds no `EXECUTE`
+    grant, which Postgres does not check when a trigger fires.
+    `TestFieldLimitsAgree` (`internal/dbtest`) holds items 14 and 15, the
+    Go limits and the cost model's sizes to one another.
+16. **An index on `tasks (project_id, id)`**, replacing the one on
+    `project_id`, for short ids and task references (section 9.2).
+17. **`users.username`**, identity's username (section 6.1): nullable,
+    1 to 100 characters (`users_username_length`), and `UPDATE` granted to
+    `gray_app` on that column only.
 
 ## 11. Configuration
 
+`internal/config` reads these once at start-up, except `SHUTDOWN_DELAY`,
+which `serve` reads itself, and `DATABASE_URL_FILE`, which only `migrate`
+reads.
+
 | Variable | Notes |
 |---|---|
-| `DATABASE_URL` | Required. The `gray_app` connection; never the owner's |
+| `DATABASE_URL` | Required. The `gray_app` connection; never the owner's. Secret |
+| `DATABASE_MAX_CONNS` | The pool's size, 8 to 1,000, default 12. Four filters may each hold a connection at once (section 9.3), so the minimum leaves four for everything else |
 | `IDP_BASE_URL` | Required. Identity for server-to-server calls |
 | `IDP_PUBLIC_URL` | Required. Identity as browsers see it; the expected issuer |
-| `IDP_AUDIENCE` | Required. `ethanswan:gray` |
-| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | Browser sign-in fails without them; the server still starts |
-| `APP_BASE_URL` | This app's public origin: OAuth redirect, cross-site check |
+| `IDP_AUDIENCE` | Required. The session tokens' audience, an `https` URI: `https://app.graytasks.com` in production, `https://staging.graytasks.com` in staging |
+| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | Browser sign-in fails without them; the server still starts. The secret also keys the cookie seals (section 6.2). Secret |
+| `APP_BASE_URL` | Required. This app's public origin, with no path: OAuth redirect, cross-site check; `https` makes cookies `Secure` and `__Host-` |
 | `API_RESOURCE_URL` | The audience of bearer tokens; without it bearer requests answer 503 |
-| `ALLOWED_USER_IDS` | Comma-separated identity user ids (`sub`). Empty means open sign-in. A malformed id stops the server at start |
-| `ENV`, `LOG_LEVEL`, `PORT`, `HOST`, `WEB_DIST` | Defaults `local`, `info`, `3000`, every interface, `./web/dist` |
-| `SENTRY_DSN` | Optional; empty turns Sentry off |
+| `CLI_CLIENT_ID` | The command-line client's id at identity, which `GET /api/v1/config` gives to anyone. Not secret |
+| `ALLOWED_USER_IDS` | Comma-separated identity user ids (`sub`). Empty means open sign-in. A malformed or repeated id stops the server at start |
+| `ENV` | Default `local`. Reported by `GET /api/v1/config`; `prod` or `production` makes cookies `Secure` |
+| `LOG_LEVEL` | `debug`, `info` (the default), `warn` or `error` |
+| `PORT`, `HOST` | Default `3000` and every interface |
+| `WEB_DIST` | Default `./web/dist`. Read but not used yet: the web app does not exist |
+| `SENTRY_DSN` | Optional. Read but not used yet: Sentry is not wired in. Secret |
+| `SHUTDOWN_DELAY` | `serve` only. How long the server keeps serving after SIGTERM, not ready (section 5.3): a Go duration from `0s` to `1m`, default `5s` |
+| `DATABASE_URL_FILE` | `migrate` only. A file holding the owner's connection string, read once with one trailing newline dropped, as a mounted secret provides it; exactly one of it and `DATABASE_URL` may be set |
 
-A missing required variable stops the server at start with every problem
-listed at once. There is no `.env` loading.
+A missing required variable, or a malformed one, stops the server at start
+with every problem listed at once, and no error quotes a secret. There is
+no `.env` loading.
 
 ## 12. Keeping the deferred features easy
 
@@ -591,10 +1276,212 @@ Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 - **`api`:** handlers through `httptest`: the error envelope, the cross-site
   check, 404-not-403 for another user's row, limits.
 - **Start-up:** the server refuses to boot when the safety check fails.
+- **Generated types:** `cmd/gentypes` is tested against hand-written
+  TypeScript for representative types, and CI fails when the committed
+  file is stale (`make types-check`). CI also runs the suite under the
+  race detector, fuzzes the filter parser for 30 seconds, and runs the
+  parser's and the filter's tests on musl (`Go (musl)`).
 
 ## 14. Left to the builder
 
 The Go libraries for the parser (per the spike) and for iCalendar rules; the
 exact wire structs; sort-key allowlists; index additions for the default
-list; the stub identity's shape; whether the parser loads eagerly or lazily;
-Sentry wiring; how `cmd/gentypes` is implemented.
+list; the stub identity's shape; Sentry wiring; how `cmd/gentypes` is
+implemented.
+
+## 15. Changes during the build
+
+Each entry says what changed from the design as approved on 2026-11-30, and
+why, so that the deviations can be reviewed in one place.
+
+- **2026-12-01, filters: a cost bound for every function and operator
+  (9.2).** The allowlist was narrowed so that every function and operator
+  is linear in its input and does not amplify it, or takes the argument
+  that would make it costly as a bounded constant; `concat` was removed;
+  arrays come only from `labels` and constants; `IN` items are constants;
+  numbers have no exponent. Why: Postgres checks the statement timeout
+  between rows, not inside a call, and review built accepted filters that
+  ran for up to 26 seconds, and took up to 2.8 GB, in one call (nested
+  `to_char` with a computed format, `trim` with a computed set, arrays cast
+  from text), and a 912-byte nested `IN` that ran the database out of
+  memory.
+- **2026-12-01, filters: a static per-row cost model (9.2).** Parse bounds
+  each node's size and work from the tree, with measured factors kept as
+  data, and refuses work over `MaxRowWork`; the earlier counting rules
+  remain as secondary caps (2,000 expanded nodes; `description` 4, `title`
+  8, `labels` 8 and `project` 32 references). Why: counting alone missed an
+  `IN` whose items had no common type, which Postgres evaluates by copying
+  the left side once per item: a 649-byte accepted filter took about 2
+  seconds and 390 MB per row. The unit that cannot be interrupted is a
+  row's whole expression, so the bound must be on the row.
+- **2026-12-01, filters: regular expressions removed (9.2).** The design
+  allowed the regular-expression operators. Why:
+  review measured them hundreds of times over what the model charged, and
+  their cost cannot be bounded from the pattern's text. Deferred.
+- **2026-12-01, filters: JIT off, text ordering priced, plan size bounded
+  (9.2, 9.3).** Why: with JIT on, an accepted filter compiled for 10 to 18
+  seconds before its first row;
+  ordering text under ICU cost up to five times what was charged; and each
+  computed column of the view expands into many plan nodes.
+- **2026-12-01, filters: a known limitation (9.2).** Once the tables have
+  statistics, a list's filter step may scan every user's tasks, cheap
+  parts of a filter can then be evaluated over other users' rows before
+  the row-security check, so a filter's time grows with the whole table,
+  and a label filter costs about 0.4 ms per task per reference to
+  `labels`. All three are to be fixed together by a redesign of the
+  policies and the view, driven from the caller's memberships, before the
+  app is shared with other users. The same whole-table cost applied to
+  resolving a short task reference on every task route; that is fixed
+  (migration 0009): short ids and references read the caller's tasks one
+  project at a time through the index on `(project_id, id)`.
+- **2026-12-01, filters: errors (9.4).** The design returned Postgres's own
+  message for data errors. Now no Postgres message is ever relayed: the
+  user gets a fixed message chosen by SQLSTATE, and only class 22, class
+  54, `0A000` and five type errors of class 42 are the filter's; the rest
+  are the server's, logged at most once a second. Why: a cast of a
+  description to `numeric` printed the whole 80 KB description back.
+- **2026-12-01, filters: a limiter and a three-step list (9.3).** One filter
+  at a time per user and four per process, waiting at most 2 seconds, then
+  `BUSY`; the turn is taken holding no connection, between a short
+  transaction for the roll and a second for the filter. Why: a single
+  uncancellable call is the risk that remains, so concurrency bounds it;
+  and waiting for a turn while holding a connection let one user's burst of
+  lists stall everyone else's requests for 19 to 40 seconds in review.
+- **2026-12-01, field limits stated (7.3).** Title 500 characters,
+  description and comment 20,000, names 100, at most 50 labels a task,
+  repeating tasks due no more than 50 years ago. Why: the filter's bounds
+  rest on them. The database enforced none of the lengths at first;
+  migration 0008 added the ones a filter can reach (section 10, items 14
+  and 15).
+- **2026-12-01, strict requests (7.1).** Unknown JSON members are refused,
+  where the design ignored them; unknown and repeated query parameters are
+  refused. Why: a client should never believe it set something the server
+  ignored, and the query rule follows the body's.
+- **2026-12-01, envelope codes (7.1).** `CONFLICT` (409), `BUSY` (429,
+  `Retry-After: 1`) and `TIMEOUT` (503, `Retry-After: 1`) join the design's
+  five. Why: a reopen overtaken by an edit is not the request's mistake and
+  will not succeed if repeated; a busy limiter and a request out of time
+  are "try again", which `VALIDATION_ERROR` and `DATABASE_ERROR` did not
+  say.
+- **2026-12-01, routes (7.2).** The design's endpoint list is replaced by the
+  built route table. Added: `GET /api/live`, a liveness probe that never
+  touches the database (readiness stays on `GET /api/health`, which now
+  answers 503 while the server shuts down); `GET /api/v1/config` returns
+  four fields, not only the environment, for the CLI's sign-in; every task
+  route takes a task reference, and every task carries `short_id` (CLI
+  design, section 11). `POST /filters/validate` needs `gray:write`, since
+  scope follows the method. Security headers and `X-Request-Id` are on every
+  response, which the design did not specify.
+- **2026-12-01, sign-in (6.2 to 6.4).** The session audience is an `https`
+  URI, not `ethanswan:gray`, because identity requires one for a new
+  resource. Cookies are `__Host-` prefixed whenever they are `Secure`,
+  because staging is a sibling subdomain of production. The refresh cookie
+  is sealed and the sign-in cookies signed, codes are shape-checked, and
+  calls to identity's token endpoint share one budget, because review found
+  made-up cookies and codes relayed to identity one for one, which could
+  get Gray rate-limited there. A session token must name Gray's web
+  client; only `invalid_grant` ends a session; a failed key fetch is
+  remembered for 5 s. The bearer test is "a non-empty first `Authorization`
+  value". Known limits added: one replica, and a sign-in flood that only an
+  edge rate limit stops.
+- **2026-12-01, `42501` (5.2).** Told apart by the error's routine rather
+  than its message, which depends on the server's language; the message is
+  read only when no routine is given.
+- **2026-12-01, tasks (7.3, 8.2, 8.3).** Reopen is refused with `CONFLICT`
+  when the task was edited or moved after the completion it would undo,
+  since restoring the old due date would silently undo the edit. The
+  event-order guard was added, because `occurred_at` is the transaction's
+  start. A move retires every live label link, links to deleted labels
+  included. Moves and label changes write no history event yet: it needs a
+  new event kind and a migration, deferred.
+- **2026-12-01, roll-forward bounded (8.4).** A 100 ms search budget, at most
+  200 moves and 1,000 tasks looked at, ended rules not selected, most
+  recently overdue first, searches that jump rather than walk with a
+  20,000-occurrence backstop, and validation that refuses `bump_next` tasks
+  roll-forward could never move. Why: review found a roll's work unbounded
+  in time, and tasks overdue since 1950 able to fill every roll's budget,
+  so that no other task ever moved.
+- **2026-12-01, `completed_at` bounded (7.3, 10).** Not before 1900-01-01
+  UTC, in validation and in a `CHECK` (migration 0007). Why: any past
+  timestamp was accepted, such as year 0 with a +23:00 offset, which later
+  consumers may not handle.
+- **2026-12-01, start-up and shutdown (5.3).** The pool-size floor and the
+  stack check come first; the pool's size is set explicitly (pgxpool's
+  default, `max(4, CPUs)`, could be held entirely by filters); every
+  `/api/v1` request has a 10 s deadline and sign-in 30 s; on SIGTERM the
+  server stops being ready for `SHUTDOWN_DELAY` before it drains. `migrate`
+  accepts `DATABASE_URL_FILE` for the deploy design's migration Job.
+- **2026-12-01, import rules (5.1).** Corrected to the code: `store`
+  imports `filter` and `wire`, not `db`; `api` also imports `auth` and
+  `config`; `auth` imports `config`, `db` and `httpx`; `filter` imports
+  `filter/pgparse`, the only importer of the parser library.
+- **2026-12-01, configuration (11).** Added `DATABASE_MAX_CONNS`,
+  `CLI_CLIENT_ID`, `SHUTDOWN_DELAY` and `DATABASE_URL_FILE`; `IDP_AUDIENCE`
+  is an `https` URI; `SENTRY_DSN` and `WEB_DIST` are read but not yet used.
+- **2026-12-01, requests in flight bounded (5.3).** At most 4 requests in
+  flight per user on the routes that need a caller, and the pool's size
+  less 4 for all users together, each slot taken after sign-in and before
+  the database, waiting at most 2 seconds before `BUSY`. A request's body
+  is read before its slot, within 2 seconds and at most 4 at once per
+  user. Sign-in's user lookups collapse into one per subject and run at
+  most 2 at once, which is two of the four connections the slots leave.
+  Why: only filters had a limiter, and 150 parallel task reads from one
+  user took all 12 connections, so `GET /api/health` answered 503 to every
+  probe, which in Kubernetes would take the only replica out of service;
+  and, found after, a slot held while a slow client sent its body, and a
+  burst of cold-cache sign-ins, each took connections or slots outside the
+  cap.
+- **2026-12-01, every transaction bounded (5.2).** The first statement of
+  every transaction also sets a 9-second statement timeout and a 5-second
+  lock timeout, transaction-locally, answered `TIMEOUT`; and a request's
+  context ending sends Postgres a cancel request at once and keeps the
+  connection. Why: only filters had a statement timeout, so nothing but a
+  request's context bounded a statement, and when that ended pgx closed
+  the connection, cancelling the statement only as part of the close, and
+  the pool opened a replacement. (Review read this as "no cancel at all";
+  pgx v5.13's close does send one, so the gain is the timeouts in the
+  database and a connection kept, not a backend saved.)
+- **2026-12-01, smaller corrections (5.3, 6.1, 7.3, 8.2, 9.4).** A default
+  list that is too big or too slow is a `VALIDATION_ERROR` without fields,
+  not a logged `DATABASE_ERROR`; sign-in cuts a display name to 100
+  characters, as `PATCH /me` allows, not 200; a patch that makes a task
+  repeat takes `repeat_mode` from the settings, as creating one does; a
+  `from_completion` task completed twice in a day is refused the second
+  time rather than logging a completion that moved nothing; probes that
+  succeed are logged at `DEBUG`; a second shutdown signal exits at once.
+- **2026-12-01, collations (5.3, 9.2).** A filter orders text under
+  `COLLATE "C"`, so in code point order (`'B' < 'a'`), and the cost model
+  charges that as a byte comparison, where the design left ordering to
+  the database's collation and charged it a factor of 6. The safety check
+  gains the `collation:` rule, which `serve` enforces at start-up, and
+  every test database is created with the builtin provider's `C.UTF-8`,
+  as the deployed and local databases are. Why: under a glibc locale one
+  comparison of a description took 37 to 40 s, past every timeout, and
+  nothing interrupted it.
+- **2026-12-01, requests without nulls (7.1).** The `wire` create types,
+  `CompleteRequest` and `TaskListParams` leave a nil optional member out
+  when encoded, where they wrote `null`; the TypeScript types mark those
+  members optional. The server reads absent and null alike, as before.
+  Why: the command-line client builds its requests from these types, and
+  should send only what it sets.
+- **2026-12-01, the username (6.1, 7.2, 10).** `GET /me`'s `User` gains
+  `username`, identity's username, stored at sign-in from the access
+  token's claim in `users.username` (migration 0010) through a column
+  grant, with no change to `gray.ensure_user`. Why: the command-line
+  client's `whoami` and sign-in show the identity username, where the
+  display name is the user's to change. A claim the server would have to
+  cut or clean is stored as unknown instead.
+- **2026-12-01, roll-forward's budget counts only the searches (8.4).** It
+  was a deadline from the start of the roll, so the database's time used it
+  up: on a busy CI runner the first page took over 100 ms and each roll
+  moved one task of 205, and on one CPU shared by four test binaries a
+  list rolled one of its two overdue tasks. Why: the budget bounds the
+  searches, as the design says; the database's work is bounded by the caps
+  on tasks and by the statement timeout.
+- **2026-12-01, the filter's settings (9.3).** JIT goes off first, and the
+  statement timeout is set with `set_config`, so that a test of another
+  limit can give a filter more time. Why: in a transaction that compiles
+  everything, as the JIT tests use, the `set_config` statements before
+  `jit = off` were compiled too, and on a busy runner one ran past the 2 s
+  timeout; and the test of the 50,000-match cap, run under the production
+  timeouts, timed out on a slow machine before it reached the cap.

@@ -1,54 +1,144 @@
-// Command gray-server runs the Gray Tasks server's operational commands.
+// Command gray-server is the Gray Tasks server.
 //
 // Usage:
 //
+//	gray-server serve
 //	gray-server migrate
 //
+// serve runs the HTTP API (see serve.go) with the configuration the
+// environment gives (internal/config). It refuses to start against a
+// database the schema safety check finds unsafe, and stops gracefully on
+// SIGINT or SIGTERM, or at once on a second one. It exits 0 after a clean
+// stop and 1 otherwise, a stop cut short by a second signal included.
+//
 // migrate applies every pending migration to the database named by the
-// DATABASE_URL environment variable. It exits 0 on success and 1 on any
-// error, including when it is interrupted (SIGINT or SIGTERM) or runs for
-// longer than migrateTimeout. Any other invocation prints usage and exits 2.
+// owner's connection string, given either in DATABASE_URL or in the file
+// DATABASE_URL_FILE names (exactly one of the two). It exits 0 on success
+// and 1 on any error, including when it is interrupted (SIGINT or SIGTERM)
+// or runs for longer than migrateTimeout.
+//
+// Any other invocation prints usage and exits 2.
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/eswan18/gray/api/internal/migrate"
 )
 
-const usage = "usage: gray-server migrate"
+const usage = "usage: gray-server serve | gray-server migrate"
 
 // migrateTimeout bounds the whole migrate command, so that a database host
 // that never answers cannot hang it until the platform kills it.
 const migrateTimeout = 10 * time.Minute
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stderr))
 }
 
-func run(args []string) int {
-	if len(args) != 1 || args[0] != "migrate" {
-		fmt.Fprintln(os.Stderr, usage)
+func run(args []string, getenv func(string) string, stderr io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	// The connection string holds the owner's password: never log it.
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		logger.Error("DATABASE_URL is not set")
-		return 1
+	switch args[0] {
+	case "serve":
+		sigs := make(chan os.Signal, 2)
+		signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+		ctx, abort, stop := shutdownSignals(sigs)
+		defer stop()
+		return runServe(ctx, getenv, stderr, serveOptions{abort: abort})
+	case "migrate":
+		logger := slog.New(slog.NewTextHandler(stderr, nil))
+		// The connection string holds the owner's password: never log it.
+		databaseURL, err := migrateDatabaseURL(getenv, os.ReadFile)
+		if err != nil {
+			logger.Error("migration not started", "error", err)
+			return 1
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runMigrate(ctx, logger, databaseURL, migrateTimeout, migrate.Up)
+	default:
+		fmt.Fprintln(stderr, usage)
+		return 2
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return runMigrate(ctx, logger, databaseURL, migrateTimeout, migrate.Up)
+}
+
+// shutdownSignals watches sigs for the serve command. The first signal
+// ends ctx, which starts the graceful shutdown: the delay, then the drain.
+// The second closes abort, which cuts it short (serveOptions.abort): a
+// person who presses Ctrl-C twice, or a platform that sends SIGTERM again,
+// means now. stop ends the watch.
+func shutdownSignals(sigs <-chan os.Signal) (ctx context.Context, abort <-chan struct{}, stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	aborted := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-sigs:
+			case <-done:
+				return
+			}
+			if i == 0 {
+				cancel()
+				continue
+			}
+			close(aborted)
+			return
+		}
+	}()
+	var once sync.Once
+	return ctx, aborted, func() {
+		once.Do(func() {
+			close(done)
+			cancel()
+		})
+	}
+}
+
+// migrateDatabaseURL is the owner's connection string: DATABASE_URL, or the
+// contents of the file DATABASE_URL_FILE names, as a Kubernetes secret
+// volume gives it, with one trailing newline ("\n" or "\r\n") removed.
+// Exactly one of the two must be set; a value of only white space counts as
+// unset. The file is read once. No error holds the file's contents or the
+// connection string: at most the variables' names and the file's path.
+func migrateDatabaseURL(getenv func(string) string, readFile func(string) ([]byte, error)) (string, error) {
+	url, file := strings.TrimSpace(getenv("DATABASE_URL")), strings.TrimSpace(getenv("DATABASE_URL_FILE"))
+	switch {
+	case url != "" && file != "":
+		return "", errors.New("both DATABASE_URL and DATABASE_URL_FILE are set; set exactly one")
+	case url == "" && file == "":
+		return "", errors.New("neither DATABASE_URL nor DATABASE_URL_FILE is set; set exactly one")
+	case url != "":
+		return url, nil
+	}
+	data, err := readFile(file)
+	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			// The path and the operating system's reason, nothing more.
+			return "", fmt.Errorf("DATABASE_URL_FILE %q cannot be read: %v", file, pathErr.Err)
+		}
+		return "", fmt.Errorf("DATABASE_URL_FILE %q cannot be read", file)
+	}
+	value := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	if strings.TrimSpace(value) == "" {
+		return "", fmt.Errorf("DATABASE_URL_FILE %q is empty", file)
+	}
+	return value, nil
 }
 
 // upFunc applies the migrations; it is migrate.Up outside tests.

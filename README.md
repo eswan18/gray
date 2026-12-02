@@ -6,49 +6,66 @@ Gray Tasks is an open-source to-do app. Its defining feature is that you
 filter your tasks with a real SQL `WHERE` clause, run against a public view
 of your tasks, instead of learning a bespoke query language.
 
-So far this repository holds the database layer: the Postgres schema, its
+So far this repository holds the database layer (the Postgres schema, its
 roles and row-level security policies, a migration runner, a schema safety
-check, and the tests that prove one user cannot reach another's data. The
-server, CLI and web app are not built yet.
+check, and the tests that prove one user cannot reach another's data) and
+the server, with its JSON API. The CLI and web app are not built yet.
 
 ## Layout
 
 - `api/` is the Go module `github.com/eswan18/gray/api`.
-  - `cmd/gray-server/` is the server binary. Its only subcommand today is
-    `migrate`.
+  - `cmd/gray-server/` is the server binary, with two subcommands: `serve`
+    runs the API, and `migrate` applies the migrations.
+  - `cmd/gentypes/` writes the web app's TypeScript types from the Go wire
+    types (see "Generated TypeScript types").
+  - `internal/api/` is the HTTP API: the route table, what each route is
+    behind, and one thin handler per operation. `internal/ops/` holds the
+    operations, `internal/store/` their SQL, `internal/auth/` sign-in,
+    `internal/httpx/` the HTTP plumbing and the error codes,
+    `internal/config/` the environment, `internal/db/` the connection pool,
+    `internal/filter/` the filter's checks and cost model,
+    `internal/filter/pgparse/` the Postgres parser (the only package that
+    imports it), `internal/rules/` the repeat rules, and `wire/` the request
+    and response types, with the generated `wire/types.gen.ts`.
   - `migrations/` holds the SQL migrations, `NNNN_name.up.sql`, which are
     embedded in the binary. There are no down migrations.
   - `internal/migrate/` applies the embedded migrations.
   - `internal/schemacheck/` is the schema safety check: given a database
     connection, it lists every way the schema has become unsafe to serve
-    from, such as a table without row-level security or a view whose owner
-    could bypass it. Every view must be either `security_invoker` or owned
+    from, such as a table without row-level security, a view whose owner
+    could bypass it, or a default collation under which comparing text
+    takes time no length bounds. Every view must be either `security_invoker` or owned
     by `gray_views`, a role that cannot bypass row-level security. The
     existing views are owned by `gray_views` and are not `security_invoker`,
     and a view in `api` cannot be `security_invoker`: such a view checks its
     tables against the role reading it, and the role that runs users'
-    filters holds no privilege on the tables.
+    filters holds no privilege on the tables. The server runs the check at
+    start-up and refuses to start if it fails.
   - `internal/testdb/` gives each test its own freshly migrated Postgres
     database.
   - `internal/dbtest/` tests the schema's behaviour: isolation between users,
     privileges, constraints, functions, the views and the filter role.
     `internal/dbtest/nologin/` is a package of its own so that its test
     binary meets a database cluster where the roles do not exist yet.
+- `Makefile` has the targets `types` and `types-check`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
-  documents and implementation plans.
-- `.github/workflows/pr-checks.yml` runs formatting, vet, the tests and a
-  secret scan of the full git history on every pull request and every push
-  to `main`.
+  documents and implementation plans. The server's is
+  `docs/superpowers/specs/2026-11-30-server-design.md`.
+- `.github/workflows/pr-checks.yml` is continuous integration (see
+  "Continuous integration").
 
 ## Running the tests
 
-You need Go (the version is in `api/go.mod`) and a running Docker daemon.
+You need Go (the version is in `api/go.mod`), a C compiler, because the
+filter parser is a C library built with cgo, and a running Docker daemon.
 
 ```sh
 cd api
 gofmt -l .          # prints nothing when every file is formatted
 go vet ./...
 go test -count=1 ./...
+go test -race -count=1 ./...
+go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 ```
 
 Each test binary starts one `postgres:18-alpine` container through
@@ -68,6 +85,183 @@ superuser would hide ownership and grant mistakes.
   superuser only to create the owner role and the test databases. Migrations
   and seeding run as the owner, which cannot create a foreign data wrapper,
   and the behaviour under test runs as `gray_app`, the role the server uses.
+- The fuzzer writes any input that fails to
+  `api/internal/filter/testdata/fuzz/FuzzParse/`; commit it, once fixed, as a
+  seed.
+
+## Running the server
+
+From `api/`, with the configuration below in the environment:
+
+```sh
+go run ./cmd/gray-server serve
+```
+
+At start-up the server checks, in order, that the pool is large enough,
+that the C thread stack is large enough for the filter parser, that it can
+reach the database, and that the schema safety check passes as the role it
+connects as. It refuses to start, exiting 1, on any failure, and lists
+every problem the safety check found. It never applies migrations. It then
+listens on `HOST:PORT`.
+
+On SIGINT or SIGTERM it keeps serving for `SHUTDOWN_DELAY` (5 seconds by
+default) while `GET /api/health` answers 503, so that a load balancer stops
+sending it requests; then it stops accepting connections, waits up to 20
+seconds for requests in flight, closes its database connections and exits 0.
+
+Two routes need no credentials and are meant for probes:
+
+- `GET /api/live` answers `200 {"status":"ok"}` whenever the process can
+  answer at all; it never touches the database. Use it for liveness.
+- `GET /api/health` answers `200 {"status":"ok"}` while the database
+  answers, and 503 otherwise or while the server shuts down; it pings the
+  database at most once a second however often it is called. Use it for
+  readiness.
+
+### Locally
+
+1. Start Postgres 18, for example `docker run --rm -d --name gray-db -e
+   POSTGRES_PASSWORD=<a password> -p 5432:5432 postgres:18-alpine`.
+2. Create a database the server will accept. Its default collation must
+   be one under which comparing text takes time bounded by its length (the
+   safety check's `collation:` rule): the image's default, libc's
+   `en_US.utf8`, is refused, so the database `postgres` will not do.
+   Create one from `template0` with the builtin provider's `C.UTF-8`, which
+   sorts text by code point:
+
+   ```sh
+   docker exec gray-db psql -U postgres -c \
+     "CREATE DATABASE gray TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'"
+   ```
+
+   ICU, and libc's `C`, `POSIX` or `C.UTF-8`, are accepted too.
+3. Apply the migrations as its superuser, `postgres`, as "Applying
+   migrations" below describes, to the database `gray` on `localhost:5432`
+   with `sslmode=disable`.
+4. Give `gray_app` a login and a password, as "The one manual step" below
+   describes.
+5. Run `serve` with `DATABASE_URL` naming `gray_app` and its password on
+   the database `gray`, and the other required variables. For local
+   development `APP_BASE_URL` is `http://localhost:3000`; over plain http
+   the cookies are neither `Secure` nor `__Host-` prefixed.
+   `IDP_BASE_URL`, `IDP_PUBLIC_URL` and `IDP_AUDIENCE` must be set, but
+   identity is first called when a request needs it, so the server starts
+   and answers its probes and `GET /api/v1/config` without one. Signing in
+   needs a running identity with a web client registered for
+   `http://localhost:3000/oauth/callback` and a resource for the audience.
+
+Keep every connection string and password out of the repository, and out
+of your shell history where you can: files named `.env*` are ignored by
+git.
+
+### Configuration
+
+Every variable is read once at start-up. A missing required variable, or a
+malformed one, stops the server with every problem listed at once, and no
+error quotes a secret. There is no `.env` loading.
+
+| Variable | Required | Default | Notes |
+|---|---|---|---|
+| `DATABASE_URL` | yes | | The `gray_app` connection string; never the owner's. Secret |
+| `DATABASE_MAX_CONNS` | no | `12` | The most database connections the server opens, from 8 to 1000. Up to four filters may each hold one for a few seconds at once, so the pool needs at least four more for everything else. Signed-in requests together hold at most this many less 4, and sign-in's user lookups at most 2, so the health check always finds a connection |
+| `IDP_BASE_URL` | yes | | Identity, for server-to-server calls |
+| `IDP_PUBLIC_URL` | yes | | Identity as browsers see it; the tokens' expected issuer |
+| `IDP_AUDIENCE` | yes | | The audience of the browser's session tokens, an `https` URI in a deployment, such as `https://app.graytasks.com` |
+| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | no | | The web app's client at identity. Browser sign-in fails without them; the server still starts. The secret also keys the seals on the refresh and sign-in cookies, so changing it signs everyone out once. The secret is secret |
+| `APP_BASE_URL` | yes | | This app's public origin, with no path: the OAuth redirect, and what the cross-site check compares `Origin` with. `https` makes cookies `Secure` and `__Host-` prefixed |
+| `API_RESOURCE_URL` | no | | The audience of bearer tokens (the CLI's). Without it bearer requests answer 503 |
+| `CLI_CLIENT_ID` | no | | The CLI's client id at identity, which `GET /api/v1/config` gives to anyone so the CLI can start a sign-in. Not secret |
+| `ALLOWED_USER_IDS` | no | | Comma-separated identity user ids (`sub`) that may sign in; empty means anyone with an identity account |
+| `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
+| `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
+| `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
+| `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving, not ready, after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
+| `WEB_DIST` | no | `./web/dist` | The built web app. Read, but not used until the web app exists |
+| `SENTRY_DSN` | no | | Read, but not used yet: Sentry is not wired in. Secret |
+
+`GRAY_REQUIRE_DOCKER` is for the tests only, and `DATABASE_URL_FILE` for
+`migrate` only (below).
+
+### The API in brief
+
+The API is JSON under `/api/v1`; the full route table and its rules are in
+section 7 of the server design.
+
+- **Callers.** A browser signs in through `/oauth/login` and holds identity's
+  tokens in cookies; the CLI sends a bearer token, which needs the scope
+  `gray:read` for `GET` and `HEAD` and `gray:write` for everything else.
+  Every request but a `GET` or `HEAD` needs `Content-Type:
+  application/json`, and a cookie request a same-origin `Origin` or
+  `Sec-Fetch-Site` too.
+- **Errors** are `{"error":{"code","message","fields"?}}`, with the codes
+  `VALIDATION_ERROR` (400, or 405 with `Allow`), `UNAUTHORIZED` (401, or
+  403 with a caller), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429),
+  `TIMEOUT` (503), `DATABASE_ERROR` (500) and `UNKNOWN_ERROR` (500). `BUSY`
+  and `TIMEOUT` carry `Retry-After: 1`: a client, the CLI included, should
+  treat both as retryable and send the request again after that second.
+  `BUSY` means the caller already has 4 requests, or 4 request bodies, in
+  flight (each user may have 4 at once), too many sign-ins are being
+  looked up at once, or a task list found no turn for its filter (one
+  filter at a time per user); `TIMEOUT` that the request, or one of its
+  statements, ran out of time. A row the caller may not see is 404,
+  exactly as if it did not exist.
+- **Strict input.** A body is one JSON object of at most 1 MiB; a member the
+  route does not know, a repeated member, or one that matches only ignoring
+  case is refused. A query parameter the route does not take, or one given
+  twice, is refused too.
+- **Output.** Ids are UUID strings, dates `YYYY-MM-DD`, times of day
+  `HH:MM`, timestamps RFC 3339 in UTC; every member is present, `null` for
+  no value, and lists are `[]`, never `null`. Lists take `limit` (default
+  200, at most 1000), `offset`, `sort` and `order`.
+- **Me.** `GET /api/v1/me` answers the caller's settings and `username`,
+  the identity service's username for the account, which sign-in stores
+  from identity's token (`""` when unknown). `PATCH /api/v1/me` changes
+  the settings; the username is identity's, and a body naming it is
+  refused.
+- **Tasks** are named in paths by a reference: the full UUID, or a prefix of
+  at least 4 hex digits such as the task's `short_id`.
+- **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over
+  `api.tasks`, which the server checks against an allowlist and a cost
+  model, rebuilds, and runs as a role that can read only the caller's tasks.
+  A filter compares text in byte order, which is Unicode code point order,
+  whatever the language: `'B' < 'a'`, and `'Z' < 'a' < 'é'`. Regular
+  expressions (`~`, `SIMILAR TO`, the `regexp_` functions) are not
+  supported; use `LIKE` or `ILIKE`. A filter that runs out of its time is
+  a `VALIDATION_ERROR` saying it took too long.
+
+## Generated TypeScript types
+
+`api/wire/types.gen.ts` holds the TypeScript types of every request and
+response, and the union of the error codes, generated from the Go types in
+`api/wire` and the constants in `api/internal/httpx`. Never edit it by hand.
+After changing a wire type or an error code, run, from the repository root:
+
+```sh
+make types          # writes api/wire/types.gen.ts
+make types-check    # fails, showing what differs, when it is stale; CI runs it
+```
+
+A new struct in `api/wire` must be added to `wire.Types()`, and a patch
+member the server refuses as null to `wire.NonNullable()`; tests fail until
+it is. Once the web app exists the file moves to `web/src/api/types.gen.ts`
+(`TYPES_FILE` in the `Makefile`).
+
+## Continuous integration
+
+`.github/workflows/pr-checks.yml` runs on every pull request and every push
+to `main`, as three jobs:
+
+- **`Go`:** `gofmt`, `go vet`, `make types-check`, the tests, the tests
+  again under the race detector, and 30 seconds of fuzzing the filter
+  parser, all with cgo and Docker.
+- **`Go (musl)`:** the filter parser's and the filter's tests on Alpine,
+  whose small default thread stacks are the parser's worst case.
+- **`Secrets`:** a secret scan of the full git history.
+
+The `main` ruleset should require `Go` and `Secrets` by name. `Go (musl)`
+is not required yet: add it to the ruleset once it has reported on a pull
+request, since a rule that names a check that has never run waits for it
+forever. Keep all three names stable, for the same reason.
 
 ## Applying migrations
 
@@ -77,6 +271,11 @@ From `api/`, with the database owner's connection string in `DATABASE_URL`:
 DATABASE_URL='postgres://<owner-role>:<password>@<host>/<database>' go run ./cmd/gray-server migrate
 ```
 
+- Instead of `DATABASE_URL`, `DATABASE_URL_FILE` may name a file holding the
+  connection string, as a mounted secret does; the command reads it once
+  and drops one trailing newline. Set exactly one of the two: both, or
+  neither, is an error naming them. Neither the string nor the file's
+  contents is ever printed.
 - Connect as the role that owns the database (on Neon, `neondb_owner`). It
   must be a superuser or have `BYPASSRLS`, because the `SECURITY DEFINER`
   functions the migrations create run as their owner and only work if it

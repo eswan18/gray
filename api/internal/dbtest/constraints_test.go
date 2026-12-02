@@ -118,17 +118,18 @@ func TestConstraints(t *testing.T) {
 
 	// A label can be attached only to a task in the label's own project: a
 	// task_labels row cannot name a project that matches both its task and
-	// its label.
+	// its label. The label's side is the task_labels_label_in_project
+	// trigger's, the task's its composite foreign key's.
 	t.Run("label from another project", func(t *testing.T) {
 		a, b := insertProject(t, db, user), insertProject(t, db, user)
 		task := mustInsertTask(t, db, a)
 		label := insertLabel(t, db, b, "from b")
-		for _, attempt := range []struct{ project, constraint string }{
-			{a, "task_labels_label_fkey"},
-			{b, "task_labels_task_fkey"},
+		for _, attempt := range []struct{ project, code, constraint string }{
+			{a, checkViolation, "task_labels_label_in_project"},
+			{b, foreignKeyViolation, "task_labels_task_fkey"},
 		} {
 			err := attachLabel(ctx, db, task, label, attempt.project)
-			requirePgError(t, err, foreignKeyViolation, attempt.constraint)
+			requirePgError(t, err, attempt.code, attempt.constraint)
 		}
 	})
 
@@ -154,7 +155,7 @@ func TestConstraints(t *testing.T) {
 	})
 
 	// The composite foreign keys carry a task's move to its comments and
-	// events. A task with a label cannot move; the next test shows it.
+	// events. A task with a live label cannot move; the next test shows it.
 	t.Run("task moves project", func(t *testing.T) {
 		a, b := insertProject(t, db, user), insertProject(t, db, user)
 		task := mustInsertTask(t, db, a)
@@ -183,7 +184,7 @@ func TestConstraints(t *testing.T) {
 		require.NoError(t, attachLabel(ctx, db, task, label, a))
 
 		err := moveTask(ctx, db, task, b)
-		requirePgError(t, err, foreignKeyViolation, "task_labels_label_fkey")
+		requirePgError(t, err, checkViolation, "task_labels_label_in_project")
 	})
 
 	t.Run("updated_at advances", func(t *testing.T) {
@@ -225,7 +226,7 @@ func TestTablesHaveUpdatedAtTriggerAndForcedRLS(t *testing.T) {
 	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[table])
 	require.NoError(t, err)
 
-	want := []string{"comments", "labels", "project_members", "projects",
+	want := []string{"comments", "filters", "labels", "project_members", "projects",
 		"task_events", "task_labels", "tasks", "users"}
 	require.Len(t, got, len(want))
 	for i, tbl := range got {

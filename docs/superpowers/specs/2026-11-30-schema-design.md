@@ -233,6 +233,13 @@ task at creation; changing them never changes existing tasks. A new user
 starts with `schedule` and `stay` (agreed with the owner). No email is
 stored *(my call)*: identity owns it.
 
+*Added by the server project, migration 0010:* `username text`, identity's
+username, NULL when unknown and otherwise 1 to 100 characters
+(`users_username_length`). Sign-in stores it from the access token, as the
+signed-in user, through `gray_app`'s `UPDATE (username)` grant under the
+`users_update` policy; `gray.ensure_user` is unchanged (server design,
+section 6.1).
+
 ### 6.2 `projects`, `project_members`
 
 `projects`: `name text not null`, `created_by uuid` (user).
@@ -267,6 +274,14 @@ Constraints:
   `repeat_mode` null.
 - `overdue_mode = 'bump_next'` requires `rrule`.
 - `ready_date` requires `rrule` null; `ready_lead_days` requires `rrule` set.
+- *Added by the server project:* `due_time` requires `due_date`, the
+  lead and the dates are bounded (migration 0006), `completed_at` is no
+  earlier than 1900-01-01 UTC (0007), and the title is at most 500
+  characters and the description at most 20,000 (0008), the sizes the
+  filter's cost bound rests on (server design, section 9.2).
+
+Migration 0009 indexes `(project_id, id)`, in place of `project_id` alone,
+so that short ids and task references read one project's rows at a time.
 
 "Ready" replaces the earlier word "visible" at the owner's request.
 
@@ -301,6 +316,20 @@ querying of them, so this table is not in the public view set yet.
 `labels`: `project_id`, `name`, unique per project among live rows (labels
 are per project, the owner's decision). `task_labels`: `task_id`, `label_id`.
 `comments`: `task_id`, `author_id`, `body text not null`.
+
+*Added by the server project, migration 0008:* a project's and a label's
+name are at most 100 characters, and a task has at most 50 live
+`task_labels` rows. A `CHECK` sees one row, so the trigger
+`check_task_label_count` counts a task's live links whenever a row becomes
+one, raising 23514 as `task_labels_max_per_task`. It locks the task's row
+`FOR NO KEY UPDATE` before counting, so two writers adding links at once
+wait for each other; that makes the count exact at `READ COMMITTED`, the
+level of every server transaction, where the second writer's count is a
+new statement that sees the first's links. At `REPEATABLE READ` it would
+read the transaction's snapshot and could miss them, so the lock is safe
+at `READ COMMITTED` only. It runs as the writer, not `SECURITY
+DEFINER`, and, like every trigger function, holds no `EXECUTE` grant:
+Postgres does not check that privilege when a trigger fires.
 
 ## 7. The public `tasks` view
 
@@ -359,6 +388,11 @@ unless:
 - every view satisfies 5.4;
 - no `SECURITY DEFINER` function exists outside the allowlist in 5.3, and
   `PUBLIC` holds `EXECUTE` on no function in `gray`;
+- *(added by the server project)* the database's default collation, and
+  that of every column in `gray` and `api` with one of its own, is the
+  builtin provider's, ICU's or libc's `C`, `POSIX` or `C.UTF-8`, and every
+  such column's is deterministic (the `collation:` rule; server design,
+  section 9.2);
 - the applied migration version equals the newest one in the build, and is
   not marked dirty.
 
@@ -424,10 +458,13 @@ These do not block this project. Each needs a decision in the project named.
   same project" with a trigger that looks only at live rows, in place of the
   composite label foreign key; or a narrow function that moves a task and
   retires its label rows. Changing this is a constraint swap on a join
-  table, not a data migration.
+  table, not a data migration. *Resolved in migration 0006:* the trigger
+  `check_task_label_in_project` checks live rows only, and the server's
+  move retires the task's live label links before it changes the project.
 - **`bump_next` as a new-task default (server project).** A user may set it,
   but one-off tasks reject it, so the server must substitute another mode
-  when it copies the default onto a one-off task.
+  when it copies the default onto a one-off task. *Resolved in the server:*
+  it substitutes `stay`.
 - **Subtasks across projects (when subtasks are built).** `parent_task_id`
   is a single-column key, so nothing yet keeps a subtask in its parent's
   project.
@@ -439,21 +476,27 @@ These do not block this project. Each needs a decision in the project named.
   10 ms, nearly all of it calling the function for every project. That is
   fine at the scale of a few friends. The fix is a policy-only migration,
   for example a function returning the user's project ids used as
-  `project_id = ANY (...)`.
+  `project_id = ANY (...)`. The server project found a second reason to
+  make that change before the app is shared: a plan can evaluate cheap
+  parts of a user's filter over other users' rows before the policy, so a
+  filter's time grows with the whole table (server design, section 9.2).
 - **Inserts are not restricted by column (server project's first
   migration).** `gray_app` may set any column on insert, so a server bug
   could forge `created_by`, `created_at` or a chosen `id`. The server design
   adds the who-did-it checks; column-level `INSERT` grants excluding `id`,
   `created_at`, `updated_at` and `deleted_at` belong in the same migration.
+  *Resolved in migration 0006,* with both.
 - **Two small existence oracles, each needing a victim's random UUID
   (server project's first migration).** The live unique index on
   `task_labels (task_id, label_id)` answers differently depending on whether
   another user's task has a given label; adding `project_id` to it closes
   that. A client-chosen `tasks.id` can collide with an existing one; the
-  column-level `INSERT` grants close that.
+  column-level `INSERT` grants close that. *Resolved in migration 0006,*
+  with both.
 - **A due time without a due date is accepted** and is never overdue.
   `due_time` is a permanent public column, so the server project should add
-  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`.
+  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`. *Resolved in
+  migration 0006.*
 - **Migrating two databases in one cluster at the same moment can fail.**
   The migration lock is per database, while roles belong to the cluster, so
   two first-time migrations can race to create them. It does not arise on
@@ -470,3 +513,26 @@ These do not block this project. Each needs a decision in the project named.
 Exact policy SQL; index choices; the trigger for `updated_at`; the type of
 `position`; the Go module path; how tests give `gray_app` a login; whether
 the first migration is one file or several.
+
+## 14. Changes during the build
+
+- **2026-12-01, open items (12).** The server project resolved five of the
+  open items in migration 0006, or in the server itself for the
+  `bump_next` default; each is marked where it is listed. Migration 0007
+  added a lower bound on `tasks.completed_at` (1900-01-01 UTC). The policy
+  cost item gained a second reason, from the filter's review. The others
+  remain open.
+- **2026-12-01, the server project's later migrations (6.1, 6.3, 6.6).**
+  Migration 0008 puts the field limits the filter's cost bound rests on in
+  the database: length `CHECK`s on a task's title (500) and description
+  (20,000) and on project and label names (100), and the trigger
+  `check_task_label_count` for at most 50 live labels on a task. Migration
+  0009 replaces the index on `tasks (project_id)` with one on
+  `(project_id, id)`, for short ids and task references. Migration 0010
+  adds `users.username`, identity's username, which `gray_app` may update
+  on the current user's own row only, through a column grant.
+- **2026-12-01, the safety check (8).** The server project added the
+  `collation:` rule, which refuses a default or column collation under
+  which comparing text takes time no length bounds, or a nondeterministic
+  column collation. Databases are created with the builtin provider's
+  `C.UTF-8`.

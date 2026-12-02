@@ -184,7 +184,7 @@ func TestViewComputedColumns(t *testing.T) {
 			check: func(t *testing.T, v taskView) {
 				assertFlag(t, v, "is_ready", true)
 			}},
-		{name: "soft-deleted task", set: map[string]string{"deleted_at": "now()"},
+		{name: "soft-deleted task", seed: softDeleteTask,
 			check: requireHidden},
 		{name: "task in a soft-deleted project",
 			set:   map[string]string{"project_id": fmt.Sprintf("'%s'", archived)},
@@ -222,13 +222,7 @@ func TestViewComputedColumns(t *testing.T) {
 				assert.Nil(t, v.public.DueDate, "api.tasks.due_date")
 				assertFlag(t, v, "is_overdue", false)
 			}},
-		{name: "bump_today, undated, timed",
-			set: map[string]string{"overdue_mode": "'bump_today'", "due_time": "'00:00'"},
-			check: func(t *testing.T, v taskView) {
-				requireShown(t, v)
-				assert.Nil(t, v.public.DueDate, "api.tasks.due_date")
-				assertFlag(t, v, "is_overdue", false)
-			}},
+		// An undated task cannot have a due_time (TestDueTimeNeedsDueDate).
 		{name: "expire, undated", set: map[string]string{"overdue_mode": "'expire'"},
 			check: func(t *testing.T, v taskView) {
 				requireShown(t, v)
@@ -449,7 +443,7 @@ func TestViewColumns(t *testing.T) {
 	t.Run("gray.tasks_computed", func(t *testing.T) {
 		want := append(fieldNames(t, `SELECT * FROM gray.tasks LIMIT 0`),
 			"project_name", "labels", "today", "display_due_date",
-			"is_expired", "is_overdue", "is_ready", "is_recurring")
+			"is_expired", "is_overdue", "is_ready", "is_recurring", "label_ids")
 		assert.Equal(t, want, fieldNames(t, `SELECT * FROM gray.tasks_computed LIMIT 0`))
 	})
 }
@@ -482,9 +476,10 @@ func TestViewOptions(t *testing.T) {
 // returns its id. set gives columns as SQL expressions, which may use today,
 // the user's date in their own time zone, and personal, their personal
 // project, both read in the inserting statement. Unset columns are a one-off,
-// incomplete 'stay' task in the personal project.
+// incomplete 'stay' task in the personal project, created by the user.
 func insertTaskAt(ctx context.Context, tx pgx.Tx, title string, set map[string]string) (uuid.UUID, error) {
-	values := map[string]string{"project_id": "personal", "title": "$1", "overdue_mode": "'stay'"}
+	values := map[string]string{"project_id": "personal", "title": "$1", "overdue_mode": "'stay'",
+		"created_by": "gray.current_user_id()"}
 	maps.Copy(values, set)
 	names := slices.Sorted(maps.Keys(values))
 	exprs := make([]string, len(names))
@@ -504,19 +499,40 @@ func insertTaskAt(ctx context.Context, tx pgx.Tx, title string, set map[string]s
 
 // labelTask gives task the labels b and a. It also gives it a soft-deleted
 // label c and a label d through a soft-deleted link, neither of which the
-// views may show.
+// views may show. gray_app cannot insert a row already deleted, so c and d's
+// link are deleted once inserted.
 func labelTask(ctx context.Context, tx pgx.Tx, task uuid.UUID) error {
 	_, err := tx.Exec(ctx, `
 		WITH label AS (
-			INSERT INTO gray.labels (project_id, name, deleted_at)
-			SELECT t.project_id, l.name, CASE WHEN l.name = 'c' THEN now() END
+			INSERT INTO gray.labels (project_id, name)
+			SELECT t.project_id, l.name
 			FROM gray.tasks t, unnest('{b,a,c,d}'::text[]) AS l(name)
 			WHERE t.id = $1
-			RETURNING id, project_id, name
+			RETURNING id, project_id
 		)
-		INSERT INTO gray.task_labels (task_id, label_id, project_id, deleted_at)
-		SELECT $1, id, project_id, CASE WHEN name = 'd' THEN now() END
+		INSERT INTO gray.task_labels (task_id, label_id, project_id)
+		SELECT $1, id, project_id
 		FROM label`, task)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE gray.labels SET deleted_at = now()
+		WHERE name = 'c' AND id IN (SELECT label_id FROM gray.task_labels WHERE task_id = $1)`, task)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE gray.task_labels SET deleted_at = now()
+		WHERE task_id = $1
+		  AND label_id IN (SELECT id FROM gray.labels WHERE name = 'd')`, task)
+	return err
+}
+
+// softDeleteTask soft-deletes task, which gray_app cannot insert already
+// deleted.
+func softDeleteTask(ctx context.Context, tx pgx.Tx, task uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE gray.tasks SET deleted_at = now() WHERE id = $1`, task)
 	return err
 }
 

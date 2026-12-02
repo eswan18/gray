@@ -25,6 +25,28 @@ func TestOwnerBypassesRLSWithoutBeingSuperuser(t *testing.T) {
 	assert.True(t, createRole, "owner cannot create roles")
 }
 
+// Every test database, migrated or not, has the builtin provider's C.UTF-8
+// as its default collation, which the safety check's collation: rule
+// accepts; FreshLibc's has the libc locale it was given.
+func TestDatabasesHaveABoundedCollation(t *testing.T) {
+	collation := func(db *testdb.DB) (provider, locale, collate string) {
+		t.Helper()
+		require.NoError(t, db.Owner.QueryRow(context.Background(), `
+			SELECT datlocprovider::text, coalesce(datlocale, ''), datcollate
+			FROM pg_database WHERE datname = current_database()`).Scan(&provider, &locale, &collate))
+		return provider, locale, collate
+	}
+	for name, db := range map[string]*testdb.DB{"Fresh": testdb.Fresh(t), "Unmigrated": testdb.Unmigrated(t)} {
+		provider, locale, _ := collation(db)
+		assert.Equal(t, "b", provider, name)
+		assert.Equal(t, "C.UTF-8", locale, name)
+	}
+	provider, locale, collate := collation(testdb.FreshLibc(t, "en_US.utf8"))
+	assert.Equal(t, "c", provider)
+	assert.Empty(t, locale)
+	assert.Equal(t, "en_US.utf8", collate)
+}
+
 // A transaction body that panics (or calls t.FailNow) must still return its
 // connection to the pool, or closing the pool at cleanup waits forever.
 func TestAsUserReleasesConnectionWhenFnPanics(t *testing.T) {

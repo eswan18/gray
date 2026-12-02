@@ -1,9 +1,10 @@
 # Working on Gray Tasks
 
 Standing rules and known traps for anyone changing this repository, person or
-agent. Read them before you change the schema. `README.md` says what the
-project is and how to run it; the design is in
-`docs/superpowers/specs/2026-11-30-schema-design.md`.
+agent. Read them before you change the schema or the server. `README.md`
+says what the project is and how to run it; the designs are in
+`docs/superpowers/specs/`: the schema's in `2026-11-30-schema-design.md`,
+the server's in `2026-11-30-server-design.md`.
 
 Users filter their tasks with real SQL `WHERE` clauses, so the database is the
 security boundary: roles, grants and row-level security are what keep one
@@ -17,11 +18,17 @@ Run these from `api/`, as CI does:
 gofmt -l .               # must print nothing
 go vet ./...
 go test -count=1 ./...
+go test -race -count=1 ./...
+go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 ```
+
+and, from the repository root, `make types-check`.
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
-  in the same binary, because it then finds the roles already created.
+  in the same binary, because it then finds the roles already created. A
+  second `go test` command, such as the race run, builds new binaries with
+  their own database containers, so it is safe.
 - The database tests need Docker. Without it they skip; with
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
@@ -67,34 +74,89 @@ go test -count=1 ./...
   never granted, because otherwise one mass-assignment bug in the server
   could rewrite who a row belongs to. They are `id`, `created_at`,
   `updated_at`, `idp_user_id`, `personal_project_id`, `created_by`,
-  `author_id` and `actor_id` on every table that has them; `task_id` and
-  `project_id` on `task_events` and `comments`; `task_id`, `label_id` and
-  `project_id` on `task_labels`; and `project_id` on `labels`. The one
-  `project_id` that is granted is `tasks.project_id`, because moving a task
-  to another project is an edit a user may make. The foreign keys'
-  `ON UPDATE CASCADE` carries the move to the task's `task_events` and
-  `comments` rows. A task with any `task_labels` row, even a soft-deleted
-  one, cannot move at all: the cascade would give that row a `project_id`
-  its label does not have, which the label's foreign key refuses. That stays
-  so until the constraint is replaced, as section 12 of the schema design
-  describes.
+  `author_id` and `actor_id` on every table that has them; `user_id` on
+  `filters`; `task_id` and `project_id` on `task_events` and `comments`;
+  `task_id`, `label_id` and `project_id` on `task_labels`; and `project_id`
+  on `labels`. The one `project_id` that is granted is `tasks.project_id`,
+  because moving a task to another project is an edit a user may make. The
+  foreign keys' `ON UPDATE CASCADE` carries the move to the task's
+  `task_events`, `comments` and `task_labels` rows. `users.username`,
+  identity's username, is granted too (migration 0010), though no request
+  may set it: sign-in stores it, as the signed-in user under the
+  `users_update` policy, which allows that user's own row only, and it
+  decides nothing about who owns a row or who may sign in (`id`,
+  `idp_user_id` and the allowlist's `sub` do, and stay ungranted).
+  `wire.UserPatch` has no such member, so `PATCH /me` refuses it.
+- `gray_app`'s `INSERT` grants are per column too, so a new column a request
+  may set needs its own `GRANT INSERT (column)`. `id`, `created_at`,
+  `updated_at` and `deleted_at` are never granted, so a server bug can
+  neither choose a row's id, which could collide with another user's row and
+  reveal it, nor backdate a row nor create it already deleted; nor is
+  `task_events.occurred_at`, whose default is the record of when the event
+  happened. A row that should start deleted, in a test too, is inserted live
+  and then soft-deleted. Who did it (`created_by`, `author_id`, `actor_id`,
+  `filters.user_id`) is insertable, and the INSERT policies require it to be
+  the current user, so the server cannot attribute a row to someone else.
+- A live `task_labels` row's label must be in the row's project. The
+  `check_task_label_in_project` trigger enforces it for live rows only,
+  raising SQLSTATE 23514 with the constraint name
+  `task_labels_label_in_project`; a plain foreign key keeps `label_id`
+  pointing at a label. A soft-deleted row does not pin its task, so a task
+  whose labels have been removed can move, while one with a live label
+  cannot: the cascade would carry the label to a project it is not in. So
+  a move first retires (soft-deletes) every live `task_labels` row of the
+  task, links to deleted labels included, and then changes `project_id`;
+  deleting a label retires its live links too.
+- A task has at most 50 live `task_labels` rows: the
+  `check_task_label_count` trigger (migration 0008) counts the task's
+  live links whenever a row becomes one, raising 23514 as
+  `task_labels_max_per_task`. It first locks the task's row `FOR NO KEY
+  UPDATE`, so two writers adding links at once wait for each other, and
+  the second's count, a new statement, sees the first's links. That is
+  sound at `READ COMMITTED`, the level of every server transaction; at
+  `REPEATABLE READ` the count reads the transaction's snapshot and can
+  miss a link committed after it. Keep every transaction that writes
+  `task_labels` at `READ COMMITTED`. Like every trigger function in `gray`
+  it holds no `EXECUTE` grant, since Postgres does not check that
+  privilege when a trigger fires (`TestFunctionGrants`).
+- Short ids and task references read `gray.tasks` one of the caller's
+  projects at a time, through the index on `(project_id, id)` (migration
+  0009), so their cost depends on the caller's own tasks, never on other
+  users'. Keep the row comparisons with the project that only that index
+  can serve (`internal/store/tasks.go`): written as a bound on `id`
+  alone, Postgres may walk the primary key through other users' tasks.
+- Saved filters live in `gray.filters` and belong to one user, not to a
+  project, so its policies compare `user_id` with `gray.current_user_id()`
+  where the other tables test project membership.
+- A task's `ready_lead_days` lies between 0 and 3,660, its `due_date` and
+  `ready_date` between 1900-01-01 and 2200-12-31, and its `completed_at` is
+  no earlier than 1900-01-01 00:00 UTC (migration 0007,
+  `tasks_completed_at_range`). Keep any new date or interval a view
+  computes with bounded too: one row whose arithmetic leaves the range of a
+  date makes every read of the view fail.
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
 - The current user is the transaction-local setting `app.current_user_id`,
-  set with `SELECT set_config('app.current_user_id', $1, true)` as the first
-  statement of each request's transaction, and read only through
+  set by the first statement of each request's transaction, `SELECT
+  set_config('app.current_user_id', $1, true), set_config('role', 'none',
+  true), set_config('statement_timeout', '9s', true),
+  set_config('lock_timeout', '5s', true)` (`internal/db`'s
+  `firstStatement`, which `TestFirstStatement` pins), and read only through
   `gray.current_user_id()`. That function returns `NULL` when the setting is
-  missing or not a uuid, so every policy fails closed. Never set it for a
-  whole session: Neon's pooler shares one session among many clients.
+  missing or not a uuid, so every policy fails closed. Never set it, or any
+  other setting, for a whole session: Neon's pooler shares one session
+  among many clients.
 - The `SECURITY DEFINER` functions are exactly `gray.is_project_member`,
   `gray.ensure_user` and `gray.create_project`, each with
   `SET search_path = gray, pg_temp`. They work only because their owner, the
   migrating role, bypasses row-level security, which is why
   `gray-server migrate` refuses to run as a role that does not.
 - `PUBLIC` may execute no function in `gray`; each role gets `EXECUTE` on
-  what it needs. `gray_views` and `gray_filter` may execute only
-  `gray.current_user_id` and `gray.is_project_member`.
+  what it needs. `gray_filter` may execute only `gray.current_user_id` and
+  `gray.is_project_member`, which the views and the policies call.
+  `gray_views` may execute none: a function in a view or a policy runs as
+  the caller, not as the view's owner, so it never calls them.
 - `gray_app` is a member of `gray_filter`, so the server can `SET LOCAL ROLE
   gray_filter` to run a filter, and of no other role. `gray_views` and
   `gray_filter` are members of no role.
@@ -102,11 +164,141 @@ go test -count=1 ./...
   migrations revoke it from `PUBLIC` only where the owner is allowed to, which
   on Neon it may not be. What keeps a filter from changing the role or the
   current user is the server's filter parser and its allowlist of functions.
+- `PUBLIC` holds no `TEMPORARY` privilege on the database, so no weak role
+  can create a temporary object that shadows a name on a search path that
+  lists `pg_temp` first. The migration revokes it only where the migrating
+  role may, so, as with `set_config`, nothing may depend on it: functions
+  still pin their `search_path` or bind their names when created.
 - `api.tasks` is a compatibility promise, because users' saved filters are
   written against it. Add a column to it only if you are prepared to keep it
   forever, and never rename or remove one.
 - No secret, password or connection string is ever committed. Tests generate
-  their passwords at run time.
+  their passwords at run time, even ones for a database that does not
+  exist: a literal one trips the `Secrets` check. A finding in history that
+  is not a secret is silenced by its exact fingerprint in `.gitleaksignore`,
+  with a comment saying what it was; never by a path or a pattern.
+
+### Server
+
+- `gray-server serve` connects as `gray_app` only. It never holds the
+  owner's credential and never applies a migration; only `gray-server
+  migrate` does, as the owner.
+- pgx uses `QueryExecModeExec`, one round trip and no prepared statements,
+  because the connection may be Neon's transaction-mode pooler. `db.Open`
+  and `db.OpenWith` force it whatever the connection string says, and set
+  the pool's `MaxConns` explicitly (`DATABASE_MAX_CONNS`, default 12).
+  `db.OpenWith` takes any size from 1; the floor of 8 is enforced by
+  `config.Load` and again by `serve`, which refuses to start under it.
+- No database work outlives its request. Every transaction's first
+  statement sets a 9-second statement timeout and a 5-second lock timeout,
+  for the transaction only; either ending a statement (SQLSTATE 57014 or
+  55P03) is `TIMEOUT`. A filter's 2-second timeout lives inside its
+  savepoint and gives way to the transaction's when the savepoint rolls
+  back; `store` also ends a filter's statements 3 seconds in from its own
+  side, and a filter ended by either bound is the filter's "took too
+  long", never a server error. When a request's context ends during a
+  statement, the pool sends Postgres a cancel request at once and keeps
+  the connection (`db`'s `cancelOnContextEnd`); pgx's default closes the
+  connection instead, cancelling as it closes, so the pool must open
+  another.
+- Every route that needs a caller takes one of its user's request slots
+  (`httpx.RequestLimiter`, wired in `api.Handler` from the route table)
+  after sign-in and before the database: at most 4 per user and
+  `DATABASE_MAX_CONNS` less 4 in all, waiting at most 2 seconds before
+  `BUSY`. Its body is read before the slot (`httpx.BodyBuffer`: 2-second
+  read deadline, 4 bodies per user), so a slow body holds no slot.
+  Sign-in's user lookups, which come before any slot, run once per subject
+  however many requests ask (single flight) and at most
+  `auth.MaxUserLookups` (2) at once; the 4 connections the slots leave are
+  those 2 and 2 for the probes. A request holds at most one pooled
+  connection at a time; keep it so, or a user could hold more than 4.
+- There is no authorization in Go. Row-level security decides what a
+  caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
+  did not exist, and Go never compares a row's owner or member with the
+  caller.
+- A task returned to a caller is read through `gray.tasks_computed`, never
+  `gray.tasks`, so readiness, expiry and bumping are computed in one place.
+  `store` reads `gray.tasks` only for what the view cannot give: a write's
+  locking read and its checks, roll-forward's candidates, and the short ids
+  and task references, which must include deleted tasks.
+- Errors are wrapped with context and never discarded. No panics outside
+  `main`. `context.Context` is the first parameter of anything that does
+  I/O.
+- Logging is `log/slog`. Never log tokens, cookies, secrets, email
+  addresses, connection strings, filter text or filter results. A Postgres
+  error is logged by its SQLSTATE, constraint, table and routine, never by
+  its message.
+- The packages import one another only as this table says. Only two rules
+  have tests, `TestWireImports` and `TestLibraryImportedOnlyHere`; keep the
+  rest in review.
+
+  | Package | May import from this module |
+  |---|---|
+  | `wire` | nothing: the standard library and `github.com/google/uuid` only, since the CLI imports it |
+  | `config`, `db`, `httpx`, `rules`, `filter/pgparse` | nothing |
+  | `filter` | `filter/pgparse` |
+  | `store` | `filter`, `wire` |
+  | `ops` | `db`, `filter`, `rules`, `store`, `wire` |
+  | `auth` | `config`, `db`, `httpx` |
+  | `api` | `auth`, `config`, `httpx`, `ops`, `wire` |
+  | `cmd/gray-server` | what it wires; the only importer of `api` |
+  | `cmd/gentypes` | `wire` |
+
+- The error envelope is `{"error":{"code","message","fields"?}}`, and its
+  codes are the `Code` constants of `internal/httpx`: `VALIDATION_ERROR`
+  (400; 405 with `Allow`), `UNAUTHORIZED` (401 with no caller, 403 with
+  one), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429), `TIMEOUT` (503),
+  `DATABASE_ERROR` (500) and `UNKNOWN_ERROR` (500). `BUSY` and `TIMEOUT`
+  carry `Retry-After: 1`. A new code goes in `httpx`'s `const` block as a
+  string literal, in `ops`' if an operation returns it, and in
+  `api.httpError`'s conversion; then run `make types`.
+- The wire format: snake_case members; ids are UUID strings; dates
+  `YYYY-MM-DD`, times of day `HH:MM`, timestamps RFC 3339 and in UTC with
+  `Z` in responses; every member of a response present, `null` for no
+  value; arrays never `null`; `Cache-Control: no-store` on every `/api`
+  and `/oauth` response; bodies at most 1 MiB. Lists take `limit`
+  (default 200, at most 1000), `offset`, and `sort` and `order` from an
+  allowlist.
+- In a request type, a patch member is a `wire.Optional` and every other
+  optional member a pointer or slice, each tagged `omitzero`, so that a
+  client encoding one (the CLI imports `wire`) leaves out what it did not
+  set rather than sending `null`. The server reads an absent member and a
+  `null` one alike, except in a patch, where `null` clears. No response
+  type is tagged `omitzero` or `omitempty`.
+- Every struct in `wire` is listed in `wire.Types()`, and every patch member
+  the server refuses as null in `wire.NonNullable()`; tests fail otherwise.
+  `api/wire/types.gen.ts` is generated from them by `make types`, and CI
+  fails when it is stale. Never edit it by hand.
+- Field limits, which the filter's cost bounds rest on: a task's title 1 to
+  500 characters after trimming; a description and a comment's body at
+  most 20,000; project, label and filter names 1 to 100 after trimming; at
+  most 50 labels on a task (`ops.MaxLabelsPerTask`). The database enforces
+  the maxima a filter can reach too (migration 0008): the title, the
+  description, project and label names, and the 50 live labels. The
+  server's rules beyond them (not blank after trimming, no NUL, a
+  comment's and a filter's lengths) are Go's alone. `TestFieldLimitsAgree`
+  (`internal/dbtest`) fails when the database's limits, the Go limits and
+  the cost model's sizes disagree; never raise one without re-deriving the
+  filter's bounds (the header of `internal/filter/allowlist.go`) and
+  adding a migration.
+- Filter limits: input at most 2,000 bytes; tree depth at most 50 and at
+  most 500 nodes; work per row at most `filter.MaxRowWork`; a 2-second
+  statement timeout; at most 50,000 matching ids; one filter at a time per
+  user and four per process, waiting at most 2 seconds before `BUSY`, on
+  top of the request's own slot.
+- `api/internal/filter/pgparse` is the only package that may import the
+  Postgres parser library, `github.com/pganalyze/pg_query_go/v6`; other
+  packages use its `Node`, `Walk` and `Kind`, and a test in it fails if
+  anything else imports the library. The library is C, so the server is
+  built with cgo because of it. Nothing the CLI will import may depend on
+  that package, so that the CLI stays pure Go.
+- The C parser has no stack guard of its own: deep enough input overflows
+  its stack and kills the process, which `recover` cannot catch. So
+  `pgparse` caps input size (`MaxInputBytes`) and tree depth (`MaxDepth`),
+  and raises the default thread stack from a C constructor; the server calls
+  `pgparse.CheckStack` at start-up. Never raise those caps without re-running
+  `TestWorstCaseShapes` on musl, which has the smallest thread stacks: the
+  `Go (musl)` check does that.
 
 ### Tests
 
@@ -123,13 +315,18 @@ go test -count=1 ./...
 - `internal/dbtest/nologin` must stay alone in its package. It needs a
   cluster where the roles do not exist yet, and any other test in its binary
   could create them first.
+- `testdb` creates every database with the builtin provider's `C.UTF-8`,
+  which the `collation:` rule requires, so text in a test database sorts by
+  code point (`'B' < 'a'`), as in production. No test may expect a
+  locale's order.
 
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports two checks, `Go` and `Secrets`. Once the workflow has run,
-  the `main` ruleset should require both by name, so keep those names stable:
-  a renamed check would no longer satisfy the rule, and the rule would wait
+  workflow reports three checks, `Go`, `Go (musl)` and `Secrets`. The
+  `main` ruleset should require `Go` and `Secrets` by name; add `Go (musl)`
+  once it has reported on a pull request. Keep all three names stable: a
+  renamed check would no longer satisfy the rule, and the rule would wait
   for a check that never reports.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
@@ -190,6 +387,15 @@ go test -count=1 ./...
   has no check of its own and relies on the trigger. The table's `CHECK`
   accepts any zone Postgres understands, abbreviations included, so it is not
   enough on its own.
+- **The label trigger runs before the policies.** A `BEFORE` row trigger
+  fires before a row is checked against row-level security, so a
+  `task_labels` write naming a label the writer cannot see fails with the
+  trigger's 23514, not a policy's 42501, and no write as `gray_app` reaches
+  the `task_labels` INSERT policy; a test disables the trigger in its own
+  database to reach it. The trigger is not `SECURITY DEFINER` and runs as
+  the writer, under row-level security, so a label the writer cannot see
+  counts as not in the project. In a move's `ON UPDATE CASCADE`, Postgres
+  runs it as the table's owner, which sees every label.
 - **Tests use `db.App`, and `db.Owner` only to seed and assert.** `db.Owner`
   bypasses row-level security, so a test that reads or writes through it
   proves nothing about access. Run a request as a user with `db.AsUser`,
@@ -203,14 +409,70 @@ go test -count=1 ./...
   directly or through another role. Any other role is one the server could
   `SET ROLE` to, escaping row-level security, and the safety check fails on
   it. The migrating role's membership of `gray_views` is expected.
+- **A query outside `db.WithUser` or `db.WithNobody` is impossible by
+  design; do not add a way.** Each is one transaction whose first statement
+  sets the current user, resets the role and sets the timeouts, and
+  `db.Pool` exposes nothing else that queries. `internal/db`'s tests
+  (`TestPoolExposesNoWayToQuery`, `TestNoOtherPackageReachesTheDatabase`)
+  fail if a way appears.
+- **`42501` has two meanings.** A policy's `WITH CHECK` refusal is the
+  caller's row not being found (404); a missing privilege or a function's
+  own refusal is the server's bug (500). `db.AsViolation` tells them apart
+  by the error's routine (`ExecWithCheckOptions` is the policy), reading
+  the message only when there is no routine. A filter's `42501` is always
+  the server's.
+- **The uninterruptible unit of a filter is one row's whole `WHERE`
+  expression.** Postgres checks the statement timeout between rows, not
+  inside `LIKE`, case mapping or most other calls, and frees what a row's
+  expression allocates only when the row is done. So a filter's cost must
+  be bounded before it runs, from its text, which is what
+  `internal/filter`'s cost model does; the timeout alone bounds nothing.
+- **Never add a function or operator to the filter allowlist without a
+  measured cost factor and a size bound.** It must be free of side effects
+  and bounded in memory, take any argument that would make it costly as a
+  constant of bounded size, and have its factor measured as
+  `allowlist.go`'s other entries were and its result's size added to
+  `cost.go`. Teach the fuzzer's independent check about it too.
+- **Filters run with JIT off.** Postgres compiles a plan before it reads
+  the first row, and checks the statement timeout only once the compiler
+  returns; an accepted filter compiled for 10 to 18 seconds. Do not remove
+  `SET LOCAL jit = off` from the filter's statements, which
+  `TestFilterSequence` pins.
+- **Never wait for the filter limiter, or a request slot, while holding a
+  database connection.** A task list takes its turn between two
+  transactions, with no connection held, and a request takes its slot
+  before its handler runs; a turn taken inside a transaction let one user's
+  burst of lists hold the pool and stall every other request.
+- **Never relay Postgres error text to a caller.** It can quote any amount
+  of the data a statement read: a filter's cast of a description printed
+  the whole description back. Answer with a fixed message chosen by
+  SQLSTATE, as `internal/store`'s `filterErrorMessages` and `ops`' error
+  translation do.
+- **Never log filter text,** nor what a filter matched. A filter can carry
+  anything a user types, and its results are their data.
+- **`task_events.occurred_at` is the transaction's start time** (`now()`),
+  as is `updated_at`. A request that began first and waited on a lock would
+  otherwise stamp its event before the one it waited for, which is why the
+  task actions refuse a task with an event at or after their own start, and
+  roll-forward skips one: the event-order guard. Reopen's edit check
+  compares the two with `IS DISTINCT FROM`, not `>`, for the same reason.
+- **Cookie names differ between http and https.** Whenever cookies are
+  `Secure` (`ENV` production, or an `https` `APP_BASE_URL`) each name
+  carries the `__Host-` prefix, and an unprefixed cookie is ignored. Never
+  write a cookie's name; use `auth.CookieNames(cfg)`.
+- **Unknown JSON members are refused.** `httpx.DecodeJSON` refuses a member
+  the request type does not have, a repeated one, and one that matches a
+  field only ignoring case, so a new request field must be added to its
+  `wire` type before a client may send it, and a client may send nothing
+  else. Unknown and repeated query parameters are refused the same way.
 
 ## The schema safety check
 
 `api/internal/schemacheck` inspects a database through a connection and
 returns every problem it finds, not just the first, each prefixed with its
-rule. The server, once built, will run it at start-up as `gray_app` and
-refuse to start on failure. Today it runs in the tests, so a schema change
-that breaks a rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
+rule. `gray-server serve` runs it at start-up as `gray_app` and refuses to
+start on failure. The tests run it too, so a schema change that breaks a
+rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
 
 - `role:` The connected role is not a superuser, has none of `BYPASSRLS`,
   `REPLICATION`, `CREATEROLE` and `CREATEDB`, owns no relation, and is a
@@ -235,6 +497,19 @@ that breaks a rule fails `TestCheckPassesOnMigratedDatabase`. Its rules:
   allowlist, matched by schema, name and argument types, and sets
   `search_path` to exactly `gray, pg_temp`.
 - `execute:` `PUBLIC` holds `EXECUTE` on no function in `gray`.
+- `collation:` The database's default collation, and that of every column
+  in `gray` and `api` that has one of its own, is the builtin provider's,
+  ICU's, or libc's `C`, `POSIX` or `C.UTF-8`, and every such column's is
+  deterministic. Under glibc's other locales `strcoll` is quadratic on a
+  letter followed by characters it ignores (one comparison of a
+  20,000-character description took 40 s, uninterruptibly), and the
+  filter's cost model prices equality of text as a byte comparison. The
+  filter orders text under `COLLATE "C"` whatever the database's
+  collation (`internal/filter/collate.go`), but `gray.tasks_computed`
+  sorts a task's labels by name under the database's. Every test database
+  is created from `template0` with `LOCALE_PROVIDER builtin BUILTIN_LOCALE
+  'C.UTF-8'`, as README's local database and the deployed one are;
+  `testdb.FreshLibc` makes one with a libc locale, which the rule refuses.
 - `migration:` `public.schema_migrations` has one row, at the newest
   migration in the build, not marked dirty.
 

@@ -7,6 +7,13 @@
 // creates a new database in that container. Roles are cluster-wide, so all
 // databases in one binary share gray_owner, gray_app and the rest.
 //
+// Every database is created from template0 with the builtin provider's
+// C.UTF-8 as its default collation, as README tells a local database to be
+// and as the deploy creates one: the container's own default, libc's
+// en_US.utf8, is one the schema safety check's collation: rule refuses.
+// FreshLibc makes a database with a libc locale instead, for the tests of
+// that rule.
+//
 // Without Docker, a test that asks for a database is skipped, unless the
 // environment variable GRAY_REQUIRE_DOCKER is 1, as it is in CI; then it
 // fails.
@@ -20,6 +27,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,12 +55,27 @@ type DB struct {
 	Owner, App       *pgxpool.Pool
 }
 
+// builtinLocale is how every database is created but FreshLibc's: from
+// template0, which any locale may be created from, with the builtin
+// provider's C.UTF-8, which compares text by code point, in time bounded by
+// its length.
+const builtinLocale = `TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'`
+
 // Fresh returns a new, fully migrated database with gray_app able to log in.
 // When Docker is unavailable it skips the test, or fails it if
 // GRAY_REQUIRE_DOCKER is 1.
 func Fresh(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, true)
+	return newDB(t, true, builtinLocale)
+}
+
+// FreshLibc is Fresh with a database whose default collation is the libc
+// locale named, such as en_US.utf8, which postgres:18-alpine accepts as a
+// name. It is for the tests of the safety check's collation: rule, which
+// refuses every libc locale but C, POSIX and C.UTF-8.
+func FreshLibc(t testing.TB, locale string) *DB {
+	t.Helper()
+	return newDB(t, true, `TEMPLATE template0 LOCALE_PROVIDER libc LOCALE `+quoteLiteral(locale))
 }
 
 // Unmigrated returns a new, empty database owned by gray_owner. App and
@@ -60,7 +83,12 @@ func Fresh(t testing.TB) *DB {
 // if GRAY_REQUIRE_DOCKER is 1.
 func Unmigrated(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, false)
+	return newDB(t, false, builtinLocale)
+}
+
+// quoteLiteral is s as an SQL string literal.
+func quoteLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 // cluster is the container shared by every database in this test binary.
@@ -182,7 +210,9 @@ func dockerHealth(ctx context.Context) (err error) {
 	return provider.Health(ctx)
 }
 
-func newDB(t testing.TB, migrated bool) *DB {
+// newDB creates a database with locale, the CREATE DATABASE options that
+// set its encoding's locale, and migrates it if migrated is true.
+func newDB(t testing.TB, migrated bool, locale string) *DB {
 	t.Helper()
 	c := getCluster(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -193,8 +223,8 @@ func newDB(t testing.TB, migrated bool) *DB {
 		t.Fatalf("testdb: %v", err)
 	}
 	name := "gray_test_" + suffix
-	err = c.superExec(ctx, fmt.Sprintf(`CREATE DATABASE %s OWNER %s`,
-		pgx.Identifier{name}.Sanitize(), ownerRole))
+	err = c.superExec(ctx, fmt.Sprintf(`CREATE DATABASE %s OWNER %s %s`,
+		pgx.Identifier{name}.Sanitize(), ownerRole, locale))
 	if err != nil {
 		t.Fatalf("testdb: create database %s: %v", name, err)
 	}
