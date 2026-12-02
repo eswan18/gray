@@ -17,39 +17,86 @@ import (
 // tasks of live projects that the caller can see, with the computed columns.
 // Two kinds of statement use gray.tasks itself: the writes, and the reads
 // that must lock a row or see deleted ones (an edit's or a task action's FOR
-// UPDATE, the roll-forward's FOR UPDATE SKIP LOCKED, and the short ids and references,
-// which count deleted tasks so that a deleted task's prefix is never
-// reused). Each of those says which rows it means: live ones, in a live
+// UPDATE, the roll-forward's FOR UPDATE SKIP LOCKED, and the short ids and
+// references, which count deleted tasks so that a deleted task's prefix is
+// never reused). Each of those says which rows it means: live ones, in a live
 // project, unless it is about deleted ones.
 
-// shortIDs is a WITH item: for every task in gray.tasks that the caller can
-// see, deleted or not, its id as 32 hex digits (hex) and its short id, the
-// shortest prefix of hex, at least 4 digits, that no other of those tasks
-// shares.
+// A task's short id is the shortest prefix of its id, as 32 hex digits, at
+// least 4 digits long, that no other task the caller can see shares,
+// deleted tasks and tasks of deleted projects included; and a reference is
+// resolved among the same tasks. They are the tasks of the projects the
+// caller is a live member of: exactly the rows the tasks_select policy,
+// gray.is_project_member(project_id), lets the caller read.
+//
+// Both are found at a cost that depends on the caller's own tasks alone,
+// never on other users': each reads gray.tasks one of the caller's
+// projects at a time, through the index on (project_id, id) (migration
+// 0009), and row-level security still applies to every row read. Reading
+// gray.tasks whole, or along its primary key, would also read other users'
+// tasks, each one a call of gray.is_project_member, only for the policy to
+// drop it; and a short id taken from neighbours in the whole table would
+// depend on, and so reveal something of, other users' task ids.
+
+// myProjects is a WITH item: the projects whose tasks the caller can see,
+// those with a live membership of the caller's. The policy on
+// project_members shows the caller those rows, and the index on user_id
+// finds them.
+const myProjects = `my_projects AS MATERIALIZED (
+    SELECT pm.project_id FROM gray.project_members pm
+    WHERE pm.user_id = gray.current_user_id() AND pm.deleted_at IS NULL
+)`
+
+// shortID is a LATERAL subquery, aliased s, whose one column, short_id, is
+// the short id of the task whose id is t.id, a task the caller can see. A
+// statement that uses it has myProjects.
 //
 // In the tasks sorted by id, which sorts their hex the same way, the prefix
 // a task shares with any other is longest with a neighbour, so the short id
 // is one digit longer than the longest prefix it shares with either
-// neighbour. That prefix is found by XOR: the position of the first 1 bit of
-// a # b, less one, is the number of leading bits the two share, and every 4
-// of those is a hex digit. A task with no neighbour on one side counts 0
-// there, which greatest ignores as NULL.
-const shortIDs = `short_ids AS (
-    SELECT n.id, n.hex,
-           left(n.hex, greatest(4,
+// neighbour. A neighbour is the nearest id below (prev) or above (next)
+// among the tasks of all the caller's projects: in each project, one
+// descent of the index, and then the nearest of those. The shared prefix is
+// found by XOR: the position of the first 1 bit of a # b, less one, is the
+// number of leading bits the two share, and every 4 of those is a hex
+// digit. A task with no neighbour on one side counts 0 there, which
+// greatest ignores as NULL.
+//
+// Each bound on the id is written as a row comparison with the project, a
+// condition only the (project_id, id) index can serve. Written as x.id <
+// t.id, the primary key could serve it too, and Postgres, which cannot know
+// how few of the table's rows are the caller's, may choose it and read
+// backwards through other users' tasks until it meets one of the project's.
+// Each project's ORDER BY ... LIMIT 1 keeps Postgres from flattening the
+// subquery into a join, which it could plan as a scan of the table.
+const shortID = `LATERAL (
+    SELECT left(n.hex, greatest(4,
                (strpos((('x' || n.hex)::bit(128) # ('x' || n.prev)::bit(128))::text, '1') - 1) / 4 + 1,
                (strpos((('x' || n.hex)::bit(128) # ('x' || n.next)::bit(128))::text, '1') - 1) / 4 + 1
            )) AS short_id
     FROM (
-        SELECT a.id, a.hex,
-               lag(a.hex) OVER (ORDER BY a.id) AS prev,
-               lead(a.hex) OVER (ORDER BY a.id) AS next
-        FROM (SELECT id, replace(id::text, '-', '') AS hex FROM gray.tasks) a
+        SELECT replace(t.id::text, '-', '') AS hex,
+               replace((
+                   SELECT b.id FROM my_projects m CROSS JOIN LATERAL (
+                       SELECT x.id FROM gray.tasks x
+                       WHERE x.project_id = m.project_id AND (x.project_id, x.id) < (m.project_id, t.id)
+                       ORDER BY x.project_id DESC, x.id DESC LIMIT 1
+                   ) b
+                   ORDER BY b.id DESC LIMIT 1
+               )::text, '-', '') AS prev,
+               replace((
+                   SELECT a.id FROM my_projects m CROSS JOIN LATERAL (
+                       SELECT x.id FROM gray.tasks x
+                       WHERE x.project_id = m.project_id AND (x.project_id, x.id) > (m.project_id, t.id)
+                       ORDER BY x.project_id, x.id LIMIT 1
+                   ) a
+                   ORDER BY a.id LIMIT 1
+               )::text, '-', '') AS next
     ) n
-)`
+) s`
 
 // taskColumns are wire.Task's columns, from gray.tasks_computed aliased t
-// and short_ids aliased s.
+// and shortID's s.
 const taskColumns = `t.id, s.short_id, t.project_id, t.project_name, t.title, t.description, t.priority,
     t.due_date, t.display_due_date, t.due_time, t.ready_date, t.ready_lead_days, t.rrule, t.repeat_mode,
     t.overdue_mode, t.completed_at, t.labels, t.label_ids, t.is_overdue, t.is_ready, t.is_recurring,
@@ -59,26 +106,16 @@ const taskColumns = `t.id, s.short_id, t.project_id, t.project_name, t.title, t.
 const taskIsLive = `t.deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM gray.projects p WHERE p.id = t.project_id AND p.deleted_at IS NULL)`
 
-const (
-	getTaskSQL = `WITH ` + shortIDs + `
-SELECT ` + taskColumns + `
-FROM gray.tasks_computed t JOIN short_ids s ON s.id = t.id
-WHERE t.id = $1`
-
-	// The tasks among $1 that are in project $2, or in any project when $2
-	// is NULL, in the order $3 names, descending when $4: the ORDER BY is
-	// constant, and each sort key's terms are NULL, and so change nothing,
-	// unless $3 names that key. The empty key is the default order:
-	// displayed due date with undated tasks last, then priority, then
-	// creation. Due and completion dates sort undated tasks last in either
-	// direction. The id is always the last term. The key due_date sorts by
-	// the displayed due date, display_due_date, on purpose: it is the date
-	// the user sees, and the one api.tasks calls due_date.
-	listTasksSQL = `WITH ` + shortIDs + `
-SELECT ` + taskColumns + `
-FROM gray.tasks_computed t JOIN short_ids s ON s.id = t.id
-WHERE t.id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR t.project_id = $2::uuid)
-ORDER BY
+// taskListOrder orders a task list, over gray.tasks_computed's columns
+// aliased t, by the key $3 names, descending when $4. It is constant, and
+// each sort key's terms are NULL, and so change nothing, unless $3 names
+// that key. The empty key is the default order: displayed due date with
+// undated tasks last, then priority, then creation. Due and completion
+// dates sort undated tasks last in either direction. The id is always the
+// last term. The key due_date sorts by the displayed due date,
+// display_due_date, on purpose: it is the date the user sees, and the one
+// api.tasks calls due_date.
+const taskListOrder = `
     CASE WHEN $3::text IN ('', 'due_date') THEN t.display_due_date IS NULL END,
     CASE WHEN $3::text IN ('', 'due_date') AND NOT $4::boolean THEN t.display_due_date END ASC,
     CASE WHEN $3::text IN ('', 'due_date') AND $4::boolean THEN t.display_due_date END DESC,
@@ -94,8 +131,26 @@ ORDER BY
     CASE WHEN $3::text = 'completed_at' AND NOT $4::boolean THEN t.completed_at END ASC,
     CASE WHEN $3::text = 'completed_at' AND $4::boolean THEN t.completed_at END DESC,
     CASE WHEN NOT $4::boolean THEN t.id END ASC,
-    CASE WHEN $4::boolean THEN t.id END DESC
-LIMIT $5 OFFSET $6`
+    CASE WHEN $4::boolean THEN t.id END DESC`
+
+const (
+	getTaskSQL = `WITH ` + myProjects + `
+SELECT ` + taskColumns + `
+FROM gray.tasks_computed t CROSS JOIN ` + shortID + `
+WHERE t.id = $1`
+
+	// The tasks among $1 that are in project $2, or in any project when $2
+	// is NULL, in taskListOrder, paged by $5 and $6. The page is chosen
+	// first, so short ids are computed for its tasks alone.
+	listTasksSQL = `WITH ` + myProjects + `
+SELECT ` + taskColumns + `
+FROM (
+    SELECT t.* FROM gray.tasks_computed t
+    WHERE t.id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR t.project_id = $2::uuid)
+    ORDER BY ` + taskListOrder + `
+    LIMIT $5 OFFSET $6
+) t CROSS JOIN ` + shortID + `
+ORDER BY ` + taskListOrder
 
 	// Inserts nothing, and so returns no row, unless the project is live and
 	// the caller can see it. Only columns gray_app may insert are named; the
@@ -188,15 +243,37 @@ WHERE t.id = $1 AND ` + taskIsLive
 WHERE t.id = $1 AND ` + taskIsLive + `
   AND EXISTS (SELECT 1 FROM gray.projects d WHERE d.id = $2::uuid AND d.deleted_at IS NULL)`
 
-	// The tasks whose hex id starts with $1, deleted ones included: each
-	// one's short id, its title while it is live, and how many match in
-	// all, up to 11 of them.
-	resolveTaskSQL = `WITH ` + shortIDs + `
-SELECT s.id, s.short_id, c.id IS NOT NULL AS live, c.title, count(*) OVER () AS matches
-FROM short_ids s LEFT JOIN gray.tasks_computed c ON c.id = s.id
-WHERE starts_with(s.hex, $1::text)
-ORDER BY s.hex
-LIMIT 11`
+	// The tasks the caller can see, deleted ones included, whose ids lie
+	// between $1 and $2, the ids a prefix's padding gives (prefixRange):
+	// the first 11 in id order, each with its short id and its title while
+	// it is live, and how many there are in all.
+	//
+	// Each of the caller's projects is scanned for the range on its own, by
+	// a row comparison only the (project_id, id) index can serve, as in
+	// shortID: as a range of id alone, Postgres may choose the primary key
+	// and read every user's tasks in the range. OFFSET 0 keeps it from
+	// flattening the scan into a join, and the LIMIT 1 keeps it from
+	// joining gray.tasks_computed whole, which it may plan as a scan of the
+	// table, rather than looking up each of the 11.
+	resolveTaskSQL = `WITH ` + myProjects + `,
+matched AS (
+    SELECT f.id, count(*) OVER () AS matches
+    FROM my_projects m CROSS JOIN LATERAL (
+        SELECT x.id FROM gray.tasks x
+        WHERE x.project_id = m.project_id
+          AND (x.project_id, x.id) >= (m.project_id, $1::uuid)
+          AND (x.project_id, x.id) <= (m.project_id, $2::uuid)
+        OFFSET 0
+    ) f
+    ORDER BY f.id
+    LIMIT 11
+)
+SELECT t.id, s.short_id, c.id IS NOT NULL AS live, c.title, t.matches
+FROM matched t CROSS JOIN ` + shortID + `
+LEFT JOIN LATERAL (
+    SELECT c.id, c.title FROM gray.tasks_computed c WHERE c.id = t.id LIMIT 1
+) c ON true
+ORDER BY t.id`
 
 	nowSQL = `SELECT now()`
 )
@@ -508,6 +585,20 @@ func IsTaskPrefix(s string) bool {
 	return true
 }
 
+// prefixRange is the range of ids whose 32 hex digits start with prefix,
+// which IsTaskPrefix accepts: from the prefix padded with zeros to the
+// prefix padded with fs, both included.
+func prefixRange(prefix string) (lo, hi uuid.UUID, err error) {
+	const zeros, fs = "00000000000000000000000000000000", "ffffffffffffffffffffffffffffffff"
+	if lo, err = uuid.Parse(prefix + zeros[len(prefix):]); err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	if hi, err = uuid.Parse(prefix + fs[len(prefix):]); err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	return lo, hi, nil
+}
+
 // ResolveTask finds the task whose id, as 32 lower-case hex digits, starts
 // with prefix, among every task the caller can see, deleted ones included.
 // No match, or a prefix that IsTaskPrefix refuses, is ErrNotFound; one live
@@ -517,7 +608,11 @@ func ResolveTask(ctx context.Context, tx pgx.Tx, prefix string) (uuid.UUID, erro
 	if !IsTaskPrefix(prefix) {
 		return uuid.Nil, wrap("resolve a task", ErrNotFound)
 	}
-	rows, err := tx.Query(ctx, resolveTaskSQL, prefix)
+	lo, hi, err := prefixRange(prefix)
+	if err != nil {
+		return uuid.Nil, wrap("resolve a task", err)
+	}
+	rows, err := tx.Query(ctx, resolveTaskSQL, lo, hi)
 	if err != nil {
 		return uuid.Nil, wrap("resolve a task", err)
 	}

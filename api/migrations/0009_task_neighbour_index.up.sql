@@ -1,0 +1,24 @@
+-- An index on gray.tasks (project_id, id), for the short ids and the task
+-- references (internal/store, tasks.go).
+--
+-- A task's short id is the shortest prefix of its id that no other task the
+-- caller can see shares, and it follows from the task's nearest neighbours
+-- in id order among those tasks; a reference names the caller's tasks in a
+-- range of ids. The tasks a caller can see are those of the projects the
+-- caller is a member of, so the server finds both one project at a time:
+-- the nearest id below or above a task's in project p, or the ids in a
+-- range in project p. This index answers each with one descent that reads
+-- only project p's rows, so the work depends on the caller's tasks alone.
+-- Without it, the neighbours among the caller's tasks would be found only
+-- by reading past every other user's task between them along the primary
+-- key, each one checked by row-level security and dropped; and the old
+-- index on project_id alone keeps a project's rows in the order of their
+-- place in the table, not of their ids.
+--
+-- It replaces tasks_project_id_idx: its leading column is the same, so it
+-- serves every lookup of a project's tasks that index served, and one index
+-- is cheaper to keep than two. The table is new and small in every
+-- database this runs on, so building it without CONCURRENTLY takes a
+-- moment's lock.
+CREATE INDEX tasks_project_id_id_idx ON gray.tasks (project_id, id);
+DROP INDEX gray.tasks_project_id_idx;
