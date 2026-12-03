@@ -245,6 +245,33 @@ func TestSetUpFilterSetsTheStatementTimeout(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// setUpFilter turns sequential scans off for the filter, whatever the
+// transaction says, and rolling back the savepoint turns them back to the
+// transaction's own.
+func TestSetUpFilterTurnsSequentialScansOff(t *testing.T) {
+	t.Parallel()
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, tdb.AppURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	user := tdb.NewUser(t, "UTC")
+	require.NoError(t, pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = on`)
+		require.NoError(t, err)
+		sp, err := tx.Begin(ctx)
+		require.NoError(t, err)
+		require.NoError(t, setUpFilter(ctx, sp, "UTC", filterStatementTimeout))
+		var got string
+		require.NoError(t, sp.QueryRow(ctx, `SELECT current_setting('enable_seqscan')`).Scan(&got))
+		assert.Equal(t, "off", got)
+		require.NoError(t, sp.Rollback(ctx))
+		require.NoError(t, tx.QueryRow(ctx, `SELECT current_setting('enable_seqscan')`).Scan(&got))
+		assert.Equal(t, "on", got)
+		return nil
+	}))
+}
+
 // The review's filter that took 10.6 to 18.5 s to compile with JIT runs
 // without JIT, its plan has no JIT section, and it finishes within its
 // statement timeout (withinTheTimeout), even in a transaction that would

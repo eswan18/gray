@@ -65,6 +65,36 @@ func TestTransactionsHaveStatementAndLockTimeouts(t *testing.T) {
 	}))
 }
 
+// Every transaction, WithUser's and WithNobody's, turns JIT and sequential
+// scans off from its first statement, for the transaction only: the
+// session keeps the server's defaults, so nothing outlives the transaction
+// on a pooled connection (membership design, D6 and D9).
+func TestTransactionsTurnOffJITAndSequentialScans(t *testing.T) {
+	ctx := context.Background()
+	tdb := testdb.Fresh(t)
+	user := tdb.NewUser(t, "UTC")
+	raw, pool := oneConn(t, tdb)
+	read := func(q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) (jit, seqscan string) {
+		require.NoError(t, q.QueryRow(ctx, `SELECT current_setting('jit'), current_setting('enable_seqscan')`).
+			Scan(&jit, &seqscan))
+		return jit, seqscan
+	}
+	check := func(tx pgx.Tx) error {
+		jit, seqscan := read(tx)
+		assert.Equal(t, "off", jit)
+		assert.Equal(t, "off", seqscan)
+		return nil
+	}
+	require.NoError(t, pool.WithUser(ctx, user, check))
+	require.NoError(t, pool.WithNobody(ctx, check))
+
+	jit, seqscan := read(raw)
+	assert.Equal(t, "on", jit, "JIT stayed off after its transaction")
+	assert.Equal(t, "on", seqscan, "sequential scans stayed off after their transaction")
+}
+
 // activeBackends counts gray_app's backends, other than the asking one,
 // that are running a statement containing marker.
 func activeBackends(t *testing.T, tdb *testdb.DB, marker string) int {

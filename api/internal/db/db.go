@@ -198,10 +198,10 @@ func (p *Pool) Stats() (acquired, idle, max int32) {
 func (p *Pool) Close() { p.pool.Close() }
 
 // WithUser runs fn in a transaction acting as userID. The first statement
-// sets app.current_user_id to userID, resets the role to gray_app's, and
-// sets the statement and lock timeouts, all local to the transaction, so
-// they end with it and cannot reach the next user of the connection (see
-// firstStatement).
+// sets app.current_user_id to userID, resets the role to gray_app's, sets
+// the statement and lock timeouts, and turns JIT and sequential scans off,
+// all local to the transaction, so they end with it and cannot reach the
+// next user of the connection (see firstStatement).
 //
 // If fn returns nil, the transaction commits and a commit error is
 // returned. If fn returns an error, the transaction rolls back and that
@@ -325,12 +325,24 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 //     savepoint, which rolling the savepoint back undoes, back to this one.
 //   - It bounds every wait for a lock at lockTimeout, so that a request
 //     queued behind another's row lock gives up well within its deadline.
+//   - It turns JIT off. Postgres compiles a plan whose estimated cost is
+//     over jit_above_cost before it reads the first row, and the statement
+//     timeout does not interrupt the compiler; no request's plan gained
+//     from it where it was measured (membership design, D9). A filter
+//     turns it off again in its savepoint (internal/store).
+//   - It turns sequential scans off, so that a statement reaches
+//     gray.tasks through an index, where the policies' membership array is
+//     the index condition, and reads none of another user's rows: without
+//     it the list's short ids, its page and roll-forward read every user's
+//     tasks in a database with few projects (membership design, D6). It
+//     only steers: a statement no index can serve still scans.
 //
 // A statement or lock timeout ends the statement with SQLSTATE 57014 or
 // 55P03, both db.Timeout.
 const firstStatement = `SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true), ` +
 	`set_config('statement_timeout', '` + statementTimeout + `', true), ` +
-	`set_config('lock_timeout', '` + lockTimeout + `', true)`
+	`set_config('lock_timeout', '` + lockTimeout + `', true), ` +
+	`set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)`
 
 // The statement and lock timeouts of every transaction, as Postgres reads
 // a duration. The statement timeout ends a statement a second before the
