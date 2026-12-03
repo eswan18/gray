@@ -121,7 +121,10 @@ func printCalls(t *testing.T, path string) []string {
 			switch {
 			case pkg != nil && pkg.Name == "fmt" && (strings.HasPrefix(sel.Sel.Name, "Fprint") || strings.HasPrefix(sel.Sel.Name, "Print")),
 				pkg != nil && pkg.Name == "io" && sel.Sel.Name == "WriteString",
-				sel.Sel.Name == "Write" && (pkg == nil || pkg.Name != "binary"):
+				sel.Sel.Name == "Write" && (pkg == nil || pkg.Name != "binary"),
+				// cobra's own printing, to the streams root.SetOut and SetErr
+				// give it (Task 9 review, M1).
+				(pkg == nil || pkg.Name != "fmt") && slices.Contains(cobraPrints, sel.Sel.Name):
 				if !slices.Contains(out, name) {
 					out = append(out, name)
 				}
@@ -131,6 +134,13 @@ func printCalls(t *testing.T, path string) []string {
 	}
 	return out
 }
+
+// cobraPrints are cobra.Command's methods that print to its streams.
+var cobraPrints = []string{"Print", "Println", "Printf", "PrintErr", "PrintErrln", "PrintErrf"}
+
+// cobraStreams are cobra.Command's methods that give its streams, which
+// root.SetOut and SetErr make the process's.
+var cobraStreams = []string{"OutOrStdout", "OutOrStderr", "ErrOrStderr"}
 
 // streamSites are the functions outside render and termtext that refer to
 // an output stream (Env.Stdout or Env.Stderr, or the process's own) other
@@ -251,6 +261,18 @@ func streamUses(t *testing.T, path string) []string {
 					// is seen through the selector or the literal.
 					return true
 				}
+				out = append(out, name)
+			}
+			return true
+		})
+		// cobra's streams, asked of a command (Task 9 review, M1).
+		ast.Inspect(fn, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || toRender[call] {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && slices.Contains(cobraStreams, sel.Sel.Name) &&
+				!slices.Contains(out, name) {
 				out = append(out, name)
 			}
 			return true

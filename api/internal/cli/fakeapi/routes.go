@@ -43,10 +43,12 @@ var (
 )
 
 // The sort keys of each list (internal/store: projects.go, labels.go,
-// comments.go and filters.go's sorts, and tasks.go's taskSortKeys).
+// comments.go, events.go and filters.go's sorts, and tasks.go's
+// taskSortKeys).
 var (
 	nameSorts    = []string{"created_at", "name", "updated_at"}
 	commentSorts = []string{"created_at", "updated_at"}
+	eventSorts   = []string{"occurred_at"}
 	filterSorts  = []string{"created_at", "name", "position", "updated_at"}
 	taskSorts    = []string{"completed_at", "created_at", "due_date", "priority", "title", "updated_at"}
 )
@@ -81,6 +83,7 @@ var routes = []Route{
 	{Method: "PUT", Pattern: "/api/v1/tasks/{ref}/labels", Body: wire.TaskLabelsRequest{}, check: labelIDsPresent},
 
 	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/comments", Query: listParams, Sorts: commentSorts},
+	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/events", Query: listParams, Sorts: eventSorts, SortWithPage: true},
 	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/comments", Body: wire.CommentCreate{}},
 
 	{Method: "GET", Pattern: "/api/v1/filters", Query: listParams, Sorts: filterSorts, SortWithPage: true},

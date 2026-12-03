@@ -184,6 +184,16 @@ func (c *Client) CreateComment(ctx context.Context, ref string, in wire.CommentC
 	return withBody[wire.Comment](ctx, c, call{method: http.MethodPost, path: path, kind: once}, in)
 }
 
+// ListTaskEvents is GET /api/v1/tasks/{ref}/events: the task's history,
+// newest first unless lp says otherwise.
+func (c *Client) ListTaskEvents(ctx context.Context, ref string, lp wire.ListParams) (Result[[]wire.TaskEvent], error) {
+	path, err := taskPath(ref, "/events")
+	if err != nil {
+		return Result[[]wire.TaskEvent]{}, err
+	}
+	return do[[]wire.TaskEvent](ctx, c, call{method: http.MethodGet, path: path, query: listQuery(lp), kind: read})
+}
+
 // ListFilters is GET /api/v1/filters.
 func (c *Client) ListFilters(ctx context.Context, lp wire.ListParams) (Result[[]wire.SavedFilter], error) {
 	return do[[]wire.SavedFilter](ctx, c, call{method: http.MethodGet, path: api + "/filters", query: listQuery(lp), kind: read})

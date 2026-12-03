@@ -134,8 +134,9 @@ func Error(w io.Writer, err error, fields FieldNames, o Options) {
 }
 
 // MarkFailed marks the line of an action that failed, among several
-// (Failure).
-const MarkFailed = "✗"
+// (Failure): not MarkDeleted's mark, so that a delete that failed beside
+// one that succeeded cannot be read as done (Task 9 review, M5).
+const MarkFailed = "!"
 
 // maxFailureTitle bounds the title a failure names, in columns.
 const maxFailureTitle = 60

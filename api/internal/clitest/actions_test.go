@@ -260,7 +260,7 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 	for _, p := range memberProblems(t, []byte(r.Stdout), []wire.Comment{}) {
 		t.Errorf("comment list --json: %s", p)
 	}
-	r = h.Run("comment", short, "x", "--json")
+	r = h.Run("comment", "--json", short, "x")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	for _, p := range memberProblems(t, []byte(r.Stdout), wire.Comment{}) {
 		t.Errorf("comment --json: %s", p)
@@ -344,7 +344,9 @@ func TestDoneNeverCompletesAnOccurrenceTwice(t *testing.T) {
 	assert.Equal(t, "2026-01-03", *h.OwnTask(t, sub, task.ID).DueDate, "one occurrence more, not two")
 	assert.Equal(t, []event{{"completed", "2026-01-01"}, {"completed", "2026-01-02"}}, events(t, h, sub, task.ID))
 	path := "POST /api/v1/tasks/" + task.ID.String() + "/complete"
-	assert.Equal(t, []string{"GET /api/v1/tasks/" + task.ShortID, path, path}, h.Requests()[before:])
+	assert.Equal(t, []string{"GET /api/v1/tasks/" + task.ShortID, path, path,
+		"GET /api/v1/tasks/" + task.ID.String() + "/events", "GET /api/v1/tasks/" + task.ID.String()}, h.Requests()[before:],
+		"the history confirms it before gray says probably")
 
 	// An undated one-off has no occurrence to name: after a timeout it is
 	// not sent again, and gray says how to check.
@@ -357,6 +359,91 @@ func TestDoneNeverCompletesAnOccurrenceTwice(t *testing.T) {
 	assert.Equal(t, []string{"GET /api/v1/tasks/" + oneOff.ShortID, "POST /api/v1/tasks/" + oneOff.ID.String() + "/complete"},
 		h.Requests()[before:])
 	assert.Len(t, events(t, h, sub, oneOff.ID), 1)
+}
+
+// timeoutBefore is a transport in front of the real server that, the
+// first time a request's method and path end as given, runs meanwhile (as
+// another device would act) and answers 503 TIMEOUT without sending the
+// request on: the server never saw it.
+type timeoutBefore struct {
+	base         http.RoundTripper
+	method, tail string
+	meanwhile    func()
+	mu           sync.Mutex
+	done         bool
+}
+
+func (f *timeoutBefore) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	first := !f.done && r.Method == f.method && strings.HasSuffix(r.URL.Path, f.tail)
+	if first {
+		f.done = true
+	}
+	f.mu.Unlock()
+	if !first {
+		return f.base.RoundTrip(r)
+	}
+	if r.Body != nil {
+		_ = r.Body.Close()
+	}
+	if f.meanwhile != nil {
+		f.meanwhile()
+	}
+	body := `{"error":{"code":"TIMEOUT","message":"The request took too long; try again in a moment"}}`
+	return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Proto: "HTTP/1.1",
+		ProtoMajor: 1, ProtoMinor: 1, Request: r, ContentLength: int64(len(body)), Body: io.NopCloser(strings.NewReader(body)),
+		Header: http.Header{"Content-Type": {"application/json"}, "Retry-After": {"0"}}}, nil
+}
+
+// withTimeoutBefore makes the command's first method request to a path
+// ending in tail seem to time out without reaching the server, running
+// meanwhile first.
+func withTimeoutBefore(h *Harness, method, tail string, meanwhile func()) func(*cli.Env) {
+	return func(e *cli.Env) {
+		e.HTTP = &http.Client{Transport: &timeoutBefore{base: h.HTTP().Transport, method: method, tail: tail, meanwhile: meanwhile}}
+	}
+}
+
+// The first attempt timed out without reaching the server, and the second
+// was refused: gray shows the refusal, and says "probably" only when the
+// task's history shows the action done (Task 9 review, I1).
+func TestProbablyOnlyWhenItWas(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "probably")
+	const asked = "(gray asked twice: the server was busy or slow the first time.)\n"
+
+	// skip of a one-off.
+	oneOff := addJSON(t, h, "Buy milk", "--due", "2026-06-01")
+	r := h.RunEnv(withTimeoutBefore(h, http.MethodPost, "/skip", nil), "skip", oneOff.ShortID)
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, "error: Only a repeating task can be skipped\n"+asked, r.Stderr)
+	assert.Empty(t, events(t, h, sub, oneOff.ID))
+
+	// skip of a rule with no later date.
+	last := addJSON(t, h, "Once more", "--rrule", "FREQ=DAILY;UNTIL=20260601", "--due", "2026-06-01")
+	r = h.RunEnv(withTimeoutBefore(h, http.MethodPost, "/skip", nil), "skip", last.ShortID)
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, "error: This task's rule has no later occurrence to skip to; complete or delete the task instead\n"+asked, r.Stderr)
+	assert.Empty(t, events(t, h, sub, last.ID))
+
+	// done, where another device moved the due date before the retry.
+	daily := addJSON(t, h, "Water plants", "--every", "day", "--due", "2026-06-01")
+	moved := func() {
+		send(t, h, http.MethodPatch, "/api/v1/tasks/"+daily.ID.String(), `{"due_date":"2026-06-05"}`, http.StatusOK)
+	}
+	r = h.RunEnv(withTimeoutBefore(h, http.MethodPost, "/complete", moved), "done", daily.ShortID)
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, "error: This occurrence was already completed or the task has changed\n"+asked, r.Stderr)
+	assert.NotContains(t, r.Stderr, "probably")
+	assert.Empty(t, events(t, h, sub, daily.ID), "nothing was completed")
+	assert.Equal(t, "2026-06-05", *h.OwnTask(t, sub, daily.ID).DueDate)
+
+	// done, applied by the first attempt whose answer was lost: probably.
+	r = h.RunEnv(withTimeoutAfter(h, http.MethodPost, "/complete"), "done", daily.ShortID)
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Contains(t, r.Stderr, "has probably completed it")
+	assert.Equal(t, []event{{"completed", "2026-06-05"}}, events(t, h, sub, daily.ID))
 }
 
 // gray done of several resolves every reference first: one that names no
@@ -396,7 +483,7 @@ func TestDoneOfFiveWithOneRefused(t *testing.T) {
 	}
 	r := h.Run(append([]string{"done"}, refs...)...)
 	assert.Equal(t, cli.ExitFailure, r.Code)
-	assert.Equal(t, "  ✗ Three: This occurrence was already completed or the task has changed\n", r.Stderr)
+	assert.Equal(t, "  ! Three: This occurrence was already completed or the task has changed\n", r.Stderr)
 	assert.Equal(t, 4, strings.Count(r.Stdout, "  ✓ "), r.Stdout)
 	assert.NotContains(t, r.Stdout, "Three")
 	for i, task := range tasks {

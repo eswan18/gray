@@ -68,7 +68,7 @@ func TestComment(t *testing.T) {
 			before: all(taskReply("a3f9", buyMilk()), created(timeout())),
 			calls:  []string{callGetMilk, postComment}, code: ExitFailure,
 			stderr: "the comment may or may not have been added.\nRequest id: fake-2\nCheck with: gray comment list a3f9\n"},
-		{name: "json", args: []string{"comment", "a3f9", "x", "--json"},
+		{name: "json", args: []string{"comment", "--json", "a3f9", "x"},
 			before: all(taskReply("a3f9", buyMilk()), created(fakeapi.OK(thread[0]))), calls: []string{callGetMilk, postComment}},
 		{name: "a hostile title", args: []string{"comment", "a3f9", "x"},
 			before: all(taskReply("a3f9", buyMilk(func(t *wire.Task) { t.Title = "Buy\x1b[8m milk\nerror: forged" })),
@@ -121,7 +121,7 @@ func TestCommentJSONIsTheServersBytes(t *testing.T) {
 	s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", fakeapi.OK(buyMilk()))
 	body, reply := raw(t, comment(otherAuthor, "x\x1b[31m", 1))
 	s.fake.Reply(http.MethodPost, actionPath(milkID, "/comments"), reply)
-	r := s.run("comment", "a3f9", "x", "--json")
+	r := s.run("comment", "--json", "a3f9", "x")
 	require.Equal(t, ExitOK, r.code, r.stderr)
 	assert.Equal(t, string(body), r.stdout)
 }

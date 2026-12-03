@@ -43,6 +43,9 @@ func (a *app) show(ctx context.Context, args []string) error {
 		}
 		ref = args[0]
 	}
+	if err := a.needTask(args); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err

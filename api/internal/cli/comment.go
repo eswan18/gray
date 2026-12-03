@@ -35,9 +35,10 @@ func newCommentCmd(a *app) *cobra.Command {
 		Use:   "comment [REF] TEXT...",
 		Short: "Comment on a task",
 		Long: `Add a comment to a task. With two or more arguments, the first is the task's
-reference and the rest, joined by single spaces, is the comment. With one,
-it is the comment, and the task is picked. Quote text that holds
-characters your shell treats specially.
+reference and the rest, joined by single spaces, is the comment, words that
+begin with - included. With one, it is the comment, and the task is
+picked. Quote text that holds characters your shell treats specially, and
+put -- before a comment that begins with -.
 
 gray comment list shows a task's comments, oldest first.`,
 		Example: "  gray comment a3f9 Need the oat kind\n  gray comment a3f9 \"Two cartons, not one\"\n  gray comment list a3f9",
@@ -50,6 +51,15 @@ gray comment list shows a task's comments, oldest first.`,
 					return &UsageError{Msg: quoteArg(args[0]) + " is a task reference: give the comment's text after it, " +
 						msgCommentForm}
 				}
+				// One argument that begins with a reference and a space is
+				// a reference and text given as one word: refused, rather
+				// than posted to whichever task is picked (Task 9 review).
+				if words := strings.Fields(args[0]); len(words) > 1 {
+					if _, err := parseRef(words[0]); err == nil {
+						return &UsageError{Msg: quoteArg(args[0]) + " begins with a task reference: give the reference and " +
+							"the text as separate words, as in: gray comment " + shellLine(words)}
+					}
+				}
 				return checkComment(args[0])
 			}
 			if _, err := parseRef(args[0]); err != nil {
@@ -59,6 +69,9 @@ gray comment list shows a task's comments, oldest first.`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error { return a.comment(cmd.Context(), args) },
 	}
+	// Everything after the reference is the comment's text, flags and all:
+	// gray comment a3f9 use -v here posts "use -v here" (Task 9 review).
+	cmd.Flags().SetInterspersed(false)
 	cmd.AddCommand(newCommentListCmd(a))
 	return cmd
 }
@@ -81,6 +94,9 @@ func (a *app) comment(ctx context.Context, args []string) error {
 	refs, text := args[:1], strings.Join(args[1:], " ")
 	if len(args) == 1 {
 		refs, text = nil, args[0]
+	}
+	if err := a.needTask(refs); err != nil {
+		return err
 	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
@@ -114,6 +130,9 @@ account's time zone, and the text.`,
 // commentList is gray comment list: the task, then its comments and, for a
 // person, GET /me beside them.
 func (a *app) commentList(ctx context.Context, refs []string) error {
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err

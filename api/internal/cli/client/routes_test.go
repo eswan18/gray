@@ -151,6 +151,10 @@ func TestEveryMethodSendsTheDocumentedRequest(t *testing.T) {
 			func(ctx context.Context, c *Client) error {
 				return ignore(c.ListComments(ctx, "a3f9", wire.ListParams{Limit: 1000}))
 			}},
+		{"ListTaskEvents", "GET", "/api/v1/tasks/a3f9/events", "limit=1", "", fakeapi.OK([]wire.TaskEvent{}),
+			func(ctx context.Context, c *Client) error {
+				return ignore(c.ListTaskEvents(ctx, "a3f9", wire.ListParams{Limit: 1}))
+			}},
 		{"CreateComment", "POST", "/api/v1/tasks/a3f9/comments", "", `{"body":"hi"}`, fakeapi.OK(sampleComment),
 			func(ctx context.Context, c *Client) error {
 				return ignore(c.CreateComment(ctx, "a3f9", wire.CommentCreate{Body: "hi"}))

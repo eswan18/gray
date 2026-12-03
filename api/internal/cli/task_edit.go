@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -134,6 +136,9 @@ func (a *app) edit(cmd *cobra.Command, refs []string, f *editFlags) error {
 	if err != nil {
 		return err
 	}
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 
 	c, err := a.apiClient(ctx)
 	if err != nil {
@@ -179,7 +184,7 @@ type anEdit struct {
 	ruleNone bool     // --every none
 	dueLater bool     // --due needs today
 	changes  []string // the words of what the flags change, labels last
-	skips    string   // the warning that --every's rule will skip months or years
+	skips    string   // the warning that the task's rule will skip months or years
 }
 
 // readEdit reads every flag that can be read before any request, a usage
@@ -370,7 +375,18 @@ func (a *app) finishEdit(ctx context.Context, c *client.Client, cmd *cobra.Comma
 		if err := dates.EveryRecurs(f.every, *due); err != nil {
 			return &UsageError{Msg: err.Error()}
 		}
-		e.skips = dates.SkipWarning(e.patch.RRule.Value, *due)
+	}
+	// The warning is for the rule and due date the task ends with, when
+	// the edit sets either (Task 9 review, M2).
+	rule := t.RRule
+	if p.RRule.Set {
+		rule = nil
+		if !p.RRule.Null {
+			rule = &p.RRule.Value
+		}
+	}
+	if (e.ruleSet || p.DueDate.Set) && rule != nil && due != nil {
+		e.skips = dates.SkipWarning(*rule, *due)
 	}
 	return nil
 }
@@ -464,6 +480,10 @@ func (a *app) applyEdit(ctx context.Context, c *client.Client, t wire.Task, e an
 	if patching {
 		r, err := c.UpdateTask(ctx, t.ID.String(), e.patch)
 		if err != nil {
+			// A PATCH that got no clear answer may have been made: say so,
+			// and how to check (Task 9 review).
+			err = render.Unknown(uncertainOf(err), "the changes ("+strings.Join(fieldChanges, ", ")+") may or may not have been made",
+				showCheck(t))
 			if later == "" {
 				return err
 			}
@@ -489,12 +509,18 @@ func (a *app) applyEdit(ctx context.Context, c *client.Client, t wire.Task, e an
 		r, err := c.MoveTask(ctx, t.ID.String(), wire.MoveRequest{ProjectID: move.ID})
 		switch {
 		case err != nil && !patching:
-			return render.Unknown(projectNotFound(err, move.Name), "the task may or may not have been moved", showCheck(t))
+			return render.Unknown(moveNotFound(err, *move), "the task may or may not have been moved", showCheck(t))
 		case err != nil:
 			to := "the move to " + projectShown(move.Name)
-			after = notApplied(fieldChanges, to, "The move to "+projectShown(move.Name), showCheck(t), projectNotFound(err, move.Name))
+			after = notApplied(fieldChanges, to, "The move to "+projectShown(move.Name), showCheck(t), moveNotFound(err, *move))
 		default:
-			moved, raw = &r, r.Raw
+			// --json prints the task as it is after the edit: the move's
+			// answer's task, as the server sent it (Task 9 review).
+			task, err := memberRaw(r.Raw, "task")
+			if err != nil {
+				return err
+			}
+			moved, raw = &r, task
 		}
 	case setLabels:
 		r, err := c.SetTaskLabels(ctx, t.ID.String(), labels)
@@ -510,6 +536,15 @@ func (a *app) applyEdit(ctx context.Context, c *client.Client, t wire.Task, e an
 	}
 
 	if a.prefs.JSON {
+		if raw == nil && after == nil {
+			// Nothing was sent (a move to the project it is in): the task
+			// as it is, asked for once more.
+			r, err := c.GetTask(ctx, t.ID.String())
+			if err != nil {
+				return err
+			}
+			raw = r.Raw
+		}
 		if raw != nil {
 			if err := render.JSON(a.env.Stdout, raw); err != nil {
 				return err
@@ -573,4 +608,14 @@ func (a *app) showWith(err error, note string) error {
 		a.notice(note)
 	}
 	return &shownError{err: err}
+}
+
+// memberRaw is the member name of raw, a JSON object, exactly as it was
+// sent.
+func memberRaw(raw []byte, name string) ([]byte, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj[name] == nil {
+		return nil, fmt.Errorf("the server's answer has no %s", name)
+	}
+	return obj[name], nil
 }

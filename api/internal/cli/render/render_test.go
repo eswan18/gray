@@ -598,7 +598,7 @@ func TestFailureGolden(t *testing.T) {
 			golden.Check(t, "TestFailureGolden/"+tt.name, b.Bytes())
 			checkOutput(t, b.String(), tt.o)
 			lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
-			assert.True(t, strings.HasPrefix(lines[0], "  "+MarkDeleted+" "), "%q", lines[0])
+			assert.True(t, strings.HasPrefix(lines[0], "  "+MarkFailed+" "), "%q", lines[0])
 			for _, l := range lines[1:] {
 				assert.True(t, strings.HasPrefix(l, "    "), "every line after the first is indented: %q", l)
 			}

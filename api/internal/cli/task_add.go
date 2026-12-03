@@ -186,7 +186,8 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 	if err != nil {
 		return render.Unknown(addFailure(err, in.ProjectID, projectShown), "the task may or may not have been added", "gray ls")
 	}
-	if changed(flagEvery) && in.RRule != nil && in.DueDate != nil {
+	// Whichever flag gave the rule (Task 9 review, M2).
+	if in.RRule != nil && in.DueDate != nil {
 		a.warnSkips(*in.RRule, *in.DueDate)
 	}
 	if a.prefs.JSON {
@@ -226,7 +227,7 @@ func dueDetail(t wire.Task) string {
 	return s
 }
 
-// warnSkips warns, on stderr, when rule, from an --every preset, will skip
+// warnSkips warns, on stderr, when rule, from --every or --rrule, will skip
 // months or years that have no day of due (dates.SkipWarning).
 func (a *app) warnSkips(rule string, due wire.Date) {
 	if w := dates.SkipWarning(rule, due); w != "" {

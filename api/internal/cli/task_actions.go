@@ -147,23 +147,71 @@ func (e *probablyAppliedError) Error() string {
 
 func (e *probablyAppliedError) Unwrap() error { return e.err }
 
-// occurrenceError is the error of a complete or skip of t: a refusal of
-// the second attempt, after the first timed out, says the first has
-// probably done it; an outcome that is not known says so and how to
-// check. That is one sent without an occurrence date, which is not
-// repeated, and one that is repeatable but got no clear answer even when
-// sent again (uncertain): gray done run again would then complete the next
-// occurrence if the first had completed this one.
-func occurrenceError(err error, verb string, t wire.Task) error {
+// msgOccurrenceGuard is the server's refusal of a complete or skip of an
+// occurrence that is no longer the task's to act on: the task is completed,
+// its due date is not the occurrence named, or another request changed it
+// first (ops' msgChanged; TestTheOccurrenceGuardIsTheServers reads the
+// server's source for it). The envelope has no code of its own for it.
+const msgOccurrenceGuard = "This occurrence was already completed or the task has changed"
+
+// The kinds of a task's history events that a complete and a skip write
+// (store's EventCompleted and EventSkipped).
+const (
+	eventCompleted = "completed"
+	eventSkipped   = "skipped"
+)
+
+// occurrenceError is the error of a complete or skip of t, whose event is
+// of kind, sent through c:
+//
+//   - The second attempt, after the first timed out, refused by the
+//     occurrence guard, when t's history shows the action done
+//     (historyShows): the first attempt has probably done it.
+//   - Any other refusal of the second attempt: the refusal itself, since
+//     an attempt that had applied would have met the guard.
+//   - An outcome that is not known: what may or may not have happened, and
+//     how to check. That is one sent without an occurrence date, which is
+//     not repeated, and one that is repeatable but got no clear answer even
+//     when sent again (uncertain): gray done run again would then complete
+//     the next occurrence if the first had completed this one.
+func (a *app) occurrenceError(ctx context.Context, c *client.Client, err error, verb, kind string, t wire.Task) error {
 	var api *client.APIError
-	switch {
-	case errors.As(err, &api) && api.RetriedAfter == client.CodeTimeout && api.Status == http.StatusBadRequest &&
-		api.Code == client.CodeValidation && len(api.Fields) == 0:
-		return &probablyAppliedError{verb: verb, check: showCheck(t), err: err}
-	case uncertain(err):
+	if errors.As(err, &api) && api.RetriedAfter == client.CodeTimeout && api.Status >= 400 && api.Status < 500 &&
+		api.Code != client.CodeBusy {
+		if api.Status == http.StatusBadRequest && api.Code == client.CodeValidation && len(api.Fields) == 0 &&
+			api.Message == msgOccurrenceGuard && historyShows(ctx, c, t, kind) {
+			return &probablyAppliedError{verb: verb, check: showCheck(t), err: err}
+		}
+		return err
+	}
+	if uncertain(err) {
 		err = &uncertainError{err: err}
 	}
 	return render.Unknown(err, "the task may or may not have been "+verb, showCheck(t))
+}
+
+// historyShows reports whether t's history shows an event of kind for the
+// occurrence gray sent, t's due date, with no change to the task since:
+// its newest event (GET /tasks/{id}/events, newest first) is that event,
+// and the task's updated_at is the event's occurred_at (GET /tasks/{id}).
+// The server stamps both with the time of the transaction that wrote them,
+// so they are equal only when nothing has changed the task since; an edit
+// writes no event, so the due date alone could not tell an edit from a
+// completion. Any failure to read either is a no.
+func historyShows(ctx context.Context, c *client.Client, t wire.Task, kind string) bool {
+	if t.DueDate == nil {
+		return false
+	}
+	r, err := c.ListTaskEvents(ctx, t.ID.String(), wire.ListParams{Limit: 1})
+	if err != nil || len(r.Value) == 0 {
+		return false
+	}
+	e := r.Value[0]
+	if e.TaskID != t.ID || e.Kind != kind || e.OccurrenceDate == nil || *e.OccurrenceDate != *t.DueDate {
+		return false
+	}
+	now, err := c.GetTask(ctx, t.ID.String())
+	return err == nil && now.Value.ID == t.ID && now.Value.UpdatedAt.Equal(e.OccurredAt)
 }
 
 // uncertain reports whether err, the error of a request that is
@@ -234,6 +282,9 @@ stop the others, and the exit status is then 1.`,
 
 // done is gray done: every reference resolved, then one completion each.
 func (a *app) done(ctx context.Context, refs []string) error {
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -246,7 +297,7 @@ func (a *app) done(ctx context.Context, refs []string) error {
 	return a.eachTask(ctx, tasks, func(ctx context.Context, t wire.Task) (outcome, error) {
 		r, err := c.CompleteTask(ctx, t.ID.String(), occurrence(t))
 		if err != nil {
-			return outcome{}, occurrenceError(err, "completed", t)
+			return outcome{}, a.occurrenceError(ctx, c, err, "completed", eventCompleted, t)
 		}
 		line := doneLine(r.Value)
 		return outcome{raw: r.Raw, line: &line}, nil
@@ -281,6 +332,9 @@ task can be skipped, and a skip cannot be undone with gray reopen.`,
 
 // skip is gray skip.
 func (a *app) skip(ctx context.Context, refs []string) error {
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -292,7 +346,7 @@ func (a *app) skip(ctx context.Context, refs []string) error {
 	}
 	r, err := c.SkipTask(ctx, t.ID.String(), occurrence(t))
 	if err != nil {
-		return occurrenceError(err, "skipped", t)
+		return a.occurrenceError(ctx, c, err, "skipped", eventSkipped, t)
 	}
 	l := render.ActionLine{Mark: render.MarkSkipped, Title: r.Value.Title, After: "skipped"}
 	if r.Value.DueDate != nil {
@@ -320,6 +374,9 @@ what reopening would restore.`,
 
 // reopen is gray reopen: one POST, never sent twice.
 func (a *app) reopen(ctx context.Context, refs []string) error {
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -375,6 +432,9 @@ func (a *app) move(ctx context.Context, refs []string, project string) error {
 	if strings.TrimSpace(project) == "" {
 		return &UsageError{Msg: "--project needs a project's name or id"}
 	}
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -404,9 +464,21 @@ func (a *app) move(ctx context.Context, refs []string, project string) error {
 func (a *app) moveTask(ctx context.Context, c *client.Client, t wire.Task, p wire.Project) (client.Result[wire.MoveResult], error) {
 	r, err := c.MoveTask(ctx, t.ID.String(), wire.MoveRequest{ProjectID: p.ID})
 	if err != nil {
-		return r, render.Unknown(projectNotFound(err, p.Name), "the task may or may not have been moved", showCheck(t))
+		return r, render.Unknown(moveNotFound(err, p), "the task may or may not have been moved", showCheck(t))
 	}
 	return r, nil
+}
+
+// moveNotFound is the error of a move the server answered NOT_FOUND. The
+// task deleted since gray found it is said as the server says it ("That
+// task was deleted"); anything else it did not find is the project (Task 9
+// review, M3).
+func moveNotFound(err error, p wire.Project) error {
+	var api *client.APIError
+	if errors.As(err, &api) && api.Status == http.StatusNotFound && api.Message == msgDeleted {
+		return err
+	}
+	return projectNotFound(err, p.Name)
 }
 
 // alreadyIn is what gray move, and gray edit -P, say of a move to the
@@ -476,6 +548,9 @@ command line.`,
 // rm is gray rm: every task resolved (or picked), then one question for
 // all of them unless yes, then one DELETE each, never sent twice.
 func (a *app) rm(ctx context.Context, refs []string, yes bool) error {
+	if err := a.needTask(refs); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err

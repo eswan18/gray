@@ -123,22 +123,31 @@ func questionText(question string, width int) string {
 
 // readLine reads r up to and including the first newline, a byte at a
 // time, and returns the line without it. complete is false when r ended
-// before a newline. A line longer than limit is read to its end and
-// returned cut, which no answer matches.
+// before a newline. A line longer than limit is read to its end, nothing
+// after it consumed, and returned as "": an answer that long is no answer,
+// whatever it begins with (Task 9 review, M4).
 func readLine(r io.Reader, limit int) (line string, complete bool, err error) {
 	var b strings.Builder
+	over := false
 	buf := make([]byte, 1)
 	for {
 		n, err := r.Read(buf)
 		if n == 1 {
 			if buf[0] == '\n' {
+				if over {
+					return "", true, nil
+				}
 				return b.String(), true, nil
 			}
 			if b.Len() < limit {
 				b.WriteByte(buf[0])
+			} else {
+				over = true
 			}
 		}
 		switch {
+		case errors.Is(err, io.EOF) && over:
+			return "", false, nil
 		case errors.Is(err, io.EOF):
 			return b.String(), false, nil
 		case err != nil:

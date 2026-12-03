@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -41,7 +42,7 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 	root.SetOut(a.env.Stdout)
 	root.SetErr(a.env.Stderr)
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &UsageError{Msg: err.Error() + titleHint(cmd, err)}
+		return &UsageError{Msg: err.Error() + titleHint(cmd, err, a.args)}
 	})
 
 	pf := root.PersistentFlags()
@@ -224,10 +225,13 @@ func configFileOptional(cmd *cobra.Command) bool {
 	return false
 }
 
-// titleHint is, for gray add given a flag it does not know, how to make
-// that word part of the title: put -- before it. "" for anything else.
-func titleHint(cmd *cobra.Command, err error) string {
-	if cmd.Name() != "add" {
+// titleHint is, for gray add or gray comment given a flag it does not
+// know, how to make that word part of the title or the comment: the
+// command as it was given (args, gray's arguments), every word kept, with
+// -- before that word. "" for anything else.
+func titleHint(cmd *cobra.Command, err error, args []string) string {
+	what := map[string]string{"add": "title", "comment": "comment"}[cmd.Name()]
+	if what == "" {
 		return ""
 	}
 	msg := err.Error()
@@ -238,8 +242,13 @@ func titleHint(cmd *cobra.Command, err error) string {
 	case strings.HasPrefix(msg, "unknown flag: "):
 		word = strings.TrimPrefix(msg, "unknown flag: ")
 	}
-	if word == "" || strings.ContainsAny(word, " \t\n") {
+	if word == "" || strings.ContainsAny(word, "\t\r\n") {
 		return ""
 	}
-	return "; to begin the title with it, put -- before it: gray add -- " + shellWord(word)
+	at := slices.IndexFunc(args, func(arg string) bool { return arg == word || strings.HasPrefix(arg, word+"=") })
+	if at < 0 {
+		return ""
+	}
+	fixed := append(append(append([]string(nil), args[:at]...), "--"), args[at:]...)
+	return "; to begin the " + what + " with it, put -- before it: gray " + shellLine(fixed)
 }

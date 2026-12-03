@@ -53,6 +53,7 @@ var cliCalls = []string{
 	"PUT /api/v1/tasks/{ref}/labels",
 	"GET /api/v1/tasks/{ref}/comments",
 	"POST /api/v1/tasks/{ref}/comments",
+	"GET /api/v1/tasks/{ref}/events",
 	"GET /api/v1/filters",
 	"POST /api/v1/filters",
 	"POST /api/v1/filters/validate",
@@ -64,16 +65,15 @@ var cliCalls = []string{
 // call it. A route the server gains fails TestFakeAPIRoutesExistOnTheServer
 // until it is put in one list or the other.
 var notCalled = map[string]string{
-	"GET /api/health":                "the platform's readiness probe",
-	"GET /api/live":                  "the platform's liveness probe",
-	"GET /oauth/login":               "the browser's sign-in, with cookies",
-	"GET /oauth/callback":            "the browser's sign-in, with cookies",
-	"POST /api/v1/logout":            "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",
-	"GET /api/v1/projects/{id}":      "projects are named from the list (design 6.1)",
-	"GET /api/v1/tasks/{ref}/events": "no command shows a task's history yet",
-	"PATCH /api/v1/comments/{id}":    "comments are not edited from the command line",
-	"DELETE /api/v1/comments/{id}":   "comments are not deleted from the command line",
-	"PATCH /api/v1/filters/{id}":     "a filter is replaced by saving it again",
+	"GET /api/health":              "the platform's readiness probe",
+	"GET /api/live":                "the platform's liveness probe",
+	"GET /oauth/login":             "the browser's sign-in, with cookies",
+	"GET /oauth/callback":          "the browser's sign-in, with cookies",
+	"POST /api/v1/logout":          "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",
+	"GET /api/v1/projects/{id}":    "projects are named from the list (design 6.1)",
+	"PATCH /api/v1/comments/{id}":  "comments are not edited from the command line",
+	"DELETE /api/v1/comments/{id}": "comments are not deleted from the command line",
+	"PATCH /api/v1/filters/{id}":   "a filter is replaced by saving it again",
 }
 
 func TestFakeAPIRoutesExistOnTheServer(t *testing.T) {
@@ -218,6 +218,10 @@ func TestClientCallsEveryRouteOfTheServer(t *testing.T) {
 	done, err := c.CompleteTask(ctx, ref, wire.CompleteRequest{OccurrenceDate: &today})
 	ok(err, "CompleteTask")
 	members("CompleteTask", done.Raw, done.Value)
+	events, err := c.ListTaskEvents(ctx, ref, wire.ListParams{Limit: 1})
+	ok(err, "ListTaskEvents")
+	require.Len(t, events.Value, 1, "the completion")
+	members("ListTaskEvents", events.Raw, events.Value)
 	reopened, err := c.ReopenTask(ctx, ref)
 	ok(err, "ReopenTask")
 	members("ReopenTask", reopened.Raw, reopened.Value)

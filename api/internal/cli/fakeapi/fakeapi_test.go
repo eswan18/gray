@@ -337,7 +337,7 @@ func TestRoutes(t *testing.T) {
 		}
 		assert.Equal(t, r.Pattern == "/api/v1/config", r.Public, key)
 	}
-	assert.Len(t, seen, 28)
+	assert.Len(t, seen, 29)
 }
 
 // recordingTB is a testing.TB whose Errorf and Cleanup are recorded, so that

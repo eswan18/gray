@@ -180,7 +180,7 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 		fmt.Fprintln(env.Stderr, "interrupted")
 		return ExitFailure
 	}
-	a := &app{env: env, log: slog.New(slog.DiscardHandler)}
+	a := &app{env: env, log: slog.New(slog.DiscardHandler), args: args}
 	root := newRootCmd(a)
 	for _, f := range extra {
 		root.AddCommand(f(a))
@@ -300,6 +300,9 @@ type app struct {
 	prefs prefs.Prefs // resolved before any command runs
 	log   *slog.Logger
 	flags globalFlags
+	// args are gray's arguments, as given: for hints that repeat the
+	// command with a change.
+	args []string
 	// fields are the running command's flags and arguments that a server's
 	// field errors are shown against (render.Error); a command sets them
 	// before it sends a request. nil shows the server's own names.

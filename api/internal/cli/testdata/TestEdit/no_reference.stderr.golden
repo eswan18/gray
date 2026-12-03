@@ -1,2 +1,2 @@
-error: no task given: pass a reference
+error: no task given: pass a reference (the picker needs a terminal)
 Run 'gray edit --help' for usage.
