@@ -1,7 +1,9 @@
 # Gray Tasks: Web App — Design
 
 **Date:** 2026-12-03
-**Status:** draft for the owner's approval. Calls marked *(my call)* were made
+**Status:** draft for the owner's approval, corrected after a builder's
+check against the server's code (2026-12-03). It is built after the CLI
+branch merges, because both change the Makefile, CI and the types file. Calls marked *(my call)* were made
 while writing and were not explicitly agreed in conversation.
 
 ## 1. What and why
@@ -76,11 +78,16 @@ production); lighter frameworks (no gain the owner would feel, and less
 shared with the owner's other apps).
 
 **How the home screen gets its data.** Chosen *(my call)*: one new server
-endpoint that returns every section in one response (section 8). Rejected:
-four filtered list requests from the browser. The server allows one filter
-at a time per user, so they would run one after another, and the section
-definitions would live in the browser where the server could not keep them
-consistent with what the CLI or a later saved view shows.
+endpoint that returns every section in one response, computed by one
+ordinary query of the server's own over `gray.tasks_computed` (section 8).
+Rejected: four filtered list requests from the browser, and running the four
+clauses through the filter path inside the endpoint. A user's filters run
+one at a time, each with up to 2 seconds, so four in a row could pass the
+request's 10-second deadline, would hold the user's one filter turn
+throughout (a second tab would get `BUSY`), and each fails outright past
+50,000 matches. The section definitions are the server's constants, not a
+user's text, so they need none of the filter's machinery; a test keeps the
+query and the displayed SQL in agreement.
 
 **Search.** Chosen *(my call)*: a title search parameter handled by the
 server, and a separate raw `WHERE` mode that passes the user's clause
@@ -106,13 +113,19 @@ SQL that defines it in monospace, and its rows.
 | Section | Shown | Definition (over `api.tasks`) |
 |---|---|---|
 | Overdue | only when not empty | `is_overdue AND completed_at IS NULL` |
-| Today | always | `due_date = CURRENT_DATE AND completed_at IS NULL` |
-| Ready | always | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE)` |
+| Today | always | `due_date = CURRENT_DATE AND NOT is_overdue AND completed_at IS NULL` |
 | Coming up | always; days collapsed | `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL` |
+| Ready | always | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
 
-The exact clauses are the server's (section 8) and are checked there
-against the view's real columns; the table shows the intent. `CURRENT_DATE`
-is the account's date, as everywhere in Gray.
+The sections are disjoint *(my call)*: a task appears once. A timed task due
+today whose time has passed is in Overdue, not Today; a ready task due in
+the next seven days is in Coming up, not Ready. The screen still lists them
+in the order Overdue, Today, Ready, Coming up. All four clauses were checked
+against the filter's parser and allowlist and the view's columns.
+`CURRENT_DATE` is the account's date, as everywhere in Gray. The date shown
+and grouped by is the one `api.tasks` calls `due_date` (the display date).
+Within a section, rows sort by due date, then time, then priority, then
+title; Coming up's limit of 50 is for the section, not per day.
 
 **A row.** A round checkbox; the title on one line, cut with an ellipsis; a
 repeat mark; a priority badge (P1–P3; none for the default); the project;
@@ -130,20 +143,35 @@ account sees the quick add and one line of help.
 
 - **Complete** from the row. A repeating task advances to its next date and
   stays in the list if it still belongs; the row briefly shows the new date.
-  An "Undo" appears for a few seconds and calls reopen.
+  An "Undo" appears for a few seconds and calls reopen. Undo is sent only
+  after the completion has been answered, and the lists are refetched only
+  when the Undo window closes: a refetch runs the server's roll-forward,
+  after which the server may refuse the undo. If it is refused anyway (the
+  task was edited or moved meanwhile), the app says so.
 - **Open** a task: a panel on the right on desktop, a full screen on a
-  phone, with its own address so Back works and a link can be shared.
-- **Edit** in the panel: title, description, due date and time, ready date,
-  priority, project (a move; the panel says labels will be removed, as the
+  phone, with its own address so Back works and a link can be shared. The
+  address carries the task's full id, since short ids grow and can become
+  ambiguous.
+- **Edit** in the panel: title, description, due date and time, when it
+  becomes ready (a date for a one-off task; a number of days before the due
+  date for a repeating one, since the server refuses a ready date on a
+  repeating task, and making a task repeat clears its ready date in the same
+  request), priority, project (a move; the panel says labels will be removed, as the
   server does), labels (from the project's existing ones), and repeat from
   presets (daily, weekdays, weekly on chosen days, monthly, yearly, every N
   days/weeks/months) with the repeat mode. A monthly or yearly repeat on a
-  date that some months or years lack shows the same warning the CLI shows.
+  date that some months or years lack (the 29th to 31st; 29 February) shows
+  a warning that those months or years are skipped, with the wording of the
+  CLI's, reimplemented here in TypeScript and tested against the same cases.
+  What an overdue repeating task does (its overdue mode) is shown but not
+  editable in version 1; that is deliberate.
 - **Skip** an occurrence, **reopen**, and **delete** (asks first).
 - **Comments**: read and add.
 - **Search**: plain text over titles; or, by starting with `WHERE` or
-  pressing a toggle, a raw clause. Results use the same rows. A refused
-  clause shows the server's message with a caret under the position.
+  pressing a toggle, a raw clause. Results use the same rows. The raw
+  clause is checked with `POST /api/v1/filters/validate`, which returns the
+  position of a mistake; the app shows the server's message with a caret
+  there (positions count characters, not UTF-16 units).
 - **Time zone**: shown in the account menu; changing it warns that dates
   are then read in the new zone.
 
@@ -154,46 +182,93 @@ before the server answers and roll back with a message if it refuses.
 ## 7. Errors a user can meet
 
 - **Signed out or session expired** (401): the app shows a sign-in screen
-  with one button, which goes to `/oauth/login`, and returns to where the
-  user was.
-- **Not invited** (403 from sign-in): a plain page saying so.
-- **Busy** (429) and **timeout** (503): retried once after the server's
-  stated delay for reads and for changes that are safe to repeat; for the
-  rest (create, reopen, move, delete, comment) the app says the change may
-  or may not have been made and refetches so the user can see.
+  with one button, which goes to
+  `/oauth/login?returnUrl=<where the user was>&tz=<the browser's zone>`.
+  Text not yet sent (quick add, an edit in progress) is kept on the device
+  across the redirect.
+- **Sign-in refused.** Sign-in comes back to `/?error=not_invited` or
+  `/?error=sign_in_failed`; the app shows a plain page for each.
+- **Not allowed** (403): shown with the server's message; never starts a
+  sign-in.
+- **Busy** (429): the server refuses before doing anything, so any request
+  is retried once after the stated delay.
+- **Timeout** (503) or a network failure: the outcome is unknown. Retried
+  once only for reads, edits (`PATCH`), setting labels, and complete and
+  skip, which always name the occurrence they act on (the task's stored due
+  date). Anything else (create, comment, reopen, move, delete) is reported
+  as "may or may not have been made", and the lists are refetched. When a
+  retry is answered "already completed or changed", "nothing to undo" or
+  not found, the first attempt landed: refetch and show no error. These are
+  the CLI's rules.
+- **Not found** (404): the task was deleted elsewhere or the link is stale;
+  the panel closes with a message and the lists refetch.
 - **Conflict** (409): the server's message, as a toast.
-- **Validation** (400): the message beside the field.
+- **Validation** (400): the message beside the field when the field is on
+  screen; otherwise a toast.
+- **Server error** (500): a toast with a fixed message; nothing is retried.
 - **Offline or the server unreachable**: a banner; controls stay usable and
   fail with a clear message.
+- **A new version was deployed** while a tab was open: a script that fails
+  to load makes the app reload itself once.
 
 ## 8. What the server gains
 
 Small, and built first, in the server's own style and tests.
 
 1. **Serving the app.** The server serves the built files from `WEB_DIST`
-   (already a setting, unused today): hashed assets with long cache
-   lifetimes; `index.html` with `no-store` for any path that is not under
-   `/api/` or `/oauth/` and is not a file, so client-side addresses load;
-   JSON `404` stays for `/api/` and `/oauth/`. HTML responses carry a
-   Content-Security-Policy written for the app (scripts, styles, fonts and
-   images from its own origin only; no inline script; connections to its
-   own origin only; `frame-ancestors 'none'`), replacing the API's
-   `default-src 'none'` for those responses only.
-2. **`GET /api/v1/home`.** Returns the sections in order, each with its
-   name, the SQL text to display, a total count, and up to 50 tasks; and
-   the next seven days with their tasks for "Coming up". One transaction;
-   the roll-forward runs first, as for a list; the section clauses are
-   constants in the server, run through the same path as any filter, and
-   pinned by a test against the view's columns. It takes one filter turn.
-3. **Title search.** `GET /api/v1/tasks` accepts `q`: a case-insensitive
-   substring match on the title, built by the server with a parameter (never
-   by concatenation), with length limits; it cannot be combined with
-   `where`.
-4. **Fonts and icons are bundled**, not fetched from another origin, so the
-   policy in 1 holds.
+   (already read by `config`, used by nothing). The image sets it
+   (`ENV WEB_DIST=/app/web` in the `Dockerfile`), so no manifest changes and
+   previews inherit it. When the directory is missing (tests, `go run`), the
+   server logs that at start-up and answers the app's paths with the JSON
+   `404`.
+   - Files under `/assets/` (hashed names): long-lived, immutable caching; a
+     missing one is a JSON `404`, never HTML. Other files (manifest, icons):
+     `no-cache`.
+   - `index.html`, with `no-store`, answers `GET` and `HEAD` only, for a
+     path that is not under `/api`, `/oauth` or `/assets/` and has no file
+     extension, so client-side addresses load. Everything else keeps the
+     JSON `404`.
+   - Content types for `.webmanifest`, `.woff2`, `.ico`, `.js`, `.css` and
+     `.svg` are set explicitly: the image has no system table.
+   - HTML responses replace the API's `default-src 'none'` policy with one
+     for the app: `default-src 'none'`; scripts, fonts, images, the manifest
+     and connections from its own origin only; no inline script (the
+     theme's first-paint script is a file); `frame-ancestors 'none'`;
+     `base-uri 'none'`; `form-action 'self'`. Styles are own-origin plus
+     `'unsafe-inline'` *(my call)*: the component primitives insert style
+     elements, and inline styles cannot run code.
+   - It is a fallback in the router, not an entry in the route table, in
+     `internal/api` (builder's choice of file); the tests that pin the
+     route table, the API's policy on every response and `/` being `404`
+     change to match.
+   - No directory listings; no path may leave the directory.
+2. **`GET /api/v1/home`.** After the roll-forward (as a list does, in its
+   own short transaction), one statement over `gray.tasks_computed` returns
+   each section's total count and its first 50 tasks, in an ordinary
+   transaction as the user. No filter turn, no role switch, no match limit.
+   The response has the sections in display order, each with its name, the
+   SQL text to show, its count and its tasks. A test runs each displayed
+   clause through the real filter path and asserts it selects exactly the
+   tasks the endpoint put in that section: two users, across a day boundary
+   and a time-zone change, with timed, bumped and expired tasks. New wire
+   types go in `wire.Types()`; the route in the route table and the server
+   design.
+3. **Title search.** `GET /api/v1/tasks` accepts `q` (1 to 100 characters
+   after trimming): a case-insensitive substring match on the title over
+   `gray.tasks_computed`, built by the server with a bound parameter and
+   `%`, `_` and backslash escaped, under the database's own collation. It
+   replaces the default filter and covers open and completed tasks, not
+   expired ones, as `api.tasks` does; it cannot be combined with `where` or
+   `filter_id`; it takes no filter turn.
+4. **Fonts and icons are bundled**, not fetched from another origin.
 
 The generated TypeScript types move to `web/src/api/types.gen.ts`, as the
-server plan anticipated, and `make types-check` follows them.
+Makefile anticipated; `make types-check`, the generator's tests, README,
+CLAUDE.md and the CI comment follow, and the file is excluded from the
+formatter and linter so the byte-for-byte check holds.
+
+The performance change (its own design, 2026-12-03) lands first; the home
+query is written against the schema as that leaves it.
 
 ## 9. How it is built
 
@@ -208,8 +283,15 @@ server plan anticipated, and `make types-check` follows them.
   full-screen task on a phone), `/search`. Adding the later phases is adding
   routes and a shell around them.
 - **Session.** The browser's session cookie, set by the server; the app
-  holds no token. Every request that changes anything is same-origin JSON,
-  which is what the server's cross-site rule requires.
+  holds no token. Every request that is not a `GET` carries
+  `Content-Type: application/json`, body or no body (delete, reopen and
+  sign-out have none), which the server's cross-site rule requires.
+- **Request limit.** The server allows a user four requests at once and
+  answers `BUSY` beyond that. The client keeps at most three in flight and
+  queues the rest, leaving room for another tab or the CLI.
+- **Local development.** Vite's dev server proxies `/api` and `/oauth` to
+  the Go server, which runs with `APP_BASE_URL` set to Vite's address, so
+  the cross-site rule and sign-in's return both see one origin.
 - **Theme.** Colours are CSS variables with a light and a dark set; the
   default follows the system, with a three-way choice (system, light, dark)
   in the account menu, remembered on the device. Every text colour meets a
@@ -229,13 +311,20 @@ server plan anticipated, and `make types-check` follows them.
 
 ## 10. Build and deployment
 
-- The server image gains a Node build stage that produces `web/dist`, copied
-  to `/app/web`; `WEB_DIST` points there. The runtime image gains no Node.
-- CI: a `Web` job (type-check, lint, tests, build), not a required check
-  until the owner adds it; the image smoke test also fetches `/` and expects
-  the app's HTML with its security headers.
+- The server image gains a Node build stage (base image pinned by digest
+  with its tag and resolving command in a comment; `npm ci` from the
+  lockfile) that produces `web/dist`, copied to `/app/web`. The runtime
+  image gains no Node. `.dockerignore` admits `web` without `node_modules`
+  or `dist`. CLAUDE.md's "the Dockerfile's two stages" becomes three.
+- CI: a `Web` job (type-check, lint, unit tests, build, and the end-to-end
+  suite), not a required check until the owner adds it; the image smoke test
+  also fetches `/` and expects the app's HTML with its security headers.
 - Previews serve the branch's web app with no further work.
-- No new secrets, settings or infrastructure.
+- No new secrets, settings in manifests, or infrastructure.
+- Before release: confirm no Cloudflare feature that injects scripts
+  (Rocket Loader, email obfuscation) is on for the zone, since the policy
+  would block it; and try sign-in from the installed app on a real iPhone
+  early, since it leaves for identity and comes back.
 
 ## 11. Tests
 
@@ -248,9 +337,12 @@ server plan anticipated, and `make types-check` follows them.
   rules; each control; the row at phone and desktop widths; optimistic
   completion and its rollback; keyboard shortcuts and that they never fire
   in a field; both themes meet the contrast rule (computed in a test).
-- **Web, against the real server:** a small end-to-end suite that runs the
-  built app in a headless browser against the real handler and stub
-  identity, as the CLI's harness does: sign in, add, complete with undo,
+- **Web, against the real server:** a small end-to-end suite, driven from a
+  Go test like the CLI's harness (on the CLI branch), which starts the test
+  database, the real handler and stub identity, serves the built app, and
+  launches a headless browser pinned by version and checksum. It needs
+  Docker, cgo, Node and the browser, and skips without them unless CI's
+  require-variables are set. It covers: sign in, add, complete with undo,
   open and edit each field, skip, delete, comment, search both ways, expired
   session.
 - **Accessibility:** an automated check on each screen in both themes;
@@ -275,8 +367,13 @@ that assumes there is no sidebar.
 - New projects and labels need the CLI.
 - No offline use.
 - Changes made elsewhere appear on the next refetch, not live.
-- The home screen costs one filter turn per load; the server allows one
-  filter at a time per user, so a second tab's load waits briefly.
+- A raw `WHERE` search takes the user's one filter turn; a second one at
+  the same moment, in another tab or the CLI, waits up to 2 seconds and is
+  then told the server is busy.
+- During a deploy, two server versions answer for a few seconds; a tab may
+  reload itself once.
+- The server sends files uncompressed in version 1 unless the builder finds
+  precompressed assets cheap; Cloudflare compresses in production.
 
 ## 14. Left to the builder
 
@@ -287,7 +384,8 @@ whether the date control is custom or a library's; animation timings.
 ## 15. Open questions for the owner
 
 1. Is one `GET /api/v1/home` endpoint acceptable, with the section
-   definitions living in the server?
+   definitions living in the server? And should a task appear in one
+   section only (as written), or in every section it qualifies for?
 2. Plain-text descriptions (no Markdown) for version 1?
 3. Should quick add default to the personal project, or remember the last
    project used?
