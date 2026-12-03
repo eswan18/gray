@@ -27,16 +27,17 @@ import (
 // deleted tasks and tasks of deleted projects included; and a reference is
 // resolved among the same tasks. They are the tasks of the projects the
 // caller is a live member of: exactly the rows the tasks_select policy,
-// gray.is_project_member(project_id), lets the caller read.
+// project_id = ANY ((SELECT gray.member_project_ids())::uuid[]), lets the
+// caller read (migration 0011).
 //
 // Both are found at a cost that depends on the caller's own tasks alone,
 // never on other users': each reads gray.tasks one of the caller's
 // projects at a time, through the index on (project_id, id) (migration
 // 0009), and row-level security still applies to every row read. Reading
 // gray.tasks whole, or along its primary key, would also read other users'
-// tasks, each one a call of gray.is_project_member, only for the policy to
-// drop it; and a short id taken from neighbours in the whole table would
-// depend on, and so reveal something of, other users' task ids.
+// tasks, only for the policy to drop them; and a short id taken from
+// neighbours in the whole table would depend on, and so reveal something
+// of, other users' task ids.
 
 // myProjects is a WITH item: the projects whose tasks the caller can see,
 // those with a live membership of the caller's. The policy on

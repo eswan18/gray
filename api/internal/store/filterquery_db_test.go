@@ -469,7 +469,12 @@ func TestFilterModelOnTheWorstTask(t *testing.T) {
 
 			plan := explainFilter(t, ctx, tx, "VERBOSE", expr)
 			fn := leaf[:strings.Index(leaf, "(")+1]
-			assert.Equal(t, f.anys(levels), strings.Count(plan, "= ANY"), "%s: the = ANY in\n%s", f.name, plan)
+			// Each policy's membership test, project_id = ANY ((InitPlan
+			// n).col1) since migration 0011, is the policy's, not the
+			// filter's.
+			policyAnys := strings.Count(plan, "= ANY ((InitPlan ")
+			assert.Positive(t, policyAnys, "%s: the policies' = ANY in\n%s", f.name, plan)
+			assert.Equal(t, f.anys(levels), strings.Count(plan, "= ANY")-policyAnys, "%s: the = ANY in\n%s", f.name, plan)
 			assert.Equal(t, f.leaves(levels), strings.Count(plan, fn), "%s: the copies of %s in\n%s", f.name, leaf, plan)
 			t.Logf("%s around %s, %d levels: %v through TaskIDsMatching; planning %.1f ms, execution %.1f ms",
 				f.name, leaf, levels, elapsed.Round(time.Millisecond), got.PlanningMS, got.ExecutionMS)

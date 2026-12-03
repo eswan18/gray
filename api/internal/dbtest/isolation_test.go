@@ -352,7 +352,8 @@ func TestSharedProjectIsVisibleToBothMembers(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{a.task}, aTasks, "A's tasks")
 }
 
-// Only a live membership grants access (gray.is_project_member).
+// Only a live membership grants access: gray.member_project_ids(), which
+// every membership policy compares with, lists live memberships only.
 func TestDeletedMembershipGrantsNothing(t *testing.T) {
 	db := testdb.Fresh(t)
 	a, b := newAccount(t, db), newAccount(t, db)

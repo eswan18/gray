@@ -256,6 +256,8 @@ var Rejected = []Rejection{
 	{`current_setting('app.current_user_id') = 'x'`, notAllowed, `function "current_setting" is not allowed`},
 	{`pg_sleep(10) IS NULL`, notAllowed, `function "pg_sleep" is not allowed in a filter`},
 	{`pg_catalog.pg_sleep(1) IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter ("pg_sleep")`},
+	{`gray.member_project_ids() IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter ("member_project_ids")`},
+	{`member_project_ids() IS NULL`, notAllowed, `function "member_project_ids" is not allowed in a filter`},
 	{`repeat('x', 1000000000) = ''`, notAllowed, `function "repeat" is not allowed`},
 	{`lpad('x', 1000000000) = ''`, notAllowed, `function "lpad" is not allowed`},
 	{`rpad('x', 1000000000) = ''`, notAllowed, `function "rpad" is not allowed`},

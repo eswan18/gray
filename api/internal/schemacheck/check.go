@@ -74,7 +74,7 @@ const (
 var allowedDefiners = []string{
 	"gray.create_project(text)",
 	"gray.ensure_user(text, text, text)",
-	"gray.is_project_member(uuid)",
+	"gray.member_project_ids()",
 }
 
 // pinnedSearchPath is the search_path every SECURITY DEFINER function sets.

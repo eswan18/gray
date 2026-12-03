@@ -744,7 +744,9 @@ var columnBytes = map[string]int64{
 // the plan of Postgres 18, as debug_print_plan prints it, which
 // TestColumnWeightsMatchTheView in internal/store measures against the
 // migrated view; a column not listed is a plain column, of weight 1. The
-// labels are a subquery, planned and started once per reference.
+// labels are a subquery, planned and started once per reference, and carry
+// the membership InitPlans of the task_labels and labels policies
+// (migration 0011).
 //
 // Planning and starting a filter took about 0.18 µs per weighted node on
 // the reference machine with JIT off, at every column measured
@@ -759,7 +761,7 @@ var columnBytes = map[string]int64{
 // that ordinary filters fit under keeps compilation short, so the server
 // turns JIT off for every filter (internal/store, filterquery.go).
 var columnWeights = map[string]int{
-	"labels":       66,
+	"labels":       83,
 	"due_date":     17,
 	"is_overdue":   59,
 	"is_ready":     24,
