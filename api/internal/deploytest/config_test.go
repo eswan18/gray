@@ -155,7 +155,12 @@ func TestEnvironmentConfig(t *testing.T) {
 		assert.Equal(t, data["APP_BASE_URL"], data["IDP_AUDIENCE"], "the session audience is the app's own resource")
 		assert.Equal(t, data["APP_BASE_URL"]+"/api", data["API_RESOURCE_URL"])
 	})
-	assert.NotEqual(t, ids["staging"], ids["prod"], "each environment has its own CLI client")
+	// Compared only when every environment rendered: without kustomize,
+	// each subtest above skips (or, under GRAY_REQUIRE_KUSTOMIZE=1, fails,
+	// which fails this test too), and there are no ids to compare.
+	if len(ids) == len(envs) {
+		assert.NotEqual(t, ids["staging"], ids["prod"], "each environment has its own CLI client")
+	}
 }
 
 // The server's configuration loads from what each environment gives its
