@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,6 +34,11 @@ import (
 // The picker in the built gray, on a real pseudo-terminal: whatever ends
 // it, the terminal's settings are what they were before gray ran, the
 // cursor is shown, and the picker's drawing is erased.
+//
+// No wait here is without a bound: every wait on gray or on the terminal
+// fails the test within deadline (30 s), naming what it waited for, and
+// gray is killed when a test ends, however it ends. A wait that could not
+// end once hung CI for ten minutes (pickertest's waitUntil).
 
 // The picker's last bytes: its drawing erased and the cursor shown.
 const erased = "\r\x1b[J\x1b[?25h"
@@ -78,13 +84,50 @@ func (p *ptyGray) read() {
 	}
 }
 
+// stopReading stops read and waits for it to end, at most deadline: it
+// waits at most 50 ms for each read, so it ends at once.
+func (p *ptyGray) stopReading() error {
+	p.stop.Store(true)
+	select {
+	case <-p.reading:
+		return nil
+	case <-time.After(deadline):
+		return errors.New("the terminal's reader did not stop")
+	}
+}
+
 // closeTerminal closes the terminal's master side, as a terminal window
 // closing does.
 func (p *ptyGray) closeTerminal(t *testing.T) {
 	t.Helper()
-	p.stop.Store(true)
-	<-p.reading
+	require.NoError(t, p.stopReading())
 	require.NoError(t, p.master.Close()) // a second Close at cleanup does nothing
+}
+
+// writeTerminal writes s to the terminal's master side, as keys typed, or
+// fails within deadline: a terminal whose input nobody reads fills, and a
+// plain write would then wait for ever. Each write is made only when the
+// terminal can take it, so none is left pending.
+func writeTerminal(master *os.File, s string) error {
+	fd := int(master.Fd())
+	end := time.Now().Add(deadline)
+	for b := []byte(s); len(b) > 0; {
+		if !time.Now().Before(end) {
+			return fmt.Errorf("the terminal took %d of %d bytes in %s: nobody reads it", len(s)-len(b), len(s), deadline)
+		}
+		var writable unix.FdSet
+		writable.Set(fd)
+		wait := unix.NsecToTimeval((50 * time.Millisecond).Nanoseconds())
+		if n, err := unix.Select(fd+1, nil, &writable, nil, &wait); err != nil || n == 0 {
+			continue
+		}
+		n, err := unix.Write(fd, b)
+		if err != nil && err != unix.EINTR && err != unix.EAGAIN {
+			return fmt.Errorf("writing to the terminal: %w", err)
+		}
+		b = b[max(n, 0):]
+	}
+	return nil
 }
 
 // waterID is the second task of the list the picker offers.
@@ -146,25 +189,25 @@ func startPickingTyped(t *testing.T, gray, typed string, before func(*fakeapi.Se
 	// the test reads its settings afterwards.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if typed != "" {
-		_, err := master.WriteString(typed)
-		require.NoError(t, err)
+		require.NoError(t, writeTerminal(master, typed))
 	}
 	require.NoError(t, cmd.Start())
 	go func() { p.exited <- cmd.Wait() }()
 	p.reading = make(chan struct{})
 	go p.read()
-	// The reader stops before the master closes: a read left running would
-	// take the next test's terminal, which reuses the descriptor.
+	// gray is killed whenever the test ends, passed or failed. The reader
+	// stops before the master closes: a read left running would take the
+	// next test's terminal, which reuses the descriptor.
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		p.stop.Store(true)
-		<-p.reading
+		if err := p.stopReading(); err != nil {
+			t.Error(err)
+		}
 		_ = master.Close()
 		_ = slave.Close()
 	})
 	if !p.screen.WaitFor("Enter picks", deadline) {
-		_ = cmd.Process.Kill()
-		t.Fatalf("the picker was never drawn:\n%q", p.screen.String())
+		t.Fatalf("the picker was not drawn within %s:\n%q", deadline, p.screen.String())
 	}
 	return p
 }
@@ -175,23 +218,20 @@ func startPickingTyped(t *testing.T, gray, typed string, before func(*fakeapi.Se
 func (p *ptyGray) settled(t *testing.T) {
 	t.Helper()
 	end := time.Now().Add(deadline)
-	for {
+	for !p.screen.WaitFor("› 7c21", 20*time.Millisecond) {
+		require.True(t, time.Now().Before(end), "the picker took no key within %s:\n%q", deadline, p.screen.String())
 		p.press(t, "\x1b[B")
-		if p.screen.WaitFor("› 7c21", 20*time.Millisecond) {
-			break
-		}
-		require.True(t, time.Now().Before(end), "the picker never took a key:\n%q", p.screen.String())
 	}
 	frames := strings.Count(p.screen.String(), "Enter picks")
 	p.press(t, "\x1b[A")
-	require.True(t, p.screen.WaitForCount("Enter picks", frames+1, deadline), "↑ drew nothing:\n%q", p.screen.String())
+	require.True(t, p.screen.WaitForCount("Enter picks", frames+1, deadline), "↑ drew nothing within %s:\n%q",
+		deadline, p.screen.String())
 }
 
 // press writes keys to the terminal, as a person typing them.
 func (p *ptyGray) press(t *testing.T, keys string) {
 	t.Helper()
-	_, err := p.master.WriteString(keys)
-	require.NoError(t, err)
+	require.NoError(t, writeTerminal(p.master, keys), "%q", p.screen.String())
 }
 
 // wait returns gray's exit status once it ends.
@@ -207,7 +247,7 @@ func (p *ptyGray) wait(t *testing.T) int {
 		return 0
 	case <-time.After(deadline):
 		_ = p.cmd.Process.Kill()
-		t.Fatalf("gray did not end\n%q", p.screen.String())
+		t.Fatalf("gray did not end within %s\n%q", deadline, p.screen.String())
 		return -1
 	}
 }
@@ -220,7 +260,7 @@ func (p *ptyGray) assertRestored(t *testing.T) {
 	after, err := term.GetState(int(p.slave.Fd()))
 	require.NoError(t, err)
 	assert.Equal(t, p.before, after, "the terminal's settings differ from before gray ran")
-	require.True(t, p.screen.WaitFor(erased, deadline), "the drawing was not erased: %q", p.screen.String())
+	require.True(t, p.screen.WaitFor(erased, deadline), "the drawing was not erased within %s: %q", deadline, p.screen.String())
 }
 
 func TestThePickerRestoresTheTerminal(t *testing.T) {

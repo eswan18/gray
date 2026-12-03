@@ -139,20 +139,38 @@ func (t *Terminal) Counts() Counts {
 // WaitReads waits until n chunks have been read, for at most wait, and
 // reports whether they were.
 func (t *Terminal) WaitReads(n int, wait time.Duration) bool {
-	timer := time.AfterFunc(wait, func() {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		t.cond.Broadcast()
+	return waitUntil(&t.mu, t.cond, wait, func() bool { return t.reads >= n })
+}
+
+// afterFunc is time.AfterFunc; the package's tests replace it.
+var afterFunc = time.AfterFunc
+
+// waitUntil waits, holding mu, until done reports true, for at most wait:
+// cond is broadcast whenever what done reads changes, and once more when
+// the time is up. It reports whether done came true.
+//
+// The time being up is a flag the timer sets under mu, never a reading of
+// the clock: a waiter that compared the clock with a deadline of its own,
+// taken after the timer was set, could be woken by the timer a moment
+// before that deadline, or miss its broadcast entirely while it was held
+// up on a slow machine, and then wait again with nothing left to wake it.
+// (Test code in CI hung so, for 10 minutes, in a 20 ms wait.)
+func waitUntil(mu *sync.Mutex, cond *sync.Cond, wait time.Duration, done func() bool) bool {
+	up := false
+	timer := afterFunc(wait, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		up = true
+		cond.Broadcast()
 	})
 	defer timer.Stop()
-	end := time.Now().Add(wait)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for t.reads < n {
-		if !time.Now().Before(end) {
+	mu.Lock()
+	defer mu.Unlock()
+	for !done() {
+		if up {
 			return false
 		}
-		t.cond.Wait()
+		cond.Wait()
 	}
 	return true
 }
@@ -203,22 +221,7 @@ func (b *Buffer) WaitFor(s string, wait time.Duration) bool {
 // WaitForCount waits until what was written holds s n times, for at most
 // wait, and reports whether it did.
 func (b *Buffer) WaitForCount(s string, n int, wait time.Duration) bool {
-	timer := time.AfterFunc(wait, func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.cond.Broadcast()
-	})
-	defer timer.Stop()
-	end := time.Now().Add(wait)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for strings.Count(b.b.String(), s) < n {
-		if !time.Now().Before(end) {
-			return false
-		}
-		b.cond.Wait()
-	}
-	return true
+	return waitUntil(&b.mu, b.cond, wait, func() bool { return strings.Count(b.b.String(), s) >= n })
 }
 
 // escByte is ESC. It is written as a number, not a string escape: this

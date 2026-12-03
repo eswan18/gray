@@ -498,7 +498,12 @@ change to its output, its storage or its requests as a security change.
   is not loopback (`TestTestEnvRefusesRealHosts`). They never wait on the
   real clock: waits go through an injected clock (`Env.Now`, `Env.After`,
   a client's `Sleep`, `testing/synctest`) or poll with a deadline that is
-  never reached. `internal/clitest` shares one database per test binary, so
+  never reached. A timed wait on a condition variable ends on a flag its
+  timer sets under the lock (`pickertest`'s `waitUntil`), never on a
+  comparison with the clock, which can miss the timer's one wake-up and
+  wait for ever: CI's pty tests hung so for ten minutes. Every wait on a
+  child process or a pseudo-terminal has a bound that fails the test, and
+  the child is killed when the test ends. `internal/clitest` shares one database per test binary, so
   it has no `t.Parallel` (`New` refuses one) and scopes every assertion to
   the test's own user (`OwnCount`, `OwnTask`). `fakeapi`'s routes follow
   `api.Routes()` (`TestFakeAPIRoutesExistOnTheServer`).
