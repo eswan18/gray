@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -72,6 +73,74 @@ func TestUpConcurrentRunsApplyEachMigrationOnce(t *testing.T) {
 func TestUpOnSecondDatabaseInSameCluster(t *testing.T) {
 	testdb.Fresh(t)
 	testdb.Fresh(t) // fails the test itself if migrate.Up errors
+}
+
+// A migration that fails only because a request held a table it needed,
+// SQLSTATE 55P03 or 40P01, has been rolled back whole, so Up records the
+// previous version again, not dirty, and still fails; the next run starts
+// the migration over. The first migration failing so leaves no version at
+// all. Any other failure keeps golang-migrate's dirty mark, which refuses
+// every later run until a person repairs it. Migration 0011 giving up on
+// its locks is TestMembershipMigrationGivesUpAndIsRetried, in
+// internal/dbtest.
+func TestUpUndoesOnlyALockFailure(t *testing.T) {
+	ctx := context.Background()
+	const first = `CREATE TABLE public.first ();`
+	const second = `CREATE TABLE public.second ();`
+	failing := func(sql, condition string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(sql + "\nDO $$ BEGIN RAISE " + condition + "; END $$;\n")}
+	}
+	ok := func(sql string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(sql + "\n")} }
+	type record struct {
+		Version uint
+		Dirty   bool
+	}
+	for _, c := range []struct {
+		name   string
+		files  fstest.MapFS
+		code   string
+		record []record
+	}{
+		{"a deadlock", fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": failing(second, "deadlock_detected")},
+			"40P01", []record{{1, false}}},
+		{"a lock timeout", fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": failing(second, "lock_not_available")},
+			"55P03", []record{{1, false}}},
+		{"the first migration's lock timeout", fstest.MapFS{"1_first.up.sql": failing(first, "lock_not_available")},
+			"55P03", []record{}},
+		{"another error", fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": failing(second, "division_by_zero")},
+			"22012", []record{{2, true}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := testdb.Unmigrated(t)
+			err := migrate.UpFrom(ctx, db.OwnerURL, c.files)
+			assert.ErrorContains(t, err, "(SQLSTATE "+c.code+")")
+			rows, err := db.Owner.Query(ctx, `SELECT version, dirty FROM public.schema_migrations`)
+			require.NoError(t, err)
+			got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[record])
+			require.NoError(t, err)
+			assert.Equal(t, c.record, got, "public.schema_migrations")
+			// The failed file left nothing behind: it was one transaction.
+			failed := "public.second"
+			if len(c.files) == 1 {
+				failed = "public.first"
+			}
+			var exists bool
+			require.NoError(t, db.Owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, failed).Scan(&exists))
+			assert.False(t, exists, "%s exists", failed)
+
+			// The next run, once the lock is to be had, which the files
+			// now succeeding stand for.
+			fixed := fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": ok(second)}
+			err = migrate.UpFrom(ctx, db.OwnerURL, fixed)
+			if len(c.record) > 0 && c.record[0].Dirty {
+				assert.ErrorContains(t, err, "Dirty database version 2")
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, db.Owner.QueryRow(ctx, `SELECT to_regclass('public.second') IS NOT NULL`).Scan(&exists))
+			assert.True(t, exists)
+		})
+	}
 }
 
 func TestUpRefusesAnOwnerThatCannotBypassRLS(t *testing.T) {

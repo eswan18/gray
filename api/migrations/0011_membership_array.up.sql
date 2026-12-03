@@ -1,12 +1,23 @@
 -- Membership as one array a statement, and the live label index led by the
 -- task (docs/superpowers/specs/2026-12-03-membership-performance-design.md).
 --
--- 0. Every table whose policy changes is locked first, in one statement,
---    and the migration gives up after 5 seconds. Taken one ALTER POLICY at
---    a time, the locks could deadlock with a request that holds one of
---    these tables and waits for another; without the timeout every new
---    request would queue behind them. Both end with this migration's
---    transaction.
+-- 0. The seven tables whose policies change are locked before anything
+--    else, all in one attempt or none, and the migration never queues for
+--    them. Taken one ALTER POLICY at a time, or queued for in one LOCK,
+--    they could deadlock with a request that holds one of these tables and
+--    waits for another, and a queued ACCESS EXCLUSIVE lock would stall
+--    every new request behind it. So each attempt asks for all seven with
+--    NOWAIT. If a request holds one, the attempt fails at once, its
+--    subtransaction rolls back, which releases the tables it had taken, and
+--    the next attempt follows 50 ms later. ACCESS EXCLUSIVE is the mode
+--    ALTER POLICY and DROP INDEX take, so no later step asks for more on
+--    these tables. After 30 seconds of attempts the migration gives up with
+--    SQLSTATE 55P03. The file is one transaction, so nothing of it is
+--    applied then, and internal/migrate records the previous version again,
+--    not dirty, so that the next run starts it over. The statement timeout
+--    is set above that deadline, so that a connection's own shorter one
+--    cannot cut the attempts short, and the lock timeout bounds any wait a
+--    later step makes; both end with this transaction.
 -- 1. gray.member_project_ids() is the current user's live memberships as
 --    an array: the project_members rows of gray.current_user_id() whose
 --    deleted_at is null, gray.is_project_member's rule exactly. The
@@ -47,11 +58,29 @@
 --    moves, which must reach soft-deleted links too, and a partial index
 --    cannot.
 
--- 0. Lock first.
+-- 0. Lock first, never queueing.
 SET LOCAL lock_timeout = '5s';
-LOCK TABLE gray.projects, gray.project_members, gray.tasks, gray.task_events,
-           gray.labels, gray.task_labels, gray.comments
-    IN ACCESS EXCLUSIVE MODE;
+SET LOCAL statement_timeout = '60s';
+DO $$
+DECLARE
+    deadline timestamptz := clock_timestamp() + interval '30 seconds';
+BEGIN
+    LOOP
+        BEGIN
+            LOCK TABLE gray.projects, gray.project_members, gray.tasks, gray.task_events,
+                       gray.labels, gray.task_labels, gray.comments
+                IN ACCESS EXCLUSIVE MODE NOWAIT;
+            RETURN;
+        EXCEPTION WHEN lock_not_available THEN
+            IF clock_timestamp() >= deadline THEN
+                RAISE lock_not_available USING
+                    MESSAGE = 'gave up locking the tables after 30 seconds: ' || SQLERRM;
+            END IF;
+            PERFORM pg_sleep(0.05);
+        END;
+    END LOOP;
+END
+$$;
 
 -- 1. Membership as one array.
 CREATE FUNCTION gray.member_project_ids() RETURNS uuid[]

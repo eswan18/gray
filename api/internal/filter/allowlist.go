@@ -742,7 +742,7 @@ var columnBytes = map[string]int64{
 // 160 copies of a 59-node expression to plan, prepare and, were it on,
 // compile with JIT. Each is the count of nodes one more reference adds to
 // the plan of Postgres 18, as debug_print_plan prints it, which
-// TestColumnWeightsMatchTheView in internal/store measures against the
+// TestColumnsMatchTheView in internal/store measures against the
 // migrated view; a column not listed is a plain column, of weight 1. The
 // labels are a subquery, planned and started once per reference, and carry
 // the membership InitPlans of the task_labels and labels policies

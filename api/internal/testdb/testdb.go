@@ -67,7 +67,16 @@ const builtinLocale = `TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE
 // GRAY_REQUIRE_DOCKER is 1.
 func Fresh(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, true, builtinLocale)
+	return newDB(t, migrate.Up, builtinLocale)
+}
+
+// AtVersion is Fresh with a database migrated only as far as version, for
+// tests of a later migration against a database it has yet to run on.
+func AtVersion(t testing.TB, version uint) *DB {
+	t.Helper()
+	return newDB(t, func(ctx context.Context, databaseURL string) error {
+		return migrate.UpTo(ctx, databaseURL, version)
+	}, builtinLocale)
 }
 
 // FreshLibc is Fresh with a database whose default collation is the libc
@@ -76,7 +85,7 @@ func Fresh(t testing.TB) *DB {
 // refuses every libc locale but C, POSIX and C.UTF-8.
 func FreshLibc(t testing.TB, locale string) *DB {
 	t.Helper()
-	return newDB(t, true, `TEMPLATE template0 LOCALE_PROVIDER libc LOCALE `+quoteLiteral(locale))
+	return newDB(t, migrate.Up, `TEMPLATE template0 LOCALE_PROVIDER libc LOCALE `+quoteLiteral(locale))
 }
 
 // Unmigrated returns a new, empty database owned by gray_owner. App and
@@ -84,7 +93,7 @@ func FreshLibc(t testing.TB, locale string) *DB {
 // if GRAY_REQUIRE_DOCKER is 1.
 func Unmigrated(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, false, builtinLocale)
+	return newDB(t, nil, builtinLocale)
 }
 
 // quoteLiteral is s as an SQL string literal.
@@ -212,8 +221,8 @@ func dockerHealth(ctx context.Context) (err error) {
 }
 
 // newDB creates a database with locale, the CREATE DATABASE options that
-// set its encoding's locale, and migrates it if migrated is true.
-func newDB(t testing.TB, migrated bool, locale string) *DB {
+// set its encoding's locale, and migrates it with apply unless apply is nil.
+func newDB(t testing.TB, apply func(ctx context.Context, databaseURL string) error, locale string) *DB {
 	t.Helper()
 	c := getCluster(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -231,9 +240,9 @@ func newDB(t testing.TB, migrated bool, locale string) *DB {
 	}
 
 	db := &DB{OwnerURL: c.url(ownerRole, c.ownerPassword, name)}
-	if migrated {
+	if apply != nil {
 		roleMu.Lock()
-		err := migrate.Up(ctx, db.OwnerURL)
+		err := apply(ctx, db.OwnerURL)
 		roleMu.Unlock()
 		if err != nil {
 			t.Fatalf("testdb: migrate database %s: %v", name, err)
@@ -241,7 +250,7 @@ func newDB(t testing.TB, migrated bool, locale string) *DB {
 	}
 
 	db.Owner = connect(t, ctx, db.OwnerURL, ownerRole)
-	if !migrated {
+	if apply == nil {
 		return db
 	}
 

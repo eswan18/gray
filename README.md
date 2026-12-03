@@ -829,6 +829,15 @@ refuses to go on: it exits 1 and logs, for version 4,
 `Dirty database version 4. Fix and force version.` The schema safety check
 reports the same state as a `migration:` problem.
 
+One failure the command undoes itself: a migration that fails only because
+a request held a table it needed, on a lock timeout, a lock it would not
+wait for, or a deadlock (SQLSTATE 55P03 or 40P01). Each migration file is
+one transaction, which Postgres then rolled back whole, so the command
+records the previous version again, not dirty, still exits 1, and says so;
+the next run, such as the migrate Job's retry, starts the migration over.
+Migration 11 is the one that can fail so: it tries for 30 seconds to lock
+its tables at a moment no request holds them, and then gives up.
+
 There are no down migrations, so recovery is by hand:
 
 1. Find and fix the cause of the failure.

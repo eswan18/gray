@@ -107,11 +107,15 @@ ran the tests and confirmed 1 and 2.
 12. **The migration can deadlock with a live request.** It takes `ACCESS
     EXCLUSIVE` table by table, so a request holding one of those tables and
     waiting for another can deadlock with it. Appendix A now locks all seven
-    tables in one statement first, with a lock timeout (section 5.1). The
-    check proposed this, but the migrating role cannot lock `api.tasks`
+    tables first, all at once or none, and never queues for them (section
+    5.1). The check proposed one `LOCK` statement with a lock timeout; the
+    review of the build found that it still deadlocked, and that a lock
+    failure left the migration recorded as dirty, which no retry could get
+    past, so step 0 retries with `NOWAIT` and `migrate.Up` undoes the dirty
+    mark of a lock failure. The migrating role cannot lock `api.tasks`
     itself, because `gray_views` owns it (I tried: "permission denied for
-    view tasks"). So a small window remains, and the migrate Job's one retry
-    covers it.
+    view tasks"). So a small window remains with step 6; a migration that
+    loses it is rolled back whole and run again by the Job's retry.
 13. **D1's reasoning was wrong** (W5). The first draft said the policy's
     comparison could be an index condition because it is leakproof. A
     policy's condition may always become an index condition. What matters is
@@ -278,7 +282,7 @@ Three more facts frame the rest:
 | D8 | Short ids by one window pass for every list, or only for large pages | *(writer's call)* | **Every list**, with D6. `GetTask` and `ResolveTask` keep the probes | At a page of 200 the window was at least as fast as the probes in every measured shape: with 200 projects, both on candidate 1 alone, 140 / 74 ms against 741 / 372. A page of 1 at 5,000 tasks took 36.6 / 16.7 ms in all, against 136.9 s / 671 ms today (the check). How much of that is the window was not separated; section 10 gives the condition that would bring back the probes for small pages. Without D6 the window breaks the short-id rule (W1), so D8 depends on D6 |
 | D9 | JIT off for every request transaction, or only for filters | *(writer's call)* | **Every transaction**: `firstStatement` gains `set_config('jit', 'off', true)`. The filter keeps its own `SET LOCAL jit = off` | JIT helped in no measured cell beyond run-to-run noise of a few ms. Some analyzed lists of 1,000 got faster without it (73 → 43 ms; 130 → 95 ms). Under candidates 1 and 2, analyzed plans past `jit_above_cost` spent 33–72 ms of 85–245 ms compiling, and the statement timeout does not interrupt the compiler. If Neon has no JIT, the setting does nothing. The check confirmed a transaction-local `jit` is safe behind the pooler |
 | D10 | Does production's statistics state call for a one-off `ANALYZE`? | **Awaiting the owner** | **Recommend: check now, and if `gray.labels`, `projects`, `project_members` or `users` has never been analyzed, run `ANALYZE` on those tables once, by hand** | Today, production lists are in the slow state of section 1 whenever `labels` has no statistics. An `ANALYZE` changes no data and is portable. After this change, plans depend much less on statistics, so it is a stopgap, never a scheduled task (section 8) |
-| D11 | One migration or several | *(writer's call)* | One, `0011_membership_array.up.sql`, which first locks its seven tables in one statement with a 5-second lock timeout | The server checks for the newest version only, so three files give no useful midpoint. One file is one transaction, so a failure leaves nothing half done. The lock comes first because the migration could otherwise deadlock with a live request (problem 12) |
+| D11 | One migration or several | *(writer's call)* | One, `0011_membership_array.up.sql`, which first locks its seven tables, all at once or none, asking with `NOWAIT` every 50 ms for up to 30 seconds (revised after the review of the build) | The server checks for the newest version only, so three files give no useful midpoint. One file is one transaction, so a failure leaves nothing half done, and `migrate.Up` then records the previous version again, so the next run starts over. The lock comes first because the migration could otherwise deadlock with a live request (problem 12); it never queues, so it cannot deadlock in that step |
 | D12 | The filter's column weights once the fence is in | *(writer's call, revised after the check)* | Set each weight to its first-reference measurement: `labels` 82, `is_overdue` 60, `is_ready` 29, `due_date` 16, `is_recurring` 3, and every plain column 2 (today 1). `TestColumnsMatchTheView` measures the first reference | Behind the fence a column's first reference brings its expression once, and each later reference costs one node. Weights set to the first reference bound it and overcount the rest. Most filters get heavier in the model, so filters near `maxPlanNodes` that are accepted today may be refused. The densest accepted filter is about 19,400 nodes today and an estimated 24,100 after, under 40,000; the builder checks this against `kinds_test` (section 5.5) |
 | D13 | Roll-forward's read | *(writer's call, revised after the check)* | Closed by D6, in this change | The first draft left it for later as a cost, not a channel. The check showed this change makes the scan the rule (problem 10), so it is fixed here. Section 6.2 says what remains |
 
@@ -383,22 +387,81 @@ together, or not at all. Appendix A has the whole file. The check applied
 the first draft's version as a non-superuser owner. I tested the added lock
 statements the same way, in an implicit transaction. Its steps, in order:
 
-0. **Lock first** (D11). `SET LOCAL lock_timeout = '5s'`, then one `LOCK
-   TABLE gray.projects, gray.project_members, gray.tasks, gray.task_events,
-   gray.labels, gray.task_labels, gray.comments IN ACCESS EXCLUSIVE MODE`.
-   Taking every table at the start, rather than one per `ALTER POLICY`,
-   narrows the time in which a request holding one of them can deadlock
-   with the migration. The timeout makes the migration give up after 5
-   seconds rather than queue its locks while every new request waits
-   behind them. `api.tasks` cannot be in the statement: the migrating role
-   neither owns it nor holds a privilege that allows `LOCK` ("permission
-   denied for view tasks"). A filter statement that holds `api.tasks` and
-   waits for a table can therefore still deadlock with step 6. Postgres
-   detects it and ends one of the two. If it ends the migration, the Job
-   fails and retries once (`backoffLimit: 1` in
-   `k8s/{staging,prod}/migrate-job.yaml`), and ArgoCD's sync retry follows
-   that. `SET LOCAL` works in golang-migrate's implicit transaction (tested),
-   and the setting ends with it.
+0. **Lock first, never queueing** (D11; revised after the review of the
+   build). `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout
+   = '60s'`, then a `DO` block that asks for `gray.projects,
+   gray.project_members, gray.tasks, gray.task_events, gray.labels,
+   gray.task_labels, gray.comments` in one `LOCK TABLE ... IN ACCESS
+   EXCLUSIVE MODE NOWAIT`. When a request holds any of them the attempt
+   fails at once with 55P03; the block's exception handler, which runs
+   after the attempt's subtransaction has rolled back and so released every
+   table the attempt had taken, sleeps 50 ms and tries again. After 30
+   seconds of attempts it raises 55P03 itself ("gave up locking the tables
+   after 30 seconds: could not obtain lock on relation ..."), at most one
+   sleep and one attempt past the deadline (30.02 to 30.04 s measured).
+
+   So the step never waits in a lock queue: it cannot be part of a
+   deadlock, and no request ever queues behind a lock it is waiting for.
+   Between attempts it holds none of the seven, so requests run as usual
+   while it retries. The cost is that traffic which always holds one of the
+   tables, with no gap of 50 ms, would make every attempt fail; one user's
+   requests leave such gaps. A request that reads any of the tables holds
+   `gray.project_members` too, which the membership function reads, so
+   against live traffic an attempt usually fails on the second table.
+   `ACCESS EXCLUSIVE` is the mode `ALTER POLICY` and `DROP INDEX` take, so
+   no later step asks for more on these tables. The statement timeout sits
+   above the deadline so that the migrating connection's own, shorter one
+   cannot end the attempts early, and the lock timeout bounds any wait a
+   later step makes; both end with the transaction.
+
+   *The first version* queued for the seven in one plain `LOCK` with a
+   5-second lock timeout. The review of Task 1 reproduced two failures: a
+   55P03 lock timeout behind a `gray_app` transaction that held
+   `gray.comments`, and a 40P01 deadlock with an ordinary request that read
+   `gray.tasks` and then `gray.projects` (the `LOCK` held `gray.projects`
+   and waited for `gray.tasks`). golang-migrate records a version as dirty,
+   in a transaction of its own, before it runs the file, and clears the
+   mark only after. So either failure left `public.schema_migrations` at
+   11, dirty, although the file had rolled back whole: the Job's retry then
+   failed with "Dirty database version 11", and a pod that restarted failed
+   the safety check's `migration:` rule, until a person repaired it.
+
+   **Recovery.** If the migration still fails on a lock (this step giving
+   up, or, once step 6 is in, a deadlock over `api.tasks`), the file has
+   rolled back whole, being one transaction, and `migrate.Up` records
+   version 10 again, not dirty, and returns the error. The Job's attempt
+   fails; its retry (`backoffLimit: 1` in
+   `k8s/{staging,prod}/migrate-job.yaml`), or ArgoCD's sync retry after it,
+   runs 0011 from the start. Meanwhile the database is exactly 10's, so
+   the running pod, built for 10, keeps serving and can restart. `Up` does
+   this only for an error from running the file itself, with SQLSTATE 55P03
+   or 40P01, while the record is that file's version and dirty. It relies
+   on every migration being one transaction, which
+   `TestMigrationsAreOneTransaction` holds: no file may control its
+   transaction. Any other failure keeps golang-migrate's dirty mark, for a
+   person to repair (README, "When a migration fails").
+
+   The tests: `TestMembershipMigrationWaitsOutARequest` (a request holds
+   `gray.comments` for a second; another reading the other six meanwhile
+   is not held up, which it would be had a failed attempt kept them; then
+   11, not dirty); `TestMembershipMigrationAndARequestBothComplete` (the
+   review's interleaving, with a control in which a queued `LOCK`
+   deadlocks); `TestMembershipMigrationGivesUpAndIsRetried` (the lock never
+   released, on a connection with a 2-second statement timeout: 55P03 after
+   30 s; recorded 10, not dirty; `member_project_ids` and the new index
+   absent, `is_project_member`, the old index and the 17 old policies
+   present; then the retry completes); and `TestUpUndoesOnlyALockFailure`
+   (synthetic migrations: 55P03 and 40P01 undone, the first migration's
+   leaving no version, a division by zero left dirty).
+
+   `api.tasks` cannot be in the `LOCK`: the migrating role neither owns it
+   nor holds a privilege that allows `LOCK` ("permission denied for view
+   tasks"). A filter statement that holds `api.tasks` and waits for one of
+   the seven can therefore still deadlock with step 6. Postgres detects it
+   after `deadlock_timeout` (1 s) and ends one of the two: if the filter,
+   its request fails; if the migration, the recovery above runs it again.
+   `SET LOCAL` and the `DO` block work in golang-migrate's implicit
+   transaction (tested).
 1. **Create `gray.member_project_ids()`.** It is `LANGUAGE sql STABLE
    SECURITY DEFINER SET search_path = gray, pg_temp`, takes no argument,
    writes nothing, and returns the current user's live memberships as a
@@ -869,10 +932,18 @@ the binary.
    migrates its copy of staging.
 3. **Staging.** Merging to `main` lets the Image Updater move staging. The
    migrate Job applies 0011 in the `Sync` phase, before the Deployment
-   changes. If the migration's lock times out or loses a deadlock, the Job
-   fails and retries once; if that fails too, ArgoCD's sync retries with
-   backoff and the old pod keeps serving. For the seconds between the Job
-   and the new pod, the old pod serves against 0011. That works: no Go code
+   changes. Its first step waits up to 30 seconds for a moment when no
+   request holds its seven tables (5.1, step 0). If it gives up, or loses a
+   deadlock over `api.tasks` to a filter, nothing of 0011 is applied,
+   `migrate.Up` records version 10 again, not dirty, and the Job's attempt
+   fails. Its retry runs 0011 again from the start; if that fails too,
+   ArgoCD's sync retries with backoff, and the old pod keeps serving, and
+   can restart, meanwhile. Any other failure leaves version 11 recorded as
+   dirty, which README's "When a migration fails" repairs by hand. After a
+   failed Job, `SELECT version, dirty FROM public.schema_migrations` tells
+   the two apart: 10, false after a lock failure; 11, true otherwise. For
+   the seconds between the Job and the new pod, the old pod serves against
+   0011. That works: no Go code
    calls `is_project_member`, and the policies and the view return the same
    rows. The one difference is D4's, an unlikely race reported as
    `DATABASE_ERROR`. If the old pod restarts in that window, it refuses to
@@ -929,8 +1000,16 @@ migration's locks.
     - A new policy tests membership as `X = ANY ((SELECT
       gray.member_project_ids())::uuid[])`. Both the sub-select and the cast
       are required; a bare call runs per row.
-    - A migration that changes policies on several tables locks them all in
-      one statement first, with a lock timeout (0011).
+    - A migration that changes policies on several tables locks them all
+      first, all at once or none and never queueing: a `DO` block that asks
+      for them with `NOWAIT` every 50 ms for up to 30 seconds, as 0011
+      does.
+  - A new standing rule: a migration file holds no transaction control
+    (`TestMigrationsAreOneTransaction`), since `migrate.Up` relies on each
+    file being one transaction when it undoes the dirty mark of a migration
+    that failed on a lock (55P03, 40P01).
+- **README.md.** "When a migration fails" says that the runner undoes a
+  lock failure itself (done with the review fixes of Task 1).
 - **Schema design** (`2026-11-30-schema-design.md`).
   - 5.3: the definer list and the grants.
   - 6.6: the index.
@@ -991,7 +1070,10 @@ migration's locks.
 - **Filters near the plan-size limit may now be refused** (D12). This is
   estimated, not shown, until `kinds_test` is recomputed.
 - **The migration can still lose a deadlock to a live filter,** since the
-  view cannot be locked first (problem 12). The Job's retry covers it.
+  view cannot be locked first (problem 12). It is then rolled back whole,
+  `migrate.Up` records version 10 again, not dirty, and the Job's retry
+  runs it over (5.1, step 0). Traffic that always held one of its seven
+  tables would make step 0 give up every time, after 30 seconds each.
 - **Many projects.** The membership array grows with the caller's projects,
   and so do the policy's comparisons; measured up to 200 projects. Sharing
   changes nothing here until a user has many more.
@@ -1084,7 +1166,12 @@ the sections named:
   covers the seven tables, and a narrower deadlock window with a live
   filter remains, which the Job's one retry covers. `SET LOCAL lock_timeout`
   and the seven-table `LOCK` both work in golang-migrate's implicit
-  transaction as the non-superuser owner (tested).
+  transaction as the non-superuser owner (tested). *Corrected after the
+  review of the build:* the retry covered nothing. golang-migrate leaves a
+  migration that failed recorded as dirty, and the retry refused to run;
+  and the queued `LOCK` could still deadlock with a request. Step 0 now
+  never queues, and `migrate.Up` undoes the dirty mark of a lock failure
+  (5.1, step 0).
 - *W5*: I agree. A policy's quals sit at the lowest security level, so
   Postgres may always use them in an index condition. Leakproofness only
   decides whether a higher-level qual, such as the filter's, may run before
@@ -1295,16 +1382,38 @@ D6 passes the plan's criterion (off at most 25% plus 1 ms above on, in both stat
 ## Appendix A. Migration 0011
 
 The report's `R_0011_membership_initplan.sql`, without its psql line, with
-the index named as D4 says, with step 0 added, and with its comments
-shortened. The builder writes the file's header comment.
+the index named as D4 says, with step 0 added (revised after the review of
+the build), and with its comments shortened. The builder writes the file's
+header comment.
 
 ```sql
--- 0. Every table whose policy changes, locked at once, giving up after 5 s.
--- api.tasks cannot be locked here: gray_views owns it.
+-- 0. Every table whose policy changes, all locked at once or none, never
+-- queueing: NOWAIT, again every 50 ms, giving up after 30 s. A failed
+-- attempt's subtransaction rolls back, releasing what it took. The
+-- statement timeout sits above the deadline. api.tasks cannot be locked
+-- here: gray_views owns it.
 SET LOCAL lock_timeout = '5s';
-LOCK TABLE gray.projects, gray.project_members, gray.tasks, gray.task_events,
-           gray.labels, gray.task_labels, gray.comments
-    IN ACCESS EXCLUSIVE MODE;
+SET LOCAL statement_timeout = '60s';
+DO $$
+DECLARE
+    deadline timestamptz := clock_timestamp() + interval '30 seconds';
+BEGIN
+    LOOP
+        BEGIN
+            LOCK TABLE gray.projects, gray.project_members, gray.tasks, gray.task_events,
+                       gray.labels, gray.task_labels, gray.comments
+                IN ACCESS EXCLUSIVE MODE NOWAIT;
+            RETURN;
+        EXCEPTION WHEN lock_not_available THEN
+            IF clock_timestamp() >= deadline THEN
+                RAISE lock_not_available USING
+                    MESSAGE = 'gave up locking the tables after 30 seconds: ' || SQLERRM;
+            END IF;
+            PERFORM pg_sleep(0.05);
+        END;
+    END LOOP;
+END
+$$;
 
 -- 1-2. Membership as one array, evaluated once per statement.
 CREATE FUNCTION gray.member_project_ids() RETURNS uuid[]

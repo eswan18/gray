@@ -357,9 +357,12 @@ func TestSharedProjectIsVisibleToBothMembers(t *testing.T) {
 func TestDeletedMembershipGrantsNothing(t *testing.T) {
 	db := testdb.Fresh(t)
 	a, b := newAccount(t, db), newAccount(t, db)
+	// Inserted live and then soft-deleted, as every deleted row is.
 	_, err := db.Owner.Exec(context.Background(), `
-		INSERT INTO gray.project_members (project_id, user_id, role, deleted_at)
-		VALUES ($1, $2, 'member', now())`, a.project, b.user)
+		INSERT INTO gray.project_members (project_id, user_id, role) VALUES ($1, $2, 'member')`, a.project, b.user)
+	require.NoError(t, err)
+	_, err = db.Owner.Exec(context.Background(), `
+		UPDATE gray.project_members SET deleted_at = now() WHERE project_id = $1 AND user_id = $2`, a.project, b.user)
 	require.NoError(t, err)
 
 	var tasks []uuid.UUID
