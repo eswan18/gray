@@ -1,0 +1,22 @@
+# Production: the base, plus what this environment adds; the same as
+# staging's overlay but for its names and values, and no Ingress (production
+# is reached through the Cloudflare tunnel). ArgoCD's Application gray-prod
+# (k8s/argocd/applications.yaml) syncs it. Sync waves order a sync: the
+# namespace, service accounts, secret classes and ConfigMaps (wave -1); then
+# the migrate Job, a Sync hook (wave 0); then the Deployment (wave 1).
+# ArgoCD starts a wave only once the one before is healthy, so the
+# Deployment changes only after the Job has succeeded, and a failed
+# migration leaves the running pod serving.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gray-prod
+resources:
+  - ../base
+  - namespace.yaml
+  - service-accounts.yaml
+  - configmap-env.yaml
+  - secret-provider-class.yaml
+  - secret-provider-class-migrate.yaml
+  - migrate-job.yaml
+patches:
+  - path: deployment-patch.yaml

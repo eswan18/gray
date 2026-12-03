@@ -138,12 +138,23 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
 - **Deployment `gray`:** one container named `gray`, image
   `us-central1-docker.pkg.dev/ethans-services/containers/gray:override-required`
   (a tag that does not exist, so a missing override stalls the rollout
-  instead of running something unintended). Port 3000. Readiness on
-  `GET /api/health`, which pings the database; liveness on `GET /api/live`,
-  which touches neither the database nor the pool, so that a database
-  outage or a Neon wake-up takes the pod out of rotation but never
-  restarts it (a restarted server would refuse to start until the database
-  answered). Requests 128 Mi and 5 m CPU *(my call)*,
+  instead of running something unintended). Port 3000. Start-up,
+  liveness and readiness probes all on `GET /api/live`, which touches
+  neither the database nor the pool, so that a database outage or a Neon
+  wake-up never restarts the pod (a restarted server would refuse to start
+  until the database answered), and no probe keeps the database awake.
+  `GET /api/health` pings the database; a probe calling it every few
+  seconds would stop Neon's compute from ever suspending, in staging,
+  production and every preview, which on the free tier would exhaust the
+  month's compute allowance and then suspend production. Readiness loses
+  nothing by not asking the database: with one replica, taking the only
+  pod out of the Service while the database is unreachable gains nothing,
+  since requests fail either way; the server listens only once its
+  start-up checks of the database have passed, so a pod that answers had a
+  migrated, checked database behind it when it started; and Kubernetes
+  takes a terminating pod out of the endpoints whatever its probe says.
+  `/api/health` stays, for checks by hand.
+  Requests 128 Mi and 5 m CPU *(my call)*,
   with a memory limit of 512 Mi so a runaway process is restarted rather
   than starving its neighbours. Security context: non-root, user 1001, no
   privilege escalation, all capabilities dropped, read-only root
@@ -154,8 +165,9 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
   removes the pod from the Service's endpoints at about the same time, so
   for a moment traffic can still arrive. The server covers that window
   itself: on SIGTERM it keeps serving for `SHUTDOWN_DELAY` (default 5 s,
-  left at the default) with readiness answering 503 and liveness 200, then
-  stops accepting connections and drains requests for up to 20 s. A
+  left at the default), while the endpoint removal takes effect, then
+  stops accepting connections and drains requests for up to 20 s. (It also
+  answers 503 on `/api/health` meanwhile, which no probe asks.) A
   `preStop` sleep is neither needed nor possible, since the runtime image
   has no shell. `terminationGracePeriodSeconds` must exceed the delay plus
   the 20 s drain, so 30 s is the minimum; it is set to 40 s.
@@ -368,8 +380,10 @@ done.
   (a token with Zone:Read and DNS:Edit on the zone) and certificate solver
   for the `graytasks.com` zone, with the new secret added to the issuer's
   dependencies. The production uptime check on
-  `https://app.graytasks.com/api/health` is a **second, later** Pulumi
-  change, applied once production answers, so it does not alert in the
+  `https://app.graytasks.com/api/live` (not `/api/health`, which pings the
+  database: a check every minute would keep it awake) is a **second,
+  later** Pulumi change, applied once production answers, so it does not
+  alert in the
   meantime.
 - **Bifrost's registry:** an entry for `gray` with its two URLs and a
   `preview` block: the Neon project and database, `role: gray_app`,
@@ -438,13 +452,30 @@ order:
   make sign-ins fail while it lasts.
 - A preview's application can read the owner credential for its own
   database branch.
+- The owner credential's separation holds against the application's pod,
+  its service account and the namespace's default account, but not against
+  cluster components that can create pods in the namespace: ArgoCD, and
+  bifrost's own service account, could run a pod under the migrate account
+  and read it.
 - Staging and previews show identity's consent screen.
 - A long migration: the migrate command gives up after ten minutes, and a
   second migration starting while one runs waits only fifteen seconds for
   its lock. Neither matters at this size; both must be revisited before a
   migration that rewrites a large table.
-- Neon's free tier suspends an idle database; the first request afterwards
-  is slow.
+- Neon's free tier suspends a compute after 5 minutes of inactivity, and
+  nothing in the deployment keeps it awake: no probe and no uptime check
+  touches the database, and the server's pool sends nothing on an idle
+  connection and closes one after 4 minutes unused (4 to 5, as it checks
+  once a minute), keeping no minimum open, in case Neon counts an open idle
+  connection as activity. So the first request after an idle period waits
+  for Neon to resume the compute, which Neon gives as a few hundred
+  milliseconds. The
+  server allows 5 seconds to open a connection (when the connection string
+  sets no `connect_timeout`) and 10 seconds for each `/api/v1` request (30
+  for sign-in), so a resume within that only slows the request. A resume
+  slower than 5 seconds would fail it with `500 DATABASE_ERROR` ("Database
+  error"), or one past the request's deadline with `503 TIMEOUT` and
+  `Retry-After`; the next request finds the compute awake.
 
 ## 15. Left to the builder
 
@@ -470,3 +501,15 @@ What changed in this draft once the server was built, and why.
 - **2026-12-01, configuration (8).** `DATABASE_MAX_CONNS` is listed. Why:
   the server now sets its pool's size explicitly and refuses to start
   below 8.
+- **2026-12-02, probes (6.1, 11, 14).** Readiness moves from
+  `GET /api/health` to `GET /api/live`, like the other two probes, and the
+  production uptime check uses `/api/live` too. Why: `/api/health` pings the
+  database (at most once a second), so a readiness probe every 5 seconds,
+  in staging, production and every preview, would keep Neon's computes
+  from ever suspending, exhausting the free tier's monthly compute and then
+  suspending production. Readiness on `/api/live` loses nothing with one
+  replica (6.1 gives the reasons). The first request after an idle period
+  now waits for the compute to resume (14). The shutdown above no longer
+  takes the pod out of rotation through readiness: Kubernetes removes a
+  terminating pod from the endpoints itself, and `SHUTDOWN_DELAY` keeps the
+  server serving while that takes effect.

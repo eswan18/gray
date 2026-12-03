@@ -1,0 +1,80 @@
+# Brings the database to this build's migration before the Deployment
+# changes. A Job's pod template cannot be changed in place, so it is an
+# ArgoCD Sync hook, deleted and created again at every sync
+# (BeforeHookCreation), in wave 0: after the namespace, accounts, classes and
+# ConfigMaps (wave -1), before the Deployment (wave 1). If it fails, ArgoCD
+# does not touch the Deployment and the running pod keeps serving; the
+# Application's retry policy then retries the sync.
+#
+# No ttlSecondsAfterFinished: the finished Job stays until the next sync
+# replaces it, which keeps its log readable.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gray-migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  # Two attempts at most. The command gives up by itself after 10 minutes,
+  # so two attempts end before the 25-minute deadline: the deadline never
+  # kills a migration partway, which would leave the database dirty. It
+  # still ends a pod stuck waiting to mount a missing secret, which waits
+  # rather than fails.
+  backoffLimit: 1
+  activeDeadlineSeconds: 1500
+  template:
+    metadata:
+      labels:
+        # Not app: gray, so the Service never sends it requests.
+        app: gray-migrate
+    spec:
+      serviceAccountName: gray-staging-migrate-ksa
+      restartPolicy: Never
+      # No service account token: migrate never calls the Kubernetes API, and
+      # the CSI driver's GCP provider mints its own token for this account.
+      automountServiceAccountToken: false
+      # The container runtime's default seccomp profile, as the application's
+      # pod.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      # No spot toleration: a spot preemption must never cut a migration off
+      # and leave the database dirty.
+      containers:
+        - name: migrate
+          # The application's image name, so ArgoCD's image override sets
+          # both, and a build only ever applies its own migrations.
+          image: us-central1-docker.pkg.dev/ethans-services/containers/gray:override-required
+          command: ["/app/gray-server", "migrate"]
+          env:
+            # The owner's connection string, as a file from the class below.
+            - name: DATABASE_URL_FILE
+              value: /mnt/migrate/DATABASE_URL
+          resources:
+            requests:
+              memory: 64Mi
+              cpu: 5m
+            limits:
+              memory: 256Mi
+          # The application's, exactly.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: migrate-secrets
+              mountPath: /mnt/migrate
+              readOnly: true
+      volumes:
+        - name: migrate-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: gray-staging-migrate

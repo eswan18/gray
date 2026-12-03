@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -49,6 +50,19 @@ func TestRunMigrateSucceeds(t *testing.T) {
 		func(context.Context, string) error { return nil })
 	assert.Equal(t, 0, code)
 	assert.Contains(t, logs.String(), "database is up to date")
+}
+
+// The success line names the build beside the migration it reached. The
+// build is under its own key, because version is the migration's number.
+func TestMigrateLogsTheBuild(t *testing.T) {
+	logger, logs := bufferLogger()
+	code := runMigrate(context.Background(), logger, "unused", time.Minute,
+		func(context.Context, string) error { return nil })
+	require.Equal(t, 0, code)
+	assert.Contains(t, logs.String(), "database is up to date")
+	attrs := strings.Fields(logs.String())
+	assert.Contains(t, attrs, "build=dev")
+	assert.Contains(t, attrs, fmt.Sprintf("version=%d", migrate.LatestVersion()))
 }
 
 func TestRunMigrateFails(t *testing.T) {

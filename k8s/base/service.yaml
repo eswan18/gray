@@ -1,0 +1,13 @@
+# Inside the cluster only: production is reached through the Cloudflare
+# tunnel and staging through the ingress, and nothing else may expose it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gray
+spec:
+  type: ClusterIP
+  selector:
+    app: gray
+  ports:
+    - port: 80
+      targetPort: 3000

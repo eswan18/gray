@@ -8,7 +8,16 @@ TYPES_FILE := wire/types.gen.ts
 # VERSION is stamped into the gray binary; make cli VERSION=v1.2.3 sets it.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: types types-check cli
+# The server's image. IMAGE is the local name it is built as. GIT_SHA, this
+# checkout's short commit, is stamped into the binary and logged as its
+# build. PLATFORM, when set, builds for that platform rather than this
+# machine's: PLATFORM=linux/amd64 builds the cluster's, under emulation on
+# an arm64 machine.
+IMAGE ?= gray:local
+GIT_SHA ?= $(shell git rev-parse --short HEAD)
+PLATFORM ?=
+
+.PHONY: types types-check cli image smoke-image
 
 # types writes TYPES_FILE.
 types:
@@ -22,3 +31,11 @@ types-check:
 # keeps it so, and the server's cgo never reaches it.
 cli:
 	cd api && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o ../bin/gray ./cmd/gray
+
+# image builds IMAGE from the Dockerfile.
+image:
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) --build-arg GIT_SHA=$(GIT_SHA) --tag $(IMAGE) .
+
+# smoke-image builds IMAGE and runs scripts/smoke-image.sh against it.
+smoke-image: image
+	scripts/smoke-image.sh $(IMAGE)

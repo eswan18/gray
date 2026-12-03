@@ -151,7 +151,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 	if err := checkStack(); err != nil {
 		return fmt.Errorf("refusing to start: the filter parser's stack: %w", err)
 	}
-	logger.Info("starting", "config", cfg, "sign_in_open", cfg.SignInOpen(), "migration", migrate.LatestVersion())
+	logger.Info("starting", "build", version, "config", cfg, "sign_in_open", cfg.SignInOpen(), "migration", migrate.LatestVersion())
 
 	pool, err := db.OpenWith(ctx, cfg.DatabaseURL, db.Options{MaxConns: cfg.DatabaseMaxConns})
 	if err != nil {

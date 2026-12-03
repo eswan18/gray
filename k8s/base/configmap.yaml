@@ -1,0 +1,16 @@
+# What every environment shares. Each environment's own values are in its
+# overlay's gray-<env>-env-config. bifrost puts the base's first ConfigMap
+# first in a preview's envFrom, so the base has only this one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gray-config
+  annotations:
+    # The earlier sync wave, with the overlays' other ConfigMaps, so that it
+    # exists before the migrate Job and the Deployment. ArgoCD reads this
+    # annotation; nothing else does.
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  # The server's own default, stated so that it visibly agrees with the
+  # container's port, the probes' and the Service's target.
+  PORT: "3000"

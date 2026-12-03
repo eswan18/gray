@@ -1,0 +1,17 @@
+# An allow-list: nothing enters the build context unless it is named below.
+# The image is built from api/ alone (see the Dockerfile), and a context that
+# starts empty cannot pick up a secret, a .env file or a stray directory
+# because somebody forgot to exclude it. .git is not in it, which is why the
+# commit reaches the binary as the GIT_SHA build argument.
+*
+
+# The Go module: the server's source and the migrations it embeds
+# (api/migrations/*.sql), which must stay in.
+!api
+
+# Exclusions inside what was just allowed. These come last so they win.
+**/*_test.go
+**/testdata
+**/.env*
+**/*.pem
+**/.DS_Store

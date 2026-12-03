@@ -1,0 +1,23 @@
+# Staging deploys itself: this ImageUpdater moves the gray-staging
+# Application to the newest image whose tag is a bare short commit SHA,
+# which only the mainline build (cloudbuild.yaml) pushes. A preview build's
+# preview-<sha> tag, the buildcache tag and the base's override-required
+# tripwire never match. Production deliberately has none: it moves only by
+# `bif promote gray`. Applied once, by hand, with the Applications
+# (docs/deploy-runbook.md, step 9).
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: gray-staging
+  namespace: argocd
+spec:
+  writeBackConfig:
+    method: argocd
+  applicationRefs:
+    - namePattern: gray-staging
+      images:
+        - alias: gray
+          imageName: us-central1-docker.pkg.dev/ethans-services/containers/gray
+          commonUpdateSettings:
+            updateStrategy: newest-build
+            allowTags: "regexp:^[a-f0-9]{7,}$"
