@@ -1,0 +1,2 @@
+error: give --label, or --add-label and --rm-label, not both: --label sets the labels exactly
+Run 'gray edit --help' for usage.

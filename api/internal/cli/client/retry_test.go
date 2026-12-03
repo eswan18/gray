@@ -88,11 +88,50 @@ func TestTimeoutIsRetriedOnlyWhenRepeatable(t *testing.T) {
 				assert.Equal(t, 2, h.requests(), "repeatable: sent again after Retry-After")
 				assert.False(t, ae.MayHaveApplied)
 				assert.True(t, ae.Retried)
+				assert.Equal(t, CodeTimeout, ae.RetriedAfter)
 				assert.NotErrorIs(t, err, ErrOutcomeUnknown)
 				assert.Equal(t, []time.Duration{time.Second}, h.sleeps.waits())
 			}
 		})
 	}
+}
+
+// RetriedAfter says what the first answer was when a request was sent
+// twice: after TIMEOUT the first may have been applied, after BUSY it was
+// not (gray done's "probably completed it").
+func TestRetriedAfterNamesTheFirstAnswer(t *testing.T) {
+	refused := fakeapi.Err(400, "VALIDATION_ERROR", "This occurrence was already completed or the task has changed", nil)
+	due, err := wire.ParseDate("2026-12-01")
+	require.NoError(t, err)
+	rows := []struct {
+		name  string
+		first fakeapi.Reply
+		want  string
+	}{
+		{"after TIMEOUT", fakeapi.Err(503, "TIMEOUT", "The request took too long; try again in a moment", nil), CodeTimeout},
+		{"after BUSY", fakeapi.Err(429, "BUSY", "Too many requests at once; try again in a moment", nil), CodeBusy},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.fake.Reply("POST", "/api/v1/tasks/a3f9/complete", r.first, refused)
+			_, err := h.c.CompleteTask(context.Background(), "a3f9", wire.CompleteRequest{OccurrenceDate: &due})
+			var ae *APIError
+			require.ErrorAs(t, err, &ae)
+			assert.Equal(t, "VALIDATION_ERROR", ae.Code)
+			assert.True(t, ae.Retried)
+			assert.Equal(t, r.want, ae.RetriedAfter)
+		})
+	}
+	t.Run("sent once", func(t *testing.T) {
+		h := newHarness(t)
+		h.fake.Reply("POST", "/api/v1/tasks/a3f9/complete", refused)
+		_, err := h.c.CompleteTask(context.Background(), "a3f9", wire.CompleteRequest{})
+		var ae *APIError
+		require.ErrorAs(t, err, &ae)
+		assert.False(t, ae.Retried)
+		assert.Empty(t, ae.RetriedAfter)
+	})
 }
 
 func TestWaitHonoursCancellation(t *testing.T) {

@@ -27,6 +27,7 @@ var printSites = map[string]string{
 	"session.go:app.notice":                    "cleans every notice itself (termtext.CleanCut)",
 	"app.go:run":                               `"interrupted" and the command's path, gray's own words and names`,
 	"task_list.go:app.filterCaret":             "render.FilterCaret's lines, cleaned, and gray's own hints",
+	"confirm.go:app.confirm":                   "the question, cleaned and wrapped by questionText, and a newline",
 	"login.go:app.login":                       "the token file's path and the server cleaned; the name cleaned by whoName",
 	"login.go:app.logout":                      "the server, a URL prefs.ParseServer has checked, in gray's words",
 	"prefs/prefs.go:writeAndClose":             "config.toml, a file, not a terminal",

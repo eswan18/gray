@@ -1,0 +1,2 @@
+error: --at "25:00": there is no hour 25. Use one of: HH:MM from 00:00 to 23:59, such as 09:30, none.
+Run 'gray edit --help' for usage.

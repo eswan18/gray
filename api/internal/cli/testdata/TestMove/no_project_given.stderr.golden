@@ -1,0 +1,2 @@
+error: move needs --project, the project to move the task to, as in: gray move a3f9 --project Work
+Run 'gray move --help' for usage.

@@ -1,0 +1,2 @@
+error: "7c2" is not a task reference: give its short id as gray shows it (4 to 32 hex digits, such as a3f9), or its full id
+Run 'gray skip --help' for usage.

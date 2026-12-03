@@ -1,0 +1,2 @@
+error: not deleting "Buy milk" (a3f9): there is no terminal to ask on; pass --yes to delete without asking
+Run 'gray rm --help' for usage.

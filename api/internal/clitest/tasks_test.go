@@ -269,6 +269,19 @@ func TestReferences(t *testing.T) {
 	assert.Equal(t, []string{"that reference matches 3 tasks; use more of the id:", "a3f9a Buy milk", "a3f9b Buy bread",
 		"a3f9c Buy eggs a3f9d Forged candidate [31m"}, env.Fields["task"])
 
+	// An ambiguous reference to a command that changes a task changes
+	// nothing: done, alone or with a good reference.
+	before := len(h.Requests())
+	for _, args := range [][]string{{"done", "a3f9"}, {"done", "7c21", "a3f9"}} {
+		r = h.Run(args...)
+		assert.Equal(t, cli.ExitFailure, r.Code, "%v", args)
+		assert.Contains(t, r.Stderr, "a3f9a Buy milk\n", "%v", args)
+		assert.Empty(t, r.Stdout, "%v", args)
+	}
+	for _, req := range h.Requests()[before:] {
+		assert.True(t, strings.HasPrefix(req, "GET "), "only GETs: %s", req)
+	}
+
 	r = h.Run("show", "a3f9a")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	assert.Contains(t, r.Stdout, "  a3f9a  Buy milk\n")
@@ -286,7 +299,7 @@ func TestReferences(t *testing.T) {
 	assert.True(t, h.OwnTask(t, sub, ids["7c21"]).Deleted)
 
 	// A malformed reference is refused before any request.
-	before := len(h.Requests())
+	before = len(h.Requests())
 	r = h.Run("show", "xyz")
 	assert.Equal(t, cli.ExitUsage, r.Code)
 	assert.Contains(t, r.Stderr, `"xyz" is not a task reference`)
@@ -448,6 +461,22 @@ func TestOneCommandStaysUnderTheServersCap(t *testing.T) {
 		assert.Len(t, sent, 2, "%v: the command's request and GET /me, each once, so none was retried: %v", args, sent)
 		assert.True(t, slices.Contains(sent, "GET /api/v1/me"), "%v", sent)
 	}
+	assert.LessOrEqual(t, h.MaxInFlight(), 2)
+
+	// gray done of five: each resolved, then each completed, one request
+	// at a time, so never more in flight than the first part allows.
+	var refs []string
+	for range 5 {
+		r := h.Run("add", "x", "--json")
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		var task wire.Task
+		require.NoError(t, json.Unmarshal([]byte(r.Stdout), &task))
+		refs = append(refs, task.ShortID)
+	}
+	before := len(h.Requests())
+	r = h.Run(append([]string{"done"}, refs...)...)
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Len(t, h.Requests()[before:], 10, "five GETs and five POSTs, none retried")
 	assert.LessOrEqual(t, h.MaxInFlight(), 2)
 }
 

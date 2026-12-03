@@ -158,21 +158,40 @@ const (
 	MarkEdited   = "✎"
 	MarkMoved    = "→"
 	MarkDeleted  = "✗"
+	// MarkUnchanged marks a line that says nothing was done, as when a
+	// task is moved to the project it is already in.
+	MarkUnchanged = "="
 )
+
+// maxAroundWidth bounds the words an action line puts around the title
+// (ActionLine.Before and After), in columns: they are a command's words,
+// and at most a name of the server's, which the command cuts first.
+const maxAroundWidth = 60
 
 // ActionLine is what a command that acted on something prints: a mark,
 // what it acted on, its short id, a detail, and the command that undoes it.
-// Each part that is empty is left out.
-type ActionLine struct{ Mark, Title, ShortID, Detail, Undo string }
+// Before and After are words around the title ("Deleted", "moved to
+// Work"), which, unlike the title, a narrow terminal does not cut. Each
+// part that is empty is left out.
+type ActionLine struct{ Mark, Before, Title, After, ShortID, Detail, Undo string }
 
-// Action writes a as one line: "  <mark> <title>   <short id>   <detail>
-// (undo: <undo>)", each part cleaned, the short id and the undo dim with
-// colour. The title's runs of spaces are made one, and on a terminal of
-// known width the title is cut so that the line fits, to no fewer than 10
-// columns.
+// Action writes a as one line: "  <mark> <before> <title> <after>   <short
+// id>   <detail>   (undo: <undo>)", each part cleaned, the short id and
+// the undo dim with colour. The title's runs of spaces are made one, and on
+// a terminal of known width the title is cut so that the line fits, to no
+// fewer than 10 columns; Before and After are made one line of at most 60
+// columns, and are not cut further.
 func Action(w io.Writer, a ActionLine, o Options) error {
 	head := "  " + termtext.Clean(a.Mark) + " "
+	if a.Before != "" {
+		head += termtext.Squeeze(termtext.CleanCut(a.Before, maxAroundWidth)) + " "
+	}
 	var tail, painted strings.Builder
+	if a.After != "" {
+		after := " " + termtext.Squeeze(termtext.CleanCut(a.After, maxAroundWidth))
+		tail.WriteString(after)
+		painted.WriteString(after)
+	}
 	if a.ShortID != "" {
 		id := termtext.CleanCut(a.ShortID, maxIDWidth)
 		tail.WriteString("   " + id)

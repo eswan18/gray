@@ -51,7 +51,8 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 	pf.BoolVarP(&a.flags.verbose, "verbose", "v", false, "log each request to standard error")
 
 	root.AddCommand(newVersionCmd(a), newConfigCmd(a), newLoginCmd(a), newLogoutCmd(a), newWhoamiCmd(a),
-		newAddCmd(a), newListCmd(a), newShowCmd(a))
+		newAddCmd(a), newListCmd(a), newShowCmd(a), newEditCmd(a), newDoneCmd(a), newSkipCmd(a), newReopenCmd(a),
+		newMoveCmd(a), newRmCmd(a), newCommentCmd(a))
 	return root
 }
 

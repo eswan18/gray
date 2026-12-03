@@ -129,6 +129,64 @@ func Error(w io.Writer, err error, fields FieldNames, o Options) {
 	if err == nil {
 		return
 	}
+	headline, rest := errorLines(err, fields)
+	writeErrorLines(w, append([]string{termtext.Truncate("error: "+headline, maxErrorWidth)}, rest...), o)
+}
+
+// MarkFailed marks the line of an action that failed, among several
+// (Failure).
+const MarkFailed = "✗"
+
+// maxFailureTitle bounds the title a failure names, in columns.
+const maxFailureTitle = 60
+
+// Failure writes, for a command that acts on several things in turn, why
+// its action on one of them failed: "  ✗ <title>: <the error>", the title
+// cleaned and cut to 60 columns, and below it what Error would add (the
+// fields' messages, how to check, a request id), every line indented by
+// four, so that none can pass for another thing's line. It is wrapped as
+// Error wraps.
+func Failure(w io.Writer, title string, err error, fields FieldNames, o Options) {
+	if err == nil {
+		return
+	}
+	headline, rest := errorLines(err, fields)
+	t := strings.TrimSpace(termtext.Squeeze(termtext.CleanCut(title, maxFailureTitle)))
+	const mark, indent = "  " + MarkFailed + " ", "    "
+	first := strings.TrimRight(termtext.Truncate(t+": "+headline, maxErrorWidth), " ")
+	var lines []string
+	if o.Width > 0 {
+		// The mark stays at the head of the first line, whatever the title.
+		for i, part := range termtext.Wrap(first, max(o.Width-termtext.MaxWidth(mark), 2)) {
+			switch {
+			case i == 0:
+				lines = append(lines, strings.TrimRight(mark+part, " "))
+			case strings.TrimSpace(part) != "":
+				lines = append(lines, strings.TrimRight(indent+part, " "))
+			}
+		}
+	} else {
+		lines = []string{strings.TrimRight(mark+first, " ")}
+	}
+	for _, l := range rest {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, strings.TrimRight(indent+l, " "))
+		}
+	}
+	writeErrorLines(w, lines, o)
+}
+
+// writeErrorLines writes lines, wrapped to o.Width when it is above 0.
+func writeErrorLines(w io.Writer, lines []string, o Options) {
+	if o.Width > 0 {
+		lines = wrapLines(lines, o.Width)
+	}
+	_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
+}
+
+// errorLines are err's headline, cleaned, and the lines Error writes below
+// it, each cleaned and at most 2,000 columns.
+func errorLines(err error, fields FieldNames) (string, []string) {
 	var lines []string
 	add := func(s string) { lines = append(lines, termtext.Truncate(s, maxErrorWidth)) }
 
@@ -167,7 +225,6 @@ func Error(w io.Writer, err error, fields FieldNames, o Options) {
 		}
 		headline = strings.TrimSuffix(headline, ".") + "; " + what + "."
 	}
-	add("error: " + headline)
 
 	if isSignedOut {
 		add(msgSignedOutWhy)
@@ -215,10 +272,7 @@ func Error(w io.Writer, err error, fields FieldNames, o Options) {
 			add(msgCheckFirst)
 		}
 	}
-	if o.Width > 0 {
-		lines = wrapLines(lines, o.Width)
-	}
-	_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
+	return headline, lines
 }
 
 // wrapLines wraps each of lines wider than width (termtext.MaxWidth) on
@@ -233,14 +287,18 @@ func wrapLines(lines []string, width int) []string {
 			out = append(out, line)
 			continue
 		}
-		lead := len(line) - len(strings.TrimLeft(line, " "))
+		text := strings.TrimLeft(line, " ")
+		// The line's own indent, but no more than leaves half the width for
+		// its text: a server's message can start with any number of spaces,
+		// and indented past the width, no part of it would fit.
+		lead := min(len(line)-len(text), max(width/2-2, 0))
 		cont := strings.Repeat(" ", lead+2)
 		if strings.HasPrefix(line, "error: ") {
 			cont = "  "
 		}
-		for i, part := range termtext.Wrap(line[lead:], width-len(cont)) {
+		for i, part := range termtext.Wrap(text, width-len(cont)) {
 			if i == 0 {
-				out = append(out, line[:lead]+part)
+				out = append(out, strings.Repeat(" ", lead)+part)
 			} else {
 				out = append(out, strings.TrimRight(cont+part, " "))
 			}

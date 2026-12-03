@@ -200,6 +200,9 @@ type state struct {
 	tokens  []string // every token sent, for redaction
 	renewed bool
 	retried bool
+	// retriedAfter is the code of the answer the request was sent again
+	// after.
+	retriedAfter string
 }
 
 // do sends c and decodes its 200 answer into a T.
@@ -325,7 +328,7 @@ func (cl *Client) send(ctx context.Context, c call) (*answer, error) {
 			st.tokens = append(st.tokens, tok)
 			continue
 		case !st.retried && shouldRetry(ans.status, code, c.kind):
-			st.retried = true
+			st.retried, st.retriedAfter = true, code
 			wait := retryAfter(ans.header.Get("Retry-After"), cl.now())
 			cl.log.LogAttrs(ctx, slog.LevelDebug, "waiting to send again",
 				slog.String("path", c.path), slog.String("code", code), slog.Duration("wait", wait))
@@ -442,6 +445,7 @@ func (cl *Client) transportError(ctx, actx context.Context, c call, n int, start
 		Proxy:          cl.proxy,
 		Err:            err,
 		Timeout:        errors.Is(actx.Err(), context.DeadlineExceeded),
+		Sent:           sent,
 		MayHaveApplied: c.kind == once && sent,
 	}
 	cl.log.LogAttrs(ctx, slog.LevelDebug, "request failed",
@@ -513,6 +517,7 @@ func (cl *Client) errorAnswer(ans *answer, c call, st state) error {
 		Fields:         fields,
 		RequestID:      ans.requestID,
 		Retried:        st.retried,
+		RetriedAfter:   serverText(st.retriedAfter, st.tokens),
 		MayHaveApplied: ans.status == http.StatusServiceUnavailable && *env.Code == CodeTimeout && c.kind == once,
 		renewed:        st.renewed,
 	}

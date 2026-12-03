@@ -47,6 +47,7 @@ func TestNeverSentIsNotOutcomeUnknown(t *testing.T) {
 	t.Run("an untrusted certificate", func(t *testing.T) {
 		te := createOnce(t, context.Background(), clientFor(t, tlsSrv.URL, nil))
 		assert.False(t, te.MayHaveApplied, "%v", te)
+		assert.False(t, te.Sent, "%v", te)
 	})
 
 	t.Run("https to a server that speaks plain http", func(t *testing.T) {
@@ -54,6 +55,7 @@ func TestNeverSentIsNotOutcomeUnknown(t *testing.T) {
 		require.NoError(t, err)
 		te := createOnce(t, context.Background(), clientFor(t, "https://"+u.Host, nil))
 		assert.False(t, te.MayHaveApplied, "%v", te)
+		assert.False(t, te.Sent, "%v", te)
 	})
 
 	t.Run("a proxy that refuses CONNECT", func(t *testing.T) {
@@ -68,6 +70,7 @@ func TestNeverSentIsNotOutcomeUnknown(t *testing.T) {
 		})
 		te := createOnce(t, context.Background(), c)
 		assert.False(t, te.MayHaveApplied, "%v", te)
+		assert.False(t, te.Sent, "%v", te)
 	})
 
 	t.Run("cancelled while dialing", func(t *testing.T) {
@@ -84,6 +87,7 @@ func TestNeverSentIsNotOutcomeUnknown(t *testing.T) {
 		})
 		te := createOnce(t, ctx, c)
 		assert.False(t, te.MayHaveApplied, "%v", te)
+		assert.False(t, te.Sent, "%v", te)
 		assert.ErrorIs(t, te, context.Canceled)
 	})
 
@@ -91,6 +95,7 @@ func TestNeverSentIsNotOutcomeUnknown(t *testing.T) {
 		c := clientFor(t, plain.URL, func(o *Options) { o.Timezone = "Europe/Paris\r\nX-Evil: 1" })
 		te := createOnce(t, context.Background(), c)
 		assert.False(t, te.MayHaveApplied, "%v", te)
+		assert.False(t, te.Sent, "%v", te)
 	})
 
 	t.Run("sent, then the connection closed: it may have been applied", func(t *testing.T) {
@@ -107,6 +112,22 @@ func TestNeverSentIsNotOutcomeUnknown(t *testing.T) {
 		te := createOnce(t, context.Background(), clientFor(t, srv.URL, nil))
 		<-received
 		assert.True(t, te.MayHaveApplied, "%v", te)
+		assert.True(t, te.Sent, "%v", te)
 		assert.True(t, errors.Is(te, ErrOutcomeUnknown))
+	})
+
+	t.Run("sent, then the connection closed, a repeatable request: sent, its outcome not flagged", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}))
+		defer srv.Close()
+		_, err := clientFor(t, srv.URL, nil).UpdateTask(context.Background(), "a3f9", wire.TaskPatch{Title: wire.Some("x")})
+		var te *TransportError
+		require.ErrorAs(t, err, &te)
+		assert.True(t, te.Sent, "%v", te)
+		assert.False(t, te.MayHaveApplied, "%v", te)
 	})
 }

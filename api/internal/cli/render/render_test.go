@@ -504,6 +504,45 @@ func TestErrorGolden(t *testing.T) {
 	}
 }
 
+// Failure is one failed action among several: the thing's title and the
+// error on one line, and what the error has more below it, indented.
+func TestFailureGolden(t *testing.T) {
+	timeout := &client.APIError{Status: 503, Code: client.CodeTimeout, Message: "The request took too long; try again in a moment",
+		MayHaveApplied: true, RequestID: "req-1"}
+	rows := []struct {
+		name   string
+		title  string
+		err    error
+		fields FieldNames
+		o      Options
+	}{
+		{"refused", "Water plants", &client.APIError{Status: 400, Code: client.CodeValidation,
+			Message: "This occurrence was already completed or the task has changed"}, nil, opts(0)},
+		{"fields", "Water plants", &client.APIError{Status: 400, Code: client.CodeValidation, Message: "Invalid request",
+			Fields: map[string][]string{"rrule": {"this task's repeat rule cannot be used; change it first"}}},
+			FieldNames{{"rrule", "--every"}}, opts(0)},
+		{"unknown", "Buy milk", Unknown(timeout, "the task may or may not have been completed", "gray show a3f9"), nil, opts(0)},
+		{"plain", "Buy milk", errors.New("no task matches beef"), nil, opts(0)},
+		{"hostile", forgedTitle + "\x1b[2J", &client.APIError{Status: 400, Code: client.CodeValidation,
+			Message: "line\x1b[31m one", Fields: map[string][]string{"x\ny": {"two\nlines"}}}, nil, opts(0)},
+		{"narrow", "Water the plants on the balcony before the frost comes", &client.APIError{Status: 400,
+			Code: client.CodeValidation, Message: "This occurrence was already completed or the task has changed"}, nil, opts(40)},
+	}
+	for _, tt := range rows {
+		t.Run(tt.name, func(t *testing.T) {
+			var b bytes.Buffer
+			Failure(&b, tt.title, tt.err, tt.fields, tt.o)
+			golden.Check(t, "TestFailureGolden/"+tt.name, b.Bytes())
+			checkOutput(t, b.String(), tt.o)
+			lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+			assert.True(t, strings.HasPrefix(lines[0], "  "+MarkDeleted+" "), "%q", lines[0])
+			for _, l := range lines[1:] {
+				assert.True(t, strings.HasPrefix(l, "    "), "every line after the first is indented: %q", l)
+			}
+		})
+	}
+}
+
 func TestErrorOfNothingPrintsNothing(t *testing.T) {
 	var b bytes.Buffer
 	Error(&b, nil, nil, Options{})
@@ -559,6 +598,17 @@ func TestActionGolden(t *testing.T) {
 			Options{Color: true, Width: 80, Today: today}},
 		{"hostile", ActionLine{Mark: MarkDone, Title: forgedTitle, ShortID: "a3f9\x1b[8m", Detail: bidiTitle, Undo: "gray reopen\nrm -rf"}, opts(80)},
 		{"wide", ActionLine{Mark: MarkAdded, Title: "牛乳を買う 🥛", ShortID: "a3f9", Undo: "gray rm a3f9"}, opts(20)},
+		// Before and After are the words around the title, which a narrow
+		// terminal never cuts: only the title is.
+		{"around", ActionLine{Mark: MarkMoved, Title: "Buy milk", After: "moved to Work", Detail: "labels removed: errand",
+			Undo: "gray move a3f9 --project Inbox; labels are not restored"}, opts(80)},
+		{"around_narrow", ActionLine{Mark: MarkSkipped, Title: "Water the plants on the balcony", After: "skipped",
+			Detail: "next due Sat 2026-12-05"}, opts(40)},
+		{"before_narrow", ActionLine{Mark: MarkDeleted, Before: "Deleted", Title: "Water the plants on the balcony",
+			After: "(7c21)"}, opts(30)},
+		{"around_hostile", ActionLine{Mark: MarkMoved, Before: "\x1b[2J", Title: "Buy milk", After: "moved to Work\nerror: forged"},
+			opts(80)},
+		{"unchanged", ActionLine{Mark: MarkUnchanged, Title: "Buy milk", After: "is already in Inbox"}, opts(0)},
 	}
 	for _, tt := range rows {
 		t.Run(tt.name, func(t *testing.T) {

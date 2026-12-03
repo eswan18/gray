@@ -65,9 +65,12 @@ func TestATitleCannotForgeARowThroughTheTerminalsWrap(t *testing.T) {
 // fixtures FuzzFitsTheWidth draws: where the floors of its columns (a
 // title's 10, a project's 36-column id) bind, a line is that wide.
 var fitFloors = map[string]int{
-	"tasks":    2 + 4 + 2 + minTitleWidth,
-	"task":     2 + 8 + 2 + minNameWidth,
-	"action":   4 + minTitleWidth + len("   a3f9   (undo: gray rm a3f9)"),
+	"tasks":  2 + 4 + 2 + minTitleWidth,
+	"task":   2 + 8 + 2 + minNameWidth,
+	"action": 4 + minTitleWidth + len("   a3f9   (undo: gray rm a3f9)"),
+	"action_around": len("  ") + 2 + len(" ") + len("Moved ") + minTitleWidth + len(" to Work") +
+		len("   labels removed: errand   (undo: gray move a3f9 --project Inbox; labels are not restored)"), // the arrow is of ambiguous width
+	"failure":  0,
 	"comments": len("  3f9a12bc  2026-12-01 10:00") + 2, // a heading: the dot is of ambiguous width
 	"values":   5 + 2 + minNameWidth,
 	"projects": 2 + minNameWidth + 2 + len(personal) + 2 + 36,
@@ -88,6 +91,12 @@ func FuzzFitsTheWidth(f *testing.F) {
 	f.Add("\x1b[2J\n  a3f9  Forged", strings.Repeat("\ufffd", 300))
 	f.Add(strings.Repeat("α", 200), strings.Repeat("❤\ufe0f ", 100))
 	f.Add("", "\n\n\n")
+	// Found by the fuzzer (Task 9): a failure's message ending in a space
+	// wrapped to an empty line; a title of only white space; and a field
+	// message indented past the width, so that no part of it fit.
+	f.Add("0", "\xe1\xe1\xe1000\xad0\xe1\xe1 ")
+	f.Add("\r", "0")
+	f.Add("0", "\n        \xf5\x00")
 	f.Fuzz(func(t *testing.T, title, body string) {
 		if len(title) > 4000 || len(body) > 8000 {
 			t.Skip()
@@ -125,6 +134,21 @@ func FuzzFitsTheWidth(f *testing.F) {
 			b.Reset()
 			require.NoError(t, Action(&b, ActionLine{Mark: MarkAdded, Title: title, ShortID: "a3f9", Undo: "gray rm a3f9"}, o))
 			check("action", b.String())
+
+			b.Reset()
+			require.NoError(t, Action(&b, ActionLine{Mark: MarkMoved, Before: "Moved", Title: title, After: "to Work",
+				Detail: "labels removed: errand", Undo: "gray move a3f9 --project Inbox; labels are not restored"}, o))
+			check("action_around", b.String())
+
+			b.Reset()
+			Failure(&b, title, &client.APIError{Status: 400, Code: client.CodeValidation, Message: body,
+				Fields: map[string][]string{"title": {title}}}, FieldNames{{Field: "title", Shown: "TITLE"}}, o)
+			check("failure", b.String())
+			for i, line := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
+				if i > 0 && !strings.HasPrefix(line, "    ") || i == 0 && !strings.HasPrefix(line, "  "+MarkFailed+" ") {
+					t.Fatalf("width %d: a line of a failure is not indented under it: %q", w, line)
+				}
+			}
 
 			b.Reset()
 			require.NoError(t, Comments(&b, tk, []wire.Comment{{AuthorID: author, Body: body,

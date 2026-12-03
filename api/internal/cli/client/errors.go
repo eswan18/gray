@@ -34,11 +34,16 @@ var ErrOutcomeUnknown = errors.New("client: the request may or may not have been
 // come one to an element of the field task, and cli.asRefError does so). Any token the request carried is replaced with [redacted]
 // wherever the server's text repeats it.
 type APIError struct {
-	Status         int
-	Code, Message  string
-	Fields         map[string][]string
-	RequestID      string
-	Retried        bool // this is the answer to a second attempt after BUSY or TIMEOUT
+	Status        int
+	Code, Message string
+	Fields        map[string][]string
+	RequestID     string
+	Retried       bool // this is the answer to a second attempt after BUSY or TIMEOUT
+	// RetriedAfter is the code of the answer the request was sent again
+	// after, CodeBusy or CodeTimeout, when Retried is set; "" otherwise.
+	// After TIMEOUT the first attempt may have been applied; after BUSY it
+	// was not.
+	RetriedAfter   string
 	MayHaveApplied bool // TIMEOUT on a request that is not repeatable: not retried, outcome unknown
 
 	renewed bool // the request was sent again with a renewed token
@@ -169,6 +174,9 @@ type TransportError struct {
 	Err error
 	// Timeout is set when the attempt ran out of time.
 	Timeout bool
+	// Sent is set when the request's headers were written: only then can
+	// the server have acted on it, whatever the request.
+	Sent bool
 	// MayHaveApplied is set for a request that is not repeatable and may
 	// have reached the server: its outcome is unknown.
 	MayHaveApplied bool
