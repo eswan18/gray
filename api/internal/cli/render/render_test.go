@@ -918,6 +918,13 @@ func TestOnlyRenderWritesEscapes(t *testing.T) {
 		if filepath.Dir(path) == "." || filepath.Base(filepath.Dir(path)) == "render" {
 			return nil
 		}
+		if filepath.Base(filepath.Dir(path)) == "picker" {
+			// The picker draws on the terminal with cursor movement and
+			// clearing, the one other writer of control sequences: its five
+			// fixed sequences, in draw.go, and no other, are pinned by
+			// picker's TestThePickerWritesOnlyItsOwnSequences.
+			return nil
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err

@@ -58,7 +58,7 @@ the task's project.
 -P moves the task to another project, after the other changes. Labels
 belong to a project, so a move removes the task's labels, and -P cannot be
 given with a label flag: move first, then set labels. If the move fails
-after the other changes were made, gray edit says exactly what was made.`,
+after the other changes were made, gray edit says exactly what was made.` + pickerHelp(pickEdit),
 		Example: `  gray edit a3f9 -t "Buy oat milk"
   gray edit a3f9 --due fri --at 09:30
   gray edit a3f9 --every none
@@ -149,7 +149,7 @@ func (a *app) edit(cmd *cobra.Command, refs []string, f *editFlags) error {
 		labelFlag = "--" + flagAddLabel
 	}
 	a.fields = editFieldNames(e.ruleFlag, labelFlag)
-	t, err := a.oneTask(ctx, c, refs, pickDefault)
+	t, err := a.oneTask(ctx, c, refs, pickEdit)
 	if err != nil {
 		return err
 	}

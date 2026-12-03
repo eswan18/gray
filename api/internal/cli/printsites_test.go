@@ -43,11 +43,14 @@ var printSites = map[string]string{
 	"signin/login.go:LoginOpen":                "gray's own lines; errors cleaned (cleanText); addresses gray built from checked settings",
 	"signin/login.go:showAuthorizationAddress": "gray's own lines, and the authorization address gray built from checked settings",
 	"../../cmd/gray/main.go:main":              "gray's own line, and SystemEnv's error, which is gray's own",
+	"picker/picker.go:session.draw":            "the picker's frame (draw.go): every line cleaned and cut to the terminal by an upper bound of its width, and only the picker's five fixed control sequences",
+	"picker/picker.go:session.end":             "the picker's erase: its fixed control sequences alone",
 }
 
 // printSitesSkipped are the directories not scanned: render and termtext,
 // which clean, and the packages only tests link.
-var printSitesSkipped = []string{"render", "termtext", "fakeapi", "store/storetest", "internal/golden", "signin/signintest"}
+var printSitesSkipped = []string{"render", "termtext", "fakeapi", "store/storetest", "internal/golden", "signin/signintest",
+	"picker/pickertest"}
 
 func TestEveryPrintSiteIsKnown(t *testing.T) {
 	found := map[string]bool{}
@@ -163,6 +166,7 @@ var streamSites = map[string]string{
 	"confirm.go:app.confirm":         "the question, cleaned and wrapped by questionText, and a newline",
 	"filter.go:app.printExpression":  "a saved filter's expression: cleaned on a terminal; exact only off one, for $(gray filter show NAME)",
 	"version.go:newVersionCmd":       "gray's version and the Go build's, from the binary",
+	"pick.go:app.pickTask":           "hands stderr to the picker, which cleans and cuts every line it draws (picker/picker.go:session.draw)",
 	"../../cmd/gray/main.go:main":    "SystemEnv's error, gray's own, and the process's streams for Run",
 }
 

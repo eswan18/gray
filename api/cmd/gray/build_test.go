@@ -48,6 +48,7 @@ var testOnly = []string{
 	module + "/internal/cli/store/storetest",
 	module + "/internal/cli/signin/signintest",
 	module + "/internal/cli/internal/golden",
+	module + "/internal/cli/picker/pickertest",
 }
 
 // guardEnv is added to the environment of every go command the guard runs:

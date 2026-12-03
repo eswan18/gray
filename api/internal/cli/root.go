@@ -252,3 +252,27 @@ func titleHint(cmd *cobra.Command, err error, args []string) string {
 	fixed := append(append(append([]string(nil), args[:at]...), "--"), args[at:]...)
 	return "; to begin the " + what + " with it, put -- before it: gray " + shellLine(fixed)
 }
+
+// CommandPaths returns the path of every command gray has, as "gray add"
+// and "gray comment list", in the order of the command tree, cobra's help
+// and completion commands included and hidden commands (cobra's requests
+// for completions) left out: what README.md must document
+// (TestReadmeDocumentsEveryCommand), and what the tests that no command
+// waits without a terminal must cover (TestNothingWaitsWithoutATerminal).
+func CommandPaths() []string {
+	root := newRootCmd(&app{env: Env{}.withDefaults()})
+	finishTree(root)
+	var out []string
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Hidden {
+			return
+		}
+		out = append(out, c.CommandPath())
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
+	return out
+}

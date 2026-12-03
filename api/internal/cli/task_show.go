@@ -20,7 +20,7 @@ changed, in your account's time zone; and its description.
 
 REF is the task's short id as gray shows it, such as a3f9, or any longer
 part of its id, or the whole id. A reference that could mean two tasks is
-an error that lists them.`,
+an error that lists them.` + pickerHelp(pickShow),
 		Example: "  gray show a3f9\n  gray show a3f9 --json",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) > 1 {
@@ -52,7 +52,7 @@ func (a *app) show(ctx context.Context, args []string) error {
 	}
 	a.fields = refFieldNames
 	if ref == "" {
-		t, err := a.pickTask(ctx, c, pickDefault)
+		t, err := a.pickTask(ctx, c, pickShow)
 		if err != nil {
 			return err
 		}

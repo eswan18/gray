@@ -1,0 +1,442 @@
+// Package picker is gray's interactive picker: a list of tasks drawn on the
+// terminal, from which a person chooses one with the arrow keys, or by
+// typing part of its title or short id, when a command that acts on one
+// task is given no reference (design 5).
+//
+// It is, with render, the only code in gray that writes terminal control
+// sequences, and its are a fixed few (draw.go): cursor movement, clearing,
+// and hiding and showing the cursor. Every line it draws is cleaned
+// (termtext.Clean), and cut so that an upper bound of its width
+// (termtext.MaxWidth) stays inside the terminal, so that no text, however
+// hostile, can wrap onto a line of its own or hide which row is selected.
+//
+// The terminal is in raw mode only while Pick runs, and Pick restores it
+// on every way out: a choice, a cancel, an interrupt, a read error, a
+// panic; and Abandon restores it for a process that exits while a picker
+// is open.
+package picker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/eswan18/gray/api/internal/cli/termtext"
+)
+
+// Item is one row the picker offers.
+type Item struct {
+	Key    string // the short id: what is typed matches it as a prefix
+	Line   string // what the row shows; Pick cleans it again
+	Search string // the title: what is typed matches it anywhere, ignoring case
+}
+
+// Options are how Pick draws and reads.
+type Options struct {
+	Out    io.Writer // the terminal the picker draws on: stderr
+	Height int       // the most rows of items shown at once; 0 means 10
+	Width  int       // the terminal's columns; 0 means 80
+	Prompt string    // the question on the first line, such as "Complete which task?"
+	// MakeRaw puts the terminal into raw mode and returns its keys, and how
+	// to restore it. Pick calls it once, after checking that there is
+	// something to pick, and calls restore exactly once before it returns,
+	// whatever ends it.
+	//
+	// keys gives the terminal's bytes in chunks, as they come. A Read that
+	// returns no byte and no error means a moment passed with no key: Pick
+	// then notices that ctx is done, and takes a lone ESC before it as the
+	// Escape key. A keys whose Read blocks until a key comes still works,
+	// but then ctx is noticed only at the next key.
+	MakeRaw func() (keys io.Reader, restore func() error, err error)
+}
+
+var (
+	// ErrCancelled is a picker left without a choice: Escape, q, Ctrl-C,
+	// or Ctrl-D with nothing typed.
+	ErrCancelled = errors.New("nothing picked")
+	// ErrNoItems is Pick given nothing to pick from. It never touches the
+	// terminal then.
+	ErrNoItems = errors.New("nothing to pick from")
+	// ErrTerminalClosed is the terminal gone while the picker was open.
+	ErrTerminalClosed = errors.New("the terminal closed before anything was picked")
+)
+
+// Defaults for Options left zero.
+const (
+	defaultHeight = 10
+	defaultWidth  = 80
+)
+
+// readSize is the most bytes one read takes. A key or a sequence split by
+// it is put together by the decoder.
+const readSize = 64
+
+// Pick shows items on o.Out and returns the index of the one chosen.
+//
+// The keys: ↑ and ↓ (or Ctrl-P and Ctrl-N, and j and k before anything is
+// typed) move; Page Up, Page Down, Home and End jump; Enter chooses;
+// Escape, Ctrl-C, Ctrl-D before anything is typed, and q before anything is
+// typed, cancel (ErrCancelled). Any other character filters the list: an
+// item stays when its title contains what is typed, or its short id begins
+// with it, both compared cleaned, composed (NFC) and case-folded, and never
+// as a pattern. j, k and q are typed into the filter once it has begun,
+// and / begins a filter without typing anything, so a filter can begin
+// with them too. Backspace takes back a character, Ctrl-U all of them.
+// Keys the picker does not know are ignored.
+//
+// Bytes that follow Enter in the same read are dropped, never read as
+// anything else, and restore is where the terminal's own pending input
+// goes (SystemEnv's flushes it), so that text pasted in one burst cannot
+// both choose and answer what comes next.
+//
+// Pick returns ctx's error when ctx is done, noticed between reads, and
+// ErrTerminalClosed when the keys end.
+func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
+	if len(items) == 0 {
+		return -1, ErrNoItems
+	}
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
+	if o.MakeRaw == nil {
+		return -1, errors.New("the picker has no terminal")
+	}
+	keys, restore, err := o.MakeRaw()
+	if err != nil {
+		return -1, fmt.Errorf("the terminal cannot be used for the picker: %w", err)
+	}
+	s := newSession(items, o, restore)
+	opened(s)
+	defer closed(s)
+	defer func() {
+		// Every way out, a panic included, ends here: the drawing erased,
+		// the cursor shown, the terminal restored, once.
+		if rerr := s.end(); rerr != nil && err == nil {
+			index, err = -1, fmt.Errorf("the terminal could not be restored (run reset): %w", rerr)
+		}
+	}()
+	if err := s.draw(); err != nil {
+		return -1, err
+	}
+	var dec decoder
+	buf := make([]byte, readSize)
+	for {
+		n, rerr := keys.Read(buf)
+		var events []event
+		switch {
+		case n > 0:
+			events = dec.feed(buf[:n])
+		case rerr == nil:
+			events = dec.idle()
+		}
+		changed := false
+		for _, ev := range events {
+			switch s.handle(ev) {
+			case outcomeChosen:
+				return s.matches[s.sel], nil
+			case outcomeCancelled:
+				return -1, ErrCancelled
+			case outcomeChanged:
+				changed = true
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return -1, err
+		}
+		if s.abandoned() {
+			return -1, ErrCancelled
+		}
+		switch {
+		case errors.Is(rerr, io.EOF):
+			return -1, ErrTerminalClosed
+		case rerr != nil:
+			return -1, fmt.Errorf("reading the terminal: %w", rerr)
+		}
+		if changed {
+			if err := s.draw(); err != nil {
+				return -1, err
+			}
+		}
+	}
+}
+
+// prepared is an item as the picker shows and matches it.
+type prepared struct {
+	line   string // cleaned: one line
+	key    string // the short id, cleaned and in lower case
+	search string // the title as fold leaves it
+}
+
+// session is one open picker.
+type session struct {
+	out     io.Writer
+	prompt  string
+	width   int
+	height  int
+	items   []prepared
+	matches []int  // the indexes of the items that match the filter, in order
+	sel     int    // the selected match, an index into matches
+	top     int    // the first match in view
+	filter  []rune // what has been typed
+	slash   bool   // / began a filter, which is still empty
+
+	mu      sync.Mutex // guards ended and the writes to out
+	ended   bool
+	restore func() error
+}
+
+func newSession(items []Item, o Options, restore func() error) *session {
+	s := &session{out: o.Out, prompt: termtext.Squeeze(termtext.Clean(o.Prompt)), width: o.Width, height: o.Height,
+		restore: restore}
+	if s.width <= 0 {
+		s.width = defaultWidth
+	}
+	if s.height <= 0 {
+		s.height = defaultHeight
+	}
+	s.items = make([]prepared, len(items))
+	for i, it := range items {
+		s.items[i] = prepared{
+			line:   termtext.Clean(it.Line),
+			key:    strings.ToLower(termtext.Clean(it.Key)),
+			search: fold(it.Search),
+		}
+	}
+	s.refilter()
+	return s
+}
+
+// outcome is what a key does.
+type outcome int
+
+const (
+	outcomeNone      outcome = iota // nothing changes
+	outcomeChanged                  // the frame changes
+	outcomeChosen                   // the selected item is chosen
+	outcomeCancelled                // nothing is chosen
+)
+
+// handle applies ev to s.
+func (s *session) handle(ev event) outcome {
+	switch ev.k {
+	case keyUp:
+		return s.move(-1)
+	case keyDown:
+		return s.move(1)
+	case keyPageUp:
+		return s.move(-s.height)
+	case keyPageDown:
+		return s.move(s.height)
+	case keyHome:
+		return s.move(-len(s.matches))
+	case keyEnd:
+		return s.move(len(s.matches))
+	case keyEnter:
+		if len(s.matches) == 0 {
+			return outcomeNone
+		}
+		return outcomeChosen
+	case keyEscape, keyInterrupt:
+		return outcomeCancelled
+	case keyEOF:
+		if s.filtering() {
+			return outcomeNone
+		}
+		return outcomeCancelled
+	case keyBackspace:
+		switch {
+		case len(s.filter) > 0:
+			s.filter = s.filter[:len(s.filter)-1]
+		case s.slash:
+			s.slash = false
+			return outcomeChanged
+		default:
+			return outcomeNone
+		}
+		s.refilter()
+		return outcomeChanged
+	case keyClear:
+		if len(s.filter) == 0 {
+			return outcomeNone
+		}
+		s.filter = nil
+		s.refilter()
+		return outcomeChanged
+	case keyRune:
+		return s.typed(ev.r)
+	}
+	return outcomeNone
+}
+
+// typed applies a character: before a filter has begun, j, k and q move
+// and cancel, and / begins a filter; any other character that can be
+// typed into a filter begins it or adds to it.
+func (s *session) typed(r rune) outcome {
+	if !s.filtering() {
+		switch r {
+		case 'j':
+			return s.move(1)
+		case 'k':
+			return s.move(-1)
+		case 'q':
+			return outcomeCancelled
+		case '/':
+			s.slash = true
+			return outcomeChanged
+		}
+	}
+	if !typeable(r) {
+		return outcomeNone
+	}
+	s.filter = append(s.filter, r)
+	s.slash = false
+	s.refilter()
+	return outcomeChanged
+}
+
+// typeable reports whether r may be typed into a filter: a character that
+// shows (a letter, mark, number, punctuation mark, symbol or space) and
+// that the cleaner keeps as it is.
+func typeable(r rune) bool {
+	return unicode.IsGraphic(r) && termtext.Clean(string(r)) == string(r)
+}
+
+// filtering reports whether a filter has begun: something typed, or /.
+func (s *session) filtering() bool { return s.slash || len(s.filter) > 0 }
+
+// move moves the selection by d matches, held to the list's ends, and
+// scrolls to keep it in view.
+func (s *session) move(d int) outcome {
+	if len(s.matches) == 0 {
+		return outcomeNone
+	}
+	sel := min(max(s.sel+d, 0), len(s.matches)-1)
+	if sel == s.sel {
+		return outcomeNone
+	}
+	s.sel = sel
+	s.scroll()
+	return outcomeChanged
+}
+
+// scroll keeps the selection within the rows in view.
+func (s *session) scroll() {
+	switch {
+	case s.sel < s.top:
+		s.top = s.sel
+	case s.sel >= s.top+s.height:
+		s.top = s.sel - s.height + 1
+	}
+}
+
+// inView is how many matches are in view.
+func (s *session) inView() int { return min(len(s.matches)-s.top, s.height) }
+
+// refilter finds the items that match the filter, and selects the first.
+func (s *session) refilter() {
+	want := fold(string(s.filter))
+	prefix := strings.ToLower(termtext.Clean(string(s.filter)))
+	s.matches = s.matches[:0]
+	for i, it := range s.items {
+		if want == "" || strings.Contains(it.search, want) || (prefix != "" && strings.HasPrefix(it.key, prefix)) {
+			s.matches = append(s.matches, i)
+		}
+	}
+	s.sel, s.top = 0, 0
+}
+
+// fold is s as the filter compares it: cleaned, its runs of spaces made
+// one, composed (NFC), and each character case-folded (simple folding, to
+// the smallest character of its case orbit, so that K, k and the Kelvin
+// sign are one), then composed again.
+func fold(s string) string {
+	s = norm.NFC.String(termtext.Squeeze(termtext.Clean(s)))
+	var b strings.Builder
+	for _, r := range s {
+		b.WriteRune(foldRune(r))
+	}
+	return norm.NFC.String(b.String())
+}
+
+// foldRune is the smallest character in r's simple case-folding orbit.
+func foldRune(r rune) rune {
+	least := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		least = min(least, f)
+	}
+	return least
+}
+
+// draw writes s's frame, unless s has ended.
+func (s *session) draw() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return nil
+	}
+	_, err := io.WriteString(s.out, paint(s.view()))
+	return err
+}
+
+// end erases the drawing, shows the cursor and restores the terminal, the
+// first time it is called, and returns restore's error.
+func (s *session) end() (err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return nil
+	}
+	s.ended = true
+	// Restored even if the write panics.
+	defer func() { err = s.restore() }()
+	_, _ = io.WriteString(s.out, erase())
+	return nil
+}
+
+// abandoned reports whether s was ended by Abandon.
+func (s *session) abandoned() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended
+}
+
+// open is the picker that is open, if any, for Abandon.
+var open struct {
+	sync.Mutex
+	s *session
+}
+
+func opened(s *session) {
+	open.Lock()
+	defer open.Unlock()
+	open.s = s
+}
+
+func closed(s *session) {
+	open.Lock()
+	defer open.Unlock()
+	if open.s == s {
+		open.s = nil
+	}
+}
+
+// Abandon ends the picker that is open, if any, as Pick would: its drawing
+// erased, the cursor shown and the terminal restored. It is for a process
+// about to exit without letting Pick return, as gray does at a second stop
+// signal, so that it never leaves the terminal in raw mode. Pick, if it is
+// still reading, then draws nothing more, and returns ErrCancelled at its
+// next read.
+func Abandon() {
+	open.Lock()
+	s := open.s
+	open.Unlock()
+	if s != nil {
+		_ = s.end()
+	}
+}

@@ -51,9 +51,11 @@ var errCancelled = errors.New("nothing was deleted")
 // nobody can give, and never assumes one.
 //
 // The question is cleaned, and on a terminal of known width (Env.ErrWidth)
-// wrapped, every line after its first indented by two. confirm reads stdin
-// a byte at a time, so nothing after the answer's line is consumed. An
-// interrupt (ctx) while it waits ends it with ctx's error.
+// wrapped, every line after its first indented by two. Once it is drawn,
+// what was typed before it is discarded (Env.DiscardInput), so that only a
+// key pressed after the question was asked can answer it. confirm reads
+// stdin a byte at a time, so nothing after the answer's line is consumed.
+// An interrupt (ctx) while it waits ends it with ctx's error.
 func (a *app) confirm(ctx context.Context, what, question string, yes bool) (bool, error) {
 	if yes {
 		return true, nil
@@ -65,6 +67,11 @@ func (a *app) confirm(ctx context.Context, what, question string, yes bool) (boo
 	if _, err := io.WriteString(a.env.Stderr, questionText(question, a.env.ErrWidth)); err != nil {
 		return false, err
 	}
+	// What was typed or pasted before the question was drawn is no answer
+	// to it: the rest of a burst that chose the task in the picker, or
+	// keys pressed while gray was waiting for the server. Discarding it is
+	// best effort; an answer still has to be a y or yes.
+	_ = a.env.DiscardInput()
 	type answer struct {
 		line     string
 		complete bool

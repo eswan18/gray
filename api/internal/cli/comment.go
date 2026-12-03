@@ -40,7 +40,7 @@ begin with - included. With one, it is the comment, and the task is
 picked. Quote text that holds characters your shell treats specially, and
 put -- before a comment that begins with -.
 
-gray comment list shows a task's comments, oldest first.`,
+gray comment list shows a task's comments, oldest first.` + pickerHelp(pickComment),
 		Example: "  gray comment a3f9 Need the oat kind\n  gray comment a3f9 \"Two cartons, not one\"\n  gray comment list a3f9",
 		Args: func(_ *cobra.Command, args []string) error {
 			switch {
@@ -103,7 +103,7 @@ func (a *app) comment(ctx context.Context, args []string) error {
 		return err
 	}
 	a.fields = commentFieldNames
-	t, err := a.oneTask(ctx, c, refs, pickDefault)
+	t, err := a.oneTask(ctx, c, refs, pickComment)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func newCommentListCmd(a *app) *cobra.Command {
 		Short: "Show a task's comments",
 		Long: `Show a task's comments, oldest first: who wrote each ("you" for yours, the
 first 8 digits of the author's id for anyone else's), when, in your
-account's time zone, and the text.`,
+account's time zone, and the text.` + pickerHelp(pickComments),
 		Example: "  gray comment list a3f9\n  gray comment list a3f9 --json",
 		Args:    refsOnly("comment list", 1),
 		RunE:    func(cmd *cobra.Command, args []string) error { return a.commentList(cmd.Context(), args) },
@@ -138,7 +138,7 @@ func (a *app) commentList(ctx context.Context, refs []string) error {
 		return err
 	}
 	a.fields = refFieldNames
-	t, err := a.oneTask(ctx, c, refs, pickDefault)
+	t, err := a.oneTask(ctx, c, refs, pickComments)
 	if err != nil {
 		return err
 	}

@@ -32,13 +32,16 @@ import (
 // set may do anything; any other file of internal/cli or cmd/gray may not
 // name an operating system at all. A portable x.go beside a set is no member.
 var osFileSets = []string{
-	"prefs/timezone", // the machine's time zone (Task 1)
-	"prefs/lock",     // config.toml's lock
-	"store/perm",     // the token file's permissions (Task 3)
-	"store/keychain", // the keychain, should go-keyring need replacing on macOS (Task 3)
-	"signin/lock",    // the cross-process lock (Task 4)
-	"signin/browser", // opening the browser (Task 4)
-	"signin/page",    // where the start page is written, and that only its owner can read it (Task 5 review)
+	"prefs/timezone",        // the machine's time zone (Task 1)
+	"prefs/lock",            // config.toml's lock
+	"store/perm",            // the token file's permissions (Task 3)
+	"store/keychain",        // the keychain, should go-keyring need replacing on macOS (Task 3)
+	"signin/lock",           // the cross-process lock (Task 4)
+	"signin/browser",        // opening the browser (Task 4)
+	"signin/page",           // where the start page is written, and that only its owner can read it (Task 5 review)
+	"picker/terminal",       // the picker's raw mode and its reads of the keys, each waiting a moment at most (Task 11)
+	"picker/discard",        // dropping what was typed on the terminal and not read (Task 11)
+	"picker/pickertest/pty", // tests only: opening a pseudo-terminal (Task 11)
 }
 
 // targetOSes are the operating systems gray is built or compiled for.

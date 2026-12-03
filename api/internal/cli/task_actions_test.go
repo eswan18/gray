@@ -275,7 +275,6 @@ func TestDone(t *testing.T) {
 				complete(waterID, changed)),
 			calls: []string{getCall("a3f9"), getCall("7c21"), postMilk, postWater}, code: ExitFailure},
 		{name: "no reference", args: []string{"done"}, code: ExitUsage, stderr: "no task given"},
-		{name: "no reference on a terminal", args: []string{"done"}, env: terminals, code: ExitUsage},
 		{name: "a hostile title", args: []string{"done", "a3f9", "7c21"},
 			before: all(taskReply("a3f9", buyMilk()), taskReply("7c21", waterPlants(func(t *wire.Task) {
 				t.Title = "Water \x1b[31mplants\nerror: forged"

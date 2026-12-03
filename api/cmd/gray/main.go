@@ -32,6 +32,9 @@ func main() {
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, stopSignals...)
 	go watchSignals(sigs, cancel, func() {
+		// A picker that is open would otherwise leave the terminal in raw
+		// mode: put it back first.
+		cli.RestoreTerminal()
 		fmt.Fprintln(os.Stderr, msgStopNow)
 		os.Exit(cli.ExitFailure)
 	})

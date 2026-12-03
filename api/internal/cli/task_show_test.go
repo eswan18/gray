@@ -84,8 +84,6 @@ func TestShow(t *testing.T) {
 		{name: "malformed", args: []string{"show", "xyz"}, code: ExitUsage},
 		{name: "malformed and hostile", args: []string{"show", "a3f9\x1b[31m"}, code: ExitUsage},
 		{name: "no reference", args: []string{"show"}, code: ExitUsage},
-		{name: "no reference on a terminal", args: []string{"show"},
-			env: func(e *Env) { e.StdinTerminal, e.StderrTerminal = true, true }, code: ExitUsage},
 		{name: "two references", args: []string{"show", "a3f9", "7c21"}, code: ExitUsage},
 		{name: "server error", args: []string{"show", "a3f9"},
 			before: answer("a3f9", withRequestID(fakeapi.Err(http.StatusInternalServerError, "DATABASE_ERROR", "Database error", nil))),

@@ -273,7 +273,7 @@ gray done sends the due date it saw, so that the same occurrence is never
 completed twice, even when a request is retried. Every reference is
 resolved before anything is completed: if any does not name one task,
 nothing is done. Then each is completed in turn; one that fails does not
-stop the others, and the exit status is then 1.`,
+stop the others, and the exit status is then 1.` + pickerHelp(pickDone),
 		Example: "  gray done a3f9\n  gray done a3f9 7c21\n  gray done a3f9 --json",
 		Args:    refsOnly("done", 0),
 		RunE:    func(cmd *cobra.Command, args []string) error { return a.done(cmd.Context(), args) },
@@ -290,7 +290,7 @@ func (a *app) done(ctx context.Context, refs []string) error {
 		return err
 	}
 	a.fields = refFieldNames
-	tasks, err := a.tasksFor(ctx, c, refs, pickDefault)
+	tasks, err := a.tasksFor(ctx, c, refs, pickDone)
 	if err != nil {
 		return err
 	}
@@ -323,7 +323,7 @@ func newSkipCmd(a *app) *cobra.Command {
 		Short: "Skip a repeating task's current date",
 		Long: `Skip the current date of a repeating task: it moves to its next date on its
 schedule, which gray skip prints, without being completed. Only a repeating
-task can be skipped, and a skip cannot be undone with gray reopen.`,
+task can be skipped, and a skip cannot be undone with gray reopen.` + pickerHelp(pickSkip),
 		Example: "  gray skip 7c21",
 		Args:    refsOnly("skip", 1),
 		RunE:    func(cmd *cobra.Command, args []string) error { return a.skip(cmd.Context(), args) },
@@ -340,7 +340,7 @@ func (a *app) skip(ctx context.Context, refs []string) error {
 		return err
 	}
 	a.fields = refFieldNames
-	t, err := a.oneTask(ctx, c, refs, pickDefault)
+	t, err := a.oneTask(ctx, c, refs, pickSkip)
 	if err != nil {
 		return err
 	}
@@ -365,7 +365,7 @@ prints.
 
 The server refuses when there is nothing to undo, and when the task was
 edited or moved after it was completed, since the edit may have changed
-what reopening would restore.`,
+what reopening would restore.` + pickerHelp(pickReopen),
 		Example: "  gray reopen a3f9",
 		Args:    refsOnly("reopen", 1),
 		RunE:    func(cmd *cobra.Command, args []string) error { return a.reopen(cmd.Context(), args) },
@@ -411,7 +411,7 @@ func newMoveCmd(a *app) *cobra.Command {
 id. Labels belong to a project, so the move takes the task's labels off
 it: gray move names them, and moving the task back does not restore them.
 Its comments and history move with it. Moving a task to the project it is
-already in does nothing.`,
+already in does nothing.` + pickerHelp(pickMove),
 		Example: "  gray move a3f9 --project Work\n  gray move a3f9 -P 'Home Office'",
 		Args:    refsOnly("move", 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -440,7 +440,7 @@ func (a *app) move(ctx context.Context, refs []string, project string) error {
 		return err
 	}
 	a.fields = moveFieldNames
-	t, err := a.oneTask(ctx, c, refs, pickDefault)
+	t, err := a.oneTask(ctx, c, refs, pickMove)
 	if err != nil {
 		return err
 	}
@@ -536,7 +536,7 @@ on, gray rm deletes nothing unless --yes is given.
 
 Every reference is resolved before anything is deleted: if any does not
 name one task, nothing is. A deleted task cannot be brought back from the
-command line.`,
+command line.` + pickerHelp(pickRm),
 		Example: "  gray rm a3f9\n  gray rm a3f9 7c21\n  gray rm --yes a3f9",
 		Args:    refsOnly("rm", 0),
 		RunE:    func(cmd *cobra.Command, args []string) error { return a.rm(cmd.Context(), args, yes) },
@@ -556,7 +556,7 @@ func (a *app) rm(ctx context.Context, refs []string, yes bool) error {
 		return err
 	}
 	a.fields = refFieldNames
-	tasks, err := a.tasksFor(ctx, c, refs, pickDefault)
+	tasks, err := a.tasksFor(ctx, c, refs, pickRm)
 	if err != nil {
 		return err
 	}

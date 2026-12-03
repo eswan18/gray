@@ -24,6 +24,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/picker"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/internal/cli/signin"
@@ -87,7 +88,20 @@ type Env struct {
 	// waits for the stored sign-in and the server, in all; 0 is 2 s. Tests
 	// give a shorter one.
 	CompletionWait time.Duration
-	// Task 11 adds MakeRaw.
+	// ErrHeight is stderr's rows when it is a terminal, else 0: the picker
+	// shows no more tasks than fit.
+	ErrHeight int
+	// MakeRaw puts the terminal on stdin into raw mode for the picker, and
+	// returns its keys and how to restore it (picker.MakeRaw): the keys are
+	// read in chunks, each read waiting a moment at most, and restore also
+	// discards what was typed and not read. It is called only when stdin and
+	// stderr are both terminals. Tests give a fake terminal.
+	MakeRaw func() (keys io.Reader, restore func() error, err error)
+	// DiscardInput drops what was typed on stdin, a terminal, and not yet
+	// read (picker.Discard): a delete's question discards what was typed
+	// before it was asked, so that nothing typed or pasted ahead answers it.
+	// nil discards nothing.
+	DiscardInput func() error
 }
 
 // SystemEnv returns the Env of the running process: its standard streams and
@@ -128,6 +142,8 @@ func SystemEnv(version string) (Env, error) {
 		OpenBrowser:    signin.OpenBrowser,
 		Listen:         net.Listen,
 		After:          time.After,
+		MakeRaw:        func() (io.Reader, func() error, error) { return picker.MakeRaw(os.Stdin) },
+		DiscardInput:   func() error { return picker.Discard(os.Stdin) },
 	}
 	if env.StdoutTerminal {
 		if width, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil {
@@ -135,8 +151,8 @@ func SystemEnv(version string) (Env, error) {
 		}
 	}
 	if env.StderrTerminal {
-		if width, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil {
-			env.ErrWidth = width
+		if width, height, err := term.GetSize(int(os.Stderr.Fd())); err == nil {
+			env.ErrWidth, env.ErrHeight = width, height
 		}
 	}
 	return env, nil
@@ -260,8 +276,19 @@ func (e Env) withDefaults() Env {
 	if e.Listen == nil {
 		e.Listen = func(string, string) (net.Listener, error) { return nil, errors.New("no listener is configured") }
 	}
+	if e.MakeRaw == nil {
+		e.MakeRaw = func() (io.Reader, func() error, error) { return nil, nil, errors.New("no terminal is configured") }
+	}
+	if e.DiscardInput == nil {
+		e.DiscardInput = func() error { return nil }
+	}
 	return e
 }
+
+// RestoreTerminal puts back the terminal of a picker that is open, if any,
+// for a process about to exit without letting the command finish: gray's
+// main, at a second stop signal. Otherwise the picker restores it itself.
+func RestoreTerminal() { picker.Abandon() }
 
 // unsetLocker is the lock of an Env given none: it refuses, so that nothing
 // that needs the lock (a refresh, login's and logout's writes) runs without
