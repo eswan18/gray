@@ -1,0 +1,2 @@
+error: --priority "5" is not a priority: give 1 (highest), 2, 3 or 4
+Run 'gray add --help' for usage.

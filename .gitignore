@@ -3,6 +3,7 @@
 
 # Build output.
 dist/
+/bin/
 
 # Editors and OS.
 .idea/

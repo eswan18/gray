@@ -1,0 +1,2 @@
+error: the project's name holds a line or paragraph separator (U+2028), which gray would not show as it is: give a name without it
+Run 'gray project add --help' for usage.

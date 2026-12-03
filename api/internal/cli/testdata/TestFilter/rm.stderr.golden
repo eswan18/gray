@@ -1,0 +1,1 @@
+Delete filter "weekly" (due_date < CURRENT_DATE + 7)? [y/N] 

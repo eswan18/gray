@@ -1,0 +1,59 @@
+--- drawn
+|Complete which task?
+|› a3f9  Buy milk         tomorrow 09:30
+|  7c21  Water pla…      Sat
+|  e80b  File taxe…  p1  Nov 28!
+|  0d4c  牛乳を買…       2027-04-15
+|  b4e0  evil �[3…
+|  5 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a3f9  Buy milk         tomorrow 09:30
+|› 7c21  Water pla…      Sat
+|  e80b  File taxe…  p1  Nov 28!
+|  0d4c  牛乳を買…       2027-04-15
+|  b4e0  evil �[3…
+|  5 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a3f9  Buy milk         tomorrow 09:30
+|  7c21  Water pla…      Sat
+|› e80b  File taxe…  p1  Nov 28!
+|  0d4c  牛乳を買…       2027-04-15
+|  b4e0  evil �[3…
+|  5 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a3f9  Buy milk         tomorrow 09:30
+|  7c21  Water pla…      Sat
+|  e80b  File taxe…  p1  Nov 28!
+|› 0d4c  牛乳を買…       2027-04-15
+|  b4e0  evil �[3…
+|  5 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a3f9  Buy milk         tomorrow 09:30
+|  7c21  Water pla…      Sat
+|  e80b  File taxe…  p1  Nov 28!
+|  0d4c  牛乳を買…       2027-04-15
+|› b4e0  evil �[3…
+|  5 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "e"
+|Complete which task? e
+|› 7c21  Water pla…      Sat
+|  e80b  File taxe…  p1  Nov 28!
+|  b4e0  evil �[3…
+|  3 tasks (of 5) · Enter picks · Es…
+(cursor shown at row 0, column 22)
+--- after "v"
+|Complete which task? ev
+|› b4e0  evil �[3…
+|  1 task (of 5) · Enter picks · Esc…
+(cursor shown at row 0, column 23)
+--- after the picker
+(cursor shown at row 0, column 0)

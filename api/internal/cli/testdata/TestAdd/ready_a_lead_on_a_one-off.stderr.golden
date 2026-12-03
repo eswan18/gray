@@ -1,0 +1,2 @@
+error: --ready "2d" is a lead, which only a repeating task has; a one-off task's --ready is a date
+Run 'gray add --help' for usage.

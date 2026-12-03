@@ -1,0 +1,2 @@
+error: give one of --where, --filter and --all, not more
+Run 'gray list --help' for usage.

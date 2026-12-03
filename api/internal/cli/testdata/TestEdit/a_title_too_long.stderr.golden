@@ -1,0 +1,2 @@
+error: the title has 501 characters; a task's title may have at most 500
+Run 'gray edit --help' for usage.

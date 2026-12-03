@@ -1,0 +1,2 @@
+error: filter save takes a name and one filter, quoted, as in: gray filter save weekly "due_date < CURRENT_DATE + 7"
+Run 'gray filter save --help' for usage.

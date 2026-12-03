@@ -1,0 +1,2 @@
+error: Invalid request
+  --rrule: FREQ must be DAILY, WEEKLY, MONTHLY or YEARLY

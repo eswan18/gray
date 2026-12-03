@@ -1,0 +1,2 @@
+error: the comment has 20001 characters; a comment may have at most 20,000
+Run 'gray comment --help' for usage.

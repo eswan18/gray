@@ -1,0 +1,46 @@
+List tasks. With no flags, the server's default list: the tasks that are
+ready and not completed, by due date.
+
+--where takes a filter, a SQL WHERE clause over your tasks, whose columns
+are id, title, description, project, labels, priority, due_date, due_time,
+is_overdue, is_ready, is_recurring, completed_at, created_at and
+updated_at. --filter takes a filter you saved (gray filter save), --all
+lists every task, and --project keeps one project's tasks. A filter is at
+most 2,000 bytes. Three things are easy to get wrong:
+
+  LIKE and ILIKE match patterns; regular expressions (~, ~*, SIMILAR TO) are not available.
+  Text compares in byte order, not your language's: "B" < "a"; use lower(title) to ignore case.
+  Dates are the account's: CURRENT_DATE is today in your Gray timezone.
+
+A list shows at most 200 tasks unless --limit asks for more, up to 1000,
+and says so on standard error when there may be more.
+
+Usage:
+  gray list [flags]
+
+Aliases:
+  list, ls
+
+Examples:
+  gray ls --where "priority = 1"
+  gray ls --where "due_date <= CURRENT_DATE + 7"
+  gray ls --where "title ILIKE '%milk%'"
+  gray ls --where "'errand' = ANY(labels) AND NOT is_overdue"
+  gray ls --where "lower(title) < 'm' AND completed_at IS NULL"
+  gray ls --all --sort created_at --desc --limit 20
+
+Flags:
+      --all               every task: --where true
+      --desc              sort in descending order
+      --filter NAME       a saved filter, by NAME or full id
+  -h, --help              help for list
+      --limit N           show at most N tasks, from 1 to 1000 (default 200)
+  -P, --project PROJECT   only the tasks of PROJECT, by name or full id
+      --sort KEY          sort by KEY: due_date, priority, title, created_at, updated_at or completed_at
+      --where CLAUSE      a filter, a SQL WHERE CLAUSE over your tasks (see above)
+
+Global Flags:
+      --color WHEN   WHEN to use colour: auto, always or never (default "auto")
+      --json         print the server's JSON, for scripts
+      --server URL   the server's URL (default https://app.graytasks.com)
+  -v, --verbose      log each request to standard error

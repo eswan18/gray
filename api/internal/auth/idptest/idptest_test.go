@@ -383,3 +383,175 @@ func TestRefreshTokensHaveIdentitysShape(t *testing.T) {
 	require.Equal(t, http.StatusOK, a.status)
 	assert.Regexp(t, `^[A-Za-z0-9_-]{43}=$`, a.body["refresh_token"])
 }
+
+// The command-line client's sign-in, as a public client: a loopback
+// redirect URI on any port, S256 PKCE, and no secret.
+const publicClient = "gray-cli"
+
+func publicAuthorize(t *testing.T, idp *idptest.IDP, challenge, redirectURI string) *http.Response {
+	t.Helper()
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {publicClient},
+		"redirect_uri":          {redirectURI},
+		"scope":                 {"gray:read gray:write"},
+		"state":                 {"state-2"},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"resource":              {idp.Resource},
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Get(idp.URL() + "/oauth/authorize?" + q.Encode())
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	return resp
+}
+
+func publicCodeForm(code, verifier, redirectURI string) url.Values {
+	return url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"client_id":     {publicClient},
+		"code_verifier": {verifier},
+	}
+}
+
+func TestPublicClientSignIn(t *testing.T) {
+	idp := idptest.New(t)
+	idp.AddPublicClient(publicClient)
+	verifier := strings.Repeat("p", 43)
+	const redirectURI = "http://127.0.0.1:49152/callback"
+
+	resp := publicAuthorize(t, idp, idptest.PKCEChallenge(verifier), redirectURI)
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	back, err := url.Parse(resp.Header.Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:49152", back.Host)
+	assert.Equal(t, "/callback", back.Path)
+	assert.Equal(t, "state-2", back.Query().Get("state"))
+
+	a := postToken(t, idp, publicCodeForm(back.Query().Get("code"), verifier, redirectURI))
+	require.Equal(t, http.StatusOK, a.status)
+	assert.Equal(t, "Bearer", a.body["token_type"])
+	assert.Equal(t, "gray:read gray:write", a.body["scope"])
+	assert.NotEmpty(t, a.body["refresh_token"])
+	claims := payload(t, a.body["access_token"].(string))
+	assert.Equal(t, []any{idp.Resource}, claims["aud"])
+	assert.Equal(t, publicClient, claims["client_id"])
+	assert.Equal(t, 1, idp.CodeCalls())
+
+	// A loopback redirect on another port is the same registration; one on
+	// another host or path is not, and identity shows an error page rather
+	// than redirecting there.
+	resp = publicAuthorize(t, idp, idptest.PKCEChallenge(verifier), "http://127.0.0.1:50000/callback")
+	assert.Equal(t, http.StatusFound, resp.StatusCode)
+	for _, bad := range []string{
+		"http://localhost:49152/callback",
+		"http://127.0.0.1:49152/other",
+		"https://127.0.0.1:49152/callback",
+		"http://127.0.0.1/callback?x=1",
+		"http://evil.test:49152/callback",
+	} {
+		resp = publicAuthorize(t, idp, idptest.PKCEChallenge(verifier), bad)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, bad)
+	}
+}
+
+func TestPublicClientMustNotSendASecret(t *testing.T) {
+	idp := idptest.New(t)
+	idp.AddPublicClient(publicClient)
+	verifier := strings.Repeat("p", 43)
+	const redirectURI = "http://127.0.0.1:49152/callback"
+
+	code := func() string {
+		resp := publicAuthorize(t, idp, idptest.PKCEChallenge(verifier), redirectURI)
+		require.Equal(t, http.StatusFound, resp.StatusCode)
+		back, err := url.Parse(resp.Header.Get("Location"))
+		require.NoError(t, err)
+		return back.Query().Get("code")
+	}
+
+	// A client_secret field, even an empty one.
+	for _, secret := range []string{"anything", ""} {
+		form := publicCodeForm(code(), verifier, redirectURI)
+		form["client_secret"] = []string{secret}
+		a := postToken(t, idp, form)
+		assert.Equal(t, http.StatusUnauthorized, a.status, "secret %q", secret)
+		assert.Equal(t, "invalid_client", a.body["error"])
+	}
+
+	// Basic authentication.
+	req, err := http.NewRequest(http.MethodPost, idp.URL()+"/oauth/token",
+		strings.NewReader(publicCodeForm(code(), verifier, redirectURI).Encode()))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(publicClient, "")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	// Refused, the code was not spent: the same code still works without
+	// a secret.
+	c := code()
+	form := publicCodeForm(c, verifier, redirectURI)
+	form.Set("client_secret", "x")
+	assert.Equal(t, http.StatusUnauthorized, postToken(t, idp, form).status)
+	assert.Equal(t, http.StatusOK, postToken(t, idp, publicCodeForm(c, verifier, redirectURI)).status)
+
+	// An unknown client is refused whatever it sends.
+	form = publicCodeForm(code(), verifier, redirectURI)
+	form.Set("client_id", "not-registered")
+	assert.Equal(t, http.StatusUnauthorized, postToken(t, idp, form).status)
+}
+
+func TestPublicClientRefreshIsSingleUse(t *testing.T) {
+	idp := idptest.New(t)
+	idp.AddPublicClient(publicClient)
+	g := idp.Grant(idptest.GrantOptions{ClientID: publicClient, Resource: idp.Resource, Scope: "gray:read gray:write"})
+	form := func(refresh string) url.Values {
+		return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {publicClient}}
+	}
+
+	a := postToken(t, idp, form(g.Refresh))
+	require.Equal(t, http.StatusOK, a.status)
+	next, _ := a.body["refresh_token"].(string)
+	require.NotEmpty(t, next)
+	assert.Equal(t, "gray:read gray:write", a.body["scope"])
+	assert.False(t, idp.Revoked(next))
+
+	b := postToken(t, idp, form(g.Refresh))
+	assert.Equal(t, http.StatusBadRequest, b.status)
+	assert.Equal(t, "invalid_grant", b.body["error"])
+	assert.True(t, idp.Revoked(next), "reuse revokes the whole sign-in")
+	assert.True(t, idp.Revoked(g.Refresh))
+	assert.Equal(t, http.StatusBadRequest, postToken(t, idp, form(next)).status)
+
+	// With a secret it is refused before anything is spent.
+	g = idp.Grant(idptest.GrantOptions{ClientID: publicClient, Resource: idp.Resource, Scope: "gray:read gray:write"})
+	withSecret := form(g.Refresh)
+	withSecret.Set("client_secret", "x")
+	assert.Equal(t, http.StatusUnauthorized, postToken(t, idp, withSecret).status)
+	assert.Equal(t, http.StatusOK, postToken(t, idp, form(g.Refresh)).status)
+}
+
+func TestAuthorizationResponseIss(t *testing.T) {
+	for _, withIss := range []bool{false, true} {
+		idp := idptest.New(t)
+		idp.AddPublicClient(publicClient)
+		idp.AuthorizationResponseIss = withIss
+		resp := publicAuthorize(t, idp, idptest.PKCEChallenge(strings.Repeat("p", 43)), "http://127.0.0.1:49152/callback")
+		require.Equal(t, http.StatusFound, resp.StatusCode)
+		back, err := url.Parse(resp.Header.Get("Location"))
+		require.NoError(t, err)
+		if withIss {
+			assert.Equal(t, []string{idp.Issuer}, back.Query()["iss"])
+		} else {
+			assert.NotContains(t, back.Query(), "iss")
+		}
+		// The confidential client's redirects follow the same rule.
+		code := authorize(t, idp, idptest.PKCEChallenge(strings.Repeat("v", 64)), nil)
+		assert.NotEmpty(t, code)
+	}
+}

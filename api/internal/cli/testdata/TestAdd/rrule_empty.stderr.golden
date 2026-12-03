@@ -1,0 +1,2 @@
+error: --rrule needs a rule, such as FREQ=WEEKLY;BYDAY=MO
+Run 'gray add --help' for usage.

@@ -1,0 +1,2 @@
+error: username is your account's name at the identity service, which gray cannot change; gray whoami shows it
+Run 'gray settings set --help' for usage.

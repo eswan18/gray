@@ -1,0 +1,2 @@
+error: --ready "soon" is not a date gray understands. Use one of: today, tomorrow, yesterday, a weekday (mon … sun), +3d, +2w, +1m, +1y, 2026-12-05, 12-05, none.
+Run 'gray add --help' for usage.

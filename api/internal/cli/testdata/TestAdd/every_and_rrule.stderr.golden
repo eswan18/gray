@@ -1,0 +1,2 @@
+error: give --every or --rrule, not both: --every is a preset that makes a rule, --rrule is the rule itself
+Run 'gray add --help' for usage.

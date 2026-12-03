@@ -1,0 +1,74 @@
+--- drawn
+|Complete which task?
+|› a000  Task number 1
+|  a001  Task number 2
+|  a002  Task number 3
+|  a003  Task number 4
+|  1–4 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a000  Task number 1
+|› a001  Task number 2
+|  a002  Task number 3
+|  a003  Task number 4
+|  1–4 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a000  Task number 1
+|  a001  Task number 2
+|› a002  Task number 3
+|  a003  Task number 4
+|  1–4 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a000  Task number 1
+|  a001  Task number 2
+|  a002  Task number 3
+|› a003  Task number 4
+|  1–4 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a001  Task number 2
+|  a002  Task number 3
+|  a003  Task number 4
+|› a004  Task number 5
+|  2–5 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a002  Task number 3
+|  a003  Task number 4
+|  a004  Task number 5
+|› a005  Task number 6
+|  3–6 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "\x1b[6~"
+|Complete which task?
+|  a006  Task number 7
+|  a007  Task number 8
+|  a008  Task number 9
+|› a009  Task number 10
+|  7–10 of 14 · Enter picks · Esc or q cancels · ↑↓ …
+(cursor shown at row 0, column 21)
+--- after "\x1b[H"
+|Complete which task?
+|› a000  Task number 1
+|  a001  Task number 2
+|  a002  Task number 3
+|  a003  Task number 4
+|  1–4 of 14 · Enter picks · Esc or q cancels · ↑↓ o…
+(cursor shown at row 0, column 21)
+--- after "1"
+|Complete which task? 1
+|› a000  Task number 1
+|  a009  Task number 10
+|  a00a  Task number 11
+|  a00b  Task number 12
+|  1–4 of 6 (of 14) · Enter picks · Esc cancels · ↑↓…
+(cursor shown at row 0, column 22)
+--- after the picker
+(cursor shown at row 0, column 0)

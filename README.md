@@ -9,9 +9,10 @@ of your tasks, instead of learning a bespoke query language.
 So far this repository holds the database layer (the Postgres schema, its
 roles and row-level security policies, a migration runner, a schema safety
 check, and the tests that prove one user cannot reach another's data), the
-server, with its JSON API, and what deploys it: the image, its Cloud Build
-configurations and the Kubernetes manifests (see "Deploying"). The CLI and
-web app are not built yet.
+server, with its JSON API, what deploys it: the image, its Cloud Build
+configurations and the Kubernetes manifests (see "Deploying"), and `gray`,
+the command-line client (see "The command-line client"). The web app is not
+built yet.
 
 ## Layout
 
@@ -20,6 +21,19 @@ web app are not built yet.
     runs the API, and `migrate` applies the migrations.
   - `cmd/gentypes/` writes the web app's TypeScript types from the Go wire
     types (see "Generated TypeScript types").
+  - `cmd/gray/` is the command-line client, a second binary in the same
+    module, built from `internal/cli/` and the packages under it: `prefs`
+    (local preferences and where each server's state lives), `client` (the
+    API, its errors and its retries), `store` (tokens, in the keychain or a
+    private file), `signin` (signing in, and renewing a sign-in under a
+    lock), `dates` (date shortcuts and repeat presets), `render` and
+    `termtext` (what gray prints, and the one function that cleans text for
+    a terminal) and `picker` (the interactive task picker). `fakeapi`,
+    `store/storetest`, `signin/signintest`, `picker/pickertest` and
+    `internal/golden` exist only for tests. gray links nothing of the
+    server's but `wire`, and builds with cgo off.
+  - `internal/clitest/` runs gray against the real server, a test database
+    and a stub identity service, in-process.
   - `internal/api/` is the HTTP API: the route table, what each route is
     behind, and one thin handler per operation. `internal/ops/` holds the
     operations, `internal/store/` their SQL, `internal/auth/` sign-in,
@@ -60,8 +74,9 @@ web app are not built yet.
 - `k8s/` holds the Kubernetes manifests: `base/` (what every environment
   and every preview shares), the `staging/` and `prod/` overlays, and
   `argocd/` (the Applications and staging's Image Updater, applied by hand).
-- `Makefile` has the targets `types`, `types-check`, `image` and
-  `smoke-image`.
+- `Makefile` has the targets `types`, `types-check`, `image`,
+  `smoke-image`, and, for the command-line client, `cli`, `cli-all`,
+  `cli-check` and `cli-test`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
   documents and implementation plans. The server's is
   `docs/superpowers/specs/2026-11-30-server-design.md`.
@@ -107,6 +122,13 @@ superuser would hide ownership and grant mistakes.
 - The fuzzer writes any input that fails to
   `api/internal/filter/testdata/fuzz/FuzzParse/`; commit it, once fixed, as a
   seed.
+- The command-line client's own tests need neither Docker nor a C compiler:
+  from the repository root, `make cli-test` runs them with cgo off, and
+  `make cli-check` vets the client for every platform. Its end-to-end tests,
+  against the real server, are `internal/clitest`, which needs both. The
+  bash completion test needs bash and the `bash-completion` package, and
+  skips without them unless `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the
+  `CLI` job, which installs the package.
 
 ## Running the server
 
@@ -254,6 +276,356 @@ section 7 of the server design.
   supported; use `LIKE` or `ILIKE`. A filter that runs out of its time is
   a `VALIDATION_ERROR` saying it took too long.
 
+## The command-line client
+
+`gray` is Gray Tasks from a terminal: it signs in through your browser,
+stays signed in, and adds, lists, edits and completes tasks; it manages
+projects, labels, saved filters and your account's settings. It runs on
+macOS and Linux. Every rule about tasks lives in the server; gray turns your
+arguments into requests and the answers into text, or, with `--json`, the
+server's own JSON.
+
+### Building it
+
+There is no packaged release yet (issue #16): build it from source with Go,
+the version in `api/go.mod`. No C compiler is needed.
+
+```sh
+make cli                   # bin/gray, for this machine
+make cli-all               # bin/gray-<os>-<arch> for darwin/arm64, darwin/amd64, linux/amd64, linux/arm64
+```
+
+or `cd api && CGO_ENABLED=0 go build ./cmd/gray`. Put `bin/gray` on your
+`PATH`. `gray version` says which commit it was built from.
+
+### The server
+
+gray talks to `https://app.graytasks.com` unless `--server URL`,
+`GRAY_SERVER` or `gray config set server URL` names another, in that order
+of precedence. A server's address must be `https`, or `http` on a loopback
+address (`localhost`, `127.0.0.0/8`, `::1`) for development. A server you
+name is trusted with your sign-in, so name only one you trust. A server
+signs gray in only when it has `CLI_CLIENT_ID` and `API_RESOURCE_URL` set:
+registering the CLI's public client at the identity service, with the
+redirect `http://127.0.0.1/callback`, the scopes `gray:read gray:write` and
+the API's resource, is a step of `docs/deploy-runbook.md`.
+
+### Signing in and out
+
+`gray login` opens your browser at the identity service's sign-in page and
+waits, for at most 3 minutes, for the browser to come back to gray on
+`127.0.0.1`. The browser is handed a page in a private directory of yours
+that sends it to a one-time address of gray's, so that the sign-in address
+never appears in another program's arguments, where another user of the
+machine could read it. gray serves that address once: if anything else asks
+for it, before or after your browser, the sign-in is cancelled for safety,
+nothing is kept, and the browser says so; run `gray login` again. Before
+storing anything, gray asks the server who signed in, and prints it last:
+`Signed in to https://app.graytasks.com as ethan.` It says so when that is
+a different account from the one last signed in on this machine.
+
+- `gray login --no-browser` prints the identity service's address instead,
+  to open in any browser, on any machine. After you sign in, that browser
+  ends at a `127.0.0.1` address that does not load: copy it from the
+  address bar and paste it back into gray.
+- A browser confined by snap or flatpak (Ubuntu's Firefox, for one) may not
+  be able to read the page gray hands it, and shows a "file not found" tab.
+  Open the address gray prints instead, or use `--no-browser`.
+- Over SSH, or anywhere without a graphical display, use `--no-browser`.
+- `gray login` needs a terminal: without one it refuses (exit status 2).
+
+**Where the sign-in is kept.** In the keychain: the macOS Keychain (through
+`/usr/bin/security`, given the secret on its standard input, never in its
+arguments) or, on Linux, the Secret Service (GNOME Keyring, KWallet), as
+service `gray` and account the server's address. Where there is no
+keychain, it is kept in a file, `servers/<a hash of the server's
+address>/tokens.json` under gray's configuration directory, readable only
+by you (mode 0600 in a 0700 directory), and gray says so the first time.
+gray refuses a token file anyone else can read, and one in a directory
+others can write. `GRAY_TOKEN_STORE` chooses for you:
+
+| `GRAY_TOKEN_STORE` | Where the sign-in is kept |
+|---|---|
+| unset | the keychain where there is one, else the file |
+| `file` | the file, never the keychain: for example over SSH, where the keychain cannot be unlocked |
+| `keychain` | the keychain; where there is none, an error before the browser opens |
+
+On macOS gray cannot tell before you sign in whether the keychain is locked
+where macOS cannot ask for its password (over SSH): storing then fails after
+the browser. Set `GRAY_TOKEN_STORE=file`, or run `security
+unlock-keychain` first.
+
+**Staying signed in.** gray renews the sign-in by itself when it has less
+than a minute left, at most once per command, and two gray commands never
+renew it at once: they take turns under a lock, waiting at most 30 seconds.
+If the identity service says the sign-in has ended (it lasts at most 30
+days unused, or 90 in all), gray removes this machine's copy and says
+`your sign-in has ended; run "gray login"`. Any other failure to renew keeps
+it, and the next command tries again.
+
+`gray logout` removes this machine's sign-in, every copy, keychain and file,
+and sends nothing to the server or the identity service: the session there
+ends when its refresh token expires. gray also remembers, in
+`servers/<hash>/account` beside it, which account last signed in (its id at
+the server and its name, no secret), so that the next `gray login` can say
+when a different account signs in. `gray logout --forget` removes that too.
+`gray whoami` shows the server, the account and its time zone.
+
+### Everyday use
+
+```sh
+gray add Buy milk --due tomorrow
+gray add "Pay rent" --due 2027-01-01 --every month -P Home
+gray add Water plants --due sat --every week --ready 1d -l home
+gray ls
+gray ls --where "priority = 1"
+gray show a3f9
+gray edit a3f9 --due fri -p 2
+gray done a3f9
+gray reopen a3f9
+gray comment a3f9 Need the oat kind
+gray comment list a3f9
+gray move a3f9 --project Home
+gray rm a3f9
+```
+
+Every command has `--help`, with examples. The commands:
+
+| Command | What it does |
+|---|---|
+| `gray add TITLE...` | Adds a task; prints its short id and how to undo it |
+| `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date; `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
+| `gray show [REF]` | Shows one task in full |
+| `gray edit [REF]` | Changes a task: `-t`/`--title`, the dates, the repeat, `-p`, `-n`, `-P` (moves it), `--label`, `--add-label`, `--rm-label` |
+| `gray done [REF...]` | Completes tasks; a repeating one moves to its next date |
+| `gray skip [REF]` | Moves a repeating task to its next date without completing it |
+| `gray reopen [REF]` | Undoes a task's most recent completion |
+| `gray move [REF] --project PROJECT` | Moves a task to another project, taking its labels off |
+| `gray rm [REF...]` | Deletes tasks, after asking |
+| `gray comment [REF] TEXT...` | Comments on a task; `gray comment list [REF]` shows its comments |
+| `gray project list`, `gray project add NAME...`, `gray project rename PROJECT NAME...`, `gray project rm PROJECT` | Projects (`gray project ls` is `list`) |
+| `gray label list`, `gray label add NAME...`, `gray label rename LABEL NAME...`, `gray label rm LABEL` | Labels, which belong to a project (`gray label ls` is `list`); each takes `--project` |
+| `gray filter list`, `gray filter save NAME EXPR`, `gray filter show NAME`, `gray filter rm NAME` | Saved filters (`gray filter ls` is `list`) |
+| `gray settings`, `gray settings get [KEY]`, `gray settings set KEY VALUE` | Your account's settings, kept by the server: `timezone`, `display_name`, `new_task_repeat_mode`, `new_task_overdue_mode` |
+| `gray config`, `gray config get [KEY]`, `gray config set KEY VALUE` | This machine's preferences, in `config.toml`: `server`, `output`, `color` |
+| `gray login`, `gray logout`, `gray whoami` | Signing in and out (above) |
+| `gray completion bash`, `gray completion zsh`, `gray completion fish` | Shell completion scripts (below); `gray completion powershell` exists too, though gray does not run on Windows yet |
+| `gray version` | gray's version, commit and Go build |
+| `gray help [COMMAND]` | The same as `--help` |
+
+Names: a project, a label or a saved filter is named by its name, in any
+case, its runs of spaces counting as one, or by its full id. Two that
+differ only in case are two of that name: a command that changes anything
+then asks for the id; one that only reads takes the one spelled exactly as
+you typed it and says so. A label must already exist in the task's project:
+gray never creates one for you, and says how. New names may not hold
+invisible or control characters.
+
+### References and short ids
+
+Every task gray prints carries a short id, such as `a3f9`: the shortest
+prefix of its id, at least 4 hex digits, that no other task of yours shares,
+deleted ones included. A reference is any prefix of 4 to 32 hex digits, in
+any case, hyphens ignored, or the full id. A reference that matches no task
+is "not found"; one that names a deleted task says so; one that could mean
+two tasks is an error that lists them, and nothing is changed. Commands
+given several references (`gray done a3f9 7c21`) resolve them all first,
+and do nothing if any fails. Tasks are not named by their title (issue
+#17).
+
+### The picker
+
+A command that acts on one task (`show`, `edit`, `done`, `skip`,
+`reopen`, `move`, `rm`, `comment`, `comment list`), given no reference on a
+terminal, lists your tasks, as `gray ls` does, for you to pick one;
+`reopen` lists the tasks completed for good and the repeating ones, the
+most recently changed first. The arrow keys (or `j` and `k`, Ctrl-N and
+Ctrl-P) move, Page Up, Page Down, Home and End jump, Enter chooses, and
+Escape, `q` or Ctrl-C cancel (exit status 1, "Nothing picked."). Typing
+narrows the list to the tasks whose title holds what you type, in any case,
+or whose short id begins with it; what you type is text, never a pattern.
+`j`, `k` and `q` are keys until you begin typing; `/` begins the filter
+without them. Backspace widens it again. An empty list says so (exit status
+1). Without a terminal there is no picker: give a reference (exit status 2
+otherwise).
+
+Typed-ahead input, and input arriving within a moment of the list or the
+question, are ignored: what was typed before the list appeared (an Enter
+pressed twice, keys typed while it loaded) is discarded, and so are the
+keys of the first 150 ms after it appears, so that nothing can choose a
+task you have not seen. For `gray rm`, the question comes after the pick:
+gray waits the same moment, then discards what was typed since the pick,
+the rest of a paste included, and only then asks. The list holds the first
+page of tasks, 200 (20 for `reopen`); when it is full the picker says so
+under its keys, since typing narrows only what was listed: find a task
+beyond it with `gray ls --where` or `--project`, and pass its reference.
+What you type into the picker is at most 200 characters; more is ignored.
+The picker draws for the terminal's size when it opens; resizing the
+terminal while it is open can leave stray lines on the screen. If gray is
+killed (SIGKILL) while the picker is open, it cannot put the terminal
+back: run `stty sane`, or `reset`, if the terminal then behaves oddly. On
+SIGQUIT it puts the terminal back first, then stops with Go's stack dump,
+as SIGQUIT asks; a second Ctrl-C or SIGTERM stops it within a second,
+whatever it is waiting on.
+
+### Dates and repeats
+
+Dates are your account's: `today` is today in your Gray time zone (`gray
+settings get timezone`), whatever this machine's clock says.
+
+| `--due`, and `--ready` on a one-off task | Means |
+|---|---|
+| `today`, `tomorrow`, `yesterday` | As named |
+| `mon` … `sun`, or `monday` … `sunday` | The next such day, strictly after today |
+| `+3d`, `+2w`, `+1m`, `+1y` | That long after today; months and years keep the day of the month, held to the month's last day |
+| `2026-12-05` | That date |
+| `12-05` | The next 5 December that is not past |
+| `none` | No date (on `edit`, clears it) |
+
+`--at HH:MM` (or `H:MM`, 24-hour) is the time of day it is due. On a
+repeating task `--ready` is a lead, such as `2d` or `1w`, before each due
+date.
+
+| `--every` | Repeats |
+|---|---|
+| `day`, `week`, `month`, `year` | Every day, week, month or year |
+| `3d`, `2w`, `6m`, `1y` | Every 3 days, and so on, up to 1000 |
+| `weekday` | Monday to Friday |
+| `mon,wed,fri` | On those days |
+| `month-end` | On the last day of every month |
+| `none` | No more (on `edit`) |
+
+`--rrule` takes any iCalendar rule the server accepts, as it is, such as
+`FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1`. A repeating task needs a due date. As
+the iCalendar standard has it, a monthly repeat on the 29th, 30th or 31st
+skips the months that have no such day, and a yearly one on 29 February
+repeats only in leap years. `gray add` and `gray edit` make such a task and
+warn: `warning: this task repeats on the 31st, so it skips the months that
+have no 31st; --every month-end repeats on the last day of every month
+instead`. `gray show` describes a repeat as the server will apply it.
+
+### Filters
+
+`gray ls --where CLAUSE` takes a real SQL `WHERE` clause over your tasks, the
+view `api.tasks`, whose columns are `id`, `title`, `description`, `project`,
+`labels`, `priority`, `due_date`, `due_time`, `is_overdue`, `is_ready`,
+`is_recurring`, `completed_at`, `created_at` and `updated_at`. The server
+checks it, and runs it so that it can only ever see your own tasks; a
+refused clause is shown with a caret under where it went wrong.
+
+```sh
+gray ls --where "due_date <= CURRENT_DATE + 7"
+gray ls --where "title ILIKE '%milk%'"
+gray ls --where "'errand' = ANY(labels) AND NOT is_overdue"
+gray ls --all --sort created_at --desc --limit 20
+```
+
+Regular expressions (`~`, `~*`, `SIMILAR TO`) are not supported: use `LIKE`
+and `ILIKE`. Text compares by code point, not by your language's rules, so
+`'B' < 'a'`: compare `lower(title)` to ignore case. `CURRENT_DATE` is today
+in your Gray time zone. A clause is at most 2,000 bytes. `gray filter save
+weekly "due_date < CURRENT_DATE + 7"` saves one, which `gray ls --filter
+weekly` uses and `gray filter show weekly` prints; saving never replaces
+one of the same name.
+
+### Deleting
+
+`gray rm`, `gray project rm`, `gray label rm` and `gray filter rm` ask
+first, naming what they delete, and only `y` or `yes` deletes; anything
+else, or no answer, deletes nothing (exit status 1). Without a terminal to
+ask on they delete nothing unless given `-y`, `--yes` or `--force`, and
+never wait (exit status 2): they refuse before sending any request. Nothing deleted can be brought back from the
+command line. `gray project rm` deletes the project, and with it removes all
+of its tasks, open and completed, its labels and its comments from every
+view; your personal project cannot be deleted. Deleting a label takes it
+off every task that has it, and its question says so.
+
+### Output
+
+gray prints for a person: tasks one to a line, with relative dates, in
+colour on a terminal. `--json` prints the server's JSON for the result
+instead, values unchanged, for scripts (`GRAY_OUTPUT=json` or `gray config
+set output json` makes it the default). Colour is used on a terminal unless
+`NO_COLOR` is set or `TERM` is `dumb`. `never`, from `--color`,
+`GRAY_COLOR` or `gray config set color`, turns it off; `always` turns it
+on off a terminal too, but only `--color always`, on the command line,
+overrides `NO_COLOR` or a dumb `TERM`. Errors and notices
+go to standard error, so that standard output is only the result. Text from
+the server is cleaned before it reaches your terminal: no title can move
+the cursor, change colours or pass for a line of gray's.
+
+| Exit status | Means |
+|---|---|
+| `0` | Success |
+| `1` | Failure, a question answered no, nothing picked, or an interrupt |
+| `2` | A usage error: an unknown command or flag, a bad value, a malformed reference, no reference or no `--yes` where there is no terminal |
+
+**"The change may or may not have been made."** A request that changes
+something and gets no clear answer (the connection drops, or the server
+times out) may have been applied. gray never sends such a request twice when
+a second one could act again, and says what to check instead: `Check with:
+gray ls`. Look before you try again. `gray done` and `gray skip` send the
+date they saw, so a second try cannot complete the next occurrence as well.
+
+### Configuration
+
+`config.toml`, in gray's configuration directory, holds this machine's
+preferences: `server`, `output` and `color`. The directory is `gray` in
+`~/Library/Application Support` on macOS and in `$XDG_CONFIG_HOME` or
+`~/.config` on Linux, or `GRAY_CONFIG_DIR`. It also holds, under
+`servers/`, each server's sign-in record and lock. Precedence is the flag,
+then the environment, then the file, then the default.
+
+| Variable | What it does |
+|---|---|
+| `GRAY_SERVER` | The server, overriding `config.toml` (`--server` overrides it) |
+| `GRAY_OUTPUT` | `text` or `json` |
+| `GRAY_COLOR` | `auto`, `always` or `never` |
+| `GRAY_CONFIG_DIR` | gray's configuration directory, an absolute path |
+| `GRAY_TOKEN_STORE` | `file` or `keychain` (above) |
+| `NO_COLOR` | Any value turns colour off, unless `--color always` |
+| `TERM` | `dumb` turns colour off, as `NO_COLOR` does, unless `--color always` |
+| `TZ` | Read for this machine's time zone, which the server uses only when it first creates your account |
+
+gray refuses to run with a `GODEBUG` that makes Go print HTTP headers
+(`http2debug`), since your sign-in is among them. On Linux, opening the
+browser uses `xdg-open`, which follows your `PATH` and `$BROWSER`, and needs
+`DISPLAY` or `WAYLAND_DISPLAY`.
+
+### Shell completion
+
+Completion offers commands, flags, short ids of your tasks, and the names of
+your projects, labels and saved filters; a name that is not one plain word
+is offered by its id, described by its name. It asks the server only with a
+sign-in that needs no renewal, for at most 2 seconds, and offers nothing
+otherwise.
+
+- **zsh:** `gray completion zsh > "${fpath[1]}/_gray"`, then start a new
+  shell (or, for the current one, `source <(gray completion zsh)` after
+  `compinit`).
+- **bash:** needs the `bash-completion` package (on macOS, Homebrew's
+  `bash-completion@2` with bash 4 or later); then `gray completion bash >
+  ~/.local/share/bash-completion/completions/gray`, or `source <(gray
+  completion bash)` in `~/.bashrc`. macOS's own bash 3.2 has no
+  `bash-completion` and prints an error at each Tab: use zsh there.
+- **fish:** `gray completion fish > ~/.config/fish/completions/gray.fish`.
+
+### Known limits
+
+- No packaged install, and no Windows support yet: gray is built from
+  source for macOS and Linux (issues #16 and #18).
+- Tasks are named by reference, never by title (issue #17).
+- `gray comment list` shows "you", or the first 8 digits of another
+  author's id: the server gives no names yet.
+- Nothing deleted can be restored from the command line.
+- A create (`add`, `project add`, `label add`, `comment`, `filter save`)
+  whose answer was lost is not retried: check with the command gray names
+  before running it again.
+- `gray reopen`'s picker offers repeating tasks changed lately too, since
+  no route lists the tasks completed lately.
+- The bash completion script needs `bash-completion`; zsh and fish need
+  nothing more.
+
 ## Generated TypeScript types
 
 `api/wire/types.gen.ts` holds the TypeScript types of every request and
@@ -274,13 +646,23 @@ it is. Once the web app exists the file moves to `web/src/api/types.gen.ts`
 ## Continuous integration
 
 `.github/workflows/pr-checks.yml` runs on every pull request and every push
-to `main`, as four jobs:
+to `main`, as five jobs:
 
-- **`Go`:** `gofmt`, `go vet`, `make types-check`, the tests, the tests
-  again under the race detector, and 30 seconds of fuzzing the filter
-  parser, all with cgo and Docker. It installs a pinned `kustomize`,
-  checked against its SHA-256, so the manifest tests run here too and
-  cannot skip.
+- **`Go`:** `go mod download`, `gofmt`, `go vet`, `make types-check`, the
+  tests, the tests again under the race detector, and 30 seconds of fuzzing
+  the filter parser, all with cgo and Docker. It installs a pinned
+  `kustomize`, checked against its SHA-256, so the manifest tests run here
+  too and cannot skip. The command-line client's tests and its guards (no
+  cgo, no server package in the binary, code that differs by operating
+  system kept in its named files) run here, and so are required from the
+  start.
+- **`CLI`:** the command-line client with cgo off, through the `Makefile`:
+  `make cli-all` builds it for the four platforms, `make cli-check` vets it
+  for each and for Windows and compiles it for Windows, and `make cli-test`
+  runs its tests. Run the same targets before a pull request that changes
+  the CLI. The job installs the `bash-completion` package and sets
+  `GRAY_REQUIRE_BASH_COMPLETION=1`, so the bash completion test, which
+  skips elsewhere without the package, runs here or fails.
 - **`Go (musl)`:** the filter parser's and the filter's tests on Alpine,
   whose small default thread stacks are the parser's worst case.
 - **`Image`:** builds the image from the `Dockerfile`, with no registry
@@ -288,10 +670,10 @@ to `main`, as four jobs:
   nothing.
 - **`Secrets`:** a secret scan of the full git history.
 
-The `main` ruleset should require `Go` and `Secrets` by name. `Go (musl)`
-and `Image` are not required yet: add each to the ruleset once it has
+The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name.
+`Image` and `CLI` are not required yet: add each to the ruleset once it has
 reported on a pull request, since a rule that names a check that has never
-run waits for it forever. Keep all four names stable, for the same reason.
+run waits for it forever. Keep all five names stable, for the same reason.
 
 ## Deploying
 

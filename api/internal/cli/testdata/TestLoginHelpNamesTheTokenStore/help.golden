@@ -1,0 +1,41 @@
+Sign in to the server through your browser, and stay signed in on this
+machine.
+
+gray opens your browser at the identity service's sign-in page and waits
+up to 3 minutes for it to come back to gray, on 127.0.0.1. With
+--no-browser it prints the address to open instead, in any browser on any
+machine, and reads back the address the browser ends at, which you paste.
+It needs a terminal either way.
+
+The sign-in is stored in this machine's keychain where there is one, and
+otherwise in a file in gray's configuration directory that only you can
+read. GRAY_TOKEN_STORE chooses:
+
+  GRAY_TOKEN_STORE=file       the file, never the keychain (for example over
+                              SSH, where the keychain cannot be unlocked)
+  GRAY_TOKEN_STORE=keychain   the keychain; where there is none, an error
+
+gray login prints which it used, and the account it signed in as.
+
+On macOS gray cannot tell before you sign in whether the keychain is
+locked where macOS cannot ask for its password, as in a session over SSH:
+storing the sign-in then fails after the browser. In such a session, set
+GRAY_TOKEN_STORE=file, or unlock the keychain first with
+security unlock-keychain.
+
+Usage:
+  gray login [flags]
+
+Examples:
+  gray login
+  gray login --no-browser
+
+Flags:
+  -h, --help         help for login
+      --no-browser   print the address to open in a browser, and read back the address it ends at
+
+Global Flags:
+      --color WHEN   WHEN to use colour: auto, always or never (default "auto")
+      --json         print the server's JSON, for scripts
+      --server URL   the server's URL (default https://app.graytasks.com)
+  -v, --verbose      log each request to standard error

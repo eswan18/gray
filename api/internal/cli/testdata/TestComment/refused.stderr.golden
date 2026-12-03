@@ -1,0 +1,2 @@
+error: Invalid request
+  TEXT: body must not contain the NUL character

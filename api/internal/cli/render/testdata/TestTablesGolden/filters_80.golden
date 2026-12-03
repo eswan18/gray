@@ -1,0 +1,6 @@
+  weekly        due_date < CURRENT_DATE + 7
+  urgent        priority = 1
+  long          title ILIKE '%milk%' AND (due_date IS NULL OR due_date < CURRE…
+  multi-line    priority = 1 AND due_date < CURRENT_DATE
+  日本          title = '牛乳'
+  evil�]0;x�  true�[2J   forged  row

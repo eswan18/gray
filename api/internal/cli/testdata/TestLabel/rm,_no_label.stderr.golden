@@ -1,0 +1,2 @@
+error: label rm takes one label, by its name or id; quote a name with spaces
+Run 'gray label rm --help' for usage.

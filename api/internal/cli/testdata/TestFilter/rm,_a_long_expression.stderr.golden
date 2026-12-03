@@ -1,0 +1,1 @@
+Delete filter "weekly" (title ILIKE '%milk%' AND due_date < CURRENT_DATE + 7 AND pr…)? [y/N] 

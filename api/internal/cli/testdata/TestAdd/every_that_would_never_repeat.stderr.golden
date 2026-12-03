@@ -1,0 +1,2 @@
+error: --every "175y": a task due 2026-12-25 would next be due 2201-12-25, after 2200-12-31, the last date a task may have, so it would never repeat. Use one of: day, week, month, year, 3d, 2w, 6m, 1y, weekday, mon,wed,fri, month-end, none.
+Run 'gray add --help' for usage.

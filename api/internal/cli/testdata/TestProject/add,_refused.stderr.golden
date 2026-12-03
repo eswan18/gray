@@ -1,0 +1,2 @@
+error: Invalid request
+  NAME: name must be at most 100 characters

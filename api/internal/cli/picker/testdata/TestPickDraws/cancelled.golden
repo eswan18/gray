@@ -1,0 +1,16 @@
+--- drawn
+|Complete which task?
+|› a3f9  Buy milk      tomorrow
+|  7c21  Water plants  Sat  ↻
+|  e80b  File taxes    p1  Apr 15
+|  3 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a3f9  Buy milk      tomorrow
+|› 7c21  Water plants  Sat  ↻
+|  e80b  File taxes    p1  Apr 15
+|  3 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
+(cursor shown at row 0, column 21)
+--- after the picker
+(cursor shown at row 0, column 0)

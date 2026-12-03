@@ -1,0 +1,4 @@
+error: The server took too long to answer; the setting may or may not have been changed.
+(gray asked twice: the server was busy or slow the first time.)
+Request id: fake-3
+Check with: gray settings get timezone

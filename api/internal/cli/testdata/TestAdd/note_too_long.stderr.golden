@@ -1,0 +1,2 @@
+error: --note has 20001 characters; a description may have at most 20,000
+Run 'gray add --help' for usage.

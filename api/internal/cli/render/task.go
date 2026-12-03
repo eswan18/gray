@@ -1,0 +1,217 @@
+package render
+
+import (
+	"io"
+	"strconv"
+	"strings"
+
+	"github.com/eswan18/gray/api/internal/cli/dates"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
+	"github.com/eswan18/gray/api/wire"
+)
+
+// kv is a row of a key-value block: a key, its value (both clean), and the
+// value's colour.
+type kv struct {
+	key, value, sgr string
+}
+
+// writeKeyValues writes rows with their keys padded to the longest key
+// (in columns) and two spaces, each line indented by indent. On a terminal
+// of known width each value is cut to the room the line leaves it, and its
+// runs of spaces made one (Options.fitLine), to no fewer than 10 columns.
+func writeKeyValues(b *strings.Builder, indent string, rows []kv, o Options) {
+	keyW := 0
+	for _, r := range rows {
+		keyW = max(keyW, o.measure(r.key))
+	}
+	for _, r := range rows {
+		v := o.fitLine(r.value, max(o.Width-len(indent)-keyW-2, minNameWidth))
+		writeRow(b, indent, []cell{{r.key, ""}, {v, r.sgr}}, []int{keyW, 0}, o)
+	}
+}
+
+// Task writes one task's details: its short id and title, then each of its
+// fields that has a value, timestamps in the account's zone, and its
+// description, every line of which is indented under its heading so that
+// none can pass for one of gray's own. On a terminal of known width the
+// title and each value are cut to fit, and each line of the description is
+// wrapped, every line of it still indented (Options.wrap).
+func Task(w io.Writer, t wire.Task, o Options) error {
+	var b strings.Builder
+	titleColor := ""
+	if t.Priority == 1 {
+		titleColor = bold
+	}
+	id := termtext.CleanCut(t.ShortID, maxIDWidth)
+	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-o.measure(id)-2, minTitleWidth))
+	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+paint(title, o.Color, titleColor), " ") + "\n\n")
+	writeKeyValues(&b, "  ", detailRows(t, o), o)
+	if t.Description != nil && termtext.Visible(*t.Description) {
+		b.WriteString("\n  Description\n")
+		lines := termtext.Lines(*t.Description)
+		for len(lines) > 0 && !termtext.Visible(lines[len(lines)-1]) {
+			lines = lines[:len(lines)-1]
+		}
+		for _, line := range lines {
+			for _, l := range o.wrap(line, o.Width-4) {
+				b.WriteString(strings.TrimRight("    "+l, " ") + "\n")
+			}
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// detailRows are the fields Task shows, in order.
+func detailRows(t wire.Task, o Options) []kv {
+	var rows []kv
+	if shown := shownDue(t); shown != nil {
+		v := DueLabel(*shown, o.Today)
+		if t.DueTime != nil {
+			v += " " + t.DueTime.String()
+		}
+		if v != shown.String() && !strings.HasPrefix(v, shown.String()+" ") {
+			v += " (" + shown.String() + ")"
+		}
+		if t.DueDate != nil && *t.DueDate != *shown {
+			v += ", moved from " + t.DueDate.String()
+		}
+		sgr := ""
+		if t.IsOverdue {
+			sgr = red
+		}
+		rows = append(rows, kv{"Due", v, sgr})
+	}
+	switch {
+	case t.ReadyDate != nil:
+		v := DueLabel(*t.ReadyDate, o.Today)
+		if v != t.ReadyDate.String() {
+			v += " (" + t.ReadyDate.String() + ")"
+		}
+		rows = append(rows, kv{"Ready", v, ""})
+	case t.ReadyLeadDays != nil:
+		rows = append(rows, kv{"Ready", leadText(*t.ReadyLeadDays), ""})
+	}
+	if t.RRule != nil {
+		// A rule a preset could have made is put into words; any other is
+		// shown as it is.
+		var due wire.Date
+		if t.DueDate != nil {
+			due = *t.DueDate
+		}
+		v, ok := dates.Describe(*t.RRule, due)
+		if !ok {
+			v = termtext.Clean(*t.RRule)
+		}
+		if t.RepeatMode != nil {
+			v += " (" + modeText(*t.RepeatMode) + ")"
+		}
+		rows = append(rows, kv{"Repeats", v, ""})
+	}
+	rows = append(rows,
+		kv{"Overdue", modeText(t.OverdueMode), ""},
+		kv{"Priority", "p" + strconv.Itoa(t.Priority), ""},
+		kv{"Project", termtext.Clean(t.ProjectName), ""},
+	)
+	if len(t.Labels) > 0 {
+		rows = append(rows, kv{"Labels", labelList(t.Labels), cyan})
+	}
+	status, sgr := "open", ""
+	switch {
+	case t.CompletedAt != nil:
+		status = "completed " + Timestamp(*t.CompletedAt, o.Location)
+	case t.IsExpired:
+		status = "expired"
+	case t.IsOverdue:
+		status, sgr = "overdue", red
+	case !t.IsReady:
+		status = "not ready yet"
+	}
+	return append(rows,
+		kv{"Status", status, sgr},
+		kv{"Created", Timestamp(t.CreatedAt, o.Location), ""},
+		kv{"Updated", Timestamp(t.UpdatedAt, o.Location), ""},
+		kv{"Id", t.ID.String(), dim},
+	)
+}
+
+// leadText is a repeating task's ready lead in words.
+func leadText(days int) string {
+	switch days {
+	case 0:
+		return "on each due date"
+	case 1:
+		return "1 day before each due date"
+	}
+	return strconv.Itoa(days) + " days before each due date"
+}
+
+// modeText is a repeat or overdue mode as the flags spell it: after-today
+// for after_today.
+func modeText(mode string) string {
+	return strings.ReplaceAll(termtext.Clean(mode), "_", "-")
+}
+
+// The marks of action lines (design 7).
+const (
+	MarkAdded    = "+"
+	MarkDone     = "✓"
+	MarkSkipped  = "↷"
+	MarkReopened = "↺"
+	MarkEdited   = "✎"
+	MarkMoved    = "→"
+	MarkDeleted  = "✗"
+	// MarkUnchanged marks a line that says nothing was done, as when a
+	// task is moved to the project it is already in.
+	MarkUnchanged = "="
+)
+
+// maxAroundWidth bounds the words an action line puts around the title
+// (ActionLine.Before and After), in columns: they are a command's words,
+// and at most a name of the server's, which the command cuts first.
+const maxAroundWidth = 60
+
+// ActionLine is what a command that acted on something prints: a mark,
+// what it acted on, its short id, a detail, and the command that undoes it.
+// Before and After are words around the title ("Deleted", "moved to
+// Work"), which, unlike the title, a narrow terminal does not cut. Each
+// part that is empty is left out.
+type ActionLine struct{ Mark, Before, Title, After, ShortID, Detail, Undo string }
+
+// Action writes a as one line: "  <mark> <before> <title> <after>   <short
+// id>   <detail>   (undo: <undo>)", each part cleaned, the short id and
+// the undo dim with colour. The title's runs of spaces are made one, and on
+// a terminal of known width the title is cut so that the line fits, to no
+// fewer than 10 columns; Before and After are made one line of at most 60
+// columns, and are not cut further.
+func Action(w io.Writer, a ActionLine, o Options) error {
+	head := "  " + termtext.Clean(a.Mark) + " "
+	if a.Before != "" {
+		head += termtext.Squeeze(termtext.CleanCut(a.Before, maxAroundWidth)) + " "
+	}
+	var tail, painted strings.Builder
+	if a.After != "" {
+		after := " " + termtext.Squeeze(termtext.CleanCut(a.After, maxAroundWidth))
+		tail.WriteString(after)
+		painted.WriteString(after)
+	}
+	if a.ShortID != "" {
+		id := termtext.CleanCut(a.ShortID, maxIDWidth)
+		tail.WriteString("   " + id)
+		painted.WriteString("   " + paint(id, o.Color, dim))
+	}
+	if a.Detail != "" {
+		d := termtext.Clean(a.Detail)
+		tail.WriteString("   " + d)
+		painted.WriteString("   " + d)
+	}
+	if a.Undo != "" {
+		u := "(undo: " + termtext.Clean(a.Undo) + ")"
+		tail.WriteString("   " + u)
+		painted.WriteString("   " + paint(u, o.Color, dim))
+	}
+	title := o.fitLine(termtext.Clean(a.Title), max(o.Width-o.measure(head)-o.measure(tail.String()), minTitleWidth))
+	_, err := io.WriteString(w, strings.TrimRight(head+title+painted.String(), " ")+"\n")
+	return err
+}

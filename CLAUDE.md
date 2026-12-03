@@ -1,10 +1,11 @@
 # Working on Gray Tasks
 
 Standing rules and known traps for anyone changing this repository, person or
-agent. Read them before you change the schema or the server. `README.md`
-says what the project is and how to run it; the designs are in
-`docs/superpowers/specs/`: the schema's in `2026-11-30-schema-design.md`,
-the server's in `2026-11-30-server-design.md`.
+agent. Read them before you change the schema, the server or the
+command-line client. `README.md` says what the project is and how to run
+it; the designs are in `docs/superpowers/specs/`: the schema's in
+`2026-11-30-schema-design.md`, the server's in
+`2026-11-30-server-design.md`, the CLI's in `2026-12-01-cli-design.md`.
 
 Users filter their tasks with real SQL `WHERE` clauses, so the database is the
 security boundary: roles, grants and row-level security are what keep one
@@ -22,7 +23,9 @@ go test -race -count=1 ./...
 go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 ```
 
-and, from the repository root, `make types-check`.
+and, from the repository root, `make types-check`; after changing the
+command-line client, also `make cli-check` and `make cli-test`, which the
+`CLI` job runs.
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
@@ -31,6 +34,10 @@ and, from the repository root, `make types-check`.
   their own database containers, so it is safe.
 - The database tests need Docker. Without it they skip; with
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
+- The bash completion test (`cmd/gray`) needs bash and the
+  `bash-completion` package. Without them it skips; with
+  `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the `CLI` job, which installs
+  the package, it fails instead.
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
   the version the `Go` job pins (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
@@ -387,14 +394,133 @@ who can reach what.
   `internal/deploytest/argocd_test.go` is false; that merge adds the seed
   to both and sets `seeded` to true in the same commit.
 
+### Command-line client
+
+`README.md`'s "The command-line client" says how it is used; section 14 of
+its design records every change made while it was built. Every byte it
+shows and every request it makes is a user's data or sign-in: treat a
+change to its output, its storage or its requests as a security change.
+
+- The gray binary's import graph, the non-test code of `cmd/gray` and
+  `internal/cli/...`, holds no package of this module but `wire` and
+  `internal/cli/...`, and none of the server's third-party libraries; the
+  test-only packages (`fakeapi`, `store/storetest`, `signin/signintest`,
+  `picker/pickertest`, `internal/golden`) never appear in it.
+  `TestCLIDependencyGraph` checks it, with cgo on and off, for each of the
+  `Makefile`'s `CLI_TARGETS` and for windows/amd64; a new test-only package
+  goes in its `testOnly` list. `_test.go` files may import server packages;
+  only `internal/clitest` imports both sides, and nothing imports it.
+- gray is pure Go: it builds with `CGO_ENABLED=0` (`TestCLIBuildsWithoutCgo`),
+  and every library it links has no cgo.
+- Code that differs by operating system lives only in the named file sets
+  of `osFileSets` (`api/internal/cli/portability_test.go`): `prefs/timezone`,
+  `prefs/lock`, `store/perm`, `store/keychain`, `signin/lock`,
+  `signin/browser`, `signin/page`, `picker/terminal`, `picker/discard` and,
+  for tests, `picker/pickertest/pty`. A set's files together build exactly
+  once on each of darwin, linux and windows. No other file may name an
+  operating system in its name or build constraint, compare
+  `runtime.GOOS`, import `golang.org/x/sys`, use `syscall` beyond
+  `SIGTERM`, `SIGHUP`, `SIGQUIT` and `EPIPE` (which exist everywhere),
+  call `Chmod` or `Perm`, or name a Unix path
+  (`TestOSSpecificCodeIsTagged`).
+- Every byte of text from outside gray (the server, identity, a keychain,
+  the environment, the disk) passes through `termtext.Clean`, directly or
+  through `render`, before it reaches a terminal, and whatever is cut or
+  wrapped to fit is measured by `termtext.MaxWidth`, an upper bound. Only
+  `render` and `picker` write control sequences; the picker's are the five
+  fixed strings of `picker/draw.go`, never built from data
+  (`TestOnlyRenderWritesEscapes`, `TestThePickerWritesOnlyItsOwnSequences`).
+  A new write to an output stream, cobra's printing and completion
+  messages included, is refused by `TestEveryPrintSiteIsKnown` and
+  `TestEveryStreamUseIsKnown` until it is in `printSites` or `streamSites`
+  with why it is safe.
+- A token is never printed, logged, put in an error, written to
+  `config.toml`, passed in another program's arguments or set in the
+  environment. Token-bearing state is a `store.Secret` (its value behind a
+  function, out of every printer's reach) or behind a function value,
+  never in a plain or pointer field; `cmd/gray/secrets_test.go` fails on a
+  token-bearing value handed to a printer, and on any `%p`. Tests compare
+  tokens through `Reveal()`, never with testify's `Equal`, whose diff
+  prints them.
+- Never call `slog.SetDefault` or `log.SetOutput` after `SystemEnv`, which
+  sends the standard logger nowhere: net/http writes to it, quoting what a
+  server sent, which can be the request's own `Authorization` header. For
+  the same reason gray refuses to run with a `GODEBUG` holding
+  `http2debug` or `http1debug`.
+- Only `signin.Session`, under the cross-process lock, spends a refresh
+  token, and only at the token endpoint derived from this run's
+  `GET /api/v1/config`, never one read from the stored record. A refresh
+  whose outcome is unknown is not sent again in that command.
+- The file store refuses where it cannot check a file's owner and mode
+  (every operating system but macOS and Linux), and refuses a token file or
+  a directory others can read or write rather than tightening it.
+- A request that is not safe to repeat is never retried. Repeatable: every
+  `GET`, `POST /filters/validate`, every `PATCH`, `PUT /tasks/{ref}/labels`,
+  and complete and skip when they carry an occurrence date. Not
+  repeatable: every create (`POST` to `/tasks`, `/projects`,
+  `/projects/{id}/labels`, `/tasks/{ref}/comments`, `/filters`), reopen,
+  move, every `DELETE`, and complete and skip without an occurrence date.
+  A request that may have been applied (a `TIMEOUT`, a failure after it was
+  sent, an answer gray cannot read) is reported as "may or may not have
+  been made" with how to check (`render.Unknown`). One invocation has at
+  most 4 requests in flight (`client.MaxInFlight`, the server's per-user
+  cap); a command that fans out goes through its one `Client`.
+- Request bodies are `wire` types, and the server refuses a member it does
+  not know: a new request member reaches users as soon as a CLI built with
+  it ships, so deploy the server first.
+- Every command that deletes goes through `confirm`, and refuses before
+  any request when it would have to ask and cannot (`mayAsk`). Nothing
+  asks or reads stdin unless stdin and stderr are both terminals
+  (`canAsk`), and a command given no task reference refuses before any
+  request when there is none (`needTask`). Every command is in
+  `askingRows` or `neverAsks` of `api/internal/cli/noterminal_test.go`;
+  add a new one there.
+- Nothing typed before the picker or a question was shown answers it: raw
+  mode discards pending input as it begins, the picker discards again
+  before its first frame and ignores keys for `picker.Settle` after it,
+  and `confirm` waits `picker.Settle` and discards before it asks. Both
+  wait on `Env.After`, which tests make immediate; a test types its keys
+  once the frame or the question is drawn.
+- Every command's help has examples (`TestEveryCommandHasExamples`); each
+  parses (`TestEveryExampleParses`) and runs against the real server
+  (clitest's `TestEveryExampleWorks`), and README.md's must too
+  (`TestReadmeExamplesWork`, `TestReadmeNamesOnlyRealCommandsAndFlags`).
+  A new command needs examples that run.
+- A completion's value is one shell-safe word (`completionWord`) or an id:
+  bash inserts values unquoted. Dynamic completion is registered only when
+  cobra's `__complete` runs, because cobra's table of flag completions is
+  process-wide.
+- gray's `msgOccurrenceGuard` must equal the server's `msgChanged` in
+  `api/internal/ops/task_actions.go`, which `TestTheOccurrenceGuardIsTheServers`
+  reads from the server's source; change them together.
+- Tests never use the production default server: every test `Env` names
+  its own server and `fakeapi.LoopbackOnly()`, which refuses any host that
+  is not loopback (`TestTestEnvRefusesRealHosts`). They never wait on the
+  real clock: waits go through an injected clock (`Env.Now`, `Env.After`,
+  a client's `Sleep`, `testing/synctest`) or poll with a deadline that is
+  never reached. A timed wait on a condition variable ends on a flag its
+  timer sets under the lock (`pickertest`'s `waitUntil`), never on a
+  comparison with the clock, which can miss the timer's one wake-up and
+  wait for ever: CI's pty tests hung so for ten minutes. Every wait on a
+  child process or a pseudo-terminal has a bound that fails the test, and
+  the child is killed when the test ends. `internal/clitest` shares one database per test binary, so
+  it has no `t.Parallel` (`New` refuses one) and scopes every assertion to
+  the test's own user (`OwnCount`, `OwnTask`). `fakeapi`'s routes follow
+  `api.Routes()` (`TestFakeAPIRoutesExistOnTheServer`).
+- No literal invisible or control character in a `.go` or `.sql` file
+  (`TestNoHiddenCharactersInSource`): write the eight-digit escape
+  `\U0000XXXX`, since some editing tools turn `\uXXXX` into the literal
+  character.
+
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports four checks, `Go`, `Go (musl)`, `Image` and `Secrets`.
-  The `main` ruleset should require `Go` and `Secrets` by name; add
-  `Go (musl)` and `Image` once each has reported on a pull request. Keep
-  all four names stable: a renamed check would no longer satisfy the rule,
-  and the rule would wait for a check that never reports.
+  workflow reports five checks, `Go`, `Go (musl)`, `Image`, `Secrets` and
+  `CLI`. The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by
+  name; add `Image` and `CLI` once each has reported on a pull request.
+  Keep all five names stable: a renamed check would no longer satisfy the
+  rule, and the rule would wait for a check that never reports.
+  `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the names.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 
@@ -532,6 +658,26 @@ who can reach what.
   field only ignoring case, so a new request field must be added to its
   `wire` type before a client may send it, and a client may send nothing
   else. Unknown and repeated query parameters are refused the same way.
+
+- **`fmt` reaches into fields.** It prints an unexported field's contents
+  raw, never calling its `String` or `Format`, and under a verb a type does
+  not handle it dereferences a pointer field: a type that holds tokens in
+  a field leaks them. Keep them in a `store.Secret`, or behind a function.
+- **A transport error's cause is raw.** `client.TransportError` redacts and
+  cleans its cause's text, but `errors.As` through it reaches the original
+  error, whose text can quote a server's bytes and a token. Never print an
+  unwrapped transport cause.
+- **`xdg-open` is a shell script that consults `PATH` and `$BROWSER`.**
+  gray chooses which `xdg-open` runs, from root-owned directories only,
+  but not what it then runs.
+- **A read of the terminal must not outlive the picker.** A goroutine left
+  blocked reading stdin would take the keys typed for what comes next, a
+  delete's answer among them. The picker reads in its caller's goroutine,
+  each read bounded by `select(2)` (`poll(2)` does not work on a terminal on
+  macOS), and its restore discards what was typed and not read.
+- **gitleaks over this worktree** must be given the real git directory
+  (`GIT_DIR`): mounted at the same path, it can scan 0 commits and report
+  no leaks.
 
 ## The schema safety check
 

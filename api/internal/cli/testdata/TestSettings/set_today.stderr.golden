@@ -1,0 +1,2 @@
+error: "today" is not a setting: the settings are timezone, display_name, new_task_repeat_mode and new_task_overdue_mode
+Run 'gray settings set --help' for usage.

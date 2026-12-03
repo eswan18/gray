@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -580,33 +582,101 @@ func TestTaskReferences(t *testing.T) {
 	ve := requireCode(t, err, ops.CodeNotFound)
 	assert.Equal(t, "That task was deleted", ve.Message)
 
-	// Ambiguous: each candidate's own short id and title, and a deleted one's
-	// title is not shown.
+	// Ambiguous: the field task lists, one to an element, how many matched
+	// and then each candidate's own short id and title, in id order; a
+	// deleted one's title is not shown. The message names no task.
 	_, err = e.ops.GetTask(e.ctx, e.a, "abcd")
 	ve = requireField(t, err, "task")
-	msg := ve.Fields["task"][0]
-	assert.Contains(t, msg, "matches 3 tasks")
-	assert.Contains(t, msg, "\nabcd0 third")
-	assert.Contains(t, msg, "\nabcdef0123456789a first")
-	assert.Contains(t, msg, "\nabcdef0123456789b second")
+	assert.Equal(t, "That reference matches more than one task", ve.Message)
+	assert.Equal(t, []string{
+		"that reference matches 3 tasks; use more of the id:",
+		"abcd0 third",
+		"abcdef0123456789a first",
+		"abcdef0123456789b second",
+	}, ve.Fields["task"])
 	_, err = e.ops.UpdateTask(e.ctx, e.a, "9999", wire.TaskPatch{Title: wire.Some("x")})
 	ve = requireField(t, err, "task")
-	msg = ve.Fields["task"][0]
-	assert.Contains(t, msg, "\n99990000 (deleted)")
-	assert.Contains(t, msg, "\n99990001 sixth")
-	assert.NotContains(t, msg, "secret")
+	assert.Equal(t, []string{
+		"that reference matches 2 tasks; use more of the id:",
+		"99990000 (deleted)",
+		"99990001 sixth",
+	}, ve.Fields["task"])
+	assert.NotContains(t, strings.Join(ve.Fields["task"], "\n"), "secret")
 	requireField(t, e.ops.DeleteTask(e.ctx, e.a, "9999"), "task")
 
-	// At most ten candidates are listed.
+	// At most ten candidates are listed, then how many more.
 	for i := range 12 {
 		e.seedTaskWithID(e.a, pa, fmt.Sprintf("eeee%04x-0000-0000-0000-000000000000", i), fmt.Sprintf("e%d", i))
 	}
 	_, err = e.ops.GetTask(e.ctx, e.a, "eeee")
 	ve = requireField(t, err, "task")
-	msg = ve.Fields["task"][0]
-	assert.Contains(t, msg, "matches 12 tasks")
-	assert.Equal(t, 1+10+1, len(strings.Split(msg, "\n")))
-	assert.True(t, strings.HasSuffix(msg, "\nand 2 more"))
+	lines := ve.Fields["task"]
+	require.Len(t, lines, 1+10+1)
+	assert.Equal(t, "that reference matches 12 tasks; use more of the id:", lines[0])
+	assert.Equal(t, "eeee0000 e0", lines[1])
+	assert.Equal(t, "and 2 more", lines[11])
+}
+
+// A candidate's title is data in the list, never text that can add to it:
+// whatever a title holds, each candidate is one element of one line, and a
+// long title is cut, so no title can forge another candidate, or a line of
+// a client's own, in a client that prints the list a line to an element.
+func TestAmbiguousReferenceTitlesStayOnTheirLine(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pa := e.personal(e.a)
+	// Each title, and the line it gives (in id order, so seeded in order).
+	hostile := []struct{ title, line string }{
+		{"Buy milk\nabcd9 forged candidate", "abcd0000 Buy milk abcd9 forged candidate"},
+		{"Buy milk\r\nabcd9 forged", "abcd0001 Buy milk abcd9 forged"},
+		{"Buy milk\u2028abcd9 forged", "abcd0002 Buy milk abcd9 forged"},
+		{"Buy milk\u2029abcd9 forged", "abcd0003 Buy milk abcd9 forged"},
+		{"Buy milk\u0085abcd9 forged", "abcd0004 Buy milk abcd9 forged"},
+		{"Buy milk\vabcd9 forged\f", "abcd0005 Buy milk abcd9 forged"},
+		{"Buy \x1b[31mmilk\x1b]0;title\x07", "abcd0006 Buy [31mmilk ]0;title"},
+		{"Buy\tmilk\x7f", "abcd0007 Buy milk"},
+		{"Buy \u009b31mmilk", "abcd0008 Buy 31mmilk"},
+		{strings.Repeat("é", 500), "abcd0009 " + strings.Repeat("é", 80) + "…"},
+		// The eleventh, past the ten listed.
+		{"Eleventh", ""},
+	}
+	for i, h := range hostile {
+		e.seedTaskWithID(e.a, pa, fmt.Sprintf("abcd%04x-0000-0000-0000-000000000000", i), h.title)
+	}
+	_, err := e.ops.GetTask(e.ctx, e.a, "abcd")
+	ve := requireField(t, err, "task")
+	lines := ve.Fields["task"]
+	require.Len(t, lines, 1+10+1, "the header, ten candidates and how many more: %q", lines)
+	assert.Equal(t, "that reference matches 11 tasks; use more of the id:", lines[0])
+	for i, h := range hostile[:10] {
+		assert.Equal(t, h.line, lines[1+i])
+	}
+	assert.Equal(t, "and 1 more", lines[11])
+	for _, line := range lines {
+		for _, r := range line {
+			assert.False(t, unicode.IsControl(r) || r == '\u2028' || r == '\u2029', "%q holds %U", line, r)
+		}
+	}
+	assert.NotContains(t, strings.Join(lines, "\n"), "\nabcd9", "no title starts a line of its own")
+
+	// A title of exactly 80 characters is not cut.
+	title := strings.Repeat("ü", 79) + "x"
+	e.seedTaskWithID(e.a, pa, "ffff0000-0000-0000-0000-000000000000", title)
+	e.seedTaskWithID(e.a, pa, "ffff0001-0000-0000-0000-000000000000", "other")
+	_, err = e.ops.GetTask(e.ctx, e.a, "ffff")
+	ve = requireField(t, err, "task")
+	assert.Equal(t, "ffff0000 "+title, ve.Fields["task"][1])
+	assert.Equal(t, 80, utf8.RuneCountInString(title))
+
+	// A run of white space of any kind is one space, and there is none at
+	// either end: spaces cannot push a title's text to where a terminal
+	// wraps it onto a line of its own that looks like a candidate.
+	e.seedTaskWithID(e.a, pa, "abce0000-0000-0000-0000-000000000000", strings.Repeat(" ", 70)+"a0a0a0a9 Pay rent")
+	e.seedTaskWithID(e.a, pa, "abce0001-0000-0000-0000-000000000000", "Buy\u00a0\u00a0\u3000milk\u2003 \t\u2028now ")
+	_, err = e.ops.GetTask(e.ctx, e.a, "abce")
+	ve = requireField(t, err, "task")
+	assert.Equal(t, []string{"that reference matches 2 tasks; use more of the id:", "abce0000 a0a0a0a9 Pay rent",
+		"abce0001 Buy milk now"}, ve.Fields["task"])
 }
 
 // A label put on by CreateTask is a live link that DeleteLabel removes, so

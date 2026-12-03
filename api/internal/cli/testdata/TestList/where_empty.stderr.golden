@@ -1,0 +1,2 @@
+error: --where needs a filter; to list every task, give --all
+Run 'gray list --help' for usage.

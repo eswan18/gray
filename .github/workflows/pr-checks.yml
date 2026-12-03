@@ -50,6 +50,13 @@ jobs:
           cache: true
           cache-dependency-path: api/go.sum
 
+      - name: Download modules
+        # The CLI's dependency guard (cmd/gray's TestCLIDependencyGraph)
+        # lists the gray binary's packages for every target with GOPROXY=off,
+        # so the module cache must hold every target's modules first, the
+        # Windows and macOS ones included.
+        run: go mod download
+
       - name: C toolchain
         run: gcc --version
 
@@ -127,8 +134,7 @@ jobs:
 
   go-musl:
     # Keep this name stable: branch rules match required checks by name.
-    # It is not yet a required check of the main ruleset; add it once it
-    # has reported on a pull request (README.md, "Continuous integration").
+    # It is a required check of the main ruleset.
     name: Go (musl)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -192,6 +198,69 @@ jobs:
         # pinned by digest, and the parser's stack check refusing a 1 MB
         # stack.
         run: scripts/smoke-image.sh gray:ci
+
+  cli:
+    # Keep this name stable: branch rules match required checks by name.
+    # It is not yet a required check of the main ruleset; add it once it
+    # has reported on a pull request (README.md, "Continuous integration").
+    # The CLI's tests run in Go too, with cgo; this job builds gray for
+    # every platform it supports, vets the CLI for each and for Windows,
+    # compiles it for Windows, and runs its tests with cgo off, as the
+    # binary is built. Each step is a make target, so a person runs exactly
+    # what CI does.
+    name: CLI
+    runs-on: ubuntu-latest
+    # About two minutes on a cold cache: four builds, five vets and the
+    # CLI's tests. The limit leaves a wide margin and still stops a hang.
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      # gray is pure Go; with cgo off a package that needs C fails to build
+      # here instead of reaching the binary. No C compiler is needed.
+      CGO_ENABLED: "0"
+      # The bash completion test fails here where it would skip elsewhere
+      # for want of the bash-completion package, installed below.
+      GRAY_REQUIRE_BASH_COMPLETION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: api/go.mod
+          # A cache of its own: the Makefile in the key keeps this job,
+          # which never builds the parser's C, from saving the key the Go
+          # job's cache is restored from.
+          cache: true
+          cache-dependency-path: |
+            api/go.sum
+            Makefile
+
+      - name: Install bash-completion
+        # For the bash completion test. Pinned only as far as the runner's
+        # Ubuntu repository allows: apt installs that release's current
+        # package, which the test needs only for _get_comp_words_by_ref.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bash-completion
+
+      - name: Download modules
+        # Every target's modules, before the dependency guard lists them
+        # with GOPROXY=off.
+        working-directory: api
+        run: go mod download
+
+      - name: Build for every platform
+        run: make cli-all
+
+      - name: Vet for every platform, and compile for Windows
+        run: make cli-check
+
+      - name: The CLI's tests, with cgo off
+        run: make cli-test
 
   secrets:
     # Keep this name stable: branch rules match required checks by name.

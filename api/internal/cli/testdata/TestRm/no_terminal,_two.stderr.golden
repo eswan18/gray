@@ -1,0 +1,2 @@
+error: not deleting 2 tasks: there is no terminal to ask on; pass --yes to delete without asking
+Run 'gray rm --help' for usage.

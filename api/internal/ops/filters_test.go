@@ -490,3 +490,12 @@ func TestListShowsOnlyTheCallersTasks(t *testing.T) {
 		assert.True(t, slices.Contains(mine, id))
 	}
 }
+
+// The ops tests run filters with a generous time (review M8): a test that
+// is not about the filter's timeout must not see it on a busy machine.
+// timeouts_internal_test.go holds the production timeout to its value.
+func TestTestsRunFiltersWithAGenerousTime(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	assert.True(t, ops.FilterTimeIsGenerous(e.ops))
+}

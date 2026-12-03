@@ -1,0 +1,2 @@
+error: --every "FREQ=DAILY": that is a repeat rule, not a preset; send a rule as it is with --rrule "FREQ=DAILY". Use one of: day, week, month, year, 3d, 2w, 6m, 1y, weekday, mon,wed,fri, month-end, none.
+Run 'gray add --help' for usage.

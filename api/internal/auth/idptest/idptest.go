@@ -4,10 +4,12 @@
 //
 // It behaves as identity does where Gray depends on it: ES256 access tokens
 // with typ at+jwt and a kid; keys at /.well-known/jwks.json; an authorization
-// endpoint that records the request and redirects back with a code; a token
-// endpoint with the authorization code grant (client_secret_post and
-// mandatory S256 PKCE) and the refresh grant, whose refresh tokens are
-// single-use: spending one twice revokes the whole sign-in; and userinfo.
+// endpoint that records the request and redirects back with a code (and,
+// when AuthorizationResponseIss is set, iss, as identity always sends); a
+// token endpoint with the authorization code grant (client_secret_post for
+// confidential clients, client_id alone for public ones, and mandatory S256
+// PKCE) and the refresh grant, whose refresh tokens are single-use: spending
+// one twice revokes the whole sign-in; and userinfo.
 //
 // Its knobs mint any token a test needs (wrong issuer, audience, type or
 // algorithm, missing claims, expired, not yet valid, unknown key), make the
@@ -75,6 +77,11 @@ type IDP struct {
 	ClientID, ClientSecret string
 	// AccessTTL is the lifetime of the access tokens it issues.
 	AccessTTL time.Duration
+	// AuthorizationResponseIss, when true, adds iss=<Issuer> to the redirect
+	// /oauth/authorize sends back, as identity does (RFC 9207). It is false
+	// by default, so that the server's tests see what they always saw; the
+	// command-line client's tests set it, since that client requires iss.
+	AuthorizationResponseIss bool
 
 	srv *httptest.Server
 
@@ -95,8 +102,11 @@ type IDP struct {
 
 	nextUser user
 	clients  map[string]string // further clients: id to secret
-	codes    map[string]*codeGrant
-	refresh  map[string]*refreshGrant
+	// publicClients are the clients with no secret, such as the
+	// command-line client (AddPublicClient).
+	publicClients map[string]bool
+	codes         map[string]*codeGrant
+	refresh       map[string]*refreshGrant
 
 	authorizeRequests []url.Values
 	tokenRequests     []url.Values
@@ -136,17 +146,18 @@ type refreshGrant struct {
 func New(t testing.TB) *IDP {
 	t.Helper()
 	i := &IDP{
-		Issuer:       DefaultIssuer,
-		Audience:     DefaultAudience,
-		Resource:     DefaultResource,
-		ClientID:     DefaultClientID,
-		ClientSecret: DefaultClientSecret,
-		AccessTTL:    DefaultAccessTTL,
-		now:          time.Now,
-		clients:      map[string]string{},
-		codes:        map[string]*codeGrant{},
-		refresh:      map[string]*refreshGrant{},
-		calls:        map[string]int{},
+		Issuer:        DefaultIssuer,
+		Audience:      DefaultAudience,
+		Resource:      DefaultResource,
+		ClientID:      DefaultClientID,
+		ClientSecret:  DefaultClientSecret,
+		AccessTTL:     DefaultAccessTTL,
+		now:           time.Now,
+		clients:       map[string]string{},
+		publicClients: map[string]bool{},
+		codes:         map[string]*codeGrant{},
+		refresh:       map[string]*refreshGrant{},
+		calls:         map[string]int{},
 	}
 	i.nextUser = user{sub: NewSub(), username: "idptest-user"}
 	i.keys = []*signingKey{newSigningKey(t, "idptest-key-1")}
@@ -193,6 +204,39 @@ func (i *IDP) AddClient(id, secret string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.clients[id] = secret
+}
+
+// AddPublicClient registers a public client, one with no secret, as the
+// command-line client is registered at identity: its redirect URI is
+// http://127.0.0.1/callback on any port (RFC 8252, section 7.3), and at the
+// token endpoint it presents its client_id alone, with PKCE. A public client
+// that sends a client_secret field or an Authorization header is refused
+// (invalid_client) before anything is spent. Identity itself ignores a
+// secret from a registered public client; refusing it here catches a client
+// that sends one.
+func (i *IDP) AddPublicClient(id string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.publicClients[id] = true
+}
+
+// isPublicClient reports whether id was registered by AddPublicClient.
+func (i *IDP) isPublicClient(id string) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.publicClients[id]
+}
+
+// publicRedirectOK reports whether uri is a public client's redirect URI:
+// http://127.0.0.1:<port>/callback with no query or fragment, as identity
+// matches a loopback registration, where only the port may differ.
+func publicRedirectOK(uri string) bool {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
+		u.Path != "/callback" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil {
+		return false
+	}
+	return u.Host == "127.0.0.1:"+u.Port()
 }
 
 // clientSecret returns the secret of a registered client.
@@ -685,10 +729,12 @@ func (i *IDP) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	redirectURI := q.Get("redirect_uri")
 	_, knownClient := i.clientSecret(q.Get("client_id"))
+	public := i.isPublicClient(q.Get("client_id"))
 	switch {
 	case q.Get("response_type") != "code",
-		!knownClient,
+		!knownClient && !public,
 		redirectURI == "",
+		public && !publicRedirectOK(redirectURI),
 		q.Get("state") == "",
 		q.Get("code_challenge") == "",
 		q.Get("code_challenge_method") != "S256":
@@ -713,6 +759,9 @@ func (i *IDP) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 	back := target.Query()
 	back.Set("code", code)
 	back.Set("state", q.Get("state"))
+	if i.AuthorizationResponseIss {
+		back.Set("iss", i.Issuer)
+	}
 	target.RawQuery = back.Encode()
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
@@ -766,12 +815,22 @@ func (i *IDP) serveToken(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// client_secret_post only: the credentials are form fields.
-	secret, known := i.clientSecret(form.Get("client_id"))
-	if r.Header.Get("Authorization") != "" || !known ||
-		subtle.ConstantTimeCompare([]byte(form.Get("client_secret")), []byte(secret)) != 1 {
-		oauthError(w, http.StatusUnauthorized, "invalid_client")
-		return
+	switch id := form.Get("client_id"); {
+	case i.isPublicClient(id):
+		// A public client presents its client_id alone: no secret in the
+		// form, even an empty one, and no Authorization header.
+		if r.Header.Get("Authorization") != "" || form.Has("client_secret") {
+			oauthError(w, http.StatusUnauthorized, "invalid_client")
+			return
+		}
+	default:
+		// client_secret_post only: the credentials are form fields.
+		secret, known := i.clientSecret(id)
+		if r.Header.Get("Authorization") != "" || !known ||
+			subtle.ConstantTimeCompare([]byte(form.Get("client_secret")), []byte(secret)) != 1 {
+			oauthError(w, http.StatusUnauthorized, "invalid_client")
+			return
+		}
 	}
 	switch form.Get("grant_type") {
 	case "authorization_code":

@@ -261,7 +261,7 @@ func TestBearerDetectionAgreesWithCrossSite(t *testing.T) {
 		"x":                    {"x"},
 		"empty then Bearer x":  {"", "Bearer x"},
 		"Bearer x then empty":  {"Bearer x", ""},
-		"a non-breaking space": {" "},
+		"a non-breaking space": {"\U000000A0"},
 		"a vertical tab":       {"\v"},
 	} {
 		t.Run(name, func(t *testing.T) {

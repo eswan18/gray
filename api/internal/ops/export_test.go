@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"reflect"
 	"sync/atomic"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/eswan18/gray/api/internal/filter"
+	"github.com/eswan18/gray/api/internal/store"
 )
 
 // CountFilterRuns makes o count the filters it sends to the database, and
@@ -42,4 +44,26 @@ func FailFilterRuns(o *Ops, err error) {
 	o.runFilter = func(context.Context, pgx.Tx, filter.Expr, string) ([]uuid.UUID, error) {
 		return nil, err
 	}
+}
+
+// generousFilterTime is the time a filter has in the tests that are not
+// about its timeout (GenerousFilterTime): more than any machine needs.
+const generousFilterTime = time.Minute
+
+// GenerousFilterTime gives o's filters a minute, in place of the
+// production 2 seconds, so that a test that is not about the filter's
+// timeout never sees it on a busy machine (review M8): newEnv applies it.
+// The timeout has its own tests (timeouts_internal_test.go). Call it before
+// o is used.
+func GenerousFilterTime(o *Ops) { o.runFilter = generousFilterRun }
+
+// generousFilterRun runs a filter with generousFilterTime.
+func generousFilterRun(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) ([]uuid.UUID, error) {
+	return store.TaskIDsMatchingWithin(ctx, tx, expr, timezone, generousFilterTime)
+}
+
+// FilterTimeIsGenerous reports whether GenerousFilterTime was applied to o,
+// and nothing has replaced it since.
+func FilterTimeIsGenerous(o *Ops) bool {
+	return o.runFilter != nil && reflect.ValueOf(o.runFilter).Pointer() == reflect.ValueOf(generousFilterRun).Pointer()
 }

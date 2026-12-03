@@ -1,0 +1,2 @@
+error: --project cannot be combined with label flags: labels belong to a project, so a move removes them. Move first (gray edit a3f9 -P work), then set labels (gray edit a3f9 --label …)
+Run 'gray edit --help' for usage.

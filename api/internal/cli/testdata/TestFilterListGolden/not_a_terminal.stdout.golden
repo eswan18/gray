@@ -1,0 +1,3 @@
+  weekly        due_date < CURRENT_DATE + 7
+  urgent        priority = 1
+  家の -y�[31m  '掃除' = ANY(labels)  AND title ILIKE '%a long filter that will need cutting%'

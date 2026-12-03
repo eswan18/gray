@@ -1,0 +1,42 @@
+--- drawn
+|Complete which task?
+|› a3f9  Buy milk      tomorrow
+|  7c21  Water plants  Sat  ↻
+|  e80b  File taxes    p1  Apr 15
+|  3 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "\x1b[B"
+|Complete which task?
+|  a3f9  Buy milk      tomorrow
+|› 7c21  Water plants  Sat  ↻
+|  e80b  File taxes    p1  Apr 15
+|  3 tasks · Enter picks · Esc or q …
+(cursor shown at row 0, column 21)
+--- after "t"
+|Complete which task? t
+|› 7c21  Water plants  Sat  ↻
+|  e80b  File taxes    p1  Apr 15
+|  2 tasks (of 3) · Enter picks · Es…
+(cursor shown at row 0, column 22)
+--- after "a"
+|Complete which task? ta
+|› e80b  File taxes    p1  Apr 15
+|  1 task (of 3) · Enter picks · Esc…
+(cursor shown at row 0, column 23)
+--- after "x"
+|Complete which task? tax
+|› e80b  File taxes    p1  Apr 15
+|  1 task (of 3) · Enter picks · Esc…
+(cursor shown at row 0, column 24)
+--- after "e"
+|Complete which task? taxe
+|› e80b  File taxes    p1  Apr 15
+|  1 task (of 3) · Enter picks · Esc…
+(cursor shown at row 0, column 25)
+--- after "s"
+|Complete which task? taxes
+|› e80b  File taxes    p1  Apr 15
+|  1 task (of 3) · Enter picks · Esc…
+(cursor shown at row 0, column 26)
+--- after the picker
+(cursor shown at row 0, column 0)

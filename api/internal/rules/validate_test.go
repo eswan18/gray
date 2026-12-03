@@ -410,7 +410,7 @@ var otherCases = map[string]fieldCase{
 		"title", "title is required",
 	},
 	"blank title": {
-		validOneOff, func(f *TaskFields) { f.Title = " \t\n " },
+		validOneOff, func(f *TaskFields) { f.Title = " \t\n\U000000A0" },
 		"title", "title is required",
 	},
 	"title with NUL": {

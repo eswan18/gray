@@ -1,0 +1,2 @@
+error: --where is 2001 bytes long; a filter may be at most 2,000
+Run 'gray list --help' for usage.
