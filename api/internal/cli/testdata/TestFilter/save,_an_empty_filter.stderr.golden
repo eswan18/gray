@@ -1,0 +1,2 @@
+error: the filter's expression is empty: give a SQL WHERE clause, as in: gray filter save weekly "due_date < CURRENT_DATE + 7"
+Run 'gray filter save --help' for usage.

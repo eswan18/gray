@@ -58,7 +58,7 @@ func (a *app) confirm(ctx context.Context, what, question string, yes bool) (boo
 	if yes {
 		return true, nil
 	}
-	if !a.env.StdinTerminal || !a.env.StderrTerminal {
+	if !a.canAsk() {
 		return false, &UsageError{Msg: "not deleting " + what + ": there is no terminal to ask on; pass --" + flagYes +
 			" to delete without asking"}
 	}
@@ -94,6 +94,10 @@ func (a *app) confirm(ctx context.Context, what, question string, yes bool) (boo
 		return reply == "y" || reply == "yes", nil
 	}
 }
+
+// canAsk reports whether a command may ask a person anything: stdin and
+// stderr are both terminals.
+func (a *app) canAsk() bool { return a.env.StdinTerminal && a.env.StderrTerminal }
 
 // questionText is question, cleaned, followed by " [y/N] ": on a terminal
 // of width columns (above 0), wrapped, every line after the first indented

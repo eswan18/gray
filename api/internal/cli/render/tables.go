@@ -160,3 +160,11 @@ func KeyValues(w io.Writer, rows [][2]string, o Options) error {
 	_, err := io.WriteString(w, b.String())
 	return err
 }
+
+// Line writes s, a value gray prints alone on its line (as gray settings
+// get prints one), cleaned, its runs of spaces made one and without the
+// white space around it, and a newline.
+func Line(w io.Writer, s string) error {
+	_, err := io.WriteString(w, strings.TrimSpace(termtext.Squeeze(termtext.Clean(s)))+"\n")
+	return err
+}

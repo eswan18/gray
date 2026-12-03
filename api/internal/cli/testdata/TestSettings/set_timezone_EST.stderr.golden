@@ -1,0 +1,2 @@
+error: "EST" is not a time zone gray can set: give UTC or an Area/Location name, such as America/Chicago or Europe/Paris
+Run 'gray settings set --help' for usage.

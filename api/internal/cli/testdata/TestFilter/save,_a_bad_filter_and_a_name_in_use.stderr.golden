@@ -1,0 +1,4 @@
+error: Invalid request
+  NAME: already in use
+  EXPR: syntax error at end of input (at position 11)
+hint: gray filter save only adds a filter; remove it first with gray filter rm weekly

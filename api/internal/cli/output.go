@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -53,3 +56,38 @@ type shownError struct{ err error }
 
 func (e *shownError) Error() string { return e.err.Error() }
 func (e *shownError) Unwrap() error { return e.err }
+
+// jsonPages writes, for --json, a list gray fetched in pages (allPagesRaw):
+// one page as the server sent it; several as one array (spliceJSON).
+func (a *app) jsonPages(raws [][]byte) error {
+	if len(raws) == 1 {
+		return render.JSON(a.env.Stdout, raws[0])
+	}
+	all, err := spliceJSON(raws)
+	if err != nil {
+		return err
+	}
+	return render.JSON(a.env.Stdout, all)
+}
+
+// spliceJSON is one JSON array of the elements of arrays, each a JSON array
+// as the server sent it, in order: each element's bytes exactly as they
+// came, with commas between them (the plan's call for gray label list).
+func spliceJSON(arrays [][]byte) ([]byte, error) {
+	out := []byte{'['}
+	n := 0
+	for _, raw := range arrays {
+		var elems []json.RawMessage
+		if err := json.Unmarshal(raw, &elems); err != nil {
+			return nil, fmt.Errorf("reading the server's list: %w", err)
+		}
+		for _, e := range elems {
+			if n > 0 {
+				out = append(out, ',')
+			}
+			out = append(out, e...)
+			n++
+		}
+	}
+	return append(out, ']'), nil
+}

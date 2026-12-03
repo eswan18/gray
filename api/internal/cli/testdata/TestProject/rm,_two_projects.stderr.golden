@@ -1,0 +1,2 @@
+error: project rm takes one project, by its name or id; quote a name with spaces
+Run 'gray project rm --help' for usage.

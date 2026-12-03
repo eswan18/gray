@@ -52,7 +52,9 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 
 	root.AddCommand(newVersionCmd(a), newConfigCmd(a), newLoginCmd(a), newLogoutCmd(a), newWhoamiCmd(a),
 		newAddCmd(a), newListCmd(a), newShowCmd(a), newEditCmd(a), newDoneCmd(a), newSkipCmd(a), newReopenCmd(a),
-		newMoveCmd(a), newRmCmd(a), newCommentCmd(a))
+		newMoveCmd(a), newRmCmd(a), newCommentCmd(a), newProjectCmd(a), newLabelCmd(a), newFilterCmd(a), newSettingsCmd(a))
+	// No command of gray's takes a file: a shell offers none at Tab.
+	root.CompletionOptions.SetDefaultShellCompDirective(cobra.ShellCompDirectiveNoFileComp)
 	return root
 }
 
@@ -140,6 +142,14 @@ func wrapArgs(c *cobra.Command) {
 // preferences once. Resolving fails only on a bad value, or a config.toml
 // that cannot be read; a bad flag value is a usage error.
 func (a *app) setUp(cmd *cobra.Command) error {
+	if isCompletionRequest(cmd) {
+		// A shell's request for completions, at each Tab: cobra has read
+		// none of the line's flags yet, so each completion function
+		// resolves the preferences itself from its command's, and nothing
+		// here may fail (completion.go).
+		a.addCompletions(cmd.Root())
+		return nil
+	}
 	if a.flags.verbose {
 		a.log = slog.New(slog.NewTextHandler(a.env.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}

@@ -1,0 +1,2 @@
+error: label add needs the label's name, as in: gray label add errand
+Run 'gray label add --help' for usage.

@@ -83,6 +83,10 @@ type Env struct {
 	// After is time.After, for gray login's hold after the sign-in address
 	// is served (signin.StartHold). Tests give one that fires at once.
 	After func(time.Duration) <-chan time.Time
+	// CompletionWait is how long a shell's completion (gray __complete)
+	// waits for the stored sign-in and the server, in all; 0 is 2 s. Tests
+	// give a shorter one.
+	CompletionWait time.Duration
 	// Task 11 adds MakeRaw.
 }
 

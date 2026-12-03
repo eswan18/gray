@@ -1,0 +1,2 @@
+error: not deleting filter "weekly": there is no terminal to ask on; pass --yes to delete without asking
+Run 'gray filter rm --help' for usage.

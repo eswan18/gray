@@ -1,0 +1,2 @@
+error: the project's name has 101 characters; a name may have at most 100
+Run 'gray project add --help' for usage.

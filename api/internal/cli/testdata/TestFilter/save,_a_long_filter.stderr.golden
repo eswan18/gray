@@ -1,0 +1,2 @@
+error: the filter is 2001 bytes long; a filter may be at most 2,000
+Run 'gray filter save --help' for usage.

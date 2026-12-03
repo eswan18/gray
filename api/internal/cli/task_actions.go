@@ -502,19 +502,14 @@ func (a *app) rm(ctx context.Context, refs []string, yes bool) error {
 	})
 }
 
-// maxTitleAsked bounds a title in a question, in columns.
-const maxTitleAsked = 60
-
 // deleteQuestion is gray rm's question about tasks, and what it names:
 // one task by its title, quoted, and short id; several by their number,
 // and each so. A quote or a backslash in a title is escaped, so that no
-// title can seem to end its quotes and go on as the question.
+// title can seem to end its quotes and go on as the question (quotedName).
 func deleteQuestion(tasks []wire.Task) (what, question string) {
 	named := make([]string, len(tasks))
 	for i, t := range tasks {
-		title := termtext.Squeeze(termtext.CleanCut(t.Title, maxTitleAsked))
-		title = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(title)
-		named[i] = `"` + title + `" (` + shortRef(t) + ")"
+		named[i] = quotedName(t.Title) + " (" + shortRef(t) + ")"
 	}
 	if len(tasks) == 1 {
 		return named[0], "Delete " + named[0] + "?"

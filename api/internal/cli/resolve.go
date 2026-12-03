@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"golang.org/x/text/unicode/norm"
@@ -251,13 +252,21 @@ type named struct {
 	name string
 }
 
+// nameKey is a name as gray compares names: as gray shows it (cleaned,
+// termtext.Clean), each run of spaces made one (termtext.Squeeze, as gray
+// shows names and sends new ones), without the white space around it, in
+// Unicode's composed form (NFC), so that an accent typed as a combining mark
+// matches the accented letter. A name can be typed as it is shown, and a
+// name gray sent is found by what was typed for it.
+func nameKey(s string) string {
+	return norm.NFC.String(strings.TrimSpace(termtext.Squeeze(termtext.Clean(norm.NFC.String(s)))))
+}
+
 // resolveName finds what nameOrID names among things: the one whose full
-// id it is, else the ones whose name it is ignoring case (and white space
-// around it). Names are compared in Unicode's composed form (NFC), so that
-// an accent typed as a combining mark matches the accented letter. Of
-// several so named, the one spelled exactly as given is meant, if there is
-// one. It returns the index of the match, or the indexes of every
-// candidate when there is none or more than one.
+// id it is, else the ones whose name it is ignoring case, compared as
+// nameKey makes them. Of several so named, the one spelled exactly as
+// given is meant, if there is one. It returns the index of the match, or
+// the indexes of every candidate when there is none or more than one.
 func resolveName(things []named, nameOrID string) (int, []int) {
 	if id, ok := fullID(nameOrID); ok {
 		for i, t := range things {
@@ -266,10 +275,10 @@ func resolveName(things []named, nameOrID string) (int, []int) {
 			}
 		}
 	}
-	name := norm.NFC.String(strings.TrimSpace(nameOrID))
+	name := nameKey(nameOrID)
 	var matches []int
 	for i, t := range things {
-		if strings.EqualFold(norm.NFC.String(t.name), name) {
+		if strings.EqualFold(nameKey(t.name), name) {
 			matches = append(matches, i)
 		}
 	}
@@ -278,7 +287,7 @@ func resolveName(things []named, nameOrID string) (int, []int) {
 	}
 	var exact []int
 	for _, i := range matches {
-		if norm.NFC.String(things[i].name) == name {
+		if nameKey(things[i].name) == name {
 			exact = append(exact, i)
 		}
 	}
@@ -302,6 +311,9 @@ func resolveProject(ps []wire.Project, nameOrID string) (wire.Project, error) {
 	case i >= 0:
 		return ps[i], nil
 	case len(candidates) == 0:
+		if id, ok := fullID(nameOrID); ok {
+			return wire.Project{}, fmt.Errorf("no project has the id %s (see gray project list)", id)
+		}
 		return wire.Project{}, fmt.Errorf("no project named %s (see gray project list)", quoteArg(strings.TrimSpace(nameOrID)))
 	}
 	items := make([]string, len(candidates))
@@ -414,15 +426,24 @@ const pageSize = 1000
 // allPages gets every page of a list, pageSize at a time, until a page is
 // not full: one request for anyone with fewer than pageSize of them.
 func allPages[T any](ctx context.Context, get func(context.Context, wire.ListParams) (client.Result[[]T], error)) ([]T, error) {
+	all, _, err := allPagesRaw(ctx, get)
+	return all, err
+}
+
+// allPagesRaw is allPages that also returns each page's body as the server
+// sent it, for --json (jsonPages).
+func allPagesRaw[T any](ctx context.Context, get func(context.Context, wire.ListParams) (client.Result[[]T], error)) ([]T, [][]byte, error) {
 	var all []T
+	var raws [][]byte
 	for offset := 0; ; offset += pageSize {
 		r, err := get(ctx, wire.ListParams{Limit: pageSize, Offset: offset})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		all = append(all, r.Value...)
+		raws = append(raws, r.Raw)
 		if len(r.Value) < pageSize {
-			return all, nil
+			return all, raws, nil
 		}
 	}
 }
@@ -496,4 +517,77 @@ func shellWord(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// maxNameChars is the most characters a project's, a label's or a saved
+// filter's name may have, without the white space around it, as the
+// server counts them.
+const maxNameChars = 100
+
+// newName is the name gray sends for a project, a label or a saved filter
+// (what) being added or renamed: its words joined by single spaces, each
+// run of spaces made one (termtext.Squeeze) and the white space around it
+// trimmed, so that the name stored is the one gray shows and matches
+// (nameKey). One the server would refuse is refused first, with nothing
+// sent: none, more than 100 characters, or not valid UTF-8.
+func newName(what string, words []string) (string, error) {
+	joined := strings.Join(words, " ")
+	if !utf8.ValidString(joined) {
+		return "", &UsageError{Msg: fmt.Sprintf("the %s's name is not valid UTF-8", what)}
+	}
+	name := strings.TrimSpace(termtext.Squeeze(joined))
+	switch n := utf8.RuneCountInString(name); {
+	case n == 0:
+		return "", &UsageError{Msg: fmt.Sprintf("the %s's name is empty: give it a name", what)}
+	case n > maxNameChars:
+		return "", &UsageError{Msg: fmt.Sprintf("the %s's name has %d characters; a name may have at most %d", what, n, maxNameChars)}
+	}
+	return name, nil
+}
+
+// activeHelpMarker begins a line of completion that cobra shows as help
+// rather than offers.
+const activeHelpMarker = "_activeHelp_"
+
+// plainName reports whether name, a project's, a label's or a saved
+// filter's, can be typed as gray shows it and still name it: nothing in it
+// is cleaned or made one space, it shows something, it has no white space
+// around it, a command line does not read it as a flag, and it is no
+// longer than a name may be.
+func plainName(name string) bool {
+	return name != "" && termtext.Clean(name) == name && termtext.Squeeze(name) == name &&
+		strings.TrimSpace(name) == name && termtext.Visible(name) && !strings.HasPrefix(name, "-") &&
+		!strings.HasPrefix(name, activeHelpMarker) && utf8.RuneCountInString(name) <= maxNameChars
+}
+
+// nameOrID is how a command gray prints, such as an undo, names a project,
+// a label or a saved filter: by its name, as one shell word, when that is
+// plain (plainName) and no wider than an action line shows a name, else by
+// its full id.
+func nameOrID(name string, id uuid.UUID) string {
+	if plainName(name) && termtext.Width(name) <= maxProjectShown {
+		return shellWord(name)
+	}
+	return id.String()
+}
+
+// maxNameAsked bounds a name or a title in a question, in columns.
+const maxNameAsked = 60
+
+// quotedName is name as a question quotes it: cleaned to one line, runs of
+// spaces made one, cut to 60 columns, a quote or a backslash in it escaped
+// so that no name can seem to end its quotes and go on as the question.
+func quotedName(name string) string {
+	s := termtext.Squeeze(termtext.CleanCut(name, maxNameAsked))
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// argWord is s as the last argument of a command a person can paste into a
+// POSIX shell: one shell word (shellWord), after -- when it would otherwise
+// be read as a flag.
+func argWord(s string) string {
+	if strings.HasPrefix(s, "-") {
+		return "-- " + shellWord(s)
+	}
+	return shellWord(s)
 }

@@ -1,0 +1,2 @@
+error: settings get takes at most one key, as in: gray settings get timezone
+Run 'gray settings get --help' for usage.

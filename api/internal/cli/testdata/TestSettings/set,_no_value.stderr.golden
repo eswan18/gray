@@ -1,0 +1,2 @@
+error: settings set takes a key and its value, as in: gray settings set timezone Europe/Paris
+Run 'gray settings set --help' for usage.

@@ -28,6 +28,7 @@ var printSites = map[string]string{
 	"app.go:run":                               `"interrupted" and the command's path, gray's own words and names`,
 	"task_list.go:app.filterCaret":             "render.FilterCaret's lines, cleaned, and gray's own hints",
 	"confirm.go:app.confirm":                   "the question, cleaned and wrapped by questionText, and a newline",
+	"filter.go:app.printExpression":            "a saved filter's expression: cleaned on a terminal; exact only off one, for $(gray filter show NAME)",
 	"login.go:app.login":                       "the token file's path and the server cleaned; the name cleaned by whoName",
 	"login.go:app.logout":                      "the server, a URL prefs.ParseServer has checked, in gray's words",
 	"prefs/prefs.go:writeAndClose":             "config.toml, a file, not a terminal",
@@ -150,6 +151,7 @@ var streamSites = map[string]string{
 	"config_cmd.go:app.configGet":    "each line is a key and its value, cleaned (render.Clean)",
 	"task_list.go:app.filterCaret":   "render.FilterCaret's lines, cleaned, and gray's own hints",
 	"confirm.go:app.confirm":         "the question, cleaned and wrapped by questionText, and a newline",
+	"filter.go:app.printExpression":  "a saved filter's expression: cleaned on a terminal; exact only off one, for $(gray filter show NAME)",
 	"version.go:newVersionCmd":       "gray's version and the Go build's, from the binary",
 	"../../cmd/gray/main.go:main":    "SystemEnv's error, gray's own, and the process's streams for Run",
 }

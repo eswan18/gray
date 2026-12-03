@@ -1,0 +1,2 @@
+error: Invalid request
+  new_task_repeat_mode: new_task_repeat_mode must be schedule, after_today or from_completion
