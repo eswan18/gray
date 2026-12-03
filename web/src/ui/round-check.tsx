@@ -1,0 +1,65 @@
+import { Check } from "lucide-react";
+
+import { cn } from "@/ui/cn";
+
+export type RoundCheckSize = "row" | "phone-row" | "panel" | "phone-panel";
+
+export type RoundCheckProps = {
+  checked: boolean;
+  /** The accessible name, such as "Complete Pay rent". */
+  label: string;
+  onChange(next: boolean): void;
+  size: RoundCheckSize;
+  disabled?: boolean;
+};
+
+// The circle's size, and the button around it: on a phone a 44 px target,
+// the circle centred in it.
+const circle: Record<RoundCheckSize, string> = {
+  row: "size-[18px]",
+  "phone-row": "size-[21px]",
+  panel: "size-[22px]",
+  "phone-panel": "size-[24px]",
+};
+const target: Record<RoundCheckSize, string> = {
+  row: "",
+  "phone-row": "size-11 -ml-3",
+  panel: "mt-[3px]",
+  "phone-panel": "size-11",
+};
+
+/**
+ * The round checkbox that completes a task: a real button with the
+ * checkbox role, so it is reached by Tab and toggled by Space or Enter. The
+ * ring is muted (3:1 or more on every background); checked, the circle is
+ * filled fg with an on-inverse check.
+ */
+export function RoundCheck({ checked, label, onChange, size, disabled }: RoundCheckProps) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center rounded-full",
+        "disabled:cursor-not-allowed disabled:opacity-60",
+        target[size],
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "flex items-center justify-center rounded-full border-[1.5px] border-muted",
+          "transition-colors duration-150",
+          circle[size],
+          checked && "border-fg bg-fg text-on-inverse",
+        )}
+      >
+        {checked && <Check aria-hidden="true" className="size-[70%]" strokeWidth={3} />}
+      </span>
+    </button>
+  );
+}

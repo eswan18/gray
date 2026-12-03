@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 
 import { setMedia } from "@/test/media";
 import { server } from "@/test/server";
+import { ThemeProvider } from "@/theme/theme";
 
 export type Layout = "desktop" | "phone";
 
@@ -27,7 +28,7 @@ export function createTestQueryClient(): QueryClient {
 
 /**
  * One component (or a hook's harness) with what every screen has around it:
- * server state and a router.
+ * server state, a router and the theme.
  *
  *   renderWithProviders(<Thing />, { url: "/task/0123abcd", layout: "phone" });
  */
@@ -38,7 +39,9 @@ export function renderWithProviders(ui: ReactElement, options: RenderOptions = {
   function Providers({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[options.url ?? "/"]}>{children}</MemoryRouter>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[options.url ?? "/"]}>{children}</MemoryRouter>
+        </ThemeProvider>
       </QueryClientProvider>
     );
   }

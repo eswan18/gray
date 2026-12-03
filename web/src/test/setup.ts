@@ -53,6 +53,9 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   resetMedia();
+  // The theme the last test's ThemeProvider put on <html>.
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.style.colorScheme = "";
   window.localStorage.clear();
   window.sessionStorage.clear();
   vi.restoreAllMocks();

@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { palette } from "../src/theme/tokens";
+
 // The production build, web/dist, against the page's content security
 // policy (appPolicy in api/internal/api/webapp.go): scripts, styles, fonts
 // and images from this origin only, no inline script, no data: URL, no eval.
@@ -68,8 +70,33 @@ describe("the built files", () => {
     expect(files.filter((f) => f.endsWith(".map"))).toEqual([]);
   });
 
-  it("include the app's script", () => {
+  it("include the app's script, its styles, the theme script and both fonts", () => {
     expect(files.some((f) => /^assets\/.+\.js$/.test(f))).toBe(true);
+    expect(files.some((f) => /^assets\/.+\.css$/.test(f))).toBe(true);
+    expect(files).toContain("theme.js");
+    expect(files.some((f) => /^assets\/inter-latin-.+\.woff2$/.test(f))).toBe(true);
+    expect(files.some((f) => /^assets\/jetbrains-mono-latin-.+\.woff2$/.test(f))).toBe(true);
+  });
+});
+
+describe("the theme's first paint", () => {
+  it("runs theme.js first, as a classic script that blocks the page until it has run", () => {
+    const first = doc.head.querySelector("script");
+    expect(first?.getAttribute("src")).toBe("/theme.js");
+    expect(first?.hasAttribute("type")).toBe(false);
+    expect(first?.hasAttribute("async")).toBe(false);
+    expect(first?.hasAttribute("defer")).toBe(false);
+    // Before every stylesheet, so no paint can come before it.
+    const stylesheets = [...doc.querySelectorAll('link[rel="stylesheet"]')];
+    expect(stylesheets.length).toBeGreaterThan(0);
+    for (const sheet of stylesheets) {
+      expect(first!.compareDocumentPosition(sheet) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it("starts the browser's theme colour at the light background", () => {
+    const meta = doc.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    expect(meta?.content.toUpperCase()).toBe(palette.light.bg);
   });
 });
 

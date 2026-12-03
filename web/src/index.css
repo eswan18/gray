@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* The palette. src/theme/tokens.ts holds the same values; tokens.test.ts
+   checks that they agree and that every pair the app uses meets its
+   contrast ratio. */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --gray-bg: #fafaf8;
+  --gray-raised: #ffffff;
+  --gray-fg: #1c1c1a;
+  --gray-muted: #62625c;
+  --gray-body: #4a4a45;
+  --gray-line: #e4e4df;
+  --gray-line-strong: #d5d5cf;
+  --gray-control: #85857e;
+  --gray-chip: #f0f0ec;
+  --gray-warn: #a8421c;
+  --gray-inverse: #1c1c1a;
+  --gray-on-inverse: #fafaf8;
+  --gray-focus: #1c1c1a;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --gray-bg: #161615;
+  --gray-raised: #1e1e1c;
+  --gray-fg: #ededea;
+  --gray-muted: #a3a39c;
+  --gray-body: #c9c9c3;
+  --gray-line: #2e2e2b;
+  --gray-line-strong: #3a3a36;
+  --gray-control: #74746e;
+  --gray-chip: #242422;
+  --gray-warn: #f0946a;
+  --gray-inverse: #ededea;
+  --gray-on-inverse: #161615;
+  --gray-focus: #ededea;
+}
+/* Without theme.js (it failed to load), follow the system. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --gray-bg: #161615;
+    --gray-raised: #1e1e1c;
+    --gray-fg: #ededea;
+    --gray-muted: #a3a39c;
+    --gray-body: #c9c9c3;
+    --gray-line: #2e2e2b;
+    --gray-line-strong: #3a3a36;
+    --gray-control: #74746e;
+    --gray-chip: #242422;
+    --gray-warn: #f0946a;
+    --gray-inverse: #ededea;
+    --gray-on-inverse: #161615;
+    --gray-focus: #ededea;
+  }
+}
+
+/* Tailwind's theme: the palette's colours and no others, so every colour a
+   class can name is one the contrast test covers. Sizes are in px, as the
+   design's are: the root's font size is 14 or 15 px, so Tailwind's default
+   0.25rem step would make size-11, a 44 px touch target, 38.5 px. */
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--gray-bg);
+  --color-raised: var(--gray-raised);
+  --color-fg: var(--gray-fg);
+  --color-muted: var(--gray-muted);
+  --color-body: var(--gray-body);
+  --color-line: var(--gray-line);
+  --color-line-strong: var(--gray-line-strong);
+  --color-control: var(--gray-control);
+  --color-chip: var(--gray-chip);
+  --color-warn: var(--gray-warn);
+  --color-inverse: var(--gray-inverse);
+  --color-on-inverse: var(--gray-on-inverse);
+  --color-focus: var(--gray-focus);
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --text-meta: 12.5px;
+  --text-small: 12px;
+  --text-badge: 11px;
+  --text-sql: 11.5px;
+  --spacing: 4px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+@layer base {
+  html {
+    background: var(--gray-bg);
+    color: var(--gray-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (max-width: 767px) {
+    html {
+      font-size: 15px;
+      line-height: 1.35;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--gray-focus);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

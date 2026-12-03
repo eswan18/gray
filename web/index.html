@@ -2,7 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!--
+      Sets the theme on <html> before first paint. A file, not an inline
+      script, because the page's policy allows scripts from this site only;
+      not a module, so it runs before the page paints. Only the charset,
+      which must come first, is before it.
+    -->
+    <script src="/theme.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#FAFAF8" />
     <title>Gray</title>
     <script type="module" src="/src/main.tsx"></script>
   </head>
