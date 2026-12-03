@@ -569,6 +569,9 @@ func (a *app) rm(ctx context.Context, refs []string, yes bool) error {
 	if err := a.needTask(refs); err != nil {
 		return err
 	}
+	if err := a.mayAsk(refsAsked(refs), yes); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -593,6 +596,15 @@ func (a *app) rm(ctx context.Context, refs []string, yes bool) error {
 		return outcome{line: &render.ActionLine{Mark: render.MarkDeleted, Before: "Deleted", Title: t.Title,
 			After: "(" + shortRef(t) + ")"}}, nil
 	})
+}
+
+// refsAsked names the tasks refs give, before they are looked up: one by
+// its reference, quoted; several by their number.
+func refsAsked(refs []string) string {
+	if len(refs) == 1 {
+		return "task " + quotedName(refs[0])
+	}
+	return fmt.Sprintf("%d tasks", len(refs))
 }
 
 // deleteQuestion is gray rm's question about tasks, and what it names:

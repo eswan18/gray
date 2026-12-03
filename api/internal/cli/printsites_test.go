@@ -43,8 +43,10 @@ var printSites = map[string]string{
 	"signin/login.go:LoginOpen":                "gray's own lines; errors cleaned (cleanText); addresses gray built from checked settings",
 	"signin/login.go:showAuthorizationAddress": "gray's own lines, and the authorization address gray built from checked settings",
 	"../../cmd/gray/main.go:main":              "gray's own line, and SystemEnv's error, which is gray's own",
+	"../../cmd/gray/main.go:stopNow":           "msgStopNow, gray's own line",
 	"picker/picker.go:session.draw":            "the picker's frame (draw.go): every line cleaned and cut to the terminal by an upper bound of its width, and only the picker's five fixed control sequences",
 	"picker/picker.go:session.end":             "the picker's erase: its fixed control sequences alone",
+	"picker/picker.go:Abandon":                 "the picker's erase at a second stop signal: its fixed control sequences alone",
 }
 
 // printSitesSkipped are the directories not scanned: render and termtext,

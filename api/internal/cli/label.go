@@ -36,6 +36,7 @@ func newLabelCmd(a *app) *cobra.Command {
 put only on that project's tasks; two projects may each have a label of the
 same name. A label is named by its name, in any case, or its full id, and
 --project says which project's labels to look in.`,
+		Example: "  gray label add errand\n  gray label list",
 	}
 	cmd.AddCommand(newLabelListCmd(a), newLabelAddCmd(a), newLabelRenameCmd(a), newLabelRmCmd(a))
 	return cmd
@@ -347,6 +348,13 @@ func (a *app) labelRm(cmd *cobra.Command, label, project string, yes bool) error
 	if err != nil {
 		return err
 	}
+	asked := "label " + quotedName(label)
+	if given {
+		asked += " in project " + projectAsked(project)
+	}
+	if err := a.mayAsk(asked, yes); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -356,7 +364,9 @@ func (a *app) labelRm(cmd *cobra.Command, label, project string, yes bool) error
 		return err
 	}
 	what := "label " + quotedName(l.label.Name) + " in project " + projectAsked(l.project.Name)
-	ok, err := a.confirm(ctx, what, "Delete "+what+"?", yes)
+	// No count of the tasks it is on: gray has none without another
+	// search, and the question is asked all the same.
+	ok, err := a.confirm(ctx, what, "Delete "+what+", taking it off every task that has it?", yes)
 	if err != nil {
 		return err
 	}

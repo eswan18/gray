@@ -134,7 +134,7 @@ func TestFilter(t *testing.T) {
 		{name: "rm --force", args: []string{"filter", "rm", "--force", "weekly"},
 			before: all(both, writeTo(http.MethodDelete, weeklyPath, fakeapi.NoContent())),
 			calls:  []string{listFilters, "DELETE " + weeklyPath}},
-		{name: "rm, no terminal", args: []string{"filter", "rm", "weekly"}, before: both, calls: []string{listFilters},
+		{name: "rm, no terminal", args: []string{"filter", "rm", "weekly"},
 			code: ExitUsage, stderr: `error: not deleting filter "weekly": there is no terminal to ask on; pass --yes`},
 		{name: "rm, gone meanwhile", args: []string{"filter", "rm", "--yes", "weekly"},
 			before: all(both, writeTo(http.MethodDelete, weeklyPath, notFound)), calls: []string{listFilters, "DELETE " + weeklyPath},
@@ -151,7 +151,7 @@ func TestFilter(t *testing.T) {
 func intPtr(n int) *int { return &n }
 
 func TestFilterRmNeverAsksWithoutATerminal(t *testing.T) {
-	assertRefusesAtOnce(t, filtersReply(savedWeekly), []string{"filter", "rm", "weekly"}, []string{listFilters})
+	assertRefusesAtOnce(t, []string{"filter", "rm", "weekly"})
 }
 
 func TestFilterRmWithYesNeverReadsStdin(t *testing.T) {

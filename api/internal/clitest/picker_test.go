@@ -29,6 +29,18 @@ func pickerTerminal(term *pickertest.Terminal, stderr *pickertest.Buffer) func(*
 	}
 }
 
+// picking runs args on term in the background, and types keys once the
+// picker is drawn: what is typed before it is discarded, as on a real
+// terminal. Its result comes on the channel.
+func picking(t *testing.T, h *Harness, term *pickertest.Terminal, stderr *pickertest.Buffer, keys []string, args ...string) <-chan Result {
+	t.Helper()
+	done := make(chan Result, 1)
+	go func() { done <- h.RunEnv(pickerTerminal(term, stderr), args...) }()
+	require.True(t, stderr.WaitFor("Enter picks", deadline), "the picker was never drawn: %q", stderr.String())
+	term.Type(keys...)
+	return done
+}
+
 func TestPickAndActAgainstTheServer(t *testing.T) {
 	h := New(t)
 	sub := idptest.NewSub()
@@ -39,9 +51,8 @@ func TestPickAndActAgainstTheServer(t *testing.T) {
 	// gray done, the second task picked: Water plants is completed, and
 	// Buy milk is not.
 	term, stderr := pickertest.NewTerminal(), pickertest.NewBuffer()
-	term.Type("\x1b[B", "\r")
 	before := len(h.Requests())
-	r := h.RunEnv(pickerTerminal(term, stderr), "done")
+	r := <-picking(t, h, term, stderr, []string{"\x1b[B", "\r"}, "done")
 	require.Equal(t, cli.ExitOK, r.Code, stderr.String())
 	assert.Equal(t, "  ✓ Water plants   (undo: gray reopen "+water.ShortID+")\n", r.Stdout)
 	assert.True(t, completed(t, h, sub, water.ID))
@@ -54,8 +65,7 @@ func TestPickAndActAgainstTheServer(t *testing.T) {
 	// gray reopen offers what was completed, the most recently changed
 	// first: Water plants.
 	term, stderr = pickertest.NewTerminal(), pickertest.NewBuffer()
-	term.Type("\r")
-	r = h.RunEnv(pickerTerminal(term, stderr), "reopen")
+	r = <-picking(t, h, term, stderr, []string{"\r"}, "reopen")
 	require.Equal(t, cli.ExitOK, r.Code, stderr.String())
 	assert.Contains(t, r.Stdout, "Water plants reopened")
 	assert.False(t, completed(t, h, sub, water.ID))
@@ -63,9 +73,8 @@ func TestPickAndActAgainstTheServer(t *testing.T) {
 	// gray rm: the picker, then the question naming the task picked, and
 	// only a yes typed after it deletes, by the full id.
 	term, stderr = pickertest.NewTerminal(), pickertest.NewBuffer()
-	term.Type("\x1b[B\ry\n") // the yes pasted with the pick is no answer
-	done := make(chan Result, 1)
-	go func() { done <- h.RunEnv(pickerTerminal(term, stderr), "rm") }()
+	// The yes pasted with the pick is no answer.
+	done := picking(t, h, term, stderr, []string{"\x1b[B\ry\n"}, "rm")
 	require.True(t, stderr.WaitFor(`Delete "Water plants" (`+water.ShortID+`)? [y/N] `, deadline), "%q", stderr.String())
 	term.Type("y\n")
 	r = <-done

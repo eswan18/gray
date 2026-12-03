@@ -31,6 +31,7 @@ func newRootCmd(a *app) *cobra.Command {
 
 It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 'gray config set server URL' names another server.`,
+		Example: "  gray add Buy milk --due tomorrow\n  gray ls\n  gray done a3f9",
 		// Run prints errors itself, and a usage error points at --help
 		// rather than printing the whole usage.
 		SilenceErrors: true,
@@ -60,6 +61,15 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 	return root
 }
 
+// completionExamples are each shell's example of installing its
+// completion script, as README.md gives them.
+var completionExamples = map[string]string{
+	"zsh":        `  gray completion zsh > "${fpath[1]}/_gray"`,
+	"bash":       "  gray completion bash > ~/.local/share/bash-completion/completions/gray",
+	"fish":       "  gray completion fish > ~/.config/fish/completions/gray.fish",
+	"powershell": "  gray completion powershell | Out-String | Invoke-Expression",
+}
+
 // finishTree completes the tree once every command is added: it adds
 // cobra's help and completion commands now rather than when the tree runs,
 // so that what follows covers them too; it makes every command that only
@@ -77,10 +87,18 @@ func finishTree(root *cobra.Command) {
 			}
 			c.Annotations[annConfigFileOptional] = "true"
 		}
-		if c.Name() == "completion" {
+		switch c.Name() {
+		case "completion":
 			// In gray's words, beside its other commands; README.md says
 			// how to install each shell's script.
 			c.Short = "Print a shell's completion script"
+			c.Example = strings.Join([]string{completionExamples["zsh"], completionExamples["bash"],
+				completionExamples["fish"]}, "\n")
+			for _, sub := range c.Commands() {
+				sub.Example = completionExamples[sub.Name()]
+			}
+		case "help":
+			c.Example = "  gray help\n  gray help add"
 		}
 	}
 	var walk func(*cobra.Command)

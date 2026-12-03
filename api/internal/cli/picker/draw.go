@@ -54,6 +54,9 @@ func (s *session) view() frame {
 		f.lines = append(f.lines, termtext.CutMax(markOther+"No task matches what you typed.", limit))
 	}
 	f.lines = append(f.lines, termtext.CutMax(s.status(shown), limit))
+	if s.footer != "" {
+		f.lines = append(f.lines, termtext.CutMax(markOther+s.footer, limit))
+	}
 	return f
 }
 

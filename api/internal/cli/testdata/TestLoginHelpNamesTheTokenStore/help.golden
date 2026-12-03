@@ -26,6 +26,10 @@ security unlock-keychain.
 Usage:
   gray login [flags]
 
+Examples:
+  gray login
+  gray login --no-browser
+
 Flags:
   -h, --help         help for login
       --no-browser   print the address to open in a browser, and read back the address it ends at

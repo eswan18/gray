@@ -79,6 +79,24 @@ func TestMakeRawOnATerminal(t *testing.T) {
 	require.NoError(t, restore(), "a second restore does nothing")
 }
 
+// MakeRaw discards what was typed before it, in line mode: a whole line,
+// and a part of one, which raw mode would otherwise hand to the picker as
+// keys.
+func TestMakeRawDiscardsWhatWasTypedBefore(t *testing.T) {
+	master, slave := openTerminal(t)
+	// One write: once its whole line is readable, the rest has arrived too.
+	_, err := master.WriteString("\r" + "j")
+	require.NoError(t, err)
+	require.True(t, readable(t, slave, deadline), "the line arrives")
+	keys, restore, err := MakeRaw(slave)
+	require.NoError(t, err)
+	defer func() { _ = restore() }()
+	assert.False(t, readable(t, slave, 50*time.Millisecond), "MakeRaw discards what was typed before it")
+	n, err := keys.Read(make([]byte, readSize))
+	require.NoError(t, err)
+	assert.Zero(t, n, "no key")
+}
+
 // A read of the keys returns no byte and no error when none comes for a
 // moment, so that the picker can notice an interrupt; and io.EOF once the
 // terminal has closed.

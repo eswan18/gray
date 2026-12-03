@@ -210,14 +210,14 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 	assert.Equal(t, cli.ExitFailure, r.Code)
 	assert.Equal(t, "error: Only a repeating task can be skipped\n", r.Stderr)
 
-	// rm without a terminal and without --yes deletes nothing; with --yes it
-	// deletes, and show then says so.
+	// rm without a terminal and without --yes deletes nothing, and sends
+	// nothing; with --yes it deletes, and show then says so.
 	rmShort, rmID := shortOf(t, h, "Old", "task")
 	before = len(h.Requests())
 	r = h.Run("rm", rmShort)
 	assert.Equal(t, cli.ExitUsage, r.Code)
 	assert.Contains(t, r.Stderr, "pass --yes to delete without asking")
-	assert.Equal(t, []string{"GET /api/v1/tasks/" + rmShort}, h.Requests()[before:])
+	assert.Empty(t, h.Requests()[before:])
 	assert.False(t, h.OwnTask(t, sub, rmID).Deleted)
 	r = h.RunEnv(func(e *cli.Env) {
 		e.StdinTerminal, e.StderrTerminal = true, true

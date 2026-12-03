@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/eswan18/gray/api/internal/cli/picker"
 	"github.com/eswan18/gray/api/internal/cli/termtext"
 )
 
@@ -52,24 +53,31 @@ var errCancelled = errors.New("nothing was deleted")
 //
 // The question is cleaned, and on a terminal of known width (Env.ErrWidth)
 // wrapped, every line after its first indented by two. Just before it is
-// drawn, what was typed is discarded (Env.DiscardInput), so that only a key
-// pressed once the question is asked can answer it. confirm reads
+// drawn, gray waits picker.Settle (Env.After) and discards what was typed
+// (Env.DiscardInput), so that only a key pressed once the question is
+// asked can answer it. confirm reads
 // stdin a byte at a time, so nothing after the answer's line is consumed.
 // An interrupt (ctx) while it waits ends it with ctx's error.
 func (a *app) confirm(ctx context.Context, what, question string, yes bool) (bool, error) {
 	if yes {
 		return true, nil
 	}
-	if !a.canAsk() {
-		return false, &UsageError{Msg: "not deleting " + what + ": there is no terminal to ask on; pass --" + flagYes +
-			" to delete without asking"}
+	if err := a.mayAsk(what, false); err != nil {
+		return false, err
 	}
 	// What was typed or pasted before the question is drawn is no answer to
-	// it: the rest of a burst that chose the task in the picker, or keys
-	// pressed while gray was waiting for the server. It is discarded just
-	// before the question is drawn, never after, which could take an
-	// answer typed at once. Discarding is best effort; an answer still has
-	// to be a y or yes.
+	// it: the rest of a burst that chose the task in the picker, keys
+	// pressed while gray was waiting for the server, or a y on its way
+	// just after the pick. gray waits a moment (picker.Settle) and then
+	// discards it all, just before the question is drawn: never after,
+	// where a discarded answer would already have been echoed after the
+	// question, and an answer typed at once could be lost. Discarding is
+	// best effort; an answer still has to be a y or yes.
+	select {
+	case <-a.env.After(picker.Settle):
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
 	_ = a.env.DiscardInput()
 	if _, err := io.WriteString(a.env.Stderr, questionText(question, a.env.ErrWidth)); err != nil {
 		return false, err
@@ -102,6 +110,19 @@ func (a *app) confirm(ctx context.Context, what, question string, yes bool) (boo
 		reply := strings.ToLower(strings.TrimSpace(ans.line))
 		return reply == "y" || reply == "yes", nil
 	}
+}
+
+// mayAsk refuses a delete that would have to ask and cannot: not yes, and
+// no terminal to ask on (canAsk). Each delete calls it first, before any
+// request, with what names what it would delete as the person gave it, so
+// that it refuses having sent nothing (final review, Minor 3); confirm
+// calls it again.
+func (a *app) mayAsk(what string, yes bool) error {
+	if yes || a.canAsk() {
+		return nil
+	}
+	return &UsageError{Msg: "not deleting " + what + ": there is no terminal to ask on; pass --" + flagYes +
+		" to delete without asking"}
 }
 
 // canAsk reports whether a command may ask a person anything: stdin and

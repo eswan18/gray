@@ -23,6 +23,8 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -54,7 +56,28 @@ type Options struct {
 	// Escape key. A keys whose Read blocks until a key comes still works,
 	// but then ctx is noticed only at the next key.
 	MakeRaw func() (keys io.Reader, restore func() error, err error)
+	// Discard drops what was typed on the terminal and not yet read
+	// (Discard, on a real terminal); nil drops nothing. Pick calls it right
+	// before the first frame, so that nothing typed before the list was
+	// shown (Enter pressed twice, keys typed while the list loaded) acts on
+	// it. (MakeRaw, on a real terminal, discards too, as it enters raw
+	// mode.)
+	Discard func() error
+	// After is time.After, for the settle window (Settle); nil is
+	// time.After. Tests give one that fires at once.
+	After func(time.Duration) <-chan time.Time
+	// Footer, when not "", is a line below the status line, such as a note
+	// that the list holds only the first page of tasks.
+	Footer string
 }
+
+// Settle is how long after the first frame is shown the picker ignores
+// keys: a key already on its way when the list appeared, such as an Enter
+// pressed twice, cannot choose a task the person has not seen.
+const Settle = 150 * time.Millisecond
+
+// maxFilter is the most characters the filter holds; more are ignored.
+const maxFilter = 200
 
 var (
 	// ErrCancelled is a picker left without a choice: Escape, q, Ctrl-C,
@@ -90,10 +113,13 @@ const readSize = 64
 // with them too. Backspace takes back a character, Ctrl-U all of them.
 // Keys the picker does not know are ignored.
 //
-// Bytes that follow Enter in the same read are dropped, never read as
-// anything else, and restore is where the terminal's own pending input
-// goes (SystemEnv's flushes it), so that text pasted in one burst cannot
-// both choose and answer what comes next.
+// What was typed before the first frame is discarded (o.Discard), and keys
+// that arrive within Settle of it are ignored, so that nothing typed
+// before the list was seen can choose from it. Bytes that follow Enter in
+// the same read are dropped, never read as anything else, and restore is
+// where the terminal's own pending input goes (SystemEnv's flushes it), so
+// that text pasted in one burst cannot both choose and answer what comes
+// next. The filter holds at most 200 characters.
 //
 // Pick returns ctx's error when ctx is done, noticed between reads, and
 // ErrTerminalClosed when the keys end.
@@ -111,6 +137,14 @@ func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
 	if err != nil {
 		return -1, fmt.Errorf("the terminal cannot be used for the picker: %w; give a task reference instead", err)
 	}
+	discard := o.Discard
+	if discard == nil {
+		discard = func() error { return nil }
+	}
+	after := o.After
+	if after == nil {
+		after = time.After
+	}
 	s := newSession(items, o, restore)
 	opened(s)
 	defer closed(s)
@@ -121,19 +155,36 @@ func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
 			index, err = -1, fmt.Errorf("the terminal could not be restored (run reset): %w", rerr)
 		}
 	}()
+	// What was typed before the first frame: while gray fetched the list,
+	// say, which it does before it opens the picker.
+	_ = discard()
 	if err := s.draw(); err != nil {
 		return -1, err
 	}
+	settle, settled := after(Settle), false
 	var dec decoder
 	buf := make([]byte, readSize)
 	for {
 		n, rerr := keys.Read(buf)
+		if !settled {
+			select {
+			case <-settle:
+				settled = true
+			default:
+			}
+		}
 		var events []event
 		switch {
 		case n > 0:
 			events = dec.feed(buf[:n])
 		case rerr == nil:
 			events = dec.idle()
+		}
+		if !settled {
+			// Keys that were on their way as the list appeared: decoded, so
+			// that a sequence they began is not taken for typing, and
+			// dropped.
+			events = nil
 		}
 		changed := false
 		for _, ev := range events {
@@ -175,25 +226,30 @@ type prepared struct {
 
 // session is one open picker.
 type session struct {
-	out     io.Writer
-	prompt  string
-	width   int
-	height  int
-	items   []prepared
-	matches []int  // the indexes of the items that match the filter, in order
-	sel     int    // the selected match, an index into matches
-	top     int    // the first match in view
-	filter  []rune // what has been typed
-	slash   bool   // / began a filter, which is still empty
+	out      io.Writer
+	prompt   string
+	width    int
+	height   int
+	items    []prepared
+	matches  []int  // the indexes of the items that match the filter, in order
+	sel      int    // the selected match, an index into matches
+	top      int    // the first match in view
+	filter   []rune // what has been typed
+	slash    bool   // / began a filter, which is still empty
+	stale    bool   // the filter changed since matches were found
+	searches int    // how often matches were found, for tests
+	footer   string // a line below the status line, or ""
 
-	mu      sync.Mutex // guards ended and the writes to out
-	ended   bool
-	restore func() error
+	mu          sync.Mutex  // serialises the writes to out
+	ended       atomic.Bool // the drawing is over: Pick ended, or Abandon
+	restore     func() error
+	restoreOnce sync.Once
+	restoreErr  error
 }
 
 func newSession(items []Item, o Options, restore func() error) *session {
 	s := &session{out: o.Out, prompt: termtext.Squeeze(termtext.Clean(o.Prompt)), width: o.Width, height: o.Height,
-		restore: restore}
+		restore: restore, footer: termtext.Squeeze(termtext.Clean(o.Footer))}
 	if s.width <= 0 {
 		s.width = defaultWidth
 	}
@@ -234,10 +290,11 @@ func (s *session) handle(ev event) outcome {
 	case keyPageDown:
 		return s.move(s.height)
 	case keyHome:
-		return s.move(-len(s.matches))
+		return s.move(-len(s.items))
 	case keyEnd:
-		return s.move(len(s.matches))
+		return s.move(len(s.items))
 	case keyEnter:
+		s.findMatches()
 		if len(s.matches) == 0 {
 			return outcomeNone
 		}
@@ -259,14 +316,14 @@ func (s *session) handle(ev event) outcome {
 		default:
 			return outcomeNone
 		}
-		s.refilter()
+		s.stale = true
 		return outcomeChanged
 	case keyClear:
 		if len(s.filter) == 0 {
 			return outcomeNone
 		}
 		s.filter = nil
-		s.refilter()
+		s.stale = true
 		return outcomeChanged
 	case keyRune:
 		return s.typed(ev.r)
@@ -291,12 +348,12 @@ func (s *session) typed(r rune) outcome {
 			return outcomeChanged
 		}
 	}
-	if !typeable(r) {
+	if !typeable(r) || len(s.filter) >= maxFilter {
 		return outcomeNone
 	}
 	s.filter = append(s.filter, r)
 	s.slash = false
-	s.refilter()
+	s.stale = true
 	return outcomeChanged
 }
 
@@ -313,6 +370,7 @@ func (s *session) filtering() bool { return s.slash || len(s.filter) > 0 }
 // move moves the selection by d matches, held to the list's ends, and
 // scrolls to keep it in view.
 func (s *session) move(d int) outcome {
+	s.findMatches()
 	if len(s.matches) == 0 {
 		return outcomeNone
 	}
@@ -338,8 +396,19 @@ func (s *session) scroll() {
 // inView is how many matches are in view.
 func (s *session) inView() int { return min(len(s.matches)-s.top, s.height) }
 
+// findMatches brings the matches up to date with the filter, once however
+// many characters changed it: a paste costs one search, not one a
+// character.
+func (s *session) findMatches() {
+	if s.stale {
+		s.stale = false
+		s.refilter()
+	}
+}
+
 // refilter finds the items that match the filter, and selects the first.
 func (s *session) refilter() {
+	s.searches++
 	want := fold(string(s.filter))
 	prefix := strings.ToLower(termtext.Clean(string(s.filter)))
 	s.matches = s.matches[:0]
@@ -375,36 +444,39 @@ func foldRune(r rune) rune {
 
 // draw writes s's frame, unless s has ended.
 func (s *session) draw() error {
+	s.findMatches()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended {
+	if s.ended.Load() {
 		return nil
 	}
 	_, err := io.WriteString(s.out, paint(s.view()))
 	return err
 }
 
+// restoreTerminal restores the terminal, once, and returns restore's
+// error.
+func (s *session) restoreTerminal() error {
+	s.restoreOnce.Do(func() { s.restoreErr = s.restore() })
+	return s.restoreErr
+}
+
 // end erases the drawing, shows the cursor and restores the terminal, the
 // first time it is called, and returns restore's error.
 func (s *session) end() (err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ended {
+	if !s.ended.CompareAndSwap(false, true) {
 		return nil
 	}
-	s.ended = true
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	// Restored even if the write panics.
-	defer func() { err = s.restore() }()
+	defer func() { err = s.restoreTerminal() }()
 	_, _ = io.WriteString(s.out, erase())
 	return nil
 }
 
 // abandoned reports whether s was ended by Abandon.
-func (s *session) abandoned() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ended
-}
+func (s *session) abandoned() bool { return s.ended.Load() }
 
 // open is the picker that is open, if any, for Abandon.
 var open struct {
@@ -426,17 +498,26 @@ func closed(s *session) {
 	}
 }
 
-// Abandon ends the picker that is open, if any, as Pick would: its drawing
-// erased, the cursor shown and the terminal restored. It is for a process
-// about to exit without letting Pick return, as gray does at a second stop
-// signal, so that it never leaves the terminal in raw mode. Pick, if it is
-// still reading, then draws nothing more, and returns ErrCancelled at its
-// next read.
+// Abandon ends the picker that is open, if any, for a process about to
+// exit without letting Pick return, as gray does at a second stop signal,
+// so that it never leaves the terminal in raw mode. It waits for nothing:
+// it restores the terminal's settings first, which needs no one to read
+// the terminal, and then erases the drawing and shows the cursor only when
+// no draw is in progress (a write to a terminal nobody reads can wait for
+// ever; gray's main bounds that with a hard exit). Pick, if it is still
+// reading, then draws nothing more, and returns ErrCancelled at its next
+// read.
 func Abandon() {
 	open.Lock()
 	s := open.s
 	open.Unlock()
-	if s != nil {
-		_ = s.end()
+	if s == nil {
+		return
+	}
+	first := s.ended.CompareAndSwap(false, true)
+	_ = s.restoreTerminal()
+	if first && s.mu.TryLock() {
+		_, _ = io.WriteString(s.out, erase())
+		s.mu.Unlock()
 	}
 }

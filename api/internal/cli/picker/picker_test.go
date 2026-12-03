@@ -34,6 +34,14 @@ func tasks() []Item {
 	}
 }
 
+// atOnce is Options.After for a settle window that is over at once, so
+// that keys typed before Pick starts are read.
+func atOnce(time.Duration) <-chan time.Time {
+	c := make(chan time.Time, 1)
+	c <- time.Time{}
+	return c
+}
+
 // run is one Pick over items, on a terminal of width columns showing
 // height rows, with chunks typed before it starts (each one read's bytes;
 // "" a moment with no key) and the input closed after them, so that a test
@@ -52,7 +60,7 @@ func pickWith(t *testing.T, items []Item, width, height int, chunks ...string) r
 	term.Close()
 	out := pickertest.NewBuffer()
 	i, err := Pick(context.Background(), items, Options{Out: out, Width: width, Height: height,
-		Prompt: "Complete which task?", MakeRaw: term.MakeRaw})
+		Prompt: "Complete which task?", MakeRaw: term.MakeRaw, After: atOnce})
 	return run{index: i, err: err, out: out.String(), term: term.Counts()}
 }
 
@@ -368,7 +376,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 	t.Run("a read error", func(t *testing.T) {
 		c := &counting{keys: erroringKeys{errors.New("input/output error")}}
 		var out strings.Builder
-		_, err := Pick(context.Background(), tasks(), Options{Out: &out, MakeRaw: c.makeRaw})
+		_, err := Pick(context.Background(), tasks(), Options{Out: &out, MakeRaw: c.makeRaw, After: atOnce})
 		require.ErrorContains(t, err, "reading the terminal: input/output error")
 		assert.Equal(t, 1, c.restores)
 		assert.True(t, strings.HasSuffix(out.String(), erase()))
@@ -378,7 +386,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 		defer cancel()
 		c := &counting{keys: cancellingKeys{cancel}}
 		var out strings.Builder
-		_, err := Pick(ctx, tasks(), Options{Out: &out, MakeRaw: c.makeRaw})
+		_, err := Pick(ctx, tasks(), Options{Out: &out, MakeRaw: c.makeRaw, After: atOnce})
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, 1, c.restores)
 		assert.True(t, strings.HasSuffix(out.String(), erase()))
@@ -387,7 +395,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		c := &counting{keys: erroringKeys{io.EOF}}
-		_, err := Pick(ctx, tasks(), Options{Out: io.Discard, MakeRaw: c.makeRaw})
+		_, err := Pick(ctx, tasks(), Options{Out: io.Discard, MakeRaw: c.makeRaw, After: atOnce})
 		require.ErrorIs(t, err, context.Canceled)
 		assert.Zero(t, c.makeRaws, "raw mode never entered")
 	})
@@ -403,7 +411,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 		term := pickertest.NewTerminal()
 		term.RestoreErr = errors.New("bad file descriptor")
 		term.Type("\r")
-		_, err := Pick(context.Background(), tasks(), Options{Out: io.Discard, MakeRaw: term.MakeRaw})
+		_, err := Pick(context.Background(), tasks(), Options{Out: io.Discard, MakeRaw: term.MakeRaw, After: atOnce})
 		require.ErrorContains(t, err, "the terminal could not be restored (run reset): bad file descriptor")
 		assert.Equal(t, 1, term.Counts().Restores)
 	})
@@ -415,7 +423,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 			defer func() {
 				assert.Equal(t, "the terminal broke", recover())
 			}()
-			_, _ = Pick(context.Background(), tasks(), Options{Out: w, MakeRaw: term.MakeRaw})
+			_, _ = Pick(context.Background(), tasks(), Options{Out: w, MakeRaw: term.MakeRaw, After: atOnce})
 			t.Error("Pick returned rather than panicking")
 		}()
 		assert.Equal(t, 1, term.Counts().Restores)
@@ -424,7 +432,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 	})
 	t.Run("a draw that fails", func(t *testing.T) {
 		term := pickertest.NewTerminal()
-		_, err := Pick(context.Background(), tasks(), Options{Out: failingWriter{}, MakeRaw: term.MakeRaw})
+		_, err := Pick(context.Background(), tasks(), Options{Out: failingWriter{}, MakeRaw: term.MakeRaw, After: atOnce})
 		require.ErrorContains(t, err, "stderr is gone")
 		assert.Equal(t, 1, term.Counts().Restores)
 	})
@@ -433,7 +441,7 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 		out := pickertest.NewBuffer()
 		done := make(chan error, 1)
 		go func() {
-			_, err := Pick(context.Background(), tasks(), Options{Out: out, MakeRaw: term.MakeRaw, Prompt: "Which?"})
+			_, err := Pick(context.Background(), tasks(), Options{Out: out, MakeRaw: term.MakeRaw, After: atOnce, Prompt: "Which?"})
 			done <- err
 		}()
 		require.True(t, out.WaitFor("Which?", deadline), "the picker never drew")
@@ -453,12 +461,197 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 		Abandon() // with no picker open, nothing happens
 		assert.Equal(t, 1, term.Counts().Restores)
 	})
+	t.Run("abandoned while a draw waits on the terminal", func(t *testing.T) {
+		// A terminal nobody reads: the redraw's write waits. Abandon waits
+		// for nothing, and restores the terminal all the same.
+		term := pickertest.NewTerminal()
+		w := &stuckWriter{at: 2, stuck: make(chan struct{}), release: make(chan struct{})}
+		done := make(chan error, 1)
+		go func() {
+			_, err := Pick(context.Background(), tasks(), Options{Out: w, MakeRaw: term.MakeRaw, After: atOnce})
+			done <- err
+		}()
+		term.Type("\x1b[B")
+		select {
+		case <-w.stuck:
+		case <-time.After(deadline):
+			t.Fatal("the redraw never began")
+		}
+		abandoned := make(chan struct{})
+		go func() { Abandon(); close(abandoned) }()
+		select {
+		case <-abandoned:
+		case <-time.After(deadline):
+			close(w.release)
+			t.Fatal("Abandon waited for the draw")
+		}
+		assert.Equal(t, 1, term.Counts().Restores, "Abandon restores the terminal")
+		assert.False(t, term.Counts().Raw)
+		close(w.release)
+		term.Type("")
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, ErrCancelled)
+		case <-time.After(deadline):
+			t.Fatal("Pick did not return after Abandon")
+		}
+		assert.Equal(t, 1, term.Counts().Restores, "and not restored again")
+	})
+}
+
+// stuckWriter's write number at waits, until release is closed, as a
+// write to a terminal that nobody reads.
+type stuckWriter struct {
+	at, writes     int
+	stuck, release chan struct{}
+}
+
+func (w *stuckWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == w.at {
+		close(w.stuck)
+		<-w.release
+	}
+	return len(p), nil
+}
+
+// picking is a Pick running in its own goroutine, on term, drawing on out.
+type picking struct {
+	term *pickertest.Terminal
+	out  *pickertest.Buffer
+	done chan run
+}
+
+// startPick types typedBefore on a new terminal, starts Pick over tasks()
+// with o, its Out, MakeRaw and Discard set to that terminal's, and waits
+// for the first frame.
+func startPick(t *testing.T, typedBefore []string, o Options) *picking {
+	t.Helper()
+	p := &picking{term: pickertest.NewTerminal(), out: pickertest.NewBuffer(), done: make(chan run, 1)}
+	p.term.Type(typedBefore...)
+	o.Out, o.MakeRaw, o.Discard = p.out, p.term.MakeRaw, p.term.Discard
+	go func() {
+		i, err := Pick(context.Background(), tasks(), o)
+		p.done <- run{index: i, err: err, out: p.out.String(), term: p.term.Counts()}
+	}()
+	require.True(t, p.out.WaitFor("Enter picks", deadline), "the picker never drew:\n%s", p.out.String())
+	return p
+}
+
+// result waits for Pick to return.
+func (p *picking) result(t *testing.T) run {
+	t.Helper()
+	select {
+	case r := <-p.done:
+		return r
+	case <-time.After(deadline):
+		p.term.Close()
+		t.Fatal("Pick did not return")
+		return run{}
+	}
+}
+
+// What was typed before the list appeared, such as a second Enter, or a
+// key typed while gray loaded the list, is discarded as the first frame is
+// drawn, and chooses nothing.
+func TestPickDiscardsWhatWasTypedBeforeTheList(t *testing.T) {
+	p := startPick(t, []string{"j", "\r"}, Options{After: atOnce})
+	assert.Equal(t, 1, p.term.Counts().Discards, "discarded before the first frame")
+	p.term.Type("\x1b[B", "\x1b[B", "\r")
+	r := p.result(t)
+	require.NoError(t, r.err)
+	assert.Equal(t, 2, r.index, "the keys typed before the list did nothing")
+	assertEndedCleanly(t, r, 80)
+}
+
+// A key that arrives within Settle of the first frame, one already on its
+// way as the list appeared, is ignored; the keys after it are not.
+func TestPickIgnoresKeysJustAfterTheListAppears(t *testing.T) {
+	settle := make(chan time.Time, 1)
+	var asked []time.Duration
+	after := func(d time.Duration) <-chan time.Time {
+		asked = append(asked, d)
+		return settle
+	}
+	p := startPick(t, nil, Options{After: after})
+	// An Enter, and the first bytes of ↓, whose last byte comes after the
+	// window: it is ↓, not a B typed into the filter.
+	p.term.Type("\r", "\x1b[")
+	require.True(t, p.term.WaitReads(2, deadline))
+	settle <- time.Time{}
+	p.term.Type("B", "\r")
+	r := p.result(t)
+	require.NoError(t, r.err)
+	assert.Equal(t, 1, r.index, "the Enter within the window chose nothing")
+	assert.Equal(t, []time.Duration{Settle}, asked, "the window is Settle long, and begins once")
+	assert.Equal(t, 150*time.Millisecond, Settle)
+	assertEndedCleanly(t, r, 80)
+}
+
+// A footer, such as a note that the list is only the first page, shows
+// below the status line, cleaned and cut to the width.
+func TestPickShowsAFooter(t *testing.T) {
+	for _, width := range []int{80, 30} {
+		p := startPick(t, nil, Options{After: atOnce, Width: width,
+			Footer: "Only the first 200 tasks are listed: \x1b[31mnarrow them"})
+		p.term.Type("\x1b", "")
+		r := p.result(t)
+		require.ErrorIs(t, r.err, ErrCancelled)
+		screen := pickertest.NewScreen(width)
+		snaps := screen.Play(r.out)
+		require.NoError(t, screen.Err())
+		require.NotEmpty(t, snaps)
+		var lines []string
+		for _, line := range strings.Split(snaps[0], "\n") {
+			if strings.HasPrefix(line, "|") {
+				lines = append(lines, line)
+			}
+		}
+		require.GreaterOrEqual(t, len(lines), 2, "%s", snaps[0])
+		last := lines[len(lines)-1]
+		assert.Contains(t, last, "Only the first", "the footer is the last line:\n%s", snaps[0])
+		assert.Contains(t, lines[len(lines)-2], "Enter picks", "below the status line")
+		if width == 80 {
+			assert.Contains(t, last, "\U0000FFFD[31mnarrow them")
+		}
+		assertEndedCleanly(t, r, width)
+	}
+}
+
+// The filter holds at most maxFilter characters, and finds its matches
+// once however many characters were typed at once, so that a long paste
+// costs no more than a short one.
+func TestPickFilterIsBounded(t *testing.T) {
+	s := newSession(tasks(), Options{Out: io.Discard}, func() error { return nil })
+	assert.Equal(t, 1, s.searches)
+	for range 3 * maxFilter {
+		s.handle(event{k: keyRune, r: 'a'})
+	}
+	assert.Len(t, s.filter, maxFilter, "typing past the cap is ignored")
+	assert.Equal(t, 200, maxFilter)
+	require.NoError(t, s.draw())
+	assert.Equal(t, 2, s.searches, "one search for all that was typed")
+
+	// Through Pick: 21,000 characters pasted draw a few frames, not one a
+	// read, once the filter is full.
+	r := pickWith(t, tasks(), 80, 10, strings.Repeat("x", 21000), "\x1b", "")
+	require.ErrorIs(t, r.err, ErrCancelled)
+	frames := strings.Count(r.out, "Enter picks")
+	assert.LessOrEqual(t, frames, 1+(maxFilter+readSize-1)/readSize, "a frame for each read until the filter is full, and none after")
+}
+
+// Home and End reach the ends of the matches as they are after the filter
+// changed, not before.
+func TestPickHomeAndEndAfterTheFilterChanges(t *testing.T) {
+	r := pick(t, "buy", "\x7f\x7f\x7f\x1b[F", "\r")
+	require.NoError(t, r.err)
+	assert.Equal(t, 2, r.index, "End went to the last of all three tasks")
 }
 
 func TestPickEmpty(t *testing.T) {
 	c := &counting{keys: erroringKeys{io.EOF}}
 	var out strings.Builder
-	i, err := Pick(context.Background(), nil, Options{Out: &out, MakeRaw: c.makeRaw})
+	i, err := Pick(context.Background(), nil, Options{Out: &out, MakeRaw: c.makeRaw, After: atOnce})
 	require.ErrorIs(t, err, ErrNoItems)
 	assert.Equal(t, -1, i)
 	assert.Zero(t, c.makeRaws, "MakeRaw never called")
@@ -469,7 +662,7 @@ func TestPickWithoutRawMode(t *testing.T) {
 	term := pickertest.NewTerminal()
 	term.RawErr = errors.New("inappropriate ioctl for device")
 	var out strings.Builder
-	_, err := Pick(context.Background(), tasks(), Options{Out: &out, MakeRaw: term.MakeRaw})
+	_, err := Pick(context.Background(), tasks(), Options{Out: &out, MakeRaw: term.MakeRaw, After: atOnce})
 	require.ErrorContains(t, err, "the terminal cannot be used for the picker: inappropriate ioctl for device")
 	assert.Empty(t, out.String(), "nothing drawn")
 	assert.Zero(t, term.Counts().Restores)
@@ -661,7 +854,7 @@ func TestThePickerWritesOnlyItsOwnSequences(t *testing.T) {
 	term.Type("\x1b[B", "\x1b", "[", "\x1b[2J", "", "w", "\x1b[A", "\x7f", "\r")
 	term.Close()
 	out := pickertest.NewBuffer()
-	_, err = Pick(context.Background(), items, Options{Out: out, Width: 60, Prompt: "Pick \x1b[31m\x1b]0;x\x07", MakeRaw: term.MakeRaw})
+	_, err = Pick(context.Background(), items, Options{Out: out, Width: 60, Prompt: "Pick \x1b[31m\x1b]0;x\x07", MakeRaw: term.MakeRaw, After: atOnce})
 	require.NoError(t, err)
 	written := out.String()
 	for i := 0; i < len(written); i++ {

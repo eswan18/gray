@@ -79,6 +79,7 @@ func (t *Terminal) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	t.reads++
+	t.cond.Broadcast()
 	c := t.chunks[0]
 	n := copy(p, c)
 	if n < len(c) {
@@ -135,6 +136,27 @@ func (t *Terminal) Counts() Counts {
 	return Counts{MakeRaws: t.makeRaws, Restores: t.restores, Reads: t.reads, Discards: t.discards, Raw: t.raw}
 }
 
+// WaitReads waits until n chunks have been read, for at most wait, and
+// reports whether they were.
+func (t *Terminal) WaitReads(n int, wait time.Duration) bool {
+	timer := time.AfterFunc(wait, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.cond.Broadcast()
+	})
+	defer timer.Stop()
+	end := time.Now().Add(wait)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for t.reads < n {
+		if !time.Now().Before(end) {
+			return false
+		}
+		t.cond.Wait()
+	}
+	return true
+}
+
 // Pending is how many chunks are typed and not yet read.
 func (t *Terminal) Pending() int {
 	t.mu.Lock()
@@ -175,6 +197,12 @@ func (b *Buffer) String() string {
 // WaitFor waits until what was written holds s, for at most wait, and
 // reports whether it came.
 func (b *Buffer) WaitFor(s string, wait time.Duration) bool {
+	return b.WaitForCount(s, 1, wait)
+}
+
+// WaitForCount waits until what was written holds s n times, for at most
+// wait, and reports whether it did.
+func (b *Buffer) WaitForCount(s string, n int, wait time.Duration) bool {
 	timer := time.AfterFunc(wait, func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -184,7 +212,7 @@ func (b *Buffer) WaitFor(s string, wait time.Duration) bool {
 	end := time.Now().Add(wait)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for !strings.Contains(b.b.String(), s) {
+	for strings.Count(b.b.String(), s) < n {
 		if !time.Now().Before(end) {
 			return false
 		}

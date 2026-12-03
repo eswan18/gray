@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/internal/golden"
+	"github.com/eswan18/gray/api/internal/cli/picker"
 	"github.com/eswan18/gray/api/internal/cli/picker/pickertest"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -52,31 +54,51 @@ type pickRun struct {
 }
 
 // runPicking runs args with stdin and stderr terminals (of 80 columns and
-// 24 rows) whose keys are keys, each one read's bytes, with answer typed
-// once a delete's question is on stderr ("" for none), and returns when
-// the command ends.
+// 24 rows) whose keys are keys, each one read's bytes, typed once the
+// picker is drawn, with answer typed once a delete's question is on stderr
+// ("" for none), and returns when the command ends.
 func runPicking(t *testing.T, s *apiEnv, term *pickertest.Terminal, answer string, keys []string, args ...string) pickRun {
 	t.Helper()
-	term.Type(keys...)
 	stdout, stderr := pickertest.NewBuffer(), pickertest.NewBuffer()
 	env := s.env
-	env.Stdin, env.Stdout, env.Stderr = term, stdout, stderr
-	env.StdinTerminal, env.StderrTerminal = true, true
+	env.Stdin, env.Stdout = term, stdout
 	env.ErrWidth, env.ErrHeight = 80, 24
+	code := drive(t, env, term, stderr, keys, answer, args)
+	return pickRun{code: code, stdout: stdout.String(), stderr: stderr.String(), term: term.Counts()}
+}
+
+// drive runs args on term, a terminal that is stdin and stderr, stderr
+// written to stderr: it types keys once the picker is drawn (what is
+// typed before it is discarded, as on a real terminal), and answer once a
+// delete's question is asked, and returns the exit status. A command that
+// ends without drawing the picker is given no key.
+func drive(t *testing.T, env Env, term *pickertest.Terminal, stderr *pickertest.Buffer, keys []string, answer string, args []string) int {
+	t.Helper()
+	env.Stdin, env.Stderr = term, stderr
+	env.StdinTerminal, env.StderrTerminal = true, true
 	env.MakeRaw, env.DiscardInput = term.MakeRaw, term.Discard
 	done := make(chan int, 1)
 	go func() { done <- run(context.Background(), env, args) }()
+	drawn := make(chan bool, 1)
+	go func() { drawn <- stderr.WaitFor("Enter picks", deadline) }()
+	select {
+	case code := <-done:
+		return code
+	case ok := <-drawn:
+		require.True(t, ok, "%v never drew the picker\nstderr: %s", args, stderr.String())
+	}
+	term.Type(keys...)
 	if answer != "" {
 		require.True(t, stderr.WaitFor("[y/N] ", deadline), "no question was asked:\n%s", stderr.String())
 		term.Type(answer)
 	}
 	select {
 	case code := <-done:
-		return pickRun{code: code, stdout: stdout.String(), stderr: stderr.String(), term: term.Counts()}
+		return code
 	case <-time.After(deadline):
 		term.Close()
 		t.Fatalf("%v did not end\nstderr: %s", args, stderr.String())
-		return pickRun{}
+		return 0
 	}
 }
 
@@ -309,14 +331,10 @@ func TestPickerScreens(t *testing.T) {
 			listReply(pickerFixture()...)(s)
 			term := pickertest.NewTerminal()
 			keys := []string{"\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "e", "v", "\x1b", ""}
-			term.Type(keys...)
 			stderr := pickertest.NewBuffer()
 			env := s.env
-			env.Stdin, env.Stderr = term, stderr
-			env.StdinTerminal, env.StderrTerminal = true, true
 			env.ErrWidth, env.ErrHeight = width, 24
-			env.MakeRaw, env.DiscardInput = term.MakeRaw, term.Discard
-			code := run(context.Background(), env, []string{"done"})
+			code := drive(t, env, term, stderr, keys, "", []string{"done"})
 			assert.Equal(t, ExitFailure, code)
 			out := stderr.String()
 			require.True(t, strings.HasSuffix(out, "Nothing picked.\n"), "%q", out)
@@ -351,14 +369,11 @@ func TestPickerFitsAShortTerminal(t *testing.T) {
 	listReply(manyTasks(12)...)(s)
 	writeReply(http.MethodPost, manyTasks(12)[5].ID.String(), "/complete", fakeapi.OK(manyTasks(12)[5]))(s)
 	term := pickertest.NewTerminal()
-	term.Type("\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r")
 	stderr := pickertest.NewBuffer()
 	env := s.env
-	env.Stdin, env.Stderr = term, stderr
-	env.StdinTerminal, env.StderrTerminal = true, true
 	env.ErrWidth, env.ErrHeight = 60, 6
-	env.MakeRaw, env.DiscardInput = term.MakeRaw, term.Discard
-	require.Equal(t, ExitOK, run(context.Background(), env, []string{"done"}), stderr.String())
+	keys := []string{"\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"}
+	require.Equal(t, ExitOK, drive(t, env, term, stderr, keys, "", []string{"done"}), stderr.String())
 	screen := pickertest.NewScreen(60)
 	snaps := screen.Play(stderr.String())
 	require.NoError(t, screen.Err())
@@ -366,4 +381,98 @@ func TestPickerFitsAShortTerminal(t *testing.T) {
 		assert.LessOrEqual(t, strings.Count(snap, "|"), 3+2, "at most 3 rows on a 6-row terminal:\n%s", snap)
 	}
 	assert.Contains(t, snaps[len(snaps)-2], "› "+manyTasks(12)[5].ShortID)
+}
+
+// A list that fills its page says so below the picker's status line, and
+// how to reach a task beyond it; a shorter list says nothing of the kind.
+func TestPickerSaysWhenTheListIsOnlyAPage(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		tasks  int
+		footer string
+	}{
+		{"a full page", []string{"done"}, 200, "Only the first 200 tasks; pass a reference (gray ls --where or --project)"},
+		{"less than a page", []string{"done"}, 199, ""},
+		{"reopen, a full page", []string{"reopen"}, 20, "Only the 20 most recently changed; pass a reference (gray ls --where)"},
+		{"reopen, less", []string{"reopen"}, 19, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newAPIEnv(t)
+			s.fake.Reply(http.MethodGet, pathTasks, fakeapi.OK(manyTasks(tt.tasks)))
+			s.replyMe()
+			stderr := pickertest.NewBuffer()
+			env := s.env
+			env.ErrWidth, env.ErrHeight = 80, 24
+			code := drive(t, env, pickertest.NewTerminal(), stderr, []string{"\x1b", ""}, "", tt.args)
+			assert.Equal(t, ExitFailure, code)
+			screen := pickertest.NewScreen(80)
+			snaps := screen.Play(strings.TrimSuffix(stderr.String(), "Nothing picked.\n"))
+			require.NoError(t, screen.Err())
+			require.NotEmpty(t, snaps)
+			if tt.footer == "" {
+				assert.NotContains(t, snaps[0], "Only the")
+				assert.Equal(t, 10+2, 1+strings.Count(snaps[0], "\n|"), "the prompt, 10 rows and the status line:\n%s", snaps[0])
+				return
+			}
+			assert.Contains(t, snaps[0], "|  "+tt.footer+"\n", "the whole note, on the last line:\n%s", snaps[0])
+			assert.Equal(t, 10+3, 1+strings.Count(snaps[0], "\n|"), "the prompt, 10 rows, the status line and the note:\n%s", snaps[0])
+		})
+	}
+}
+
+// gray rm waits a moment (picker.Settle) after the pick before it asks,
+// and discards what came meanwhile: a y on its way just after the pick,
+// typed before the question showed, does not answer it.
+func TestRmIgnoresWhatComesJustAfterThePick(t *testing.T) {
+	s := newAPIEnv(t)
+	listReply(pickerList()...)(s)
+	term := pickertest.NewTerminal()
+	term.KeepOnRestore = true // the y comes after raw mode's restore
+	stderr := pickertest.NewBuffer()
+	env := s.env
+	env.Stdin, env.Stdout, env.Stderr = term, pickertest.NewBuffer(), stderr
+	env.StdinTerminal, env.StderrTerminal = true, true
+	env.ErrWidth, env.ErrHeight = 80, 24
+	env.MakeRaw, env.DiscardInput = term.MakeRaw, term.Discard
+	var mu sync.Mutex
+	var asked []time.Duration
+	settle, waiting := make(chan time.Time, 1), make(chan struct{})
+	env.After = func(d time.Duration) <-chan time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, d)
+		if len(asked) == 1 { // the picker's window
+			return afterAtOnce(d)
+		}
+		close(waiting)
+		return settle
+	}
+	done := make(chan int, 1)
+	go func() { done <- run(context.Background(), env, []string{"rm"}) }()
+	require.True(t, stderr.WaitFor("Enter picks", deadline), stderr.String())
+	term.Type("\x1b[B", "\r")
+	select {
+	case <-waiting:
+	case <-time.After(deadline):
+		t.Fatalf("gray rm did not wait before its question:\n%s", stderr.String())
+	}
+	assert.NotContains(t, stderr.String(), "[y/N]", "the question waits for the moment to pass")
+	term.Type("y\n")
+	settle <- testNow
+	require.True(t, stderr.WaitFor("[y/N] ", deadline), stderr.String())
+	term.Type("n\n")
+	select {
+	case code := <-done:
+		assert.Equal(t, ExitFailure, code)
+	case <-time.After(deadline):
+		term.Close()
+		t.Fatal("gray rm did not end")
+	}
+	assert.Contains(t, stderr.String(), "Nothing was deleted.")
+	calls, _ := withoutMe(s.calls())
+	assert.Equal(t, []string{callListTasks}, calls)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []time.Duration{picker.Settle, picker.Settle}, asked)
 }

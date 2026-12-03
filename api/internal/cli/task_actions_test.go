@@ -589,11 +589,9 @@ func TestRm(t *testing.T) {
 		{name: "--force", args: []string{"rm", "--force", "a3f9"}, env: terminals,
 			before: all(taskReply("a3f9", buyMilk()), del(milkID, fakeapi.NoContent())),
 			calls:  []string{getCall("a3f9"), delMilk}, stdout: "  ✗ Deleted Buy milk (a3f9)\n"},
-		{name: "no terminal", args: []string{"rm", "a3f9"}, before: taskReply("a3f9", buyMilk()),
-			calls: []string{getCall("a3f9")}, code: ExitUsage,
-			stderr: `error: not deleting "Buy milk" (a3f9): there is no terminal to ask on; pass --yes to delete without asking`},
-		{name: "no terminal, two", args: []string{"rm", "a3f9", "7c21"}, before: both,
-			calls: []string{getCall("a3f9"), getCall("7c21")}, code: ExitUsage, stderr: "not deleting 2 tasks"},
+		{name: "no terminal", args: []string{"rm", "a3f9"}, code: ExitUsage,
+			stderr: `error: not deleting task "a3f9": there is no terminal to ask on; pass --yes to delete without asking`},
+		{name: "no terminal, two", args: []string{"rm", "a3f9", "7c21"}, code: ExitUsage, stderr: "not deleting 2 tasks"},
 		{name: "no terminal, --yes", args: []string{"rm", "--yes", "a3f9"},
 			before: all(taskReply("a3f9", buyMilk()), del(milkID, fakeapi.NoContent())),
 			calls:  []string{getCall("a3f9"), delMilk}, stdout: "  ✗ Deleted Buy milk (a3f9)\n"},
@@ -628,10 +626,10 @@ func TestRm(t *testing.T) {
 }
 
 // gray rm without a terminal and without --yes refuses at once, with
-// stdin a pipe nobody writes: it neither waits nor deletes.
+// stdin a pipe nobody writes: it neither waits, nor looks the task up, nor
+// deletes.
 func TestRmNeverWaitsWithoutATerminal(t *testing.T) {
 	s := newAPIEnv(t)
-	s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", fakeapi.OK(buyMilk()))
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pw.Close() })
 	s.env.Stdin = pr
@@ -641,7 +639,7 @@ func TestRmNeverWaitsWithoutATerminal(t *testing.T) {
 	case r := <-done:
 		assert.Equal(t, ExitUsage, r.code)
 		assert.Contains(t, r.stderr, "pass --yes")
-		assert.Equal(t, []string{getCall("a3f9")}, s.calls())
+		assert.Empty(t, s.calls())
 	case <-time.After(2 * time.Second):
 		t.Fatal("gray rm waited for input without a terminal")
 	}

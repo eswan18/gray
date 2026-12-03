@@ -1,2 +1,2 @@
-error: not deleting project "Work": there is no terminal to ask on; pass --yes to delete without asking
+error: not deleting project "work": there is no terminal to ask on; pass --yes to delete without asking
 Run 'gray project rm --help' for usage.

@@ -1,0 +1,2 @@
+error: not deleting label "errand" in project "work": there is no terminal to ask on; pass --yes to delete without asking
+Run 'gray label rm --help' for usage.

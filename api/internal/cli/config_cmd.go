@@ -30,6 +30,7 @@ The keys are server, output (text or json) and color (auto, always or
 never). A flag beats an environment variable (GRAY_SERVER, GRAY_OUTPUT,
 GRAY_COLOR), which beats the file, which beats the default. Settings of your
 account, kept on the server, are 'gray settings'.`,
+		Example:     "  gray config get\n  gray config set color never",
 		Annotations: map[string]string{annConfigFileOptional: "true"},
 	}
 	cmd.AddCommand(
@@ -38,15 +39,17 @@ account, kept on the server, are 'gray settings'.`,
 			Short: "Print what config.toml sets, or one key's value",
 			Long: `Print each key config.toml sets, as key = "value", or with KEY only its
 value. A key the file does not set prints nothing.`,
-			Args: cobra.MaximumNArgs(1),
-			RunE: a.configGet,
+			Example: "  gray config get\n  gray config get color",
+			Args:    cobra.MaximumNArgs(1),
+			RunE:    a.configGet,
 		},
 		&cobra.Command{
-			Use:   "set KEY VALUE",
-			Short: "Set a key in config.toml",
-			Long:  `Set a key in config.toml. An empty VALUE ("") removes the key, so that the default applies again.`,
-			Args:  cobra.ExactArgs(2),
-			RunE:  a.configSet,
+			Use:     "set KEY VALUE",
+			Short:   "Set a key in config.toml",
+			Long:    `Set a key in config.toml. An empty VALUE ("") removes the key, so that the default applies again.`,
+			Example: "  gray config set color never\n  gray config set output json\n  gray config set color \"\"",
+			Args:    cobra.ExactArgs(2),
+			RunE:    a.configSet,
 		},
 	)
 	return cmd

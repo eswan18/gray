@@ -65,9 +65,10 @@ var knownArch = map[string]bool{
 // portableSyscall are the names of package syscall that exist on every
 // operating system gray is built for, so that using only them is not
 // OS-specific code: cmd/gray stops on syscall.SIGTERM and syscall.SIGHUP as
-// well as os.Interrupt, and Run is quiet on syscall.EPIPE, a stdout whose
-// reader has gone.
-var portableSyscall = map[string]bool{"SIGTERM": true, "SIGHUP": true, "EPIPE": true}
+// well as os.Interrupt, restores the terminal at syscall.SIGQUIT (which
+// Windows never sends, and where raising it again fails, and gray exits),
+// and Run is quiet on syscall.EPIPE, a stdout whose reader has gone.
+var portableSyscall = map[string]bool{"SIGTERM": true, "SIGHUP": true, "SIGQUIT": true, "EPIPE": true}
 
 // unixPathPrefixes are the starts of string literals that name a Unix path.
 var unixPathPrefixes = []string{"/dev/", "/etc/", "/proc/", "/tmp/", "/usr/", "/var/"}

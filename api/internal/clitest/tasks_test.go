@@ -408,67 +408,6 @@ func TestFiltersAgainstTheServer(t *testing.T) {
 	assert.NotContains(t, r.Stdout, "Banana")
 }
 
-// Every example list's help shows runs against the real server: the help
-// cannot show a command the server refuses.
-func TestListHelpExamplesWork(t *testing.T) {
-	h := New(t)
-	sub := idptest.NewSub()
-	h.Login(t, sub, "examples")
-	u := me(t, h)
-	addLabel(t, h, u.PersonalProjectID, "errand")
-	r := h.Run("add", "Buy milk", "-l", "errand", "--due", "today", "-p", "1")
-	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
-
-	help := h.Run("ls", "--help")
-	require.Equal(t, cli.ExitOK, help.Code)
-	_, examples, ok := strings.Cut(help.Stdout, "\nExamples:\n")
-	require.True(t, ok, help.Stdout)
-	examples, _, _ = strings.Cut(examples, "\n\n")
-	n := 0
-	for _, line := range strings.Split(examples, "\n") {
-		words := shellWords(t, strings.TrimSpace(line))
-		require.Equal(t, "gray", words[0], line)
-		r := h.Run(words[1:]...)
-		assert.Equal(t, cli.ExitOK, r.Code, "%s: %s", line, r.Stderr)
-		n++
-	}
-	assert.GreaterOrEqual(t, n, 5)
-}
-
-// shellWords splits a line of a POSIX shell the help writes: words apart
-// by spaces, in single or double quotes with nothing special inside.
-func shellWords(t *testing.T, line string) []string {
-	t.Helper()
-	var words []string
-	var word strings.Builder
-	inWord := false
-	for i := 0; i < len(line); i++ {
-		switch c := line[i]; c {
-		case ' ':
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
-			}
-		case '\'', '"':
-			end := strings.IndexByte(line[i+1:], c)
-			require.GreaterOrEqual(t, end, 0, "an unclosed quote in %q", line)
-			word.WriteString(line[i+1 : i+1+end])
-			i += end + 1
-			inWord = true
-		case '\\', '$', '`':
-			t.Fatalf("%q holds %q, which the help should not need", line, c)
-		default:
-			word.WriteByte(c)
-			inWord = true
-		}
-	}
-	if inWord {
-		words = append(words, word.String())
-	}
-	return words
-}
-
 // One command never has more than two requests in flight, so it stays
 // well under the server's cap of four per user and is never answered
 // BUSY.

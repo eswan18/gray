@@ -134,8 +134,7 @@ jobs:
 
   go-musl:
     # Keep this name stable: branch rules match required checks by name.
-    # It is not yet a required check of the main ruleset; add it once it
-    # has reported on a pull request (README.md, "Continuous integration").
+    # It is a required check of the main ruleset.
     name: Go (musl)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -221,6 +220,9 @@ jobs:
       # gray is pure Go; with cgo off a package that needs C fails to build
       # here instead of reaching the binary. No C compiler is needed.
       CGO_ENABLED: "0"
+      # The bash completion test fails here where it would skip elsewhere
+      # for want of the bash-completion package, installed below.
+      GRAY_REQUIRE_BASH_COMPLETION: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -236,6 +238,14 @@ jobs:
           cache-dependency-path: |
             api/go.sum
             Makefile
+
+      - name: Install bash-completion
+        # For the bash completion test. Pinned only as far as the runner's
+        # Ubuntu repository allows: apt installs that release's current
+        # package, which the test needs only for _get_comp_words_by_ref.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bash-completion
 
       - name: Download modules
         # Every target's modules, before the dependency guard lists them

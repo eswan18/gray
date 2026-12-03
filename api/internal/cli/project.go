@@ -33,6 +33,7 @@ func newProjectCmd(a *app) *cobra.Command {
 		Long: `List, add, rename and delete projects. A project is named by its name, in
 any case, or by its full id, which gray project list shows. Your personal
 project, where a task goes when no project is given, cannot be deleted.`,
+		Example: "  gray project add Work\n  gray project list",
 	}
 	cmd.AddCommand(newProjectListCmd(a), newProjectAddCmd(a), newProjectRenameCmd(a), newProjectRmCmd(a))
 	return cmd
@@ -233,6 +234,9 @@ func (a *app) projectRm(ctx context.Context, project string, yes bool) error {
 	if strings.TrimSpace(project) == "" {
 		return &UsageError{Msg: "give the project's name or id"}
 	}
+	if err := a.mayAsk("project "+quotedName(project), yes); err != nil {
+		return err
+	}
 	c, err := a.apiClient(ctx)
 	if err != nil {
 		return err
@@ -246,11 +250,6 @@ func (a *app) projectRm(ctx context.Context, project string, yes bool) error {
 	}
 	what := "project " + quotedName(p.Name)
 	if !yes {
-		if !a.canAsk() {
-			// Refused before the count: there is no one to ask.
-			_, err := a.confirm(ctx, what, "", false)
-			return err
-		}
 		// The count only informs the question: if it fails, for any
 		// reason, the question says so, and is still asked.
 		question := fmt.Sprintf("Delete %s and all its tasks (gray could not count them)?", what)

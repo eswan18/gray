@@ -45,11 +45,16 @@ var shellSafe = regexp.MustCompile(`^[\p{L}\p{N}_./:@%+=,-]*$`)
 // completion, escaped, or the longest prefix the completions share. None
 // may hold anything a shell would read as more than one plain word (Task
 // 10 review, I1). It needs bash and the bash-completion package, and skips
-// without them; it installs nothing.
+// without them, unless GRAY_REQUIRE_BASH_COMPLETION is 1, as in CI's CLI
+// job, where it fails instead; it installs nothing.
 func TestBashCompletionInsertsOnlySafeWords(t *testing.T) {
+	skip := t.Skip
+	if os.Getenv(requireBashCompletion) == "1" {
+		skip = func(args ...any) { t.Fatalf("%s is 1, and %s", requireBashCompletion, fmt.Sprint(args...)) }
+	}
 	bash, err := exec.LookPath("bash")
 	if err != nil {
-		t.Skip("bash is not installed here")
+		skip("bash is not installed here")
 	}
 	helpers := ""
 	for _, p := range bashCompletionScripts {
@@ -59,7 +64,7 @@ func TestBashCompletionInsertsOnlySafeWords(t *testing.T) {
 		}
 	}
 	if helpers == "" {
-		t.Skip("the bash-completion package is not installed here (looked in " + strings.Join(bashCompletionScripts, ", ") + ")")
+		skip("the bash-completion package is not installed here (looked in " + strings.Join(bashCompletionScripts, ", ") + ")")
 	}
 
 	gray := buildGray(t)

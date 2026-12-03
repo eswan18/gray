@@ -166,13 +166,13 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		open := openTasksIn(t, h, sub, office.ID)
 		require.Equal(t, 3, open)
 
-		// Without a terminal or --yes: refused, nothing deleted.
+		// Without a terminal or --yes: refused before any request.
 		from = len(h.Requests())
 		r = h.Run("project", "rm", "office")
 		assert.Equal(t, cli.ExitUsage, r.Code)
-		assert.Contains(t, r.Stderr, `not deleting project "Office": there is no terminal to ask on; pass --yes`)
+		assert.Contains(t, r.Stderr, `not deleting project "office": there is no terminal to ask on; pass --yes`)
 		assert.Zero(t, sent(h, from, http.MethodDelete, "/api/v1/projects/"+office.ID.String()))
-		assert.Equal(t, []string{"GET /api/v1/projects"}, h.Requests()[from:], "no count, no delete")
+		assert.Empty(t, h.Requests()[from:], "no lookup, no count, no delete")
 
 		// A No: the question has the database's count; nothing deleted.
 		r = h.RunEnv(onTerminal("n\n"), "project", "rm", "office")
@@ -285,10 +285,10 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		// Without a terminal or --yes: refused.
 		r = h.Run("label", "rm", "errand")
 		assert.Equal(t, cli.ExitUsage, r.Code)
-		assert.Contains(t, r.Stderr, `not deleting label "errand" in project "Personal"`)
+		assert.Contains(t, r.Stderr, `not deleting label "errand": there is no terminal to ask on; pass --yes`)
 		r = h.RunEnv(onTerminal("\n"), "label", "rm", "errand")
 		assert.Equal(t, cli.ExitFailure, r.Code)
-		assert.Equal(t, `Delete label "errand" in project "Personal"? [y/N] Nothing was deleted.`+"\n", r.Stderr)
+		assert.Equal(t, `Delete label "errand" in project "Personal", taking it off every task that has it? [y/N] Nothing was deleted.`+"\n", r.Stderr)
 		r = h.Run("label", "rm", "errand", "--yes")
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		assert.Equal(t, "  ✗ Deleted label errand in Personal\n", r.Stdout)

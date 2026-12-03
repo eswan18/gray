@@ -38,6 +38,7 @@ func newFilterCmd(a *app) *cobra.Command {
 		Long: `List, save, show and delete saved filters. A saved filter is a name and a
 filter, a SQL WHERE clause over your tasks as gray ls --where takes one
 (see gray ls --help); gray ls --filter NAME lists the tasks it matches.`,
+		Example: "  gray filter save weekly \"due_date < CURRENT_DATE + 7\"\n  gray filter list\n  gray ls --filter weekly",
 	}
 	cmd.AddCommand(newFilterListCmd(a), newFilterSaveCmd(a), newFilterShowCmd(a), newFilterRmCmd(a))
 	return cmd
@@ -238,6 +239,9 @@ y or yes deletes. Without a terminal to ask on, it deletes nothing unless
 func (a *app) filterRm(ctx context.Context, name string, yes bool) error {
 	if strings.TrimSpace(name) == "" {
 		return &UsageError{Msg: "give the saved filter's name or id"}
+	}
+	if err := a.mayAsk("filter "+quotedName(name), yes); err != nil {
+		return err
 	}
 	c, err := a.apiClient(ctx)
 	if err != nil {

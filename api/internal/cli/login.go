@@ -45,8 +45,9 @@ locked where macOS cannot ask for its password, as in a session over SSH:
 storing the sign-in then fails after the browser. In such a session, set
 GRAY_TOKEN_STORE=file, or unlock the keychain first with
 security unlock-keychain.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.login(cmd.Context(), noBrowser) },
+		Example: "  gray login\n  gray login --no-browser",
+		Args:    cobra.NoArgs,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return a.login(cmd.Context(), noBrowser) },
 	}
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "print the address to open in a browser, and read back the address it ends at")
 	return cmd
@@ -70,7 +71,8 @@ server's directory under gray's configuration directory
 (servers/<a hash of the server's address>/account). logout keeps it, since
 it is how the next gray login can tell you that a different account signed
 in. --forget removes it too.`,
-		Args: cobra.NoArgs,
+		Example: "  gray logout\n  gray logout --forget",
+		Args:    cobra.NoArgs,
 		// Signing out must work whatever config.toml holds, as long as the
 		// server is known.
 		Annotations: map[string]string{annConfigFileOptional: "true"},
@@ -87,8 +89,9 @@ func newWhoamiCmd(a *app) *cobra.Command {
 		Long: `Show the server, the account signed in to it (its username at the identity
 service), and the account's time zone. With --json, print the server's
 answer to GET /api/v1/me.`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.whoami(cmd.Context()) },
+		Example: "  gray whoami\n  gray whoami --json",
+		Args:    cobra.NoArgs,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return a.whoami(cmd.Context()) },
 	}
 }
 

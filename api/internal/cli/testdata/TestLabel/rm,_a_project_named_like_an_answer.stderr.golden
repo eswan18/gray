@@ -1,1 +1,1 @@
-Delete label "urgent" in project "x\"? [y/N] y"? [y/N] Nothing was deleted.
+Delete label "urgent" in project "x\"? [y/N] y", taking it off every task that has it? [y/N] Nothing was deleted.

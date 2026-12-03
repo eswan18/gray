@@ -12,6 +12,7 @@ func newVersionCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:         "version",
 		Short:       "Print gray's version",
+		Example:     "  gray version\n  gray version --json",
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{annConfigFileOptional: "true"},
 		RunE: func(*cobra.Command, []string) error {

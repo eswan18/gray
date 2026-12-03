@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -42,4 +43,33 @@ func TestReadmeDocumentsEveryCommand(t *testing.T) {
 	for _, code := range []string{"| `0` |", "| `1` |", "| `2` |"} {
 		assert.Contains(t, section, code, "README.md's CLI section has no row for the exit status %s", code)
 	}
+}
+
+// inlineCode matches a span of inline code, which may wrap onto the next
+// line.
+var inlineCode = regexp.MustCompile("`([^`]+)`")
+
+// Every gray command README.md's CLI section names in its prose, as
+// inline code, is a command gray has, with flags it has: a renamed
+// command or flag cannot linger in the README. Its sh blocks are run
+// against the real server by clitest's TestReadmeExamplesWork.
+func TestReadmeNamesOnlyRealCommandsAndFlags(t *testing.T) {
+	section := readmeSection(t)
+	parts := strings.Split(section, "```")
+	n := 0
+	for i := 0; i < len(parts); i += 2 { // the parts between fenced blocks
+		for _, m := range inlineCode.FindAllStringSubmatch(parts[i], -1) {
+			span := strings.Join(strings.Fields(m[1]), " ")
+			if span != "gray" && !strings.HasPrefix(span, "gray ") {
+				continue
+			}
+			args, err := ExampleArgs(span)
+			if !assert.NoError(t, err, "%q", span) {
+				continue
+			}
+			assert.NoError(t, CheckFlagNames(args), "README.md names %q", span)
+			n++
+		}
+	}
+	assert.GreaterOrEqual(t, n, 40, "the README's mentions of gray commands were not found")
 }

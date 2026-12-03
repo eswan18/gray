@@ -26,6 +26,11 @@ const idle = 100 * time.Millisecond
 // works on a terminal on macOS) and returns none when none came. A
 // terminal that has closed reads as io.EOF.
 //
+// Entering raw mode discards what was typed before it (Discard): a key
+// typed while gray loaded the list, or an Enter pressed twice, is not
+// handed to the picker, as raw mode would otherwise do even with a part
+// of a line.
+//
 // restore puts back the terminal's settings and then discards whatever was
 // typed and not read (Discard), the rest of a pasted burst among it. It
 // does so once, however often it is called.
@@ -33,6 +38,10 @@ func MakeRaw(in *os.File) (keys io.Reader, restore func() error, err error) {
 	fd := int(in.Fd())
 	state, err := term.MakeRaw(fd)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := Discard(in); err != nil {
+		_ = term.Restore(fd, state)
 		return nil, nil, err
 	}
 	var once sync.Once

@@ -26,10 +26,11 @@ import (
 type askingRow struct {
 	name   string
 	args   []string
-	before func(*apiEnv)
-	calls  []string // the requests it may send first: GETs only
-	stderr string   // a part of its refusal
-	// deleted are the requests it sends with --yes, for a delete.
+	stderr string // a part of its refusal
+	// For a delete: before queues the replies to its requests with --yes,
+	// lookups are the GETs it sends then, and deleted its DELETEs.
+	before  func(*apiEnv)
+	lookups []string
 	deleted []string
 }
 
@@ -42,26 +43,25 @@ func askingRows() []askingRow {
 		{"show"}, {"edit", "--due", "fri"}, {"done"}, {"skip"}, {"reopen"}, {"move", "--project", "work"}, {"rm"},
 		{"comment", "Need new soil"}, {"comment", "list"},
 	} {
-		rows = append(rows, askingRow{name: strings.Join(args, " "), args: args, before: func(*apiEnv) {}, stderr: pick})
+		rows = append(rows, askingRow{name: strings.Join(args, " "), args: args, stderr: pick})
 	}
 	return append(rows,
 		askingRow{name: "rm a3f9", args: []string{"rm", "a3f9"}, before: taskReply("a3f9", buyMilk()),
-			calls: []string{getCall("a3f9")}, stderr: "pass --yes", deleted: []string{writeCall(http.MethodDelete, milkID, "")}},
+			lookups: []string{getCall("a3f9")}, stderr: "pass --yes", deleted: []string{writeCall(http.MethodDelete, milkID, "")}},
 		askingRow{name: "rm a3f9 7c21", args: []string{"rm", "a3f9", "7c21"},
-			before: all(taskReply("a3f9", buyMilk()), taskReply("7c21", waterPlants())),
-			calls:  []string{getCall("a3f9"), getCall("7c21")}, stderr: "pass --yes",
+			before:  all(taskReply("a3f9", buyMilk()), taskReply("7c21", waterPlants())),
+			lookups: []string{getCall("a3f9"), getCall("7c21")}, stderr: "pass --yes",
 			deleted: []string{writeCall(http.MethodDelete, milkID, ""), writeCall(http.MethodDelete, waterID, "")}},
 		askingRow{name: "project rm work", args: []string{"project", "rm", "work"},
-			before: projectsReply(fakeapi.Inbox, fakeapi.Work), calls: []string{listProjects}, stderr: "pass --yes",
+			before: projectsReply(fakeapi.Inbox, fakeapi.Work), lookups: []string{listProjects}, stderr: "pass --yes",
 			deleted: []string{"DELETE " + projectPath(fakeapi.Work.ID)}},
 		askingRow{name: "label rm errand", args: []string{"label", "rm", "errand"},
-			before: all(projectsReply(fakeapi.Inbox), labelsReply(fakeapi.Inbox, errandInbox)),
-			calls:  []string{listProjects, labelsCall(fakeapi.Inbox)}, stderr: "pass --yes", deleted: []string{"DELETE " + labelPath(errandInbox.ID)}},
+			before:  all(projectsReply(fakeapi.Inbox), labelsReply(fakeapi.Inbox, errandInbox)),
+			lookups: []string{listProjects, labelsCall(fakeapi.Inbox)}, stderr: "pass --yes", deleted: []string{"DELETE " + labelPath(errandInbox.ID)}},
 		askingRow{name: "filter rm weekly", args: []string{"filter", "rm", "weekly"}, before: filtersReply(savedWeekly),
-			calls: []string{listFilters}, stderr: "pass --yes", deleted: []string{"DELETE " + filterPath(savedWeekly.ID)}},
-		askingRow{name: "login", args: []string{"login"}, before: func(*apiEnv) {}, stderr: "gray login needs a terminal"},
-		askingRow{name: "login --no-browser", args: []string{"login", "--no-browser"}, before: func(*apiEnv) {},
-			stderr: "gray login needs a terminal"},
+			lookups: []string{listFilters}, stderr: "pass --yes", deleted: []string{"DELETE " + filterPath(savedWeekly.ID)}},
+		askingRow{name: "login", args: []string{"login"}, stderr: "gray login needs a terminal"},
+		askingRow{name: "login --no-browser", args: []string{"login", "--no-browser"}, stderr: "gray login needs a terminal"},
 	)
 }
 
@@ -147,9 +147,10 @@ func runWithin(t *testing.T, s *apiEnv, args []string) result {
 // TestNothingWaitsWithoutATerminal: every command that can ask, run where
 // it cannot (no terminal at all; stdin a terminal but not stderr; stderr a
 // terminal but not stdin), with stdin a pipe nobody writes, refuses with a
-// usage error within 2 s, having sent nothing but GETs, and never opens
-// raw mode. Each delete, given -y, --yes or --force, sends its DELETE and
-// never reads stdin.
+// usage error within 2 s, having sent no request at all (a delete refuses
+// before it looks up what it would delete), and never opens raw mode. Each
+// delete, given -y, --yes or --force, sends its DELETE and never reads
+// stdin.
 func TestNothingWaitsWithoutATerminal(t *testing.T) {
 	terminals := map[string]func(*Env){
 		"no terminal":       func(*Env) {},
@@ -162,7 +163,6 @@ func TestNothingWaitsWithoutATerminal(t *testing.T) {
 		for where, setTerminals := range terminals {
 			t.Run(tt.name+", "+where, func(t *testing.T) {
 				s := newAPIEnv(t)
-				tt.before(s)
 				s.env.Stdin = pipeNobodyWrites(t)
 				s.env.MakeRaw = func() (io.Reader, func() error, error) {
 					t.Error("raw mode was asked for without a terminal")
@@ -176,10 +176,7 @@ func TestNothingWaitsWithoutATerminal(t *testing.T) {
 				r := runWithin(t, s, tt.args)
 				assert.Equal(t, ExitUsage, r.code, "stderr: %s", r.stderr)
 				assert.Contains(t, strings.Join(strings.Fields(r.stderr), " "), tt.stderr)
-				for _, c := range s.calls() {
-					assert.True(t, strings.HasPrefix(c, "GET "), "%s sent without a terminal", c)
-				}
-				assert.Equal(t, tt.calls, s.calls())
+				assert.Empty(t, s.calls(), "requests sent without a terminal")
 			})
 		}
 		if tt.deleted == nil {
@@ -201,7 +198,7 @@ func TestNothingWaitsWithoutATerminal(t *testing.T) {
 					}
 					r := runWithin(t, s, append(append([]string(nil), tt.args...), flag))
 					require.Equal(t, ExitOK, r.code, r.stderr)
-					assert.Equal(t, append(append([]string(nil), tt.calls...), tt.deleted...), s.calls())
+					assert.Equal(t, append(append([]string(nil), tt.lookups...), tt.deleted...), s.calls())
 				})
 			}
 		}

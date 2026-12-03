@@ -96,6 +96,13 @@ const waterID = "7c210000-0000-4000-8000-000000000002"
 // command asks after the pick.
 func startPicking(t *testing.T, gray string, before func(*fakeapi.Server), args ...string) *ptyGray {
 	t.Helper()
+	return startPickingTyped(t, gray, "", before, args...)
+}
+
+// startPickingTyped is startPicking with typed written to the terminal
+// before gray starts: keys typed ahead, waiting in the terminal's queue.
+func startPickingTyped(t *testing.T, gray, typed string, before func(*fakeapi.Server), args ...string) *ptyGray {
+	t.Helper()
 	master, slave, err := pickertest.OpenPTY()
 	if err != nil {
 		t.Skipf("no pseudo-terminal here: %v", err)
@@ -138,6 +145,10 @@ func startPicking(t *testing.T, gray string, before func(*fakeapi.Server), args 
 	// terminal: a session leader's exit would revoke the terminal, and
 	// the test reads its settings afterwards.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if typed != "" {
+		_, err := master.WriteString(typed)
+		require.NoError(t, err)
+	}
 	require.NoError(t, cmd.Start())
 	go func() { p.exited <- cmd.Wait() }()
 	p.reading = make(chan struct{})
@@ -156,6 +167,24 @@ func startPicking(t *testing.T, gray string, before func(*fakeapi.Server), args 
 		t.Fatalf("the picker was never drawn:\n%q", p.screen.String())
 	}
 	return p
+}
+
+// settled returns once the picker takes keys, its settle window over
+// (picker.Settle): it presses ↓ until the selection moves to Water plants,
+// then ↑, and waits for that frame, which leaves Buy milk selected.
+func (p *ptyGray) settled(t *testing.T) {
+	t.Helper()
+	end := time.Now().Add(deadline)
+	for {
+		p.press(t, "\x1b[B")
+		if p.screen.WaitFor("› 7c21", 20*time.Millisecond) {
+			break
+		}
+		require.True(t, time.Now().Before(end), "the picker never took a key:\n%q", p.screen.String())
+	}
+	frames := strings.Count(p.screen.String(), "Enter picks")
+	p.press(t, "\x1b[A")
+	require.True(t, p.screen.WaitForCount("Enter picks", frames+1, deadline), "↑ drew nothing:\n%q", p.screen.String())
 }
 
 // press writes keys to the terminal, as a person typing them.
@@ -239,6 +268,20 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 					fakeapi.Err(http.StatusInternalServerError, "DATABASE_ERROR", "Database error", nil))
 			},
 			act: func(t *testing.T, p *ptyGray) { p.press(t, "j\r") }, code: 1, screen: "error: Database error"},
+		{name: "a y just after the pick", args: []string{"rm"},
+			act: func(t *testing.T, p *ptyGray) {
+				// The pick, and a y once the picker is gone and before the
+				// question: gray waits a moment before it asks, and
+				// discards what came meanwhile.
+				p.press(t, "\x1b[B\r")
+				require.True(t, p.screen.WaitFor(erased, deadline), "the picker did not end: %q", p.screen.String())
+				p.press(t, "y\r")
+				require.True(t, p.screen.WaitFor("[y/N] ", deadline), "no question: %q", p.screen.String())
+				p.press(t, "n\r")
+			}, code: 1, screen: `Delete "Water plants" (7c21)? [y/N]`},
+		{name: "SIGQUIT", args: []string{"done"},
+			act:  func(t *testing.T, p *ptyGray) { require.NoError(t, p.cmd.Process.Signal(syscall.SIGQUIT)) },
+			code: 2, screen: "SIGQUIT"},
 		{name: "a pasted burst", args: []string{"rm"},
 			act: func(t *testing.T, p *ptyGray) {
 				// The pick and a yes pasted with it, in one burst: the yes
@@ -253,6 +296,7 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := startPicking(t, gray, tt.before, tt.args...)
+			p.settled(t)
 			tt.act(t, p)
 			assert.Equal(t, tt.code, p.wait(t), "%q", p.screen.String())
 			p.assertRestored(t)
@@ -260,7 +304,7 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 				assert.True(t, p.screen.WaitFor(tt.screen, deadline), "%q", p.screen.String())
 			}
 			assert.Contains(t, p.stdout.String(), tt.stdout)
-			if tt.name == "a pasted burst" {
+			if strings.HasPrefix(tt.name, "a pasted burst") || tt.name == "a y just after the pick" {
 				assert.True(t, p.screen.WaitFor("Nothing was deleted.", deadline), "%q", p.screen.String())
 			}
 		})
@@ -272,4 +316,41 @@ func TestThePickerEndsWhenTheTerminalCloses(t *testing.T) {
 	p := startPicking(t, buildGray(t), nil, "done")
 	p.closeTerminal(t)
 	assert.Equal(t, 1, p.wait(t))
+}
+
+// Keys typed before gray started, waiting in the terminal's queue (an
+// Enter, which would choose Buy milk, and more), are discarded: the
+// picker acts only on keys pressed once it is drawn and settled, here ↓
+// and Enter, which choose Water plants.
+func TestThePickerIgnoresKeysTypedBeforeIt(t *testing.T) {
+	gray := buildGray(t)
+	water := fakeapi.Task(func(tk *wire.Task) { tk.ID, tk.ShortID, tk.Title = uuid.MustParse(waterID), "7c21", "Water plants" })
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		before func(*fakeapi.Server)
+		stdout string
+	}{
+		{"done", []string{"done"}, func(f *fakeapi.Server) {
+			f.Reply(http.MethodPost, "/api/v1/tasks/"+waterID+"/complete", fakeapi.OK(water))
+		}, "Water plants"},
+		{"skip", []string{"skip"}, func(f *fakeapi.Server) {
+			f.Reply(http.MethodPost, "/api/v1/tasks/"+waterID+"/skip", fakeapi.OK(water))
+		}, "Water plants skipped"},
+		{"move", []string{"move", "--project", "work"}, func(f *fakeapi.Server) {
+			f.Reply(http.MethodGet, "/api/v1/projects", fakeapi.OK([]wire.Project{fakeapi.Inbox, fakeapi.Work}))
+			moved := water
+			moved.ProjectID, moved.ProjectName = fakeapi.Work.ID, fakeapi.Work.Name
+			f.Reply(http.MethodPost, "/api/v1/tasks/"+waterID+"/move", fakeapi.OK(wire.MoveResult{Task: moved, RemovedLabels: []string{}}))
+		}, "Water plants moved to Work"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := startPickingTyped(t, gray, "\r\r"+"j"+"\x1b[B", tt.before, tt.args...)
+			p.settled(t)
+			p.press(t, "\x1b[B\r")
+			require.Equal(t, 0, p.wait(t), "%q", p.screen.String())
+			p.assertRestored(t)
+			assert.Contains(t, p.stdout.String(), tt.stdout)
+		})
+	}
 }

@@ -70,8 +70,8 @@ func TestCIBuildsTheCLI(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"Go", "Go (musl)", "Image", "Secrets", "CLI"}, names)
 
-	// The CLI job: cgo off, no services, every target's modules first, then
-	// the make targets.
+	// The CLI job: cgo off, no services, the bash-completion package and
+	// every target's modules first, then the make targets.
 	cli := wf.Jobs["cli"]
 	require.Equal(t, "CLI", cli.Name)
 	assert.Equal(t, "0", cli.Env["CGO_ENABLED"])
@@ -82,7 +82,9 @@ func TestCIBuildsTheCLI(t *testing.T) {
 			runs = append(runs, strings.TrimSpace(s.Run))
 		}
 	}
-	assert.Equal(t, []string{"go mod download", "make cli-all", "make cli-check", "make cli-test"}, runs)
+	assert.Equal(t, []string{installBashCompletion, "go mod download", "make cli-all", "make cli-check", "make cli-test"}, runs)
+	// There, the bash completion test runs, or fails: it never skips.
+	assert.Equal(t, "1", cli.Env[requireBashCompletion])
 
 	// The Go job downloads every module before anything lists or tests them.
 	var goRuns []string
@@ -106,3 +108,11 @@ func TestCIBuildsTheCLI(t *testing.T) {
 		}
 	}
 }
+
+// requireBashCompletion, set to 1, makes the bash completion test
+// (completion_unix_test.go) fail where it would skip: CI's CLI job sets it.
+const requireBashCompletion = "GRAY_REQUIRE_BASH_COMPLETION"
+
+// installBashCompletion is the CLI job's step that installs bash-completion
+// for TestBashCompletionInsertsOnlySafeWords.
+const installBashCompletion = "sudo apt-get update\nsudo apt-get install -y --no-install-recommends bash-completion"

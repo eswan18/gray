@@ -185,10 +185,10 @@ func TestProject(t *testing.T) {
 		{name: "rm --force", args: []string{"project", "rm", "work", "--force"},
 			before: all(both, writeTo(http.MethodDelete, workPath, fakeapi.NoContent())), calls: []string{listProjects, delWork},
 			stdout: "  ✗ Deleted project Work and its tasks\n"},
-		{name: "rm, no terminal", args: []string{"project", "rm", "work"}, before: both, calls: []string{listProjects},
-			code: ExitUsage, stderr: `error: not deleting project "Work": there is no terminal to ask on; pass --yes to delete without asking`},
+		{name: "rm, no terminal", args: []string{"project", "rm", "work"},
+			code: ExitUsage, stderr: `error: not deleting project "work": there is no terminal to ask on; pass --yes to delete without asking`},
 		{name: "rm, stdin a terminal but not stderr", args: []string{"project", "rm", "work"}, stdin: "y\n",
-			env: func(e *Env) { e.StdinTerminal = true }, before: both, calls: []string{listProjects}, code: ExitUsage},
+			env: func(e *Env) { e.StdinTerminal = true }, code: ExitUsage},
 		{name: "rm, by id", args: []string{"project", "rm", fakeapi.Work.ID.String()}, env: terminals, stdin: "yes\n",
 			before: all(both, openTasksReply(3), writeTo(http.MethodDelete, workPath, fakeapi.NoContent())),
 			calls:  []string{listProjects, openTasksCall(fakeapi.Work.ID), delWork}, stderr: ask},
@@ -243,20 +243,18 @@ func TestProject(t *testing.T) {
 }
 
 // TestProjectRmNeverAsksWithoutATerminal: project rm with no terminal and
-// no --yes refuses before it counts the tasks, so the answer comes after
-// one GET; with a pipe nobody writes for stdin it never waits.
+// no --yes refuses before any request; with a pipe nobody writes for
+// stdin it never waits.
 func TestProjectRmNeverAsksWithoutATerminal(t *testing.T) {
-	assertRefusesAtOnce(t, func(s *apiEnv) { projectsReply(fakeapi.Inbox, fakeapi.Work)(s) },
-		[]string{"project", "rm", "work"}, []string{listProjects})
+	assertRefusesAtOnce(t, []string{"project", "rm", "work"})
 }
 
 // assertRefusesAtOnce runs args with no terminal and, for stdin, a pipe
 // nobody writes: the command must exit 2 naming --yes within 2 s, having
-// sent only calls and read nothing.
-func assertRefusesAtOnce(t *testing.T, before func(*apiEnv), args, calls []string) {
+// sent no request and read nothing.
+func assertRefusesAtOnce(t *testing.T, args []string) {
 	t.Helper()
 	s := newAPIEnv(t)
-	before(s)
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pw.Close() })
 	s.env.Stdin = pr
@@ -266,7 +264,7 @@ func assertRefusesAtOnce(t *testing.T, before func(*apiEnv), args, calls []strin
 	case r := <-done:
 		assert.Equal(t, ExitUsage, r.code, r.stderr)
 		assert.Contains(t, r.stderr, "pass --yes")
-		assert.Equal(t, calls, s.calls())
+		assert.Empty(t, s.calls())
 	case <-time.After(2 * time.Second):
 		t.Fatalf("%v waited for input without a terminal", args)
 	}

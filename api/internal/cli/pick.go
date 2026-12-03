@@ -67,6 +67,14 @@ the text begin with j, k or q). Without a terminal, give a reference.`
 // maxPickerHeight is the most tasks the picker shows at once.
 const maxPickerHeight = 10
 
+// The picker's footer when its list fills a page, which may leave tasks
+// out (final review, Minor 4): typing narrows only what was listed. Each
+// fits in 80 columns.
+const (
+	msgFirstPage       = "Only the first 200 tasks; pass a reference (gray ls --where or --project)"
+	msgFirstReopenPage = "Only the 20 most recently changed; pass a reference (gray ls --where)"
+)
+
 // msgNoTask is a command's refusal when it is given no task and cannot
 // ask for one.
 const msgNoTask = "no task given: pass a reference"
@@ -91,8 +99,10 @@ func (a *app) needTask(refs []string) error {
 // first, which refuses before any request when there is none (one check,
 // in one place).
 func (a *app) pickTask(ctx context.Context, c *client.Client, kind pickKind) (wire.Task, error) {
-	p := wire.TaskListParams{}
+	p, page := wire.TaskListParams{}, defaultListLimit
+	footer := msgFirstPage
 	if kind.reopen {
+		page, footer = reopenLimit, msgFirstReopenPage
 		where := reopenWhere
 		p = wire.TaskListParams{Where: &where, ListParams: wire.ListParams{Sort: reopenSort, Order: "desc", Limit: reopenLimit}}
 	}
@@ -106,6 +116,9 @@ func (a *app) pickTask(ctx context.Context, c *client.Client, kind pickKind) (wi
 		return wire.Task{}, err
 	}
 	tasks := r.Value
+	if len(tasks) < page {
+		footer = ""
+	}
 	if len(tasks) == 0 {
 		if kind.reopen {
 			a.notice("No completed or repeating tasks to pick from.")
@@ -124,11 +137,16 @@ func (a *app) pickTask(ctx context.Context, c *client.Client, kind pickKind) (wi
 	}
 	height := maxPickerHeight
 	if a.env.ErrHeight > 0 {
-		// The prompt, the status line, and one line to spare.
-		height = min(height, max(a.env.ErrHeight-3, 1))
+		// The prompt, the status line, the footer if any, and one line to
+		// spare.
+		spare := 3
+		if footer != "" {
+			spare++
+		}
+		height = min(height, max(a.env.ErrHeight-spare, 1))
 	}
 	i, err := picker.Pick(ctx, items, picker.Options{Out: a.env.Stderr, Height: height, Width: width,
-		Prompt: kind.prompt, MakeRaw: a.env.MakeRaw})
+		Prompt: kind.prompt, MakeRaw: a.env.MakeRaw, Discard: a.env.DiscardInput, After: a.env.After, Footer: footer})
 	switch {
 	case errors.Is(err, picker.ErrCancelled):
 		a.notice("Nothing picked.")

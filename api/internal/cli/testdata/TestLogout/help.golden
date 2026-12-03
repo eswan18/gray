@@ -15,6 +15,10 @@ in. --forget removes it too.
 Usage:
   gray logout [flags]
 
+Examples:
+  gray logout
+  gray logout --forget
+
 Flags:
       --forget   also forget the account last signed in to the server
   -h, --help     help for logout
