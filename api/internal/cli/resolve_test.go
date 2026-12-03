@@ -82,21 +82,27 @@ func TestResolveProject(t *testing.T) {
 	_, err = resolveProject(append(ps, homeAgain), "home")
 	var list *render.ListError
 	require.True(t, errors.As(err, &list), "%v", err)
-	assert.Equal(t, `2 projects are named "home"; give one by its id`, list.Message)
+	assert.Equal(t, `2 projects are named "home", in any case; give one by its id`, list.Message)
 	assert.Equal(t, []string{home.ID.String() + "  Home", homeAgain.ID.String() + "  Home"}, list.Items)
 
-	// Two that differ only in case: the one spelled exactly as given is
-	// meant; given in neither spelling, both are listed.
+	// Two that differ only in case are two of the same name (design 6.1):
+	// both are listed, even when one is spelled exactly as given (Task 10
+	// review, M4). The error says which one that is, for a lookup that
+	// only reads (projectToRead).
 	upper := wire.Project{ID: uuid.MustParse("60000000-0000-4000-8000-000000000006"), Name: "HOME"}
-	p, err = resolveProject(append(ps, upper), "HOME")
-	require.NoError(t, err)
-	assert.Equal(t, upper.ID, p.ID)
-	p, err = resolveProject(append(ps, upper), "Home")
-	require.NoError(t, err)
-	assert.Equal(t, home.ID, p.ID)
-	_, err = resolveProject(append(ps, upper), "hOmE")
-	require.True(t, errors.As(err, &list), "%v", err)
-	assert.Len(t, list.Items, 2)
+	for typed, exact := range map[string]uuid.UUID{"HOME": upper.ID, "Home": home.ID, "hOmE": uuid.Nil} {
+		_, err = resolveProject(append(ps, upper), typed)
+		require.True(t, errors.As(err, &list), "%v", err)
+		assert.Len(t, list.Items, 2)
+		var twins *ambiguous[wire.Project]
+		require.True(t, errors.As(err, &twins))
+		if exact == uuid.Nil {
+			assert.Nil(t, twins.exact)
+		} else {
+			require.NotNil(t, twins.exact)
+			assert.Equal(t, exact, twins.exact.ID)
+		}
+	}
 
 	// Names are the server's text: listed cleaned, by render.
 	_, err = resolveProject([]wire.Project{{ID: home.ID, Name: "a\x1b[2Jb"}, {ID: homeAgain.ID, Name: "A\x1b[2Jb"}}, "a\x1b[2jb")
@@ -132,16 +138,16 @@ func TestResolveLabels(t *testing.T) {
 	assert.Equal(t, "2 labels are not in project Inbox; create them first", list.Message)
 	assert.Equal(t, []string{"gray label add nope --project Inbox", "gray label add nada --project Inbox"}, list.Items)
 
-	// Two with the same name ignoring case: both listed, unless one is
-	// spelled exactly as given.
+	// Two with the same name ignoring case: both listed, even when one is
+	// spelled exactly as given (Task 10 review, M4).
 	twins := append(ls, wire.Label{ID: uuid.MustParse("70000000-0000-4000-8000-000000000007"), Name: "Errand"})
 	_, err = resolveLabels(twins, []string{"ERRAND"}, "Inbox")
 	require.True(t, errors.As(err, &list), "%v", err)
-	assert.Equal(t, `2 labels in project Inbox are named "ERRAND"; give one by its exact name or its id`, list.Message)
+	assert.Equal(t, `2 labels in project Inbox are named "ERRAND", in any case; give one by its id`, list.Message)
 	assert.Len(t, list.Items, 2)
-	got, err = resolveLabels(twins, []string{"Errand"}, "Inbox")
-	require.NoError(t, err)
-	assert.Equal(t, "Errand", got[0].Name)
+	_, err = resolveLabels(twins, []string{"Errand"}, "Inbox")
+	require.True(t, errors.As(err, &list), "%v", err)
+	assert.Len(t, list.Items, 2)
 	// One order in every list of candidates: the id first (rough edge).
 	_, err = resolveLabels(twins, []string{"ERRAND"}, "Inbox")
 	require.True(t, errors.As(err, &list), "%v", err)
@@ -195,6 +201,8 @@ func TestResolveFilter(t *testing.T) {
 	assert.Equal(t, urgent.ID, f.ID)
 	_, err = resolveFilter(fs, "nope")
 	assert.EqualError(t, err, `no saved filter named "nope" (see gray filter list)`)
+	_, err = resolveFilter(fs, uuid.MustParse("f1170000-0000-4000-8000-0000000000ff").String())
+	assert.EqualError(t, err, `no saved filter has the id f1170000-0000-4000-8000-0000000000ff (see gray filter list)`)
 	_, err = resolveFilter(fs, "f117")
 	assert.EqualError(t, err, `no saved filter named "f117" (see gray filter list)`)
 }

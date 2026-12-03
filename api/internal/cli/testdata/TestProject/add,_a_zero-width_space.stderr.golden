@@ -1,0 +1,2 @@
+error: the project's name holds an invisible character (U+200B), which gray would not show as it is: give a name without it
+Run 'gray project add --help' for usage.

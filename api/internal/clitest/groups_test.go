@@ -186,7 +186,7 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		r = h.RunEnv(onTerminal("y\n"), "project", "rm", "home")
 		assert.Equal(t, cli.ExitFailure, r.Code)
-		assert.Contains(t, r.Stderr, `2 projects are named "home"; give one by its id`)
+		assert.Contains(t, r.Stderr, `2 projects are named "home", in any case; give one by its id`)
 		assert.Equal(t, []string{"Personal", "Office", "Home", "Home"}, live(ownRows(t, h, sub, "gray.projects")))
 
 		// A yes deletes it, and its tasks with it: open and completed alike
@@ -264,7 +264,7 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		from := len(h.Requests())
 		r = h.Run("label", "rename", "errand", "chores")
 		assert.Equal(t, cli.ExitFailure, r.Code)
-		assert.Contains(t, r.Stderr, `2 labels are named "errand"; give --project, or the label's id`)
+		assert.Contains(t, r.Stderr, `2 labels are named "errand", in any case; give --project, or the label's id`)
 		assert.Contains(t, r.Stderr, "errand  (in Personal)\n")
 		assert.Contains(t, r.Stderr, "errand  (in Work)\n")
 		assert.Zero(t, sent(h, from, http.MethodPatch, "/api/v1/labels/"+labels[0].ID.String()))
@@ -285,10 +285,10 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		// Without a terminal or --yes: refused.
 		r = h.Run("label", "rm", "errand")
 		assert.Equal(t, cli.ExitUsage, r.Code)
-		assert.Contains(t, r.Stderr, `not deleting label "errand" in project Personal`)
+		assert.Contains(t, r.Stderr, `not deleting label "errand" in project "Personal"`)
 		r = h.RunEnv(onTerminal("\n"), "label", "rm", "errand")
 		assert.Equal(t, cli.ExitFailure, r.Code)
-		assert.Equal(t, `Delete label "errand" in project Personal? [y/N] Nothing was deleted.`+"\n", r.Stderr)
+		assert.Equal(t, `Delete label "errand" in project "Personal"? [y/N] Nothing was deleted.`+"\n", r.Stderr)
 		r = h.Run("label", "rm", "errand", "--yes")
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		assert.Equal(t, "  ✗ Deleted label errand in Personal\n", r.Stdout)
@@ -455,8 +455,10 @@ func TestCompletionAgainstTheServer(t *testing.T) {
 	h.Login(t, sub, "completion")
 	milk := addJSON(t, h, "Buy\tmilk")
 	water := addJSON(t, h, "Water plants")
-	r := h.Run("project", "add", "Home Office")
+	r := h.Run("project", "add", "Home Office", "--json")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	var office wire.Project
+	require.NoError(t, json.Unmarshal([]byte(r.Stdout), &office))
 	r = h.Run("filter", "save", "weekly", "due_date < CURRENT_DATE + 7")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	const ended = "Completion ended with directive: ShellCompDirectiveNoFileComp\n"
@@ -467,7 +469,9 @@ func TestCompletionAgainstTheServer(t *testing.T) {
 	assert.Equal(t, milk.ShortID+"\tBuy milk\n"+water.ShortID+"\tWater plants\n:4\n", r.Stdout)
 	assert.Equal(t, ended, r.Stderr)
 	r = h.Run("__complete", "ls", "--project", "")
-	assert.Equal(t, "Personal\nHome Office\n:4\n", r.Stdout)
+	// A name that is not one shell word is offered by its id (Task 10
+	// review, I1).
+	assert.Equal(t, "Personal\n"+office.ID.String()+"\tHome Office\n:4\n", r.Stdout)
 	r = h.Run("__complete", "ls", "--filter", "w")
 	assert.Equal(t, "weekly\tdue_date < CURRENT_DATE + 7\n:4\n", r.Stdout)
 	assert.Equal(t, tokens, h.IDP.TokenCalls(), "no request to identity")

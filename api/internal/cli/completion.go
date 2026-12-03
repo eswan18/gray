@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -186,10 +187,10 @@ func (a *app) fromServer(f completionFunc) cobra.CompletionFunc {
 
 // offer is cs as cobra takes candidates: those whose value begins with
 // typed, in any case, each once, each a value and its description split by
-// one tab, at most maxCandidates. A value that holds a tab or a line break,
-// or begins like a flag or like cobra's help, is left out (none should:
-// each is made safe where it is made); a description is cleaned to one
-// line.
+// one tab, at most maxCandidates. A value that is not one word every shell
+// takes as it is (completionWord), or that begins like cobra's help, is
+// left out (none should be: each is made safe where it is made); a
+// description is cleaned to one line.
 func offer(cs []candidate, typed string) []cobra.Completion {
 	var out []cobra.Completion
 	seen := map[string]bool{}
@@ -197,8 +198,8 @@ func offer(cs []candidate, typed string) []cobra.Completion {
 		switch {
 		case len(out) == maxCandidates:
 			return out
-		case seen[c.value], c.value == "", strings.ContainsAny(c.value, "\t\r\n"), strings.HasPrefix(c.value, "-"),
-			strings.HasPrefix(c.value, activeHelpMarker), !hasPrefixFold(c.value, typed):
+		case seen[c.value], !completionWord(c.value), strings.HasPrefix(c.value, activeHelpMarker),
+			!hasPrefixFold(c.value, typed):
 			continue
 		}
 		seen[c.value] = true
@@ -209,6 +210,20 @@ func offer(cs []candidate, typed string) []cobra.Completion {
 		out = append(out, c.value)
 	}
 	return out
+}
+
+// completionValue is the one form a completion's value may take: letters
+// and digits of any script, and _ . / : @ % + = , - (Task 10 review, I1).
+// bash's completion inserts a value as it is, unquoted, when several share
+// a prefix, so a space, a quote, $( ), a backtick, ; or a brace in one
+// would run as part of the command line; and ~ or a leading - would be
+// read as a path or a flag.
+var completionValue = regexp.MustCompile(`^[\p{L}\p{N}_./:@%+=,-]+$`)
+
+// completionWord reports whether s may be offered as a completion's value:
+// it has completionValue's form and begins with neither - nor ~.
+func completionWord(s string) bool {
+	return completionValue.MatchString(s) && !strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "~")
 }
 
 // hasPrefixFold reports whether s begins with prefix, in any case.
@@ -317,18 +332,19 @@ func (a *app) completeFilters(cmd *cobra.Command, args []string, toComplete stri
 	})(cmd, args, toComplete)
 }
 
-// nameCandidates offers things by name where typing the name back names
-// that one thing: a plain name (plainName) that no other of things shares
-// as resolveName compares them. Any other is offered by its full id,
-// described by its name and, with where (nil for none), what it is in.
+// nameCandidates offers things by name where the name is one word that
+// every shell takes as it is (completionWord) and typing it back names that
+// one thing: a plain name (plainName) that no other of things shares, in
+// any case, as resolveName compares them. Any other is offered by its full
+// id, described by its name and, with where (nil for none), what it is in.
 func nameCandidates(things []named, where []string) []candidate {
 	count := map[string]int{}
 	for _, t := range things {
-		count[nameKey(t.name)]++
+		count[foldKey(t.name)]++
 	}
 	cs := make([]candidate, len(things))
 	for i, t := range things {
-		if plainName(t.name) && count[nameKey(t.name)] == 1 {
+		if plainName(t.name) && completionWord(t.name) && count[foldKey(t.name)] == 1 {
 			cs[i] = candidate{value: t.name}
 			continue
 		}
@@ -358,6 +374,11 @@ func projectOnLine(ctx context.Context, cmd *cobra.Command, c *client.Client) (i
 		return uuid.Nil, true, err
 	}
 	p, err := resolveProject(ps.Value, name)
+	var amb *ambiguous[wire.Project]
+	if errors.As(err, &amb) && amb.exact != nil {
+		// Completion only reads: the one spelled as typed.
+		return amb.exact.ID, true, nil
+	}
 	return p.ID, true, err
 }
 

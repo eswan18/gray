@@ -126,8 +126,10 @@ func printCalls(t *testing.T, path string) []string {
 				pkg != nil && pkg.Name == "io" && sel.Sel.Name == "WriteString",
 				sel.Sel.Name == "Write" && (pkg == nil || pkg.Name != "binary"),
 				// cobra's own printing, to the streams root.SetOut and SetErr
-				// give it (Task 9 review, M1).
-				(pkg == nil || pkg.Name != "fmt") && slices.Contains(cobraPrints, sel.Sel.Name):
+				// give it (Task 9 review, M1), and its completion messages,
+				// to the process's stderr (Task 10 review).
+				(pkg == nil || pkg.Name != "fmt") && slices.Contains(cobraPrints, sel.Sel.Name),
+				pkg != nil && pkg.Name == "cobra" && slices.Contains(cobraCompPrints, sel.Sel.Name):
 				if !slices.Contains(out, name) {
 					out = append(out, name)
 				}
@@ -140,6 +142,10 @@ func printCalls(t *testing.T, path string) []string {
 
 // cobraPrints are cobra.Command's methods that print to its streams.
 var cobraPrints = []string{"Print", "Println", "Printf", "PrintErr", "PrintErrln", "PrintErrf"}
+
+// cobraCompPrints are cobra's functions that print a completion's message
+// or debug line to the process's stderr.
+var cobraCompPrints = []string{"CompError", "CompErrorln", "CompDebug", "CompDebugln"}
 
 // cobraStreams are cobra.Command's methods that give its streams, which
 // root.SetOut and SetErr make the process's.

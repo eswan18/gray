@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 )
@@ -227,13 +228,49 @@ func configFileOptional(cmd *cobra.Command) bool {
 
 // titleHint is, for gray add or gray comment given a flag it does not
 // know, how to make that word part of the title or the comment: the
-// command as it was given (args, gray's arguments), every word kept, with
-// -- before that word. "" for anything else.
+// command as it was given (args, gray's arguments), rearranged to do what
+// was meant (Task 10 review, M3). For add, the flags gray knows come
+// first, with their values, then --, then every other word, the title. For
+// comment, which reads no flag after its first other word, the text is
+// given after --, either alone (the task then picked) or after REF, the
+// reference, which gray comment takes before -- as well. Where the words
+// cannot be told apart for certain (a flag missing its value, short flags
+// run together), the hint gives the general form instead. "" for any other
+// command or error.
 func titleHint(cmd *cobra.Command, err error, args []string) string {
-	what := map[string]string{"add": "title", "comment": "comment"}[cmd.Name()]
+	name := cmd.Name()
+	what := map[string]string{"add": "title", "comment": "comment"}[name]
 	if what == "" {
 		return ""
 	}
+	word := unknownFlagWord(err)
+	if word == "" || strings.ContainsAny(word, "\t\r\n") {
+		return ""
+	}
+	general := map[string]string{
+		"add":     "; to begin the title with it, give the flags first, then --, then the title: gray add [flags] -- TITLE...",
+		"comment": "; to begin the comment with it, give the flags first, then the reference and --, then the text: gray comment [flags] REF -- TEXT...",
+	}[name]
+	at := slices.Index(args, name)
+	if at < 0 {
+		return general
+	}
+	flags, words, ok := splitFlags(cmd.Flags(), args[at+1:], name == "comment")
+	if !ok || !slices.Contains(words, word) && !slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, word+"=") }) {
+		return general
+	}
+	head := append(append([]string(nil), args[:at+1]...), flags...)
+	if name == "comment" {
+		text := strings.Join(words, " ")
+		return "; to begin the comment with it, put -- before it: gray " + shellLine(append(append(head, "--"), text)) +
+			" (to pick the task), or gray " + shellLine(head) + " REF -- " + shellLine(words)
+	}
+	return "; to begin the title with it, put -- before it: gray " + shellLine(append(append(head, "--"), words...))
+}
+
+// unknownFlagWord is the word of args pflag's error err says it does not
+// know as a flag ("-x", "--frob"), or "".
+func unknownFlagWord(err error) string {
 	msg := err.Error()
 	var word string
 	switch {
@@ -242,15 +279,59 @@ func titleHint(cmd *cobra.Command, err error, args []string) string {
 	case strings.HasPrefix(msg, "unknown flag: "):
 		word = strings.TrimPrefix(msg, "unknown flag: ")
 	}
-	if word == "" || strings.ContainsAny(word, "\t\r\n") {
-		return ""
+	return word
+}
+
+// splitFlags parts args, the words after a command's name, into the flags
+// fs knows, each with its value, and every other word, in order. --
+// ends the flags. With stopAtWord (comment, which reads no flag after its
+// first other word), everything from the first other word on is words. ok
+// is false where the parts cannot be told for certain: a flag missing its
+// value, or short flags run together.
+func splitFlags(fs *pflag.FlagSet, args []string, stopAtWord bool) (flags, words []string, ok bool) {
+	for i := 0; i < len(args); i++ {
+		w := args[i]
+		if w == "--" {
+			return flags, append(words, args[i+1:]...), true
+		}
+		f, attached := knownFlag(fs, w)
+		switch {
+		case f == nil:
+			words = append(words, w)
+			if stopAtWord {
+				return flags, append(words, args[i+1:]...), true
+			}
+		case strings.HasPrefix(w, "--") || len(w) == 2:
+			if f.NoOptDefVal != "" || attached {
+				flags = append(flags, w)
+				continue
+			}
+			if i+1 == len(args) {
+				return nil, nil, false
+			}
+			flags = append(flags, w, args[i+1])
+			i++
+		case f.NoOptDefVal == "":
+			flags = append(flags, w) // a short flag and its value, as -p1
+		default:
+			return nil, nil, false // short flags run together, as -pP
+		}
 	}
-	at := slices.IndexFunc(args, func(arg string) bool { return arg == word || strings.HasPrefix(arg, word+"=") })
-	if at < 0 {
-		return ""
+	return flags, words, true
+}
+
+// knownFlag is the flag of fs that w, a word of the command line, names:
+// --name, --name=value, -n or -nvalue. attached is whether its value is in
+// w. nil for a word that names none.
+func knownFlag(fs *pflag.FlagSet, w string) (f *pflag.Flag, attached bool) {
+	switch {
+	case strings.HasPrefix(w, "--") && len(w) > 2:
+		name, _, has := strings.Cut(w[2:], "=")
+		return fs.Lookup(name), has
+	case strings.HasPrefix(w, "-") && len(w) > 1 && w[1] != '-':
+		return fs.ShorthandLookup(w[1:2]), len(w) > 2
 	}
-	fixed := append(append(append([]string(nil), args[:at]...), "--"), args[at:]...)
-	return "; to begin the " + what + " with it, put -- before it: gray " + shellLine(fixed)
+	return nil, false
 }
 
 // CommandPaths returns the path of every command gray has, as "gray add"

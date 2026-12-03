@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -262,11 +263,29 @@ func nameKey(s string) string {
 	return norm.NFC.String(strings.TrimSpace(termtext.Squeeze(termtext.Clean(norm.NFC.String(s)))))
 }
 
+// foldKey is a name as gray compares names ignoring case: nameKey, each
+// character then case-folded (simple folding, to the smallest character of
+// its case orbit, as strings.EqualFold compares), so that two names that
+// strings.EqualFold finds equal have one key.
+func foldKey(s string) string {
+	var b strings.Builder
+	for _, r := range nameKey(s) {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		b.WriteRune(least)
+	}
+	return b.String()
+}
+
 // resolveName finds what nameOrID names among things: the one whose full
-// id it is, else the ones whose name it is ignoring case, compared as
-// nameKey makes them. Of several so named, the one spelled exactly as
-// given is meant, if there is one. It returns the index of the match, or
-// the indexes of every candidate when there is none or more than one.
+// id it is, else the one whose name it is ignoring case, compared as
+// foldKey makes them. It returns the index of the match, or the indexes of
+// every candidate when there is none or more than one. Two names that
+// differ only in case are two of the same name (design 6.1), even when one
+// is spelled exactly as given (Task 10 review, M4): exactAmong says which,
+// for a lookup that only reads.
 func resolveName(things []named, nameOrID string) (int, []int) {
 	if id, ok := fullID(nameOrID); ok {
 		for i, t := range things {
@@ -275,27 +294,45 @@ func resolveName(things []named, nameOrID string) (int, []int) {
 			}
 		}
 	}
-	name := nameKey(nameOrID)
+	key := foldKey(nameOrID)
 	var matches []int
 	for i, t := range things {
-		if strings.EqualFold(nameKey(t.name), name) {
+		if foldKey(t.name) == key {
 			matches = append(matches, i)
 		}
 	}
 	if len(matches) == 1 {
 		return matches[0], nil
 	}
-	var exact []int
-	for _, i := range matches {
-		if nameKey(things[i].name) == name {
-			exact = append(exact, i)
-		}
-	}
-	if len(exact) == 1 {
-		return exact[0], nil
-	}
 	return -1, matches
 }
+
+// exactAmong is the one of candidates, indexes into things, whose name is
+// spelled exactly as nameOrID (as nameKey makes both), or -1.
+func exactAmong(things []named, candidates []int, nameOrID string) int {
+	exact := -1
+	for _, i := range candidates {
+		if nameKey(things[i].name) == nameKey(nameOrID) {
+			if exact >= 0 {
+				return -1
+			}
+			exact = i
+		}
+	}
+	return exact
+}
+
+// ambiguous is a name that means several things, listed (render.ListError).
+// exact is the one of them spelled exactly as given, or nil: a lookup that
+// changes nothing may take it (projectToRead, filterToRead); one that
+// changes anything may not.
+type ambiguous[T any] struct {
+	list  *render.ListError
+	exact *T
+}
+
+func (e *ambiguous[T]) Error() string { return e.list.Error() }
+func (e *ambiguous[T]) Unwrap() error { return e.list }
 
 // resolveProject finds the project nameOrID names among ps: by its full
 // id, or by its name ignoring case (design 6.1). None is an error that
@@ -320,10 +357,15 @@ func resolveProject(ps []wire.Project, nameOrID string) (wire.Project, error) {
 	for k, c := range candidates {
 		items[k] = ps[c].ID.String() + "  " + ps[c].Name
 	}
-	return wire.Project{}, &render.ListError{
-		Message: fmt.Sprintf("%d projects are named %s; give one by its id", len(candidates), quoteArg(strings.TrimSpace(nameOrID))),
-		Items:   items,
+	amb := &ambiguous[wire.Project]{list: &render.ListError{
+		Message: fmt.Sprintf("%d projects are named %s, in any case; give one by its id", len(candidates),
+			quoteArg(strings.TrimSpace(nameOrID))),
+		Items: items,
+	}}
+	if e := exactAmong(things, candidates, nameOrID); e >= 0 {
+		amb.exact = &ps[e]
 	}
+	return wire.Project{}, amb
 }
 
 // resolveLabels finds each of names among ls, the labels of the task's
@@ -355,7 +397,7 @@ func resolveLabels(ls []wire.Label, names []string, project string) ([]wire.Labe
 				items[k] = ls[c].ID.String() + "  " + ls[c].Name
 			}
 			return nil, &render.ListError{
-				Message: fmt.Sprintf("%d labels in %s are named %s; give one by its exact name or its id",
+				Message: fmt.Sprintf("%d labels in %s are named %s, in any case; give one by its id",
 					len(candidates), where, quoteArg(strings.TrimSpace(n))),
 				Items: items,
 			}
@@ -407,17 +449,24 @@ func resolveFilter(fs []wire.SavedFilter, name string) (wire.SavedFilter, error)
 	case i >= 0:
 		return fs[i], nil
 	case len(candidates) == 0:
+		if id, ok := fullID(name); ok {
+			return wire.SavedFilter{}, fmt.Errorf("no saved filter has the id %s (see gray filter list)", id)
+		}
 		return wire.SavedFilter{}, fmt.Errorf("no saved filter named %s (see gray filter list)", quoteArg(strings.TrimSpace(name)))
 	}
 	items := make([]string, len(candidates))
 	for k, c := range candidates {
 		items[k] = fs[c].ID.String() + "  " + fs[c].Name
 	}
-	return wire.SavedFilter{}, &render.ListError{
-		Message: fmt.Sprintf("%d saved filters are named %s; give one by its exact name or its id",
+	amb := &ambiguous[wire.SavedFilter]{list: &render.ListError{
+		Message: fmt.Sprintf("%d saved filters are named %s, in any case; give one by its id",
 			len(candidates), quoteArg(strings.TrimSpace(name))),
 		Items: items,
+	}}
+	if e := exactAmong(things, candidates, name); e >= 0 {
+		amb.exact = &fs[e]
 	}
+	return wire.SavedFilter{}, amb
 }
 
 // pageSize is how many a lookup asks for at once: the most a list gives.
@@ -459,6 +508,26 @@ func (a *app) project(ctx context.Context, c *client.Client, nameOrID string) (w
 		return wire.Project{}, err
 	}
 	return resolveProject(ps, nameOrID)
+}
+
+// projectToRead is project, for a command that only reads: of names that
+// differ only in case, the one spelled exactly as given is taken, and a
+// note on stderr says that another differs from it only in case.
+func (a *app) projectToRead(ctx context.Context, c *client.Client, nameOrID string) (wire.Project, error) {
+	p, err := a.project(ctx, c, nameOrID)
+	var amb *ambiguous[wire.Project]
+	if errors.As(err, &amb) && amb.exact != nil {
+		a.noteCaseTwin("project", amb.exact.Name)
+		return *amb.exact, nil
+	}
+	return p, err
+}
+
+// noteCaseTwin is the note of a read-only lookup that took the what named
+// exactly name, though another's name differs from it only in case.
+func (a *app) noteCaseTwin(what, name string) {
+	a.notice("note: took the " + what + " named exactly " + quotedName(name) +
+		"; another's name differs from it only in case (give an id to name that one)")
 }
 
 // labelsOf is every label of project id (GET /projects/{id}/labels). A
@@ -507,6 +576,19 @@ func (a *app) filter(ctx context.Context, c *client.Client, name string) (f wire
 	return f, err == nil, err
 }
 
+// filterToRead is filter, for a command that only reads: of names that
+// differ only in case, the one spelled exactly as given is taken, with a
+// note on stderr, as projectToRead does.
+func (a *app) filterToRead(ctx context.Context, c *client.Client, name string) (wire.SavedFilter, bool, error) {
+	f, known, err := a.filter(ctx, c, name)
+	var amb *ambiguous[wire.SavedFilter]
+	if errors.As(err, &amb) && amb.exact != nil {
+		a.noteCaseTwin("saved filter", amb.exact.Name)
+		return *amb.exact, true, nil
+	}
+	return f, known, err
+}
+
 // safeWord is a word a shell takes as it is.
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
 
@@ -542,7 +624,45 @@ func newName(what string, words []string) (string, error) {
 	case n > maxNameChars:
 		return "", &UsageError{Msg: fmt.Sprintf("the %s's name has %d characters; a name may have at most %d", what, n, maxNameChars)}
 	}
+	if kind, r := unshown(name); kind != "" {
+		return "", &UsageError{Msg: fmt.Sprintf("the %s's name holds %s (U+%04X), which gray would not show as it is: "+
+			"give a name without it", what, kind, r)}
+	}
+	if !termtext.Visible(name) {
+		return "", &UsageError{Msg: fmt.Sprintf("the %s's name shows nothing: give it a name with a letter, digit or symbol", what)}
+	}
 	return name, nil
+}
+
+// unshown finds, in name, the first character that cleaning
+// (termtext.Clean) would not keep as it is, and says what kind it is: a
+// control character, a bidirectional control, a line or paragraph
+// separator, or an invisible character. "" when cleaning keeps name
+// whole. A name gray shows otherwise than it is would be one gray could
+// not be asked for by name, and could pass for another (Task 10 review,
+// M6).
+func unshown(name string) (kind string, r rune) {
+	if termtext.Clean(name) == name {
+		return "", 0
+	}
+	clean := []rune(termtext.Clean(name))
+	for i, c := range []rune(name) {
+		if i < len(clean) && clean[i] == c {
+			continue
+		}
+		switch {
+		case c < 0x20 || c == 0x7f || c >= 0x80 && c <= 0x9f:
+			return "a control character", c
+		case c == 0x2028 || c == 0x2029:
+			return "a line or paragraph separator", c
+		case c == 0x061c || c == 0x200e || c == 0x200f || c >= 0x202a && c <= 0x202e || c >= 0x2066 && c <= 0x2069:
+			return "a bidirectional control", c
+		case c == utf8.RuneError:
+			return "an invalid character", c
+		}
+		return "an invisible character", c
+	}
+	return "a character gray would not show as it is", 0
 }
 
 // activeHelpMarker begins a line of completion that cobra shows as help
@@ -569,6 +689,23 @@ func nameOrID(name string, id uuid.UUID) string {
 		return shellWord(name)
 	}
 	return id.String()
+}
+
+// uniqueNameOrID is how a hint names a thing just made, id: by its name
+// (nameOrID) when no other of others, read after it was made, has that
+// name in any case, else by its id; by its id too when others could not
+// be read (ok false), since a name shared would make the hint ambiguous
+// (Task 10 review, M5).
+func uniqueNameOrID(name string, id uuid.UUID, others []named, ok bool) string {
+	if !ok {
+		return id.String()
+	}
+	for _, o := range others {
+		if o.id != id && foldKey(o.name) == foldKey(name) {
+			return id.String()
+		}
+	}
+	return nameOrID(name, id)
 }
 
 // maxNameAsked bounds a name or a title in a question, in columns.

@@ -113,8 +113,14 @@ func (a *app) projectAdd(ctx context.Context, words []string) error {
 	if a.prefs.JSON {
 		return render.JSON(a.env.Stdout, r.Raw)
 	}
+	// The undo names it by a name no other project has, in any case.
+	ps, lerr := allPages(ctx, c.ListProjects)
+	others := make([]named, len(ps))
+	for i, p := range ps {
+		others[i] = named{p.ID, p.Name}
+	}
 	return render.Action(a.env.Stdout, render.ActionLine{Mark: render.MarkAdded, Before: "Project", Title: r.Value.Name,
-		Undo: "gray project rm " + nameOrID(r.Value.Name, r.Value.ID)}, a.renderOptions(nil))
+		Undo: "gray project rm " + uniqueNameOrID(r.Value.Name, r.Value.ID, others, lerr == nil)}, a.renderOptions(nil))
 }
 
 func newProjectRenameCmd(a *app) *cobra.Command {
@@ -213,9 +219,11 @@ nothing unless --yes is given. Your personal project cannot be deleted.`,
 	return cmd
 }
 
-// maxOpenCounted is how many open tasks project rm counts: one page of the
-// task list.
-const maxOpenCounted = maxListLimit
+// maxOpenCounted is how many open tasks project rm counts at most: it
+// asks for one more, so that it can say there are more. A count is a task
+// list, which on a large account can take the server long enough to time
+// out, so it is kept small (Task 10 review, I2).
+const maxOpenCounted = 100
 
 // projectRm is gray project rm: the project from the list; unless yes, its
 // open tasks counted (one GET /tasks) and the question asked; then one
@@ -243,11 +251,15 @@ func (a *app) projectRm(ctx context.Context, project string, yes bool) error {
 			_, err := a.confirm(ctx, what, "", false)
 			return err
 		}
-		n, err := a.openTasks(ctx, c, p)
-		if err != nil {
-			return err
+		// The count only informs the question: if it fails, for any
+		// reason, the question says so, and is still asked.
+		question := fmt.Sprintf("Delete %s and all its tasks (gray could not count them)?", what)
+		if n, err := a.openTasks(ctx, c, p); err == nil {
+			question = fmt.Sprintf("Delete %s and its %s (and any completed ones)?", what, openCount(n))
+		} else if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		ok, err := a.confirm(ctx, what, fmt.Sprintf("Delete %s and its %s (and any completed ones)?", what, openCount(n)), false)
+		ok, err := a.confirm(ctx, what, question, false)
 		if err != nil {
 			return err
 		}
@@ -266,10 +278,10 @@ func (a *app) projectRm(ctx context.Context, project string, yes bool) error {
 }
 
 // openTasks counts p's open tasks: one GET /tasks of the tasks of p not
-// completed, at most maxOpenCounted of them.
+// completed, at most maxOpenCounted+1 of them.
 func (a *app) openTasks(ctx context.Context, c *client.Client, p wire.Project) (int, error) {
 	open := "completed_at IS NULL"
-	r, err := c.ListTasks(ctx, wire.TaskListParams{ListParams: wire.ListParams{Limit: maxOpenCounted}, Where: &open,
+	r, err := c.ListTasks(ctx, wire.TaskListParams{ListParams: wire.ListParams{Limit: maxOpenCounted + 1}, Where: &open,
 		ProjectID: &p.ID})
 	if err != nil {
 		return 0, projectNotFound(err, p.Name)
@@ -277,12 +289,12 @@ func (a *app) openTasks(ctx context.Context, c *client.Client, p wire.Project) (
 	return len(r.Value), nil
 }
 
-// openCount is how a question says n open tasks: a full page as "1000 or
-// more", since there may be more.
+// openCount is how a question says n open tasks, counted to at most
+// maxOpenCounted+1: more than that as "more than 100".
 func openCount(n int) string {
 	switch {
-	case n >= maxOpenCounted:
-		return fmt.Sprintf("%d or more open tasks", maxOpenCounted)
+	case n > maxOpenCounted:
+		return fmt.Sprintf("more than %d open tasks", maxOpenCounted)
 	case n == 1:
 		return "1 open task"
 	}

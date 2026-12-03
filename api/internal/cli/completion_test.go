@@ -129,7 +129,7 @@ func TestCompletion(t *testing.T) {
 				renamed(wire.Project{ID: uuid.MustParse("4b0e0000-0000-4000-8000-000000000002")}, "-y"),
 				renamed(wire.Project{ID: uuid.MustParse("4b0e0000-0000-4000-8000-000000000003")}, "_activeHelp_ hi")),
 			calls: []string{listProjects},
-			stdout: "Inbox\nHome Office\n" + home.ID.String() + "\tHome\n" + homeAgain.ID.String() + "\tHome\n" +
+			stdout: "Inbox\n" + fakeapi.Work.ID.String() + "\tHome Office\n" + home.ID.String() + "\tHome\n" + homeAgain.ID.String() + "\tHome\n" +
 				"4b0e0000-0000-4000-8000-000000000001\tevil injected :0\n4b0e0000-0000-4000-8000-000000000002\t-y\n" +
 				"4b0e0000-0000-4000-8000-000000000003\t_activeHelp_ hi\n:4\n"},
 		{name: "projects, the second word of a rename", args: []string{"project", "rename", "work", ""}, stdout: noCandidates},
@@ -406,4 +406,42 @@ func TestCompletionIsRegistered(t *testing.T) {
 	}
 	walk(root)
 	assert.Equal(t, 13, flags, "add -P -l, edit -P -l --add-label --rm-label, list -P --filter, move -P, label list/add/rename/rm -P")
+}
+
+// A completion's value is one word that every shell takes as it is:
+// bash's completion inserts a value unquoted when several share a prefix,
+// and the line then runs whatever $( ), backticks, ; or a space make of it
+// (Task 10 review, I1). Any other name is offered by its id, described by
+// its name.
+func TestCompletionValuesAreShellSafe(t *testing.T) {
+	names := []string{
+		"Work", "home.office", "caf\U000000E9", "Q4-2026", "a+b=c", "50%", "user@host:path",
+		"Report $(touch /tmp/gray-x)a", "Report $(touch /tmp/gray-x)b", "`id`", "a;b", "it's", `say "hi"`, "{a,b}",
+		"~home", "Home Office", "Home Other", "a|b", "a&b", "a>b", "a\\b", "!x", "*", "a?", "#tag", "re\U00000301sume\U00000301",
+		"Errand", "errand",
+	}
+	var ps []wire.Project
+	for i, n := range names {
+		ps = append(ps, wire.Project{ID: uuid.MustParse(fmt.Sprintf("5afe0000-0000-4000-8000-%012d", i)), Name: n})
+	}
+	s := newAPIEnv(t)
+	projectsReply(ps...)(s)
+	saveSignIn(t, s.testEnv, s.fake.URL, time.Hour, "http://127.0.0.1:9/oauth/token")
+	r := s.complete("project", "rm", "")
+	require.Equal(t, ExitOK, r.code, r.stderr)
+	safe := map[string]bool{"Work": true, "home.office": true, "caf\U000000E9": true, "Q4-2026": true, "a+b=c": true,
+		"50%": true, "user@host:path": true}
+	lines := strings.Split(strings.TrimSuffix(r.stdout, ":4\n"), "\n")
+	lines = lines[:len(lines)-1]
+	require.Len(t, lines, len(names))
+	for i, line := range lines {
+		value, desc, _ := strings.Cut(line, "\t")
+		if safe[names[i]] {
+			assert.Equal(t, names[i], value, "a safe name is offered as itself")
+			continue
+		}
+		assert.Equal(t, ps[i].ID.String(), value, "%q is offered by its id", names[i])
+		assert.NotEmpty(t, desc)
+		assert.Regexp(t, `^[\p{L}\p{N}_./:@%+=,-]+$`, value)
+	}
 }

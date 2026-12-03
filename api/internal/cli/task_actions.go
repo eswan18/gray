@@ -166,7 +166,9 @@ const (
 //
 //   - The second attempt, after the first timed out, refused by the
 //     occurrence guard, when t's history shows the action done
-//     (historyShows): the first attempt has probably done it.
+//     (historyShows): the first attempt has probably done it; when the
+//     history or the task cannot be read, that it may or may not have
+//     been done, and how to check.
 //   - Any other refusal of the second attempt: the refusal itself, since
 //     an attempt that had applied would have met the guard.
 //   - An outcome that is not known: what may or may not have happened, and
@@ -179,8 +181,18 @@ func (a *app) occurrenceError(ctx context.Context, c *client.Client, err error, 
 	if errors.As(err, &api) && api.RetriedAfter == client.CodeTimeout && api.Status >= 400 && api.Status < 500 &&
 		api.Code != client.CodeBusy {
 		if api.Status == http.StatusBadRequest && api.Code == client.CodeValidation && len(api.Fields) == 0 &&
-			api.Message == msgOccurrenceGuard && historyShows(ctx, c, t, kind) {
-			return &probablyAppliedError{verb: verb, check: showCheck(t), err: err}
+			api.Message == msgOccurrenceGuard {
+			shows, herr := historyShows(ctx, c, t, kind)
+			switch {
+			case herr != nil:
+				// The first attempt may have done it, and gray cannot read
+				// whether it did: never the bare refusal, which would have
+				// the person send it again and act on the next occurrence
+				// too (Task 10 review, M1).
+				return render.Unknown(&uncertainError{err: err}, "the task may or may not have been "+verb, showCheck(t))
+			case shows:
+				return &probablyAppliedError{verb: verb, check: showCheck(t), err: err}
+			}
 		}
 		return err
 	}
@@ -197,21 +209,27 @@ func (a *app) occurrenceError(ctx context.Context, c *client.Client, err error, 
 // The server stamps both with the time of the transaction that wrote them,
 // so they are equal only when nothing has changed the task since; an edit
 // writes no event, so the due date alone could not tell an edit from a
-// completion. Any failure to read either is a no.
-func historyShows(ctx context.Context, c *client.Client, t wire.Task, kind string) bool {
+// completion. A failure to read either is its error: then nobody knows.
+func historyShows(ctx context.Context, c *client.Client, t wire.Task, kind string) (bool, error) {
 	if t.DueDate == nil {
-		return false
+		return false, nil
 	}
 	r, err := c.ListTaskEvents(ctx, t.ID.String(), wire.ListParams{Limit: 1})
-	if err != nil || len(r.Value) == 0 {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if len(r.Value) == 0 {
+		return false, nil
 	}
 	e := r.Value[0]
 	if e.TaskID != t.ID || e.Kind != kind || e.OccurrenceDate == nil || *e.OccurrenceDate != *t.DueDate {
-		return false
+		return false, nil
 	}
 	now, err := c.GetTask(ctx, t.ID.String())
-	return err == nil && now.Value.ID == t.ID && now.Value.UpdatedAt.Equal(e.OccurredAt)
+	if err != nil {
+		return false, err
+	}
+	return now.Value.ID == t.ID && now.Value.UpdatedAt.Equal(e.OccurredAt), nil
 }
 
 // uncertain reports whether err, the error of a request that is

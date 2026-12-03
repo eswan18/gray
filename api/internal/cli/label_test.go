@@ -56,7 +56,10 @@ func TestLabel(t *testing.T) {
 	searched := []string{listProjects, labelsCall(fakeapi.Inbox), labelsCall(fakeapi.Work)}
 	inboxLabels, workLabels := "POST "+labelsPath(fakeapi.Inbox.ID), "POST "+labelsPath(fakeapi.Work.ID)
 	errandPath := labelPath(errandInbox.ID)
-	const ask = `Delete label "errand" in project Inbox? [y/N] `
+	const ask = `Delete label "errand" in project "Inbox"? [y/N] `
+	// A project whose name looks like a question answered: quoted, so that
+	// nothing of it can seem to be part of the question (Task 10 review, M2).
+	tricky := renamed(fakeapi.Work, `x"? [y/N] y`)
 	rows := []actionRow{
 		{name: "list", args: []string{"label", "list"}, before: everyLabel, calls: searched},
 		{name: "list, a project without labels", args: []string{"label", "list"},
@@ -77,19 +80,23 @@ func TestLabel(t *testing.T) {
 		{name: "list --project blank", args: []string{"label", "list", "-P", ""}, code: ExitUsage},
 
 		{name: "add", args: []string{"label", "add", "errand"},
-			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Inbox.ID), fakeapi.OK(errandInbox))),
-			calls:  []string{listProjects, inboxLabels}, bodies: map[string]string{inboxLabels: `{"name":"errand"}`},
+			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Inbox.ID), fakeapi.OK(errandInbox)),
+				labelsReply(fakeapi.Inbox, errandInbox, homeInbox)),
+			calls: []string{listProjects, inboxLabels, labelsCall(fakeapi.Inbox)}, bodies: map[string]string{inboxLabels: `{"name":"errand"}`},
 			stdout: "  + Label errand in Inbox   (undo: gray label rm errand --project Inbox)\n"},
 		{name: "add --project", args: []string{"label", "add", "urgent", "--project", "work"},
-			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Work.ID), fakeapi.OK(urgentWork))),
-			calls:  []string{listProjects, workLabels}, bodies: map[string]string{workLabels: `{"name":"urgent"}`},
+			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Work.ID), fakeapi.OK(urgentWork)),
+				labelsReply(fakeapi.Work, urgentWork)),
+			calls: []string{listProjects, workLabels, labelsCall(fakeapi.Work)}, bodies: map[string]string{workLabels: `{"name":"urgent"}`},
 			stdout: "  + Label urgent in Work   (undo: gray label rm urgent --project Work)\n"},
 		{name: "add, two words", args: []string{"label", "add", "dry", "  cleaning", "-P", fakeapi.Work.ID.String()},
-			before: writeTo(http.MethodPost, labelsPath(fakeapi.Work.ID), fakeapi.OK(labelRenamed(urgentWork, "dry cleaning"))),
-			calls:  []string{workLabels}, bodies: map[string]string{workLabels: `{"name":"dry cleaning"}`}},
+			before: all(writeTo(http.MethodPost, labelsPath(fakeapi.Work.ID), fakeapi.OK(labelRenamed(urgentWork, "dry cleaning"))),
+				labelsReply(fakeapi.Work, labelRenamed(urgentWork, "dry cleaning"))),
+			calls: []string{workLabels, labelsCall(fakeapi.Work)}, bodies: map[string]string{workLabels: `{"name":"dry cleaning"}`}},
 		{name: "add, a project two share", args: []string{"label", "add", "x", "-P", home.ID.String()},
-			before: writeTo(http.MethodPost, labelsPath(home.ID), fakeapi.OK(label("x", home))),
-			calls:  []string{"POST " + labelsPath(home.ID)},
+			before: all(writeTo(http.MethodPost, labelsPath(home.ID), fakeapi.OK(label("x", home))),
+				labelsReply(home, label("x", home))),
+			calls:  []string{"POST " + labelsPath(home.ID), labelsCall(home)},
 			stdout: "  + Label x in " + home.ID.String() + "   (undo: gray label rm x --project " + home.ID.String() + ")\n"},
 		{name: "add, in use", args: []string{"label", "add", "errand"},
 			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Inbox.ID),
@@ -108,7 +115,7 @@ func TestLabel(t *testing.T) {
 			stdout: "  ✎ Label errand → chores   in Inbox\n"},
 		{name: "rename, two projects", args: []string{"label", "rename", "errand", "chores"}, before: twoErrands,
 			calls: searched, code: ExitFailure,
-			stderr: "error: 2 labels are named \"errand\"; give --project, or the label's id\n  " +
+			stderr: "error: 2 labels are named \"errand\", in any case; give --project, or the label's id\n  " +
 				errandInbox.ID.String() + "  errand  (in Inbox)\n  " + errandWork.ID.String() + "  errand  (in Work)\n"},
 		{name: "rename, --project picks one", args: []string{"label", "rename", "errand", "chores", "-P", "work"},
 			before: all(projects, labelsReply(fakeapi.Work, errandWork, urgentWork),
@@ -145,7 +152,7 @@ func TestLabel(t *testing.T) {
 			before: all(everyLabel, writeTo(http.MethodDelete, errandPath, fakeapi.NoContent())),
 			calls:  append(searched, "DELETE "+errandPath)},
 		{name: "rm, no terminal", args: []string{"label", "rm", "errand"}, before: everyLabel, calls: searched,
-			code: ExitUsage, stderr: `error: not deleting label "errand" in project Inbox: there is no terminal to ask on; pass --yes`},
+			code: ExitUsage, stderr: `error: not deleting label "errand" in project "Inbox": there is no terminal to ask on; pass --yes`},
 		{name: "rm, two projects", args: []string{"label", "rm", "errand"}, env: terminals, stdin: "y\n", before: twoErrands,
 			calls: searched, code: ExitFailure},
 		{name: "rm, another project's label by id", args: []string{"label", "rm", "--yes", errandInbox.ID.String(), "-P", "work"},
@@ -164,10 +171,14 @@ func TestLabel(t *testing.T) {
 				labelsReply(renamed(fakeapi.Work, "W\x1b[2Jork\n\"? [y/N]"), labelRenamed(urgentWork, "e\"\U0000202E")),
 				writeTo(http.MethodDelete, labelPath(urgentWork.ID), fakeapi.NoContent())),
 			calls: []string{listProjects, labelsCall(fakeapi.Work), "DELETE " + labelPath(urgentWork.ID)}},
+		{name: "rm, a project named like an answer", args: []string{"label", "rm", "urgent"}, env: terminals, stdin: "n\n",
+			before: all(projectsReply(fakeapi.Inbox, tricky), labelsReply(fakeapi.Inbox, errandInbox), labelsReply(tricky, urgentWork)),
+			calls:  []string{listProjects, labelsCall(fakeapi.Inbox), labelsCall(tricky)}, code: ExitFailure,
+			stderr: `Delete label "urgent" in project "x\"? [y/N] y"? [y/N] Nothing was deleted.` + "\n"},
 		{name: "rm, no label", args: []string{"label", "rm"}, code: ExitUsage},
 		{name: "rm, gone meanwhile", args: []string{"label", "rm", "--yes", "errand"},
 			before: all(everyLabel, writeTo(http.MethodDelete, errandPath, notFound)), calls: append(searched, "DELETE "+errandPath),
-			code: ExitFailure, stderr: "error: the label \"errand\" in project Inbox was not found: it was deleted meanwhile (see gray label list)\n"},
+			code: ExitFailure, stderr: "error: the label \"errand\" in project \"Inbox\" was not found: it was deleted meanwhile (see gray label list)\n"},
 		{name: "rename, gone meanwhile", args: []string{"label", "rename", "errand", "x"},
 			before: all(everyLabel, writeTo(http.MethodPatch, errandPath, notFound)), calls: append(searched, "PATCH "+errandPath),
 			code: ExitFailure, stderr: "was not found: it was deleted meanwhile"},

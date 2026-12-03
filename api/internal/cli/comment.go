@@ -36,13 +36,16 @@ func newCommentCmd(a *app) *cobra.Command {
 		Short: "Comment on a task",
 		Long: `Add a comment to a task. With two or more arguments, the first is the task's
 reference and the rest, joined by single spaces, is the comment, words that
-begin with - included. With one, it is the comment, and the task is
-picked. Quote text that holds characters your shell treats specially, and
-put -- before a comment that begins with -.
+begin with - included: gray reads no flag after the reference, so give
+flags before it. With one, it is the comment, and the task is picked. Quote
+text that holds characters your shell treats specially. A comment that
+begins with - goes after --: gray comment a3f9 -- -1 for this, or, to pick
+the task, gray comment -- "-1 for this".
 
 gray comment list shows a task's comments, oldest first.` + pickerHelp(pickComment),
 		Example: "  gray comment a3f9 Need the oat kind\n  gray comment a3f9 \"Two cartons, not one\"\n  gray comment list a3f9",
 		Args: func(_ *cobra.Command, args []string) error {
+			args = commentArgs(args)
 			switch {
 			case len(args) == 0:
 				return &UsageError{Msg: "comment needs the comment's text, " + msgCommentForm}
@@ -67,13 +70,24 @@ gray comment list shows a task's comments, oldest first.` + pickerHelp(pickComme
 			}
 			return checkComment(strings.Join(args[1:], " "))
 		},
-		RunE: func(cmd *cobra.Command, args []string) error { return a.comment(cmd.Context(), args) },
+		RunE: func(cmd *cobra.Command, args []string) error { return a.comment(cmd.Context(), commentArgs(args)) },
 	}
 	// Everything after the reference is the comment's text, flags and all:
 	// gray comment a3f9 use -v here posts "use -v here" (Task 9 review).
 	cmd.Flags().SetInterspersed(false)
 	cmd.AddCommand(newCommentListCmd(a))
 	return cmd
+}
+
+// commentArgs is comment's arguments with a -- right after the reference
+// left out: comment reads no flag after its first word, so its -- would
+// otherwise be text, and gray comment REF -- TEXT, the form a text that
+// begins with - takes, must post TEXT (Task 10 review, M3).
+func commentArgs(args []string) []string {
+	if len(args) >= 2 && args[1] == "--" {
+		return append(args[:1:1], args[2:]...)
+	}
+	return args
 }
 
 // checkComment refuses, before any request, a comment the server would

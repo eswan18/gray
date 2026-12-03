@@ -1,2 +1,3 @@
-error: This occurrence was already completed or the task has changed
+error: The server took too long to answer; the task may or may not have been completed.
 (gray asked twice: the server was busy or slow the first time.)
+Check with: gray show a3f9

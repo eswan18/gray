@@ -143,13 +143,13 @@ func (a *app) list(cmd *cobra.Command, o *listOptions) error {
 	var saved wire.SavedFilter
 	known := false
 	if changed("filter") {
-		if saved, known, err = a.filter(ctx, c, o.filter); err != nil {
+		if saved, known, err = a.filterToRead(ctx, c, o.filter); err != nil {
 			return err
 		}
 		p.FilterID = &saved.ID
 	}
 	if changed("project") {
-		project, err := a.project(ctx, c, o.project)
+		project, err := a.projectToRead(ctx, c, o.project)
 		if err != nil {
 			return err
 		}

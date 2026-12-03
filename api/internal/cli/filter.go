@@ -20,8 +20,9 @@ import (
 // saved filter is a name and a SQL WHERE clause over your tasks, which the
 // server checks when it is saved and again each time it is used (gray ls
 // --filter NAME). It is named by its name, in any case, or its full id, as
-// a project is (the plan's call). save only adds a filter: one of the same
-// name is removed first (the plan's call), so nothing is replaced unawares.
+// a project is (the plan's call). save only adds a filter: a name another
+// filter has is refused by the server, and gray says to remove that one
+// first (gray filter rm), so nothing is replaced unawares.
 
 // filterFieldNames are a saved filter's fields, against filter's
 // arguments.
@@ -118,8 +119,14 @@ func (a *app) filterSave(ctx context.Context, name, where string) error {
 	if a.prefs.JSON {
 		return render.JSON(a.env.Stdout, r.Raw)
 	}
+	// The undo names it by a name no other saved filter has, in any case.
+	fs, lerr := allPages(ctx, c.ListFilters)
+	others := make([]named, len(fs))
+	for i, f := range fs {
+		others[i] = named{f.ID, f.Name}
+	}
 	return render.Action(a.env.Stdout, render.ActionLine{Mark: render.MarkAdded, Before: "Filter", Title: r.Value.Name,
-		Undo: "gray filter rm " + nameOrID(r.Value.Name, r.Value.ID)}, a.renderOptions(nil))
+		Undo: "gray filter rm " + uniqueNameOrID(r.Value.Name, r.Value.ID, others, lerr == nil)}, a.renderOptions(nil))
 }
 
 // msgInUse is the server's word for a name another live filter has.
@@ -170,7 +177,7 @@ func (a *app) filterShow(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	f, _, err := a.filter(ctx, c, name)
+	f, _, err := a.filterToRead(ctx, c, name)
 	if err != nil {
 		return err
 	}

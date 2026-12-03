@@ -103,7 +103,7 @@ func (a *app) labelList(cmd *cobra.Command, project string) error {
 		return err
 	}
 	if given {
-		p, err := a.project(ctx, c, project)
+		p, err := a.projectToRead(ctx, c, project)
 		if err != nil {
 			return err
 		}
@@ -122,6 +122,11 @@ func (a *app) labelList(cmd *cobra.Command, project string) error {
 	}
 	var groups []render.LabelGroup
 	var raws [][]byte
+	// Two projects of one name, in any case, are headed each with its id.
+	shared := map[string]int{}
+	for _, p := range ps {
+		shared[foldKey(p.Name)]++
+	}
 	for _, p := range ps {
 		ls, rs, err := allPagesRaw(ctx, labelsGetter(c, p.ID))
 		switch {
@@ -130,7 +135,11 @@ func (a *app) labelList(cmd *cobra.Command, project string) error {
 		case err != nil:
 			return err
 		}
-		groups = append(groups, render.LabelGroup{Project: p.Name, Labels: ls})
+		heading := p.Name
+		if shared[foldKey(p.Name)] > 1 {
+			heading += " (" + p.ID.String() + ")"
+		}
+		groups = append(groups, render.LabelGroup{Project: heading, Labels: ls})
 		raws = append(raws, rs...)
 	}
 	if a.prefs.JSON {
@@ -192,9 +201,17 @@ func (a *app) labelAdd(cmd *cobra.Command, words []string, project string) error
 	if a.prefs.JSON {
 		return render.JSON(a.env.Stdout, r.Raw)
 	}
+	// The undo names it by a name no other label of the project has, in
+	// any case.
+	ls, lerr := a.labelsOf(ctx, c, p.ID, p.Name)
+	others := make([]named, len(ls))
+	for i, l := range ls {
+		others[i] = named{l.ID, l.Name}
+	}
 	return render.Action(a.env.Stdout, render.ActionLine{Mark: render.MarkAdded, Before: "Label", Title: r.Value.Name,
 		After: "in " + projectShown(p.Name),
-		Undo:  "gray label rm " + nameOrID(r.Value.Name, r.Value.ID) + " --" + flagProject + " " + projectArg(p, ps)},
+		Undo: "gray label rm " + uniqueNameOrID(r.Value.Name, r.Value.ID, others, lerr == nil) + " --" + flagProject + " " +
+			projectArg(p, ps)},
 		a.renderOptions(nil))
 }
 
@@ -356,15 +373,11 @@ func (a *app) labelRm(cmd *cobra.Command, label, project string, yes bool) error
 		Title: l.label.Name, After: "in " + projectShown(l.project.Name)}, a.renderOptions(nil))
 }
 
-// projectAsked is a project's name in a question: as it is when it is
-// plain (plainName), else quoted, so that nothing in it can seem to be
-// part of the question.
-func projectAsked(name string) string {
-	if plainName(name) {
-		return projectShown(name)
-	}
-	return quotedName(name)
-}
+// projectAsked is a project's name in a question or a message about one:
+// always quoted (quotedName), so that nothing in it can seem to be part of
+// the question; a name that is plain can still hold a quote and look like
+// an answer (Task 10 review, M2).
+func projectAsked(name string) string { return quotedName(name) }
 
 // labelGone says, of the server's NOT_FOUND to a request on l by its id,
 // that the label is gone: deleted, or its project deleted, since it was
@@ -441,10 +454,10 @@ func (a *app) findLabel(ctx context.Context, c *client.Client, nameOrID, project
 		items[k] = all[ci].label.ID.String() + "  " + termtext.Squeeze(termtext.CleanCut(all[ci].label.Name, maxProjectShown)) +
 			"  (in " + projectShown(all[ci].project.Name) + ")"
 	}
-	msg := fmt.Sprintf("%d labels are named %s; give --%s, or the label's id", len(candidates),
+	msg := fmt.Sprintf("%d labels are named %s, in any case; give --%s, or the label's id", len(candidates),
 		quoteArg(strings.TrimSpace(nameOrID)), flagProject)
 	if given {
-		msg = fmt.Sprintf("%d labels in %s are named %s; give one by its exact name or its id", len(candidates), where,
+		msg = fmt.Sprintf("%d labels in %s are named %s, in any case; give one by its id", len(candidates), where,
 			quoteArg(strings.TrimSpace(nameOrID)))
 	}
 	return labelIn{}, &render.ListError{Message: msg, Items: items}
