@@ -77,6 +77,11 @@ func finishTree(root *cobra.Command) {
 			}
 			c.Annotations[annConfigFileOptional] = "true"
 		}
+		if c.Name() == "completion" {
+			// In gray's words, beside its other commands; README.md says
+			// how to install each shell's script.
+			c.Short = "Print a shell's completion script"
+		}
 	}
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {

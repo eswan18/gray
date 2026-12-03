@@ -421,7 +421,7 @@ func (a *app) editLabels(ctx context.Context, c *client.Client, f *editFlags, t 
 				if errors.As(err, &list) {
 					return nil, err
 				}
-				return nil, errors.New("the task has no label " + quoteArg(strings.TrimSpace(name)))
+				return nil, errors.New("the task has no label " + quoteArg(strings.TrimSpace(name)) + "; gray show lists the labels it has")
 			}
 			ids = slices.DeleteFunc(ids, func(id uuid.UUID) bool { return id == found[0].ID })
 		}

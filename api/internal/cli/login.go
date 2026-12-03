@@ -174,7 +174,7 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	}
 	tokens, ok := mem.Tokens()
 	if !ok {
-		return fmt.Errorf("signed in to %s, but the sign-in ended before it could be stored; nothing was stored", server)
+		return fmt.Errorf("signed in to %s, but the sign-in ended before it could be stored; nothing was stored: run gray login again", server)
 	}
 	// Only the store's write holds the lock: the browser's wait and the
 	// check with the server spend nothing another gray could be spending.

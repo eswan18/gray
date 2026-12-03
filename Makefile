@@ -17,7 +17,12 @@ IMAGE ?= gray:local
 GIT_SHA ?= $(shell git rev-parse --short HEAD)
 PLATFORM ?=
 
-.PHONY: types types-check cli image smoke-image
+# CLI_TARGETS are the platforms the gray binary is built for, each GOOS/GOARCH.
+# Windows is only compiled (cli-check): gray does not support it yet.
+CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
+CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
+
+.PHONY: types types-check cli cli-all cli-check cli-test image smoke-image
 
 # types writes TYPES_FILE.
 types:
@@ -27,10 +32,39 @@ types:
 types-check:
 	cd api && go run ./cmd/gentypes -check $(TYPES_FILE)
 
-# cli builds the command-line client, bin/gray. It is pure Go: CGO_ENABLED=0
-# keeps it so, and the server's cgo never reaches it.
+# cli builds the command-line client for this machine, bin/gray. It is pure
+# Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.
 cli:
-	cd api && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o ../bin/gray ./cmd/gray
+	cd api && CGO_ENABLED=0 go build -trimpath -ldflags "$(CLI_LDFLAGS)" -o ../bin/gray ./cmd/gray
+
+# cli-all builds gray for each of CLI_TARGETS, as bin/gray-<os>-<arch>.
+cli-all:
+	@set -e; for target in $(CLI_TARGETS); do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		echo "building bin/gray-$$os-$$arch"; \
+		(cd api && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(CLI_LDFLAGS)" \
+			-o ../bin/gray-$$os-$$arch ./cmd/gray); \
+	done
+
+# cli-check vets the CLI's packages, their tests included, with cgo off for
+# each of CLI_TARGETS and for windows/amd64, then compiles gray for
+# windows/amd64, which keeps the code that differs by operating system
+# complete there.
+cli-check:
+	@set -e; for target in $(CLI_TARGETS) windows/amd64; do \
+		os=$${target%/*}; arch=$${target#*/}; \
+		echo "go vet for $$os/$$arch"; \
+		(cd api && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go vet ./cmd/gray/... ./internal/cli/...); \
+	done
+	@echo "compiling gray for windows/amd64"
+	cd api && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/gray
+
+# cli-test runs the CLI's own tests with cgo off, as the binary is built:
+# they need no Docker and no network but the module cache. The end-to-end
+# tests against the real server (internal/clitest) need cgo and Docker, and
+# run with the rest of the module.
+cli-test:
+	cd api && CGO_ENABLED=0 go test -count=1 ./cmd/gray/... ./internal/cli/...
 
 # image builds IMAGE from the Dockerfile.
 image:

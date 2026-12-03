@@ -245,8 +245,9 @@ func TestAFailureIsNotMarkedAsADeletion(t *testing.T) {
 	assert.NotContains(t, r.stderr, render.MarkDeleted)
 }
 
-// Rough edges.
-func TestTask9RoughEdges(t *testing.T) {
+// The edges of the task actions: the -- hint, comment's arguments, edit
+// --json, and no reference without a terminal.
+func TestTaskActionEdges(t *testing.T) {
 	t.Run("the -- hint keeps every word", func(t *testing.T) {
 		s := newAPIEnv(t)
 		r := s.run("add", "Buy", "-x", "milk")

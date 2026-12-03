@@ -239,12 +239,14 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 					fakeapi.Err(http.StatusInternalServerError, "DATABASE_ERROR", "Database error", nil))
 			},
 			act: func(t *testing.T, p *ptyGray) { p.press(t, "j\r") }, code: 1, screen: "error: Database error"},
-		{name: "typed ahead then a pasted burst", args: []string{"rm"},
+		{name: "a pasted burst", args: []string{"rm"},
 			act: func(t *testing.T, p *ptyGray) {
-				// The pick, and a yes pasted with it, and another typed just
-				// after: neither may answer the question.
+				// The pick and a yes pasted with it, in one burst: the yes
+				// may not answer the question. (A key typed between the
+				// pick and the question is internal/cli's
+				// TestRmPicksThenAsks: on a real terminal, when it lands is
+				// a matter of timing.)
 				p.press(t, "\x1b[B\ry\n")
-				p.press(t, "y\n")
 				require.True(t, p.screen.WaitFor("[y/N] ", deadline), "no question: %q", p.screen.String())
 				p.press(t, "n\n")
 			}, code: 1, screen: `Delete "Water plants" (7c21)? [y/N]`},
@@ -258,7 +260,7 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 				assert.True(t, p.screen.WaitFor(tt.screen, deadline), "%q", p.screen.String())
 			}
 			assert.Contains(t, p.stdout.String(), tt.stdout)
-			if tt.name == "typed ahead then a pasted burst" {
+			if tt.name == "a pasted burst" {
 				assert.True(t, p.screen.WaitFor("Nothing was deleted.", deadline), "%q", p.screen.String())
 			}
 		})

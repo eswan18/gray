@@ -64,7 +64,7 @@ var (
 	// terminal then.
 	ErrNoItems = errors.New("nothing to pick from")
 	// ErrTerminalClosed is the terminal gone while the picker was open.
-	ErrTerminalClosed = errors.New("the terminal closed before anything was picked")
+	ErrTerminalClosed = errors.New("the terminal closed before anything was picked; nothing was changed")
 )
 
 // Defaults for Options left zero.
@@ -109,7 +109,7 @@ func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
 	}
 	keys, restore, err := o.MakeRaw()
 	if err != nil {
-		return -1, fmt.Errorf("the terminal cannot be used for the picker: %w", err)
+		return -1, fmt.Errorf("the terminal cannot be used for the picker: %w; give a task reference instead", err)
 	}
 	s := newSession(items, o, restore)
 	opened(s)

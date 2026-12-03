@@ -447,7 +447,11 @@ file's key names.
 ## 14. Changes during the build
 
 Additions made once the server was built, so that the CLI is planned
-against the server as it is; nothing here changes the design above.
+against the server as it is, and then, from "the implementation plan" on,
+every decision made while it was planned and built that differs from or
+adds to the design above, each with its reason, so that the owner can
+review the deviations in one place. The sections above are left as
+approved.
 
 - **2026-12-01, server errors (7, 8.3).** The server's error envelope gained
   `BUSY` (429), `CONFLICT` (409) and `TIMEOUT` (503); the CLI retries
@@ -460,3 +464,181 @@ against the server as it is; nothing here changes the design above.
 - **2026-12-01, strict JSON (10).** The server refuses unknown request
   members and unknown or repeated query parameters, so the client must send
   only the `wire` types' members.
+
+### The implementation plan and the owner's decisions
+
+- **2026-12-01, the default server (9).** `https://app.graytasks.com`,
+  the owner's decision; "no server" now happens only when a layer
+  explicitly empties it. The server URL is checked (https, or http on
+  loopback) whenever a command resolves it, not only at sign-in, since
+  every request carries the token.
+- **2026-12-01, every delete is confirmed (2, 6).** `rm`, `project rm`,
+  `label rm` and `filter rm` ask, default No, unless `-y`, `--yes` or
+  `--force`; without a terminal they refuse with a usage error, never
+  waiting or assuming yes. The owner's decision.
+- **2026-12-01, `edit -P` and `-t` (6.1).** `edit` keeps `-P`, which moves
+  the task through the move route after the patch (so its labels come
+  off, and a partial failure says exactly what was applied), refuses `-P`
+  with a label flag, and gains `-t`/`--title`. The owner's decision.
+- **2026-12-01, `whoami` and login name the identity username (8.1);
+  `logout` is local only (8.4); `iss` is required (8.1).** The owner's
+  decisions: identity's revocation refuses public clients, and a missing
+  `iss` is refused rather than trusted.
+- **2026-12-01, the caret comes from `POST /filters/validate` (6.4),**
+  which says where a refused filter went wrong; the list's own error does
+  not.
+- **2026-12-01, libraries and the picker (13).** cobra, go-keyring,
+  BurntSushi/toml, x/term and go-runewidth, all pure Go; the picker is
+  written for gray rather than adopted. Why: no picker library met the
+  terminal-safety rules without being rewritten.
+- **2026-12-01, the retry policy (7).** At most three sends: once more
+  after renewing on a 401, once more after `Retry-After` (held to 0–10
+  s) on `BUSY` from any route, and on `TIMEOUT` only for a request that is
+  safe to repeat; complete and skip are repeatable only with an occurrence
+  date. One invocation has at most 4 requests in flight, the server's
+  per-user cap.
+- **2026-12-01, code that differs by operating system (2).** Not three
+  interfaces but named file sets that together build once per target:
+  the lock, token file permissions and keychain, the time zone, the
+  browser and its start page, `config.toml`'s lock, and the picker's raw
+  mode and input. Why: each of these turned out to differ, and the rule
+  can be checked mechanically.
+- **2026-12-01, `reopen`'s picker (5).** It lists `completed_at IS NOT NULL
+  OR is_recurring`, by `updated_at` descending, 20 at most: no route lists
+  the tasks completed lately, and completing a repeating task sets no
+  `completed_at`. It therefore also offers repeating tasks edited lately.
+
+### Signing in (8)
+
+- **2026-12-02, the start page replaces the address in arguments (8.1
+  step 3).** The browser is handed a page (mode 0600 in a fresh 0700
+  directory, removed once used) that sends it to
+  `http://127.0.0.1:<port>/start/<random>`; the address is served once,
+  and a second request for it, at any time before the sign-in is stored,
+  cancels the sign-in and tells the browser. An answer is held until 5 s
+  after the address was first served. With `--no-browser`, or when no
+  browser opens, gray serves no address and reads a pasted one. Why: the
+  address in the opener's arguments let another local user take the
+  sign-in, and `/start` alone could be raced.
+- **2026-12-02, a callback that fails a check does not end the sign-in.**
+  It is answered 400 with no detail and the wait goes on; only a pasted
+  address with the wrong state is an error. Why: a stranger's request must
+  not be able to cancel a person's sign-in that way.
+- **2026-12-02, login confirms the account before storing anything (8.1
+  step 5).** It asks `GET /me` with the new tokens held in memory, stores
+  them only if the server answers, and names the account last, saying when
+  it is a different account from the last one here (remembered in
+  `servers/<hash>/account`, no secret, kept by `logout`, removed by
+  `logout --forget`). Why: the account name is the person's signal that
+  nothing took the sign-in over.
+- **2026-12-02, where tokens go (8.2).** The file is used only where no
+  keychain exists, or when `GRAY_TOKEN_STORE=file` asks (the owner
+  confirmed both); a keychain that exists but refuses is an error, never a
+  silent move to a file. After a refresh whose save the keychain refuses,
+  the new tokens are kept in memory for that command, with a notice,
+  rather than moved to the file as 8.2's last sentence said. Keychain calls
+  are bounded (60 s). The file store refuses where it cannot check a
+  file's owner and mode.
+- **2026-12-02, refreshing (8.3).** The refresh token is sent only to the
+  token endpoint derived from this run's `GET /api/v1/config`, after
+  checking that it and the client id are the ones the sign-in was made
+  with: one `/config` request per refresh. Only `invalid_grant` signs out;
+  other refusals keep the tokens. A refresh whose outcome is unknown is
+  not retried in that command. A second Ctrl-C (or SIGTERM, or SIGHUP)
+  stops gray at once.
+- **2026-12-02, gray refuses a `GODEBUG` that prints HTTP headers,** and
+  sends the standard logger nowhere, since both can print the
+  `Authorization` header.
+
+### Commands and output (5, 6, 7)
+
+- **2026-12-02, cleaning (7).** One cleaner, `termtext.Clean`, for every
+  string from outside gray: control, bidirectional and invisible
+  characters become U+FFFD, outside the contexts that need them (an emoji
+  sequence, a script's joiners). Whatever is cut or wrapped to fit is
+  measured by an upper bound of its width, and long bodies are wrapped
+  with their continuation lines indented, so that no text can wrap onto a
+  line that passes for one of gray's. `--json` keeps the server's values
+  exactly but escapes, inside strings, the characters a terminal would act
+  on. A `TERM` of `dumb` turns colour off. A failure in a list of tasks is
+  marked `!`.
+- **2026-12-02, dates and repeats (6.2, 6.3).** `--every N…` up to 1000,
+  the server's bound; a lead up to 3,660 days; all seven weekdays is
+  daily; `--at` takes `H:MM` too. A monthly repeat on the 29th to 31st, and
+  a yearly one on 29 February, skip the months and years without that day,
+  as the iCalendar standard (the server) does: `show` says so, and `add`
+  and `edit` warn but still make the task. gray never shows a next date
+  it computed itself: next dates are the server's.
+- **2026-12-02, listing (6.4).** `ls --json` is the server's array;
+  `--limit` (to 1000) and a notice on stderr when a page is full; `--where`
+  is sent exactly as typed.
+- **2026-12-02, task actions (6).** `done` and `skip` send the due date they
+  saw; after a timeout, "probably done" is said only when the server's
+  occurrence guard refused the retry and the task's history (a new route
+  for gray, `GET /tasks/{ref}/events`) shows it done; when the history
+  cannot be read, that it may or may not have been done. `edit --every` on
+  a one-off sends only the rule, and the server applies the account's
+  repeat mode. `comment` reads no flags after the reference, so flags go
+  first; one argument that is a reference, or begins with one, is refused;
+  `gray comment REF -- TEXT` posts TEXT.
+- **2026-12-02, projects, labels and filters (6, 6.1).** `project rm` says
+  truthfully what it does: the project's tasks, comments and labels go from
+  every view. It asks with a count of open tasks (up to 100; when the count
+  fails, it still asks, saying it could not count) and refuses the
+  personal project. `label add` without `--project` uses the personal
+  project. `filter save` never replaces a filter; `filter show` is exact
+  only when piped. New names are sent with runs of spaces made one, and
+  refused when they hold control, bidirectional or invisible characters or
+  show nothing. Names are matched as gray shows them; design 6.1's rule
+  that two names equal ignoring case are ambiguous now holds even when one
+  is spelled exactly as typed, for every command that changes anything,
+  while one that only reads takes the exact spelling and says so on
+  stderr. An undo names a thing by name only when no other has that name
+  in any case.
+- **2026-12-02, settings (9).** Keys are `timezone`, `display_name`,
+  `new_task_repeat_mode` and `new_task_overdue_mode`; a time zone of the
+  wrong shape is refused before it is sent; a change of zone says what
+  today now is.
+- **2026-12-02, completion (6, 13).** Registered only when a shell asks;
+  2 seconds in all; only with a sign-in that needs no refresh; a value is
+  one shell-safe word or an id, since bash inserts values unquoted; bash's
+  script needs the `bash-completion` package.
+- **2026-12-02, the picker (5).** The arrow keys, `j`/`k` and Ctrl-N/P move,
+  Enter chooses, Escape, `q` and Ctrl-C cancel (exit 1), typing filters
+  (`j`, `k` and `q` only before typing begins; `/` begins a filter), on
+  title text or short-id prefix, folded and composed, never as a pattern.
+  It is drawn on stderr, each row cut by an upper bound of its width; a
+  lone Escape is the key once 100 ms pass with nothing after it. Raw mode
+  is restored on every way out, a second stop signal included, and its
+  restore discards unread input; a delete's question also discards what
+  was typed before it, so a paste cannot pick and answer at once. Without
+  a terminal it refuses before any request. It draws for the terminal's
+  size when it opens.
+- **2026-12-02, interrupts and broken pipes.** An interrupted write that
+  may have been applied says so; a closed stdout ends gray quietly.
+
+### Known limits found during the build
+
+- **The server's task list on a large account (for the owner; server
+  work).** With about 3,000 tasks on one account the default `gray ls`
+  took 2.5–3.6 s and a 1,000-row page timed out at 9 s, while 2,000 tasks
+  took 125 ms; the reviewer attributes it to the per-row short-id lookup.
+  It needs investigating together with the planned redesign of the
+  policies and the view. `project rm` counts at most 101 tasks for this
+  reason.
+- A local attacker who wins the race to the sign-in address and to the
+  callback while the person's browser takes more than 5 s to start can
+  still substitute an account; the account named last is the signal. With
+  the start page, that now needs read access to the person's private
+  directory.
+- A browser confined by snap or flatpak cannot read the start page:
+  `--no-browser` works.
+- On macOS a keychain locked where macOS cannot ask for its password (over
+  SSH) is found only after the browser; completion may show a keychain
+  unlock dialog, bounded by its 2 s.
+- Terminals differ on the width of emoji sequences and East Asian
+  ambiguous characters: columns may shift, never wrap.
+- Resizing the terminal while the picker is open can leave stray lines.
+- Windows is compiled, not supported: no lock, no file store, no picker.
+- Creates cannot be retried after a timeout (no idempotency key), and
+  comments show an author's id, not a name.
