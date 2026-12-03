@@ -1663,7 +1663,7 @@ and `ColumnType`'s comment says "ColumnWeight returns the nodes the column's fir
 **Context.** D7 and D8. Today's `listTasksSQL` (`api/internal/store/tasks.go`) builds every match's labels and label ids before it keeps a page, and finds each page row's short id by two index probes per caller project. Appendix B's statement picks the page from ids and sort keys first (`page`), reads the page's rows by id, and finds short ids by one window (`lag`/`lead` in id order) over the caller's tasks, read project by project. That per-project read has no bound on the id, so it reaches `(project_id, id)` only because sequential scans are off (Task 3); without the setting it scanned the table (W1). Today's statement is kept in a test as the reference, and every column of every row must equal it. D8's condition is measured once, by hand: if the window costs more than 20 ms beyond the probes for a page of 1, small pages fall back to the probes.
 
 **Files:**
-- Modify: `api/internal/store/tasks.go`, `docs/superpowers/specs/2026-12-03-membership-performance-design.md` (section 12.2)
+- Modify: `api/internal/store/tasks.go`, `docs/superpowers/specs/2026-12-03-membership-performance-design.md` (section 12.3)
 - Create: `api/internal/store/plans_db_test.go`, `api/internal/store/list_db_test.go`, `api/internal/store/measure_list_test.go`
 
 - [ ] **Step 1: Write the plan helpers**, `api/internal/store/plans_db_test.go`:
@@ -2203,7 +2203,7 @@ func TestMeasureListShortIDs(t *testing.T) {
 }
 ```
 
-Run `go vet -tags measure ./...`, then, alone: `GOMAXPROCS=1 GRAY_REQUIRE_DOCKER=1 go test -tags measure -count=1 -timeout 30m -run '^TestMeasureListShortIDs$' -v ./internal/store/`. Add to the design's section 12 a subsection `### 12.2 D8: a page of 1 (section 10)` with the two logged lines, the commit, and "the window is within 20 ms of the probes; no fallback" or "the window costs N ms beyond the probes; the fallback is in".
+Run `go vet -tags measure ./...`, then, alone: `GOMAXPROCS=1 GRAY_REQUIRE_DOCKER=1 go test -tags measure -count=1 -timeout 30m -run '^TestMeasureListShortIDs$' -v ./internal/store/`. Add to the design's section 12 a subsection `### 12.3 D8: a page of 1 (section 10)` (12.2 is D6 for a caller who owns most of the table) with the two logged lines, the commit, and "the window is within 20 ms of the probes; no fallback" or "the window costs N ms beyond the probes; the fallback is in".
 
 - [ ] **Step 7: Only if the measurement failed, add the fallback.** Move `listTasksProbesSQL`, with its comment, from `measure_list_test.go` into `tasks.go`'s constant block (after `listTasksSQL`), and change `ListTasks`' query to choose by the page's size. Two calls with constant SQL, so `TestSQLIsNotBuiltFromInput`'s rule 3 still holds:
 
@@ -2211,7 +2211,7 @@ Run `go vet -tags measure ./...`, then, alone: `GOMAXPROCS=1 GRAY_REQUIRE_DOCKER
 // probesPageLimit is the largest page whose short ids come from shortID's
 // probes rather than the window: below it the window's pass over every
 // task the caller has cost more than two probes per project for each row
-// (membership design, section 12.2).
+// (membership design, section 12.3).
 const probesPageLimit = 20
 ```
 
@@ -2904,7 +2904,7 @@ func controlScans(t *testing.T, s *shape, analyzed bool) {
 - **Tests the design did not list:** `TestPoliciesTestMembershipByArray`, `TestMembershipMigrationLocksItsTablesFirst`, `TestMembershipMigrationWaitsOutARequest`, `TestMembershipMigrationAndARequestBothComplete`, `TestMembershipMigrationGivesUpAndIsRetried`, `TestUpUndoesOnlyALockFailure`, `TestMigrationsAreOneTransaction`, `TestMemberProjectIDs`, `TestAPITasksIsFenced`, `TestSetUpFilterTurnsSequentialScansOff`, `testdb`'s `Unanalyzed`, `Analyze`, `LimitCPU` and `AtVersion`, and `migrate.UpTo`.
 ```
 
-plus one line on D8 from section 12.2 (fallback in or not), and any deviation the build made that this list does not name.
+plus one line on D8 from section 12.3 (fallback in or not), and any deviation the build made that this list does not name.
 
 - [ ] **Step 5: Check** that nothing still names the old function or index outside history: `grep -rn "is_project_member\|task_labels_project_id_task_id_label_id_live_key" CLAUDE.md README.md api/internal api/cmd` prints nothing (the applied migrations 0003 to 0006 keep their text; the older plans and specs are history and keep theirs, except the sections changed above).
 

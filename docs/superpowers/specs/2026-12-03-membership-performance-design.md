@@ -1046,7 +1046,10 @@ migration's locks.
   caller's `id = '<uuid>'` went from 0.19 to 4.6 ms. It grows with the
   caller's own tasks only.
 - **Sequential scans off everywhere is unmeasured on the writes.** Section
-  5.4 requires that measurement before D6 is accepted. A statement with no
+  5.4 requires that measurement before D6 is accepted. *Since measured:*
+  12.1 for the writes, and 12.2 for a caller who owns most of the table,
+  where it costs roll-forward's read, and so every list and get, about
+  2 ms at 60,000 tasks on one CPU. A statement with no
   usable index path still scans, and the setting can stop helping silently
   if a later schema change removes the path a query relies on. The per-shape
   tests would catch it for the task routes, not elsewhere.
@@ -1378,6 +1381,276 @@ read the times against the plans. Nothing else changed: the fixture, the
 runs, the alternation and the criterion are the plan's.
 
 D6 passes the plan's criterion (off at most 25% plus 1 ms above on, in both states), in run 1 and in run 4, the rerun on a quiet host. The one cell that failed, in run 3 under another session's load ("create a project", unanalyzed: 4.11 ms on, 7.31 ms off; run 4: 0.69 and 0.69), failed once, and its plans are the same under both settings.
+
+### 12.2 D6 for a caller who owns most of the table
+
+**Why.** Section 12.1 compared identical plans of `gray.tasks`: in its
+fixture Postgres never chose a sequential scan of the table under either
+setting. The risk of the setting is the opposite shape to the one it was
+made for: a caller who owns most of `gray.tasks`, for whom a sequential
+scan is the right plan. That is production today: one user, soon thousands
+of tasks, nobody else.
+
+**How.** `TestMeasureDominantCaller`
+(`api/internal/ops/measure_dominant_test.go`, build tag `measure`), at
+commit `7634094`: migration 0011 steps 0 to 5, `firstStatement` as on
+`main`, Tasks 3 to 5 not built.
+
+- *The shape.* One user owns 95% of `gray.tasks`: 2,000, 20,000 or 60,000
+  tasks, deleted ones included, in three projects (a half, a third and a
+  sixth), each project with 15 labels. Five other users have 105, 1,050 or
+  3,155 tasks between them. Every user's tasks are 60% completed, 8%
+  overdue, 10% repeating, 12% due later, 7% undated and 3% not ready yet,
+  with priorities 1 to 4 in turn; a third carry one or two labels, and 3%
+  are deleted. 200 more of the caller's are overdue `bump_next` tasks, for
+  roll-forward. The default filter matched about 850, 7,280 and 21,600 of
+  the caller's tasks; `api.tasks` showed about 1,950, 19,400 and 58,200, so
+  at 60,000 `true` is the 50,001-id fetch (too many), and the list "after
+  `true`" was given 50,000 ids.
+- *The method.* As 12.1: `postgres:18-alpine` held to one CPU,
+  `GOMAXPROCS=1`, each operation 15 times with each setting, alternating,
+  the setting given as a session parameter; one recorded call's statements
+  replayed with `EXPLAIN (ANALYZE)` under each setting for the plans and
+  the rows read from `gray.tasks` (returned plus filtered, over every
+  loop). Two differences. Both pools run with JIT off, as every request
+  transaction will once Task 3 is in (D9), so that a plan crossing
+  `jit_above_cost` under one setting only is not taken for the scan's cost
+  (`pg_jit_available()` is true in this image). And "analyzed" here is
+  `VACUUM (ANALYZE)`, so that autovacuum, which the seeding would wake, has
+  nothing to do during the timings; it also sets the visibility map, as in a
+  database autovacuum looks after. "Unanalyzed" is 12.1's: autovacuum off,
+  no statistics, no vacuum. One database per size and state; each size in
+  its own test binary and container.
+- *The code.* Through `ops`: roll-forward, a get, and the list (the roll,
+  the default filter and today's list statement). Today's list statement
+  alone (`store.ListTasks`), and appendix B run directly, given the default
+  filter's ids or every id `true` returns up to 50,000; appendix B's window
+  alone, for one page of 200. Four filters as `store.TaskIDsMatching` runs
+  them, against today's `api.tasks` and again behind the fence, which the
+  harness adds with appendix A's step 6 as Task 4 will. Then 12.1's writes
+  (its two rolls are the ones above). Last, an option the design does not
+  include: a partial index of roll-forward's candidates.
+- *The host.* The Mac of 12.1 (10 cores, OrbStack). Three runs of every
+  size, one after another, with no other test binary running: load average
+  1.5 to 3.1 throughout, and no container but each run's own.
+
+**Results.** Medians in milliseconds, run 1, with the analyzed
+difference in each of the three runs. Unanalyzed, the plans of
+`gray.tasks` were the same under both settings in every read at every size
+and in every run, and the differences were noise (−4.3 to +5.6 ms on lists
+of 140 to 1,250 ms, within 1%), so only run 1 is shown. The last column
+names the scans of `gray.tasks` that the setting changes; a list
+statement's "same" can still change its plan elsewhere (below). Between
+runs, the only plan that varied was which of two indexes led by `id`
+(`tasks_pkey`, `tasks_id_project_id_key`) served `id = ANY (...)`; the
+choice between a sequential scan and an index was the same in all three.
+
+**2,000 tasks.**
+
+| Operation | Unanalyzed, on / off | Analyzed, on / off | Analyzed, off − on, runs 1, 2, 3 | Analyzed, rows of `gray.tasks` read, on / off | Analyzed, scans of `gray.tasks` that change, on → off |
+|---|---|---|---|---|---|
+| roll forward, 200 to move | 7.2 / 7.1 | 6.2 / 6.8 | +0.6, +0.3, +0.8 | 4,410 / 4,200 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| roll forward, none to move | 0.9 / 1.0 | 0.7 / 0.8 | +0.0, +0.0, +0.1 | 2,105 / 2,000 | seq scan → bitmap (project_id, id) |
+| list through `ops`, default filter, page 200 | 24.7 / 24.4 | 25.4 / 21.0 | −4.3, −5.7, −4.0 | 6,255 / 6,045 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| list through `ops`, default filter, page 1,000 | 59.2 / 59.9 | 61.3 / 57.4 | −3.9, −4.3, −4.1 | 10,167 / 9,957 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| get a task through `ops` | 2.7 / 2.5 | 2.5 / 2.6 | +0.1, +0.1, +0.1 | 2,120 / 2,015 | seq scan → bitmap (project_id, id) |
+| list statement today, default filter's ids, page 200 | 18.9 / 19.4 | 21.1 / 17.3 | −3.8, −3.5, −3.6 | 2,045 / 2,045 | same |
+| list statement today, default filter's ids, page 1,000 | 55.1 / 54.9 | 56.6 / 52.9 | −3.7, −3.5, −2.9 | 5,957 / 5,957 | same |
+| list statement, appendix B, default filter's ids, page 200 | 10.6 / 9.3 | 9.2 / 8.3 | −0.9, −0.7, −1.3 | 3,051 / 3,051 | same |
+| list statement, appendix B, default filter's ids, page 1,000 | 39.1 / 38.8 | 41.6 / 36.0 | −5.6, −4.1, −2.9 | 3,702 / 3,702 | same |
+| short-id window (appendix B's), a page of 200 | 1.8 / 1.8 | 1.8 / 1.8 | +0.0, −0.1, +0.0 | 2,000 / 2,000 | same |
+| list statement today after `true`, page 200 | 27.1 / 27.0 | 30.2 / 21.7 | −8.5, −8.8, −9.2 | 3,147 / 3,147 | same |
+| list statement, appendix B, after `true`, page 200 | 11.0 / 11.0 | 10.4 / 9.6 | −0.8, −0.4, −1.0 | 4,153 / 4,153 | same |
+| filter `true` | 3.6 / 3.8 | 2.4 / 2.4 | −0.0, +0.0, −0.1 | 2,105 / 2,000 | seq scan → bitmap (project_id, id) |
+| filter `priority <= 2` (about half) | 2.5 / 2.8 | 1.9 / 2.0 | +0.0, −0.0, +0.1 | 2,105 / 2,000 | seq scan → bitmap (project_id, id) |
+| filter `id = '<a task>'` | 1.7 / 1.8 | 1.7 / 1.7 | +0.0, −0.2, +0.1 | 1 / 1 | same |
+| filter `'l03' = ANY(labels)` | 6.5 / 6.3 | 8.3 / 4.5 | −3.8, −4.0, −3.8 | 2,000 / 2,000 | same |
+| filter `true`, fenced | 3.9 / 4.0 | 2.4 / 2.4 | +0.0, +0.1, +0.2 | 2,105 / 2,000 | seq scan → bitmap (project_id, id) |
+| filter `priority <= 2`, fenced | 3.6 / 3.7 | 2.2 / 2.2 | +0.0, +0.0, +0.0 | 2,105 / 2,000 | seq scan → bitmap (project_id, id) |
+| filter `id = '<a task>'`, fenced | 3.5 / 3.5 | 2.1 / 2.1 | +0.0, +0.0, +0.0 | 2,105 / 2,000 | seq scan → bitmap (project_id, id) |
+| filter `'l03' = ANY(labels)`, fenced | 8.0 / 8.1 | 8.9 / 4.8 | −4.2, −4.1, −4.0 | 2,105 / 2,000 | seq scan → index scan (project_id, id) |
+
+**20,000 tasks.**
+
+| Operation | Unanalyzed, on / off | Analyzed, on / off | Analyzed, off − on, runs 1, 2, 3 | Analyzed, rows of `gray.tasks` read, on / off | Analyzed, scans of `gray.tasks` that change, on → off |
+|---|---|---|---|---|---|
+| roll forward, 200 to move | 11.2 / 11.1 | 7.9 / 9.6 | +1.7, −0.2, +0.9 | 42,300 / 20,400 | seq scan ×2 → bitmap (project_id, id), index scan `tasks_pkey` |
+| roll forward, none to move | 2.2 / 2.2 | 1.6 / 2.1 | +0.6, +0.5, +0.3 | 21,050 / 20,000 | seq scan → bitmap (project_id, id) |
+| list through `ops`, default filter, page 200 | 142.3 / 142.2 | 125.4 / 116.5 | −8.9, −10.4, −9.1 | 50,582 / 48,482 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| list through `ops`, default filter, page 1,000 | 436.5 / 432.2 | 410.0 / 399.4 | −10.6, −9.5, −5.9 | 55,382 / 53,282 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| get a task through `ops` | 5.3 / 5.4 | 4.7 / 5.2 | +0.5, +0.5, +0.5 | 21,065 / 20,015 | seq scan → bitmap (project_id, id) |
+| list statement today, default filter's ids, page 200 | 129.9 / 128.5 | 115.2 / 106.8 | −8.4, −7.9, −9.3 | 8,482 / 8,482 | same |
+| list statement today, default filter's ids, page 1,000 | 419.9 / 421.2 | 398.5 / 390.4 | −8.1, −7.9, −9.8 | 13,282 / 13,282 | same |
+| list statement, appendix B, default filter's ids, page 200 | 37.5 / 37.4 | 31.4 / 30.4 | −1.0, +0.1, −0.5 | 27,482 / 27,482 | same |
+| list statement, appendix B, default filter's ids, page 1,000 | 96.7 / 97.3 | 88.1 / 87.8 | −0.3, −1.1, −1.1 | 28,282 / 28,282 | same |
+| short-id window (appendix B's), a page of 200 | 7.6 / 7.7 | 7.8 / 8.0 | +0.2, +0.2, +0.0 | 20,000 / 20,000 | same |
+| list statement today after `true`, page 200 | 207.1 / 207.7 | 178.3 / 155.2 | −23.1, −22.3, −21.1 | 22,250 / 20,637 | seq scan → bitmap on an index led by `id` |
+| list statement, appendix B, after `true`, page 200 | 62.2 / 61.6 | 44.1 / 44.9 | +0.9, +1.4, +1.6 | 41,250 / 39,637 | seq scan → bitmap on an index led by `id` |
+| filter `true` | 20.9 / 21.0 | 8.0 / 8.2 | +0.2, +0.1, +0.5 | 21,050 / 20,000 | seq scan → bitmap (project_id, id) |
+| filter `priority <= 2` (about half) | 11.6 / 11.6 | 5.5 / 5.1 | −0.4, +0.1, +0.8 | 21,050 / 20,000 | seq scan → bitmap (project_id, id) |
+| filter `id = '<a task>'` | 1.0 / 1.0 | 1.5 / 1.7 | +0.2, +0.2, −0.2 | 1 / 1 | same |
+| filter `'l03' = ANY(labels)` | 46.5 / 47.1 | 39.6 / 28.4 | −11.2, −11.0, −11.3 | 20,000 / 20,000 | same |
+| filter `true`, fenced | 21.7 / 21.8 | 8.1 / 7.5 | −0.5, −0.6, +0.7 | 21,050 / 20,000 | seq scan → bitmap (project_id, id) |
+| filter `priority <= 2`, fenced | 20.3 / 20.6 | 6.3 / 6.5 | +0.1, +0.2, +0.6 | 21,050 / 20,000 | seq scan → bitmap (project_id, id) |
+| filter `id = '<a task>'`, fenced | 18.4 / 18.5 | 4.8 / 5.0 | +0.3, +0.4, −0.0 | 21,050 / 20,000 | seq scan → bitmap (project_id, id) |
+| filter `'l03' = ANY(labels)`, fenced | 63.4 / 64.5 | 45.4 / 31.2 | −14.2, −12.1, −12.8 | 21,050 / 20,000 | seq scan → index scan (project_id, id) |
+
+**60,000 tasks.**
+
+| Operation | Unanalyzed, on / off | Analyzed, on / off | Analyzed, off − on, runs 1, 2, 3 | Analyzed, rows of `gray.tasks` read, on / off | Analyzed, scans of `gray.tasks` that change, on → off |
+|---|---|---|---|---|---|
+| roll forward, 200 to move | 20.2 / 20.4 | 11.2 / 14.7 | +3.5, +3.2, +3.2 | 63,555 / 60,400 | seq scan → bitmap (project_id, id) |
+| roll forward, none to move | 6.5 / 6.5 | 3.6 / 5.5 | **+1.8, +1.8, +2.0** | 63,155 / 60,000 | seq scan → bitmap (project_id, id) |
+| list through `ops`, default filter, page 200 | 417.6 / 421.3 | 350.9 / 324.8 | −26.1, −24.8, −25.6 | 149,131 / 142,821 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| list through `ops`, default filter, page 1,000 | 1,243.3 / 1,244.2 | 1,133.3 / 1,104.7 | −28.6, −27.3, −19.5 | 153,931 / 147,621 | seq scan ×2 → bitmap (project_id, id) ×2 |
+| get a task through `ops` | 12.4 / 12.5 | 9.5 / 11.2 | +1.7, +1.8, +2.0 | 63,170 / 60,015 | seq scan → bitmap (project_id, id) |
+| list statement today, default filter's ids, page 200 | 382.8 / 384.2 | 331.3 / 302.1 | −29.2, −28.4, −24.0 | 22,821 / 22,821 | same |
+| list statement today, default filter's ids, page 1,000 | 1,201.5 / 1,198.0 | 1,125.5 / 1,097.7 | −27.8, −34.6, −24.4 | 27,621 / 27,621 | same |
+| list statement, appendix B, default filter's ids, page 200 | 107.2 / 107.3 | 83.7 / 82.7 | −0.9, +0.3, −0.5 | 81,821 / 81,821 | same |
+| list statement, appendix B, default filter's ids, page 1,000 | 218.1 / 214.9 | 191.1 / 189.3 | −1.8, +0.1, −2.0 | 82,621 / 82,621 | same |
+| short-id window (appendix B's), a page of 200 | 22.3 / 22.0 | 21.3 / 21.5 | +0.2, −0.0, +0.3 | 60,000 / 60,000 | same |
+| list statement today after `true`, page 200 | 579.1 / 581.8 | 468.8 / 411.5 | −57.4, −56.8, −60.5 | 64,355 / 51,200 | seq scan → bitmap (project_id, id) |
+| list statement, appendix B, after `true`, page 200 | 156.6 / 157.5 | 110.1 / 112.8 | +2.7, +0.4, +2.4 | 123,355 / 110,200 | seq scan → bitmap (project_id, id) |
+| filter `true` (the 50,001-id fetch) | 53.3 / 53.7 | 17.3 / 18.5 | +1.2, +1.4, +1.3 | 50,028 / 50,026 | seq scan → bitmap (project_id, id) |
+| filter `priority <= 2` (about half) | 35.0 / 35.4 | 10.8 / 13.4 | +2.6, +1.4, +2.4 | 63,155 / 60,000 | seq scan → bitmap (project_id, id) |
+| filter `id = '<a task>'` | 1.0 / 1.0 | 1.2 / 1.0 | −0.2, +0.2, +0.0 | 1 / 1 | same |
+| filter `'l03' = ANY(labels)` | 164.2 / 167.2 | 126.0 / 90.2 | −35.8, −36.4, −36.2 | 59,999 / 59,999 | same |
+| filter `true` (the 50,001-id fetch), fenced | 55.8 / 56.5 | 18.3 / 19.8 | +1.5, +1.4, +1.8 | 50,028 / 50,026 | seq scan → bitmap (project_id, id) |
+| filter `priority <= 2`, fenced | 60.2 / 60.5 | 16.6 / 18.8 | +2.1, +1.4, +1.5 | 63,155 / 60,000 | seq scan → bitmap (project_id, id) |
+| filter `id = '<a task>'`, fenced | 53.3 / 53.6 | 12.2 / 13.4 | +1.1, +0.7, +1.2 | 63,155 / 60,000 | seq scan → bitmap (project_id, id) |
+| filter `'l03' = ANY(labels)`, fenced | 213.9 / 215.7 | 135.7 / 102.0 | −33.8, −34.7, −37.4 | 63,155 / 60,000 | seq scan → index scan (project_id, id) |
+
+**The writes** of 12.1, at every size, in both states and all three runs:
+off/on 0.76 to 1.31, off − on between −0.63 and +0.38 ms. No write reads
+the caller's tasks whole, and their scans of `gray.tasks` were the same
+under both settings.
+
+**What the plans show.**
+
+- *Unanalyzed*, the setting changes no plan of `gray.tasks`: without
+  statistics Postgres does not know the caller owns most of the table, and
+  reaches it through `tasks_project_id_id_idx` either way. Every
+  difference is noise.
+- *Analyzed*, with the setting on, the statements that read all of the
+  caller's tasks (roll-forward's read, the `true` and half filters, every
+  filter behind the fence, and from 20,000 the lists given every id) scan
+  the whole table, the other users' 5% included: 63,155 rows at 60,000
+  against the caller's 60,000. With it off, each reads the caller's rows alone through a bitmap
+  scan of `(project_id, id)`. That costs a little, in proportion to the
+  caller's tasks: about 0.5 ms at 20,000 and 1.2 to 2.6 ms at 60,000, some
+  30 µs per 1,000 of them at one CPU.
+- The setting also makes some statements faster, by more than it costs
+  anywhere. With it on, the label sub-plans of `gray.tasks_computed` scan
+  `gray.labels` (a small table, 70 to 100 rows here) once for every task
+  whose labels they build; with it off, they look each label up by
+  `labels_pkey`. So the labels filter is 25% to 47% faster with it off
+  (−34 to −37 ms at 60,000), and today's list statement 2% to 29% (−20 to
+  −60 ms at 60,000). Appendix B builds labels for its page alone and moves
+  by −5.6 to +2.7 ms.
+
+**The criterion** (off at most 25% plus 1 ms above on). One cell fails it,
+once: roll-forward with nothing to move, 60,000 tasks, analyzed, run 3,
+5.57 ms off against 3.60 on, where the bound is 5.50. Runs 1 and 2 pass by
+0.08 and 0.11 ms (5.45 against 3.62; 5.38 against 3.59). Its spreads are
+tight (run 1: on 3.51–3.69, off 5.37–5.66 between the quartiles), so the
+cost, +1.8 to +2.0 ms, ×1.50 to ×1.55, is real, not noise. Every other
+cell, in every run, is within the bound; the nearest are the same roll
+with 200 to move (+3.2 to +3.5 ms, ×1.29 to ×1.31, bound 14.96 against
+14.66) and the get, which rolls first (+1.7 to +2.0 ms, ×1.18 to ×1.22).
+By the plan's rule, a cell fails D6 only if it fails twice, so this one
+passes; but it is on the line, and it grows with the caller's tasks.
+
+**The timeouts.** Nothing approaches them. The slowest filter, the labels
+filter behind the fence, unanalyzed, at 60,000, took 202 to 216 ms (one
+call 222 ms) of its 2 seconds. The slowest statement was today's list statement with a page
+of 1,000 at 60,000 tasks, 1.10 to 1.25 s under both settings (one call
+1.38 s), of its 9 seconds; Task 5 replaces it, and appendix B took 0.19 to
+0.22 s for the same page. The setting moves none of these by more than
+3%.
+
+**Conclusion for the owner.**
+
+- *2,000 tasks*: the setting costs nothing measurable: no operation more
+  than 0.8 ms slower; today's lists 3 to 9 ms faster and the labels filter
+  4 ms.
+- *20,000 tasks*: roll-forward's read 0.3 to 0.6 ms slower, and so every
+  list and get; a roll with 200 to move −0.2 to +1.7 ms between runs;
+  appendix B after `true` +0.9 to +1.6 ms; a filter that reads all the
+  caller's tasks at most +0.8 ms. Today's lists are 6 to 23 ms faster and
+  the labels filter 11 to 14 ms.
+- *60,000 tasks*: roll-forward's read is 1.8 to 2.0 ms slower, and every
+  list and get pays it; a roll with 200 to move 3.2 to 3.5 ms; a filter
+  that reads all the caller's tasks, which behind the fence is every
+  filter, 0.7 to 2.6 ms; appendix B after `true` 0.4 to 2.7 ms. Today's
+  lists are 20 to 60 ms faster and the labels filter 34 to 37 ms.
+- Nothing is slower by more than 25% plus 1 ms except roll-forward with
+  nothing to move at 60,000, once in three runs and by 0.07 ms; nothing
+  comes near the 2-second filter timeout or the 9-second statement
+  timeout.
+- What the cost buys, in this shape: with the setting on, each of those
+  statements reads the other users' rows too (3,155 of them at 60,000),
+  which is what D6 exists to stop.
+
+**Options, if the roll-forward cost matters.** Nothing here is fixed; these
+are measured options only.
+
+1. *Accept it.* About 2 ms a list or get at 60,000 tasks on one CPU; the
+   same setting saves more than that on every list today.
+2. *A partial index of roll-forward's candidates*, `ON gray.tasks
+   (project_id, due_date) WHERE deleted_at IS NULL AND completed_at IS NULL
+   AND overdue_mode = 'bump_next' AND rrule IS NOT NULL`. Measured last in
+   run 3, on the same databases (the harness creates it as
+   `measure_roll_candidates`): roll-forward with nothing to move took 0.67
+   to 0.91 ms under either setting, at every size and in both states, and
+   read no row of `gray.tasks` (60,000 tasks, on / off: 0.74 / 0.70
+   analyzed and 0.78 / 0.81 unanalyzed, against 3.6 / 5.5 and 6.5 / 6.5
+   without it); the get at 60,000 took 7.8 / 7.1 analyzed and 7.2 / 7.2
+   unanalyzed, against 9.5 / 11.2 and 12.4 / 12.5. It is faster than today's
+   sequential scan, keeps the read off other users' rows, and makes the
+   setting cost nothing here. The roll with 200 to move kept most of its
+   time (60,000, analyzed: 11.3 / 12.5 ms), because the update that moves
+   them, `store.RollForward`, still reads all of the caller's tasks
+   unanalyzed (60,678 rows) and its 200 targets analyzed (600 rows); that
+   is migration 0011's plan for the update, the same under both settings
+   (12.1 saw it too). The index would be a new migration (0012). It holds
+   only open, live, repeating `bump_next` tasks, but its columns and its
+   predicate's make every update of `due_date`, `completed_at`,
+   `deleted_at`, `rrule` or `overdue_mode` a non-HOT update; the writes
+   were not measured with it.
+3. *The setting only where other users' rows are at stake* does not
+   separate here: every statement that scans the table reads them. Leaving
+   roll-forward's read out of the setting would bring back W3 (section
+   11), its read of every user's tasks in a shape with few projects.
+
+**What cannot be trusted.**
+
+- *One CPU on this Mac, not Neon.* Section 1 saw the 0.25-CPU container
+  run about five to seven times slower than one CPU (13 against 93 ms;
+  1,731 against 8,807 ms). By that ratio, which was not measured here, the
+  roll-forward cost would be about 9 to 14 ms a list or get at 60,000, and
+  today's list with a page of 1,000 would take about 5.5 to 8.7 s, near the
+  statement timeout, under either setting; appendix B's would take about
+  1 to 1.5 s. Neon's
+  storage latency is not imitated at all.
+- *The statistics state of production is unknown* (D10). Unanalyzed, the
+  setting changed nothing here; the costs and gains above are the analyzed
+  state's, after a `VACUUM`, which also sets the visibility map; 12.1's
+  "analyzed" ran `ANALYZE` only. At 60,000 rows `ANALYZE` samples, so
+  another analysis could plan differently; three databases per size gave
+  the same choice of scan each time.
+- *The data are invented.* The mix, the label counts and the 95% share
+  are guesses at a real account. A caller with more labels per task would
+  gain more from the setting on label sub-plans; a share nearer 100% would
+  make the sequential scan cheaper still against the bitmap.
+- *Not the built code.* The list is today's or appendix B run directly;
+  the fence was added by the harness; JIT was off in both pools, as it
+  will be. Tasks 3 to 5 may change what a list sends.
+- *One connection, no concurrency*, and medians of 15 calls. Each run is
+  a fresh database with new ids, and an operation's median differed
+  between runs by up to 18% (most within 5%). What the tables compare is
+  on against off within a run, and its sign and size held across the
+  three runs, except roll-forward with 200 to move at 20,000, analyzed
+  (+1.7, −0.2, +0.9 ms).
 
 ## Appendix A. Migration 0011
 
