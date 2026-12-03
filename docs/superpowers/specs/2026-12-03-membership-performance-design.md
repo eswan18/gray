@@ -1652,6 +1652,59 @@ are measured options only.
   three runs, except roll-forward with 200 to move at 20,000, analyzed
   (+1.7, −0.2, +0.9 ms).
 
+### 12.3 D8: a page of 1 (section 10)
+
+**How.** `TestMeasureListShortIDs` (`api/internal/store/measure_list_test.go`,
+build tag `measure`), on `1d086d0` with Task 5's list: `listTasksSQL` as
+Task 5 commits it (appendix B's statement, its page chosen by `listPage`)
+against `listTasksProbesSQL`, the same page with `shortID`'s probes in
+place of the window. A page of 1, default order, every live id given, for
+one user with 10,000 tasks over 20 projects; `postgres:18-alpine` held to
+one CPU, `GOMAXPROCS=1`; 15 calls of each, alternating, each timed as
+`EXPLAIN (ANALYZE)`'s planning plus execution time; one database per
+statistics state. The Mac of 12.1 (OrbStack), three runs one after
+another, no container but each run's own, load average 2.8 to 3.2.
+
+**Results.** Run 1, as logged:
+
+    a page of 1, 10,000 tasks in 20 projects, unanalyzed: window 35.7 ms, probes 31.9 ms
+    a page of 1, 10,000 tasks in 20 projects, analyzed: window 11.7 ms, probes 7.7 ms
+
+Medians in milliseconds, with the window's cost beyond the probes:
+
+| Run | Unanalyzed: window / probes | Window − probes | Analyzed: window / probes | Window − probes |
+|---|---|---|---|---|
+| 1 | 35.7 / 31.9 | +3.8 | 11.7 / 7.7 | +4.0 |
+| 2 | 36.5 / 33.2 | +3.3 | 11.7 / 7.7 | +4.0 |
+| 3 | 36.1 / 32.7 | +3.4 | 11.5 / 7.7 | +3.8 |
+
+The spreads were tight: between the quartiles, at most 1.3 ms for the
+window and 1.6 ms for the probes, unanalyzed, and 0.3 ms for either,
+analyzed. Both columns include choosing the page, which reads all 10,000
+of the user's tasks from `gray.tasks_computed` to sort them; that is most
+of each time, and its cost without statistics is most of the gap between
+the states. The difference is the window's pass over the user's 10,000
+tasks against 40 probes (two for each of 20 projects), with
+`EXPLAIN (ANALYZE)`'s per-node timing in both.
+
+**Decision.** The window is within 20 ms of the probes, by 16 ms or more
+in every run and state; no fallback. Every list finds its short ids by
+the window (D8 as written); `GetTask` and `ResolveTask` keep the probes.
+
+**Also measured while building it.** The window reaches `gray.tasks`
+through `tasks_project_id_id_idx` only because sequential scans are off.
+With them back on and statistics gathered, a caller with one project and
+24 tasks (4 deleted) beside one user with 14,000 tasks in a single
+project had the list scan the table: 14,104 rows of `gray.tasks` read
+(counter units: table and indexes, a row read through an index counted
+twice) for a page of 200, against 128 with the setting, and 14,066
+against 90 for a page of 1. Without statistics it used the index either
+way. A caller with two projects did not tempt the scan with the setting
+off or on, beside 14,000 or 29,000 tasks, analyzed or not. So the shape
+that shows W1 at this size is the one-project caller;
+`TestListReadsOnlyTheCallersTasks` is built on it, with a control that
+asserts the scan without the setting.
+
 ## Appendix A. Migration 0011
 
 The report's `R_0011_membership_initplan.sql`, without its psql line, with
