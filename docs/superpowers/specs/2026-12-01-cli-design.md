@@ -545,10 +545,36 @@ approved.
   with: one `/config` request per refresh. Only `invalid_grant` signs out;
   other refusals keep the tokens. A refresh whose outcome is unknown is
   not retried in that command. A second Ctrl-C (or SIGTERM, or SIGHUP)
-  stops gray at once.
+  stops gray at once: it restores the terminal without waiting on
+  anything, and an exit set for 1 s later ends gray even if writing its
+  message waits on a terminal nobody reads (2026-12-03, final review).
 - **2026-12-02, gray refuses a `GODEBUG` that prints HTTP headers,** and
   sends the standard logger nowhere, since both can print the
   `Authorization` header.
+
+### The server's address and the token store (8.2, 9)
+
+- **2026-12-02, a host name that is not ASCII is refused.** The server's
+  address must give an international host name in its punycode form
+  (`xn--...`). Why: lower-casing a Unicode name follows Unicode's rules,
+  not DNS's (`İ` becomes `i`), and the punycode and Unicode forms of one
+  server would get different state directories, so one server could hold
+  two sign-ins.
+- **2026-12-02, `[::ffff:127.0.0.1]` is not a loopback address.** Only
+  `localhost`, 127.0.0.0/8 and `::1` may use `http://`. Why: the rule is
+  about an address as it is written, which the plan named in those three
+  forms; an IPv4 address written as IPv6 is never needed, and accepting it
+  would widen what may go unencrypted for no one's benefit.
+- **2026-12-02, a directory others can write to is refused, not
+  tightened.** On the way to the configuration directory, a directory
+  that another user could write to (other than a sticky one, such as
+  `/tmp`), or that is not the user's or root's, makes the store refuse,
+  naming the directory and the `chmod` that fixes it; gray tightens only
+  the directories it made itself. A home of mode 775 under user-private
+  groups is refused too. Why: such a directory could already have been
+  used to swap a path and read or replace a sign-in, which tightening it
+  now would not undo; and gray changing the mode of a directory it does
+  not own, such as the home directory, would be a surprise.
 
 ### Commands and output (5, 6, 7)
 
@@ -614,6 +640,41 @@ approved.
   was typed before it, so a paste cannot pick and answer at once. Without
   a terminal it refuses before any request. It draws for the terminal's
   size when it opens.
+- **2026-12-03, the picker after the final review (5).** The list is
+  fetched before the picker opens; entering raw mode discards what was
+  typed, and so does the picker just before its first frame, and keys
+  that arrive within 150 ms of that frame (`picker.Settle`) are ignored, so
+  that an Enter pressed twice, or keys typed while the list loaded, cannot
+  choose a task not yet seen. `gray rm` waits the same 150 ms after the
+  pick, then discards what came, and only then asks: the window comes
+  before the question rather than after it, so that a discarded answer is
+  never echoed after the question as if it had been taken. When the list
+  fills its page (200 tasks, or 20 for `reopen`) a line under the keys
+  says so and how to reach another task (`gray ls --where` or
+  `--project`, then its reference). The filter holds at most 200
+  characters, and finds its matches once per read however much was typed,
+  so a long paste costs no more than a short one. SIGQUIT restores the
+  terminal before Go's stack dump; SIGKILL cannot be caught (the README
+  says to run `stty sane` or `reset`).
+- **2026-12-03, deletes without a terminal (5).** `rm`, `project rm`,
+  `label rm` and `filter rm` without `--yes` and without a terminal refuse
+  before any request, naming what they were given rather than what the
+  server would have resolved it to. `label rm`'s question says that the
+  label comes off every task that has it; it gives no count, which would
+  need another search.
+- **2026-12-03, colour (7).** `never`, from `--color`, `GRAY_COLOR` or
+  `config.toml`, turns colour off; `always` turns it on off a terminal
+  too; but only `--color always` on the command line overrides `NO_COLOR`
+  or a `TERM` of `dumb`, which a setting in the environment or the file
+  does not. Why: `NO_COLOR` is the person's standing request, and a file
+  or variable set once should not quietly overrule it; a flag typed for
+  one command is explicit. (`render.UseColor`; the README said the
+  setting overrode it, and was corrected.)
+- **2026-12-03, examples.** Every command's help has examples, which
+  `internal/cli` parses and clitest runs against the real server, each in
+  a world of its own; README.md's examples run in order, and every command
+  and flag its prose names must exist. `gray login --no-browser` is parsed,
+  not run: it reads back an address a person pastes.
 - **2026-12-02, interrupts and broken pipes.** An interrupted write that
   may have been applied says so; a closed stdout ends gray quietly.
 

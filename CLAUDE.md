@@ -34,6 +34,10 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   their own database containers, so it is safe.
 - The database tests need Docker. Without it they skip; with
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
+- The bash completion test (`cmd/gray`) needs bash and the
+  `bash-completion` package. Without them it skips; with
+  `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the `CLI` job, which installs
+  the package, it fails instead.
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
   the version the `Go` job pins (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
@@ -416,8 +420,9 @@ change to its output, its storage or its requests as a security change.
   once on each of darwin, linux and windows. No other file may name an
   operating system in its name or build constraint, compare
   `runtime.GOOS`, import `golang.org/x/sys`, use `syscall` beyond
-  `SIGTERM`, `SIGHUP` and `EPIPE` (which exist everywhere), call `Chmod`
-  or `Perm`, or name a Unix path (`TestOSSpecificCodeIsTagged`).
+  `SIGTERM`, `SIGHUP`, `SIGQUIT` and `EPIPE` (which exist everywhere),
+  call `Chmod` or `Perm`, or name a Unix path
+  (`TestOSSpecificCodeIsTagged`).
 - Every byte of text from outside gray (the server, identity, a keychain,
   the environment, the disk) passes through `termtext.Clean`, directly or
   through `render`, before it reaches a terminal, and whatever is cut or
@@ -463,11 +468,24 @@ change to its output, its storage or its requests as a security change.
 - Request bodies are `wire` types, and the server refuses a member it does
   not know: a new request member reaches users as soon as a CLI built with
   it ships, so deploy the server first.
-- Every command that deletes goes through `confirm`. Nothing asks or reads
-  stdin unless stdin and stderr are both terminals (`canAsk`), and a
-  command given no task reference refuses before any request when there is
-  none (`needTask`). Every command is in `askingRows` or `neverAsks` of
-  `api/internal/cli/noterminal_test.go`; add a new one there.
+- Every command that deletes goes through `confirm`, and refuses before
+  any request when it would have to ask and cannot (`mayAsk`). Nothing
+  asks or reads stdin unless stdin and stderr are both terminals
+  (`canAsk`), and a command given no task reference refuses before any
+  request when there is none (`needTask`). Every command is in
+  `askingRows` or `neverAsks` of `api/internal/cli/noterminal_test.go`;
+  add a new one there.
+- Nothing typed before the picker or a question was shown answers it: raw
+  mode discards pending input as it begins, the picker discards again
+  before its first frame and ignores keys for `picker.Settle` after it,
+  and `confirm` waits `picker.Settle` and discards before it asks. Both
+  wait on `Env.After`, which tests make immediate; a test types its keys
+  once the frame or the question is drawn.
+- Every command's help has examples (`TestEveryCommandHasExamples`); each
+  parses (`TestEveryExampleParses`) and runs against the real server
+  (clitest's `TestEveryExampleWorks`), and README.md's must too
+  (`TestReadmeExamplesWork`, `TestReadmeNamesOnlyRealCommandsAndFlags`).
+  A new command needs examples that run.
 - A completion's value is one shell-safe word (`completionWord`) or an id:
   bash inserts values unquoted. Dynamic completion is registered only when
   cobra's `__complete` runs, because cobra's table of flag completions is
@@ -493,8 +511,8 @@ change to its output, its storage or its requests as a security change.
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
   workflow reports five checks, `Go`, `Go (musl)`, `Image`, `Secrets` and
-  `CLI`. The `main` ruleset should require `Go` and `Secrets` by name; add
-  `Go (musl)`, `Image` and `CLI` once each has reported on a pull request.
+  `CLI`. The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by
+  name; add `Image` and `CLI` once each has reported on a pull request.
   Keep all five names stable: a renamed check would no longer satisfy the
   rule, and the rule would wait for a check that never reports.
   `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the names.

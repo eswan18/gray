@@ -125,7 +125,10 @@ superuser would hide ownership and grant mistakes.
 - The command-line client's own tests need neither Docker nor a C compiler:
   from the repository root, `make cli-test` runs them with cgo off, and
   `make cli-check` vets the client for every platform. Its end-to-end tests,
-  against the real server, are `internal/clitest`, which needs both.
+  against the real server, are `internal/clitest`, which needs both. The
+  bash completion test needs bash and the `bash-completion` package, and
+  skips without them unless `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the
+  `CLI` job, which installs the package.
 
 ## Running the server
 
@@ -444,10 +447,26 @@ or whose short id begins with it; what you type is text, never a pattern.
 `j`, `k` and `q` are keys until you begin typing; `/` begins the filter
 without them. Backspace widens it again. An empty list says so (exit status
 1). Without a terminal there is no picker: give a reference (exit status 2
-otherwise). For `gray rm`, the question comes after the pick, and anything
-typed before it was asked, the rest of a paste included, is discarded. The
-picker draws for the terminal's size when it opens; resizing the terminal
-while it is open can leave stray lines on the screen.
+otherwise).
+
+Typed-ahead input, and input arriving within a moment of the list or the
+question, are ignored: what was typed before the list appeared (an Enter
+pressed twice, keys typed while it loaded) is discarded, and so are the
+keys of the first 150 ms after it appears, so that nothing can choose a
+task you have not seen. For `gray rm`, the question comes after the pick:
+gray waits the same moment, then discards what was typed since the pick,
+the rest of a paste included, and only then asks. The list holds the first
+page of tasks, 200 (20 for `reopen`); when it is full the picker says so
+under its keys, since typing narrows only what was listed: find a task
+beyond it with `gray ls --where` or `--project`, and pass its reference.
+What you type into the picker is at most 200 characters; more is ignored.
+The picker draws for the terminal's size when it opens; resizing the
+terminal while it is open can leave stray lines on the screen. If gray is
+killed (SIGKILL) while the picker is open, it cannot put the terminal
+back: run `stty sane`, or `reset`, if the terminal then behaves oddly. On
+SIGQUIT it puts the terminal back first, then stops with Go's stack dump,
+as SIGQUIT asks; a second Ctrl-C or SIGTERM stops it within a second,
+whatever it is waiting on.
 
 ### Dates and repeats
 
@@ -515,11 +534,11 @@ one of the same name.
 first, naming what they delete, and only `y` or `yes` deletes; anything
 else, or no answer, deletes nothing (exit status 1). Without a terminal to
 ask on they delete nothing unless given `-y`, `--yes` or `--force`, and
-never wait (exit status 2). Nothing deleted can be brought back from the
+never wait (exit status 2): they refuse before sending any request. Nothing deleted can be brought back from the
 command line. `gray project rm` deletes the project, and with it removes all
 of its tasks, open and completed, its labels and its comments from every
 view; your personal project cannot be deleted. Deleting a label takes it
-off every task that has it.
+off every task that has it, and its question says so.
 
 ### Output
 
@@ -527,8 +546,10 @@ gray prints for a person: tasks one to a line, with relative dates, in
 colour on a terminal. `--json` prints the server's JSON for the result
 instead, values unchanged, for scripts (`GRAY_OUTPUT=json` or `gray config
 set output json` makes it the default). Colour is used on a terminal unless
-`NO_COLOR` is set or `TERM` is `dumb`; `--color always|never|auto`,
-`GRAY_COLOR` or `gray config set color` override that. Errors and notices
+`NO_COLOR` is set or `TERM` is `dumb`. `never`, from `--color`,
+`GRAY_COLOR` or `gray config set color`, turns it off; `always` turns it
+on off a terminal too, but only `--color always`, on the command line,
+overrides `NO_COLOR` or a dumb `TERM`. Errors and notices
 go to standard error, so that standard output is only the result. Text from
 the server is cleaned before it reaches your terminal: no title can move
 the cursor, change colours or pass for a line of gray's.
@@ -563,7 +584,7 @@ then the environment, then the file, then the default.
 | `GRAY_CONFIG_DIR` | gray's configuration directory, an absolute path |
 | `GRAY_TOKEN_STORE` | `file` or `keychain` (above) |
 | `NO_COLOR` | Any value turns colour off, unless `--color always` |
-| `TERM` | `dumb` turns colour off, as `NO_COLOR` does |
+| `TERM` | `dumb` turns colour off, as `NO_COLOR` does, unless `--color always` |
 | `TZ` | Read for this machine's time zone, which the server uses only when it first creates your account |
 
 gray refuses to run with a `GODEBUG` that makes Go print HTTP headers
@@ -639,7 +660,9 @@ to `main`, as five jobs:
   `make cli-all` builds it for the four platforms, `make cli-check` vets it
   for each and for Windows and compiles it for Windows, and `make cli-test`
   runs its tests. Run the same targets before a pull request that changes
-  the CLI.
+  the CLI. The job installs the `bash-completion` package and sets
+  `GRAY_REQUIRE_BASH_COMPLETION=1`, so the bash completion test, which
+  skips elsewhere without the package, runs here or fails.
 - **`Go (musl)`:** the filter parser's and the filter's tests on Alpine,
   whose small default thread stacks are the parser's worst case.
 - **`Image`:** builds the image from the `Dockerfile`, with no registry
@@ -647,7 +670,7 @@ to `main`, as five jobs:
   nothing.
 - **`Secrets`:** a secret scan of the full git history.
 
-The `main` ruleset should require `Go` and `Secrets` by name. `Go (musl)`,
+The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name.
 `Image` and `CLI` are not required yet: add each to the ruleset once it has
 reported on a pull request, since a rule that names a check that has never
 run waits for it forever. Keep all five names stable, for the same reason.
