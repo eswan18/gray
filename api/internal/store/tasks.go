@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -765,4 +766,46 @@ func OverdueToRoll(ctx context.Context, tx pgx.Tx, today wire.Date, after *Overd
 		return row.Scan(&o.ID, &o.RRule, &o.DueDate)
 	})
 	return list, wrap("find overdue tasks", err)
+}
+
+// A title search (GET /api/v1/tasks?q=) finds tasks by a text their title
+// contains. The text never becomes SQL: it is escaped into a LIKE pattern
+// (likeContains) and always sent as a bound parameter.
+
+// taskIDsWithTitleSQL is the ids of the tasks api.tasks shows (live, in a
+// live project, not expired: gray.tasks_computed less the expired) whose
+// title matches $1, a LIKE pattern with \ as its escape, ignoring case
+// under the database's collation; at most $2 of them. A row's cost is
+// bounded by the title's 500 characters and the pattern's 100.
+const taskIDsWithTitleSQL = `SELECT t.id FROM gray.tasks_computed t
+WHERE NOT t.is_expired AND t.title ILIKE $1::text ESCAPE '\'
+LIMIT $2`
+
+// ErrTooManyTitleMatches is a title search's answer when more tasks match
+// than a list takes ids for, MaxFilterMatches, the filter's own cap.
+var ErrTooManyTitleMatches = errors.New("store: more tasks match the title than a list takes")
+
+// likeEscaper escapes LIKE's two wildcards and its escape character, in one
+// pass, so an escape it adds is never escaped again.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// likeContains is a LIKE pattern, with \ as its escape, that matches any
+// text containing s.
+func likeContains(s string) string { return "%" + likeEscaper.Replace(s) + "%" }
+
+// TaskIDsWithTitle returns the ids of the tasks whose title contains q,
+// ignoring case (taskIDsWithTitleSQL), or ErrTooManyTitleMatches.
+func TaskIDsWithTitle(ctx context.Context, tx pgx.Tx, q string) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, taskIDsWithTitleSQL, likeContains(q), MaxFilterMatches+1)
+	if err != nil {
+		return nil, wrap("find tasks by title", err)
+	}
+	ids, err := collect(rows, func(row pgx.Row, id *uuid.UUID) error { return row.Scan(id) })
+	if err != nil {
+		return nil, wrap("find tasks by title", err)
+	}
+	if len(ids) > MaxFilterMatches {
+		return nil, ErrTooManyTitleMatches
+	}
+	return ids, nil
 }

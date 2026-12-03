@@ -203,6 +203,7 @@ export interface TaskListParams extends ListParams {
   where?: string | null;
   filter_id?: UUID | null;
   project_id?: UUID | null;
+  q?: string | null;
 }
 
 export interface TaskPatch {

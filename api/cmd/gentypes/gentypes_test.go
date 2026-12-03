@@ -129,6 +129,7 @@ func TestGoldenTypes(t *testing.T) {
   where?: string | null;
   filter_id?: UUID | null;
   project_id?: UUID | null;
+  q?: string | null;
 }
 `, renderType(t, wire.TaskListParams{}))
 }
