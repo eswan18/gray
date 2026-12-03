@@ -32,8 +32,11 @@ spec:
     repoURL: https://github.com/eswan18/gray
     targetRevision: main
     path: k8s/staging
-    # The seed image (spec.source.kustomize.images) is added by the second
-    # merge, once the first build exists (runbook step 8).
+    # The seed image: the first build. bif promote (prod) and the Image
+    # Updater (staging) rewrite this field on the live Application.
+    kustomize:
+      images:
+        - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:39a2f1d
   destination:
     server: https://kubernetes.default.svc
     namespace: gray-staging
@@ -59,8 +62,11 @@ spec:
     repoURL: https://github.com/eswan18/gray
     targetRevision: main
     path: k8s/prod
-    # The seed image (spec.source.kustomize.images) is added by the second
-    # merge, once the first build exists (runbook step 8).
+    # The seed image: the first build. bif promote (prod) and the Image
+    # Updater (staging) rewrite this field on the live Application.
+    kustomize:
+      images:
+        - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:39a2f1d
   destination:
     server: https://kubernetes.default.svc
     namespace: gray-prod

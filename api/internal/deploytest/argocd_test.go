@@ -17,7 +17,7 @@ import (
 // false, neither Application may name an image; once it is true, both must
 // name the same real build, and a seed left out, half done or not a commit's
 // tag fails TestApplicationsSeedImage.
-const seeded = false
+const seeded = true
 
 // bareSHA is the form of the tags the mainline build pushes and the staging
 // Image Updater takes.
