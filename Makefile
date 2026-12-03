@@ -20,7 +20,7 @@ PLATFORM ?=
 CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: types types-check cli install uninstall cli-all cli-check cli-test image smoke-image
+.PHONY: types types-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check
 
 # types writes TYPES_FILE.
 types:
@@ -84,3 +84,13 @@ image:
 # smoke-image builds IMAGE and runs scripts/smoke-image.sh against it.
 smoke-image: image
 	scripts/smoke-image.sh $(IMAGE)
+
+# The web app (web/). npm ci installs exactly the lockfile's packages and
+# runs none of their install scripts (web/.npmrc).
+web-install:
+	cd web && npm ci
+
+# web-check runs what the Web job runs before its end-to-end suite. The
+# build's own test (test:dist) reads web/dist, so it comes after the build.
+web-check:
+	cd web && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build && npm run test:dist

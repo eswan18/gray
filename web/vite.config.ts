@@ -1,0 +1,45 @@
+/// <reference types="vitest/config" />
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+const dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// In development Vite serves the page and hands the server's own paths to
+// the Go server, so the browser sees one origin: the session cookie, the
+// cross-site rule and sign-in's return all work. Run the Go server with
+// APP_BASE_URL=http://localhost:5173 (README, "Running the web app").
+// GRAY_API_TARGET points the proxy somewhere else.
+const API_TARGET = process.env.GRAY_API_TARGET ?? "http://localhost:3000";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  resolve: { alias: { "@": path.resolve(dirname, "./src") } },
+  server: {
+    proxy: { "/api": { target: API_TARGET }, "/oauth": { target: API_TARGET } },
+  },
+  build: {
+    outDir: "dist",
+    // The app's source is never served (the server refuses .map anyway).
+    sourcemap: false,
+    // No data: URLs: the page's policy allows fonts and images from this
+    // origin only, so an inlined font would be blocked.
+    assetsInlineLimit: 0,
+    // Every browser the app supports has modulepreload.
+    modulePreload: { polyfill: false },
+  },
+  test: {
+    name: "web",
+    environment: "jsdom",
+    pool: "threads",
+    globals: true,
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["./src/test/setup.ts"],
+    testTimeout: 20_000,
+    css: false,
+    environmentOptions: { jsdom: { url: "http://localhost:5173/" } },
+  },
+});
