@@ -41,6 +41,9 @@ func FuzzParse(f *testing.F) {
 	for _, a := range filtertest.OrderingAttacks {
 		f.Add(a.Filter)
 	}
+	for _, o := range filtertest.ArrayOrderingsNotOfText {
+		f.Add(o.Filter)
+	}
 	for _, attack := range []string{
 		filtertest.ReviewAttack("LIKE", "IN", "'1h'::interval"),
 		filtertest.ReviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
@@ -363,6 +366,19 @@ func notText(n *pgparse.Node) bool {
 		return true
 	case n.GetCollateClause() != nil:
 		return notText(n.GetCollateClause().GetArg())
+	case n.GetAArrayExpr() != nil:
+		// ARRAY[...] is an array of its elements' common type, which
+		// Postgres finds as it does a CASE's (transformArrayExpr calls
+		// select_common_type): one element certainly not text makes it an
+		// array of a type that is not text, which has no collation (COLLATE
+		// on one is an error), or an error. Elements all text or untyped
+		// make text[], whose ordering is text's.
+		for _, e := range n.GetAArrayExpr().GetElements() {
+			if notText(e) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, branch := range valueBranches(n) {
 		if notText(branch) {
@@ -1017,6 +1033,14 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		`GREATEST(title, 'a') = 'b'`,
 		`labels < ARRAY['a']`,
 		`title COLLATE "en_US" < 'A'`,
+		// An ARRAY[...] of text, or of untyped constants alone, is text[].
+		`title > ARRAY['a']`,
+		`ARRAY['a', NULL] >= labels`,
+		`ARRAY[NULL] < ARRAY['b']`,
+		`ARRAY['a'::text] BETWEEN labels AND '{z}'`,
+		`title < ANY(ARRAY['a', NULL])`,
+		`GREATEST(ARRAY['a'], labels) = labels`,
+		`labels > COALESCE(ARRAY['a'])`,
 		// No regular expression, in any form.
 		`description ~ title`,
 		`title ~ 'x'`,
@@ -1076,6 +1100,15 @@ func TestIndependentCheckRefuses(t *testing.T) {
 		}
 		if problem := independentCheck(e.SQL()); problem != "" {
 			t.Errorf("the independent check refuses %q (from %q): %s", e.SQL(), sql, problem)
+		}
+	}
+	// Nor an ordering of an array of a type that is not text, which has no
+	// collation, as FuzzParse found with title>(ARRAY[0]).
+	for _, o := range filtertest.ArrayOrderingsNotOfText {
+		e, err := filter.Parse(o.Filter)
+		require.NoError(t, err, o.Filter)
+		if problem := independentCheck(e.SQL()); problem != "" {
+			t.Errorf("the independent check refuses %q (from %q): %s", e.SQL(), o.Filter, problem)
 		}
 	}
 }

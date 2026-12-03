@@ -177,3 +177,60 @@ func TestEveryTextOrderingIsBytewise(t *testing.T) {
 	}
 	assert.Greater(t, checked, 150)
 }
+
+// An ordering of an ARRAY[...] of a type that is not text, which Parse
+// leaves without COLLATE "C", orders no text. Run as the server runs it,
+// each either orders only under no collation, or is refused with the
+// filter's own error before Postgres plans it, so before it reads a row.
+// And COLLATE "C" on such an array, which an ordering of text would need,
+// is refused.
+func TestArrayOrderingsNotOfTextOrderNoText(t *testing.T) {
+	t.Parallel()
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, tdb.AppURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	user := tdb.NewUser(t, "UTC")
+	_, err = tdb.Owner.Exec(ctx, `
+		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+		VALUES ($1, 'x', 'stay', $2)`, tdb.PersonalProject(t, user), user)
+	require.NoError(t, err)
+	_, ops := collationFacts(t, tdb)
+	plans := newPlanReader(t, tdb, user)
+
+	orderings := 0
+	err = pool.WithUser(ctx, user, func(tx pgx.Tx) error {
+		for _, o := range filtertest.ArrayOrderingsNotOfText {
+			expr := parseFilter(t, o.Filter)
+			_, runErr := TaskIDsMatching(ctx, tx, expr, "UTC")
+			query, plan, planErr := plans.readBoth(expr)
+			if o.Code != "" {
+				var run *FilterRunError
+				require.ErrorAs(t, runErr, &run, o.Filter)
+				assert.Equal(t, o.Code, run.Code, o.Filter)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, planErr, &pgErr, "%s: Postgres plans it", o.Filter)
+				assert.Equal(t, o.Code, pgErr.Code, o.Filter)
+				continue
+			}
+			require.NoError(t, runErr, o.Filter)
+			require.NoError(t, planErr, o.Filter)
+			for _, coll := range append(orderingNodes(query, ops), orderingNodes(plan, ops)...) {
+				assert.Equal(t, "0", coll, "%s: an ordering under a collation", o.Filter)
+				orderings++
+			}
+		}
+
+		sp, err := tx.Begin(ctx)
+		require.NoError(t, err)
+		require.NoError(t, setUpFilter(ctx, sp, "UTC", filterStatementTimeout))
+		_, err = sp.Exec(ctx, filterSelectSQL+`ARRAY[0] COLLATE "C" < ARRAY[1]`+filterEndSQL)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		assert.Equal(t, "42804", pgErr.Code, "COLLATE on an array of integers")
+		return sp.Rollback(ctx)
+	})
+	require.NoError(t, err)
+	assert.Positive(t, orderings, "no ordering of an array was read from a plan")
+}
