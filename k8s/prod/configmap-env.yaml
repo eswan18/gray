@@ -1,0 +1,29 @@
+# Production's configuration (design section 8). None of it is secret; the
+# secrets come from gray-prod-secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gray-prod-env-config
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  # prod turns on Secure cookies.
+  ENV: "prod"
+  APP_BASE_URL: "https://app.graytasks.com"
+  # Identity as browsers see it, and the issuer of its tokens.
+  IDP_PUBLIC_URL: "https://identity.ethanswan.com"
+  # Identity inside the cluster, for the server's own calls.
+  IDP_BASE_URL: "http://identity.identity-prod.svc.cluster.local"
+  # The audience of session tokens and of bearer tokens: the resources
+  # registered with identity for production.
+  IDP_AUDIENCE: "https://app.graytasks.com"
+  API_RESOURCE_URL: "https://app.graytasks.com/api"
+  # The id of the production command-line client ("Gray CLI"), a public
+  # client: GET /api/v1/config gives it to anyone. Not secret.
+  CLI_CLIENT_ID: "8nf_2IOLjYIU_PlOTeZpJQdwgrFXV8KgdpINBJOACIc="
+  # The owner's identity user id (sub): the only account that may sign in.
+  # Not secret.
+  ALLOWED_USER_IDS: "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
+  # The server's pool size, its default, stated so that a change is a
+  # visible edit. It refuses to start below 8.
+  DATABASE_MAX_CONNS: "12"

@@ -65,6 +65,28 @@ func TestOpenSetsMaxConnsExplicitly(t *testing.T) {
 	}
 }
 
+// The pool closes a connection once it has been idle for 4 minutes and
+// keeps no minimum, so an idle server holds nothing open past the 5
+// minutes after which the database platform suspends an idle compute.
+// The connection string cannot change either. The ping on acquiring a
+// connection idle for over a second stays pgxpool's own (no ShouldPing
+// set), so a connection the platform closed meanwhile is replaced rather
+// than used.
+func TestOpenDropsIdleConnectionsBeforeTheDatabaseSuspends(t *testing.T) {
+	const url = "postgres://gray_app:pw@127.0.0.1:1/gray?sslmode=disable"
+	for _, u := range []string{url, url + "&pool_max_conn_idle_time=1h&pool_min_conns=3&pool_min_idle_conns=2"} {
+		p, err := Open(context.Background(), u)
+		require.NoError(t, err)
+		cfg := p.pool.Config()
+		assert.Equal(t, 4*time.Minute, cfg.MaxConnIdleTime, u)
+		assert.Equal(t, maxConnIdleTime, cfg.MaxConnIdleTime, u)
+		assert.Equal(t, int32(0), cfg.MinConns, "%s: a minimum would reopen connections at idle", u)
+		assert.Equal(t, int32(0), cfg.MinIdleConns, "%s: a minimum would reopen connections at idle", u)
+		assert.Nil(t, cfg.ShouldPing, "%s: pgxpool's own ping on acquire, of a connection idle over 1 s", u)
+		p.Close()
+	}
+}
+
 // A cancelled or expired context makes the pool ask Postgres to cancel the
 // statement, instead of only giving up on the socket and leaving the backend
 // to run the statement to its end; and the socket is given up too, a little

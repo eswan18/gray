@@ -1,0 +1,55 @@
+# The mainline build. Cloud Build's gray-build trigger (2nd gen, in
+# us-central1) runs it on every push to main: it builds the server's image
+# from the Dockerfile and pushes it tagged with the commit's short SHA, the
+# tag the staging Image Updater takes and `bif promote` gives production.
+# api/internal/deploytest/cloudbuild_test.go runs the script below, as Cloud
+# Build would, against a docker that only records its arguments.
+#
+# Cloud Build substitutes ${_IMAGE} and ${SHORT_SHA} in the script before
+# bash runs it, and turns $$ into $, which is how the script reaches its own
+# shell variables. It uses no other $.
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/ethans-services/containers/gray
+
+steps:
+  # The builder: gcr.io/cloud-builders/docker:latest (Docker 20.10.24, buildx
+  # 0.23.0), the one Haruspex's builds run, pinned by digest as
+  # `docker buildx imagetools inspect gcr.io/cloud-builders/docker:latest`
+  # prints it (a single linux/amd64 manifest, not an index).
+  #
+  # buildx's docker-container driver runs BuildKit in a container of its
+  # own, which can export a layer cache to the registry; the image's own
+  # driver cannot. That BuildKit is moby/buildkit:v0.35.1, pinned by the
+  # digest of its multi-platform index, as
+  # `docker buildx imagetools inspect moby/buildkit:v0.35.1` prints it.
+  #
+  # The cache is the buildcache tag, written with mode=max so that every
+  # stage's layers are kept, the build stage's compiled dependencies above
+  # all: Cloud Build's workers start empty every time.
+  #
+  # A build with no commit, such as one submitted by hand, gets an empty
+  # SHORT_SHA, which would push the image as gray: with an empty tag. The
+  # script refuses anything that is not a short commit SHA before it builds.
+  - name: gcr.io/cloud-builders/docker@sha256:99f0e932c7c728e3443ee75c89a23acebf6e4bb8a79062b9fb92d1e5c7e72cf1
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        short_sha='${SHORT_SHA}'
+        if [[ ! $$short_sha =~ ^[0-9a-f]{7,40}$$ ]]; then
+          echo "SHORT_SHA is '$$short_sha', not a short commit SHA: refusing to build an image that would not be tagged with its commit" >&2
+          exit 1
+        fi
+        docker buildx create --use --driver docker-container \
+          --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+        docker buildx build \
+          --cache-from type=registry,ref=${_IMAGE}:buildcache \
+          --cache-to type=registry,ref=${_IMAGE}:buildcache,mode=max \
+          --build-arg GIT_SHA=${SHORT_SHA} \
+          -t ${_IMAGE}:${SHORT_SHA} \
+          --push \
+          .

@@ -31,6 +31,12 @@ and, from the repository root, `make types-check`.
   their own database containers, so it is safe.
 - The database tests need Docker. Without it they skip; with
   `GRAY_REQUIRE_DOCKER=1`, as in CI, they fail instead.
+- The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
+  the version the `Go` job pins (5.8.2). Without it they skip; with
+  `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
+  anything under `k8s/` or either Cloud Build file, run them with it set.
+  After changing the `Dockerfile` or the server's start-up, run
+  `make smoke-image` from the root.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
   superuser to create. The tests use a superuser only to create the test owner
   role and the test databases. Migrations and seeding run as the test owner,
@@ -147,6 +153,13 @@ and, from the repository root, `make types-check`.
   missing or not a uuid, so every policy fails closed. Never set it, or any
   other setting, for a whole session: Neon's pooler shares one session
   among many clients.
+- The server's pool closes a connection after 4 minutes unused
+  (`maxConnIdleTime` in `internal/db`) and keeps no minimum open
+  (`MinConns` and `MinIdleConns` 0), whatever the connection string says;
+  `TestOpenDropsIdleConnectionsBeforeTheDatabaseSuspends` pins both. Neon
+  suspends a compute after 5 minutes of inactivity and may count an open
+  idle connection as activity, so never raise the idle time to 5 minutes or
+  more, set a minimum, or add anything that uses a connection at idle.
 - The `SECURITY DEFINER` functions are exactly `gray.is_project_member`,
   `gray.ensure_user` and `gray.create_project`, each with
   `SET search_path = gray, pg_temp`. They work only because their owner, the
@@ -320,14 +333,68 @@ and, from the repository root, `make types-check`.
   code point (`'B' < 'a'`), as in production. No test may expect a
   locale's order.
 
+### Deployment
+
+`README.md`'s "Deploying" says how it works; `docs/deploy-runbook.md` is
+what the owner does by hand. Treat every change to `k8s/` as a change to
+who can reach what.
+
+- The base, `k8s/base`, is all a bifrost preview renders, and must keep to
+  what bifrost's renderer requires: a Deployment named `gray` whose one
+  container is named `gray`, with an image starting
+  `us-central1-docker.pkg.dev/ethans-services/containers/gray:`; exactly
+  one volume, `secrets-store`, mounted once on that container; no `env:`
+  on the container, only `envFrom`; exactly one ConfigMap; no Job, no
+  service account, nothing about migrations; and every kustomize
+  reference a plain relative path inside `k8s/base`.
+- The owner's connection string reaches only the migrate Job, and only as
+  a file: its SecretProviderClass, `gray-<env>-migrate`, has no
+  `secretObjects`, only the Job mounts it, and the Job names the file in
+  `DATABASE_URL_FILE`. Never sync it to a Kubernetes Secret or mount it in
+  the Deployment.
+- The application's synced Secret, `gray-<env>-secrets`, has exactly the
+  keys `DATABASE_URL`, `IDP_CLIENT_ID` and `IDP_CLIENT_SECRET`: bifrost
+  copies it into every preview, which reads it through `envFrom`.
+- No ConfigMap sets a secret, `DATABASE_URL_FILE` (a preview's migrate
+  initContainer would then have both variables, which `migrate` refuses)
+  or `SHUTDOWN_DELAY` (the 40-second grace period is sized for its
+  default).
+- A new environment variable the server must receive goes in each
+  environment's `k8s/<env>/configmap-env.yaml` (design section 8, and the
+  `section8` table in `internal/deploytest/config_test.go`). If a preview
+  needs a value other than staging's, it also goes in bifrost's registry
+  entry for `gray`, under `env`. Every key a manifest sets must be one
+  `config.Load` reads; `TestEnvironmentVariablesAreOnesTheServerReads`
+  fails otherwise.
+- Every probe, and every uptime or other periodic check, asks
+  `GET /api/live`, never `GET /api/health`: `/api/health` pings the
+  database, and a call every few seconds or every minute keeps Neon's
+  compute from ever suspending, which on the free tier exhausts the month's
+  compute and then suspends production. `TestBaseProbes` refuses
+  `/api/health` anywhere under `k8s/`. Nothing the server does on its own,
+  on a timer or at idle, may touch the database either.
+- The image runs as user 1001 with a read-only root file system, so the
+  server must never write to disk.
+- Every image the build or CI pulls is pinned by digest, with its tag and
+  the command that resolved it in a comment: the `Dockerfile`'s two
+  stages, the Cloud Build builder and BuildKit, and the smoke test's
+  Postgres.
+- `internal/deploytest` is test-only (its one non-test file holds the
+  package comment) and may import `internal/config` and nothing else from
+  this module.
+- `k8s/argocd/` is applied by hand, never synced. Until the second merge of
+  the first deploy, neither Application names an image and `seeded` in
+  `internal/deploytest/argocd_test.go` is false; that merge adds the seed
+  to both and sets `seeded` to true in the same commit.
+
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports three checks, `Go`, `Go (musl)` and `Secrets`. The
-  `main` ruleset should require `Go` and `Secrets` by name; add `Go (musl)`
-  once it has reported on a pull request. Keep all three names stable: a
-  renamed check would no longer satisfy the rule, and the rule would wait
-  for a check that never reports.
+  workflow reports four checks, `Go`, `Go (musl)`, `Image` and `Secrets`.
+  The `main` ruleset should require `Go` and `Secrets` by name; add
+  `Go (musl)` and `Image` once each has reported on a pull request. Keep
+  all four names stable: a renamed check would no longer satisfy the rule,
+  and the rule would wait for a check that never reports.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 

@@ -241,7 +241,8 @@ which can quote a value from the request.
 3. calls `pgparse.CheckStack`, and refuses to start if the C thread stack
    is under 8 MB;
 4. opens the pool as `gray_app`, with `MaxConns` set explicitly to
-   `DATABASE_MAX_CONNS` (default 12), whatever the connection string says;
+   `DATABASE_MAX_CONNS` (default 12), idle connections closed after 4
+   minutes and no minimum kept open, whatever the connection string says;
 5. pings the database and runs `schemacheck.Check` with
    `migrate.LatestVersion()` inside `WithNobody`, as `gray_app`, both
    within 30 seconds, and refuses to start listing every problem. The
@@ -1485,3 +1486,12 @@ why, so that the deviations can be reviewed in one place.
   `jit = off` were compiled too, and on a busy runner one ran past the 2 s
   timeout; and the test of the 50,000-match cap, run under the production
   timeouts, timed out on a slow machine before it reached the cap.
+- **2026-12-02, idle connections (5.3).** The pool closes a connection
+  after 4 minutes unused (pgxpool's default is 30) and keeps no minimum
+  (`MinConns` and `MinIdleConns` 0), whatever the connection string says.
+  Why: Neon suspends a compute after 5 minutes of inactivity and may count
+  an open idle connection as activity, so idle connections must go inside
+  that window, and nothing may reopen one at idle. pgxpool checks once a
+  minute, so a connection goes after 4 to 5 minutes unused. Its ping on
+  acquiring a connection idle for over a second is unchanged, so a
+  connection Neon closed while it was suspended is replaced, not used.

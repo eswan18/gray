@@ -11,7 +11,7 @@ requests these steps merge:
 | I1: 2nd-gen repository, regional triggers, DNS token and solver | infra | 3 |
 | G1: image, manifests, CI | gray | 7 |
 | G2: the seed image | gray | 8 |
-| B1: regional Cloud Build triggers in bifrost, and the registry entry | bifrost | 11 |
+| B1: the registry entry (bifrost already reads regional triggers, since bifrost #97) | bifrost | 11 |
 | I2: uptime check, tunnel record | infra | 13 |
 
 Each step says what to run, what success looks like, and what to do if it
@@ -574,10 +574,17 @@ that creates it (4b, 4e, 4f or 5b).
 
 ## 7. Gray, the first merge
 
-1. On PR G1's branch, set `CLI_CLIENT_ID` in `k8s/prod/configmap-env.yaml`
-   to the **Gray CLI** id and in `k8s/staging/configmap-env.yaml` to the
-   **Gray CLI (staging)** id (step 5c). Commit and push, or give both ids
-   to the implementing agent.
+1. PR G1 (#20) already carries both command-line client ids from step 5c,
+   and your identity user id. Check them before merging, on the pull
+   request's branch, since the files are not on `main` yet:
+
+   ```sh
+   cd <gray-checkout> && gh pr checkout 20
+   grep -H -E 'CLI_CLIENT_ID|ALLOWED_USER_IDS' k8s/prod/configmap-env.yaml k8s/staging/configmap-env.yaml
+   ```
+
+   `k8s/prod/configmap-env.yaml` must name the **Gray CLI** client and
+   `k8s/staging/configmap-env.yaml` the **Gray CLI (staging)** client.
 2. When `Go`, `Go (musl)`, `Secrets` and `Image` pass, mark the pull request
    ready and merge it. Merging starts `gray-build`.
 3. Gray's builds run in `us-central1`; without `--region` the list shows only
@@ -599,33 +606,55 @@ bifrost shows no build badge for Gray until PR B1 is deployed (step 11).
 shows why. Fix it in a new pull request; the first successful build is then
 `<first-sha>`. If no build started, check the trigger (step 3) and that the
 connection's GitHub App installation can see `gray` (step 2). If the build
-ran but no tag carries its SHA, `SHORT_SHA` was empty (it builds a tag from
-it): report it, because the 2nd-gen trigger then needs its tag from another
-substitution.
+failed at once with `SHORT_SHA is '', not a short commit SHA`, the 2nd-gen
+trigger did not set `SHORT_SHA`: the build refuses to push an image without
+its commit's tag. Report it, because the build files then need the tag from
+another substitution.
 
 ## 8. Gray, the second merge: the seed image
 
 Without a real image named in the Applications, the first sync's Job could
 not pull its image and nothing would start. Give `<first-sha>` to the
-implementing agent (plan Task 8, PR G2), or edit it yourself: in
-`k8s/argocd/applications.yaml`, in **both** Applications, under
-`spec.source`:
+implementing agent (plan Task 8, PR G2), or make the change yourself on a
+branch, as one commit with both parts:
 
-```yaml
-    kustomize:
-      images:
-        - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
-```
+1. In `k8s/argocd/applications.yaml`, in **both** Applications, replace the
+   two comment lines under `spec.source` that say the seed is added by the
+   second merge with:
 
-**Success:** CI passes (`TestApplicationsSeedImage` checks the entry) and
-PR G2 merges. It builds a second image, which staging will move to after
-step 9; that is expected.
+   ```yaml
+       kustomize:
+         images:
+           - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
+   ```
+
+2. In `api/internal/deploytest/argocd_test.go`, change `const seeded = false`
+   to `const seeded = true`. While it is false, the test refuses any seed;
+   once it is true, it requires one in each Application.
+
+**Success:** CI passes: `TestApplicationsSeedImage` requires exactly one
+seed in each Application, a bare short SHA, the same in both. PR G2 merges.
+It builds a second image, which staging will move to after step 9; that is
+expected.
 
 ## 9. ArgoCD: apply the Applications
 
+First check that the seed names an image that exists. The tests check only
+the tag's form, and a mistyped SHA would leave both environments in
+`ImagePullBackOff` through long retries:
+
 ```sh
 cd <gray-checkout> && git switch main && git pull
-grep -c 'containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:' k8s/argocd/applications.yaml   # 2
+grep -o 'containers/gray:[0-9a-f]*$' k8s/argocd/applications.yaml   # twice, both <first-sha>
+gcloud artifacts docker images describe \
+  us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha> --project=ethans-services
+```
+
+It must describe the image (with its digest). If it says the image is not
+found, the seed is wrong: correct it on `main` (step 8) before going on.
+Then apply:
+
+```sh
 kubectl apply -f k8s/argocd/applications.yaml -f k8s/argocd/image-updater.yaml
 kubectl -n argocd get applications gray-staging gray-prod -w
 ```
@@ -639,9 +668,9 @@ for `gray-prod` and `gray-staging`:
 
 ```sh
 kubectl -n gray-prod get job gray-migrate                # COMPLETIONS 1/1
-kubectl -n gray-prod logs job/gray-migrate               # msg="database is up to date"
+kubectl -n gray-prod logs job/gray-migrate               # msg="database is up to date" version=… build=<first-sha>
 kubectl -n gray-prod rollout status deploy/gray          # successfully rolled out
-kubectl -n gray-prod logs deploy/gray | grep -E '"msg":"(starting|listening)"'
+kubectl -n gray-prod logs deploy/gray | grep -E '"msg":"(starting|listening)"'   # "build":"<first-sha>" on starting
 kubectl -n gray-prod port-forward svc/gray 8080:80 &
 sleep 2; curl -s localhost:8080/api/health; kill %1      # {"status":"ok"}
 ```
@@ -653,8 +682,9 @@ Shortly after, staging's Image Updater moves it to PR G2's build:
 
 | What you see | Cause and fix |
 |---|---|
-| Deployment pod `ImagePullBackOff` on `override-required` | No seed image: step 8 |
-| Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, sync from ArgoCD's UI to retry at once |
+| The `gray-migrate` Job's pod `ImagePullBackOff` on `override-required`, and no Deployment | No seed image: step 8. The Job never starts, so nothing else changes; its deadline ends it after 25 minutes |
+| Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, to retry at once, terminate the running operation first (ArgoCD's UI: the Application, then **Terminate** on the running sync), then **Sync** |
+| A manual sync fails at once, "another operation is already in progress" | A sync, waiting on the `gray-migrate` hook, is still running. Terminate it first (ArgoCD's UI: the Application, then **Terminate**), then sync |
 | Job `Failed` | `kubectl logs job/gray-migrate`; for "dirty", see "When a migration fails" in `README.md`. The Deployment was not changed |
 | Pod `CreateContainerConfigError: secret "gray-prod-secrets" not found` | Normal for a few seconds: the CSI driver creates the Secret when the pod's volume mounts. If it lasts, `kubectl describe pod` shows the mount failure |
 | Pod exits 1, log says `refusing to start` | The log lists every problem: `migration:` (the database is not at this build's migration), `collation:` (step 4c), `role:` (`gray_app` has an attribute or membership it must not; never create roles in Neon's console) |
@@ -716,15 +746,12 @@ for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w '%{http_code} ' https://app
 more request redirects again. `/oauth/login` only sets sign-in cookies and
 redirects; these requests call nothing.
 
-## 11. Bifrost: regional triggers and the registry entry
+## 11. Bifrost: the registry entry
 
-PR B1 does two things: it teaches bifrost to find, run and read Cloud Build
-triggers and builds outside the `global` location (Gray's are in
-`us-central1`), and it adds Gray to the registry. Without the first, Gray's
-previews cannot build, and Gray has no build badge, pipeline link or
-`bif status` build line. The other services' triggers are global, and bifrost
-calls them exactly as before. Under the fallback (step 2), PR B1 holds only the
-registry entry.
+PR B1 adds Gray to bifrost's registry. bifrost already finds, runs and reads
+Cloud Build triggers and builds outside the `global` location, which Gray's
+`us-central1` triggers need: that change (bifrost #97) is merged and
+promoted.
 
 1. **Verify the parent branch by endpoint, not by name.**
 
@@ -736,12 +763,42 @@ registry entry.
    console → Gray's project → **Branches → staging → Computes** must show
    the same id. If not, staging's address names another branch: fix it
    (step 4f) first.
-2. On PR B1's branch, replace `GRAY-NEON-PROJECT-ID` with
-   `<neon-project-id>` and `GRAY-NEON-DATABASE` with `<gray-db>`, in both
-   `internal/registry/registry.yaml` and `internal/registry/registry_test.go`
-   (or ask the implementing agent). If step 4g failed, remove the entry's
-   `preview:` block and its assertions instead, leaving `gray` a fleet member
-   without previews.
+2. Check PR B1's entry in `internal/registry/registry.yaml` (and the
+   assertions in `registry_test.go`) against what a preview of Gray needs.
+   Gray's Neon project is `delicate-lake-93475504` and its database
+   `neondb` (step 4); step 4g showed Neon returns `gray_app`'s address, so
+   the entry keeps its `preview:` block:
+
+   ```yaml
+   gray:
+     urls:
+       staging: https://staging.graytasks.com
+       prod: https://app.graytasks.com
+     preview:
+       neon:
+         project: delicate-lake-93475504
+         database: neondb
+         role: gray_app
+         migrateRole: neondb_owner
+         parent: staging
+       migrate: ["/app/gray-server", "migrate"]
+       env:
+         APP_BASE_URL: "{{ url self }}"
+         IDP_BASE_URL: "{{ internalUrl identity }}"
+         IDP_PUBLIC_URL: "{{ url identity }}"
+   ```
+
+   - `APP_BASE_URL` is required: without it a preview's sign-in redirects
+     to staging. `IDP_BASE_URL` and `IDP_PUBLIC_URL` are optional: unless
+     identity is in the same preview they resolve to staging's own values.
+   - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `CLI_CLIENT_ID`,
+     `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or `DATABASE_URL_FILE`.
+     Each of the first six inherits staging's value from
+     `k8s/staging/configmap-env.yaml`, and `DATABASE_URL_FILE` beside the
+     `DATABASE_URL` bifrost gives the migrate initContainer would make
+     `migrate` refuse to run.
+   - No `required:`, `baseDir` or `stagingDir`: the fleet's `base` and
+     `staging` are Gray's.
 3. When its checks pass, merge it. Wait for `bif status bifrost` to show
    staging on the new commit, then `bif promote bifrost`.
 4. Rebuild your local `bif`, which carries the registry it was built with:
@@ -775,9 +832,11 @@ gcloud builds list --region=us-central1 --project=ethans-services \
 the branch bifrost passes: report it, since previews would then show `main`.
 
 **If it fails:** `bif` says `gray` is unknown: rebuild it (4). A preview
-fails with "no preview build trigger configured for gray": the deployed
-bifrost predates PR B1, or `gray-preview-build` is not in `us-central1`
-(step 3). It fails starting or reading Gray's build: `gcloud builds list
+fails with "no preview build trigger configured for gray": the running
+bifrost did not find `gray-preview-build` when it started, since it lists
+triggers once, at start-up. Either the trigger is not in `us-central1`
+(step 3), or listing that location failed then, which bifrost's log says;
+restart bifrost once that is fixed. It fails starting or reading Gray's build: `gcloud builds list
 --region=us-central1 --project=ethans-services --filter='substitutions.TRIGGER_NAME="gray-preview-build"' --limit=3`
 shows whether Cloud Build ran it and on which branch; a permission error
 names what bifrost's account lacks, which infra does not yet grant (the plan,
@@ -823,7 +882,16 @@ Only now that production answers, so that it does not alert in the meantime.
    On PR I2's branch, set the "Config version" row of
    `docs/cloudflare-tunnel.md` to that `version=` with today's date, and
    check the logged configuration includes `app.graytasks.com`.
-2. Merge PR I2, then:
+2. In `<infra-checkout>`, on PR I2's branch, check that its entry asks
+   `/api/live`, never `/api/health`: the check runs every minute from three
+   regions, and `/api/health` pings the database, so it would keep Neon's
+   compute from ever suspending.
+
+   ```sh
+   grep -n '"gray"' __main__.py     # "gray": ("app.graytasks.com", "/api/live"),
+   ```
+
+3. Merge PR I2, then:
 
    ```sh
    cd <infra-checkout> && git switch main && git pull
@@ -834,8 +902,9 @@ Only now that production answers, so that it does not alert in the meantime.
 **Success:** Cloud Monitoring → **Uptime checks** → "gray prod health" is
 passing from all three regions within a few minutes.
 
-**If it fails:** a failing check while `curl https://app.graytasks.com/api/health`
-answers 200 is the checker's path or host; compare with Haruspex's entry.
+**If it fails:** a failing check while `curl https://app.graytasks.com/api/live`
+answers 200 is the checker's path or host; compare with Haruspex's entry,
+but keep the path `/api/live`.
 
 ## Rolling back
 

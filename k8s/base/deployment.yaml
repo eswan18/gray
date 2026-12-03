@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gray
+spec:
+  # One replica in every environment: sign-in's refresh handling, its budget
+  # for calls to identity and the filter limiter are per process.
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # A deploy starts one extra pod and removes the old one only once the
+      # new one is ready; for those seconds two processes exist.
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: gray
+  template:
+    metadata:
+      labels:
+        app: gray
+    spec:
+      # Longer than the server's shutdown: on SIGTERM it keeps serving for
+      # SHUTDOWN_DELAY (5 s, the default, which no manifest changes), while
+      # Kubernetes takes the terminating pod out of the Service's endpoints,
+      # then drains requests for up to 20 s. There is no preStop hook: the
+      # server covers the moment after SIGTERM itself, and the image has no
+      # shell to sleep in.
+      terminationGracePeriodSeconds: 40
+      # No service account token in the pod: the server never calls the
+      # Kubernetes API. The CSI driver's GCP provider mints its own token for
+      # the pod's service account (TokenRequest, under its own RBAC), and
+      # GKE's metadata server needs none.
+      automountServiceAccountToken: false
+      # The container runtime's default seccomp profile; Docker applies its
+      # own default too, so the image's smoke test runs under one.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - key: cloud.google.com/gke-spot
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      containers:
+        - name: gray
+          # A tag that does not exist and must never be published. ArgoCD's
+          # image override (and a preview's) replaces it, matching on the
+          # image's name; anything that breaks the match falls back to this,
+          # which cannot be pulled, so the rollout stalls and the running pod
+          # keeps serving rather than something unintended starting.
+          image: us-central1-docker.pkg.dev/ethans-services/containers/gray:override-required
+          ports:
+            - containerPort: 3000
+          # Only envFrom, never env: a preview's patch replaces envFrom and
+          # would leave an env entry behind. Each overlay replaces this list
+          # with the environment's ConfigMaps and Secret.
+          envFrom:
+            - configMapRef:
+                name: gray-config
+          # The server listens only after its start-up checks, which may take
+          # up to 30 s (connecting to the database, the schema safety check);
+          # this allows 60 s.
+          startupProbe:
+            httpGet:
+              path: /api/live
+              port: 3000
+            periodSeconds: 2
+            failureThreshold: 30
+          # Every probe asks /api/live, which never touches the database. So a
+          # database outage or a Neon wake-up never restarts the pod (a
+          # restarted server would refuse to start until the database
+          # answered), and no probe keeps Neon's compute awake: /api/health
+          # pings the database, and asked every few seconds it would stop the
+          # compute from ever suspending.
+          livenessProbe:
+            httpGet:
+              path: /api/live
+              port: 3000
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # Readiness on /api/live too. With one replica, taking the only pod
+          # out of the Service while the database is unreachable gains
+          # nothing: requests fail either way. The server listens only once
+          # its start-up checks of the database have passed, so a pod that
+          # answers has had a migrated, checked database behind it; and
+          # Kubernetes takes a terminating pod out of the endpoints whatever
+          # its probe says.
+          readinessProbe:
+            httpGet:
+              path: /api/live
+              port: 3000
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 5m
+            # No CPU limit; a memory limit, so a runaway process is restarted
+            # rather than starving its neighbours.
+            limits:
+              memory: 512Mi
+          # The image's own user. The server writes nothing to disk, so the
+          # root file system is read-only (the image's smoke test runs it so).
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # The only mount: a preview's patch removes the container's mounts
+          # and the pod's volumes outright.
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets
+              readOnly: true
+      # The only volume. Each overlay names its SecretProviderClass; the CSI
+      # driver syncs the class's Kubernetes Secret only while a pod mounts it.
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true

@@ -38,6 +38,16 @@ import (
 
 const usage = "usage: gray-server serve | gray-server migrate"
 
+// version names the build: the short commit SHA it was built from, set at
+// build time with
+//
+//	go build -ldflags "-X main.version=<short commit SHA>"
+//
+// as the Dockerfile does. Any other build is "dev". Go's own VCS stamping
+// cannot stand in for it, because the image's build context excludes .git.
+// serve's "starting" line and migrate's success line log it as build.
+var version = "dev"
+
 // migrateTimeout bounds the whole migrate command, so that a database host
 // that never answers cannot hang it until the platform kills it.
 const migrateTimeout = 10 * time.Minute
@@ -174,7 +184,8 @@ func runMigrate(ctx context.Context, logger *slog.Logger, databaseURL string, ti
 	}
 
 	if finished && err == nil {
-		logger.Info("database is up to date", "version", migrate.LatestVersion())
+		// version is the migration reached; build is this binary's commit.
+		logger.Info("database is up to date", "version", migrate.LatestVersion(), "build", version)
 		return 0
 	}
 	// up's errors never contain the password or the connection string.

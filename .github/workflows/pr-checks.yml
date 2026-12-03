@@ -24,6 +24,14 @@ jobs:
       # a missing C compiler fails the build instead of quietly turning cgo
       # off.
       CGO_ENABLED: "1"
+      # The manifest tests (internal/deploytest) render k8s/ with kustomize.
+      # 5.8.2 is the release built on sigs.k8s.io/kustomize/api v0.21.2, the
+      # library bifrost renders previews with (its kustomize/go.mod at the tag
+      # kustomize/v5.8.2).
+      KUSTOMIZE_VERSION: 5.8.2
+      # SHA-256 of kustomize_v5.8.2_linux_amd64.tar.gz, as listed in the
+      # release's checksums.txt.
+      KUSTOMIZE_SHA256: 06af0a202c2b831207d0173f9c9cdb1b30abceca0747cb3fbb72792d26055c95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,13 +71,32 @@ jobs:
         working-directory: .
         run: make types-check
 
+      - name: Install kustomize
+        # For the manifest tests, as the Secrets job installs gitleaks: the
+        # pinned release, checked against its SHA-256 before it is unpacked,
+        # put on PATH for the steps after this one. A failed download is
+        # tried three more times, so a moment's trouble at GitHub does not
+        # fail the required check.
+        run: |
+          archive="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --retry-all-errors \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/${archive}"
+          echo "${KUSTOMIZE_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" kustomize
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/kustomize" version
+
       - name: go test
         # -count=1 bypasses the test cache, which cannot see the database,
         # and runs each test once: internal/dbtest/nologin fails on a second
         # run in the same binary by design. The runner has Docker, so a
-        # database test that cannot reach it fails instead of skipping.
+        # database test that cannot reach it fails instead of skipping, and
+        # kustomize, so a manifest test cannot skip either.
         env:
           GRAY_REQUIRE_DOCKER: "1"
+          GRAY_REQUIRE_KUSTOMIZE: "1"
         run: go test -count=1 ./...
 
       - name: go test -race
@@ -80,6 +107,7 @@ jobs:
         # ships, which the parser's stack checks depend on.
         env:
           GRAY_REQUIRE_DOCKER: "1"
+          GRAY_REQUIRE_KUSTOMIZE: "1"
         run: go test -race -count=1 ./...
 
       - name: Fuzz the filter parser
@@ -130,6 +158,40 @@ jobs:
             apk add --no-cache gcc=15.2.0-r5 musl-dev=1.2.6-r3
             go test -count=1 ./internal/filter/...
           '
+
+  image:
+    # Keep this name stable: branch rules match required checks by name.
+    # It is not yet a required check of the main ruleset; add it once it
+    # has reported on a pull request (README.md, "Continuous integration").
+    name: Image
+    runs-on: ubuntu-latest
+    # A cold build, every time: pulling the Go image, compiling the parser's
+    # C, linking the server, then the smoke test's Postgres and nine checks,
+    # about four minutes in all. The limit leaves a wide margin and still
+    # stops a hung build.
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        # The Dockerfile as Cloud Build builds it, with the commit's short
+        # SHA stamped in (on a pull request, GitHub's merge commit's). It is
+        # never pushed and uses no registry cache, so this job needs no
+        # credential. Every image the build pulls is pinned by digest in the
+        # Dockerfile.
+        run: docker build --build-arg GIT_SHA="${GITHUB_SHA::7}" --tag gray:ci .
+
+      - name: Smoke test
+        # scripts/smoke-image.sh: the image's configuration, then migrate and
+        # serve, read-only and as user 1001, against a Postgres 18 container
+        # pinned by digest, and the parser's stack check refusing a 1 MB
+        # stack.
+        run: scripts/smoke-image.sh gray:ci
 
   secrets:
     # Keep this name stable: branch rules match required checks by name.

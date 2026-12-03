@@ -169,6 +169,31 @@ func TestServeRefusesAnUnreachableDatabase(t *testing.T) {
 	assert.NotContains(t, err.Error(), password)
 }
 
+// The starting line names the build, which a test binary leaves at "dev".
+// It is logged before the server connects, so an unreachable database still
+// shows it.
+func TestStartingLineNamesTheBuild(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close()) // nothing listens there now
+	vars, _ := serveEnv(t, fmt.Sprintf("postgres://gray_app@%s/gray?sslmode=disable&connect_timeout=2", addr))
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	var out bytes.Buffer
+	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
+	var starting map[string]any
+	for _, line := range jsonLines(t, out.String()) {
+		if line["msg"] == "starting" {
+			starting = line
+		}
+	}
+	require.NotNil(t, starting, out.String())
+	assert.Equal(t, "dev", starting["build"])
+	assert.Contains(t, out.String(), "cannot reach the database")
+}
+
 // The real stack check passes here, as it must wherever the tests run.
 func TestTheStackCheckPassesHere(t *testing.T) {
 	tdb := testdb.Fresh(t)
