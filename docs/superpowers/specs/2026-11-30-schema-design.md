@@ -134,8 +134,12 @@ Neon the owner may not be permitted to, so nothing may depend on it.
 ### 5.3 Row-level security
 
 - Every table in `gray` has `ENABLE` and `FORCE ROW LEVEL SECURITY`.
-- The server opens each request in a transaction whose first statement is
-  `SELECT set_config('app.current_user_id', $1, true)`.
+- The server opens each request in a transaction whose first statement
+  sets `app.current_user_id` for the transaction,
+  `set_config('app.current_user_id', $1, true)`. *(Since the server
+  project, the same statement also resets the role, sets the timeouts and,
+  since migration 0011, turns JIT and sequential scans off; server design,
+  section 5.2.)*
 - A helper `gray.current_user_id()` returns that setting as a `uuid`, or
   `NULL` when it is missing or empty. Every policy compares against it, so an
   unset user matches no rows (fail closed).
@@ -150,9 +154,18 @@ Neon the owner may not be permitted to, so nothing may depend on it.
   server's queries filter deleted rows instead (section 7).
 - `SECURITY DEFINER` functions are limited to a short named allowlist, each
   with a pinned `search_path`; the safety check (section 8) fails on any
-  function outside it. The initial list *(my call)*:
-  - `gray.is_project_member(project_id)`: a policy on `project_members`
-    that queries `project_members` recurses, so membership is tested here.
+  function outside it. The list *(my call)*:
+  - `gray.member_project_ids()` *(migration 0011; it replaced the first
+    list's `gray.is_project_member(project_id)`, which every policy called
+    once for each row read)*: the current user's live memberships as a
+    `uuid[]`, and `'{}'`, never `NULL`, when there is no current user, a
+    malformed one or no live membership. Every policy that tests membership
+    compares `X = ANY ((SELECT gray.member_project_ids())::uuid[])`, which
+    Postgres evaluates once a statement, as an InitPlan, and can use as an
+    index condition on `project_id`. A policy on `project_members` that
+    queried `project_members` would recurse, so membership is read here;
+    and `gray_filter`, which reaches it through the views' policies, holds
+    nothing in `gray`.
   - `gray.ensure_user(idp_user_id, display_name, timezone)`: first sign-in,
     where no user row exists yet. Creates the user, the personal project and
     its membership atomically and returns the user ID.
@@ -167,7 +180,8 @@ Neon the owner may not be permitted to, so nothing may depend on it.
   checks this and fails otherwise.
 - Migrations revoke `EXECUTE` from `PUBLIC` on every function in `gray` and
   grant it per role: `gray_filter` gets only `current_user_id` and
-  `is_project_member`; `gray_app` gets all of them.
+  `member_project_ids` (`is_project_member` before migration 0011);
+  `gray_app` gets all of them.
 
 ### 5.4 Views (a correction to the conversation)
 
@@ -331,6 +345,17 @@ at `READ COMMITTED` only. It runs as the writer, not `SECURITY
 DEFINER`, and, like every trigger function, holds no `EXECUTE` grant:
 Postgres does not check that privilege when a trigger fires.
 
+*Changed in migration 0011:* the live unique index on `task_labels` is
+`task_labels_task_id_project_id_label_id_live_key`, on `(task_id,
+project_id, label_id) WHERE deleted_at IS NULL`, in place of 0006's, which
+led with `project_id`; its columns, and so its uniqueness, are the same, so
+a task's links are one index descent however many projects the caller has.
+0003's `(task_id, project_id)` index stays for the foreign key's `ON UPDATE
+CASCADE`, which must reach deleted links too. Every index on
+`task_labels` but the primary key now leads with `task_id`, so links are
+found by task: deleting a label names its links by `task_id = ANY` of its
+project's tasks.
+
 ## 7. The public `tasks` view
 
 `api.tasks`, one row per live, non-expired task the current user can see:
@@ -365,6 +390,19 @@ tables under an invoker view as the current user even when it is reached
 through another role's view, so `gray_filter` was refused.) RLS still binds,
 because `gray_views` cannot bypass it and the policies read the caller's
 `app.current_user_id`.
+
+*Changed in migration 0011:* `api.tasks` reads `gray.tasks_computed`
+through a sub-query aliased `fence` that ends in `OFFSET 0` and names its
+15 columns, so that Postgres never pushes a filter's condition into it: a
+filter's expressions run only on rows the policies have passed, whatever
+the plan, and each column a filter names is computed once a row. Its
+columns, their names, types and order are unchanged, and `WHERE NOT
+is_expired` stays outside the fence. `gray.tasks_computed`'s `labels` and
+`label_ids` look each live link's label up by its id in a `LATERAL`
+sub-query ending in `OFFSET 0`, which cannot become a join, so no plan
+reads every user's labels along an index to build them; their values and
+order are unchanged. Both views stay `security_barrier` and owned by
+`gray_views`.
 
 The four booleans are never NULL, and an undated task is neither overdue nor
 expired; an undated `bump_today` task stays undated.
@@ -470,8 +508,8 @@ These do not block this project. Each needs a decision in the project named.
   project.
 
 - **Policy cost grows with the number of projects (server project, before
-  real load).** Every policy calls `gray.is_project_member` once per row,
-  and Postgres can neither inline nor index it. Measured with 2,002 projects
+  real load).** Every policy called `gray.is_project_member` once per row,
+  and Postgres could neither inline nor index it. Measured with 2,002 projects
   and 200,000 tasks, one user's read of `gray.tasks_computed` took about
   10 ms, nearly all of it calling the function for every project. That is
   fine at the scale of a few friends. The fix is a policy-only migration,
@@ -480,6 +518,11 @@ These do not block this project. Each needs a decision in the project named.
   make that change before the app is shared: a plan can evaluate cheap
   parts of a user's filter over other users' rows before the policy, so a
   filter's time grows with the whole table (server design, section 9.2).
+  *Resolved in migration 0011:* the policies compare with
+  `gray.member_project_ids()`'s array, once a statement and as an index
+  condition; every request transaction runs with sequential scans off; and
+  `api.tasks` is fenced (5.3, 7; the membership design,
+  `2026-12-03-membership-performance-design.md`).
 - **Inserts are not restricted by column (server project's first
   migration).** `gray_app` may set any column on insert, so a server bug
   could forge `created_by`, `created_at` or a chosen `id`. The server design
@@ -492,7 +535,8 @@ These do not block this project. Each needs a decision in the project named.
   another user's task has a given label; adding `project_id` to it closes
   that. A client-chosen `tasks.id` can collide with an existing one; the
   column-level `INSERT` grants close that. *Resolved in migration 0006,*
-  with both.
+  with both. (Migration 0011 reorders the index's columns, led by
+  `task_id`, and keeps `project_id` in it for this reason; 6.6.)
 - **A due time without a due date is accepted** and is never overdue.
   `due_time` is a permanent public column, so the server project should add
   `CHECK (due_time IS NULL OR due_date IS NOT NULL)`. *Resolved in
@@ -536,3 +580,13 @@ the first migration is one file or several.
   which comparing text takes time no length bounds, or a nondeterministic
   column collation. Databases are created with the builtin provider's
   `C.UTF-8`.
+- **2026-12-03, membership as an array (5.3, 6.6, 7, 12).** Migration 0011
+  replaces `gray.is_project_member` with `gray.member_project_ids()` in all
+  17 policies that tested membership and drops it, so the definers are
+  still three; leads the live label index with `task_id`; fences
+  `api.tasks` behind `OFFSET 0`; and has `gray.tasks_computed` look a
+  task's labels up one link at a time, by key. It locks its seven tables
+  first, all at once or none, never queueing for them. Why: the policies'
+  cost per row made plans follow the whole database, read other users'
+  rows, and gave filters a timing side channel (the membership design,
+  section 1).

@@ -1,9 +1,12 @@
 # Gray Tasks: Membership and List Performance — Design
 
 **Date:** 2026-12-03
-**Status:** draft, revised the same day after an independent check (section
-11). Three decisions await the owner (D2, D6 and D10 in section 3). Calls
-marked *(writer's call)* were made while writing this.
+**Status:** built on branch `perf`, for the recommended answers to D2 and
+D6, which the owner approved on 2026-12-03 after D6's measurement (section
+12). D10 is the owner's, by hand, at rollout (section 8). The draft was
+revised the same day after an independent check (section 11); changes made
+while building are in section 13. Calls marked *(writer's call)* were made
+while writing this.
 
 **Sources.** Three, marked where it matters:
 
@@ -76,8 +79,8 @@ ran the tests and confirmed 1 and 2.
    the `SECURITY DEFINER` functions, the list of functions `gray_filter` may
    execute, and the text of `firstStatement`, which CLAUDE.md quotes and
    `TestFirstStatement` pins. The first two are D2; the third is D6 and D9.
-   They need the owner's approval, and each is a documentation change in
-   the same pull request (section 8).
+   They needed the owner's approval, given on 2026-12-03, and each is a
+   documentation change in the same pull request (section 8).
 
 ### By the check (details and evidence in section 11)
 
@@ -191,7 +194,10 @@ ran the tests and confirmed 1 and 2.
     it now compares the fenced sub-query's column list with the 15 named.
 
 Not ours: `TestEnvironmentConfig` (`api/internal/deploytest`, "each
-environment has its own CLI client") fails on the unmodified branch too.
+environment has its own CLI client") failed on the unmodified branch too,
+without `kustomize`. *Since fixed on `main`* (#23, `14dfdd1`), on which
+this branch was rebased before its final verification; it passes there
+with `kustomize` 5.8.2 and skips without it (section 13).
 
 ## 1. What and why
 
@@ -329,11 +335,11 @@ Three more facts frame the rest:
 | # | Decision | Status | Choice | Why |
 |---|---|---|---|---|
 | D1 | How policies test membership | Proposed (the report's candidate 1; the owner agreed in principle to a new privileged function) | `project_id = ANY ((SELECT gray.member_project_ids())::uuid[])` in all 17 policies | The scalar sub-select runs once per statement (an InitPlan). `= ANY` on the indexed `project_id` is an indexable comparison, so it can be the index condition of `tasks (project_id, id)`; the function call it replaces could never be. D6 makes the planner use it |
-| D2 | Replace `gray.is_project_member` with `gray.member_project_ids`, or add a fourth definer | **Awaiting the owner** | **Recommend: replace.** Drop `is_project_member` in the same migration | Nothing calls it once the policies change, and `DROP FUNCTION` fails if anything still does. The allowlist stays at three. The new function answers one question about the caller, where the old one answered "is the caller a member of p?" for any p |
+| D2 | Replace `gray.is_project_member` with `gray.member_project_ids`, or add a fourth definer | **Approved by the owner, 2026-12-03** | **Recommend: replace.** Drop `is_project_member` in the same migration | Nothing calls it once the policies change, and `DROP FUNCTION` fails if anything still does. The allowlist stays at three. The new function answers one question about the caller, where the old one answered "is the caller a member of p?" for any p |
 | D3 | Index for a task's label links | Proposed (candidate 6) | The live unique index on `task_labels` becomes `(task_id, project_id, label_id) WHERE deleted_at IS NULL` | Same columns, so the same uniqueness. A task's links are one index descent however many projects the caller has: 373 → 21–24 ms for the 200-project labels filter |
 | D4 | Rename that index and its entry in `ops/errors.go` | *(writer's call)* | Rename it `task_labels_task_id_project_id_label_id_live_key`, and change `uniqueFields` in `api/internal/ops/errors.go` and its test | An index whose name lists its columns in the wrong order invites someone to "fix" it back. `TestMappedConstraintsExist` fails if the map and the schema disagree. Cost: for the seconds between the migration and the new pods, an old pod reports this one race as `DATABASE_ERROR` instead of a field error |
 | D5 | Fence in `api.tasks` | Proposed (candidate 3) | `api.tasks` reads `gray.tasks_computed` behind `OFFSET 0`; same columns | Postgres never pushes a condition into a sub-query with `OFFSET`, so a filter's expressions see only rows that passed the policies, whatever the plan. Cost: a floor of about 1 ms per 1,000 of the caller's tasks un-analyzed, paid by every filter, selective ones included (section 1). The owner should see this trade |
-| D6 | Turn off sequential scans: in every request transaction, only in the filter's savepoint, or nowhere | **Awaiting the owner** | **Recommend: every request transaction.** `firstStatement` gains `set_config('enable_seqscan', 'off', true)`, and the filter's savepoint keeps its own `SET LOCAL enable_seqscan = off` | Widened after the check. In the savepoint alone, the filter read only the caller's rows, but the list's window (W1), its page (W6) and roll-forward (W3) still scanned the whole table in shapes with few distinct projects. With the setting in every transaction, the check found every list reading only the caller's rows, and in my reproduction roll-forward read 1 row instead of 53,001 and the list 3 instead of 53,003. The setting lasts for the transaction only. It was not measured on the write paths: the builder must measure them, with roll-forward, before this is accepted (section 5.4). If the owner declines, D8 must fall back to the probes, roll-forward needs its own setting, and the filter keeps the savepoint's |
+| D6 | Turn off sequential scans: in every request transaction, only in the filter's savepoint, or nowhere | **Approved by the owner, 2026-12-03**, after section 12's measurement | **Recommend: every request transaction.** `firstStatement` gains `set_config('enable_seqscan', 'off', true)`, and the filter's savepoint keeps its own `SET LOCAL enable_seqscan = off` | Widened after the check. In the savepoint alone, the filter read only the caller's rows, but the list's window (W1), its page (W6) and roll-forward (W3) still scanned the whole table in shapes with few distinct projects. With the setting in every transaction, the check found every list reading only the caller's rows, and in my reproduction roll-forward read 1 row instead of 53,001 and the list 3 instead of 53,003. The setting lasts for the transaction only. It was not measured on the write paths: the builder must measure them, with roll-forward, before this is accepted (section 5.4). If the owner declines, D8 must fall back to the probes, roll-forward needs its own setting, and the filter keeps the savepoint's |
 | D7 | The list picks its page before it builds labels | Proposed (candidate 5, part 1) | Choose the page from the ids and sort keys only, then read the page's rows by id | Labels and label ids are built for the page, not for every match |
 | D8 | Short ids by one window pass for every list, or only for large pages | *(writer's call)* | **Every list**, with D6. `GetTask` and `ResolveTask` keep the probes | At a page of 200 the window was at least as fast as the probes in every measured shape: with 200 projects, both on candidate 1 alone, 140 / 74 ms against 741 / 372. A page of 1 at 5,000 tasks took 36.6 / 16.7 ms in all, against 136.9 s / 671 ms today (the check). How much of that is the window was not separated; section 10 gives the condition that would bring back the probes for small pages. Without D6 the window breaks the short-id rule (W1), so D8 depends on D6 |
 | D9 | JIT off for every request transaction, or only for filters | *(writer's call)* | **Every transaction**: `firstStatement` gains `set_config('jit', 'off', true)`. The filter keeps its own `SET LOCAL jit = off` | JIT helped in no measured cell beyond run-to-run noise of a few ms. Some analyzed lists of 1,000 got faster without it (73 → 43 ms; 130 → 95 ms). Under candidates 1 and 2, analyzed plans past `jit_above_cost` spent 33–72 ms of 85–245 ms compiling, and the statement timeout does not interrupt the compiler. If Neon has no JIT, the setting does nothing. The check confirmed a transaction-local `jit` is safe behind the pooler |
@@ -988,7 +994,7 @@ safety check, which refuses a definer not on the allowlist.
 | `kinds_test.go` (`internal/filter`) | Its exact plan-node counts follow the new weights; the case built to land on `maxPlanNodes+1` is rebuilt (section 5.5) |
 | `TestErrorTranslation` (`internal/ops/errors_internal_test.go`) | The new index name |
 | Unchanged, and must pass | `TestViewOptions`, `TestShortIDsReadOnlyTheCallersTasks`, `TestShortIDsAndReferencesMatchTheDefinition`, `TestMappedConstraintsExist`, `TestCheckPassesOnMigratedDatabase`, the collation tests, `TestFilterNeverCompilesWithJIT` |
-| Failing before this change | `TestEnvironmentConfig` (`internal/deploytest`) fails on the unmodified branch; not this change's to fix |
+| Failing before this change | `TestEnvironmentConfig` (`internal/deploytest`) failed on the unmodified branch; not this change's to fix, and fixed on `main` since (#23) |
 
 ### 7.4 Benchmarks, by hand
 
@@ -1287,7 +1293,7 @@ the sections named:
 
 ### 12.1 D6 on the writes, sign-in, roll-forward and the safety check (section 5.4)
 
-Measured with `TestMeasureSequentialScansOff` (`api/internal/ops/measure_seqscan_test.go`, build tag `measure`) at commit `143d3d0`, migration 0011 without its fence and `firstStatement` as on `main`: postgres:18-alpine limited to one CPU, `GOMAXPROCS=1`, each operation 15 times with each setting, alternating, the setting given as a session parameter. Median milliseconds through `ops`, or through the statements `internal/auth` and the safety check send.
+Measured with `TestMeasureSequentialScansOff` (`api/internal/ops/measure_seqscan_test.go`, build tag `measure`) at commit `f3b5df6` (`143d3d0` before the branch was rebased, section 13), migration 0011 without its fence and `firstStatement` as on `main`: postgres:18-alpine limited to one CPU, `GOMAXPROCS=1`, each operation 15 times with each setting, alternating, the setting given as a session parameter. Median milliseconds through `ops`, or through the statements `internal/auth` and the safety check send.
 
 The host was a Mac (Apple silicon) running Docker in OrbStack, client and
 database on the same machine. Beyond the plan's columns, the tables give
@@ -1493,7 +1499,7 @@ of tasks, nobody else.
 
 **How.** `TestMeasureDominantCaller`
 (`api/internal/ops/measure_dominant_test.go`, build tag `measure`), at
-commit `7634094`: migration 0011 steps 0 to 5, `firstStatement` as on
+commit `780fb04` (`7634094` before the rebase): migration 0011 steps 0 to 5, `firstStatement` as on
 `main`, Tasks 3 to 5 not built.
 
 - *The shape.* One user owns 95% of `gray.tasks`: 2,000, 20,000 or 60,000
@@ -1755,7 +1761,7 @@ are measured options only.
 ### 12.3 D8: a page of 1 (section 10)
 
 **How.** `TestMeasureListShortIDs` (`api/internal/store/measure_list_test.go`,
-build tag `measure`), on `1d086d0` with Task 5's list: `listTasksSQL` as
+build tag `measure`), on `394a1c6` (`1d086d0` before the rebase) with Task 5's list: `listTasksSQL` as
 Task 5 commits it (appendix B's statement, its page chosen by `listPage`)
 against `listTasksProbesSQL`, the same page with `shortID`'s probes in
 place of the window. A page of 1, default order, every live id given, for
@@ -1804,6 +1810,102 @@ off or on, beside 14,000 or 29,000 tasks, analyzed or not. So the shape
 that shows W1 at this size is the one-project caller;
 `TestListReadsOnlyTheCallersTasks` is built on it, with a control that
 asserts the scan without the setting.
+
+## 13. Changes during the build
+
+- **The owner's decisions.** D2 and D6 were approved on 2026-12-03, D6
+  after section 12.1's and 12.2's measurements; D10 remains the owner's,
+  by hand, at rollout.
+- **The fence's alias.** The fenced sub-query is aliased `fence`, not `c`,
+  so that plans and tests name it (`"Alias": "fence"` in `EXPLAIN (FORMAT
+  JSON)`).
+- **0011 in stages.** Steps 0 to 5 came first (step 0 rewritten after the
+  review of Task 1), step 6 with the column weights, and step 7 in the fix
+  round, all on the branch before anything was pushed; the file is
+  appendix A with the alias above and step 7 in full.
+- **First-reference weights** (Task 4), **and the model that charges them
+  once** (the fix round after Task 6). Task 4 set each weight to its first
+  reference in an empty database and charged it to every reference and
+  copy, which refused six shapes `main` accepts. The fix round charges
+  each distinct column once a filter and every reference and copy
+  `plainColumnWeight`, counts what Postgres adds that the parse tree lacks,
+  and measures the weights in seeded databases in both statistics states,
+  plus a quarter (problems 16 to 18; D12; 5.5). The densest filter of the
+  old model counts 1,423; none `main` accepts is refused.
+- **Labels and label links read by key** (the fix round, problems 19 and
+  20). Migration 0011 gained step 7, which replaces `gray.tasks_computed`
+  to look each link's label up by key; `removeTaskLabelsSQL` and
+  `unlinkLabelSQL` changed with it; `TestEveryStatementReadsOnlyTheCallersRows`
+  holds every statement of 27 kinds of request to scans bounded by their
+  index's leading column, and the small shape of
+  `TestRequestsReadOnlyTheCallersRows` has the other user's labels, links,
+  comments and events again.
+- **A third shape, and more tables counted.** Beside 7.2(a)'s few and many
+  projects, `TestRequestsReadOnlyTheCallersRows` builds a small table (two
+  users with little, as in a new database), where every request scanned
+  `gray.tasks` without the setting, a get and a resolve too. It counts the
+  rows read of `gray.projects`, `gray.comments` and `gray.task_events` as
+  well as 7.2(a)'s three, applies the leading-column check to every
+  request's plan, and runs each filter a second time with the
+  transaction's setting turned back on, so that the savepoint's setting
+  alone holds it.
+- **The controls, per shape.** In the few-projects shape (a two-project
+  caller) the control asserts that roll-forward's read and every filter
+  scan without the setting; the list does not scan there, with the setting
+  or without. Its scan (W1) needs a one-project caller, so the list's
+  control is `TestListReadsOnlyTheCallersTasks`'s, built on that shape
+  (12.3). In the small table every request scans without it.
+- **Rows read in counter units.** The counters count a row read through an
+  index twice, so 7.2(a)'s bound is 12 times the caller's rows of a table
+  in counter units (6 reads a row), and `gray.labels`' bound is per task
+  the labels are built for.
+- **One database per shape and state, shared.** 7.2(a), (b), (c) and the
+  control are subtests of `TestRequestsReadOnlyTheCallersRows` ("reads
+  only the caller's rows", "the fence holds under a scan", "the policy
+  function runs once a statement", "the control scans"), which builds each
+  shape once per statistics state; all four only read.
+- **`track_functions` left out of 7.2(c).** `testdb` does not expose the
+  superuser that could set it; the InitPlan assertions stand alone.
+- **Step 0 never queues, and a lock failure is not left dirty** (the
+  review of Task 1). Step 0 is a `DO` block retrying `LOCK ... NOWAIT`
+  every 50 ms for up to 30 seconds, not one queued `LOCK` with a lock
+  timeout, which deadlocked with an ordinary request and, failing, left
+  version 11 dirty, so that no retry could run. `migrate.Up` records the
+  previous version again, not dirty, after a migration fails with 55P03
+  or 40P01, and every migration file must be one transaction (5.1, step
+  0).
+- **D6 measured twice.** Beside section 5.4's writes (12.1), D6 was
+  measured for a caller who owns most of `gray.tasks` (12.2), the shape
+  the setting could hurt: about 2 ms a list or get at 60,000 tasks on one
+  CPU, while today's lists got faster. The partial index of roll-forward's
+  candidates measured there is an option, not built.
+- **D8: no fallback.** A page of 1 at 10,000 tasks in 20 projects cost the
+  window 3.3 to 4.0 ms beyond the probes (12.3), within the 20 ms section
+  10 allowed, so every list finds its short ids by the window, and
+  `GetTask` and `ResolveTask` keep the probes. `listTasksProbesSQL` exists
+  only in the measurement.
+- **Plan tests through `db.WithUser`.** Every test that checks a plan or
+  the rows read runs its statements through `internal/db`'s `WithUser`, so
+  under the first statement's settings, except `planReader`, which reads
+  plans from a connection's notices and says why that changes no plan.
+- **Rebased before the final verification** onto `main` at `14dfdd1`, which
+  brought the command-line client (#22) and two test fixes (#23), among
+  them `TestEnvironmentConfig`'s, so that no test is known to fail. The
+  commits named in section 12 are given as rebased, with their earlier
+  ids beside them.
+- **Tests the design did not list:** `TestPoliciesTestMembershipByArray`,
+  `TestMembershipMigrationLocksItsTablesFirst`,
+  `TestMembershipMigrationWaitsOutARequest`,
+  `TestMembershipMigrationAndARequestBothComplete`,
+  `TestMembershipMigrationGivesUpAndIsRetried`,
+  `TestUpUndoesOnlyALockFailure`, `TestMigrationsAreOneTransaction`,
+  `TestMemberProjectIDs`, `TestAPITasksIsFenced`,
+  `TestSetUpFilterTurnsSequentialScansOff`,
+  `TestTransactionsTurnOffJITAndSequentialScans`,
+  `TestListReadsOnlyTheCallersTasks`,
+  `TestEveryStatementReadsOnlyTheCallersRows`, `testdb`'s `Unanalyzed`,
+  `RequireNoStatistics`, `Analyze`, `LimitCPU` and `AtVersion`, and
+  `migrate.UpTo`.
 
 ## Appendix A. Migration 0011
 

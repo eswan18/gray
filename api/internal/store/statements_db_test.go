@@ -24,7 +24,7 @@ import (
 // gray only through an index whose leading column it bounds by equality,
 // in many small databases, where a table is a few pages and Postgres would
 // sooner read a whole one than descend an index into it (membership
-// design; the fix round's part B).
+// design, problems 19 and 20).
 
 // smallDatabases is how many fresh small databases, in each statistics
 // state, TestEveryStatementReadsOnlyTheCallersRows builds. A plan that

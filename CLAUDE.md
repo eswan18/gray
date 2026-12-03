@@ -44,6 +44,30 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   anything under `k8s/` or either Cloud Build file, run them with it set.
   After changing the `Dockerfile` or the server's start-up, run
   `make smoke-image` from the root.
+- Before a pull request that adds or changes a database test, run the whole
+  suite once under a CPU limit, since CI is slower than a laptop and
+  timing-sensitive tests have failed there: every Postgres container the run
+  starts held to half a CPU (`docker update --cpus 0.5` on each, as `docker
+  events` reports it starting; only your run's, if the daemon is shared),
+  and `GOMAXPROCS=1 GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout
+  30m ./...`. A test that fails only there is timing-sensitive: make it
+  assert counts or plan shapes instead of time, or widen a deadline that
+  only bounds a hang; never skip it. CI runs each package under `go test`'s
+  default 10-minute timeout, and the `Go` job, which runs the suite twice
+  and fuzzes, has 30 minutes in all.
+- Some database tests are slow by design:
+  `TestMembershipMigrationGivesUpAndIsRetried` waits out migration 0011's
+  30 seconds of lock attempts, and `internal/store`'s plan tests build and
+  seed a database per shape and statistics state
+  (`TestEveryStatementReadsOnlyTheCallersRows` 80 of them;
+  `TestRequestsReadOnlyTheCallersRows` and `TestColumnsMatchTheView`
+  several each). Keep a new shape's tables small (see "Tests").
+- Measurements made by hand, never in CI, are test files tagged
+  `//go:build measure` (`internal/ops/measure_*_test.go`,
+  `internal/store/measure_*_test.go`); each file's comment gives its
+  command, and the design that asked for it records the results. No other
+  build compiles them, so run `go vet -tags measure ./...` after changing
+  anything they call.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
   superuser to create. The tests use a superuser only to create the test owner
   role and the test databases. Migrations and seeding run as the test owner,
@@ -62,6 +86,18 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   outside it. There are no down migrations. To change the schema, add a new
   migration; never edit one that may have been applied somewhere, because a
   database records only the version it reached and would silently differ.
+- A migration file holds no transaction control: no `BEGIN`, `COMMIT`,
+  `ROLLBACK`, `SAVEPOINT` or other statement that starts or ends a
+  transaction, and function bodies dollar-quoted, not `BEGIN ATOMIC`.
+  golang-migrate sends each file as one string, which Postgres runs as one
+  transaction, so a file that fails leaves nothing of itself behind
+  (`TestMigrationsAreOneTransaction`). `migrate.Up` relies on it: when a
+  migration fails while running with SQLSTATE 55P03 (a lock timeout or
+  `NOWAIT`) or 40P01 (a deadlock), it records the previous version again,
+  not dirty, and still fails, so that the next run, such as the migrate
+  Job's retry, starts the migration over (`TestUpUndoesOnlyALockFailure`).
+  Any other failure stays recorded as dirty, for a person to repair
+  (`README.md`, "When a migration fails").
 - There are three roles: `gray_app` (the server), `gray_views` (owns the
   views) and `gray_filter` (runs users' filters). Each is `NOSUPERUSER
   NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT` and owns no table.
@@ -135,9 +171,18 @@ command-line client, also `make cli-check` and `make cli-test`, which the
 - Short ids and task references read `gray.tasks` one of the caller's
   projects at a time, through the index on `(project_id, id)` (migration
   0009), so their cost depends on the caller's own tasks, never on other
-  users'. Keep the row comparisons with the project that only that index
-  can serve (`internal/store/tasks.go`): written as a bound on `id`
-  alone, Postgres may walk the primary key through other users' tasks.
+  users'. A get and a resolve find a task's neighbours by probes whose row
+  comparisons with the project only that index can serve
+  (`internal/store/tasks.go`, `shortID`): written as a bound on `id` alone,
+  Postgres may walk the primary key through other users' tasks. A list
+  finds its page's short ids by one window over the caller's tasks, read
+  project by project by equality on `project_id` (`listTasksSQL`); that
+  read has no bound on the id, and goes through the index only because
+  every transaction turns sequential scans off (`firstStatement`). Without
+  the setting it scanned every user's tasks for a caller with one project
+  beside another user's many tasks; `TestListReadsOnlyTheCallersTasks` and
+  `TestRequestsReadOnlyTheCallersRows` pin it, one database per shape, each
+  with a control that scans without the setting.
 - Saved filters live in `gray.filters` and belong to one user, not to a
   project, so its policies compare `user_id` with `gray.current_user_id()`
   where the other tables test project membership.
@@ -154,7 +199,8 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   set by the first statement of each request's transaction, `SELECT
   set_config('app.current_user_id', $1, true), set_config('role', 'none',
   true), set_config('statement_timeout', '9s', true),
-  set_config('lock_timeout', '5s', true)` (`internal/db`'s
+  set_config('lock_timeout', '5s', true), set_config('jit', 'off', true),
+  set_config('enable_seqscan', 'off', true)` (`internal/db`'s
   `firstStatement`, which `TestFirstStatement` pins), and read only through
   `gray.current_user_id()`. That function returns `NULL` when the setting is
   missing or not a uuid, so every policy fails closed. Never set it, or any
@@ -167,16 +213,23 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   suspends a compute after 5 minutes of inactivity and may count an open
   idle connection as activity, so never raise the idle time to 5 minutes or
   more, set a minimum, or add anything that uses a connection at idle.
-- The `SECURITY DEFINER` functions are exactly `gray.is_project_member`,
+- The `SECURITY DEFINER` functions are exactly `gray.member_project_ids`,
   `gray.ensure_user` and `gray.create_project`, each with
   `SET search_path = gray, pg_temp`. They work only because their owner, the
   migrating role, bypasses row-level security, which is why
   `gray-server migrate` refuses to run as a role that does not.
+  `gray.member_project_ids()` (migration 0011, which dropped
+  `gray.is_project_member`) is the current user's live memberships as a
+  `uuid[]`, and `'{}'`, never `NULL`, when there is no current user, a
+  malformed one or no live membership, so every policy that compares with
+  it fails closed (`TestMemberProjectIDs`, `TestFilterRoleFailsClosed`).
 - `PUBLIC` may execute no function in `gray`; each role gets `EXECUTE` on
   what it needs. `gray_filter` may execute only `gray.current_user_id` and
-  `gray.is_project_member`, which the views and the policies call.
-  `gray_views` may execute none: a function in a view or a policy runs as
-  the caller, not as the view's owner, so it never calls them.
+  `gray.member_project_ids`, which the views and the policies call; holding
+  no `USAGE` on `gray`, it cannot call them by name
+  (`filterRoleCannotTouchTables`), and the filter's allowlist refuses them
+  too. `gray_views` may execute none: a function in a view or a policy
+  runs as the caller, not as the view's owner, so it never calls them.
 - `gray_app` is a member of `gray_filter`, so the server can `SET LOCAL ROLE
   gray_filter` to run a filter, and of no other role. `gray_views` and
   `gray_filter` are members of no role.
@@ -239,8 +292,10 @@ command-line client, also `make cli-check` and `make cli-test`, which the
 - A task returned to a caller is read through `gray.tasks_computed`, never
   `gray.tasks`, so readiness, expiry and bumping are computed in one place.
   `store` reads `gray.tasks` only for what the view cannot give: a write's
-  locking read and its checks, roll-forward's candidates, and the short ids
-  and task references, which must include deleted tasks.
+  locking read and its checks, roll-forward's candidates, and, since they
+  must include deleted tasks, the short ids, task references, and the
+  tasks of a deleted label's project, through which its links are found
+  (`unlinkLabelSQL`).
 - Errors are wrapped with context and never discarded. No panics outside
   `main`. `context.Context` is the first parameter of anything that does
   I/O.
@@ -306,6 +361,25 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   statement timeout; at most 50,000 matching ids; one filter at a time per
   user and four per process, waiting at most 2 seconds before `BUSY`, on
   top of the request's own slot.
+- The filter's plan-size bound (`maxPlanNodes`, 40,000, on what Postgres
+  plans and starts before the first row) counts each column the filter
+  names at its weight once (`columnWeights` in
+  `internal/filter/allowlist.go`: the expression the fence in `api.tasks`
+  computes for it once a row), and every reference and copy at
+  `plainColumnWeight` (3), besides what Postgres adds that the parse tree
+  lacks: a simple `CASE`'s comparisons, a missing `ELSE`, a date keyword's
+  cast, and a gating `Result` (`planAroundAFilter`, 32). A weight is the
+  most the column's first reference added to the plan in
+  `TestColumnsMatchTheView`'s databases (an empty one and three seeded
+  shapes, each with statistics and without), plus a quarter; the same test
+  holds that a second reference or a copy adds at most 2 nodes, which rests
+  on the fence, and that the model never counts fewer nodes than Postgres
+  plans. Within `maxExpandedNodes` no filter counts more than 8,273, so the
+  plan budget refuses nothing while the fence stands; `FuzzParse` holds
+  every count to 4 times the evaluated size plus 273, and
+  `TestPlanNodesAreBoundedByTheEvaluatedSize` the weights' sum. Never raise
+  a weight or `maxExpandedNodes`, or remove the fence, without re-deriving
+  that bound (the comment on `columnWeights`).
 - `api/internal/filter/pgparse` is the only package that may import the
   Postgres parser library, `github.com/pganalyze/pg_query_go/v6`; other
   packages use its `Node`, `Walk` and `Kind`, and a test in it fails if
@@ -339,6 +413,38 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   which the `collation:` rule requires, so text in a test database sorts by
   code point (`'B' < 'a'`), as in production. No test may expect a
   locale's order.
+- A test that checks a plan, or the rows a statement reads, runs its
+  statements through `internal/db`'s `WithUser` (a `db.Pool` opened on the
+  test database's `AppURL`), so that they run under the first statement's
+  settings, sequential scans and JIT off among them, as the server's do.
+  `testdb`'s `AsUser` sets only the current user; it is for seeding and for
+  tests of access. A test that cannot use `WithUser` says why in its
+  comment, as `planReader` (`internal/store/filterquery_db_test.go`) does:
+  it reads plans from a connection's notices, and relies on the filter's
+  savepoint turning both settings off again.
+- Plan tests assert counts and plan shapes (rows read, loops, node types,
+  where an expression sits), never time, so that a slow runner cannot
+  break them. Each shape gets its own database, since data that does not
+  tempt a scan can hide a shape that does, and each runs in both
+  statistics states: `testdb`'s `Unanalyzed` before seeding (it turns
+  autovacuum off, and fails if any table already has statistics) and
+  `Analyze` after. Keep every table of one under 30,000 rows, which
+  `ANALYZE` reads whole; above that it samples, and plans change between
+  runs. A test that relies on a setting or a fixture to forbid a plan
+  includes a control showing the plan without it, as
+  `TestRequestsReadOnlyTheCallersRows`' "the control scans" does; if the
+  control stops failing, the fixture no longer tests what it claims.
+- A new kind of request, or a new statement in one, goes in
+  `everyRequest` (`internal/store/statements_db_test.go`).
+  `TestEveryStatementReadsOnlyTheCallersRows` runs every kind in 40 small
+  databases in each statistics state, records every statement it sends,
+  replays them with `EXPLAIN (ANALYZE)`, and requires every scan of a table
+  of `gray` to be an index scan bounded by an equality on its index's
+  leading column. A new task read or filter shape also goes in
+  `shapeRequests` (`internal/store/requests_db_test.go`), which
+  `TestRequestsReadOnlyTheCallersRows` runs beside another user's 14,000
+  tasks in one project or over 200, and beside a few, bounding the rows it
+  reads.
 
 ### Deployment
 
@@ -592,7 +698,9 @@ change to its output, its storage or its requests as a security change.
 - **Tests use `db.App`, and `db.Owner` only to seed and assert.** `db.Owner`
   bypasses row-level security, so a test that reads or writes through it
   proves nothing about access. Run a request as a user with `db.AsUser`,
-  which sets `app.current_user_id` transaction-locally as the server will.
+  which sets `app.current_user_id` transaction-locally as the server will,
+  but none of the first statement's other settings: a test of a plan or of
+  rows read uses `internal/db`'s `WithUser` (see "Tests").
 - **A new `SECURITY DEFINER` function must be added to `allowedDefiners` in
   `api/internal/schemacheck/check.go` and to the list in section 5.3 of the
   schema design,** and must declare `SET search_path = gray, pg_temp`, or
@@ -604,10 +712,10 @@ change to its output, its storage or its requests as a security change.
   it. The migrating role's membership of `gray_views` is expected.
 - **A query outside `db.WithUser` or `db.WithNobody` is impossible by
   design; do not add a way.** Each is one transaction whose first statement
-  sets the current user, resets the role and sets the timeouts, and
-  `db.Pool` exposes nothing else that queries. `internal/db`'s tests
-  (`TestPoolExposesNoWayToQuery`, `TestNoOtherPackageReachesTheDatabase`)
-  fail if a way appears.
+  sets the current user, resets the role, sets the timeouts and turns JIT
+  and sequential scans off, and `db.Pool` exposes nothing else that
+  queries. `internal/db`'s tests (`TestPoolExposesNoWayToQuery`,
+  `TestNoOtherPackageReachesTheDatabase`) fail if a way appears.
 - **`42501` has two meanings.** A policy's `WITH CHECK` refusal is the
   caller's row not being found (404); a missing privilege or a function's
   own refusal is the server's bug (500). `db.AsViolation` tells them apart
@@ -626,11 +734,112 @@ change to its output, its storage or its requests as a security change.
   constant of bounded size, and have its factor measured as
   `allowlist.go`'s other entries were and its result's size added to
   `cost.go`. Teach the fuzzer's independent check about it too.
-- **Filters run with JIT off.** Postgres compiles a plan before it reads
-  the first row, and checks the statement timeout only once the compiler
-  returns; an accepted filter compiled for 10 to 18 seconds. Do not remove
-  `SET LOCAL jit = off` from the filter's statements, which
-  `TestFilterSequence` pins.
+- **JIT is off in every transaction, and again in every filter.** Postgres
+  compiles a plan before it reads the first row, and checks the statement
+  timeout only once the compiler returns; an accepted filter compiled for
+  10 to 18 seconds. `firstStatement` turns JIT off for every transaction,
+  and the filter turns it off again, first in its savepoint (`SET LOCAL
+  jit = off`), so that the filter's settings are whole in themselves and a
+  transaction that turned JIT back on, as `TestFilterNeverCompilesWithJIT`
+  does, still compiles no filter. Remove neither: `TestFirstStatement` and
+  `TestFilterSequence` pin them.
+- **Every transaction runs with sequential scans off, and the filter turns
+  them off again in its savepoint.** `firstStatement` sets
+  `enable_seqscan` off for the transaction, and the filter's savepoint
+  repeats it, second, after JIT (`SET LOCAL enable_seqscan = off`;
+  `TestFilterSequence`, `TestSetUpFilterTurnsSequentialScansOff`). Why:
+  with statistics, Postgres takes the policies' `= ANY` of the membership
+  array for most of a table that has few distinct projects, and so scanned
+  every user's tasks for the list's short-id window and its page, for
+  roll-forward's read and for filters, and in a small database for every
+  request; with the setting off it reaches `gray.tasks` through
+  `(project_id, id)`, with the array as the index condition, and reads
+  none of another user's rows. It only steers: a statement no index can
+  serve still scans, silently, and a schema change that removes the path a
+  statement relies on makes it stop helping without an error.
+  `TestTransactionsTurnOffJITAndSequentialScans` holds the setting to the
+  transaction; `TestRequestsReadOnlyTheCallersRows`, whose controls show
+  its shapes scanning without the setting, and
+  `TestEveryStatementReadsOnlyTheCallersRows` hold the statements they
+  run, and nothing holds a statement they do not (see "Tests"). The cost
+  falls on a caller who owns most of the table, whose full reads become a
+  bitmap scan of their own rows: about 2 ms a list or get at 60,000 tasks
+  on one CPU (membership design, 12.2).
+- **The fence in `api.tasks` keeps a filter's expressions off other users'
+  rows.** `api.tasks` reads `gray.tasks_computed` through a sub-query
+  aliased `fence` that ends in `OFFSET 0` (migration 0011), which Postgres
+  never pushes a condition into, so a filter's expressions run only on
+  rows the policies have passed, whatever the plan; `security_barrier` on
+  both views stays too. Never remove the `OFFSET 0`, and keep the
+  sub-query's 15 columns named, so that a column added to
+  `gray.tasks_computed` cannot reach `api.tasks` by accident. Its costs:
+  every filter reads all of the caller's tasks, selective ones too, and a
+  filter that names `labels` builds them for every one of those tasks. The
+  fence also computes each column a filter names once a row however often
+  the filter names it, and the plan-size model rests on that (Server,
+  above). It is Postgres's long-standing behaviour, not a documented
+  guarantee: `TestAPITasksIsFenced` checks the view's text,
+  `TestColumnsMatchTheView` the once-a-row, and
+  `TestRequestsReadOnlyTheCallersRows` where each filter's expressions sit
+  in the plan, under a forced scan too ("the fence holds under a scan").
+- **A policy tests membership as `X = ANY ((SELECT
+  gray.member_project_ids())::uuid[])`.** Both the scalar sub-select and
+  the cast are required. The sub-select makes Postgres call the function
+  once a statement, as an InitPlan; a bare call runs once a row, as
+  `gray.is_project_member` did before migration 0011, which made plans
+  follow the whole database. The cast makes `= ANY` compare with the
+  array; without it, `= ANY ((SELECT ...))` is a sub-query comparison and
+  fails with "operator does not exist: uuid = uuid[]".
+  `TestPoliciesTestMembershipByArray` checks every policy's form, and
+  `TestRequestsReadOnlyTheCallersRows` that the function runs once a
+  statement ("the policy function runs once a statement").
+- **A migration that changes policies on several tables locks them all
+  first, all at once or none, and never queues.** As 0011's step 0 does: a
+  `DO` block asks for every such table in one `LOCK TABLE ... IN ACCESS
+  EXCLUSIVE MODE NOWAIT` and, while a request holds one, again every 50
+  ms, giving up after 30 seconds with 55P03; a failed attempt's
+  subtransaction rolls back and releases what it took, and `SET LOCAL
+  statement_timeout` sits above the deadline so that the connection's own
+  cannot cut it short. A plain `LOCK`, or locks taken one `ALTER POLICY`
+  at a time, queue: they can deadlock with a request that holds one table
+  and waits for another, and every new request queues behind them. The
+  migrating role cannot lock a view `gray_views` owns, so a migration that
+  also replaces one keeps a small deadlock window with a request reading
+  it, until Postgres ends one of the two after a second. A migration that
+  fails on a lock is rolled back whole and recorded at the previous version
+  again (the migrations rule, above).
+  `TestMembershipMigrationLocksItsTablesFirst`,
+  `TestMembershipMigrationWaitsOutARequest`,
+  `TestMembershipMigrationAndARequestBothComplete` and
+  `TestMembershipMigrationGivesUpAndIsRetried` hold 0011 to it.
+- **A label is looked up by key, one link at a time.**
+  `gray.tasks_computed`'s `labels` and `label_ids`, and the store's
+  `removeTaskLabelsSQL`, find each live link's label by its id in a
+  `LATERAL` sub-query ending in `OFFSET 0`, which Postgres cannot flatten
+  into a join (migration 0011, step 7). Written as a join, Postgres planned
+  it, in small databases with statistics, as a merge join that read
+  `gray.labels` whole along `labels_pkey`, the policy only a filter: every
+  user's labels, whatever the sequential-scan setting, and in some
+  databases only, so in some test runs only. Never join one table of
+  `gray` to another where a walk of a whole index could serve the join;
+  look the row up by key in a sub-query that cannot be flattened.
+  `TestEveryStatementReadsOnlyTheCallersRows` catches such a walk, over 40
+  databases in each statistics state, because one database may not show
+  it.
+- **Find `task_labels` rows by task.** Since migration 0011 every index on
+  `task_labels` but the primary key leads with `task_id`: the live unique
+  index `task_labels_task_id_project_id_label_id_live_key`, on `(task_id,
+  project_id, label_id) WHERE deleted_at IS NULL`, and 0003's `(task_id,
+  project_id)`, which the foreign key's `ON UPDATE CASCADE` needs because
+  it must reach deleted links too. A statement that names links by
+  `label_id` or `project_id` alone reaches them only by skip scanning or
+  reading a whole index, every user's entries, with the policy's array a
+  condition on a later column. Deleting a label names its links by
+  `task_id = ANY` of its project's tasks (`unlinkLabelSQL`); an index led
+  by `label_id` was tried and dropped, since without statistics Postgres
+  tied it with the skip scan, and with `project_id` in it the label
+  sub-selects began skip scanning it.
+  `TestEveryStatementReadsOnlyTheCallersRows` catches it.
 - **Never wait for the filter limiter, or a request slot, while holding a
   database connection.** A task list takes its turn between two
   transactions, with no connection held, and a request takes its slot

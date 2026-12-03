@@ -326,10 +326,12 @@ func TestMembershipMigrationGivesUpAndIsRetried(t *testing.T) {
 	requireRecorded(t, db, migrate.LatestVersion(), false)
 }
 
-// beginRequest begins a gray_app transaction for user with the settings a
-// request's first statement gives it (internal/db, firstStatement): the
-// current user, a 9-second statement timeout and a 5-second lock timeout.
-// The test ends it; it is rolled back at cleanup otherwise.
+// beginRequest begins a gray_app transaction for user with the settings of
+// a request's first statement (internal/db, firstStatement) that decide
+// how it waits for a lock: the current user, a 9-second statement timeout
+// and a 5-second lock timeout. It leaves out JIT and sequential scans,
+// which change only plans, and these tests check locks, not plans. The
+// test ends it; it is rolled back at cleanup otherwise.
 func beginRequest(t *testing.T, db *testdb.DB, user uuid.UUID) pgx.Tx {
 	t.Helper()
 	ctx := context.Background()

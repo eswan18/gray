@@ -836,7 +836,9 @@ one transaction, which Postgres then rolled back whole, so the command
 records the previous version again, not dirty, still exits 1, and says so;
 the next run, such as the migrate Job's retry, starts the migration over.
 Migration 11 is the one that can fail so: it tries for 30 seconds to lock
-its tables at a moment no request holds them, and then gives up.
+its tables at a moment no request holds them, and then gives up; and the
+two views it replaces, which it cannot lock first, can deadlock it with a
+request reading one, until Postgres ends one of the two after a second.
 
 There are no down migrations, so recovery is by hand:
 

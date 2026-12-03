@@ -508,8 +508,8 @@ func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 		"JIT":                               filtertest.JITAttack(160),
 		// is_overdue named 164 times under a BETWEEN, the densest plan
 		// that fits in 2,000 bytes when every reference brought the
-		// column's expression (20,015 weighted nodes); behind the fence in
-		// api.tasks, the model counts it 1,423.
+		// column's expression, before the fence (19,687 weighted nodes
+		// then); behind the fence in api.tasks, the model counts it 1,423.
 		"JIT, without labels": `GREATEST(` + strings.TrimSuffix(strings.Repeat(`is_overdue, `, 164), `, `) +
 			`) BETWEEN false AND true`,
 	}

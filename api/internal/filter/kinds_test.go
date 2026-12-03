@@ -318,8 +318,9 @@ func TestWeightedSize(t *testing.T) {
 	// GREATEST of k: 1 + k × 4, twice.
 	assert.Equal(t, 2*(1+160*4)+5+overdue, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 159)+`is_overdue) BETWEEN false AND true`))
 	// is_overdue named 164 times under a BETWEEN, the densest filter the
-	// 2,000-byte input allowed before the fence, when every reference was
-	// charged the whole expression: 20,015 then.
+	// 2,000-byte input allows: a model that charged every reference the
+	// column's whole expression counted it 19,687 before the fence, and
+	// 20,015 with the weights first measured behind it.
 	assert.Equal(t, 2*(1+164*4)+5+overdue, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 163)+`is_overdue) BETWEEN false AND true`))
 	// Counted once per item of an IN that may not be one = ANY; once for
 	// one that is.

@@ -239,10 +239,11 @@ var Accepted = []string{
 	// a filter and every reference and copy plainColumnWeight
 	// (internal/filter, columnWeights). Each is given with its count before
 	// and now. The first was refused before; the rest were accepted, and
-	// Task 4's first weights refused them for a while on this branch. Those
-	// whose items are integers against a boolean fail when run (42883,
-	// boolean = integer); the others run, and their plans are a few hundred
-	// nodes.
+	// the fence's first model, which charged every reference a column's
+	// first-reference weight, refused them (membership design, problem
+	// 16). Those whose items are integers against a boolean fail when run
+	// (42883, boolean = integer); the others run, and their plans are a
+	// few hundred nodes.
 	//
 	// 45,013, now 3,117.
 	`GREATEST(` + strings.Repeat(`is_overdue, `, 149) + `is_overdue) IN (1, 2, 3, 4, 5)`,
