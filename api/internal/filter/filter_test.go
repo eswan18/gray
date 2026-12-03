@@ -119,6 +119,9 @@ func TestOrderingsCompareBytes(t *testing.T) {
 		`created_at > now() - interval '1 day'`: `created_at > (now() - '1 day'::interval)`,
 		`length(title) > 3`:                     `length(title) > 3`,
 		`(title < 'a') < (title > 'b')`:         `(title COLLATE "C" < 'a') < (title COLLATE "C" > 'b')`,
+		// An ARRAY[...] of numbers has none, nor a comparison with one.
+		`title>(ARRAY[0])`:    `title > ARRAY[0]`,
+		`ARRAY[0] < ARRAY[1]`: `ARRAY[0] < ARRAY[1]`,
 		// Equality, and everything else that does not order, is left
 		// alone: for a deterministic collation it compares bytes.
 		`title = 'a' AND title <> 'b'`:           `title = 'a' AND title <> 'b'`,
@@ -150,6 +153,13 @@ func TestOrderingsCompareBytes(t *testing.T) {
 		e, err := filter.Parse(a.Filter)
 		require.NoError(t, err, a.Name)
 		assert.Contains(t, e.SQL(), `COLLATE "C"`, a.Name)
+	}
+	// An ordering of an array that is not of text gets none: Postgres
+	// refuses COLLATE on one.
+	for _, o := range filtertest.ArrayOrderingsNotOfText {
+		e, err := filter.Parse(o.Filter)
+		require.NoError(t, err, o.Filter)
+		assert.NotContains(t, e.SQL(), `COLLATE`, o.Filter)
 	}
 	// The user may not write COLLATE, not even the one Parse adds.
 	for _, input := range []string{`title COLLATE "C" < 'A'`, `title < 'A' COLLATE "C"`, `title COLLATE "en_US" < 'A'`} {

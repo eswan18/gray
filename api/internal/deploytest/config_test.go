@@ -142,6 +142,10 @@ func getenv(vars map[string]string) func(string) string {
 // Each environment's ConfigMap is design section 8's column, and each names
 // its own CLI client: set, in identity's form, and not the other's.
 func TestEnvironmentConfig(t *testing.T) {
+	// Skip, or fail under GRAY_REQUIRE_KUSTOMIZE, here rather than only in
+	// the subtests: when they skip, the comparison below would run on two
+	// empty ids and fail.
+	requireKustomize(t)
 	ids := map[string]string{}
 	forEachEnv(t, func(t *testing.T, env string, objs []obj) {
 		data := stringData(t, one(t, objs, "ConfigMap", "gray-"+env+"-env-config"))

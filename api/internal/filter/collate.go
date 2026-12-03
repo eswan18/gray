@@ -34,8 +34,9 @@ type textKind int
 
 const (
 	// notText is a value of a type with no collation: a number, a
-	// boolean, a date or time, a uuid. Comparing it with text is an
-	// error, so a comparison with one is never of text.
+	// boolean, a date or time, a uuid, or an array of one, such as
+	// ARRAY[0]. Comparing it with text is an error, so a comparison with
+	// one is never of text, and COLLATE on it is an error too.
 	notText textKind = iota
 	// textValue is text or an array of text.
 	textValue

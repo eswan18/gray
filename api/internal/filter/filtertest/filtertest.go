@@ -815,6 +815,61 @@ var OrderingConstructs = []string{
 	`(title < 'a') < (title > 'b')`,
 }
 
+// ArrayOrdering is a filter that orders an ARRAY[...] of a type that is not
+// text, and the SQLSTATE Postgres refuses it with, or "" if it runs.
+type ArrayOrdering struct {
+	Filter, Code string
+}
+
+// ArrayOrderingsNotOfText order, in each way a filter can, an ARRAY[...]
+// with an element of a type that is not text (a number, a boolean, a date,
+// an interval, or a cast to one), against text, an untyped constant or
+// another array. Postgres types an ARRAY[...] by its elements' common
+// type, so each is an array of that type, which has no collation: Parse
+// leaves it without COLLATE "C", which Postgres refuses on it (42804).
+// Postgres then orders it by its element type's comparison, or refuses the
+// filter before it reads a row: no operator orders text against an array
+// of another type (42883), 'a' is no array of integers (22P02), and
+// LEAST(text, integer[]) has no common type (42804). The first is what
+// FuzzParse found.
+var ArrayOrderingsNotOfText = []ArrayOrdering{
+	{`title>(ARRAY[0])`, "42883"},
+	{`ARRAY[0] <= title`, "42883"},
+	{`description >= ARRAY[0]`, "42883"},
+	{`project < ARRAY[0]`, "42883"},
+	{`labels > ARRAY[0]`, "42883"},
+	{`labels[1] > ARRAY[0]`, "42883"},
+	{`lower(title) > ARRAY[1.5]`, "42883"},
+	{`(title || 'x') > ARRAY[true]`, "42883"},
+	{`priority::text > ARRAY[DATE '2026-01-01']`, "42883"},
+	{`NULLIF(title, '') > ARRAY[interval '1 day']`, "42883"},
+	{`CASE WHEN is_ready THEN title END > ARRAY['1'::int4]`, "42883"},
+	{`COALESCE(title, 'a') > ARRAY[NULL, 0]`, "42883"},
+	{`title > ARRAY['a', 0]`, "22P02"},
+	{`'a' > ARRAY[0]`, "22P02"},
+	{`'{1}' > ARRAY[0]`, ""},
+	{`NULL > ARRAY[0]`, ""},
+	{`ARRAY[0] < ARRAY[1]`, ""},
+	{`ARRAY['a'] > ARRAY[0]`, "42883"},
+	{`ARRAY[NULL] > ARRAY[0]`, "42883"},
+	{`title > ANY(ARRAY[0])`, "42883"},
+	{`'1' > ALL(ARRAY[0])`, ""},
+	{`NULL < SOME(ARRAY[0, 1])`, ""},
+	{`labels[1] <= ANY(ARRAY[true])`, "42883"},
+	{`'a' BETWEEN ARRAY[0] AND ARRAY[1]`, "22P02"},
+	{`title NOT BETWEEN ARRAY[0] AND ARRAY[1]`, "42883"},
+	{`'{5}' BETWEEN ARRAY[0] AND ARRAY[9]`, ""},
+	{`ARRAY[5] BETWEEN '{0}' AND '{9}'`, ""},
+	{`ARRAY[5] NOT BETWEEN title AND '{9}'`, "42883"},
+	{`GREATEST(ARRAY[0], ARRAY[1]) = ARRAY[1]`, ""},
+	{`GREATEST('{1}', ARRAY[0]) IS NULL`, ""},
+	{`LEAST(title, ARRAY[0]) IS NULL`, "42804"},
+	{`title > COALESCE(ARRAY[0])`, "42883"},
+	{`title > CASE WHEN is_ready THEN ARRAY[0] END`, "42883"},
+	{`title > NULLIF(ARRAY[0], ARRAY[1])`, "42883"},
+	{`title > GREATEST(ARRAY[0], ARRAY[1])`, "42883"},
+}
+
 // LongName is a name of the given number of parts, each a quoted
 // identifier of 40 letters, the first of a's, the second of b's, and so on.
 func LongName(parts int) string {
