@@ -223,8 +223,10 @@ func (p *Pool) Close() { p.pool.Close() }
 //   - Change settings only for the transaction: SET LOCAL, or
 //     set_config(..., true). Never a session-level SET, which would outlive
 //     the transaction on a pooled connection that another request gets
-//     next. (The role and the current user are reset at the start of every
-//     transaction; nothing else is.)
+//     next. (The first statement of every transaction sets the current
+//     user, the role, the statement and lock timeouts, JIT and sequential
+//     scans; any other setting a session-level SET changed would carry
+//     over.)
 //
 // The nil UUID is refused: no user has it, and passing it is a bug.
 func (p *Pool) WithUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx) error) error {

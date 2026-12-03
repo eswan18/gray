@@ -41,11 +41,11 @@ const MaxFilterMatches = 50_000
 // nodes. Review measured 10.6 to 18.5 s for a filter of under 2,000 bytes
 // naming it 160 times, before the fence in api.tasks computed each column
 // once a row, against 0.13 s with JIT off. Filters run over one user's
-// tasks and lose nothing by it. It is
-// set before the role, as a setting of the server's, and first, so that
-// the two set_config statements after it are never compiled either: SET
-// is not planned, but a SELECT is, and in a transaction that compiles
-// everything one took over 2 s on a busy machine.
+// tasks and lose nothing by it. It is set before the role, as a setting of
+// the server's, and first, so that the two set_config statements after it
+// are never compiled either: SET is not planned, but a SELECT is, and in a
+// transaction that compiles everything one took over 2 s on a busy
+// machine.
 //
 // Sequential scans are off, second, so that the filter reaches gray.tasks
 // through the index the policies' membership array can be the condition
@@ -183,10 +183,9 @@ const (
 // and pg_temp, and the role gray_filter (setUpFilter); runs the filter; and
 // always rolls back to the savepoint, whether the filter succeeded or
 // failed. That undoes the six settings together and leaves tx usable after
-// a failed filter. If
-// the rollback itself fails, the error says so and tx must not be used
-// again: the caller's callback must return the error, so that db.WithUser
-// rolls the transaction back.
+// a failed filter. If the rollback itself fails, the error says so and tx
+// must not be used again: the caller's callback must return the error, so
+// that db.WithUser rolls the transaction back.
 //
 // The statements run on a context of their own, detached from ctx with a
 // 3-second deadline, so that a request that ends while its filter runs

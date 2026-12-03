@@ -52,10 +52,14 @@ const (
 	// 20,000 characters), title (up to 500), labels (up to 50 labels of up
 	// to 100 characters each) and project (up to 100). They are a second,
 	// simpler line; the cost model is what the bound rests on. Labels is
-	// also counted as the plan copies it (planCopiesOf), since each copy
-	// was a subquery of its own, planned and started for the statement,
-	// before the fence in api.tasks (migration 0011) computed it once a
-	// row: eight planned in under 0.5 ms on the reference machine.
+	// also counted as the plan copies it (planCopiesOf): behind the fence in
+	// api.tasks (migration 0011) the array is built once a row, but each
+	// copy of an expression over it, such as a BETWEEN's left side, is
+	// evaluated on its own, over up to 50 labels, so the count keeps the
+	// work on labels a row in step with what Postgres runs. Before the
+	// fence each copy was a subquery of its own, planned and started for
+	// the statement, which was the count's first reason: eight planned in
+	// under 0.5 ms on the reference machine.
 	MaxDescriptionRefs = 4
 	MaxTitleRefs       = 8
 	MaxLabelsRefs      = 8

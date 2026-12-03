@@ -134,6 +134,62 @@ ran the tests and confirmed 1 and 2.
     columns 2 against 1. Only `due_date` cost less, 16 against 17. D12 now
     sets each weight to its measurement.
 
+### By the review of the build (the fix round after Task 6)
+
+16. **The plan model refused filters `main` accepts** (D12, revised).
+    Task 4 set each weight to a column's first reference but kept charging
+    it to every reference and to every copy an IN the model cannot prove is
+    one `= ANY` makes, once per item. Behind the fence a later reference or
+    copy is one reference to the fence's output, so the model refused
+    filters whose plans were tiny: `GREATEST(is_overdue x15, NULL) IN (41
+    items)` planned 79 nodes and counted 37,641, and six shapes `main`
+    accepts went to `filtertest.Rejected`. The model now charges each
+    distinct column its weight once a filter and every reference and copy
+    `plainColumnWeight` (`internal/filter`, `planSize`). Over 36,347
+    filters through `origin/main`'s `Parse` and this tree's, none `main`
+    accepts is refused; 1,374 that `main` refused on the plan budget alone
+    are accepted, and the largest of them planned 71 to 264 nodes and ran
+    in under 30 ms on a 5,000-task caller (section 5.5).
+17. **The model undercounted what Postgres adds that the parse tree
+    lacks.** A simple CASE plans each WHEN as a comparison of a
+    placeholder, which may be coerced, two or three nodes the tree does not
+    have, and a CASE with no ELSE gains a NULL default: `CASE
+    priority WHEN 1 THEN 1` x120 planned 607 nodes against 367. A date
+    keyword that meets another type is cast: `COALESCE(CURRENT_DATE` x60`,
+    CURRENT_TIMESTAMP) > created_at` planned 126 against 68. And a
+    condition that names no column, beside one that does, puts a gating
+    Result above the fence that repeats its outputs (19 nodes more). All
+    three are counted now; over 366 filters in seven databases the plan
+    never exceeds the model (worst ratio 0.961).
+18. **The weights held only in an empty database.** A plan's shape, and so
+    its nodes, follow the statistics: the review measured `labels`' first
+    reference at 86 unanalyzed and 87 analyzed beside data (weight 82), and
+    `project`'s at 6 (weight 2). `TestColumnsMatchTheView` now measures in
+    an empty database and three seeded shapes in both statistics states,
+    and each weight is the most it measured plus a quarter.
+19. **Labels were read across users in small databases** (section 6.2). With
+    statistics and sequential scans off, `gray.tasks_computed`'s label
+    sub-selects joined a task's links to `gray.labels` by a merge join along
+    `labels_pkey`, an index scan with no condition and the policy a filter,
+    reading every user's labels: in a table of a few dozen rows that costs
+    less than a probe per link, and which plan wins varied between
+    databases (22 to 31 of 40) and between test runs. Task 6 had hidden it
+    by leaving the other user's labels out of its small shape. Migration
+    0011's step 7 replaces `gray.tasks_computed` so that each link looks its
+    label up in a `LATERAL` sub-query ending in `OFFSET 0`, which cannot
+    become a join; `removeTaskLabelsSQL`, which had the same join, does the
+    same (section 5.1).
+20. **Deleting a label read every user's label links** (D3's cost). Every
+    index on `task_labels` but the primary key leads with `task_id` since
+    step 5, and the unlink named its links by `label_id` alone, so
+    Postgres skip scanned the live unique index, or read 0003's whole in a
+    bitmap scan, the policy's array a condition on a later column, in every
+    database tried. It now names them by task: `task_id = ANY` of the
+    label's project's tasks.
+21. **A check that could never fail.** `TestAPITasksIsFenced` asserted
+    that the view's text has no `c.*`, which `pg_get_viewdef` never prints;
+    it now compares the fenced sub-query's column list with the 15 named.
+
 Not ours: `TestEnvironmentConfig` (`api/internal/deploytest`, "each
 environment has its own CLI client") fails on the unmodified branch too.
 
@@ -283,7 +339,7 @@ Three more facts frame the rest:
 | D9 | JIT off for every request transaction, or only for filters | *(writer's call)* | **Every transaction**: `firstStatement` gains `set_config('jit', 'off', true)`. The filter keeps its own `SET LOCAL jit = off` | JIT helped in no measured cell beyond run-to-run noise of a few ms. Some analyzed lists of 1,000 got faster without it (73 → 43 ms; 130 → 95 ms). Under candidates 1 and 2, analyzed plans past `jit_above_cost` spent 33–72 ms of 85–245 ms compiling, and the statement timeout does not interrupt the compiler. If Neon has no JIT, the setting does nothing. The check confirmed a transaction-local `jit` is safe behind the pooler |
 | D10 | Does production's statistics state call for a one-off `ANALYZE`? | **Awaiting the owner** | **Recommend: check now, and if `gray.labels`, `projects`, `project_members` or `users` has never been analyzed, run `ANALYZE` on those tables once, by hand** | Today, production lists are in the slow state of section 1 whenever `labels` has no statistics. An `ANALYZE` changes no data and is portable. After this change, plans depend much less on statistics, so it is a stopgap, never a scheduled task (section 8) |
 | D11 | One migration or several | *(writer's call)* | One, `0011_membership_array.up.sql`, which first locks its seven tables, all at once or none, asking with `NOWAIT` every 50 ms for up to 30 seconds (revised after the review of the build) | The server checks for the newest version only, so three files give no useful midpoint. One file is one transaction, so a failure leaves nothing half done, and `migrate.Up` then records the previous version again, so the next run starts over. The lock comes first because the migration could otherwise deadlock with a live request (problem 12); it never queues, so it cannot deadlock in that step |
-| D12 | The filter's column weights once the fence is in | *(writer's call, revised after the check)* | Set each weight to its first-reference measurement: `labels` 82, `is_overdue` 60, `is_ready` 29, `due_date` 16, `is_recurring` 3, and every plain column 2 (today 1). `TestColumnsMatchTheView` measures the first reference | Behind the fence a column's first reference brings its expression once, and each later reference costs one node. Weights set to the first reference bound it and overcount the rest. Most filters get heavier in the model, so filters near `maxPlanNodes` that are accepted today may be refused. The densest accepted filter is about 19,400 nodes today and an estimated 24,100 after, under 40,000; the builder checks this against `kinds_test` (section 5.5) |
+| D12 | The filter's column weights once the fence is in | *(writer's call, revised after the check, and again after the review of the build: problems 16 to 18)* | Charge each distinct column its weight once a filter, and every reference and every copy `plainColumnWeight`; set each weight to the most its first reference added in `TestColumnsMatchTheView`'s databases (empty, and three seeded shapes in both statistics states), plus a quarter: `labels` 115, `is_overdue` 75, `is_ready` 37, `due_date` 20, `project` 8, `is_recurring` 4, every other column 3 | Behind the fence a column's first reference brings its expression once, and each later reference or copy is one reference to the fence's output, at most 2 nodes (measured). Charging the weight to every reference, as Task 4 first did, refused filters `main` accepts. Counted so, each expanded node counts at most 4 times, and no accepted filter counts more than 8,273, a fifth of `maxPlanNodes`: the plan budget no longer refuses anything (section 5.5). The densest filter of the old model, `is_overdue` named 164 times under a BETWEEN, counts 1,423 (20,015 under Task 4's weights, 19,687 under `main`'s; the first draft estimated 24,100) |
 | D13 | Roll-forward's read | *(writer's call, revised after the check)* | Closed by D6, in this change | The first draft left it for later as a cost, not a channel. The check showed this change makes the scan the rule (problem 10), so it is fixed here. Section 6.2 says what remains |
 
 ## 4. Approaches considered
@@ -529,6 +585,19 @@ statements the same way, in an implicit transaction. Its steps, in order:
    the owner and the grants. Only `api.tasks` changes, so `gray_app`'s
    reads of `gray.tasks_computed` by id keep their index lookups.
 
+7. **A task's labels by key** *(added after the review of the build,
+   problem 19)*. `gray.tasks_computed` is replaced, by the same procedure
+   in schema `gray`, so that its `labels` and `label_ids` sub-selects look
+   each live link's label up in a `LATERAL` sub-query ending in `OFFSET 0`,
+   by the label's id, rather than joining the links to `gray.labels`. The
+   columns, their order and every row are unchanged; `security_barrier` is
+   restated. The view cannot be locked in step 0 either, so it shares step
+   6's deadlock window and recovery. In the same change, the store's
+   `removeTaskLabelsSQL` looks labels up the same way, and `unlinkLabelSQL`
+   names a deleted label's links by task (`task_id = ANY` of the label's
+   project's tasks), since every index on `task_labels` but the primary key
+   now leads with `task_id` (problem 20).
+
 The locks last until the migration commits. At today's sizes that is well
 under a second. A request in that moment waits, up to its own 5-second lock
 timeout.
@@ -635,32 +704,52 @@ owner with D6.
 
 The fence changes what a reference to a computed column costs (D12). Behind
 `OFFSET 0`, Postgres computes a named column once per row in the sub-query,
-and leaves out the columns the filter does not name; each later reference
-is one node.
+and leaves out the columns the filter does not name; each later reference,
+and each copy BETWEEN, IN or CASE makes, is one reference to the
+sub-query's output.
 
-- `columnWeights` (`api/internal/filter/allowlist.go`) takes the check's
-  first-reference measurements: `labels` 82, `is_overdue` 60, `is_ready`
-  29, `due_date` 16, `is_recurring` 3. A column not listed, a plain one,
-  weighs 2, not 1 (`filter.go`, where a column without a weight is
-  counted). The builder re-reads each from `TestColumnsMatchTheView` rather
-  than copying these.
-- The comment on `columnWeights` says what the weights now are: each bounds
-  a column's first reference, and charging it to every reference
-  overcounts the rest. The same comment names
-  `TestColumnWeightsMatchTheView`, which does not exist; the test is
-  `TestColumnsMatchTheView`.
-- `TestColumnsMatchTheView` measures a column's first reference against a
-  plain baseline, for example `nodes(c IS NULL) - nodes(id IS NULL)` with
-  the baseline's own weight added back, and keeps both its checks: never
-  less than the measurement, and within a tenth of it.
-- `maxPlanNodes` stays at 40,000. Heavier weights mean filters near the
-  limit, accepted today, may be refused. The densest filter the 2,000-byte
-  input allows plans at about 19,400 nodes today and an estimated 24,100
-  after, under the limit. That is an estimate. The builder recomputes the
-  exact counts that `kinds_test.go` asserts (for example
-  `2*(1+160*60)+5`, and the filter built to land on `maxPlanNodes+1`),
-  rebuilds that boundary case for the new weights, and confirms that no
-  filter in `filtertest.Accepted` is newly refused.
+*Revised after the review of the build (problems 16 to 18).* As built:
+
+- `planSize` (`api/internal/filter/filter.go`) counts each node at its plan
+  weight, each reference to a column at `plainColumnWeight` (3), and then,
+  once for each column the filter names, the rest of that column's weight.
+  It also counts what Postgres adds that the parse tree lacks: 3 nodes for
+  each WHEN of a simple CASE and 1 for a missing ELSE, 2 for a date keyword
+  (its cast), and 32 for any filter (the gating Result a condition that
+  names no column puts above the fence, which repeats the fence's outputs).
+- `columnWeights` (`allowlist.go`) are each the most a column's first
+  reference measured in `TestColumnsMatchTheView`'s databases, plus a
+  quarter: `labels` 115 (measured 72 to 92 with step 7), `is_overdue` 75
+  (58 to 60), `is_ready` 37 (23 to 29), `due_date` 20 (16), `project` 8 (2
+  to 6), `is_recurring` 4 (1 to 3), every other column 3 (at most 2).
+- `TestColumnsMatchTheView` (`api/internal/store/weights_db_test.go`)
+  measures `nodes(c IS NULL) - nodes(id IS NULL)` in an empty database and
+  in three seeded shapes (Task 6's few projects, a caller with 20 labels a
+  task, and the review's few labels beside a larger user), each in both
+  statistics states; each weight is at least every measurement and at most
+  half again the largest. In the same databases it checks that a second
+  reference adds at most 2 nodes, and so does each copy a BETWEEN, NOT
+  BETWEEN, IN or simple CASE makes; that the model never counts fewer
+  nodes than Postgres plans, over 366 filters (worst ratio of plan to
+  model 0.961); and, as a control, that without `OFFSET 0` a second
+  reference adds 81, 60, 25 and 18 nodes (`labels`, `is_overdue`,
+  `is_ready`, `due_date`).
+- `maxPlanNodes` stays at 40,000, and binds nothing: each node of the
+  expanded tree counts at most 4 times, so no filter within
+  `maxExpandedNodes` counts more than 8,273 (8,000 + 241 for the columns'
+  weights + 32). It stays as the stated bound, checked where it is cheap,
+  which would bind again if `maxExpandedNodes` rose past about 9,900, the
+  weights grew, or the fence went. `FuzzParse` and
+  `TestPlanNodesAreBoundedByTheEvaluatedSize` hold every count to 4 times
+  the evaluated size plus 273.
+- Nothing `main` accepts is refused: 36,347 filters (near-limit families,
+  nested and mixed INs, BETWEEN and CASE around hundreds of references, the
+  `filtertest` tables of both trees, 6,835 generated) through both
+  `Parse`s. 1,374 that `main` refused on the plan budget alone are now
+  accepted; on a 5,000-task caller beside 5,000 the largest and most
+  varied 29 planned 71 to 264 nodes beyond the plan of `true`, in 0.3 to
+  3.5 ms, and ran in 3.6 to 29 ms (one CPU, JIT off, as `gray_filter`);
+  those with integer items against a boolean do not plan (42883).
 - The per-row work bound (`MaxRowWork`) is unaffected: behind the fence a
   column is computed at most once per row, which the model, charging every
   reference, already bounds.
@@ -741,7 +830,13 @@ caller's own. Section 7.2 turns that into tests, one database per shape.
   No user can steer it.
 - **The routes not measured.** Labels, comments, projects and saved filters
   were not measured, under the old schema or the new. Their conditions are
-  ids and server constants.
+  ids and server constants. *Since checked* (problems 19 and 20):
+  `TestEveryStatementReadsOnlyTheCallersRows` replays every statement of 27
+  kinds of request, the writes included, in 40 small databases in each
+  statistics state, and requires every scan of a table of `gray` to be
+  bounded by an equality on its index's leading column. Two walks were
+  found and closed: the labels' merge join and the label unlink. Its time
+  is not measured.
 
 Roll-forward's read, which the first draft left open, is closed by D6 in
 the measured shape. The list's page and short ids, which the first draft
@@ -1070,8 +1165,13 @@ migration's locks.
   sort may exceed `work_mem` (the measured containers had the default,
   4 MB) and use temporary files; this is inferred from the sizes, not
   observed.
-- **Filters near the plan-size limit may now be refused** (D12). This is
-  estimated, not shown, until `kinds_test` is recomputed.
+- **The plan budget refuses nothing** (D12, revised). The model charges a
+  column's expression once a filter, so every accepted filter counts under
+  a fifth of `maxPlanNodes`; the bound now rests on `maxExpandedNodes` and
+  on the fence computing a column once a row, which only
+  `TestColumnsMatchTheView`'s second-reference check, and its control
+  without `OFFSET 0`, hold. No filter `main` accepts is refused (problem
+  16).
 - **The migration can still lose a deadlock to a live filter,** since the
   view cannot be locked first (problem 12). It is then rolled back whole,
   `migrate.Up` records version 10 again, not dirty, and the Job's retry
@@ -1709,8 +1809,9 @@ asserts the scan without the setting.
 
 The report's `R_0011_membership_initplan.sql`, without its psql line, with
 the index named as D4 says, with step 0 added (revised after the review of
-the build), and with its comments shortened. The builder writes the file's
-header comment.
+the build), with step 7 summarised at its end (added after the review of
+the build, problem 19), and with its comments shortened. The builder
+writes the file's header comment.
 
 ```sql
 -- 0. Every table whose policy changes, all locked at once or none, never
@@ -1839,6 +1940,24 @@ FROM (
 WHERE NOT is_expired;
 RESET ROLE;
 REVOKE CREATE ON SCHEMA api FROM gray_views;
+
+-- 7. A task's labels, one link at a time (added after the review of the
+-- build): gray.tasks_computed as 0006 left it, but for its two label
+-- sub-selects, which became:
+--     ARRAY(
+--         SELECT l.name
+--         FROM gray.task_labels tl
+--         CROSS JOIN LATERAL (
+--             SELECT l.id, l.name FROM gray.labels l
+--             WHERE l.id = tl.label_id AND l.deleted_at IS NULL
+--             OFFSET 0
+--         ) l
+--         WHERE tl.task_id = t.id
+--           AND tl.deleted_at IS NULL
+--         ORDER BY l.name, l.id
+--     ) AS labels,
+-- and the same selecting l.id AS label_ids; replaced as gray_views, between
+-- GRANT CREATE ON SCHEMA gray TO gray_views and its REVOKE.
 ```
 
 ## Appendix B. The list

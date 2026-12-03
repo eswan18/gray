@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -475,16 +476,24 @@ func TestViewOptions(t *testing.T) {
 // api.tasks reads gray.tasks_computed through a sub-query that ends in
 // OFFSET 0, the fence, which Postgres never pushes a condition into, so a
 // filter's expressions run only on rows the policies have passed
-// (migration 0011). The sub-query names its columns, so a column added to
-// gray.tasks_computed cannot reach api.tasks by accident.
+// (migration 0011). The sub-query names its 15 columns, so that a column
+// added to gray.tasks_computed cannot reach api.tasks when the view is
+// replaced. Postgres stores a star expanded, so a SELECT c.* would show
+// here as every column of gray.tasks_computed, label_ids and project_id
+// among them, and fail the comparison.
 func TestAPITasksIsFenced(t *testing.T) {
 	db := testdb.Fresh(t)
 	var def string
 	require.NoError(t, db.Owner.QueryRow(context.Background(),
 		`SELECT pg_get_viewdef('api.tasks'::regclass)`).Scan(&def))
+	def = strings.Join(strings.Fields(def), " ")
 	assert.Contains(t, def, "FROM gray.tasks_computed c")
 	assert.Contains(t, def, "OFFSET 0) fence")
-	assert.NotContains(t, def, "c.*")
+	inner := regexp.MustCompile(`\( ?SELECT (.*?) FROM gray\.tasks_computed c`).FindStringSubmatch(def)
+	require.NotNil(t, inner, def)
+	assert.Equal(t, []string{"c.id", "c.title", "c.description", "c.project_name", "c.labels", "c.priority",
+		"c.display_due_date", "c.due_time", "c.is_overdue", "c.is_ready", "c.is_recurring", "c.completed_at",
+		"c.created_at", "c.updated_at", "c.is_expired"}, strings.Split(inner[1], ", "))
 }
 
 // insertTaskAt inserts a task titled title as the transaction's user and
