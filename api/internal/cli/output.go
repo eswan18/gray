@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"strings"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/wire"
@@ -16,7 +17,9 @@ import (
 // beside it: at most two requests in flight, within the server's cap of
 // four per user (client.MaxInFlight holds the rest back). It waits for
 // both, and fetch's error comes first. With --json it sends no GET /me and
-// returns nil.
+// returns nil. When fetch succeeded and only GET /me failed, what fetch got
+// is still shown: it returns nil, having said on stderr that dates are
+// shown in full, since the account's today is not known (rough edge).
 func (a *app) withMe(ctx context.Context, c *client.Client, fetch func(context.Context) error) (*wire.User, error) {
 	if a.prefs.JSON {
 		return nil, fetch(ctx)
@@ -36,7 +39,9 @@ func (a *app) withMe(ctx context.Context, c *client.Client, fetch func(context.C
 	case err != nil:
 		return nil, err
 	case me.err != nil:
-		return nil, me.err
+		a.notice("notice: your account's today could not be read (" + strings.TrimSuffix(a.explainSignIn(me.err).Error(), ".") +
+			"); dates are shown in full")
+		return nil, nil
 	}
 	return &me.me, nil
 }

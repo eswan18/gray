@@ -19,10 +19,16 @@ func TestAt(t *testing.T) {
 	_, none, err := At("None")
 	require.NoError(t, err)
 	assert.True(t, none)
+	// H:MM as well, still 24-hour (rough edge).
+	for in, want := range map[string]string{"9:05": "09:05", "0:00": "00:00", " 7:30": "07:30"} {
+		at, _, err := At(in)
+		require.NoError(t, err, "%q", in)
+		assert.Equal(t, want, at.String())
+	}
 }
 
 var atErrors = []struct{ input, why string }{
-	{"", ""}, {"9:30", ""}, {"0930", ""}, {"09:30:00", ""}, {"9am", ""}, {"09.30", ""}, {"noon", ""}, {"09:3", ""},
+	{"", ""}, {"0930", ""}, {"9:3", ""}, {"123:00", ""}, {"09:30:00", ""}, {"9am", ""}, {"09.30", ""}, {"noon", ""}, {"09:3", ""},
 	{"+09:30", ""}, {"09:30Z", ""}, {"\u0660\u0669:30", ""},
 	{"24:00", "there is no hour 24"}, {"25:00", "there is no hour 25"}, {"23:60", "there is no minute 60"},
 	{"99:99", "there is no hour 99"},
@@ -36,7 +42,7 @@ func TestAtRefuses(t *testing.T) {
 		var e *Error
 		require.True(t, errors.As(err, &e), "%q", tt.input)
 		assert.Equal(t, "--at", e.Flag)
-		assert.Contains(t, err.Error(), "Use one of: HH:MM from 00:00 to 23:59, such as 09:30, none.")
+		assert.Contains(t, err.Error(), "Use one of: HH:MM or H:MM from 00:00 to 23:59, 24-hour, such as 09:30 or 9:30, none.")
 		if tt.why != "" {
 			assert.Contains(t, err.Error(), tt.why, "%q", tt.input)
 		} else {

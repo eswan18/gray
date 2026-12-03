@@ -6,7 +6,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/wire"
 )
+
+// anyDue is a due date on which no rule Describe puts into words skips an
+// occurrence: the 15th.
+var anyDue = mustParse("2026-12-15")
+
+func mustParse(s string) wire.Date {
+	d, err := wire.ParseDate(s)
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
 
 func TestDescribe(t *testing.T) {
 	for _, tt := range []struct{ rule, words string }{
@@ -30,7 +44,7 @@ func TestDescribe(t *testing.T) {
 		{"FREQ=MONTHLY;BYMONTHDAY=-1", "every month on its last day"},
 		{"FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1", "every 3 months on the last day"},
 	} {
-		words, ok := Describe(tt.rule)
+		words, ok := Describe(tt.rule, anyDue)
 		assert.True(t, ok, tt.rule)
 		assert.Equal(t, tt.words, words, tt.rule)
 	}
@@ -50,7 +64,7 @@ func TestDescribeLeavesOtherRulesAlone(t *testing.T) {
 		" FREQ=DAILY", "FREQ=DAILY ", "FREQ = DAILY", "FREQ=DAILY\nFREQ=WEEKLY", "INTERVAL=2",
 		"FREQ=MONTHLY;BYMONTHDAY=-1;BYMONTHDAY=-1", "FREQ=WEEKLY;BYDAY=MO;BYDAY=TU",
 	} {
-		words, ok := Describe(rule)
+		words, ok := Describe(rule, anyDue)
 		assert.False(t, ok, "%q: %q", rule, words)
 		assert.Empty(t, words, rule)
 	}
@@ -68,7 +82,7 @@ func TestDescribeEveryPreset(t *testing.T) {
 		rule, none, err := Every(tt.preset)
 		require.NoError(t, err)
 		require.False(t, none)
-		words, ok := Describe(rule)
+		words, ok := Describe(rule, anyDue)
 		assert.True(t, ok, tt.preset)
 		assert.Equal(t, tt.words, words, tt.preset)
 	}
@@ -77,7 +91,7 @@ func TestDescribeEveryPreset(t *testing.T) {
 		if err != nil || none {
 			continue
 		}
-		words, ok := Describe(rule)
+		words, ok := Describe(rule, anyDue)
 		assert.True(t, ok, "%s gives %s", input.input, rule)
 		assert.True(t, strings.HasPrefix(words, "every "), words)
 	}
@@ -90,7 +104,7 @@ func FuzzDescribe(f *testing.F) {
 	f.Add("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE")
 	f.Add("FREQ=MONTHLY;BYMONTHDAY=-1")
 	f.Fuzz(func(t *testing.T, rule string) {
-		words, ok := Describe(rule)
+		words, ok := Describe(rule, anyDue)
 		switch {
 		case !ok && words != "":
 			t.Fatalf("Describe(%q) = %q, false", rule, words)
@@ -102,4 +116,64 @@ func FuzzDescribe(f *testing.F) {
 			t.Fatalf("Describe(%q) described a rule that does not start with one of its parts", rule)
 		}
 	})
+}
+
+// A monthly rule due on a day some months do not have skips those months,
+// and a yearly one due on 29 February repeats only in leap years, as the
+// iCalendar standard has it and the server does: the words say so. With no
+// due date, a monthly or yearly rule's words cannot be sure, and it is not
+// described.
+func TestDescribeSaysWhatIsSkipped(t *testing.T) {
+	for _, tt := range []struct{ rule, due, words string }{
+		{"FREQ=MONTHLY", "2027-01-31", "every month on the 31st (months without a 31st are skipped)"},
+		{"FREQ=MONTHLY", "2027-01-30", "every month on the 30th (months without a 30th are skipped)"},
+		{"FREQ=MONTHLY", "2027-01-29", "every month on the 29th (months without a 29th are skipped)"},
+		{"FREQ=MONTHLY", "2027-01-28", "every month"},
+		{"FREQ=MONTHLY", "2027-04-30", "every month on the 30th (months without a 30th are skipped)"},
+		{"FREQ=MONTHLY;INTERVAL=2", "2027-01-31", "every 2 months on the 31st (months without a 31st are skipped)"},
+		{"FREQ=MONTHLY;INTERVAL=12", "2028-02-29", "every 12 months on the 29th (months without a 29th are skipped)"},
+		{"FREQ=MONTHLY;BYMONTHDAY=-1", "2027-01-31", "every month on its last day"},
+		{"FREQ=YEARLY", "2028-02-29", "every 29 February (leap years only)"},
+		{"FREQ=YEARLY;INTERVAL=3", "2028-02-29", "every 3 years on 29 February (years without a 29 February are skipped)"},
+		{"FREQ=YEARLY", "2027-01-31", "every year"},
+		{"FREQ=YEARLY", "2027-02-28", "every year"},
+		{"FREQ=DAILY", "2027-01-31", "every day"},
+		{"FREQ=WEEKLY;BYDAY=MO", "2027-01-31", "every week on Mon"},
+	} {
+		words, ok := Describe(tt.rule, mustParse(tt.due))
+		assert.True(t, ok, "%s due %s", tt.rule, tt.due)
+		assert.Equal(t, tt.words, words, "%s due %s", tt.rule, tt.due)
+	}
+	for _, rule := range []string{"FREQ=MONTHLY", "FREQ=YEARLY", "FREQ=MONTHLY;INTERVAL=2"} {
+		words, ok := Describe(rule, wire.Date{})
+		assert.False(t, ok, rule)
+		assert.Empty(t, words)
+	}
+	for _, rule := range []string{"FREQ=DAILY", "FREQ=WEEKLY;BYDAY=MO", "FREQ=MONTHLY;BYMONTHDAY=-1"} {
+		_, ok := Describe(rule, wire.Date{})
+		assert.True(t, ok, "%s does not depend on its due date", rule)
+	}
+}
+
+// A preset that will skip months or years says so when it is given: the
+// task is made as asked, since that is the standard's behaviour, with a
+// warning naming what is skipped and, for months, the preset that gives
+// the last day of every month.
+func TestSkipWarning(t *testing.T) {
+	for _, tt := range []struct{ rule, due, warning string }{
+		{"FREQ=MONTHLY", "2027-01-31", "warning: this task repeats on the 31st, so it skips the months that have no 31st; " +
+			"--every month-end repeats on the last day of every month instead"},
+		{"FREQ=MONTHLY;INTERVAL=3", "2027-01-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th; " +
+			"--every month-end repeats on the last day of every month instead"},
+		{"FREQ=YEARLY", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years"},
+		{"FREQ=YEARLY;INTERVAL=2", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years"},
+		{"FREQ=MONTHLY", "2027-01-28", ""},
+		{"FREQ=MONTHLY;BYMONTHDAY=-1", "2027-01-31", ""},
+		{"FREQ=YEARLY", "2027-01-31", ""},
+		{"FREQ=DAILY", "2027-01-31", ""},
+		{"FREQ=WEEKLY;BYDAY=MO", "2027-01-31", ""},
+	} {
+		assert.Equal(t, tt.warning, SkipWarning(tt.rule, mustParse(tt.due)), "%s due %s", tt.rule, tt.due)
+	}
+	assert.Empty(t, SkipWarning("FREQ=MONTHLY", wire.Date{}))
 }

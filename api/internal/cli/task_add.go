@@ -31,7 +31,7 @@ project (gray label add NAME); none is created for you.
 
 gray add prints the task's short id, which other commands take.`,
 		Example: `  gray add Buy milk
-  gray add "Pay rent" --due 12-01 --every month -P Home
+  gray add "Pay rent" --due 2027-01-01 --every month -P Home
   gray add Water plants --due sat --every week --ready 1d -l home
   gray add "File taxes" --due 2027-04-15 -p 1 -n "Receipts are in the blue folder"`,
 		Args: func(_ *cobra.Command, args []string) error {
@@ -186,6 +186,9 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 	if err != nil {
 		return render.Unknown(addFailure(err, in.ProjectID, projectShown), "the task may or may not have been added", "gray ls")
 	}
+	if changed(flagEvery) && in.RRule != nil && in.DueDate != nil {
+		a.warnSkips(*in.RRule, *in.DueDate)
+	}
 	if a.prefs.JSON {
 		return render.JSON(a.env.Stdout, r.Raw)
 	}
@@ -221,4 +224,12 @@ func dueDetail(t wire.Task) string {
 		s += " " + t.DueTime.String()
 	}
 	return s
+}
+
+// warnSkips warns, on stderr, when rule, from an --every preset, will skip
+// months or years that have no day of due (dates.SkipWarning).
+func (a *app) warnSkips(rule string, due wire.Date) {
+	if w := dates.SkipWarning(rule, due); w != "" {
+		a.notice(w)
+	}
 }

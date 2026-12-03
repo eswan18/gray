@@ -312,6 +312,54 @@ func TestAddSays(t *testing.T) {
 		assert.Equal(t, `{"title":"x","due_date":"2026-12-03"}`, s.body(t, http.MethodPost, pathTasks))
 	})
 
+	t.Run("a month that will be skipped is warned of, and the task still made", func(t *testing.T) {
+		s := newAPIEnv(t)
+		s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task(fakeapi.Due("2027-01-31"), fakeapi.Repeating("FREQ=MONTHLY", "schedule"))))
+		r := s.run("add", "Pay rent", "--every", "month", "--due", "2027-01-31")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "warning: this task repeats on the 31st, so it skips the months that have no 31st; "+
+			"--every month-end repeats on the last day of every month instead\n", r.stderr)
+		assert.Contains(t, r.stdout, "  + Buy milk")
+	})
+
+	t.Run("no warning for a refused task", func(t *testing.T) {
+		s := newAPIEnv(t)
+		s.fake.Reply(http.MethodPost, pathTasks, invalid("Invalid request", map[string][]string{"title": {"x"}}))
+		r := s.run("add", "Pay rent", "--every", "year", "--due", "2028-02-29")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.NotContains(t, r.stderr, "warning")
+	})
+
+	t.Run("an unknown flag that was meant as the title says how to give it", func(t *testing.T) {
+		for _, tt := range []struct{ arg, hint string }{
+			{"-x", "gray add -- -x"}, {"--frob", "gray add -- --frob"}, {"-1", "gray add -- -1"},
+		} {
+			s := newAPIEnv(t)
+			r := s.run("add", tt.arg)
+			assert.Equal(t, ExitUsage, r.code)
+			assert.Contains(t, r.stderr, "to begin the title with it, put -- before it: "+tt.hint, tt.arg)
+			assert.Empty(t, s.calls())
+		}
+	})
+
+	t.Run("help names each flag's value, and its example needs no today", func(t *testing.T) {
+		for _, args := range [][]string{{"add", "--help"}, {"edit", "--help"}} {
+			s := newAPIEnv(t)
+			r := s.run(args...)
+			require.Equal(t, ExitOK, r.code, r.stderr)
+			for _, want := range []string{"--every PRESET", "--overdue MODE", "--repeat-mode MODE", "--at HH:MM", "--due DATE"} {
+				assert.Contains(t, r.stdout, want, "%v", args)
+			}
+			assert.NotRegexp(t, `--\S+ string `, r.stdout, "%v: no placeholder is the type's name", args)
+			for _, line := range strings.Split(r.stdout, "\n") {
+				if strings.Contains(line, "--at HH:MM") {
+					assert.Equal(t, 1, strings.Count(line, "HH:MM"), "%q", line)
+				}
+			}
+			assert.NotContains(t, r.stdout, "12-01", "an example that does not depend on today")
+		}
+	})
+
 	t.Run("a usage error sends nothing and points at help", func(t *testing.T) {
 		s := newAPIEnv(t)
 		r := s.run("add", "x", "--every", "week", "--rrule", "FREQ=DAILY")

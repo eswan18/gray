@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
@@ -137,5 +138,9 @@ func (a *app) commentList(ctx context.Context, refs []string) error {
 	if a.prefs.JSON {
 		return render.JSON(a.env.Stdout, r.Raw)
 	}
-	return render.Comments(a.env.Stdout, t, r.Value, me.ID, a.renderOptions(me))
+	var mine uuid.UUID // with no GET /me, no comment is shown as "you"
+	if me != nil {
+		mine = me.ID
+	}
+	return render.Comments(a.env.Stdout, t, r.Value, mine, a.renderOptions(me))
 }

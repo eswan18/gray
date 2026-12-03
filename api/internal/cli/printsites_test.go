@@ -130,3 +130,140 @@ func printCalls(t *testing.T, path string) []string {
 	}
 	return out
 }
+
+// streamSites are the functions outside render and termtext that refer to
+// an output stream (Env.Stdout or Env.Stderr, or the process's own) other
+// than to hand it to a function of render, each as "file:function", and
+// why that is safe. A new one fails TestEveryStreamUseIsKnown, whatever it
+// then does with the stream: io.Copy, a bufio.Writer over it, or handing it
+// to another package (review M4).
+var streamSites = map[string]string{
+	"app.go:SystemEnv":               "fills Env with the process's streams",
+	"app.go:run":                     "\"interrupted\" and the usage hint, gray's own words; render.Error for the rest",
+	"app.go:Env.withDefaults":        "puts io.Discard where a caller left a stream nil",
+	"root.go:newRootCmd":             "cobra's help, usage and completion scripts, gray's own text",
+	"session.go:app.notice":          "cleans every notice itself (termtext.CleanCut)",
+	"root.go:app.setUp":              "--verbose's log: slog's text handler, which quotes every value it does not leave plain",
+	"signin/browser.go:startBrowser": "sets the browser process's streams to nothing",
+	"login.go:app.login":             "the sign-in's prompt and notices, which signin cleans; the stored-in and signed-in lines cleaned",
+	"login.go:app.logout":            "the server, a URL prefs.ParseServer has checked, in gray's words",
+	"config_cmd.go:app.configGet":    "each line is a key and its value, cleaned (render.Clean)",
+	"task_list.go:app.filterCaret":   "render.FilterCaret's lines, cleaned, and gray's own hints",
+	"confirm.go:app.confirm":         "the question, cleaned and wrapped by questionText, and a newline",
+	"version.go:newVersionCmd":       "gray's version and the Go build's, from the binary",
+	"../../cmd/gray/main.go:main":    "SystemEnv's error, gray's own, and the process's streams for Run",
+}
+
+// TestEveryStreamUseIsKnown: outside render, termtext and the test-only
+// packages, a reference to an output stream (a field or variable named
+// Stdout or Stderr) is either the first argument of a call to a function
+// of render, which cleans what it writes, or in a function streamSites
+// lists with a reason.
+func TestEveryStreamUseIsKnown(t *testing.T) {
+	found := map[string]bool{}
+	var unknown []string
+	for _, root := range []string{".", "../../cmd/gray"} {
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel := filepath.ToSlash(p)
+			if d.IsDir() {
+				if d.Name() == "testdata" || slices.Contains(printSitesSkipped, rel) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return nil
+			}
+			for _, site := range streamUses(t, p) {
+				key := rel + ":" + site
+				found[key] = true
+				if _, ok := streamSites[key]; !ok && !slices.Contains(unknown, key) {
+					unknown = append(unknown, key)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	assert.Empty(t, unknown, "uses of an output stream that streamSites does not know: print through render, "+
+		"or add each with why it is safe")
+	for key := range streamSites {
+		assert.True(t, found[key], "streamSites lists %s, which uses no stream now: remove it", key)
+	}
+}
+
+// streamUses returns the function, "Recv.Name" or "Name", of each
+// reference in path's file to a field or variable named Stdout or Stderr
+// that is not the first argument of a call to render.
+func streamUses(t *testing.T, path string) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	require.NoError(t, err)
+	var out []string
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		name := fn.Name.Name
+		if fn.Recv != nil && len(fn.Recv.List) == 1 {
+			recv := fn.Recv.List[0].Type
+			if star, ok := recv.(*ast.StarExpr); ok {
+				recv = star.X
+			}
+			if id, ok := recv.(*ast.Ident); ok {
+				name = id.Name + "." + name
+			}
+		}
+		// The streams handed to render as its writer.
+		toRender := map[ast.Expr]bool{}
+		ast.Inspect(fn, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "render" {
+					toRender[call.Args[0]] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(fn, func(n ast.Node) bool {
+			var named string
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				named = x.Sel.Name
+			case *ast.Ident:
+				named = x.Name
+			default:
+				return true
+			}
+			if (named == "Stdout" || named == "Stderr") && !toRender[n.(ast.Expr)] && !slices.Contains(out, name) {
+				if _, isKey := n.(*ast.Ident); isKey {
+					// The selector's own Sel, or a key in a composite literal,
+					// is seen through the selector or the literal.
+					return true
+				}
+				out = append(out, name)
+			}
+			return true
+		})
+		// A composite literal's key (Stdout: os.Stdout) is a reference too.
+		ast.Inspect(fn, func(n ast.Node) bool {
+			kv, ok := n.(*ast.KeyValueExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := kv.Key.(*ast.Ident); ok && (id.Name == "Stdout" || id.Name == "Stderr") && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+			return true
+		})
+	}
+	return out
+}

@@ -241,7 +241,7 @@ func (a *app) filterCaret(ctx context.Context, c *client.Client, expr, prefix st
 		return err
 	}
 	var b strings.Builder
-	if werr := render.FilterCaret(&b, expr, *v.Value.Error.Position, prefix+v.Value.Error.Message); werr != nil {
+	if werr := render.FilterCaretWidth(&b, expr, *v.Value.Error.Position, prefix+v.Value.Error.Message, a.env.ErrWidth); werr != nil {
 		return err
 	}
 	for _, h := range filterHints(v.Value.Error.Message) {

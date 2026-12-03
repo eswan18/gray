@@ -33,11 +33,28 @@ func TestEveryRecurs(t *testing.T) {
 		{"2d", "2200-12-30", false},
 		{"week", "2200-12-25", false},
 		{"week", "2200-12-24", true},
-		{"mon,wed", "2200-12-25", false},
+		{"mon,wed", "2200-12-25", true}, // a Thursday: Mon 2200-12-29
 		{"month-end", "2200-11-30", true},
 		{"year", "2199-12-31", true},
 		{"year", "2200-01-01", false},
 		{"none", "2200-12-31", true},
+		// Months and years without the due date's day are skipped, as the
+		// iCalendar standard and the server have it, never moved to another day.
+		{"month", "2200-10-31", true},  // 2200-12-31: November has no 31st
+		{"month", "2200-11-30", true},  // 2200-12-30
+		{"month", "2200-12-31", false}, // nothing after it
+		{"2m", "2200-08-31", true},     // 2200-10-31
+		{"3m", "2200-09-30", true},     // 2200-12-30
+		{"year", "2196-02-29", false},  // 2200 is no leap year: 2204-02-29
+		{"year", "2195-02-28", true},
+		{"4y", "2192-02-29", true},        // 2196-02-29
+		{"12m", "2196-02-29", false},      // February 2200 has no 29th
+		{"month-end", "2200-12-15", true}, // 2200-12-31, the same month's last day
+		{"mon,wed", "2200-12-26", true},   // a Friday: Mon 2200-12-29
+		{"weekday", "2200-12-31", false},
+		{"weekday", "2200-12-30", true},
+		{"sat", "2200-12-26", true},      // a Friday: Sat 2200-12-27
+		{"sat", "2200-12-27", false},     // Sat 2201-01-03
 		{"nonsense", "2026-12-01", true}, // Every's own error says what is wrong
 	} {
 		err := EveryRecurs(tt.input, on(tt.from))

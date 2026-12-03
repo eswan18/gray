@@ -36,11 +36,14 @@ func newEnv(t *testing.T) *env {
 	pool, err := db.Open(ctx, tdb.AppURL)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
+	o := ops.New(pool)
+	// No test built on env is about the filter's timeout (review M8).
+	ops.GenerousFilterTime(o)
 	return &env{
 		t:   t,
 		ctx: ctx,
 		tdb: tdb,
-		ops: ops.New(pool),
+		ops: o,
 		a:   tdb.NewUser(t, "UTC"),
 		b:   tdb.NewUser(t, "UTC"),
 	}

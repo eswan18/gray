@@ -60,6 +60,9 @@ func newOpsEnv(t *testing.T) *opsEnv {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	o := New(pool)
+	// A test that is about the filter's timeout sets its own runner
+	// (timeouts_internal_test.go); the rest are not (review M8).
+	GenerousFilterTime(o)
 	logs := &syncBuffer{}
 	o.log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	return &opsEnv{tdb: tdb, o: o, logs: logs, a: tdb.NewUser(t, "UTC")}
@@ -337,6 +340,7 @@ func TestListRollsBeforeTakingItsTurn(t *testing.T) {
 func TestFilterTurnLastsAsLongAsTheDatabaseWork(t *testing.T) {
 	t.Parallel()
 	env := newOpsEnv(t)
+	env.o.runFilter = nil // the production runner: this test is about its 2-second timeout
 	env.o.filters = newFilterLimiter(maxFiltersPerUser, maxFiltersTotal, 300*time.Millisecond)
 	ctx := context.Background()
 

@@ -300,6 +300,18 @@ func TestListSays(t *testing.T) {
 		assert.Empty(t, r.stderr)
 	})
 
+	t.Run("the list arrived but GET /me did not: dates in full, and a notice", func(t *testing.T) {
+		s := newAPIEnv(t)
+		s.fake.Reply(http.MethodGet, pathTasks, fakeapi.OK(listFixture()[:2]))
+		s.fake.Reply(http.MethodGet, pathMe, withRequestID(fakeapi.Err(http.StatusInternalServerError, "DATABASE_ERROR", "Database error", nil)))
+		r := s.run("ls")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Contains(t, r.stdout, "2026-12-02")
+		assert.Contains(t, r.stdout, "2026-12-05")
+		assert.NotContains(t, r.stdout, "tomorrow")
+		assert.Equal(t, "notice: your account's today could not be read (Database error); dates are shown in full\n", r.stderr)
+	})
+
 	t.Run("--json of hostile titles is the server's value, with nothing raw a terminal acts on", func(t *testing.T) {
 		s := newAPIEnv(t)
 		body, reply := raw(t, listFixture())

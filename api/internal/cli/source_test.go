@@ -18,20 +18,27 @@ import (
 // would hide or disguise what the file says ("Trojan Source"): a format
 // character (bidirectional controls, zero-width characters), a control
 // character but tab and newline, a private-use character, a line or
-// paragraph separator, a space other than U+0020, a variation selector,
-// U+FFFD, the braille blank, or a Hangul filler. Such a character is
+// paragraph separator, a space other than U+0020, a variation selector, a
+// default-ignorable code point (Other_Default_Ignorable_Code_Point, such as
+// the combining grapheme joiner U+034F), a code point Unicode has not
+// assigned (in the standard library's tables), U+FFFD, the braille blank,
+// the null notehead U+1D159, or a Hangul filler. Such a character is
 // written as an escape (\U0000XXXX) so that a reader sees it.
 func hiddenInSource(r rune) bool {
 	switch {
 	case r == '\t' || r == '\n':
 		return false
-	case unicode.In(r, unicode.Cf, unicode.Cc, unicode.Co, unicode.Zl, unicode.Zp, unicode.Variation_Selector):
+	case unicode.In(r, unicode.Cf, unicode.Cc, unicode.Co, unicode.Zl, unicode.Zp, unicode.Variation_Selector,
+		unicode.Other_Default_Ignorable_Code_Point):
 		return true
+	case !unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf,
+		unicode.Co, unicode.Cs):
+		return true // unassigned
 	case unicode.Is(unicode.Zs, r):
 		return r != ' '
 	}
 	switch r {
-	case 0xFFFD, 0x2800, 0x115F, 0x1160, 0x3164, 0xFFA0:
+	case 0xFFFD, 0x2800, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x1D159:
 		return true
 	}
 	return false
@@ -81,7 +88,11 @@ func TestNoHiddenCharactersInSource(t *testing.T) {
 
 func TestHiddenInSource(t *testing.T) {
 	for _, r := range []rune{0x202E, 0x200B, 0x2028, 0x2029, 0x00A0, 0x3000, 0x3164, 0xFFA0, 0x115F, 0x1160, 0xFFFD,
-		0x2800, 0xFE0F, 0xE0100, 0x180B, 0x1B, 0x7F, 0x85, 0xE000, 0x0D} {
+		0x2800, 0xFE0F, 0xE0100, 0x180B, 0x1B, 0x7F, 0x85, 0xE000, 0x0D,
+		// Review M3: the default-ignorable combining grapheme joiner and the
+		// rest of Other_Default_Ignorable_Code_Point, unassigned code
+		// points, and the musical symbol null notehead.
+		0x034F, 0x17B4, 0x17B5, 0x2065, 0xFFF0, 0xE0000, 0xE0FFF, 0x0378, 0x0379, 0x2FFFE, 0x1D159} {
 		assert.True(t, hiddenInSource(r), "%U", r)
 	}
 	for _, r := range []rune{'a', ' ', '\t', '\n', 'é', '牛', 0x1F600, 0x0301, '…', '→'} {

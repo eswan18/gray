@@ -120,6 +120,17 @@ func FuzzFitsTheWidth(f *testing.F) {
 			require.NoError(t, Tasks(&b, []wire.Task{tk}, o))
 			check("tasks", b.String())
 
+			// Every column of gray's own as well (review M6): a priority, a
+			// due date with a time, overdue, and the repeat mark.
+			b.Reset()
+			full := task("a3f9", title, due("2026-11-28"), overdue, priority(1), weekly, func(t *wire.Task) {
+				t.DueTime = &wire.TimeOfDay{}
+				*t.DueTime, _ = wire.ParseTimeOfDay("09:30")
+				t.Labels = []string{body}
+			})
+			require.NoError(t, Tasks(&b, []wire.Task{full, tk}, o))
+			check("tasks", b.String())
+
 			b.Reset()
 			require.NoError(t, Task(&b, tk, o))
 			check("task", b.String())

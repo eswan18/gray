@@ -83,24 +83,46 @@ func ambiguous(e *store.AmbiguousTaskError) *Error {
 }
 
 // candidateTitle is a title as an ambiguous reference's error shows it: one
-// line, each control character (C0, DEL and C1, which hold every line break
-// but two) and the line and paragraph separators each a space, and at most
-// maxCandidateTitle characters, a longer title cut and ended with "…".
+// line, in which each run of control characters (C0, DEL and C1, which hold
+// every line break but two), line and paragraph separators and white space
+// of any kind is one space, with none at either end; and at most
+// maxCandidateTitle characters, a longer title cut and ended with "…". A
+// run of spaces could otherwise push the rest of a title to where a
+// terminal wraps it onto a line of its own, which could pass for another
+// candidate.
 func candidateTitle(title string) string {
 	var b strings.Builder
-	n := 0
-	for _, r := range title {
+	n, space := 0, false
+	for _, r := range strings.TrimFunc(title, blank) {
+		if blank(r) {
+			space = true
+			continue
+		}
+		if space {
+			if n == maxCandidateTitle {
+				break
+			}
+			b.WriteRune(' ')
+			n++
+			space = false
+		}
 		if n == maxCandidateTitle {
 			b.WriteString("…")
-			break
-		}
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
-			r = ' '
+			return b.String()
 		}
 		b.WriteRune(r)
 		n++
 	}
+	if n == maxCandidateTitle && space {
+		b.WriteString("…")
+	}
 	return b.String()
+}
+
+// blank reports whether r shows as nothing but space in a candidate's
+// title: a control character, a line or paragraph separator, or white space.
+func blank(r rune) bool {
+	return unicode.IsControl(r) || unicode.IsSpace(r) || unicode.Is(unicode.Zs, r) || r == '\u2028' || r == '\u2029'
 }
 
 // failTask is fail for the task operations: it answers the task-specific

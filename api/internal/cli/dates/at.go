@@ -7,14 +7,15 @@ import (
 )
 
 // atForms are the values --at takes.
-var atForms = []string{"HH:MM from 00:00 to 23:59, such as 09:30", "none"}
+var atForms = []string{"HH:MM or H:MM from 00:00 to 23:59, 24-hour, such as 09:30 or 9:30", "none"}
 
 func atError(input, why string) *Error {
 	return &Error{Flag: "--at", Input: input, Forms: atForms, Why: why, noun: "a time"}
 }
 
-// At reads --at: a time of day written HH:MM, from 00:00 to 23:59, as the
-// server takes it (wire.ParseTimeOfDay); or none (none is true). White
+// At reads --at: a time of day written HH:MM, or H:MM, from 00:00 to 23:59,
+// 24-hour, given to the server as HH:MM (wire.ParseTimeOfDay); or none
+// (none is true). White
 // space around it does not matter. Anything else is an *Error.
 func At(input string) (t wire.TimeOfDay, isNone bool, err error) {
 	s, ok := normalize(input)
@@ -23,6 +24,11 @@ func At(input string) (t wire.TimeOfDay, isNone bool, err error) {
 		return wire.TimeOfDay{}, false, atError(input, "")
 	case s == "none":
 		return wire.TimeOfDay{}, true, nil
+	case len(s) == len("9:04") && s[1] == ':':
+		// H:MM is HH:MM with its leading zero left off.
+		s = "0" + s
+	}
+	switch {
 	case len(s) != len("15:04") || s[2] != ':':
 		return wire.TimeOfDay{}, false, atError(input, "")
 	}

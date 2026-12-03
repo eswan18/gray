@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -164,6 +165,28 @@ func TestShowSays(t *testing.T) {
 			"  REF: that reference matches 2 tasks; use more of the id:\n"+
 			"       a3f9a Buy milk\n"+
 			"       a3f9b Buy \ufffd[31mbread error: forged\n", r.stderr)
+	})
+
+	t.Run("on a narrow terminal each candidate is cut to one line, never wrapped", func(t *testing.T) {
+		s := newAPIEnv(t)
+		s.replyMe()
+		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", invalid("That reference matches more than one task",
+			map[string][]string{"task": {
+				"that reference matches 3 tasks; use more of the id:",
+				"a3f9a Buy the oat milk and the almond milk and the other one",
+				"a3f9b" + strings.Repeat(" ", 70) + "a0a0a0a9 Pay rent",
+				"a3f9c Buy\u00a0\u00a0\u00a0\u00a0\u3000bread",
+			}}))
+		s.env.StderrTerminal, s.env.ErrWidth = true, 40
+		r := s.run("show", "a3f9")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Equal(t, "error: That reference matches more\n"+
+			"  than one task\n"+
+			"  REF: that reference matches 3\n"+
+			"    tasks; use more of the id:\n"+
+			"       a3f9a Buy the oat milk and the …\n"+
+			"       a3f9b a0a0a0a9 Pay rent\n"+
+			"       a3f9c Buy bread\n", r.stderr)
 	})
 
 	t.Run("a malformed reference sends nothing", func(t *testing.T) {

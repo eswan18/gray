@@ -2,6 +2,7 @@ package termtext
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/mattn/go-runewidth"
@@ -177,18 +178,22 @@ func Wrap(s string, w int) []string {
 	return lines
 }
 
-// Squeeze makes each run of spaces in s, which should be clean, one space:
-// in a line of columns, spaces inside a title or a name could otherwise
-// set its text out as if it were columns of gray's own.
+// Squeeze makes each run of space characters in s, which should be clean,
+// one ordinary space: U+0020, a tab, and every other space (Unicode's Zs:
+// the no-break space, the ideographic space, U+2000 to U+200A and the
+// rest), alone or in a run. In a line of columns, spaces inside a title or
+// a name could otherwise set its text out as if it were columns of gray's
+// own.
 func Squeeze(s string) string {
-	if !strings.Contains(s, "  ") {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r != ' ' && isSpace(r) }) && !strings.Contains(s, "  ") {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s))
 	space := false
 	for _, r := range s {
-		if r == ' ' {
+		if isSpace(r) {
+			r = ' '
 			if space {
 				continue
 			}
@@ -199,4 +204,35 @@ func Squeeze(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// isSpace reports whether r is a space Squeeze makes one: a tab or any of
+// Unicode's Zs.
+func isSpace(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }
+
+// CutMaxLeft returns the end of s whose MaxWidth is at most w, starting
+// with "…" (counted as two columns) when s was cut: CutMax from the other
+// side. It cuts between grapheme clusters. s should be clean.
+func CutMaxLeft(s string, w int) string {
+	switch {
+	case w <= 0:
+		return ""
+	case MaxWidth(s) <= w:
+		return s
+	}
+	room := w - MaxWidth(Ellipsis)
+	us := units(s, max(room, 2))
+	n, start := 0, len(us)
+	for start > 0 && n+us[start-1].width <= room {
+		start--
+		n += us[start].width
+	}
+	var b strings.Builder
+	for _, u := range us[start:] {
+		b.WriteString(u.text)
+	}
+	if room < 1 {
+		return b.String()
+	}
+	return Ellipsis + b.String()
 }

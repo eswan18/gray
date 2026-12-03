@@ -15,6 +15,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -79,15 +80,23 @@ func TestAddListShowAgainstTheServer(t *testing.T) {
 	addLabel(t, h, u.PersonalProjectID, "errand")
 	addLabel(t, h, u.PersonalProjectID, "home")
 
-	r := h.Run("add", "Buy", "milk", "--due", "tomorrow", "-l", "errand", "-l", "home", "-p", "2")
+	// The account's today is read around the command, so that a run across
+	// midnight in its zone accepts either day, and only then (review M7).
+	var r Result
+	days := today(t, h, func() { r = h.Run("add", "Buy", "milk", "--due", "tomorrow", "-l", "errand", "-l", "home", "-p", "2") })
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	m := added.FindStringSubmatch(r.Stdout)
 	require.NotNil(t, m, "%q", r.Stdout)
 	assert.Equal(t, "Buy milk", m[1])
 	short := m[2]
 	assert.Equal(t, short, m[3], "the undo names the task by its short id")
-	tomorrow := addDays(u.Today, 1)
-	assert.Contains(t, r.Stdout, "due "+u.Today.Time().AddDate(0, 0, 1).Weekday().String()[:3]+" "+tomorrow)
+	tomorrow := ""
+	for _, d := range days {
+		if strings.Contains(r.Stdout, "due "+d.Time().AddDate(0, 0, 1).Weekday().String()[:3]+" "+addDays(d, 1)) {
+			tomorrow = addDays(d, 1)
+		}
+	}
+	require.NotEmpty(t, tomorrow, "due the day after the account's today: %q, today %v", r.Stdout, days)
 
 	assert.Equal(t, []string{"Buy milk"}, h.OwnTaskTitles(t, sub))
 	status, body := h.Get(t, "/api/v1/tasks/"+short)
@@ -101,15 +110,20 @@ func TestAddListShowAgainstTheServer(t *testing.T) {
 	assert.Equal(t, []string{"errand", "home"}, row.Labels)
 	assert.Equal(t, u.PersonalProjectID, row.ProjectID)
 
-	r = h.Run("ls")
+	due := mustWireDate(t, tomorrow)
+	days = today(t, h, func() { r = h.Run("ls") })
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
-	assert.Regexp(t, `(?m)^  `+short+`  Buy milk  +p2  tomorrow  +errand, home$`, r.Stdout)
+	row1 := regexp.MustCompile(`(?m)^  ` + short + `  Buy milk  +p2  (\S+)  +errand, home$`).FindStringSubmatch(r.Stdout)
+	require.NotNil(t, row1, "%s", r.Stdout)
+	assert.True(t, oneOf(days, func(d wire.Date) string { return render.DueLabel(due, d) }, row1[1]), "%s", r.Stdout)
 
-	r = h.Run("show", short)
+	days = today(t, h, func() { r = h.Run("show", short) })
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	assert.Contains(t, r.Stdout, "  "+short+"  Buy milk\n")
 	assert.Contains(t, r.Stdout, "  Labels    errand, home\n")
-	assert.Contains(t, r.Stdout, "  Due       tomorrow ("+tomorrow+")\n")
+	assert.True(t, oneOf(days, func(d wire.Date) string {
+		return "  Due       " + render.DueLabel(due, d) + " (" + tomorrow + ")\n"
+	}, regexp.MustCompile(`(?m)^  Due .*\n`).FindString(r.Stdout)), "%s", r.Stdout)
 	assert.Contains(t, r.Stdout, "  Id        "+task.ID.String()+"\n")
 
 	// --json is the server's own bytes, and the server's members are the
@@ -209,20 +223,33 @@ func TestTodayIsTheAccountsDate(t *testing.T) {
 	u := me(t, h)
 	require.Equal(t, "Pacific/Kiritimati", u.Timezone)
 	machine := time.FixedZone("Etc/GMT+12", -12*3600)
-	r := h.RunEnv(func(e *cli.Env) { e.Timezone = "Etc/GMT+12" }, "add", "x", "--due", "today", "--json")
+	var r Result
+	days := today(t, h, func() {
+		r = h.RunEnv(func(e *cli.Env) { e.Timezone = "Etc/GMT+12" }, "add", "x", "--due", "today", "--json")
+	})
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	var task wire.Task
 	require.NoError(t, json.Unmarshal([]byte(r.Stdout), &task))
 	row := h.OwnTask(t, sub, task.ID)
 	require.NotNil(t, row.DueDate)
-	assert.Equal(t, u.Today.String(), *row.DueDate, "today is the account's")
+	assert.True(t, oneOf(days, wire.Date.String, *row.DueDate), "today is the account's: %s, %v", *row.DueDate, days)
 	assert.NotEqual(t, time.Now().In(machine).Format(time.DateOnly), *row.DueDate, "never the machine's")
+	_ = u
 
 	// And CURRENT_DATE in a filter is the account's today too, as the
-	// list's help says.
-	r = h.Run("ls", "--where", "due_date = CURRENT_DATE")
+	// list's help says: checked unless the account's day changed meanwhile.
+	days = today(t, h, func() { r = h.Run("ls", "--where", "due_date = CURRENT_DATE") })
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
-	assert.Contains(t, r.Stdout, "  "+task.ShortID+"  x")
+	if len(days) == 1 && days[0].String() == *row.DueDate {
+		assert.Contains(t, r.Stdout, "  "+task.ShortID+"  x")
+	}
+}
+
+func mustWireDate(t *testing.T, s string) wire.Date {
+	t.Helper()
+	d, err := wire.ParseDate(s)
+	require.NoError(t, err)
+	return d
 }
 
 func TestReferences(t *testing.T) {
@@ -523,4 +550,50 @@ func TestTwoUsersThroughTheTaskCommands(t *testing.T) {
 	r = alice.Run("ls")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	assert.Contains(t, r.Stdout, "alice's plan")
+}
+
+// A monthly task due on the 31st skips the months without one, as the
+// server does: add warns of it, show says it, and done moves the task to
+// the next month that has a 31st (review I1).
+func TestSkippedMonthsAgainstTheServer(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "months")
+	r := h.Run("add", "Pay rent", "--every", "month", "--due", "2027-01-31", "--json")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "warning: this task repeats on the 31st, so it skips the months that have no 31st; "+
+		"--every month-end repeats on the last day of every month instead\n", r.Stderr)
+	var task wire.Task
+	require.NoError(t, json.Unmarshal([]byte(r.Stdout), &task))
+	r = h.Run("show", task.ShortID)
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "every month on the 31st (months without a 31st are skipped)")
+	r = h.Run("done", task.ShortID)
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "next due Wed 2027-03-31")
+	assert.Equal(t, "2027-03-31", *h.OwnTask(t, sub, task.ID).DueDate)
+
+	r = h.Run("add", "Leap day", "--every", "year", "--due", "2028-02-29")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "warning: this task repeats on 29 February, so it repeats only in leap years\n", r.Stderr)
+}
+
+// Runs of spaces in a title cannot push part of it to a line of its own
+// that looks like another candidate: the server makes each run one space,
+// and gray cuts each candidate to one line of the terminal (review M1).
+func TestCandidatesStayOnOneLine(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "spaces")
+	user := h.UserID(t, sub)
+	h.SeedTask(t, user, uuid.MustParse("b0b0a000-0000-4000-8000-000000000001"), strings.Repeat(" ", 70)+"a0a0a0a9 Pay rent")
+	h.SeedTask(t, user, uuid.MustParse("b0b0b000-0000-4000-8000-000000000002"),
+		"A title long enough to need cutting on a narrow terminal, and then some more")
+	r := h.RunEnv(func(e *cli.Env) { e.StderrTerminal, e.ErrWidth = true, 40 }, "show", "b0b0")
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Contains(t, r.Stderr, "       b0b0a a0a0a0a9 Pay rent\n")
+	assert.Contains(t, r.Stderr, "       b0b0b A title long enough to ne…\n")
+	for _, line := range strings.Split(strings.TrimSuffix(r.Stderr, "\n"), "\n") {
+		assert.LessOrEqual(t, len([]rune(line)), 40, "%q", line)
+	}
 }

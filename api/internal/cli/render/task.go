@@ -96,7 +96,11 @@ func detailRows(t wire.Task, o Options) []kv {
 	if t.RRule != nil {
 		// A rule a preset could have made is put into words; any other is
 		// shown as it is.
-		v, ok := dates.Describe(*t.RRule)
+		var due wire.Date
+		if t.DueDate != nil {
+			due = *t.DueDate
+		}
+		v, ok := dates.Describe(*t.RRule, due)
 		if !ok {
 			v = termtext.Clean(*t.RRule)
 		}

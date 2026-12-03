@@ -142,6 +142,43 @@ func TestResolveLabels(t *testing.T) {
 	got, err = resolveLabels(twins, []string{"Errand"}, "Inbox")
 	require.NoError(t, err)
 	assert.Equal(t, "Errand", got[0].Name)
+	// One order in every list of candidates: the id first (rough edge).
+	_, err = resolveLabels(twins, []string{"ERRAND"}, "Inbox")
+	require.True(t, errors.As(err, &list), "%v", err)
+	assert.Equal(t, fakeapi.LabelID("errand").String()+"  errand", list.Items[0])
+
+	// A full id that is not a label of the project is no name to create
+	// (review M5): it is said to be another project's, or none.
+	other := fakeapi.LabelID("urgent").String()
+	_, err = resolveLabels(ls, []string{other}, "Inbox")
+	assert.EqualError(t, err, `no label of project Inbox has the id `+other+` (see gray label list --project Inbox)`)
+	_, err = resolveLabels(ls, []string{other}, "")
+	assert.EqualError(t, err, `no label of your personal project has the id `+other+` (see gray label list)`)
+	_, err = resolveLabels(ls, []string{other, "nope"}, "Inbox")
+	require.True(t, errors.As(err, &list), "%v", err)
+	assert.Equal(t, []string{"no label of project Inbox has the id " + other, "gray label add nope --project Inbox"}, list.Items)
+	assert.NotContains(t, err.Error(), "gray label add "+other)
+
+	// Names are compared as Unicode's composed form (NFC), so "café" typed
+	// with a combining accent finds the label spelled with é (rough edge).
+	accented := append(ls, wire.Label{ID: uuid.MustParse("70000000-0000-4000-8000-000000000008"), Name: "Caf\u00e9"})
+	got, err = resolveLabels(accented, []string{"Cafe\u0301"}, "Inbox")
+	require.NoError(t, err)
+	assert.Equal(t, "Caf\u00e9", got[0].Name)
+	got, err = resolveLabels(accented, []string{"CAFE\u0301"}, "Inbox")
+	require.NoError(t, err)
+	assert.Equal(t, "Caf\u00e9", got[0].Name)
+}
+
+func TestNamesAreComparedComposed(t *testing.T) {
+	ps := []wire.Project{fakeapi.Inbox, {ID: uuid.MustParse("40e00000-0000-4000-8000-00000000000a"), Name: "Cafe\u0301 work"}}
+	p, err := resolveProject(ps, "Caf\u00e9 Work")
+	require.NoError(t, err)
+	assert.Equal(t, ps[1].ID, p.ID)
+	fs := []wire.SavedFilter{{ID: uuid.MustParse("40e00000-0000-4000-8000-00000000000b"), Name: "r\u00e9sum\u00e9"}}
+	f, err := resolveFilter(fs, "re\u0301sume\u0301")
+	require.NoError(t, err)
+	assert.Equal(t, fs[0].ID, f.ID)
 }
 
 func TestResolveFilter(t *testing.T) {

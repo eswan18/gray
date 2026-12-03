@@ -40,8 +40,8 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 	root.SetIn(a.env.Stdin)
 	root.SetOut(a.env.Stdout)
 	root.SetErr(a.env.Stderr)
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return &UsageError{Msg: err.Error()}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return &UsageError{Msg: err.Error() + titleHint(cmd, err)}
 	})
 
 	pf := root.PersistentFlags()
@@ -212,4 +212,24 @@ func configFileOptional(cmd *cobra.Command) bool {
 		}
 	}
 	return false
+}
+
+// titleHint is, for gray add given a flag it does not know, how to make
+// that word part of the title: put -- before it. "" for anything else.
+func titleHint(cmd *cobra.Command, err error) string {
+	if cmd.Name() != "add" {
+		return ""
+	}
+	msg := err.Error()
+	var word string
+	switch {
+	case strings.HasPrefix(msg, "unknown shorthand flag: "):
+		_, word, _ = strings.Cut(msg, " in ")
+	case strings.HasPrefix(msg, "unknown flag: "):
+		word = strings.TrimPrefix(msg, "unknown flag: ")
+	}
+	if word == "" || strings.ContainsAny(word, " \t\n") {
+		return ""
+	}
+	return "; to begin the title with it, put -- before it: gray add -- " + shellWord(word)
 }

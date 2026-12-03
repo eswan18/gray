@@ -73,7 +73,7 @@ after the other changes were made, gray edit says exactly what was made.`,
 	fs.Lookup(flagLabel).Usage = "set the labels exactly, each a `LABEL` of the task's project; repeat it for more; none removes them all"
 	fs.Lookup(flagProject).Usage = "move the task to `PROJECT`, by name or full id, after the other changes"
 	fs.Lookup(flagNote).Usage = `the description, as ` + "`TEXT`" + `; -n "" removes it`
-	fs.Lookup(flagAt).Usage = "due time, `HH:MM`, or none"
+	fs.Lookup(flagAt).Usage = "the time of day it is due, 24-hour, such as 09:30 or 9:30, or none"
 	return cmd
 }
 
@@ -179,6 +179,7 @@ type anEdit struct {
 	ruleNone bool     // --every none
 	dueLater bool     // --due needs today
 	changes  []string // the words of what the flags change, labels last
+	skips    string   // the warning that --every's rule will skip months or years
 }
 
 // readEdit reads every flag that can be read before any request, a usage
@@ -369,6 +370,7 @@ func (a *app) finishEdit(ctx context.Context, c *client.Client, cmd *cobra.Comma
 		if err := dates.EveryRecurs(f.every, *due); err != nil {
 			return &UsageError{Msg: err.Error()}
 		}
+		e.skips = dates.SkipWarning(e.patch.RRule.Value, *due)
 	}
 	return nil
 }
@@ -472,6 +474,9 @@ func (a *app) applyEdit(ctx context.Context, c *client.Client, t wire.Task, e an
 			return a.showWith(err, later)
 		}
 		shown, raw = r.Value, r.Raw
+		if e.skips != "" {
+			a.notice(e.skips)
+		}
 		if e.ruleNone && t.OverdueMode == overdueBumpNext && e.patch.OverdueMode == wire.Some(overdueStay) {
 			a.notice("note: overdue mode is now stay; only a repeating task can bump to its next occurrence")
 		}

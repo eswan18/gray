@@ -15,6 +15,8 @@ const (
 	comfortTitleWidth = 20 // titles are cut to this before the labels are
 	minTitleWidth     = 10 // and never shorter than this
 	minLabelsWidth    = 4  // narrower than this, the labels column is dropped
+	// maxPipedTitleWidth is the most a title is padded to off a terminal.
+	maxPipedTitleWidth = 60
 )
 
 // RepeatMark marks a repeating task in a list.
@@ -85,7 +87,11 @@ func labelList(names []string) string {
 // When o.Width is above 0 and a line would be wider, the titles are cut,
 // to no fewer than 20 columns; then the labels, down to dropping the
 // column; then the titles again, to no fewer than 10 columns. Text that is
-// cut ends in "…". Widths are terminal columns.
+// cut ends in "…". If gray's own columns still do not leave the titles 10
+// columns, they are dropped, the least needed first: the repeat mark, then
+// the priority, then the due date. The short id and the title are never
+// dropped, so a line is at least 2 + the id + 2 + 10 columns wide (18 for a
+// four-digit id). Widths are terminal columns.
 //
 // With colour, an overdue due label is red, "today" yellow, priority 1 and
 // its title bold, short ids dim and labels cyan.
@@ -107,7 +113,25 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		labelsW = max(labelsW, o.measure(c.labels))
 	}
 
+	if o.Width > 0 {
+		// gray's own columns give way, least needed first, when they leave
+		// the titles too little room even with no labels.
+		base := 2 + idW + 2 + min(titleW, minTitleWidth)
+		for _, w := range []*int{&markW, &prioW, &dueW} {
+			if base+cost(prioW)+cost(dueW)+cost(markW) <= o.Width {
+				break
+			}
+			*w = 0
+		}
+	}
 	titleW, labelsW = fitColumns(o.Width, 2+idW+2+cost(prioW)+cost(dueW)+cost(markW), titleW, labelsW)
+	padW := titleW
+	if o.Width <= 0 {
+		// Off a terminal nothing is cut, and the titles are padded to no
+		// more than maxPipedTitleWidth: one long title does not pad every
+		// other row out to it.
+		padW = min(titleW, maxPipedTitleWidth)
+	}
 
 	var b strings.Builder
 	for _, c := range rows {
@@ -121,8 +145,12 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		case c.today:
 			dueColor = yellow
 		}
-		line := []cell{{c.id, dim}, {o.cut(c.title, titleW), titleColor}}
-		widths := []int{idW, titleW}
+		title := c.title
+		if o.Width > 0 {
+			title = o.cut(c.title, titleW)
+		}
+		line := []cell{{c.id, dim}, {title, titleColor}}
+		widths := []int{idW, padW}
 		add := func(text string, w int, sgr string) {
 			if w > 0 {
 				line = append(line, cell{o.cut(text, w), sgr})

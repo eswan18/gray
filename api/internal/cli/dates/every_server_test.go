@@ -12,6 +12,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/dates"
 	"github.com/eswan18/gray/api/internal/rules"
+	"github.com/eswan18/gray/api/wire"
 )
 
 // The server's own rule validator decides which rules a task may have
@@ -127,4 +128,44 @@ func FuzzEveryAgainstTheServer(f *testing.F) {
 func mustTime(t *testing.T) time.Time {
 	t.Helper()
 	return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+}
+
+// EveryRecurs refuses a preset exactly when the server finds no occurrence
+// after the due date by 2200-12-31: months and years without the due
+// date's day skipped, as the server skips them, and weekdays counted to the
+// day. Due dates near the bound, on the 28th to the 31st and on 29
+// February, for presets of every unit.
+func TestEveryRecursAgreesWithTheServer(t *testing.T) {
+	presets := []string{"day", "2d", "week", "2w", "month", "2m", "3m", "6m", "12m", "year", "2y", "4y", "weekday", "mon",
+		"sat", "mon,wed", "fri,sun", "month-end", "100m", "1000d", "174y", "175y"}
+	var dues []time.Time
+	for _, d := range []string{"2200-12-31", "2200-12-30", "2200-12-29", "2200-12-25", "2200-11-30", "2200-10-31",
+		"2200-08-31", "2200-02-28", "2196-02-29", "2192-02-29", "2199-12-31", "2026-12-25", "2025-12-31", "2028-02-29",
+		"2026-01-31", "2120-01-01"} {
+		due, err := time.Parse(time.DateOnly, d)
+		require.NoError(t, err)
+		dues = append(dues, due)
+	}
+	for day := 1; day <= 40; day++ {
+		dues = append(dues, time.Date(2200, 11, 20, 0, 0, 0, 0, time.UTC).AddDate(0, 0, day))
+	}
+	checked := 0
+	for _, preset := range presets {
+		rule, _, err := dates.Every(preset)
+		require.NoError(t, err)
+		for _, due := range dues {
+			if due.After(time.Date(2200, 12, 31, 0, 0, 0, 0, time.UTC)) {
+				continue
+			}
+			_, ok, err := rules.NextOnSchedule(rule, due)
+			require.NoError(t, err)
+			d, err := wire.ParseDate(due.Format(time.DateOnly))
+			require.NoError(t, err)
+			got := dates.EveryRecurs(preset, d)
+			assert.Equal(t, ok, got == nil, "%s (%s) due %s: the server finds a next date: %v; gray: %v",
+				preset, rule, due.Format(time.DateOnly), ok, got)
+			checked++
+		}
+	}
+	assert.Greater(t, checked, 1000)
 }

@@ -77,6 +77,12 @@ func TestSqueeze(t *testing.T) {
 	assert.Equal(t, "Buy oat milk", Squeeze("Buy   oat  milk"))
 	assert.Equal(t, " a b ", Squeeze(Clean("   a \t b   ")), "after cleaning, a tab is a space too")
 	assert.Equal(t, "", Squeeze(""))
+	// Any space character, alone or in a run, is one ordinary space, so no
+	// kind of space can set a title out as columns (review M2).
+	assert.Equal(t, "Buy oat milk", Squeeze("Buy\U000000A0\U000000A0\U000000A0oat\U00003000milk"))
+	assert.Equal(t, "a b c d", Squeeze("a\U00002000\U00002001\U0000200Ab\U0000202Fc\U0000205F\t d"))
+	assert.Equal(t, "a b", Squeeze("a\U000000A0b"))
+	assert.Equal(t, "日本 語", Squeeze("日本\U00003000\U00003000語"))
 }
 
 // FuzzWrap: whatever the text, CutMax and Wrap keep within the width by the
@@ -116,4 +122,18 @@ func startsWithSpace(line string) bool {
 	}
 	next, _ := utf8.DecodeRuneInString(line[1:])
 	return !unicode.IsMark(next)
+}
+
+func TestCutMaxLeft(t *testing.T) {
+	assert.Equal(t, "abc", CutMaxLeft("abc", 3))
+	assert.Equal(t, "…ef", CutMaxLeft("abcdef", 4))
+	assert.Equal(t, "…語", CutMaxLeft("日本語", 4))
+	assert.Equal(t, "", CutMaxLeft("abc", 0))
+	for _, s := range []string{"abcdef", "日本語のテキスト", "a\u0301b\u0301c\u0301d"} {
+		for w := 1; w < 12; w++ {
+			got := CutMaxLeft(s, w)
+			assert.LessOrEqual(t, MaxWidth(got), max(w, 2), "%q at %d: %q", s, w, got)
+			assert.True(t, strings.HasSuffix(s, strings.TrimPrefix(got, Ellipsis)), "%q at %d: %q", s, w, got)
+		}
+	}
 }

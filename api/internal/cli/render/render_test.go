@@ -147,6 +147,15 @@ func TestColumnsAlignByDisplayWidth(t *testing.T) {
 		lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 		require.Len(t, lines, len(set))
 		col := -1
+		if w > 0 && w < 30 {
+			// Too narrow for the due column, which is dropped (review M6).
+			for i, tk := range set {
+				if tk.DueDate != nil {
+					assert.NotContains(t, lines[i], DueLabel(*tk.DueDate, today), "width %d", w)
+				}
+			}
+			continue
+		}
 		for i, tk := range set {
 			if tk.DueDate == nil {
 				continue
@@ -414,6 +423,60 @@ func TestFilterCaret(t *testing.T) {
 			assert.Equal(t, tt.want, b.String())
 		})
 	}
+}
+
+// Off a terminal, the title column is padded to no more than 60 columns,
+// and the last column not at all (rough edge): a piped list of one very
+// long title does not pad every other row out to it.
+func TestTasksOffATerminalPadSanely(t *testing.T) {
+	var b bytes.Buffer
+	long := strings.Repeat("x", 1000)
+	require.NoError(t, Tasks(&b, []wire.Task{
+		task("a3f9", long, due("2026-12-02"), labels("errand")),
+		task("7c21", "Water plants", due("2026-12-05"), labels("home")),
+	}, opts(0)))
+	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], long, "nothing is cut off a terminal")
+	assert.LessOrEqual(t, termtext.Width(lines[1]), 2+4+2+60+2+len("tomorrow")+2+len("home"), "%q", lines[1])
+	for _, l := range lines {
+		assert.Equal(t, strings.TrimRight(l, " "), l)
+	}
+}
+
+// On a terminal narrower than the filter's line, the line is shown as a
+// window around the error's position, cut with "…", and the caret is
+// still under the error (rough edge).
+func TestFilterCaretWindow(t *testing.T) {
+	expr := "title ILIKE '%" + strings.Repeat("milk", 30) + "%' AND due_date < CURRENT_DATE + 7 AND priority = 1 AND (((("
+	pos := strings.Index(expr, "due_date") + 1
+	for _, width := range []int{40, 80} {
+		var b bytes.Buffer
+		require.NoError(t, FilterCaretWidth(&b, expr, pos, "syntax error at or near \"due_date\"", width))
+		lines := strings.Split(b.String(), "\n")
+		require.GreaterOrEqual(t, len(lines), 3)
+		assert.LessOrEqual(t, termtext.MaxWidth(lines[0]), width, "%q", lines[0])
+		assert.True(t, strings.HasPrefix(lines[0], "  …"), "%q", lines[0])
+		assert.True(t, strings.HasSuffix(lines[0], "…"), "%q", lines[0])
+		caret := strings.Index(lines[1], "^")
+		require.Greater(t, caret, 2)
+		assert.True(t, strings.HasPrefix(cutColumns(lines[0], caret), "due_date"), "the caret is under the error: %q / %q", lines[0], lines[1])
+	}
+	var b bytes.Buffer
+	require.NoError(t, FilterCaretWidth(&b, "due_date <", 11, "syntax error at end of input", 80))
+	assert.Equal(t, "  due_date <\n            ^\nerror: syntax error at end of input\n", b.String(), "a line that fits is shown whole")
+}
+
+// cutColumns is s from its column col on, by Width.
+func cutColumns(s string, col int) string {
+	n := 0
+	for i, r := range s {
+		if n >= col {
+			return s[i:]
+		}
+		n += termtext.Width(string(r))
+	}
+	return ""
 }
 
 func TestErrorGolden(t *testing.T) {

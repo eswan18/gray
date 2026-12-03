@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
 	"github.com/eswan18/gray/api/internal/cli/render"
@@ -132,8 +133,9 @@ func (e *refError) item() []string {
 
 // asRefError makes the server's answer to GET /tasks/{ref} a *refError
 // when it says the reference names no one live task, and returns any
-// other error as it is.
-func asRefError(ref string, err error) error {
+// other error as it is. width is stderr's columns when it is a terminal,
+// else 0 (candidateLines).
+func asRefError(ref string, err error, width int) error {
 	var api *client.APIError
 	if !errors.As(err, &api) {
 		return err
@@ -144,7 +146,7 @@ func asRefError(ref string, err error) error {
 	case api.Status == http.StatusNotFound && api.Code == client.CodeNotFound:
 		return &refError{ref: ref, kind: refNotFound, api: api}
 	case api.Status == http.StatusBadRequest && api.Code == client.CodeValidation && len(api.Fields["task"]) > 0:
-		lines := candidateLines(api.Fields["task"])
+		lines := candidateLines(api.Fields["task"], width)
 		shown := *api
 		shown.Fields = map[string][]string{"task": {strings.Join(lines, "\n")}}
 		return &refError{ref: ref, kind: refAmbiguous, lines: lines, api: &shown}
@@ -152,19 +154,34 @@ func asRefError(ref string, err error) error {
 	return err
 }
 
+// candidateIndent is the most columns an error indents a candidate's line
+// by: under "  REF: ".
+const candidateIndent = 7
+
 // candidateLines are the server's lines of an ambiguous reference (how many
 // matched, then each candidate, then how many more), each cleaned to one
-// line: whatever a title held, it cannot add a line of its own. A server
-// before the list was data sent the lines in one element, joined by
-// newlines around raw titles; that is shown as one line, since no line in
-// it can be told from a forged one.
-func candidateLines(msgs []string) []string {
+// line with its runs of spaces made one: whatever a title held, it cannot
+// add a line of its own. On a terminal of width columns (above 0), each
+// line after the first is cut to fit it with "…", never wrapped, so that
+// no part of a title can reach the left of a line where it would pass for
+// a candidate. A server before the list was data sent the lines in one
+// element, joined by newlines around raw titles; that is shown as one
+// line, since no line in it can be told from a forged one.
+func candidateLines(msgs []string, width int) []string {
 	lines := make([]string, 0, len(msgs))
-	for _, m := range msgs {
-		lines = append(lines, termtext.CleanCut(m, maxShown))
+	for i, m := range msgs {
+		line := termtext.Squeeze(termtext.CleanCut(m, maxShown))
+		if i > 0 && width > 0 {
+			line = termtext.CutMax(line, max(width-candidateIndent, minCandidateWidth))
+		}
+		lines = append(lines, line)
 	}
 	return lines
 }
+
+// minCandidateWidth is the fewest columns a candidate is cut to: its short
+// id and a little of its title.
+const minCandidateWidth = 12
 
 // taskByRef is GET /tasks/{ref}: the task ref names, or why it names none.
 // ref is checked for shape first (parseRef), and a malformed one sends
@@ -177,7 +194,7 @@ func (a *app) taskByRef(ctx context.Context, c *client.Client, ref string) (clie
 	}
 	r, err := c.GetTask(ctx, parsed)
 	if err != nil {
-		return client.Result[wire.Task]{}, asRefError(ref, err)
+		return client.Result[wire.Task]{}, asRefError(ref, err, a.env.ErrWidth)
 	}
 	return r, nil
 }
@@ -236,9 +253,11 @@ type named struct {
 
 // resolveName finds what nameOrID names among things: the one whose full
 // id it is, else the ones whose name it is ignoring case (and white space
-// around it). Of several so named, the one spelled exactly as given is
-// meant, if there is one. It returns the index of the match, or the
-// indexes of every candidate when there is none or more than one.
+// around it). Names are compared in Unicode's composed form (NFC), so that
+// an accent typed as a combining mark matches the accented letter. Of
+// several so named, the one spelled exactly as given is meant, if there is
+// one. It returns the index of the match, or the indexes of every
+// candidate when there is none or more than one.
 func resolveName(things []named, nameOrID string) (int, []int) {
 	if id, ok := fullID(nameOrID); ok {
 		for i, t := range things {
@@ -247,10 +266,10 @@ func resolveName(things []named, nameOrID string) (int, []int) {
 			}
 		}
 	}
-	name := strings.TrimSpace(nameOrID)
+	name := norm.NFC.String(strings.TrimSpace(nameOrID))
 	var matches []int
 	for i, t := range things {
-		if strings.EqualFold(t.name, name) {
+		if strings.EqualFold(norm.NFC.String(t.name), name) {
 			matches = append(matches, i)
 		}
 	}
@@ -259,7 +278,7 @@ func resolveName(things []named, nameOrID string) (int, []int) {
 	}
 	var exact []int
 	for _, i := range matches {
-		if things[i].name == name {
+		if norm.NFC.String(things[i].name) == name {
 			exact = append(exact, i)
 		}
 	}
@@ -321,7 +340,7 @@ func resolveLabels(ls []wire.Label, names []string, project string) ([]wire.Labe
 		case len(candidates) > 1:
 			items := make([]string, len(candidates))
 			for k, c := range candidates {
-				items[k] = ls[c].Name + "  " + ls[c].ID.String()
+				items[k] = ls[c].ID.String() + "  " + ls[c].Name
 			}
 			return nil, &render.ListError{
 				Message: fmt.Sprintf("%d labels in %s are named %s; give one by its exact name or its id",
@@ -331,15 +350,31 @@ func resolveLabels(ls []wire.Label, names []string, project string) ([]wire.Labe
 		}
 		missing = append(missing, strings.TrimSpace(n))
 	}
+	// A missing full id is no name to create: it is another project's
+	// label, or no label at all (review M5).
+	noSuchID := func(m string) (string, bool) {
+		if id, ok := fullID(m); ok {
+			return "no label of " + where + " has the id " + id.String(), true
+		}
+		return "", false
+	}
+	list := " (see gray label list" + flag + ")"
 	switch len(missing) {
 	case 0:
 		return out, nil
 	case 1:
+		if msg, ok := noSuchID(missing[0]); ok {
+			return nil, errors.New(msg + list)
+		}
 		return nil, fmt.Errorf("no label %s in %s; create it with: gray label add %s%s",
 			quoteArg(missing[0]), where, shellWord(missing[0]), flag)
 	}
 	items := make([]string, len(missing))
 	for k, m := range missing {
+		if msg, ok := noSuchID(m); ok {
+			items[k] = msg
+			continue
+		}
 		items[k] = "gray label add " + shellWord(m) + flag
 	}
 	return nil, &render.ListError{

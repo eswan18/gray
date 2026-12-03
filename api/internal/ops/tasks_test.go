@@ -628,14 +628,14 @@ func TestAmbiguousReferenceTitlesStayOnTheirLine(t *testing.T) {
 	// Each title, and the line it gives (in id order, so seeded in order).
 	hostile := []struct{ title, line string }{
 		{"Buy milk\nabcd9 forged candidate", "abcd0000 Buy milk abcd9 forged candidate"},
-		{"Buy milk\r\nabcd9 forged", "abcd0001 Buy milk  abcd9 forged"},
+		{"Buy milk\r\nabcd9 forged", "abcd0001 Buy milk abcd9 forged"},
 		{"Buy milk\u2028abcd9 forged", "abcd0002 Buy milk abcd9 forged"},
 		{"Buy milk\u2029abcd9 forged", "abcd0003 Buy milk abcd9 forged"},
 		{"Buy milk\u0085abcd9 forged", "abcd0004 Buy milk abcd9 forged"},
-		{"Buy milk\vabcd9 forged\f", "abcd0005 Buy milk abcd9 forged "},
-		{"Buy \x1b[31mmilk\x1b]0;title\x07", "abcd0006 Buy  [31mmilk ]0;title "},
-		{"Buy\tmilk\x7f", "abcd0007 Buy milk "},
-		{"Buy \u009b31mmilk", "abcd0008 Buy  31mmilk"},
+		{"Buy milk\vabcd9 forged\f", "abcd0005 Buy milk abcd9 forged"},
+		{"Buy \x1b[31mmilk\x1b]0;title\x07", "abcd0006 Buy [31mmilk ]0;title"},
+		{"Buy\tmilk\x7f", "abcd0007 Buy milk"},
+		{"Buy \u009b31mmilk", "abcd0008 Buy 31mmilk"},
 		{strings.Repeat("é", 500), "abcd0009 " + strings.Repeat("é", 80) + "…"},
 		// The eleventh, past the ten listed.
 		{"Eleventh", ""},
@@ -667,6 +667,16 @@ func TestAmbiguousReferenceTitlesStayOnTheirLine(t *testing.T) {
 	ve = requireField(t, err, "task")
 	assert.Equal(t, "ffff0000 "+title, ve.Fields["task"][1])
 	assert.Equal(t, 80, utf8.RuneCountInString(title))
+
+	// A run of white space of any kind is one space, and there is none at
+	// either end: spaces cannot push a title's text to where a terminal
+	// wraps it onto a line of its own that looks like a candidate.
+	e.seedTaskWithID(e.a, pa, "abce0000-0000-0000-0000-000000000000", strings.Repeat(" ", 70)+"a0a0a0a9 Pay rent")
+	e.seedTaskWithID(e.a, pa, "abce0001-0000-0000-0000-000000000000", "Buy\u00a0\u00a0\u3000milk\u2003 \t\u2028now ")
+	_, err = e.ops.GetTask(e.ctx, e.a, "abce")
+	ve = requireField(t, err, "task")
+	assert.Equal(t, []string{"that reference matches 2 tasks; use more of the id:", "abce0000 a0a0a0a9 Pay rent",
+		"abce0001 Buy milk now"}, ve.Fields["task"])
 }
 
 // A label put on by CreateTask is a live link that DeleteLabel removes, so

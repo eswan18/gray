@@ -18,6 +18,15 @@ import (
 // cleaned line's width in terminal columns up to the position, so it lines
 // up under wide characters, accents and what cleaning replaced.
 func FilterCaret(w io.Writer, expr string, position int, message string) error {
+	return FilterCaretWidth(w, expr, position, message, 0)
+}
+
+// FilterCaretWidth is FilterCaret on a terminal of width columns (0: not a
+// terminal). A line wider than the terminal is shown as a window around the
+// position, cut on either side with "…" (by the upper bound, MaxWidth, so
+// that it never runs past the edge), the caret under the position's
+// character within it.
+func FilterCaretWidth(w io.Writer, expr string, position int, message string, width int) error {
 	var b strings.Builder
 	if position > 0 {
 		at := len(expr) // the byte offset of the position's character
@@ -40,7 +49,15 @@ func FilterCaret(w io.Writer, expr string, position int, message string) error {
 			_, size := utf8.DecodeRuneInString(expr[i:])
 			i += size
 		}
-		col := termtext.Width(line[:offsets[k]])
+		left, right := line[:offsets[k]], line[offsets[k]:]
+		if avail := width - 2; width > 0 && termtext.MaxWidth(line) > avail {
+			if termtext.MaxWidth(left) > avail/2 {
+				left = termtext.CutMaxLeft(left, avail/2)
+			}
+			right = termtext.CutMax(right, max(avail-termtext.MaxWidth(left), 1))
+			line = left + right
+		}
+		col := termtext.Width(left)
 		b.WriteString("  " + line + "\n")
 		b.WriteString(strings.Repeat(" ", 2+col) + "^\n")
 	}

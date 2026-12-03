@@ -51,12 +51,12 @@ const (
 // addTaskFlags registers the flags of design 6.1 on cmd.
 func addTaskFlags(cmd *cobra.Command, f *taskFlags) {
 	fs := cmd.Flags()
-	fs.StringVar(&f.due, flagDue, "", "due `DATE`: today, tomorrow, a weekday (mon … sun), +3d, +2w, +1m, +1y, 2026-12-05, 12-05 or none")
-	fs.StringVar(&f.at, flagAt, "", "due time, `HH:MM`")
-	fs.StringVar(&f.every, flagEvery, "", "repeat: day, week, month, year, 3d, 2w, 6m, 1y, weekday, mon,wed,fri, month-end or none")
+	fs.StringVar(&f.due, flagDue, "", "the `DATE` it is due: today, tomorrow, a weekday (mon … sun), +3d, +2w, +1m, +1y, 2026-12-05, 12-05 or none")
+	fs.Var(placeholder(&f.at, "HH:MM"), flagAt, "the time of day it is due, 24-hour, such as 09:30 or 9:30")
+	fs.StringVar(&f.every, flagEvery, "", "repeat by a `PRESET`: day, week, month, year, 3d, 2w, 6m, 1y, weekday, mon,wed,fri, month-end or none")
 	fs.StringVar(&f.rrule, flagRRule, "", "repeat by an iCalendar `RULE`, sent as it is, such as FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1")
-	fs.StringVar(&f.repeatMode, flagRepeatMode, "", "where a repeating task's next date counts from: schedule, after-today or from-completion")
-	fs.StringVar(&f.overdue, flagOverdue, "", "what an overdue task does: stay, bump-today, bump-next or expire")
+	fs.StringVar(&f.repeatMode, flagRepeatMode, "", "where a repeating task's next date counts from, a `MODE`: schedule, after-today or from-completion")
+	fs.StringVar(&f.overdue, flagOverdue, "", "what an overdue task does, a `MODE`: stay, bump-today, bump-next or expire")
 	fs.StringVar(&f.ready, flagReady, "", "when it is ready: a `DATE` for a one-off task, a lead such as 2d or 1w for a repeating one")
 	fs.StringVarP(&f.priority, flagPriority, "p", "", "priority `N`, from 1 (highest) to 4")
 	fs.StringVarP(&f.project, flagProject, "P", "", "the `PROJECT`, by name or full id (default: your personal project)")
@@ -210,3 +210,20 @@ func checkLabels(names []string) error {
 	}
 	return nil
 }
+
+// placeholderValue is a string flag whose value help names by its own word
+// (HH:MM) rather than by its type: a flag's usage that names it in
+// backquotes would say it twice.
+type placeholderValue struct {
+	p    *string
+	name string
+}
+
+// placeholder is a string flag on p whose help names its value name.
+func placeholder(p *string, name string) *placeholderValue {
+	return &placeholderValue{p: p, name: name}
+}
+
+func (v *placeholderValue) String() string     { return *v.p }
+func (v *placeholderValue) Set(s string) error { *v.p = s; return nil }
+func (v *placeholderValue) Type() string       { return v.name }
