@@ -65,10 +65,10 @@ const (
 	// its nodes, with each operand that Postgres copies (operandCopies)
 	// counted once for each copy.
 	maxExpandedNodes = 2000
-	// maxPlanNodes bounds the same tree with each column counted at its
-	// columnWeights, which bound the nodes the view's first reference to it
-	// puts in the plan: what Postgres plans and prepares before it reads a
-	// row, which no statement timeout interrupts quickly. See
+	// maxPlanNodes bounds the plan model's count of the same tree
+	// (planSize): what Postgres plans and prepares before it reads a row,
+	// which no statement timeout interrupts quickly. Since the fence in
+	// api.tasks, no filter within maxExpandedNodes can reach it. See
 	// columnWeights.
 	maxPlanNodes = 40_000
 
@@ -737,45 +737,72 @@ var columnBytes = map[string]int64{
 	"labels":      labelsCount * labelBytes,
 }
 
-// columnWeights are the nodes each computed column of api.tasks adds to the
-// plan where a filter names it, for maxPlanNodes. api.tasks reads
-// gray.tasks_computed behind a fence (migration 0011): a sub-query ending
-// in OFFSET 0 that computes each column a filter names once a row, and
-// leaves out the rest. So naming a column brings its expression into the
-// plan once, and every later reference is one node: a weight bounds the
-// column's first reference, and charging it to every reference, as the
-// model does, overcounts the rest. Each is what that first reference adds
-// to the plan of Postgres 18, as debug_print_plan prints it, beyond the
-// filter's own nodes, which TestColumnsMatchTheView in internal/store
-// measures against the migrated view; a column not listed weighs
-// plainColumnWeight. The labels are a subquery, planned and started once,
-// and carry the membership InitPlans of the task_labels and labels
-// policies.
+// columnWeights and plainColumnWeight are the plan model's weights
+// (planSize), for maxPlanNodes. api.tasks reads gray.tasks_computed behind
+// a fence (migration 0011): a sub-query ending in OFFSET 0, which Postgres
+// plans on its own and never flattens into the filter's query. It computes
+// each column the filter names once a row, its whole expression, and
+// leaves out the rest; above it, every reference to a column, and every
+// copy of one that BETWEEN, an IN Postgres does not build as one = ANY, or
+// the filter's own text makes, refers to the sub-query's output, one node.
+// So planSize charges each column the filter names its weight once, and
+// every reference and every copy plainColumnWeight. That rests on the
+// fence computing a column once a row however often the filter names it,
+// which TestColumnsMatchTheView (internal/store) holds: a second reference
+// adds at most two nodes, and so does a copy that BETWEEN, IN or CASE
+// makes, and without the OFFSET 0 the second-reference check fails.
+//
+// A weight is the most the column's first reference added to the plan of
+// Postgres 18, as debug_print_plan prints it, beyond a filter that names
+// id, in TestColumnsMatchTheView's databases: an empty one, and three
+// seeded shapes, each with statistics and without. A plan's shape follows
+// the statistics, and its nodes with it: labels measured 75 to 90, project
+// 2 to 6, is_overdue 58 to 60, is_ready 23 to 29, due_date 16,
+// is_recurring 1 to 3, and every other column at most 2. Each weight is
+// that most plus a quarter, rounded up, for shapes no fixture made. The
+// labels are a subquery, planned and started once, with the membership
+// InitPlans of the task_labels and labels policies.
+//
+// What maxPlanNodes bounds, and why it cannot bind. planSize counts no
+// operand more often than maxExpandedNodes' count does (planCopiesOf never
+// returns more than copiesOf), and each node at most 3: a column
+// reference 3, a date keyword 2, and any other node 1, but a CASE, which
+// adds 3 for each WHEN of a simple CASE, whose own nodes, at least 3, are
+// counted too, and 1 for a missing ELSE, against its own node. So the
+// expanded tree's nodes count at most 4 times: 8,000, as maxExpandedNodes
+// allows 2,000. The columns' weights beyond plainColumnWeight, every
+// column named, add 239, and planAroundAFilter 32. No filter Parse accepts
+// counts more than 8,271, a fifth of maxPlanNodes: the expanded-size budget
+// refuses first, and the plan budget never does. It stays as the stated
+// bound on what Postgres plans before the first row, which would bind again
+// if maxExpandedNodes rose past about 9,900, if the weights grew past the
+// room the expanded budget leaves, or if the fence went and each reference
+// brought its column's expression again. FuzzParse holds every count to 4
+// times the evaluated size plus 271.
 //
 // Planning and starting a filter took about 0.18 µs per weighted node on
 // the reference machine with JIT off, measured before the fence, when
 // every reference brought its column's expression (is_overdue, is_ready,
 // due_date, 960 references each), so maxPlanNodes is about 7 ms there, a
-// third of the 20 ms a filter may spend before its first row. Under the
-// 2,000-byte input limit, is_overdue named 164 times under a BETWEEN that
-// copies it counts 20,015; the budget binds where the model counts copies
-// the plan may not have, such as an IN that is not one = ANY, and holds if
-// the input limit is ever raised. With JIT on, 160 references to
-// is_overdue compiled for 4.1 s, and 800 to priority for 1.2 s: no bound
-// on the plan that ordinary filters fit under keeps compilation short, so
-// the server turns JIT off for every transaction and again for every
-// filter (internal/db, firstStatement; internal/store, filterquery.go).
+// third of the 20 ms a filter may spend before its first row, and 8,271
+// about 1.5 ms. With JIT on, 160 references to is_overdue compiled for 4.1
+// s, and 800 to priority for 1.2 s: no bound on the plan that ordinary
+// filters fit under keeps compilation short, so the server turns JIT off
+// for every transaction and again for every filter (internal/db,
+// firstStatement; internal/store, filterquery.go).
 var columnWeights = map[string]int{
-	"labels":       82,
-	"due_date":     16,
-	"is_overdue":   60,
-	"is_ready":     29,
-	"is_recurring": 3,
+	"labels":       113,
+	"project":      8,
+	"due_date":     20,
+	"is_overdue":   75,
+	"is_ready":     37,
+	"is_recurring": 4,
 }
 
-// plainColumnWeight is the weight of a column columnWeights does not list:
-// its first reference adds at most two nodes behind the fence.
-const plainColumnWeight = 2
+// plainColumnWeight is the weight of a column columnWeights does not list,
+// whose first reference measured at most 2 nodes, and what planSize charges
+// every reference and every copy of any column, which measured at most 2.
+const plainColumnWeight = 3
 
 // costClass is how a function's result size and own cost are computed.
 type costClass int

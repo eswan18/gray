@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -110,7 +111,72 @@ func FuzzParse(f *testing.F) {
 		if work := roughWork(sql); work > 2*filter.MaxRowWork {
 			t.Fatalf("Parse(%q) accepted SQL %q whose rough work is %.0f units, over twice the budget", input, sql, work)
 		}
+		if problem := planProblem(input, sql); problem != "" {
+			t.Fatalf("Parse(%q) accepted SQL %q whose %s", input, sql, problem)
+		}
 	})
+}
+
+// planProblem says what is wrong with the plan model's count of input, an
+// accepted filter whose rebuilt SQL is sql, or "": it may be no more than
+// 4 times the nodes Postgres may evaluate, as evaluatedSize counts them
+// apart from the package, plus every column's weight beyond a plain
+// reference and what any filter adds around its own nodes. That is the
+// bound internal/filter's columnWeights derives,
+// which keeps every filter under maxPlanNodes while the expanded-size
+// budget holds; it rests on the fence in api.tasks computing a column once
+// a row, which only a database can show (TestColumnsMatchTheView).
+func planProblem(input, sql string) string {
+	plan, err := filter.PlanNodes(input)
+	if err != nil {
+		return "plan count failed: " + err.Error()
+	}
+	tree, err := pgparse.ParseWhere(sql)
+	if err != nil {
+		return "rebuilt SQL fails to parse: " + err.Error()
+	}
+	if bound := 4*evaluatedSize(tree) + columnExtras() + filter.PlanAroundAFilter; plan > bound {
+		return fmt.Sprintf("plan count %d is over 4 times its evaluated size plus the columns' weights and %d, %d",
+			plan, filter.PlanAroundAFilter, bound)
+	}
+	return ""
+}
+
+// columnExtras is every column's weight beyond a plain reference, together.
+func columnExtras() int {
+	total := 0
+	for _, c := range filter.Columns {
+		total += filter.ColumnWeight(c) - filter.PlainColumnWeight
+	}
+	return total
+}
+
+// The plan model's bound holds for every accepted filter in the tables, and
+// for the densest shapes the 2,000-byte input allows; and the columns'
+// weights together are what columnWeights' comment says.
+func TestPlanNodesAreBoundedByTheEvaluatedSize(t *testing.T) {
+	assert.Equal(t, 239, columnExtras(), "update columnWeights' comment and maxPlanNodes' derivation")
+	assert.Equal(t, 32, filter.PlanAroundAFilter, "update columnWeights' comment and maxPlanNodes' derivation")
+	dense := []string{
+		`GREATEST(` + strings.Repeat(`is_overdue, `, 163) + `is_overdue) BETWEEN false AND true`,
+		`GREATEST(` + strings.Repeat(`priority, `, 199) + `priority) IN (1, 2, 3, 4)`,
+		`CASE 1 ` + strings.Repeat(`WHEN priority THEN priority `, 100) + `END = 1`,
+		`CASE priority ` + strings.Repeat(`WHEN 1 THEN 1 `, 140) + `END = 1`,
+		`(CASE WHEN true THEN priority END) IN (` + strings.Repeat(`1.5, `, 200) + `'x')`,
+		filtertest.JITAttack(160),
+	}
+	largest := 0
+	for _, input := range slices.Concat(accepted, dense) {
+		e, err := filter.Parse(input)
+		if err != nil {
+			continue
+		}
+		assert.Empty(t, planProblem(input, e.SQL()), input)
+		n, err := filter.PlanNodes(input)
+		require.NoError(t, err)
+		largest = max(largest, n)
+	}
+	t.Logf("the largest count among them: %d", largest)
 }
 
 // independentCheck parses sql and walks its tree with lists and rules
@@ -119,10 +185,12 @@ func FuzzParse(f *testing.F) {
 // or "".
 //
 // It sees only the tree. It cannot see what the database does with it
-// before the first row: planning, the view's expansion of each computed
-// column, or JIT compilation, which took seconds for filters it passes
-// until the server turned JIT off. Those are checked against a database,
-// in internal/store (filterquery_db_test.go).
+// before the first row: how many nodes the plan of each computed column
+// takes (planProblem bounds the package's count from the evaluated size,
+// but that the fence computes a column once a row only a database shows),
+// or JIT compilation, which took seconds for filters it passes until the
+// server turned JIT off. Those are checked against a database, in
+// internal/store (filterquery_db_test.go, weights_db_test.go).
 func independentCheck(sql string) string {
 	tree, err := pgparse.ParseWhere(sql)
 	if err != nil {

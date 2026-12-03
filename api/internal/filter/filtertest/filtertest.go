@@ -231,6 +231,35 @@ var Accepted = []string{
 	`created_at IN (CURRENT_TIMESTAMP, '2026-01-01')`,
 	`due_date IN (CURRENT_DATE, CURRENT_DATE - 1, DATE '2026-01-01', '2026-01-02')`,
 	`is_ready IN (true, false) AND id IN ('00000000-0000-0000-0000-000000000001')`,
+	// Shapes near maxPlanNodes before migration 0011 put a fence in
+	// api.tasks, when the model charged a computed column's whole
+	// expression to every reference and to every copy an IN it cannot
+	// prove is one = ANY makes, once per item. Behind the fence Postgres
+	// computes the column once a row, and the model charges its weight once
+	// a filter and every reference and copy plainColumnWeight
+	// (internal/filter, columnWeights). Each is given with its count before
+	// and now. The first was refused before; the rest were accepted, and
+	// Task 4's first weights refused them for a while on this branch. Those
+	// whose items are integers against a boolean fail when run (42883,
+	// boolean = integer); the others run, and their plans are a few hundred
+	// nodes.
+	//
+	// 45,013, now 3,117.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 149) + `is_overdue) IN (1, 2, 3, 4, 5)`,
+	// The NULL hides the left side's type from the model, so the IN counts
+	// once per item; Postgres builds one = ANY. 39,486, now 2,854.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 16) + `NULL) IN (` + strings.Repeat(`'t', `, 40) + `'t')`,
+	// 39,577, now 2,833.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 13) + `is_overdue) IN (` + strings.Repeat(`1, `, 46) + `1)`,
+	// 39,613, now 2,757.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 131) + `is_overdue) IN (1, 2, 3, 4, 5)`,
+	// Under a BETWEEN, which copies its left side twice: 39,791, now 2,935.
+	`(GREATEST(` + strings.Repeat(`is_overdue, `, 11) + `NULL) IN (` + strings.Repeat(`'t', `, 29) + `'t')) BETWEEN false AND true`,
+	// One such IN inside another: 39,471, now 3,175.
+	`GREATEST(GREATEST(` + strings.Repeat(`is_overdue, `, 5) + `NULL) IN (` + strings.Repeat(`'t', `, 9) + `'t'), NULL) IN (` +
+		strings.Repeat(`'t', `, 12) + `'t')`,
+	// is_ready beside is_overdue: 36,459, now 4,110.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 48) + strings.Repeat(`is_ready, `, 93) + `NULL) IN (` + strings.Repeat(`'t', `, 6) + `'t')`,
 }
 
 // Rejection is a filter Parse must refuse, with the kind of error and a
@@ -675,46 +704,6 @@ var Rejected = []Rejection{
 	{`regexp_count(title, 'a') > 0`, notAllowed, regex},
 	{`textregexeq(title, 'a')`, notAllowed, regex},
 	{`similar_to_escape('a') = ''`, notAllowed, regex},
-	// The plan, with each computed column at its weight in the
-	// view, and the labels' subqueries, counted as Postgres copies them.
-	{`GREATEST(` + strings.Repeat(`is_overdue, `, 149) + `is_overdue) IN (1, 2, 3, 4, 5)`, filter.KindTooLarge,
-		`the filter is too complex for the database to plan`},
-	// Accepted before migration 0011, refused since. The weights became
-	// what a column's first reference adds behind the fence in api.tasks
-	// (is_overdue 59 to 60, is_ready 24 to 29, labels 66 to 82, a plain
-	// column 1 to 2, due_date 17 to 16), and the model still charges that
-	// weight to every reference, and to every copy an IN it cannot prove is
-	// one = ANY may make, once per item. Only such an IN, around about 650
-	// counted references to is_overdue, alone, nested, or under a BETWEEN,
-	// reaches maxPlanNodes: a filter counted within about 650 of it before
-	// (within about 3,600 with is_ready, which gains 5 a reference) is over
-	// it now. Each below is the shortest of its shape found, with its count
-	// before and after. Those whose items are constants of the right type
-	// ran, and their plans behind the fence are 400 to 600 nodes; those
-	// with integer items never ran (42883, boolean = integer).
-	//
-	// The NULL hides the left side's type from the model, so the IN counts
-	// once per item; Postgres builds one = ANY. 39,486, now 40,142.
-	{`GREATEST(` + strings.Repeat(`is_overdue, `, 16) + `NULL) IN (` + strings.Repeat(`'t', `, 40) + `'t')`,
-		filter.KindTooLarge, `the filter is too complex for the database to plan`},
-	// Items of another type: 39,577, now 40,235. It fails when run.
-	{`GREATEST(` + strings.Repeat(`is_overdue, `, 13) + `is_overdue) IN (` + strings.Repeat(`1, `, 46) + `1)`,
-		filter.KindTooLarge, `the filter is too complex for the database to plan`},
-	// The same with five items: 132 references, 39,613, now 40,273; 131
-	// are accepted before and after (39,313, now 39,968).
-	{`GREATEST(` + strings.Repeat(`is_overdue, `, 131) + `is_overdue) IN (1, 2, 3, 4, 5)`, filter.KindTooLarge,
-		`the filter is too complex for the database to plan`},
-	// Under a BETWEEN, which copies its left side twice: 39,791, now 40,451.
-	{`(GREATEST(` + strings.Repeat(`is_overdue, `, 11) + `NULL) IN (` + strings.Repeat(`'t', `, 29) + `'t')) BETWEEN false AND true`,
-		filter.KindTooLarge, `the filter is too complex for the database to plan`},
-	// One such IN inside another, the shortest found, at 213 bytes: 39,471,
-	// now 40,121.
-	{`GREATEST(GREATEST(` + strings.Repeat(`is_overdue, `, 5) + `NULL) IN (` + strings.Repeat(`'t', `, 9) + `'t'), NULL) IN (` +
-		strings.Repeat(`'t', `, 12) + `'t')`, filter.KindTooLarge, `the filter is too complex for the database to plan`},
-	// is_ready beside is_overdue, the lowest count before found: 36,459,
-	// now 40,050.
-	{`GREATEST(` + strings.Repeat(`is_overdue, `, 48) + strings.Repeat(`is_ready, `, 93) + `NULL) IN (` + strings.Repeat(`'t', `, 6) + `'t')`,
-		filter.KindTooLarge, `the filter is too complex for the database to plan`},
 	{strings.Repeat(`labels[1] BETWEEN 'a' AND 'b' OR `, 4) + `labels[1] BETWEEN 'a' AND 'b'`, filter.KindTooLarge,
 		`a filter may refer to labels at most 8 times, counting each copy`},
 }

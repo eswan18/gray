@@ -322,74 +322,16 @@ func TestFilterNeverCompilesWithJIT(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// filter.Columns and filter.ColumnType are the columns of api.tasks and
-// their types, in order; and each column's weight in filter bounds what its
-// first reference adds to the plan of the migrated view, within a tenth
-// and never less, as debug_print_plan prints it, while a second reference
-// adds no more than the model counts for it anyway. When the view changes,
-// this fails until the filter package's data follows.
-func TestColumnsMatchTheView(t *testing.T) {
-	t.Parallel()
-	tdb := testdb.Fresh(t)
-	ctx := context.Background()
-	rows, err := tdb.Owner.Query(ctx, `
-		SELECT a.attname, t.typname FROM pg_catalog.pg_attribute a
-		JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-		WHERE a.attrelid = 'api.tasks'::regclass AND a.attnum > 0 AND NOT a.attisdropped
-		ORDER BY a.attnum`)
-	require.NoError(t, err)
-	var names []string
-	types := map[string]string{}
-	for rows.Next() {
-		var name, udt string
-		require.NoError(t, rows.Scan(&name, &udt))
-		names = append(names, name)
-		if strings.HasPrefix(udt, "_") {
-			udt = udt[1:] + "[]"
-		}
-		types[name] = udt
-	}
-	require.NoError(t, rows.Err())
-	require.Equal(t, names, filter.Columns, "filter.Columns must be the columns of api.tasks, in order")
-	for _, name := range names {
-		assert.Equal(t, types[name], filter.ColumnType(name), "the type of %s", name)
-	}
-
-	// The plan's nodes, as debug_print_plan prints them, one { a node.
-	plans := newPlanReader(t, tdb, tdb.NewUser(t, "UTC"))
-	nodes := func(where string) int {
-		t.Helper()
-		plan, err := plans.read(parseFilter(t, where))
-		require.NoError(t, err, where)
-		return strings.Count(plan, "{")
-	}
-	// Behind the fence in api.tasks (migration 0011), the fenced sub-query
-	// computes a column the filter names once a row, and every reference
-	// above the fence is a plain column reference. A column's weight bounds
-	// what its first reference adds to the plan, measured against a filter
-	// that names id, which the filter's own SELECT names anyway: the
-	// column's expression in the sub-query and its place in the scans
-	// above. The filter's NullTest and the column's name are left out, as
-	// the cost model counts each on its own. A column the plan carries
-	// already, such as id, adds nothing and is held to 1.
-	base := nodes(`id IS NULL`)
-	for _, c := range filter.Columns {
-		measured := max(nodes(c+` IS NULL`)-base, 1)
-		weight := filter.ColumnWeight(c)
-		assert.GreaterOrEqual(t, weight, measured, "the weight of %s", c)
-		assert.LessOrEqual(t, weight, measured+measured/10+1, "the weight of %s", c)
-		t.Logf("%s: %d nodes its first reference, weight %d", c, measured, weight)
-		// A second reference adds its NullTest and one column reference,
-		// never the expression again: charged to every reference, the
-		// weight overcounts all but the first.
-		second := nodes(c+` IS NULL AND `+c+` IS NOT NULL`) - nodes(c+` IS NULL`)
-		assert.LessOrEqual(t, second, 2, "a second reference to %s", c)
-	}
-}
-
 // planReader reads the query tree and the plan a filter gets, as
 // debug_print_rewritten and debug_print_plan print them, through
-// setUpFilter, on a connection of its own as gray_app for user.
+// setUpFilter, on a connection of its own as gray_app for user. It does not
+// go through db.WithUser, and so not through its first statement, because
+// it reads the plans from the notices of a pgx.Conn, which db.Pool does not
+// expose. That changes no plan: of the first statement's settings, the two
+// that change what Postgres plans, JIT and sequential scans, setUpFilter
+// turns off again in the filter's savepoint (TestFilterSequence pins it),
+// and the rest are the current user, which it sets, the role, which
+// setUpFilter sets, and timeouts.
 type planReader struct {
 	t       *testing.T
 	ctx     context.Context
@@ -418,24 +360,39 @@ func newPlanReader(t *testing.T, tdb *testdb.DB, user uuid.UUID) *planReader {
 	return r
 }
 
+// planReaderTimeout is the statement timeout a planReader's filters plan
+// under, in place of the filter's 2 seconds: what is planned does not depend
+// on it, and with several test binaries on one machine, printing a plan
+// took longer than 2 seconds.
+const planReaderTimeout = time.Minute
+
 // read returns expr's plan, not indented, or the error planning it gave.
 func (r *planReader) read(expr filter.Expr) (string, error) {
-	_, plan, err := r.readBoth(expr)
+	_, plan, err := r.readWith(expr, false)
 	return plan, err
 }
 
 // readBoth returns expr's rewritten query tree, before the planner folds
 // constants, and its plan.
 func (r *planReader) readBoth(expr filter.Expr) (query, plan string, err error) {
+	return r.readWith(expr, true)
+}
+
+// readWith returns expr's plan, and its rewritten query tree if rewritten.
+func (r *planReader) readWith(expr filter.Expr, rewritten bool) (query, plan string, err error) {
 	r.t.Helper()
 	tx, err := r.conn.Begin(r.ctx)
 	require.NoError(r.t, err)
 	defer func() { _ = tx.Rollback(r.ctx) }()
 	_, err = tx.Exec(r.ctx, `SELECT set_config('app.current_user_id', $1, true)`, r.user.String())
 	require.NoError(r.t, err)
-	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC", filterStatementTimeout))
-	for _, s := range []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_pretty_print = off`,
-		`SET LOCAL debug_print_rewritten = on`, `SET LOCAL debug_print_plan = on`} {
+	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC", planReaderTimeout))
+	settings := []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_pretty_print = off`,
+		`SET LOCAL debug_print_plan = on`}
+	if rewritten {
+		settings = append(settings, `SET LOCAL debug_print_rewritten = on`)
+	}
+	for _, s := range settings {
 		_, err := tx.Exec(r.ctx, s)
 		require.NoError(r.t, err, s)
 	}
@@ -447,7 +404,9 @@ func (r *planReader) readBoth(expr filter.Expr) (query, plan string, err error) 
 	// SQL function it folds to a constant; the filter's is the last. The
 	// EXPLAIN is rewritten as itself, with the filter's query inside it.
 	require.NotEmpty(r.t, r.plans)
-	require.NotEmpty(r.t, r.queries)
+	if rewritten {
+		require.NotEmpty(r.t, r.queries)
+	}
 	return strings.Join(r.queries, "\n"), r.plans[len(r.plans)-1], nil
 }
 
@@ -547,8 +506,10 @@ func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 		"NOT IN intervals, ILIKE":           filtertest.ReviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
 		"time IN times, case chain":         filtertest.ReviewAttack("LIKE", "IN", "'09:00'"),
 		"JIT":                               filtertest.JITAttack(160),
-		// The densest plan that fits in 2,000 bytes: is_overdue named 164
-		// times under a BETWEEN, 20,015 weighted nodes in the model.
+		// is_overdue named 164 times under a BETWEEN, the densest plan
+		// that fits in 2,000 bytes when every reference brought the
+		// column's expression (20,015 weighted nodes); behind the fence in
+		// api.tasks, the model counts it 1,423.
 		"JIT, without labels": `GREATEST(` + strings.TrimSuffix(strings.Repeat(`is_overdue, `, 164), `, `) +
 			`) BETWEEN false AND true`,
 	}
