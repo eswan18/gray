@@ -84,16 +84,57 @@ type cell struct {
 	sgr  string
 }
 
+// measure is how o measures text that is laid out: on a terminal of known
+// width (o.Width above 0), termtext.MaxWidth, an upper bound, so that what
+// is cut or padded to fit never runs past the terminal's edge whatever the
+// terminal draws wider; otherwise termtext.Width, since nothing is cut.
+func (o Options) measure(s string) int {
+	if o.Width > 0 {
+		return termtext.MaxWidth(s)
+	}
+	return termtext.Width(s)
+}
+
+// cut is s cut to w columns as o measures them, ending in "…".
+func (o Options) cut(s string, w int) string {
+	if o.Width > 0 {
+		return termtext.CutMax(s, w)
+	}
+	return termtext.Truncate(s, w)
+}
+
+// fitLine is s, a line of server text that is clean, made one cell of at
+// most w columns: runs of spaces made one (termtext.Squeeze), and, on a
+// terminal of known width, cut with "…" when w is above 0. Off a terminal
+// nothing is cut.
+func (o Options) fitLine(s string, w int) string {
+	s = termtext.Squeeze(s)
+	if o.Width <= 0 {
+		return s
+	}
+	return termtext.CutMax(s, max(w, 1))
+}
+
+// wrap is a line of a body (a description, a comment) as the lines it
+// takes on a terminal of known width, each at most w columns
+// (termtext.Wrap); off a terminal, the line as it is.
+func (o Options) wrap(s string, w int) []string {
+	if o.Width <= 0 {
+		return []string{strings.TrimRight(s, " ")}
+	}
+	return termtext.Wrap(s, max(w, 2))
+}
+
 // writeRow writes cells as one line, indented by indent: each but the last
-// padded to its column's width (in terminal columns) and followed by two
+// padded to its column's width (as o measures it) and followed by two
 // spaces, and no white space at the end of the line.
-func writeRow(b *strings.Builder, indent string, cells []cell, widths []int, color bool) {
+func writeRow(b *strings.Builder, indent string, cells []cell, widths []int, o Options) {
 	var line strings.Builder
 	line.WriteString(indent)
 	for i, c := range cells {
-		line.WriteString(paint(c.text, color, c.sgr))
+		line.WriteString(paint(c.text, o.Color, c.sgr))
 		if i < len(cells)-1 {
-			line.WriteString(strings.Repeat(" ", max(widths[i]-termtext.Width(c.text), 0)+2))
+			line.WriteString(strings.Repeat(" ", max(widths[i]-o.measure(c.text), 0)+2))
 		}
 	}
 	b.WriteString(strings.TrimRight(line.String(), " "))

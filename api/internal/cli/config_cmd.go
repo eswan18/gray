@@ -100,7 +100,9 @@ func (a *app) configGet(_ *cobra.Command, args []string) error {
 		return writeJSON(a.env.Stdout, obj)
 	}
 	for _, e := range entries {
-		line := e.key + " = " + strconv.Quote(e.value)
+		// Quoted, then cleaned: a quoted string leaves combining marks,
+		// selectors and fillers raw.
+		line := e.key + " = " + render.Clean(strconv.Quote(e.value))
 		if len(args) == 1 {
 			// The bare value, for scripts; config.toml is text from the
 			// disk, so it is cleaned like the server's.

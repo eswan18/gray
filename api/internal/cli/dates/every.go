@@ -31,7 +31,8 @@ func everyError(input, why string) *Error {
 //     INTERVAL for 1;
 //   - weekday: FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;
 //   - weekday names joined by commas (mon,wed,fri; whole names too):
-//     FREQ=WEEKLY;BYDAY= with each once, Monday first;
+//     FREQ=WEEKLY;BYDAY= with each once, Monday first; all seven are
+//     FREQ=DAILY;
 //   - month-end: FREQ=MONTHLY;BYMONTHDAY=-1;
 //   - none: no repeat (none is true).
 //
@@ -86,6 +87,10 @@ func Every(input string) (rule string, isNone bool, err error) {
 		if set {
 			codes = append(codes, byDayCodes[i])
 		}
+	}
+	if len(codes) == len(byDayCodes) {
+		// Every day of the week is every day.
+		return "FREQ=DAILY", false, nil
 	}
 	return "FREQ=WEEKLY;BYDAY=" + strings.Join(codes, ","), false, nil
 }

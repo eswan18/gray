@@ -122,7 +122,9 @@ func (e *ListError) Error() string { return e.Message }
 //   - signin.SignedOutError and signin.ErrNotSignedIn: fixed wording.
 //
 // Anything else is "error: " and its message. Every line is cleaned, and
-// none is wider than 2,000 columns.
+// none is wider than 2,000 columns. With o.Width above 0 (stderr is a
+// terminal that wide), a line wider than that is wrapped, every part after
+// its first indented (wrapLines).
 func Error(w io.Writer, err error, fields FieldNames, o Options) {
 	if err == nil {
 		return
@@ -213,5 +215,36 @@ func Error(w io.Writer, err error, fields FieldNames, o Options) {
 			add(msgCheckFirst)
 		}
 	}
+	if o.Width > 0 {
+		lines = wrapLines(lines, o.Width)
+	}
 	_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
+}
+
+// wrapLines wraps each of lines wider than width (termtext.MaxWidth) on
+// the terminal's width: its first part keeps the line's own start, and
+// every part after it is indented two columns more than the line ("error:
+// " lines by two), so that no part of an error, whatever the server's text
+// held, starts at the left edge where it could pass for a line of its own.
+func wrapLines(lines []string, width int) []string {
+	var out []string
+	for _, line := range lines {
+		if termtext.MaxWidth(line) <= width {
+			out = append(out, line)
+			continue
+		}
+		lead := len(line) - len(strings.TrimLeft(line, " "))
+		cont := strings.Repeat(" ", lead+2)
+		if strings.HasPrefix(line, "error: ") {
+			cont = "  "
+		}
+		for i, part := range termtext.Wrap(line[lead:], width-len(cont)) {
+			if i == 0 {
+				out = append(out, line[:lead]+part)
+			} else {
+				out = append(out, strings.TrimRight(cont+part, " "))
+			}
+		}
+	}
+	return out
 }

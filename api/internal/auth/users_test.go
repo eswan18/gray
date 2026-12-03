@@ -260,9 +260,9 @@ func TestAnUnusableUsernameIsNotStored(t *testing.T) {
 		"al\x00ice",
 		"al\nice",
 		"al\u007fice",
-		"al‮ice", // right-to-left override, a format character
-		"al​ice", // zero-width space, a format character
-		"al ice", // line separator
+		"al\U0000202Eice", // right-to-left override, a format character
+		"al\U0000200Bice", // zero-width space, a format character
+		"al\U00002028ice", // line separator
 		"",
 		"   ",
 	} {

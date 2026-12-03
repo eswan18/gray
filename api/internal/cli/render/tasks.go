@@ -33,7 +33,7 @@ type cells struct {
 func taskCells(t wire.Task, o Options) cells {
 	c := cells{
 		id:    termtext.CleanCut(t.ShortID, maxIDWidth),
-		title: termtext.Clean(t.Title),
+		title: termtext.Squeeze(termtext.Clean(t.Title)),
 		p1:    t.Priority == 1,
 	}
 	if t.Priority != 4 {
@@ -66,11 +66,12 @@ func shownDue(t wire.Task) *wire.Date {
 	return t.DueDate
 }
 
-// labelList is names, each cleaned, joined by ", ".
+// labelList is names, each cleaned and its runs of spaces made one, joined
+// by ", ".
 func labelList(names []string) string {
 	clean := make([]string, len(names))
 	for i, n := range names {
-		clean[i] = termtext.Clean(n)
+		clean[i] = termtext.Squeeze(termtext.Clean(n))
 	}
 	return strings.Join(clean, ", ")
 }
@@ -98,12 +99,12 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 	for i, t := range tasks {
 		c := taskCells(t, o)
 		rows[i] = c
-		idW = max(idW, termtext.Width(c.id))
-		titleW = max(titleW, termtext.Width(c.title))
-		prioW = max(prioW, termtext.Width(c.priority))
-		dueW = max(dueW, termtext.Width(c.due))
-		markW = max(markW, termtext.Width(c.mark))
-		labelsW = max(labelsW, termtext.Width(c.labels))
+		idW = max(idW, o.measure(c.id))
+		titleW = max(titleW, o.measure(c.title))
+		prioW = max(prioW, o.measure(c.priority))
+		dueW = max(dueW, o.measure(c.due))
+		markW = max(markW, o.measure(c.mark))
+		labelsW = max(labelsW, o.measure(c.labels))
 	}
 
 	titleW, labelsW = fitColumns(o.Width, 2+idW+2+cost(prioW)+cost(dueW)+cost(markW), titleW, labelsW)
@@ -120,11 +121,11 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		case c.today:
 			dueColor = yellow
 		}
-		line := []cell{{c.id, dim}, {termtext.Truncate(c.title, titleW), titleColor}}
+		line := []cell{{c.id, dim}, {o.cut(c.title, titleW), titleColor}}
 		widths := []int{idW, titleW}
 		add := func(text string, w int, sgr string) {
 			if w > 0 {
-				line = append(line, cell{termtext.Truncate(text, w), sgr})
+				line = append(line, cell{o.cut(text, w), sgr})
 				widths = append(widths, w)
 			}
 		}
@@ -136,7 +137,7 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		add(c.due, dueW, dueColor)
 		add(c.mark, markW, "")
 		add(c.labels, labelsW, cyan)
-		writeRow(&b, "  ", line, widths, o.Color)
+		writeRow(&b, "  ", line, widths, o)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

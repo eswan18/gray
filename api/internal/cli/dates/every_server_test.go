@@ -94,6 +94,16 @@ func TestTheCLIsBoundsAreTheServers(t *testing.T) {
 	assert.Equal(t, 3660, days)
 	_, _, err = dates.Lead("3661d")
 	assert.Error(t, err)
+
+	// The last date a task may have is the CLI's and the server's: a preset
+	// that would first repeat after it is refused (EveryRecurs).
+	dueOn := func(s string) rules.FieldErrors {
+		d, err := time.Parse(time.DateOnly, s)
+		require.NoError(t, err)
+		return rules.ValidateTaskFields(rules.TaskFields{Title: "x", Priority: 4, DueDate: &d, OverdueMode: "stay"})
+	}
+	assert.Empty(t, dueOn(dates.LastDate.String()))
+	assert.NotEmpty(t, dueOn(dates.LastDate.Time().AddDate(0, 0, 1).Format(time.DateOnly))["due_date"])
 }
 
 // FuzzEveryAgainstTheServer: whatever the input, a rule Every gives is one

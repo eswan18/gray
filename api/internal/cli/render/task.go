@@ -17,30 +17,36 @@ type kv struct {
 }
 
 // writeKeyValues writes rows with their keys padded to the longest key
-// (in columns) and two spaces, each line indented by indent.
-func writeKeyValues(b *strings.Builder, indent string, rows []kv, color bool) {
+// (in columns) and two spaces, each line indented by indent. On a terminal
+// of known width each value is cut to the room the line leaves it, and its
+// runs of spaces made one (Options.fitLine), to no fewer than 10 columns.
+func writeKeyValues(b *strings.Builder, indent string, rows []kv, o Options) {
 	keyW := 0
 	for _, r := range rows {
-		keyW = max(keyW, termtext.Width(r.key))
+		keyW = max(keyW, o.measure(r.key))
 	}
 	for _, r := range rows {
-		writeRow(b, indent, []cell{{r.key, ""}, {r.value, r.sgr}}, []int{keyW, 0}, color)
+		v := o.fitLine(r.value, max(o.Width-len(indent)-keyW-2, minNameWidth))
+		writeRow(b, indent, []cell{{r.key, ""}, {v, r.sgr}}, []int{keyW, 0}, o)
 	}
 }
 
 // Task writes one task's details: its short id and title, then each of its
 // fields that has a value, timestamps in the account's zone, and its
 // description, every line of which is indented under its heading so that
-// none can pass for one of gray's own.
+// none can pass for one of gray's own. On a terminal of known width the
+// title and each value are cut to fit, and each line of the description is
+// wrapped, every line of it still indented (Options.wrap).
 func Task(w io.Writer, t wire.Task, o Options) error {
 	var b strings.Builder
 	titleColor := ""
 	if t.Priority == 1 {
 		titleColor = bold
 	}
-	b.WriteString("  " + paint(termtext.CleanCut(t.ShortID, maxIDWidth), o.Color, dim) + "  " +
-		paint(termtext.Clean(t.Title), o.Color, titleColor) + "\n\n")
-	writeKeyValues(&b, "  ", detailRows(t, o), o.Color)
+	id := termtext.CleanCut(t.ShortID, maxIDWidth)
+	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-o.measure(id)-2, minTitleWidth))
+	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+paint(title, o.Color, titleColor), " ") + "\n\n")
+	writeKeyValues(&b, "  ", detailRows(t, o), o)
 	if t.Description != nil && termtext.Visible(*t.Description) {
 		b.WriteString("\n  Description\n")
 		lines := termtext.Lines(*t.Description)
@@ -48,7 +54,9 @@ func Task(w io.Writer, t wire.Task, o Options) error {
 			lines = lines[:len(lines)-1]
 		}
 		for _, line := range lines {
-			b.WriteString(strings.TrimRight("    "+line, " ") + "\n")
+			for _, l := range o.wrap(line, o.Width-4) {
+				b.WriteString(strings.TrimRight("    "+l, " ") + "\n")
+			}
 		}
 	}
 	_, err := io.WriteString(w, b.String())
@@ -159,19 +167,28 @@ type ActionLine struct{ Mark, Title, ShortID, Detail, Undo string }
 
 // Action writes a as one line: "  <mark> <title>   <short id>   <detail>
 // (undo: <undo>)", each part cleaned, the short id and the undo dim with
-// colour.
+// colour. The title's runs of spaces are made one, and on a terminal of
+// known width the title is cut so that the line fits, to no fewer than 10
+// columns.
 func Action(w io.Writer, a ActionLine, o Options) error {
-	var b strings.Builder
-	b.WriteString("  " + termtext.Clean(a.Mark) + " " + termtext.Clean(a.Title))
+	head := "  " + termtext.Clean(a.Mark) + " "
+	var tail, painted strings.Builder
 	if a.ShortID != "" {
-		b.WriteString("   " + paint(termtext.CleanCut(a.ShortID, maxIDWidth), o.Color, dim))
+		id := termtext.CleanCut(a.ShortID, maxIDWidth)
+		tail.WriteString("   " + id)
+		painted.WriteString("   " + paint(id, o.Color, dim))
 	}
 	if a.Detail != "" {
-		b.WriteString("   " + termtext.Clean(a.Detail))
+		d := termtext.Clean(a.Detail)
+		tail.WriteString("   " + d)
+		painted.WriteString("   " + d)
 	}
 	if a.Undo != "" {
-		b.WriteString("   " + paint("(undo: "+termtext.Clean(a.Undo)+")", o.Color, dim))
+		u := "(undo: " + termtext.Clean(a.Undo) + ")"
+		tail.WriteString("   " + u)
+		painted.WriteString("   " + paint(u, o.Color, dim))
 	}
-	_, err := io.WriteString(w, strings.TrimRight(b.String(), " ")+"\n")
+	title := o.fitLine(termtext.Clean(a.Title), max(o.Width-o.measure(head)-o.measure(tail.String()), minTitleWidth))
+	_, err := io.WriteString(w, strings.TrimRight(head+title+painted.String(), " ")+"\n")
 	return err
 }

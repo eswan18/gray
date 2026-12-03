@@ -38,7 +38,13 @@ read. GRAY_TOKEN_STORE chooses:
                               SSH, where the keychain cannot be unlocked)
   GRAY_TOKEN_STORE=keychain   the keychain; where there is none, an error
 
-gray login prints which it used, and the account it signed in as.`,
+gray login prints which it used, and the account it signed in as.
+
+On macOS gray cannot tell before you sign in whether the keychain is
+locked where macOS cannot ask for its password, as in a session over SSH:
+storing the sign-in then fails after the browser. In such a session, set
+GRAY_TOKEN_STORE=file, or unlock the keychain first with
+security unlock-keychain.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return a.login(cmd.Context(), noBrowser) },
 	}
@@ -189,11 +195,11 @@ func (a *app) login(ctx context.Context, noBrowser bool) error {
 	}
 	where := "The sign-in is stored in the keychain."
 	if k, _, err := st.Kind(); err == nil && k == store.KindFile {
-		where = "The sign-in is stored in " + st.TokensPath() + ", readable only by you."
+		where = "The sign-in is stored in " + termtext.CleanCut(st.TokensPath(), maxShown) + ", readable only by you."
 	}
 	// The account is the last line, where a sign-in as the wrong person is
 	// noticed.
-	_, err = fmt.Fprintf(a.env.Stdout, "%s\nSigned in to %s as %s.\n", where, server, name)
+	_, err = fmt.Fprintf(a.env.Stdout, "%s\nSigned in to %s as %s.\n", where, termtext.Clean(server.String()), name)
 	return err
 }
 

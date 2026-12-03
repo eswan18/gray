@@ -697,6 +697,8 @@ func TestLoginHelpNamesTheTokenStore(t *testing.T) {
 	golden.Check(t, "TestLoginHelpNamesTheTokenStore/help", []byte(r.stdout))
 	assert.Contains(t, r.stdout, "GRAY_TOKEN_STORE=file")
 	assert.Contains(t, r.stdout, "GRAY_TOKEN_STORE=keychain")
+	assert.Contains(t, strings.Join(strings.Fields(r.stdout), " "), "On macOS gray cannot tell before you sign in "+
+		"whether the keychain is locked", "what gray cannot check first, and what to do (review M4)")
 }
 
 func TestWhoName(t *testing.T) {

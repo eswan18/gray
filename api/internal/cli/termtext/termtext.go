@@ -109,6 +109,9 @@ type cleaner struct {
 	// marks counts the combining marks written in a row; past maxMarks the
 	// rest of the run is removed.
 	marks int
+	// last is the last character written that is not a mark, a joiner or
+	// a selector: what a joiner or a selector after it belongs to.
+	last rune
 }
 
 func clean(s string, record bool) (string, []int) {
@@ -129,14 +132,14 @@ func clean(s string, record bool) (string, []int) {
 		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r):
 			c.replace()
 		case r == zwj || r == zwnj:
-			if next, _ := utf8.DecodeRuneInString(s[i+size:]); c.attached && isBase(next) {
+			if next, _ := utf8.DecodeRuneInString(s[i+size:]); c.attached && isBase(next) && joins(r, c.last, next) {
 				c.b.WriteRune(r)
 				c.attached, c.selector, c.marks = false, false, 0
 			} else {
 				c.replace()
 			}
 		case unicode.Is(unicode.Variation_Selector, r):
-			if c.attached && !c.selector {
+			if next, _ := utf8.DecodeRuneInString(s[i+size:]); c.attached && !c.selector && selects(c.last, r, next) {
 				c.b.WriteRune(r)
 				c.selector = true
 			} else {
@@ -176,7 +179,7 @@ func (c *cleaner) mark() {
 // base writes a character that is not a mark, a joiner or a selector.
 func (c *cleaner) base(r rune) {
 	c.b.WriteRune(r)
-	c.attached, c.selector, c.marks = isBase(r), false, 0
+	c.attached, c.selector, c.marks, c.last = isBase(r), false, 0, r
 }
 
 // combining writes a combining mark, up to maxMarks in a row; the next
@@ -196,13 +199,93 @@ func (c *cleaner) combining(r rune) {
 
 func (c *cleaner) replace() {
 	c.b.WriteRune(Replacement)
-	c.attached, c.selector, c.marks = false, false, 0
+	c.attached, c.selector, c.marks, c.last = false, false, 0, Replacement
 }
 
 func (c *cleaner) space() {
 	c.b.WriteByte(' ')
-	c.attached, c.selector, c.marks = false, false, 0
+	c.attached, c.selector, c.marks, c.last = false, false, 0, ' '
 }
+
+// joiningScripts are the scripts whose text needs a zero-width joiner or
+// non-joiner between its letters: the Arabic family, and the Brahmic
+// scripts of South and South-East Asia, whose conjuncts they shape.
+var joiningScripts = []*unicode.RangeTable{
+	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Devanagari, unicode.Bengali,
+	unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada,
+	unicode.Malayalam, unicode.Sinhala, unicode.Tibetan, unicode.Myanmar, unicode.Khmer,
+}
+
+// sameJoiningScript reports whether a and b are letters of one script of
+// joiningScripts.
+func sameJoiningScript(a, b rune) bool {
+	for _, s := range joiningScripts {
+		if unicode.Is(s, a) && unicode.Is(s, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// joins reports whether the joiner j belongs between prev, the visible
+// character before it (its marks and selector aside), and next: a
+// zero-width joiner inside an emoji sequence, or either joiner between two
+// letters of a script that needs it. Anywhere else it would only hide
+// text: ad<ZWJ>min shows as admin.
+func joins(j, prev, next rune) bool {
+	if j == zwj && isEmoji(prev) && isEmoji(next) {
+		return true
+	}
+	return sameJoiningScript(prev, next)
+}
+
+// keycapBases are the characters a keycap sequence (1, U+FE0F, U+20E3)
+// starts with.
+const keycapBases = "0123456789#*"
+
+// enclosingKeycap ends a keycap sequence.
+const enclosingKeycap = '\u20E3'
+
+// selects reports whether the variation selector vs belongs after base:
+// after an emoji, or a keycap's digit, # or * that the keycap mark follows,
+// to choose its look; after a CJK ideograph or a Mongolian letter, to
+// choose its variant. After anything else it would only hide text:
+// admin<VS> shows as admin.
+func selects(base, vs, next rune) bool {
+	switch {
+	case isEmoji(base), unicode.Is(unicode.Han, base), unicode.Is(unicode.Mongolian, base):
+		return true
+	case strings.ContainsRune(keycapBases, base):
+		return vs == '\uFE0F' && next == enclosingKeycap
+	}
+	return false
+}
+
+// emojiRanges are where Unicode's pictographic characters, the bases and
+// parts of emoji sequences, lie: the Unicode data's Extended_Pictographic,
+// which Go's unicode package does not carry, to within the blocks that
+// hold it.
+var emojiRanges = &unicode.RangeTable{
+	R16: []unicode.Range16{
+		{Lo: 0x00A9, Hi: 0x00A9, Stride: 1}, {Lo: 0x00AE, Hi: 0x00AE, Stride: 1},
+		{Lo: 0x203C, Hi: 0x203C, Stride: 1}, {Lo: 0x2049, Hi: 0x2049, Stride: 1},
+		{Lo: 0x2122, Hi: 0x2122, Stride: 1}, {Lo: 0x2139, Hi: 0x2139, Stride: 1},
+		{Lo: 0x2190, Hi: 0x21FF, Stride: 1}, {Lo: 0x2300, Hi: 0x23FF, Stride: 1},
+		{Lo: 0x24C2, Hi: 0x24C2, Stride: 1}, {Lo: 0x25A0, Hi: 0x27BF, Stride: 1},
+		{Lo: 0x2934, Hi: 0x2935, Stride: 1}, {Lo: 0x2B00, Hi: 0x2BFF, Stride: 1},
+		{Lo: 0x3030, Hi: 0x3030, Stride: 1}, {Lo: 0x303D, Hi: 0x303D, Stride: 1},
+		{Lo: 0x3297, Hi: 0x3297, Stride: 1}, {Lo: 0x3299, Hi: 0x3299, Stride: 1},
+	},
+	R32: []unicode.Range32{{Lo: 0x1F000, Hi: 0x1FAFF, Stride: 1}},
+}
+
+// isEmoji reports whether r is a pictographic character (emojiRanges).
+func isEmoji(r rune) bool { return unicode.Is(emojiRanges, r) }
+
+// blank are characters that are graphic to Unicode but draw nothing: the
+// braille blank and the musical null notehead. (The Hangul fillers, which
+// draw nothing either, are invisible characters Clean replaces.)
+func blank(r rune) bool { return r == '\u2800' || r == '\U0001D159' }
 
 // isBase reports whether r is a visible character that a joiner may join
 // or a variation selector may follow: a letter, digit, punctuation mark or
@@ -289,7 +372,23 @@ func Truncate(s string, w int) string {
 	case Width(s) <= w:
 		return s
 	}
-	return condition.Truncate(s, w, Ellipsis)
+	cut := condition.Truncate(s, w, Ellipsis)
+	if kept, ok := strings.CutSuffix(cut, Ellipsis); ok {
+		return dropJoiners(kept) + Ellipsis
+	}
+	return cut
+}
+
+// dropJoiners is s without the zero-width joiners and non-joiners that end
+// it: where text is cut, a joiner would join what is kept to the ellipsis.
+func dropJoiners(s string) string {
+	for {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if r != zwj && r != zwnj {
+			return s
+		}
+		s = s[:len(s)-size]
+	}
 }
 
 // CleanCut is Truncate(Clean(s), w): text from outside gray as one safe
@@ -335,11 +434,12 @@ func cutWhile(s string, within func(end, runes int) bool) string {
 
 // Visible reports whether s, once cleaned, holds a character that shows
 // something: a letter, digit, punctuation mark or symbol. Text that is
-// empty, white space, invisible characters, marks alone, or only what
-// Clean replaced, is not.
+// empty, white space, invisible characters, blank glyphs (the braille
+// blank, the musical null notehead), marks alone, or only what Clean
+// replaced, is not.
 func Visible(s string) bool {
 	for _, r := range Clean(s) {
-		if isBase(r) {
+		if isBase(r) && !blank(r) {
 			return true
 		}
 	}

@@ -22,4 +22,5 @@ func TestLockedKeychainIsExplained(t *testing.T) {
 	require.Error(t, setErr)
 	assert.NotErrorIs(t, setErr, ErrKeychainUnavailable)
 	assert.Contains(t, setErr.Error(), "security unlock-keychain")
+	assert.Contains(t, setErr.Error(), "GRAY_TOKEN_STORE=file", "how to sign in over SSH without the keychain")
 }

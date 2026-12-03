@@ -37,7 +37,8 @@ var everyRows = []struct{ input, rule string }{
 	{"fri", "FREQ=WEEKLY;BYDAY=FR"},
 	{"sunday", "FREQ=WEEKLY;BYDAY=SU"},
 	{"mon,mon", "FREQ=WEEKLY;BYDAY=MO"},
-	{"sun,sat,fri,thu,wed,tue,mon", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU"},
+	{"sun,sat,fri,thu,wed,tue,mon", "FREQ=DAILY"}, // every day of the week is every day (review M5)
+	{"mon,tue,wed,thu,fri,sat,sun,mon", "FREQ=DAILY"},
 	{"month-end", "FREQ=MONTHLY;BYMONTHDAY=-1"},
 	{"Month-End", "FREQ=MONTHLY;BYMONTHDAY=-1"},
 	{" week ", "FREQ=WEEKLY"},

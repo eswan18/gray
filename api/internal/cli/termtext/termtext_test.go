@@ -38,7 +38,7 @@ var realText = []struct{ name, s string }{
 	{"private use", "\uE000\uF8FF"},
 	{"a literal replacement character", "a\uFFFDb"},
 	{"an Arabic number sign (a visible format character)", "\u0600١٢٣"},
-	{"no-break and wide spaces", "a b　c"},
+	{"no-break and wide spaces", "a\U000000A0b\U00003000c"},
 	{"ten combining marks", "a" + strings.Repeat("\u0301", 10)},
 }
 
@@ -85,10 +85,19 @@ func TestCleanReplacesWhatIsNotSafe(t *testing.T) {
 		{"marks", "\u200E\u200F\u061C", strings.Repeat(r, 3)},
 		// Invisible characters.
 		{"a zero-width space", "pay\u200Bpal", "pay" + r + "pal"},
+		// Kept characters that hide text where nothing needs them (review M1):
+		// a joiner between Latin letters, a selector after an ordinary letter.
+		{"a zero-width joiner inside a Latin word", "ad\U0000200Dmin", "ad" + r + "min"},
+		{"a zero-width non-joiner inside a Latin word", "ad\U0000200Cmin", "ad" + r + "min"},
+		{"a joiner between an emoji and a letter", "\U0001F468\U0000200Da", "\U0001F468" + r + "a"},
+		{"a joiner between Arabic and Latin", "\U00000628\U0000200Cb", "\U00000628" + r + "b"},
+		{"a variation selector after a letter", "admin\U0000FE0F", "admin" + r},
+		{"a variation selector after a digit with no keycap", "1\U0000FE0F", "1" + r},
+		{"an ideographic variation selector after a letter", "a\U000E0100", "a" + r},
 		{"a word joiner and a BOM", "a\u2060b\uFEFFc", "a" + r + "b" + r + "c"},
 		{"a soft hyphen", "a\u00ADb", "a" + r + "b"},
 		{"invisible operators", "a\u2061\u2062\u2063\u2064b", "a" + strings.Repeat(r, 4) + "b"},
-		{"Hangul fillers", "ㅤﾠᅟᅠ", strings.Repeat(r, 4)},
+		{"Hangul fillers", "\U00003164\U0000FFA0\U0000115F\U00001160", strings.Repeat(r, 4)},
 		{"a combining grapheme joiner", "a\u034Fb", "a" + r + "b"},
 		{"interlinear annotation", "a\uFFF9b\uFFFAc\uFFFB", "a" + r + "b" + r + "c" + r},
 		{"tags smuggling ASCII", "ok\U000E0069\U000E0067\U000E006E", "ok" + r + r + r},
@@ -103,8 +112,9 @@ func TestCleanReplacesWhatIsNotSafe(t *testing.T) {
 		{"a joiner after a space", "a \u200Db", "a " + r + "b"},
 		{"two joiners", "a\u200D\u200Db", "a" + r + r + "b"},
 		{"a selector at the start", "\uFE0Fa", r + "a"},
-		{"a second selector", "a\uFE0F\uFE0E", "a\uFE0F" + r},
-		{"selectors smuggling data", "a" + strings.Repeat("\uFE01", 4) + strings.Repeat("\U000E0101", 2), "a\uFE01" + strings.Repeat(r, 5)},
+		{"a second selector", "\u2764\uFE0F\uFE0E", "\u2764\uFE0F" + r},
+		{"selectors smuggling data", "\u845B" + strings.Repeat("\uFE01", 4) + strings.Repeat("\U000E0101", 2), "\u845B\uFE01" + strings.Repeat(r, 5)},
+		{"selectors smuggling data after a letter", "a" + strings.Repeat("\uFE01", 4), "a" + strings.Repeat(r, 4)},
 		{"a selector after a joiner", "a\u200D\uFE0Fb", "a" + r + r + "b"},
 		// Invalid UTF-8.
 		{"a lone continuation byte", "a\x80b", "a" + r + "b"},
@@ -152,9 +162,19 @@ func unsafeIn(s string) string {
 			if !visibleBefore(runes[:i]) || !isBase(next) {
 				return "a joiner out of place"
 			}
+			base := baseBefore(runes[:i])
+			pictographs := r == 0x200d && pictograph(base) && pictograph(next)
+			if !pictographs && !oneScript(base, next) {
+				return "a joiner between characters that need none"
+			}
 		case unicode.Is(unicode.Variation_Selector, r):
 			if prev < 0 || unicode.Is(unicode.Variation_Selector, prev) || !visibleBefore(runes[:i]) {
 				return "a variation selector out of place"
+			}
+			base := baseBefore(runes[:i])
+			keycap := strings.ContainsRune("0123456789#*", base) && r == 0xFE0F && next == 0x20E3
+			if !pictograph(base) && !unicode.Is(unicode.Han, base) && !unicode.Is(unicode.Mongolian, base) && !keycap {
+				return "a variation selector after a character that has no variants"
 			}
 		case r >= 0xE0000 && r <= 0xE007F:
 			if !inFlag(runes, i) {
@@ -166,6 +186,40 @@ func unsafeIn(s string) string {
 		}
 	}
 	return ""
+}
+
+// baseBefore is the last rune before a joiner or selector that is not a
+// mark, a joiner or a selector.
+func baseBefore(before []rune) rune {
+	for i := len(before) - 1; i >= 0; i-- {
+		r := before[i]
+		if !unicode.IsMark(r) && !unicode.Is(unicode.Variation_Selector, r) && r != 0x200d && r != 0x200c {
+			return r
+		}
+	}
+	return -1
+}
+
+// pictograph is the oracle's own idea of an emoji: the pictographic
+// planes and the symbol blocks emoji are drawn from.
+func pictograph(r rune) bool {
+	return r >= 0x1F000 && r <= 0x1FAFF || r >= 0x2190 && r <= 0x2BFF || r == 0xA9 || r == 0xAE ||
+		r == 0x203C || r == 0x2049 || r == 0x2122 || r == 0x2139 || r == 0x24C2 || r == 0x3030 || r == 0x303D ||
+		r == 0x3297 || r == 0x3299
+}
+
+// oneScript reports whether a and b are of one script whose letters a
+// joiner may stand between.
+func oneScript(a, b rune) bool {
+	for _, s := range []*unicode.RangeTable{unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian,
+		unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil,
+		unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala, unicode.Tibetan, unicode.Myanmar,
+		unicode.Khmer} {
+		if unicode.Is(s, a) && unicode.Is(s, b) {
+			return true
+		}
+	}
+	return false
 }
 
 // visibleBefore reports whether the runes before a joiner or selector end
@@ -207,7 +261,9 @@ func FuzzClean(f *testing.F) {
 		f.Add(tt.s)
 	}
 	for _, s := range []string{"\x1b[31mred", "\x1b]0;pwned\x07", "a\r\nb", "\u202Eabc", "\xff\xfe", "a\u200D\u200Db",
-		"\U0001F3F4\U000E0067\U000E007F", "a" + strings.Repeat("\u0301", 12), "\u009b2J"} {
+		"\U0001F3F4\U000E0067\U000E007F", "a" + strings.Repeat("\u0301", 12), "\u009b2J",
+		"\U0001F1A8\U0000200D\U0001F469", // a cut after a joiner, found by the fuzzer
+		"ad\U0000200Dmin", "admin\U0000FE0F", "1\U0000FE0F\U000020E3"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -377,7 +433,9 @@ func TestVisible(t *testing.T) {
 		assert.True(t, Visible(s), "%q", s)
 	}
 	for _, s := range []string{"", "   ", "\t\n", "\u200b", "\u200b\u200c\u2060\ufeff", "\x1b", "\u202e", "\u0301\u0302",
-		"\u3164", "\ufffd", "\xff", "\u2028"} {
+		"\u3164", "\ufffd", "\xff", "\u2028",
+		// Blank glyphs: characters that draw nothing (review M1).
+		"\U00002800", "\U0001D159", "\U00002800 \U0001D159", "\U0000115F", "\U00001160", "\U0000FFA0"} {
 		assert.False(t, Visible(s), "%q", s)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/store"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 )
 
 // The wiring every command that talks to a server shares: where the
@@ -161,9 +162,14 @@ func (a *app) apiClient(ctx context.Context) (*client.Client, error) {
 	return c, nil
 }
 
-// notice tells the person one line on stderr.
+// maxNotice bounds a notice, in columns.
+const maxNotice = 2000
+
+// notice tells the person one line on stderr. It is cleaned here
+// (termtext.Clean), whoever wrote it: a notice can quote a keychain's
+// error, a path from the environment or a store's message.
 func (a *app) notice(msg string) {
-	_, _ = io.WriteString(a.env.Stderr, msg+"\n")
+	_, _ = io.WriteString(a.env.Stderr, termtext.CleanCut(msg, maxNotice)+"\n")
 }
 
 // notSignedInError is a command that needs a sign-in to server, run where

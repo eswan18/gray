@@ -27,9 +27,9 @@ func Projects(w io.Writer, ps []wire.Project, o Options) error {
 	}
 	nameW, markW := 0, 0
 	for _, p := range ps {
-		nameW = max(nameW, termtext.Width(termtext.Clean(p.Name)))
+		nameW = max(nameW, o.measure(termtext.Squeeze(termtext.Clean(p.Name))))
 		if p.IsPersonal {
-			markW = termtext.Width(personal)
+			markW = o.measure(personal)
 		}
 	}
 	total := 2 + nameW + 2 + 36
@@ -39,7 +39,7 @@ func Projects(w io.Writer, ps []wire.Project, o Options) error {
 	nameW = fit(nameW, total, o.Width, minNameWidth)
 	var b strings.Builder
 	for _, p := range ps {
-		line := []cell{{termtext.CleanCut(p.Name, nameW), ""}}
+		line := []cell{{o.cut(termtext.Squeeze(termtext.Clean(p.Name)), nameW), ""}}
 		widths := []int{nameW}
 		if markW > 0 {
 			mark := ""
@@ -49,7 +49,7 @@ func Projects(w io.Writer, ps []wire.Project, o Options) error {
 			line, widths = append(line, cell{mark, ""}), append(widths, markW)
 		}
 		line, widths = append(line, cell{p.ID.String(), dim}), append(widths, 36)
-		writeRow(&b, "  ", line, widths, o.Color)
+		writeRow(&b, "  ", line, widths, o)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -70,10 +70,7 @@ func Labels(w io.Writer, groups []LabelGroup, o Options) error {
 		return err
 	}
 	cut := func(s string, indent int) string {
-		if o.Width <= 0 {
-			return termtext.Clean(s)
-		}
-		return termtext.CleanCut(s, max(o.Width-indent, minNameWidth))
+		return o.fitLine(termtext.Clean(s), max(o.Width-indent, minNameWidth))
 	}
 	var b strings.Builder
 	for _, g := range groups {
@@ -100,15 +97,15 @@ func Filters(w io.Writer, fs []wire.SavedFilter, o Options) error {
 	}
 	nameW, exprW := 0, 0
 	for _, f := range fs {
-		nameW = max(nameW, termtext.Width(termtext.Clean(f.Name)))
-		exprW = max(exprW, termtext.Width(termtext.Clean(f.Where)))
+		nameW = max(nameW, o.measure(termtext.Squeeze(termtext.Clean(f.Name))))
+		exprW = max(exprW, o.measure(termtext.Clean(f.Where)))
 	}
 	exprW = fit(exprW, 2+nameW+2+exprW, o.Width, minNameWidth)
 	nameW = fit(nameW, 2+nameW+2+exprW, o.Width, minNameWidth)
 	var b strings.Builder
 	for _, f := range fs {
-		writeRow(&b, "  ", []cell{{termtext.CleanCut(f.Name, nameW), bold}, {termtext.CleanCut(f.Where, exprW), ""}},
-			[]int{nameW, exprW}, o.Color)
+		writeRow(&b, "  ", []cell{{o.cut(termtext.Squeeze(termtext.Clean(f.Name)), nameW), bold},
+			{o.cut(termtext.Clean(f.Where), exprW), ""}}, []int{nameW, exprW}, o)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -118,10 +115,14 @@ func Filters(w io.Writer, fs []wire.SavedFilter, o Options) error {
 // short id and title, then for each comment its author ("you" for me, else
 // the first 8 hex digits of the author's id) and time in the account's
 // zone, indented by two, and its body below, every line indented by four,
-// so that no line of a body can pass for a comment's heading.
+// so that no line of a body can pass for a comment's heading. On a terminal
+// of known width the title is cut to fit and each line of a body wrapped,
+// every line of it still indented by four (Options.wrap).
 func Comments(w io.Writer, t wire.Task, cs []wire.Comment, me uuid.UUID, o Options) error {
 	var b strings.Builder
-	b.WriteString("  " + paint(termtext.CleanCut(t.ShortID, maxIDWidth), o.Color, dim) + "  " + termtext.Clean(t.Title) + "\n")
+	id := termtext.CleanCut(t.ShortID, maxIDWidth)
+	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-o.measure(id)-2, minTitleWidth))
+	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+title, " ") + "\n")
 	if len(cs) == 0 {
 		b.WriteString("\n  No comments.\n")
 	}
@@ -136,7 +137,9 @@ func Comments(w io.Writer, t wire.Task, cs []wire.Comment, me uuid.UUID, o Optio
 			lines = lines[:len(lines)-1]
 		}
 		for _, line := range lines {
-			b.WriteString(strings.TrimRight("    "+line, " ") + "\n")
+			for _, l := range o.wrap(line, o.Width-4) {
+				b.WriteString(strings.TrimRight("    "+l, " ") + "\n")
+			}
 		}
 	}
 	_, err := io.WriteString(w, b.String())
@@ -145,14 +148,15 @@ func Comments(w io.Writer, t wire.Task, cs []wire.Comment, me uuid.UUID, o Optio
 
 // KeyValues writes rows of a key and a value, both cleaned, the keys padded
 // to the longest so that the values line up, as `gray whoami` and `gray
-// settings` show them. It is not indented.
+// settings` show them. It is not indented. On a terminal of known width
+// each value is cut to fit.
 func KeyValues(w io.Writer, rows [][2]string, o Options) error {
 	kvs := make([]kv, len(rows))
 	for i, r := range rows {
 		kvs[i] = kv{termtext.Clean(r[0]), termtext.Clean(r[1]), ""}
 	}
 	var b strings.Builder
-	writeKeyValues(&b, "", kvs, o.Color)
+	writeKeyValues(&b, "", kvs, o)
 	_, err := io.WriteString(w, b.String())
 	return err
 }

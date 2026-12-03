@@ -144,6 +144,13 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 			return err
 		}
 	}
+	// A preset that could never repeat before the last date a task may have
+	// is not offered, though the server would take it.
+	if changed(flagEvery) && in.DueDate != nil {
+		if err := dates.EveryRecurs(f.every, *in.DueDate); err != nil {
+			return &UsageError{Msg: err.Error()}
+		}
+	}
 
 	// The project and the labels, by name, before the write.
 	projectShown := ""

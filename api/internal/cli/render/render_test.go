@@ -127,15 +127,18 @@ func TestTaskLinesFitTheWidth(t *testing.T) {
 			var b bytes.Buffer
 			require.NoError(t, Tasks(&b, set, opts(w)))
 			for _, line := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
-				assert.LessOrEqual(t, termtext.Width(line), w, "width %d: %q", w, line)
+				assert.LessOrEqual(t, termtext.MaxWidth(line), w, "width %d: %q", w, line)
 			}
 		}
 	}
 }
 
 // TestColumnsAlignByDisplayWidth finds each task's due label in its line
-// and checks that it starts at the same terminal column on every line,
-// whatever the titles hold.
+// and checks that it starts at the same column on every line, whatever the
+// titles hold: by Width off a terminal, and on a terminal of known width by
+// MaxWidth, the bound gray lays out by there (where a terminal draws
+// narrower than the bound, a column shifts left, which is harmless; it
+// never runs past the edge).
 func TestColumnsAlignByDisplayWidth(t *testing.T) {
 	for _, w := range widths {
 		var b bytes.Buffer
@@ -152,6 +155,9 @@ func TestColumnsAlignByDisplayWidth(t *testing.T) {
 			at := strings.Index(lines[i], "  "+label)
 			require.GreaterOrEqual(t, at, 0, "width %d: %q has no %q", w, lines[i], label)
 			c := termtext.Width(lines[i][:at])
+			if w > 0 {
+				c = termtext.MaxWidth(lines[i][:at])
+			}
 			if col < 0 {
 				col = c
 			}

@@ -39,6 +39,9 @@ type Env struct {
 	Stdout, Stderr                                io.Writer
 	StdinTerminal, StdoutTerminal, StderrTerminal bool
 	Width                                         int // stdout's columns when it is a terminal, else 0
+	// ErrWidth is stderr's columns when it is a terminal, else 0: errors
+	// are wrapped to it.
+	ErrWidth int
 	// LookupEnv is os.LookupEnv. Every environment variable the CLI reads goes through it.
 	// Set-but-empty and unset differ only for GRAY_SERVER.
 	LookupEnv func(string) (string, bool)
@@ -127,6 +130,11 @@ func SystemEnv(version string) (Env, error) {
 			env.Width = width
 		}
 	}
+	if env.StderrTerminal {
+		if width, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil {
+			env.ErrWidth = width
+		}
+	}
 	return env, nil
 }
 
@@ -199,7 +207,7 @@ func run(ctx context.Context, env Env, args []string, extra ...func(*app) *cobra
 	}
 	var shown *shownError
 	if !errors.As(err, &shown) {
-		render.Error(env.Stderr, err, a.fields, render.Options{})
+		render.Error(env.Stderr, err, a.fields, render.Options{Width: env.ErrWidth})
 	}
 	code := ExitStatus(err)
 	if code == ExitUsage {
