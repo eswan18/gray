@@ -77,13 +77,24 @@ type explained struct {
 
 // explainFilter explains expr as the server runs it: in a savepoint,
 // after setUpFilter, with the server's own text around it. It returns the
-// EXPLAIN output, read by explainJSON or as text.
+// EXPLAIN output, read by explainJSON, planRoot or as text.
 func explainFilter(t *testing.T, ctx context.Context, tx pgx.Tx, options string, expr filter.Expr) string {
+	t.Helper()
+	return explainFilterWith(t, ctx, tx, options, expr)
+}
+
+// explainFilterWith is explainFilter with settings run after setUpFilter,
+// in the filter's savepoint, as the filter's role.
+func explainFilterWith(t *testing.T, ctx context.Context, tx pgx.Tx, options string, expr filter.Expr, settings ...string) string {
 	t.Helper()
 	sp, err := tx.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sp.Rollback(ctx)) }()
 	require.NoError(t, setUpFilter(ctx, sp, "UTC", filterStatementTimeout))
+	for _, s := range settings {
+		_, err := sp.Exec(ctx, s)
+		require.NoError(t, err, s)
+	}
 	rows, err := sp.Query(ctx, "EXPLAIN ("+options+") "+filterSelectSQL+expr.SQL()+filterEndSQL)
 	require.NoError(t, err)
 	var lines []string

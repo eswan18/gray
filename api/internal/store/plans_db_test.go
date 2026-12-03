@@ -72,10 +72,14 @@ func nodeText(n map[string]any) string {
 }
 
 // seqScansOfTasks counts the plan's sequential scans of gray.tasks.
-func seqScansOfTasks(root map[string]any) int {
+func seqScansOfTasks(root map[string]any) int { return seqScansOf(root, "tasks") }
+
+// seqScansOf counts the plan's sequential scans of relation, a table of
+// gray named without its schema.
+func seqScansOf(root map[string]any, relation string) int {
 	n := 0
 	walkPlan(root, false, func(node map[string]any, _ bool) {
-		if node["Node Type"] == "Seq Scan" && node["Relation Name"] == "tasks" {
+		if node["Node Type"] == "Seq Scan" && node["Relation Name"] == relation {
 			n++
 		}
 	})
