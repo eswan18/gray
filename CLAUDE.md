@@ -366,8 +366,8 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   type is tagged `omitzero` or `omitempty`.
 - Every struct in `wire` is listed in `wire.Types()`, and every patch member
   the server refuses as null in `wire.NonNullable()`; tests fail otherwise.
-  `api/wire/types.gen.ts` is generated from them by `make types`, and CI
-  fails when it is stale. Never edit it by hand.
+  `web/src/api/types.gen.ts` is generated from them by `make types`, and
+  CI fails when it is stale. Never edit it by hand.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at
   most 20,000; project, label and filter names 1 to 100 after trimming; at

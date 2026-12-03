@@ -20,9 +20,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// committed is the generated file, relative to this package: web/ does not
-// exist yet, so it lives beside the Go types (see the Makefile).
-const committed = "../../wire/types.gen.ts"
+// committed is the generated file, relative to this package: the web app's
+// types, web/src/api/types.gen.ts (TYPES_FILE in the Makefile).
+const committed = "../../../web/src/api/types.gen.ts"
 
 func renderType(t *testing.T, v any) string {
 	t.Helper()

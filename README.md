@@ -42,7 +42,7 @@ built yet.
     `internal/filter/` the filter's checks and cost model,
     `internal/filter/pgparse/` the Postgres parser (the only package that
     imports it), `internal/rules/` the repeat rules, and `wire/` the request
-    and response types, with the generated `wire/types.gen.ts`.
+    and response types, from which `web/src/api/types.gen.ts` is generated.
   - `migrations/` holds the SQL migrations, `NNNN_name.up.sql`, which are
     embedded in the binary. There are no down migrations.
   - `internal/migrate/` applies the embedded migrations.
@@ -655,20 +655,19 @@ otherwise.
 
 ## Generated TypeScript types
 
-`api/wire/types.gen.ts` holds the TypeScript types of every request and
+`web/src/api/types.gen.ts` holds the TypeScript types of every request and
 response, and the union of the error codes, generated from the Go types in
 `api/wire` and the constants in `api/internal/httpx`. Never edit it by hand.
 After changing a wire type or an error code, run, from the repository root:
 
 ```sh
-make types          # writes api/wire/types.gen.ts
+make types          # writes web/src/api/types.gen.ts
 make types-check    # fails, showing what differs, when it is stale; CI runs it
 ```
 
 A new struct in `api/wire` must be added to `wire.Types()`, and a patch
 member the server refuses as null to `wire.NonNullable()`; tests fail until
-it is. Once the web app exists the file moves to `web/src/api/types.gen.ts`
-(`TYPES_FILE` in the `Makefile`).
+it is.
 
 ## Continuous integration
 

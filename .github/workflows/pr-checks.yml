@@ -73,8 +73,8 @@ jobs:
         run: go vet ./...
 
       - name: TypeScript types are current
-        # Fails, printing what differs, when api/wire/types.gen.ts is not
-        # what make types would write.
+        # Fails, printing what differs, when web/src/api/types.gen.ts is
+        # not what make types would write.
         working-directory: .
         run: make types-check
 
