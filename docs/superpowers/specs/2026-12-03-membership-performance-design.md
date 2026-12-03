@@ -1093,6 +1093,205 @@ the sections named:
   failures match what the first draft predicted for the two store tests,
   and the check's test outputs show both failures as predicted.
 
+## 12. Measured while building
+
+### 12.1 D6 on the writes, sign-in, roll-forward and the safety check (section 5.4)
+
+Measured with `TestMeasureSequentialScansOff` (`api/internal/ops/measure_seqscan_test.go`, build tag `measure`) at commit `143d3d0`, migration 0011 without its fence and `firstStatement` as on `main`: postgres:18-alpine limited to one CPU, `GOMAXPROCS=1`, each operation 15 times with each setting, alternating, the setting given as a session parameter. Median milliseconds through `ops`, or through the statements `internal/auth` and the safety check send.
+
+The host was a Mac (Apple silicon) running Docker in OrbStack, client and
+database on the same machine. Beyond the plan's columns, the tables give
+the ratio of the medians, the spread of the 15 calls with each setting
+(interquartile range, then the extremes), and how many of the statements
+the operation sends had a different plan under the two settings. That last
+column comes from one recorded call per operation whose statements were
+replayed with `EXPLAIN (ANALYZE, FORMAT JSON)` under each setting, each in
+a transaction rolled back, on the state the recorded call left: a plan is
+compared node by node (type, relation, index, join). A statement that
+collides when replayed (an insert of a name already taken) was explained
+without `ANALYZE`; one in "create a label" and one in "create a task with
+two labels". `EXPLAIN` shows no plan for a statement run inside a function
+or a trigger (`gray.ensure_user`, `gray.create_project`, the label
+triggers, the foreign keys' cascades), so those count in the times only.
+
+Run 1, with nothing else running on the host (the whole test took 8 s):
+
+**Unanalyzed**
+
+| Operation | On (ms) | Off (ms) | Off/on | On p25–p75 (min–max) | Off p25–p75 (min–max) | Plans changed | Verdict |
+|---|---|---|---|---|---|---|---|
+| create a task | 1.66 | 1.60 | 0.96 | 1.60–1.71 (1.57–1.79) | 1.55–1.64 (1.50–1.74) | 0 of 3 | pass |
+| create a task with two labels | 2.10 | 2.08 | 0.99 | 2.07–2.19 (2.01–2.44) | 2.03–2.28 (1.98–2.48) | 0 of 5 | pass |
+| edit a task | 2.70 | 2.74 | 1.01 | 2.61–2.82 (2.58–3.00) | 2.60–2.83 (2.56–2.91) | 0 of 4 | pass |
+| complete a task | 3.25 | 3.24 | 1.00 | 3.19–3.29 (3.03–3.39) | 3.07–3.34 (3.01–3.44) | 0 of 6 | pass |
+| reopen a task | 3.46 | 3.48 | 1.01 | 3.35–3.58 (3.12–3.72) | 3.40–3.52 (3.31–3.62) | 0 of 6 | pass |
+| skip a task | 3.57 | 3.50 | 0.98 | 3.33–3.62 (3.24–3.63) | 3.14–3.59 (3.01–3.65) | 0 of 6 | pass |
+| delete a task | 1.64 | 1.59 | 0.97 | 1.61–1.73 (1.48–2.20) | 1.51–1.63 (1.44–1.67) | 0 of 2 | pass |
+| move a task | 3.48 | 3.23 | 0.93 | 3.39–3.55 (3.23–3.84) | 3.18–3.26 (3.00–3.53) | 0 of 6 | pass |
+| move a task with labels, a comment and an event | 3.62 | 3.57 | 0.99 | 3.58–3.68 (3.40–3.72) | 3.51–3.63 (3.32–3.69) | 0 of 6 | pass |
+| set a task's labels | 3.67 | 3.65 | 1.00 | 3.61–3.71 (3.51–3.79) | 3.62–3.77 (3.50–3.90) | 0 of 6 | pass |
+| create a label | 0.58 | 0.58 | 1.00 | 0.57–0.59 (0.56–0.64) | 0.57–0.59 (0.55–0.68) | 0 of 1 | pass |
+| delete a label on 20 tasks | 1.33 | 1.32 | 0.99 | 1.30–1.42 (1.26–1.56) | 1.28–1.34 (1.27–1.41) | 0 of 2 | pass |
+| create a project | 0.85 | 0.87 | 1.02 | 0.80–0.87 (0.71–0.93) | 0.78–0.88 (0.71–0.92) | 0 of 2 | pass |
+| delete a project | 0.75 | 0.75 | 1.00 | 0.74–0.77 (0.69–0.81) | 0.73–0.76 (0.71–0.80) | 0 of 2 | pass |
+| add a comment | 1.88 | 1.90 | 1.01 | 1.85–1.93 (1.82–2.09) | 1.88–1.94 (1.82–1.97) | 0 of 2 | pass |
+| sign in, a returning user | 0.89 | 0.89 | 1.01 | 0.83–0.95 (0.59–1.11) | 0.81–0.95 (0.60–1.01) | 0 of 2 | pass |
+| sign in, a new user | 7.63 | 7.71 | 1.01 | 7.60–7.91 (7.56–7.98) | 7.57–7.77 (7.51–7.95) | 0 of 2 | pass |
+| roll forward, 200 to move | 7.79 | 7.82 | 1.00 | 7.28–9.23 (6.87–10.35) | 7.28–8.98 (6.74–9.95) | 1 of 3 | pass |
+| roll forward, none to move | 1.21 | 1.25 | 1.04 | 1.17–1.28 (1.14–1.32) | 1.19–1.29 (1.16–1.39) | 0 of 2 | pass |
+| the start-up safety check | 4.23 | 4.18 | 0.99 | 4.14–4.30 (3.85–4.57) | 4.13–4.24 (3.96–4.49) | 9 of 10 | pass |
+
+**Analyzed**
+
+| Operation | On (ms) | Off (ms) | Off/on | On p25–p75 (min–max) | Off p25–p75 (min–max) | Plans changed | Verdict |
+|---|---|---|---|---|---|---|---|
+| create a task | 1.98 | 1.86 | 0.94 | 1.95–2.04 (1.85–2.56) | 1.79–1.90 (1.72–2.42) | 3 of 3 | pass |
+| create a task with two labels | 2.59 | 2.38 | 0.92 | 2.35–2.65 (2.29–2.78) | 2.15–2.46 (2.06–2.63) | 4 of 5 | pass |
+| edit a task | 3.12 | 2.90 | 0.93 | 3.09–3.13 (3.04–3.31) | 2.87–2.93 (2.81–3.07) | 4 of 4 | pass |
+| complete a task | 3.59 | 3.35 | 0.93 | 3.55–3.65 (3.44–3.71) | 3.31–3.39 (3.14–3.64) | 6 of 6 | pass |
+| reopen a task | 3.47 | 3.15 | 0.91 | 3.41–3.59 (3.33–4.12) | 3.09–3.42 (3.01–3.75) | 6 of 6 | pass |
+| skip a task | 3.55 | 3.50 | 0.99 | 3.52–3.66 (3.42–3.89) | 3.42–3.59 (3.25–3.87) | 6 of 6 | pass |
+| delete a task | 1.58 | 1.64 | 1.04 | 1.56–1.62 (1.47–1.65) | 1.61–1.66 (1.57–1.67) | 2 of 2 | pass |
+| move a task | 3.63 | 3.63 | 1.00 | 3.58–3.69 (3.53–4.35) | 3.58–3.68 (3.46–3.78) | 6 of 6 | pass |
+| move a task with labels, a comment and an event | 3.80 | 3.75 | 0.99 | 3.46–3.87 (3.41–4.08) | 3.50–3.81 (3.37–3.83) | 6 of 6 | pass |
+| set a task's labels | 3.73 | 3.52 | 0.94 | 3.59–3.84 (3.56–4.05) | 3.41–3.72 (3.28–3.80) | 3 of 6 | pass |
+| create a label | 0.52 | 0.59 | 1.14 | 0.48–0.59 (0.45–0.82) | 0.58–0.64 (0.54–0.66) | 1 of 1 | pass |
+| delete a label on 20 tasks | 1.45 | 1.31 | 0.91 | 1.42–1.49 (1.40–1.52) | 1.29–1.34 (1.28–1.42) | 2 of 2 | pass |
+| create a project | 0.80 | 0.86 | 1.08 | 0.74–0.81 (0.71–0.86) | 0.81–0.90 (0.76–0.93) | 1 of 2 | pass |
+| delete a project | 0.84 | 0.86 | 1.02 | 0.83–0.86 (0.81–0.91) | 0.85–0.88 (0.83–0.93) | 2 of 2 | pass |
+| add a comment | 2.23 | 2.03 | 0.91 | 2.20–2.26 (2.11–2.28) | 1.98–2.06 (1.97–2.14) | 2 of 2 | pass |
+| sign in, a returning user | 1.08 | 1.06 | 0.98 | 1.04–1.12 (0.77–1.21) | 1.04–1.09 (0.74–1.21) | 1 of 2 | pass |
+| sign in, a new user | 7.99 | 7.97 | 1.00 | 7.89–8.05 (7.71–8.19) | 7.90–8.08 (7.74–8.17) | 1 of 2 | pass |
+| roll forward, 200 to move | 7.74 | 7.79 | 1.01 | 7.47–8.32 (7.09–10.26) | 7.63–8.15 (7.23–9.34) | 2 of 3 | pass |
+| roll forward, none to move | 1.06 | 1.03 | 0.97 | 1.05–1.07 (1.03–1.11) | 1.01–1.05 (0.94–1.09) | 2 of 2 | pass |
+| the start-up safety check | 3.99 | 3.85 | 0.96 | 3.93–4.07 (3.86–4.33) | 3.81–3.95 (3.77–4.08) | 9 of 10 | pass |
+
+**Disabled nodes with sequential scans off**, the same in both states and
+in every run:
+
+- the start-up safety check: Seq Scan on schema_migrations: `SELECT version, dirty FROM public.schema_migrations`
+
+**What the plans show.** The plan-change counts were the same in every run.
+
+- *Unanalyzed.* 18 of the 20 operations send exactly the same plans under
+  both settings: every table is read through an index by key (`users_pkey`,
+  `projects_pkey`, `project_members_project_id_user_id_key`, `tasks_pkey`,
+  `tasks_project_id_id_idx` for the short ids, the live index on
+  `task_labels`, `labels_project_id_name_live_key`,
+  `task_events_task_id_project_id_idx`). For them the two columns are the
+  same plans timed twice, so their ratios, 0.93 to 1.04, are this
+  machine's noise, not the setting's cost. The two that change: roll-forward
+  with tasks to move, whose update reads `task_events` by a Seq Scan with
+  the setting on and through `task_events_task_id_project_id_idx` with it
+  off; and the safety check, whose catalog queries scan `pg_authid`,
+  `pg_class`, `pg_namespace`, `pg_database`, `pg_shdepend`, `pg_policy`,
+  `pg_depend`, `pg_proc` and `pg_attribute` with it on and use their
+  indexes with it off.
+- *Analyzed.* With the setting on, Postgres scans the small tables it now
+  knows are small: `users`, `projects`, `project_members`, `labels`,
+  `task_events` (complete, reopen, skip) and `task_labels` (delete a
+  label). With it off it reads each through its key's index. That is every
+  changed plan outside the safety check. With it off the operation was as
+  fast or faster, except "create a label" (+0.07 ms), "delete a task" and
+  "create a project" (+0.06 ms each), roll-forward with tasks to move
+  (+0.05 ms) and "delete a project" (+0.02 ms), each less than the
+  0.25 ms by which identical plans differed above ("move a task",
+  unanalyzed).
+- *`gray.tasks`.* No operation read it by a sequential scan under either
+  setting in either state, and every operation read the same rows of it
+  under both settings. Rows read (returned, plus removed by a filter, over
+  every loop), run 1, unanalyzed / analyzed: create a task 72 / 73; with
+  two labels 72 / 73; edit 91 / 97; complete 103 / 101; reopen 104 / 102;
+  skip 95 / 111; delete 51 / 53; move 93 / 81; move with labels 95 / 99;
+  set labels 98 / 82; add a comment 46 / 49; roll forward with 200 to move
+  5,064 / 5,716; with none 2,448 / 2,758; the label, project, sign-in and
+  safety-check operations 0. The task operations' rows are the short ids'
+  probes, two for each of the caller's 36 memberships (5 projects and 31 to
+  delete), which vary a little between runs with the random ids.
+  Roll-forward's read reaches the caller's tasks through
+  `tasks_project_id_id_idx` under both settings, and so does its update,
+  which joins its 200 moves to all of the caller's tasks (2,632 rows read
+  in run 1, unanalyzed) rather than looking each up by id; that is 0011's
+  plan, not D6's, and the same under both settings.
+
+**Repeat runs.** Four more runs of the same test, each on a fresh
+container and database. Runs 2 and 3 were made while another session's
+three `go test ./...` suites ran on the same host (about 36 other Postgres
+containers, load average 6 to 12), against the plan's condition that
+nothing else runs. Their medians were 1.5 to 28 times run 1's, and run 3
+failed one cell: "create a project", unanalyzed, 4.11 ms on against
+7.31 ms off, an operation whose plans are identical under both settings.
+By the plan's rule a cell fails D6 only if it fails twice, so run 4, on a
+quiet host again (no other container, load under 3), is the rerun; run 5
+followed it under the same conditions. Off/on, the ratio of the medians,
+in each run (2 and 3 under load):
+
+| Operation | Unanalyzed: 1 | 2 | 3 | 4 | 5 | Analyzed: 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| create a task | 0.96 | 1.07 | 0.95 | 1.00 | 1.01 | 0.94 | 0.82 | 0.94 | 0.93 | 0.94 |
+| create a task with two labels | 0.99 | 0.87 | 1.04 | 0.99 | 1.01 | 0.92 | 1.15 | 0.99 | 0.94 | 1.01 |
+| edit a task | 1.01 | 0.97 | 1.10 | 1.01 | 0.99 | 0.93 | 1.03 | 0.86 | 0.93 | 0.93 |
+| complete a task | 1.00 | 0.81 | 1.04 | 1.00 | 1.04 | 0.93 | 0.97 | 0.80 | 0.94 | 0.93 |
+| reopen a task | 1.01 | 0.93 | 1.11 | 1.00 | 0.98 | 0.91 | 1.09 | 1.03 | 0.93 | 0.93 |
+| skip a task | 0.98 | 1.15 | 0.90 | 1.00 | 1.00 | 0.99 | 1.16 | 1.14 | 0.97 | 0.94 |
+| delete a task | 0.97 | 0.97 | 1.03 | 1.00 | 1.02 | 1.04 | 0.98 | 0.92 | 1.00 | 0.94 |
+| move a task | 0.93 | 1.19 | 0.83 | 0.99 | 1.03 | 1.00 | 1.05 | 0.98 | 0.95 | 0.92 |
+| move a task with labels, a comment and an event | 0.99 | 0.94 | 0.94 | 1.02 | 1.00 | 0.99 | 1.02 | 0.92 | 0.92 | 0.91 |
+| set a task's labels | 1.00 | 0.86 | 1.03 | 1.01 | 1.00 | 0.94 | 1.07 | 0.92 | 0.92 | 0.91 |
+| create a label | 1.00 | 1.11 | 0.78 | 0.99 | 1.00 | 1.14 | 1.30 | 0.98 | 0.95 | 0.96 |
+| delete a label on 20 tasks | 0.99 | 0.95 | 0.81 | 1.00 | 1.01 | 0.91 | 0.91 | 1.00 | 0.83 | 0.80 |
+| create a project | 1.02 | 1.52 | 1.78 FAIL | 1.00 | 1.01 | 1.08 | 1.12 | 1.38 | 1.00 | 1.00 |
+| delete a project | 1.00 | 1.04 | 0.87 | 1.17 | 0.99 | 1.02 | 0.90 | 0.71 | 0.91 | 0.94 |
+| add a comment | 1.01 | 0.93 | 1.13 | 1.03 | 0.99 | 0.91 | 0.93 | 1.06 | 0.88 | 0.91 |
+| sign in, a returning user | 1.01 | 1.08 | 0.95 | 1.04 | 0.97 | 0.98 | 1.05 | 0.97 | 0.92 | 1.01 |
+| sign in, a new user | 1.01 | 0.93 | 0.88 | 1.00 | 1.02 | 1.00 | 0.84 | 1.00 | 0.99 | 1.01 |
+| roll forward, 200 to move | 1.00 | 0.89 | 1.25 | 0.96 | 0.98 | 1.01 | 1.12 | 1.02 | 1.00 | 1.06 |
+| roll forward, none to move | 1.04 | 0.84 | 1.07 | 1.00 | 1.00 | 0.97 | 0.86 | 1.12 | 0.81 | 1.07 |
+| the start-up safety check | 0.99 | 1.10 | 1.01 | 0.97 | 0.96 | 0.96 | 1.16 | 0.92 | 0.89 | 1.07 |
+
+In the three quiet runs, plans identical under both settings gave off/on
+from 0.93 to 1.17, at most 0.14 ms apart; that is the noise floor. Where
+the plans changed (every analyzed operation, and roll-forward with tasks
+to move and the safety check unanalyzed), off/on ran from 0.80 to 1.14,
+at most 0.48 ms slower (roll-forward with 200 to move, analyzed, run 5:
+8.35 against 8.83 ms). Under load, identical plans gave 0.78 to 1.78, a
+noise larger than the criterion's 25%: a run made beside other test
+binaries cannot decide D6 either way. The plan-change counts and the
+disabled nodes were the same in all five runs.
+
+**What this measurement cannot show.**
+
+- *A scan of `gray.tasks` that the setting forbids.* In this fixture
+  Postgres never chose one, with the setting on, for any of the 20
+  operations, so nothing here measures what turning it off costs where the
+  planner would rather scan `gray.tasks`: a caller who owns most of the
+  table, as the owner does in production today. Roll-forward's read did
+  not scan either, in either state: the fixture's caller has 36
+  memberships and about 2,700 tasks beside the other user's 14,000 in one
+  project, not W3's caller of one task, so the read it measures used the
+  index under both settings. W3's shape is measured only by section 11's
+  reproduction (1 row against 53,001). The comparison on `gray.tasks` is
+  therefore of identical plans.
+- *The plans inside functions and triggers*, as above.
+- *Small differences.* Every operation takes 0.5 to 10 ms end to end,
+  several round trips between the test and the container included, and
+  the plan changes measured here moved one by at most half a millisecond
+  either way. The criterion's 1 ms allowance is as large as many of these
+  operations whole, so the test catches a gross regression, not a fine
+  one.
+- *Neon, and concurrency.* As section 9 says of the other measurements.
+
+**Changes to the plan's harness.** `withSeqScan` writes the space in
+`-c enable_seqscan=...` as `%20`: `url.Values.Encode` writes it as `+`,
+which pgx passes to Postgres unchanged, and every connection failed
+(`unrecognized configuration parameter "+enable_seqscan"`). The
+ratio, spread and plan-change columns, the replay with `EXPLAIN (ANALYZE)`
+and the second log (plans, and rows read from `gray.tasks`) were added to
+read the times against the plans. Nothing else changed: the fixture, the
+runs, the alternation and the criterion are the plan's.
+
+D6 passes the plan's criterion (off at most 25% plus 1 ms above on, in both states), in run 1 and in run 4, the rerun on a quiet host. The one cell that failed, in run 3 under another session's load ("create a project", unanalyzed: 4.11 ms on, 7.31 ms off; run 4: 0.69 and 0.69), failed once, and its plans are the same under both settings.
+
 ## Appendix A. Migration 0011
 
 The report's `R_0011_membership_initplan.sql`, without its psql line, with

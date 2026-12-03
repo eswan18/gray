@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -360,6 +361,75 @@ func (db *DB) inAppTx(t testing.TB, setting *string, fn func(tx pgx.Tx) error) e
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// grayTables are the tables in schema gray, for the statistics helpers.
+var grayTables = []string{"gray.users", "gray.projects", "gray.project_members", "gray.tasks",
+	"gray.task_events", "gray.labels", "gray.task_labels", "gray.comments", "gray.filters"}
+
+// Unanalyzed turns autovacuum off on every table in gray, as the owner, so
+// that the database stays as one Postgres has never analyzed however many
+// rows it gets, and fails the test if any table has statistics already.
+// Call it before seeding. It changes this database's tables, not a role.
+func (db *DB) Unanalyzed(t testing.TB) {
+	t.Helper()
+	ctx := context.Background()
+	for _, table := range grayTables {
+		if _, err := db.Owner.Exec(ctx, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`); err != nil {
+			t.Fatalf("testdb: turn autovacuum off on %s: %v", table, err)
+		}
+	}
+	db.RequireNoStatistics(t)
+}
+
+// RequireNoStatistics fails the test if Postgres holds statistics on any
+// column of a table in gray.
+func (db *DB) RequireNoStatistics(t testing.TB) {
+	t.Helper()
+	var n int
+	if err := db.Owner.QueryRow(context.Background(),
+		`SELECT count(*) FROM pg_stats WHERE schemaname = 'gray'`).Scan(&n); err != nil {
+		t.Fatalf("testdb: read pg_stats: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("testdb: %d columns in gray have statistics; the database is not unanalyzed", n)
+	}
+}
+
+// Analyze gathers statistics on every table in gray, as the owner. A table
+// under 30,000 rows (300 times the default statistics target) is read
+// whole, so its statistics are the same on every run.
+func (db *DB) Analyze(t testing.TB) {
+	t.Helper()
+	if _, err := db.Owner.Exec(context.Background(), `ANALYZE `+strings.Join(grayTables, ", ")); err != nil {
+		t.Fatalf("testdb: analyze: %v", err)
+	}
+}
+
+// LimitCPU limits the container this database lives in to cpus CPUs with
+// docker update, for a measurement made by hand. The container is every
+// database's in this test binary, so a test that calls it runs alone
+// (-run). It finds the container by the host port in OwnerURL.
+func (db *DB) LimitCPU(t testing.TB, cpus string) {
+	t.Helper()
+	u, err := url.Parse(db.OwnerURL)
+	if err != nil {
+		t.Fatalf("testdb: parse the owner's URL: %v", err)
+	}
+	out, err := exec.Command("docker", "ps", "--format", "{{.ID}} {{.Ports}}").Output()
+	if err != nil {
+		t.Fatalf("testdb: docker ps: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		id, ports, _ := strings.Cut(line, " ")
+		if strings.Contains(ports, ":"+u.Port()+"->5432/tcp") {
+			if out, err := exec.Command("docker", "update", "--cpus", cpus, id).CombinedOutput(); err != nil {
+				t.Fatalf("testdb: docker update --cpus %s %s: %v: %s", cpus, id, err, out)
+			}
+			return
+		}
+	}
+	t.Fatalf("testdb: no container publishes port %s", u.Port())
 }
 
 func rollback(t testing.TB, ctx context.Context, tx pgx.Tx) {
