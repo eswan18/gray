@@ -1,7 +1,8 @@
 # Gray Tasks: Web App — Design
 
 **Date:** 2026-12-03
-**Status:** draft for the owner's approval, corrected after a builder's
+**Status:** approved by the owner on 2026-12-03 with the decisions in
+section 15. Corrected after a builder's
 check against the server's code (2026-12-03). It is built after the CLI
 branch merges, because both change the Makefile, CI and the types file. Calls marked *(my call)* were made
 while writing and were not explicitly agreed in conversation.
@@ -117,7 +118,10 @@ SQL that defines it in monospace, and its rows.
 | Coming up | always; days collapsed | `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL` |
 | Ready | always | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
 
-The sections are disjoint *(my call)*: a task appears once. A timed task due
+The sections are disjoint (owner's decision): a task appears once, and the
+SQL shown under each heading is exactly that section's rule, exclusions
+included, so pasting it into search returns the same tasks. A test holds
+the two together (section 8). A timed task due
 today whose time has passed is in Overdue, not Today; a ready task due in
 the next seven days is in Coming up, not Ready. The screen still lists them
 in the order Overdue, Today, Ready, Coming up. All four clauses were checked
@@ -242,7 +246,13 @@ Small, and built first, in the server's own style and tests.
      route table, the API's policy on every response and `/` being `404`
      change to match.
    - No directory listings; no path may leave the directory.
-2. **`GET /api/v1/home`.** After the roll-forward (as a list does, in its
+2. **`GET /api/internal/home`.** This is the web app's own endpoint, not
+   part of the public API (owner's decision): it is outside `/api/v1`, the
+   server design lists it as unstable and free to change with the web app,
+   and the CLI and any later client must not use it. Its types are
+   generated for the web app but live apart from the public `wire` types
+   the CLI imports (builder: a separate file or package that `wire`'s
+   import rule still allows). After the roll-forward (as a list does, in its
    own short transaction), one statement over `gray.tasks_computed` returns
    each section's total count and its first 50 tasks, in an ordinary
    transaction as the user. No filter turn, no role switch, no match limit.
@@ -381,11 +391,14 @@ Exact spacing and type sizes within the Ledger mock's proportions; the icon
 set; component file layout below `src/features`; the headless-browser tool;
 whether the date control is custom or a library's; animation timings.
 
-## 15. Open questions for the owner
+## 15. The owner's decisions (2026-12-03)
 
-1. Is one `GET /api/v1/home` endpoint acceptable, with the section
-   definitions living in the server? And should a task appear in one
-   section only (as written), or in every section it qualifies for?
-2. Plain-text descriptions (no Markdown) for version 1?
-3. Should quick add default to the personal project, or remember the last
-   project used?
+1. Each task appears in one section only, and each section's displayed SQL
+   must be exact and exclusive.
+2. One home endpoint, with the definitions in the server, but not a public
+   interface: it may change whenever the web app does.
+3. Plain-text descriptions in version 1.
+4. Quick add goes to the personal project. A setting to choose another
+   default project comes later; nothing in version 1 may make that hard
+   (the default is read from one place).
+5. Ledger style; light and dark themes.
