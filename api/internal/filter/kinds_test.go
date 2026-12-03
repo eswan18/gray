@@ -288,20 +288,24 @@ func TestWeightedSize(t *testing.T) {
 		return n
 	}
 	plan := func(expr string) int { return weighed(t, expr, planWeight, maxPlanNodes) }
-	// A_Expr, its name, ColumnRef at 59 and its name, A_Const.
-	assert.Equal(t, 63, plan(`is_overdue = true`))
-	assert.Equal(t, 5, plan(`priority = 1`))
-	// BETWEEN's left side twice: 2 × (59 + 1) + the A_Expr, its name, its
+	// A_Expr, its name, ColumnRef at 60 and its name, A_Const.
+	assert.Equal(t, 64, plan(`is_overdue = true`))
+	// A plain column weighs 2.
+	assert.Equal(t, 6, plan(`priority = 1`))
+	// BETWEEN's left side twice: 2 × (60 + 1) + the A_Expr, its name, its
 	// list and two bounds.
-	assert.Equal(t, 125, plan(`is_overdue BETWEEN false AND true`))
-	// GREATEST of k: 1 + k × 60, twice.
-	assert.Equal(t, 2*(1+160*60)+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 159)+`is_overdue) BETWEEN false AND true`))
+	assert.Equal(t, 127, plan(`is_overdue BETWEEN false AND true`))
+	// GREATEST of k: 1 + k × 61, twice.
+	assert.Equal(t, 2*(1+160*61)+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 159)+`is_overdue) BETWEEN false AND true`))
+	// The densest filter the 2,000-byte input allows without an IN that
+	// copies: is_overdue named 164 times under a BETWEEN, half the budget.
+	assert.Equal(t, 2*(1+164*61)+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 163)+`is_overdue) BETWEEN false AND true`))
 	// Counted once per item of an IN that may not be one = ANY, and
 	// stopped just past the budget; once for one that is.
 	assert.Equal(t, maxPlanNodes+1, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (1, 2, 3, 4, 5)`))
-	assert.Equal(t, 9001+3+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (true, false, true, false, true)`))
+	assert.Equal(t, 1+150*61+3+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (true, false, true, false, true)`))
 	// A simple CASE's test is planned once.
-	assert.Equal(t, 63+4, plan(`CASE is_overdue WHEN true THEN 1 WHEN false THEN 2 END`))
+	assert.Equal(t, 64+4, plan(`CASE is_overdue WHEN true THEN 1 WHEN false THEN 2 END`))
 
 	labels := func(expr string) int { return weighed(t, expr, labelsWeight, MaxLabelsRefs) }
 	assert.Equal(t, 0, labels(`priority = 1`))

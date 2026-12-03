@@ -52,9 +52,10 @@ const (
 	// 20,000 characters), title (up to 500), labels (up to 50 labels of up
 	// to 100 characters each) and project (up to 100). They are a second,
 	// simpler line; the cost model is what the bound rests on. Labels is
-	// also counted as the plan copies it (planCopiesOf), since each copy is
-	// a subquery of its own, planned and started for the statement: eight
-	// planned in under 0.5 ms on the reference machine.
+	// also counted as the plan copies it (planCopiesOf), since each copy
+	// was a subquery of its own, planned and started for the statement,
+	// before the fence in api.tasks (migration 0011) computed it once a
+	// row: eight planned in under 0.5 ms on the reference machine.
 	MaxDescriptionRefs = 4
 	MaxTitleRefs       = 8
 	MaxLabelsRefs      = 8
@@ -65,9 +66,10 @@ const (
 	// counted once for each copy.
 	maxExpandedNodes = 2000
 	// maxPlanNodes bounds the same tree with each column counted at its
-	// columnWeights, the nodes the view puts in the plan for it: what
-	// Postgres plans and prepares before it reads a row, which no statement
-	// timeout interrupts quickly. See columnWeights.
+	// columnWeights, which bound the nodes the view's first reference to it
+	// puts in the plan: what Postgres plans and prepares before it reads a
+	// row, which no statement timeout interrupts quickly. See
+	// columnWeights.
 	maxPlanNodes = 40_000
 
 	// maxNumberChars bounds a number written in a filter, after its sign;
@@ -735,38 +737,45 @@ var columnBytes = map[string]int64{
 	"labels":      labelsCount * labelBytes,
 }
 
-// columnWeights are the nodes each column of api.tasks puts in the plan
-// where a filter names it, for maxPlanNodes: api.tasks is a view, and
-// Postgres replaces each reference to one of its computed columns with
-// the whole expression that defines it, so is_overdue named 160 times is
-// 160 copies of a 59-node expression to plan, prepare and, were it on,
-// compile with JIT. Each is the count of nodes one more reference adds to
-// the plan of Postgres 18, as debug_print_plan prints it, which
-// TestColumnsMatchTheView in internal/store measures against the
-// migrated view; a column not listed is a plain column, of weight 1. The
-// labels are a subquery, planned and started once per reference, and carry
-// the membership InitPlans of the task_labels and labels policies
-// (migration 0011).
+// columnWeights are the nodes each computed column of api.tasks adds to the
+// plan where a filter names it, for maxPlanNodes. api.tasks reads
+// gray.tasks_computed behind a fence (migration 0011): a sub-query ending
+// in OFFSET 0 that computes each column a filter names once a row, and
+// leaves out the rest. So naming a column brings its expression into the
+// plan once, and every later reference is one node: a weight bounds the
+// column's first reference, and charging it to every reference, as the
+// model does, overcounts the rest. Each is what that first reference adds
+// to the plan of Postgres 18, as debug_print_plan prints it, beyond the
+// filter's own nodes, which TestColumnsMatchTheView in internal/store
+// measures against the migrated view; a column not listed weighs
+// plainColumnWeight. The labels are a subquery, planned and started once,
+// and carry the membership InitPlans of the task_labels and labels
+// policies.
 //
 // Planning and starting a filter took about 0.18 µs per weighted node on
-// the reference machine with JIT off, at every column measured
-// (is_overdue, is_ready, due_date, 960 references each), so maxPlanNodes
-// is about 7 ms there, a third of the 20 ms a filter may spend before its
-// first row. Under the 2,000-byte input limit the densest plan a filter can
-// ask for is about 19,400 (is_overdue named 164 times, under a BETWEEN that
-// copies it), which planned in 2.9 ms and ran on one task in 3.6 ms; the
-// budget binds where the model counts copies the plan may not have, and
-// holds if that limit is ever raised. With JIT on, 160 references to is_overdue compiled for 4.1
-// s, and 800 to priority, of weight 1, for 1.2 s: no bound on the plan
-// that ordinary filters fit under keeps compilation short, so the server
-// turns JIT off for every filter (internal/store, filterquery.go).
+// the reference machine with JIT off, measured before the fence, when
+// every reference brought its column's expression (is_overdue, is_ready,
+// due_date, 960 references each), so maxPlanNodes is about 7 ms there, a
+// third of the 20 ms a filter may spend before its first row. Under the
+// 2,000-byte input limit, is_overdue named 164 times under a BETWEEN that
+// copies it counts 20,015; the budget binds where the model counts copies
+// the plan may not have, such as an IN that is not one = ANY, and holds if
+// the input limit is ever raised. With JIT on, 160 references to
+// is_overdue compiled for 4.1 s, and 800 to priority for 1.2 s: no bound
+// on the plan that ordinary filters fit under keeps compilation short, so
+// the server turns JIT off for every transaction and again for every
+// filter (internal/db, firstStatement; internal/store, filterquery.go).
 var columnWeights = map[string]int{
-	"labels":       83,
-	"due_date":     17,
-	"is_overdue":   59,
-	"is_ready":     24,
-	"is_recurring": 2,
+	"labels":       82,
+	"due_date":     16,
+	"is_overdue":   60,
+	"is_ready":     29,
+	"is_recurring": 3,
 }
+
+// plainColumnWeight is the weight of a column columnWeights does not list:
+// its first reference adds at most two nodes behind the fence.
+const plainColumnWeight = 2
 
 // costClass is how a function's result size and own cost are computed.
 type costClass int

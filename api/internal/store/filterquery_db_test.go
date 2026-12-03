@@ -312,11 +312,11 @@ func TestFilterNeverCompilesWithJIT(t *testing.T) {
 }
 
 // filter.Columns and filter.ColumnType are the columns of api.tasks and
-// their types, in order; and each column's weight in filter, the nodes the
-// plan gets for each reference to it, is what the migrated view gives
-// (within a tenth, and never less), as debug_print_plan prints the plan.
-// When the view changes, this fails until the filter package's data
-// follows.
+// their types, in order; and each column's weight in filter bounds what its
+// first reference adds to the plan of the migrated view, within a tenth
+// and never less, as debug_print_plan prints it, while a second reference
+// adds no more than the model counts for it anyway. When the view changes,
+// this fails until the filter package's data follows.
 func TestColumnsMatchTheView(t *testing.T) {
 	t.Parallel()
 	tdb := testdb.Fresh(t)
@@ -352,16 +352,27 @@ func TestColumnsMatchTheView(t *testing.T) {
 		require.NoError(t, err, where)
 		return strings.Count(plan, "{")
 	}
+	// Behind the fence in api.tasks (migration 0011), the fenced sub-query
+	// computes a column the filter names once a row, and every reference
+	// above the fence is a plain column reference. A column's weight bounds
+	// what its first reference adds to the plan, measured against a filter
+	// that names id, which the filter's own SELECT names anyway: the
+	// column's expression in the sub-query and its place in the scans
+	// above. The filter's NullTest and the column's name are left out, as
+	// the cost model counts each on its own. A column the plan carries
+	// already, such as id, adds nothing and is held to 1.
+	base := nodes(`id IS NULL`)
 	for _, c := range filter.Columns {
-		// One reference more, as a test the planner cannot drop: each
-		// reference to a computed column brings its whole expression.
-		// A column the table declares NOT NULL loses its IS NOT NULL, so
-		// it measures less than 1; it is a plain column, of weight 1.
-		measured := max(nodes(c+` IS NULL AND `+c+` IS NOT NULL`)-nodes(c+` IS NULL`)-1, 1)
+		measured := max(nodes(c+` IS NULL`)-base, 1)
 		weight := filter.ColumnWeight(c)
 		assert.GreaterOrEqual(t, weight, measured, "the weight of %s", c)
 		assert.LessOrEqual(t, weight, measured+measured/10+1, "the weight of %s", c)
-		t.Logf("%s: %d nodes a reference, weight %d", c, measured, weight)
+		t.Logf("%s: %d nodes its first reference, weight %d", c, measured, weight)
+		// A second reference adds its NullTest and one column reference,
+		// never the expression again: charged to every reference, the
+		// weight overcounts all but the first.
+		second := nodes(c+` IS NULL AND `+c+` IS NOT NULL`) - nodes(c+` IS NULL`)
+		assert.LessOrEqual(t, second, 2, "a second reference to %s", c)
 	}
 }
 
@@ -525,8 +536,8 @@ func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 		"NOT IN intervals, ILIKE":           filtertest.ReviewAttack("ILIKE", "NOT IN", "'1h'::interval"),
 		"time IN times, case chain":         filtertest.ReviewAttack("LIKE", "IN", "'09:00'"),
 		"JIT":                               filtertest.JITAttack(160),
-		// The densest plan that fits in 2,000 bytes: 328 copies of
-		// is_overdue's 59 nodes.
+		// The densest plan that fits in 2,000 bytes: is_overdue named 164
+		// times under a BETWEEN, 20,015 weighted nodes in the model.
 		"JIT, without labels": `GREATEST(` + strings.TrimSuffix(strings.Repeat(`is_overdue, `, 164), `, `) +
 			`) BETWEEN false AND true`,
 	}

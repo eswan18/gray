@@ -285,13 +285,14 @@ func labelsWeight(n *pgparse.Node) int {
 	return 0
 }
 
-// planWeight is a node's weight in the plan: a column's from
-// columnWeights, or 1.
+// planWeight is a node's weight in the plan: a column's from columnWeights
+// or plainColumnWeight, or 1.
 func planWeight(n *pgparse.Node) int {
 	if fields := n.GetColumnRef().GetFields(); len(fields) == 1 {
 		if w, ok := columnWeights[fields[0].GetString_().GetSval()]; ok {
 			return w
 		}
+		return plainColumnWeight
 	}
 	return 1
 }
@@ -315,7 +316,8 @@ func planCopiesOf(parent, child *pgparse.Node) int {
 // ColumnType returns the type of column name of api.tasks as this package
 // assumes it, in Postgres's short spelling (int2, text[], timestamptz), or
 // "" for a name that is not a column. ColumnWeight returns the nodes the
-// column puts in the plan where a filter names it (columnWeights), or 0.
+// column's first reference puts in the plan (columnWeights or
+// plainColumnWeight), or 0.
 // They are for the tests in internal/store that hold them to the migrated
 // view.
 func ColumnType(name string) string { return columnTypes[name] }
@@ -328,7 +330,7 @@ func ColumnWeight(name string) int {
 	if w, ok := columnWeights[name]; ok {
 		return w
 	}
-	return 1
+	return plainColumnWeight
 }
 
 // copiesOf returns how many times Postgres may evaluate child, a node

@@ -57,6 +57,32 @@
 --    stays: it serves the foreign key's ON UPDATE CASCADE when a task
 --    moves, which must reach soft-deleted links too, and a partial index
 --    cannot.
+-- 6. api.tasks reads gray.tasks_computed through a sub-query that ends in
+--    OFFSET 0, the fence. Postgres never pushes a condition into a
+--    sub-query with OFFSET, so a filter's expressions run only on rows the
+--    policies have passed, whatever plan Postgres chooses; the cost is that
+--    every filter reads all of the caller's tasks, selective ones too. The
+--    columns, their names, types and order are unchanged; CREATE OR
+--    REPLACE would refuse a changed one. The sub-query names its 15
+--    columns, so a column added to gray.tasks_computed later cannot reach
+--    api.tasks by accident, and is aliased fence, so that plans name it.
+--    WHERE NOT is_expired stays outside it. gray_views owns the view, so it
+--    is replaced as gray_views, which holds CREATE on the schema for that
+--    moment; security_barrier is restated, since CREATE OR REPLACE replaces
+--    a view's options, while its grants and owner are kept. Only api.tasks
+--    changes, so gray_app's reads of gray.tasks_computed by id keep their
+--    index lookups.
+--    The view is the one object this file changes that step 0 cannot
+--    lock: the migrating role may not lock a view gray_views owns
+--    ("permission denied for view tasks"). So this step waits, under the
+--    5-second lock timeout, for any filter that is reading api.tasks; and
+--    a filter that started after step 0 holds api.tasks while it waits for
+--    the tables step 0 holds, which is a deadlock. Postgres ends one of the
+--    two after a second. If it ends the filter, that one request fails. If
+--    it ends this file, with 40P01, or the lock timeout does, with 55P03,
+--    the file rolls back whole, its SET ROLE with it, and internal/migrate
+--    records the previous version again, not dirty, so that the migrate
+--    Job's retry starts it over, as after step 0 gives up.
 
 -- 0. Lock first, never queueing.
 SET LOCAL lock_timeout = '5s';
@@ -148,3 +174,33 @@ DROP FUNCTION gray.is_project_member(uuid);
 CREATE UNIQUE INDEX task_labels_task_id_project_id_label_id_live_key
     ON gray.task_labels (task_id, project_id, label_id) WHERE deleted_at IS NULL;
 DROP INDEX gray.task_labels_project_id_task_id_label_id_live_key;
+
+-- 6. The fence.
+GRANT CREATE ON SCHEMA api TO gray_views;
+SET ROLE gray_views;
+CREATE OR REPLACE VIEW api.tasks WITH (security_barrier = true) AS
+SELECT
+    id,
+    title,
+    description,
+    project_name AS project,
+    labels,
+    priority,
+    display_due_date AS due_date,
+    due_time,
+    is_overdue,
+    is_ready,
+    is_recurring,
+    completed_at,
+    created_at,
+    updated_at
+FROM (
+    SELECT c.id, c.title, c.description, c.project_name, c.labels, c.priority,
+           c.display_due_date, c.due_time, c.is_overdue, c.is_ready, c.is_recurring,
+           c.completed_at, c.created_at, c.updated_at, c.is_expired
+    FROM gray.tasks_computed c
+    OFFSET 0
+) AS fence
+WHERE NOT is_expired;
+RESET ROLE;
+REVOKE CREATE ON SCHEMA api FROM gray_views;

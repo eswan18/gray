@@ -472,6 +472,21 @@ func TestViewOptions(t *testing.T) {
 	}, got)
 }
 
+// api.tasks reads gray.tasks_computed through a sub-query that ends in
+// OFFSET 0, the fence, which Postgres never pushes a condition into, so a
+// filter's expressions run only on rows the policies have passed
+// (migration 0011). The sub-query names its columns, so a column added to
+// gray.tasks_computed cannot reach api.tasks by accident.
+func TestAPITasksIsFenced(t *testing.T) {
+	db := testdb.Fresh(t)
+	var def string
+	require.NoError(t, db.Owner.QueryRow(context.Background(),
+		`SELECT pg_get_viewdef('api.tasks'::regclass)`).Scan(&def))
+	assert.Contains(t, def, "FROM gray.tasks_computed c")
+	assert.Contains(t, def, "OFFSET 0) fence")
+	assert.NotContains(t, def, "c.*")
+}
+
 // insertTaskAt inserts a task titled title as the transaction's user and
 // returns its id. set gives columns as SQL expressions, which may use today,
 // the user's date in their own time zone, and personal, their personal
