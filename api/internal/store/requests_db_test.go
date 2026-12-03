@@ -30,7 +30,8 @@ const fenceMarker = "fence-marker-0011"
 
 // readTables are the tables whose rows read the tests count, as rowsRead
 // names them.
-var readTables = []string{"gray.tasks", "gray.task_labels", "gray.labels"}
+var readTables = []string{"gray.tasks", "gray.task_labels", "gray.labels", "gray.projects", "gray.comments",
+	"gray.task_events"}
 
 // shapeSpec is the size of one plan-test database: the caller's projects,
 // and the other user's projects, tasks, labels and links.
@@ -77,11 +78,12 @@ type shape struct {
 // project, whose labels are x and y; with two, the even ones are in a
 // second project, whose labels are x, w and u. Each task links to its
 // project's y or w, and to its x unless n is a multiple of 3, the links of
-// tasks 1 and 2 to x deleted. Beside them, another user has the spec's
-// tasks over the spec's projects, the first 100 of them overdue bump_next,
-// so that roll-forward's conditions match rows that are not the caller's,
-// and labels over the same projects, with a link from each of the first
-// otherLinks tasks to its project's first label.
+// tasks 1 and 2 to x deleted, and has a comment and a completed event.
+// Beside them, another user has the spec's tasks over the spec's projects,
+// the first 100 of them overdue bump_next, so that roll-forward's
+// conditions match rows that are not the caller's, and labels over the same
+// projects, with a link, a comment and an event on each of the first
+// otherLinks tasks, the link to its project's first label.
 func buildShape(t *testing.T, spec shapeSpec, analyzed bool) *shape {
 	t.Helper()
 	ctx := context.Background()
@@ -172,7 +174,17 @@ func buildShape(t *testing.T, spec shapeSpec, analyzed bool) *shape {
 	}
 	_, err = owner.Exec(ctx, `UPDATE gray.tasks SET deleted_at = now() WHERE id = ANY($1)`, deleted)
 	require.NoError(t, err)
-	s.callerRows = map[string]int{"gray.tasks": len(s.tasks), "gray.task_labels": links, "gray.labels": labels}
+	for _, table := range []string{
+		`INSERT INTO gray.comments (task_id, project_id, author_id, body)
+		 SELECT id, project_id, $1, 'a comment' FROM gray.tasks WHERE created_by = $1`,
+		`INSERT INTO gray.task_events (task_id, project_id, kind, actor_id)
+		 SELECT id, project_id, 'completed', $1 FROM gray.tasks WHERE created_by = $1`,
+	} {
+		_, err = owner.Exec(ctx, table, s.caller)
+		require.NoError(t, err)
+	}
+	s.callerRows = map[string]int{"gray.tasks": len(s.tasks), "gray.task_labels": links, "gray.labels": labels,
+		"gray.projects": len(names), "gray.comments": len(s.tasks), "gray.task_events": len(s.tasks)}
 
 	other := tdb.NewUser(t, "UTC")
 	projects := []uuid.UUID{tdb.PersonalProject(t, other)}
@@ -208,6 +220,15 @@ func buildShape(t *testing.T, spec shapeSpec, analyzed bool) *shape {
 		SELECT t.id, f.id, t.project_id FROM gray.tasks t JOIN first f USING (project_id)
 		WHERE t.created_by = $2 AND substr(t.title, 2)::integer <= $3::integer`, projects, other, spec.otherLinks)
 	require.NoError(t, err)
+	for _, table := range []string{
+		`INSERT INTO gray.comments (task_id, project_id, author_id, body)
+		 SELECT id, project_id, $1, 'theirs' FROM gray.tasks WHERE created_by = $1 AND substr(title, 2)::integer <= $2`,
+		`INSERT INTO gray.task_events (task_id, project_id, kind, actor_id)
+		 SELECT id, project_id, 'completed', $1 FROM gray.tasks WHERE created_by = $1 AND substr(title, 2)::integer <= $2`,
+	} {
+		_, err = owner.Exec(ctx, table, other, spec.otherLinks)
+		require.NoError(t, err)
+	}
 
 	s.rows = map[string]int{}
 	for _, table := range readTables {
@@ -272,13 +293,17 @@ func (s *shape) firstInDefaultOrder() uuid.UUID {
 // in counter units, since the counters count a row read through an index
 // twice, as an index entry and as the row fetched. A labels subplan may
 // read each of the caller's labels once for each task it builds labels
-// for, so gray.labels' bound is per task.
+// for, and a task's project is read again for each task, so gray.labels'
+// and gray.projects' bounds are per task.
 func (s *shape) bounds() map[string]int64 {
-	return map[string]int64{
-		"gray.tasks":       int64(12 * s.callerRows["gray.tasks"]),
-		"gray.task_labels": int64(12 * s.callerRows["gray.task_labels"]),
-		"gray.labels":      int64(12 * s.callerRows["gray.labels"] * s.callerRows["gray.tasks"]),
+	out := map[string]int64{}
+	for _, table := range readTables {
+		out[table] = int64(12 * s.callerRows[table])
 	}
+	for _, table := range []string{"gray.labels", "gray.projects"} {
+		out[table] *= int64(s.callerRows["gray.tasks"])
+	}
+	return out
 }
 
 // markerPlaces reads where marker appears in a filter's plan: how many
@@ -479,16 +504,15 @@ var requestShapes = []requestShape{
 		// smaller than bounds, so here the plan, not the count, is what
 		// fails without the setting.
 		//
-		// The other user has no labels. Given 20, with statistics, a label
-		// subplan in 10 of 80 databases joined a task's links to
-		// gray.labels by a merge join along labels_pkey, with the policy a
-		// filter rather than an index condition, and so read the other
-		// user's labels with sequential scans off, and the list crossed
-		// bounds. No setting here steers that plan (membership design,
-		// 6.2), and these tests do not hold it; with sequential scans on,
-		// the subplans scanned gray.labels and gray.task_labels outright.
+		// The other user has 20 labels, and a link, a comment and an event
+		// on each of 50 tasks. Before migration 0011's step 7, a label
+		// subplan joined a task's links to gray.labels by a merge join
+		// along labels_pkey in some of these databases, with the policy a
+		// filter, and read the other user's labels whatever the setting;
+		// TestEveryStatementReadsOnlyTheCallersRows holds that closed over
+		// many such databases.
 		name:    "a small table",
-		spec:    shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 50},
+		spec:    shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 50, otherLabels: 20, otherLinks: 50},
 		tempted: func(shapeRequest) []string { return []string{"gray.tasks"} },
 	},
 }
@@ -517,16 +541,18 @@ func TestRequestsReadOnlyTheCallersRows(t *testing.T) {
 	}
 }
 
-// Each request, through the store's own function, reads no more of
-// gray.tasks, gray.task_labels and gray.labels than bounds allows; its plan
-// has no sequential scan of any of them; a filter's own expressions sit on
-// the fence or above it; and it answers exactly the caller's expected
-// tasks. Each filter runs twice: as the server runs it, and in a
+// Each request, through the store's own function, reads no more of each
+// table of readTables than bounds allows; its plan has no sequential scan of
+// any of them, and every scan of a table of gray is bounded by an equality
+// on its index's leading column (leadingWalks); a filter's own expressions
+// sit on the fence or above it; and it answers exactly the caller's
+// expected tasks. Each filter runs twice: as the server runs it, and in a
 // transaction that turned sequential scans back on, so that the filter's
 // own setting in its savepoint is all that holds it.
 func readsOnlyTheCallersRows(t *testing.T, s *shape) {
 	ctx := context.Background()
 	bounds := s.bounds()
+	lead := leadingColumns(t, s.tdb)
 	for _, r := range shapeRequests(t, s) {
 		modes := []string{""}
 		if r.filter {
@@ -556,6 +582,7 @@ func readsOnlyTheCallersRows(t *testing.T, s *shape) {
 				for _, table := range readTables {
 					assert.Zero(t, seqScansOf(root, strings.TrimPrefix(table, "gray.")), "%s: a sequential scan of %s", name, table)
 				}
+				assert.Empty(t, leadingWalks(root, lead), "%s: a scan not bounded by its index's leading column", name)
 				if r.filter {
 					fences, below, anywhere := markerPlaces(root, fenceMarker)
 					assert.Equal(t, 1, fences, "%s: the fence", name)

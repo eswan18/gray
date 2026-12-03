@@ -56,7 +56,11 @@
 --    small wherever this runs. 0003's task_labels_task_id_project_id_idx
 --    stays: it serves the foreign key's ON UPDATE CASCADE when a task
 --    moves, which must reach soft-deleted links too, and a partial index
---    cannot.
+--    cannot. Every index on task_labels but the primary key now leads with
+--    task_id, so a statement must find links by task: deleting a label
+--    retires its links through its project's tasks (internal/store,
+--    labels.go), where 0006's index, led by project_id, had served a search
+--    by label_id through the policy's array.
 -- 6. api.tasks reads gray.tasks_computed through a sub-query that ends in
 --    OFFSET 0, the fence. Postgres never pushes a condition into a
 --    sub-query with OFFSET, so a filter's expressions run only on rows the
@@ -69,20 +73,34 @@
 --    WHERE NOT is_expired stays outside it. gray_views owns the view, so it
 --    is replaced as gray_views, which holds CREATE on the schema for that
 --    moment; security_barrier is restated, since CREATE OR REPLACE replaces
---    a view's options, while its grants and owner are kept. Only api.tasks
---    changes, so gray_app's reads of gray.tasks_computed by id keep their
---    index lookups.
---    The view is the one object this file changes that step 0 cannot
---    lock: the migrating role may not lock a view gray_views owns
---    ("permission denied for view tasks"). So this step waits, under the
---    5-second lock timeout, for any filter that is reading api.tasks; and
---    a filter that started after step 0 holds api.tasks while it waits for
+--    a view's options, while its grants and owner are kept. The fence is in
+--    api.tasks alone, so gray_app's reads of gray.tasks_computed by id keep
+--    their index lookups.
+--    The views are the objects this file changes that step 0 cannot lock:
+--    the migrating role may not lock a view gray_views owns ("permission
+--    denied for view tasks"). So this step and the next wait, under the
+--    5-second lock timeout, for any request that is reading the view; and
+--    a request that started after step 0 holds the view while it waits for
 --    the tables step 0 holds, which is a deadlock. Postgres ends one of the
---    two after a second. If it ends the filter, that one request fails. If
+--    two after a second. If it ends the request, that one request fails. If
 --    it ends this file, with 40P01, or the lock timeout does, with 55P03,
 --    the file rolls back whole, its SET ROLE with it, and internal/migrate
 --    records the previous version again, not dirty, so that the migrate
 --    Job's retry starts it over, as after step 0 gives up.
+-- 7. gray.tasks_computed finds a task's labels, for labels and label_ids,
+--    one link at a time: each of the task's live links, found through the
+--    task_labels index led by task_id, looks its label up by its id in a
+--    LATERAL sub-query that ends in OFFSET 0, which Postgres cannot flatten
+--    into a join. As a join, in a small database with statistics, Postgres
+--    planned some of these as a merge join that read gray.labels whole
+--    along labels_pkey, every user's labels, with the policy only a filter
+--    on each, although sequential scans were off. The lookup reaches
+--    gray.labels by the label's id, or through the policy's array on
+--    (project_id, name), never along a whole index: by id it reads the
+--    link's own label, which check_task_label_in_project keeps in the
+--    task's project, and by the array only the caller's. The columns,
+--    their names, types and order, and every row, are unchanged; the view
+--    is replaced as step 6 replaces api.tasks.
 
 -- 0. Lock first, never queueing.
 SET LOCAL lock_timeout = '5s';
@@ -204,3 +222,98 @@ FROM (
 WHERE NOT is_expired;
 RESET ROLE;
 REVOKE CREATE ON SCHEMA api FROM gray_views;
+
+-- 7. A task's labels, one link at a time.
+GRANT CREATE ON SCHEMA gray TO gray_views;
+SET ROLE gray_views;
+CREATE OR REPLACE VIEW gray.tasks_computed WITH (security_barrier = true) AS
+SELECT
+    t.id,
+    t.created_at,
+    t.updated_at,
+    t.deleted_at,
+    t.project_id,
+    t.title,
+    t.description,
+    t.priority,
+    t.due_date,
+    t.due_time,
+    t.ready_date,
+    t.ready_lead_days,
+    t.rrule,
+    t.repeat_mode,
+    t.overdue_mode,
+    t.completed_at,
+    t.created_by,
+    t.parent_task_id,
+    t.position,
+    t.assignee_id,
+    p.name AS project_name,
+    ARRAY(
+        SELECT l.name
+        FROM gray.task_labels tl
+        CROSS JOIN LATERAL (
+            SELECT l.id, l.name FROM gray.labels l
+            WHERE l.id = tl.label_id AND l.deleted_at IS NULL
+            OFFSET 0
+        ) l
+        WHERE tl.task_id = t.id
+          AND tl.deleted_at IS NULL
+        ORDER BY l.name, l.id
+    ) AS labels,
+    clock.today,
+    shown.display_due_date,
+    coalesce(
+        t.overdue_mode = 'expire'
+        AND t.completed_at IS NULL
+        AND t.due_date < clock.today,
+        false
+    ) AS is_expired,
+    coalesce(
+        t.completed_at IS NULL
+        AND (
+            shown.display_due_date < clock.today
+            OR (t.due_time IS NOT NULL
+                AND shown.display_due_date = clock.today
+                AND t.due_time < clock.time_of_day)
+        ),
+        false
+    ) AS is_overdue,
+    CASE
+        WHEN t.rrule IS NULL
+        THEN t.ready_date IS NULL OR t.ready_date <= clock.today
+        ELSE t.ready_lead_days IS NULL OR t.due_date - t.ready_lead_days <= clock.today
+    END AS is_ready,
+    t.rrule IS NOT NULL AS is_recurring,
+    ARRAY(
+        SELECT l.id
+        FROM gray.task_labels tl
+        CROSS JOIN LATERAL (
+            SELECT l.id, l.name FROM gray.labels l
+            WHERE l.id = tl.label_id AND l.deleted_at IS NULL
+            OFFSET 0
+        ) l
+        WHERE tl.task_id = t.id
+          AND tl.deleted_at IS NULL
+        ORDER BY l.name, l.id
+    ) AS label_ids
+FROM gray.tasks t
+JOIN gray.projects p ON p.id = t.project_id
+JOIN gray.users u ON u.id = gray.current_user_id()
+CROSS JOIN LATERAL (
+    SELECT (now() AT TIME ZONE u.timezone)::date AS today,
+           (now() AT TIME ZONE u.timezone)::time AS time_of_day
+) AS clock
+CROSS JOIN LATERAL (
+    SELECT CASE
+        WHEN t.overdue_mode = 'bump_today'
+         AND t.completed_at IS NULL
+         AND t.due_date IS NOT NULL
+        THEN greatest(t.due_date, clock.today)
+        ELSE t.due_date
+    END AS display_due_date
+) AS shown
+WHERE t.deleted_at IS NULL
+  AND p.deleted_at IS NULL;
+RESET ROLE;
+REVOKE CREATE ON SCHEMA gray FROM gray_views;

@@ -756,7 +756,7 @@ var columnBytes = map[string]int64{
 // Postgres 18, as debug_print_plan prints it, beyond a filter that names
 // id, in TestColumnsMatchTheView's databases: an empty one, and three
 // seeded shapes, each with statistics and without. A plan's shape follows
-// the statistics, and its nodes with it: labels measured 75 to 90, project
+// the statistics, and its nodes with it: labels measured 72 to 92, project
 // 2 to 6, is_overdue 58 to 60, is_ready 23 to 29, due_date 16,
 // is_recurring 1 to 3, and every other column at most 2. Each weight is
 // that most plus a quarter, rounded up, for shapes no fixture made. The
@@ -771,27 +771,27 @@ var columnBytes = map[string]int64{
 // counted too, and 1 for a missing ELSE, against its own node. So the
 // expanded tree's nodes count at most 4 times: 8,000, as maxExpandedNodes
 // allows 2,000. The columns' weights beyond plainColumnWeight, every
-// column named, add 239, and planAroundAFilter 32. No filter Parse accepts
-// counts more than 8,271, a fifth of maxPlanNodes: the expanded-size budget
+// column named, add 241, and planAroundAFilter 32. No filter Parse accepts
+// counts more than 8,273, a fifth of maxPlanNodes: the expanded-size budget
 // refuses first, and the plan budget never does. It stays as the stated
 // bound on what Postgres plans before the first row, which would bind again
 // if maxExpandedNodes rose past about 9,900, if the weights grew past the
 // room the expanded budget leaves, or if the fence went and each reference
 // brought its column's expression again. FuzzParse holds every count to 4
-// times the evaluated size plus 271.
+// times the evaluated size plus 273.
 //
 // Planning and starting a filter took about 0.18 µs per weighted node on
 // the reference machine with JIT off, measured before the fence, when
 // every reference brought its column's expression (is_overdue, is_ready,
 // due_date, 960 references each), so maxPlanNodes is about 7 ms there, a
-// third of the 20 ms a filter may spend before its first row, and 8,271
+// third of the 20 ms a filter may spend before its first row, and 8,273
 // about 1.5 ms. With JIT on, 160 references to is_overdue compiled for 4.1
 // s, and 800 to priority for 1.2 s: no bound on the plan that ordinary
 // filters fit under keeps compilation short, so the server turns JIT off
 // for every transaction and again for every filter (internal/db,
 // firstStatement; internal/store, filterquery.go).
 var columnWeights = map[string]int{
-	"labels":       113,
+	"labels":       115,
 	"project":      8,
 	"due_date":     20,
 	"is_overdue":   75,

@@ -106,12 +106,11 @@ const rowsReadSQL = `SELECT coalesce(sum(pg_stat_get_xact_tuples_returned(r) + p
 FROM (SELECT $1::text::regclass::oid AS r
       UNION ALL SELECT indexrelid FROM pg_index WHERE indrelid = $1::text::regclass) x`
 
-// rowsRead is rowsReadSQL for gray.tasks, gray.task_labels and
-// gray.labels.
+// rowsRead is rowsReadSQL for each table of readTables.
 func rowsRead(t *testing.T, ctx context.Context, tx pgx.Tx) map[string]int64 {
 	t.Helper()
 	out := map[string]int64{}
-	for _, table := range []string{"gray.tasks", "gray.task_labels", "gray.labels"} {
+	for _, table := range readTables {
 		var n int64
 		require.NoError(t, tx.QueryRow(ctx, rowsReadSQL, table).Scan(&n))
 		out[table] = n

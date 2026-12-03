@@ -266,14 +266,21 @@ WHERE NOT EXISTS (
 
 	// Retires every live link of task $1, to a live label or not, and
 	// returns the names of the live labels among them, in the order
-	// gray.tasks_computed lists a task's labels.
+	// gray.tasks_computed lists a task's labels. Each label is looked up by
+	// its id, in a LATERAL sub-query that OFFSET 0 keeps from being
+	// flattened into a join, as gray.tasks_computed's are (migration 0011,
+	// step 7): as a join, Postgres may read gray.labels whole along its
+	// primary key, every user's labels, in a merge join.
 	removeTaskLabelsSQL = `WITH retired AS (
     UPDATE gray.task_labels AS tl SET deleted_at = now()
     WHERE tl.task_id = $1 AND tl.deleted_at IS NULL
     RETURNING tl.label_id
 )
-SELECT l.name FROM retired JOIN gray.labels l ON l.id = retired.label_id
-WHERE l.deleted_at IS NULL
+SELECT l.name FROM retired CROSS JOIN LATERAL (
+    SELECT l.id, l.name FROM gray.labels l
+    WHERE l.id = retired.label_id AND l.deleted_at IS NULL
+    OFFSET 0
+) l
 ORDER BY l.name, l.id`
 
 	// What the task actions read of a live task, locked until the
