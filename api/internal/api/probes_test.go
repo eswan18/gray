@@ -101,7 +101,9 @@ func TestHealthLogsWhyTheDatabaseDidNotAnswer(t *testing.T) {
 	wg.Wait()
 	out := logs.String()
 	assert.Equal(t, 1, strings.Count(out, `"msg":"api: the database did not answer the health check"`), out)
-	assert.Contains(t, out, `"level":"WARN"`)
+	// At WARN: that line's level, not another's (Handler warns at start-up
+	// that it serves no web app).
+	assert.Contains(t, out, `"level":"WARN","msg":"api: the database did not answer the health check"`)
 	assert.Contains(t, out, "dial", "the reason is logged")
 	// With the pool's counts, which say whether the pool was full.
 	assert.Contains(t, out, `"pool_acquired":0`)

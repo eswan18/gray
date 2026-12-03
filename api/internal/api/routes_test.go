@@ -221,26 +221,37 @@ func TestEveryRouteRefusesWhatItMust(t *testing.T) {
 	}
 }
 
+// unknownPaths name no route. TestServerPathsNeverFallThrough sends them to
+// a server that serves the web app too.
+var unknownPaths = []string{
+	"/", "/favicon.ico", "/api", "/api/", "/api/v1", "/api/v1/", "/api/v1/nope", "/api/v2/tasks",
+	"/api/v1/tasks/abc/def", "/api/v1/tasks/", "/api/v1/projects/x/labels/y", "/oauth", "/oauth/nope",
+	"/api/v1/me/", "/api/healthz", "/API/v1/me",
+	"/api/v1//me", "/api/v1/./me", "/api/v1/tasks/../me", "//api/v1/me", "/api/v1/projects/../../health",
+}
+
+// malformedIDPaths name a route's path with an id that is not one.
+func malformedIDPaths() []string {
+	return []string{
+		"/api/v1/projects/not-a-uuid", "/api/v1/projects/0123", "/api/v1/projects/{" + uuid.NewString() + "}",
+		"/api/v1/projects/" + strings.ReplaceAll(uuid.NewString(), "-", ""),
+		"/api/v1/projects/urn:uuid:" + uuid.NewString(), "/api/v1/filters/x", "/api/v1/projects/x/labels",
+	}
+}
+
 // A path no route has is NOT_FOUND, as the envelope, whoever asks; a path
-// that names something with a malformed id is NOT_FOUND too.
+// that names something with a malformed id is NOT_FOUND too. This server
+// has no WebDist, so it serves no web app, and / is NOT_FOUND like any
+// other path no route has (webapp_test.go covers a server with the app).
 func TestUnknownPathsAreNotFound(t *testing.T) {
 	e := newEnv(t)
 	user := e.user()
-	for _, path := range []string{
-		"/", "/favicon.ico", "/api", "/api/", "/api/v1", "/api/v1/", "/api/v1/nope", "/api/v2/tasks",
-		"/api/v1/tasks/abc/def", "/api/v1/tasks/", "/api/v1/projects/x/labels/y", "/oauth", "/oauth/nope",
-		"/api/v1/me/", "/api/healthz", "/API/v1/me",
-		"/api/v1//me", "/api/v1/./me", "/api/v1/tasks/../me", "//api/v1/me", "/api/v1/projects/../../health",
-	} {
+	for _, path := range unknownPaths {
 		for _, c := range []*client{e.anon(), user} {
 			c.do(http.MethodGet, path, nil).requireError(t, http.StatusNotFound, "NOT_FOUND", "Not found")
 		}
 	}
-	for _, path := range []string{
-		"/api/v1/projects/not-a-uuid", "/api/v1/projects/0123", "/api/v1/projects/{" + uuid.NewString() + "}",
-		"/api/v1/projects/" + strings.ReplaceAll(uuid.NewString(), "-", ""),
-		"/api/v1/projects/urn:uuid:" + uuid.NewString(), "/api/v1/filters/x", "/api/v1/projects/x/labels",
-	} {
+	for _, path := range malformedIDPaths() {
 		user.do(http.MethodGet, path, nil).requireError(t, http.StatusNotFound, "NOT_FOUND")
 	}
 	for _, path := range []string{"/api/v1/labels/x", "/api/v1/comments/x"} {

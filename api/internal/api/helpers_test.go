@@ -185,14 +185,29 @@ var securityHeaders = map[string]string{
 	"Cross-Origin-Resource-Policy": "same-origin",
 }
 
+// checkInvariants is what serve checks of every response. The one page the
+// server sends, the web app's index.html (webapp.go), carries the app's own
+// policy in place of the API's and is never stored; a path of the server's
+// own, /api or /oauth in any case, never answers HTML.
 func checkInvariants(t *testing.T, req *http.Request, resp *response) {
 	t.Helper()
+	page := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html")
 	for name, value := range securityHeaders {
+		if name == "Content-Security-Policy" && page {
+			value = api.AppPolicy()
+		}
 		assert.Equal(t, value, resp.Header.Get(name), "%s %s: header %s", req.Method, req.URL.Path, name)
 	}
 	assert.Regexp(t, `^[0-9a-f]{32}$`, resp.Header.Get("X-Request-Id"), "%s %s", req.Method, req.URL.Path)
 	if strings.HasPrefix(req.URL.Path, "/api/") || strings.HasPrefix(req.URL.Path, "/oauth/") {
 		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "%s %s", req.Method, req.URL.Path)
+	}
+	if page {
+		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"), "%s %s: the page", req.Method, req.URL.Path)
+	}
+	if lower := strings.ToLower(req.URL.Path); lower == "/api" || lower == "/oauth" ||
+		strings.HasPrefix(lower, "/api/") || strings.HasPrefix(lower, "/oauth/") {
+		assert.False(t, page, "%s %s: a server path never answers HTML", req.Method, req.URL.Path)
 	}
 	if resp.Code >= 400 {
 		checkEnvelope(t, req, resp)
