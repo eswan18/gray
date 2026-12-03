@@ -22,7 +22,7 @@ PLATFORM ?=
 CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: types types-check cli cli-all cli-check cli-test image smoke-image
+.PHONY: types types-check cli install uninstall cli-all cli-check cli-test image smoke-image
 
 # types writes TYPES_FILE.
 types:
@@ -36,6 +36,19 @@ types-check:
 # Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.
 cli:
 	cd api && CGO_ENABLED=0 go build -trimpath -ldflags "$(CLI_LDFLAGS)" -o ../bin/gray ./cmd/gray
+
+# install builds gray and copies it to BINDIR, ~/.local/bin unless you say
+# otherwise (`make install BINDIR=/usr/local/bin`). It installs nothing else
+# and never needs root for the default. uninstall removes that file.
+BINDIR ?= $(HOME)/.local/bin
+install: cli
+	mkdir -p "$(BINDIR)"
+	install -m 0755 bin/gray "$(BINDIR)/gray"
+	@echo "installed $(BINDIR)/gray ($(VERSION))"
+	@case ":$$PATH:" in *":$(BINDIR):"*) ;; *) echo "note: $(BINDIR) is not on your PATH";; esac
+
+uninstall:
+	rm -f "$(BINDIR)/gray"
 
 # cli-all builds gray for each of CLI_TARGETS, as bin/gray-<os>-<arch>.
 cli-all:
