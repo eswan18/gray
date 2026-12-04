@@ -1,5 +1,7 @@
 List tasks. With no flags, the server's default list: the tasks that are
-ready and not completed, by due date.
+ready and not completed, by due date. Each line is a task: its short id,
+its title, ✎ when it has a note (gray show prints it), its priority, its
+due date, ↻ when it repeats, and its labels.
 
 --where takes a filter, a SQL WHERE clause over your tasks, whose columns
 are id, title, description, project, labels, priority, due_date, due_time,

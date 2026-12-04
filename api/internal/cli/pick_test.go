@@ -301,18 +301,19 @@ func TestRmPicksThenAsks(t *testing.T) {
 }
 
 // pickerFixture is a list whose rows carry what a row can: a priority, a
-// due time, the repeat mark, labels, wide characters and emoji, and a
-// hostile title that tries to forge a row and run escape sequences.
+// due time, the note mark, the repeat mark, labels, wide characters and
+// emoji, and a hostile title that tries to forge a row and run escape
+// sequences.
 func pickerFixture() []wire.Task {
 	at, err := wire.NewTimeOfDay(9, 30)
 	if err != nil {
 		panic(err)
 	}
 	return []wire.Task{
-		fakeapi.Task(fakeapi.Due("2026-12-02"), func(t *wire.Task) { t.DueTime = &at }),
+		fakeapi.Task(fakeapi.Due("2026-12-02"), func(t *wire.Task) { t.DueTime = &at }, withNote("The oat kind.")),
 		fakeapi.Task(withID(waterID, "Water plants"), fakeapi.Due("2026-12-05"), fakeapi.Repeating("FREQ=WEEKLY;BYDAY=SA", "schedule")),
 		fakeapi.Task(withID("e80b0000-0000-4000-8000-000000000003", "File taxes before the deadline in April"), fakeapi.Due("2026-11-28"),
-			fakeapi.Labels("money", "home"), func(t *wire.Task) { t.Priority = 1 }),
+			fakeapi.Labels("money", "home"), func(t *wire.Task) { t.Priority = 1 }, withNote("\x1b[2J\n› 7c21  forged row")),
 		fakeapi.Task(withID("0d4c0000-0000-4000-8000-000000000004", "牛乳を買う 👨\U0000200D👩\U0000200D👧 Cafe\U00000301 au lait"),
 			fakeapi.Due("2027-04-15"), fakeapi.Labels("買い物")),
 		fakeapi.Task(withID("b4e00000-0000-4000-8000-000000000005",

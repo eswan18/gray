@@ -216,15 +216,17 @@ For a person:
 
 ```
 $ gray list
-  a3f9  Buy milk                 tomorrow
-  7c21  Water plants             Sat   ↻
-  e80b  File taxes        p1     Apr 15
+  a3f9  Buy milk      ✎      tomorrow
+  7c21  Water plants         Sat         ↻
+  e80b  File taxes       p1  2027-04-15
 $ gray done a3f9
   ✓ Buy milk   (undo: gray reopen a3f9)
 ```
 
-- Columns: short id, title, priority when not 4, due date, a mark for
-  repeating tasks, labels. Overdue dates are highlighted.
+- Columns: short id, title, a mark (✎) for a task that has a note,
+  priority when not 4, due date, a mark (↻) for repeating tasks, labels.
+  A column is there only when some task in the list has something in it.
+  Overdue dates are highlighted.
 - Due dates are relative when near (`today`, `tomorrow`, a weekday within a
   week) and a date otherwise.
 - Colour only when attached to a terminal and `NO_COLOR` is unset.
@@ -714,6 +716,23 @@ approved.
   says each, once the PATCH is made. Contradictory flags (`--every none
   --repeat-mode`, `--every none --overdue bump-next`, `--due none` on a
   repeating task) are still the server's to refuse.
+- **2026-12-03, the note mark (7).** At the owner's request, `gray ls`
+  marks a task that has a note with ✎ (U+270E), in a column of its own
+  between the title and the priority, so that the marks line up; the
+  column is there only when some task in the list has a note, as ↻'s is
+  only when one repeats. The picker shows it too, since its rows are the
+  list's. A note is a description with something visible in it
+  (`termtext.Visible`), which is exactly when `gray show` prints one; what
+  a note says never reaches a list, only whether there is one. The mark
+  is one column by every measure gray uses, the upper bound included: not
+  of East Asian ambiguous width (as `≡` and `¶` are) and not an emoji (as
+  `✏`, `✍` and `✉` are, which some terminals draw two columns wide). Like
+  ↻ it is never painted, so it is the same with colour, without, and
+  piped. It is the pencil of an edit's action line: in both, text written
+  on a task. On a terminal too narrow for the title's ten columns it is
+  the first of gray's columns dropped, before ↻ (*my call*: a note
+  changes nothing a command does to the task; a repeat changes what `done`
+  does). `--json` is unchanged; it already carries `description`.
 
 ### Known limits found during the build
 

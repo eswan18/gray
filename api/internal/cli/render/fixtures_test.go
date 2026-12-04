@@ -97,6 +97,11 @@ func weekly(t *wire.Task) {
 	t.IsRecurring = true
 }
 
+// note gives a task the description (its note) s.
+func note(s string) func(*wire.Task) {
+	return func(t *wire.Task) { t.Description = &s }
+}
+
 // someday is 120 characters long.
 var someday = "Someday: " + strings.Repeat("learn to play the cello well enough for a quartet, ", 3)[:111]
 
@@ -122,14 +127,29 @@ const (
 	zalgoTitle  = "Z\u0301\u0302\u0303\u0304\u0305\u0306\u0307\u0308\u0309\u030a\u030b\u030c\u030dalgo"
 )
 
-// hostileTasks carry hostile text in every field a list shows.
+// hostileTasks carry hostile text in every field a list shows, and in notes,
+// which a list never shows: only whether a task has one.
 func hostileTasks() []wire.Task {
 	return []wire.Task{
-		task("a3f9", escTitle, due("2026-12-01"), labels("\x1b[2Jwipe", "ok")),
+		task("a3f9", escTitle, due("2026-12-01"), labels("\x1b[2Jwipe", "ok"), note(forgedTitle)),
 		task("b4e0", forgedTitle, due("2026-12-02"), priority(1)),
-		task("c5d1\x1b[5m", bidiTitle, due("2026-11-30"), overdue),
-		task("d6c2", hiddenTitle, labels("tab\there", "new\nline")),
-		task("e7b3", zalgoTitle, weekly, due("2026-12-03")),
+		task("c5d1\x1b[5m", bidiTitle, due("2026-11-30"), overdue, note("\U0000200B\U00002066\U00002069 \t\n")),
+		task("d6c2", hiddenTitle, labels("tab\there", "new\nline"), note(escTitle+"\n"+bidiTitle)),
+		task("e7b3", zalgoTitle, weekly, due("2026-12-03"), note(zalgoTitle)),
+	}
+}
+
+// markedTasks mix the list's two marks, a note and a repeat: both, either
+// and neither, on short titles and long ones, beside a priority, a due date
+// and a label. 5b3e's note is only white space, which is no note.
+func markedTasks() []wire.Task {
+	return []wire.Task{
+		task("a3f9", "Buy milk", due("2026-12-02"), note("The oat kind.")),
+		task("7c21", "Water plants", due("2026-12-05"), weekly),
+		task("e80b", "File taxes", due("2026-12-15"), priority(2), weekly, labels("money"), note("Forms are in the blue folder.")),
+		task("0d4c", "Renew passport before the summer trip to Lisbon and Porto", due("2027-04-15"), note("Photos first.")),
+		task("91aa", "Call bank", due("2026-11-28"), overdue, priority(3)),
+		task("5b3e", "Read the long novel that has sat on the shelf for years", note(" \n\t ")),
 	}
 }
 

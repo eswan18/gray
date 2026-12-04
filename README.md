@@ -391,6 +391,16 @@ gray move a3f9 --project Home
 gray rm a3f9
 ```
 
+`gray ls` shows a task to a line: its short id, its title, ✎ when it has
+a note (`-n` on `gray add` or `gray edit`; `gray show` prints it), its
+priority when not 4 (`p1` to `p3`), its due date, ↻ when it repeats, and
+its labels. A column is there only when some task in the list has
+something in it. On a narrow terminal the titles are cut first, then the
+labels, and where a title would still have fewer than 10 columns gray's
+own columns go too: ✎ first, then ↻, the priority and the due date.
+Piped, nothing is cut. `gray ls --json` gives the server's tasks as they
+are, each note in its `description`.
+
 Every command has `--help`, with examples. The commands:
 
 | Command | What it does |

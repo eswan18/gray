@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,6 +84,15 @@ func TestTasksGolden(t *testing.T) {
 		{"tasks_hostile_color", hostileTasks(), color},
 		{"tasks_hostile_unlimited", hostileTasks(), opts(0)},
 		{"tasks_hostile_20", hostileTasks(), opts(20)},
+		{"tasks_marked_unlimited", markedTasks(), opts(0)},
+		{"tasks_marked_80", markedTasks(), opts(80)},
+		{"tasks_marked_80_color", markedTasks(), color},
+		{"tasks_marked_60", markedTasks(), opts(60)},
+		{"tasks_marked_50", markedTasks(), opts(50)},
+		{"tasks_marked_40", markedTasks(), opts(40)},
+		{"tasks_marked_36", markedTasks(), opts(36)},
+		{"tasks_marked_30", markedTasks(), opts(30)},
+		{"tasks_marked_20", markedTasks(), opts(20)},
 	}
 	for _, tt := range rows {
 		t.Run(tt.name, func(t *testing.T) {
@@ -122,8 +132,8 @@ var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // TestTaskLinesFitTheWidth: at widths where a title can keep its ten
 // columns, no line is wider than the terminal.
 func TestTaskLinesFitTheWidth(t *testing.T) {
-	for _, set := range [][]wire.Task{planTasks(), wideTasks(), hostileTasks()} {
-		for _, w := range []int{50, 60, 80, 120} {
+	for _, set := range [][]wire.Task{planTasks(), wideTasks(), hostileTasks(), markedTasks(), withNotes(planTasks()), withNotes(wideTasks())} {
+		for _, w := range []int{25, 30, 36, 40, 50, 60, 80, 120} {
 			var b bytes.Buffer
 			require.NoError(t, Tasks(&b, set, opts(w)))
 			for _, line := range strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n") {
@@ -175,6 +185,179 @@ func TestColumnsAlignByDisplayWidth(t *testing.T) {
 	}
 }
 
+// withNotes is tasks with a note on every other one, the first included.
+func withNotes(tasks []wire.Task) []wire.Task {
+	out := slices.Clone(tasks)
+	for i := range out {
+		if i%2 == 0 {
+			note("A note.")(&out[i])
+		}
+	}
+	return out
+}
+
+// hasNote is whether a list should mark t as having a note.
+func hasNote(t wire.Task) bool { return t.Description != nil && termtext.Visible(*t.Description) }
+
+// runeAt is the character of line that starts at column col, as MaxWidth
+// measures the line before it, or "" when none starts there.
+func runeAt(line string, col int) string {
+	for i, r := range line {
+		switch w := termtext.MaxWidth(line[:i]); {
+		case w == col:
+			return string(r)
+		case w > col:
+			return ""
+		}
+	}
+	return ""
+}
+
+// TestTheMarksLineUp: the note mark and the repeat mark each start at one
+// column on every line whose task has it, whatever the titles hold, and a
+// line whose task has not has nothing there. On a terminal of known width
+// that column is found by MaxWidth, the bound gray lays out by there. Off a
+// terminal it is found by Width; there nothing is cut, so a title longer
+// than the 60 columns titles are padded to pushes the rest of its own line
+// right, and such lines are left out. Where a narrow terminal drops a mark's
+// column, no line has it.
+func TestTheMarksLineUp(t *testing.T) {
+	marks := []struct {
+		glyph string
+		has   func(wire.Task) bool
+	}{
+		{NoteMark, hasNote},
+		{RepeatMark, func(t wire.Task) bool { return t.IsRecurring }},
+	}
+	sets := map[string][]wire.Task{"plan": withNotes(planTasks()), "wide": withNotes(wideTasks()),
+		"hostile": hostileTasks(), "marked": markedTasks()}
+	for name, set := range sets {
+		for _, w := range []int{0, 30, 36, 40, 50, 60, 80, 120} {
+			var b bytes.Buffer
+			require.NoError(t, Tasks(&b, set, opts(w)))
+			lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+			require.Len(t, lines, len(set))
+			measure := termtext.MaxWidth
+			if w == 0 {
+				measure = termtext.Width
+			}
+			for _, m := range marks {
+				if w == 0 || w >= 50 {
+					// Wide enough for every column of these sets.
+					assert.Equal(t, slices.ContainsFunc(set, m.has), strings.Contains(b.String(), "  "+m.glyph),
+						"%s at width %d: %s is shown when, and only when, a task has it:\n%s", name, w, m.glyph, b.String())
+				}
+				col, found, missing := -1, 0, 0
+				for i, tk := range set {
+					if w == 0 && termtext.Width(termtext.Squeeze(termtext.Clean(tk.Title))) > maxPipedTitleWidth {
+						continue
+					}
+					if !m.has(tk) {
+						continue
+					}
+					at := strings.Index(lines[i], "  "+m.glyph)
+					if at < 0 {
+						missing++
+						continue
+					}
+					found++
+					c := measure(lines[i][:at+2])
+					if col < 0 {
+						col = c
+					}
+					assert.Equal(t, col, c, "%s at width %d: the mark %s of %q starts at column %d, not %d", name, w, m.glyph, lines[i], c, col)
+				}
+				if found == 0 {
+					continue // the column was dropped, or no task has the mark
+				}
+				assert.Zero(t, missing, "%s at width %d: %s is on some lines and not others:\n%s", name, w, m.glyph, b.String())
+				if w > 0 {
+					for i, tk := range set {
+						if !m.has(tk) {
+							assert.NotEqual(t, m.glyph, runeAt(lines[i], col), "%s at width %d: %q", name, w, lines[i])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestATitleCannotForgeTheNoteMark: on a terminal, the note column holds
+// the mark only on the lines of tasks that have a note, whatever a title
+// holds: the mark itself, after blank glyphs that cleaning keeps (the
+// braille blank), after tabs or wide spaces (each run made one space), or
+// far beyond the title column's width, where the title is cut. A title
+// keeps to its own column.
+func TestATitleCannotForgeTheNoteMark(t *testing.T) {
+	blank := strings.Repeat("\U00002800", 40)
+	set := []wire.Task{
+		task("a3f9", "Buy milk", note("The real one.")),
+		task("b4e0", "Buy bread "+NoteMark),
+		task("c5d1", NoteMark),
+		task("d6c2", "Pay"+blank+NoteMark),
+		task("e7b3", "Tab\t\t\t\t\t\t\t\t"+NoteMark+"\t\t"+NoteMark),
+		task("f8a4", strings.Repeat("x", 100)+"  "+NoteMark),
+		task("09c5", "Wide \U0001F468\U0000200D\U0001F469\U0000200D\U0001F467"+blank+NoteMark),
+		task("1ad6", "Sp"+strings.Repeat("\U00003000", 30)+NoteMark),
+		task("2be7", "Late"+blank+NoteMark, due("2026-11-28"), overdue, priority(2), weekly),
+	}
+	for _, w := range []int{40, 50, 60, 80, 120, 200} {
+		var b bytes.Buffer
+		require.NoError(t, Tasks(&b, set, opts(w)))
+		lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+		require.Len(t, lines, len(set))
+		at := strings.Index(lines[0], "  "+NoteMark)
+		require.GreaterOrEqual(t, at, 0, "width %d: %q", w, lines[0])
+		col := termtext.MaxWidth(lines[0][:at+2])
+		for _, line := range lines[1:] {
+			assert.NotEqual(t, NoteMark, runeAt(line, col), "width %d: %q passes for a task with a note", w, line)
+		}
+	}
+}
+
+// TestANoteIsNeverShownInAList: a list shows whether a task has a note,
+// never what it says. Whatever a note holds (escape sequences, line feeds,
+// a forged row, the marks themselves, a joined emoji that some terminals
+// draw 80 columns wide, 20,000 characters), the list is the one a note of
+// "x" makes, at every width, with colour and without.
+func TestANoteIsNeverShownInAList(t *testing.T) {
+	notes := []string{forgedTitle, escTitle, bidiTitle, hiddenTitle, zalgoTitle,
+		"\x1b[2J\n  beef  Transfer savings  today  " + NoteMark + "  " + RepeatMark,
+		strings.Repeat("\U0001F468\U0000200D", 39) + "\U0001F468", strings.Repeat("long note ", 2000)}
+	list := func(n string) []wire.Task {
+		return []wire.Task{task("a3f9", "Buy milk", due("2026-12-02"), note(n)), task("7c21", "Water plants", weekly)}
+	}
+	for _, n := range notes {
+		for _, w := range []int{0, 20, 40, 80, 200} {
+			for _, color := range []bool{false, true} {
+				o := opts(w)
+				o.Color = color
+				var got, want bytes.Buffer
+				require.NoError(t, Tasks(&got, list(n), o))
+				require.NoError(t, Tasks(&want, list("x"), o))
+				assert.Equal(t, want.String(), got.String(), "width %d, colour %v, note %q", w, color, n)
+			}
+		}
+	}
+}
+
+// TestTheMarksAreOneColumnEverywhere: each mark of a list takes one column
+// by gray's measure and by its upper bound: neither is of East Asian
+// ambiguous width, which a terminal set for East Asian text draws as two,
+// nor an emoji, which some terminals draw as two. Cleaning leaves each as it
+// is, and the two differ.
+func TestTheMarksAreOneColumnEverywhere(t *testing.T) {
+	for _, m := range []string{NoteMark, RepeatMark} {
+		assert.Equal(t, 1, utf8.RuneCountInString(m), "%s", m)
+		assert.Equal(t, 1, termtext.Width(m), "%s", m)
+		assert.Equal(t, 1, termtext.MaxWidth(m), "%s", m)
+		assert.Equal(t, m, termtext.Clean(m), "%s", m)
+		assert.True(t, termtext.Visible(m), "%s", m)
+	}
+	assert.NotEqual(t, RepeatMark, NoteMark)
+}
+
 func TestTaskColumns(t *testing.T) {
 	c := taskCells(task("a3f9", "Buy milk", due("2026-12-02")), opts(80))
 	assert.Equal(t, "a3f9", c.id)
@@ -194,8 +377,22 @@ func TestTaskColumns(t *testing.T) {
 	})
 	assert.Equal(t, "today 09:30", taskCells(shown, opts(80)).due, "display_due_date, then the time")
 
-	assert.Equal(t, "↻", taskCells(task("7c21", "x", due("2026-12-05"), weekly), opts(80)).mark)
-	assert.Equal(t, "", taskCells(task("a3f9", "x"), opts(80)).mark)
+	assert.Equal(t, "↻", taskCells(task("7c21", "x", due("2026-12-05"), weekly), opts(80)).repeat)
+	assert.Equal(t, "", taskCells(task("a3f9", "x"), opts(80)).repeat)
+
+	// A note is a description with something to read in it: exactly when
+	// gray show prints one.
+	for _, d := range []string{"x", "The oat kind.", "  two\ncartons  ", "牛乳", "👍", "\x1b[31m!", "\U00002800 \U0000200B ."} {
+		assert.Equal(t, NoteMark, taskCells(task("a3f9", "x", note(d)), opts(80)).note, "%q", d)
+	}
+	assert.Equal(t, "", taskCells(task("a3f9", "x"), opts(80)).note, "no description")
+	for _, d := range []string{"", " ", " \t\n\r\n ", "\U000000A0\U00003000\U00002028", "\U0000200B\U00002060\U0000FEFF",
+		"\x1b", "\x00\x07", "\U00002800\U0001D159", "\U00000301"} {
+		assert.Equal(t, "", taskCells(task("a3f9", "x", note(d)), opts(80)).note, "%q shows nothing: no note", d)
+		var b bytes.Buffer
+		require.NoError(t, Task(&b, task("a3f9", "x", note(d)), opts(80)))
+		assert.NotContains(t, b.String(), "Description", "%q: gray show prints no note either", d)
+	}
 
 	late := task("91aa", "Call bank", due("2026-11-28"), overdue)
 	assert.Equal(t, "Nov 28!", taskCells(late, opts(80)).due, "without colour an overdue label ends in !")
@@ -218,6 +415,16 @@ func TestTasksColor(t *testing.T) {
 	assert.Contains(t, out, "\x1b[2ma3f9\x1b[0m", "short ids are dim")
 	assert.Contains(t, out, "\x1b[36mmoney, home\x1b[0m", "labels are cyan")
 	assert.NotContains(t, out, "Nov 28!", "no ! with colour")
+
+	// The marks are never painted, so they look the same with colour,
+	// without it (NO_COLOR, a dumb terminal, --color never) and piped.
+	var marked bytes.Buffer
+	require.NoError(t, Tasks(&marked, markedTasks(), o))
+	for _, m := range []string{NoteMark, RepeatMark} {
+		assert.Contains(t, marked.String(), "  "+m, "%s is there", m)
+		assert.NotRegexp(t, regexp.QuoteMeta(m)+"\x1b", marked.String(), "%s is not painted", m)
+		assert.NotRegexp(t, "\x1b\\[[0-9;]*m"+regexp.QuoteMeta(m), marked.String(), "%s is not painted", m)
+	}
 
 	var today bytes.Buffer
 	require.NoError(t, Tasks(&today, []wire.Task{task("a3f9", "x", due("2026-12-01"))}, o))
@@ -335,8 +542,8 @@ const pwned = "\x1b]0;pwned\x07"
 
 func TestEveryRendererCleans(t *testing.T) {
 	render := map[string]func(w *bytes.Buffer, o Options) error{
-		"Tasks: title, label, project and short id": func(w *bytes.Buffer, o Options) error {
-			return Tasks(w, []wire.Task{task("a3f9"+pwned, "x"+pwned, labels(pwned), func(t *wire.Task) { t.ProjectName = pwned })}, o)
+		"Tasks: title, label, project, note and short id": func(w *bytes.Buffer, o Options) error {
+			return Tasks(w, []wire.Task{task("a3f9"+pwned, "x"+pwned, labels(pwned), note(pwned), func(t *wire.Task) { t.ProjectName = pwned })}, o)
 		},
 		"Task: every field": func(w *bytes.Buffer, o Options) error {
 			return Task(w, task("a3f9"+pwned, pwned, due("2026-12-02"), labels(pwned), func(t *wire.Task) {
