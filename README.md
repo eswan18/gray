@@ -126,7 +126,11 @@ Each test binary starts one `postgres:18-alpine` container through
 Testcontainers, and each test creates its own database in it by running the
 real migrations. They run as an owner role that, like Neon's `neondb_owner`,
 can create roles and bypass row-level security but is not a superuser: a
-superuser would hide ownership and grant mistakes.
+superuser would hide ownership and grant mistakes. Where the image has never
+been pulled, the binaries `go test` runs at once each pull it, and one's
+start can race another's pull; `testdb` then pulls it itself and starts
+once more. `docker pull postgres:18-alpine` first avoids the race, as CI
+does.
 
 - Always pass `-count=1`. The test cache cannot see the database, so a cached
   pass proves nothing; and `internal/dbtest/nologin` fails by design when it
@@ -772,7 +776,8 @@ to `main`, as six jobs:
   tests, the tests again under the race detector, and 30 seconds of fuzzing
   the filter parser, all with cgo and Docker. It installs a pinned
   `kustomize`, checked against its SHA-256, so the manifest tests run here
-  too and cannot skip. The command-line client's tests and its guards (no
+  too and cannot skip, and pulls the tests' `postgres:18-alpine` once
+  before them. The command-line client's tests and its guards (no
   cgo, no server package in the binary, code that differs by operating
   system kept in its named files) run here, and so are required from the
   start.
@@ -792,8 +797,9 @@ to `main`, as six jobs:
   `npm ci` (install scripts off), the lint, the format check, the type
   check, the unit tests, the build and the built output's test; then the
   end-to-end suite: Go, the pinned headless Chrome fetched and checked
-  (`make e2e-browser`, with the downloaded archive cached by its pin), and
-  `internal/webtest` with `GRAY_REQUIRE_DOCKER=1` and
+  (`make e2e-browser`, with the downloaded archive cached by its pin), the
+  tests' `postgres:18-alpine` pulled, and `internal/webtest` with
+  `GRAY_REQUIRE_DOCKER=1` and
   `GRAY_REQUIRE_BROWSER=1`, so it cannot skip. A failing flow's
   screenshots are kept as the job's artifact.
 - **`Secrets`:** a secret scan of the full git history.

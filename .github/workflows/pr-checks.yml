@@ -95,6 +95,27 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/kustomize" version
 
+      - name: The tests' Postgres image
+        # Each test binary that needs a database starts a postgres:18-alpine
+        # container (internal/testdb), and go test runs several binaries at
+        # once. On a runner that has never pulled the image, each binary's
+        # Testcontainers pulled it for itself, and one binary's create could
+        # race another's pull: Docker answered "No such image", and every
+        # test of that package failed. Pulled once here, before any test,
+        # the image is there for all of them, and a registry that cannot be
+        # reached fails this step, saying so, rather than the tests. It is
+        # the tag testdb names, as the tests have always run it, not a
+        # digest; the smoke test pins its own Postgres by digest
+        # (scripts/smoke-image.sh). testdb's TestCIPullsTheImageFirst holds
+        # every job that runs the database tests to such a step. A failed
+        # pull is tried twice more.
+        run: |
+          for _ in 1 2 3; do
+            docker pull --quiet postgres:18-alpine && exit 0
+            sleep 5
+          done
+          exit 1
+
       - name: go test
         # -count=1 bypasses the test cache, which cannot see the database,
         # and runs each test once: internal/dbtest/nologin fails on a second
@@ -375,6 +396,17 @@ jobs:
 
       - name: The pinned browser
         run: make e2e-browser
+
+      - name: The suite's Postgres image
+        # The suite's database, the tag internal/testdb names, pulled before
+        # the suite starts its container, as the Go job pulls it (see there):
+        # a registry that cannot be reached fails this step, not the flows.
+        run: |
+          for _ in 1 2 3; do
+            docker pull --quiet postgres:18-alpine && exit 0
+            sleep 5
+          done
+          exit 1
 
       - name: End to end
         # The real server in-process over a test database and the stub

@@ -477,6 +477,12 @@ app's fixture (see "Web app").
   `neondb_owner`; a superuser would hide ownership and grant mistakes.
 - Tests that need Docker skip with a clear message when it is unavailable,
   or fail when `GRAY_REQUIRE_DOCKER` is `1`.
+- When Docker answers "No such image" to `testdb`'s container start, which
+  a create racing another test binary's pull of the image can be told,
+  `testdb` pulls the image itself, reading the pull to its end and failing
+  on any error the pull reports, and starts once more (`startPostgres`).
+  It retries on that answer alone, and only once. CI pulls the image
+  before the tests (`TestCIPullsTheImageFirst`), so it is not raced there.
 - Every database in one test binary shares the cluster's roles. A test that
   changes a role's attributes or memberships must undo the change when it
   ends, as `alterRoles` in the safety check's tests does, and must not run in
@@ -637,7 +643,11 @@ who can reach what.
   the command that resolved it in a comment: the `Dockerfile`'s three
   stages (the web app's Node, Go, and the runtime), the Cloud Build
   builder and BuildKit, and the smoke test's Postgres
-  (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s).
+  (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s). The Go tests'
+  containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
+  the tag the smoke test pins, and Testcontainers its reaper by the tag its
+  release names. The `Go` and `Web` jobs pull that Postgres tag once before
+  their tests (`TestCIPullsTheImageFirst`).
 - The image holds the web app's build output alone, `/app/web`
   (`ENV WEB_DIST`), never Node or a package; its Node stage runs
   `npm ci --ignore-scripts`. `.dockerignore` sends all of `web/` but its
