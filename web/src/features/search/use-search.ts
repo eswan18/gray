@@ -1,4 +1,10 @@
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  keepPreviousData,
+  useInfiniteQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
@@ -45,18 +51,33 @@ async function page(input: SearchInput, offset: number, signal: AbortSignal): Pr
 }
 
 /**
+ * The most pages a refetch of a search reads again, from the first. A raw
+ * WHERE clause takes the user's one filter turn for each page, up to 2
+ * seconds each, and a refetch follows every change and the app regaining
+ * focus: reading every page loaded would hold the turn for as many runs,
+ * and another tab or the CLI would be told the server is busy. One page
+ * answers nearly every search; a second keeps a list scrolled into its
+ * second thousand steady. A list scrolled further is read again only so
+ * far, and the rest as it is scrolled to again.
+ */
+export const MAX_REFETCH_PAGES = 2;
+
+/**
  * A search's results, page by page, under keys.search: one of the task
  * lists (keys.ts), so it is refetched after every change and when the app
- * regains focus, through the refetch gate, like the home. While a new
- * search is asked for, the last one's results stay shown (marked busy),
- * so the screen does not jump as the person types. Nothing is asked for
- * while input is null.
+ * regains focus, through the refetch gate, like the home: the pages
+ * loaded, up to MAX_REFETCH_PAGES. While a new search is asked for, the
+ * last one's results stay shown (marked busy), so the screen does not
+ * jump as the person types. Nothing is asked for while input is null.
  */
 export function useSearchResults(input: SearchInput | null) {
   const mode = input?.mode ?? "q";
   const text = input === null ? "" : input.mode === "q" ? input.q : input.where;
-  return useInfiniteQuery({
-    queryKey: keys.search(mode, text),
+  const qc = useQueryClient();
+  const queryKey = keys.search(mode, text);
+  const loaded = qc.getQueryData<InfiniteData<Task[], number>>(queryKey)?.pages.length ?? 1;
+  const options = infiniteQueryOptions({
+    queryKey,
     queryFn: ({ pageParam, signal }) =>
       input === null ? Promise.resolve([]) : page(input, pageParam, signal),
     enabled: input !== null,
@@ -68,4 +89,12 @@ export function useSearchResults(input: SearchInput | null) {
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2] === mode ? keepPreviousData(previous) : undefined,
   });
+  // How many pages a refetch reads, from the first: TanStack's infinite
+  // fetch reads its query's pages option (query-core's
+  // infiniteQueryBehavior), which useInfiniteQuery's types leave out. Never
+  // more than are loaded, or a refetch would read a page not yet asked for.
+  // use-search.test.tsx counts the requests.
+  return useInfiniteQuery(
+    Object.assign(options, { pages: Math.min(Math.max(loaded, 1), MAX_REFETCH_PAGES) }),
+  );
 }
