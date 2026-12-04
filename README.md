@@ -295,8 +295,10 @@ make cli                   # bin/gray, for this machine
 make cli-all               # bin/gray-<os>-<arch> for darwin/arm64, darwin/amd64, linux/amd64, linux/arm64
 ```
 
-or `cd api && CGO_ENABLED=0 go build ./cmd/gray`. Put `bin/gray` on your
-`PATH`. `gray version` says which commit it was built from.
+or `cd api && CGO_ENABLED=0 go build ./cmd/gray`. `make install` builds it
+and copies it to `~/.local/bin/gray` (`make install BINDIR=/some/dir` for
+another place; `make uninstall` removes it), or put `bin/gray` on your
+`PATH` yourself. `gray version` says which commit it was built from.
 
 ### The server
 
