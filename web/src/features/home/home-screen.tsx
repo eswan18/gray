@@ -14,8 +14,13 @@ import { cn } from "@/ui/cn";
 import { toast } from "@/ui/toast-store";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
-export const EMPTY_HELP =
-  "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.";
+/** A new account's one line of help (design 5), by layout: on desktop quick add is above it; on a phone the add button opens it. */
+export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
+  desktop:
+    "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.",
+  phone:
+    "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.",
+};
 export const KEY_HINT = "j / k move · x complete · Enter open · n add · / search · ? all keys";
 
 /** The ids of the rows on screen, in the order they are read: each section's, a Coming up day's only while it is open. */
@@ -58,7 +63,7 @@ export function HomeScreen() {
   if (home.data) {
     const data = home.data;
     content = data.sections.every((s) => s.count === 0) ? (
-      <p className="text-muted">{EMPTY_HELP}</p>
+      <p className="text-muted">{EMPTY_HELP[layout]}</p>
     ) : (
       <div
         data-testid="home-sections"

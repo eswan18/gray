@@ -6,7 +6,7 @@ import { HttpResponse } from "msw";
 import { messages } from "@/api/errors";
 import type { Home, Task } from "@/api/types.gen";
 import { HomeScreen } from "@/features/home/home-screen";
-import { home, homeSection, task } from "@/test/fixtures";
+import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, ok, spyOnSends, until, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
@@ -15,9 +15,13 @@ import { Toaster } from "@/ui/toast";
 const TODAY = "2026-12-03";
 const HELP =
   "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.";
+const PHONE_HELP =
+  "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.";
 const HINT = "j / k move · x complete · Enter open · n add · / search · ? all keys";
 
 function show(layout: Layout = "desktop") {
+  // Quick add, first in the column, is made for the signed-in user.
+  answers("get", "/api/v1/me", ok(makeUser()));
   const user = userEvent.setup();
   const view = renderWithProviders(
     <>
@@ -113,13 +117,47 @@ describe("the home screen", () => {
     expect(screen.getByText("Nothing ready.")).toBeInTheDocument();
   });
 
-  it("gives a new account one line of help in place of the sections", async () => {
+  it("gives a new account quick add and one line of help in place of the sections", async () => {
     answers("get", "/api/internal/home", ok(home()));
     show();
     expect(await screen.findByText(HELP)).toBeInTheDocument();
     expect(h2s()).toEqual([]);
     expect(document.querySelector("section")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
+    const field = await screen.findByRole("textbox", { name: "Add a task" });
+    expect(
+      field.compareDocumentPosition(screen.getByText(HELP)) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("words the help for a phone, where the add button opens quick add, not a field above", async () => {
+    answers("get", "/api/internal/home", ok(home()));
+    show("phone");
+    expect(await screen.findByText(PHONE_HELP)).toBeInTheDocument();
+    expect(screen.queryByText(HELP)).toBeNull();
+  });
+
+  it("puts quick add first in the column on desktop, after the h1 and before the sections", async () => {
+    answers("get", "/api/internal/home", ok(full()));
+    show();
+    const field = await screen.findByRole("textbox", { name: "Add a task" });
+    const h1 = screen.getByRole("heading", { level: 1, name: "Home" });
+    const first = await screen.findByRole("heading", { level: 2, name: "Overdue" });
+    expect(h1.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(field.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The column's first block after the hidden h1: the field's form.
+    expect(h1.nextElementSibling).toBe(field.closest("form"));
+    expect(field).toHaveAttribute("aria-keyshortcuts", "n");
+  });
+
+  it("shows no inline field on a phone, whose add button opens quick add in a sheet", async () => {
+    answers("get", "/api/internal/home", ok(full()));
+    show("phone");
+    await screen.findByRole("heading", { level: 2, name: "Overdue" });
+    expect(screen.queryByRole("textbox", { name: "Add a task" })).toBeNull();
+    // A phone turned into a desktop's width gains it.
+    act(() => setMedia({ phone: false }));
+    expect(await screen.findByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
   });
 
   it("shows three placeholder bars, busy, while the home is first asked for", async () => {
@@ -354,7 +392,7 @@ describe("accessibility", () => {
           );
           const { user } = show(layout);
           if (state === "loading") screen.getByTestId("home-loading");
-          if (state === "empty") await screen.findByText(HELP);
+          if (state === "empty") await screen.findByText(layout === "phone" ? PHONE_HELP : HELP);
           if (state === "failed") await screen.findByRole("alert");
           if (state === "full") {
             await screen.findByRole("heading", { level: 2, name: "Overdue" });

@@ -74,6 +74,9 @@ describe("the shell", () => {
     await screen.findByRole("link", { name: "Pay rent" });
     const column = screen.getByRole("heading", { level: 1, name: "Home" }).parentElement!;
     expect(column).toHaveClass("px-4", "pt-4", "gap-[22px]");
+    // The foot leaves room for the add button (56 px, 26 px above the
+    // safe area), so the last row is never under it.
+    expect(column).toHaveClass("pb-[calc(96px+env(safe-area-inset-bottom))]");
     expect(column).not.toHaveClass("max-w-[760px]");
     // On a phone, search is a button that names itself; no field.
     expect(within(header()).queryByRole("textbox")).toBeNull();
@@ -119,6 +122,8 @@ describe("the shell", () => {
       screen.getByRole("link", { name: "Gray" }),
       screen.getByRole("textbox", { name: "Search" }),
       screen.getByRole("button", { name: "Account" }),
+      screen.getByRole("textbox", { name: "Add a task" }),
+      screen.getByRole("button", { name: "More" }),
       screen.getByRole("checkbox", { name: "Complete “Pay rent”" }),
       screen.getByRole("link", { name: "Pay rent" }),
       screen.getByRole("checkbox", { name: "Complete “Read a book”" }),
@@ -251,9 +256,10 @@ describe("the names the end-to-end suite finds", () => {
     expect(within(header()).getByRole("textbox", { name: "Search" })).toBeInTheDocument();
     expect(within(header()).getByRole("button", { name: "Account" })).toBeInTheDocument();
 
-    // Home: a visually hidden h1 "Home".
+    // Home: a visually hidden h1 "Home"; field "Add a task".
     const h1 = screen.getByRole("heading", { level: 1, name: "Home" });
     expect(h1.style.clip).toBe("rect(0px, 0px, 0px, 0px)");
+    expect(within(main()).getByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
 
     // Each section a <section aria-labelledby> named by its heading.
     for (const name of ["Today", "Ready", "Coming up"]) {

@@ -77,7 +77,9 @@ export function Shell() {
                   className={cn(
                     "flex flex-col",
                     phone
-                      ? "px-4 pt-4 gap-[22px]"
+                      ? // Room at the foot for the phone's add button (Task 17: 56 px, 26 px
+                        // above the safe area), so the last row is never under it.
+                        "px-4 pt-4 pb-[calc(96px+env(safe-area-inset-bottom))] gap-[22px]"
                       : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
                   )}
                 >
