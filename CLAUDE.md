@@ -48,20 +48,31 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   suite once under a CPU limit, since CI is slower than a laptop and
   timing-sensitive tests have failed there: every Postgres container the run
   starts held to half a CPU (`docker update --cpus 0.5` on each, as `docker
-  events` reports it starting; only your run's, if the daemon is shared),
-  and `GOMAXPROCS=1 GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout
-  30m ./...`. A test that fails only there is timing-sensitive: make it
-  assert counts or plan shapes instead of time, or widen a deadline that
-  only bounds a hang; never skip it. CI runs each package under `go test`'s
-  default 10-minute timeout, and the `Go` job, which runs the suite twice
-  and fuzzes, has 30 minutes in all.
+  events` reports it starting; only your run's, if the daemon is shared: a
+  test binary prints its `Test SessionID`, and its containers carry it as
+  the label `org.testcontainers.sessionId`), and `GOMAXPROCS=1
+  GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout 30m ./...`. A test
+  that fails only there is timing-sensitive: make it assert counts or plan
+  shapes instead of time, or widen a deadline that only bounds a hang;
+  never skip it. CI gives each package's tests an explicit `-timeout`, 15m
+  in the plain run and 10m under the race detector, each sized in
+  `.github/workflows/pr-checks.yml` from a measurement, and the `Go` job,
+  which runs the suite twice and fuzzes, has 30 minutes in all.
 - Some database tests are slow by design:
   `TestMembershipMigrationGivesUpAndIsRetried` waits out migration 0011's
   30 seconds of lock attempts, and `internal/store`'s plan tests build and
   seed a database per shape and statistics state
   (`TestEveryStatementReadsOnlyTheCallersRows` 80 of them;
   `TestRequestsReadOnlyTheCallersRows` and `TestColumnsMatchTheView`
-  several each). Keep a new shape's tables small (see "Tests").
+  several each). Keep a new shape's tables small (see "Tests"). These test
+  Postgres's plans and the rows it reads, not Go's concurrency, so their
+  files (`internal/store`'s `statements_db_test.go`,
+  `requests_db_test.go`, `weights_db_test.go` and `list_plans_db_test.go`)
+  are built `//go:build !race`, and run in the plain run only. A new test
+  of that kind goes in one of them or in a file with the same line; what
+  they share with the package's other tests lives in a file without it
+  (`plans_db_test.go`), and both builds must compile: `go vet ./...` and
+  `go test -race -count=1 -run xxx ./internal/store/`.
 - Measurements made by hand, never in CI, are test files tagged
   `//go:build measure` (`internal/ops/measure_*_test.go`,
   `internal/store/measure_*_test.go`); each file's comment gives its
@@ -436,11 +447,13 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   it reads plans from a connection's notices, and relies on the filter's
   savepoint turning both settings off again.
 - Plan tests assert counts and plan shapes (rows read, loops, node types,
-  where an expression sits), never time, so that a slow runner cannot
-  break them. Each shape gets its own database, since data that does not
-  tempt a scan can hide a shape that does, and each runs in both
-  statistics states: `testdb`'s `Unanalyzed` before seeding (it turns
-  autovacuum off, and fails if any table already has statistics) and
+  where an expression sits), never time, so that a slow runner cannot break
+  them, and run and explain a filter under `planTestTimeout`, a minute
+  (`TaskIDsMatchingWithin`), not the filter's own 2 seconds, which a loaded
+  runner has exceeded on a filter of 3 ms. Each shape gets its own database,
+  since data that does not tempt a scan can hide a shape that does, and each
+  runs in both statistics states: `testdb`'s `Unanalyzed` before seeding (it
+  turns autovacuum off, and fails if any table already has statistics) and
   `Analyze` after. Keep every table of one under 30,000 rows, which
   `ANALYZE` reads whole; above that it samples, and plans change between
   runs. A test that relies on a setting or a fixture to forbid a plan

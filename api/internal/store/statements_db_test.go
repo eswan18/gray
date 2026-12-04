@@ -1,3 +1,5 @@
+//go:build !race
+
 package store
 
 import (
@@ -17,6 +19,11 @@ import (
 	"github.com/eswan18/gray/api/internal/testdb"
 	"github.com/eswan18/gray/api/wire"
 )
+
+// Not under the race detector (the build line above): it checks the plans
+// Postgres chooses and the rows they read, not Go's concurrency, and under
+// -race it added minutes to CI's store package for nothing the detector
+// could find. The plain run holds it (CLAUDE.md, "Commands").
 
 // Every statement a request sends, the writes' included, reads a table of
 // gray only through an index whose leading column it bounds by equality,

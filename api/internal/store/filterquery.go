@@ -206,8 +206,8 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 // filter's statement timeout and the server's deadline on its statements,
 // in place of 2 and 3 seconds. The server never uses it: it is for tests,
 // here and in internal/ops, of what is not the filter's timeout (the cap
-// on matches, who sees which tasks), which a busy machine's 2 seconds could
-// otherwise answer first.
+// on matches, who sees which tasks, the plans), which a busy machine's 2
+// seconds could otherwise answer first.
 func TaskIDsMatchingWithin(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string,
 	timeout time.Duration) ([]uuid.UUID, error) {
 	return taskIDsMatching(ctx, tx, expr, timezone, timeout, timeout)

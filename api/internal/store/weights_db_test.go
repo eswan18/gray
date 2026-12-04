@@ -1,3 +1,5 @@
+//go:build !race
+
 package store
 
 import (
@@ -17,6 +19,11 @@ import (
 	"github.com/eswan18/gray/api/internal/filter"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
+
+// Not under the race detector (the build line above): it checks the plans
+// Postgres chooses and the rows they read, not Go's concurrency, and under
+// -race it added minutes to CI's store package for nothing the detector
+// could find. The plain run holds it (CLAUDE.md, "Commands").
 
 // The filter's plan-size model (internal/filter, columnWeights and
 // PlanNodes) against the plans Postgres makes, in databases with data and

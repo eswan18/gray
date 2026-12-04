@@ -259,6 +259,35 @@ recovery, the tests, CI and the documents.
     accepts exactly that walk in exactly that body, and logs it. The fix
     is a migration that drops the `ORDER BY`, which this round, bound not
     to change 0011, did not make.
+24. **CI's time, and a plan test that failed under load.** Under the race
+    detector, with CPU limits, `internal/store` was still running after 628
+    s, against `go test`'s default package timeout of 10 minutes (the `Go`
+    job then passed in 14m54s in all: margin, not a failure). Its plan and
+    rows-read tests test Postgres's plans, not Go's concurrency, so
+    `statements_db_test.go`, `requests_db_test.go`, `weights_db_test.go` and
+    the list's shape tests, moved to `list_plans_db_test.go`, are built
+    `//go:build !race`, and the plain run alone holds them; what they share
+    with the other tests, `readTables` among it, stays in
+    `plans_db_test.go`. The store test binary alone, on a 10-core laptop,
+    before and after: under the race detector 145 to 148 s before and 34 to
+    35 s after; with GOMAXPROCS=2, 253 to 275 s and 37 to 43 s; with
+    GOMAXPROCS=1 and its Postgres held to half a CPU, 506 s and 92 s; and in
+    the plain run 37 s and 41 s, or 125 s and 140 s so held, the plain run
+    now carrying the plan tests and problem 23's requests. Both `go test`
+    steps now give an explicit `-timeout`, sized from those numbers (the
+    workflow says how). `TestFilterModelOnTheWorstTask` failed once under
+    load with "the filter took too long" on a filter of 3 ms, because it ran
+    its filters under the filter's own 2 seconds, as did
+    `TestReviewAttacksAreRefusedOrFast`, `TestFilterNeverCompilesWithJIT`,
+    the collation tests and every `EXPLAIN` of a filter
+    (`explainFilterWith`, which `TestRequestsReadOnlyTheCallersRows` uses
+    over 14,000 tasks). They now run and explain filters under
+    `planTestTimeout`, a minute, through `TaskIDsMatchingWithin`, keep every
+    plan assertion, and log the time each filter took instead of asserting
+    it under 2 seconds: JIT's compile, which that bound was for, shows in
+    the plan, and a cost the model missed shows in the counts. A lock held
+    for 2.5 seconds reproduced the failure before the change, and the test
+    passes with it after.
 
 ## 1. What and why
 

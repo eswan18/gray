@@ -106,6 +106,11 @@ const rowsReadSQL = `SELECT coalesce(sum(pg_stat_get_xact_tuples_returned(r) + p
 FROM (SELECT $1::text::regclass::oid AS r
       UNION ALL SELECT indexrelid FROM pg_index WHERE indrelid = $1::text::regclass) x`
 
+// readTables are the tables whose rows read the tests count, as rowsRead
+// names them.
+var readTables = []string{"gray.tasks", "gray.task_labels", "gray.labels", "gray.projects", "gray.comments",
+	"gray.task_events"}
+
 // rowsRead is rowsReadSQL for each table of readTables.
 func rowsRead(t *testing.T, ctx context.Context, tx pgx.Tx) map[string]int64 {
 	t.Helper()

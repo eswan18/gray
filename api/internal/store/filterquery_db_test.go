@@ -76,7 +76,8 @@ type explained struct {
 }
 
 // explainFilter explains expr as the server runs it: in a savepoint,
-// after setUpFilter, with the server's own text around it. It returns the
+// after setUpFilter, with the server's own text around it, under
+// planTestTimeout rather than the filter's 2 seconds. It returns the
 // EXPLAIN output, read by explainJSON, planRoot or as text.
 func explainFilter(t *testing.T, ctx context.Context, tx pgx.Tx, options string, expr filter.Expr) string {
 	t.Helper()
@@ -90,7 +91,7 @@ func explainFilterWith(t *testing.T, ctx context.Context, tx pgx.Tx, options str
 	sp, err := tx.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, sp.Rollback(ctx)) }()
-	require.NoError(t, setUpFilter(ctx, sp, "UTC", filterStatementTimeout))
+	require.NoError(t, setUpFilter(ctx, sp, "UTC", planTestTimeout))
 	for _, s := range settings {
 		_, err := sp.Exec(ctx, s)
 		require.NoError(t, err, s)
@@ -137,11 +138,12 @@ func warmUp(t *testing.T, ctx context.Context, tx pgx.Tx) {
 	require.NoError(t, err)
 }
 
-// runTimed runs expr with TaskIDsMatching and returns how long it took.
+// runTimed runs expr as TaskIDsMatching does, under planTestTimeout, and
+// returns how long it took.
 func runTimed(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) time.Duration {
 	t.Helper()
 	start := time.Now()
-	_, err := TaskIDsMatching(ctx, tx, expr, "UTC")
+	_, err := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 	elapsed := time.Since(start)
 	var run *FilterRunError
 	if err != nil && !errors.As(err, &run) {
@@ -150,20 +152,20 @@ func runTimed(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) ti
 	return elapsed
 }
 
-// withinTheTimeout bounds how long one of these tests' filters may take on
-// the worst task, through TaskIDsMatching or as EXPLAIN's planning and
-// execution: the filter's own statement timeout. What these tests rest on
-// is the plan, which is the same on any machine: no JIT section, and as
-// many = ANY and copies of each leaf as the cost model assumes. The time is
-// a backstop, and the wall clock measures the machine as much as the
-// filter: the review's 160-way filter, 0.13 s on an idle laptop, took 0.6
-// s on a busy CI runner and 1 s with four test binaries sharing one core,
-// where a bound of 500 ms failed. The failure the backstop is for, JIT
-// compiling that filter, took 10.6 to 18.5 s, so 2 s still catches it five
-// times over. A looser bound would add nothing: a filter that outlasts its
-// statement timeout is ErrFilterTimeout, which runTimed and explainFilter
-// fail on.
-const withinTheTimeout = filterStatementTimeout
+// planTestTimeout is the statement timeout, and the server's deadline,
+// under which the plan tests run and explain a filter, in place of the
+// filter's own 2 and 3 seconds (TaskIDsMatchingWithin, setUpFilter). What
+// they rest on is the plan, the same on any machine: no JIT section, as
+// many = ANY and copies of each leaf as the cost model assumes, collation
+// "C" where text is ordered, which expressions sit above the fence. Run
+// under the filter's own 2 seconds, a stall of a loaded runner failed
+// TestFilterModelOnTheWorstTask with "the filter took too long" on a filter
+// that takes 3 ms (the final review), and printing a plan has taken longer
+// than 2 seconds with several test binaries on one machine. A minute only
+// bounds a hang; each test logs the time its filters took. The filter's own
+// timeout is TestAFilterOutOfTimeIsAlwaysTheFiltersTimeout's and
+// TestSetUpFilterSetsTheStatementTimeout's.
+const planTestTimeout = time.Minute
 
 // A filter that runs out of time is ErrFilterTimeout whichever bound ends
 // it: the server's own deadline as well as its statement timeout. The
@@ -284,10 +286,9 @@ func TestSetUpFilterTurnsSequentialScansOff(t *testing.T) {
 }
 
 // The review's filter that took 10.6 to 18.5 s to compile with JIT runs
-// without JIT, its plan has no JIT section, and it finishes within its
-// statement timeout (withinTheTimeout), even in a transaction that would
-// compile everything; and JIT is back on afterwards. A control shows JIT
-// would have run.
+// without JIT and its plan has no JIT section, even in a transaction that
+// would compile everything; and JIT is back on afterwards. A control shows
+// JIT would have run. Its times are logged (planTestTimeout).
 func TestFilterNeverCompilesWithJIT(t *testing.T) {
 	t.Parallel()
 	_, pool, user := worstTask(t)
@@ -307,12 +308,10 @@ func TestFilterNeverCompilesWithJIT(t *testing.T) {
 		warmUp(t, ctx, tx)
 		got := explainJSON(t, ctx, tx, expr)
 		assert.False(t, got.JIT, "the filter was compiled with JIT")
-		assert.Less(t, got.PlanningMS+got.ExecutionMS, float64(withinTheTimeout.Milliseconds()))
 		t.Logf("160-way filter, JIT off: planning %.1f ms, execution %.1f ms on the worst task, planner memory %.0f kB",
 			got.PlanningMS, got.ExecutionMS, got.PlanningMemoryKB)
 
 		elapsed := runTimed(t, ctx, tx, expr)
-		assert.Less(t, elapsed, withinTheTimeout)
 		t.Logf("160-way filter, JIT off: %v through TaskIDsMatching", elapsed.Round(time.Millisecond))
 		var jit string
 		require.NoError(t, tx.QueryRow(ctx, `SHOW jit`).Scan(&jit))
@@ -360,12 +359,6 @@ func newPlanReader(t *testing.T, tdb *testdb.DB, user uuid.UUID) *planReader {
 	return r
 }
 
-// planReaderTimeout is the statement timeout a planReader's filters plan
-// under, in place of the filter's 2 seconds: what is planned does not depend
-// on it, and with several test binaries on one machine, printing a plan
-// took longer than 2 seconds.
-const planReaderTimeout = time.Minute
-
 // read returns expr's plan, not indented, or the error planning it gave.
 func (r *planReader) read(expr filter.Expr) (string, error) {
 	_, plan, err := r.readWith(expr, false)
@@ -386,7 +379,7 @@ func (r *planReader) readWith(expr filter.Expr, rewritten bool) (query, plan str
 	defer func() { _ = tx.Rollback(r.ctx) }()
 	_, err = tx.Exec(r.ctx, `SELECT set_config('app.current_user_id', $1, true)`, r.user.String())
 	require.NoError(r.t, err)
-	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC", planReaderTimeout))
+	require.NoError(r.t, setUpFilter(r.ctx, tx, "UTC", planTestTimeout))
 	settings := []string{`SET LOCAL client_min_messages = log`, `SET LOCAL debug_pretty_print = off`,
 		`SET LOCAL debug_print_plan = on`}
 	if rewritten {
@@ -416,7 +409,7 @@ func (r *planReader) readWith(expr filter.Expr, rewritten bool) (query, plan str
 // BETWEEN's left side twice, and CASE's test once. That is what the model's
 // bound rests on, and a plan that copied a leaf for each item would fail
 // here on the count of copies long before it was slow. Each also runs on
-// the worst task within its statement timeout (withinTheTimeout).
+// the worst task, its time logged (planTestTimeout).
 func TestFilterModelOnTheWorstTask(t *testing.T) {
 	t.Parallel()
 	_, pool, user := worstTask(t)
@@ -471,7 +464,6 @@ func TestFilterModelOnTheWorstTask(t *testing.T) {
 			expr := parseFilter(t, where)
 
 			elapsed := runTimed(t, ctx, tx, expr)
-			assert.Less(t, elapsed, withinTheTimeout, "%s around %s, %d levels", f.name, leaf, levels)
 			got := explainJSON(t, ctx, tx, expr)
 			assert.False(t, got.JIT)
 
@@ -493,8 +485,9 @@ func TestFilterModelOnTheWorstTask(t *testing.T) {
 }
 
 // The three attacks of the earlier reviews: Parse refuses each, or its plan
-// on the worst task has no JIT section and it runs within its statement
-// timeout (withinTheTimeout).
+// on the worst task has no JIT section and it runs there, its time logged
+// (planTestTimeout). JIT's compile, 10.6 to 18.5 s, is what made them slow;
+// the plan shows it, where a clock would also measure the machine.
 func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 	t.Parallel()
 	_, pool, user := worstTask(t)
@@ -525,7 +518,6 @@ func TestReviewAttacksAreRefusedOrFast(t *testing.T) {
 				continue
 			}
 			elapsed := runTimed(t, ctx, tx, expr)
-			assert.Less(t, elapsed, withinTheTimeout, name)
 			got := explainJSON(t, ctx, tx, expr)
 			assert.False(t, got.JIT, name)
 			t.Logf("%s: accepted; %v through TaskIDsMatching; planning %.1f ms, execution %.1f ms",

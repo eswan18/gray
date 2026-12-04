@@ -1,3 +1,5 @@
+//go:build !race
+
 package store
 
 import (
@@ -19,6 +21,11 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
+// Not under the race detector (the build line above): it checks the plans
+// Postgres chooses and the rows they read, not Go's concurrency, and under
+// -race it added minutes to CI's store package for nothing the detector
+// could find. The plain run holds it (CLAUDE.md, "Commands").
+
 // The plan tests' databases (membership design, section 7.1): one per
 // shape and statistics state, every table under 30,000 rows so that ANALYZE
 // reads every row and its statistics are the same on every run, and
@@ -27,11 +34,6 @@ import (
 // fenceMarker is a constant every filter here carries, so that a plan
 // shows where the filter's own expressions are evaluated.
 const fenceMarker = "fence-marker-0011"
-
-// readTables are the tables whose rows read the tests count, as rowsRead
-// names them.
-var readTables = []string{"gray.tasks", "gray.task_labels", "gray.labels", "gray.projects", "gray.comments",
-	"gray.task_events"}
 
 // shapeSpec is the size of one plan-test database: the caller's projects,
 // and the other user's projects, tasks, labels and links.
@@ -447,7 +449,7 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 		requests = append(requests, shapeRequest{
 			name: "the filter " + f.name,
 			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
-				return TaskIDsMatching(ctx, tx, expr, "UTC")
+				return TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 			},
 			explain: func(ctx context.Context, tx pgx.Tx, settings ...string) map[string]any {
 				return planRoot(t, explainFilterWith(t, ctx, tx, "ANALYZE, VERBOSE, FORMAT JSON", expr, settings...))

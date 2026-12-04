@@ -96,8 +96,8 @@ func requireBytewise(t *testing.T, plan, c string, ops map[string]bool, where st
 
 // The review's four filters, each on the task it was measured on: every
 // comparison in each that orders text is under "C", in the query and in the
-// plan, and each runs within its statement timeout (withinTheTimeout; the
-// failure that "C" prevents took 40 s for one comparison).
+// plan, and each runs, its time logged (planTestTimeout): the failure that
+// "C" prevents took 40 s for one comparison, which the plan's "C" rules out.
 func TestOrderingAttacksCompareBytes(t *testing.T) {
 	t.Parallel()
 	tdb := testdb.Fresh(t)
@@ -121,10 +121,9 @@ func TestOrderingAttacksCompareBytes(t *testing.T) {
 			expr := parseFilter(t, a.Filter)
 			assert.Contains(t, expr.SQL(), `COLLATE "C"`, a.Name)
 			start := time.Now()
-			ids, err := TaskIDsMatching(ctx, tx, expr, "UTC")
+			ids, err := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 			elapsed := time.Since(start)
 			require.NoError(t, err, a.Name)
-			assert.Less(t, elapsed, withinTheTimeout, a.Name)
 
 			query, plan, err := plans.readBoth(expr)
 			require.NoError(t, err, a.Name)
@@ -203,7 +202,7 @@ func TestArrayOrderingsNotOfTextOrderNoText(t *testing.T) {
 	err = pool.WithUser(ctx, user, func(tx pgx.Tx) error {
 		for _, o := range filtertest.ArrayOrderingsNotOfText {
 			expr := parseFilter(t, o.Filter)
-			_, runErr := TaskIDsMatching(ctx, tx, expr, "UTC")
+			_, runErr := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 			query, plan, planErr := plans.readBoth(expr)
 			if o.Code != "" {
 				var run *FilterRunError
