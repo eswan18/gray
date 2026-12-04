@@ -265,11 +265,14 @@ type ciJob struct {
 	Name    string `yaml:"name"`
 	Timeout int    `yaml:"timeout-minutes"`
 	Steps   []struct {
-		Name             string         `yaml:"name"`
-		Uses             string         `yaml:"uses"`
-		With             map[string]any `yaml:"with"`
-		Run              string         `yaml:"run"`
-		WorkingDirectory string         `yaml:"working-directory"`
+		Name             string            `yaml:"name"`
+		ID               string            `yaml:"id"`
+		If               string            `yaml:"if"`
+		Uses             string            `yaml:"uses"`
+		With             map[string]any    `yaml:"with"`
+		Run              string            `yaml:"run"`
+		WorkingDirectory string            `yaml:"working-directory"`
+		Env              map[string]string `yaml:"env"`
 	} `yaml:"steps"`
 }
 
@@ -356,5 +359,82 @@ func TestCIChecksTheWebApp(t *testing.T) {
 	}
 	if len(runs) < len(want) || !slices.Equal(runs[:len(want)], want) {
 		t.Errorf("the Web job runs %q, want it to start with %q", runs, want)
+	}
+
+	// Then the end-to-end suite, after the build it serves: Go as
+	// api/go.mod says; the pinned browser, fetched and checked by make
+	// e2e-browser, its archive cached (the script checks a cached one
+	// against the pin again); the suite, which may not skip; and, when
+	// something failed, its screenshots kept.
+	var goStep, cacheStep, uploadStep, browserAt, suiteAt int = -1, -1, -1, -1, -1
+	for i, s := range job.Steps {
+		action, _, _ := strings.Cut(s.Uses, "@")
+		switch {
+		case action == "actions/setup-go":
+			goStep = i
+			if s.With["go-version-file"] != "api/go.mod" {
+				t.Errorf("the Web job's Go is %v, want go-version-file: api/go.mod", s.With["go-version-file"])
+			}
+		case action == "actions/cache":
+			cacheStep = i
+			if s.With["path"] != "bin/chrome-archives" {
+				t.Errorf("the Web job caches %v, want bin/chrome-archives", s.With["path"])
+			}
+		case action == "actions/upload-artifact":
+			uploadStep = i
+			if s.If != "failure()" {
+				t.Errorf("the Web job uploads its screenshots if %q, want failure()", s.If)
+			}
+		case strings.TrimSpace(s.Run) == "make e2e-browser":
+			browserAt = i
+		case strings.Contains(s.Run, "./internal/webtest/"):
+			suiteAt = i
+			if s.WorkingDirectory != "api" {
+				t.Errorf("the Web job runs the suite in %q, not api", s.WorkingDirectory)
+			}
+			if !strings.Contains(s.Run, "go test -count=1 ") {
+				t.Errorf("the Web job's suite is not go test -count=1: %q", s.Run)
+			}
+			for _, v := range []string{"GRAY_REQUIRE_DOCKER", "GRAY_REQUIRE_BROWSER"} {
+				if s.Env[v] != "1" {
+					t.Errorf("the Web job's suite runs with %s=%q, want 1, so that it cannot skip", v, s.Env[v])
+				}
+			}
+			if s.Env["GRAY_WEB_DIST"] == "" || s.Env["GRAY_WEBTEST_ARTIFACTS"] == "" {
+				t.Errorf("the Web job's suite names no GRAY_WEB_DIST or GRAY_WEBTEST_ARTIFACTS: %v", s.Env)
+			}
+			m := regexp.MustCompile(`-timeout (\d+)m`).FindStringSubmatch(s.Run)
+			if m == nil {
+				t.Errorf("the Web job's suite has no -timeout in minutes: %q", s.Run)
+			} else if n, _ := strconv.Atoi(m[1]); job.Timeout <= n {
+				t.Errorf("the Web job's %d minutes leave nothing beyond the suite's own %d", job.Timeout, n)
+			}
+		}
+	}
+	buildAt := -1
+	for i, s := range job.Steps {
+		if strings.TrimSpace(s.Run) == "npm run build" {
+			buildAt = i
+		}
+	}
+	steps := []struct {
+		what string
+		at   int
+	}{{"the build", buildAt}, {"setup-go", goStep}, {"the browser's cache", cacheStep},
+		{"make e2e-browser", browserAt}, {"the suite", suiteAt}, {"the screenshots' upload", uploadStep}}
+	for i, st := range steps {
+		if st.at < 0 {
+			t.Errorf("the Web job has no step for %s", st.what)
+		} else if i > 0 && steps[i-1].at >= 0 && st.at <= steps[i-1].at {
+			t.Errorf("the Web job runs %s before %s", st.what, steps[i-1].what)
+		}
+	}
+
+	// Every action's pin says which release it is, as the repository's
+	// rule asks.
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, "uses:") && strings.Contains(line, "@") && !regexp.MustCompile(`@[0-9a-f]{40} # v\d`).MatchString(line) {
+			t.Errorf("pr-checks.yml: %q has no \"# v<version>\" after its SHA", strings.TrimSpace(line))
+		}
 	}
 }
