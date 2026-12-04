@@ -102,6 +102,7 @@ export function HeaderSearch({ layout }: { layout: Layout }) {
         <input
           ref={searchFieldRef}
           aria-label="Search"
+          aria-keyshortcuts="/"
           placeholder="Search"
           value={text}
           onChange={(e) => setText(e.target.value)}

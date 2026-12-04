@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -30,6 +31,7 @@ import { codePointEnd, utf16Index } from "@/lib/positions";
 import { messageOf, UNEXPECTED_MESSAGE } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
+import { useScreenSelection } from "@/slots/keyboard";
 import { searchFieldRef } from "@/slots/search";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -238,7 +240,11 @@ export function SearchScreen() {
     field.setSelectionRange(start, codePointEnd(field.value, start));
   }, [refusal, address.text]);
 
-  const tasks: Task[] = results.data?.pages.flat() ?? [];
+  const tasks: Task[] = useMemo(() => results.data?.pages.flat() ?? [], [results.data]);
+  // The keyboard's j, k, x and Enter (Task 16) move over the results, in order.
+  const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
+  const taskOf = useCallback((id: string) => tasks.find((t) => t.id === id), [tasks]);
+  const { selectedId } = useScreenSelection(ids, taskOf);
   const complete = !results.hasNextPage;
   const { hasNextPage, isFetching, isPlaceholderData, fetchNextPage } = results;
   const onNearEnd = useCallback(() => {
@@ -279,7 +285,7 @@ export function SearchScreen() {
           tasks={tasks}
           today={me.today}
           layout={layout}
-          selectedId={null}
+          selectedId={selectedId}
           completing={completion.completing}
           advanced={completion.advanced}
           onComplete={completion.onComplete}

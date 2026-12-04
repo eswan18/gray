@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 
-import { markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
+import { cachedTask, markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
 import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { home, homeSection, project, task } from "@/test/fixtures";
@@ -159,5 +159,17 @@ describe("markCompleting", () => {
     qc.setQueryData(keys.task(rent.id), answered);
     restore();
     expect(qc.getQueryData(keys.task(rent.id))).toEqual(answered);
+  });
+});
+
+describe("cachedTask", () => {
+  it("is the task's own key when kept, else its copy in a list, else nothing", () => {
+    const { qc } = filled();
+    expect(cachedTask(qc, rent.id)).toBe(rent);
+    expect(cachedTask(qc, book.id)).toEqual(book);
+    expect(cachedTask(qc, dentist.id)).toEqual(dentist);
+    qc.setQueryData(keys.task(book.id), { ...book, title: "Own" });
+    expect(cachedTask(qc, book.id)?.title).toBe("Own");
+    expect(cachedTask(qc, "0f000000-0000-4000-8000-00000000dead")).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-import { markCompleting, replaceTask } from "@/api/cache";
+import { cachedTask, markCompleting, replaceTask } from "@/api/cache";
 import { isApiError } from "@/api/errors";
 import { actOnOccurrence } from "@/api/history";
 import { keys } from "@/api/keys";
@@ -65,8 +65,11 @@ const kept = (q: Query) => q.state.data !== undefined;
  */
 export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): Promise<void> {
   const store = completionsOf(qc);
-  // One completion of a task at a time; a completed task has none to make.
+  // One completion of a task at a time; a completed task has none to make,
+  // whether the caller's copy says so or the cache's newer one does (a
+  // caller may hold the task as it was a moment before the answer).
   if (task.completed_at !== null || store.isCompleting(task.id)) return;
+  if ((cachedTask(qc, task.id)?.completed_at ?? null) !== null) return;
   store.start(task.id);
   const release = gate.hold();
   const undo = createUndo();

@@ -1,0 +1,82 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
+import { useRef } from "react";
+
+import { SHORTCUTS } from "@/features/keyboard/shortcuts";
+import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+import { Kbd } from "@/ui/kbd";
+
+/** How a key is written in the list: Escape as "Esc", the rest as they are. */
+const KEY_NAMES: Readonly<Record<string, string>> = { Escape: "Esc" };
+
+/**
+ * "Keyboard shortcuts" (the ? key): every shortcut in SHORTCUTS, each key
+ * in a Kbd beside what it does, and a line on where they work. A Radix
+ * dialog, modal: focus moves into it and stays there, Escape and Close
+ * close it, and focus goes back to where it was when it opened (a dialog
+ * opened by a key has no trigger to go back to, so that place is noted as
+ * it opens), else to main.
+ */
+export function ShortcutsDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+}) {
+  const returnTo = useRef<HTMLElement | null>(null);
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-[rgba(0,0,0,0.4)]" />
+        <Dialog.Content
+          onOpenAutoFocus={() => {
+            const active = document.activeElement;
+            returnTo.current =
+              active instanceof HTMLElement && active !== document.body ? active : null;
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            const back = returnTo.current;
+            returnTo.current = null;
+            if (back?.isConnected) back.focus();
+            else document.getElementById("main")?.focus();
+          }}
+          className={cn(
+            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))]",
+            "-translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-lg border border-line",
+            "bg-raised p-5 text-fg shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
+          )}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <Dialog.Title className="text-[15px] font-semibold">Keyboard shortcuts</Dialog.Title>
+            <Dialog.Close asChild>
+              <Button variant="icon" aria-label="Close" className="-mt-1 -mr-1">
+                <X aria-hidden="true" className="size-4" />
+              </Button>
+            </Dialog.Close>
+          </div>
+          <Dialog.Description className="text-muted">
+            They work anywhere on the page but in a field, a menu or a dialog.
+          </Dialog.Description>
+          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5">
+            {SHORTCUTS.map((s) => (
+              <div key={s.keys.join(" ")} className="contents">
+                <dt className="flex items-center gap-1 whitespace-nowrap">
+                  {s.keys.map((k, i) => (
+                    <span key={k} className="flex items-center gap-1">
+                      {i > 0 ? <span className="text-small text-muted">or</span> : null}
+                      <Kbd>{KEY_NAMES[k] ?? k}</Kbd>
+                    </span>
+                  ))}
+                </dt>
+                <dd>{s.does}</dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

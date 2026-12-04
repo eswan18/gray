@@ -126,6 +126,16 @@ export function Results({
     return () => observer.disconnect();
   }, []);
 
+  // The keyboard's selection moved to a row not mounted (j past the rows
+  // near the window): it is brought into view, and, mounted, takes focus
+  // itself (TaskRow, selection.ts).
+  const selectedIndex = selectedId === null ? -1 : tasks.findIndex((t) => t.id === selectedId);
+  useEffect(() => {
+    if (selectedIndex < 0 || selectedId === null) return;
+    if (document.getElementById("row-" + selectedId)) return;
+    virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+  }, [selectedIndex, selectedId, virtualizer]);
+
   const rows = virtualizer.getVirtualItems();
   const lastIndex = rows.length > 0 ? rows[rows.length - 1].index : -1;
 

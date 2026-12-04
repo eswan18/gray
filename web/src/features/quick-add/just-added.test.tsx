@@ -40,7 +40,8 @@ const field = () => screen.getByRole("textbox", { name: "Add a task" });
 const strip = () => screen.queryByRole("region", { name: "Just added" });
 
 async function add(user: ReturnType<typeof userEvent.setup>, title: string) {
-  await user.type(field(), `${title}{Enter}`);
+  // The field shows once the account is read, which may come after the home.
+  await user.type(await screen.findByRole("textbox", { name: "Add a task" }), `${title}{Enter}`);
   await waitFor(() => expect(field()).toHaveValue(""));
 }
 

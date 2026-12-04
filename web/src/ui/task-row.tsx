@@ -1,8 +1,9 @@
 import { Repeat } from "lucide-react";
-import type { CSSProperties, Ref } from "react";
+import { useLayoutEffect, type CSSProperties, type Ref } from "react";
 import { Link } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
+import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
 import { dueLabel } from "@/lib/dates";
 import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/slots/phone";
@@ -64,10 +65,17 @@ export function TaskRow({
 }: TaskRowProps) {
   const phone = layout === "phone";
   const done = Boolean(completing) || task.completed_at !== null;
+  // The keyboard's j or k moved here: the row takes focus as it shows
+  // selected, mounted already or mounted for it (selection.ts).
+  useLayoutEffect(() => {
+    if (selected && takeRowFocus(task.id)) focusRow(task.id);
+  }, [selected, task.id]);
   const title = (
     <Link
       to={"/task/" + task.id}
       dir="auto"
+      // The keyboard's selection, said where focus lands as j and k move it.
+      aria-current={selected ? "true" : undefined}
       className={cn(
         "min-w-0 truncate text-left hover:underline",
         // The link's click area covers the line; the checkbox sits above it.

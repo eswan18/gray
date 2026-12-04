@@ -1,4 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useLocation } from "react-router";
 
 import { useMe } from "@/api/hooks";
 import type { User } from "@/api/types.gen";
@@ -13,20 +15,43 @@ import type { Layout } from "@/lib/use-layout";
  * back (just-added.tsx). On a phone the field is the add button's sheet
  * (Task 17, slots/phone.tsx), which feeds the same strip, shown here.
  */
-export function QuickAddSlot({ layout }: { layout: Layout }) {
+export function QuickAddSlot({
+  layout,
+  selectedId = null,
+}: {
+  layout: Layout;
+  /** The keyboard's selection (Task 16), which may be a row of the strip. */
+  selectedId?: string | null;
+}) {
   const me = useMe();
   if (!me.data) return null;
-  return <InlineQuickAdd me={me.data} layout={layout} />;
+  return <InlineQuickAdd me={me.data} layout={layout} selectedId={selectedId} />;
 }
 
-function InlineQuickAdd({ me, layout }: { me: User; layout: Layout }) {
+function InlineQuickAdd({
+  me,
+  layout,
+  selectedId,
+}: {
+  me: User;
+  layout: Layout;
+  selectedId: string | null;
+}) {
   const { ids, onAdded } = useJustAdded();
   // The home's today, which is the account's, as the sections' rows show it.
   const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
+  // The n key, from a screen without quick add, comes here to it.
+  const location = useLocation();
+  const [focusOnArrival] = useState(
+    () => (location.state as { focusQuickAdd?: boolean } | null)?.focusQuickAdd === true,
+  );
   return (
     <>
-      {layout === "desktop" ? <QuickAdd me={me} layout={layout} onAdded={onAdded} /> : null}
-      <JustAdded ids={ids} today={today} layout={layout} />
+      {layout === "desktop" ? (
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- the person pressed n to type here
+        <QuickAdd me={me} layout={layout} onAdded={onAdded} autoFocus={focusOnArrival} />
+      ) : null}
+      <JustAdded ids={ids} today={today} layout={layout} selectedId={selectedId} />
     </>
   );
 }

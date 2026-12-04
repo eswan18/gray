@@ -111,7 +111,13 @@ export function useHomeShown<T extends number | string>(
  * The strip under quick add: "Just added", then the tasks as rows, the
  * same rows as the sections', newest last. Nothing when there are none.
  */
-export function JustAdded(props: { ids: readonly string[]; today: DateString; layout: Layout }) {
+export function JustAdded(props: {
+  ids: readonly string[];
+  today: DateString;
+  layout: Layout;
+  /** The keyboard's selection (Task 16), when it is on a row here. */
+  selectedId?: string | null;
+}) {
   return props.ids.length === 0 ? null : <Strip {...props} />;
 }
 
@@ -119,10 +125,12 @@ function Strip({
   ids,
   today,
   layout,
+  selectedId = null,
 }: {
   ids: readonly string[];
   today: DateString;
   layout: Layout;
+  selectedId?: string | null;
 }) {
   const headingId = useId();
   const completion = useRowCompletion();
@@ -138,6 +146,7 @@ function Strip({
             id={id}
             today={today}
             layout={layout}
+            selected={id === selectedId}
             completing={completion.completing.has(id)}
             advanced={completion.advanced.has(id)}
             onComplete={completion.onComplete}
@@ -155,6 +164,7 @@ function JustAddedRow({
   id: string;
   today: DateString;
   layout: Layout;
+  selected: boolean;
   completing: boolean;
   advanced: boolean;
   onComplete(task: Task): void;

@@ -52,6 +52,38 @@ function putInLists(qc: QueryClient, id: string, put: (old: Task) => Task): void
 // before the server takes it. The lists' rows are the screen's: they show
 // the task as the panel does, edits and all.
 
+/** The first copy of task id in value, as replaceIn walks it; undefined when it holds none. */
+function findIn(value: unknown, id: string): Task | undefined {
+  if (Array.isArray(value)) {
+    for (const v of value as unknown[]) {
+      const found = findIn(v, id);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  if (isTask(value)) return value.id === id ? value : undefined;
+  for (const v of Object.values(value)) {
+    const found = findIn(v, id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The task as the cache has it now: its own key when it is kept, else its
+ * copy in a cached list; undefined when the cache does not hold it.
+ */
+export function cachedTask(qc: QueryClient, id: string): Task | undefined {
+  const own = qc.getQueryData<Task>(keys.task(id));
+  if (own !== undefined) return own;
+  for (const [, data] of qc.getQueriesData({ queryKey: keys.taskLists })) {
+    const found = findIn(data, id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 /**
  * Puts task, as given, in place of its copy in every cached list of tasks
  * (the home screen's sections, every search), and nowhere else: not the

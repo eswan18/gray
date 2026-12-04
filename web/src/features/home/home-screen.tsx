@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { isApiError } from "@/api/errors";
 import { useHome } from "@/api/hooks";
-import type { DateString, Home } from "@/api/types.gen";
+import { keys } from "@/api/keys";
+import type { DateString, Home, Task } from "@/api/types.gen";
 import { Section } from "@/features/home/section";
+import { KEY_HINT } from "@/features/keyboard/shortcuts";
+import { useJustAdded } from "@/features/quick-add/just-added";
 import { messageOf } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
@@ -21,10 +25,23 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
   phone:
     "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.",
 };
-export const KEY_HINT = "j / k move · x complete · Enter open · n add · / search · ? all keys";
+/** The keys' hint at the foot, from the keyboard's one list (shortcuts.ts), as "?" lists them. */
+export { KEY_HINT };
 
-/** The ids of the rows on screen, in the order they are read: each section's, a Coming up day's only while it is open. */
-function rowIds(home: Home, openDays: ReadonlySet<DateString>): string[] {
+/**
+ * The ids of the rows on screen, in the order they are read: the "Just
+ * added" strip's (above the sections, under quick add), then each
+ * section's, a Coming up day's only while it is open.
+ */
+function rowIds(
+  home: Home,
+  openDays: ReadonlySet<DateString>,
+  justAdded: readonly string[],
+): string[] {
+  return [...justAdded, ...sectionIds(home, openDays)];
+}
+
+function sectionIds(home: Home, openDays: ReadonlySet<DateString>): string[] {
   return home.sections.flatMap((s) =>
     s.tasks
       .filter(
@@ -48,8 +65,23 @@ export function HomeScreen() {
   const home = useHome();
   const completion = useRowCompletion();
   const [openDays, setOpenDays] = useState<ReadonlySet<DateString>>(() => new Set());
-  const ids = useMemo(() => (home.data ? rowIds(home.data, openDays) : []), [home.data, openDays]);
-  const { selectedId } = useHomeSelection(ids);
+  const justAdded = useJustAdded().ids;
+  const ids = useMemo(
+    () => (home.data ? rowIds(home.data, openDays, justAdded) : []),
+    [home.data, openDays, justAdded],
+  );
+  const qc = useQueryClient();
+  // A row's task as the screen has it now: a section's from the home, the
+  // strip's from its own key.
+  const taskOf = useCallback(
+    (id: string): Task | undefined =>
+      qc
+        .getQueryData<Home>(keys.home)
+        ?.sections.flatMap((s) => s.tasks)
+        .find((t) => t.id === id) ?? qc.getQueryData<Task>(keys.task(id)),
+    [qc],
+  );
+  const { selectedId } = useHomeSelection(ids, taskOf);
   useRefreshFailure(home);
 
   const toggleDay = (date: DateString) =>
@@ -109,7 +141,7 @@ export function HomeScreen() {
       <VisuallyHidden asChild>
         <h1>Home</h1>
       </VisuallyHidden>
-      <QuickAddSlot layout={layout} />
+      <QuickAddSlot layout={layout} selectedId={selectedId} />
       {content}
       {layout === "desktop" && home.data ? (
         <p className="text-small text-muted">{KEY_HINT}</p>

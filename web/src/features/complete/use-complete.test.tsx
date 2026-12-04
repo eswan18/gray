@@ -10,7 +10,7 @@ import { keys } from "@/api/keys";
 import type { RefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { Home, Task, TaskEvent } from "@/api/types.gen";
-import { useComplete } from "@/features/complete/use-complete";
+import { complete, useComplete } from "@/features/complete/use-complete";
 import { ADVANCED_MS, UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { HomeScreen } from "@/features/home/home-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
@@ -272,6 +272,31 @@ describe("completing from a row", () => {
     answer.resolve(done(plants));
     await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
     fireEvent.click(box("Water plants"));
+    await step(1_000);
+    expect(s.count("POST", completeOf(plants))).toBe(1);
+    expect(toasts()).toHaveLength(1);
+    expect(counts.holds).toBe(1);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+});
+
+describe("asked twice for one task", () => {
+  it("completes it once: a second call while the first is on its way, or after it, sends nothing", async () => {
+    // Every caller (a row's box, the panel's, x, a swipe) may ask again for
+    // a task already being completed, with the task as it was when it
+    // asked; useComplete itself sends the one completion.
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    const { queryClient, gate, counts } = await open(s);
+    void complete(queryClient, gate, plants);
+    void complete(queryClient, gate, plants);
+    await settle(() => s.count("POST", completeOf(plants)) === 1);
+    answer.resolve(done(plants));
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    void complete(queryClient, gate, plants); // the task as it was, before the answer
+    void complete(queryClient, gate, done(plants));
     await step(1_000);
     expect(s.count("POST", completeOf(plants))).toBe(1);
     expect(toasts()).toHaveLength(1);
