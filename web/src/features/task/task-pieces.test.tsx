@@ -65,6 +65,7 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
   await user.keyboard("{Escape}");
   await settle(() => screen.queryByRole("dialog") === null);
 
+  await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
   await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "Work");
   await settle(() => screen.queryByRole("alertdialog") !== null);
   expect(small(screen.getByRole("alertdialog"))).toEqual([]);
@@ -124,6 +125,7 @@ describe("accessibility", () => {
     await settle(() => screen.queryByRole("dialog", { name: "Labels" }) === null);
 
     // The move's warning.
+    await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "Work");
     await settle(() => screen.queryByRole("alertdialog") !== null);
     expect(await violations()).toEqual([]);

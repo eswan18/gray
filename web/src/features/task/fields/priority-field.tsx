@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type { Task } from "@/api/types.gen";
 import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
@@ -13,10 +15,16 @@ const PRIORITIES = [
   { value: 3, label: "P3" },
 ] as const;
 
+/** A priority as the row and its select write it. */
+function priorityText(priority: number): string {
+  return PRIORITIES.find((p) => p.value === priority)?.label ?? `P${priority}`;
+}
+
 /**
- * The Priority row: a native select, always there (one choice is the whole
- * edit, so it needs no editor to open), labelled by the row. Choosing
- * sends { priority }.
+ * The Priority row: its value, as every field's, a button named
+ * "Priority: <value>, change" (FieldRow), which opens a native select
+ * labelled by the row, with focus in it. Choosing another priority sends
+ * { priority } and closes it; Escape, or leaving it, closes it unchanged.
  */
 export function PriorityField({
   task,
@@ -27,16 +35,30 @@ export function PriorityField({
   layout: FieldLayout;
   save: SaveTask;
 }) {
+  const [editing, setEditing] = useState(false);
   const { error, send } = useFieldSave(save, NAMES);
   return (
-    <FieldRow label="Priority" layout={layout} error={error}>
+    <FieldRow
+      label="Priority"
+      layout={layout}
+      value={priorityText(task.priority)}
+      onEdit={() => setEditing(true)}
+      editing={editing}
+      onCancel={() => setEditing(false)}
+      error={error}
+    >
       {(ids) => (
         <select
           aria-labelledby={ids.labelId}
           aria-describedby={ids.errorId}
           aria-invalid={ids.errorId ? true : undefined}
           value={String(task.priority)}
-          onChange={(e) => send({ priority: Number(e.target.value) })}
+          onChange={(e) => {
+            const priority = Number(e.target.value);
+            setEditing(false);
+            if (priority !== task.priority) send({ priority });
+          }}
+          onBlur={() => setEditing(false)}
           className={cn(controlClass, "py-0.5", layout === "phone" && "min-h-11")}
         >
           {PRIORITIES.map((p) => (

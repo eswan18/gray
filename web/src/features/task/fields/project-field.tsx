@@ -41,8 +41,10 @@ export const MOVE_NOT_FOUND = {
 };
 
 /**
- * The Project row (web design 6, "Edit"): a native select of the caller's
- * projects (GET /projects lists those the caller is a member of). Choosing
+ * The Project row (web design 6, "Edit"): its value, as every field's, a
+ * button named "Project: <name>, change" (FieldRow), which opens a native
+ * select of the caller's projects (GET /projects lists those the caller is
+ * a member of), with focus in it; Escape or leaving it closes it. Choosing
  * another moves the task, POST /tasks/{ref}/move, sent once and in its turn
  * with the task's other edits. The server takes every label off a task it
  * moves (ops.MoveTask), so for a task with labels the panel first asks,
@@ -55,7 +57,8 @@ export const MOVE_NOT_FOUND = {
 export function ProjectField({ task, layout }: TaskPieceProps) {
   const qc = useQueryClient();
   const projects = useProjects();
-  const selectRef = useRef<HTMLSelectElement>(null);
+  const valueRef = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
   // The project asked about stays named while the dialog closes.
   const [target, setTarget] = useState<Project | null>(null);
   const [asking, setAsking] = useState(false);
@@ -114,49 +117,65 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
   };
 
   return (
-    <FieldRow label="Project" layout={layout}>
-      {(ids) => (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <select
-            ref={selectRef}
-            aria-labelledby={ids.labelId}
-            value={task.project_id}
-            onChange={(e) => choose(e.target.value)}
-            className={cn(controlClass, "max-w-full py-0.5", phone && "min-h-11")}
-          >
-            {!listed && <option value={task.project_id}>{task.project_name}</option>}
-            {options.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          {/* Always there, so that what it comes to say is announced. */}
-          <span role="status" className="text-small text-muted">
-            {moving !== null ? `Moving to ${moving}…` : ""}
-          </span>
-          {projects.isError && (
-            <span className="flex items-center gap-2 text-small text-muted">
-              {messageOf(projects.error)}
-              <Button variant="ghost" size={layout} onClick={() => void projects.refetch()}>
-                Try again
-              </Button>
-            </span>
-          )}
-          <ConfirmDialog
-            open={asking}
-            onOpenChange={setAsking}
-            title={`Move to ${target?.name ?? ""}?`}
-            description={labelsWillGo(task.labels)}
-            confirmLabel="Move"
-            onConfirm={() => {
-              if (target) go(target);
-            }}
-            layout={layout}
-            returnFocus={selectRef}
-          />
-        </div>
-      )}
-    </FieldRow>
+    <>
+      <FieldRow
+        label="Project"
+        layout={layout}
+        value={moving !== null ? `Moving to ${moving}…` : task.project_name}
+        onEdit={() => setEditing(true)}
+        editing={editing}
+        onCancel={() => setEditing(false)}
+        valueRef={valueRef}
+      >
+        {(ids) => (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <select
+              aria-labelledby={ids.labelId}
+              value={task.project_id}
+              onChange={(e) => {
+                setEditing(false);
+                choose(e.target.value);
+              }}
+              onBlur={(e) => {
+                // Leaving the editor closes it; moving to its Try again does not.
+                if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) setEditing(false);
+              }}
+              className={cn(controlClass, "max-w-full py-0.5", phone && "min-h-11")}
+            >
+              {!listed && <option value={task.project_id}>{task.project_name}</option>}
+              {options.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            {projects.isError && (
+              <span className="flex items-center gap-2 text-small text-muted">
+                {messageOf(projects.error)}
+                <Button variant="ghost" size={layout} onClick={() => void projects.refetch()}>
+                  Try again
+                </Button>
+              </span>
+            )}
+          </div>
+        )}
+      </FieldRow>
+      {/* Always there, so that what it comes to say is announced. */}
+      <span role="status" className="sr-only">
+        {moving !== null ? `Moving to ${moving}…` : ""}
+      </span>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={`Move to ${target?.name ?? ""}?`}
+        description={labelsWillGo(task.labels)}
+        confirmLabel="Move"
+        onConfirm={() => {
+          if (target) go(target);
+        }}
+        layout={layout}
+        returnFocus={valueRef}
+      />
+    </>
   );
 }

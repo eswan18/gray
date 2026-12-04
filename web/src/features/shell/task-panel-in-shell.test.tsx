@@ -237,6 +237,7 @@ describe("a move answered 404, in the shell", () => {
     const user = userEvent.setup();
     renderApp(`/task/${rent.id}`);
     await waitFor(() => expect(panelLoaded()).toBe(true));
+    await user.click(within(panel()).getByRole("button", { name: /^Project: .*, change$/ }));
     const select = within(panel()).getByRole<HTMLSelectElement>("combobox", { name: "Project" });
     await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
     s.tasks.delete(rent.id); // deleted elsewhere

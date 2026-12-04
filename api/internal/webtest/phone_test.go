@@ -1,8 +1,11 @@
 package webtest
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/chromedp/chromedp"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,8 +24,6 @@ const minTarget = 44.0
 // layout names measures at least 44 × 44 px; and the home and the task
 // screen pass axe in both themes.
 func TestPhone(t *testing.T) {
-	waitsFor(t, "Task 8: the home screen", "Task 9: quick add", "Task 11: the task screen",
-		"Task 13: its Skip and Delete", "Task 17: the phone")
 	h := New(t)
 	u := h.SignIn("phoner")
 	today := h.Me(u).Today
@@ -55,6 +56,15 @@ func TestPhone(t *testing.T) {
 	assert.Zero(t, h.Count(Section("Ready")), "the task is shown alone, not over the home")
 	h.Click(Button("Back"))
 	h.WaitURL("/")
+
+	// A short swipe, at a finger's pace, completes nothing: the row slides
+	// back (its band goes), and then nothing has been sent.
+	h.Swipe(row, 60)
+	h.waitUntil("the row to slide back", func(ctx context.Context) (bool, error) {
+		return chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector("[data-swipe-band]") === null`))
+	})
+	assert.Equal(t, "false", h.State(Checkbox("Complete “Call the bank”"))["checked"])
+	assert.Nil(t, h.Task(u, id).CompletedAt, "a short swipe completed it")
 
 	h.Swipe(row, 200)
 	h.WaitText("Completed “Call the bank”")

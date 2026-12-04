@@ -54,6 +54,13 @@ const form = (label: string) => screen.getByRole("form", { name: label });
 /** Whether the row's value button reads "<label>: <text>, change": what the screen shows now. */
 const shows = (label: string, text: string) =>
   screen.queryByRole("button", { name: `${label}: ${text}, change` }) !== null;
+/** Opens the Priority row's select from its value, unless it is open, and chooses label. */
+async function choosePriority(user: ReturnType<typeof screenUser>, label: string) {
+  if (screen.queryByRole("combobox", { name: "Priority" }) === null) {
+    await user.click(valueOf("Priority"));
+  }
+  await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), label);
+}
 const press = (label: string, button: string) =>
   label === "Description"
     ? screen.getByRole("button", { name: button })
@@ -101,7 +108,7 @@ describe("the title", () => {
     const { srv, user } = await openTask(makeTask({ title: "Pay rent" }));
     await user.click(titleButton());
     await user.type(titleInput(), "!");
-    await user.click(screen.getByRole("combobox", { name: "Priority" }));
+    await user.click(valueOf("Priority"));
     await settle(() => srv.patches.length === 1);
     expect(srv.bodies()).toEqual(['{"title":"Pay rent!"}']);
     // Focus went where it was put, not back to the title.
@@ -281,7 +288,7 @@ describe("the description", () => {
 
     await user.click(screen.getByRole("button", { name: "Edit description" }));
     await user.type(screen.getByRole("textbox", { name: "Description" }), " rent");
-    await user.click(screen.getByRole("combobox", { name: "Priority" }));
+    await user.click(valueOf("Priority"));
     await settle(() => srv.patches.length === 1);
     expect(srv.bodies()).toEqual(['{"description":"Monthly rent"}']);
   });
@@ -368,7 +375,7 @@ describe("drafts", () => {
     expect(stored(`description:${t.id}`)).toBeNull();
     await editDescription();
     await typed(descriptionBox, " c");
-    await user.click(screen.getByRole("combobox", { name: "Priority" }));
+    await user.click(valueOf("Priority"));
     expect(stored(`description:${t.id}`)).toBeNull();
 
     await settle(() => srv.patches.length === 3);
@@ -606,16 +613,28 @@ describe("when it is ready", () => {
 });
 
 describe("the priority", () => {
+  it("shows its value as a button that opens a select, focused, and closes it unchanged on Escape", async () => {
+    const { srv, user } = await openTask(makeTask({ priority: 4 }));
+    expect(shows("Priority", "None")).toBe(true);
+    expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+    await user.click(valueOf("Priority"));
+    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveFocus();
+    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveDisplayValue("None");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+    expect(valueOf("Priority")).toHaveFocus();
+    expect(srv.patches).toEqual([]);
+  });
+
   it("sends P2 as 2 and None as 4, showing each at once", async () => {
     const { srv, user } = await openTask(makeTask({ priority: 4 }));
-    const select = screen.getByRole("combobox", { name: "Priority" });
-    expect(select).toHaveDisplayValue("None");
     srv.pause();
-    await user.selectOptions(select, "P2");
-    await settle(() => srv.patches.length === 1 && (select as HTMLSelectElement).value === "2");
-    expect(select).toHaveDisplayValue("P2");
+    await choosePriority(user, "P2");
+    await settle(() => srv.patches.length === 1 && shows("Priority", "P2"));
+    // Chosen, the select closes and focus is back on the value.
+    expect(valueOf("Priority")).toHaveFocus();
     srv.resume();
-    await user.selectOptions(select, "None");
+    await choosePriority(user, "None");
     await settle(() => srv.patches.length === 2);
     expect(srv.bodies()).toEqual(['{"priority":2}', '{"priority":4}']);
   });
@@ -627,13 +646,11 @@ describe("the priority", () => {
         fields: { priority: ["priority must be 1, 2, 3 or 4"] },
       }),
     );
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+    await choosePriority(user, "P1");
     await settle(() => screen.queryByRole("alert") !== null);
     expect(screen.getByRole("alert")).toHaveTextContent("priority must be 1, 2, 3 or 4");
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveDisplayValue("None");
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveAccessibleDescription(
-      "priority must be 1, 2, 3 or 4",
-    );
+    await settle(() => shows("Priority", "None"));
+    expect(valueOf("Priority")).toHaveAccessibleDescription("priority must be 1, 2, 3 or 4");
   });
 });
 
@@ -645,13 +662,11 @@ describe("a refusal with no message for the field", () => {
   ])("goes to the app's report, not beside the field (%s)", async (_name, reply) => {
     const { srv, user, host } = await openTask(makeTask({ priority: 4 }));
     srv.refuseNext(reply);
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P3");
+    await choosePriority(user, "P3");
     await settle(() => host.report.mock.calls.length === 1);
     expect(host.report.mock.calls[0][1]).toBe("saved");
     expect(screen.queryByRole("alert")).toBeNull();
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Priority" });
-    await settle(() => select.value === "4");
-    expect(select).toHaveDisplayValue("None");
+    await settle(() => shows("Priority", "None"));
   });
 });
 
@@ -661,20 +676,16 @@ describe("two edits in a row", () => {
     srv.pause();
     await user.click(titleButton());
     await user.type(titleInput(), " now{Enter}");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+    await choosePriority(user, "P1");
     await settle(
-      () =>
-        srv.patches.length === 1 &&
-        shows("Title", "Pay rent now") &&
-        screen.getByRole<HTMLSelectElement>("combobox", { name: "Priority" }).value === "1",
+      () => srv.patches.length === 1 && shows("Title", "Pay rent now") && shows("Priority", "P1"),
     );
     expect(titleButton()).toHaveAccessibleName("Title: Pay rent now, change");
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveDisplayValue("P1");
 
     srv.resume();
     await settle(() => srv.patches.length === 2 && srv.reads.length === 2);
     expect(srv.bodies()).toEqual(['{"title":"Pay rent now"}', '{"priority":1}']);
     expect(titleButton()).toHaveAccessibleName("Title: Pay rent now, change");
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveDisplayValue("P1");
+    expect(shows("Priority", "P1")).toBe(true);
   });
 });

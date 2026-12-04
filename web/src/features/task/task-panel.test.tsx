@@ -124,7 +124,9 @@ describe("on desktop", () => {
     expect(where()).toBe(`/task/${RENT.id}`);
     const panel = screen.getByRole("complementary", { name: "Pay rent" });
     expect(screen.getByRole("main")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
+    // Named by the title alone (the end-to-end suite finds it so), not by
+    // the change button inside it.
+    expect(screen.getByRole("heading", { level: 2, name: "Pay rent" })).toHaveFocus();
     expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("Pay rent");
   });
 
@@ -186,6 +188,7 @@ describe("on desktop", () => {
     await openFromRow(user, RENT);
     await settle(() => homes.length === 1);
     srv.task = null;
+    await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
     await settle(() => where() === "/");
     expect(host.notify).toHaveBeenCalledExactlyOnceWith(GONE_MESSAGE);
@@ -205,6 +208,7 @@ describe("on desktop", () => {
       const { user, srv } = await renderShell({ rows });
       await openFromRow(user, RENT);
       srv.task = null;
+      await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
       await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
       await settle(() => where() === "/");
       await settle(() => document.activeElement === target());
@@ -294,7 +298,7 @@ describe("on desktop", () => {
       "Edit description",
       "Due: Thu 10 Dec, change",
       "Ready: None, change",
-      "NoneP1P2P3", // the priority's select, by its options
+      "Priority: None, change",
       "Repeats: Doesn't repeat, change",
     ]);
   });
@@ -400,10 +404,9 @@ describe("the host's pieces", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     const user = screenUser();
     srv.refuseNext(gray(409, "CONFLICT", "Changed meanwhile"));
+    await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P2");
-    await settle(
-      () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Priority" }).value === "4",
-    );
+    await settle(() => screen.queryByRole("button", { name: "Priority: None, change" }) !== null);
   });
 
   it("shows a completed task's checkbox checked, and does not complete it again", async () => {

@@ -31,6 +31,8 @@ export type FieldRowProps = {
   error?: string;
   /** The editor while editing, or the row's control; given the ids its controls use. */
   children?(ids: FieldIds): ReactNode;
+  /** The value's button, for a caller that gives focus back to it (a dialog the editor opened). */
+  valueRef?: RefObject<HTMLButtonElement | null>;
 };
 
 /** The selector of what an editor's first control may be. */
@@ -96,10 +98,12 @@ export function FieldRow({
   onCancel,
   error,
   children,
+  valueRef: givenValueRef,
 }: FieldRowProps) {
   const id = useId();
   const ids: FieldIds = { labelId: `${id}-label`, errorId: error ? `${id}-error` : undefined };
-  const valueRef = useRef<HTMLButtonElement>(null);
+  const ownValueRef = useRef<HTMLButtonElement>(null);
+  const valueRef = givenValueRef ?? ownValueRef;
   const editorRef = useRef<HTMLDivElement>(null);
   useEditorFocus(onEdit !== undefined && editing, valueRef, editorRef);
 

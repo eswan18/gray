@@ -79,6 +79,10 @@ export function TitleField({ task, layout, save, titleId, headingRef }: TitleFie
       <Heading
         ref={headingRef}
         tabIndex={-1}
+        // Named by the title alone, not by the change button inside it
+        // ("Title: …, change"): focus lands here as the panel opens, and a
+        // screen reader then says the task's title.
+        aria-labelledby={titleId}
         className={cn(size, "text-fg [overflow-wrap:anywhere]", editing && "sr-only")}
       >
         {editing ? (

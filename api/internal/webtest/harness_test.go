@@ -182,6 +182,18 @@ func (h *Harness) MaxAPIInFlight() int {
 	return h.w.apiMax
 }
 
+// WaitAPIIdle waits until the server is answering no request under /api/:
+// before a test opens another page, whose client starts with its own cap,
+// so that the page left behind is not still being answered beside it.
+func (h *Harness) WaitAPIIdle() {
+	h.T.Helper()
+	h.waitUntil("the server to be answering no API request", func(context.Context) (bool, error) {
+		h.w.mu.Lock()
+		defer h.w.mu.Unlock()
+		return h.w.apiOpen == 0, nil
+	})
+}
+
 // record notes r, and returns what notes that it has been answered.
 func (w *world) record(r *http.Request) func() {
 	w.mu.Lock()

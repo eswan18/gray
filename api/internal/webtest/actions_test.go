@@ -35,7 +35,10 @@ type El struct {
 	re     *regexp.Regexp
 	within *El // only inside this element
 	has    *El // only an element holding this one
-	desc   string
+	// innermost: of the elements that match, only those holding no other
+	// that matches.
+	innermost bool
+	desc      string
 }
 
 func (e El) String() string { return e.desc }
@@ -88,10 +91,11 @@ func Field(label string) El {
 }
 
 // Row is the row of the task titled title: the list item that holds the
-// link to it.
+// link to it, and no list item that does (Coming up's days are list items
+// holding their rows).
 func Row(title string) El {
 	link := Link(title)
-	return El{roles: []string{"listitem"}, has: &link, desc: fmt.Sprintf("the row of %q", title)}
+	return El{roles: []string{"listitem"}, has: &link, innermost: true, desc: fmt.Sprintf("the row of %q", title)}
 }
 
 // Within narrows e to the inside of container, which must be one element.
@@ -173,6 +177,39 @@ func (tab *Tab) query(ctx context.Context, e El) ([]found, error) {
 		}
 		out = append(out, f)
 	}
+	if e.innermost && len(out) > 1 {
+		return tab.innermost(ctx, out)
+	}
+	return out, nil
+}
+
+// innermost is those of all that hold none of the others.
+func (tab *Tab) innermost(ctx context.Context, all []found) ([]found, error) {
+	var out []found
+	for i, outer := range all {
+		holds := false
+		for j, inner := range all {
+			if i == j {
+				continue
+			}
+			obj, err := tab.object(ctx, inner.backend)
+			if err != nil {
+				return nil, err
+			}
+			var under bool
+			var what string
+			if err := tab.callOnObject(ctx, outer.backend, obj, &under, &what); err != nil {
+				return nil, err
+			}
+			if under {
+				holds = true
+				break
+			}
+		}
+		if !holds {
+			out = append(out, outer)
+		}
+	}
 	return out, nil
 }
 
@@ -223,7 +260,9 @@ func (tab *Tab) waitUntil(what string, cond func(ctx context.Context) (bool, err
 		if ok && err == nil {
 			return
 		}
-		if err != nil {
+		// The step's own deadline, reached mid-check, says nothing of why
+		// the condition did not hold: the error before it does.
+		if err != nil && ctx.Err() == nil {
 			last = err
 		}
 		select {
@@ -282,16 +321,21 @@ func (tab *Tab) callOn(ctx context.Context, backend cdp.BackendNodeID, fn string
 	if err != nil {
 		return err
 	}
-	var callArgs []*cdpruntime.CallArgument
-	for _, a := range args {
-		v, err := json.Marshal(a)
-		if err != nil {
-			return err
-		}
-		callArgs = append(callArgs, &cdpruntime.CallArgument{Value: v})
+	// Every argument goes in one array, spread into fn: an argument alone
+	// that encodes as an empty JSON value ("", 0, false) is left out of the
+	// protocol's message (its Value is omitempty), and fn would see
+	// undefined.
+	if args == nil {
+		args = []any{}
+	}
+	all, err := json.Marshal(args)
+	if err != nil {
+		return err
 	}
 	res, err := chromedp.Call(ctx, cdpruntime.CallFunctionOn, cdpruntime.CallFunctionOnParams{
-		FunctionDeclaration: fn, ObjectID: id, Arguments: callArgs, ReturnByValue: new(true), AwaitPromise: new(true),
+		FunctionDeclaration: "function (args) { return (" + fn + ").apply(this, args); }",
+		ObjectID:            id, Arguments: []*cdpruntime.CallArgument{{Value: all}},
+		ReturnByValue: new(true), AwaitPromise: new(true),
 	})
 	if err != nil {
 		return err
@@ -327,24 +371,8 @@ func (tab *Tab) Click(e El) {
 		if !ok {
 			return false, nil
 		}
-		// The browser's own shadow trees (a date input's fields) are left
-		// out: the hit is then the input itself, as a page's script sees it.
-		hit, err := chromedp.Call(ctx, dom.GetNodeForLocation, dom.GetNodeForLocationParams{
-			X: int64(math.Round(c[0])), Y: int64(math.Round(c[1]))})
-		if err != nil {
+		if err := tab.uncovered(ctx, f.backend, e, c); err != nil {
 			return false, err
-		}
-		hitObj, err := tab.object(ctx, hit.BackendNodeID)
-		if err != nil {
-			return false, err
-		}
-		var under bool
-		var what string
-		if err := tab.callOnObject(ctx, f.backend, hitObj, &under, &what); err != nil {
-			return false, err
-		}
-		if !under {
-			return false, fmt.Errorf("%s is covered by %s", e.desc, what)
 		}
 		at = c
 		return true, nil
@@ -354,6 +382,29 @@ func (tab *Tab) Click(e El) {
 	} else {
 		tab.do("click "+e.desc, chromedp.MouseClickXY(at[0], at[1]))
 	}
+}
+
+// uncovered fails when the point at, in the viewport, is not on the element
+// backend or inside it, saying what covers it. The hit is the page's own
+// (document.elementFromPoint): the element that a ::before or ::after
+// belongs to (a row's link stretched over its line), and the input itself
+// for the browser's own shadow trees (a date input's fields).
+func (tab *Tab) uncovered(ctx context.Context, backend cdp.BackendNodeID, e El, at [2]float64) error {
+	var hit struct {
+		Inside bool
+		What   string
+	}
+	if err := tab.callOn(ctx, backend, `function (x, y) {
+		const hit = document.elementFromPoint(x, y);
+		return { Inside: hit !== null && (this === hit || this.contains(hit)),
+			What: hit ? hit.outerHTML.slice(0, 120) : "nothing" };
+	}`, &hit, at[0], at[1]); err != nil {
+		return err
+	}
+	if !hit.Inside {
+		return fmt.Errorf("%s is covered by %s", e.desc, hit.What)
+	}
+	return nil
 }
 
 // callOnObject reports whether hit, an object, is the element backend or
@@ -643,11 +694,11 @@ func (tab *Tab) Press(key string, modifiers ...chromedp.Modifier) {
 	if !ok {
 		k = key
 	}
-	var opts []chromedp.KeyOption
-	if len(modifiers) > 0 {
-		opts = append(opts, chromedp.KeyModifiers(modifiers...))
+	var mods kb.Modifier
+	for _, m := range modifiers {
+		mods |= m
 	}
-	tab.do("press "+key, chromedp.KeyEvent(k, opts...))
+	tab.do("press "+key, keys(k, mods)...)
 }
 
 // Type focuses the field e and types text into it, key by key, as a person
@@ -655,7 +706,51 @@ func (tab *Tab) Press(key string, modifiers ...chromedp.Modifier) {
 func (tab *Tab) Type(e El, text string) {
 	tab.t.Helper()
 	tab.Focus(e)
-	tab.do(fmt.Sprintf("type %q into %s", text, e.desc), chromedp.KeyEvent(strings.ReplaceAll(text, "\n", kb.Enter)))
+	tab.do(fmt.Sprintf("type %q into %s", text, e.desc), keys(strings.ReplaceAll(text, "\n", kb.Enter), 0)...)
+}
+
+// keys are the events a keyboard sends for each key of text, with
+// modifiers held: a key down carrying the text it types, then a key up.
+// The text rides on the key down, as a real key's does, so a page that
+// prevents the key down's default (a shortcut, a field's own Enter) stops
+// the typing too; chromedp's KeyEvent sends the text as a separate event,
+// which the browser types whatever the key down's handler did.
+func keys(text string, modifiers kb.Modifier) []chromedp.Action[chromedp.Void] {
+	var out []chromedp.Action[chromedp.Void]
+	for _, r := range text {
+		for _, ev := range kb.Encode(r) {
+			switch ev.Type {
+			case kb.KeyChar:
+				continue // its text goes on the key down below
+			case kb.KeyDown:
+				if t := charText(r); t != "" {
+					ev.Text, ev.UnmodifiedText = t, t
+				} else {
+					ev.Type = kb.KeyRawDown
+				}
+			}
+			ev.Modifiers |= int64(modifiers)
+			if modifiers&(kb.ModifierCtrl|kb.ModifierAlt|kb.ModifierMeta) != 0 {
+				ev.Text, ev.UnmodifiedText = "", "" // a shortcut of the browser's types nothing
+				if ev.Type == kb.KeyDown {
+					ev.Type = kb.KeyRawDown
+				}
+			}
+			out = append(out, call(input.DispatchKeyEvent, *ev))
+		}
+	}
+	return out
+}
+
+// charText is the text the key r types, "" for a key that types none.
+func charText(r rune) string {
+	if k, ok := kb.Keys[r]; ok {
+		if k.Print {
+			return k.Text
+		}
+		return ""
+	}
+	return string(r)
 }
 
 // SetInputValue sets the field e's value as a person's edit would end, by
@@ -700,13 +795,34 @@ func (tab *Tab) Choose(e El, label string) {
 	tab.SetInputValue(e, value)
 }
 
-// Swipe drags a finger across e by dx CSS pixels (right when positive): a
-// touch starting at two fifths of its width, ten moves, and a lift. The
-// page sees pointer events of type touch, as on a phone.
+// Swipe drags a finger across e by dx CSS pixels (right when positive), at
+// a finger's pace: a touch at two fifths of its width, moves of at most
+// 4 px each a frame (16 ms) apart, and a lift. The page sees pointer events
+// of type touch, as on a phone. A drag sent all at once would read as a
+// flick, which completes however short it is. It waits, as Click does,
+// until e is uncovered where the finger lands (not under a toast).
 func (tab *Tab) Swipe(e El, dx float64) {
 	tab.t.Helper()
-	b := tab.Box(e)
-	x, y := b.X+b.Width*0.4, b.Y+b.Height/2
+	var at [2]float64
+	tab.waitUntil(e.desc+" to be uncovered where a swipe starts", func(ctx context.Context) (bool, error) {
+		f, err := tab.only(ctx, e)
+		if err != nil || f == nil {
+			return false, err
+		}
+		if _, err := chromedp.Call(ctx, dom.ScrollIntoViewIfNeeded, dom.ScrollIntoViewIfNeededParams{BackendNodeID: f.backend}); err != nil {
+			return false, err
+		}
+		var b Box
+		if err := tab.callOn(ctx, f.backend, `function () {
+			const r = this.getBoundingClientRect();
+			return { X: r.x, Y: r.y, Width: r.width, Height: r.height };
+		}`, &b); err != nil {
+			return false, err
+		}
+		at = [2]float64{b.X + b.Width*0.4, b.Y + b.Height/2}
+		return true, tab.uncovered(ctx, f.backend, e, at)
+	})
+	x, y := at[0], at[1]
 	touch := func(typ input.DispatchTouchEventType, x float64) chromedp.Action[chromedp.Void] {
 		points := []*input.TouchPoint{{X: x, Y: y, ID: new(1.0)}}
 		if typ == input.DispatchTouchEventTypeTouchEnd {
@@ -715,12 +831,21 @@ func (tab *Tab) Swipe(e El, dx float64) {
 		return call(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: typ, TouchPoints: points})
 	}
 	steps := []chromedp.Action[chromedp.Void]{touch(input.DispatchTouchEventTypeTouchStart, x)}
-	for i := 1; i <= 10; i++ {
-		steps = append(steps, touch(input.DispatchTouchEventTypeTouchMove, x+dx*float64(i)/10))
+	n := int(math.Ceil(math.Abs(dx) / swipeStepPx))
+	for i := 1; i <= n; i++ {
+		// The pace of a finger, not a wait for anything: the page reads a
+		// gesture's speed from its events' times.
+		steps = append(steps, chromedp.Sleep(swipeStepGap), touch(input.DispatchTouchEventTypeTouchMove, x+dx*float64(i)/float64(n)))
 	}
-	steps = append(steps, touch(input.DispatchTouchEventTypeTouchEnd, x+dx))
+	steps = append(steps, chromedp.Sleep(swipeStepGap), touch(input.DispatchTouchEventTypeTouchEnd, x+dx))
 	tab.do(fmt.Sprintf("swipe %s by %.0f px", e.desc, dx), steps...)
 }
+
+// A swipe's moves: at most this far, this long apart (one frame).
+const (
+	swipeStepPx  = 4.0
+	swipeStepGap = 16 * time.Millisecond
+)
 
 // Phone makes the tab a 390 × 844 touch phone (the design's phone layout is
 // below 768 px), from now on: a click is then a tap.

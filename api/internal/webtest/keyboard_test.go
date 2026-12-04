@@ -17,7 +17,6 @@ import (
 // to the row; x completes it; ? opens the list of shortcuts, and Escape
 // closes it.
 func TestKeyboardOnly(t *testing.T) {
-	waitsFor(t, "Task 8: the home screen", "Task 9: quick add", "Task 11: the task panel", "Task 16: the keyboard")
 	h := New(t)
 	u := h.SignIn("typist")
 	h.CreateTask(u, wire.TaskCreate{Title: "Alpha"})
@@ -37,8 +36,16 @@ func TestKeyboardOnly(t *testing.T) {
 		h.Press("Tab")
 		focused := h.Focused()
 		reached = append(reached, focused)
+		// The ring is the focused element's, or, for a field drawn inside a
+		// frame (the header's search: its label, as the design draws it),
+		// the frame's, which :focus-within rings.
 		var outline string
-		h.Eval(`getComputedStyle(document.activeElement).outlineStyle`, &outline)
+		h.Eval(`(() => {
+			const el = document.activeElement;
+			const own = getComputedStyle(el).outlineStyle;
+			const frame = el.matches("input, textarea, select") ? el.closest("label") : null;
+			return own !== "none" || !frame ? own : getComputedStyle(frame).outlineStyle;
+		})()`, &outline)
 		assert.NotEqual(t, "none", outline, "%s has focus but no outline", focused)
 		if h.HasFocus(want[next]) {
 			next++

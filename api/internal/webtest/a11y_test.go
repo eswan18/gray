@@ -14,8 +14,6 @@ import (
 // panel; the delete dialog; the search with results; a clause's error; the
 // account menu; the time zone dialog; and the list of shortcuts.
 func TestEveryScreenIsAccessible(t *testing.T) {
-	waitsFor(t, "Task 8: the home screen", "Task 11: the task panel", "Task 13: the delete dialog",
-		"Task 14: search", "Task 15: sign-in and the account menu", "Task 16: the shortcuts dialog")
 	h := New(t)
 	h.Go("/")
 	h.WaitVisible(Button("Sign in"))

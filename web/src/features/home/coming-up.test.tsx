@@ -61,10 +61,11 @@ describe("Coming up", () => {
   it("shows each day collapsed, with the count from days, and no rows", () => {
     show(threeDays());
     const buttons = screen.getAllByRole("button");
+    // The words shown, apart, so the name holds them (WCAG 2.5.3).
     expect(buttons.map((b) => b.textContent)).toEqual([
-      "Fri 4 Dec2 tasks",
-      "Sat 5 Dec1 task",
-      "Tue 8 Dec3 tasks",
+      "Fri 4 Dec 2 tasks",
+      "Sat 5 Dec 1 task",
+      "Tue 8 Dec 3 tasks",
     ]);
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Fri 4 Dec, 2 tasks",

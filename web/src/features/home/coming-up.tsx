@@ -45,7 +45,10 @@ export function ComingUp({
               <button
                 type="button"
                 // Its words, with a pause between them for a screen reader:
-                // "Fri 4 Dec, 2 tasks". It starts with the day as written.
+                // "Fri 4 Dec, 2 tasks". It starts with the day as written,
+                // and holds the words it shows (WCAG 2.5.3, axe's
+                // label-content-name-mismatch), which the space between the
+                // two below keeps apart: "Fri 4 Dec 2 tasks", not "Dec2".
                 aria-label={`${formatDay(day.date)}, ${tasksText(day.count)}`}
                 aria-expanded={open}
                 aria-controls={listId}
@@ -64,7 +67,7 @@ export function ComingUp({
                     open && "rotate-90",
                   )}
                 />
-                <span>{formatDay(day.date)}</span>
+                <span>{formatDay(day.date)}</span>{" "}
                 <span className="text-meta text-muted">{tasksText(day.count)}</span>
               </button>
             </h3>

@@ -20,13 +20,11 @@ import (
 
 // The screen flows of the plan's Task 18 (docs/superpowers/plans/
 // 2026-12-03-web.md), written out as far as the plan and the design fix
-// them, each skipped until the screens it drives have merged. They find
-// every element by role and accessible name: the names the design and the
-// plan give (the quick add's "Add a task", a row's `Complete “<title>”`),
-// and, where those leave a name open, the ones this suite proposes in its
-// report, marked "proposed" below, which the screens are asked to use.
-// When the screens arrive, deleting a flow's waitsFor line is the only
-// change it should need.
+// them, against the screens as built. They find every element by role and
+// accessible name: the names the design and the plan give (the quick
+// add's "Add a task", a row's `Complete “<title>”`), and, where those leave
+// a name open, the ones this suite proposed, marked "proposed" below,
+// which the screens use.
 
 // The four sections' rules as the home shows them (web design 5; Task 2's
 // store.HomeSections).
@@ -124,7 +122,6 @@ func (h *Harness) comments(u *User, id uuid.UUID) []string {
 // Ready, its title a link to its full id; the rules are shown under each
 // heading.
 func TestSignInAddAndSee(t *testing.T) {
-	waitsFor(t, "Task 8: the home screen", "Task 9: quick add", "Task 15: the sign-in screen")
 	h := New(t)
 	h.Go("/")
 	h.WaitText("Sign in to see your tasks.")
@@ -161,7 +158,6 @@ func TestSignInAddAndSee(t *testing.T) {
 // window closes and the task is completed; a daily task ticked moves to its
 // next date and stays.
 func TestCompleteAndUndo(t *testing.T) {
-	waitsFor(t, "Task 8: the home screen", "Task 10: completion with undo")
 	h := New(t)
 	u := h.SignIn("completer")
 	today := h.Me(u).Today
@@ -206,7 +202,6 @@ func TestCompleteAndUndo(t *testing.T) {
 // monthly repeat on the 31st (which warns), and a move to Work, which says
 // first that the label goes.
 func TestEditEveryField(t *testing.T) {
-	waitsFor(t, "Task 11: the task panel", "Task 12: the repeat editor", "Task 13: labels and moves")
 	h := New(t)
 	u := h.SignIn("editor")
 	me := h.Me(u)
@@ -219,8 +214,15 @@ func TestEditEveryField(t *testing.T) {
 	h.WaitVisible(Panel("Fix the gate"))
 	h.WaitFocus(Heading("Fix the gate"))
 
-	kept := func(title string) wire.Task {
+	// kept waits until the server holds the edit (the screen shows it
+	// before the server answers, and a reload would cancel a request still
+	// on its way), then reloads the page, sees the panel again, and returns
+	// the task as the server has it.
+	kept := func(title string, holds func(wire.Task) bool) wire.Task {
 		t.Helper()
+		h.waitUntil("the server to hold the edit", func(context.Context) (bool, error) {
+			return holds(h.Task(u, task.ID)), nil
+		})
 		h.Reload()
 		h.WaitVisible(Panel(title))
 		return h.Task(u, task.ID)
@@ -232,7 +234,7 @@ func TestEditEveryField(t *testing.T) {
 	h.SetInputValue(Field("Title"), "Fix the side gate")
 	h.Press("Enter")
 	h.WaitVisible(Panel("Fix the side gate"))
-	assert.Equal(t, "Fix the side gate", kept("Fix the side gate").Title)
+	assert.Equal(t, "Fix the side gate", kept("Fix the side gate", func(x wire.Task) bool { return x.Title == "Fix the side gate" }).Title)
 	panel := Panel("Fix the side gate")
 
 	// The description, with a link that opens in a new tab.
@@ -243,7 +245,7 @@ func TestEditEveryField(t *testing.T) {
 	h.WaitVisible(link)
 	assert.Equal(t, "_blank", h.Attr(link, "target"))
 	assert.Equal(t, "noopener noreferrer nofollow", h.Attr(link, "rel"))
-	got := kept("Fix the side gate")
+	got := kept("Fix the side gate", func(x wire.Task) bool { return x.Description != nil })
 	require.NotNil(t, got.Description)
 	assert.Equal(t, "See https://example.com/gate for the part.", *got.Description)
 	h.WaitVisible(link)
@@ -256,7 +258,7 @@ func TestEditEveryField(t *testing.T) {
 	h.SetInputValue(Field("Due time"), "14:30")
 	h.Press("Enter")
 	h.WaitVisible(RoleMatching("button", `^Due: .*\b31\b.*, change$`))
-	got = kept("Fix the side gate")
+	got = kept("Fix the side gate", func(x wire.Task) bool { return x.DueDate != nil && x.DueTime != nil })
 	require.NotNil(t, got.DueDate)
 	require.NotNil(t, got.DueTime)
 	assert.Equal(t, due, *got.DueDate)
@@ -267,7 +269,7 @@ func TestEditEveryField(t *testing.T) {
 	h.Click(ValueButton("Ready"))
 	h.SetInputValue(Field("Ready date"), ready.String())
 	h.Press("Enter")
-	got = kept("Fix the side gate")
+	got = kept("Fix the side gate", func(x wire.Task) bool { return x.ReadyDate != nil })
 	require.NotNil(t, got.ReadyDate)
 	assert.Equal(t, ready, *got.ReadyDate)
 
@@ -275,23 +277,25 @@ func TestEditEveryField(t *testing.T) {
 	h.Click(ValueButton("Priority"))
 	h.Choose(Field("Priority"), "P2")
 	h.WaitVisible(RoleMatching("button", `^Priority: P2, change$`))
-	assert.Equal(t, 2, kept("Fix the side gate").Priority)
+	assert.Equal(t, 2, kept("Fix the side gate", func(x wire.Task) bool { return x.Priority == 2 }).Priority)
 
 	// A label, from the project's own.
 	h.Click(Button("Change labels"))
 	h.Click(Checkbox("health"))
 	h.Press("Escape")
-	assert.Equal(t, []string{"health"}, kept("Fix the side gate").Labels)
+	assert.Equal(t, []string{"health"}, kept("Fix the side gate", func(x wire.Task) bool { return len(x.Labels) > 0 }).Labels)
 	assert.Contains(t, h.Text(panel), "health")
 
 	// Monthly, on the 31st: the warning, then saved; a one-off's ready date
 	// goes when it starts to repeat.
 	h.Click(ValueButton("Repeats"))
 	h.Choose(Field("Repeats"), "Every month")
-	h.WaitText("This task repeats on the 31st, so it skips the months that have no 31st. " +
-		"Choose “Last day of the month” to repeat on every month's last day instead.")
+	// The CLI's warning, in the web app's words (repeat-cases.gen.json holds
+	// the two to the same cases), which names the first month it skips.
+	h.WaitText("This task repeats on the 31st, so it skips the months that have no 31st (the first is ")
+	h.WaitText("). Choose “Last day of the month” to repeat on every month's last day instead.")
 	h.Click(Button("Save"))
-	got = kept("Fix the side gate")
+	got = kept("Fix the side gate", func(x wire.Task) bool { return x.RRule != nil })
 	require.NotNil(t, got.RRule)
 	assert.Equal(t, "FREQ=MONTHLY", *got.RRule)
 	require.NotNil(t, got.RepeatMode)
@@ -308,7 +312,7 @@ func TestEditEveryField(t *testing.T) {
 	h.Click(Button("Move").Within(dialog))
 	h.WaitText("Moved to Work")
 	h.WaitText("Removed labels: health")
-	got = kept("Fix the side gate")
+	got = kept("Fix the side gate", func(x wire.Task) bool { return x.ProjectID == work.ID })
 	assert.Equal(t, work.ID, got.ProjectID)
 	assert.Empty(t, got.Labels)
 	h.RequireNoCSPViolations()
@@ -320,7 +324,6 @@ func TestEditEveryField(t *testing.T) {
 // with Cancel focused, keeps the task on Cancel, and deletes it on Delete,
 // going home and saying so.
 func TestSkipReopenAndDelete(t *testing.T) {
-	waitsFor(t, "Task 11: the task panel", "Task 13: skip, reopen and delete")
 	h := New(t)
 	u := h.SignIn("skipper")
 	today := h.Me(u).Today
@@ -367,7 +370,6 @@ func TestSkipReopenAndDelete(t *testing.T) {
 // starts a line, Enter sends); both shown under "You · <time>" with the
 // break kept; a body that looks like HTML is shown as written.
 func TestComments(t *testing.T) {
-	waitsFor(t, "Task 11: the task panel", "Task 13: comments")
 	h := New(t)
 	u := h.SignIn("commenter")
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Plan the trip"})
@@ -406,7 +408,6 @@ func TestComments(t *testing.T) {
 // all" opens the search with that section's rule and lists every task it
 // holds.
 func TestSearchBothWays(t *testing.T) {
-	waitsFor(t, "Task 2: the home endpoint", "Task 8: the home screen", "Task 14: search")
 	h := New(t)
 	u := h.SignIn("searcher")
 	h.CreateTask(u, wire.TaskCreate{Title: "100% done"})
@@ -448,7 +449,6 @@ func TestSearchBothWays(t *testing.T) {
 // shows the sign-in screen; signing in again comes back to the home with
 // what was typed still in the field, and nothing was added.
 func TestExpiredSessionKeepsTheDraft(t *testing.T) {
-	waitsFor(t, "Task 9: quick add and its draft", "Task 15: the sign-in screen")
 	h := New(t)
 	u := h.SignIn("drafter")
 	h.Go("/")
@@ -472,13 +472,22 @@ func TestExpiredSessionKeepsTheDraft(t *testing.T) {
 // to /?error=not_invited, which says so, offers another account, and the
 // server made them no account.
 func TestSignInRefused(t *testing.T) {
-	waitsFor(t, "Task 15: the sign-in screen and the refusal pages")
 	h := New(t, AllowOnly(idptest.NewSub()))
 	h.Go("/")
 	stranger := idptest.NewSub()
 	h.ClickToSignIn(Button("Sign in"), stranger, "stranger")
-	h.WaitURL("/?error=not_invited")
+	// The server sends the browser back to /?error=not_invited; the app
+	// shows the refusal and then takes the error out of the address (Task
+	// 15), so the address is checked in the documents the tab loaded.
 	h.WaitVisible(Heading("This account isn't invited"))
+	h.WaitURL("/")
+	var refusedAt []string
+	for _, d := range h.Documents() {
+		if strings.HasSuffix(d.URL, "/?error=not_invited") {
+			refusedAt = append(refusedAt, d.URL)
+		}
+	}
+	assert.Equal(t, []string{h.URL + "/?error=not_invited"}, refusedAt, "sign-in came back to /?error=not_invited")
 	h.WaitText("Gray is invite-only, and the account you signed in with isn't on the list.")
 	h.WaitVisible(Button("Sign in with another account"))
 	var n int
@@ -496,17 +505,27 @@ func TestSignInRefused(t *testing.T) {
 // and came from the same origin, at most three API requests were ever in
 // flight (the client's cap), and the page holds no readable cookie.
 func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
-	waitsFor(t, "Task 8: the home screen", "Task 11: the task panel", "Task 14: search", "Task 15: sign-in")
 	h := New(t)
 	h.Go("/")
 	u := h.SignInThroughTheApp("origins")
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Look around"})
+	// Each page opened anew is a client with a cap of its own: the page
+	// before it is let finish first, so that the most in flight is one
+	// page's.
+	h.WaitAPIIdle()
 	h.Go("/")
 	h.WaitVisible(Row("Look around"))
 	h.Click(Link("Look around"))
 	h.WaitVisible(Panel("Look around"))
-	h.Click(Checkbox("Complete “Look around”"))
+	// The panel's checkbox: the row beside it has one of the same name.
+	h.Click(Checkbox("Complete “Look around”").Within(Panel("Look around")))
 	h.WaitText("Completed “Look around”")
+	// The toast shows at the press; leaving the page before the server has
+	// answered would take the completion away with it.
+	h.waitUntil("the server to hold the completion", func(context.Context) (bool, error) {
+		return h.Task(u, task.ID).CompletedAt != nil, nil
+	})
+	h.WaitAPIIdle()
 	h.Go("/search?q=look")
 	h.WaitVisible(Row("Look around"))
 

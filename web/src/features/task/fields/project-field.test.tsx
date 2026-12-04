@@ -45,14 +45,34 @@ const noDialog = () => screen.queryByRole("alertdialog") === null;
 const chipCount = () =>
   document.querySelector("[data-labels]")?.querySelectorAll("[data-chip]").length;
 
+// The row's value: a button named "Project: <name>, change", as every field's.
+const valueButton = () =>
+  screen.getByRole("button", { name: /^Project: .*, change$/, hidden: true });
+/** Whether the row shows the task in project name. */
+const shows = (name: string) =>
+  valueButton().getAttribute("aria-label") === `Project: ${name}, change`;
+
+/** Opens the row's select from its value, unless it is open. */
+async function openSelect(user: Awaited<ReturnType<typeof open>>["user"]) {
+  if (screen.queryByRole("combobox", { name: "Project", hidden: true }) === null) {
+    await user.click(valueButton());
+  }
+  return select();
+}
+
 async function choose(user: Awaited<ReturnType<typeof open>>["user"], name: string) {
+  await openSelect(user);
   await settle(() => within(select()).queryByRole("option", { name }) !== null);
   await user.selectOptions(select(), name);
 }
 
 describe("the Project row", () => {
-  it("is a select of the caller's projects, the task's chosen", async () => {
-    await open();
+  it("shows the project as a button that opens a select of the caller's projects, the task's chosen", async () => {
+    const { user } = await open();
+    expect(shows("Home")).toBe(true);
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    await openSelect(user);
+    expect(select()).toHaveFocus();
     await settle(() => within(select()).queryAllByRole("option").length === 2);
     expect(
       within(select())
@@ -63,9 +83,21 @@ describe("the Project row", () => {
   });
 
   it("shows the task's project while the projects are read", async () => {
-    await open();
+    const { user } = await open();
+    expect(shows("Home")).toBe(true);
+    await openSelect(user);
     expect(select().value).toBe(HOME.id);
     expect(select()).toHaveDisplayValue("Home");
+  });
+
+  it("closes the select unchanged on Escape, focus back on the value, the panel open", async () => {
+    const { srv, user } = await open();
+    await openSelect(user);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(valueButton()).toHaveFocus();
+    expect(where()).toBe(`/task/${LABELLED.id}`);
+    expect(srv.writes()).toEqual([]);
   });
 });
 
@@ -80,10 +112,10 @@ describe("moving a task with labels", () => {
     expect(within(dialog()).getByRole("button", { name: "Cancel" })).toHaveFocus();
     expect(srv.writes()).toEqual([]);
     // The row still shows where the task is.
-    expect(select().value).toBe(HOME.id);
+    expect(shows("Home")).toBe(true);
   });
 
-  it("sends nothing on Cancel, and gives focus back to the select", async () => {
+  it("sends nothing on Cancel, and gives focus back to the row's value", async () => {
     const { srv, user } = await open();
     await choose(user, "Work");
     await settle(() => !noDialog());
@@ -91,8 +123,8 @@ describe("moving a task with labels", () => {
     await settle(noDialog);
     await settleSteps();
     expect(srv.writes()).toEqual([]);
-    expect(select().value).toBe(HOME.id);
-    expect(select()).toHaveFocus();
+    expect(shows("Home")).toBe(true);
+    expect(valueButton()).toHaveFocus();
   });
 
   it("sends nothing on Escape, which closes the dialog and not the panel", async () => {
@@ -126,15 +158,18 @@ describe("moving a task with labels", () => {
     await user.click(within(dialog()).getByRole("button", { name: "Move" }));
     await settle(() => srv.writes().length === 1);
     expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
-    // Not shown before it is answered: a move is not repeatable.
-    expect(select().value).toBe(HOME.id);
+    // Not shown before it is answered: a move is not repeatable. The row
+    // says it is moving, and a status says so to a screen reader.
+    expect(shows("Moving to Work…")).toBe(true);
     expect(chipCount()).toBe(2);
-    expect(screen.getByText("Moving to Work…")).toHaveAttribute("role", "status");
+    expect(screen.getByRole("status", { hidden: true, name: "" })).toHaveTextContent(
+      "Moving to Work…",
+    );
 
     srv.release("POST move");
     await settle(() => toastTexts().length === 1);
     expect(toastTexts()).toEqual(["Moved to Work / Removed labels: health, phone"]);
-    await settle(() => select().value === WORK.id && chipCount() === 0);
+    await settle(() => shows("Work") && chipCount() === 0);
     await settle(() => homes.length === 2);
     expect(srv.writes()).toHaveLength(1);
   });
@@ -158,7 +193,7 @@ describe("moving a task without labels", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
     expect(toastTexts()).toEqual(["Moved to Work"]);
-    await settle(() => select().value === WORK.id);
+    await settle(() => shows("Work"));
   });
 
   it("does nothing for the project it is in", async () => {
@@ -182,23 +217,26 @@ describe("a move that fails", () => {
       "Gray didn't confirm it; the task may or may not have been moved.",
     ]);
     await settle(() => srv.reads(`/api/v1/tasks/${BARE.id}`) === 2 && homes.length >= 2);
-    expect(select().value).toBe(HOME.id);
+    expect(shows("Home")).toBe(true);
   });
 
   it("says so when the project is gone, and lists the projects as they are now", async () => {
     const { srv, user } = await open(BARE);
+    await openSelect(user);
     await settle(() => within(select()).queryByRole("option", { name: "Work" }) !== null);
     srv.projects = [HOME]; // Work deleted elsewhere: the move is answered 404
     await choose(user, "Work");
     await settle(() => toastTexts().length === 1);
     expect(toastTexts()).toEqual(["Couldn't move the task / That project is no longer there."]);
     expect(srv.reads("/api/v1/projects")).toBe(2);
+    await openSelect(user);
     await settle(() => within(select()).queryByRole("option", { name: "Work" }) === null);
     expect(where()).toBe(`/task/${BARE.id}`);
   });
 
   it("says only that the task is gone when the 404 was the task's: one toast, and the panel closes", async () => {
     const { srv, user } = await open(BARE);
+    await openSelect(user);
     await settle(() => within(select()).queryByRole("option", { name: "Work" }) !== null);
     srv.task = null; // deleted elsewhere: the move, then the read after it, are answered 404
     await choose(user, "Work");
@@ -209,6 +247,7 @@ describe("a move that fails", () => {
 
   it("says the project or the task is gone when the projects cannot be read to tell which", async () => {
     const { srv, user } = await open(BARE);
+    await openSelect(user);
     await settle(() => within(select()).queryByRole("option", { name: "Work" }) !== null);
     srv.refuseNext("POST move", gray(404, "NOT_FOUND", "Not found"));
     server.use(http.get("/api/v1/projects", () => gray(500, "DATABASE_ERROR", "database error")()));
@@ -225,7 +264,7 @@ describe("a move that fails", () => {
     await choose(user, "Work");
     await settle(() => toastTexts().length === 1);
     expect(toastTexts()).toEqual(["Changed meanwhile"]);
-    expect(select().value).toBe(HOME.id);
+    expect(shows("Home")).toBe(true);
   });
 });
 
@@ -243,7 +282,7 @@ describe("with the task's other edits", () => {
     srv.release("PATCH");
     await settle(() => srv.writes().length === 2);
     expect(srv.writes()[1]).toBe(`POST move {"project_id":"${WORK.id}"}`);
-    await settle(() => toastTexts().length === 1 && select().value === WORK.id);
+    await settle(() => toastTexts().length === 1 && shows("Work"));
     expect(screen.getByRole("button", { name: "Title: Pay rent!, change" })).toBeInTheDocument();
   });
 
@@ -254,6 +293,9 @@ describe("with the task's other edits", () => {
     await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
     await user.click(screen.getByRole("checkbox", { name: "phone" }));
     await user.keyboard("{Escape}");
+    // The popover closes, and gives focus back to Change labels, before
+    // the next click a person could make.
+    await brief();
     await choose(user, "Work");
     await settle(() => !noDialog());
     expect(dialog()).toHaveAccessibleDescription(
