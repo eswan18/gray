@@ -50,14 +50,17 @@ func TestKeyboardOnly(t *testing.T) {
 		focused := h.Focused()
 		reached = append(reached, focused)
 		// The ring is the focused element's, or, for a field drawn inside a
-		// frame (the header's search: its label, as the design draws it),
-		// the frame's, which :focus-within rings.
+		// frame, the frame's: the header's search's label, which :focus-within
+		// rings, or quick add's form, whose border and shadow turn the focus
+		// colour.
 		var outline string
 		h.Eval(`(() => {
 			const el = document.activeElement;
 			const own = getComputedStyle(el).outlineStyle;
-			const frame = el.matches("input, textarea, select") ? el.closest("label") : null;
-			return own !== "none" || !frame ? own : getComputedStyle(frame).outlineStyle;
+			const frame = el.matches("input, textarea, select") ? el.closest("label, form") : null;
+			if (own !== "none" || !frame) return own;
+			const style = getComputedStyle(frame);
+			return style.outlineStyle !== "none" || style.boxShadow === "none" ? style.outlineStyle : "frame";
 		})()`, &outline)
 		assert.NotEqual(t, "none", outline, "%s has focus but no outline", focused)
 		if h.HasFocus(want[next]) {
