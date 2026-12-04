@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 
 import { isApiError, messages } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
+import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import {
   carryNote,
   carryReady,
@@ -27,7 +28,7 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
-export type FieldLayout = "desktop" | "phone";
+export type { FieldLayout };
 
 export type RepeatFieldProps = {
   task: Task;
@@ -150,14 +151,6 @@ function serverErrors(err: unknown): ServerErrors {
   return errors;
 }
 
-const rowClass: Record<FieldLayout, string> = {
-  desktop: "grid grid-cols-[96px_minmax(0,1fr)] items-baseline gap-x-3",
-  phone: "flex min-h-12 items-center gap-3 border-b border-line py-2",
-};
-const labelClass: Record<FieldLayout, string> = {
-  desktop: "text-muted",
-  phone: "w-24 shrink-0 text-muted",
-};
 const control = cn(
   "rounded-md border border-control bg-raised px-2 py-1 text-fg",
   "disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-warn",
@@ -177,54 +170,28 @@ const control = cn(
  * the value.
  */
 export function RepeatField({ task, me, onSave, layout = "desktop" }: RepeatFieldProps) {
-  const id = useId();
-  const labelId = `${id}-label`;
   const [editing, setEditing] = useState(false);
-  const valueRef = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-
-  useEffect(() => {
-    if (!editing && returnFocus.current) {
-      returnFocus.current = false;
-      valueRef.current?.focus();
-    }
-  }, [editing]);
-
-  const close = () => {
-    returnFocus.current = true;
-    setEditing(false);
-  };
-
-  const text = repeatText(task);
+  // The row (FieldRow) puts focus back on the value when the editor closes;
+  // the editor handles its own Escape, which waits while a save is out.
   return (
-    <div className={cn(rowClass[layout], editing && "items-start")}>
-      <span id={labelId} className={labelClass[layout]}>
-        Repeats
-      </span>
-      {editing ? (
+    <FieldRow
+      label="Repeats"
+      layout={layout}
+      value={repeatText(task)}
+      onEdit={() => setEditing(true)}
+      editing={editing}
+    >
+      {(ids) => (
         <RepeatEditor
           task={task}
           me={me}
           onSave={onSave}
           layout={layout}
-          labelId={labelId}
-          onClose={close}
+          labelId={ids.labelId}
+          onClose={() => setEditing(false)}
         />
-      ) : (
-        <button
-          ref={valueRef}
-          type="button"
-          aria-label={`Repeats: ${text}, change`}
-          onClick={() => setEditing(true)}
-          className={cn(
-            "min-w-0 rounded-sm text-left text-fg [overflow-wrap:anywhere] hover:underline",
-            layout === "phone" && "min-h-11",
-          )}
-        >
-          {text}
-        </button>
       )}
-    </div>
+    </FieldRow>
   );
 }
 
@@ -572,10 +539,5 @@ export function OverdueField({
   task: Pick<Task, "overdue_mode">;
   layout?: FieldLayout;
 }) {
-  return (
-    <div className={rowClass[layout]}>
-      <span className={labelClass[layout]}>When overdue</span>
-      <span className="text-fg">{overdueWords(task.overdue_mode)}</span>
-    </div>
-  );
+  return <FieldRow label="When overdue" layout={layout} value={overdueWords(task.overdue_mode)} />;
 }

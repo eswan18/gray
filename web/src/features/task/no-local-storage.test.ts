@@ -1,0 +1,50 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// What a person types into the panel is kept, while unsent, only in this
+// tab's session storage (drafts.ts), so that it goes with the tab and
+// never outlives a sign-out on a shared computer. Nothing of the panel's
+// may reach local storage, which outlives both: this fails if its code, or
+// a test of it, so much as names it. The copy of the shared drafts store's
+// test (drafts.test.ts) is left out: it names local storage to check that
+// nothing is written there.
+
+const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const LOCAL = ["local", "Storage"].join("");
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? filesUnder(full) : [full];
+  });
+}
+
+const panel = [
+  ...filesUnder(path.join(src, "features/task")),
+  path.join(src, "lib/linkify.tsx"),
+  path.join(src, "lib/linkify.test.tsx"),
+  path.join(src, "lib/focus-return.ts"),
+  path.join(src, "test/task-panel.tsx"),
+]
+  .filter((file) => /\.tsx?$/.test(file))
+  .filter((file) => !file.endsWith(path.join("features/task/drafts.test.ts")));
+
+it("reads the panel's files", () => {
+  expect(panel.map((f) => path.relative(src, f))).toEqual(
+    expect.arrayContaining([
+      "features/task/drafts.ts",
+      "features/task/fields/field-draft.ts",
+      "features/task/fields/title-field.tsx",
+      "features/task/fields/description-field.tsx",
+      "features/task/task-panel.test.tsx",
+    ]),
+  );
+});
+
+it.each(panel.map((f) => [path.relative(src, f), f]))(
+  "%s never names local storage",
+  (_name, file) => {
+    expect(readFileSync(file, "utf8")).not.toContain(LOCAL);
+  },
+);

@@ -1,0 +1,108 @@
+import { X } from "lucide-react";
+import { useId, useRef, type RefObject } from "react";
+
+import {
+  closeOnEscape,
+  TaskLoading,
+  TaskProblem,
+  useOpenTask,
+  usePanelFocus,
+} from "@/features/task/open-task";
+import { TaskView } from "@/features/task/task-view";
+import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+
+export type TaskPanelProps = {
+  /** The task's whole id, from the address (/task/<id>). */
+  taskId: string;
+  /** Closes the panel: Close, Escape, or a task that is gone. The shell navigates to "/". */
+  onClose(): void;
+};
+
+/**
+ * The task panel on desktop (web design 6, "Open"): an aside on the right,
+ * named by the task's title, beside the home screen from 1,100 px wide and
+ * over the right of it, with a shadow, below that. Focus moves to the
+ * title when the panel opens and goes back to the task's row when it
+ * closes; Close and Escape close it.
+ */
+export function TaskPanel({ taskId, onClose }: TaskPanelProps) {
+  const titleId = useId();
+  const ref = useRef<HTMLElement>(null);
+  return (
+    // Escape from any control inside closes the panel (closeOnEscape); the
+    // aside itself takes no focus and does nothing else.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <aside
+      ref={ref}
+      aria-labelledby={titleId}
+      onKeyDown={closeOnEscape(onClose)}
+      className={cn(
+        "h-dvh w-[440px] max-w-full shrink-0 overflow-y-auto border-l border-line bg-raised",
+        "px-6 pt-[22px] pb-10",
+        // 768 to 1,099 px: over the right of the page.
+        "fixed inset-y-0 right-0 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.18)]",
+        // From 1,100 px: beside the column.
+        "min-[1100px]:sticky min-[1100px]:top-0 min-[1100px]:z-auto min-[1100px]:shadow-none",
+      )}
+    >
+      {/* Keyed by the task: another task opened in the panel starts afresh. */}
+      <PanelContent
+        key={taskId}
+        taskId={taskId}
+        titleId={titleId}
+        container={ref}
+        onClose={onClose}
+      />
+    </aside>
+  );
+}
+
+function PanelContent({
+  taskId,
+  titleId,
+  container,
+  onClose,
+}: TaskPanelProps & { titleId: string; container: RefObject<HTMLElement | null> }) {
+  const { task, me, gone, failure, retry } = useOpenTask(taskId, onClose);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const ready = task !== undefined && me !== undefined;
+  usePanelFocus(container, headingRef, taskId, ready || failure !== null);
+
+  const close = (
+    <Button variant="icon" aria-label="Close" onClick={onClose}>
+      <X aria-hidden="true" className="size-4" />
+    </Button>
+  );
+  if (ready) {
+    return (
+      <TaskView
+        task={task}
+        me={me}
+        layout="desktop"
+        titleId={titleId}
+        headingRef={headingRef}
+        onGone={gone}
+        titleEnd={close}
+      />
+    );
+  }
+  return (
+    <div className="flex items-start gap-3">
+      <div className="min-w-0 flex-1">
+        {failure !== null ? (
+          <TaskProblem
+            titleId={titleId}
+            headingRef={headingRef}
+            failure={failure}
+            layout="desktop"
+            onRetry={retry}
+          />
+        ) : (
+          <TaskLoading titleId={titleId} />
+        )}
+      </div>
+      {close}
+    </div>
+  );
+}
