@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -16,8 +17,9 @@ import { useShortcuts, type Binding, type ShortcutKey } from "@/features/keyboar
 import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
 import { useTaskClose } from "@/features/task/task-route";
-import type { Layout } from "@/lib/use-layout";
+import { useLayout, type Layout } from "@/lib/use-layout";
 import { useFocusSearch } from "@/slots/search";
+import { Kbd } from "@/ui/kbd";
 
 /** What the screen on show gives the keyboard: its selection, and its tasks by id. */
 interface ScreenKeys {
@@ -46,12 +48,55 @@ class ScreenKeysHost {
   }
 }
 
-const ScreenKeysContext = createContext<ScreenKeysHost | null>(null);
+/** The keyboard's shared state: the screen's keys, and whether the list of shortcuts is open. */
+interface Keys {
+  host: ScreenKeysHost;
+  help: boolean;
+  setHelp(open: boolean): void;
+}
 
-/** Where the screen on show puts its selection for the shell's keys: the shell's, around everything it renders. */
+const ScreenKeysContext = createContext<Keys | null>(null);
+
+/**
+ * Where the screen on show puts its selection for the shell's keys, and
+ * where the list of shortcuts is opened from (the ? key, the home's foot):
+ * the shell's, around everything it renders.
+ */
 export function ScreenKeysProvider({ children }: { children: ReactNode }) {
   const [host] = useState(() => new ScreenKeysHost());
-  return <ScreenKeysContext.Provider value={host}>{children}</ScreenKeysContext.Provider>;
+  const [help, setHelp] = useState(false);
+  const keys = useMemo(() => ({ host, help, setHelp }), [host, help]);
+  return <ScreenKeysContext.Provider value={keys}>{children}</ScreenKeysContext.Provider>;
+}
+
+/** Opens "Keyboard shortcuts"; null where there is no list to open (a phone, or outside the shell). */
+export function useOpenShortcuts(): (() => void) | null {
+  const keys = useContext(ScreenKeysContext);
+  const layout = useLayout();
+  if (!keys || layout !== "desktop") return null;
+  return () => keys.setHelp(true);
+}
+
+/**
+ * The home's foot on desktop (the owner's decision, 2026-12-04): not a
+ * list of keys, which "Keyboard shortcuts" alone holds, but a button that
+ * opens it, "? for keyboard shortcuts". Nothing outside the shell or on a
+ * phone.
+ */
+export function ShortcutsHint() {
+  const open = useOpenShortcuts();
+  if (!open) return null;
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-keyshortcuts="?"
+      onClick={open}
+      className="flex items-center gap-1.5 self-start rounded-sm text-small text-muted hover:text-fg"
+    >
+      <Kbd>?</Kbd> for keyboard shortcuts
+    </button>
+  );
 }
 
 /** What Enter presses by itself, where the Enter binding declines so as not to act twice. */
@@ -70,7 +115,7 @@ export function useScreenSelection(
   taskOf: (id: string) => Task | undefined,
 ): Selection {
   const selection = useSelection(ids);
-  const host = useContext(ScreenKeysContext);
+  const host = useContext(ScreenKeysContext)?.host ?? null;
   const latest = useRef({ selection, taskOf });
   useLayoutEffect(() => {
     latest.current = { selection, taskOf };
@@ -113,12 +158,15 @@ export function useScreenSelection(
  */
 export function ShellShortcuts({ layout }: { layout: Layout }) {
   const navigate = useNavigate();
-  const screen = useContext(ScreenKeysContext);
+  const keys = useContext(ScreenKeysContext);
+  const screen = keys?.host ?? null;
   const taskOpen = useMatch("/task/:id") !== null;
   const closeTask = useTaskClose("desktop");
   const focusSearch = useFocusSearch();
   const complete = useComplete();
-  const [help, setHelp] = useState(false);
+  const [ownHelp, setOwnHelp] = useState(false);
+  const help = keys ? keys.help : ownHelp;
+  const setHelp = keys ? keys.setHelp : setOwnHelp;
   const desktop = layout === "desktop";
   // A phone has no keys; a window narrowed to one closes the list.
   if (!desktop && help) setHelp(false);

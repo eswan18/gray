@@ -88,6 +88,21 @@ describe("dueLabel", () => {
   });
 });
 
+describe("dueLabel within a day", () => {
+  // Inside an open Coming up day, whose heading says the date, a row says
+  // only its time, or nothing (the owner's decision, 2026-12-04).
+  it("is the time of a timed task, and nothing for one without a time", () => {
+    const friday = "2026-12-04";
+    const at = task({ due_date: friday, display_due_date: friday, due_time: "11:00" });
+    const untimed = task({ due_date: friday, display_due_date: friday });
+    expect(dueLabel(at, TODAY, { withinDay: true })).toBe("11:00");
+    expect(dueLabel(untimed, TODAY, { withinDay: true })).toBe("");
+    // Anywhere else, the date as before.
+    expect(dueLabel(at, TODAY)).toBe("Fri 4 Dec");
+    expect(dueLabel(untimed, TODAY, { withinDay: false })).toBe("Fri 4 Dec");
+  });
+});
+
 describe("formatDate", () => {
   it("leaves out the year only when it is today's", () => {
     expect(formatDate("2026-01-01", TODAY)).toBe("Thu 1 Jan");

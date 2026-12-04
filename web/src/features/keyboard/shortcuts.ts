@@ -2,31 +2,22 @@ import { useEffect, useEffectEvent } from "react";
 
 /**
  * The keyboard's shortcuts (web design 9, "Keyboard (desktop)"; plan Task
- * 16), from one list: the dialog that lists them ("?") and the hint at
- * the foot of the home are both made from SHORTCUTS, and the shell binds
- * exactly its keys (keyboard.tsx).
+ * 16), listed in one place: the dialog that "?" opens (and the home's foot
+ * opens), which shows every one; and the shell binds exactly their keys
+ * (keyboard.tsx).
  */
 export const SHORTCUTS = [
-  { keys: ["j", "k"], hint: "move", does: "Select the next or the previous task in the list" },
-  { keys: ["x"], hint: "complete", does: "Complete the selected task" },
-  { keys: ["Enter"], hint: "open", does: "Open the selected task" },
-  { keys: ["n"], hint: "add", does: "Add a task" },
-  { keys: ["/"], hint: "search", does: "Search" },
-  { keys: ["Escape"], hint: null, does: "Close the open task, or clear the selection" },
-  { keys: ["?"], hint: "all keys", does: "Show these shortcuts" },
-] as const satisfies readonly {
-  keys: readonly string[];
-  hint: string | null;
-  does: string;
-}[];
+  { keys: ["j", "k"], does: "Select the next or the previous task in the list" },
+  { keys: ["x"], does: "Complete the selected task" },
+  { keys: ["Enter"], does: "Open the selected task" },
+  { keys: ["n"], does: "Add a task" },
+  { keys: ["/"], does: "Search" },
+  { keys: ["Escape"], does: "Close the open task, or clear the selection" },
+  { keys: ["?"], does: "Show these shortcuts" },
+] as const satisfies readonly { keys: readonly string[]; does: string }[];
 
 /** A key a shortcut is bound to: KeyboardEvent.key's value for it. */
 export type ShortcutKey = (typeof SHORTCUTS)[number]["keys"][number];
-
-/** The home's foot: "j / k move · x complete · Enter open · n add · / search · ? all keys". */
-export const KEY_HINT = SHORTCUTS.filter((s) => s.hint !== null)
-  .map((s) => `${s.keys.join(" / ")} ${s.hint}`)
-  .join(" · ");
 
 /** Elements in which keys are text, never shortcuts. */
 const TYPING = [

@@ -6,12 +6,11 @@ import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString, Home, Task } from "@/api/types.gen";
 import { Section } from "@/features/home/section";
-import { KEY_HINT } from "@/features/keyboard/shortcuts";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { messageOf } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { useHomeSelection } from "@/slots/keyboard";
+import { ShortcutsHint, useHomeSelection } from "@/slots/keyboard";
 import { QuickAddSlot } from "@/slots/quick-add";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -25,8 +24,6 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
   phone:
     "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.",
 };
-/** The keys' hint at the foot, from the keyboard's one list (shortcuts.ts), as "?" lists them. */
-export { KEY_HINT };
 
 /**
  * The ids of the rows on screen, in the order they are read: the "Just
@@ -53,7 +50,7 @@ function sectionIds(home: Home, openDays: ReadonlySet<DateString>): string[] {
 
 /**
  * The home screen (design 5): quick add, then the server's sections in the
- * order it sends them, then on desktop the keys' hint. While the home is
+ * order it sends them, then on desktop "? for keyboard shortcuts". While the home is
  * first asked for, three placeholder bars, busy; when it fails, what went
  * wrong and "Try again"; when every section is empty, one line of help.
  * A refetch (after a change, or when the window regains focus, both
@@ -143,9 +140,7 @@ export function HomeScreen() {
       </VisuallyHidden>
       <QuickAddSlot layout={layout} selectedId={selectedId} />
       {content}
-      {layout === "desktop" && home.data ? (
-        <p className="text-small text-muted">{KEY_HINT}</p>
-      ) : null}
+      {layout === "desktop" && home.data ? <ShortcutsHint /> : null}
     </>
   );
 }

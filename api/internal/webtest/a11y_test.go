@@ -36,6 +36,13 @@ func TestEveryScreenIsAccessible(t *testing.T) {
 	h.Click(RoleMatching("button", `^`+regexp.QuoteMeta(dayLabel(soon))+`\b`).Within(Section("Coming up")))
 	h.WaitVisible(Row("Soon"))
 	h.Axe("the home")
+	// A section's rule, opened whole.
+	h.Click(RoleMatching("button", `^Show the SQL for Today: `))
+	h.WaitVisible(Dialog("Today"))
+	h.Axe("a section's SQL")
+	h.Press("Escape")
+	h.WaitGone(Dialog("Today"))
+	h.WaitFocus(RoleMatching("button", `^Show the SQL for Today: `))
 
 	h.Go("/task/" + ready.ID.String())
 	h.WaitVisible(Panel("Whenever"))

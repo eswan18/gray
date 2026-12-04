@@ -23,6 +23,8 @@ export interface TaskRowProps {
   completing?: boolean;
   /** A repeating task's new date, shown for a moment after completion (Task 10). */
   advanced?: boolean;
+  /** In a list under its date already (an open Coming up day): the row says only its time, or nothing. */
+  withinDay?: boolean;
   onComplete(task: Task): void;
   /**
    * The row's place in a virtualised list (features/search/results.tsx),
@@ -62,6 +64,7 @@ export function TaskRow({
   advanced,
   onComplete,
   virtual,
+  withinDay = false,
 }: TaskRowProps) {
   const phone = layout === "phone";
   const done = Boolean(completing) || task.completed_at !== null;
@@ -140,7 +143,12 @@ export function TaskRow({
               </span>
             </>
           )}
-          <Due task={task} today={today} className={phone ? "pl-2" : "w-[92px]"} />
+          <Due
+            task={task}
+            today={today}
+            withinDay={withinDay}
+            className={phone ? "pl-2" : "w-[92px]"}
+          />
         </div>
       </RowSwipe>
     </li>
@@ -167,8 +175,18 @@ function PhoneMeta({ task }: { task: Task }) {
  * the meaning does not rest on colour; empty, but keeping its width on
  * desktop, when the task has no date.
  */
-function Due({ task, today, className }: { task: Task; today: DateString; className: string }) {
-  const label = dueLabel(task, today);
+function Due({
+  task,
+  today,
+  withinDay,
+  className,
+}: {
+  task: Task;
+  today: DateString;
+  withinDay: boolean;
+  className: string;
+}) {
+  const label = dueLabel(task, today, { withinDay });
   if (label === "" || task.display_due_date === null) {
     return <span className={cn("shrink-0", className)} />;
   }

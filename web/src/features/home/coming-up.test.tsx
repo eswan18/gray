@@ -119,6 +119,21 @@ describe("Coming up", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it.each(["desktop", "phone"] as const)(
+    "does not repeat the day's date in its rows: a time, or nothing (%s)",
+    async (layout) => {
+      const { user } = show(threeDays(), layout);
+      await user.click(day(/^Fri 4 Dec/));
+      const row = (title: string) => screen.getByRole("link", { name: title }).closest("li")!;
+      // "Post the card" is due at 11:00 that day; "Buy stamps" has no time.
+      expect(row("Post the card").querySelector("time")).toHaveTextContent(/^11:00$/);
+      expect(row("Post the card").querySelector("time")).toHaveAttribute("dateTime", "2026-12-04");
+      expect(row("Buy stamps").querySelector("time")).toBeNull();
+      expect(row("Buy stamps")).not.toHaveTextContent("Fri 4 Dec");
+      expect(row("Post the card")).not.toHaveTextContent("Fri 4 Dec");
+    },
+  );
+
   it("keeps each day's list in the page, hidden and empty, while it is closed", () => {
     show(threeDays());
     for (const b of screen.getAllByRole("button")) {

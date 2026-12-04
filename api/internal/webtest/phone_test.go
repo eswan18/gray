@@ -2,6 +2,7 @@ package webtest
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -78,6 +79,28 @@ func TestPhone(t *testing.T) {
 		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", e, b.Height)
 	}
 	h.Axe("the phone's home")
+
+	// A section's rule: one line, whose target is 44 px tall all the same,
+	// over the heading's line above it and the gap below it; opened whole.
+	rule := RoleMatching("button", `^Show the SQL for Today: `)
+	rb := h.Box(rule)
+	var target float64
+	h.Eval(`(() => {
+		const b = [...document.querySelectorAll("section button")].find((b) => b.textContent.startsWith("Show the SQL for Today"));
+		return parseFloat(getComputedStyle(b, "::after").height);
+	})()`, &target)
+	assert.GreaterOrEqual(t, target, minTarget, "the rule's target is %.0f px high", target)
+	for _, y := range []float64{rb.Y - 20, rb.Y + rb.Height + 4} {
+		var hit bool
+		h.Eval(fmt.Sprintf(`!!document.elementFromPoint(%f, %f)?.closest("button")?.textContent.startsWith("Show the SQL for Today")`,
+			rb.X+rb.Width/2, y), &hit)
+		assert.True(t, hit, "a tap %.0f px from the rule's line misses it", y-rb.Y)
+	}
+	h.Click(rule)
+	h.WaitVisible(Dialog("Today"))
+	h.Axe("a section's SQL, on a phone")
+	h.Click(Button("Close").Within(Dialog("Today")))
+	h.WaitGone(Dialog("Today"))
 
 	h.Click(Link("Feed the cat"))
 	h.WaitURL("/task/" + daily.ID.String())

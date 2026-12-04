@@ -17,7 +17,7 @@ const HELP =
   "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.";
 const PHONE_HELP =
   "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.";
-const HINT = "j / k move · x complete · Enter open · n add · / search · ? all keys";
+const OLD_HINT = "j / k move · x complete · Enter open · n add · / search · ? all keys";
 
 function show(layout: Layout = "desktop") {
   // Quick add, first in the column, is made for the signed-in user.
@@ -271,19 +271,14 @@ describe("the home screen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows the key hints after the sections on desktop, and not on a phone", async () => {
+  it("lists no keys at its foot: the list of shortcuts (the shell's ?) is their one place", async () => {
     answers("get", "/api/internal/home", ok(full()));
-    const desktop = show();
+    show();
     await screen.findByRole("heading", { level: 2, name: "Overdue" });
-    const hint = screen.getByText(HINT);
-    expect(hint).toHaveClass("text-small", "text-muted");
-    const last = [...document.querySelectorAll("section")].at(-1)!;
-    expect(last.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    desktop.unmount();
-
-    show("phone");
-    await screen.findByRole("heading", { level: 2, name: "Overdue" });
-    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.queryByText(OLD_HINT)).toBeNull();
+    expect(screen.queryByText(/j \/ k/)).toBeNull();
+    // Outside the shell, which owns the list, nothing offers to open it.
+    expect(screen.queryByRole("button", { name: /keyboard shortcuts/ })).toBeNull();
   });
 
   it("lays the rows out for a phone on a phone, and follows a change of width", async () => {

@@ -2,6 +2,7 @@ import { useId } from "react";
 
 import type { DateString, HomeSection, Task } from "@/api/types.gen";
 import { ComingUp } from "@/features/home/coming-up";
+import { SectionRule } from "@/features/home/section-rule";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import type { Layout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
@@ -30,7 +31,8 @@ const EMPTY: Readonly<Record<string, string>> = {
 /**
  * One section of the home (design 5): its name as a heading (Overdue's in
  * warn), its count, its SQL exactly as the server sent it, which is the
- * truth of what it shows, and its rows. Rendered from the server's data
+ * truth of what it shows (one line, pressed for the whole: SectionRule),
+ * and its rows. Rendered from the server's data
  * alone, so a screen of the user's own sections later is this component
  * with other data (design 12).
  */
@@ -85,17 +87,7 @@ export function Section(props: SectionProps) {
           <VisuallyHidden>{tasksText(section.count)}</VisuallyHidden>
         </span>
       </div>
-      <p
-        className={cn(
-          "font-mono break-words text-muted [overflow-wrap:anywhere]",
-          phone ? "mt-[3px] mb-1.5 text-[11px]" : "mt-1 mb-2 text-sql",
-        )}
-      >
-        <VisuallyHidden>Rule: </VisuallyHidden>
-        <code className={cn("font-mono text-muted", phone ? "text-[11px]" : "text-sql")}>
-          {section.sql}
-        </code>
-      </p>
+      <SectionRule name={section.name} sql={section.sql} layout={layout} />
       {body}
       {!section.group_by_day && section.count > section.tasks.length ? (
         <ShowAll section={section} layout={layout} />

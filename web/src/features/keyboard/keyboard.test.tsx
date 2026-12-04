@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw";
 import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
-import { KEY_HINT, SHORTCUTS } from "@/features/keyboard/shortcuts";
+import { SHORTCUTS } from "@/features/keyboard/shortcuts";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, ok, until } from "@/test/http";
 import { setMedia } from "@/test/media";
@@ -271,8 +271,7 @@ describe("n, / and ?", () => {
     for (const s of SHORTCUTS) expect(within(dialog).getByText(s.does)).toBeInTheDocument();
     const listed = [...dialog.querySelectorAll("kbd")].map((k) => k.textContent);
     expect(listed).toEqual(["j", "k", "x", "Enter", "n", "/", "Esc", "?"]);
-    // The home's hint says the same, from the same list.
-    expect(screen.getByText(KEY_HINT, { selector: "p" })).toBeInTheDocument();
+
     // Focus stays inside; no key reaches the page.
     await view.user.tab();
     await view.user.tab();
@@ -283,6 +282,28 @@ describe("n, / and ?", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(linkOf(rent)).toHaveFocus();
     expect(selected()).toEqual(["Pay rent"]); // Escape was the dialog's alone
+  });
+
+  it("the home's foot offers only ?, which opens the same list, and focus comes back to it", async () => {
+    const view = await open();
+    const foot = screen.getByRole("button", { name: "? for keyboard shortcuts" });
+    expect(foot).toHaveAttribute("aria-haspopup", "dialog");
+    expect(foot).toHaveAttribute("aria-keyshortcuts", "?");
+    // After the sections, and nothing else of the keys there.
+    const last = [...document.querySelectorAll("section")].at(-1)!;
+    expect(last.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/j \/ k move/)).toBeNull();
+    await view.user.click(foot);
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    for (const s of SHORTCUTS) expect(within(dialog).getByText(s.does)).toBeInTheDocument();
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(foot).toHaveFocus();
+  });
+
+  it("the home's foot has no ? on a phone, which has no keys", async () => {
+    await open("/", "phone");
+    expect(screen.queryByRole("button", { name: "? for keyboard shortcuts" })).toBeNull();
   });
 
   it.each(["light", "dark"] as const)(

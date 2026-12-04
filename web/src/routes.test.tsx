@@ -137,11 +137,16 @@ describe("the shell", () => {
       screen.getByRole("button", { name: "Account" }),
       screen.getByRole("textbox", { name: "Add a task" }),
       screen.getByRole("button", { name: "More" }),
+      // Each section's rule, under its heading, before its rows.
+      screen.getByRole("button", { name: /^Show the SQL for Today: / }),
       screen.getByRole("checkbox", { name: "Complete “Pay rent”" }),
       screen.getByRole("link", { name: "Pay rent" }),
+      screen.getByRole("button", { name: /^Show the SQL for Ready: / }),
       screen.getByRole("checkbox", { name: "Complete “Read a book”" }),
       screen.getByRole("link", { name: "Read a book" }),
+      screen.getByRole("button", { name: /^Show the SQL for Coming up: / }),
       screen.getByRole("button", { name: /^Sat 5 Dec/ }),
+      screen.getByRole("button", { name: "? for keyboard shortcuts" }),
     ];
     for (const el of expected) {
       await user.tab();

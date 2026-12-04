@@ -109,11 +109,18 @@ export function dueText(task: Pick<Task, "due_date" | "due_time">, today: DateSt
  * The due text of a row (the plan's row anatomy), from the date the task
  * is shown on, display_due_date, which a bumped task moves: "" for none;
  * "09:30" for one due today at a time; "Today" for one due today without;
- * formatDate for any other date, without its time.
+ * formatDate for any other date, without its time. withinDay: the row is
+ * in a list under its date already (an open Coming up day, whose heading
+ * says it), so it says only its time, or nothing.
  */
-export function dueLabel(task: Task, today: DateString): string {
+export function dueLabel(
+  task: Task,
+  today: DateString,
+  { withinDay = false }: { withinDay?: boolean } = {},
+): string {
   const date = task.display_due_date;
   if (date === null) return "";
+  if (withinDay) return task.due_time ?? "";
   if (date === today) return task.due_time ?? "Today";
   return formatDate(date, today);
 }

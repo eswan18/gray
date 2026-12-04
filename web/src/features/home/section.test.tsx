@@ -1,8 +1,11 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 
 import type { HomeSection } from "@/api/types.gen";
 import { Section, type SectionProps } from "@/features/home/section";
 import { homeSection, task } from "@/test/fixtures";
+import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 
 const TODAY = "2026-12-03";
@@ -43,10 +46,17 @@ describe("a section", () => {
     // The count reads as "2 tasks"; the eye sees "2".
     expect(within(today).getByText("2 tasks")).toBeInTheDocument();
 
-    const code = today.querySelector("code")!;
-    expect(code.textContent).toBe(section.sql);
-    expect(code).toHaveClass("font-mono", "text-sql", "text-muted");
-    expect(code.parentElement).toHaveTextContent(`Rule: ${section.sql}`);
+    // The rule, exactly as the server sent it, on one line, a button.
+    const rule = within(today).getByRole("button", {
+      name: `Show the SQL for Today: ${section.sql}`,
+    });
+    expect(rule.querySelector("code")!.textContent).toBe(section.sql);
+    expect(rule.querySelector("code")).toHaveClass(
+      "font-mono",
+      "text-sql",
+      "text-muted",
+      "truncate",
+    );
 
     const list = within(today).getByRole("list");
     const items = within(list).getAllByRole("listitem");
@@ -78,7 +88,9 @@ describe("a section", () => {
     expect(within(t).getByText("0 tasks")).toBeInTheDocument();
     expect(within(t).queryByRole("list")).toBeNull();
     // The rule still shows: it is what the section is.
-    expect(t.querySelector("code")).not.toBeNull();
+    expect(
+      within(t).getByRole("button", { name: /^Show the SQL for Today: / }),
+    ).toBeInTheDocument();
     today.unmount();
 
     show(homeSection({ key: "ready" }));
@@ -150,4 +162,92 @@ describe("a section", () => {
     ).toBeInTheDocument();
     expect(document.querySelector("code")!.textContent).toBe("title = '<script>alert(1)</script>'");
   });
+});
+
+describe("a section's SQL", () => {
+  const today = () =>
+    homeSection({
+      key: "today",
+      tasks: [task({ title: "Water plants", due_date: TODAY, display_due_date: TODAY })],
+    });
+  const ruleButton = (name = "Today") =>
+    screen.getByRole("button", { name: new RegExp(`^Show the SQL for ${name}: `) });
+
+  it.each(["desktop", "phone"] as const)(
+    "is one line, cut with an ellipsis, a button that says what it shows (%s)",
+    (layout) => {
+      const section = today();
+      show(section, layout);
+      const rule = ruleButton();
+      // One line: the code does not wrap, and what does not fit is cut.
+      expect(rule.querySelector("code")).toHaveClass("truncate", "block");
+      expect(rule).toHaveAttribute("aria-haspopup", "dialog");
+      expect(rule).toHaveAttribute("aria-expanded", "false");
+      // The whole clause is its name, after what it does, even when cut.
+      expect(rule).toHaveAccessibleName(`Show the SQL for Today: ${section.sql}`);
+      if (layout === "phone") {
+        // A 44 px target that keeps the line's height: an ::after over the
+        // heading's line above it and the gap below it (24 + 15 + 6 px;
+        // measured in a browser by webtest's TestPhone).
+        expect(rule).toHaveClass("relative", "after:absolute", "after:-top-6", "after:-bottom-1.5");
+      }
+    },
+  );
+
+  it.each(["desktop", "phone"] as const)(
+    "shows the section's name and its whole SQL, as text, and Escape closes it, focus back on the line (%s)",
+    async (layout) => {
+      const sql = "due_date = CURRENT_DATE AND title <> '<b>x</b>' AND completed_at IS NULL";
+      const section = homeSection({ key: "today", sql });
+      show(section, layout);
+      const user = userEvent.setup();
+      await user.click(ruleButton());
+      const surface = await screen.findByRole("dialog", { name: "Today" });
+      expect(ruleButton()).toHaveAttribute("aria-expanded", "true");
+      const whole = within(surface).getByText(sql);
+      expect(whole.tagName).toBe("PRE");
+      expect(whole).toHaveClass("font-mono", "whitespace-pre-wrap", "select-text");
+      // Text, never HTML.
+      expect(surface.querySelector("b")).toBeNull();
+      // Read only: nothing in it takes text.
+      expect(within(surface).queryByRole("textbox")).toBeNull();
+      expect(surface).toContainElement(document.activeElement as HTMLElement);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(ruleButton()).toHaveFocus();
+    },
+  );
+
+  it("opens from the keyboard, and closes with its Close button", async () => {
+    show(today());
+    const user = userEvent.setup();
+    ruleButton().focus();
+    await user.keyboard("{Enter}");
+    const surface = await screen.findByRole("dialog", { name: "Today" });
+    await user.click(within(surface).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(ruleButton()).toHaveFocus();
+  });
+
+  it("selects the whole clause as it opens, ready to copy", async () => {
+    const section = today();
+    show(section);
+    await userEvent.setup().click(ruleButton());
+    await screen.findByRole("dialog", { name: "Today" });
+    await waitFor(() => expect(window.getSelection()?.toString()).toBe(section.sql));
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    for (const layout of ["desktop", "phone"] as const) {
+      it(`has no violations axe can find, closed and open (${theme}, ${layout})`, async () => {
+        setMedia({ dark: theme === "dark", phone: layout === "phone" });
+        show(today(), layout);
+        const options: axe.RunOptions = { rules: { "color-contrast": { enabled: false } } };
+        expect((await axe.run(document.body, options)).violations).toEqual([]);
+        await userEvent.setup().click(ruleButton());
+        await screen.findByRole("dialog", { name: "Today" });
+        expect((await axe.run(document.body, options)).violations).toEqual([]);
+      });
+    }
+  }
 });

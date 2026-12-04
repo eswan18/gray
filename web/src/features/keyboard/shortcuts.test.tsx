@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 
 import {
-  KEY_HINT,
   SHORTCUTS,
   useShortcuts,
   whyNot,
@@ -358,10 +357,6 @@ describe("useShortcuts", () => {
 });
 
 describe("the one list", () => {
-  it("makes the home's hint", () => {
-    expect(KEY_HINT).toBe("j / k move · x complete · Enter open · n add · / search · ? all keys");
-  });
-
   it("binds each of its keys once", () => {
     const keys = SHORTCUTS.flatMap((s) => s.keys);
     expect(new Set(keys).size).toBe(keys.length);

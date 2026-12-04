@@ -76,6 +76,8 @@ export function ComingUp({
                 ? tasks.map((t) => (
                     <TaskRow
                       key={t.id}
+                      // The day's heading says the date: the row, only its time.
+                      withinDay
                       task={t}
                       today={today}
                       layout={layout}
