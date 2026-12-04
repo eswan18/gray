@@ -797,10 +797,22 @@ func (tab *Tab) Choose(e El, label string) {
 
 // Swipe drags a finger across e by dx CSS pixels (right when positive), at
 // a finger's pace: a touch at two fifths of its width, moves of at most
-// 4 px each a frame (16 ms) apart, and a lift. The page sees pointer events
-// of type touch, as on a phone. A drag sent all at once would read as a
-// flick, which completes however short it is. It waits, as Click does,
+// 4 px each a frame (16 ms) apart, a rest, and a lift. The page sees pointer
+// events of type touch, as on a phone. A drag sent all at once would read as
+// a flick, which completes however short it is. It waits, as Click does,
 // until e is uncovered where the finger lands (not under a toast).
+//
+// The finger is still when it lifts (swipeRest), so that nothing of the
+// swipe outlives it. Lifted while moving, it is a fling to Chrome, which
+// runs on after the lift though e's touch-action (pan-y) drops every scroll
+// it makes, so the page sees none of it; and a tap that lands while a fling
+// runs is the tap that stops it, which Chrome on Linux swallows (on macOS
+// it does not): its touch events reach the page, its click never comes. A
+// tap at once after such a swipe was lost in most runs on the Web job's
+// Linux runner: the fling of a lift at this pace lasts under 100 ms, a fast
+// one's half a second. Neither the page nor the protocol shows when a
+// fling ends, so nothing could wait for it; a finger lifted still starts
+// none.
 func (tab *Tab) Swipe(e El, dx float64) {
 	tab.t.Helper()
 	var at [2]float64
@@ -837,14 +849,20 @@ func (tab *Tab) Swipe(e El, dx float64) {
 		// gesture's speed from its events' times.
 		steps = append(steps, chromedp.Sleep(swipeStepGap), touch(input.DispatchTouchEventTypeTouchMove, x+dx*float64(i)/float64(n)))
 	}
-	steps = append(steps, chromedp.Sleep(swipeStepGap), touch(input.DispatchTouchEventTypeTouchEnd, x+dx))
+	// The finger stops, then lifts: a still, not a wait for anything.
+	steps = append(steps, chromedp.Sleep(swipeRest), touch(input.DispatchTouchEventTypeTouchEnd, x+dx))
 	tab.do(fmt.Sprintf("swipe %s by %.0f px", e.desc, dx), steps...)
 }
 
-// A swipe's moves: at most this far, this long apart (one frame).
+// A swipe's moves: at most this far, this long apart (one frame); and how
+// long the finger is still before it lifts. Chrome reads a lift that comes
+// 80 ms or more after the last move as a finger at rest, starting no fling
+// (measured: 78 ms apart flung, 83 ms did not). The browser stamps each
+// event as it takes it, so a slow machine only lengthens the still.
 const (
 	swipeStepPx  = 4.0
 	swipeStepGap = 16 * time.Millisecond
+	swipeRest    = 150 * time.Millisecond
 )
 
 // Phone makes the tab a 390 × 844 touch phone (the design's phone layout is
