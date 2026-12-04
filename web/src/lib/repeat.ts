@@ -4,13 +4,16 @@ import type { DateString, Task, TaskPatch } from "@/api/types.gen";
  * Repeat rules as the web app shows and writes them: the presets the
  * editor offers and the rule each sends, a rule in words, the warning for a
  * rule that skips months or years, and the patch that changes a task's
- * repeat.
+ * repeat, with the ready date or lead it carries over.
  *
  * describe, skipWarning and ordinal are ports of the CLI's Describe,
- * SkipWarning and Ordinal (api/internal/cli/dates/describe.go), and toRule
- * writes what the CLI's Every writes (every.go). repeat.test.ts holds them
- * to the Go's own output for every case of the CLI's tests and thousands
- * more, which the Go writes to repeat-cases.gen.json (make repeat-cases).
+ * SkipWarning and Ordinal (api/internal/cli/dates/describe.go); leadOf,
+ * readyOn and leadText of its LeadOf and ReadyOn (lead.go) and
+ * render.LeadText; carryReady of gray edit's carryReady (task_edit.go);
+ * and toRule writes what the CLI's Every writes (every.go). repeat.test.ts
+ * holds them to the Go's own output for every case of the CLI's tests and
+ * thousands more, which the Go writes to repeat-cases.gen.json (make
+ * repeat-cases).
  *
  * A date here is a "YYYY-MM-DD" string, read into integers: nothing reads
  * a clock or a time zone, and no Date parses a bare date (which would read
@@ -33,7 +36,10 @@ export const REPEAT_MODES = ["schedule", "after_today", "from_completion"] as co
  * writes for the same preset: daily is the CLI's day, weekdays its weekday,
  * weekly its week (on the due date's weekday), weekly-on its list of days
  * (mon,wed,fri), monthly its month, month-end its month-end, yearly its
- * year, and every its Nd, Nw and Nm.
+ * year, and every its Nd, Nw and Nm. every N months with lastDay has no
+ * --every preset: it writes FREQ=MONTHLY;INTERVAL=N;BYMONTHDAY=-1, the rule
+ * the CLI's warning for every N months on the 29th to the 31st suggests
+ * (--rrule), on the last day of the same months.
  */
 export type Preset =
   | { kind: "none" }
@@ -44,7 +50,7 @@ export type Preset =
   | { kind: "monthly" }
   | { kind: "month-end" }
   | { kind: "yearly" }
-  | { kind: "every"; n: number; unit: "day" | "week" | "month" }; // n from 2 to MAX_INTERVAL
+  | { kind: "every"; n: number; unit: "day" | "week" | "month"; lastDay?: boolean }; // n from 2 to MAX_INTERVAL; lastDay with months only
 
 /** A rule no preset writes exactly: one set elsewhere, such as by the CLI's --rrule. */
 export type CustomRule = { kind: "custom"; rule: string };
@@ -54,9 +60,10 @@ const EVERY_FREQ = { day: "DAILY", week: "WEEKLY", month: "MONTHLY" } as const;
 /**
  * The rule a preset sends, as the CLI's Every writes it; null for none.
  * weekly-on's days come out Monday first, each once, and all seven are
- * FREQ=DAILY. A weekly-on with no days, or an every whose n is not a whole
- * number from 2 to MAX_INTERVAL, is a RangeError: the editor offers
- * neither (every 1 is daily, weekly or monthly).
+ * FREQ=DAILY. A weekly-on with no days, an every whose n is not a whole
+ * number from 2 to MAX_INTERVAL, or one on the last day of a unit other
+ * than months, is a RangeError: the editor offers none of them (every 1 is
+ * daily, weekly, monthly or the last day of the month).
  */
 export function toRule(p: Preset): string | null {
   switch (p.kind) {
@@ -80,11 +87,15 @@ export function toRule(p: Preset): string | null {
       return "FREQ=MONTHLY;BYMONTHDAY=-1";
     case "yearly":
       return "FREQ=YEARLY";
-    case "every":
+    case "every": {
       if (!Number.isInteger(p.n) || p.n < 2 || p.n > MAX_INTERVAL) {
         throw new RangeError(`an interval must be a whole number from 2 to ${MAX_INTERVAL}`);
       }
-      return `FREQ=${EVERY_FREQ[p.unit]};INTERVAL=${p.n}`;
+      const rule = `FREQ=${EVERY_FREQ[p.unit]};INTERVAL=${p.n}`;
+      if (!p.lastDay) return rule;
+      if (p.unit !== "month") throw new RangeError("only a monthly repeat can be on the last day");
+      return rule + ";BYMONTHDAY=-1";
+    }
   }
 }
 
@@ -123,7 +134,11 @@ function presetLike(rule: string): Preset | null {
     const n = Number(interval);
     if (freq === "DAILY") return { kind: "every", n, unit: "day" };
     if (freq === "WEEKLY") return { kind: "every", n, unit: "week" };
-    if (freq === "MONTHLY") return { kind: "every", n, unit: "month" };
+    if (freq === "MONTHLY") {
+      return byMonthDay === "-1"
+        ? { kind: "every", n, unit: "month", lastDay: true }
+        : { kind: "every", n, unit: "month" };
+    }
     return null;
   }
   switch (freq) {
@@ -161,11 +176,74 @@ function parseDate(date: string): CivilDate | null {
   return { year, month, day };
 }
 
-/** The days in month (1 to 12) of year, on the proleptic Gregorian calendar, as Go's time has it. */
+/** date, which must be one, as parseDate reads it; a RangeError otherwise. */
+function mustParseDate(date: string): CivilDate {
+  const d = parseDate(date);
+  if (d === null) throw new RangeError(`not a date: ${JSON.stringify(date)}`);
+  return d;
+}
+
+/** d as "YYYY-MM-DD": wire.Date's String. */
+function formatDate(d: CivilDate): DateString {
+  const pad = (n: number, width: number) => String(n).padStart(width, "0");
+  return `${pad(d.year, 4)}-${pad(d.month, 2)}-${pad(d.day, 2)}`;
+}
+
+/** Whether year is a leap year on the proleptic Gregorian calendar, as Go's time has it. */
+function isLeap(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/** The days in month (1 to 12) of year. */
 function daysIn(year: number, month: number): number {
-  if (month === 2) return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  if (month === 2) return isLeap(year) ? 29 : 28;
   return [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
 }
+
+/**
+ * d as a count of days, 1970-01-01 being 0, in whole numbers only (Howard
+ * Hinnant's days_from_civil): what Go's Time.Unix gives at midnight UTC,
+ * divided by 86,400. No Date is used, whose Date.UTC reads a year below 100
+ * as one in the 1900s.
+ */
+function dayNumber(d: CivilDate): number {
+  const y = d.month <= 2 ? d.year - 1 : d.year;
+  const era = Math.floor(y / 400);
+  const yearOfEra = y - era * 400;
+  const dayOfYear =
+    Math.floor((153 * (d.month > 2 ? d.month - 3 : d.month + 9) + 2) / 5) + d.day - 1;
+  const dayOfEra =
+    yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear;
+  return era * 146097 + dayOfEra - 719468;
+}
+
+/** The date of day number n, as dayNumber counts (civil_from_days). */
+function dateOf(n: number): CivilDate {
+  const z = n + 719468;
+  const era = Math.floor(z / 146097);
+  const dayOfEra = z - era * 146097;
+  const yearOfEra = Math.floor(
+    (dayOfEra -
+      Math.floor(dayOfEra / 1460) +
+      Math.floor(dayOfEra / 36524) -
+      Math.floor(dayOfEra / 146096)) /
+      365,
+  );
+  const dayOfYear =
+    dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+  const mp = Math.floor((5 * dayOfYear + 2) / 153);
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+  return { year, month, day: dayOfYear - Math.floor((153 * mp + 2) / 5) + 1 };
+}
+
+/**
+ * The first and the last date a task may have: the server's bounds on a
+ * due date and a ready date, the CLI's FirstDate and LastDate (recurs.go),
+ * which TestTheCLIsBoundsAreTheServers holds to the server's.
+ */
+export const FIRST_DATE: DateString = "1900-01-01";
+export const LAST_DATE: DateString = "2200-12-31";
 
 /** The weekday of due, or null without a due date (one that is not a date counts as none). */
 export function weekdayOf(due: DateString | null): Weekday | null {
@@ -234,22 +312,22 @@ function joinAnd(items: readonly string[]): string {
   return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
 }
 
+/** A rule describe puts into words, read into its parts: the CLI's plainRule. */
+type PlainRule = {
+  freq: string; // DAILY, WEEKLY, MONTHLY or YEARLY
+  interval: number; // 1 when the rule has no INTERVAL
+  days: number[]; // a weekly rule's BYDAY, as indexes of WEEKDAYS, in order
+  lastDay: boolean; // a monthly rule's BYMONTHDAY=-1
+};
+
 /**
- * The CLI's Describe, word for word: rule in words for a task due on due,
- * or null when it cannot be put exactly into words, which the app then
- * shows as it is. It describes a FREQ of DAILY, WEEKLY, MONTHLY or YEARLY;
- * at most an INTERVAL of 1 to 4 digits, from 1 to 9999; on a weekly rule, a
- * BYDAY of plain weekdays, each once; on a monthly one, BYMONTHDAY=-1. Each
- * part once, in capitals, in any order. A monthly or yearly rule repeats on
- * its due date's day, and a month or year without that day is skipped: the
- * words say so for the 29th to the 31st and for 29 February, and without a
- * due date (or with one that is not a date) such a rule is not described.
- *
- *   describe("FREQ=WEEKLY;BYDAY=MO,WE,FR", null)   "every week on Mon, Wed and Fri"
- *   describe("FREQ=MONTHLY", "2027-01-31")         "every month on the 31st (months without a 31st are skipped)"
- *   describe("FREQ=YEARLY", "2028-02-29")          "every 29 February (leap years only)"
+ * rule as describe takes it, or null for any other rule: the CLI's
+ * parsePlain. A FREQ of DAILY, WEEKLY, MONTHLY or YEARLY; at most an
+ * INTERVAL of 1 to 4 digits, from 1 to 9999; on a weekly rule, a BYDAY of
+ * plain weekdays, each once; on a monthly one, BYMONTHDAY=-1. Each part
+ * once, in capitals, in any order.
  */
-export function describe(rule: string, due: DateString | null): string | null {
+function parsePlain(rule: string): PlainRule | null {
   if (rule === "" || longerThan(rule, MAX_INPUT)) return null;
   const parts = new Map<string, string>();
   for (const part of rule.split(";")) {
@@ -261,8 +339,7 @@ export function describe(rule: string, due: DateString | null): string | null {
     parts.set(key, value);
   }
   const freq = parts.get("FREQ") ?? "";
-  const unit = UNIT_WORDS.get(freq);
-  if (unit === undefined) return null;
+  if (!UNIT_WORDS.has(freq)) return null;
 
   let interval = 1;
   const intervalText = parts.get("INTERVAL");
@@ -296,26 +373,83 @@ export function describe(rule: string, due: DateString | null): string | null {
   for (const key of parts.keys()) {
     if (!KNOWN_PARTS.has(key)) return null;
   }
+  return { freq, interval, days, lastDay };
+}
 
-  if (interval === 1 && days.length === 5 && days[0] === 0 && days[4] === 4) {
+/**
+ * Whether p repeats on its due date's day of the month: a monthly rule
+ * without BYMONTHDAY=-1, or a yearly rule, which repeats on its due date's
+ * day and month. The CLI's onTheDay.
+ */
+function onTheDay(p: PlainRule): boolean {
+  return (p.freq === "MONTHLY" && !p.lastDay) || p.freq === "YEARLY";
+}
+
+/** A month, by its year and its number from 1 to 12. */
+type Month = { year: number; month: number };
+
+/**
+ * The first month after due that p lands on, when p repeats on due's day
+ * (onTheDay), and that has no such day: a month without the 29th to the
+ * 31st, or the February of a year that is not a leap year. null when every
+ * month it lands on has the day, up to LAST_DATE, after which the server
+ * gives no date. The CLI's firstSkip: it walks the months p lands on, every
+ * INTERVAL months (12 times that for a yearly rule) from due's, counting
+ * months as whole numbers, year × 12 + month, so that every 4 years from a
+ * leap day reaches 2100 and every 12 months from 31 January only Januaries.
+ */
+function firstSkip(p: PlainRule, due: CivilDate | null): Month | null {
+  if (!onTheDay(p) || due === null || due.day <= 28) return null;
+  const step = p.freq === "YEARLY" ? p.interval * 12 : p.interval;
+  const last = mustParseDate(LAST_DATE);
+  const start = due.year * 12 + (due.month - 1);
+  for (let k = step; ; k += step) {
+    const year = Math.floor((start + k) / 12);
+    const month = ((start + k) % 12) + 1;
+    // The month's first day after LAST_DATE: no later month either.
+    if (year > last.year || (year === last.year && month > last.month)) return null;
+    if (daysIn(year, month) < due.day) return { year, month };
+  }
+}
+
+/**
+ * The CLI's Describe, word for word: rule in words for a task due on due,
+ * or null when it cannot be put exactly into words (parsePlain), which the
+ * app then shows as it is. A monthly or yearly rule repeats on its due
+ * date's day, and a month or year without that day is skipped: the words
+ * say so when a month the rule lands on, up to LAST_DATE, has no such day
+ * (firstSkip). Without a due date (or with one that is not a date) such a
+ * rule is not described.
+ *
+ *   describe("FREQ=WEEKLY;BYDAY=MO,WE,FR", null)            "every week on Mon, Wed and Fri"
+ *   describe("FREQ=MONTHLY", "2027-01-31")                  "every month on the 31st (months without a 31st are skipped)"
+ *   describe("FREQ=MONTHLY;INTERVAL=12", "2027-01-31")      "every 12 months"
+ *   describe("FREQ=YEARLY", "2028-02-29")                   "every 29 February (leap years only)"
+ */
+export function describe(rule: string, due: DateString | null): string | null {
+  const p = parsePlain(rule);
+  if (p === null) return null;
+  if (p.interval === 1 && p.days.length === 5 && p.days[0] === 0 && p.days[4] === 4) {
     return "every weekday";
   }
   const date = due === null ? null : parseDate(due);
-  const onTheDay = (freq === "MONTHLY" && !lastDay) || freq === "YEARLY";
-  if (onTheDay && date === null) return null;
-  if (freq === "YEARLY" && date !== null && date.month === 2 && date.day === 29) {
-    if (interval === 1) return "every 29 February (leap years only)";
-    return `every ${interval} years on 29 February (years without a 29 February are skipped)`;
+  if (onTheDay(p) && date === null) return null;
+  const skip = firstSkip(p, date);
+  if (skip !== null && p.freq === "YEARLY") {
+    if (p.interval === 1) return "every 29 February (leap years only)";
+    return `every ${p.interval} years on 29 February (years without a 29 February are skipped)`;
   }
+  // UNIT_WORDS has every FREQ parsePlain takes.
+  const unit = UNIT_WORDS.get(p.freq) ?? ["", ""];
   let every = "every " + unit[0];
-  if (interval > 1) every = `every ${interval} ${unit[1]}`;
-  if (days.length > 0) {
-    every += " on " + joinAnd(days.map((d) => DAY_WORDS[d]));
-  } else if (lastDay && interval === 1) {
+  if (p.interval > 1) every = `every ${p.interval} ${unit[1]}`;
+  if (p.days.length > 0) {
+    every += " on " + joinAnd(p.days.map((d) => DAY_WORDS[d]));
+  } else if (p.lastDay && p.interval === 1) {
     every += " on its last day";
-  } else if (lastDay) {
+  } else if (p.lastDay) {
     every += " on the last day";
-  } else if (freq === "MONTHLY" && date !== null && date.day >= 29) {
+  } else if (skip !== null && date !== null) {
     const nth = ordinal(date.day);
     every += ` on the ${nth} (months without a ${nth} are skipped)`;
   }
@@ -340,44 +474,111 @@ export function ordinal(n: number): string {
   return String(n) + suffix;
 }
 
-/** The preset the skip warning points to, by its name in the editor. */
+/** The preset the skip warning points to for every month, by its name in the editor. */
 export const MONTH_END_LABEL = "Last day of the month";
 
 /**
+ * The editor's choice, beside "Every N months", that puts the repeat on
+ * the last day of those months: FREQ=MONTHLY;INTERVAL=N;BYMONTHDAY=-1, the
+ * rule the CLI's warning suggests for N above 1. The skip warning for every
+ * N months points to it.
+ */
+export const EVERY_LAST_DAY_LABEL = "On the last day of the month";
+
+/** The months by name, as Go's time writes them ("January 2006"). */
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/**
  * The warning for a task due on due that repeats by rule, when the rule
- * skips the months or years that have no such day; "" when it skips none,
- * or there is no due date (or one that is not a date). The conditions are
- * the CLI's SkipWarning's: FREQ=MONTHLY without BYMONTHDAY=-1 on a day from
- * the 29th, and FREQ=YEARLY on 29 February, the last of each part counting
- * and no other part read. The words are the CLI's, but the monthly one
- * points to the editor's "Last day of the month" rather than to --every
- * month-end. Like the CLI's, it is meant for a preset's rule: of a rule set
- * elsewhere (BYMONTHDAY=15, BYDAY=-1FR) it can say what is not so, and the
- * editor never asks it of one.
+ * will skip a month or a year it lands on that has no such day (firstSkip,
+ * as describe says); "" when it skips none, as every 12 months from 31
+ * January does, or there is no due date (or one that is not a date). The
+ * CLI's SkipWarning, in the web app's words: the same clauses, naming the
+ * first month or year skipped, and, for months, the editor's own choice in
+ * place of the CLI's flag: "Last day of the month" for every month, and
+ * "On the last day of the month" beside "Every N months" for N above 1,
+ * where the CLI suggests the same rule by --rrule. For N above
+ * MAX_INTERVAL, which the server refuses and the editor does not offer,
+ * there is no such choice, and the warning names none. The month skipped
+ * is written as Go writes "January 2006", its year in four digits; the year
+ * skipped as Go's strconv.Itoa writes it.
+ *
+ * Only a rule describe puts into words is warned of, as in the CLI, since
+ * only such a rule's day is surely its due date's: of a rule with any other
+ * part (BYMONTHDAY=15, BYDAY=-1FR, BYMONTH=3) it says nothing.
  */
 export function skipWarning(rule: string, due: DateString | null): string {
+  const p = parsePlain(rule);
   const date = due === null ? null : parseDate(due);
-  if (date === null) return "";
-  let freq = "";
-  let lastDay = false;
-  for (const part of rule.split(";")) {
-    const eq = part.indexOf("=");
-    const key = eq < 0 ? part : part.slice(0, eq);
-    const value = eq < 0 ? "" : part.slice(eq + 1);
-    if (key === "FREQ") freq = value;
-    else if (key === "BYMONTHDAY") lastDay = value === "-1";
+  if (p === null || date === null) return "";
+  const first = firstSkip(p, date);
+  if (first === null) return "";
+  if (p.freq === "YEARLY") {
+    return `This task repeats on 29 February, so it repeats only in leap years (the first year it skips is ${first.year}).`;
   }
-  if (freq === "MONTHLY" && !lastDay && date.day >= 29) {
-    const nth = ordinal(date.day);
-    return (
-      `This task repeats on the ${nth}, so it skips the months that have no ${nth}. ` +
-      `Choose “${MONTH_END_LABEL}” to repeat on every month's last day instead.`
-    );
+  const nth = ordinal(date.day);
+  const month = `${MONTH_NAMES[first.month - 1]} ${String(first.year).padStart(4, "0")}`;
+  const skips = `This task repeats on the ${nth}, so it skips the months that have no ${nth} (the first is ${month}).`;
+  if (p.interval === 1) {
+    return `${skips} Choose “${MONTH_END_LABEL}” to repeat on every month's last day instead.`;
   }
-  if (freq === "YEARLY" && date.month === 2 && date.day === 29) {
-    return "This task repeats on 29 February, so it repeats only in leap years.";
-  }
-  return "";
+  if (p.interval > MAX_INTERVAL) return skips;
+  return `${skips} Choose “${EVERY_LAST_DAY_LABEL}” to repeat every ${p.interval} months on the last day instead.`;
+}
+
+/**
+ * The longest lead a repeating task may have, in days: the server's
+ * ready_lead_days bound, the CLI's MaxLeadDays (lead.go).
+ */
+export const MAX_LEAD_DAYS = 3660;
+
+/**
+ * The lead, in days, that makes a repeating task due on due ready on
+ * ready: due less ready, counted in whole days. null when no lead does:
+ * ready is after due, or more than MAX_LEAD_DAYS before it. The CLI's
+ * LeadOf. A RangeError when either is not a date.
+ */
+export function leadOf(due: DateString, ready: DateString): number | null {
+  const days = dayNumber(mustParseDate(due)) - dayNumber(mustParseDate(ready));
+  return days < 0 || days > MAX_LEAD_DAYS ? null : days;
+}
+
+/**
+ * The date a lead of days makes a task due on due ready: days before due.
+ * null when that is before FIRST_DATE, the first date a task may have, or
+ * after 9999-12-31. The CLI's ReadyOn. A RangeError when due is not a date
+ * or days is not a whole number.
+ */
+export function readyOn(due: DateString, days: number): DateString | null {
+  if (!Number.isSafeInteger(days)) throw new RangeError("a lead is a whole number of days");
+  const n = dayNumber(mustParseDate(due)) - days;
+  if (n < dayNumber(mustParseDate(FIRST_DATE))) return null;
+  const d = dateOf(n);
+  return d.year > 9999 ? null : formatDate(d);
+}
+
+/**
+ * A repeating task's lead in words, as the CLI's show and edit say it
+ * (render.LeadText): "on each due date", "1 day before each due date",
+ * "2 days before each due date".
+ */
+export function leadText(days: number): string {
+  if (days === 0) return "on each due date";
+  if (days === 1) return "1 day before each due date";
+  return `${days} days before each due date`;
 }
 
 const MODE_WORDS: ReadonlyMap<string, string> = new Map([
@@ -418,31 +619,126 @@ export function repeatText(task: Pick<Task, "rrule" | "due_date" | "repeat_mode"
 }
 
 /**
- * The patch that gives task the repeat rule (null for none) and mode
- * chosen in the editor, or null when it would change nothing. Only what
- * changes is sent, so that a change made elsewhere to the rest is kept:
+ * What a change of repeat does to a task's ready date or lead (carryReady).
+ * A repeating task has a lead and no ready date, a one-off task a ready date
+ * and no lead (server design 7.3), so a task made to repeat, or to stop,
+ * cannot keep the one it has:
  *
- *   - a one-off made to repeat: the rule, the mode, and ready_date null,
- *     since the server refuses a ready date on a repeating task (design 6);
+ *   - lead: the one-off's ready date becomes a lead of days before each due
+ *     date, so that it is ready on the same day;
+ *   - ready-removed: its ready date is removed instead, being after the due
+ *     date or more than MAX_LEAD_DAYS before it;
+ *   - ready-date: the repeating task's lead becomes the ready date it gives
+ *     for the due date, so that it is ready on the same day;
+ *   - lead-removed: its lead is removed instead, the task having no due
+ *     date to count it back from, or the date falling before FIRST_DATE.
+ */
+export type ReadyCarry =
+  | { kind: "lead"; ready: DateString; days: number }
+  | { kind: "ready-removed"; ready: DateString; why: "after-due" | "too-early" }
+  | { kind: "ready-date"; days: number; ready: DateString }
+  | { kind: "lead-removed"; days: number; why: "no-due" | "before-first-date" };
+
+type CarryTask = Pick<Task, "rrule" | "due_date" | "ready_date" | "ready_lead_days">;
+
+/**
+ * What making task repeat (repeats true) or not does to its ready date or
+ * lead, or null when it does nothing to either: gray edit's carryReady
+ * (api/internal/cli/task_edit.go), counted from the task's due date, which
+ * the repeat editor does not change. Which rule it repeats by does not
+ * matter, only whether it repeats. A one-off with a ready date made to
+ * repeat has it turned into a lead (leadOf), or removed where no lead
+ * gives it; a repeating task with a lead made one-off has it turned into a
+ * ready date (readyOn), or removed where none can be. A one-off with no due
+ * date gives null: it cannot be made to repeat (the editor refuses, as the
+ * server does), and the CLI says nothing of its ready date either.
+ */
+export function carryReady(task: CarryTask, repeats: boolean): ReadyCarry | null {
+  if (task.rrule === null && repeats && task.ready_date !== null) {
+    const ready = task.ready_date;
+    if (task.due_date === null || parseDate(task.due_date) === null) return null;
+    const days = leadOf(task.due_date, ready);
+    if (days !== null) return { kind: "lead", ready, days };
+    const after = dayNumber(mustParseDate(ready)) > dayNumber(mustParseDate(task.due_date));
+    return { kind: "ready-removed", ready, why: after ? "after-due" : "too-early" };
+  }
+  if (task.rrule !== null && !repeats && task.ready_lead_days !== null) {
+    const days = task.ready_lead_days;
+    if (task.due_date === null || parseDate(task.due_date) === null) {
+      return { kind: "lead-removed", days, why: "no-due" };
+    }
+    const ready = readyOn(task.due_date, days);
+    if (ready === null) return { kind: "lead-removed", days, why: "before-first-date" };
+    return { kind: "ready-date", days, ready };
+  }
+  return null;
+}
+
+/**
+ * What carry will do, in words, said before the change is saved: gray
+ * edit's notes, in the web app's words, without the CLI's --ready.
+ *
+ *   "Its ready date, 2027-01-08, will become a lead: ready 2 days before each due date."
+ */
+export function carryNote(carry: ReadyCarry): string {
+  const lead = (days: number) => `Its lead (ready ${leadText(days)})`;
+  switch (carry.kind) {
+    case "lead":
+      return `Its ready date, ${carry.ready}, will become a lead: ready ${leadText(carry.days)}, as a repeating task has no ready date.`;
+    case "ready-removed":
+      return carry.why === "after-due"
+        ? `Its ready date, ${carry.ready}, will be removed: it is after the due date, and a repeating task is ready a number of days before each due date.`
+        : `Its ready date, ${carry.ready}, will be removed: it is more than ${MAX_LEAD_DAYS.toLocaleString("en-US")} days before the due date, the longest lead a repeating task may have.`;
+    case "ready-date":
+      return `${lead(carry.days)} will become the ready date ${carry.ready}, as a one-off task has no lead.`;
+    case "lead-removed":
+      return carry.why === "no-due"
+        ? `${lead(carry.days)} will be removed: the task has no due date to count it back from, and a one-off task has no lead.`
+        : `${lead(carry.days)} will be removed: counted back from the due date, it would fall before ${FIRST_DATE}, the first date a task may have.`;
+  }
+}
+
+/**
+ * The patch that gives task the repeat rule (null for none) and mode
+ * chosen in the editor, or null when it would change nothing. It sends
+ * what gray edit sends for the same change (--every, --rrule, --every
+ * none): only what changes, so that a change made elsewhere to the rest is
+ * kept, and, since the server takes the patch onto the task and refuses
+ * what is left inconsistent, everything the change makes the task drop or
+ * gain (carryReady):
+ *
+ *   - a one-off made to repeat: the rule and the mode; with a ready date,
+ *     ready_date null, which a repeating task may not have (design 6), and
+ *     ready_lead_days, the lead it becomes, where one does;
  *   - a repeating task made one-off: rrule, repeat_mode and
- *     ready_lead_days null, which only a repeating task may have, and the
- *     overdue mode stay when it was bump_next, which only a repeating task
- *     may have either (rules.ValidateTaskFields): stay is what the server
- *     gives a new one-off whose default is bump_next (rules.ResolveModes),
- *     and what the CLI's --every none sends;
+ *     ready_lead_days null, which only a repeating task may have; the ready
+ *     date its lead becomes, where one does; and the overdue mode stay when
+ *     it was bump_next, which only a repeating task may have either
+ *     (rules.ValidateTaskFields): stay is what the server gives a new
+ *     one-off whose default is bump_next (rules.ResolveModes), and what the
+ *     CLI's --every none sends;
  *   - a repeating task kept repeating: the rule when it changed, and the
  *     mode when it changed.
+ *
+ *   one-off due 2027-01-10, ready 2027-01-08, made FREQ=WEEKLY on schedule:
+ *     {"rrule":"FREQ=WEEKLY","repeat_mode":"schedule","ready_date":null,"ready_lead_days":2}
  */
 export function repeatPatch(
-  task: Pick<Task, "rrule" | "repeat_mode" | "overdue_mode">,
+  task: CarryTask & Pick<Task, "repeat_mode" | "overdue_mode">,
   rule: string | null,
   mode: string,
 ): TaskPatch | null {
+  const carry = carryReady(task, rule !== null);
   if (task.rrule === null) {
-    return rule === null ? null : { rrule: rule, repeat_mode: mode, ready_date: null };
+    if (rule === null) return null;
+    const patch: TaskPatch = { rrule: rule, repeat_mode: mode };
+    if (task.ready_date !== null) patch.ready_date = null;
+    if (carry?.kind === "lead") patch.ready_lead_days = carry.days;
+    return patch;
   }
   if (rule === null) {
     const patch: TaskPatch = { rrule: null, repeat_mode: null, ready_lead_days: null };
+    if (carry?.kind === "ready-date") patch.ready_date = carry.ready;
     if (task.overdue_mode === "bump_next") patch.overdue_mode = "stay";
     return patch;
   }

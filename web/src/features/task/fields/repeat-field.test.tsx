@@ -14,7 +14,9 @@ import {
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 
 const MONTHS_31 =
-  "This task repeats on the 31st, so it skips the months that have no 31st. Choose “Last day of the month” to repeat on every month's last day instead.";
+  "This task repeats on the 31st, so it skips the months that have no 31st (the first is February 2027). Choose “Last day of the month” to repeat on every month's last day instead.";
+const EVERY_3_MONTHS_29 =
+  "This task repeats on the 29th, so it skips the months that have no 29th (the first is February 2027). Choose “On the last day of the month” to repeat every 3 months on the last day instead.";
 
 function repeating(rrule: string, overrides: Partial<Task> = {}): Task {
   return makeTask({
@@ -47,6 +49,15 @@ const valueButton = () => screen.getByRole("button", { name: /^Repeats: .*, chan
 const presets = () => screen.getByRole("combobox", { name: "Repeats" });
 const saveButton = () => screen.getByRole("button", { name: /^(Save|Saving…)$/ });
 const warning = () => screen.getByRole("status");
+const lastDay = () => screen.getByRole("checkbox", { name: "On the last day of the month" });
+/** Chooses Every… n units. */
+async function chooseEvery(user: ReturnType<typeof userEvent.setup>, n: string, unit: string) {
+  await user.selectOptions(presets(), "Every…");
+  const input = screen.getByRole("spinbutton", { name: "Every" });
+  await user.clear(input);
+  await user.type(input, n);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Unit" }), unit);
+}
 /** The one patch sent, as the client would send it. */
 const sent = (onSave: { mock: { calls: unknown[][] } }) => {
   expect(onSave.mock.calls).toHaveLength(1);
@@ -84,7 +95,7 @@ describe("the value", () => {
 });
 
 describe("making a one-off repeat", () => {
-  it("warns of the months without a 31st, which Last day of the month avoids, and sends the rule, the mode and ready_date null", async () => {
+  it("warns of the months without a 31st, naming the first, which Last day of the month avoids, and sends the rule and the mode", async () => {
     const { user, onSave } = setup(makeTask({ due_date: "2027-01-31" }));
     await user.click(valueButton());
     expect(warning()).toBeEmptyDOMElement();
@@ -97,10 +108,49 @@ describe("making a one-off repeat", () => {
     expect(warning()).toBeEmptyDOMElement();
 
     await user.click(saveButton());
-    expect(sent(onSave)).toBe(
-      '{"rrule":"FREQ=MONTHLY;BYMONTHDAY=-1","repeat_mode":"schedule","ready_date":null}',
-    );
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=MONTHLY;BYMONTHDAY=-1","repeat_mode":"schedule"}');
     expect(presets).toThrow(); // closed
+  });
+
+  it("warns of every 3 months from the 29th, which skips February, and offers its last day instead", async () => {
+    const { user, onSave } = setup(makeTask({ due_date: "2026-11-29" }));
+    await user.click(valueButton());
+    await chooseEvery(user, "3", "months");
+    expect(warning()).toHaveTextContent(EVERY_3_MONTHS_29);
+    expect(presets()).toHaveAccessibleDescription(EVERY_3_MONTHS_29);
+    expect(lastDay()).not.toBeChecked();
+
+    await user.click(lastDay());
+    expect(warning()).toBeEmptyDOMElement();
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe(
+      '{"rrule":"FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1","repeat_mode":"schedule"}',
+    );
+  });
+
+  it("does not warn of every 12 months from 31 January, which lands only on Januaries", async () => {
+    const { user } = setup(makeTask({ due_date: "2027-01-31" }));
+    await user.click(valueButton());
+    await chooseEvery(user, "12", "months");
+    expect(warning()).toBeEmptyDOMElement();
+    await chooseEvery(user, "6", "months"); // January and July
+    expect(warning()).toBeEmptyDOMElement();
+    await chooseEvery(user, "2", "months"); // March, May, July, September and November
+    expect(warning()).toHaveTextContent(
+      "This task repeats on the 31st, so it skips the months that have no 31st (the first is September 2027). " +
+        "Choose “On the last day of the month” to repeat every 2 months on the last day instead.",
+    );
+  });
+
+  it("offers the last day of the month for months only, and sends it for months only", async () => {
+    const { user, onSave } = setup(makeTask({ due_date: "2027-01-15" }));
+    await user.click(valueButton());
+    await chooseEvery(user, "4", "months");
+    await user.click(lastDay());
+    await user.selectOptions(screen.getByRole("combobox", { name: "Unit" }), "weeks");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=WEEKLY;INTERVAL=4","repeat_mode":"schedule"}');
   });
 
   // 2027-01-15 is a Friday, which Every week on… starts from; Every… starts at 2 weeks.
@@ -119,9 +169,7 @@ describe("making a one-off repeat", () => {
     await user.selectOptions(presets(), label);
     expect(warning()).toBeEmptyDOMElement();
     await user.click(saveButton());
-    expect(sent(onSave)).toBe(
-      JSON.stringify({ rrule: rule, repeat_mode: "schedule", ready_date: null }),
-    );
+    expect(sent(onSave)).toBe(JSON.stringify({ rrule: rule, repeat_mode: "schedule" }));
   });
 
   it("sends Every… in days and months", async () => {
@@ -148,22 +196,56 @@ describe("making a one-off repeat", () => {
     await user.click(valueButton());
     await user.selectOptions(presets(), "Every year");
     expect(warning()).toHaveTextContent(
-      "This task repeats on 29 February, so it repeats only in leap years.",
+      "This task repeats on 29 February, so it repeats only in leap years (the first year it skips is 2029).",
     );
   });
 
-  it("clears its ready date in the same patch, says so first, and takes the account's mode", async () => {
+  it("carries its ready date over into a lead in the same patch, saying so first, and takes the account's mode", async () => {
+    const note =
+      "Its ready date, 2027-01-10, will become a lead: ready 5 days before each due date, as a repeating task has no ready date.";
     const { user, onSave } = setup(makeTask({ due_date: "2027-01-15", ready_date: "2027-01-10" }), {
       me: makeUser({ new_task_repeat_mode: "after_today" }),
     });
     await user.click(valueButton());
+    expect(screen.queryByText(note)).toBeNull();
     await user.selectOptions(presets(), "Every day");
     expect(screen.getByRole("combobox", { name: "Next date" })).toHaveValue("after_today");
-    expect(presets()).toHaveAccessibleDescription(/Its ready date will be cleared/);
+    expect(presets()).toHaveAccessibleDescription(note);
+    expect(screen.getByText(note)).toBeInTheDocument();
     await user.click(saveButton());
     expect(sent(onSave)).toBe(
-      '{"rrule":"FREQ=DAILY","repeat_mode":"after_today","ready_date":null}',
+      '{"rrule":"FREQ=DAILY","repeat_mode":"after_today","ready_date":null,"ready_lead_days":5}',
     );
+  });
+
+  it.each([
+    [
+      "2027-01-16",
+      "Its ready date, 2027-01-16, will be removed: it is after the due date, and a repeating task is ready a number of days before each due date.",
+    ],
+    [
+      "2017-01-06",
+      "Its ready date, 2017-01-06, will be removed: it is more than 3,660 days before the due date, the longest lead a repeating task may have.",
+    ],
+  ])("removes a ready date of %s that no lead gives, saying so first", async (ready, note) => {
+    const { user, onSave } = setup(makeTask({ due_date: "2027-01-15", ready_date: ready }));
+    await user.click(valueButton());
+    await user.selectOptions(presets(), "Every week");
+    expect(presets()).toHaveAccessibleDescription(note);
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=WEEKLY","repeat_mode":"schedule","ready_date":null}');
+  });
+
+  it("says what becomes of the ready date while a preset's controls are still being filled in", async () => {
+    const { user } = setup(makeTask({ due_date: "2026-12-14", ready_date: "2026-12-14" }));
+    await user.click(valueButton());
+    await user.selectOptions(presets(), "Every week on…");
+    await user.click(screen.getByRole("button", { name: "Monday" })); // no day chosen
+    expect(
+      screen.getByText(
+        "Its ready date, 2026-12-14, will become a lead: ready on each due date, as a repeating task has no ready date.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("sends weekly days Monday first, starting from the due date's weekday", async () => {
@@ -186,9 +268,7 @@ describe("making a one-off repeat", () => {
     expect(day("Wednesday")).toHaveAttribute("aria-pressed", "false");
 
     await user.click(saveButton());
-    expect(sent(onSave)).toBe(
-      '{"rrule":"FREQ=WEEKLY;BYDAY=MO,FR","repeat_mode":"schedule","ready_date":null}',
-    );
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=WEEKLY;BYDAY=MO,FR","repeat_mode":"schedule"}');
   });
 
   it("sends every 3 weeks", async () => {
@@ -200,9 +280,7 @@ describe("making a one-off repeat", () => {
     await user.type(n, "3");
     expect(screen.getByRole("combobox", { name: "Unit" })).toHaveValue("week");
     await user.click(saveButton());
-    expect(sent(onSave)).toBe(
-      '{"rrule":"FREQ=WEEKLY;INTERVAL=3","repeat_mode":"schedule","ready_date":null}',
-    );
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=WEEKLY;INTERVAL=3","repeat_mode":"schedule"}');
   });
 
   it.each(["1", "1001", "", "2.5"])(
@@ -237,12 +315,13 @@ describe("making a one-off repeat", () => {
   });
 
   it("cannot make an undated task repeat: Save is disabled, with the note", async () => {
-    const { user, onSave } = setup(makeTask({ due_date: null }));
+    const { user, onSave } = setup(makeTask({ due_date: null, ready_date: "2027-01-10" }));
     await user.click(valueButton());
     expect(saveButton()).toBeEnabled();
     await user.selectOptions(presets(), "Every day");
     expect(saveButton()).toBeDisabled();
     expect(saveButton()).toHaveAccessibleDescription(UNDATED_NOTE);
+    // Nothing is said of its ready date: there is no due date to count from.
     expect(presets()).toHaveAccessibleDescription(UNDATED_NOTE);
     // Enter in the form does not get round it.
     presets().focus();
@@ -255,14 +334,68 @@ describe("making a one-off repeat", () => {
 });
 
 describe("a repeating task", () => {
-  it("stops repeating with the three nulls", async () => {
+  it("stops repeating with the three nulls, its lead carried over into a ready date, saying so first", async () => {
+    const note =
+      "Its lead (ready 2 days before each due date) will become the ready date 2027-01-29, as a one-off task has no lead.";
     const { user, onSave } = setup(repeating("FREQ=DAILY", { ready_lead_days: 2 }));
     await user.click(valueButton());
     await user.selectOptions(presets(), "Doesn't repeat");
     expect(screen.queryByRole("combobox", { name: "Next date" })).toBeNull();
-    expect(presets()).toHaveAccessibleDescription(/Its ready lead will be cleared/);
+    expect(presets()).toHaveAccessibleDescription(note);
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe(
+      '{"rrule":null,"repeat_mode":null,"ready_lead_days":null,"ready_date":"2027-01-29"}',
+    );
+  });
+
+  it("stops repeating with no lead with only the three nulls, saying nothing of a ready date", async () => {
+    const { user, onSave } = setup(repeating("FREQ=DAILY"));
+    await user.click(valueButton());
+    await user.selectOptions(presets(), "Doesn't repeat");
+    expect(presets()).not.toHaveAccessibleDescription(/ready/);
     await user.click(saveButton());
     expect(sent(onSave)).toBe('{"rrule":null,"repeat_mode":null,"ready_lead_days":null}');
+  });
+
+  it("removes a lead that would fall before 1900-01-01, saying so first", async () => {
+    const { user, onSave } = setup(
+      repeating("FREQ=DAILY", { due_date: "1900-01-10", ready_lead_days: 10 }),
+    );
+    await user.click(valueButton());
+    await user.selectOptions(presets(), "Doesn't repeat");
+    expect(presets()).toHaveAccessibleDescription(
+      "Its lead (ready 10 days before each due date) will be removed: counted back from the due date, it would fall before 1900-01-01, the first date a task may have.",
+    );
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe('{"rrule":null,"repeat_mode":null,"ready_lead_days":null}');
+  });
+
+  it("keeps its lead when it keeps repeating, saying nothing of it", async () => {
+    const { user, onSave } = setup(repeating("FREQ=DAILY", { ready_lead_days: 2 }));
+    await user.click(valueButton());
+    await user.selectOptions(presets(), "Every week");
+    expect(presets()).not.toHaveAccessibleDescription(/lead/);
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=WEEKLY"}');
+  });
+
+  it("opens every 3 months on the last day as Every… with the box checked, and can uncheck it", async () => {
+    const { user, onSave } = setup(repeating("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1"));
+    expect(valueButton()).toHaveTextContent("Every 3 months on the last day, on schedule");
+    await user.click(valueButton());
+    expect(presets()).toHaveValue("every");
+    expect(screen.getByRole("spinbutton", { name: "Every" })).toHaveValue(3);
+    expect(screen.getByRole("combobox", { name: "Unit" })).toHaveValue("month");
+    expect(lastDay()).toBeChecked();
+    await user.click(saveButton());
+    expect(onSave).not.toHaveBeenCalled();
+
+    await user.click(valueButton());
+    await user.click(lastDay());
+    // Due on the 31st: every 3 months from January skips April.
+    expect(warning()).toHaveTextContent(/\(the first is April 2027\)/);
+    await user.click(saveButton());
+    expect(sent(onSave)).toBe('{"rrule":"FREQ=MONTHLY;INTERVAL=3"}');
   });
 
   it("stops a bump_next task's repeat with its overdue mode stay, saying so first", async () => {
@@ -306,6 +439,7 @@ describe("a repeating task", () => {
     "FREQ=MONTHLY;BYMONTHDAY=-1",
     "FREQ=YEARLY",
     "FREQ=MONTHLY;INTERVAL=6",
+    "FREQ=MONTHLY;INTERVAL=6;BYMONTHDAY=-1",
   ])("opens %s as its preset, and saving it unchanged sends nothing", async (rule) => {
     const { user, onSave } = setup(repeating(rule));
     await user.click(valueButton());
@@ -322,6 +456,7 @@ describe("a rule set elsewhere", () => {
     ["FREQ=YEARLY;INTERVAL=2", "Every 2 years"],
     ["INTERVAL=2;FREQ=WEEKLY", "Every 2 weeks"], // a preset's meaning, written otherwise
     ["FREQ=DAILY;INTERVAL=1", "Every day"],
+    ["FREQ=MONTHLY;BYMONTHDAY=-1;INTERVAL=3", "Every 3 months on the last day"],
   ])("shows %s truthfully, and opening and closing never rewrites it", async (rule, words) => {
     const { user, onSave } = setup(repeating(rule, { due_date: "2027-01-15" }));
     await user.click(valueButton());
@@ -358,11 +493,25 @@ describe("a rule set elsewhere", () => {
     expect(sent(onSave)).toBe('{"rrule":"FREQ=MONTHLY;BYMONTHDAY=-1"}');
   });
 
-  it("gets no skip warning, which could say what is not so of it", async () => {
-    // The CLI's SkipWarning would say this repeats on the 31st; it repeats on the 15th.
+  it("gets no skip warning: a rule whose day may not be the due date's is never warned of", async () => {
+    // It repeats on the 15th, not on the due date's 31st.
     const { user } = setup(repeating("FREQ=MONTHLY;BYMONTHDAY=15", { due_date: "2027-01-31" }));
     await user.click(valueButton());
     expect(warning()).toBeEmptyDOMElement();
+  });
+
+  it("gets no skip warning when kept, its words saying what it skips; a preset chosen instead is warned of", async () => {
+    // The CLI warns of this rule when it is set; the editor did not set it,
+    // and its warning would point to choices the kept rule is not.
+    const { user } = setup(repeating("INTERVAL=3;FREQ=MONTHLY", { due_date: "2026-11-29" }));
+    await user.click(valueButton());
+    expect(presets()).toHaveValue("custom");
+    expect(
+      screen.getByText("Every 3 months on the 29th (months without a 29th are skipped)"),
+    ).toBeInTheDocument();
+    expect(warning()).toBeEmptyDOMElement();
+    await chooseEvery(user, "3", "months");
+    expect(warning()).toHaveTextContent(EVERY_3_MONTHS_29);
   });
 });
 
@@ -542,6 +691,8 @@ describe("accessibility", () => {
       await user.click(saveButton());
       expect((await axe.run(container, axeOptions)).violations).toEqual([]);
       await user.selectOptions(presets(), "Every…");
+      await user.selectOptions(screen.getByRole("combobox", { name: "Unit" }), "months");
+      expect(lastDay()).toBeInTheDocument();
       await user.clear(screen.getByRole("spinbutton", { name: "Every" }));
       await user.click(saveButton());
       expect((await axe.run(container, axeOptions)).violations).toEqual([]);
@@ -560,6 +711,8 @@ describe("accessibility", () => {
     expect(presets()).toHaveClass("min-h-11");
     expect(screen.getByRole("button", { name: "Monday" })).toHaveClass("min-h-11", "min-w-11");
     expect(saveButton()).toHaveClass("min-h-11");
+    await chooseEvery(user, "2", "months");
+    expect(lastDay().closest("label")).toHaveClass("min-h-11");
   });
 });
 

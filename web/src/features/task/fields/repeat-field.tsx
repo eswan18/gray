@@ -4,7 +4,10 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { isApiError, messages } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
 import {
+  carryNote,
+  carryReady,
   describe,
+  EVERY_LAST_DAY_LABEL,
   fromRule,
   MAX_INTERVAL,
   modeWords,
@@ -76,8 +79,19 @@ export const CUSTOM_NOTE = "Set elsewhere; choose a preset to replace it.";
 const DAYS_ERROR = "Choose at least one day.";
 const INTERVAL_ERROR = `Enter a whole number from 2 to ${MAX_INTERVAL.toLocaleString("en-US")}.`;
 
-/** The editor's state: what is chosen, and what each preset's own controls hold. */
-type Draft = { choice: Choice; days: Weekday[]; n: string; unit: Unit; mode: string };
+/**
+ * The editor's state: what is chosen, and what each preset's own controls
+ * hold. lastDay is "Every…"'s "On the last day of the month", which counts
+ * only with months.
+ */
+type Draft = {
+  choice: Choice;
+  days: Weekday[];
+  n: string;
+  unit: Unit;
+  lastDay: boolean;
+  mode: string;
+};
 
 function draftOf(task: Task, me: User): Draft {
   const current = fromRule(task.rrule);
@@ -88,6 +102,7 @@ function draftOf(task: Task, me: User): Draft {
     days: current.kind === "weekly-on" ? [...current.days] : dueDay ? [dueDay] : [],
     n: current.kind === "every" ? String(current.n) : "2",
     unit: current.kind === "every" ? current.unit : "week",
+    lastDay: current.kind === "every" && current.lastDay === true,
     mode: task.repeat_mode ?? me.new_task_repeat_mode,
   };
 }
@@ -105,7 +120,8 @@ function build(draft: Draft, task: Task): Built {
     case "every": {
       const n = /^[0-9]{1,4}$/.test(draft.n) ? Number(draft.n) : Number.NaN;
       if (!(n >= 2 && n <= MAX_INTERVAL)) return { rule: null, intervalError: INTERVAL_ERROR };
-      return { rule: toRule({ kind: "every", n, unit: draft.unit }) };
+      const lastDay = draft.unit === "month" && draft.lastDay;
+      return { rule: toRule({ kind: "every", n, unit: draft.unit, lastDay }) };
     }
     case "none":
     case "daily":
@@ -150,11 +166,15 @@ const control = cn(
 /**
  * The Repeats row of the task panel (web design 6, "Edit"): the task's
  * repeat in words with its mode, and a button that opens the editor. The
- * editor offers the presets and the repeat mode; warns, as the CLI does,
- * when a monthly or yearly repeat will skip months or years without the
- * due date's day; shows a rule set elsewhere as it is, and keeps it unless
- * a preset is chosen; and sends only what changes (repeatPatch). Escape or
- * Cancel closes it unsent, and focus goes back to the value.
+ * editor offers the presets, every N months on the last day of the month
+ * among them, and the repeat mode; warns, as the CLI does, when a monthly
+ * or yearly repeat will skip months or years without the due date's day,
+ * naming the first, and points to the choice that avoids it; says, before
+ * saving, what becomes of the task's ready date or lead, which it carries
+ * over as gray edit does (carryReady); shows a rule set elsewhere as it is,
+ * and keeps it unless a preset is chosen; and sends only what changes
+ * (repeatPatch). Escape or Cancel closes it unsent, and focus goes back to
+ * the value.
  */
 export function RepeatField({ task, me, onSave, layout = "desktop" }: RepeatFieldProps) {
   const id = useId();
@@ -220,6 +240,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
     interval: `${id}-interval`,
     intervalError: `${id}-interval-error`,
     unit: `${id}-unit`,
+    lastDay: `${id}-last-day`,
     mode: `${id}-mode`,
     modeError: `${id}-mode-error`,
     ruleError: `${id}-rule-error`,
@@ -250,20 +271,18 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
   const undated = repeats && task.due_date === null;
   const daysError = tried ? built.daysError : undefined;
   const intervalError = tried ? built.intervalError : undefined;
-  // The CLI's warning, for a preset's rule only: of a rule set elsewhere
-  // it could say what is not so (skipWarning).
+  // The CLI's warning, for a rule chosen here: a rule kept as it is was
+  // not, and its words, shown with it, already say what it skips. The
+  // warning points to the editor's choices, which a kept rule is not.
   const warning =
     draft.choice !== "custom" && built.rule !== null ? skipWarning(built.rule, task.due_date) : "";
   const notes: string[] = [];
-  if (task.rrule === null && repeats && task.ready_date !== null) {
-    notes.push(
-      "Its ready date will be cleared: a repeating task is ready a set number of days before each due date.",
-    );
-  }
+  // What becomes of the ready date or lead: it depends only on whether the
+  // task is to repeat, so it is said while a preset's controls are still
+  // being filled in.
+  const carry = carryReady(task, repeats);
+  if (carry !== null) notes.push(carryNote(carry));
   if (task.rrule !== null && !repeats) {
-    if (task.ready_lead_days !== null) {
-      notes.push("Its ready lead will be cleared: a one-off task is ready from a date instead.");
-    }
     if (task.overdue_mode === "bump_next") {
       notes.push(
         `When overdue becomes “${overdueWords("stay")}”: only a repeating task can move to its next occurrence.`,
@@ -451,6 +470,21 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
               ))}
             </select>
           </div>
+          {draft.unit === "month" && (
+            <label
+              htmlFor={ids.lastDay}
+              className={cn("flex items-center gap-2", phone && "min-h-11")}
+            >
+              <input
+                id={ids.lastDay}
+                type="checkbox"
+                checked={draft.lastDay}
+                onChange={(e) => change({ lastDay: e.target.checked })}
+                className={cn("accent-fg", phone && "size-5")}
+              />
+              {EVERY_LAST_DAY_LABEL}
+            </label>
+          )}
           {intervalError && (
             <p id={ids.intervalError} role="alert" className="text-small text-warn">
               {intervalError}
