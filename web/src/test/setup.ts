@@ -1,8 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, configure } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 
+import { claimDrafts, forgetDraftsOwner } from "@/lib/drafts";
+import { USER_ID } from "@/test/fixtures";
 import { installMediaStub, resetMedia } from "@/test/media";
 import { server } from "@/test/server";
 import { resetToasts } from "@/ui/toast-store";
@@ -50,8 +52,14 @@ afterEach(() => {
   expect(missed, "requests with no mock handler").toEqual([]);
 });
 
+// Drafts are the signed-in user's (lib/drafts.ts): a screen rendered
+// without the session gate reads and writes the fixture user's, as if /me
+// had answered; a test of the gate itself sees the gate claim them.
+beforeEach(() => claimDrafts(USER_ID));
+
 afterEach(() => {
   cleanup();
+  forgetDraftsOwner();
   server.resetHandlers();
   resetMedia();
   // The theme the last test's ThemeProvider put on <html>.

@@ -10,12 +10,12 @@ import { api } from "@/api/routes";
 import { reachability, signalSignedOut } from "@/api/session";
 import { SessionGate } from "@/features/session/session-gate";
 import { browser } from "@/lib/browser";
-import { readDraft, writeDraft } from "@/lib/drafts";
+import { forgetDraftsOwner, readDraft, writeDraft } from "@/lib/drafts";
 import { signInUrl } from "@/lib/sign-in";
-import { user as makeUser } from "@/test/fixtures";
+import { home, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, ok, page, until } from "@/test/http";
 import { setMedia } from "@/test/media";
-import { renderWithProviders, type Layout } from "@/test/render";
+import { renderApp, renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 
 afterEach(() => reachability.report(true));
@@ -123,6 +123,45 @@ describe("signed out", () => {
       </SessionGate>,
     );
     expect(await screen.findByRole("textbox", { name: "Add a task" })).toHaveValue("half typed");
+  });
+
+  describe("drafts belong to the account that typed them (the review's scenario F)", () => {
+    const alice = makeUser({ id: "0f000000-0000-4000-8000-0000000000aa", username: "alice" });
+    const bob = makeUser({ id: "0f000000-0000-4000-8000-0000000000bb", username: "bob" });
+
+    /** The app as alice, a draft typed into quick add, her session ending (401), and a fresh page (sign-in's round trip). */
+    async function aliceTypesAndIsSignedOut() {
+      const user = userEvent.setup();
+      answers("get", "/api/v1/me", ok(alice));
+      answers("get", "/api/internal/home", ok(home([])));
+      const first = renderApp("/");
+      const field = await screen.findByRole("textbox", { name: "Add a task" });
+      await user.type(field, "Alice's private note");
+      act(() => signalSignedOut());
+      expect(signIn()).toBeInTheDocument();
+      first.unmount();
+      // A fresh page: the app's modules start again, the tab's storage stays.
+      forgetDraftsOwner();
+    }
+
+    it("are offered to the same account when it signs in again", async () => {
+      await aliceTypesAndIsSignedOut();
+      answers("get", "/api/v1/me", ok(alice));
+      renderApp("/");
+      expect(await screen.findByRole("textbox", { name: "Add a task" })).toHaveValue(
+        "Alice's private note",
+      );
+    });
+
+    it("are never offered to another account signing in in the same tab, and are dropped", async () => {
+      await aliceTypesAndIsSignedOut();
+      answers("get", "/api/v1/me", ok(bob));
+      renderApp("/");
+      expect(await screen.findByRole("textbox", { name: "Add a task" })).toHaveValue("");
+      expect(Object.keys(window.sessionStorage).filter((k) => k.startsWith("gray:draft:"))).toEqual(
+        [],
+      );
+    });
   });
 });
 

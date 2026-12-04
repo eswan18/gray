@@ -1,12 +1,15 @@
 import {
+  claimDrafts,
   clearAllDrafts,
   clearDraft,
   DRAFT_PREFIX,
+  forgetDraftsOwner,
   MAX_DRAFT_LENGTH,
   MAX_DRAFTS,
   readDraft,
   writeDraft,
 } from "@/lib/drafts";
+import { USER_ID } from "@/test/fixtures";
 
 const draftKeys = () =>
   Object.keys(window.sessionStorage)
@@ -55,6 +58,48 @@ it("clears every draft and nothing else", () => {
   expect(window.sessionStorage.getItem("gray:stale-bundle-reload")).toBe("1");
   expect(window.sessionStorage.getItem("gray:draftish")).toBe("keep");
   expect(window.localStorage.getItem("gray:theme")).toBe("dark");
+});
+
+describe("whose drafts they are", () => {
+  const OTHER = "0f000000-0000-4000-8000-0000000000bb";
+
+  it("stores the user who wrote each one, and reads only theirs", () => {
+    writeDraft("quick-add", "mine");
+    const stored = JSON.parse(window.sessionStorage.getItem(DRAFT_PREFIX + "quick-add")!) as {
+      user: string;
+    };
+    expect(stored.user).toBe(USER_ID);
+    window.sessionStorage.setItem(
+      DRAFT_PREFIX + "title:x",
+      JSON.stringify({ text: "theirs", at: 1, user: OTHER }),
+    );
+    expect(readDraft("quick-add")).toBe("mine");
+    expect(readDraft("title:x")).toBe("");
+  });
+
+  it("keeps the same user's drafts across the end of a session and a sign-in", () => {
+    writeDraft("quick-add", "half typed");
+    forgetDraftsOwner(); // a fresh page, before /me answers
+    expect(readDraft("quick-add")).toBe("");
+    claimDrafts(USER_ID);
+    expect(readDraft("quick-add")).toBe("half typed");
+  });
+
+  it("drops every draft of another account, or of none, when a user is known", () => {
+    writeDraft("quick-add", "half typed");
+    window.sessionStorage.setItem(DRAFT_PREFIX + "old", JSON.stringify({ text: "who?", at: 1 }));
+    forgetDraftsOwner();
+    claimDrafts(OTHER);
+    expect(readDraft("quick-add")).toBe("");
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it("reads none and writes nothing before the user is known", () => {
+    forgetDraftsOwner();
+    writeDraft("quick-add", "too early");
+    expect(readDraft("quick-add")).toBe("");
+    expect(draftKeys()).toEqual([]);
+  });
 });
 
 describe("bounds", () => {
@@ -118,7 +163,7 @@ describe("what is stored", () => {
   it("reads a stored draft longer than the bound as cut to it", () => {
     window.sessionStorage.setItem(
       DRAFT_PREFIX + "quick-add",
-      JSON.stringify({ text: "z".repeat(MAX_DRAFT_LENGTH + 10), at: 1 }),
+      JSON.stringify({ text: "z".repeat(MAX_DRAFT_LENGTH + 10), at: 1, user: USER_ID }),
     );
     expect(readDraft("quick-add")).toHaveLength(MAX_DRAFT_LENGTH);
   });

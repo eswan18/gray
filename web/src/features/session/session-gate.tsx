@@ -8,6 +8,7 @@ import { ProblemScreen } from "@/features/session/problem-screen";
 import { ScreenFrame } from "@/features/session/screen-frame";
 import { SignInRefused, type Refusal } from "@/features/session/sign-in-refused";
 import { SignInScreen } from "@/features/session/sign-in-screen";
+import { claimDrafts } from "@/lib/drafts";
 import { messageOf } from "@/lib/report";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
@@ -69,7 +70,13 @@ export function SessionGate({ children }: { children: ReactNode }) {
   if (isApiError(err) && err.kind === "forbidden") {
     return <ProblemScreen heading="Not allowed" message={err.message} />;
   }
-  if (me.data) return children;
+  if (me.data) {
+    // Before the screens render and read their drafts: the drafts are
+    // this user's, and any other account's in this tab go (lib/drafts.ts).
+    // It does something only the first time, so rendering again is safe.
+    claimDrafts(me.data.id);
+    return children;
+  }
   if (me.isError) {
     return (
       <ProblemScreen

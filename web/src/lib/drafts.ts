@@ -18,6 +18,15 @@
  * Both bounds keep one tab's drafts small: no field takes more than
  * MAX_DRAFT_LENGTH characters (a description or a comment, CLAUDE.md
  * "Field limits"), and a person has at most a few fields open at once.
+ *
+ * A draft is the account's that typed it: each is stored with its user's
+ * id, and only that user's are read. The store learns who is signed in
+ * from the session gate, as GET /me answers and before any screen reads a
+ * draft (claimDrafts), and then drops every draft of another account, or
+ * of none: a session that ends (a 401, not a sign-out) leaves its drafts
+ * in the tab for its own return, and another account signing in there
+ * must never be offered them. Until the user is known, reads give "" and
+ * writes keep nothing.
  */
 
 export const DRAFT_PREFIX = "gray:draft:";
@@ -26,8 +35,11 @@ export const MAX_DRAFT_LENGTH = 20_000;
 /** The most drafts kept at once; writing another lets the least recently written go. */
 export const MAX_DRAFTS = 20;
 
-/** What is stored: the text and when it was last written, for choosing which to let go. */
-type Stored = { text: string; at: number };
+/** What is stored: the text, when it was last written (for choosing which to let go), and whose it is. */
+type Stored = { text: string; at: number; user: string };
+
+/** The signed-in user's id, once GET /me has answered in this page; null before. */
+let owner: string | null = null;
 
 function storage(): Storage | null {
   try {
@@ -53,7 +65,8 @@ function parse(value: string | null): Stored | null {
       typeof v === "object" &&
       v !== null &&
       typeof (v as Stored).text === "string" &&
-      typeof (v as Stored).at === "number"
+      typeof (v as Stored).at === "number" &&
+      typeof (v as Stored).user === "string"
     ) {
       return v as Stored;
     }
@@ -73,21 +86,49 @@ function draftKeys(s: Storage): string[] {
   return found;
 }
 
-/** The text kept under name, or "" when there is none. */
+/**
+ * The signed-in user is userId: from now on drafts are read and written as
+ * theirs, and every draft of another account, or of none, goes. Called by
+ * the session gate as GET /me answers, before the app's screens render;
+ * calling it again for the same user does nothing.
+ */
+export function claimDrafts(userId: string): void {
+  if (owner === userId) return;
+  owner = userId;
+  const s = storage();
+  if (!s) return;
+  try {
+    for (const key of draftKeys(s)) {
+      if (parse(s.getItem(key))?.user !== userId) s.removeItem(key);
+    }
+  } catch {
+    // No storage: nothing was kept.
+  }
+}
+
+/** Forgets who is signed in, as a fresh page starts: for tests. */
+export function forgetDraftsOwner(): void {
+  owner = null;
+}
+
+/** The text kept under name for the signed-in user, or "" when there is none. */
 export function readDraft(name: string): string {
   try {
-    return bounded(parse(storage()?.getItem(DRAFT_PREFIX + name) ?? null)?.text ?? "");
+    const stored = parse(storage()?.getItem(DRAFT_PREFIX + name) ?? null);
+    return stored !== null && owner !== null && stored.user === owner ? bounded(stored.text) : "";
   } catch {
     return "";
   }
 }
 
-/** Keeps text under name, at most MAX_DRAFT_LENGTH characters of it; "" removes the draft. */
+/** Keeps text under name for the signed-in user, at most MAX_DRAFT_LENGTH characters of it; "" removes the draft. Nothing before the user is known. */
 export function writeDraft(name: string, text: string): void {
   if (text === "") {
     clearDraft(name);
     return;
   }
+  const user = owner;
+  if (user === null) return;
   const s = storage();
   if (!s) return;
   const key = DRAFT_PREFIX + name;
@@ -102,7 +143,7 @@ export function writeDraft(name: string, text: string): void {
         s.removeItem(k);
       }
     }
-    s.setItem(key, JSON.stringify({ text: bounded(text), at: Date.now() } satisfies Stored));
+    s.setItem(key, JSON.stringify({ text: bounded(text), at: Date.now(), user } satisfies Stored));
   } catch {
     // No room or no storage: the draft is not kept, and nothing else changes.
   }
