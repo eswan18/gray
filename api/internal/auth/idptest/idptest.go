@@ -95,10 +95,15 @@ type IDP struct {
 	keysStatus int
 	keysBody   []byte
 	// tokenStatus and tokenError, when tokenStatus is non-zero, replace
-	// every token endpoint answer; tokenDelay stalls it.
-	tokenStatus int
-	tokenError  string
-	tokenDelay  time.Duration
+	// every token endpoint answer; tokenDelay stalls it. tokenBody, when
+	// not nil, replaces it with exactly tokenRawStatus, tokenType and
+	// tokenBody.
+	tokenStatus    int
+	tokenError     string
+	tokenDelay     time.Duration
+	tokenRawStatus int
+	tokenType      string
+	tokenBody      []byte
 
 	nextUser user
 	clients  map[string]string // further clients: id to secret
@@ -323,6 +328,16 @@ func (i *IDP) FailToken(status int, oauthError string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.tokenStatus, i.tokenError = status, oauthError
+}
+
+// SetTokenResponse makes every token endpoint call answer status, with
+// Content-Type contentType and body, exactly: a success identity, or
+// something in front of it, could send that is not a token response. A nil
+// body restores normal answers.
+func (i *IDP) SetTokenResponse(status int, contentType string, body []byte) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.tokenRawStatus, i.tokenType, i.tokenBody = status, contentType, body
 }
 
 // DelayToken makes the token endpoint wait d before answering.
@@ -804,9 +819,16 @@ func (i *IDP) serveToken(w http.ResponseWriter, r *http.Request) {
 	}
 	i.tokenRequests = append(i.tokenRequests, form)
 	delay, status, failCode := i.tokenDelay, i.tokenStatus, i.tokenError
+	rawStatus, rawType, rawBody := i.tokenRawStatus, i.tokenType, i.tokenBody
 	i.mu.Unlock()
 
 	wait(r, delay)
+	if rawBody != nil {
+		w.Header().Set("Content-Type", rawType)
+		w.WriteHeader(rawStatus)
+		_, _ = w.Write(rawBody)
+		return
+	}
 	if status != 0 {
 		if failCode != "" {
 			oauthError(w, status, failCode)
