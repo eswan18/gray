@@ -79,11 +79,12 @@ type shape struct {
 // second project, whose labels are x, w and u. Each task links to its
 // project's y or w, and to its x unless n is a multiple of 3, the links of
 // tasks 1 and 2 to x deleted, and has a comment and a completed event.
-// Beside them, another user has the spec's tasks over the spec's projects,
-// the first 100 of them overdue bump_next, so that roll-forward's
-// conditions match rows that are not the caller's, and labels over the same
-// projects, with a link, a comment and an event on each of the first
-// otherLinks tasks, the link to its project's first label.
+// The caller has two saved filters. Beside them, another user has the
+// spec's tasks over the spec's projects, the first 100 of them overdue
+// bump_next, so that roll-forward's conditions match rows that are not the
+// caller's, and labels over the same projects, with a link, a comment and
+// an event on each of the first otherLinks tasks, the link to its project's
+// first label, and otherLinks saved filters.
 func buildShape(t *testing.T, spec shapeSpec, analyzed bool) *shape {
 	t.Helper()
 	ctx := context.Background()
@@ -183,6 +184,9 @@ func buildShape(t *testing.T, spec shapeSpec, analyzed bool) *shape {
 		_, err = owner.Exec(ctx, table, s.caller)
 		require.NoError(t, err)
 	}
+	_, err = owner.Exec(ctx, `INSERT INTO gray.filters (user_id, name, where_clause)
+		VALUES ($1, 'mine', 'priority = 1'), ($1, 'mine too', 'is_overdue')`, s.caller)
+	require.NoError(t, err)
 	s.callerRows = map[string]int{"gray.tasks": len(s.tasks), "gray.task_labels": links, "gray.labels": labels,
 		"gray.projects": len(names), "gray.comments": len(s.tasks), "gray.task_events": len(s.tasks)}
 
@@ -229,6 +233,9 @@ func buildShape(t *testing.T, spec shapeSpec, analyzed bool) *shape {
 		_, err = owner.Exec(ctx, table, other, spec.otherLinks)
 		require.NoError(t, err)
 	}
+	_, err = owner.Exec(ctx, `INSERT INTO gray.filters (user_id, name, where_clause)
+		SELECT $1, 'theirs ' || g, 'true' FROM generate_series(1, $2::integer) g`, other, spec.otherLinks)
+	require.NoError(t, err)
 
 	s.rows = map[string]int{}
 	for _, table := range readTables {
@@ -544,7 +551,7 @@ func TestRequestsReadOnlyTheCallersRows(t *testing.T) {
 // Each request, through the store's own function, reads no more of each
 // table of readTables than bounds allows; its plan has no sequential scan of
 // any of them, and every scan of a table of gray is bounded by an equality
-// on its index's leading column (leadingWalks); a filter's own expressions
+// on its index's leading column (testdb.LeadingWalks); a filter's own expressions
 // sit on the fence or above it; and it answers exactly the caller's
 // expected tasks. Each filter runs twice: as the server runs it, and in a
 // transaction that turned sequential scans back on, so that the filter's
@@ -552,7 +559,7 @@ func TestRequestsReadOnlyTheCallersRows(t *testing.T) {
 func readsOnlyTheCallersRows(t *testing.T, s *shape) {
 	ctx := context.Background()
 	bounds := s.bounds()
-	lead := leadingColumns(t, s.tdb)
+	lead := s.tdb.LeadingColumns(t)
 	for _, r := range shapeRequests(t, s) {
 		modes := []string{""}
 		if r.filter {
@@ -582,7 +589,7 @@ func readsOnlyTheCallersRows(t *testing.T, s *shape) {
 				for _, table := range readTables {
 					assert.Zero(t, seqScansOf(root, strings.TrimPrefix(table, "gray.")), "%s: a sequential scan of %s", name, table)
 				}
-				assert.Empty(t, leadingWalks(root, lead), "%s: a scan not bounded by its index's leading column", name)
+				assert.Empty(t, testdb.LeadingWalks(root, lead), "%s: a scan not bounded by its index's leading column", name)
 				if r.filter {
 					fences, below, anywhere := markerPlaces(root, fenceMarker)
 					assert.Equal(t, 1, fences, "%s: the fence", name)

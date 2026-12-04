@@ -229,6 +229,36 @@ recovery, the tests, CI and the documents.
     statement, and 0003, 0006 and 0008 change policies or lock several
     tables without the loop. All are applied everywhere, so the rules
     start after them.
+23. **The statement test did not run every request.** `everyRequest`
+    left out ten functions `ops` calls (`CreateFilter`, `UpdateFilter`,
+    `DeleteFilter`, `GetFilter`, `CreateProject`, `UpdateMe`,
+    `GetOwnComment`, `MarkIncomplete`, `SetDueDate`, `CheckProject`), a
+    list by project, `Now`, and `auth`'s sign-in. It now has a request
+    for each, as `ops` composes it, and
+    `TestEveryRequestCallsEveryStoreFunction` reads store's source and
+    fails on an exported function that takes a `pgx.Tx` and that no
+    request calls, unless `notInEveryRequest` gives the reason. Sign-in's
+    statements are `auth`'s, which store's tests may not import, so
+    `TestSignInReadsOnlyByKey` holds them in `auth`, with the plan checks
+    shared through `testdb`. Both now also read the plans Postgres reports
+    as each statement runs (`auto_explain`, `testdb.ExplainNested`), which
+    show what `EXPLAIN` shows as one node: the bodies of
+    `gray.member_project_ids`, `gray.create_project` and
+    `gray.ensure_user`, triggers' queries and foreign keys' checks. They
+    found one walk, in `gray.member_project_ids()` itself, which every
+    policy calls once a statement: its `array_agg(... ORDER BY
+    project_id)` makes Postgres, with statistics and in a small table,
+    skip scan `project_members_project_id_user_id_key` on `user_id`, in
+    project order, one descent per project in the database through other
+    users' index entries, though fetching none of their rows. It did so in
+    all 40 analyzed databases of a run and in none of 40 unanalyzed;
+    without the `ORDER BY` the same statement reads
+    `project_members_user_id_idx`. It is a cost of a descent a project,
+    not a channel: the function runs as its owner, returns the caller's
+    memberships alone, and its condition is the server's (6.2). The test
+    accepts exactly that walk in exactly that body, and logs it. The fix
+    is a migration that drops the `ORDER BY`, which this round, bound not
+    to change 0011, did not make.
 
 ## 1. What and why
 
