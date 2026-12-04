@@ -72,6 +72,40 @@ export function formatTimestamp(iso: DateTime, timeZone: string): string {
 }
 
 /**
+ * When a comment was written, in timeZone, the account's (the server sends
+ * UTC; the browser's own zone is never used): formatTimestamp's "Tue 1 Dec,
+ * 08:12". Intl refuses a zone this browser does not know (one newer than
+ * its copy of the zone database), which would take the comments down with
+ * it: the instant is then shown in UTC, saying so, "Tue 1 Dec, 13:12 UTC".
+ * "" for text that is not an instant.
+ */
+export function timestampText(iso: DateTime, timeZone: string): string {
+  if (Number.isNaN(Date.parse(iso))) return "";
+  try {
+    return formatTimestamp(iso, timeZone);
+  } catch {
+    return `${formatTimestamp(iso, "UTC")} UTC`;
+  }
+}
+
+/**
+ * A date in the task panel's words (the Due and Ready rows): "Today" for
+ * today, the account's date, never the browser's; formatDate otherwise, as
+ * a row writes it ("Fri 18 Dec"; "27 Nov 2027" in another year), so that
+ * the panel and the rows cannot describe a date differently.
+ */
+export function dateText(date: DateString, today: DateString): string {
+  return date === today ? "Today" : formatDate(date, today);
+}
+
+/** The panel's Due row: "Today, 14:30", "Fri 18 Dec", or "None". */
+export function dueText(task: Pick<Task, "due_date" | "due_time">, today: DateString): string {
+  if (task.due_date === null) return "None";
+  const date = dateText(task.due_date, today);
+  return task.due_time === null ? date : `${date}, ${task.due_time}`;
+}
+
+/**
  * The due text of a row (the plan's row anatomy), from the date the task
  * is shown on, display_due_date, which a bumped task moves: "" for none;
  * "09:30" for one due today at a time; "Today" for one due today without;

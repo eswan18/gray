@@ -131,7 +131,7 @@ function byCodePoint(a: string, b: string): number {
 export function fakePanelServer(initial: Task, me: User, options: PanelServerOptions = {}) {
   let task: Task | null = initial;
   let stamp = 0;
-  const projects = options.projects ?? [];
+  let projects = options.projects ?? [];
   let labels = options.labels ?? [];
   const comments = [...(options.comments ?? [])];
   const events = [...(options.events ?? [])];
@@ -318,6 +318,10 @@ export function fakePanelServer(initial: Task, me: User, options: PanelServerOpt
     },
     set task(t: Task | null) {
       task = t;
+    },
+    /** Replaces the caller's projects: one deleted, or left, elsewhere. */
+    set projects(ps: Project[]) {
+      projects = ps;
     },
     /** Replaces every project's labels: one created or deleted elsewhere. */
     set labels(ls: Label[]) {

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useId, useState, useSyncExternalStore } from "react";
+import { useCallback, useId, useSyncExternalStore } from "react";
 
 import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
@@ -13,16 +13,56 @@ import { TaskRow } from "@/ui/task-row";
 type Entry = { id: string; after: number };
 
 /**
+ * The tasks just added, one store per query client (as completions.ts
+ * keeps the rows being completed), so that every place a task is added
+ * from feeds the one strip: the inline field on desktop, and the phone's
+ * add sheet, which lives in the shell, away from the home screen that
+ * shows the strip. Kept until the next add; a test, with its own client,
+ * starts empty.
+ */
+class JustAddedStore {
+  private entries: readonly Entry[] = [];
+  private readonly listeners = new Set<() => void>();
+
+  readonly get = (): readonly Entry[] => this.entries;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Keeps id as newer than the home updated at after; those a newer home has placed already go now. */
+  add(id: string, after: number): void {
+    this.entries = [...this.entries.filter((e) => e.after >= after && e.id !== id), { id, after }];
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+const stores = new WeakMap<QueryClient, JustAddedStore>();
+
+function justAddedOf(qc: QueryClient): JustAddedStore {
+  let store = stores.get(qc);
+  if (!store) {
+    store = new JustAddedStore();
+    stores.set(qc, store);
+  }
+  return store;
+}
+
+/**
  * The tasks quick add made while an undo window held the lists back
  * (Task 10: no list is read again until the window closes, since reading
  * one runs the server's roll-forward). Such a task would otherwise appear
  * in its section only when the window closes, up to six seconds later.
  *
- * onAdded is quick add's: it keeps the task only when the refetch gate is
- * held, since otherwise the lists are read again at once and the task
- * appears in its section. ids are the tasks to show, until a newer home
- * arrives: from that moment the task is in its section, or in none, as the
- * server placed it. Nothing here decides where a task belongs.
+ * onAdded is quick add's, wherever it is (the inline field, the phone's
+ * sheet): it keeps the task only when the refetch gate is held, since
+ * otherwise the lists are read again at once and the task appears in its
+ * section. ids are the tasks to show, until a newer home arrives: from
+ * that moment the task is in its section, or in none, as the server placed
+ * it. Nothing here decides where a task belongs.
  *
  * The task is kept under its own key (keys.task), the server's reply, so
  * that completing it from the strip shows as completing it from a section
@@ -31,24 +71,20 @@ type Entry = { id: string; after: number };
 export function useJustAdded(): { ids: string[]; onAdded(task: Task): void } {
   const qc = useQueryClient();
   const gate = useRefetchGate();
+  const store = justAddedOf(qc);
   const dataUpdatedAt = useHomeShown(qc, (h) => h.dataUpdatedAt, 0);
-  const [entries, setEntries] = useState<readonly Entry[]>([]);
+  const entries = useSyncExternalStore(store.subscribe, store.get, store.get);
 
   const onAdded = useCallback(
     (task: Task) => {
       if (!gate.held) return;
       qc.setQueryData(keys.task(task.id), task);
-      const after = qc.getQueryState(keys.home)?.dataUpdatedAt ?? 0;
-      // Those a newer home has placed already go now.
-      setEntries((prev) => [
-        ...prev.filter((e) => e.after >= after && e.id !== task.id),
-        { id: task.id, after },
-      ]);
+      store.add(task.id, qc.getQueryState(keys.home)?.dataUpdatedAt ?? 0);
     },
-    [qc, gate],
+    [qc, gate, store],
   );
 
-  // Kept in state until the next add; shown only while no newer home has come.
+  // Kept until the next add; shown only while no newer home has come.
   const ids = entries.filter((e) => e.after >= dataUpdatedAt).map((e) => e.id);
   return { ids, onAdded };
 }

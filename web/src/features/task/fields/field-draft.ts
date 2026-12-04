@@ -1,6 +1,5 @@
-// The panel's one way to the drafts store. At merge this path becomes
-// "@/lib/drafts" (the shared store) and features/task/drafts.ts goes.
-import { clearDraft, readDraft, writeDraft } from "@/features/task/drafts";
+// The panel's one way to the drafts store, the app's (lib/drafts.ts).
+import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
 
 /**
  * The draft of one field being edited in the panel, named "title:<task id>"

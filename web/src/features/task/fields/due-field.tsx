@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 
 import type { DateString, Task, TaskPatch } from "@/api/types.gen";
-import { dueText } from "@/features/task/date-text";
+import { dueText } from "@/lib/dates";
 import {
   controlClass,
   FieldRow,

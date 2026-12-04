@@ -1,9 +1,11 @@
 import { screen, within } from "@testing-library/react";
+import { http } from "msw";
 
 import type { Task } from "@/api/types.gen";
 import { resetToasts } from "@/features/task/notices";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
+import { server } from "@/test/server";
 import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
 
@@ -183,15 +185,38 @@ describe("a move that fails", () => {
     expect(select().value).toBe(HOME.id);
   });
 
-  it("says so when the project is gone, and reads the projects again", async () => {
+  it("says so when the project is gone, and lists the projects as they are now", async () => {
     const { srv, user } = await open(BARE);
+    await settle(() => within(select()).queryByRole("option", { name: "Work" }) !== null);
+    srv.projects = [HOME]; // Work deleted elsewhere: the move is answered 404
+    await choose(user, "Work");
+    await settle(() => toastTexts().length === 1);
+    expect(toastTexts()).toEqual(["Couldn't move the task / That project is no longer there."]);
+    expect(srv.reads("/api/v1/projects")).toBe(2);
+    await settle(() => within(select()).queryByRole("option", { name: "Work" }) === null);
+    expect(where()).toBe(`/task/${BARE.id}`);
+  });
+
+  it("says only that the task is gone when the 404 was the task's: one toast, and the panel closes", async () => {
+    const { srv, user } = await open(BARE);
+    await settle(() => within(select()).queryByRole("option", { name: "Work" }) !== null);
+    srv.task = null; // deleted elsewhere: the move, then the read after it, are answered 404
+    await choose(user, "Work");
+    await settle(() => where() === "/");
+    await settleSteps();
+    expect(toastTexts()).toEqual(["That task was deleted, or the link is out of date."]);
+  });
+
+  it("says the project or the task is gone when the projects cannot be read to tell which", async () => {
+    const { srv, user } = await open(BARE);
+    await settle(() => within(select()).queryByRole("option", { name: "Work" }) !== null);
     srv.refuseNext("POST move", gray(404, "NOT_FOUND", "Not found"));
+    server.use(http.get("/api/v1/projects", () => gray(500, "DATABASE_ERROR", "database error")()));
     await choose(user, "Work");
     await settle(() => toastTexts().length === 1);
     expect(toastTexts()).toEqual([
       "Couldn't move the task / The project, or the task, is no longer there.",
     ]);
-    await settle(() => srv.reads("/api/v1/projects") === 2);
   });
 
   it("shows a refusal's message", async () => {

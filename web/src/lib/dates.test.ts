@@ -1,4 +1,13 @@
-import { addDays, dueLabel, formatDate, formatDay, formatTimestamp } from "@/lib/dates";
+import {
+  addDays,
+  dateText,
+  dueLabel,
+  dueText,
+  formatDate,
+  formatDay,
+  formatTimestamp,
+  timestampText,
+} from "@/lib/dates";
 import { task } from "@/test/fixtures";
 
 const TODAY = "2026-12-03";
@@ -123,5 +132,55 @@ describe("addDays", () => {
     // 2026-03-29 is the day the clocks go forward in Europe.
     expect(addDays("2026-03-28", 1)).toBe("2026-03-29");
     expect(addDays("2026-03-29", 1)).toBe("2026-03-30");
+  });
+});
+
+describe("timestampText", () => {
+  it.each([
+    ["2026-12-01T13:12:00Z", "America/New_York", "Tue 1 Dec, 08:12"],
+    ["2026-12-03T05:05:00Z", "UTC", "Thu 3 Dec, 05:05"],
+    ["2026-12-03T00:05:00+01:00", "UTC", "Wed 2 Dec, 23:05"],
+    ["2026-12-02T23:30:00Z", "Asia/Tokyo", "Thu 3 Dec, 08:30"],
+    ["2026-12-03T00:00:00.123456789Z", "Europe/London", "Thu 3 Dec, 00:00"],
+    ["2026-12-01T13:12:00Z", "Not/AZone", "Tue 1 Dec, 13:12 UTC"],
+    ["not a time", "UTC", ""],
+  ])("%s in %s is %j", (instant, zone, text) => {
+    expect(timestampText(instant, zone)).toBe(text);
+  });
+});
+
+describe("dateText and dueText, the panel's dates", () => {
+  it("are read as YYYY-MM-DD and never through the browser's time zone", () => {
+    // Every local-time reading of a Date fails, as does formatting one in
+    // the browser's zone: a date would move a day either side of UTC.
+    for (const name of [
+      "getDate",
+      "getDay",
+      "getMonth",
+      "getFullYear",
+      "getHours",
+      "getTimezoneOffset",
+      "toLocaleDateString",
+      "toLocaleString",
+      "toDateString",
+    ] as const) {
+      vi.spyOn(Date.prototype, name).mockImplementation(() => {
+        throw new Error(`${name} reads the browser's time zone`);
+      });
+    }
+    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+      throw new Error("Intl.DateTimeFormat in the browser's time zone");
+    });
+    expect(dateText("2026-12-03", "2026-12-03")).toBe("Today");
+    expect(dateText("2026-01-01", "2026-12-03")).toBe("Thu 1 Jan");
+    expect(dateText("2026-12-31", "2026-12-03")).toBe("Thu 31 Dec");
+    expect(dateText("2027-01-01", "2026-12-31")).toBe("1 Jan 2027");
+    expect(dateText("2028-02-29", "2028-01-01")).toBe("Tue 29 Feb");
+    expect(dateText("1900-01-01", "2026-12-03")).toBe("1 Jan 1900");
+    expect(dateText("2200-12-31", "2026-12-03")).toBe("31 Dec 2200");
+    expect(dueText({ due_date: "2026-12-03", due_time: "00:00" }, "2026-12-03")).toBe(
+      "Today, 00:00",
+    );
+    expect(dueText({ due_date: null, due_time: null }, "2026-12-03")).toBe("None");
   });
 });

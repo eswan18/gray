@@ -11,7 +11,7 @@ import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { Task, TaskPatch } from "@/api/types.gen";
-import { putTaskInLists } from "@/features/task/task-cache";
+import { putTaskInLists } from "@/api/cache";
 
 // How the panel's edits reach the screen and the server (web design 6):
 //

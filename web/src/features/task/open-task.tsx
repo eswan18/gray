@@ -13,11 +13,12 @@ import { useMe } from "@/api/hooks";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { useShownTask } from "@/features/task/use-task-edit";
-import { captureFocus, returnFocusAfter } from "@/lib/focus-return";
+import { captureFocus, returnFocusAfter, rowLeaving } from "@/lib/focus-return";
+import { NOT_FOUND_MESSAGE } from "@/lib/report";
 import { Button } from "@/ui/button";
 
-/** What the panel says, as it closes, about a task that is not there (web design 7). */
-export const GONE_MESSAGE = "That task was deleted, or the link is out of date.";
+/** What the panel says, as it closes, about a task that is not there (web design 7): the app's words for a 404. */
+export const GONE_MESSAGE = NOT_FOUND_MESSAGE;
 
 /**
  * What the panel and the phone's screen show: the task as shown (with the
@@ -37,8 +38,10 @@ export function useOpenTask(taskId: string, onClose: () => void) {
     closed.current = true;
     host.notify(GONE_MESSAGE);
     gate.invalidateLists();
+    // Its row goes when the lists are read again: focus goes to another.
+    rowLeaving(taskId);
     onClose();
-  }, [host, gate, onClose]);
+  }, [host, gate, onClose, taskId]);
 
   const notFound = isApiError(query.error) && query.error.kind === "not-found";
   useEffect(() => {

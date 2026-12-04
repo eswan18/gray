@@ -2,7 +2,6 @@ import { screen, within } from "@testing-library/react";
 
 import { keys } from "@/api/keys";
 import type { Task, User } from "@/api/types.gen";
-import { dateText, dueText } from "@/features/task/date-text";
 import { TaskPanelHostProvider, type TaskPanelHost } from "@/features/task/task-host";
 import { TaskRoute } from "@/features/task/task-route";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
@@ -677,41 +676,5 @@ describe("two edits in a row", () => {
     expect(srv.bodies()).toEqual(['{"title":"Pay rent now"}', '{"priority":1}']);
     expect(titleButton()).toHaveAccessibleName("Title: Pay rent now, change");
     expect(screen.getByRole("combobox", { name: "Priority" })).toHaveDisplayValue("P1");
-  });
-});
-
-describe("dates", () => {
-  it("are read as YYYY-MM-DD and never through the browser's time zone", () => {
-    // Every local-time reading of a Date fails, as does formatting one in
-    // the browser's zone: a date would move a day either side of UTC.
-    for (const name of [
-      "getDate",
-      "getDay",
-      "getMonth",
-      "getFullYear",
-      "getHours",
-      "getTimezoneOffset",
-      "toLocaleDateString",
-      "toLocaleString",
-      "toDateString",
-    ] as const) {
-      vi.spyOn(Date.prototype, name).mockImplementation(() => {
-        throw new Error(`${name} reads the browser's time zone`);
-      });
-    }
-    vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
-      throw new Error("Intl.DateTimeFormat in the browser's time zone");
-    });
-    expect(dateText("2026-12-03", "2026-12-03")).toBe("Today");
-    expect(dateText("2026-01-01", "2026-12-03")).toBe("Thu 1 Jan");
-    expect(dateText("2026-12-31", "2026-12-03")).toBe("Thu 31 Dec");
-    expect(dateText("2027-01-01", "2026-12-31")).toBe("1 Jan 2027");
-    expect(dateText("2028-02-29", "2028-01-01")).toBe("Tue 29 Feb");
-    expect(dateText("1900-01-01", "2026-12-03")).toBe("1 Jan 1900");
-    expect(dateText("2200-12-31", "2026-12-03")).toBe("31 Dec 2200");
-    expect(dueText({ due_date: "2026-12-03", due_time: "00:00" }, "2026-12-03")).toBe(
-      "Today, 00:00",
-    );
-    expect(dueText({ due_date: null, due_time: null }, "2026-12-03")).toBe("None");
   });
 });

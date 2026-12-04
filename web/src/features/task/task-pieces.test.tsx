@@ -141,8 +141,10 @@ describe("accessibility", () => {
     await user.keyboard("{Escape}");
     await settle(() => screen.queryByRole("alertdialog") === null);
 
-    // A comment refused, its message beside the field.
-    await user.type(screen.getByRole("textbox", { name: "Add a comment" }), "   {Enter}");
+    // A comment refused, its message beside the field. (On a phone Enter is
+    // a new line, and the button sends.)
+    await user.type(screen.getByRole("textbox", { name: "Add a comment" }), "   ");
+    await user.click(screen.getByRole("button", { name: "Add comment" }));
     expect(
       within(screen.getByRole("region", { name: "Comments" })).getByRole("alert"),
     ).toBeInTheDocument();

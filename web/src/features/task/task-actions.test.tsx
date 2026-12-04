@@ -52,6 +52,7 @@ async function open(
   options: Partial<PanelServerOptions> & {
     layout?: Layout;
     url?: string;
+    rows?: Task[];
     handlers?: HttpHandler[];
   } = {},
 ) {
@@ -347,6 +348,48 @@ describe("Delete", () => {
     // without saying so twice.
     expect(srv.reads(`/api/v1/tasks/${ONE_OFF.id}`)).toBe(1);
     expect(toastTexts()).toEqual(["Deleted “Pay rent”"]);
+  });
+
+  describe("gives focus, once the panel has closed, to a row that stays", () => {
+    // The deleted task's own row goes when the lists are read again, and
+    // focus would go with it: it goes to the next row, else the one before.
+    it.each([
+      ["the row after it", [ONE_OFF, WEEKLY], WEEKLY.title],
+      ["the row before it, when it was the last", [WEEKLY, ONE_OFF], WEEKLY.title],
+      ["main, when it was the only row", [ONE_OFF], null],
+    ] as const)("%s", async (_name, rows, title) => {
+      const { user } = await open(ONE_OFF, { rows: [...rows] });
+      await user.click(button("Delete")!);
+      await settle(() => !noDialog());
+      await user.click(within(confirm()).getByRole("button", { name: "Delete" }));
+      await settle(() => where() === "/");
+      const target = () =>
+        title === null ? screen.getByRole("main") : screen.getByRole("link", { name: title });
+      await settle(() => document.activeElement === target());
+    });
+
+    it("on a phone, once the home is back in place of the task's screen", async () => {
+      const { user } = await open(ONE_OFF, { rows: [ONE_OFF, WEEKLY], layout: "phone" });
+      await user.click(button("Delete task")!);
+      await settle(() => !noDialog());
+      await user.click(within(confirm()).getByRole("button", { name: "Delete" }));
+      await settle(() => where() === "/");
+      await settle(
+        () => document.activeElement === screen.getByRole("link", { name: WEEKLY.title }),
+      );
+    });
+
+    it("when the delete finds it gone already, too", async () => {
+      const { srv, user } = await open(ONE_OFF, { rows: [ONE_OFF, WEEKLY] });
+      srv.refuseNext("DELETE", gray(404, "NOT_FOUND", "That task was deleted"));
+      await user.click(button("Delete")!);
+      await settle(() => !noDialog());
+      await user.click(within(confirm()).getByRole("button", { name: "Delete" }));
+      await settle(() => where() === "/");
+      await settle(
+        () => document.activeElement === screen.getByRole("link", { name: WEEKLY.title }),
+      );
+    });
   });
 
   it("counts a task not found as deleted already", async () => {

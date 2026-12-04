@@ -191,7 +191,32 @@ describe("on desktop", () => {
     expect(host.notify).toHaveBeenCalledExactlyOnceWith(GONE_MESSAGE);
     expect(host.report).not.toHaveBeenCalled();
     await settle(() => homes.length >= 2);
-    await settle(() => document.activeElement === rowLink(RENT));
+    // Not to the task's own row, which the lists read again take away: to
+    // the row after it.
+    await settle(() => document.activeElement === rowLink(PLANTS));
+  });
+
+  describe("focus, once a task found gone has closed it", () => {
+    it.each([
+      ["the row after it", [RENT, PLANTS], () => rowLink(PLANTS)],
+      ["the row before it, when it was the last", [PLANTS, RENT], () => rowLink(PLANTS)],
+      ["main, when it was the only row", [RENT], () => screen.getByRole("main")],
+    ])("goes to %s", async (_name, rows, target) => {
+      const { user, srv } = await renderShell({ rows });
+      await openFromRow(user, RENT);
+      srv.task = null;
+      await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+      await settle(() => where() === "/");
+      await settle(() => document.activeElement === target());
+    });
+
+    it("goes back to the task's own row when it closes for any other reason", async () => {
+      const { user } = await renderShell({ rows: [RENT, PLANTS] });
+      await openFromRow(user, RENT);
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await settle(() => where() === "/");
+      await settle(() => document.activeElement === rowLink(RENT));
+    });
   });
 
   it("says why it could not read the task, and reads it again on Try again", async () => {

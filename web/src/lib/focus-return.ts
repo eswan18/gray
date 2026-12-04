@@ -4,7 +4,30 @@
  * task's own row (#row-<id>, TaskRow's), when the screen shows it; else
  * what had focus when the panel opened, when it is still on the page; else
  * main (#main, the shell's), made focusable for the purpose.
+ *
+ * A task that is gone (deleted from the panel, or found deleted elsewhere)
+ * is different: its row is still shown as the panel closes, but goes when
+ * the lists are read again a moment later, and focus would go with it. So
+ * focus goes to the row after it, else the row before it, else main
+ * (rowLeaving).
  */
+
+/**
+ * The tasks whose rows are about to go, their panels closing because they
+ * are gone, each with the rows around its row when it was found gone: the
+ * rows after it, nearest first, then the rows before it, nearest first.
+ */
+const leaving = new Map<string, readonly string[]>();
+
+/**
+ * The task is gone: when its panel closes, focus goes not to its row,
+ * which the next read of the lists takes away, but to a row that stays.
+ * Called before the close. The rows around it are noted now, since the
+ * lists may be read again, and its row gone, before the panel has closed.
+ */
+export function rowLeaving(taskId: string): void {
+  leaving.set(taskId, rowsAround(taskId));
+}
 
 /** What has focus now, to give it back later; null when nothing does. */
 export function captureFocus(): Element | null {
@@ -21,16 +44,56 @@ export function captureFocus(): Element | null {
  * is on the page.
  */
 export function returnFocusAfter(panel: Element, taskId: string, opener: Element | null): void {
+  const around = leaving.get(taskId);
+  leaving.delete(taskId);
   void Promise.resolve().then(() => {
     if (panel.isConnected) return;
     if (captureFocus() !== null) return;
-    const target = rowLink(taskId) ?? stillHere(opener) ?? mainLandmark();
+    const target =
+      around !== undefined
+        ? (firstLink(rowsAround(taskId)) ??
+          firstLink(around) ??
+          stillHere(outside(opener, taskId)) ??
+          mainLandmark())
+        : (rowLink(taskId) ?? stillHere(opener) ?? mainLandmark());
     target?.focus();
   });
 }
 
+const rowId = (taskId: string) => `row-${taskId}`;
+const linkOf = (row: Element) => row.querySelector<HTMLElement>("a[href]");
+
 function rowLink(taskId: string): HTMLElement | null {
-  return document.getElementById(`row-${taskId}`)?.querySelector<HTMLElement>("a[href]") ?? null;
+  const row = document.getElementById(rowId(taskId));
+  return row ? linkOf(row) : null;
+}
+
+/**
+ * The ids of the rows around taskId's on the screen now: those after it,
+ * nearest first, then those before it, nearest first. None when its row is
+ * not shown.
+ */
+function rowsAround(taskId: string): string[] {
+  const own = rowId(taskId);
+  const rows = [...document.querySelectorAll('li[id^="row-"]')].map((r) => r.id);
+  const at = rows.indexOf(own);
+  if (at === -1) return [];
+  return [...rows.slice(at + 1), ...rows.slice(0, at).reverse()].filter((id) => id !== own);
+}
+
+/** The link of the first of these rows still on the screen. */
+function firstLink(rowIds: readonly string[]): HTMLElement | null {
+  for (const id of rowIds) {
+    const row = document.getElementById(id);
+    const link = row ? linkOf(row) : null;
+    if (link) return link;
+  }
+  return null;
+}
+
+/** el, unless it is inside taskId's row, which is going. */
+function outside(el: Element | null, taskId: string): Element | null {
+  return el?.closest(`[id="${rowId(taskId)}"]`) ? null : el;
 }
 
 function stillHere(el: Element | null): HTMLElement | null {

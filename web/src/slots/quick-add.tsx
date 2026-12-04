@@ -10,13 +10,12 @@ import type { Layout } from "@/lib/use-layout";
  * MOUNTING POINT for quick add (plan Task 9). The home screen renders this
  * first in its column, above the sections. On desktop: the inline field,
  * and under it the tasks just added while an undo window holds the lists
- * back (just-added.tsx). On a phone nothing here, since the phone's add
- * button (Task 17, slots/phone.tsx) opens the field in a sheet,
- * <QuickAdd variant="sheet" />.
+ * back (just-added.tsx). On a phone the field is the add button's sheet
+ * (Task 17, slots/phone.tsx), which feeds the same strip, shown here.
  */
 export function QuickAddSlot({ layout }: { layout: Layout }) {
   const me = useMe();
-  if (layout === "phone" || !me.data) return null;
+  if (!me.data) return null;
   return <InlineQuickAdd me={me.data} layout={layout} />;
 }
 
@@ -26,7 +25,7 @@ function InlineQuickAdd({ me, layout }: { me: User; layout: Layout }) {
   const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
   return (
     <>
-      <QuickAdd me={me} layout={layout} onAdded={onAdded} />
+      {layout === "desktop" ? <QuickAdd me={me} layout={layout} onAdded={onAdded} /> : null}
       <JustAdded ids={ids} today={today} layout={layout} />
     </>
   );

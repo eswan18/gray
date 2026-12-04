@@ -1,12 +1,10 @@
 // The panel's pieces' one way to the toaster and to the words for failed
-// actions (web design 7). At merge these two paths become "@/ui/toast-store"
-// and "@/lib/report", the shared modules, and the stand-ins beside this file,
-// toast-store.ts and report.ts, go.
-import { describeFailure } from "@/features/task/report";
-import { toast } from "@/features/task/toast-store";
+// actions (web design 7): the app's toast store and its report.
+import { describeFailure } from "@/lib/report";
+import { toast } from "@/ui/toast-store";
 
-export { resetToasts, toast, useToasts, type ShownToast } from "@/features/task/toast-store";
-export { describeFailure, messageOf, report } from "@/features/task/report";
+export { resetToasts, toast, useToasts, type ShownToast } from "@/ui/toast-store";
+export { describeFailure, messageOf, report } from "@/lib/report";
 
 /**
  * Tells of a failed change in a toast, as report (lib/report.ts) does, but

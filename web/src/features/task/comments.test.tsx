@@ -2,13 +2,12 @@ import { screen, within } from "@testing-library/react";
 import { http, HttpResponse, type HttpHandler } from "msw";
 
 import type { Task } from "@/api/types.gen";
-import { timestampText } from "@/features/task/date-text";
 import { resetToasts } from "@/features/task/notices";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
 import type { Layout } from "@/test/render";
 import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
-import { comment, openPanel, toastTexts, type PanelServerOptions } from "@/test/task-pieces";
+import { brief, comment, openPanel, toastTexts, type PanelServerOptions } from "@/test/task-pieces";
 
 // The comments (web design 6, "Comments: read and add"; plan Task 13): the
 // task's comments, oldest first, each with who wrote it and when, in the
@@ -44,20 +43,6 @@ function draftOf(t: Task): string | null {
   const raw = window.sessionStorage.getItem(`gray:draft:comment:${t.id}`);
   return raw === null ? null : (JSON.parse(raw) as { text: string }).text;
 }
-
-describe("timestampText", () => {
-  it.each([
-    ["2026-12-01T13:12:00Z", "America/New_York", "Tue 1 Dec, 08:12"],
-    ["2026-12-03T05:05:00Z", "UTC", "Thu 3 Dec, 05:05"],
-    ["2026-12-03T00:05:00+01:00", "UTC", "Wed 2 Dec, 23:05"],
-    ["2026-12-02T23:30:00Z", "Asia/Tokyo", "Thu 3 Dec, 08:30"],
-    ["2026-12-03T00:00:00.123456789Z", "Europe/London", "Thu 3 Dec, 00:00"],
-    ["2026-12-01T13:12:00Z", "Not/AZone", "Tue 1 Dec, 13:12 UTC"],
-    ["not a time", "UTC", ""],
-  ])("%s in %s is %j", (instant, zone, text) => {
-    expect(timestampText(instant, zone)).toBe(text);
-  });
-});
 
 describe("the list", () => {
   it("shows each comment, oldest first as the server sends them, by who and when, in the account's zone", async () => {
@@ -281,4 +266,26 @@ describe("on a phone", () => {
     expect(field().className).toMatch(/\bmin-h-11\b|\bmin-h-\[/);
     expect(screen.getByRole("button", { name: "Add comment" }).className).toMatch(/\bmin-h-11\b/);
   });
+
+  it("makes a new line on Enter, as a touch keyboard's return key, and sends with the button", async () => {
+    const { srv, user } = await open(TASK, { layout: "phone" });
+    await user.type(field(), "One{Enter}Two{Enter}");
+    expect(field()).toHaveValue("One\nTwo\n");
+    await brief();
+    expect(srv.writes()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Add comment" }));
+    await settle(() => srv.writes().length === 1);
+    expect(srv.writes()).toEqual(['POST comments {"body":"One\\nTwo"}']);
+  });
+
+  it.each(["{Control>}{Enter}{/Control}", "{Meta>}{Enter}{/Meta}"])(
+    "sends on %s, from a keyboard",
+    async (keys) => {
+      const { srv, user } = await open(TASK, { layout: "phone" });
+      await user.type(field(), "Hi");
+      await user.keyboard(keys);
+      await settle(() => srv.writes().length === 1);
+      expect(field()).toHaveValue("");
+    },
+  );
 });

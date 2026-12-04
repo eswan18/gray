@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 
 import type { Home } from "@/api/types.gen";
-import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
+import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, gray, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { renderApp } from "@/test/render";
@@ -31,7 +31,16 @@ const someHome = (): Home =>
 
 function signedIn() {
   answers("get", "/api/v1/me", ok(makeUser({ display_name: "Ethan" })));
+  openable();
   return answers("get", "/api/internal/home", ok(someHome()));
+}
+
+/** What the task panel reads for rent: the task, its comments, and the caller's projects and their labels. */
+function openable() {
+  answers("get", `/api/v1/tasks/${ID}`, ok(rent));
+  answers("get", `/api/v1/tasks/${ID}/comments`, ok([]));
+  answers("get", "/api/v1/projects", ok([project({ id: rent.project_id, name: "Finance" })]));
+  answers("get", "/api/v1/projects/:id/labels", ok([]));
 }
 
 const header = () => screen.getByRole("banner");
@@ -74,9 +83,13 @@ describe("the shell", () => {
     await screen.findByRole("link", { name: "Pay rent" });
     const column = screen.getByRole("heading", { level: 1, name: "Home" }).parentElement!;
     expect(column).toHaveClass("px-4", "pt-4", "gap-[22px]");
-    // The foot leaves room for the add button (56 px, 26 px above the
-    // safe area), so the last row is never under it.
-    expect(column).toHaveClass("pb-[calc(96px+env(safe-area-inset-bottom))]");
+    // The room at the foot for the add button (56 px, 26 px above the safe
+    // area) is kept once, by the button's own block after main
+    // (add-button.test.tsx), not by the column's padding as well.
+    expect(column.className).not.toMatch(/(^|\s)pb-/);
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-add-button-space]")).toHaveLength(1),
+    );
     expect(column).not.toHaveClass("max-w-[760px]");
     // On a phone, search is a button that names itself; no field.
     expect(within(header()).queryByRole("textbox")).toBeNull();
@@ -188,10 +201,15 @@ describe("a task's address", () => {
     const { router } = renderApp("/");
     await user.click(await screen.findByRole("link", { name: "Pay rent" }));
     expect(router.state.location.pathname).toBe("/task/" + ID);
-    const panel = await screen.findByRole("complementary");
+    const panel = await screen.findByRole("complementary", { name: "Pay rent" });
     // The home stays, in main; the panel is beside it, not in it.
     expect(within(main()).getByRole("link", { name: "Pay rent" })).toBeInTheDocument();
     expect(main()).not.toContainElement(panel);
+    // Beside the header too, not under it: as tall as the window and stuck
+    // to its top from 1,100 px, it then fits the window, scrolled or not,
+    // and adds no height to the page (measured in a browser by webtest).
+    expect(panel.parentElement).toContainElement(header());
+    expect(panel).toHaveClass("h-dvh", "min-[1100px]:sticky", "min-[1100px]:top-0");
 
     await act(() => router.navigate(-1));
     expect(router.state.location.pathname).toBe("/");
@@ -203,7 +221,7 @@ describe("a task's address", () => {
     signedIn();
     const user = userEvent.setup();
     const { router } = renderApp("/task/" + ID);
-    const panel = await screen.findByRole("complementary");
+    const panel = await screen.findByRole("complementary", { name: "Pay rent" });
     expect(await within(main()).findByRole("link", { name: "Pay rent" })).toBeInTheDocument();
     await user.click(within(panel).getByRole("button", { name: "Close" }));
     expect(router.state.location.pathname).toBe("/");
@@ -212,9 +230,11 @@ describe("a task's address", () => {
 
   it("shows the task alone on a phone, in place of the home and its header", async () => {
     answers("get", "/api/v1/me", ok(makeUser()));
+    openable();
     renderApp("/task/" + ID, { layout: "phone" });
-    const panel = await screen.findByRole("complementary");
-    expect(main()).toContainElement(panel);
+    const screenOfTask = await screen.findByRole("region", { name: "Pay rent" });
+    expect(main()).toContainElement(screenOfTask);
+    expect(within(screenOfTask).getByRole("button", { name: "Back" })).toBeInTheDocument();
     expect(screen.queryByRole("banner")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
   });
@@ -306,7 +326,8 @@ describe("accessibility", () => {
         expect((await axe.run(document.body, options)).violations).toEqual([]);
         if (layout === "desktop") {
           await act(() => router.navigate("/task/" + ID));
-          await screen.findByRole("complementary");
+          await screen.findByRole("complementary", { name: "Pay rent" });
+          await screen.findByRole("heading", { name: "Comments" });
           expect((await axe.run(document.body, options)).violations).toEqual([]);
         }
       });

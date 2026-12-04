@@ -348,9 +348,15 @@ describe("in the app", () => {
 
   it("is not on the phone's task screen", async () => {
     signedIn();
+    const reading = task({ id: ID, title: "Read a book" });
+    answers("get", `/api/v1/tasks/${ID}`, ok(reading));
+    answers("get", `/api/v1/tasks/${ID}/comments`, ok([]));
+    answers("get", "/api/v1/projects", ok([project({ id: reading.project_id })]));
+    answers("get", "/api/v1/projects/:id/labels", ok([]));
     renderApp("/task/" + ID, { layout: "phone" });
-    await screen.findByRole("main");
-    await waitFor(() => expect(screen.getByRole("main").querySelector("aside")).not.toBeNull());
+    const taskScreen = await screen.findByRole("region", { name: "Read a book" });
+    expect(screen.getByRole("main")).toContainElement(taskScreen);
+    await screen.findByRole("heading", { name: "Comments" });
     expect(screen.queryByRole("button", { name: "Add a task" })).toBeNull();
     expect(space()).toBeNull();
   });

@@ -7,7 +7,7 @@ import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { Comment, Task, User } from "@/api/types.gen";
-import { timestampText } from "@/features/task/date-text";
+import { timestampText } from "@/lib/dates";
 import { useInFlight } from "@/features/task/in-flight";
 import { fieldDraft } from "@/features/task/fields/field-draft";
 import { fieldMessage } from "@/features/task/fields/field-save";
@@ -85,9 +85,12 @@ export function Comments({ task, me, layout }: TaskPieceProps) {
 }
 
 /**
- * The field that adds a comment: a textarea labelled "Add a comment". Enter
- * sends (as do Ctrl+Enter, Cmd+Enter and the Add comment button); Shift+Enter
- * is a new line. The text is trimmed and must be 1 to 20,000 characters, as
+ * The field that adds a comment: a textarea labelled "Add a comment". On
+ * desktop Enter sends (as do Ctrl+Enter, Cmd+Enter and the Add comment
+ * button), and Shift+Enter is a new line. On a phone, whose on-screen
+ * keyboard has no Shift+Enter to speak of, Enter is a new line, so a
+ * comment of several lines is easy to write, and the Add comment button
+ * sends it (as do Ctrl+Enter and Cmd+Enter, from a keyboard). The text is trimmed and must be 1 to 20,000 characters, as
  * the server's; otherwise the message, and nothing sent. What is typed is
  * kept as a draft, "comment:<task id>", across a reload or a sign-in, and
  * restored when the field mounts; it is cleared once the comment is added.
@@ -156,7 +159,9 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== "Enter" || e.shiftKey || e.altKey || e.nativeEvent.isComposing) return;
+    if (e.key !== "Enter" || e.altKey || e.nativeEvent.isComposing) return;
+    // A new line: Shift+Enter on desktop, Enter on a phone.
+    if (phone ? !(e.ctrlKey || e.metaKey) : e.shiftKey) return;
     e.preventDefault();
     send();
   };

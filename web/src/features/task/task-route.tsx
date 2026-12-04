@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { createContext, useCallback, useContext } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import type { FieldLayout } from "@/features/task/fields/field-row";
@@ -10,26 +10,43 @@ export type TaskRouteProps = {
   taskId: string;
   /** useLayout()'s answer (Task 8). */
   layout: FieldLayout;
-  /** How the panel closes; useTaskClose(layout) when left out. */
+  /** How the panel closes; useTaskClose(layout) when left out, as the shell leaves it. */
   onClose?(): void;
 };
 
+const CloseContext = createContext<(() => void) | null>(null);
+
 /**
  * What /task/<id> shows besides the home (web design 6, 9 "Routing"): on
- * desktop the panel, which the shell puts in its panel slot beside the
- * home in main; on a phone the task's screen alone, in place of the home.
+ * desktop the panel, which the shell puts beside the home in main; on a
+ * phone the task's screen alone, in place of the home.
  *
- *   { path: "task/:id", element: <HomeScreen /> }  // and in the shell:
- *   {taskId && <TaskRoute taskId={taskId} layout={layout} />}
+ * Every way out of the task closes it the same way, through this one
+ * close: the panel's Close and Escape, the phone's Back, a task found
+ * gone, and a delete from inside it (useCloseTask).
  */
 export function TaskRoute({ taskId, layout, onClose }: TaskRouteProps) {
   const close = useTaskClose(layout);
   const done = onClose ?? close;
-  return layout === "phone" ? (
-    <TaskScreen taskId={taskId} onClose={done} />
-  ) : (
-    <TaskPanel taskId={taskId} onClose={done} />
+  return (
+    <CloseContext.Provider value={done}>
+      {layout === "phone" ? (
+        <TaskScreen taskId={taskId} onClose={done} />
+      ) : (
+        <TaskPanel taskId={taskId} onClose={done} />
+      )}
+    </CloseContext.Provider>
   );
+}
+
+/**
+ * The open task's close, for a piece inside it (Delete): the one its
+ * TaskRoute gives the panel's Close and Escape and the phone's Back.
+ */
+export function useCloseTask(): () => void {
+  const close = useContext(CloseContext);
+  if (!close) throw new Error("useCloseTask needs a TaskRoute above it");
+  return close;
 }
 
 /**

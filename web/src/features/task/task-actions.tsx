@@ -8,12 +8,13 @@ import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Task, TaskEvent } from "@/api/types.gen";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
-import { dayText } from "@/features/task/date-text";
+import { formatDate } from "@/lib/dates";
 import { useInFlight } from "@/features/task/in-flight";
 import { tell, toast } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
-import { useTaskClose } from "@/features/task/task-route";
+import { useCloseTask } from "@/features/task/task-route";
 import { shownNow, useTaskChange, type ChangeOutcome } from "@/features/task/use-task-edit";
+import { rowLeaving } from "@/lib/focus-return";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 
@@ -122,7 +123,13 @@ export function TaskActions({
   place,
 }: TaskPieceProps & { place: "footer" | "header" }) {
   const qc = useQueryClient();
-  const close = useTaskClose(layout);
+  const closeTask = useCloseTask();
+  // The task is gone: the panel closes as its Close does, and focus goes
+  // to a row that stays, since the task's own goes when the lists are read.
+  const close = () => {
+    rowLeaving(task.id);
+    closeTask();
+  };
   const [asking, setAsking] = useState(false);
   const newest = useNewestEvent(task);
   const skip = useTaskChange(task, {
@@ -151,7 +158,7 @@ export function TaskActions({
         .mutateAsync({ change: "skip", task: shownNow(qc, task) })
         .then((t) => {
           toast.show({
-            title: t.due_date ? `Skipped to ${dayText(t.due_date, me.today)}` : "Skipped",
+            title: t.due_date ? `Skipped to ${formatDate(t.due_date, me.today)}` : "Skipped",
           });
         })
         .catch((err: unknown) => {
@@ -165,7 +172,7 @@ export function TaskActions({
         .then((t) => {
           toast.show({
             title: `Reopened “${t.title}”`,
-            ...(t.due_date ? { description: `Due ${dayText(t.due_date, me.today)}` } : {}),
+            ...(t.due_date ? { description: `Due ${formatDate(t.due_date, me.today)}` } : {}),
           });
         })
         .catch((err: unknown) => {

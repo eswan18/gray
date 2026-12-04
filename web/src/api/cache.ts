@@ -45,16 +45,34 @@ function putInLists(qc: QueryClient, id: string, put: (old: Task) => Task): void
   }
 }
 
+// The task's own key (keys.task) holds the server's copy of the task: what
+// a read or a change last answered. The task panel shows that copy with
+// its edits not yet answered applied on top (features/task/use-task-edit.ts),
+// and a refused edit falls back to it, so an edit is never written there
+// before the server takes it. The lists' rows are the screen's: they show
+// the task as the panel does, edits and all.
+
 /**
- * Puts task, as given, wherever the cache shows it: its row in the home's
- * section, every search's rows, and its own key (keys.task), which it
- * writes even when it was not kept, since task is the server's answer.
- * Nothing moves between sections or lists and no count changes: only a
- * refetch places tasks. A list that does not hold the task keeps the same
- * value, so nothing showing it renders again.
+ * Puts task, as given, in place of its copy in every cached list of tasks
+ * (the home screen's sections, every search), and nowhere else: not the
+ * task's own key. For the task as the screen shows it, with edits the
+ * server has not answered yet (the panel's), so that the row beside the
+ * panel shows what the panel shows. Nothing moves between sections or
+ * lists, and no count changes: only a refetch places tasks. A list that
+ * does not hold the task keeps the same value, so nothing showing it
+ * renders again.
+ */
+export function putTaskInLists(qc: QueryClient, task: Task): void {
+  putInLists(qc, task.id, () => task);
+}
+
+/**
+ * Puts task, the server's answer, wherever the cache shows it: every list
+ * (putTaskInLists) and its own key, which it writes even when it was not
+ * kept. Never for a task the server has not answered with.
  */
 export function replaceTask(qc: QueryClient, task: Task): void {
-  putInLists(qc, task.id, () => task);
+  putTaskInLists(qc, task);
   qc.setQueryData(keys.task(task.id), task);
 }
 
@@ -62,7 +80,11 @@ export function replaceTask(qc: QueryClient, task: Task): void {
  * Marks the task completed on screen now (web design 6: the row updates
  * at once): completed_at becomes the current time wherever the cache
  * shows the task, its own key included when it is kept (a guess is never
- * written where nothing was). Returns what puts the task back as it was.
+ * written where nothing was). Returns what puts the task back as it was:
+ * the lists' rows as task was given, and on its own key only the guess
+ * taken back, so that a task given with an edit not yet answered (the
+ * panel's checkbox gives the task as the panel shows it) never puts that
+ * edit there.
  */
 export function markCompleting(qc: QueryClient, task: Task): () => void {
   const original = task;
@@ -71,5 +93,13 @@ export function markCompleting(qc: QueryClient, task: Task): () => void {
   putInLists(qc, task.id, done);
   const own = qc.getQueryData<Task>(keys.task(task.id));
   if (own !== undefined) qc.setQueryData(keys.task(task.id), done(own));
-  return () => replaceTask(qc, original);
+  return () => {
+    putTaskInLists(qc, original);
+    if (own === undefined) return;
+    qc.setQueryData<Task>(keys.task(task.id), (now) =>
+      now !== undefined && now.completed_at === completedAt
+        ? { ...now, completed_at: own.completed_at }
+        : now,
+    );
+  };
 }

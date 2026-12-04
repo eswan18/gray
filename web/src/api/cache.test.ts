@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 
-import { markCompleting, replaceTask } from "@/api/cache";
+import { markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
 import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { home, homeSection, project, task } from "@/test/fixtures";
@@ -79,6 +79,25 @@ describe("replaceTask", () => {
   });
 });
 
+describe("putTaskInLists", () => {
+  it("puts the task in every list that shows it, and never on its own key: an edit not yet answered is not the server's", () => {
+    const { qc, h } = filled();
+    const edited = { ...rent, title: "Pay rent (being edited)" };
+    putTaskInLists(qc, edited);
+    expect(homeOf(qc).sections[1].tasks).toEqual([edited]);
+    expect(homeOf(qc).sections.map((s) => s.count)).toEqual(h.sections.map((s) => s.count));
+    expect(tasksIn(qc, keys.search("q", "rent"))).toEqual([edited, book]);
+    expect(qc.getQueryData(["tasks", "paged"])).toEqual({
+      pages: [[book], [edited]],
+      pageParams: [0, 1],
+    });
+    // The server's copy stays as it was; a key not kept is not made.
+    expect(qc.getQueryData(keys.task(rent.id))).toBe(rent);
+    putTaskInLists(qc, { ...book, title: "Read two books" });
+    expect(qc.getQueryData(keys.task(book.id))).toBeUndefined();
+  });
+});
+
 describe("markCompleting", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -114,5 +133,31 @@ describe("markCompleting", () => {
     expect(homeOf(qc)).toEqual(before.home);
     expect(tasksIn(qc, keys.search("q", "rent"))).toEqual(before.rentSearch);
     expect(qc.getQueryData(keys.task(rent.id))).toEqual(before.own);
+  });
+
+  it("puts back only its guess on the task's own key, never an edit the task was given with", () => {
+    // The panel's checkbox completes the task as the panel shows it: the
+    // server's copy with an edit not yet answered on top.
+    const { qc } = filled();
+    const shown = { ...rent, title: "Pay rent (being edited)" };
+    const restore = markCompleting(qc, shown);
+    expect(qc.getQueryData<Task>(keys.task(rent.id))).toEqual({
+      ...rent,
+      completed_at: "2026-12-03T10:15:00.000Z",
+    });
+    restore();
+    expect(qc.getQueryData(keys.task(rent.id))).toEqual(rent);
+    expect(homeOf(qc).sections[1].tasks).toEqual([shown]);
+  });
+
+  it("leaves the task's own key alone on the way back when it was never kept, or the server has answered since", () => {
+    const { qc } = filled();
+    markCompleting(qc, book)();
+    expect(qc.getQueryData(keys.task(book.id))).toBeUndefined();
+    const restore = markCompleting(qc, rent);
+    const answered = { ...rent, title: "Renamed elsewhere" };
+    qc.setQueryData(keys.task(rent.id), answered);
+    restore();
+    expect(qc.getQueryData(keys.task(rent.id))).toEqual(answered);
   });
 });

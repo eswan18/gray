@@ -3,12 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // What a person types into the panel is kept, while unsent, only in this
-// tab's session storage (drafts.ts), so that it goes with the tab and
+// tab's session storage (lib/drafts.ts), so that it goes with the tab and
 // never outlives a sign-out on a shared computer. Nothing of the panel's
-// may reach local storage, which outlives both: this fails if its code, or
-// a test of it, so much as names it. The copy of the shared drafts store's
-// test (drafts.test.ts) is left out: it names local storage to check that
-// nothing is written there.
+// may reach local storage, which outlives both: this fails if its code, a
+// test of it, or a shared module it keeps text or tells failures through
+// (the drafts store, the toast store, the report) so much as names it. The
+// drafts store's own test, lib/drafts.test.ts, is left out: it names local
+// storage to check that nothing is written there.
 
 const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const LOCAL = ["local", "Storage"].join("");
@@ -22,24 +23,25 @@ function filesUnder(dir: string): string[] {
 
 const panel = [
   ...filesUnder(path.join(src, "features/task")),
+  path.join(src, "lib/drafts.ts"),
   path.join(src, "lib/linkify.tsx"),
   path.join(src, "lib/linkify.test.tsx"),
   path.join(src, "lib/focus-return.ts"),
+  path.join(src, "lib/report.ts"),
+  path.join(src, "ui/toast-store.ts"),
   path.join(src, "test/task-panel.tsx"),
   path.join(src, "test/task-pieces.tsx"),
-]
-  .filter((file) => /\.tsx?$/.test(file))
-  .filter((file) => !file.endsWith(path.join("features/task/drafts.test.ts")));
+].filter((file) => /\.tsx?$/.test(file));
 
 it("reads the panel's files", () => {
   expect(panel.map((f) => path.relative(src, f))).toEqual(
     expect.arrayContaining([
-      "features/task/drafts.ts",
+      "lib/drafts.ts",
       "features/task/fields/field-draft.ts",
       "features/task/fields/title-field.tsx",
       "features/task/fields/description-field.tsx",
       "features/task/task-panel.test.tsx",
-      // Task 13's pieces, and the stand-ins they reach the toaster through.
+      // Task 13's pieces, and the shared modules they reach the toaster through.
       "features/task/fields/labels-field.tsx",
       "features/task/fields/project-field.tsx",
       "features/task/task-actions.tsx",
@@ -48,8 +50,8 @@ it("reads the panel's files", () => {
       "features/task/in-flight.ts",
       "features/task/task-pieces.ts",
       "features/task/notices.ts",
-      "features/task/toast-store.ts",
-      "features/task/report.ts",
+      "ui/toast-store.ts",
+      "lib/report.ts",
       "test/task-pieces.tsx",
     ]),
   );

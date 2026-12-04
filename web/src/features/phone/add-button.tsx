@@ -4,7 +4,8 @@ import { useState, type CSSProperties } from "react";
 import { useMatch } from "react-router";
 
 import { useMe } from "@/api/hooks";
-import type { User } from "@/api/types.gen";
+import type { Task, User } from "@/api/types.gen";
+import { useJustAdded } from "@/features/quick-add/just-added";
 import { QuickAdd } from "@/features/quick-add/quick-add";
 import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
@@ -37,7 +38,9 @@ export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
  * (not with reduced motion), puts focus in the field, and closes on
  * Escape, on a tap outside, on Close, and once a task is added; focus then
  * returns to the button, which is hidden while the sheet is open. What was
- * typed is kept when it closes unsent. The page behind cannot scroll
+ * typed is kept when it closes unsent. A task added while an undo window
+ * holds the lists back is shown at once in the home's "Just added" strip,
+ * as one added from the desktop's field is (just-added.tsx). The page behind cannot scroll
  * (Radix's scroll lock; a phone's scroll bars take no room, so nothing
  * shifts). The sheet sits on the bottom of the visual viewport, so the
  * on-screen keyboard never covers the field.
@@ -46,6 +49,7 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
   const me = useMe().data;
   const onTaskScreen = useMatch("/task/:id") !== null;
   const [open, setOpen] = useState(false);
+  const justAdded = useJustAdded();
   const shown = layout === "phone" && !onTaskScreen && me !== undefined;
   // Gone (the task screen, a wider window): the sheet closes with it, and
   // does not come back by itself.
@@ -78,7 +82,13 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
               "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
             )}
           />
-          <AddSheet me={me} onAdded={() => setOpen(false)} />
+          <AddSheet
+            me={me}
+            onAdded={(task) => {
+              justAdded.onAdded(task);
+              setOpen(false);
+            }}
+          />
         </Dialog.Portal>
       </Dialog.Root>
     </>
@@ -92,7 +102,7 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
  * raised by the difference and kept within the height that shows. Where
  * there is no visualViewport, it sits on the bottom, at most 100dvh tall.
  */
-function AddSheet({ me, onAdded }: { me: User; onAdded(): void }) {
+function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
   const visible = useVisibleArea();
   const style: CSSProperties | undefined = visible
     ? {

@@ -28,6 +28,13 @@ export function movedToast(result: MoveResult): { title: string; description?: s
     : { title };
 }
 
+/** A move answered 404 whose project is gone: the caller's projects, read again, no longer list it. */
+export const PROJECT_GONE = {
+  title: "Couldn't move the task",
+  description: "That project is no longer there.",
+};
+
+/** A move answered 404 when the projects could not be read again to say which of the two is gone. */
 export const MOVE_NOT_FOUND = {
   title: "Couldn't move the task",
   description: "The project, or the task, is no longer there.",
@@ -71,16 +78,24 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
       return move
         .mutateAsync({ change: "move", project_id: to.id })
         .then((result) => toast.show(movedToast(result)))
-        .catch((err: unknown) => {
-          if (isApiError(err) && err.kind === "not-found") {
-            // The project (or the task) is gone: read the projects again; the
-            // task is read again after every change, and a task that is gone
-            // closes the panel.
-            toast.show(MOVE_NOT_FOUND);
-            void qc.invalidateQueries({ queryKey: keys.projects });
-          } else {
-            tell(err, "moved");
-          }
+        .catch(async (err: unknown) => {
+          if (!(isApiError(err) && err.kind === "not-found")) return tell(err, "moved");
+          // The project or the task is gone. The projects, read again, say
+          // which: one still listed is the caller's, so the task is gone, and
+          // the read of the task after every change closes the panel with
+          // its own message, the only one. Otherwise the project is gone.
+          const listed = await qc
+            .fetchQuery({
+              queryKey: keys.projects,
+              queryFn: ({ signal }) => api.projects(signal),
+              staleTime: 0,
+            })
+            .then(
+              (ps) => ps.some((p) => p.id === to.id),
+              () => undefined,
+            );
+          if (listed === true) return;
+          toast.show(listed === false ? PROJECT_GONE : MOVE_NOT_FOUND);
         })
         .finally(() => setMoving(null));
     });
