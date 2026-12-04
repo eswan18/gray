@@ -433,7 +433,10 @@ differ only in case are two of that name: a command that changes anything
 then asks for the id; one that only reads takes the one spelled exactly as
 you typed it and says so. A label must already exist in the task's project:
 gray never creates one for you, and says how. New names may not hold
-invisible or control characters.
+invisible or control characters, and a label's may not look like a date
+shortcut: digits and then `d`, `w`, `m` or `y`, in either case, such as
+`3d` or `10W`, since `+3d` is a date. The server refuses such a label
+name too.
 
 ### References and short ids
 
@@ -872,10 +875,13 @@ Postgres runs outside a transaction block, so that part of it may have
 committed, or when the file ends its transaction itself, and says that too
 ("stays recorded as dirty, for a person to repair"). No migration after 11
 may be either (`TestMigrationsAreOneTransaction`).
-Migration 11 is the one that can fail so: it tries for 30 seconds to lock
-its tables at a moment no request holds them, and then gives up; and the
-two views it replaces, which it cannot lock first, can deadlock it with a
-request reading one, until Postgres ends one of the two after a second.
+Migrations 11 and 12 are the ones that can fail so: each tries for 30
+seconds to lock its tables at a moment no request holds them, and then
+gives up; and the two views 11 replaces, which it cannot lock first, can
+deadlock it with a request reading one, until Postgres ends one of the two
+after a second. Migration 12 also fails, recorded as dirty, while any
+live label is named like a date shortcut; run its pre-flight query first
+(`docs/deploy-runbook.md`, "Migration 12: label names").
 
 There are no down migrations, so recovery is by hand:
 

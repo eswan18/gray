@@ -1155,3 +1155,83 @@ Follow the list above, with these values.
   every change made (`false, false, false, false, 0, false`), 11 is fully
   applied: record `version = 11` instead. Anything between is not 11's
   doing: stop and look before changing the record.
+
+## Migration 12: label names
+
+Migration 12 (`0012_label_names.up.sql`) adds the constraint
+`labels_name_not_a_date_shortcut` to `gray.labels`: no live label may be
+named one or more ASCII digits and then one of `d`, `w`, `m` or `y`, in
+either case, such as `3d`, `10W` or `1m`, the body of a date shortcut like
+`+3d`. Deleted labels may keep any name. It checks every live label as it
+adds the constraint, so one already named so, in a live project or a
+deleted one, makes it fail: nothing of it is applied, but version 12 is
+left recorded as dirty, and until that is repaired the release before it
+serves on but its pod cannot restart. So run the pre-flight below on
+staging before merging, and on production before `bif promote gray`. A
+preview of the branch migrates a copy of staging's database, so it fails
+the same way while staging holds such a label.
+
+It locks `gray.labels` with migration 11's loop, for at most 30 seconds,
+so steps 1 (`11|f`), 4 and 6 of "A migration that changes policies"
+apply to it as written; step 2 does not, and step 3's restore point
+(`before-0012-<date>`) is optional, since nothing of yours changes. The
+`owner_psql` helper is that section's.
+
+1. **Pre-flight.** List every live label the constraint would refuse:
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 <<'SQL'
+   SELECT l.id, l.name, p.name AS project, p.deleted_at IS NOT NULL AS project_deleted
+     FROM gray.labels l JOIN gray.projects p ON p.id = l.project_id
+     WHERE l.deleted_at IS NULL AND l.name ~ '^[0123456789]+[dDwWmMyY]$'
+     ORDER BY p.name, l.name;
+   SQL
+   ```
+
+   **Success:** `(0 rows)`. Otherwise, for each row:
+
+   - `project_deleted` `f`: rename the label, or delete it, through the
+     release that is running, with either release's gray (the new one
+     refuses only a new name of this shape), and `GRAY_SERVER` set to
+     staging's address on staging:
+     `gray label rename '<name>' '<new name>' --project '<project>'`, or
+     `gray label rm '<name>' --project '<project>'`.
+   - `project_deleted` `t`: no request reaches a deleted project's
+     labels, so mark the label deleted too, which changes nothing anyone
+     sees, since its project is gone from every view:
+
+     ```sh
+     owner_psql <env> -v ON_ERROR_STOP=1 -c "UPDATE gray.labels SET deleted_at = now() WHERE id = '<id>';"
+     ```
+
+   Then run the query again.
+2. **If it failed anyway.** The Job's log shows `check constraint
+   "labels_name_not_a_date_shortcut" of relation "labels" is violated by
+   some row (SQLSTATE 23514)`, and every retry `Dirty database version
+   12`. Check that nothing of 12 was applied:
+
+   ```sh
+   owner_psql <env> -At -c "SELECT version || '|' || dirty || '|' || (SELECT count(*) FROM pg_constraint
+     WHERE conname = 'labels_name_not_a_date_shortcut') FROM public.schema_migrations;"
+   ```
+
+   **Expected:** `12|t|0` (the file is one transaction, so `0`). Fix the
+   labels as in step 1, then record version 11 again and sync the
+   Application again in ArgoCD:
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 -c 'UPDATE public.schema_migrations SET version = 11, dirty = false;'
+   ```
+
+   If the count is `1`, 12 is fully applied: record `version = 12`
+   instead.
+3. **The migration's check**, on staging and then on production:
+
+   ```sh
+   owner_psql <env> -At -c "SELECT version || '|' || dirty FROM public.schema_migrations;" \
+     -c "SELECT conname || '|' || convalidated FROM pg_constraint WHERE conname = 'labels_name_not_a_date_shortcut';"
+   ```
+
+   **Success:** `12|f` and `labels_name_not_a_date_shortcut|t`; and
+   `gray label add 3d` answers that a label cannot be named like a date
+   shortcut, before sending anything.
