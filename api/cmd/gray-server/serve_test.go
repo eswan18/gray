@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -267,11 +268,7 @@ func TestServeServesAndDrains(t *testing.T) {
 		}
 		inFlight <- r
 	}()
-	require.Eventually(t, func() bool {
-		var waiting int
-		err := tdb.Owner.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting)
-		return err == nil && waiting > 0
-	}, 10*time.Second, 10*time.Millisecond, "the request never reached its filter")
+	waitForAWaitOn(t, tdb, backendOf(t, lock), "the request never reached its filter")
 
 	cancel()
 	// It stops accepting at once...
@@ -527,6 +524,28 @@ func TestShutdownStopsBeingReadyFirst(t *testing.T) {
 }
 
 // gray_app's connections to tdb's database, as the owner sees them.
+// backendOf is the backend process id of tx, an open transaction.
+func backendOf(t *testing.T, tx pgx.Tx) int {
+	t.Helper()
+	var pid int
+	require.NoError(t, tx.QueryRow(context.Background(), `SELECT pg_backend_pid()`).Scan(&pid))
+	return pid
+}
+
+// waitForAWaitOn waits until a backend waits on a lock that the backend
+// holder holds, failing the test after 10 seconds with msg. It counts only
+// the waits holder causes, not every lock wait in the cluster, which
+// another test's could be.
+func waitForAWaitOn(t *testing.T, tdb *testdb.DB, holder int, msg string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := tdb.Owner.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, holder).Scan(&waiting)
+		return err == nil && waiting > 0
+	}, 10*time.Second, 10*time.Millisecond, msg)
+}
+
 func appBackends(t *testing.T, tdb *testdb.DB) int {
 	t.Helper()
 	var n int
@@ -594,11 +613,7 @@ func TestASecondSignalStopsAtOnce(t *testing.T) {
 						r.Body.Close()
 					}
 				}()
-				require.Eventually(t, func() bool {
-					var waiting int
-					err := tdb.Owner.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting)
-					return err == nil && waiting > 0
-				}, 10*time.Second, 10*time.Millisecond, "the request never waited on the lock")
+				waitForAWaitOn(t, tdb, backendOf(t, lock), "the request never waited on the lock")
 			}
 
 			cancel()
