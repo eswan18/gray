@@ -1,7 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import axe from "axe-core";
 
-import { resetToasts } from "@/features/task/notices";
 import { taskPieces } from "@/features/task/task-pieces";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, outcome } from "@/test/http";
@@ -14,7 +13,6 @@ import { comment, event, label, openPanel } from "@/test/task-pieces";
 // in either layout or theme.
 
 fakeClockForScreens();
-afterEach(() => resetToasts());
 
 const ME = makeUser({ timezone: "Europe/London", today: "2026-12-03" });
 const HOME = project({ name: "Home" });

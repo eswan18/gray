@@ -1,7 +1,6 @@
 import { screen, within } from "@testing-library/react";
 
 import type { Task } from "@/api/types.gen";
-import { resetToasts } from "@/features/task/notices";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
 import { fakeClockForScreens, settle } from "@/test/task-panel";
@@ -22,7 +21,6 @@ import {
 // turn with the task's other edits, so it never crosses a field's edit.
 
 fakeClockForScreens();
-afterEach(() => resetToasts());
 
 const ME = makeUser({ today: "2026-12-03" });
 const HOME = project({ name: "Home" });

@@ -2,7 +2,6 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { http } from "msw";
 
 import type { Task } from "@/api/types.gen";
-import { resetToasts } from "@/features/task/notices";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
 import { server } from "@/test/server";
@@ -16,7 +15,6 @@ import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
 // is sent once (not repeatable) and is not shown before it is answered.
 
 fakeClockForScreens();
-afterEach(() => resetToasts());
 
 const ME = makeUser({ today: "2026-12-03" });
 const HOME = project({ name: "Home" });
