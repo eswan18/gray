@@ -633,6 +633,183 @@ describe("the row while it moves", () => {
   }
 });
 
+describe("the browser's fling after a sideways touch", () => {
+  const wrapperOf = (title: string) =>
+    rowOf(title).querySelector<HTMLElement>("[data-swipe-row]") as HTMLElement;
+
+  /**
+   * A touchmove on target, as the browser sends it after the pointer's
+   * own pointermove: whether its default was prevented, and how many
+   * times preventDefault was called (for one that cannot be cancelled).
+   */
+  function touchMove(target: Element, cancelable = true) {
+    const e = new TouchEvent("touchmove", { bubbles: true, cancelable });
+    const prevent = vi.spyOn(e, "preventDefault");
+    act(() => {
+      target.dispatchEvent(e);
+    });
+    return { prevented: e.defaultPrevented, calls: prevent.mock.calls.length };
+  }
+
+  /** The row's own touchmove listeners, as added to its element, and their options. */
+  function touchListeners(spy: { mock: { calls: unknown[][]; contexts: unknown[] } }, el: Element) {
+    return spy.mock.calls
+      .map((args, i) => ({ args, on: spy.mock.contexts[i] }))
+      .filter(({ args, on }) => on === el && args[0] === "touchmove")
+      .map(({ args }) => ({ fn: args[1], options: args[2] }));
+  }
+
+  it("listens to the row's touch moves from its mount, and not passively", () => {
+    const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+    setup();
+    const listeners = touchListeners(added, wrapperOf("Pay rent"));
+    expect(listeners).toHaveLength(1);
+    expect(listeners[0]?.options).toEqual({ passive: false });
+  });
+
+  it("prevents a swipe's moves once it is decided, and never before", () => {
+    const { onComplete } = setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down();
+    expect(touchMove(link).prevented).toBe(false);
+    p.move(6, 2);
+    expect(touchMove(link).prevented).toBe(false); // within the slop: undecided
+    p.move(30, 4);
+    expect(touchMove(link).prevented).toBe(true);
+    p.move(150, 40);
+    expect(touchMove(link).prevented).toBe(true);
+    p.up(150, 40);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    // The gesture is over: the next touch's moves are the browser's again.
+    expect(touchMove(link).prevented).toBe(false);
+  });
+
+  it("leaves a move that cannot be cancelled alone (the browser is scrolling)", () => {
+    setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down();
+    p.move(30);
+    expect(touchMove(link, false)).toEqual({ prevented: false, calls: 0 });
+    expect(touchMove(link, true)).toEqual({ prevented: true, calls: 1 });
+    p.up(30);
+  });
+
+  it("never prevents a vertical touch's moves, however far across it goes after", () => {
+    setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down();
+    p.move(2, 20);
+    expect(touchMove(link).prevented).toBe(false);
+    p.move(150, 20);
+    expect(touchMove(link).prevented).toBe(false);
+    p.up(150, 20);
+  });
+
+  it("prevents a drag to the left's moves too: declined, but sideways", () => {
+    const { onComplete } = setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down(300);
+    p.move(-20);
+    expect(touchMove(link).prevented).toBe(true);
+    p.up(-150);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("never prevents a pen's moves", () => {
+    const { onComplete } = setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link, { type: "pen" });
+    p.down();
+    p.slide(150);
+    expect(touchMove(link).prevented).toBe(false);
+    p.up(150);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops preventing once a second finger is down: a pinch is the browser's", () => {
+    setup(["Pay rent", "Read a book"]);
+    const link = linkOf("Pay rent");
+    const first = pointer(link);
+    first.down();
+    first.slide(60);
+    expect(touchMove(link).prevented).toBe(true);
+    pointer(linkOf("Read a book"), { id: 2, primary: false }).down();
+    expect(touchMove(link).prevented).toBe(false);
+    expect(touchMove(linkOf("Read a book")).prevented).toBe(false);
+  });
+
+  it("decides at the browser's first touchmove when its slop is under the row's, and prevents it", () => {
+    // As Chrome on Android: pointermoves within its slop (8 dp), and the
+    // first touchmove once the touch has left it, still within SLOP_PX.
+    setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down();
+    p.move(3);
+    p.move(6, 1);
+    p.move(9, 1);
+    expect(offset("Pay rent")).toBe(0);
+    expect(touchMove(link).prevented).toBe(true);
+    expect(offset("Pay rent")).toBe(9);
+    p.move(40, 2);
+    expect(touchMove(link).prevented).toBe(true);
+    p.up(40, 2);
+  });
+
+  it("leaves a vertical touch to the browser at its first touchmove", () => {
+    const { onComplete } = setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down();
+    p.move(1, 3);
+    p.move(2, 9);
+    expect(touchMove(link).prevented).toBe(false);
+    p.move(150, 9);
+    expect(touchMove(link).prevented).toBe(false);
+    expect(offset("Pay rent")).toBe(0);
+    p.up(150, 9);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("lets only the touch's first touchmove decide; after it, the slop does", () => {
+    setup();
+    const link = linkOf("Pay rent");
+    const p = pointer(link);
+    p.down();
+    p.move(1);
+    expect(touchMove(link).prevented).toBe(false); // a touchmove with every move: no slop shown
+    p.move(4);
+    p.move(9, 1);
+    expect(touchMove(link).prevented).toBe(false);
+    expect(offset("Pay rent")).toBe(0);
+    p.move(12, 1);
+    expect(touchMove(link).prevented).toBe(true);
+    p.up(12, 1);
+    // The next touch has a first touchmove of its own.
+    p.down();
+    p.move(3);
+    p.move(8);
+    expect(touchMove(link).prevented).toBe(true);
+    p.up(8);
+  });
+
+  it("removes its listener when the row unmounts", () => {
+    const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const removed = vi.spyOn(EventTarget.prototype, "removeEventListener");
+    const view = setup();
+    const wrapper = wrapperOf("Pay rent");
+    const [listener] = touchListeners(added, wrapper);
+    expect(listener).toBeDefined();
+    expect(touchListeners(removed, wrapper)).toEqual([]);
+    view.unmount();
+    expect(touchListeners(removed, wrapper).map((l) => l.fn)).toEqual([listener?.fn]);
+  });
+});
+
 describe("while the page is pinch-zoomed", () => {
   function zoom(scale: number) {
     const vv = Object.assign(new EventTarget(), {
@@ -670,5 +847,29 @@ describe("while the page is pinch-zoomed", () => {
     expect(wrapper()).toHaveClass("touch-pan-y", "touch-pinch-zoom");
     pointer(linkOf("Pay rent"), { id: 2 }).swipe(200);
     expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no touchmove listener of its own while zoomed, so the browser's pans never wait on it", () => {
+    const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const removed = vi.spyOn(EventTarget.prototype, "removeEventListener");
+    const vv = zoom(2);
+    setup();
+    const wrapper = rowOf("Pay rent").querySelector("[data-swipe-row]")!;
+    const listeners = (spy: typeof added) =>
+      spy.mock.calls.filter(
+        ([type], i) => spy.mock.contexts[i] === wrapper && type === "touchmove",
+      );
+    expect(listeners(added)).toEqual([]);
+
+    act(() => {
+      vv.scale = 1;
+      vv.dispatchEvent(new Event("resize"));
+    });
+    expect(listeners(added)).toHaveLength(1);
+    act(() => {
+      vv.scale = 2;
+      vv.dispatchEvent(new Event("resize"));
+    });
+    expect(listeners(removed).map(([, fn]) => fn)).toEqual(listeners(added).map(([, fn]) => fn));
   });
 });

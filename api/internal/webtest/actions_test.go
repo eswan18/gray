@@ -355,6 +355,13 @@ func (tab *Tab) callOn(ctx context.Context, backend cdp.BackendNodeID, fn string
 // desktop, a tap after Phone.
 func (tab *Tab) Click(e El) {
 	tab.t.Helper()
+	tab.press(e, tab.clickable(e))
+}
+
+// clickable waits until e is clickable, as Click does, and returns the
+// middle of it, where Click presses.
+func (tab *Tab) clickable(e El) [2]float64 {
+	tab.t.Helper()
 	var at [2]float64
 	tab.waitUntil(e.desc+" to be clickable", func(ctx context.Context) (bool, error) {
 		f, err := tab.only(ctx, e)
@@ -377,6 +384,13 @@ func (tab *Tab) Click(e El) {
 		at = c
 		return true, nil
 	})
+	return at
+}
+
+// press presses e at the point at, which clickable found: the mouse on a
+// desktop, a tap after Phone.
+func (tab *Tab) press(e El, at [2]float64) {
+	tab.t.Helper()
 	if tab.phone {
 		tab.do("tap "+e.desc, chromedp.TapXY(at[0], at[1]))
 	} else {
@@ -812,8 +826,48 @@ func (tab *Tab) Choose(e El, label string) {
 // Linux runner: the fling of a lift at this pace lasts under 100 ms, a fast
 // one's half a second. Neither the page nor the protocol shows when a
 // fling ends, so nothing could wait for it; a finger lifted still starts
-// none.
+// none. A swipe that lifts while moving, as people's do, is Flick.
 func (tab *Tab) Swipe(e El, dx float64) {
+	tab.t.Helper()
+	tab.drag(e, dx, 0, swipeStepPx, swipeRest, fmt.Sprintf("swipe %s by %.0f px", e.desc, dx))
+}
+
+// Flick drags a finger across e by dx CSS pixels (right when positive) at
+// about speed CSS pixels a second, from where Swipe starts, one move a frame
+// (16 ms) apart, and lifts it a frame after its last move, still moving: a
+// person flicking a row away. The app reads it by swipe.ts's rules, as any
+// gesture: its first move past 10 px decides it, a swipe when more across
+// than down; released at least the threshold to the right (35% of the row,
+// 80 px or more) or flicked (0.5 px/ms or faster over its last 100 ms, and
+// 40 px or more from where it began), the row is completed; a press within
+// 16 px of the window's sides is never a swipe, and only one row follows a
+// finger at a time.
+//
+// Unlike Swipe's, this lift leaves Chrome a fling that runs on after it, and
+// a tap while it runs is swallowed (see Swipe) unless the page has stopped
+// the fling: the app's rows do, by preventing the default of the touch's
+// moves once the gesture is decided sideways (use-swipe.ts). The browser
+// stamps each event as it takes it, so a slow machine makes a flick slower,
+// never faster; one whose lift came 80 ms or more after its last move would
+// be a finger at rest, which starts no fling.
+func (tab *Tab) Flick(e El, dx, speed float64) {
+	tab.t.Helper()
+	step := speed * swipeStepGap.Seconds()
+	tab.drag(e, dx, 0, step, swipeStepGap, fmt.Sprintf("flick %s by %.0f px at %.0f px/s", e.desc, dx, speed))
+}
+
+// DragVertically draws a finger dy CSS pixels down the page (up when
+// negative) from where Swipe starts on e, at Swipe's pace, and lifts it at
+// rest: a scroll that starts on e, and must be the browser's, not e's.
+func (tab *Tab) DragVertically(e El, dy float64) {
+	tab.t.Helper()
+	tab.drag(e, 0, dy, swipeStepPx, swipeRest, fmt.Sprintf("drag a finger %.0f px down from %s", dy, e.desc))
+}
+
+// drag presses a finger on e at two fifths of its width, moves it dx CSS
+// pixels across and dy down in moves of at most stepPx, one frame
+// (swipeStepGap) apart, and lifts it lift after its last move.
+func (tab *Tab) drag(e El, dx, dy, stepPx float64, lift time.Duration, what string) {
 	tab.t.Helper()
 	var at [2]float64
 	tab.waitUntil(e.desc+" to be uncovered where a swipe starts", func(ctx context.Context) (bool, error) {
@@ -835,30 +889,32 @@ func (tab *Tab) Swipe(e El, dx float64) {
 		return true, tab.uncovered(ctx, f.backend, e, at)
 	})
 	x, y := at[0], at[1]
-	touch := func(typ input.DispatchTouchEventType, x float64) chromedp.Action[chromedp.Void] {
-		points := []*input.TouchPoint{{X: x, Y: y, ID: new(1.0)}}
+	touch := func(typ input.DispatchTouchEventType, f float64) chromedp.Action[chromedp.Void] {
+		points := []*input.TouchPoint{{X: x + dx*f, Y: y + dy*f, ID: new(1.0)}}
 		if typ == input.DispatchTouchEventTypeTouchEnd {
 			points = []*input.TouchPoint{}
 		}
 		return call(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: typ, TouchPoints: points})
 	}
-	steps := []chromedp.Action[chromedp.Void]{touch(input.DispatchTouchEventTypeTouchStart, x)}
-	n := int(math.Ceil(math.Abs(dx) / swipeStepPx))
+	steps := []chromedp.Action[chromedp.Void]{touch(input.DispatchTouchEventTypeTouchStart, 0)}
+	n := int(math.Ceil(math.Hypot(dx, dy) / stepPx))
 	for i := 1; i <= n; i++ {
 		// The pace of a finger, not a wait for anything: the page reads a
 		// gesture's speed from its events' times.
-		steps = append(steps, chromedp.Sleep(swipeStepGap), touch(input.DispatchTouchEventTypeTouchMove, x+dx*float64(i)/float64(n)))
+		steps = append(steps, chromedp.Sleep(swipeStepGap), touch(input.DispatchTouchEventTypeTouchMove, float64(i)/float64(n)))
 	}
-	// The finger stops, then lifts: a still, not a wait for anything.
-	steps = append(steps, chromedp.Sleep(swipeRest), touch(input.DispatchTouchEventTypeTouchEnd, x+dx))
-	tab.do(fmt.Sprintf("swipe %s by %.0f px", e.desc, dx), steps...)
+	// The finger lifts, still or moving: a pace, not a wait for anything.
+	steps = append(steps, chromedp.Sleep(lift), touch(input.DispatchTouchEventTypeTouchEnd, 1))
+	tab.do(what, steps...)
 }
 
 // A swipe's moves: at most this far, this long apart (one frame); and how
 // long the finger is still before it lifts. Chrome reads a lift that comes
 // 80 ms or more after the last move as a finger at rest, starting no fling
 // (measured: 78 ms apart flung, 83 ms did not). The browser stamps each
-// event as it takes it, so a slow machine only lengthens the still.
+// event as it takes it, so a slow machine only lengthens the still. A
+// flick's moves are as far apart as its speed makes them, and it lifts a
+// frame after its last.
 const (
 	swipeStepPx  = 4.0
 	swipeStepGap = 16 * time.Millisecond

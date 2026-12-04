@@ -1,14 +1,23 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
 
 import {
   abort,
   armedOf,
   cancel,
   click,
+  firstTouchMove,
   IDLE,
   moveTo,
   offsetOf,
   otherPress,
+  ownsMoves,
   press,
   progressOf,
   release,
@@ -35,8 +44,13 @@ function letGoOf(owner: object) {
 }
 
 export interface Swipe {
-  /** For the row's element: where a press starts a gesture, and where a drag's click is swallowed. */
+  /**
+   * For the row's element: where a press starts a gesture, where the
+   * touch's moves are heard to stop the browser's fling, and where a
+   * drag's click is swallowed.
+   */
   bind: {
+    ref: RefObject<HTMLDivElement | null>;
     onPointerDown(e: PointerEvent<HTMLElement>): void;
     onClickCapture(e: MouseEvent<HTMLElement>): void;
   };
@@ -70,6 +84,25 @@ const REST: View = { offset: 0, progress: 0, armed: false, settling: false };
  * Only one row follows a pointer at a time. A row that unmounts mid-drag
  * stops listening and lets go, and sends nothing. With enabled false (the
  * page is pinch-zoomed) a press starts nothing.
+ *
+ * The row also hears its touches' moves, through a touchmove listener of
+ * its own that is not passive (ref, added natively, as React's own touch
+ * listeners are passive). The touch's first touchmove may decide it
+ * (firstTouchMove); then the default of every move the machine says is the
+ * row's (ownsMoves: decided sideways) is prevented, while the event can be
+ * cancelled: so Chrome starts no fling at the lift, whose end would
+ * swallow the next tap (swipe.ts). The listener is there from the row's
+ * mount for as long as swiping is enabled, never added at the press:
+ * Chrome's compositor decides whether a touch's moves wait for the page
+ * from the listeners it knew as the touch began, and hears of a new one
+ * only with the page's next frame, which a busy main thread delays. The
+ * cost: a touch that starts on a row (or on what floats over one) is sent
+ * blocking until it scrolls, so a vertical scroll from a row starts once
+ * the main thread has handled its first move: a frame later than before
+ * when the thread is idle (measured in Chrome on Linux), and as late as
+ * the thread's longest task when it is busy. The handler itself is a
+ * check of the state; a pointer's moves (the swipe's own work) are heard
+ * on the window, as before.
  */
 export function useSwipeToComplete(onComplete: () => void, enabled = true): Swipe {
   const [view, setView] = useState<View>(REST);
@@ -79,6 +112,8 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
     row: null as HTMLElement | null,
     detach: null as (() => void) | null,
     settle: undefined as ReturnType<typeof setTimeout> | undefined,
+    // Set while a pointer is followed and its touch has had no touchmove.
+    atFirstTouchMove: null as (() => void) | null,
     onComplete,
   });
 
@@ -120,6 +155,7 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
   function follow() {
     const s = self.current;
     hold(s);
+    s.atFirstTouchMove = () => step(firstTouchMove(s.gesture));
     const tracked = (e: globalThis.PointerEvent) =>
       s.gesture.phase !== "idle" && e.pointerId === s.gesture.id;
     const point = (e: globalThis.PointerEvent) => ({
@@ -183,6 +219,7 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
     const s = self.current;
     s.detach?.();
     s.detach = null;
+    s.atFirstTouchMove = null;
     letGoOf(s);
   }
 
@@ -196,8 +233,31 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
     }
   }
 
+  // The row's touchmove listener, not passive, from its mount for as long
+  // as swiping is enabled. The touch's first touchmove may decide it
+  // (firstTouchMove: the browser has left a slop of its own); then the
+  // default of a move the row owns is prevented, so that the touch leaves
+  // no fling behind (ownsMoves). A move the browser has made uncancellable
+  // (it is scrolling) is left alone: preventing it would only earn a
+  // console warning.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current;
+    if (!el || !enabled) return;
+    const s = self.current;
+    const onTouchMove = (e: TouchEvent) => {
+      const first = s.atFirstTouchMove;
+      s.atFirstTouchMove = null;
+      first?.();
+      if (e.cancelable && ownsMoves(s.gesture)) e.preventDefault();
+    };
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => el.removeEventListener("touchmove", onTouchMove);
+  }, [enabled]);
+
   return {
     bind: {
+      ref: row,
       onPointerDown(e) {
         const s = self.current;
         if (!enabled) return;
