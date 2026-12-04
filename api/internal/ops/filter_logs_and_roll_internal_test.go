@@ -65,7 +65,11 @@ func newOpsEnv(t *testing.T) *opsEnv {
 	GenerousFilterTime(o)
 	logs := &syncBuffer{}
 	o.log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	return &opsEnv{tdb: tdb, o: o, logs: logs, a: tdb.NewUser(t, "UTC")}
+	a := tdb.NewUser(t, "UTC")
+	// The tests on opsEnv seed and assert dates from A's today, which the
+	// roll reads again: keep it away from midnight.
+	AwayFromMidnight(t, tdb, a)
+	return &opsEnv{tdb: tdb, o: o, logs: logs, a: a}
 }
 
 func codeOf(t *testing.T, err error) *Error {

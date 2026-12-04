@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -32,9 +33,8 @@ import (
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
-	old := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
 	return &buf
 }
 
@@ -330,9 +330,8 @@ func TestOnlyTheProbesAreQuiet(t *testing.T) {
 	assert.Equal(t, []string{"GET /api/health", "GET /api/live"}, quiet)
 
 	var buf bytes.Buffer
-	old := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(old) })
 	cfg := config.Config{AppBaseURL: "https://gray.test"}
 	pool, err := db.Open(context.Background(), "postgres://u:p@127.0.0.1:1/d?connect_timeout=1")
 	require.NoError(t, err)
@@ -365,3 +364,24 @@ func TestOnlyTheProbesAreQuiet(t *testing.T) {
 type pingerFunc func(context.Context) error
 
 func (f pingerFunc) Ping(ctx context.Context) error { return f(ctx) }
+
+// keepLoggers puts back, when the test ends, slog's default logger and the
+// log package's output, flags and prefix as they are now. Putting back
+// slog's default alone is not enough: slog.SetDefault, given a logger with
+// a handler of its own, also sends the log package's output to that
+// handler, and setting the original default back does not undo it, since
+// that default writes through the log package. Every later log line in the
+// test binary, slog's included, would then go to this test's handler,
+// where nobody reads it, and a later test's failure would lose its log:
+// TestTwentyConcurrentRefreshesMakeOneCall (internal/auth) once failed
+// under load with no line saying why.
+func keepLoggers(t testing.TB) {
+	t.Helper()
+	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
+}

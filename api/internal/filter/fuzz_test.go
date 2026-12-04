@@ -65,6 +65,11 @@ func FuzzParse(f *testing.F) {
 		`NULLIF('{a,b}', labels) || NULLIF('{c}', labels) = ''`,
 		filtertest.JITAttack(160),
 		filtertest.JITAttack(165),
+		// Arrays of a few long elements, which the rough estimate once
+		// counted by their bytes.
+		`labels @> ARRAY['a` + strings.Repeat("%", 800) + `','b']`,
+		`description = ANY (ARRAY['` + strings.Repeat("%", 800) + `','b'])`,
+		`ARRAY['` + strings.Repeat("x", 900) + `'] <@ labels`,
 	} {
 		f.Add(attack)
 	}
@@ -787,6 +792,19 @@ func roughWork(sql string) float64 {
 	return work
 }
 
+// elements is how many elements the array n, of size bytes, can hold: an
+// ARRAY[...]'s own count, and for anything else one a byte, the most that
+// size could be. Counting an ARRAY[...] of long strings by its bytes made
+// the estimate of labels @> ARRAY['<800 bytes>', 'b'] 16 million units,
+// twice the budget, for what compares its two elements with fifty labels:
+// a FuzzParse failure, now among its seeds.
+func elements(n *pgparse.Node, size float64) float64 {
+	if a := n.GetAArrayExpr(); a != nil {
+		return float64(max(len(a.GetElements()), 1))
+	}
+	return size
+}
+
 func rough(n *pgparse.Node) (size, work float64) {
 	sum := func(nodes []*pgparse.Node) (sizes, works float64) {
 		for _, m := range nodes {
@@ -860,7 +878,7 @@ func rough(n *pgparse.Node) (size, work float64) {
 			rs, rw := rough(a.GetRexpr())
 			count, element := 50.0, 400.0
 			if !labelsColumn(a.GetRexpr()) {
-				count, element = rs, rs
+				count, element = elements(a.GetRexpr(), rs), rs
 			}
 			return 128, lw + rw + count*(ls+element) + 129
 		}
@@ -880,7 +898,9 @@ func rough(n *pgparse.Node) (size, work float64) {
 		case "~~*", "!~~*":
 			return 128, work + ls*(6+3*(1+constLen(a.GetRexpr())/7)) + rs + 129
 		case "@>", "<@", "&&":
-			lc, rc := ls, rs
+			// Each element of one array is compared with the whole of the
+			// other: at most count times the other's bytes, each way.
+			lc, rc := elements(a.GetLexpr(), ls), elements(a.GetRexpr(), rs)
 			if labelsColumn(a.GetLexpr()) {
 				lc = 50
 			}

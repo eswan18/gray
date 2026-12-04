@@ -364,6 +364,29 @@ func TestSeveralStatementsCannotCommitPartway(t *testing.T) {
 	}
 }
 
+// Up succeeds only when the record it leaves is the newest version and not
+// dirty, whatever golang-migrate answered. golang-migrate refuses to start
+// on a dirty record itself, so Up's own check after it is a second line:
+// here a trigger on golang-migrate's table marks every record written to it
+// dirty, so golang-migrate applies the migration, answers success, and
+// leaves a dirty record, and Up must still fail, naming the version.
+func TestUpFailsOnARecordLeftDirty(t *testing.T) {
+	ctx := context.Background()
+	db := testdb.Unmigrated(t)
+	err := migrate.UpFrom(ctx, db.OwnerURL, fstest.MapFS{"1_dirty.up.sql": {Data: []byte(`
+CREATE FUNCTION public.always_dirty() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.dirty := true;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER always_dirty BEFORE INSERT ON public.schema_migrations
+    FOR EACH ROW EXECUTE FUNCTION public.always_dirty();
+`)}})
+	assert.EqualError(t, err, "migrate: version 1 is recorded as dirty")
+	assert.Equal(t, []record{{1, true}}, records(t, db))
+}
+
 func TestUpRefusesAnOwnerThatCannotBypassRLS(t *testing.T) {
 	db := testdb.Unmigrated(t)
 	err := migrate.Up(context.Background(), weakURL(t, db))

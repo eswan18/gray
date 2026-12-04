@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4/database"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -72,6 +75,54 @@ func TestRunMigrateFails(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, logs.String(), "migration failed")
 	assert.Contains(t, logs.String(), "injected failure")
+}
+
+// A migration that Postgres refuses is logged by the error's SQLSTATE, its
+// identifiers and the line of the migration, never by Postgres's message
+// or detail, which golang-migrate copies into its own error and which can
+// quote stored values ("Key (name)=(...) is duplicated"), and never by the
+// migration's text, which its error holds whole (design 5.1).
+func TestAFailedMigrationLogsNoPostgresText(t *testing.T) {
+	message, detail, statement := marker(t, "message"), marker(t, "detail"), marker(t, "statement")
+	pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: "could not create unique index " + message,
+		Detail: "Key (name)=(" + detail + ") is duplicated.", ConstraintName: "labels_name_key", TableName: "labels",
+		SchemaName: "gray", Routine: "comparetup_index_btree"}
+	failed := database.Error{OrigErr: pgErr, Err: "migration failed: " + pgErr.Message + ", " + pgErr.Detail,
+		Query: []byte("SELECT 1;\nCREATE UNIQUE INDEX " + statement + " ON gray.labels (name);"), Line: 2}
+	for name, err := range map[string]error{
+		"the value golang-migrate returns": fmt.Errorf("migrate: apply migrations: %w", failed),
+		"a pointer":                        fmt.Errorf("migrate: apply migrations: %w", &failed),
+		"Postgres's own":                   fmt.Errorf("migrate: check the role: %w", pgErr),
+	} {
+		t.Run(name, func(t *testing.T) {
+			logger, logs := bufferLogger()
+			code := runMigrate(context.Background(), logger, "unused", time.Minute,
+				func(context.Context, string) error { return err })
+			assert.Equal(t, 1, code)
+			out := logs.String()
+			assert.Contains(t, out, "migration failed")
+			for _, want := range []string{"sqlstate=23505", "constraint=labels_name_key", "table=labels", "schema=gray",
+				"routine=comparetup_index_btree"} {
+				assert.Contains(t, out, want)
+			}
+			if name != "Postgres's own" {
+				assert.Contains(t, out, "line=2")
+			}
+			for _, secret := range []string{message, detail, statement} {
+				assert.NotContains(t, out, secret)
+			}
+		})
+	}
+}
+
+// marker is a string made at run time, so that a log line holding it is
+// easy to find.
+func marker(t *testing.T, prefix string) string {
+	t.Helper()
+	b := make([]byte, 8)
+	_, err := rand.Read(b)
+	require.NoError(t, err)
+	return prefix + "-" + hex.EncodeToString(b)
 }
 
 // The deadline ends the command even while up ignores its context.
@@ -329,8 +380,7 @@ func TestRunServeStopsAtOnceOnASecondSignal(t *testing.T) {
 	for k, v := range vars {
 		t.Setenv(k, v)
 	}
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
+	keepLoggers(t)
 
 	code := make(chan int, 1)
 	go func() { code <- run([]string{"serve"}, os.Getenv, io.Discard) }()
@@ -362,4 +412,25 @@ func TestRunServeStopsAtOnceOnASecondSignal(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not stop on the second signal")
 	}
+}
+
+// keepLoggers puts back, when the test ends, slog's default logger and the
+// log package's output, flags and prefix as they are now. Putting back
+// slog's default alone is not enough: slog.SetDefault, given a logger with
+// a handler of its own, also sends the log package's output to that
+// handler, and setting the original default back does not undo it, since
+// that default writes through the log package. Every later log line in the
+// test binary, slog's included, would then go to this test's handler,
+// where nobody reads it, and a later test's failure would lose its log:
+// TestTwentyConcurrentRefreshesMakeOneCall (internal/auth) once failed
+// under load with no line saying why.
+func keepLoggers(t testing.TB) {
+	t.Helper()
+	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
 }
