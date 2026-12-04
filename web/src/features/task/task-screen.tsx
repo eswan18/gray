@@ -9,6 +9,7 @@ import {
   usePanelFocus,
 } from "@/features/task/open-task";
 import { useTaskPanelHost } from "@/features/task/task-host";
+import { TaskBoundary } from "@/features/task/task-boundary";
 import { TaskView } from "@/features/task/task-view";
 import { Button } from "@/ui/button";
 
@@ -36,13 +37,9 @@ export function TaskScreen({ taskId, onClose }: TaskScreenProps) {
       onKeyDown={closeOnEscape(onClose)}
       className="flex min-h-dvh flex-col bg-bg"
     >
-      <ScreenContent
-        key={taskId}
-        taskId={taskId}
-        titleId={titleId}
-        container={ref}
-        onClose={onClose}
-      />
+      <TaskBoundary key={taskId} titleId={titleId} layout="phone" onClose={onClose}>
+        <ScreenContent taskId={taskId} titleId={titleId} container={ref} onClose={onClose} />
+      </TaskBoundary>
     </section>
   );
 }

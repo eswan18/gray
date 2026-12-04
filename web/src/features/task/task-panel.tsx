@@ -8,6 +8,7 @@ import {
   useOpenTask,
   usePanelFocus,
 } from "@/features/task/open-task";
+import { TaskBoundary } from "@/features/task/task-boundary";
 import { TaskView } from "@/features/task/task-view";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -52,13 +53,9 @@ export function TaskPanel({ taskId, onClose }: TaskPanelProps) {
       )}
     >
       {/* Keyed by the task: another task opened in the panel starts afresh. */}
-      <PanelContent
-        key={taskId}
-        taskId={taskId}
-        titleId={titleId}
-        container={ref}
-        onClose={onClose}
-      />
+      <TaskBoundary key={taskId} titleId={titleId} layout="desktop" onClose={onClose}>
+        <PanelContent taskId={taskId} titleId={titleId} container={ref} onClose={onClose} />
+      </TaskBoundary>
     </aside>
   );
 }

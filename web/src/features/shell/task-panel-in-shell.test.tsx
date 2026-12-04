@@ -527,3 +527,29 @@ describe("on a phone, a row already completing", () => {
     await settle(() => s.homes() === 2);
   });
 });
+
+describe("a task the panel cannot show", () => {
+  // A task the server sent malformed (labels null): the panel's render
+  // throws. React reports it on the console; the test keeps that quiet.
+  const broken = { ...rent, labels: null, label_ids: null } as unknown as Task;
+
+  it.each(["desktop", "phone"] as const)(
+    "says so in the task's place and leaves the home (%s)",
+    async (layout) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const s = serve([ok(homeOf(all))], layout);
+      s.tasks.set(rent.id, broken);
+      const view = renderApp(`/task/${rent.id}`, { layout });
+      expect(await screen.findByRole("heading", { name: "Couldn't show this task" })).toBeVisible();
+      if (layout === "desktop") {
+        // The home is still there beside it, its rows in reach.
+        expect(await within(main()).findByRole("link", { name: "Water plants" })).toBeVisible();
+        expect(screen.queryByRole("heading", { name: "Something went wrong" })).toBeNull();
+      }
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: layout === "phone" ? "Back" : "Close" }));
+      await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+      expect(await within(main()).findByRole("link", { name: "Water plants" })).toBeVisible();
+    },
+  );
+});
