@@ -353,6 +353,59 @@ describe("a completion while the panel's edit of the task is on its way", () => 
   });
 });
 
+describe("a task opened by a short reference, as the CLI prints it", () => {
+  /** The server's GET /tasks/{ref}: a whole id, or a prefix of one. */
+  function resolveRefs(s: ReturnType<typeof serve>) {
+    server.use(
+      http.get("/api/v1/tasks/:ref", ({ params }) => {
+        const ref = String(params.ref);
+        const t = [...s.tasks.values()].find((x) => x.id.startsWith(ref));
+        return t ? HttpResponse.json(t) : gray(404, "NOT_FOUND", "task not found")();
+      }),
+    );
+  }
+
+  it("moves the address to the task's whole id, so the panel shows every edit once answered", async () => {
+    const s = serve();
+    resolveRefs(s);
+    const short = rent.id.slice(0, 8);
+    const view = renderApp(`/task/${short}`);
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
+    await waitFor(() => expect(panelLoaded()).toBe(true));
+    // Replaced, not pushed: Back does not come back to the short address.
+    expect(view.router.state.historyAction).toBe("REPLACE");
+
+    const user = userEvent.setup();
+    await user.click(within(panel()).getByRole("button", { name: "Title: Pay rent, change" }));
+    const input = within(panel()).getByRole("textbox", { name: "Title" });
+    await user.clear(input);
+    await user.type(input, "Pay rent now{Enter}");
+    await waitFor(() => expect(s.count(`PATCH ${rent.id}`)).toBe(1));
+    s.answerEdit(rent);
+    await waitFor(() =>
+      expect(view.queryClient.getQueryData<Task>(keys.task(rent.id))?.title).toBe("Pay rent now"),
+    );
+    // The panel shows the server's answer, and still does once every read is done.
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    expect(screen.getByRole("complementary", { name: "Pay rent now" })).toBeInTheDocument();
+    expect(
+      within(panel2("Pay rent now")).getByRole("button", { name: "Title: Pay rent now, change" }),
+    ).toBeInTheDocument();
+  });
+
+  it("on a phone, keeps Back in the app when the short address was where it started", async () => {
+    const s = serve([ok(homeOf(all))], "phone");
+    resolveRefs(s);
+    const view = renderApp(`/task/${rent.id.slice(0, 8)}`, { layout: "phone" });
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+  });
+});
+
+const panel2 = (title: string) => screen.getByRole("complementary", { name: title });
+
 describe("a delete from the panel, in the shell", () => {
   it("leaves focus on the next row, which keeps it once the lists are read again without the task", async () => {
     const s = serve([ok(homeOf(all)), ok(homeOf([plants, stamps]))]);

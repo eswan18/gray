@@ -8,8 +8,12 @@ import {
   type RefObject,
 } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router";
+
 import { isApiError, messages } from "@/api/errors";
 import { useMe } from "@/api/hooks";
+import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { useShownTask } from "@/features/task/use-task-edit";
@@ -20,18 +24,41 @@ import { Button } from "@/ui/button";
 /** What the panel says, as it closes, about a task that is not there (web design 7): the app's words for a 404. */
 export const GONE_MESSAGE = NOT_FOUND_MESSAGE;
 
+/** What a task's address carries when it replaced the address the app was opened at. */
+export type FirstEntry = { firstEntry: true };
+
 /**
  * What the panel and the phone's screen show: the task as shown (with the
  * edits not yet answered) and the signed-in user, and how to close for a
  * task that is gone. A task answered 404 (deleted elsewhere, or a stale
  * link) closes the panel once, with the message and a refetch of the
  * lists, so that the row goes too.
+ *
+ * The address carries the task's whole id (web design 6), which is the
+ * key every write to the task uses (keys.task). One opened by a short id
+ * or another reference, as the CLI prints and a person may paste, is read
+ * by it once, and the address is then replaced by the whole id's, the
+ * task's copy put under its key first: otherwise the panel would go on
+ * reading a key no edit writes, and show each edit undone once answered.
  */
 export function useOpenTask(taskId: string, onClose: () => void) {
   const host = useTaskPanelHost();
   const gate = useRefetchGate();
   const { query, shown } = useShownTask(taskId);
   const me = useMe();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const read = query.data;
+  useEffect(() => {
+    if (read === undefined || read.id === taskId) return;
+    if (qc.getQueryData(keys.task(read.id)) === undefined)
+      qc.setQueryData(keys.task(read.id), read);
+    // Where the app started stays where it started: Back from it must not
+    // leave the app (useTaskClose).
+    const state: FirstEntry | null = location.key === "default" ? { firstEntry: true } : null;
+    void navigate(`/task/${read.id}`, { replace: true, state: state ?? location.state });
+  }, [read, taskId, qc, navigate, location.key, location.state]);
   const closed = useRef(false);
   const gone = useCallback(() => {
     if (closed.current) return;

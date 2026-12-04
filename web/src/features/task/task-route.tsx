@@ -2,11 +2,16 @@ import { createContext, useCallback, useContext } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import type { FieldLayout } from "@/features/task/fields/field-row";
+import type { FirstEntry } from "@/features/task/open-task";
 import { TaskPanel } from "@/features/task/task-panel";
 import { TaskScreen } from "@/features/task/task-screen";
 
 export type TaskRouteProps = {
-  /** The task's whole id, from /task/:id (design 6: short ids can become ambiguous). */
+  /**
+   * The task's id from /task/:id: its whole id (design 6: short ids can
+   * become ambiguous), or a reference a person pasted, which the address
+   * then trades for the whole id (useOpenTask).
+   */
   taskId: string;
   /** useLayout()'s answer (Task 8). */
   layout: FieldLayout;
@@ -57,8 +62,12 @@ export function useCloseTask(): () => void {
  */
 export function useTaskClose(layout: FieldLayout): () => void {
   const navigate = useNavigate();
-  // The first entry of the app's history has the key "default".
-  const fromInside = useLocation().key !== "default";
+  // The first entry of the app's history has the key "default", or, once
+  // a short reference there was replaced by the task's whole id, says so
+  // (useOpenTask).
+  const location = useLocation();
+  const fromInside =
+    location.key !== "default" && (location.state as FirstEntry | null)?.firstEntry !== true;
   return useCallback(() => {
     if (layout === "phone" && fromInside) void navigate(-1);
     else void navigate("/");
