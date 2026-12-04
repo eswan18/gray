@@ -70,7 +70,11 @@ app's fixture (see "Web app").
   suite once under a CPU limit, since CI is slower than a laptop and
   timing-sensitive tests have failed there: every Postgres container the run
   starts held to half a CPU (`docker update --cpus 0.5` on each, as `docker
-  events` reports it starting; only your run's, if the daemon is shared: a
+  events --filter type=container --filter event=start --filter
+  image=postgres:18-alpine --format '{{.Actor.ID}}'` reports it starting;
+  Docker 29 has no `{{.ID}}` there, and with it the loop throttles nothing,
+  silently: check one container's `HostConfig.NanoCpus` is 500000000; only
+  your run's, if the daemon is shared: a
   test binary prints its `Test SessionID`, and its containers carry it as
   the label `org.testcontainers.sessionId`), and `GOMAXPROCS=1
   GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout 30m ./...`. A test
