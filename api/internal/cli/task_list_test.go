@@ -19,6 +19,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/internal/golden"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -33,20 +34,27 @@ func withID(id, title string) func(*wire.Task) {
 }
 
 // listFixture is the task list the list and show tests answer with: plain,
-// repeating, overdue at priority 1 with labels, wide characters, and a
-// title that tries to forge output and run escape sequences.
+// repeating with a note, overdue at priority 1 with labels and a note that
+// tries to forge a row, wide characters, and a title that tries to forge
+// output and run escape sequences.
 func listFixture() []wire.Task {
 	return []wire.Task{
 		fakeapi.Task(fakeapi.Due("2026-12-02")),
 		fakeapi.Task(withID("7c210000-0000-4000-8000-000000000002", "Water plants"), fakeapi.Due("2026-12-05"),
-			fakeapi.Repeating("FREQ=WEEKLY;BYDAY=SA", "schedule")),
+			fakeapi.Repeating("FREQ=WEEKLY;BYDAY=SA", "schedule"), withNote("The fern needs less.")),
 		fakeapi.Task(withID("e80b0000-0000-4000-8000-000000000003", "File taxes"), fakeapi.Due("2026-11-28"),
-			fakeapi.Labels("money", "home"), func(t *wire.Task) { t.Priority = 1 }),
+			fakeapi.Labels("money", "home"), func(t *wire.Task) { t.Priority = 1 },
+			withNote("\x1b[2J\n  beef  Transfer savings  today\n")),
 		fakeapi.Task(withID("0d4c0000-0000-4000-8000-000000000004", "牛乳を買う 👨\u200d👩\u200d👧 Cafe\u0301 au lait"),
 			fakeapi.Due("2027-04-15"), fakeapi.Labels("買い物")),
 		fakeapi.Task(withID("b4e00000-0000-4000-8000-000000000005", "evil \x1b[31mred\x1b[0m\nerror: forged \u202egnp.exe\x07"),
 			fakeapi.Labels("\x1b]0;pwned\x07")),
 	}
+}
+
+// withNote gives a fixture task the note (description) note.
+func withNote(note string) func(*wire.Task) {
+	return func(t *wire.Task) { t.Description = &note }
 }
 
 // manyTasks is n tasks, each with an id and short id of its own.
@@ -128,7 +136,9 @@ func TestList(t *testing.T) {
 		{name: "list", args: []string{"list"}, before: fixture, calls: []string{listCall("")}, me: true},
 		{name: "ls", args: []string{"ls"}, before: fixture, calls: []string{listCall("")}, me: true},
 		{name: "width 80", args: []string{"ls"}, env: terminal(80), before: fixture, calls: []string{listCall("")}, me: true},
+		{name: "width 50", args: []string{"ls"}, env: terminal(50), before: fixture, calls: []string{listCall("")}, me: true},
 		{name: "width 40", args: []string{"ls"}, env: terminal(40), before: fixture, calls: []string{listCall("")}, me: true},
+		{name: "width 30", args: []string{"ls"}, env: terminal(30), before: fixture, calls: []string{listCall("")}, me: true},
 		{name: "colour", args: []string{"ls", "--color", "always"}, env: terminal(100), before: fixture,
 			calls: []string{listCall("")}, me: true},
 		{name: "where", args: []string{"ls", "--where", "priority = 1"}, before: fixture,
@@ -310,6 +320,24 @@ func TestListSays(t *testing.T) {
 		assert.Contains(t, r.stdout, "2026-12-05")
 		assert.NotContains(t, r.stdout, "tomorrow")
 		assert.Equal(t, "notice: your account's today could not be read (Database error); dates are shown in full\n", r.stderr)
+	})
+
+	t.Run("a task with a note is marked, and the note is never shown", func(t *testing.T) {
+		for _, env := range []func(*Env){func(*Env) {}, onTerminal(80), onTerminal(50)} {
+			s := newAPIEnv(t)
+			s.replyMe()
+			s.fake.Reply(http.MethodGet, pathTasks, fakeapi.OK(listFixture()))
+			env(&s.env)
+			r := s.run("ls")
+			require.Equal(t, ExitOK, r.code, r.stderr)
+			lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")
+			require.Len(t, lines, len(listFixture()))
+			for i, tk := range listFixture() {
+				assert.Equal(t, tk.Description != nil, strings.Contains(lines[i], "  "+render.NoteMark+"  "), "%q", lines[i])
+			}
+			assert.NotContains(t, r.stdout, "fern")
+			assert.NotContains(t, r.stdout, "beef")
+		}
 	})
 
 	t.Run("--json of hostile titles is the server's value, with nothing raw a terminal acts on", func(t *testing.T) {

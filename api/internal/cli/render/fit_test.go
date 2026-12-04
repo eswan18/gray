@@ -120,10 +120,24 @@ func FuzzFitsTheWidth(f *testing.F) {
 			require.NoError(t, Tasks(&b, []wire.Task{tk}, o))
 			check("tasks", b.String())
 
+			// A list shows whether a task has a note, never what it says:
+			// the list is the one a note of "x" (or none) makes.
+			var same bytes.Buffer
+			stand := tk
+			stand.Description = nil
+			if termtext.Visible(body) {
+				stand.Description = ptr("x")
+			}
+			require.NoError(t, Tasks(&same, []wire.Task{stand}, o))
+			if b.String() != same.String() {
+				t.Fatalf("width %d: the note's text changed the list:\n%s\nnot\n%s", w, b.String(), same.String())
+			}
+
 			// Every column of gray's own as well (review M6): a priority, a
-			// due date with a time, overdue, and the repeat mark.
+			// due date with a time, overdue, the note mark and the repeat
+			// mark.
 			b.Reset()
-			full := task("a3f9", title, due("2026-11-28"), overdue, priority(1), weekly, func(t *wire.Task) {
+			full := task("a3f9", title, due("2026-11-28"), overdue, priority(1), weekly, note("x"), func(t *wire.Task) {
 				t.DueTime = &wire.TimeOfDay{}
 				*t.DueTime, _ = wire.ParseTimeOfDay("09:30")
 				t.Labels = []string{body}

@@ -19,24 +19,41 @@ const (
 	maxPipedTitleWidth = 60
 )
 
-// RepeatMark marks a repeating task in a list.
-const RepeatMark = "↻"
+// The marks of a task list, each in a column of its own. Each is one
+// column wide by every measure, MaxWidth's included: neither is of East
+// Asian ambiguous width nor an emoji, which some terminals draw two
+// columns wide. Neither is ever painted, so each looks the same with
+// colour, without it, and piped.
+const (
+	// NoteMark marks a task that has a note (its description), which gray
+	// show prints. It is the pencil of an edit's action line (MarkEdited):
+	// in both, text written on a task.
+	NoteMark = "✎"
+	// RepeatMark marks a repeating task.
+	RepeatMark = "↻"
+)
 
 // cells are one task's columns in a list, clean.
 type cells struct {
-	id, title, priority, due, mark, labels string
-	p1, overdue, today                     bool
+	id, title, note, priority, due, repeat, labels string
+	p1, overdue, today                             bool
 }
 
-// taskCells are t's columns: its short id; its title; p1 to p3 when its
-// priority is not 4; its due label, from display_due_date when set, else
-// due_date, with " HH:MM" when it has a due time, ending in "!" when it is
-// overdue and there is no colour to show it; the repeat mark; its labels.
+// taskCells are t's columns: its short id; its title; the note mark when
+// it has a note that shows something (termtext.Visible), which is when
+// gray show prints one, though what the note says never reaches a list; p1
+// to p3 when its priority is not 4; its due label, from display_due_date
+// when set, else due_date, with " HH:MM" when it has a due time, ending in
+// "!" when it is overdue and there is no colour to show it; the repeat
+// mark; its labels.
 func taskCells(t wire.Task, o Options) cells {
 	c := cells{
 		id:    termtext.CleanCut(t.ShortID, maxIDWidth),
 		title: termtext.Squeeze(termtext.Clean(t.Title)),
 		p1:    t.Priority == 1,
+	}
+	if t.Description != nil && termtext.Visible(*t.Description) {
+		c.note = NoteMark
 	}
 	if t.Priority != 4 {
 		c.priority = "p" + strconv.Itoa(t.Priority)
@@ -53,7 +70,7 @@ func taskCells(t wire.Task, o Options) cells {
 		}
 	}
 	if t.IsRecurring {
-		c.mark = RepeatMark
+		c.repeat = RepeatMark
 	}
 	c.labels = labelList(t.Labels)
 	return c
@@ -80,15 +97,18 @@ func labelList(names []string) string {
 
 // Tasks writes a task list, one task to a line, indented by two, with
 // columns separated by two spaces (design 7): the short id, the title, the
-// priority (when any task has one other than 4), the due label (when any
-// task has a due date), the repeat mark (when any task repeats) and the
-// labels (when any task has one). No tasks is "No tasks.".
+// note mark (when any task has a note), the priority (when any task has one
+// other than 4), the due label (when any task has a due date), the repeat
+// mark (when any task repeats) and the labels (when any task has one). A
+// column of a mark is one column wide, blank on the lines of tasks without
+// it, so that the marks line up. No tasks is "No tasks.".
 //
 // When o.Width is above 0 and a line would be wider, the titles are cut,
 // to no fewer than 20 columns; then the labels, down to dropping the
 // column; then the titles again, to no fewer than 10 columns. Text that is
 // cut ends in "…". If gray's own columns still do not leave the titles 10
-// columns, they are dropped, the least needed first: the repeat mark, then
+// columns, they are dropped, the least needed first: the note mark (a note
+// changes nothing a command does to the task), then the repeat mark, then
 // the priority, then the due date. The short id and the title are never
 // dropped, so a line is at least 2 + the id + 2 + 10 columns wide (18 for a
 // four-digit id). Widths are terminal columns.
@@ -101,15 +121,16 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		return err
 	}
 	rows := make([]cells, len(tasks))
-	var idW, titleW, prioW, dueW, markW, labelsW int
+	var idW, titleW, noteW, prioW, dueW, repeatW, labelsW int
 	for i, t := range tasks {
 		c := taskCells(t, o)
 		rows[i] = c
 		idW = max(idW, o.measure(c.id))
 		titleW = max(titleW, o.measure(c.title))
+		noteW = max(noteW, o.measure(c.note))
 		prioW = max(prioW, o.measure(c.priority))
 		dueW = max(dueW, o.measure(c.due))
-		markW = max(markW, o.measure(c.mark))
+		repeatW = max(repeatW, o.measure(c.repeat))
 		labelsW = max(labelsW, o.measure(c.labels))
 	}
 
@@ -117,14 +138,14 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		// gray's own columns give way, least needed first, when they leave
 		// the titles too little room even with no labels.
 		base := 2 + idW + 2 + min(titleW, minTitleWidth)
-		for _, w := range []*int{&markW, &prioW, &dueW} {
-			if base+cost(prioW)+cost(dueW)+cost(markW) <= o.Width {
+		for _, w := range []*int{&noteW, &repeatW, &prioW, &dueW} {
+			if base+cost(noteW)+cost(prioW)+cost(dueW)+cost(repeatW) <= o.Width {
 				break
 			}
 			*w = 0
 		}
 	}
-	titleW, labelsW = fitColumns(o.Width, 2+idW+2+cost(prioW)+cost(dueW)+cost(markW), titleW, labelsW)
+	titleW, labelsW = fitColumns(o.Width, 2+idW+2+cost(noteW)+cost(prioW)+cost(dueW)+cost(repeatW), titleW, labelsW)
 	padW := titleW
 	if o.Width <= 0 {
 		// Off a terminal nothing is cut, and the titles are padded to no
@@ -161,9 +182,10 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		if c.p1 {
 			prio = bold
 		}
+		add(c.note, noteW, "")
 		add(c.priority, prioW, prio)
 		add(c.due, dueW, dueColor)
-		add(c.mark, markW, "")
+		add(c.repeat, repeatW, "")
 		add(c.labels, labelsW, cyan)
 		writeRow(&b, "  ", line, widths, o)
 	}
