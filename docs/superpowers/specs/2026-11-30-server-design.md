@@ -432,7 +432,10 @@ Copied from Haruspex, minus impersonation:
   the time a refresh is needed, and an empty key would hand one user's new
   tokens to another. Only identity's `invalid_grant` clears the session,
   and it is remembered for 60 s; any other failure sets the backoff and
-  keeps the current token.
+  keeps the current token. A redirect from the token endpoint is never
+  followed, since the request carries the client secret and a code or a
+  refresh token, and is no verdict whatever its body says: a refresh backs
+  off and a sign-in fails.
 - **One budget for calls to identity's token endpoint.** Identity allows
   each caller 300 requests a minute across its token and key endpoints,
   and every call from Gray comes from one address. So code exchanges and

@@ -631,6 +631,98 @@ func TestEditAgainstTheServer(t *testing.T) {
 	assert.Equal(t, before, h.OwnTask(t, sub, oneOff.ID), "nothing changed")
 }
 
+// gray edit moves a task between one-off and repeating though it has a
+// ready date or a lead, which the other kind may not have: the one becomes
+// the other, counted from the due date, so that the task is ready on the
+// same day, and gray says so. --ready given with the change says what it
+// is instead. A due date cleared takes its time with it.
+func TestEditCarriesTheReadyOverAgainstTheServer(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "ready-over")
+	u := me(t, h)
+	str := func(s string) *string { return &s }
+	num := func(n int) *int { return &n }
+	due, ready := addDays(u.Today, 10), addDays(u.Today, 8)
+
+	// A one-off with a ready date made to repeat: the date becomes a lead.
+	task := addJSON(t, h, "Review", "--due", due, "--ready", ready)
+	r := h.Run("edit", task.ShortID, "--every", "week")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "note: the ready date "+ready+" is now a lead (ready 2 days before each due date), "+
+		"as a repeating task has no ready date\n", r.Stderr)
+	row := h.OwnTask(t, sub, task.ID)
+	assert.Equal(t, str("FREQ=WEEKLY"), row.RRule)
+	assert.Nil(t, row.ReadyDate)
+	assert.Equal(t, num(2), row.ReadyLeadDays)
+
+	// And back: the lead becomes the ready date it gave.
+	r = h.Run("edit", task.ShortID, "--every", "none")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "note: the lead (ready 2 days before each due date) is now the ready date "+ready+
+		", as a one-off task has no lead\n", r.Stderr)
+	row = h.OwnTask(t, sub, task.ID)
+	assert.Nil(t, row.RRule)
+	assert.Nil(t, row.ReadyLeadDays)
+	assert.Equal(t, str(ready), row.ReadyDate)
+
+	// --ready given with the change says what it is to be, and nothing else
+	// is said.
+	r = h.Run("edit", task.ShortID, "--every", "week", "--ready", "3d")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Empty(t, r.Stderr)
+	row = h.OwnTask(t, sub, task.ID)
+	assert.Nil(t, row.ReadyDate)
+	assert.Equal(t, num(3), row.ReadyLeadDays)
+	r = h.Run("edit", task.ShortID, "--every", "none", "--ready", "none")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Empty(t, r.Stderr)
+	row = h.OwnTask(t, sub, task.ID)
+	assert.Nil(t, row.ReadyDate)
+	assert.Nil(t, row.ReadyLeadDays)
+	r = h.Run("edit", task.ShortID, "--ready", ready)
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	r = h.Run("edit", task.ShortID, "--every", "week", "--ready", "none")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Empty(t, r.Stderr)
+	row = h.OwnTask(t, sub, task.ID)
+	assert.Nil(t, row.ReadyDate)
+	assert.Nil(t, row.ReadyLeadDays)
+
+	// A bump_next task with a lead stops repeating: both its overdue mode
+	// and its lead change, and both are said.
+	bump := addJSON(t, h, "Stand-up", "--every", "day", "--due", due, "--overdue", "bump-next", "--ready", "1d")
+	r = h.Run("edit", bump.ShortID, "--every", "none")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "note: overdue mode is now stay; only a repeating task can bump to its next occurrence\n"+
+		"note: the lead (ready 1 day before each due date) is now the ready date "+addDays(u.Today, 9)+
+		", as a one-off task has no lead\n", r.Stderr)
+	row = h.OwnTask(t, sub, bump.ID)
+	assert.Equal(t, "stay", row.OverdueMode)
+	assert.Equal(t, str(addDays(u.Today, 9)), row.ReadyDate)
+	assert.Nil(t, row.ReadyLeadDays)
+
+	// A ready date after the due date can be no lead: it is removed, and
+	// that is said.
+	late := addJSON(t, h, "Late", "--due", ready, "--ready", due)
+	r = h.Run("edit", late.ShortID, "--every", "week")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "note: the ready date "+due+" was removed: it is after the due date, and a repeating task is ready "+
+		"a number of days before each due date (give one with --ready)\n", r.Stderr)
+	row = h.OwnTask(t, sub, late.ID)
+	assert.Nil(t, row.ReadyDate)
+	assert.Nil(t, row.ReadyLeadDays)
+
+	// --due none takes the due time with it.
+	timed := addJSON(t, h, "Call", "--due", due, "--at", "09:30")
+	r = h.Run("edit", timed.ShortID, "--due", "none")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Equal(t, "note: the due time 09:30 was removed too, as a task without a due date has no due time\n", r.Stderr)
+	row = h.OwnTask(t, sub, timed.ID)
+	assert.Nil(t, row.DueDate)
+	assert.Nil(t, row.DueTime)
+}
+
 func TestEditWithProjectAgainstTheServer(t *testing.T) {
 	h := New(t)
 	sub := idptest.NewSub()

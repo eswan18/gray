@@ -105,6 +105,10 @@ func TestTheCLIsBoundsAreTheServers(t *testing.T) {
 	}
 	assert.Empty(t, dueOn(dates.LastDate.String()))
 	assert.NotEmpty(t, dueOn(dates.LastDate.Time().AddDate(0, 0, 1).Format(time.DateOnly))["due_date"])
+	// And the first, before which a lead is not turned into a ready date
+	// (gray edit --every none, ReadyOn).
+	assert.Empty(t, dueOn(dates.FirstDate.String()))
+	assert.NotEmpty(t, dueOn(dates.FirstDate.Time().AddDate(0, 0, -1).Format(time.DateOnly))["due_date"])
 }
 
 // FuzzEveryAgainstTheServer: whatever the input, a rule Every gives is one

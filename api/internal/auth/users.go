@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/eswan18/gray/api/internal/db"
 )
@@ -118,6 +119,21 @@ func (a *Auth) lookUp(ctx context.Context, sub uuid.UUID, username, timezone str
 	}
 	a.users.put(sub, id)
 	c.id = id
+}
+
+// lookupErrorAttrs are the log attributes of a failed lookup's error. A
+// Postgres error is logged by its SQLSTATE, constraint, table, schema,
+// column and routine, as the rest of the server logs one, never by its
+// message or detail, which can quote a value from the request. Any other
+// error is pgx's, the network's or the server's own, which quote nothing
+// of the request, and is logged as it is.
+func lookupErrorAttrs(err error) []any {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return []any{"sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName, "table", pgErr.TableName,
+			"schema", pgErr.SchemaName, "column", pgErr.ColumnName, "routine", pgErr.Routine}
+	}
+	return []any{"error", err}
 }
 
 // MaxUserLookups is how many lookups of Gray users, each holding a pooled

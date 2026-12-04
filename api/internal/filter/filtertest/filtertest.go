@@ -461,6 +461,22 @@ var Rejected = []Rejection{
 	{`to_char(due_date, 'YYYY')::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
 	{`labels[1]::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
 	{`'abc'::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	// Each function that yields text, and COALESCE, GREATEST and LEAST of
+	// text: each passed every test once when Parse did not know it yields
+	// text, though right(title, 20) of a title "1e131071" is a 131,072-digit
+	// number.
+	{`right(title, 20)::numeric * 2 > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`left(title, 20)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`substr(description, 2)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`substring(title, 1, 8)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`lower(title)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`upper(project)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`btrim(title)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`ltrim(title, 'x')::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`rtrim(title)::decimal > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`coalesce(title, '')::numeric * 2 > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`greatest(title, '0')::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
+	{`least('1', description)::numeric > 0`, notAllowed, `a filter can cast to numeric only a number, not text`},
 	// Arrays cast to scalars, and where scalars belong.
 	{`labels::text LIKE '%a%'`, notAllowed, `a filter cannot cast an array to "text"`},
 	{`CAST(labels AS text) = ''`, notAllowed, `a filter cannot cast an array to "text"`},
@@ -613,6 +629,17 @@ var Rejected = []Rejection{
 	// Casts.
 	{`title::regproc IS NULL`, notAllowed, `cannot cast to "regproc"`},
 	{`title::regtype IS NULL`, notAllowed, `cannot cast to "regtype"`},
+	// Every other reg* type: each looks a name up in the catalog, so a cast
+	// to one probes for a role, a schema or an operator by name.
+	{`'gray_app'::regrole IS NULL`, notAllowed, `cannot cast to "regrole"`},
+	{`'gray'::regnamespace IS NULL`, notAllowed, `cannot cast to "regnamespace"`},
+	{`'+'::regoper IS NULL`, notAllowed, `cannot cast to "regoper"`},
+	{`'+(int4,int4)'::regoperator IS NULL`, notAllowed, `cannot cast to "regoperator"`},
+	{`'now()'::regprocedure IS NULL`, notAllowed, `cannot cast to "regprocedure"`},
+	{`'english'::regconfig IS NULL`, notAllowed, `cannot cast to "regconfig"`},
+	{`'simple'::regdictionary IS NULL`, notAllowed, `cannot cast to "regdictionary"`},
+	{`'C'::regcollation IS NULL`, notAllowed, `cannot cast to "regcollation"`},
+	{`'gray_app'::regclass IS NULL`, notAllowed, `cannot cast to "regclass"`},
 	{`title::oid IS NULL`, notAllowed, `cannot cast to "oid"`},
 	{`title::name = 'x'`, notAllowed, `cannot cast to "name"`},
 	{`title::xml IS NULL`, notAllowed, `cannot cast to "xml"`},
@@ -638,6 +665,12 @@ var Rejected = []Rejection{
 	{`due_date::pg_catalog.date = CURRENT_DATE`, notAllowed, `cannot cast to a schema-qualified type in a filter ("date")`},
 	{`title::pg_catalog.regclass IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter ("regclass")`},
 	{`title::gray.users IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter ("users")`},
+	// A keyword type's own name, in a schema other than pg_catalog, where a
+	// type of that name could be another type.
+	{`priority::public.int8 = 1`, notAllowed, `cannot cast to a schema-qualified type in a filter ("int8")`},
+	{`'1'::pg_temp.int4 = 1`, notAllowed, `cannot cast to a schema-qualified type in a filter ("int4")`},
+	{`'1 day'::pg_temp.interval IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter ("interval")`},
+	{`CAST('t' AS api.bool) IS NULL`, notAllowed, `cannot cast to a schema-qualified type in a filter ("bool")`},
 	{`priority::"integer" = 1`, notAllowed, `cannot cast to "integer"`},
 	{`priority::numeric(10,2) = 1`, notAllowed, `cannot cast to "numeric" with a type modifier`},
 	{`created_at::timestamp(0) IS NULL`, notAllowed, `cannot cast to "timestamp" with a type modifier`},
@@ -842,6 +875,16 @@ var OrderingConstructs = []string{
 	`title >= ALL(ARRAY['a', 'b'])`,
 	`title > SOME('{a,b}'::text[])`,
 	`(title < 'a') < (title > 'b')`,
+	// Every function that yields text, as the left operand.
+	`right(title, 3) < 'a'`,
+	`left(description, 3) >= 'b'`,
+	`substr(title, 2) > 'c'`,
+	`substring(title, 1, 2) <= 'd'`,
+	`upper(project) < 'E'`,
+	`btrim(title) > 'f'`,
+	`ltrim(title, 'x') < 'g'`,
+	`rtrim(title) < 'h'`,
+	`to_char(due_date, 'YYYY') < '2030'`,
 }
 
 // ArrayOrdering is a filter that orders an ARRAY[...] of a type that is not

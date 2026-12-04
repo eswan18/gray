@@ -132,7 +132,8 @@ const msgLookupBusy = "Too many sign-ins at once; try again in a moment"
 // userNotFound answers a request whose caller mapUser could not map: BUSY,
 // with Retry-After, when the lookup found no turn; nothing, or TIMEOUT, as
 // WriteError decides, when the request itself ended while it waited; and
-// otherwise 500 DATABASE_ERROR, logged as msg.
+// otherwise 500 DATABASE_ERROR, logged as msg, with the error's attributes
+// (lookupErrorAttrs).
 func (a *Auth) userNotFound(w http.ResponseWriter, r *http.Request, err error, msg string, sub uuid.UUID) {
 	ctx := r.Context()
 	switch {
@@ -141,10 +142,10 @@ func (a *Auth) userNotFound(w http.ResponseWriter, r *http.Request, err error, m
 		w.Header().Set("Retry-After", "1")
 		httpx.WriteError(w, r, httpx.Busy(msgLookupBusy))
 	case ctx.Err() != nil:
-		slog.DebugContext(ctx, "auth: the request ended while its user was looked up", "error", err)
+		slog.DebugContext(ctx, "auth: the request ended while its user was looked up", lookupErrorAttrs(err)...)
 		httpx.WriteError(w, r, httpx.Database())
 	default:
-		slog.ErrorContext(ctx, msg, "error", err, "sub", sub)
+		slog.ErrorContext(ctx, msg, append(lookupErrorAttrs(err), "sub", sub)...)
 		httpx.WriteError(w, r, httpx.Database())
 	}
 }

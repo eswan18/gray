@@ -288,6 +288,17 @@ func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
 		"an unknown code":         func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "something_new") },
 		"429 with no body":        func(e *testEnv) { e.idp.FailToken(http.StatusTooManyRequests, "") },
 		"400 with no body":        func(e *testEnv) { e.idp.FailToken(http.StatusBadRequest, "") },
+		// A success that is no token response, as a proxy's error page sent
+		// with 200 is, is no verdict: it signs no one out.
+		"200 with no body": func(e *testEnv) { e.idp.FailToken(http.StatusOK, "") },
+		"200 with an HTML page": func(e *testEnv) {
+			e.idp.SetTokenResponse(http.StatusOK, "text/html", []byte("<html><body>Service unavailable</body></html>"))
+		},
+		"200 saying invalid_grant": func(e *testEnv) { e.idp.FailToken(http.StatusOK, "invalid_grant") },
+		// Nor is a redirect, which is not followed, whatever its body says.
+		"a redirect saying invalid_grant": func(e *testEnv) {
+			e.idp.SetTokenResponse(http.StatusTemporaryRedirect, "application/json", []byte(`{"error":"invalid_grant"}`))
+		},
 		"a timeout": func(e *testEnv) {
 			e.auth.refreshTimeout = 100 * time.Millisecond
 			e.idp.DelayToken(2 * time.Second)

@@ -286,9 +286,9 @@ func (r *refresher) run(key [sha256.Size]byte, f *refreshFlight, refreshToken st
 // kindRefresh spends refreshToken at identity's token endpoint, as a
 // confidential client (client_secret_post), within refreshTimeout. Its
 // error is errRefreshRejected only when identity answered invalid_grant.
-// Everything else, a timeout, a network error, a 5xx, a 429, any other
-// OAuth error, an unreadable body, a success without an access token, is no
-// verdict.
+// Everything else, a timeout, a network error, a redirect, a 5xx, a 429,
+// any other OAuth error, an unreadable body, a success without an access
+// token, is no verdict.
 func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.refreshTimeout)
 	defer cancel()
@@ -330,6 +330,19 @@ func (a *Auth) postToken(ctx context.Context, form url.Values) (int, []byte, err
 		return 0, nil, fmt.Errorf("call the token endpoint: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// The client follows no redirect (New), so the form, which holds the
+	// client secret and a code and its verifier or a refresh token, never
+	// reaches the redirect's target. Nor is the redirect's answer
+	// identity's, whatever its body says: identity answers a token request
+	// itself, and a redirect means IDP_BASE_URL, or something in front of
+	// identity, sends it elsewhere. It is a failure without a verdict, as a
+	// network error is: a refresh backs off and keeps the session, rather
+	// than ending every session on a body that says invalid_grant, and a
+	// sign-in fails.
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 {
+		return 0, nil, fmt.Errorf("the token endpoint answered %d, a redirect, which is not followed: "+
+			"IDP_BASE_URL must be identity's own address", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, tokenResponseMaxBytes+1))
 	if err != nil {
 		return 0, nil, fmt.Errorf("read the token response: %w", err)
