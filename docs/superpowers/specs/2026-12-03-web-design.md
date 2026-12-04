@@ -516,6 +516,41 @@ The owner's decisions made while it was built are marked as such.
   desktop Enter sends and Shift+Enter is a new line.
 - **Creating a project or a label from the pickers** is deferred to the
   first follow-up; until then the CLI makes them (13).
+- **Escape on the page leaves the toasts alone** (Radix Toast closed the
+  newest on any Escape): x then Escape, to clear the selection or close
+  the panel, keeps the Undo. On a toast, Escape still dismisses it.
+- **Focus stays among the rows** when the focused row leaves (completed,
+  its window closed): the next row, else the one before, else main, on
+  the home as in the search.
+- **A render error in the task** shows "Couldn't show this task" in the
+  panel's place, with Close or Back; the home stays.
+- **Accessibility, after the final review:** F8 (the notifications, where
+  Undo is) is listed in "Keyboard shortcuts"; the desktop checkbox's
+  target is 24 px (WCAG 2.5.8), its circle drawn as before; a toast's
+  title shows in at most three lines, whole to a screen reader; a comment
+  added is announced.
+
+**Accepted in version 1** (the final review; the owner may revisit):
+
+- **The first read of something during an undo window reaches the
+  server:** opening another task's panel, or a search not run before,
+  has nothing to show from the cache, so it is read, and the read runs
+  roll-forward. For an overdue `bump_next` repeating task that can make
+  the server refuse the Undo just offered (the refusal is told). Lists
+  already shown are held back as designed.
+- **In Coming up, a completed repeating task leaves its day at once**
+  when its new date is in another day, rather than showing its new date
+  for a moment as a section's row does.
+- **The panel shows at most 1,000 comments** of a task (a list's limit).
+- **Three dependency pins were younger than seven days** when adopted
+  (`lucide-react`, `eslint`, and the transitive `postcss`), against
+  `web/README.md`'s rule. They are left as they are; the next update of
+  each takes a release at least seven days old.
+- **`/apix` and `/oauth2/...` are answered with the app's page**, since
+  only `/api` and `/oauth` and the paths under them are the server's:
+  harmless, the app shows its not-found screen.
+- **The slot files** (`web/src/slots/`) and the plan's task numbers in
+  some comments remain from how the build was merged.
 
 **Search, errors and sign-in**
 
@@ -527,15 +562,38 @@ The owner's decisions made while it was built are marked as such.
   when the tab closes, so half-written text does not outlive the visit on
   a shared computer; signing out clears them, and a test fails if the
   panel's code names `localStorage` at all.
-- **The "Not allowed" page (403) has no way out:** it shows the server's
-  message and offers neither sign-in (7) nor sign-out. A way to sign out
-  from it is a follow-up.
+- **The "Not allowed" page (403) offers Sign out** (7): an account taken
+  off the allowlist can sign out and use another; it still never starts a
+  sign-in by itself.
+- **Drafts are the account's that typed them:** each is stored with its
+  user's id, and once `GET /me` answers every draft of another account,
+  or of none, is dropped. A session that ends (a 401) keeps its drafts for
+  its own return; another account signing in in the same tab never sees
+  them.
+- **A task opened by a short id** (as the CLI prints it, or pasted) is
+  read by it once, and the address is then replaced by the task's whole
+  id (6), the one key every write to the task uses; Back from it, where
+  the app started, still stays in the app.
+- **The page's title names the screen:** "Home · Gray", "Search ·
+  Gray", "<the task's title> · Gray".
 
 **How it is built and tested**
 
 - **Requests:** at most 3 in flight per tab, first in first out, a
   retry's wait holding no slot; every non-`GET` carries `Content-Type:
   application/json`, body or none.
+- **A search's refetch reads at most two pages,** from the first: each
+  page of a `WHERE` search takes the user's one filter turn, and a
+  refetch follows every change and the app regaining focus.
+- **The bundle:** the packages in a vendor chunk (496 kB, 155 kB
+  gzipped), the app's code in its own (138 kB), the search in a third
+  loaded when first needed, so a deploy that changes only the app costs
+  a returning browser the app's chunk alone.
+- **A deploy's blank page is reloaded once:** the first script,
+  `/theme.js`, also reloads the page once when one of the app's files
+  under `/assets/` fails to load, as when a rolling deploy answers the
+  new page from one pod and its script from the other, under the same
+  guard as the app's own recovery (at most once in 10 seconds).
 - **Static output:** no data: URL (`assetsInlineLimit: 0`), no source map,
   no inline script; a test of the built output holds them to the page's
   policy.
@@ -546,6 +604,19 @@ The owner's decisions made while it was built are marked as such.
   `docs/web-accessible-names.md` lists.
 - **The image** builds the app in a third stage, on Node pinned by
   digest, and copies only its output to `/app/web` (10).
+
+**Before promoting the first release to production** (the owner; also in
+`docs/deploy-runbook.md`, "The web app's first release")
+
+- Run `make web-e2e` on the merge commit.
+- In real Safari and Chrome: sign out, press Back, and confirm the
+  sign-in screen shows, not the previous user's tasks.
+- Confirm Cloudflare's Rocket Loader and email obfuscation are off for
+  the zone, and that it passes the `no-store` HTML and the
+  Content-Security-Policy through untouched.
+- Try sign-in from the app installed to an iPhone's home screen.
+- On staging, check the browser's console for policy violations, and
+  watch one rolling deploy with a tab open.
 
 **Not verified without a real phone**
 

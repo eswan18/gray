@@ -906,6 +906,39 @@ passing from all three regions within a few minutes.
 answers 200 is the checker's path or host; compare with Haruspex's entry,
 but keep the path `/api/live`.
 
+## The web app's first release
+
+The web app ships in the server's image (`/app/web`, `WEB_DIST`), so the
+release that first holds it deploys as any other. Before `bif promote
+gray` takes it to production, check what no automated test can (web
+design, section 16):
+
+1. **The suite on the merge commit.** From the root, on `main` at the
+   merge: `make web-install && make web-e2e`. It must pass.
+2. **Back after signing out.** In real Safari and real Chrome, on
+   staging: sign in, sign out from the account menu, press the browser's
+   Back. The sign-in screen must show, never the previous user's tasks.
+3. **Cloudflare leaves the page alone.** In the dashboard for
+   `graytasks.com`: Speed → Optimization, Rocket Loader off; Scrape
+   Shield, Email Address Obfuscation off. Then fetch the page through the
+   zone and compare its headers with the server's:
+   `curl -sI https://app.graytasks.com/` must show `Cache-Control:
+   no-store` and the `Content-Security-Policy` that
+   `scripts/smoke-image.sh` names as `app_policy`, unchanged. Anything the
+   zone injects would be blocked by that policy and break the page.
+4. **Sign-in from an installed app.** On an iPhone, open
+   `https://app.graytasks.com` in Safari, Share → Add to Home Screen, open
+   it from the home screen, and sign in: it leaves for identity and must
+   come back to the installed app, signed in.
+5. **Staging under a deploy.** With staging open in a browser tab, the
+   console open: check it shows no `Content-Security-Policy` violation as
+   you use the app; then merge something small and watch the rolling
+   deploy reach the tab. The tab must go on working, or reload itself once
+   and then work; never a blank page.
+
+The web design's section 16 also lists what needs a real phone to
+verify; none of it blocks the release.
+
 ## Rolling back
 
 Rollback is forward-only past a migration. The server refuses to start unless

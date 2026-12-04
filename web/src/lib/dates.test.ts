@@ -115,8 +115,7 @@ describe("formatDate", () => {
 
 describe("formatDay", () => {
   it("is a day of Coming up: weekday, day and month", () => {
-    // The plan has "Thu 4 Dec", but 2026-12-04 is a Friday (today, the 3rd,
-    // is the Thursday).
+    // 2026-12-04 is a Friday (today, the 3rd, is the Thursday).
     expect(formatDay("2026-12-04")).toBe("Fri 4 Dec");
     expect(formatDay("2026-12-10")).toBe("Thu 10 Dec");
     expect(formatDay("2027-01-01")).toBe("Fri 1 Jan");
