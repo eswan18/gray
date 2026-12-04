@@ -187,8 +187,17 @@ Errors are wrapped with context and never discarded; no panics outside
 `main`; `context.Context` comes first in anything that does I/O; logging is
 `log/slog` and never logs tokens, cookies, secrets, email addresses,
 connection strings, filter text or filter results. A Postgres error is
-logged by its SQLSTATE, constraint, table and routine, never by its message,
-which can quote a value from the request.
+logged by its SQLSTATE, constraint, table and routine, never by its message
+or detail, which can quote a value from the request. That holds for every
+log line of both commands, with no exception: the health check's failed
+ping, a refusal to start and a failed migration too (`db.LogAttrs`, and its
+copy in `api`, which may not import `db`, for the ping). A migration's
+statement can read stored rows, and golang-migrate copies Postgres's
+message and detail ("Key (name)=(...) is duplicated") into its own error,
+so a failed migration is logged by the Postgres error's identifiers and the
+line of the migration, with that text cut out. A ping and the start-up
+checks read no stored row, but a rule with no exceptions is the one that is
+kept, and the SQLSTATE names each way they fail.
 
 ### 5.2 Database access
 
@@ -430,12 +439,14 @@ Copied from Haruspex, minus impersonation:
   shared for 10 s. Both are keyed on a hash of the **refresh token**, never
   on the access token alone: the access-token cookie has usually expired by
   the time a refresh is needed, and an empty key would hand one user's new
-  tokens to another. Only identity's `invalid_grant` clears the session,
-  and it is remembered for 60 s; any other failure sets the backoff and
-  keeps the current token. A redirect from the token endpoint is never
-  followed, since the request carries the client secret and a code or a
-  refresh token, and is no verdict whatever its body says: a refresh backs
-  off and a sign-in fails.
+  tokens to another. Only identity's `invalid_grant`, with status 400 (RFC
+  6749 section 5.2, and the pair identity's integration guide ends a
+  session on), clears the session, and it is remembered for 60 s; any
+  other failure, the same code with another status among them, sets the
+  backoff and keeps the current token. A redirect from the token endpoint
+  is never followed, since the request carries the client secret and a
+  code or a refresh token, and is no verdict whatever its body says: a
+  refresh backs off and a sign-in fails.
 - **One budget for calls to identity's token endpoint.** Identity allows
   each caller 300 requests a minute across its token and key endpoints,
   and every call from Gray comes from one address. So code exchanges and
@@ -666,9 +677,14 @@ deleted (400).
 - **Listing.** `GET /tasks` takes `where` (a filter expression), or
   `filter_id` (a saved filter), plus optional `project_id`. With neither,
   the filter is the built-in default `is_ready AND completed_at IS NULL`.
-  Default order: displayed due date (nulls last), priority, creation time.
-  Before listing, the server rolls the user's `bump_next` tasks forward
-  (section 8.4).
+  Default order: displayed due date (nulls last), due time (a date's
+  untimed tasks after its timed ones), priority, creation time, id. A
+  bumped task is ordered as it is shown: on its displayed date, at its own
+  due time. `sort=due_date` orders by the same date and time, then id.
+  `order=desc` reverses every term, but undated and untimed tasks stay
+  last, as missing values do under every key. *(Added after the owner's
+  first lists, which ignored the time of day.)* Before listing, the server
+  rolls the user's `bump_next` tasks forward (section 8.4).
 - **Creating.** Required: `title`. `project_id` defaults to the user's
   personal project. `overdue_mode` and `repeat_mode` default from the user's
   new-task settings; if the default overdue mode is `bump_next` and the task
@@ -1340,7 +1356,9 @@ no `.env` loading.
 Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 
 - **`rules`:** table tests of next-occurrence for every repeat mode,
-  including month ends, leap days, `UNTIL`, and each rejected rule form.
+  including month ends, leap days, `UNTIL`, and each rejected rule form;
+  and every shape of rule accepted, through each public function, against
+  a naive reading that walks the calendar a day at a time, fuzzed too.
 - **`filter`:** table tests of accepted and rejected expressions (every
   never-allowed item in 9.2), and a fuzz test whose property is: any input
   is either rejected, or rebuilds to SQL that re-parses to an allowed tree.
@@ -1397,8 +1415,9 @@ Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 - **Generated types:** `cmd/gentypes` is tested against hand-written
   TypeScript for representative types, and CI fails when the committed
   file is stale (`make types-check`). CI also runs the suite under the
-  race detector, fuzzes the filter parser for 30 seconds, and runs the
-  parser's and the filter's tests on musl (`Go (musl)`).
+  race detector, fuzzes the filter parser and the repeat rules for 30
+  seconds each, and runs the parser's and the filter's tests on musl
+  (`Go (musl)`).
 
 ## 14. Left to the builder
 
@@ -1624,6 +1643,15 @@ why, so that the deviations can be reviewed in one place.
   match's labels; and a migration that failed on a lock was left dirty,
   which no retry could get past (the membership design,
   `2026-12-03-membership-performance-design.md`).
+- **2026-12-04, logging and refresh refusals (5.1, 6.2).** A Postgres
+  error is logged by its identifiers in the health check, a refusal to
+  start and a failed migration too, never by its message; and a refresh
+  ends the session only on `invalid_grant` with status 400. Why: a failed
+  migration's log line held Postgres's message and detail, which can quote
+  stored values, and the migration's whole SQL; and `invalid_grant` with
+  another status is not identity's answer (identity sends it with 400 only,
+  as RFC 6749 section 5.2 has it), so a proxy's or a bug's body could have
+  ended every session.
 - **2026-12-04, label names (7.3, 10).** A label's name cannot look like a
   date shortcut's body (section 7.3), in Go, in gray and, for live
   labels, in the database (section 10, item 19). Why: typed task entry is

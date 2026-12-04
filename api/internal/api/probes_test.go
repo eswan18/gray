@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -109,6 +110,31 @@ func TestHealthLogsWhyTheDatabaseDidNotAnswer(t *testing.T) {
 	assert.Contains(t, out, `"pool_max":12`)
 	assert.NotContains(t, out, password)
 	assert.NotContains(t, out, "postgres://")
+}
+
+// A ping refused with a Postgres error is logged by the error's SQLSTATE
+// and the rest of its identifiers, never by its message or detail, as
+// every Postgres error the server logs is (design 5.1). A ping reads no
+// stored row, so nothing of a user's could be quoted; the rule has no
+// exception all the same, since one rule is the one that is kept, and the
+// SQLSTATE names each way a ping fails (57P01 a shutdown, 53300 too many
+// connections, 28P01 a refused password).
+func TestHealthLogsAPostgresErrorByItsSQLSTATE(t *testing.T) {
+	logs := captureLogs(t)
+	message, detail := recognisablePassword(t), recognisablePassword(t)
+	pinger := &fakePinger{err: fmt.Errorf("db: ping: %w", &pgconn.PgError{Severity: "FATAL", Code: "57P01",
+		Message: "terminating connection " + message, Detail: detail, Routine: "ProcessInterrupts"})}
+	pool, _ := unreachable(t)
+	cfg := probeConfig()
+	h := api.Handler(ops.New(pool), auth.New(cfg, pool, nil), pinger, cfg)
+	serveWith(t, h, httptest.NewRequest(http.MethodGet, appBase+"/api/health", nil)).
+		requireError(t, http.StatusServiceUnavailable, "DATABASE_ERROR")
+	out := logs.String()
+	assert.Contains(t, out, `"msg":"api: the database did not answer the health check"`)
+	assert.Contains(t, out, `"sqlstate":"57P01"`)
+	assert.Contains(t, out, `"routine":"ProcessInterrupts"`)
+	assert.NotContains(t, out, message, "the Postgres message was logged")
+	assert.NotContains(t, out, detail, "the Postgres detail was logged")
 }
 
 // While the server is draining, GET /api/health answers 503 at once,

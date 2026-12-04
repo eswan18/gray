@@ -624,6 +624,12 @@ func TestFilterSequence(t *testing.T) {
 	assert.Equal(t, `SET LOCAL jit = off`, filterJITSQL)
 	assert.Equal(t, `SET LOCAL enable_seqscan = off`, filterSeqScanSQL)
 	assert.Equal(t, `SET LOCAL ROLE gray_filter`, filterRoleSQL)
+	// The query around the filter: Postgres stops at one more match than
+	// may match, so a filter that matches too many costs no more than
+	// reading that many, and the count read back tells the limit from more.
+	assert.Equal(t, "SELECT id FROM api.tasks WHERE (", filterSelectSQL)
+	assert.Equal(t, "\n) LIMIT 50001", filterEndSQL)
+	assert.Equal(t, 50_000, MaxFilterMatches)
 
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "filterquery.go", nil, 0)

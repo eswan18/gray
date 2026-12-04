@@ -283,3 +283,26 @@ func TestTaskIDsMatchingRunsAsTheFilterRole(t *testing.T) {
 	_, err = run()
 	require.NoError(t, err)
 }
+
+// A request that has already ended runs no filter: TaskIDsMatching answers
+// with the request's error before it sends a statement, and leaves the
+// transaction as it was. The filter's statements run on a context of their
+// own, cut from the request's so that a cancel cannot stop its savepoint's
+// rollback, so without the check an ended request would run its whole
+// filter, for nobody, and get its matches back.
+func TestTaskIDsMatchingRunsNothingForAnEndedRequest(t *testing.T) {
+	t.Parallel()
+	_, pool, a, _, _ := filterDB(t)
+	ctx := context.Background()
+	err := pool.WithUser(ctx, a, func(tx pgx.Tx) error {
+		before := readState(t, ctx, tx)
+		ended, cancel := context.WithCancel(ctx)
+		cancel()
+		ids, err := store.TaskIDsMatching(ended, tx, mustParse(t, "true"), "UTC")
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Nil(t, ids)
+		assert.Equal(t, before, readState(t, ctx, tx))
+		return nil
+	})
+	require.NoError(t, err)
+}

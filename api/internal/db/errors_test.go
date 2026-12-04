@@ -260,3 +260,47 @@ func TestAsViolationOnTheRealSchema(t *testing.T) {
 		assert.Equal(t, db.Other, v.Kind)
 	})
 }
+
+// LogAttrs logs a Postgres error by its identifiers and the error's text
+// with the Postgres error's cut out, never its message or detail; a
+// wrapper that copied the message into its own text gets no text at all;
+// any other error is logged as it is.
+func TestLogAttrsNeverHoldPostgresText(t *testing.T) {
+	const message, detail = "duplicate key value violates something-private", "Key (name)=(private-value) exists."
+	pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: message, Detail: detail,
+		ConstraintName: "labels_project_id_name_live_key", TableName: "labels", SchemaName: "gray",
+		ColumnName: "name", Routine: "_bt_check_unique"}
+	attrs := func(err error) map[string]any {
+		got := db.LogAttrs(err)
+		require.Zero(t, len(got)%2)
+		m := map[string]any{}
+		for i := 0; i < len(got); i += 2 {
+			m[got[i].(string)] = got[i+1]
+		}
+		return m
+	}
+
+	got := attrs(fmt.Errorf("store: create a label: %w", pgErr))
+	assert.Equal(t, map[string]any{"sqlstate": "23505", "constraint": "labels_project_id_name_live_key",
+		"table": "labels", "schema": "gray", "column": "name", "routine": "_bt_check_unique",
+		"error": "store: create a label: (Postgres error 23505)"}, got)
+
+	copied := fmt.Errorf("wrapped: %w", &copier{text: "it said " + message, err: pgErr})
+	got = attrs(copied)
+	assert.Equal(t, "23505", got["sqlstate"])
+	assert.NotContains(t, fmt.Sprint(got), message)
+	assert.NotContains(t, fmt.Sprint(got), "private")
+
+	plain := errors.New("dial tcp 127.0.0.1:1: connect: connection refused")
+	assert.Equal(t, map[string]any{"error": plain}, attrs(plain))
+}
+
+// copier is a wrapper that copies its cause's message into its own text,
+// as golang-migrate's database.Error does, and still unwraps to it.
+type copier struct {
+	text string
+	err  error
+}
+
+func (c *copier) Error() string { return c.text }
+func (c *copier) Unwrap() error { return c.err }

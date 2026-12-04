@@ -283,12 +283,15 @@ func (r *refresher) run(key [sha256.Size]byte, f *refreshFlight, refreshToken st
 	}
 }
 
-// kindRefresh spends refreshToken at identity's token endpoint, as a
+// callRefresh spends refreshToken at identity's token endpoint, as a
 // confidential client (client_secret_post), within refreshTimeout. Its
-// error is errRefreshRejected only when identity answered invalid_grant.
-// Everything else, a timeout, a network error, a redirect, a 5xx, a 429,
-// any other OAuth error, an unreadable body, a success without an access
-// token, is no verdict.
+// error is errRefreshRejected only when identity answered invalid_grant
+// with 400, the status RFC 6749 (section 5.2) gives every such error and
+// the only one identity sends it with; its integration guide ends a
+// session on that pair alone. Everything else, a timeout, a network error,
+// a redirect, a 5xx, a 429, any other OAuth error, invalid_grant with any
+// other status, which is not identity's answer, an unreadable body, a
+// success without an access token, is no verdict.
 func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, a.refreshTimeout)
 	defer cancel()
@@ -302,7 +305,7 @@ func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenRespo
 		return tokenResponse{}, fmt.Errorf("auth: refresh: %w", err)
 	}
 	if status < 200 || status > 299 {
-		if code, ok := oauthErrorCode(body); ok && code == refusalCode {
+		if code, ok := oauthErrorCode(body); ok && code == refusalCode && status == http.StatusBadRequest {
 			return tokenResponse{}, fmt.Errorf("%w: %s", errRefreshRejected, refusalCode)
 		}
 		return tokenResponse{}, fmt.Errorf("auth: refresh: identity answered %d%s", status, oauthErrorSuffix(body))

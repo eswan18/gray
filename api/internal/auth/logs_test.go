@@ -47,9 +47,8 @@ func (b *syncBuffer) reset() {
 func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 	var buf syncBuffer
-	prev := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
 	return &buf
 }
 
