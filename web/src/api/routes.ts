@@ -2,6 +2,7 @@ import { send } from "@/api/client";
 import type {
   Comment,
   FilterValidation,
+  Home,
   Label,
   MoveResult,
   Project,
@@ -56,9 +57,6 @@ function occurrence(t: Task): { occurrence_date?: string } {
 /**
  * One function per route the app uses, typed with the generated types.
  * Each is async, so that a refusal before sending is a rejection too.
- *
- * GET /api/internal/home is not here yet: its types (webwire's Home) come
- * with the server's Task 2, and useHome (hooks.ts) with them.
  */
 export const api = {
   me: async (signal?: AbortSignal) =>
@@ -67,6 +65,12 @@ export const api = {
     send<User>({ method: "PATCH", path: `${v1}/me`, body: patch, kind: "repeatable" }),
   logout: async () =>
     send<void>({ method: "POST", path: `${v1}/logout`, kind: "once", empty: true }),
+  /**
+   * The home screen's sections (web design 5). The web app's own route, not
+   * the public API: outside /api/v1, unstable, and called by nothing else.
+   */
+  home: async (signal?: AbortSignal) =>
+    send<Home>({ method: "GET", path: "/api/internal/home", kind: "read", signal }),
   projects: async (signal?: AbortSignal) =>
     send<Project[]>({
       method: "GET",

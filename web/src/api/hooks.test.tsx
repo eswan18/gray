@@ -2,10 +2,10 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 
-import { useComments, useLabels, useMe, useProjects, useTask } from "@/api/hooks";
+import { useComments, useHome, useLabels, useMe, useProjects, useTask } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { createApiClients } from "@/api/query-client";
-import { project, task, user } from "@/test/fixtures";
+import { home, homeSection, project, task, user } from "@/test/fixtures";
 import { answers, ok } from "@/test/http";
 
 function wrapper() {
@@ -20,7 +20,9 @@ it("reads each value through its route, under its key", async () => {
   const me = user();
   const projects = [project()];
   const t = task();
+  const h = home([homeSection({ key: "today", tasks: [t] })]);
   answers("get", "/api/v1/me", ok(me));
+  answers("get", "/api/internal/home", ok(h));
   answers("get", "/api/v1/projects", ok(projects));
   answers("get", "/api/v1/projects/:id/labels", ok([]));
   answers("get", "/api/v1/tasks/:id", ok(t));
@@ -30,6 +32,7 @@ it("reads each value through its route, under its key", async () => {
   const { result } = renderHook(
     () => ({
       me: useMe(),
+      home: useHome(),
       projects: useProjects(),
       labels: useLabels("p1"),
       task: useTask(t.id),
@@ -39,6 +42,7 @@ it("reads each value through its route, under its key", async () => {
   );
   await waitFor(() => expect(Object.values(result.current).every((q) => q.isSuccess)).toBe(true));
   expect(result.current.me.data).toEqual(me);
+  expect(queryClient.getQueryData(keys.home)).toEqual(h);
   expect(queryClient.getQueryData(keys.projects)).toEqual(projects);
   expect(queryClient.getQueryData(keys.labels("p1"))).toEqual([]);
   expect(queryClient.getQueryData(keys.task(t.id))).toEqual(t);

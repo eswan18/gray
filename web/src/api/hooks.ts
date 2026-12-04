@@ -5,10 +5,14 @@ import { api } from "@/api/routes";
 
 // Each a useQuery over its key and route function, passing the query's
 // signal, so that a query TanStack cancels is aborted, queued or in flight.
-// useHome comes with GET /api/internal/home's types (the server's Task 2).
 
 export function useMe() {
   return useQuery({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal) });
+}
+
+/** The home screen, under keys.home: one of the task lists (keys.ts). */
+export function useHome() {
+  return useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.home(signal) });
 }
 
 export function useProjects() {

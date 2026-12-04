@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/webwire"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -26,7 +27,7 @@ const committed = "../../../web/src/api/types.gen.ts"
 
 func renderType(t *testing.T, v any) string {
 	t.Helper()
-	g, err := newGenerator(wire.Types(), wire.NonNullable())
+	g, err := newGenerator(allTypes(), wire.NonNullable())
 	require.NoError(t, err)
 	text, err := g.render(reflect.TypeOf(v))
 	require.NoError(t, err)
@@ -132,13 +133,50 @@ func TestGoldenTypes(t *testing.T) {
   q?: string | null;
 }
 `, renderType(t, wire.TaskListParams{}))
+
+	// The web app's own types (internal/webwire) are written beside wire's,
+	// each marked as not the public API.
+	assert.Equal(t, `/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface HomeDay {
+  date: DateString;
+  count: number;
+}
+`, renderType(t, webwire.HomeDay{}))
+	assert.Equal(t, `/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface HomeSection {
+  key: string;
+  name: string;
+  sql: string;
+  count: number;
+  limit: number;
+  tasks: Task[];
+  hide_when_empty: boolean;
+  group_by_day: boolean;
+  days: HomeDay[];
+}
+`, renderType(t, webwire.HomeSection{}))
+}
+
+// The file holds wire's types and webwire's, and only webwire's are marked
+// as the web app's own.
+func TestOnlyWebwiresTypesAreMarkedInternal(t *testing.T) {
+	require.Len(t, allTypes(), len(wire.Types())+len(webwire.Types()))
+	for _, v := range wire.Types() {
+		assert.NotContains(t, renderType(t, v), internalDoc, "%T is the public API's", v)
+	}
+	for _, v := range webwire.Types() {
+		assert.True(t, strings.HasPrefix(renderType(t, v), internalDoc), "%T is the web app's own", v)
+	}
+	src, err := os.ReadFile(committed)
+	require.NoError(t, err)
+	assert.Equal(t, len(webwire.Types()), strings.Count(string(src), internalDoc), "the committed file's marks")
 }
 
 // The committed file is exactly what the generator writes now, so that the
 // web app's types are never stale.
 func TestCommittedFileIsCurrent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"-check", committed}, wire.Types(), wire.NonNullable(), &stdout, &stderr)
+	code := run([]string{"-check", committed}, allTypes(), wire.NonNullable(), &stdout, &stderr)
 	assert.Equalf(t, 0, code, "%s is stale; run make types from the repository root:\n%s", committed, stderr.String())
 }
 
@@ -186,7 +224,7 @@ func TestUsage(t *testing.T) {
 		{"-unknown"},
 	} {
 		var stdout, stderr bytes.Buffer
-		assert.Equalf(t, 2, run(args, wire.Types(), wire.NonNullable(), &stdout, &stderr), "%q", args)
+		assert.Equalf(t, 2, run(args, allTypes(), wire.NonNullable(), &stdout, &stderr), "%q", args)
 	}
 }
 
@@ -295,9 +333,11 @@ func TestNonNullableMatchesTheOperations(t *testing.T) {
 
 // Each interface has exactly the members encoding/json writes for the Go
 // type: a required member always, an optional one only sometimes. This
-// holds the generator to the encoder, MarshalJSON methods included.
+// holds the generator to the encoder, MarshalJSON methods included. A type
+// with a wire.Date member is encoded with a date in it, since the zero Date
+// cannot be encoded.
 func TestMembersMatchTheEncoder(t *testing.T) {
-	g, err := newGenerator(wire.Types(), wire.NonNullable())
+	g, err := newGenerator(allTypes(), wire.NonNullable())
 	require.NoError(t, err)
 	var members func(rt reflect.Type) (required, all map[string]bool)
 	members = func(rt reflect.Type) (map[string]bool, map[string]bool) {
@@ -322,13 +362,20 @@ func TestMembersMatchTheEncoder(t *testing.T) {
 		return required, all
 	}
 
+	day, err := wire.NewDate(2026, 12, 3)
+	require.NoError(t, err)
 	checked := 0
-	for _, v := range wire.Types() {
+	for _, v := range allTypes() {
 		rt := reflect.TypeOf(v)
-		data, err := json.Marshal(v)
+		value := reflect.New(rt).Elem()
+		for i := range rt.NumField() {
+			if rt.Field(i).Type == reflect.TypeFor[wire.Date]() {
+				value.Field(i).Set(reflect.ValueOf(day))
+			}
+		}
+		data, err := json.Marshal(value.Interface())
 		if err != nil {
-			// The zero value of a type holding a Date cannot be encoded.
-			t.Logf("%s: not encodable at its zero value: %v", rt.Name(), err)
+			t.Logf("%s: not encodable: %v", rt.Name(), err)
 			continue
 		}
 		var m map[string]json.RawMessage
@@ -342,7 +389,7 @@ func TestMembersMatchTheEncoder(t *testing.T) {
 		}
 		checked++
 	}
-	assert.GreaterOrEqual(t, checked, len(wire.Types())-2)
+	assert.Equal(t, len(allTypes()), checked, "every type is checked")
 }
 
 // What the generator cannot map faithfully is an error, never a guess.
@@ -388,9 +435,9 @@ func TestGeneratorRefusesWhatItCannotMap(t *testing.T) {
 // given does not matter.
 func TestOutputIsDeterministic(t *testing.T) {
 	codes := []string{"A", "B"}
-	a, err := generate(wire.Types(), wire.NonNullable(), codes)
+	a, err := generate(allTypes(), wire.NonNullable(), codes)
 	require.NoError(t, err)
-	reversed := slices.Clone(wire.Types())
+	reversed := slices.Clone(allTypes())
 	slices.Reverse(reversed)
 	b, err := generate(reversed, wire.NonNullable(), codes)
 	require.NoError(t, err)

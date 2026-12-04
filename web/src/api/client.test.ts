@@ -71,6 +71,7 @@ describe("what every request carries", () => {
     ["me", () => api.me(), "GET", true],
     ["updateMe", () => api.updateMe({ timezone: "UTC" }), "PATCH", false],
     ["logout", () => api.logout(), "POST", true],
+    ["home", () => api.home(), "GET", true],
     ["projects", () => api.projects(), "GET", true],
     ["labels", () => api.labels("p1"), "GET", true],
     ["task", () => api.task(TASK_ID), "GET", true],

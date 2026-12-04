@@ -657,7 +657,9 @@ otherwise.
 
 `web/src/api/types.gen.ts` holds the TypeScript types of every request and
 response, and the union of the error codes, generated from the Go types in
-`api/wire` and the constants in `api/internal/httpx`. Never edit it by hand.
+`api/wire`, those in `api/internal/webwire` (the web app's own routes, under
+`/api/internal`, each marked in the file as not the public API) and the
+constants in `api/internal/httpx`. Never edit it by hand.
 After changing a wire type or an error code, run, from the repository root:
 
 ```sh
@@ -665,9 +667,9 @@ make types          # writes web/src/api/types.gen.ts
 make types-check    # fails, showing what differs, when it is stale; CI runs it
 ```
 
-A new struct in `api/wire` must be added to `wire.Types()`, and a patch
-member the server refuses as null to `wire.NonNullable()`; tests fail until
-it is.
+A new struct in `api/wire` must be added to `wire.Types()`, one in
+`api/internal/webwire` to `webwire.Types()`, and a patch member the server
+refuses as null to `wire.NonNullable()`; tests fail until it is.
 
 ## Continuous integration
 

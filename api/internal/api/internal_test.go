@@ -311,7 +311,7 @@ func TestTheRouteTableLimitsEveryUserRoute(t *testing.T) {
 		}
 		assert.NotEqual(t, http.StatusTooManyRequests, rec.Code, "%s %s takes a slot", route.Method, route.Path)
 	}
-	assert.Equal(t, 32, users, "every User route was tried")
+	assert.Equal(t, 33, users, "every User route was tried")
 	close(leave)
 	assert.Equal(t, http.StatusNoContent, <-held)
 	assert.Zero(t, limiter.InUse())

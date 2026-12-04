@@ -103,7 +103,8 @@ func Routes() []Route {
 }
 
 // routeTable is the API of design section 7.2, with GET /api/v1/config
-// (public, for the CLI) and the sign-in routes of section 6.2.
+// (public, for the CLI), the sign-in routes of section 6.2, and the web
+// app's own GET /api/internal/home (web design 8.2).
 var routeTable = []Route{
 	{Method: "GET", Path: "/api/health", Access: Public, Op: "readiness: ping the database", handle: (*server).health, quiet: true},
 	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live, quiet: true},
@@ -115,6 +116,9 @@ var routeTable = []Route{
 
 	{Method: "GET", Path: "/api/v1/me", Access: User, Scope: ScopeRead, Op: "Me", handle: (*server).getMe},
 	{Method: "PATCH", Path: "/api/v1/me", Access: User, Scope: ScopeWrite, Op: "UpdateMe", handle: (*server).updateMe},
+	// The web app's own route, not the public API (web design 8.2): only
+	// the web app calls it, and it changes whenever the web app needs.
+	{Method: "GET", Path: "/api/internal/home", Access: User, Scope: ScopeRead, Op: "Home", handle: (*server).home},
 
 	{Method: "GET", Path: "/api/v1/projects", Access: User, Scope: ScopeRead, Op: "ListProjects", handle: (*server).listProjects},
 	{Method: "POST", Path: "/api/v1/projects", Access: User, Scope: ScopeWrite, Op: "CreateProject", handle: (*server).createProject},
@@ -185,8 +189,8 @@ func Draining(draining func() bool) Option {
 // and around them all, from the outside in, the body cap (which must see
 // the server's own ResponseWriter), the security headers, panic recovery,
 // the request id and the request log. Every /api and /oauth response says
-// Cache-Control: no-store, and every /api/v1 request has a deadline of
-// apiTimeout, public ones included. A request no route has is the web app's
+// Cache-Control: no-store, and every /api/v1 and /api/internal request has
+// a deadline of apiTimeout, public ones included. A request no route has is the web app's
 // (webapp.go) when WEB_DIST holds a built app, and NOT_FOUND otherwise.
 //
 // a must be the process's one *auth.Auth: it holds sign-in's caches and

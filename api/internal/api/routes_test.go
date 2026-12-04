@@ -37,6 +37,7 @@ var wantRoutes = []row{
 	{"POST", "/api/v1/logout", api.SignOut, "", "auth: Logout"},
 	{"GET", "/api/v1/me", api.User, "gray:read", "Me"},
 	{"PATCH", "/api/v1/me", api.User, "gray:write", "UpdateMe"},
+	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
 	{"GET", "/api/v1/projects", api.User, "gray:read", "ListProjects"},
 	{"POST", "/api/v1/projects", api.User, "gray:write", "CreateProject"},
 	{"GET", "/api/v1/projects/{id}", api.User, "gray:read", "GetProject"},
@@ -100,7 +101,7 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 				want = api.ScopeRead
 			}
 			assert.Equal(t, want, r.Scope, "%s %s", r.Method, r.Path)
-			assert.True(t, strings.HasPrefix(r.Path, "/api/v1/"), r.Path)
+			assert.True(t, strings.HasPrefix(r.Path, "/api/v1/") || strings.HasPrefix(r.Path, "/api/internal/"), r.Path)
 		case api.SignIn:
 			assert.True(t, strings.HasPrefix(r.Path, "/oauth/"), r.Path)
 		case api.SignOut:
@@ -108,6 +109,15 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 		}
 	}
 	assert.Equal(t, publicRoutes, public)
+
+	// The web app's own routes, under /api/internal, only read: its writes
+	// go through the public API (web design 8.2).
+	for _, r := range api.Routes() {
+		if strings.HasPrefix(r.Path, "/api/internal/") {
+			assert.Equal(t, http.MethodGet, r.Method, r.Path)
+			assert.Equal(t, api.User, r.Access, r.Path)
+		}
+	}
 
 	// Routes returns a copy.
 	routes := api.Routes()

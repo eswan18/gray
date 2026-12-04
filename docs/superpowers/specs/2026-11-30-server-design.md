@@ -578,6 +578,7 @@ session has both scopes.
 | POST | `/api/v1/logout` | sign-out | | expire `token` and `refresh_token` | 204 |
 | GET | `/api/v1/me` | user | gray:read | `Me` | 200 `User` |
 | PATCH | `/api/v1/me` | user | gray:write | `UpdateMe` (`UserPatch`) | 200 `User` |
+| GET | `/api/internal/home` | user | gray:read | `Home`; **internal and unstable**: the web app's own (below) | 200 `Home` (`internal/webwire`) |
 | GET | `/api/v1/projects` | user | gray:read | `ListProjects` | 200 `Project[]` |
 | POST | `/api/v1/projects` | user | gray:write | `CreateProject` (`ProjectCreate`) | 200 `Project` |
 | GET | `/api/v1/projects/{id}` | user | gray:read | `GetProject` | 200 `Project` |
@@ -609,7 +610,12 @@ session has both scopes.
 | PATCH | `/api/v1/filters/{id}` | user | gray:write | `UpdateFilter` (`FilterPatch`) | 200 `SavedFilter` |
 | DELETE | `/api/v1/filters/{id}` | user | gray:write | `DeleteFilter` (soft) | 204 |
 
-The types are `wire`'s. `{id}` is a UUID in its 36-character form;
+The types are `wire`'s, but for `GET /api/internal/home`'s, which are
+`internal/webwire`'s. That route is the web app's own home screen (web
+design, sections 5 and 8.2), not part of the public API: it is unstable and
+may change whenever the web app does, and the CLI and every other client
+must not call it. It takes no query string. `{id}` is a UUID in its
+36-character form;
 anything else is 404. `{ref}` is a **task reference**: a full UUID, or a
 prefix of one of 4 to 32 hexadecimal digits, case and hyphens ignored, such
 as the task's `short_id` (CLI design, section 5). It is resolved among

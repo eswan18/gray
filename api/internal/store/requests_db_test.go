@@ -333,11 +333,12 @@ func markerPlaces(root map[string]any, marker string) (fences, below, anywhere i
 	return fences, below, anywhere
 }
 
-// rollForwardRead is the name of roll-forward's request, and titleSearch
-// the title search's.
+// rollForwardRead is the name of roll-forward's request, titleSearch the
+// title search's and theHome the home screen's.
 const (
 	rollForwardRead = "roll-forward's read"
 	titleSearch     = "a title search"
+	theHome         = "the home screen"
 )
 
 // shapeRequest is one of the server's statements on gray.tasks, as a
@@ -364,8 +365,8 @@ func taskIDs(list []wire.Task, err error) ([]uuid.UUID, error) {
 }
 
 // shapeRequests are the list (a page of 200 and of 1), a get, a resolve,
-// roll-forward's read, a title search, and the filters of design 7.2(a),
-// each carrying fenceMarker.
+// roll-forward's read, a title search, the home screen, and the filters of
+// design 7.2(a), each carrying fenceMarker.
 func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 	t.Helper()
 	ctx := context.Background()
@@ -440,6 +441,24 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			explain: explain(taskIDsWithTitleSQL, likeContains("A1"), MaxFilterMatches+1),
 			want:    s.liveWhere(func(c callerTask) bool { return c.n >= 10 && c.n <= 19 }),
 		},
+		{
+			// Every open task of the shape is in a section: the overdue ones
+			// (due yesterday, and the two recurring ones two days ago, not
+			// rolled here) in Overdue, those due in five days in Coming up,
+			// and the undated ones, all ready, in Ready; none is more than
+			// 50 to a section.
+			name: theHome,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				rows, _, err := HomeTasks(ctx, tx, 50)
+				var ids []uuid.UUID
+				for _, r := range rows {
+					ids = append(ids, r.Task.ID)
+				}
+				return ids, err
+			},
+			explain: explain(homeSQL, 50),
+			want:    s.liveWhere(func(c callerTask) bool { return !c.completed }),
+		},
 	}
 	everyColumn := `id IS NOT NULL AND title IS NOT NULL AND description IS NOT NULL AND project IS NOT NULL
 		AND labels IS NOT NULL AND priority IS NOT NULL AND (due_date IS NULL OR due_date IS NOT NULL)
@@ -495,14 +514,16 @@ var requestShapes = []requestShape{
 		// scanned (W3, design 6.1): Postgres estimates the policy's = ANY
 		// as ten elements of one in ndistinct each, which in a table of
 		// three projects is the whole table. Roll-forward's read, the title
-		// search and every filter scan it. The list, a get and a resolve do
-		// not, for this caller, with the setting or without: the list does
-		// for a one-project caller, TestListReadsOnlyTheCallersTasks's
-		// shape, and a get and a resolve only in a small table (below).
+		// search, the home screen and every filter scan it. The list, a get
+		// and a resolve do not, for this caller, with the setting or without:
+		// the list does for a one-project caller, the shape of
+		// TestListReadsOnlyTheCallersTasks (and of
+		// TestHomeReadsOnlyTheCallersTasks, where the home does too), and a
+		// get and a resolve only in a small table (below).
 		name: "few projects",
 		spec: shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 14_000, otherLabels: 5_000, otherLinks: 5_000},
 		tempted: func(r shapeRequest) []string {
-			if r.filter || r.name == rollForwardRead || r.name == titleSearch {
+			if r.filter || r.name == rollForwardRead || r.name == titleSearch || r.name == theHome {
 				return []string{"gray.tasks"}
 			}
 			return nil
@@ -643,8 +664,8 @@ func fenceHoldsUnderAScan(t *testing.T, s *shape) {
 
 // gray.member_project_ids() runs once a statement, as an InitPlan, and no
 // condition evaluated row by row calls it: for a list of 1,000, a filter,
-// a get and a resolve (7.2(c)). Every node that shows a call is the root
-// of an InitPlan run at most once.
+// a get, a resolve (7.2(c)) and the home screen. Every node that shows a
+// call is the root of an InitPlan run at most once.
 func policyFunctionRunsOnce(t *testing.T, s *shape) {
 	ctx := context.Background()
 	target := s.tasks[10].id
@@ -656,6 +677,7 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 			"a get":     explainPlan(t, ctx, tx, getTaskSQL, target),
 			"a resolve": explainPlan(t, ctx, tx, resolveTaskSQL, lo, hi),
 			"a filter":  planRoot(t, explainFilter(t, ctx, tx, "ANALYZE, VERBOSE, FORMAT JSON", parseFilter(t, "true"))),
+			"the home":  explainPlan(t, ctx, tx, homeSQL, 50),
 		}
 		for name, root := range plans {
 			calls, ran := 0, 0
@@ -682,8 +704,9 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 // statement, reads the caller's memberships through
 // project_members_user_id_idx by user_id, beside the shape's other user, and
 // so reads no other user's index entries (readsMembershipsByUser): for a
-// get, a list and a filter, as Postgres reports the body's plan when it runs
-// (testdb.ExplainNested), which EXPLAIN shows as an InitPlan's one node.
+// get, a list, a filter and the home screen, as Postgres reports the
+// body's plan when it runs (testdb.ExplainNested), which EXPLAIN shows as
+// an InitPlan's one node.
 func membershipsReadByUser(t *testing.T, s *shape) {
 	ctx := context.Background()
 	s.tdb.ExplainNested(t)
@@ -694,6 +717,7 @@ func membershipsReadByUser(t *testing.T, s *shape) {
 	for name, run := range map[string]func(tx pgx.Tx) error{
 		"a get":    func(tx pgx.Tx) error { _, err := GetTask(ctx, tx, s.tasks[10].id); return err },
 		"the list": func(tx pgx.Tx) error { _, err := ListTasks(ctx, tx, s.live, nil, Page{Limit: 200}); return err },
+		"the home": func(tx pgx.Tx) error { _, _, err := HomeTasks(ctx, tx, 50); return err },
 		"a filter": func(tx pgx.Tx) error {
 			_, err := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 			return err

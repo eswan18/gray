@@ -1,4 +1,4 @@
-import type { Project, Task, User } from "@/api/types.gen";
+import type { Home, HomeDay, HomeSection, Project, Task, User } from "@/api/types.gen";
 
 /**
  * Builders of complete server values, so a test states only what it is
@@ -75,6 +75,82 @@ export function task(overrides: Partial<Task> = {}): Task {
     created_by: USER_ID,
     created_at: CREATED,
     updated_at: CREATED,
+    ...overrides,
+  };
+}
+
+/**
+ * The home's sections as the server sends them (store.HomeSections), with
+ * nothing in them.
+ */
+const HOME_SECTIONS: readonly HomeSection[] = [
+  {
+    key: "overdue",
+    name: "Overdue",
+    sql: "is_overdue AND completed_at IS NULL",
+    hide_when_empty: true,
+    group_by_day: false,
+  },
+  {
+    key: "today",
+    name: "Today",
+    sql: "due_date = CURRENT_DATE AND NOT is_overdue AND completed_at IS NULL",
+    hide_when_empty: false,
+    group_by_day: false,
+  },
+  {
+    key: "ready",
+    name: "Ready",
+    sql: "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
+    hide_when_empty: false,
+    group_by_day: false,
+  },
+  {
+    key: "coming_up",
+    name: "Coming up",
+    sql: "due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL",
+    hide_when_empty: false,
+    group_by_day: true,
+  },
+].map((s) => ({ ...s, count: 0, limit: 50, tasks: [], days: [] }));
+
+/** Tasks counted by their shown due date, in order of date. */
+function daysOf(tasks: readonly Task[]): HomeDay[] {
+  const days: HomeDay[] = [];
+  for (const t of tasks) {
+    if (t.display_due_date === null) continue;
+    const day = days.find((d) => d.date === t.display_due_date);
+    if (day) day.count += 1;
+    else days.push({ date: t.display_due_date, count: 1 });
+  }
+  return days.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/**
+ * One section of the home, the server's section of that key with
+ * overrides: count defaults to how many tasks it is given, and Coming up's
+ * days to its tasks counted by date.
+ */
+export function homeSection(overrides: Partial<HomeSection> & { key: string }): HomeSection {
+  const base = HOME_SECTIONS.find((s) => s.key === overrides.key);
+  if (!base) throw new Error(`fixtures: no home section ${overrides.key}`);
+  const tasks = overrides.tasks ?? [];
+  return {
+    ...base,
+    count: tasks.length,
+    days: base.group_by_day ? daysOf(tasks) : [],
+    ...overrides,
+    tasks,
+  };
+}
+
+/** The home: the server's four sections, in order, each replaced by the one given with its key. */
+export function home(sections: HomeSection[] = [], overrides: Partial<Home> = {}): Home {
+  return {
+    today: "2026-12-03",
+    sections: HOME_SECTIONS.map(
+      (s) => sections.find((given) => given.key === s.key) ?? homeSection({ key: s.key }),
+    ),
     ...overrides,
   };
 }

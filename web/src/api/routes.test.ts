@@ -78,6 +78,13 @@ const rows: Row[] = [
     kind: "read",
   },
   {
+    name: "home",
+    call: () => api.home(),
+    method: "GET",
+    path: "/api/internal/home",
+    kind: "read",
+  },
+  {
     name: "labels",
     call: () => api.labels("p1"),
     method: "GET",

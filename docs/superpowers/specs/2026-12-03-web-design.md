@@ -261,9 +261,21 @@ Small, and built first, in the server's own style and tests.
    SQL text to show, its count and its tasks. A test runs each displayed
    clause through the real filter path and asserts it selects exactly the
    tasks the endpoint put in that section: two users, across a day boundary
-   and a time-zone change, with timed, bumped and expired tasks. New wire
-   types go in `wire.Types()`; the route in the route table and the server
-   design.
+   and a time-zone change, with timed, bumped and expired tasks. Its types
+   go in `internal/webwire` (`webwire.Types()`), apart from `wire`; the
+   route in the route table and the server design.
+
+   *Measured when built* (`api/internal/ops/measure_home_test.go`, the
+   membership design's dominant caller, one CPU, medians of 15): at 5,000
+   tasks, `Home` through ops 13 to 16 ms and its statement alone 12 to 14
+   ms; at 60,000 (23,000 of them open), 87 to 109 ms and 80 to 101 ms,
+   where the default list of 200 took 103 to 177 ms (the lower figures
+   with statistics). Turning sequential scans back on changed the
+   statement's time by under 5%, either way. At 60,000, with statistics,
+   the statement spends about 13 ms placing the open tasks, 20 ms sorting
+   them into their sections, and 50 ms building the page's short ids,
+   about half of it the window's filter by the page's 200 ids, which the
+   list's statement shares.
 3. **Title search.** `GET /api/v1/tasks` accepts `q` (1 to 100 characters
    after trimming): a case-insensitive substring match on the title over
    `gray.tasks_computed`, built by the server with a bound parameter and

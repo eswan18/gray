@@ -80,7 +80,7 @@ func TestServerPathsNeverFallThrough(t *testing.T) {
 	}
 	require.Len(t, serverPaths, len(unknownPaths)-2)
 	paths := slices.Concat(serverPaths, malformedIDPaths(), []string{
-		"/api/internal/nope", "/api/internal/home", "/API/v1/me", "/Api/v1/tasks", "/Oauth/nope", "/OAUTH/LOGIN",
+		"/api/internal/nope", "/api/internal/home/x", "/API/internal/home", "/api/internal/home.js", "/API/v1/me", "/Api/v1/tasks", "/Oauth/nope", "/OAUTH/LOGIN",
 		"/OAuth", "/API", "/api/x.js", "/api/app-abc123.js", "/oauth/x.png", "/api/v1/tasks/x/y.js",
 		"/API/assets/app-abc123.js", "/api/v1/../../assets/app-abc123.js", "/oauth/../theme.js",
 		"/api/%2e%2e/theme.js", "/api%2F..%2Ftheme.js", "/api/v1/tasks/%2e%2e/%2e%2e/%2e%2e/",

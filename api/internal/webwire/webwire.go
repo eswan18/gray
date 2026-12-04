@@ -1,0 +1,87 @@
+// Package webwire holds the web app's own wire types: the answers of the
+// routes under /api/internal, which only the web app calls (web design
+// 8.2). They are not the public API: they change whenever the web app
+// needs them to, and no other client may rely on them. The command-line
+// client never imports this package: its import graph may hold wire and
+// internal/cli/... only (TestCLIDependencyGraph). cmd/gentypes writes these
+// types into the web app's types file beside wire's, each marked as the web
+// app's own. Like wire, it imports only the standard library and
+// github.com/google/uuid, and wire itself.
+package webwire
+
+import (
+	"encoding/json"
+
+	"github.com/eswan18/gray/api/wire"
+)
+
+// Home is GET /api/internal/home: the home screen's sections, in the order
+// the screen shows them (web design 5).
+type Home struct {
+	// Today is the caller's date, in their time zone, by the database's
+	// clock: the CURRENT_DATE of every section's SQL.
+	Today    wire.Date     `json:"today"`
+	Sections []HomeSection `json:"sections"`
+}
+
+// HomeSection is one section of the home screen.
+type HomeSection struct {
+	// Key names the section for the app: overdue, today, ready or
+	// coming_up.
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	// SQL is the section's whole rule, exclusions included, as a filter
+	// over api.tasks: a task list whose where is SQL selects exactly the
+	// section's tasks (owner's decision, web design 15.1).
+	SQL string `json:"sql"`
+	// Count is how many tasks the section holds; Tasks are the first Limit
+	// of them, by due date (undated last), then time (untimed last), then
+	// priority, then title.
+	Count int         `json:"count"`
+	Limit int         `json:"limit"`
+	Tasks []wire.Task `json:"tasks"`
+	// HideWhenEmpty: the screen leaves the section out when Count is 0.
+	HideWhenEmpty bool `json:"hide_when_empty"`
+	// GroupByDay: the screen groups the section's tasks by their due date,
+	// and Days counts each day's tasks in the whole section, not only in
+	// Tasks, in order of date. Days is empty for a section not grouped by
+	// day.
+	GroupByDay bool      `json:"group_by_day"`
+	Days       []HomeDay `json:"days"`
+}
+
+// HomeDay is a day of a section grouped by day, and how many of the
+// section's tasks fall on it.
+type HomeDay struct {
+	Date  wire.Date `json:"date"`
+	Count int       `json:"count"`
+}
+
+// Types returns one zero value of every struct type of this package, in
+// order of name, as wire.Types does: what cmd/gentypes writes beside wire's.
+// A test fails when an exported struct of this package is missing.
+func Types() []any { return []any{Home{}, HomeDay{}, HomeSection{}} }
+
+// MarshalJSON encodes h with a nil Sections as [], since no array of a
+// response is ever null.
+func (h Home) MarshalJSON() ([]byte, error) {
+	type plain Home
+	p := plain(h)
+	if p.Sections == nil {
+		p.Sections = []HomeSection{}
+	}
+	return json.Marshal(p)
+}
+
+// MarshalJSON encodes s with a nil Tasks or Days as [].
+func (s HomeSection) MarshalJSON() ([]byte, error) {
+	type plain HomeSection
+	p := plain(s)
+	if p.Tasks == nil {
+		p.Tasks = []wire.Task{}
+	}
+	if p.Days == nil {
+		p.Days = []HomeDay{}
+	}
+	return json.Marshal(p)
+}

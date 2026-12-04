@@ -67,8 +67,8 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   several each). Keep a new shape's tables small (see "Tests"). These test
   Postgres's plans and the rows it reads, not Go's concurrency, so their
   files (`internal/store`'s `statements_db_test.go`,
-  `requests_db_test.go`, `weights_db_test.go` and `list_plans_db_test.go`)
-  are built `//go:build !race`, and run in the plain run only. A new test
+  `requests_db_test.go`, `weights_db_test.go`, `list_plans_db_test.go` and
+  `home_plans_db_test.go`) are built `//go:build !race`, and run in the plain run only. A new test
   of that kind goes in one of them or in a file with the same line; what
   they share with the package's other tests lives in a file without it
   (`plans_db_test.go`), and both builds must compile: `go vet ./...` and
@@ -334,14 +334,15 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   | Package | May import from this module |
   |---|---|
   | `wire` | nothing: the standard library and `github.com/google/uuid` only, since the CLI imports it |
+  | `webwire` | `wire` only, besides what `wire` may import |
   | `config`, `db`, `httpx`, `rules`, `filter/pgparse` | nothing |
   | `filter` | `filter/pgparse` |
   | `store` | `filter`, `wire` |
-  | `ops` | `db`, `filter`, `rules`, `store`, `wire` |
+  | `ops` | `db`, `filter`, `rules`, `store`, `webwire`, `wire` |
   | `auth` | `config`, `db`, `httpx` |
-  | `api` | `auth`, `config`, `httpx`, `ops`, `wire` |
+  | `api` | `auth`, `config`, `httpx`, `ops`, `webwire`, `wire` |
   | `cmd/gray-server` | what it wires; the only importer of `api` |
-  | `cmd/gentypes` | `wire` |
+  | `cmd/gentypes` | `webwire`, `wire` |
 
 - The error envelope is `{"error":{"code","message","fields"?}}`, and its
   codes are the `Code` constants of `internal/httpx`: `VALIDATION_ERROR`
@@ -364,10 +365,18 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   set rather than sending `null`. The server reads an absent member and a
   `null` one alike, except in a patch, where `null` clears. No response
   type is tagged `omitzero` or `omitempty`.
-- Every struct in `wire` is listed in `wire.Types()`, and every patch member
-  the server refuses as null in `wire.NonNullable()`; tests fail otherwise.
-  `web/src/api/types.gen.ts` is generated from them by `make types`, and
-  CI fails when it is stale. Never edit it by hand.
+- Every struct in `wire` is listed in `wire.Types()`, every struct in
+  `internal/webwire` in `webwire.Types()`, and every patch member the
+  server refuses as null in `wire.NonNullable()`; tests fail otherwise.
+  `web/src/api/types.gen.ts` is generated from them by `make types`, each
+  of `webwire`'s marked as the web app's own, and CI fails when it is
+  stale. Never edit it by hand.
+- Routes under `/api/internal` are the web app's own (web design 8.2): not
+  the public API, free to change with the web app, and never called by the
+  CLI or any other client. Their types live in `internal/webwire`, apart
+  from `wire`, which the CLI imports and whose import graph may not hold
+  `webwire` (`TestCLIDependencyGraph`). Each is a `GET` `User` route
+  (`TestTheRouteTableIsExactly`); the app's writes go through `/api/v1`.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at
   most 20,000; project, label and filter names 1 to 100 after trimming; at

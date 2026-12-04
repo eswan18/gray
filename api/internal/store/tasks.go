@@ -139,6 +139,29 @@ const taskListOrder = `
     CASE WHEN NOT $4::boolean THEN t.id END ASC,
     CASE WHEN $4::boolean THEN t.id END DESC`
 
+// pageShortIDs is a WITH item, sid: the short id of each task whose id is
+// in the WITH item page, by one window over the caller's tasks (see
+// listTasksSQL's comment). A statement that uses it has myProjects and a
+// page with a column id.
+const pageShortIDs = `sid AS MATERIALIZED (
+    SELECT n.id, left(n.hex, greatest(4,
+               (strpos((('x' || n.hex)::bit(128) # ('x' || n.prev)::bit(128))::text, '1') - 1) / 4 + 1,
+               (strpos((('x' || n.hex)::bit(128) # ('x' || n.next)::bit(128))::text, '1') - 1) / 4 + 1
+           )) AS short_id
+    FROM (
+        SELECT w.id, replace(w.id::text, '-', '') AS hex,
+               replace(w.prev::text, '-', '') AS prev, replace(w.next::text, '-', '') AS next
+        FROM (
+            SELECT x.id, lag(x.id) OVER o AS prev, lead(x.id) OVER o AS next
+            FROM my_projects m CROSS JOIN LATERAL (
+                SELECT x.id FROM gray.tasks x WHERE x.project_id = m.project_id OFFSET 0
+            ) x
+            WINDOW o AS (ORDER BY x.id)
+        ) w
+        WHERE w.id = ANY (ARRAY(SELECT id FROM page))
+    ) n
+)`
+
 // listPage is a WITH item, page: the ids and sort keys of the tasks among
 // $1 that are in project $2, or in any project when $2 is NULL, in
 // taskListOrder, paged by $5 and $6. It names no label column of
@@ -186,24 +209,7 @@ WHERE t.id = $1`
 	// statement.
 	listTasksSQL = `WITH ` + myProjects + `,
 ` + listPage + `,
-sid AS MATERIALIZED (
-    SELECT n.id, left(n.hex, greatest(4,
-               (strpos((('x' || n.hex)::bit(128) # ('x' || n.prev)::bit(128))::text, '1') - 1) / 4 + 1,
-               (strpos((('x' || n.hex)::bit(128) # ('x' || n.next)::bit(128))::text, '1') - 1) / 4 + 1
-           )) AS short_id
-    FROM (
-        SELECT w.id, replace(w.id::text, '-', '') AS hex,
-               replace(w.prev::text, '-', '') AS prev, replace(w.next::text, '-', '') AS next
-        FROM (
-            SELECT x.id, lag(x.id) OVER o AS prev, lead(x.id) OVER o AS next
-            FROM my_projects m CROSS JOIN LATERAL (
-                SELECT x.id FROM gray.tasks x WHERE x.project_id = m.project_id OFFSET 0
-            ) x
-            WINDOW o AS (ORDER BY x.id)
-        ) w
-        WHERE w.id = ANY (ARRAY(SELECT id FROM page))
-    ) n
-)
+` + pageShortIDs + `
 SELECT ` + taskColumns + `
 FROM page p CROSS JOIN LATERAL (
     SELECT c.* FROM gray.tasks_computed c WHERE c.id = p.id LIMIT 1
