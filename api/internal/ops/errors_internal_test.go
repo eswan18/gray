@@ -225,6 +225,9 @@ func TestEachMappedConstraintNamesItsOwnField(t *testing.T) {
 		"tasks_ready_date_one_off_only":        "ready_date",
 		"tasks_ready_lead_days_repeating_only": "ready_lead_days",
 		"tasks_due_time_needs_due_date":        "due_time",
+		// On live labels only, so it names deleted_at too; the name is what
+		// the caller must change.
+		"labels_name_not_a_date_shortcut": "name",
 	}
 	triggerFields := map[string]string{
 		"task_labels_label_in_project": "label_ids",
