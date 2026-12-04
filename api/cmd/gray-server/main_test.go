@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -329,8 +330,7 @@ func TestRunServeStopsAtOnceOnASecondSignal(t *testing.T) {
 	for k, v := range vars {
 		t.Setenv(k, v)
 	}
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
+	keepLoggers(t)
 
 	code := make(chan int, 1)
 	go func() { code <- run([]string{"serve"}, os.Getenv, io.Discard) }()
@@ -362,4 +362,25 @@ func TestRunServeStopsAtOnceOnASecondSignal(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("serve did not stop on the second signal")
 	}
+}
+
+// keepLoggers puts back, when the test ends, slog's default logger and the
+// log package's output, flags and prefix as they are now. Putting back
+// slog's default alone is not enough: slog.SetDefault, given a logger with
+// a handler of its own, also sends the log package's output to that
+// handler, and setting the original default back does not undo it, since
+// that default writes through the log package. Every later log line in the
+// test binary, slog's included, would then go to this test's handler,
+// where nobody reads it, and a later test's failure would lose its log:
+// TestTwentyConcurrentRefreshesMakeOneCall (internal/auth) once failed
+// under load with no line saying why.
+func keepLoggers(t testing.TB) {
+	t.Helper()
+	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
 }

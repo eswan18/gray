@@ -592,9 +592,8 @@ func TestOAuthErrorClassification(t *testing.T) {
 // happens.
 func TestNothingSecretIsLogged(t *testing.T) {
 	var buf bytes.Buffer
-	prev := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	e := newEnv(t, withAllowed(idptest.NewSub()))
 	var secrets []string

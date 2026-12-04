@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,8 +109,23 @@ func newEnvWithPool(t *testing.T, pool *db.Pool, opts ...envOption) *testEnv {
 	cfg := baseConfig(idp, opts)
 	a := New(cfg, pool, nil)
 	a.nowFn = clock.Now
+	// No test built on testEnv is about the user lookup's time limits
+	// unless it sets them itself (lookup_test.go), so none races them.
+	a.lookupWait, a.lookupTimeout = generousLookupTime, generousLookupTime
 	return &testEnv{t: t, idp: idp, pool: pool, cfg: cfg, auth: a, clock: clock}
 }
+
+// generousLookupTime is the user lookup's wait for a turn, and its whole
+// time, in a test built on testEnv, in place of lookupWait's 2 s and
+// lookupTimeout's 5 s. Many tests sign a new user in, which looks the user
+// up, in a database the test has just made: under load that first lookup,
+// gray.ensure_user and the username's update, took longer than 5 s, the
+// lookup's context cancelled its statement (57014), and the request was
+// answered 500 with no caller, as TestTwentyConcurrentRefreshesMakeOneCall
+// once failed. Those tests are about refreshes, time zones and sign-in,
+// not the lookup's limits, which keep their own tests
+// (TestALookupWithNoTurnIsBusy, TestTheLookupLimitsAreTheProductions).
+const generousLookupTime = time.Minute
 
 // result is what one request through the middleware produced.
 type result struct {
@@ -219,4 +236,25 @@ func assertNoSecrets(t *testing.T, s string, secrets ...string) {
 			t.Errorf("%q leaks a secret", s)
 		}
 	}
+}
+
+// keepLoggers puts back, when the test ends, slog's default logger and the
+// log package's output, flags and prefix as they are now. Putting back
+// slog's default alone is not enough: slog.SetDefault, given a logger with
+// a handler of its own, also sends the log package's output to that
+// handler, and setting the original default back does not undo it, since
+// that default writes through the log package. Every later log line in the
+// test binary, slog's included, would then go to this test's handler,
+// where nobody reads it, and a later test's failure would lose its log:
+// TestTwentyConcurrentRefreshesMakeOneCall (internal/auth) once failed
+// under load with no line saying why.
+func keepLoggers(t testing.TB) {
+	t.Helper()
+	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
 }

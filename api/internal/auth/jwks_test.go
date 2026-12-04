@@ -66,9 +66,8 @@ func TestStaleKeysAreNeverUsed(t *testing.T) {
 // memory, not one each, and the failure is logged once per fetch.
 func TestAnOutageCausesOneFetchPerWindow(t *testing.T) {
 	var buf bytes.Buffer
-	prev := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	assert.Equal(t, 5*time.Second, jwksFailureMemory)
 	e := newEnvNoDB(t)

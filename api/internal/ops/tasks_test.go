@@ -19,9 +19,12 @@ import (
 func strp(s string) *string { return &s }
 func intp(i int) *int       { return &i }
 
-// today is user's today, as the database gives it.
+// today is user's today, as the database gives it. Every test that asserts
+// dates reads today here first, so here it is kept away from midnight
+// (ops.AwayFromMidnight): the server reads its own today at every action.
 func (e *env) today(user uuid.UUID) wire.Date {
 	e.t.Helper()
+	ops.AwayFromMidnight(e.t, e.tdb, user)
 	me, err := e.ops.Me(e.ctx, user)
 	require.NoError(e.t, err)
 	return me.Today

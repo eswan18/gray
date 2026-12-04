@@ -134,9 +134,8 @@ func TestARedirectedRefreshKeepsTheSession(t *testing.T) {
 func debugLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 	var buf syncBuffer
-	prev := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
 	return &buf
 }
 

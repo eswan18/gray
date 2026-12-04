@@ -179,8 +179,7 @@ func TestStartingLineNamesTheBuild(t *testing.T) {
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close()) // nothing listens there now
 	vars, _ := serveEnv(t, fmt.Sprintf("postgres://gray_app@%s/gray?sslmode=disable&connect_timeout=2", addr))
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
+	keepLoggers(t)
 
 	var out bytes.Buffer
 	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
@@ -377,8 +376,7 @@ func serveEnv(t *testing.T, databaseURL string) (map[string]string, string) {
 // exit code.
 func startServe(t *testing.T, vars map[string]string, opts serveOptions) (string, *syncBuffer, func() int) {
 	t.Helper()
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
+	keepLoggers(t)
 	var logs syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan net.Addr, 1)
