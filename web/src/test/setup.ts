@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, expect, vi } from "vitest";
 
 import { installMediaStub, resetMedia } from "@/test/media";
 import { server } from "@/test/server";
+import { resetToasts } from "@/ui/toast-store";
 
 // How long findBy… and waitFor wait: 5 s, not Testing Library's 1 s, so a
 // busy machine does not fail a correct test. A findBy returns as soon as its
@@ -61,5 +62,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+// The toasts are a module store (ui/toast-store.ts) that every test in a
+// file shares: none outlives its test.
+afterEach(() => resetToasts());
 
 afterAll(() => server.close());

@@ -10,6 +10,12 @@ import "./index.css";
 import { App } from "./app";
 import { ThemeProvider } from "./theme/theme";
 
+import { recoverFromStaleBundles } from "./lib/stale-bundle";
+
+// A tab left open across a deploy reloads itself, once, when a chunk it
+// needs is gone (web design 7).
+recoverFromStaleBundles(window);
+
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root");
 
