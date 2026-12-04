@@ -86,6 +86,30 @@ it("follows the system as it changes while the choice is system", () => {
   expect(themeColor()).toBe(palette.light.bg);
 });
 
+it("keeps both of index.html's theme colours, for a light and a dark system, at the theme's", async () => {
+  // index.html starts each at its system theme's background, before this
+  // runs; once a theme is chosen, the frame is that theme's whatever the
+  // system's.
+  const dark = document.createElement("meta");
+  dark.name = "theme-color";
+  dark.media = "(prefers-color-scheme: dark)";
+  dark.content = palette.dark.bg;
+  document.head.append(dark);
+  const contents = () =>
+    [...document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map(
+      (m) => m.content,
+    );
+  const user = userEvent.setup();
+  render(
+    <ThemeProvider>
+      <Probe />
+    </ThemeProvider>,
+  );
+  expect(contents()).toEqual([palette.light.bg, palette.light.bg]);
+  await user.click(screen.getByRole("button", { name: "dark" }));
+  expect(contents()).toEqual([palette.dark.bg, palette.dark.bg]);
+});
+
 it("stores a choice and applies it, and then ignores the system", async () => {
   const user = userEvent.setup();
   render(

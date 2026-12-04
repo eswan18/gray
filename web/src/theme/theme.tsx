@@ -68,8 +68,11 @@ function applyTheme(theme: ThemeName) {
   const root = document.documentElement;
   root.setAttribute("data-theme", theme);
   root.style.colorScheme = theme;
-  const meta = document.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (meta) meta.content = palette[theme].bg;
+  // index.html has one for a light system and one for a dark; the browser
+  // uses whichever matches, so both take the chosen theme's.
+  for (const meta of document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    meta.content = palette[theme].bg;
+  }
 }
 
 type ThemeContextValue = {

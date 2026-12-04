@@ -94,9 +94,36 @@ describe("the theme's first paint", () => {
     }
   });
 
-  it("starts the browser's theme colour at the light background", () => {
-    const meta = doc.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    expect(meta?.content.toUpperCase()).toBe(palette.light.bg);
+  it("starts the browser's theme colour at the system theme's background, light first", () => {
+    const metas = [...doc.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+    expect(metas.map((m) => [m.getAttribute("media"), m.content.toUpperCase()])).toEqual([
+      ["(prefers-color-scheme: light)", palette.light.bg],
+      ["(prefers-color-scheme: dark)", palette.dark.bg],
+    ]);
+  });
+});
+
+describe("installing to a home screen", () => {
+  it("has the manifest index.html links, and every icon it names, as a PNG", () => {
+    const href = doc.head.querySelector('link[rel="manifest"]')?.getAttribute("href");
+    expect(href).toBe("/manifest.webmanifest");
+    expect(files).toContain("manifest.webmanifest");
+    const manifest = JSON.parse(readFileSync(path.join(dist, "manifest.webmanifest"), "utf8")) as {
+      start_url: string;
+      icons: { src: string; type: string }[];
+    };
+    expect(manifest.start_url).toBe("/");
+    expect(manifest.icons.length).toBeGreaterThan(0);
+    for (const icon of manifest.icons) {
+      expect(isOwnOrigin(icon.src), icon.src).toBe(true);
+      expect(files, icon.src).toContain(resolveInDist(icon.src, "manifest.webmanifest"));
+      expect(icon.type, icon.src).toBe("image/png");
+      expect(path.extname(icon.src), icon.src).toBe(".png");
+    }
+    // The tab's icons and the Apple touch icon are links of index.html, so
+    // "links only files the build wrote" below holds them to the build.
+    expect(doc.head.querySelector('link[rel="apple-touch-icon"]')).not.toBeNull();
+    expect(doc.head.querySelectorAll('link[rel="icon"]').length).toBeGreaterThan(0);
   });
 });
 
