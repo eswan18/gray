@@ -1,7 +1,7 @@
 import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-import { cachedTask, markCompleting, replaceTask } from "@/api/cache";
+import { cachedTask, markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
 import { isApiError } from "@/api/errors";
 import { actOnOccurrence } from "@/api/history";
 import { keys } from "@/api/keys";
@@ -10,6 +10,7 @@ import { api } from "@/api/routes";
 import type { Task } from "@/api/types.gen";
 import { completionsOf } from "@/features/complete/completions";
 import { ADVANCED_MS, createUndo, UNDO_WINDOW_MS, type Undo } from "@/features/complete/undo";
+import { hasChangesWaiting, sendInTurn, shownNow } from "@/features/task/use-task-edit";
 import { describeFailure, messageOf, type FailureToast } from "@/lib/report";
 import { subscribeToPause, toast, toastsPaused } from "@/ui/toast-store";
 
@@ -46,7 +47,10 @@ const kept = (q: Query) => q.state.data !== undefined;
  *      (markCompleting), after any read of the lists already under way is
  *      stopped, so that its older answer cannot undo it.
  *   2. A toast says so, with Undo, and the completion is sent
- *      (actOnOccurrence: the client's history check after a retry).
+ *      (actOnOccurrence: the client's history check after a retry), in
+ *      the task's turn: after any change of it from the panel made
+ *      before the press is answered, naming the occurrence of the
+ *      server's copy as that answer left it (sendInTurn).
  *   3. Refused, or with no answer: the row is put back and the toast says
  *      why; there is no window. Answered: the server's task is shown (a
  *      repeating task's new date, highlighted for ADVANCED_MS), and the
@@ -70,6 +74,9 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
   // caller may hold the task as it was a moment before the answer).
   if (task.completed_at !== null || store.isCompleting(task.id)) return;
   if ((cachedTask(qc, task.id)?.completed_at ?? null) !== null) return;
+  // A change of the task from the panel still on its way, made before
+  // this press: the completion waits for it (sendInTurn, below).
+  const waited = hasChangesWaiting(qc, task.id);
   store.start(task.id);
   const release = gate.hold();
   const undo = createUndo();
@@ -119,10 +126,21 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
 
     let done: Task;
     try {
-      done = await actOnOccurrence(task, "completed");
+      // In the task's turn: after the panel's changes made before the
+      // press are answered. The occurrence named is then the server's
+      // copy's, as their last answer left it, not the one the screen
+      // showed with them on top (a due date edit on its way would name a
+      // date the server does not hold yet, and be refused).
+      done = await sendInTurn(qc, task.id, "task-complete", () =>
+        actOnOccurrence(waited ? serverCopy(qc, task) : task, "completed"),
+      );
     } catch (err) {
       undo.failed();
       restore();
+      // After a wait, the rows show the server's copy with the changes
+      // still waiting on top, not the task as it was when pressed, whose
+      // changes have been answered since.
+      if (waited) putTaskInLists(qc, shownNow(qc, task));
       tell(describeFailure(err, "completed"), FAILED_MS, true);
       return;
     } finally {
@@ -149,6 +167,17 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
     gate.taskChanged(task.id);
     release();
   }
+}
+
+/**
+ * The task as the server last answered with it: its own key, which the
+ * answer to each of the panel's changes writes (use-task-edit.ts); task
+ * when that is not kept. Read only after a wait for those changes: without
+ * one, task (the row's or the panel's copy, with no change on top) is as
+ * new, and a key no screen has shown for a while may be older.
+ */
+function serverCopy(qc: QueryClient, task: Task): Task {
+  return qc.getQueryData<Task>(keys.task(task.id)) ?? task;
 }
 
 /** The words for a refused reopen: the server's, which leave the task completed; or that nobody knows. */

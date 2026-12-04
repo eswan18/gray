@@ -2,7 +2,9 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { OCCURRENCE_GUARD } from "@/api/history";
 import { keys } from "@/api/keys";
+import type { RefetchGate } from "@/api/refetch-gate";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
@@ -51,6 +53,9 @@ function serve(homes: Reply[] = [ok(homeOf(all))], layout: Layout = "desktop") {
   const count = new Map<string, number>();
   const seen = (key: string) => count.set(key, (count.get(key) ?? 0) + 1);
   const completions = new Map<string, ReturnType<typeof deferred<void>>>();
+  const patches = new Map<string, ReturnType<typeof deferred<void>>>();
+  /** The occurrence each completion named, in the order sent. */
+  const occurrences: (string | null)[] = [];
   let homeAt = 0;
   answers("get", "/api/v1/me", ok(makeUser({ today: TODAY })));
   server.use(
@@ -67,13 +72,32 @@ function serve(homes: Reply[] = [ok(homeOf(all))], layout: Layout = "desktop") {
     http.get("/api/v1/tasks/:id/events", () => HttpResponse.json([])),
     http.get("/api/v1/projects", () => HttpResponse.json([FINANCE, WORK])),
     http.get("/api/v1/projects/:id/labels", () => HttpResponse.json([])),
-    http.post("/api/v1/tasks/:id/complete", async ({ params }) => {
+    http.post("/api/v1/tasks/:id/complete", async ({ params, request }) => {
       const id = String(params.id);
       seen(`POST complete ${id}`);
+      const body = (await request.json()) as { occurrence_date?: string };
+      occurrences.push(body.occurrence_date ?? null);
       const wait = deferred<void>();
       completions.set(id, wait);
       await wait.promise;
+      // The server's occurrence guard (ops.CompleteTask): the date named
+      // must be the one it holds.
+      if ((body.occurrence_date ?? null) !== tasks.get(id)!.due_date) {
+        return gray(400, "VALIDATION_ERROR", OCCURRENCE_GUARD)();
+      }
       const t = done(tasks.get(id)!);
+      tasks.set(id, t);
+      return HttpResponse.json(t);
+    }),
+    http.patch("/api/v1/tasks/:id", async ({ params, request }) => {
+      const id = String(params.id);
+      seen(`PATCH ${id}`);
+      const patch = (await request.json()) as Partial<Task>;
+      const wait = deferred<void>();
+      patches.set(id, wait);
+      await wait.promise;
+      const t: Task = { ...tasks.get(id)!, ...patch, updated_at: ANSWERED_AT };
+      if (patch.due_date !== undefined) t.display_due_date = patch.due_date;
       tasks.set(id, t);
       return HttpResponse.json(t);
     }),
@@ -103,7 +127,25 @@ function serve(homes: Reply[] = [ok(homeOf(all))], layout: Layout = "desktop") {
     homes: () => count.get("GET home") ?? 0,
     /** Answers the completion of t, sent and held. */
     answer: (t: Task) => completions.get(t.id)!.resolve(),
+    /** Answers the edit of t, sent and held. */
+    answerEdit: (t: Task) => patches.get(t.id)!.resolve(),
+    occurrences,
   };
+}
+
+/** gate.hold, counted: every hold taken, and every release called. */
+function countHolds(gate: RefetchGate) {
+  const counts = { holds: 0, releases: 0 };
+  const hold = gate.hold.bind(gate);
+  vi.spyOn(gate, "hold").mockImplementation(() => {
+    counts.holds += 1;
+    const release = hold();
+    return () => {
+      counts.releases += 1;
+      release();
+    };
+  });
+  return counts;
 }
 
 const main = () => screen.getByRole("main");
@@ -206,6 +248,108 @@ describe("the panel's checkbox, in the shell", () => {
     expect(s.homes()).toBe(2);
     expect(view.gate.held).toBe(false);
     expect(s.count(`POST reopen ${plants.id}`)).toBe(0);
+  });
+});
+
+describe("a completion while the panel's edit of the task is on its way", () => {
+  const TOMORROW = "2026-12-04";
+
+  /**
+   * Pay rent's panel open, its due date changed to tomorrow and saved: the
+   * edit is sent and held, so the server still holds today. Then the fake
+   * clock, and the gate's holds counted.
+   */
+  async function editing(homes?: Reply[]) {
+    const s = serve(homes);
+    const view = renderApp(`/task/${rent.id}`);
+    await waitFor(() => expect(panelLoaded()).toBe(true));
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    const user = userEvent.setup();
+    await user.click(within(panel()).getByRole("button", { name: /^Due: .*, change$/ }));
+    fireEvent.change(within(panel()).getByLabelText("Due date"), { target: { value: TOMORROW } });
+    await user.click(within(panel()).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(s.count(`PATCH ${rent.id}`)).toBe(1));
+    const counts = countHolds(view.gate);
+    vi.useFakeTimers();
+    return { s, view, counts };
+  }
+
+  /** Waits its turn, then names the occurrence the server answered with, and completes; one hold, released once. */
+  async function completesInTurn(where: () => HTMLElement) {
+    const { s, view, counts } = await editing();
+
+    fireEvent.click(boxIn(where(), "Pay rent"));
+    await step(0);
+    // At once, as always: both boxes checked, the toast, the lists held.
+    expect(boxIn(panel(), "Pay rent")).toBeChecked();
+    expect(boxIn(main(), "Pay rent")).toBeChecked();
+    expect(toastText()).toEqual([expect.stringContaining("Completed “Pay rent”")]);
+    expect(view.gate.held).toBe(true);
+    // But the completion waits for the edit's answer.
+    await step(1_000);
+    expect(s.count(`POST complete ${rent.id}`)).toBe(0);
+
+    s.answerEdit(rent);
+    await settle(() => s.count(`POST complete ${rent.id}`) === 1);
+    // The edit answered with the task open: still shown completed.
+    expect(boxIn(panel(), "Pay rent")).toBeChecked();
+    expect(boxIn(main(), "Pay rent")).toBeChecked();
+    // The occurrence named is the one the server now holds.
+    expect(s.occurrences).toEqual([TOMORROW]);
+
+    s.answer(rent);
+    await settle(
+      () => view.queryClient.getQueryData<Task>(keys.task(rent.id))?.completed_at === ANSWERED_AT,
+    );
+    expect(toastText()).toEqual([expect.stringContaining("Completed “Pay rent”")]);
+    expect(undoFor("Pay rent")).toBeInTheDocument();
+    expect(s.tasks.get(rent.id)?.completed_at).toBe(ANSWERED_AT);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+    expect(view.gate.held).toBe(false);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  }
+
+  it("from the panel's checkbox, waits for the edit and names the date it saved", async () => {
+    await completesInTurn(panel);
+  });
+
+  it("from the task's row beside the panel, waits for the edit and names the date it saved", async () => {
+    await completesInTurn(main);
+  });
+
+  it("is put back as the server has it when refused after the wait, the edit kept, the hold released once", async () => {
+    // The lists' read after the refusal is held, so the row can be seen before it.
+    const reread = deferred<void>();
+    const { s, view, counts } = await editing([
+      ok(homeOf(all)),
+      async () => {
+        await reread.promise;
+        return ok(homeOf(all))();
+      },
+    ]);
+    fireEvent.click(boxIn(panel(), "Pay rent"));
+    await step(0);
+    s.answerEdit(rent);
+    await settle(() => s.count(`POST complete ${rent.id}`) === 1);
+    // Someone else completed today's occurrence and the next is already set: refused.
+    s.tasks.set(rent.id, { ...s.tasks.get(rent.id)!, due_date: "2026-12-05" });
+    s.answer(rent);
+    await settle(() => toastText().some((t) => t.includes(OCCURRENCE_GUARD)));
+    expect(boxIn(panel(), "Pay rent")).not.toBeChecked();
+    expect(boxIn(main(), "Pay rent")).not.toBeChecked();
+    // The row shows the server's answer to the edit, not the task as it
+    // was when the box was pressed (an edit then still unanswered).
+    const row = view.queryClient
+      .getQueryData<Home>(keys.home)
+      ?.sections.flatMap((sec) => sec.tasks)
+      .find((t) => t.id === rent.id);
+    expect(row).toMatchObject({ due_date: TOMORROW, completed_at: null, updated_at: ANSWERED_AT });
+    await settle(() => s.homes() === 2);
+    reread.resolve();
+    await settle(() => view.queryClient.isFetching() === 0);
+    expect(view.gate.held).toBe(false);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
   });
 });
 

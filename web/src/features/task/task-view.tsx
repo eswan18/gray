@@ -2,6 +2,7 @@ import { useCallback, type ReactNode, type Ref } from "react";
 
 import { isApiError } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
+import { useCompletionState } from "@/features/complete/completions";
 import { DescriptionField } from "@/features/task/fields/description-field";
 import { DueField } from "@/features/task/fields/due-field";
 import type { FieldLayout } from "@/features/task/fields/field-row";
@@ -58,6 +59,11 @@ export function TaskView({
   const phone = layout === "phone";
   const piece = { task, me, layout };
   const { complete, project: Project, labels: Labels, comments: Comments, actions: Actions } = host;
+  // Being completed shows as completed, as on the task's row: the
+  // completion may wait for an edit, whose answer, the server's copy, says
+  // the task is open until the completion's own answer comes.
+  const { completing } = useCompletionState();
+  const done = task.completed_at !== null || completing.has(task.id);
   return (
     <div className={cn("flex flex-col", phone ? "gap-4" : "gap-[18px]")}>
       <div className="flex items-start gap-3">
@@ -65,8 +71,8 @@ export function TaskView({
           <RoundCheck
             size={phone ? "phone-panel" : "panel"}
             label={`Complete “${task.title}”`}
-            checked={task.completed_at !== null}
-            disabled={task.completed_at !== null}
+            checked={done}
+            disabled={done}
             onChange={() => complete(task)}
           />
         )}

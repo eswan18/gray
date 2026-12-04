@@ -1,4 +1,5 @@
 import {
+  MutationObserver,
   useMutation,
   useMutationState,
   useQueryClient,
@@ -37,7 +38,10 @@ import { putTaskInLists } from "@/api/cache";
 // title edit never cross on their way to the server. A label change shows
 // on top of the server's copy as a field's edit does; the others are not
 // repeatable, or only the answer can say what they did, so they show
-// nothing until answered.
+// nothing until answered. A completion, from the panel's checkbox or the
+// task's row, is not one of these, but it takes its turn among them
+// (sendInTurn), so that the occurrence it names is the one the server
+// holds once the changes before it are answered.
 
 /** The members a patch may carry: wire.TaskPatch's, every one (the type check fails on one missing or extra). */
 const PATCHABLE = {
@@ -106,6 +110,44 @@ export function applyChange(task: Task, c: TaskChange): Task {
 /** The mutation key of one task's edits. */
 export function editKey(taskId: string) {
   return ["task-edit", taskId] as const;
+}
+
+/** The scope one task's changes share: TanStack sends them one at a time, in the order made. */
+export function editScope(taskId: string) {
+  return { id: `task-edit:${taskId}` } as const;
+}
+
+/**
+ * Whether taskId has a change from the panel not yet answered: one on its
+ * way, or one waiting its turn behind it.
+ */
+export function hasChangesWaiting(qc: QueryClient, taskId: string): boolean {
+  return qc.isMutating({ mutationKey: editKey(taskId) }) > 0;
+}
+
+/**
+ * Sends send in taskId's turn: after every change of the task made before
+ * it is answered (the panel's edits, labels, moves...), and before any
+ * made after, as one more member of the task's scope. It is not one of
+ * the changes the panel layers on the server's copy (its key is not
+ * editKey's), so it shows nothing of itself there: the completion that
+ * uses it (features/complete) shows itself in its own way. send runs when
+ * the turn comes, so it reads the cache as the changes before it left it.
+ */
+export function sendInTurn<T>(
+  qc: QueryClient,
+  taskId: string,
+  kind: string,
+  send: () => Promise<T>,
+): Promise<T> {
+  const observer = new MutationObserver<T, unknown, void>(qc, {
+    mutationKey: [kind, taskId],
+    scope: editScope(taskId),
+    mutationFn: send,
+  });
+  // The observer keeps the mutation in the cache until it is answered;
+  // reset lets the cache drop it afterwards.
+  return observer.mutate().finally(() => observer.reset());
 }
 
 /** What onMutate gives an edit, by which its own answer tells it apart from the edits still waiting. */
@@ -199,8 +241,9 @@ export function useTaskChange<V extends TaskChange, R>(
   return useMutation({
     mutationKey: editKey(id),
     // One at a time, in the order made: a later change waits for the
-    // answer to an earlier one, whatever it changes.
-    scope: { id: `task-edit:${id}` },
+    // answer to an earlier one, whatever it changes, and a completion
+    // (sendInTurn) takes its turn among them.
+    scope: editScope(id),
     mutationFn: send,
     onMutate: async (): Promise<EditMark> => {
       // A list read already on its way may hold the row as it was; it is
