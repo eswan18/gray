@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -172,8 +173,16 @@ func TestTheHarnessDrivesAPage(t *testing.T) {
 	assert.Contains(t, ev, "down touch")
 	assert.Contains(t, ev, "up touch 150")
 	assert.NotContains(t, strings.Join(ev, "\n"), "cancel")
+
+	// A tap at once after a swipe is a tap, every time: the swipe leaves the
+	// browser no fling for the tap to stop (see Swipe).
 	h.Click(Button("Count")) // a tap
-	assert.Equal(t, "3", h.Text(Role("status", "")))
+	require.Equal(t, "3", h.Text(Role("status", "")), "the tap after the swipe was lost")
+	for n := 4; n <= 8; n++ {
+		h.Swipe(Role("group", "Swipe me"), 40)
+		h.Click(Button("Count"))
+		require.Equal(t, strconv.Itoa(n), h.Text(Role("status", "")), "the tap after swipe %d was lost", n-2)
+	}
 
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
