@@ -834,6 +834,65 @@ func TestSetTaskLabelsCap(t *testing.T) {
 	assert.Equal(t, ops.MaxLabelsPerTask, e.liveLinks(task.ID))
 }
 
+// A retired label link is history: its deleted_at records when the label
+// came off the task, and no later write moves it. Each operation that
+// retires links, setting a task's labels, deleting a label and moving a
+// task, retires only the live ones, leaving every earlier link of the same
+// label as it was.
+func TestRetiredLabelLinksKeepTheirDeletedAt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	project, other := e.newProject(e.a, "p"), e.newProject(e.a, "q")
+	one, two := e.label(e.a, project, "one"), e.label(e.a, project, "two")
+	task := e.mustCreate(e.a, wire.TaskCreate{Title: "t", ProjectID: &project, LabelIDs: []uuid.UUID{one.ID}})
+	// links is the task's links to label, oldest first: each one's
+	// deleted_at as text, "" while it is live.
+	links := func(label uuid.UUID) []string {
+		t.Helper()
+		rows, err := e.tdb.Owner.Query(e.ctx, `SELECT coalesce(deleted_at::text, '') FROM gray.task_labels
+			WHERE task_id = $1 AND label_id = $2 ORDER BY created_at, id`, task.ID, label)
+		require.NoError(t, err)
+		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return out
+	}
+	set := func(ids ...uuid.UUID) {
+		t.Helper()
+		_, err := e.ops.SetTaskLabels(e.ctx, e.a, task.ShortID, ids)
+		require.NoError(t, err)
+	}
+
+	// Taken off: one's first link is retired.
+	set()
+	first := links(one.ID)
+	require.Len(t, first, 1)
+	require.NotEmpty(t, first[0])
+
+	// Setting the labels retires the links to labels not listed: one's
+	// retired link is not one of them.
+	set(two.ID)
+	assert.Equal(t, first, links(one.ID), "setting the labels moved a retired link's deleted_at")
+
+	// Put back on, then deleted: deleting the label retires its live link,
+	// not the one retired before.
+	set(one.ID, two.ID)
+	require.Len(t, links(one.ID), 2)
+	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, one.ID))
+	afterDelete := links(one.ID)
+	require.Len(t, afterDelete, 2)
+	assert.Equal(t, first[0], afterDelete[0], "deleting the label moved a retired link's deleted_at")
+	assert.NotEmpty(t, afterDelete[1], "deleting the label left its link live")
+
+	// Moved: two's live link is retired; one's links, both retired, stay as
+	// they were.
+	moved, err := e.ops.MoveTask(e.ctx, e.a, task.ShortID, wire.MoveRequest{ProjectID: other})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"two"}, moved.RemovedLabels)
+	assert.Equal(t, afterDelete, links(one.ID), "moving the task moved a retired link's deleted_at")
+	assert.Len(t, links(two.ID), 1)
+	assert.NotEmpty(t, links(two.ID)[0])
+}
+
 // A label deleted while it is being put on a task is either deleted first,
 // and refused, or deleted after, and then taken off the task: the labels
 // are locked before the links are written, so no live link to a deleted

@@ -79,3 +79,22 @@ func TestAListThatStopsWaitingGivesBackItsOwnTurn(t *testing.T) {
 		})
 	}
 }
+
+// A list whose request has already ended takes no turn, not even a free
+// one, and leaves no entry for its user: it would hold a turn for a filter
+// nobody will read, and store's own check (TaskIDsMatching) would be all
+// that kept the filter from running.
+func TestAnEndedRequestTakesNoTurn(t *testing.T) {
+	l := newFilterLimiter(1, 1, time.Minute)
+	user := uuid.New()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	release, err := l.acquire(ended, user)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, release)
+	assert.Zero(t, heldBy(l, user))
+	assert.Empty(t, l.total, "the ended request holds a turn of the total")
+	l.mu.Lock()
+	assert.Empty(t, l.users, "the ended request left its user's entry")
+	l.mu.Unlock()
+}
