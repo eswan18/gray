@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -253,4 +254,37 @@ func TestUnverifiedExp(t *testing.T) {
 		_, ok := unverifiedExp(bad)
 		assert.False(t, ok, bad)
 	}
+}
+
+// A token whose alg is not ES256 is refused by the parser's method
+// allowlist before its key is looked for, even one shaped to pass every
+// other check before the key function's lookup: typ at+jwt, a kid the key
+// set does not hold, and a signature of ES256's 64 bytes. Looking for that
+// kid would fetch the key set again, which anyone could cause with tokens
+// of any alg; the cooldown since the last fetch is over, so only the
+// allowlist stands in the way.
+func TestOtherAlgsFetchNoKey(t *testing.T) {
+	e := newEnvNoDB(t)
+	_, err := e.auth.validateSession(context.Background(), e.idp.SessionToken(idptest.NewSub()))
+	require.NoError(t, err)
+	before := e.idp.KeysCalls()
+	require.Equal(t, 1, before)
+	e.clock.Advance(jwksCooldown)
+
+	enc := base64.RawURLEncoding.EncodeToString
+	for _, alg := range []string{"HS256", "HS512", "RS256", "ES384", "PS256", "EdDSA", "none"} {
+		tok := enc([]byte(`{"alg":"`+alg+`","typ":"at+jwt","kid":"rotated"}`)) + "." + enc([]byte(`{}`)) + "." + enc(make([]byte, 64))
+		_, err := e.auth.validateSession(context.Background(), tok)
+		assert.ErrorIs(t, err, errInvalidToken, alg)
+		_, err = e.auth.validateBearer(context.Background(), tok)
+		assert.ErrorIs(t, err, errInvalidToken, alg)
+	}
+	assert.Equal(t, before, e.idp.KeysCalls(), "a token of another alg made the key set be fetched")
+
+	// The same token with ES256 does reach the key set, so the cooldown is
+	// indeed over and the test would see a fetch.
+	tok := enc([]byte(`{"alg":"ES256","typ":"at+jwt","kid":"rotated"}`)) + "." + enc([]byte(`{}`)) + "." + enc(make([]byte, 64))
+	_, err = e.auth.validateSession(context.Background(), tok)
+	assert.Error(t, err)
+	assert.Equal(t, before+1, e.idp.KeysCalls())
 }

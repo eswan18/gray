@@ -21,6 +21,7 @@ go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./...
 go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
+go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
 ```
 
 and, from the repository root, `make types-check`; after changing the
@@ -313,6 +314,15 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
   did not exist, and Go never compares a row's owner or member with the
   caller.
+- A refresh ends a session, clearing the token and refresh cookies, only
+  when identity answers `invalid_grant` with status 400 (remembered for
+  60 s), or the refresh cookie cannot be one this server set. RFC 6749
+  (section 5.2) gives that code 400, identity sends it with no other
+  status, and its integration guide ends a session on that pair alone.
+  Every other answer, `invalid_grant` with any other status among them (a
+  proxy's or a bug's), a redirect, a 5xx, a 429, a timeout or another OAuth
+  error, is no verdict: it sets `refresh_backoff` and keeps the session
+  (`callRefresh`, `TestOtherRefreshFailuresBackOffAndKeepTheSession`).
 - A task returned to a caller is read through `gray.tasks_computed`, never
   `gray.tasks`, so readiness, expiry and bumping are computed in one place.
   `store` reads `gray.tasks` only for what the view cannot give: a write's
@@ -325,8 +335,19 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   I/O.
 - Logging is `log/slog`. Never log tokens, cookies, secrets, email
   addresses, connection strings, filter text or filter results. A Postgres
-  error is logged by its SQLSTATE, constraint, table and routine, never by
-  its message.
+  error is logged by its SQLSTATE and identifiers (constraint, table,
+  schema, column, routine), never by its message or detail, which can quote
+  a value a statement read or was given. The rule has no exception, in
+  either command: a failed migration, the health check's failed ping and a
+  refusal to start are logged so too. `db.LogAttrs` gives any error's
+  attributes so, keeping the error's own text with the Postgres error's cut
+  out of it, or dropping the text when a wrapper copied the message instead
+  of wrapping it; `api`, which may not import `db`, has its own copy for the
+  ping (`pingErrorAttrs`). golang-migrate's error copies Postgres's message
+  and detail, and the migration's whole SQL, into its own text, so a failed
+  migration is logged by the Postgres error's identifiers and
+  golang-migrate's `line` (`migrateErrorAttrs`,
+  `TestAFailedMigrationLogsNoPostgresText`).
 - The packages import one another only as this table says. Only two rules
   have tests, `TestWireImports` and `TestLibraryImportedOnlyHere`; keep the
   rest in review.
@@ -496,6 +517,70 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `TestRequestsReadOnlyTheCallersRows` runs beside another user's 14,000
   tasks in one project or over 200, and beside a few, bounding the rows it
   reads.
+- `internal/rules` is checked against a second, deliberately naive reading
+  of repeat rules, `refEval` in `reference_test.go`: it walks the calendar
+  a day at a time, and decides each mode's anchor and lower bound, `UNTIL`,
+  the range of dates and which rules have a BY part from the rule's text
+  and the server design's section 8 alone.
+  `TestPublicFunctionsAgainstTheReference` runs each shape of rule
+  `ValidateRule` accepts (`refShapes`) through the public functions, and
+  `FuzzRepeatRule` compares their answers with the reference's, within 400
+  days, for any rule `ValidateRule` accepts; the `Go` job fuzzes it for 30
+  seconds (see "Commands"). Keep the reference independent: it shares
+  nothing with the code it checks but `Date` and the mode constants, never
+  calls `parseRule`, the rrule library or any other non-test code of the
+  package, and changes only where that section does, or the two readings
+  agree by construction. A shape `ValidateRule` newly accepts, a part, a
+  value or a combination, goes in `refShapes` and `refRuleOf` and is read
+  by `refEval`, or no comparison ever sees it. `wire`'s `FuzzParseDate`
+  and `FuzzParseTimeOfDay`, which hold the parsers to `time.Parse`, run as
+  seed tests only: CI fuzzes neither.
+- `FuzzParse` refuses an accepted filter whose rough work (`roughWork` in
+  `internal/filter/fuzz_test.go`, an upper bound worked out apart from the
+  cost model) is over twice `filter.MaxRowWork`. It counts an `ARRAY[...]`
+  operand by its elements, not its bytes (`elements`), and any other array
+  at one element a byte: counted by its bytes,
+  `labels @> ARRAY['<800 bytes>','b']` came out far over the budget the
+  model rightly keeps it under, and the fuzz step failed on code nothing
+  had changed. Keep each figure an upper bound, but not one so loose that
+  it refuses what the model rightly accepts, and add any input it wrongly
+  refused to the seeds.
+- A test that changes `slog`'s default logger, with `slog.SetDefault` or
+  by running `serve`, which sets it, first calls its package's
+  `keepLoggers(t)` (`auth`, `api` and `api_test`, `httpx` and
+  `cmd/gray-server` each have one, and their `captureLogs` and `debugLogs`
+  call it), and never puts back `slog.Default()` alone. `slog.SetDefault`
+  with a handler of its own also sends the `log` package's output to that
+  handler, and putting the old default back does not undo it, since that
+  default writes through the `log` package: every later log line in the
+  binary went to the first capturing test's buffer, and a test that failed
+  under load left no line saying why
+  (`TestCapturingLogsPutsTheLoggersBack`). A new package whose tests
+  capture logs copies it.
+- A test in `internal/ops` that asserts dates against a user's today reads
+  it through the external tests' `today()` (`tasks_test.go`), or calls
+  `ops.AwayFromMidnight` (`midnight_test.go`) itself, as `newOpsEnv` does
+  for its user A. Such a test reads today once and the server reads it
+  again at every action, so a run across midnight in the user's zone
+  compares dates a day apart. When the user is in `UTC` and midnight is
+  under an hour away, `AwayFromMidnight` moves every user of the test's
+  database then in `UTC`, as the owner, to `Etc/GMT+12`, where it is the
+  same date and about 11:00, so no test reaches the next midnight; so a
+  test must not assert after the call that a user's zone is `UTC`, and a
+  UTC user made after it is not moved. A user in a zone its test chose
+  cannot be moved, and gets a weaker guarantee: within a minute of that
+  zone's midnight the call waits for midnight to pass, enough for a test
+  that takes seconds and not for a longer one.
+- Tests built on `auth`'s `testEnv` give the user lookup a minute, for its
+  turn and in all (`generousLookupTime`), not the server's 2 s and 5 s
+  (`lookupWait`, `lookupTimeout`). Many sign a new user in, in a database
+  just made, and under load `gray.ensure_user` and the username's update
+  took longer than 5 s: the lookup's context cancelled the statement
+  (57014), and the request was answered 500 with no caller. So no test may
+  rely on the production limits being generous: in `auth`, build it on
+  `testEnv`. A test of the limits sets its own (`lookup_test.go`), and
+  `TestTheLookupLimitsAreTheProductions` pins `New`'s 2 s and 5 s and
+  `MaxUserLookups`' 2: change it with them.
 
 ### Deployment
 
@@ -784,7 +869,8 @@ change to its output, its storage or its requests as a security change.
   and bounded in memory, take any argument that would make it costly as a
   constant of bounded size, and have its factor measured as
   `allowlist.go`'s other entries were and its result's size added to
-  `cost.go`. Teach the fuzzer's independent check about it too.
+  `cost.go`. Teach the fuzzer's independent check and its rough work
+  about it too (see "Tests").
 - **JIT is off in every transaction, and again in every filter.** Postgres
   compiles a plan before it reads the first row, and checks the statement
   timeout only once the compiler returns; an accepted filter compiled for

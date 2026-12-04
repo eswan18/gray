@@ -54,6 +54,10 @@ func TestNextAfterCompletion(t *testing.T) {
 		// A BY* rule under from_completion stays on its calendar days.
 		{"FREQ=MONTHLY;BYMONTHDAY=1", RepeatFromCompletion, Date(2026, 11, 1), Date(2026, 12, 10), Date(2027, 1, 1), ""},
 		{"FREQ=MONTHLY;BYMONTHDAY=1", RepeatFromCompletion, Date(2026, 12, 1), Date(2026, 11, 20), Date(2027, 1, 1), ""},
+		// BYMONTH alone is a BY* part too: the rule keeps the anchor's day
+		// of the month, rather than taking today's (2027-03-03).
+		{"FREQ=YEARLY;BYMONTH=3", RepeatFromCompletion, Date(2026, 3, 10), Date(2026, 12, 3), Date(2027, 3, 10), ""},
+		{"FREQ=MONTHLY;BYMONTH=3,9", RepeatFromCompletion, Date(2026, 9, 10), Date(2026, 9, 20), Date(2027, 3, 10), ""},
 		// A due date that is not itself an occurrence is still the anchor.
 		{"FREQ=WEEKLY;BYDAY=FR", RepeatSchedule, Date(2026, 12, 2), Date(2026, 12, 2), Date(2026, 12, 4), ""},
 	}
@@ -683,7 +687,9 @@ func TestSearchRecoversFromALibraryPanic(t *testing.T) {
 // FuzzRepeatRule checks that no input string panics, and that for any rule
 // ValidateRule accepts, each function returns in bounded time and, when it
 // finds an occurrence, one strictly after its lower bound and within the
-// date range. For a rule ValidateRule refuses, each returns an error.
+// date range, and the one the reference (reference_test.go) finds within
+// fuzzReferenceWindow days. For a rule ValidateRule refuses, each returns
+// an error.
 func FuzzRepeatRule(f *testing.F) {
 	for _, rule := range acceptedRules {
 		f.Add(rule, uint32(46000), uint32(46400))
@@ -718,14 +724,23 @@ func FuzzRepeatRule(f *testing.F) {
 			run  func() (time.Time, bool, error)
 			// check reports whether next is acceptable for this call.
 			check func(next time.Time) bool
+			// refAnchor and refLower are the anchor and lower bound of the
+			// reference's search for the same answer (reference_test.go).
+			refAnchor, refLower time.Time
+		}
+		// from_completion re-anchors at today a rule with no BY part, by
+		// the reference's own reading of the rule.
+		fcAnchor, fcLower := today, today
+		if refHasBy(rule) {
+			fcAnchor, fcLower = due, later
 		}
 		after := func(lower time.Time) func(time.Time) bool {
 			return func(next time.Time) bool { return next.After(lower) }
 		}
 		calls := []call{
-			{"NextOnSchedule", func() (time.Time, bool, error) { return NextOnSchedule(rule, due) }, after(due)},
-			{"schedule", func() (time.Time, bool, error) { return NextAfterCompletion(rule, RepeatSchedule, due, today) }, after(due)},
-			{"after_today", func() (time.Time, bool, error) { return NextAfterCompletion(rule, RepeatAfterToday, due, today) }, after(later)},
+			{"NextOnSchedule", func() (time.Time, bool, error) { return NextOnSchedule(rule, due) }, after(due), due, due},
+			{"schedule", func() (time.Time, bool, error) { return NextAfterCompletion(rule, RepeatSchedule, due, today) }, after(due), due, due},
+			{"after_today", func() (time.Time, bool, error) { return NextAfterCompletion(rule, RepeatAfterToday, due, today) }, after(later), due, later},
 			{"from_completion", func() (time.Time, bool, error) {
 				return NextAfterCompletion(rule, RepeatFromCompletion, due, today)
 			}, func(next time.Time) bool {
@@ -733,13 +748,13 @@ func FuzzRepeatRule(f *testing.F) {
 					return next.After(later)
 				}
 				return next.After(today)
-			}},
+			}, fcAnchor, fcLower},
 			{"FirstOnOrAfter", func() (time.Time, bool, error) { return FirstOnOrAfter(rule, due, today) }, func(next time.Time) bool {
 				if !today.After(due) {
 					return next.Equal(due)
 				}
 				return !next.Before(today)
-			}},
+			}, due, today.AddDate(0, 0, -1)},
 		}
 		for _, c := range calls {
 			start := time.Now()
@@ -757,6 +772,18 @@ func FuzzRepeatRule(f *testing.F) {
 			if elapsed > fuzzBound {
 				t.Fatalf("%s(%q, due %s, today %s) took %v", c.name, rule, due.Format(time.DateOnly), today.Format(time.DateOnly), elapsed)
 			}
+			// The answer agrees with the reference's, within the window the
+			// reference walks: what it finds there must be the answer, and
+			// when it finds nothing, so must the call, or a later date.
+			if c.name != "FirstOnOrAfter" || today.After(due) {
+				end := c.refLower.AddDate(0, 0, fuzzReferenceWindow)
+				want, found := newRefEval(rule, c.refAnchor).afterUpTo(c.refLower, end)
+				if found && (!ok || !next.Equal(want)) || !found && ok && !next.After(end) {
+					t.Fatalf("%s(%q, due %s, today %s) = %s %v, the reference gives %s %v up to %s", c.name, rule,
+						due.Format(time.DateOnly), today.Format(time.DateOnly), next.Format(time.DateOnly), ok,
+						want.Format(time.DateOnly), found, end.Format(time.DateOnly))
+				}
+			}
 			if !ok {
 				if !next.IsZero() {
 					t.Fatalf("%s(%q): not ok but returned %v", c.name, rule, next)
@@ -772,6 +799,10 @@ func FuzzRepeatRule(f *testing.F) {
 		}
 	})
 }
+
+// fuzzReferenceWindow is how many days past its lower bound the fuzzer
+// asks the reference to look, so that its walk stays short.
+const fuzzReferenceWindow = 400
 
 // fuzzBound is generous: the fuzzer runs a worker per CPU, each slowed by
 // coverage instrumentation.

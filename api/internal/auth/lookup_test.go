@@ -2,7 +2,10 @@ package auth
 
 import (
 	"context"
+	"log"
+	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/auth/idptest"
+	"github.com/eswan18/gray/api/internal/config"
 )
 
 // slowEnsure replaces e's user lookup with one that counts its calls, how
@@ -202,4 +206,32 @@ func TestALookupTakesAFreeTurnWhateverTheWait(t *testing.T) {
 		release()
 	}
 	assert.Empty(t, l.turns)
+}
+
+// The server's own Auth waits at most 2 s for a lookup's turn and gives a
+// lookup 5 s in all; the tests built on testEnv give it more, so that a
+// slow machine does not fail them for that (generousLookupTime).
+func TestTheLookupLimitsAreTheProductions(t *testing.T) {
+	a := New(config.Config{}, nil, nil)
+	assert.Equal(t, 2*time.Second, a.lookupWait)
+	assert.Equal(t, 5*time.Second, a.lookupTimeout)
+	assert.Equal(t, 2, MaxUserLookups)
+}
+
+// A test that captures the logs puts back, when it ends, both slog's
+// default logger and the log package's output, which slog.SetDefault had
+// sent to the captured handler: otherwise every later test's log lines
+// would go to a buffer nobody reads (keepLoggers).
+func TestCapturingLogsPutsTheLoggersBack(t *testing.T) {
+	out, flags, prefix := log.Writer(), log.Flags(), log.Prefix()
+	before := slog.Default()
+	t.Run("capture", func(t *testing.T) {
+		buf := debugLogs(t)
+		slog.Warn("captured")
+		require.Contains(t, strings.Join(buf.lines(), "\n"), "captured")
+	})
+	assert.Same(t, before, slog.Default())
+	assert.Equal(t, out, log.Writer(), "the log package still writes to the captured handler")
+	assert.Equal(t, flags, log.Flags())
+	assert.Equal(t, prefix, log.Prefix())
 }

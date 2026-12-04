@@ -143,3 +143,36 @@ func AsViolation(err error) (Violation, bool) {
 	}
 	return v, true
 }
+
+// LogAttrs are the log attributes of err, which may wrap a Postgres error:
+// that error is logged by its SQLSTATE, constraint, table, schema, column
+// and routine, never by its message or detail, which can quote a value a
+// statement read or was given (design 5.1). The error's own text is logged
+// too, for the context the chain adds, with the Postgres error's text cut
+// out of it; when the message or detail would still show, as they would
+// through a wrapper that copies them rather than wrapping, the text is
+// left out. Any other error is logged as it is.
+func LogAttrs(err error) []any {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return []any{"error", err}
+	}
+	return append(PgErrorAttrs(pgErr), "error", Redact(err.Error(), pgErr))
+}
+
+// PgErrorAttrs are a Postgres error's identifiers as log attributes.
+func PgErrorAttrs(pgErr *pgconn.PgError) []any {
+	return []any{"sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName, "table", pgErr.TableName,
+		"schema", pgErr.SchemaName, "column", pgErr.ColumnName, "routine", pgErr.Routine}
+}
+
+// Redact is text with pgErr's own text replaced by its SQLSTATE, or a fixed
+// note when pgErr's message or detail is still in it.
+func Redact(text string, pgErr *pgconn.PgError) string {
+	text = strings.ReplaceAll(text, pgErr.Error(), "(Postgres error "+pgErr.Code+")")
+	if pgErr.Message != "" && strings.Contains(text, pgErr.Message) ||
+		pgErr.Detail != "" && strings.Contains(text, pgErr.Detail) {
+		return "(the error quotes Postgres's message, so is not logged)"
+	}
+	return text
+}
