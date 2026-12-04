@@ -1,16 +1,26 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { RouterProvider } from "react-router";
 
 import { createApiClients } from "@/api/query-client";
-import { RefetchGateProvider } from "@/api/refetch-gate";
+import { RefetchGateProvider, type RefetchGate } from "@/api/refetch-gate";
+import type { AppRouter } from "@/routes";
 
-export function App() {
+export type ApiClients = { queryClient: QueryClient; gate: RefetchGate };
+
+/**
+ * The app inside the theme (main.tsx): server state, the refetch gate and
+ * the router, whose routes (routes.tsx) all render inside the shell. main
+ * gives it the browser's router; a test gives it a memory router, and
+ * clients it can look into (test/render.tsx's renderApp).
+ */
+export function App({ router, clients }: { router: AppRouter; clients?: ApiClients }) {
   // One query client and one refetch gate for the page's whole life.
-  const [{ queryClient, gate }] = useState(createApiClients);
+  const [{ queryClient, gate }] = useState(() => clients ?? createApiClients());
   return (
     <QueryClientProvider client={queryClient}>
       <RefetchGateProvider gate={gate}>
-        <h1>Gray</h1>
+        <RouterProvider router={router} />
       </RefetchGateProvider>
     </QueryClientProvider>
   );

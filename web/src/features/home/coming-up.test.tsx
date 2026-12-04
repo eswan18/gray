@@ -1,0 +1,193 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+
+import type { HomeSection, Task } from "@/api/types.gen";
+import { ComingUp } from "@/features/home/coming-up";
+import { homeSection, task } from "@/test/fixtures";
+import { renderWithProviders, type Layout } from "@/test/render";
+
+const TODAY = "2026-12-03";
+
+const due = (date: string, title: string, overrides: Partial<Task> = {}) =>
+  task({ title, due_date: date, display_due_date: date, ...overrides });
+
+/** Coming up with its open days held as the home screen holds them. */
+function Harness({ section, layout }: { section: HomeSection; layout: Layout }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <ComingUp
+      section={section}
+      today={TODAY}
+      layout={layout}
+      selectedId={null}
+      completing={new Set()}
+      advanced={new Set()}
+      onComplete={() => {}}
+      openDays={open}
+      onToggleDay={(date) =>
+        setOpen((prev) => {
+          const next = new Set(prev);
+          if (!next.delete(date)) next.add(date);
+          return next;
+        })
+      }
+    />
+  );
+}
+
+function show(section: HomeSection, layout: Layout = "desktop") {
+  const user = userEvent.setup();
+  const view = renderWithProviders(<Harness section={section} layout={layout} />, { layout });
+  return { user, ...view };
+}
+
+const threeDays = () =>
+  homeSection({
+    key: "coming_up",
+    tasks: [
+      due("2026-12-04", "Buy stamps"),
+      due("2026-12-04", "Post the card", { due_time: "11:00" }),
+      due("2026-12-05", "Haircut"),
+      due("2026-12-08", "Dentist"),
+      due("2026-12-08", "Return the books"),
+      due("2026-12-08", "Renew the car tax"),
+    ],
+  });
+
+const day = (name: RegExp | string) => screen.getByRole("button", { name });
+
+describe("Coming up", () => {
+  it("shows each day collapsed, with the count from days, and no rows", () => {
+    show(threeDays());
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Fri 4 Dec2 tasks",
+      "Sat 5 Dec1 task",
+      "Tue 8 Dec3 tasks",
+    ]);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Fri 4 Dec, 2 tasks",
+      "Sat 5 Dec, 1 task",
+      "Tue 8 Dec, 3 tasks",
+    ]);
+    for (const b of buttons) expect(b).toHaveAttribute("aria-expanded", "false");
+    // A list of the days, each holding none of its rows yet.
+    expect(screen.getByRole("list", { name: "Coming up, by day" })).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("names each day's button starting with the day as the app writes it", () => {
+    show(threeDays());
+    // The end-to-end suite finds a day by the start of its name.
+    expect(day(/^Fri 4 Dec\b/)).toHaveAccessibleName("Fri 4 Dec, 2 tasks");
+    expect(day(/^Sat 5 Dec\b/)).toHaveAccessibleName("Sat 5 Dec, 1 task");
+  });
+
+  it("makes each day a heading under the section's, holding its button", () => {
+    show(threeDays());
+    const headings = screen.getAllByRole("heading", { level: 3 });
+    expect(headings.map((h) => within(h).getByRole("button").getAttribute("aria-label"))).toEqual([
+      "Fri 4 Dec, 2 tasks",
+      "Sat 5 Dec, 1 task",
+      "Tue 8 Dec, 3 tasks",
+    ]);
+    expect(within(headings[0]).getByRole("button")).toBe(day(/^Fri 4 Dec/));
+  });
+
+  it("opens a day to show its rows only, and closes it again", async () => {
+    const { user } = show(threeDays());
+    const fri = day(/^Fri 4 Dec/);
+    await user.click(fri);
+    expect(fri).toHaveAttribute("aria-expanded", "true");
+    const list = document.getElementById(fri.getAttribute("aria-controls")!)!;
+    expect(list).toBeVisible();
+    expect(
+      within(list)
+        .getAllByRole("link")
+        .map((a) => a.textContent),
+    ).toEqual(["Buy stamps", "Post the card"]);
+    // Only that day's.
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+    expect(day(/^Sat 5 Dec/)).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(fri);
+    expect(fri).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("keeps each day's list in the page, hidden and empty, while it is closed", () => {
+    show(threeDays());
+    for (const b of screen.getAllByRole("button")) {
+      const list = document.getElementById(b.getAttribute("aria-controls")!);
+      expect(list).not.toBeNull();
+      expect(list).not.toBeVisible();
+      expect(list).toBeEmptyDOMElement();
+    }
+  });
+
+  it("opens with the keyboard", async () => {
+    const { user } = show(threeDays());
+    day(/^Tue 8 Dec/).focus();
+    await user.keyboard("{Enter}");
+    expect(day(/^Tue 8 Dec/)).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    await user.keyboard(" ");
+    expect(day(/^Tue 8 Dec/)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("counts a day from days, not from the tasks the answer holds", async () => {
+    // 60 tasks on the 4th, of which the section's 50 are all the answer has;
+    // 7 more on the 5th, none of them sent.
+    const tasks = Array.from({ length: 50 }, (_, i) => due("2026-12-04", `Task ${i + 1}`));
+    const section = homeSection({
+      key: "coming_up",
+      tasks,
+      count: 67,
+      days: [
+        { date: "2026-12-04", count: 60 },
+        { date: "2026-12-05", count: 7 },
+      ],
+    });
+    const { user } = show(section);
+    expect(day(/^Fri 4 Dec/)).toHaveTextContent("60 tasks");
+    expect(day(/^Sat 5 Dec/)).toHaveTextContent("7 tasks");
+    expect(screen.queryByRole("link", { name: /Show all/ })).toBeNull();
+
+    await user.click(day(/^Fri 4 Dec/));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(50);
+    const all = screen.getByRole("link", { name: "Show all 67" });
+    expect(all).toHaveAttribute("href", "/search?where=" + encodeURIComponent(section.sql));
+
+    // A day the answer holds none of still opens, to say there are more.
+    await user.click(day(/^Fri 4 Dec/));
+    await user.click(day(/^Sat 5 Dec/));
+    expect(screen.queryAllByRole("checkbox")).toEqual([]);
+    expect(screen.getByRole("link", { name: "Show all 67" })).toBeInTheDocument();
+  });
+
+  it("has no Show all under a day whose tasks are all there", async () => {
+    const { user } = show(threeDays());
+    await user.click(day(/^Tue 8 Dec/));
+    expect(screen.queryByRole("link", { name: /Show all/ })).toBeNull();
+  });
+
+  it("gives a phone's day rows a 52 px height", () => {
+    show(threeDays(), "phone");
+    expect(day(/^Fri 4 Dec/)).toHaveClass("min-h-[52px]");
+  });
+
+  it("gives a desktop's day rows a 38 px height and a 12 px chevron that turns when open", async () => {
+    const { user } = show(threeDays());
+    const fri = day(/^Fri 4 Dec/);
+    expect(fri).toHaveClass("min-h-[38px]");
+    const chevron = fri.querySelector("svg")!;
+    expect(chevron).toHaveAttribute("aria-hidden", "true");
+    expect(chevron).toHaveAttribute("width", "12");
+    expect(chevron).not.toHaveClass("rotate-90");
+    await user.click(fri);
+    expect(fri.querySelector("svg")).toHaveClass("rotate-90");
+  });
+});

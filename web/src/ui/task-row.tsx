@@ -1,0 +1,158 @@
+import { Repeat } from "lucide-react";
+import { Link } from "react-router";
+
+import type { DateString, Task } from "@/api/types.gen";
+import { dueLabel } from "@/lib/dates";
+import type { Layout } from "@/lib/use-layout";
+import { RowSwipe } from "@/slots/phone";
+import { cn } from "@/ui/cn";
+import { PriorityBadge } from "@/ui/priority-badge";
+import { RoundCheck } from "@/ui/round-check";
+import { VisuallyHidden } from "@/ui/visually-hidden";
+
+export interface TaskRowProps {
+  task: Task;
+  /** The account's date (Home.today or User.today), never the browser's. */
+  today: DateString;
+  layout: Layout;
+  /** The keyboard's selection (Task 16): the chip background. */
+  selected?: boolean;
+  /** Completed on screen before the server answers (Task 10). */
+  completing?: boolean;
+  /** A repeating task's new date, shown for a moment after completion (Task 10). */
+  advanced?: boolean;
+  onComplete(task: Task): void;
+}
+
+/**
+ * One task in a list (the plan's row anatomy). On desktop one line: the
+ * round checkbox, the title (one line, cut with an ellipsis), the repeat
+ * mark, the priority badge, the project and the due date or time in a
+ * 92 px column. On a phone two lines beside a 44 px checkbox: the title
+ * over the project, priority and repeat. The title is the link to the
+ * task, by its whole id (design 6), and its click area is stretched over
+ * the whole line, so a row is opened from anywhere but its checkbox.
+ *
+ * Every string of the task's is a React text child: nothing here can
+ * become HTML (design 9). Titles and project names take their own
+ * direction (dir="auto"), so a right-to-left one reads and is cut
+ * correctly without moving the columns.
+ */
+export function TaskRow({
+  task,
+  today,
+  layout,
+  selected,
+  completing,
+  advanced,
+  onComplete,
+}: TaskRowProps) {
+  const phone = layout === "phone";
+  const done = Boolean(completing) || task.completed_at !== null;
+  const title = (
+    <Link
+      to={"/task/" + task.id}
+      dir="auto"
+      className={cn(
+        "min-w-0 truncate text-left hover:underline",
+        // The link's click area covers the line; the checkbox sits above it.
+        "after:absolute after:inset-0 after:content-['']",
+        phone ? "block" : "flex-1",
+        done && "text-muted line-through",
+      )}
+    >
+      {task.title}
+    </Link>
+  );
+  const check = (
+    <span className="relative z-[1] flex shrink-0">
+      <RoundCheck
+        size={phone ? "phone-row" : "row"}
+        checked={done}
+        label={`Complete “${task.title}”`}
+        onChange={() => onComplete(task)}
+      />
+    </span>
+  );
+
+  return (
+    <li
+      id={"row-" + task.id}
+      className={cn(
+        "border-t border-line transition-colors duration-300",
+        (selected || advanced) && "bg-chip",
+      )}
+    >
+      <RowSwipe layout={layout} onComplete={() => onComplete(task)}>
+        <div
+          data-row-line=""
+          className={cn(
+            "relative flex items-center",
+            phone ? "min-h-[52px] gap-1" : "min-h-[38px] gap-3",
+          )}
+        >
+          {check}
+          {phone ? (
+            <div className="flex min-w-0 flex-1 flex-col py-1.5">
+              {title}
+              <PhoneMeta task={task} />
+            </div>
+          ) : (
+            <>
+              {title}
+              {task.is_recurring ? (
+                <Repeat role="img" aria-label="Repeats" size={13} className="shrink-0 text-muted" />
+              ) : null}
+              <PriorityBadge priority={task.priority} />
+              <span dir="auto" className="max-w-[160px] shrink-0 truncate text-meta text-muted">
+                {task.project_name}
+              </span>
+            </>
+          )}
+          <Due task={task} today={today} className={phone ? "pl-2" : "w-[92px]"} />
+        </div>
+      </RowSwipe>
+    </li>
+  );
+}
+
+/** The phone's second line: project, then P1 to P3, then "repeats", joined by " · ". */
+function PhoneMeta({ task }: { task: Task }) {
+  const parts = [
+    task.project_name,
+    task.priority >= 1 && task.priority <= 3 ? `P${task.priority}` : null,
+    task.is_recurring ? "repeats" : null,
+  ].filter((p): p is string => p !== null && p !== "");
+  return (
+    <span dir="auto" className="truncate text-left text-meta text-muted">
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
+/**
+ * The due cell, right-aligned in tabular figures: dueLabel's text in a
+ * <time>, overdue in warn and bold with a hidden "Overdue, " before it so
+ * the meaning does not rest on colour; empty, but keeping its width on
+ * desktop, when the task has no date.
+ */
+function Due({ task, today, className }: { task: Task; today: DateString; className: string }) {
+  const label = dueLabel(task, today);
+  if (label === "" || task.display_due_date === null) {
+    return <span className={cn("shrink-0", className)} />;
+  }
+  const overdue = task.is_overdue;
+  return (
+    <time
+      dateTime={task.display_due_date}
+      className={cn(
+        "shrink-0 text-right text-meta whitespace-nowrap tabular-nums",
+        overdue ? "font-semibold text-warn" : "text-muted",
+        className,
+      )}
+    >
+      {overdue ? <VisuallyHidden>Overdue, </VisuallyHidden> : null}
+      {label}
+    </time>
+  );
+}

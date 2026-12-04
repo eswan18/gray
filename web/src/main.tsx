@@ -8,6 +8,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 
 import { App } from "./app";
+import { createAppRouter } from "./routes";
 import { ThemeProvider } from "./theme/theme";
 
 import { recoverFromStaleBundles } from "./lib/stale-bundle";
@@ -19,10 +20,13 @@ recoverFromStaleBundles(window);
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root");
 
+// The browser's router: the address bar is the app's state (design 9).
+const router = createAppRouter();
+
 createRoot(root).render(
   <StrictMode>
     <ThemeProvider>
-      <App />
+      <App router={router} />
     </ThemeProvider>
   </StrictMode>,
 );

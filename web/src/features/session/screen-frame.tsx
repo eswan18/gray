@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { headerFrame } from "@/features/shell/header-frame";
+
 /**
  * The page around the session gate's own screens (signing in, a refused
  * sign-in, a problem, loading): the wordmark in a header like the shell's,
@@ -8,7 +10,8 @@ import type { ReactNode } from "react";
 export function ScreenFrame({ busy, children }: { busy?: boolean; children?: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-bg text-fg">
-      <header className="flex items-center border-b border-line px-6 py-[14px] max-md:py-2.5 max-md:pr-2 max-md:pl-4">
+      {/* The shell's header frame, so nothing jumps when the app replaces this. */}
+      <header className={headerFrame}>
         <p className="font-semibold tracking-[0.02em]">Gray</p>
       </header>
       <main
