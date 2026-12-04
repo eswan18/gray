@@ -7,6 +7,7 @@ import { keys } from "@/api/keys";
 import type { DateString, Home, Task } from "@/api/types.gen";
 import { Section } from "@/features/home/section";
 import { useJustAdded } from "@/features/quick-add/just-added";
+import { useRowFocusKept } from "@/lib/focus-return";
 import { messageOf } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
@@ -79,6 +80,7 @@ export function HomeScreen() {
     [qc],
   );
   const { selectedId } = useHomeSelection(ids, taskOf);
+  useRowFocusKept(ids);
   useRefreshFailure(home);
 
   const toggleDay = (date: DateString) =>

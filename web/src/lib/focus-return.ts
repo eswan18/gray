@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 /**
  * Where focus goes when the task panel, or the phone's task screen, has
  * closed (web design 11: focus is never lost). In order: the link of the
@@ -105,4 +107,59 @@ function mainLandmark(): HTMLElement | null {
   if (!main) return null;
   if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
   return main;
+}
+
+const isNowhere = (el: Element | null) => el === null || el === document.body;
+
+/**
+ * Keeps keyboard focus among a screen's rows when the focused row leaves
+ * (web design 11: focus is never lost): a row completed with x, its undo
+ * window closed, goes when the lists are read again, and focus would fall
+ * to the page's start. Then it goes to the row that followed it, else the
+ * one before it, as they stood when it took focus (a Coming up day's rows
+ * and the "Just added" strip's among them), else main. Never when focus
+ * has gone somewhere since, or was let go on purpose (a click on the
+ * page's background).
+ *
+ * rowIds are the screen's rows in reading order: the check runs after
+ * every change of them. The search's results keep focus their own way,
+ * by index, since their rows are virtualised (search/results.tsx).
+ */
+export function useRowFocusKept(rowIds: readonly string[]): void {
+  const last = useRef<{ id: string; around: readonly string[] } | null>(null);
+  useEffect(() => {
+    const onIn = (e: FocusEvent) => {
+      const row = e.target instanceof Element ? e.target.closest('li[id^="row-"]') : null;
+      last.current = row ? { id: row.id, around: rowsAroundId(row.id) } : null;
+    };
+    // Focus let go to nowhere while its row is still here was let go on
+    // purpose; a row taken away takes focus with it, and keeps the note.
+    const onOut = (e: FocusEvent) => {
+      if (e.relatedTarget !== null) return;
+      const from = e.target;
+      queueMicrotask(() => {
+        if (from instanceof Node && from.isConnected && isNowhere(document.activeElement)) {
+          last.current = null;
+        }
+      });
+    };
+    document.addEventListener("focusin", onIn);
+    document.addEventListener("focusout", onOut);
+    return () => {
+      document.removeEventListener("focusin", onIn);
+      document.removeEventListener("focusout", onOut);
+    };
+  }, []);
+  useEffect(() => {
+    const l = last.current;
+    if (l === null || document.getElementById(l.id)) return;
+    last.current = null;
+    if (!isNowhere(document.activeElement)) return;
+    (firstLink(l.around) ?? mainLandmark())?.focus();
+  }, [rowIds]);
+}
+
+/** rowsAround, by the row's element id ("row-<task id>"). */
+function rowsAroundId(elementId: string): string[] {
+  return rowsAround(elementId.slice("row-".length));
 }

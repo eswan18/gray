@@ -9,7 +9,7 @@ import { HomeScreen } from "@/features/home/home-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, ok, spyOnSends, until, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
-import { renderWithProviders, type Layout } from "@/test/render";
+import { renderApp, renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
 const TODAY = "2026-12-03";
@@ -389,4 +389,71 @@ describe("accessibility", () => {
       }
     }
   }
+});
+
+describe("focus, when the focused row leaves the home", () => {
+  const A = task({ title: "Alpha task" });
+  const B = task({ title: "Bravo task" });
+  const C = task({ title: "Charlie task" });
+  const notifications = () => screen.getByRole("region", { name: /^Notifications/ });
+
+  /**
+   * The app with rows, then the home read again without the first of
+   * gone: j until the row of focusTitle has focus, x completes it, and its
+   * window is closed without moving focus (as its expiry would).
+   */
+  async function completeFocused(
+    rows: Task[],
+    focusTitle: string,
+    after: Task[],
+    moveFocus?: () => void,
+  ) {
+    const user = userEvent.setup();
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers(
+      "get",
+      "/api/internal/home",
+      ok(home([homeSection({ key: "ready", tasks: rows })])),
+      ok(home([homeSection({ key: "ready", tasks: after })])),
+    );
+    const t = rows.find((r) => r.title === focusTitle)!;
+    answers(
+      "post",
+      `/api/v1/tasks/${t.id}/complete`,
+      ok({ ...t, completed_at: "2026-12-03T10:00:00Z" }),
+    );
+    answers("get", `/api/v1/tasks/${t.id}`, ok({ ...t, completed_at: "2026-12-03T10:00:00Z" }));
+    renderApp("/");
+    await screen.findByRole("link", { name: focusTitle });
+    for (let i = 0; i <= rows.indexOf(t); i++) await user.keyboard("j");
+    expect(screen.getByRole("link", { name: focusTitle })).toHaveFocus();
+    await user.keyboard("x");
+    const dismiss = await within(notifications()).findByRole("button", { name: "Dismiss" });
+    moveFocus?.();
+    act(() => dismiss.click());
+    await waitFor(() => expect(screen.queryByRole("link", { name: focusTitle })).toBeNull());
+  }
+
+  it("goes to the next row", async () => {
+    await completeFocused([A, B, C], "Alpha task", [B, C]);
+    await waitFor(() => expect(screen.getByRole("link", { name: "Bravo task" })).toHaveFocus());
+  });
+
+  it("goes to the row before when it was the last", async () => {
+    await completeFocused([A, B, C], "Charlie task", [A, B]);
+    await waitFor(() => expect(screen.getByRole("link", { name: "Bravo task" })).toHaveFocus());
+  });
+
+  it("goes to main when no row is left", async () => {
+    await completeFocused([A], "Alpha task", []);
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+  });
+
+  it("stays where the person moved it meanwhile", async () => {
+    await completeFocused([A, B], "Alpha task", [B], () =>
+      act(() => screen.getByRole("textbox", { name: "Add a task" }).focus()),
+    );
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getByRole("textbox", { name: "Add a task" })).toHaveFocus();
+  });
 });
