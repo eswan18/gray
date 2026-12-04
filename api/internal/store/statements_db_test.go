@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -55,7 +56,10 @@ var errRollBack = errors.New("roll back")
 // key's checks. The leading column's value is one of the caller's (a task's
 // id, a project of the membership array, the current user) or a key the
 // request names, so the scan reads none of another user's rows or index
-// entries. TestEveryRequestCallsEveryStoreFunction holds everyRequest to
+// entries. gray.member_project_ids()'s body must also read the caller's
+// memberships through project_members_user_id_idx
+// (readsMembershipsByUser), each time it runs, which is in every request.
+// TestEveryRequestCallsEveryStoreFunction holds everyRequest to
 // every function of store that sends a statement; sign-in's statements,
 // which are auth's, are TestSignInReadsOnlyByKey's.
 func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
@@ -72,7 +76,7 @@ func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
 					s.tdb.ExplainNested(t)
 					lead := s.tdb.LeadingColumns(t)
 					membership := memberProjectIDsBody(t, s)
-					accepted := 0
+					memberships, bodyPlans := 0, map[string]bool{}
 					rec := &testdb.Recorder{}
 					pool := s.tdb.RecordingPool(t, rec)
 					for _, r := range everyRequest(t, s) {
@@ -95,11 +99,15 @@ func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
 						}
 						for _, p := range reported {
 							for _, w := range testdb.LeadingWalks(p.Root, lead) {
-								if p.Query == membership && w == membershipSkipScan {
-									accepted++
-									continue
-								}
 								t.Errorf("%s, database %d, as it ran %q: %s", r.name, i, p.Query, w)
+							}
+							if p.Query == membership {
+								memberships++
+								bodyPlans[planSummary(p.Root)] = true
+								if !readsMembershipsByUser(p.Root) {
+									t.Errorf("%s, database %d: gray.member_project_ids() read gray.project_members other "+
+										"than through project_members_user_id_idx by user_id: %s", r.name, i, planSummary(p.Root))
+								}
 							}
 							relations = append(relations, testdb.Relations(p.Root)...)
 						}
@@ -109,9 +117,9 @@ func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
 						}
 						mu.Unlock()
 					}
-					if accepted > 0 {
-						t.Logf("gray.member_project_ids()'s body skip scanned project_members_project_id_user_id_key %d times "+
-							"(membershipSkipScan)", accepted)
+					assert.Positive(t, memberships, "database %d: no plan of gray.member_project_ids()'s body was reported", i)
+					for plan := range bodyPlans {
+						t.Logf("gray.member_project_ids()'s body, %d runs: %s", memberships, plan)
 					}
 				})
 			}
@@ -123,24 +131,45 @@ func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
 	}
 }
 
-// membershipSkipScan is the one walk TestEveryStatementReadsOnlyTheCallersRows
-// accepts, and only in the body of gray.member_project_ids(), which every
-// policy calls once a statement, as an InitPlan (final review, design
-// problem 23). The body aggregates the caller's memberships ORDER BY
-// project_id. With statistics, in a table this small, Postgres reads them
-// through project_members_project_id_user_id_key, which holds them in that
-// order, by a skip scan on user_id: one descent for each project in the
-// database, through other users' index entries, though it fetches none of
-// their rows, since the condition is the index's. It did so in every
-// analyzed database of the final review's run, and in none unanalyzed.
-// Without the ORDER BY it reads project_members_user_id_idx, by the caller
-// alone. It is a cost of a descent a project, not a channel: the function
-// runs as its owner and returns the caller's memberships, and the condition
-// is the server's, never a user's (design 6.2). The fix, dropping the ORDER
-// BY, is a migration's, which the final review's round may not make.
-const membershipSkipScan = `Index Scan using project_members_project_id_user_id_key, whose leading column is project_id, ` +
-	`on "(pm.user_id = CASE WHEN pg_input_is_valid(current_setting('app.current_user_id'::text, true), ` +
-	`'pg_catalog.uuid'::text) THEN (current_setting('app.current_user_id'::text, true))::uuid ELSE NULL::uuid END)"`
+// readsMembershipsByUser reports whether a plan of gray.member_project_ids()'s
+// body reads gray.project_members through project_members_user_id_idx alone,
+// bounded by an equality on user_id: the caller's memberships and no other
+// user's. With an ORDER BY in its array_agg, Postgres had skip scanned
+// project_members_project_id_user_id_key on user_id instead, in every small
+// database with statistics, one descent for each project in the database,
+// for the rows already in project order (the final review, design problem
+// 23); the array is only ever compared with = ANY, so its order is nothing.
+func readsMembershipsByUser(root map[string]any) bool {
+	// byUser counts the scans of project_members_user_id_idx by user_id, and
+	// other every other scan.
+	byUser, other := 0, 0
+	userID := regexp.MustCompile(`(^|[^\w.])(\w+\.)?user_id = `)
+	walkPlan(root, false, func(n map[string]any, _ bool) {
+		if n["Node Type"] == "Seq Scan" {
+			other++
+		}
+		index, ok := n["Index Name"].(string)
+		if !ok {
+			return
+		}
+		if cond, _ := n["Index Cond"].(string); index == "project_members_user_id_idx" && userID.MatchString(cond) {
+			byUser++
+		} else {
+			other++
+		}
+	})
+	return byUser > 0 && other == 0
+}
+
+// planSummary is each node of a plan, its type, index and index condition,
+// for a failure's message.
+func planSummary(root map[string]any) string {
+	var nodes []string
+	walkPlan(root, false, func(n map[string]any, _ bool) {
+		nodes = append(nodes, fmt.Sprintf("%v %v %v", n["Node Type"], n["Index Name"], n["Index Cond"]))
+	})
+	return strings.Join(nodes, "; ")
+}
 
 // memberProjectIDsBody is gray.member_project_ids()'s body, as Postgres
 // reports the statement when it runs.

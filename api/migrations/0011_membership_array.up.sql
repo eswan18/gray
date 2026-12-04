@@ -29,7 +29,13 @@
 --    project_members calls it, and a policy that read project_members
 --    itself would recurse; and gray_filter, which reaches it through the
 --    views' policies, holds nothing in schema gray. A definer with a SET
---    clause is never inlined, so its body never runs as the caller.
+--    clause is never inlined, so its body never runs as the caller. The
+--    array is in no particular order: it is only ever compared with
+--    = ANY, and an ORDER BY made Postgres, with statistics in a small
+--    table, skip scan project_members_project_id_user_id_key on user_id
+--    for rows already in project order, one descent through every
+--    project's entries, where without one it reads the caller's rows
+--    through project_members_user_id_idx.
 -- 2. gray_app and gray_filter may execute it, the roles that read through
 --    the policies. PUBLIC and gray_views may not: a function in a policy
 --    runs as the caller, never as a view's owner.
@@ -131,7 +137,7 @@ CREATE FUNCTION gray.member_project_ids() RETURNS uuid[]
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = gray, pg_temp
 AS $$
-    SELECT coalesce(array_agg(pm.project_id ORDER BY pm.project_id), '{}')
+    SELECT coalesce(array_agg(pm.project_id), '{}')
     FROM gray.project_members pm
     WHERE pm.user_id = gray.current_user_id()
       AND pm.deleted_at IS NULL

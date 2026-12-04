@@ -474,11 +474,16 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   of the `SECURITY DEFINER` functions, triggers' queries and foreign keys'
   checks. Every scan of a table of `gray` in any of those plans must be an
   index scan bounded by an equality on its index's leading column
-  (`testdb.LeadingWalks`), but one it accepts and logs: in
-  `gray.member_project_ids()`'s body, with statistics, a skip scan of
-  `project_members_project_id_user_id_key` on `user_id`, which its
-  `ORDER BY` invites (`membershipSkipScan`; a migration should drop the
-  `ORDER BY`). Sign-in's statements are `auth`'s, which store's tests may
+  (`testdb.LeadingWalks`), with no exception; and
+  `gray.member_project_ids()`'s body, which every policy runs once a
+  statement, must read `project_members` through
+  `project_members_user_id_idx` by `user_id` (`readsMembershipsByUser`;
+  `TestRequestsReadOnlyTheCallersRows` holds it in the larger shapes too).
+  Its `array_agg` has no `ORDER BY`, and must not get one: with one,
+  Postgres skip scanned `project_members_project_id_user_id_key` on
+  `user_id`, through every project's entries, in every small database
+  with statistics; the array is only ever compared with `= ANY`. Sign-in's
+  statements are `auth`'s, which store's tests may
   not import: `TestSignInReadsOnlyByKey` (`internal/auth`) holds them the
   same way, with the checks shared through `testdb`. A plan that shows in
   few databases is caught in most runs, not in every run: the label join

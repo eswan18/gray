@@ -262,10 +262,19 @@ recovery, the tests, CI and the documents.
     without the `ORDER BY` the same statement reads
     `project_members_user_id_idx`. It is a cost of a descent a project,
     not a channel: the function runs as its owner, returns the caller's
-    memberships alone, and its condition is the server's (6.2). The test
-    accepts exactly that walk in exactly that body, and logs it. The fix
-    is a migration that drops the `ORDER BY`, which this round, bound not
-    to change 0011, did not make.
+    memberships alone, and its condition is the server's (6.2). *Fixed in
+    0011 itself*, which no database has run, since it exists only on this
+    branch: the function's `array_agg` has no `ORDER BY`, the array being
+    only ever compared with `= ANY` (no test, policy or Go code reads its
+    order). Everything else about the function is as it was. Its body now
+    reads `project_members` through `project_members_user_id_idx` by
+    `user_id` in every database and shape, both statistics states: an
+    index scan with statistics in the small and few-project shapes, a
+    bitmap scan otherwise, where before it had been the skip scan, or the
+    same bitmap scan and a sort. The test accepts no exception, and
+    requires that index of the body each time it runs, in the 40 small
+    databases and in `TestRequestsReadOnlyTheCallersRows`' shapes
+    (`readsMembershipsByUser`).
 24. **CI's time, and a plan test that failed under load.** Under the race
     detector, with CPU limits, `internal/store` was still running after 628
     s, against `go test`'s default package timeout of 10 minutes (the `Go`
@@ -961,11 +970,10 @@ caller's own. Section 7.2 turns that into tests, one database per shape.
   reports for the statements that functions, triggers and foreign keys run
   inside them too; `TestSignInReadsOnlyByKey` does the same for sign-in.
   Every scan of a table of `gray` must be bounded by an equality on its
-  index's leading column. Two walks were found and closed, the labels'
-  merge join and the label unlink, and one accepted and left for a
-  migration: `gray.member_project_ids()`'s skip scan (problem 23). Its
-  time is not measured, and a walk that shows in few databases can pass a
-  run (problem 19).
+  index's leading column. Three walks were found and closed: the labels'
+  merge join, the label unlink, and `gray.member_project_ids()`'s skip
+  scan (problem 23). Its time is not measured, and a walk that shows in
+  few databases can pass a run (problem 19).
 
 Roll-forward's read, which the first draft left open, is closed by D6 in
 the measured shape. The list's page and short ids, which the first draft
@@ -2040,8 +2048,9 @@ asserts the scan without the setting.
 The report's `R_0011_membership_initplan.sql`, without its psql line, with
 the index named as D4 says, with step 0 added (revised after the review of
 the build), with step 7 summarised at its end (added after the review of
-the build, problem 19), and with its comments shortened. The builder
-writes the file's header comment.
+the build, problem 19), with the function's `ORDER BY` dropped (after
+the final review, problem 23), and with its comments shortened. The
+builder writes the file's header comment.
 
 ```sql
 -- 0. Every table whose policy changes, all locked at once or none, never
@@ -2072,12 +2081,14 @@ BEGIN
 END
 $$;
 
--- 1-2. Membership as one array, evaluated once per statement.
+-- 1-2. Membership as one array, evaluated once per statement, in no
+-- order: it is only compared with = ANY, and an ORDER BY made Postgres skip
+-- scan the (project_id, user_id) key (problem 23).
 CREATE FUNCTION gray.member_project_ids() RETURNS uuid[]
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = gray, pg_temp
 AS $$
-    SELECT coalesce(array_agg(pm.project_id ORDER BY pm.project_id), '{}')
+    SELECT coalesce(array_agg(pm.project_id), '{}')
     FROM gray.project_members pm
     WHERE pm.user_id = gray.current_user_id()
       AND pm.deleted_at IS NULL

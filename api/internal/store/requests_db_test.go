@@ -545,6 +545,9 @@ func TestRequestsReadOnlyTheCallersRows(t *testing.T) {
 				if analyzed && rs.tempted != nil {
 					t.Run("the control scans", func(t *testing.T) { controlScans(t, s, rs.tempted) })
 				}
+				// Last: it turns auto_explain on for the connections opened
+				// after it.
+				t.Run("the membership function reads by user", func(t *testing.T) { membershipsReadByUser(t, s) })
 			})
 		}
 	}
@@ -659,6 +662,44 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 		}
 		return nil
 	}))
+}
+
+// gray.member_project_ids()'s body, which every policy runs once a
+// statement, reads the caller's memberships through
+// project_members_user_id_idx by user_id, beside the shape's other user, and
+// so reads no other user's index entries (readsMembershipsByUser): for a
+// get, a list and a filter, as Postgres reports the body's plan when it runs
+// (testdb.ExplainNested), which EXPLAIN shows as an InitPlan's one node.
+func membershipsReadByUser(t *testing.T, s *shape) {
+	ctx := context.Background()
+	s.tdb.ExplainNested(t)
+	body := memberProjectIDsBody(t, s)
+	rec := &testdb.Recorder{}
+	pool := s.tdb.RecordingPool(t, rec)
+	expr := parseFilter(t, `true`)
+	for name, run := range map[string]func(tx pgx.Tx) error{
+		"a get":    func(tx pgx.Tx) error { _, err := GetTask(ctx, tx, s.tasks[10].id); return err },
+		"the list": func(tx pgx.Tx) error { _, err := ListTasks(ctx, tx, s.live, nil, Page{Limit: 200}); return err },
+		"a filter": func(tx pgx.Tx) error {
+			_, err := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
+			return err
+		},
+	} {
+		rec.Start()
+		require.NoError(t, pool.WithUser(ctx, s.caller, run), name)
+		_, reported := rec.Stop(t)
+		bodies := 0
+		for _, p := range reported {
+			if p.Query != body {
+				continue
+			}
+			bodies++
+			t.Logf("%s: gray.member_project_ids()'s body: %s", name, planSummary(p.Root))
+			assert.True(t, readsMembershipsByUser(p.Root), "%s: gray.member_project_ids() read gray.project_members "+
+				"other than through project_members_user_id_idx by user_id: %s", name, planSummary(p.Root))
+		}
+		assert.Positive(t, bodies, "%s: no plan of gray.member_project_ids()'s body was reported", name)
+	}
 }
 
 // The control: with sequential scans back on after the transaction's first
