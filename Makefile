@@ -20,7 +20,26 @@ PLATFORM ?=
 CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: types types-check repeat-cases repeat-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check
+# The browser the web app's end-to-end suite (api/internal/webtest) drives:
+# Chrome for Testing's chrome-headless-shell, pinned by version and by the
+# SHA-256 of each platform's archive, as scripts/fetch-chrome.sh downloads it
+# from storage.googleapis.com/chrome-for-testing-public/<version>/<platform>/.
+# Google publishes no checksums for these archives, so each value below was
+# computed when the version was pinned, from the archive then downloaded,
+# whose MD5 matched the one Google's storage reports for it (x-goog-hash);
+# an archive that differs fails the script. The version is the newest Stable
+# release at least a week old when it was pinned (158.0.8127.91, published
+# 2026-11-22, pinned 2026-12-03), resolved from
+#   https://googlechromelabs.github.io/chrome-for-testing/known-good-versions.json
+# and the Last-Modified of each archive. internal/webtest reads these lines:
+# keep each on one line, in this form.
+CHROME_VERSION := 158.0.8127.91
+CHROME_SHA256_LINUX64 := 95fd6e7f5c7244545102abd33ae7a01b58d84e19e646416a5a50f34d13c92a01
+CHROME_SHA256_LINUX_ARM64 := 8d7a9a98ef485a4bf084381a46f54feb19636b7c7eb6d30ddac631ac2397d680
+CHROME_SHA256_MAC_ARM64 := 24b1a428a745e8ec69b3d299af0f1ec33b2f8e6a34e19bffe723cbbacd718baa
+CHROME_SHA256_MAC_X64 := a15b97a52366001b9c59d74b1265e8e5d12f2dae29cbf8314af491fd0243ff40
+
+.PHONY: types types-check repeat-cases repeat-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e
 
 # types writes TYPES_FILE.
 types:
@@ -106,3 +125,20 @@ web-install:
 # build's own test (test:dist) reads web/dist, so it comes after the build.
 web-check:
 	cd web && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build && npm run test:dist
+
+# e2e-browser puts the pinned browser for this machine in bin/chrome/ (and
+# its verified archive in bin/chrome-archives/), downloading it only when it
+# is missing. The end-to-end suite never downloads anything itself.
+e2e-browser:
+	scripts/fetch-chrome.sh $(CHROME_VERSION) linux64=$(CHROME_SHA256_LINUX64) \
+		linux-arm64=$(CHROME_SHA256_LINUX_ARM64) mac-arm64=$(CHROME_SHA256_MAC_ARM64) \
+		mac-x64=$(CHROME_SHA256_MAC_X64)
+
+# web-e2e builds the web app and runs the end-to-end suite against it in the
+# pinned browser. It needs web-install first, Docker and a C compiler, and
+# the network once, for the browser. go test ./... skips the suite when the
+# build or the browser is missing; here it fails instead.
+web-e2e: e2e-browser
+	cd web && npm run build
+	cd api && GRAY_REQUIRE_BROWSER=1 GRAY_REQUIRE_DOCKER=1 GRAY_WEB_DIST="$(CURDIR)/web/dist" \
+		go test -count=1 -timeout 20m ./internal/webtest/

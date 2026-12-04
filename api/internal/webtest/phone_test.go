@@ -1,0 +1,82 @@
+package webtest
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/wire"
+)
+
+// minTarget is the least width and height of a control a finger presses on
+// a phone (web design 9).
+const minTarget = 44.0
+
+// TestPhone: on a 390 px touch phone, the round add button opens the add
+// sheet with its field focused; a task added there gets a two-line row;
+// tapping its title opens the task alone, full screen, with Back, which
+// returns home; a swipe right completes a row; every control the phone
+// layout names measures at least 44 × 44 px; and the home and the task
+// screen pass axe in both themes.
+func TestPhone(t *testing.T) {
+	waitsFor(t, "Task 8: the home screen", "Task 9: quick add", "Task 11: the task screen",
+		"Task 13: its Skip and Delete", "Task 17: the phone")
+	h := New(t)
+	u := h.SignIn("phoner")
+	today := h.Me(u).Today
+	daily := h.CreateTask(u, wire.TaskCreate{Title: "Feed the cat", DueDate: &today, RRule: ptr("FREQ=DAILY"),
+		RepeatMode: ptr("schedule")})
+	h.Phone()
+	h.Go("/")
+	h.WaitVisible(Row("Feed the cat"))
+
+	add := Button("Add a task")
+	h.Click(add)
+	sheet := Dialog("Add a task")
+	h.WaitVisible(sheet)
+	field := Field("Add a task").Within(sheet)
+	h.WaitFocus(field)
+	h.Type(field, "Call the bank")
+	h.Click(Button("Add").Within(sheet))
+	h.WaitGone(sheet)
+	row := Row("Call the bank")
+	h.WaitVisible(row)
+	lines := strings.Split(strings.TrimSpace(h.Text(row)), "\n")
+	require.Len(t, lines, 2, "a phone's row is the title over the meta line: %q", lines)
+	assert.Equal(t, "Call the bank", lines[0])
+	assert.Equal(t, "Personal", lines[1], "the meta line: the project, then P1–P3 and repeats when they apply")
+
+	id := h.taskID(u, "Call the bank")
+	h.Click(Link("Call the bank"))
+	h.WaitURL("/task/" + id.String())
+	h.WaitVisible(Button("Back"))
+	assert.Zero(t, h.Count(Section("Ready")), "the task is shown alone, not over the home")
+	h.Click(Button("Back"))
+	h.WaitURL("/")
+
+	h.Swipe(row, 200)
+	h.WaitText("Completed “Call the bank”")
+	h.WaitGone(row)
+	assert.NotNil(t, h.Task(u, id).CompletedAt, "the swipe completed it")
+
+	sizes := []El{Button("Search"), Button("Account"), add, Checkbox("Complete “Feed the cat”")}
+	for _, e := range sizes {
+		b := h.Box(e)
+		assert.GreaterOrEqual(t, b.Width, minTarget, "%s is %.0f px wide", e, b.Width)
+		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", e, b.Height)
+	}
+	h.Axe("the phone's home")
+
+	h.Click(Link("Feed the cat"))
+	h.WaitURL("/task/" + daily.ID.String())
+	for _, e := range []El{Button("Back"), Button("Skip this one"), Button("Delete task")} {
+		b := h.Box(e)
+		assert.GreaterOrEqual(t, b.Width, minTarget, "%s is %.0f px wide", e, b.Width)
+		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", e, b.Height)
+	}
+	h.Axe("the phone's task screen")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}

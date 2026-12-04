@@ -25,7 +25,8 @@ go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 
 and, from the repository root, `make types-check`; after changing the
 command-line client, also `make cli-check` and `make cli-test`, which the
-`CLI` job runs.
+`CLI` job runs; after changing the web app, `make web-check` and `make
+web-e2e`.
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
@@ -38,6 +39,19 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `bash-completion` package. Without them it skips; with
   `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the `CLI` job, which installs
   the package, it fails instead.
+- The web app's end-to-end suite (`internal/webtest`) needs, besides
+  Docker, the built app (`make web-install`, then `npm run build` in
+  `web/`, or `GRAY_WEB_DIST` naming a build) and the pinned browser (`make
+  e2e-browser`, which downloads it once into `bin/chrome/`). Without either
+  it skips, saying which and how to get it; with `GRAY_REQUIRE_BROWSER=1`,
+  as `make web-e2e` and the `Web` job set, it fails instead. It never
+  builds or downloads anything itself, so `go test ./...` stays as fast
+  and offline as before. After changing the web app, the server's
+  handling of `/`, `/oauth` or cookies, or anything the suite drives, run
+  `make web-e2e` from the root: it builds the app, fetches the browser if
+  missing, and runs the suite (about 10 seconds once Docker's image is
+  pulled). A `web/dist` older than the app's sources is refused, so the
+  suite never passes against a stale build.
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
   the version the `Go` job pins (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
@@ -505,6 +519,46 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `TestRequestsReadOnlyTheCallersRows` runs beside another user's 14,000
   tasks in one project or over 200, and beside a few, bounding the rows it
   reads.
+- `internal/webtest` is the web app's end-to-end suite, test files only
+  (its one other file, `doc.go`, holds the package comment), like
+  `internal/clitest`, whose harness it copies: the real handler over one
+  shared test database a binary, the stub identity, no `t.Parallel`. It
+  serves the built app on a loopback port with `APP_BASE_URL` that
+  address, and drives Chrome for Testing's `chrome-headless-shell` through
+  `github.com/chromedp/chromedp`, which only its test files may import
+  (`TestTheBrowserDriverStaysInTests`; neither binary links it). A user
+  signs in through the browser, by the server's real `/oauth/login`, the
+  stub identity and the callback, never by planted cookies; each person
+  is a tab in a browser context of their own (`NewTab`). Cookie names come
+  from `auth.CookieNames`.
+- The browser is pinned by version and by the SHA-256 of each platform's
+  archive (`CHROME_VERSION` and `CHROME_SHA256_*` in the `Makefile`,
+  which the suite reads to refuse a browser left by an older pin);
+  `scripts/fetch-chrome.sh` downloads only from
+  `storage.googleapis.com/chrome-for-testing-public` and refuses an
+  archive that differs. Google publishes no checksums for these archives,
+  so a pin is trust on first download: to move to a newer browser, take
+  the newest Stable version at least a week old from
+  `known-good-versions.json`, download every platform's archive, check
+  each archive's MD5 against the `x-goog-hash` Google's storage reports
+  for it, and record the SHA-256s with the version in one commit. Never
+  write a checksum not computed from a downloaded archive.
+- In the suite, the browser reaches loopback only (every host name,
+  `localhost` included, resolves to nothing; no proxy), runs in a fixed
+  zone and locale (`testZone`, Asia/Tokyo; `testLocale`, en-GB) whatever
+  the machine's, and gets none of the test's environment. Every wait is on
+  a condition, polled and bounded by `stepTimeout`, and fails saying what
+  it waited for; never a sleep. A date a flow expects comes from the
+  user's `today` by the database's clock (`Harness.Me`), never Go's clock.
+  Elements are found by ARIA role and accessible name, as the browser
+  computes them (`Button`, `Field`, `Row`, `Panel`...), never by CSS
+  class or test id: a screen keeps the names the design and the suite's
+  flows give its controls. Seed and assert through `Ops`, as the test's
+  own user, or `DB.Owner` scoped to that user's rows.
+- A flow that drives screens not yet built is skipped with
+  `waitsFor(t, "Task N: …")`, naming the plan's tasks it waits for; when
+  they merge, deleting that line is the change, and a failure then means
+  the screen and the plan disagree.
 
 ### Deployment
 
@@ -980,6 +1034,15 @@ change to its output, its storage or its requests as a security change.
 - **gitleaks over this worktree** must be given the real git directory
   (`GIT_DIR`): mounted at the same path, it can scan 0 commits and report
   no leaks.
+- **Under reduced motion a style lags a frame.** The end-to-end suite
+  emulates `prefers-reduced-motion: reduce`, under which the app's
+  styles give every element `transition-duration: 0.01ms`; with
+  `transition-property` at its initial `all`, every change of a property
+  is then a transition, and a computed style read in the frame it starts
+  is the old value. After a change of theme, a colour read or an axe run
+  saw the previous theme one time in three until the suite waited for
+  running transitions to end (`WaitStill`, which `WaitSettled` and `Axe`
+  call). Read a computed style only after it.
 
 ## The schema safety check
 
