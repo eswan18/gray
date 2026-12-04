@@ -1,10 +1,11 @@
 import * as RadixToast from "@radix-ui/react-toast";
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import { cn } from "@/ui/cn";
 import {
   DEFAULT_DURATION_MS,
+  setToastsPaused,
   subscribeToToasts,
   toast,
   useToasts,
@@ -18,6 +19,11 @@ import {
  * focus. Mounted once, in the shell. Toasts are `inverse` with `on-inverse`
  * text (never `warn`, which fails contrast there: the plan's tokens);
  * bottom left on desktop, above the phone's add button on a phone.
+ *
+ * While the pointer is over the toasts or focus is in them, the
+ * notifications are paused (toast-store.ts): a countdown stops, and so
+ * does an undo window that follows it (WCAG 2.2.1). Radix pauses its own
+ * durations then too.
  */
 export function Toaster() {
   const toasts = useToasts();
@@ -40,6 +46,13 @@ export function Toaster() {
     const v = viewport.current;
     if (v && !v.contains(document.activeElement)) v.focus();
   }, [toasts]);
+  const forgetHover = usePause(viewport);
+  // No toast is left to be over: a pointer still resting where one was
+  // must not hold the next toast's window.
+  const none = toasts.length === 0;
+  useEffect(() => {
+    if (none) forgetHover();
+  }, [none, forgetHover]);
 
   return (
     <RadixToast.Provider duration={DEFAULT_DURATION_MS} swipeDirection="right">
@@ -56,6 +69,56 @@ export function Toaster() {
       />
     </RadixToast.Provider>
   );
+}
+
+/**
+ * Pauses the notifications while the pointer is over the list of toasts
+ * or focus is in it, and lets them go on when both have left; returns what
+ * forgets the pointer. They go on when the Toaster goes, so that nothing
+ * waits on a pause no one can end.
+ */
+function usePause(viewport: RefObject<HTMLOListElement | null>): () => void {
+  const state = useRef({ hovered: false, focused: false });
+  const forget = useRef(() => {});
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const s = state.current;
+    const update = () => setToastsPaused(s.hovered || s.focused);
+    const enter = () => {
+      s.hovered = true;
+      update();
+    };
+    const leave = () => {
+      s.hovered = false;
+      update();
+    };
+    const focusIn = () => {
+      s.focused = true;
+      update();
+    };
+    const focusOut = (e: FocusEvent) => {
+      if (e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+      s.focused = false;
+      update();
+    };
+    forget.current = leave;
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("pointerleave", leave);
+    el.addEventListener("focusin", focusIn);
+    el.addEventListener("focusout", focusOut);
+    return () => {
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("focusin", focusIn);
+      el.removeEventListener("focusout", focusOut);
+      forget.current = () => {};
+      s.hovered = false;
+      s.focused = false;
+      setToastsPaused(false);
+    };
+  }, [viewport]);
+  return useCallback(() => forget.current(), []);
 }
 
 // Controls on `inverse` take an `on-inverse` focus ring: the page's focus
@@ -115,8 +178,8 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
       >
         <X aria-hidden="true" size={16} />
       </RadixToast.Close>
-      {t.countdownEndsAt !== undefined && t.countdown ? (
-        <Countdown endsAt={t.countdownEndsAt} total={t.countdown} />
+      {t.countdown ? (
+        <Countdown endsAt={t.countdownEndsAt} left={t.countdownLeft} total={t.countdown} />
       ) : null}
     </RadixToast.Root>
   );
@@ -130,24 +193,59 @@ function reducedMotion(): boolean {
   }
 }
 
-/** A bar along the toast's foot that drains until endsAt: decoration, hidden from assistive technology. */
-function Countdown({ endsAt, total }: { endsAt: number; total: number }) {
+/**
+ * A bar along the toast's foot that drains until endsAt: decoration,
+ * hidden from assistive technology. While paused (endsAt undefined) it
+ * stands still at what is left. For a reader who asks for less motion it
+ * steps down once a second instead of sliding, so the time left still
+ * shows.
+ */
+function Countdown({
+  endsAt,
+  left,
+  total,
+}: {
+  endsAt: number | undefined;
+  left: number | undefined;
+  total: number;
+}) {
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = bar.current;
-    if (!el || typeof el.animate !== "function" || reducedMotion()) return;
-    const left = Math.max(0, Math.min(endsAt - Date.now(), total));
-    const animation = el.animate(
-      [{ transform: `scaleX(${total > 0 ? left / total : 0})` }, { transform: "scaleX(0)" }],
-      { duration: left, easing: "linear", fill: "forwards" },
-    );
+    if (!el) return;
+    const scale = (ms: number) =>
+      `scaleX(${total > 0 ? Math.min(Math.max(ms, 0), total) / total : 0})`;
+    if (endsAt === undefined) {
+      el.style.transform = scale(left ?? 0);
+      return;
+    }
+    const remaining = Math.max(0, Math.min(endsAt - Date.now(), total));
+    // Where the bar stands without the animation: a browser without it
+    // shows what was left when the toast was drawn.
+    el.style.transform = scale(remaining);
+    if (typeof el.animate !== "function") return;
+    const animation = el.animate([{ transform: scale(remaining) }, { transform: "scaleX(0)" }], {
+      duration: remaining,
+      easing: reducedMotion()
+        ? `steps(${Math.max(1, Math.ceil(remaining / 1_000))}, end)`
+        : "linear",
+      fill: "forwards",
+    });
     return () => animation.cancel();
-  }, [endsAt, total]);
+  }, [endsAt, left, total]);
+  // Inside the toast's padding, on a faint track: at the very edge, the
+  // bar ran into a light page and read as a chipped corner.
   return (
     <div
-      ref={bar}
       aria-hidden="true"
-      className="absolute inset-x-0 bottom-0 h-0.5 origin-left scale-x-0 bg-on-inverse"
-    />
+      className="absolute inset-x-4 bottom-1.5 h-0.5 overflow-hidden rounded-full bg-on-inverse/25"
+    >
+      <div
+        ref={bar}
+        // Scaled by its transform alone: Tailwind's scale-x utilities set the
+        // separate scale property, which would multiply with it.
+        className="h-full origin-left rounded-full bg-on-inverse"
+      />
+    </div>
   );
 }

@@ -1,11 +1,12 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 
 import type { Home, Task } from "@/api/types.gen";
 import { HomeScreen } from "@/features/home/home-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
-import { answers, deferred, ok, type Reply } from "@/test/http";
+import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { answers, deferred, ok, until, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { renderWithProviders } from "@/test/render";
 import { Toaster } from "@/ui/toast";
@@ -137,6 +138,36 @@ it("keeps every task added in the window, newest last, and lets them all go with
   // The server's home places them: here, nowhere, and the strip goes all the same.
   await waitFor(() => expect(strip()).toBeNull());
   expect(screen.queryByRole("link", { name: "Buy milk" })).toBeNull();
+});
+
+it("completes a task from the strip as from a section: at once, with Undo, and the next home places it", async () => {
+  const milk = task({ title: "Buy milk" });
+  const { user, homes, gate } = show([ok(before()), ok(before())], [milk]);
+  const posts = answers(
+    "post",
+    `/api/v1/tasks/${milk.id}/complete`,
+    ok({ ...milk, completed_at: "2026-12-03T10:00:00Z" }),
+  );
+  await screen.findByRole("link", { name: "Read a book" });
+  const release = gate.hold();
+  await add(user, "Buy milk");
+  const region = await screen.findByRole("region", { name: "Just added" });
+  vi.useFakeTimers();
+
+  fireEvent.click(within(region).getByRole("checkbox", { name: "Complete “Buy milk”" }));
+  await act(() => until(() => posts.length === 1));
+  expect(within(region).getByRole("checkbox", { name: "Complete “Buy milk”" })).toBeChecked();
+  expect(within(region).getByRole("link", { name: "Buy milk" })).toHaveClass("line-through");
+  expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  // The answer: still completed, under its own key, which the strip reads.
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(within(region).getByRole("checkbox", { name: "Complete “Buy milk”" })).toBeChecked();
+
+  act(() => release());
+  await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS));
+  await act(() => until(() => homes.length === 2));
+  await act(() => until(() => screen.queryByRole("region", { name: "Just added" }) === null));
+  expect(gate.held).toBe(false);
 });
 
 it.each(["light", "dark"] as const)(

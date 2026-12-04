@@ -30,7 +30,16 @@ import { useSyncExternalStore } from "react";
  *     toast; the notifications are reached with F8.
  *   - countdown, in ms, shows a bar that drains over that long from when it
  *     is set: what is left of a window the caller times itself. It closes
- *     nothing; set duration (or dismiss) for that.
+ *     nothing; set duration (or dismiss) for that. It stops while the
+ *     notifications are paused, as the caller's window should (below).
+ *   - onClose is called once when the toast goes, however it goes:
+ *     dismissed by the person, closed by its duration, let go for a newer
+ *     one, or dismissed by its caller. An Undo whose toast has gone can no
+ *     longer be pressed, so its window closes (Task 10).
+ *   - Paused (toastsPaused, subscribeToPause): while the pointer is over
+ *     the notifications or focus is in them, as the Toaster tells it, so a
+ *     caller timing a window stops its clock too (WCAG 2.2.1, timing
+ *     adjustable). Radix pauses its own durations the same way.
  *   - update merges what it is given: a member given as undefined is
  *     removed. A change of title or description is announced again.
  *   - At most MAX_TOASTS show, the newest last; showing another lets the
@@ -61,6 +70,8 @@ export interface ToastInput {
    * Left out, a toast is announced at once (Radix's "foreground").
    */
   polite?: boolean;
+  /** Called once, when the toast goes, however it goes. */
+  onClose?(): void;
 }
 
 /** A toast as the Toaster renders it. */
@@ -68,8 +79,10 @@ export interface ShownToast extends ToastInput {
   readonly id: string;
   /** Changes when the words change, so the toast is announced again. */
   readonly version: number;
-  /** When the countdown ends (Date.now() time), when there is one. */
+  /** When the countdown ends (Date.now() time), while it runs. */
   readonly countdownEndsAt?: number;
+  /** What is left of the countdown, in ms, while the notifications are paused. */
+  readonly countdownLeft?: number;
 }
 
 export const DEFAULT_DURATION_MS = 5_000;
@@ -77,19 +90,40 @@ export const MAX_TOASTS = 3;
 
 let toasts: readonly ShownToast[] = [];
 let serial = 0;
+let paused = false;
 const listeners = new Set<() => void>();
+const pauseListeners = new Set<(paused: boolean) => void>();
 
 function set(next: readonly ShownToast[]): void {
+  const gone = toasts.filter((t) => !next.some((n) => n.id === t.id));
   toasts = next;
   for (const listener of [...listeners]) listener();
+  for (const t of gone) t.onClose?.();
 }
 
 function withCountdown(t: ShownToast, countdown: number | undefined): ShownToast {
+  const running = countdown !== undefined && !paused;
   return {
     ...t,
     countdown,
-    countdownEndsAt: countdown === undefined ? undefined : Date.now() + countdown,
+    countdownEndsAt: running ? Date.now() + countdown : undefined,
+    countdownLeft: countdown !== undefined && paused ? countdown : undefined,
   };
+}
+
+/** t's countdown stopped (paused) or going on from where it stopped. */
+function pauseCountdown(t: ShownToast, now: number): ShownToast {
+  if (paused && t.countdownEndsAt !== undefined) {
+    return {
+      ...t,
+      countdownEndsAt: undefined,
+      countdownLeft: Math.max(0, t.countdownEndsAt - now),
+    };
+  }
+  if (!paused && t.countdownLeft !== undefined) {
+    return { ...t, countdownEndsAt: now + t.countdownLeft, countdownLeft: undefined };
+  }
+  return t;
 }
 
 export const toast = {
@@ -127,6 +161,32 @@ export const toast = {
 
 export type Toasts = typeof toast;
 
+/** Whether the notifications are paused now: hovered, or holding focus. */
+export function toastsPaused(): boolean {
+  return paused;
+}
+
+/** Calls listener with the new state whenever the notifications pause or go on; returns what stops it. */
+export function subscribeToPause(listener: (paused: boolean) => void): () => void {
+  pauseListeners.add(listener);
+  return () => {
+    pauseListeners.delete(listener);
+  };
+}
+
+/**
+ * The Toaster's: pauses the notifications or lets them go on. Every
+ * countdown stops where it is, or goes on from there, and every listener
+ * hears it.
+ */
+export function setToastsPaused(next: boolean): void {
+  if (next === paused) return;
+  paused = next;
+  const now = Date.now();
+  set(toasts.map((t) => pauseCountdown(t, now)));
+  for (const listener of [...pauseListeners]) listener(paused);
+}
+
 /** Calls listener after every change of the toasts; returns what stops it. */
 export function subscribeToToasts(listener: () => void): () => void {
   listeners.add(listener);
@@ -149,5 +209,6 @@ export function useToast(): Toasts {
 
 /** Forgets every toast: for tests, which share the module between them. */
 export function resetToasts(): void {
+  setToastsPaused(false);
   set([]);
 }

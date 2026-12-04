@@ -88,6 +88,57 @@ describe("on focus", () => {
   });
 });
 
+describe("on mount", () => {
+  it("reads a stale task list shown again, but not while the gate is held, and the release reads it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { queryClient, gate, fetches, stop } = watch(keys.home);
+    await flush();
+    expect(fetches).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 5_001);
+
+    const release = gate.hold();
+    const again = new QueryObserver(queryClient, { queryKey: keys.home, queryFn: fetches });
+    const unsubscribe = again.subscribe(() => {});
+    await flush();
+    expect(fetches).toHaveBeenCalledTimes(1);
+    gate.invalidateLists();
+    release();
+    await flush();
+    expect(fetches).toHaveBeenCalledTimes(2);
+    unsubscribe();
+
+    const third = new QueryObserver(queryClient, { queryKey: keys.home, queryFn: fetches });
+    vi.setSystemTime(Date.now() + 5_001);
+    const unsubscribeThird = third.subscribe(() => {});
+    await flush();
+    expect(fetches).toHaveBeenCalledTimes(3);
+    unsubscribeThird();
+    stop();
+  });
+
+  it("still reads a list never shown, and a task, while the gate is held", async () => {
+    const { queryClient, gate, stop } = watch(keys.me);
+    gate.hold();
+    for (const key of [keys.search("q", "rent"), keys.task("t1")]) {
+      const fetches = vi.fn(async () => ({ key }));
+      const first = new QueryObserver(queryClient, { queryKey: key, queryFn: fetches });
+      const off = first.subscribe(() => {});
+      await flush();
+      expect(fetches, key.join(" ")).toHaveBeenCalledTimes(1);
+      off();
+      if (key[0] === keys.task("")[0]) {
+        await queryClient.invalidateQueries({ queryKey: key, refetchType: "none" });
+        const again = new QueryObserver(queryClient, { queryKey: key, queryFn: fetches });
+        const offAgain = again.subscribe(() => {});
+        await flush();
+        expect(fetches, key.join(" ")).toHaveBeenCalledTimes(2);
+        offAgain();
+      }
+    }
+    stop();
+  });
+});
+
 it("refetches the stale home when the network comes back, but not while the gate is held", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const { fetches, gate, stop } = watch(keys.home);

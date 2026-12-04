@@ -1,0 +1,164 @@
+import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+
+import { markCompleting, replaceTask } from "@/api/cache";
+import { isApiError } from "@/api/errors";
+import { actOnOccurrence } from "@/api/history";
+import { keys } from "@/api/keys";
+import { useRefetchGate, type RefetchGate } from "@/api/refetch-gate";
+import { api } from "@/api/routes";
+import type { Task } from "@/api/types.gen";
+import { completionsOf } from "@/features/complete/completions";
+import { ADVANCED_MS, createUndo, UNDO_WINDOW_MS, type Undo } from "@/features/complete/undo";
+import { describeFailure, messageOf, type FailureToast } from "@/lib/report";
+import { subscribeToPause, toast, toastsPaused } from "@/ui/toast-store";
+
+export { useCompletionState } from "@/features/complete/completions";
+
+/** How long the words after a window stay: the completion's failure, the reopen's answer. */
+const FAILED_MS = 5_000;
+const REOPENED_MS = 3_000;
+const UNDO_FAILED_MS = 6_000;
+
+/**
+ * Completes a task from anywhere: a row's checkbox, the panel's, the x
+ * key, a swipe. The task panel takes it as its host's complete:
+ *
+ *   const complete = useComplete();
+ *   <TaskPanelHostProvider host={{ ..., complete }}>
+ *
+ * Every caller gets the same undo, since the window and its toast are the
+ * app's, not the caller's: unmounting the caller changes nothing.
+ */
+export function useComplete(): (task: Task) => Promise<void> {
+  const qc = useQueryClient();
+  const gate = useRefetchGate();
+  return useCallback((task: Task) => complete(qc, gate, task), [qc, gate]);
+}
+
+const kept = (q: Query) => q.state.data !== undefined;
+
+/**
+ * One completion, with undo (web design 6), from the press to the window's
+ * close. In order:
+ *
+ *   1. The refetch gate is held, and the row is shown completed at once
+ *      (markCompleting), after any read of the lists already under way is
+ *      stopped, so that its older answer cannot undo it.
+ *   2. A toast says so, with Undo, and the completion is sent
+ *      (actOnOccurrence: the client's history check after a retry).
+ *   3. Refused, or with no answer: the row is put back and the toast says
+ *      why; there is no window. Answered: the server's task is shown (a
+ *      repeating task's new date, highlighted for ADVANCED_MS), and the
+ *      window opens: UNDO_WINDOW_MS, paused while the person is in the
+ *      notifications (WCAG 2.2.1), with a countdown on the toast.
+ *   4. Undo, pressed before the answer or inside the window, sends the
+ *      reopen once the completion is answered, never before. A refused
+ *      reopen says the server's words and leaves the task completed.
+ *   5. However it ends (expired, undone, refused, its toast dismissed or
+ *      let go for a newer one), the lists and the task are read again
+ *      once, and the hold is released, exactly once, in that order, so
+ *      that the last of several windows to close reads them once.
+ *
+ * The window lives here and in the toast store, not in a component, so
+ * leaving the screen does not leave the gate held.
+ */
+export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): Promise<void> {
+  const store = completionsOf(qc);
+  // One completion of a task at a time; a completed task has none to make.
+  if (task.completed_at !== null || store.isCompleting(task.id)) return;
+  store.start(task.id);
+  const release = gate.hold();
+  const undo = createUndo();
+  const stopPausing = followPause(undo);
+  const title = task.title;
+  let gone = false;
+  let id = "";
+  /** The toast's new words, or a new toast when the person no longer has it: a failure is always told. */
+  const tell = (t: FailureToast | null, duration: number, always: boolean) => {
+    const words = t && {
+      title: t.title,
+      description: t.description,
+      action: undefined,
+      countdown: undefined,
+      duration,
+    };
+    if (!words) toast.dismiss(id);
+    else if (!gone) toast.update(id, words);
+    else if (always) toast.show(words);
+  };
+
+  try {
+    void qc.cancelQueries({ queryKey: keys.taskLists, predicate: kept });
+    void qc.cancelQueries({ queryKey: keys.task(task.id), predicate: kept });
+    const restore = markCompleting(qc, task);
+    id = toast.show({
+      title: `Completed “${title}”`,
+      action: {
+        label: "Undo",
+        altText: `Undo completing “${title}”`,
+        onClick: () => {
+          if (undo.request()) {
+            toast.update(id, {
+              title: `Reopening “${title}”…`,
+              action: undefined,
+              countdown: undefined,
+            });
+          }
+        },
+      },
+      duration: Infinity,
+      onClose: () => {
+        gone = true;
+        undo.close();
+      },
+    });
+
+    let done: Task;
+    try {
+      done = await actOnOccurrence(task, "completed");
+    } catch (err) {
+      undo.failed();
+      restore();
+      tell(describeFailure(err, "completed"), FAILED_MS, true);
+      return;
+    } finally {
+      store.end(task.id);
+    }
+
+    replaceTask(qc, done);
+    if (done.completed_at === null) store.advance(task.id, ADVANCED_MS);
+    if (undo.answered()) toast.update(id, { countdown: UNDO_WINDOW_MS });
+    if ((await undo.result) === "expired") {
+      toast.dismiss(id);
+      return;
+    }
+
+    try {
+      replaceTask(qc, await api.reopenTask(task.id));
+      tell({ title: `Reopened “${title}”` }, REOPENED_MS, false);
+    } catch (err) {
+      tell(reopenFailure(err), UNDO_FAILED_MS, true);
+    }
+  } finally {
+    store.end(task.id); // already, unless something above threw before the answer
+    stopPausing();
+    gate.taskChanged(task.id);
+    release();
+  }
+}
+
+/** The words for a refused reopen: the server's, which leave the task completed; or that nobody knows. */
+function reopenFailure(err: unknown): FailureToast | null {
+  if (isApiError(err) && (err.kind === "outcome-unknown" || err.kind === "signed-out")) {
+    return describeFailure(err, "reopened");
+  }
+  return { title: "Couldn't undo", description: messageOf(err) };
+}
+
+/** Pauses undo while the notifications are paused, from now on; returns what stops it. */
+function followPause(undo: Undo): () => void {
+  const stop = subscribeToPause((paused) => (paused ? undo.pause() : undo.resume()));
+  if (toastsPaused()) undo.pause();
+  return stop;
+}

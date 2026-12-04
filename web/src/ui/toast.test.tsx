@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 
@@ -6,12 +6,17 @@ import { Toaster } from "@/ui/toast";
 import {
   DEFAULT_DURATION_MS,
   MAX_TOASTS,
+  resetToasts,
+  subscribeToPause,
   toast,
+  toastsPaused,
   useToast,
   type ToastInput,
 } from "@/ui/toast-store";
 
 const region = () => screen.getByRole("region", { name: /^Notifications/ });
+/** The list the toasts are in: what is hovered and focused. */
+const viewport = () => region().querySelector("ol")!;
 const items = () => within(region()).queryAllByRole("listitem");
 const show = (t: ToastInput) => {
   let id = "";
@@ -216,7 +221,11 @@ describe("the countdown", () => {
       expect(keyframes.at(-1)).toEqual({ transform: "scaleX(0)" });
       expect(options).toMatchObject({ duration: 6_000, fill: "forwards" });
       const bar = animate.mock.contexts[0] as unknown as HTMLElement;
-      expect(bar).toHaveAttribute("aria-hidden", "true");
+      expect(bar.closest('[aria-hidden="true"]')).not.toBeNull();
+      // Scaled by its transform alone: a scale-x utility sets the separate
+      // scale property, which multiplies with it (scale-x-0 hid the bar).
+      expect(bar.className).not.toMatch(/(^|\s)scale-/);
+      expect(bar.style.transform).toBe("scaleX(1)");
       // An update that changes no words leaves the running bar alone.
       act(() => toast.update(id, { duration: 60_000 }));
       expect(animate).toHaveBeenCalledTimes(1);
@@ -235,7 +244,7 @@ describe("the countdown", () => {
     }
   });
 
-  it("does not move for a reader who asks for less motion", () => {
+  it("steps down once a second, rather than sliding, for a reader who asks for less motion", () => {
     const animate = vi.fn(() => ({ cancel: vi.fn() }));
     Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
     const real = window.matchMedia;
@@ -245,12 +254,165 @@ describe("the countdown", () => {
         : real(query),
     );
     try {
+      vi.useFakeTimers({ toFake: ["Date"] });
       render(<Toaster />);
       show({ title: "Completed", duration: Infinity, countdown: 6_000 });
-      expect(animate).not.toHaveBeenCalled();
+      expect(animate).toHaveBeenCalledTimes(1);
+      const [, options] = animate.mock.calls[0] as unknown as [
+        Keyframe[],
+        KeyframeAnimationOptions,
+      ];
+      // Still a countdown the reader can see, in six jumps, none of them a slide.
+      expect(options).toMatchObject({ duration: 6_000, easing: "steps(6, end)" });
     } finally {
       delete (Element.prototype as { animate?: unknown }).animate;
     }
+  });
+
+  it("stops while the notifications are paused, as a still bar at what is left, and goes on from there", () => {
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(10_000);
+      render(<Toaster />);
+      show({ title: "Completed", duration: Infinity, countdown: 6_000 });
+      expect(animate).toHaveBeenCalledTimes(1);
+      const first = animate.mock.results[0].value as { cancel: ReturnType<typeof vi.fn> };
+      const bar = animate.mock.contexts[0] as unknown as HTMLElement;
+
+      vi.setSystemTime(12_000);
+      fireEvent.pointerEnter(viewport());
+      expect(first.cancel).toHaveBeenCalled();
+      const still = /^scaleX\(([\d.]+)\)$/.exec(bar.style.transform);
+      expect(Number(still?.[1])).toBeCloseTo(4_000 / 6_000, 5);
+      vi.setSystemTime(40_000);
+      fireEvent.pointerLeave(viewport());
+      expect(animate).toHaveBeenCalledTimes(2);
+      const [again, options] = animate.mock.calls[1] as unknown as [
+        Keyframe[],
+        KeyframeAnimationOptions,
+      ];
+      expect(again[0]).toEqual({ transform: `scaleX(${4_000 / 6_000})` });
+      expect(options).toMatchObject({ duration: 4_000 });
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
+});
+
+describe("pausing (WCAG 2.2.1)", () => {
+  it("pauses while the pointer is over the notifications, and goes on when it leaves", () => {
+    const heard = vi.fn();
+    const stop = subscribeToPause(heard);
+    render(<Toaster />);
+    show({ title: "Completed", duration: Infinity });
+    expect(toastsPaused()).toBe(false);
+    fireEvent.pointerEnter(viewport());
+    expect(toastsPaused()).toBe(true);
+    fireEvent.pointerLeave(viewport());
+    expect(toastsPaused()).toBe(false);
+    expect(heard.mock.calls).toEqual([[true], [false]]);
+    stop();
+  });
+
+  it("pauses while focus is in the notifications, F8 included, and goes on once it has left them", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Toaster />
+      </>,
+    );
+    show({
+      title: "Completed",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo", onClick: () => {} },
+    });
+    await user.keyboard("[F8]");
+    expect(toastsPaused()).toBe(true);
+    // Moving within them is still in them.
+    within(region()).getByRole("button", { name: "Undo" }).focus();
+    expect(toastsPaused()).toBe(true);
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    expect(toastsPaused()).toBe(false);
+  });
+
+  it("stays paused while either the pointer or focus is still there", () => {
+    render(<Toaster />);
+    show({
+      title: "Completed",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo", onClick: () => {} },
+    });
+    fireEvent.pointerEnter(viewport());
+    within(region()).getByRole("button", { name: "Undo" }).focus();
+    fireEvent.pointerLeave(viewport());
+    expect(toastsPaused()).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    expect(toastsPaused()).toBe(false);
+  });
+
+  it("forgets a hover once no toast is left, so a new toast's time runs", () => {
+    render(<Toaster />);
+    const id = show({ title: "Completed", duration: Infinity });
+    fireEvent.pointerEnter(viewport());
+    act(() => toast.dismiss(id));
+    expect(toastsPaused()).toBe(false);
+  });
+
+  it("goes on when the Toaster goes, so nothing waits on a pause no one can end", () => {
+    const { unmount } = render(<Toaster />);
+    show({ title: "Completed", duration: Infinity });
+    fireEvent.pointerEnter(viewport());
+    expect(toastsPaused()).toBe(true);
+    unmount();
+    expect(toastsPaused()).toBe(false);
+  });
+});
+
+describe("onClose", () => {
+  it("tells the caller once when its toast goes: dismissed by the person, by its time, or by the caller", async () => {
+    vi.useFakeTimers();
+    render(<Toaster />);
+    const byPerson = vi.fn();
+    show({ title: "One", duration: Infinity, onClose: byPerson });
+    const byTime = vi.fn();
+    show({ title: "Two", duration: 3_000, onClose: byTime });
+    const byCaller = vi.fn();
+    const id = show({ title: "Three", duration: Infinity, onClose: byCaller });
+
+    act(() => toast.update(id, { title: "Three again" }));
+    expect(byCaller).not.toHaveBeenCalled();
+
+    fireEvent.click(within(region()).getAllByRole("button", { name: "Dismiss" })[0]);
+    expect(byPerson).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(byTime).toHaveBeenCalledTimes(1);
+    act(() => toast.dismiss(id));
+    act(() => toast.dismiss(id));
+    expect(byCaller).toHaveBeenCalledTimes(1);
+    expect(byPerson).toHaveBeenCalledTimes(1);
+  });
+
+  it(`tells the oldest when it is let go for a newer one, the ${MAX_TOASTS + 1}th`, () => {
+    const oldest = vi.fn();
+    show({ title: "First", duration: Infinity, onClose: oldest });
+    show({ title: "Second", duration: Infinity });
+    show({ title: "Third", duration: Infinity });
+    expect(oldest).not.toHaveBeenCalled();
+    show({ title: "Fourth", duration: Infinity });
+    expect(oldest).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells every one when the toasts are forgotten", () => {
+    const a = vi.fn();
+    const b = vi.fn();
+    show({ title: "First", onClose: a });
+    show({ title: "Second", onClose: b });
+    resetToasts();
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -300,16 +300,13 @@ describe("the home screen", () => {
   });
 });
 
-describe("completing from a row, until Task 10's undo", () => {
+describe("completing from a row (the whole of it: features/complete/use-complete.test.tsx)", () => {
   const completeOf = (t: Task) => `/api/v1/tasks/${t.id}/complete`;
 
-  it("sends the completion of the occurrence shown, keeps the box checked until the new home arrives, then shows it", async () => {
-    const refetched = deferred<Home>();
-    const homes = answers("get", "/api/internal/home", ok(full()), async () =>
-      Response.json(await refetched.promise),
-    );
-    const done = deferred<Task>();
-    const posts = answers("post", completeOf(today), async () => Response.json(await done.promise));
+  it("sends the completion of the occurrence shown, checks the box at once, and offers Undo", async () => {
+    const homes = answers("get", "/api/internal/home", ok(full()));
+    const answer = deferred<Reply>();
+    const posts = answers("post", completeOf(today), async () => (await answer.promise)());
     const { user } = show();
     const box = await screen.findByRole("checkbox", { name: "Complete “Water plants”" });
 
@@ -319,25 +316,15 @@ describe("completing from a row, until Task 10's undo", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(JSON.parse(posts[0].body)).toEqual({ occurrence_date: TODAY });
     expect(posts[0].headers.get("Content-Type")).toBe("application/json");
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(screen.getByText("Completed “Water plants”")).toBeInTheDocument();
 
     // A second press while it is being completed sends nothing more.
     await user.click(box);
     expect(posts).toHaveLength(1);
-
-    done.resolve({ ...today, completed_at: "2026-12-03T10:00:00Z" });
+    // Refused, so that no window is left open when the test ends.
+    answer.resolve(gray(409, "CONFLICT", "This task was changed while you were completing it"));
     await waitFor(() => expect(homes).toHaveLength(2));
-    // Answered, but the new home is not here yet: still checked.
-    expect(screen.getByRole("checkbox", { name: "Complete “Water plants”" })).toBeChecked();
-
-    refetched.resolve(
-      home([
-        homeSection({ key: "overdue", tasks: [overdue] }),
-        homeSection({ key: "ready", tasks: [ready] }),
-      ]),
-    );
-    await waitFor(() => expect(screen.queryByRole("link", { name: "Water plants" })).toBeNull());
-    expect(screen.getByText("Nothing due today.")).toBeInTheDocument();
-    expect(posts).toHaveLength(1);
   });
 
   it("puts a refused completion back, says why, and asks for the home again", async () => {
