@@ -189,6 +189,71 @@ func TestCompleteFromCompletionTwiceInADay(t *testing.T) {
 	assert.Equal(t, []event{{"completed", tomorrow.String(), e.a}}, e.events(early.ID))
 }
 
+// The refusal above holds only while the task's last completion stands as
+// it left it (design 8.2: "the task's last completion, with no edit
+// since"). A from_completion task edited after today's completion, or whose
+// latest event is a skip rather than a completion, is completed again,
+// though the completion leaves its due date where it is, and the completion
+// is logged.
+func TestCompleteFromCompletionAgainAfterAnEditOrASkip(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	tomorrow := addDays(t, today, 1)
+	rule, mode := "FREQ=DAILY", "from_completion"
+
+	// Completed, then edited: the edit is a change since the completion.
+	edited := e.mustCreate(e.a, wire.TaskCreate{Title: "edited", DueDate: &today, RRule: &rule, RepeatMode: &mode})
+	got, err := e.complete(e.a, edited.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	_, err = e.ops.UpdateTask(e.ctx, e.a, edited.ShortID, wire.TaskPatch{Title: wire.Some("renamed")})
+	require.NoError(t, err)
+	got, err = e.complete(e.a, edited.ShortID, nil)
+	require.NoError(t, err, "the task was edited since its completion, so this completion counts")
+	assert.Equal(t, tomorrow, *got.DueDate)
+	assert.Equal(t, []event{{"completed", today.String(), e.a}, {"completed", tomorrow.String(), e.a}}, e.events(edited.ID))
+	// With no edit since that completion, the next one is refused again.
+	_, err = e.complete(e.a, edited.ShortID, nil)
+	requireRefused(t, err, changed)
+	assert.Len(t, e.events(edited.ID), 2)
+
+	// Skipped, then completed: the latest event is a skip, not a completion.
+	skipped := e.mustCreate(e.a, wire.TaskCreate{Title: "skipped", DueDate: &today, RRule: &rule, RepeatMode: &mode})
+	got, err = e.skip(e.a, skipped.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	got, err = e.complete(e.a, skipped.ShortID, nil)
+	require.NoError(t, err, "the latest event is a skip, so this completion counts")
+	assert.Equal(t, tomorrow, *got.DueDate)
+	assert.Equal(t, []event{{"skipped", today.String(), e.a}, {"completed", tomorrow.String(), e.a}}, e.events(skipped.ID))
+}
+
+// A stored rule the rules package cannot read, as one written by other
+// means could be, is the caller's to change: complete and skip refuse it
+// with a VALIDATION_ERROR on rrule, never a server error, and change
+// nothing.
+func TestActionsRefuseAnUnreadableStoredRule(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	task := e.mustCreate(e.a, wire.TaskCreate{Title: "daily", DueDate: &today, RRule: strp("FREQ=DAILY"), OverdueMode: strp("stay")})
+	// COUNT is a part the server refuses and the database does not.
+	_, err := e.tdb.Owner.Exec(e.ctx, `UPDATE gray.tasks SET rrule = 'FREQ=DAILY;COUNT=3' WHERE id = $1`, task.ID)
+	require.NoError(t, err)
+	before := e.get(e.a, task.ShortID)
+
+	const unusable = "this task's repeat rule cannot be used; change it first"
+	_, err = e.complete(e.a, task.ShortID, nil)
+	requireField(t, err, "rrule", unusable)
+	_, err = e.complete(e.a, task.ShortID, &today)
+	requireField(t, err, "rrule", unusable)
+	_, err = e.skip(e.a, task.ShortID, nil)
+	requireField(t, err, "rrule", unusable)
+	assert.Empty(t, e.events(task.ID))
+	assert.Equal(t, before, e.get(e.a, task.ShortID))
+}
+
 // A rule with no occurrence after the one completed ends the task: it is
 // completed, its due date stays, and it can be neither completed nor
 // skipped again.

@@ -54,6 +54,10 @@ func TestNextAfterCompletion(t *testing.T) {
 		// A BY* rule under from_completion stays on its calendar days.
 		{"FREQ=MONTHLY;BYMONTHDAY=1", RepeatFromCompletion, Date(2026, 11, 1), Date(2026, 12, 10), Date(2027, 1, 1), ""},
 		{"FREQ=MONTHLY;BYMONTHDAY=1", RepeatFromCompletion, Date(2026, 12, 1), Date(2026, 11, 20), Date(2027, 1, 1), ""},
+		// BYMONTH alone is a BY* part too: the rule keeps the anchor's day
+		// of the month, rather than taking today's (2027-03-03).
+		{"FREQ=YEARLY;BYMONTH=3", RepeatFromCompletion, Date(2026, 3, 10), Date(2026, 12, 3), Date(2027, 3, 10), ""},
+		{"FREQ=MONTHLY;BYMONTH=3,9", RepeatFromCompletion, Date(2026, 9, 10), Date(2026, 9, 20), Date(2027, 3, 10), ""},
 		// A due date that is not itself an occurrence is still the anchor.
 		{"FREQ=WEEKLY;BYDAY=FR", RepeatSchedule, Date(2026, 12, 2), Date(2026, 12, 2), Date(2026, 12, 4), ""},
 	}
