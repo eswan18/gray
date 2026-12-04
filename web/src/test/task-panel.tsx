@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { act, configure, getConfig } from "@testing-library/react";
+import { act, configure, fireEvent, getConfig } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -62,6 +62,25 @@ export async function settle(done: () => boolean): Promise<void> {
 export async function settleSteps(steps = 25): Promise<void> {
   let n = 0;
   await settle(() => ++n >= steps);
+}
+
+/**
+ * An arrow key on a closed native select, as Chrome on Windows and Linux
+ * handles one: the key goes down, and its default action, before the key
+ * comes up and in the same turn, selects the next option (or the one
+ * before) and fires change. On macOS the key opens the list instead (see
+ * the open-list tests). Nothing moves when the key's down is prevented,
+ * or at either end of the options.
+ */
+export function arrowOnClosedSelect(select: HTMLSelectElement, key: "ArrowDown" | "ArrowUp") {
+  const options = [...select.options];
+  const at = options.findIndex((o) => o.selected);
+  const to =
+    options[Math.min(Math.max(at + (key === "ArrowDown" ? 1 : -1), 0), options.length - 1)];
+  if (fireEvent.keyDown(select, { key }) && to.value !== select.value) {
+    fireEvent.change(select, { target: { value: to.value } });
+  }
+  fireEvent.keyUp(select, { key });
 }
 
 /** Runs the fake clock until p settles (outcome), inside act. */

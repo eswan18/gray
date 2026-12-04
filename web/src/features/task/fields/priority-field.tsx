@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import type { Task } from "@/api/types.gen";
+import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { cn } from "@/ui/cn";
@@ -23,8 +24,10 @@ function priorityText(priority: number): string {
 /**
  * The Priority row: its value, as every field's, a button named
  * "Priority: <value>, change" (FieldRow), which opens a native select
- * labelled by the row, with focus in it. Choosing another priority sends
- * { priority } and closes it; Escape, or leaving it, closes it unchanged.
+ * labelled by the row, with focus in it (ChoiceSelect). A choice by the
+ * pointer, or from the open list, sends { priority } and closes it; the
+ * arrows on the closed select only move it, and Enter, or leaving it,
+ * sends what it shows; Escape closes it unchanged.
  */
 export function PriorityField({
   task,
@@ -48,17 +51,16 @@ export function PriorityField({
       error={error}
     >
       {(ids) => (
-        <select
-          aria-labelledby={ids.labelId}
-          aria-describedby={ids.errorId}
-          aria-invalid={ids.errorId ? true : undefined}
+        <ChoiceSelect
+          labelledBy={ids.labelId}
+          describedBy={ids.errorId}
+          invalid={ids.errorId !== undefined}
           value={String(task.priority)}
-          onChange={(e) => {
-            const priority = Number(e.target.value);
+          onCommit={(chosen) => {
+            const priority = Number(chosen);
             setEditing(false);
             if (priority !== task.priority) send({ priority });
           }}
-          onBlur={() => setEditing(false)}
           className={cn(controlClass, "py-0.5", layout === "phone" && "min-h-11")}
         >
           {PRIORITIES.map((p) => (
@@ -66,7 +68,7 @@ export function PriorityField({
               {p.label}
             </option>
           ))}
-        </select>
+        </ChoiceSelect>
       )}
     </FieldRow>
   );

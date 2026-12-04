@@ -7,6 +7,7 @@ import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { MoveResult, Project } from "@/api/types.gen";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
+import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { useInFlight } from "@/features/task/in-flight";
 import { controlClass, FieldRow } from "@/features/task/fields/field-row";
 import { messageOf, tell, toast } from "@/features/task/notices";
@@ -44,7 +45,10 @@ export const MOVE_NOT_FOUND = {
  * The Project row (web design 6, "Edit"): its value, as every field's, a
  * button named "Project: <name>, change" (FieldRow), which opens a native
  * select of the caller's projects (GET /projects lists those the caller is
- * a member of), with focus in it; Escape or leaving it closes it. Choosing
+ * a member of), with focus in it (ChoiceSelect: a choice by the pointer or
+ * from the open list counts at once; the arrows on the closed select only
+ * move it, and Enter, or leaving it, chooses what it shows); Escape closes
+ * it unchanged. Choosing
  * another moves the task, POST /tasks/{ref}/move, sent once and in its turn
  * with the task's other edits. The server takes every label off a task it
  * moves (ops.MoveTask), so for a task with labels the panel first asks,
@@ -129,17 +133,15 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
       >
         {(ids) => (
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <select
-              aria-labelledby={ids.labelId}
+            <ChoiceSelect
+              labelledBy={ids.labelId}
               value={task.project_id}
-              onChange={(e) => {
+              onCommit={(chosen) => {
                 setEditing(false);
-                choose(e.target.value);
+                choose(chosen);
               }}
-              onBlur={(e) => {
-                // Leaving the editor closes it; moving to its Try again does not.
-                if (!e.currentTarget.parentElement?.contains(e.relatedTarget)) setEditing(false);
-              }}
+              // Leaving the editor commits and closes it; moving to its Try again does not.
+              staysOpenFor={(next, select) => select.parentElement?.contains(next) ?? false}
               className={cn(controlClass, "max-w-full py-0.5", phone && "min-h-11")}
             >
               {!listed && <option value={task.project_id}>{task.project_name}</option>}
@@ -148,7 +150,7 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
                   {p.name}
                 </option>
               ))}
-            </select>
+            </ChoiceSelect>
             {projects.isError && (
               <span className="flex items-center gap-2 text-small text-muted">
                 {messageOf(projects.error)}

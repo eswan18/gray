@@ -201,3 +201,57 @@ func TestThePanelOverThePage(t *testing.T) {
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
+
+// TestTheSelectsTakeTheKeyboard: the panel's Priority and Project selects
+// save nothing while the arrows go through their options, and save what
+// they show on Enter. On Linux, Chrome moves a closed select's value on an
+// arrow key and fires change at once; the first arrow used to save and
+// close it. On macOS the arrow opens the list instead (in this browser,
+// nothing moves), and what is saved is still what was shown.
+func TestTheSelectsTakeTheKeyboard(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("arrows")
+	work := h.CreateProject(u, "Work")
+	task := h.CreateTask(u, wire.TaskCreate{Title: "Sort the post"})
+	h.Go("/task/" + task.ID.String())
+	h.WaitVisible(Panel("Sort the post"))
+	h.WaitSettled()
+
+	// shown is the select's option as it shows it now.
+	shown := func(e El) (value, label string) {
+		var v [2]string
+		h.Eval(`(() => {
+			const s = document.activeElement;
+			return s instanceof HTMLSelectElement ? [s.value, s.selectedOptions[0].text] : ["", ""];
+		})()`, &v)
+		require.Equal(t, true, h.HasFocus(e), "%s has focus", e)
+		return v[0], v[1]
+	}
+
+	// Priority: two arrows, then Enter.
+	h.Click(ValueButton("Priority"))
+	h.WaitFocus(Field("Priority"))
+	h.Press("ArrowDown")
+	h.Press("ArrowDown")
+	h.WaitAPIIdle()
+	value, label := shown(Field("Priority"))
+	assert.Equal(t, 4, h.Task(u, task.ID).Priority, "the arrows saved nothing")
+	h.Press("Enter")
+	h.WaitFocus(Button("Priority: " + label + ", change"))
+	h.WaitAPIIdle()
+	assert.Equal(t, value, fmt.Sprint(h.Task(u, task.ID).Priority), "Enter saved what was shown")
+
+	// Project: an arrow, then Enter.
+	h.Click(ValueButton("Project"))
+	h.WaitFocus(Field("Project"))
+	h.Press("ArrowDown")
+	h.WaitAPIIdle()
+	value, label = shown(Field("Project"))
+	assert.NotEqual(t, work.ID, h.Task(u, task.ID).ProjectID, "the arrow moved nothing")
+	h.Press("Enter")
+	h.WaitFocus(Button("Project: " + label + ", change"))
+	h.WaitAPIIdle()
+	assert.Equal(t, value, h.Task(u, task.ID).ProjectID.String(), "Enter moved it where was shown")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}

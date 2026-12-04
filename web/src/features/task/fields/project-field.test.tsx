@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { http } from "msw";
 
 import type { Task } from "@/api/types.gen";
@@ -6,7 +6,7 @@ import { resetToasts } from "@/features/task/notices";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
 import { server } from "@/test/server";
-import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
+import { arrowOnClosedSelect, fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
 
 // The Project row (web design 6, "Edit"; plan Task 13): a native select of
@@ -98,6 +98,76 @@ describe("the Project row", () => {
     expect(valueButton()).toHaveFocus();
     expect(where()).toBe(`/task/${LABELLED.id}`);
     expect(srv.writes()).toEqual([]);
+  });
+});
+
+describe("by keyboard", () => {
+  /** The select open, its projects listed. */
+  async function listed(user: Awaited<ReturnType<typeof open>>["user"]) {
+    await openSelect(user);
+    await settle(() => within(select()).queryAllByRole("option").length === 2);
+  }
+
+  it("moves through the projects with the arrows, moving nothing, and moves to the one shown on Enter", async () => {
+    const { srv, user } = await open(BARE);
+    await listed(user);
+    arrowOnClosedSelect(select(), "ArrowDown"); // Work
+    await settleSteps();
+    expect(select()).toHaveFocus();
+    expect(select()).toHaveDisplayValue("Work");
+    expect(srv.writes()).toEqual([]);
+    await user.keyboard("{Enter}");
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
+    expect(toastTexts()).toEqual(["Moved to Work"]);
+    await settle(() => shows("Work"));
+    expect(valueButton()).toHaveAccessibleName("Project: Work, change");
+  });
+
+  it("asks first on Enter for a task with labels, naming them", async () => {
+    const { srv, user } = await open();
+    await listed(user);
+    arrowOnClosedSelect(select(), "ArrowDown");
+    await settleSteps();
+    expect(noDialog()).toBe(true);
+    await user.keyboard("{Enter}");
+    await settle(() => !noDialog());
+    expect(dialog()).toHaveTextContent("health, phone");
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("moves to the project the arrows reached when focus leaves it", async () => {
+    const { srv, user } = await open(BARE);
+    await listed(user);
+    arrowOnClosedSelect(select(), "ArrowDown");
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    await user.tab();
+    await settle(() => srv.writes().length === 1);
+    expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
+  });
+
+  it("takes back the projects moved through on Escape, moving nothing", async () => {
+    const { srv, user } = await open(BARE);
+    await listed(user);
+    arrowOnClosedSelect(select(), "ArrowDown");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(valueButton()).toHaveFocus();
+    expect(shows("Home")).toBe(true);
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("moves at once on a choice made in the open list, after the key that opened it", async () => {
+    const { srv, user } = await open(BARE);
+    await listed(user);
+    fireEvent.keyDown(select(), { key: "ArrowDown" });
+    fireEvent.keyUp(select(), { key: "ArrowDown" });
+    await settleSteps(2);
+    fireEvent.change(select(), { target: { value: WORK.id } });
+    await settle(() => srv.writes().length === 1);
+    expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
   });
 });
 
