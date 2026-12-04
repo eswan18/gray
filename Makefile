@@ -20,7 +20,7 @@ PLATFORM ?=
 CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: types types-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check
+.PHONY: types types-check repeat-cases repeat-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check
 
 # types writes TYPES_FILE.
 types:
@@ -29,6 +29,18 @@ types:
 # types-check fails, printing what differs, when TYPES_FILE is out of date.
 types-check:
 	cd api && go run ./cmd/gentypes -check $(TYPES_FILE)
+
+# repeat-cases writes web/src/lib/repeat-cases.gen.json: every case of the
+# CLI's tests of its repeat words (api/internal/cli/dates: Describe,
+# SkipWarning, Ordinal, Every) and thousands more, with what the Go gives
+# for each, which web/src/lib/repeat.test.ts holds the web app's port to.
+# repeat-cases-check fails, naming the first line that differs, when the
+# file is out of date; go test ./... runs the same check (TestWebRepeatCases).
+repeat-cases:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebRepeatCases$$' ./internal/cli/dates -update
+
+repeat-cases-check:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebRepeatCases$$' ./internal/cli/dates
 
 # cli builds the command-line client for this machine, bin/gray. It is pure
 # Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.
