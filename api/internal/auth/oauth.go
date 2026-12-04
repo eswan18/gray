@@ -204,7 +204,8 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errLookupBusy) || ctx.Err() != nil {
 			level = slog.LevelWarn
 		}
-		slog.Log(ctx, level, "auth: could not map a sign-in to a Gray user", "error", err, "sub", claims.sub)
+		slog.Log(ctx, level, "auth: could not map a sign-in to a Gray user",
+			append(lookupErrorAttrs(err), "sub", claims.sub)...)
 		a.redirect(w, pathSignInFailed)
 		return
 	}

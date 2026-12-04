@@ -92,6 +92,8 @@ func TestValidateSessionRefuses(t *testing.T) {
 		"sub not a UUID":                      {Sub: "auth0|12345"},
 		"sub a braced UUID":                   {Sub: "{" + idptest.NewSub() + "}"},
 		"sub a number":                        {Claims: map[string]any{"sub": 12}},
+		"sub the nil UUID":                    {Sub: "00000000-0000-0000-0000-000000000000"},
+		"exp after the year 9999":             {Claims: map[string]any{"exp": latestTime + 1}},
 		"another client's token":              {ClientID: "another-app"},
 		"no client_id":                        {Omit: []string{"client_id"}},
 		"client_id not a string":              {Claims: map[string]any{"client_id": 7}},

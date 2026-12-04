@@ -65,10 +65,15 @@ SELECT id, project_id, 'completed', $2::date, $3 FROM gray.tasks WHERE id = $1`,
 		got, err := e.ops.ReopenTask(ctx, e.a, task.ShortID)
 		done <- result{got, err}
 	}()
-	// Wait until the reopen is waiting for the row.
+	// Wait until the reopen is waiting for the row: blocked by the
+	// completion's own backend, not by any other lock wait in the cluster,
+	// which a parallel test's could be.
+	var holder int
+	require.NoError(t, completion.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holder))
 	require.Eventually(t, func() bool {
 		var waiting int
-		err := e.tdb.Owner.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting)
+		err := e.tdb.Owner.QueryRow(ctx,
+			`SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, holder).Scan(&waiting)
 		return err == nil && waiting > 0
 	}, 10*time.Second, 10*time.Millisecond, "the reopen never waited for the row")
 	select {
