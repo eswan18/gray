@@ -397,6 +397,13 @@ jobs:
       - name: The pinned browser
         run: make e2e-browser
 
+      - name: Download modules
+        # The suite's dependency guard runs go list with GOPROXY=off, so every
+        # module must be in the cache before it: go test alone fetches only
+        # what the one package builds.
+        working-directory: api
+        run: go mod download
+
       - name: The suite's Postgres image
         # The suite's database, the tag internal/testdb names, pulled before
         # the suite starts its container, as the Go job pulls it (see there):
