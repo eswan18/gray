@@ -1,18 +1,12 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { isApiError } from "@/api/errors";
-import { api } from "@/api/routes";
 import type { User } from "@/api/types.gen";
 import { TimezoneDialog } from "@/features/account/timezone-dialog";
-import { browser } from "@/lib/browser";
-import { clearAllDrafts } from "@/lib/drafts";
-import { describeFailure } from "@/lib/report";
+import { useSignOut } from "@/features/session/sign-out";
 import { useTheme, type ThemeChoice } from "@/theme/theme";
 import { cn } from "@/ui/cn";
-import { toast } from "@/ui/toast-store";
 
 type Layout = "desktop" | "phone";
 
@@ -47,7 +41,6 @@ function isThemeChoice(v: string): v is ThemeChoice {
  */
 export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
   const { choice, setChoice } = useTheme();
-  const qc = useQueryClient();
   const button = useRef<HTMLButtonElement>(null);
   const [zoneOpen, setZoneOpen] = useState(false);
   // The dialog opens once the menu has closed and given focus back, so the
@@ -59,21 +52,7 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
   const name = me.display_name?.trim() || me.username.trim();
   const alsoUsername = me.display_name?.trim() && me.username.trim() !== name ? me.username : "";
 
-  async function signOut() {
-    try {
-      await api.logout();
-    } catch (err) {
-      // Already signed out is what was asked for; anything else is not.
-      if (!(isApiError(err) && err.kind === "signed-out")) {
-        const t = describeFailure(err, "signed out", "you");
-        if (t) toast.show(t);
-        return;
-      }
-    }
-    clearAllDrafts();
-    qc.clear();
-    browser.assign("/");
-  }
+  const signOut = useSignOut();
 
   const item = cn(
     "flex cursor-default items-center gap-2 rounded-md px-3 py-1.5 outline-none select-none",

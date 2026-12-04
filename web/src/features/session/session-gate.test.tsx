@@ -179,9 +179,28 @@ describe("not allowed", () => {
     expect(screen.getByText("This account has not been invited to Gray yet")).toBeVisible();
     expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
     expect(screen.queryByText("The tasks")).toBeNull();
-    // Nothing on the page starts a sign-in, whatever is pressed.
+    // Nothing on the page starts a sign-in, whatever is pressed: the one
+    // way out is Sign out, which goes home, where signing in is asked for.
+    const logouts = answers("post", "/api/v1/logout", () => new Response(null, { status: 204 }));
     for (const button of screen.queryAllByRole("button")) await user.click(button);
-    expect(assign).not.toHaveBeenCalled();
+    await waitFor(() => expect(logouts).toHaveLength(1));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+    for (const [url] of assign.mock.calls) expect(String(url)).not.toContain("/oauth/");
+  });
+
+  it("offers Sign out, which signs out and clears the tab's drafts", async () => {
+    const user = userEvent.setup();
+    answers("get", "/api/v1/me", gray(403, "UNAUTHORIZED", "Removed from the list"));
+    const logouts = answers("post", "/api/v1/logout", () => new Response(null, { status: 204 }));
+    writeDraft("quick-add", "half typed");
+    const { assign } = gate();
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+    expect(logouts).toHaveLength(1);
+    expect(logouts[0].headers.get("Content-Type")).toBe("application/json");
+    expect(Object.keys(window.sessionStorage).filter((k) => k.startsWith("gray:draft:"))).toEqual(
+      [],
+    );
   });
 
   it("leaves the app showing when a later request is refused with 403", async () => {

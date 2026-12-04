@@ -8,6 +8,7 @@ import { ProblemScreen } from "@/features/session/problem-screen";
 import { ScreenFrame } from "@/features/session/screen-frame";
 import { SignInRefused, type Refusal } from "@/features/session/sign-in-refused";
 import { SignInScreen } from "@/features/session/sign-in-screen";
+import { useSignOut } from "@/features/session/sign-out";
 import { claimDrafts } from "@/lib/drafts";
 import { messageOf } from "@/lib/report";
 import { VisuallyHidden } from "@/ui/visually-hidden";
@@ -34,8 +35,10 @@ function refusalIn(location: { pathname: string; search: string }): Refusal | nu
  *     client's signal): the sign-in screen. The screens it replaces keep
  *     their unsent text in drafts (lib/drafts.ts), so nothing typed is
  *     lost across the trip to sign in.
- *   - Not allowed (a 403 from /me): the server's message, and nothing that
- *     signs in. A 403 from any other request is that request's own toast.
+ *   - Not allowed (a 403 from /me): the server's message, nothing that
+ *     signs in, and Sign out, the way to another account (an account taken
+ *     off the allowlist). A 403 from any other request is that request's
+ *     own toast.
  *   - No usable answer from /me: what went wrong, and "Try again". Once /me
  *     has answered, a later failure to refresh it leaves the app showing.
  */
@@ -43,6 +46,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const me = useMe();
+  const signOut = useSignOut();
   const [signedOut, setSignedOut] = useState(false);
 
   // A refusal stays shown after the address no longer holds it.
@@ -68,7 +72,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const err = me.error;
   if (signedOut || (isApiError(err) && err.kind === "signed-out")) return <SignInScreen />;
   if (isApiError(err) && err.kind === "forbidden") {
-    return <ProblemScreen heading="Not allowed" message={err.message} />;
+    return <ProblemScreen heading="Not allowed" message={err.message} onSignOut={signOut} />;
   }
   if (me.data) {
     // Before the screens render and read their drafts: the drafts are
