@@ -3,6 +3,7 @@ package dates_test
 import (
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,103 @@ func serverDates(t *testing.T, rule string, due time.Time, n int) []time.Time {
 		at = next
 	}
 	return out
+}
+
+// firstMissed is the first month that rule, due on due and landing every
+// step months, lands on and in which the server gives no date, by
+// enumeration: month by month up to LastDate, each month the rule lands
+// on is compared with the server's next date, as serverDates finds it.
+// ok is false when the server gives a date in every one. The server gives
+// no date after LastDate, so no later month is one a task waits for.
+func firstMissed(t *testing.T, rule string, due time.Time, step int) (time.Time, bool) {
+	t.Helper()
+	last := dates.LastDate.Time()
+	at := due
+	for k := step; ; k += step {
+		month := time.Date(due.Year(), due.Month()+time.Month(k), 1, 0, 0, 0, 0, time.UTC)
+		if month.After(last) {
+			return time.Time{}, false
+		}
+		next, ok, err := rules.NextOnSchedule(rule, at)
+		require.NoError(t, err, rule)
+		if !ok || next.Year() != month.Year() || next.Month() != month.Month() {
+			return month, true
+		}
+		at = next
+	}
+}
+
+// skipCase is a plain rule, due on due, that lands every step months.
+type skipCase struct {
+	rule string
+	due  time.Time
+	step int
+}
+
+// skipCases are monthly rules of every interval from 1 to 12, due on the
+// 29th, 30th and 31st of every month that has them, in a common year, a
+// leap year, the years before 2100, which is not a leap year, and the last
+// years a task may have; and yearly rules on 29 February of intervals
+// that do and do not land on 2100 or 2200.
+func skipCases() []skipCase {
+	var cases []skipCase
+	for _, year := range []int{2027, 2028, 2095, 2096, 2199, 2200} {
+		for month := time.January; month <= time.December; month++ {
+			for day := 29; day <= 31; day++ {
+				due := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+				if due.Day() != day {
+					continue // no such day
+				}
+				for n := 1; n <= 12; n++ {
+					rule := "FREQ=MONTHLY"
+					if n > 1 {
+						rule += ";INTERVAL=" + strconv.Itoa(n)
+					}
+					cases = append(cases, skipCase{rule, due, n})
+				}
+			}
+		}
+	}
+	for _, year := range []int{1904, 2000, 2028, 2092, 2096, 2104, 2108, 2196} {
+		for _, n := range []int{1, 2, 3, 4, 5, 8, 12, 16, 20, 24, 28, 100, 104, 200, 400} {
+			rule := "FREQ=YEARLY"
+			if n > 1 {
+				rule += ";INTERVAL=" + strconv.Itoa(n)
+			}
+			cases = append(cases, skipCase{rule, time.Date(year, time.February, 29, 0, 0, 0, 0, time.UTC), 12 * n})
+		}
+	}
+	return cases
+}
+
+// TestSkipsAreTheServers: show's words say months or years are skipped,
+// and add and edit warn, naming the first, exactly when a month or year the
+// rule lands on is one the server gives no date in.
+func TestSkipsAreTheServers(t *testing.T) {
+	cases := skipCases()
+	require.Greater(t, len(cases), 2000)
+	skipped := 0
+	for _, c := range cases {
+		due, err := wire.NewDate(c.due.Year(), c.due.Month(), c.due.Day())
+		require.NoError(t, err)
+		first, skips := firstMissed(t, c.rule, c.due, c.step)
+		words, ok := dates.Describe(c.rule, due)
+		require.True(t, ok, c.rule)
+		w := dates.SkipWarning(c.rule, due)
+		says := strings.HasSuffix(words, " are skipped)") || strings.HasSuffix(words, "(leap years only)")
+		if !assert.Equal(t, skips, says, "%s due %s is shown as %q; the server skips %v", c.rule, due, words, first) ||
+			!assert.Equal(t, skips, w != "", "%s due %s: warning %q; the server skips %v", c.rule, due, w, first) || !skips {
+			continue
+		}
+		skipped++
+		want := "(the first is " + first.Format("January 2006") + ")"
+		if strings.HasPrefix(c.rule, "FREQ=YEARLY") {
+			want = "(the first year it skips is " + strconv.Itoa(first.Year()) + ")"
+		}
+		assert.Contains(t, w, want, "%s due %s", c.rule, due)
+	}
+	assert.Greater(t, skipped, 500)
+	assert.Less(t, skipped, len(cases)-500)
 }
 
 var (

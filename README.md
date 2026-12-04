@@ -502,13 +502,17 @@ date.
 the iCalendar standard has it, a monthly repeat on the 29th, 30th or 31st
 skips the months that have no such day, and a yearly one on 29 February
 repeats only in leap years. `gray add` and `gray edit` make such a task and
-warn: `warning: this task repeats on the 31st, so it skips the months that
-have no 31st; --every month-end repeats on the last day of every month
-instead`. They warn only where the day is surely the due date's: for a
-preset's rule, or one of `FREQ` and `INTERVAL` alone. A rule with other
-parts, such as `BYMONTHDAY=15` or `BYDAY=-1FR`, can repeat on another day,
-and is not warned of. `gray show` describes a repeat as the server will
-apply it.
+warn, naming the first month or year skipped: `warning: this task repeats
+on the 31st, so it skips the months that have no 31st (the first is
+February 2027); --every month-end repeats on the last day of every month
+instead`. They warn, and `gray show` says so, only when a month or year
+the repeat lands on, up to 2200-12-31, has no such day: every 12 months
+from 31 January lands only on Januaries and skips nothing, and every 4
+years from 29 February 2028 skips only 2100. They warn only where the day
+is surely the due date's: for a preset's rule, or one of `FREQ` and
+`INTERVAL` alone. A rule with other parts, such as `BYMONTHDAY=15` or
+`BYDAY=-1FR`, can repeat on another day, and is not warned of. `gray show`
+describes a repeat as the server will apply it.
 
 ### Filters
 

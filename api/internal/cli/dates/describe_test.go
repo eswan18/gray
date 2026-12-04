@@ -139,6 +139,23 @@ func TestDescribeSaysWhatIsSkipped(t *testing.T) {
 		{"FREQ=YEARLY", "2027-02-28", "every year"},
 		{"FREQ=DAILY", "2027-01-31", "every day"},
 		{"FREQ=WEEKLY;BYDAY=MO", "2027-01-31", "every week on Mon"},
+		// Only when a month or a year the rule lands on has no such day, up
+		// to 2200-12-31, the last date a task may have.
+		{"FREQ=MONTHLY;INTERVAL=12", "2027-01-31", "every 12 months"},                                                      // only Januaries
+		{"FREQ=MONTHLY;INTERVAL=2", "2027-01-30", "every 2 months"},                                                        // never a February
+		{"FREQ=MONTHLY;INTERVAL=3", "2027-01-29", "every 3 months"},                                                        // January, April, July, October
+		{"FREQ=MONTHLY;INTERVAL=6", "2027-01-31", "every 6 months"},                                                        // January and July
+		{"FREQ=MONTHLY;INTERVAL=6", "2027-03-31", "every 6 months on the 31st (months without a 31st are skipped)"},        // September
+		{"FREQ=MONTHLY;INTERVAL=3", "2026-11-29", "every 3 months on the 29th (months without a 29th are skipped)"},        // February 2027
+		{"FREQ=MONTHLY;INTERVAL=48", "2028-02-29", "every 48 months on the 29th (months without a 29th are skipped)"},      // February 2100
+		{"FREQ=MONTHLY;INTERVAL=192", "2028-02-29", "every 192 months"},                                                    // 2044 to 2188, all leap years
+		{"FREQ=MONTHLY", "2200-10-31", "every month on the 31st (months without a 31st are skipped)"},                      // November 2200
+		{"FREQ=MONTHLY", "2200-12-31", "every month"},                                                                      // no month after it
+		{"FREQ=YEARLY;INTERVAL=4", "2028-02-29", "every 4 years on 29 February (years without a 29 February are skipped)"}, // 2100
+		{"FREQ=YEARLY;INTERVAL=4", "2196-02-29", "every 4 years on 29 February (years without a 29 February are skipped)"}, // 2200
+		{"FREQ=YEARLY;INTERVAL=16", "2028-02-29", "every 16 years"},                                                        // 2044 to 2188
+		{"FREQ=YEARLY;INTERVAL=8", "2108-02-29", "every 8 years"},                                                          // 2116 to 2196
+		{"FREQ=YEARLY;INTERVAL=400", "2000-02-29", "every 400 years"},
 	} {
 		words, ok := Describe(tt.rule, mustParse(tt.due))
 		assert.True(t, ok, "%s due %s", tt.rule, tt.due)
@@ -157,16 +174,30 @@ func TestDescribeSaysWhatIsSkipped(t *testing.T) {
 
 // A preset that will skip months or years says so when it is given: the
 // task is made as asked, since that is the standard's behaviour, with a
-// warning naming what is skipped and, for months, the preset that gives
-// the last day of every month.
+// warning naming what is skipped, the first month or year skipped, and,
+// for months, the rule that gives the last day of the same months.
 func TestSkipWarning(t *testing.T) {
 	for _, tt := range []struct{ rule, due, warning string }{
-		{"FREQ=MONTHLY", "2027-01-31", "warning: this task repeats on the 31st, so it skips the months that have no 31st; " +
-			"--every month-end repeats on the last day of every month instead"},
-		{"FREQ=MONTHLY;INTERVAL=3", "2027-01-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th; " +
-			"--every month-end repeats on the last day of every month instead"},
-		{"FREQ=YEARLY", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years"},
-		{"FREQ=YEARLY;INTERVAL=2", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years"},
+		{"FREQ=MONTHLY", "2027-01-31", "warning: this task repeats on the 31st, so it skips the months that have no 31st " +
+			"(the first is February 2027); --every month-end repeats on the last day of every month instead"},
+		{"FREQ=MONTHLY;INTERVAL=3", "2026-11-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th " +
+			`(the first is February 2027); --rrule "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1" repeats every 3 months on the last day instead`},
+		{"FREQ=YEARLY", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years " +
+			"(the first year it skips is 2029)"},
+		{"FREQ=YEARLY;INTERVAL=2", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years " +
+			"(the first year it skips is 2030)"},
+		// Only when a month or a year the rule lands on has no such day, up to
+		// 2200-12-31: every 4 years from a leap day skips only 2100 and 2200.
+		{"FREQ=YEARLY;INTERVAL=4", "2028-02-29", "warning: this task repeats on 29 February, so it repeats only in leap years " +
+			"(the first year it skips is 2100)"},
+		{"FREQ=MONTHLY;INTERVAL=48", "2028-02-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th " +
+			`(the first is February 2100); --rrule "FREQ=MONTHLY;INTERVAL=48;BYMONTHDAY=-1" repeats every 48 months on the last day instead`},
+		{"FREQ=MONTHLY;INTERVAL=12", "2027-01-31", ""},
+		{"FREQ=MONTHLY;INTERVAL=2", "2027-01-30", ""},
+		{"FREQ=MONTHLY;INTERVAL=3", "2027-01-29", ""},
+		{"FREQ=MONTHLY;INTERVAL=192", "2028-02-29", ""},
+		{"FREQ=YEARLY;INTERVAL=16", "2028-02-29", ""},
+		{"FREQ=MONTHLY", "2200-12-31", ""},
 		{"FREQ=MONTHLY", "2027-01-28", ""},
 		{"FREQ=MONTHLY;BYMONTHDAY=-1", "2027-01-31", ""},
 		{"FREQ=YEARLY", "2027-01-31", ""},
@@ -174,8 +205,8 @@ func TestSkipWarning(t *testing.T) {
 		{"FREQ=WEEKLY;BYDAY=MO", "2027-01-31", ""},
 		// A rule given to --rrule is warned of as a preset's is when gray puts
 		// it into words (Describe): its day is then its due date's.
-		{"INTERVAL=3;FREQ=MONTHLY", "2027-01-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th; " +
-			"--every month-end repeats on the last day of every month instead"},
+		{"INTERVAL=3;FREQ=MONTHLY", "2026-11-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th " +
+			`(the first is February 2027); --rrule "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1" repeats every 3 months on the last day instead`},
 		// Any other rule is not: its parts can put it on another day than its
 		// due date's, and gray says nothing it cannot be sure of.
 		{"FREQ=MONTHLY;BYMONTHDAY=15", "2027-01-31", ""},   // the 15th of every month

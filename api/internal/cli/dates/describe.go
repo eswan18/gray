@@ -30,16 +30,19 @@ const maxDescribedInterval = 9999
 //
 // A monthly or yearly rule repeats on its due date's day, and the iCalendar
 // standard, which the server follows, skips a month or a year without that
-// day rather than move to another: the words say so for a due date on the
-// 29th to the 31st, or on 29 February. Without a due date such a rule's
-// words cannot be sure, and it is not described.
+// day rather than move to another: the words say so when a month the rule
+// lands on has no such day (firstSkip), which only a due date on the 29th
+// to the 31st, or on 29 February, can meet, and not every interval does.
+// Without a due date such a rule's words cannot be sure, and it is not
+// described.
 //
-//	FREQ=WEEKLY;INTERVAL=2           every 2 weeks
-//	FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR every weekday
-//	FREQ=WEEKLY;BYDAY=MO,WE,FR       every week on Mon, Wed and Fri
-//	FREQ=MONTHLY;BYMONTHDAY=-1       every month on its last day
-//	FREQ=MONTHLY, due 2027-01-31     every month on the 31st (months without a 31st are skipped)
-//	FREQ=YEARLY, due 2028-02-29      every 29 February (leap years only)
+//	FREQ=WEEKLY;INTERVAL=2                   every 2 weeks
+//	FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR         every weekday
+//	FREQ=WEEKLY;BYDAY=MO,WE,FR               every week on Mon, Wed and Fri
+//	FREQ=MONTHLY;BYMONTHDAY=-1               every month on its last day
+//	FREQ=MONTHLY, due 2027-01-31             every month on the 31st (months without a 31st are skipped)
+//	FREQ=MONTHLY;INTERVAL=12, due 2027-01-31 every 12 months
+//	FREQ=YEARLY, due 2028-02-29              every 29 February (leap years only)
 func Describe(rule string, due wire.Date) (words string, ok bool) {
 	p, ok := parsePlain(rule)
 	if !ok {
@@ -51,7 +54,8 @@ func Describe(rule string, due wire.Date) (words string, ok bool) {
 	if p.onTheDay() && due.IsZero() {
 		return "", false
 	}
-	if p.freq == "YEARLY" && due.Month() == time.February && due.Day() == 29 {
+	_, skips := p.firstSkip(due)
+	if skips && p.freq == "YEARLY" {
 		if p.interval == 1 {
 			return "every 29 February (leap years only)", true
 		}
@@ -73,7 +77,7 @@ func Describe(rule string, due wire.Date) (words string, ok bool) {
 		every += " on its last day"
 	case p.lastDay:
 		every += " on the last day"
-	case p.freq == "MONTHLY" && due.Day() >= 29:
+	case skips:
 		nth := Ordinal(due.Day())
 		every += " on the " + nth + " (months without a " + nth + " are skipped)"
 	}
@@ -94,6 +98,35 @@ type plainRule struct {
 // due date because the rule names no day.
 func (p plainRule) onTheDay() bool {
 	return (p.freq == "MONTHLY" && !p.lastDay) || p.freq == "YEARLY"
+}
+
+// firstSkip is the first month after due that p lands on, when p repeats
+// on due's day (onTheDay), and that has no such day: a month without the
+// 29th to the 31st, or the February of a year that is not a leap year.
+// ok is false when every month it lands on has the day, up to LastDate,
+// the last date a task may have. The server gives no date after LastDate,
+// so no later month is one a task could wait for; up to it, the months
+// reach 2100 and 2200, which are not leap years. So every 4 years from a
+// leap day skips 2100 when it lands on it, every 16 years from 2028 skips
+// nothing, and every 12 months from 31 January lands only on Januaries.
+func (p plainRule) firstSkip(due wire.Date) (month time.Time, ok bool) {
+	if !p.onTheDay() || due.IsZero() || due.Day() <= 28 {
+		return time.Time{}, false
+	}
+	step := p.interval
+	if p.freq == "YEARLY" {
+		step *= 12
+	}
+	last := LastDate.Time()
+	for k := step; ; k += step {
+		first := time.Date(due.Year(), due.Month()+time.Month(k), 1, 0, 0, 0, 0, time.UTC)
+		switch {
+		case first.After(last):
+			return time.Time{}, false
+		case first.AddDate(0, 1, -1).Day() < due.Day():
+			return first, true
+		}
+	}
 }
 
 // parsePlain reads rule as Describe takes it (its comment says which rules
@@ -193,10 +226,13 @@ func joinAnd(items []string) string {
 }
 
 // SkipWarning is the warning gray gives when it makes a task due on due
-// repeat by rule, from --every or --rrule, and the rule will skip months or
-// years that have no such day (Describe): "" when it skips none. The task
+// repeat by rule, from --every or --rrule, and the rule will skip a month or
+// a year it lands on that has no such day (firstSkip, as Describe says):
+// "" when it skips none, as every 12 months from 31 January does. The task
 // is made all the same, as the standard has it; the warning names what is
-// skipped and, for months, the preset that gives every month's last day.
+// skipped, the first month or year skipped, which may be far ahead (2100
+// for every 4 years from 29 February 2028), and, for months, the rule that
+// gives the last day of the same months instead.
 //
 // Only a rule Describe puts into words is warned of, since only such a
 // rule's day is surely its due date's: a rule with any other part, such as
@@ -206,16 +242,23 @@ func joinAnd(items []string) string {
 // says nothing of it either; show shows it as it is.
 func SkipWarning(rule string, due wire.Date) string {
 	p, ok := parsePlain(rule)
-	if !ok || due.IsZero() || !p.onTheDay() {
+	if !ok {
 		return ""
 	}
+	first, skips := p.firstSkip(due)
 	switch {
-	case p.freq == "MONTHLY" && due.Day() >= 29:
-		nth := Ordinal(due.Day())
-		return "warning: this task repeats on the " + nth + ", so it skips the months that have no " + nth +
-			"; --every month-end repeats on the last day of every month instead"
-	case p.freq == "YEARLY" && due.Month() == time.February && due.Day() == 29:
-		return "warning: this task repeats on 29 February, so it repeats only in leap years"
+	case !skips:
+		return ""
+	case p.freq == "YEARLY":
+		return "warning: this task repeats on 29 February, so it repeats only in leap years (the first year it skips is " +
+			strconv.Itoa(first.Year()) + ")"
 	}
-	return ""
+	nth := Ordinal(due.Day())
+	instead := "--every month-end repeats on the last day of every month instead"
+	if p.interval > 1 {
+		n := strconv.Itoa(p.interval)
+		instead = `--rrule "FREQ=MONTHLY;INTERVAL=` + n + `;BYMONTHDAY=-1" repeats every ` + n + " months on the last day instead"
+	}
+	return "warning: this task repeats on the " + nth + ", so it skips the months that have no " + nth +
+		" (the first is " + first.Format("January 2006") + "); " + instead
 }

@@ -95,12 +95,15 @@ func TestEdit(t *testing.T) {
 		{name: "every month on the 31st", args: []string{"edit", "a3f9", "--every", "month", "--due", "2027-01-31"},
 			before: all(taskReply("a3f9", buyMilk()), patched(milkID, ok)),
 			calls:  []string{callGetMilk, callPatchMilk}, bodies: patchMilk(`{"due_date":"2027-01-31","rrule":"FREQ=MONTHLY"}`),
-			stderr: "warning: this task repeats on the 31st, so it skips the months that have no 31st; " +
-				"--every month-end repeats on the last day of every month instead\n"},
+			stderr: "warning: this task repeats on the 31st, so it skips the months that have no 31st " +
+				"(the first is February 2027); --every month-end repeats on the last day of every month instead\n"},
 		{name: "every year on a task due 29 February", args: []string{"edit", "a3f9", "--every", "year"},
 			before: all(taskReply("a3f9", buyMilk(fakeapi.Due("2028-02-29"))), patched(milkID, ok)),
 			calls:  []string{callGetMilk, callPatchMilk}, bodies: patchMilk(`{"rrule":"FREQ=YEARLY"}`),
-			stderr: "warning: this task repeats on 29 February, so it repeats only in leap years\n"},
+			stderr: "warning: this task repeats on 29 February, so it repeats only in leap years (the first year it skips is 2029)\n"},
+		{name: "every 12 months on the 31st skips none", args: []string{"edit", "a3f9", "--every", "12m", "--due", "2027-01-31"},
+			before: all(taskReply("a3f9", buyMilk()), patched(milkID, ok)),
+			calls:  []string{callGetMilk, callPatchMilk}, bodies: patchMilk(`{"due_date":"2027-01-31","rrule":"FREQ=MONTHLY;INTERVAL=12"}`)},
 		{name: "every month on a repeating task", args: []string{"edit", "7c21", "--every", "month"},
 			before: all(taskReply("7c21", waterPlants()), patched(waterID, fakeapi.OK(waterPlants()))),
 			calls:  []string{callGetWater, callPatchWtr}, bodies: patchWater(`{"rrule":"FREQ=MONTHLY"}`)},

@@ -686,6 +686,17 @@ approved.
   rule with other parts gets none, even one that does skip
   (`BYMONTHDAY=31`), since a false warning is worse than none. Its truth is
   tested against the server's rule engine.
+- **2026-12-03, only months a repeat lands on (6.3).** `show`'s words and
+  the warning said months were skipped whenever the due date was on the
+  29th to the 31st, or 29 February, though every 12 months from 31 January
+  lands only on Januaries, and every 2 months from 30 January never on a
+  February. They now say so only when a month or year the rule lands on,
+  enumerated up to 2200-12-31 (the last date a task may have, after which
+  the server gives none), has no such day; that reaches 2100 and 2200, so
+  every 4 years from 29 February 2028 is said to skip, and the warning
+  names the first month or year skipped (2100). A monthly warning with an
+  interval suggests the rule for the last day of the same months, not
+  `--every month-end`, which would repeat every month.
 
 ### Known limits found during the build
 

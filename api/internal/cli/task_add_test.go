@@ -317,8 +317,8 @@ func TestAddSays(t *testing.T) {
 		s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task(fakeapi.Due("2027-01-31"), fakeapi.Repeating("FREQ=MONTHLY", "schedule"))))
 		r := s.run("add", "Pay rent", "--every", "month", "--due", "2027-01-31")
 		require.Equal(t, ExitOK, r.code, r.stderr)
-		assert.Equal(t, "warning: this task repeats on the 31st, so it skips the months that have no 31st; "+
-			"--every month-end repeats on the last day of every month instead\n", r.stderr)
+		assert.Equal(t, "warning: this task repeats on the 31st, so it skips the months that have no 31st "+
+			"(the first is February 2027); --every month-end repeats on the last day of every month instead\n", r.stderr)
 		assert.Contains(t, r.stdout, "  + Buy milk")
 	})
 
