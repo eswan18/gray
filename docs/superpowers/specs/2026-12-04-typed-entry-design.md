@@ -326,6 +326,11 @@ U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and
 U+3000. (The web's `SPACE` in `features/quick-add/title.ts` is this set.)
 Nothing else separates words: U+200B and U+FEFF are characters of a word.
 
+Text that is not valid UTF-8 can reach only the Go, from the command line:
+each byte that begins no character is one code point (as Go's `range`
+over a string reads it), and is kept as it was in the title and in every
+source text. The fixture holds no such text, since JSON cannot.
+
 **Quote characters** come in two families, each of three:
 
 | Family | Code points |
@@ -709,7 +714,8 @@ covers one marker. Kept texts no marker used are returned, so that the web
 can drop them: once the words of a put-back marker change, it is read
 again (10.3). A label's chip puts back every occurrence of it, one kept
 text each (10.4). Putting back one of two duplicates ends the refusal
-(10.5).
+(10.5). The unused kept texts are the kept list in the order given, less
+one occurrence of each text for each marker it covered (11.1).
 
 ### 5.15 The result
 
@@ -728,6 +734,11 @@ Both implementations return the same result for the same input:
 | `refusal` | 5.12, or null; when set, `title` and every field must not be sent |
 | `uses_now` | true when an implied date was worked out with a time in effect: the result depends on the clock (section 6) |
 | `unused_kept` | 5.14 |
+
+A refused line's `title` is empty, `due_date`, `due_time`, `priority` and
+`rrule` are null, `labels` is empty and `uses_now` is false, whatever the
+text read; `project` and `project_named` are the project in effect as
+always, and `parts`, `notes` and `unused_kept` are what was read (11.2).
 
 `Parts` are what the web's chips are built from and what the CLI's "read
 from the title" line lists. A field whose value came from the caller has no
@@ -1097,7 +1108,9 @@ and requires every member of `want` to be equal.
   and the text's code points from each part's start to its end are its
   source text; a text with no marker gives its trimmed self as the title;
   the text inside every quoted word appears unchanged in the title; keeping
-  every part's text gives no parts and the trimmed text as the title; the
+  every part's text, and then every part that gives (only labels, which
+  putting their project back moved to the default project), gives no parts
+  and the trimmed text as the title; the
   title is the text with the parts' spans and the white space before each
   removed (5.9).
 - `FuzzTyped`: the properties above on arbitrary text, with seeds from the
@@ -1197,4 +1210,19 @@ reader of a date's words or several.
 
 ## 14. Changes during the build
 
-None yet. Each change made while building goes here, with its reason.
+Each change made while building goes here, with its reason. Rows the build
+added are the cases' section 11.
+
+- **Unused kept texts' order** (5.14, 11.1): the design did not say it, and
+  two implementations must agree on it.
+- **A refused line's fields** (5.15, 11.2): the design said only that a
+  refused line's fields "must not be sent". They are now empty, so that a
+  refusal reported early (a duplicate, at step 5) and one reported late (no
+  title, at step 8) look alike, and nothing that was not worked out is
+  shown.
+- **Text that is not UTF-8** (5.1): kept as it was, each stray byte a code
+  point; only the command line can give it.
+- **Keeping every part** (10): keeping every part's text can read a label
+  that was not read before: `/Home +errand` reads `/Home` and notes
+  `+errand`, which Home lacks; with `/Home` put back, the project in effect
+  is the default, which has `errand`. The property is stated for two rounds.

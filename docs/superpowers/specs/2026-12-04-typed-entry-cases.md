@@ -255,3 +255,14 @@ both give alike is no conflict; values that differ are refused (design
 | 10.3 | Check what's due tomorrow | due tom | Check what's | due 2026-12-05 (a kept text that no marker has now is unused, and dropped) |
 | 10.4 | Buy milk +errand +errand | +errand, +errand | Buy milk +errand +errand | nothing (a label's chip puts back every occurrence) |
 | 10.5 | Fix sink p1 p2 | p2 | Fix sink p2 | priority 1 (putting one back ends the refusal) |
+
+## 11. Added while building
+
+Rows for what the design left open and the build had to decide. Each names
+the section of the design that now says it, and the design's section 14
+lists why.
+
+| # | Typed | Kept or given | Title | Parsed |
+|---|---|---|---|---|
+| 11.1 | Fix p1 | kept: x, p1, y, p1 | Fix p1 | nothing; unused kept: x, y, p1 (the kept list in its order, less one for each marker covered; 5.14) |
+| 11.2 | p3 | | — | refused: a task needs a title; p3 is read, but no priority is set (a refused line's fields are empty; 5.15) |
