@@ -317,9 +317,23 @@ func TestAddSays(t *testing.T) {
 		s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task(fakeapi.Due("2027-01-31"), fakeapi.Repeating("FREQ=MONTHLY", "schedule"))))
 		r := s.run("add", "Pay rent", "--every", "month", "--due", "2027-01-31")
 		require.Equal(t, ExitOK, r.code, r.stderr)
-		assert.Equal(t, "warning: this task repeats on the 31st, so it skips the months that have no 31st; "+
-			"--every month-end repeats on the last day of every month instead\n", r.stderr)
+		assert.Equal(t, "warning: this task repeats on the 31st, so it skips the months that have no 31st "+
+			"(the first is February 2027); --every month-end repeats on the last day of every month instead\n", r.stderr)
 		assert.Contains(t, r.stdout, "  + Buy milk")
+	})
+
+	t.Run("a rule whose day is not its due date's is not warned of", func(t *testing.T) {
+		for _, tt := range []struct{ rule, due string }{
+			{"FREQ=MONTHLY;BYMONTHDAY=15", "2027-01-31"}, // the 15th
+			{"FREQ=MONTHLY;BYDAY=-1FR", "2027-01-31"},    // the last Friday
+			{"FREQ=YEARLY;BYMONTH=3", "2028-02-29"},      // 29 March
+		} {
+			s := newAPIEnv(t)
+			s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task(fakeapi.Due(tt.due), fakeapi.Repeating(tt.rule, "schedule"))))
+			r := s.run("add", "Pay rent", "--rrule", tt.rule, "--due", tt.due)
+			require.Equal(t, ExitOK, r.code, r.stderr)
+			assert.Empty(t, r.stderr, "%s due %s", tt.rule, tt.due)
+		}
 	})
 
 	t.Run("no warning for a refused task", func(t *testing.T) {

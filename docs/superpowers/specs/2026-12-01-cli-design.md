@@ -677,6 +677,43 @@ approved.
   not run: it reads back an address a person pastes.
 - **2026-12-02, interrupts and broken pipes.** An interrupted write that
   may have been applied says so; a closed stdout ends gray quietly.
+- **2026-12-03, skip warnings for raw rules (6.3).** The warning that a
+  repeat skips months or years was meant for a preset's rule, but `add` and
+  `edit` gave it for `--rrule` too, reading only `FREQ` and `BYMONTHDAY`:
+  `FREQ=MONTHLY;BYMONTHDAY=15` due on the 31st was said to repeat on the
+  31st. It is now given only for a rule `show` puts into words, whose day is
+  surely its due date's (a preset's, or `FREQ` with at most `INTERVAL`); a
+  rule with other parts gets none, even one that does skip
+  (`BYMONTHDAY=31`), since a false warning is worse than none. Its truth is
+  tested against the server's rule engine.
+- **2026-12-03, only months a repeat lands on (6.3).** `show`'s words and
+  the warning said months were skipped whenever the due date was on the
+  29th to the 31st, or 29 February, though every 12 months from 31 January
+  lands only on Januaries, and every 2 months from 30 January never on a
+  February. They now say so only when a month or year the rule lands on,
+  enumerated up to 2200-12-31 (the last date a task may have, after which
+  the server gives none), has no such day; that reaches 2100 and 2200, so
+  every 4 years from 29 February 2028 is said to skip, and the warning
+  names the first month or year skipped (2100). A monthly warning with an
+  interval suggests the rule for the last day of the same months, not
+  `--every month-end`, which would repeat every month.
+- **2026-12-03, an edit sends the whole change (6.1).** A repeating task
+  has a lead and no ready date, a one-off a ready date and no lead, and a
+  due time needs a due date; the server merges a patch onto the task and
+  refuses what is left inconsistent. `edit --every` (or `--rrule`) on a
+  one-off with a ready date was refused, even with `--ready 2d` or
+  `--ready none`; `--every none` dropped a lead in silence, so the task
+  was ready at once; `--due none` on a task with a time was refused,
+  against `--at`. Now `--every` turns the ready date into a lead counted
+  back from the due date the task ends with, and `--every none` turns a
+  lead into a ready date, so that the task is ready on the same day (*my
+  call*: dropping it would show at once a task the person had hidden
+  until then); a ready date after the due date, or more than 3,660 days
+  before it, is removed. `--ready` given says what it is instead, and
+  `--due none` clears the time unless `--at` is given. A note on stderr
+  says each, once the PATCH is made. Contradictory flags (`--every none
+  --repeat-mode`, `--every none --overdue bump-next`, `--due none` on a
+  repeating task) are still the server's to refuse.
 
 ### Known limits found during the build
 

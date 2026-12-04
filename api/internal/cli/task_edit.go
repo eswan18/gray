@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -46,10 +47,16 @@ func newEditCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit [REF] [flags]",
 		Short: "Change a task",
-		Long: `Change a task: each flag given changes that field, and nothing else changes.
-Flags take the values gray add takes, and none clears a field: --due none,
---at none, --ready none, --every none (the task stops repeating), and
--n "" for the description.
+		Long: `Change a task: each flag given changes that field, and nothing else changes
+but what the field cannot keep, which gray says. Flags take the values gray
+add takes, and none clears a field: --due none, --at none, --ready none,
+--every none (the task stops repeating), and -n "" for the description.
+
+--due none takes the due time with it. --every on a one-off task turns its
+ready date into a lead before each due date, and --every none turns a lead
+into a ready date, so that the task is ready on the same day; --ready given
+with them says what it is instead. --every none turns overdue bump-next
+into stay.
 
 --label sets the task's labels exactly (--label none removes them all);
 --add-label and --rm-label add or remove some. Labels must already exist in
@@ -185,6 +192,7 @@ type anEdit struct {
 	dueLater bool     // --due needs today
 	changes  []string // the words of what the flags change, labels last
 	skips    string   // the warning that the task's rule will skip months or years
+	notes    []string // what the edit changes that no flag named, said once it is made
 }
 
 // readEdit reads every flag that can be read before any request, a usage
@@ -320,9 +328,11 @@ func optional[T any](v *T) wire.Optional[T] {
 
 // finishEdit reads what depends on the task t and on the account's today:
 // GET /me only when a date shortcut needs today; --ready, a lead when the
-// task repeats after the edit and a date when it does not; and --every
-// none's overdue mode. It refuses a preset that could never repeat before
-// the last date a task may have.
+// task repeats after the edit and a date when it does not; --every none's
+// overdue mode; the ready date or lead carried over when the task becomes
+// repeating or one-off (carryReady); and the due time a cleared due date
+// takes with it. It refuses a preset that could never repeat before the
+// last date a task may have.
 func (a *app) finishEdit(ctx context.Context, c *client.Client, cmd *cobra.Command, f *editFlags, t wire.Task, e *anEdit) error {
 	changed := cmd.Flags().Changed
 	repeats := t.RRule != nil
@@ -376,6 +386,14 @@ func (a *app) finishEdit(ctx context.Context, c *client.Client, cmd *cobra.Comma
 			return &UsageError{Msg: err.Error()}
 		}
 	}
+	carryReady(t, e, due, changed(flagReady))
+	// A task has a due time only with a due date (the server's rule): a due
+	// date cleared takes its time with it, unless --at says otherwise.
+	if p.DueDate.Set && p.DueDate.Null && t.DueTime != nil && !changed(flagAt) {
+		p.DueTime = wire.Null[wire.TimeOfDay]()
+		e.notes = append(e.notes, "note: the due time "+t.DueTime.String()+
+			" was removed too, as a task without a due date has no due time")
+	}
 	// The warning is for the rule and due date the task ends with, when
 	// the edit sets either (Task 9 review, M2).
 	rule := t.RRule
@@ -389,6 +407,58 @@ func (a *app) finishEdit(ctx context.Context, c *client.Client, cmd *cobra.Comma
 		e.skips = dates.SkipWarning(*rule, *due)
 	}
 	return nil
+}
+
+// carryReady carries t's ready date over into a lead when the edit e makes
+// a one-off task repeat, and its lead over into a ready date when e stops
+// it repeating, unless --ready (readyGiven) says what it is to be. A
+// repeating task has a lead and no ready date, a one-off task a ready date
+// and no lead (server design 7.3), and the server refuses a ready date on
+// a repeating task, so the edit must change both. Each is counted from
+// due, the due date the task ends with, so that the task is ready on the
+// same day as before; where that cannot be, it is removed. Either way a
+// note says what was done: gray never changes a field silently.
+func carryReady(t wire.Task, e *anEdit, due *wire.Date, readyGiven bool) {
+	p := &e.patch
+	switch {
+	case e.ruleSet && !e.ruleNone && t.RRule == nil && t.ReadyDate != nil:
+		p.ReadyDate = wire.Null[wire.Date]()
+		if readyGiven || due == nil {
+			// --ready gave the lead; or there is no due date, which the
+			// server refuses a repeating task, saying so.
+			return
+		}
+		ready := *t.ReadyDate
+		days, ok := dates.LeadOf(*due, ready)
+		switch {
+		case ok:
+			p.ReadyLeadDays = wire.Some(days)
+			e.notes = append(e.notes, "note: the ready date "+ready.String()+" is now a lead (ready "+render.LeadText(days)+
+				"), as a repeating task has no ready date")
+		case ready.Time().After(due.Time()):
+			e.notes = append(e.notes, "note: the ready date "+ready.String()+" was removed: it is after the due date, "+
+				"and a repeating task is ready a number of days before each due date (give one with --ready)")
+		default:
+			e.notes = append(e.notes, "note: the ready date "+ready.String()+" was removed: it is more than "+
+				strconv.Itoa(dates.MaxLeadDays)+" days before the due date, the longest lead a repeating task may have "+
+				"(give one with --ready)")
+		}
+	case e.ruleNone && t.RRule != nil && t.ReadyLeadDays != nil && !readyGiven:
+		lead := "the lead (ready " + render.LeadText(*t.ReadyLeadDays) + ")"
+		if due == nil {
+			e.notes = append(e.notes, "note: "+lead+" was removed: the task has no due date to count it back from, "+
+				"and a one-off task has no lead (give a ready date with --ready)")
+			return
+		}
+		ready, ok := dates.ReadyOn(*due, *t.ReadyLeadDays)
+		if !ok {
+			e.notes = append(e.notes, "note: "+lead+" was removed: counted back from the due date it would fall before "+
+				dates.FirstDate.String()+" (give a ready date with --ready)")
+			return
+		}
+		p.ReadyDate = wire.Some(ready)
+		e.notes = append(e.notes, "note: "+lead+" is now the ready date "+ready.String()+", as a one-off task has no lead")
+	}
 }
 
 // The overdue modes --every none reads and sets.
@@ -499,6 +569,9 @@ func (a *app) applyEdit(ctx context.Context, c *client.Client, t wire.Task, e an
 		}
 		if e.ruleNone && t.OverdueMode == overdueBumpNext && e.patch.OverdueMode == wire.Some(overdueStay) {
 			a.notice("note: overdue mode is now stay; only a repeating task can bump to its next occurrence")
+		}
+		for _, n := range e.notes {
+			a.notice(n)
 		}
 	}
 

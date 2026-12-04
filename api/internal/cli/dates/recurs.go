@@ -8,16 +8,22 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// LastDate is the last date a task may have: the server's bound on a due
-// date and a ready date (internal/rules), which
-// TestTheCLIsBoundsAreTheServers pins.
-var LastDate = func() wire.Date {
-	d, err := wire.ParseDate("2200-12-31")
+// FirstDate and LastDate are the first and the last date a task may have:
+// the server's bounds on a due date and a ready date (internal/rules),
+// which TestTheCLIsBoundsAreTheServers pins.
+var (
+	FirstDate = fixedDate("1900-01-01")
+	LastDate  = fixedDate("2200-12-31")
+)
+
+// fixedDate is the date s, written in the source, which must be one.
+func fixedDate(s string) wire.Date {
+	d, err := wire.ParseDate(s)
 	if err != nil {
 		panic(err)
 	}
 	return d
-}()
+}
 
 // EveryRecurs reports, for an --every preset that Every accepts, whether a
 // task due on from would repeat at least once by LastDate: whether the
