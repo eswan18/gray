@@ -1,0 +1,465 @@
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
+
+import { isApiError, messages } from "@/api/errors";
+import { useMe } from "@/api/hooks";
+import type { Task } from "@/api/types.gen";
+import {
+  clauseTooLong,
+  MAX_TITLE_CHARS,
+  MAX_WHERE_BYTES,
+  parseSearchInput,
+  searchHref,
+  startsClause,
+  titleTooLong,
+  type SearchInput,
+} from "@/features/search/parse-input";
+import { Results, ROW_HEIGHT } from "@/features/search/results";
+import { commandKey, SearchHelp } from "@/features/search/search-help";
+import { isClauseRefused, useSearchResults } from "@/features/search/use-search";
+import { WhereError } from "@/features/search/where-error";
+import { codePointEnd, utf16Index } from "@/lib/positions";
+import { messageOf, UNEXPECTED_MESSAGE } from "@/lib/report";
+import { useLayout, type Layout } from "@/lib/use-layout";
+import { useRowCompletion } from "@/slots/complete";
+import { searchFieldRef } from "@/slots/search";
+import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+import { Kbd } from "@/ui/kbd";
+import { toast } from "@/ui/toast-store";
+
+type Mode = SearchInput["mode"];
+
+/** How long a title search waits after the last key before it is asked for. */
+export const TITLE_DEBOUNCE_MS = 250;
+
+export const CLAUSE_TOO_LONG = `The clause is longer than ${MAX_WHERE_BYTES.toLocaleString("en-GB")} bytes.`;
+export const TITLE_TOO_LONG = `A title search is at most ${MAX_TITLE_CHARS} characters.`;
+/** BUSY for a clause: the person's one filter turn was taken (design 13). */
+export const FILTER_BUSY = "Gray is busy running another filter; try again in a moment.";
+
+/** What the address says: the mode, the field's text, and the search to run (null for none), or the app's own refusal of it. */
+type Address = { mode: Mode; text: string; input: SearchInput | null; refusal: string | null };
+
+/** The search screen's state, from its address: ?where=… is a clause (?where= alone, clause mode with none); otherwise ?q=…, a title search. A clause is never combined with q. */
+function readAddress(params: URLSearchParams): Address {
+  const where = params.get("where");
+  if (where !== null) {
+    const none = { mode: "where" as const, text: where, input: null, refusal: null };
+    if (where.trim() === "") return none;
+    if (clauseTooLong(where)) return { ...none, refusal: CLAUSE_TOO_LONG };
+    return { ...none, input: { mode: "where", where } };
+  }
+  const text = params.get("q") ?? "";
+  const q = text.trim();
+  const none = { mode: "q" as const, text, input: null, refusal: null };
+  if (q === "") return none;
+  if (titleTooLong(q)) return { ...none, refusal: TITLE_TOO_LONG };
+  return { ...none, input: { mode: "q", q } };
+}
+
+/** The address's search part for input: "?q=…", "?where=…", "?where=" or "". */
+function searchOf(input: SearchInput): string {
+  return searchHref(input).slice("/search".length);
+}
+
+/** "1 task", "1,000 tasks". */
+function tasksText(n: number): string {
+  return n === 1 ? "1 task" : `${n.toLocaleString("en-GB")} tasks`;
+}
+
+/**
+ * The search screen (design 6, "Search"; plan Task 14), at /search. The
+ * address is the state: ?q=… is a title search, ?where=… a clause, so
+ * Back and Forward, and a link (the home's "Show all"), restore both the
+ * search and, from the query cache, its results.
+ *
+ * Two modes, never combined, and the field says which is on: "Search
+ * titles", a one-line field whose text the server matches as q, asked for
+ * 250 ms after the last key; and "WHERE clause", a monospace textarea
+ * whose text is sent as where exactly as typed, only when Run is pressed
+ * (or ⌘/Ctrl+Enter), since each run takes the person's one filter turn.
+ * Typing WHERE and a space into the title field, or pressing "SQL",
+ * switches to a clause; the text stays. A clause is checked by the server
+ * first, which says where a mistake is: the screen shows its message with
+ * a caret there and moves the field's selection to it. An empty search
+ * shows help, never an error.
+ *
+ * Results are the home's rows, in the server's default order, in a
+ * virtualised list paged from the server, with the count above them.
+ */
+export function SearchScreen() {
+  const layout = useLayout();
+  const phone = layout === "phone";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const [params] = useSearchParams();
+  const address = readAddress(params);
+  const me = useMe().data;
+  const completion = useRowCompletion();
+
+  const [draft, setDraft] = useState<{ mode: Mode; text: string }>(() => ({
+    mode: address.mode,
+    text: address.text,
+  }));
+
+  // The address changed: by Back or Forward, or a link, the fields follow
+  // it; by this screen's own navigation (own), they already hold it.
+  const [seen, setSeen] = useState<{ key: string; own: string | null }>({
+    key: location.key,
+    own: null,
+  });
+  if (seen.key !== location.key) {
+    setSeen({ key: location.key, own: null });
+    if (seen.own !== location.search) setDraft({ mode: address.mode, text: address.text });
+  }
+
+  const go = useCallback(
+    (search: string, replace: boolean) => {
+      setSeen((s) => ({ ...s, own: search }));
+      void navigate({ pathname: "/search", search }, { replace });
+    },
+    [navigate],
+  );
+
+  const sameMode = draft.mode === address.mode;
+  const results = useSearchResults(sameMode ? address.input : null);
+  useRefreshFailure(results);
+
+  const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const fieldId = useId();
+  const errorId = useId();
+  const headingId = useId();
+
+  // Title mode: the address follows the field 250 ms after the last key.
+  useEffect(() => {
+    if (draft.mode !== "q") return;
+    const search = searchOf({ mode: "q", q: draft.text.trim() });
+    if (search === location.search) return;
+    const timer = setTimeout(() => go(search, true), TITLE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [draft, location.search, go]);
+
+  // Where focus goes when the screen opens: into the field when the search
+  // began in the header (or by /); onto the heading when the person came
+  // by a link (focus was left on nothing); nowhere on a first load or Back.
+  const [opened] = useState(() => ({
+    focusField: (location.state as { focusField?: boolean } | null)?.focusField === true,
+    byLink: navigationType !== "POP",
+  }));
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (opened.focusField && field) {
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    } else if (opened.byLink && document.activeElement === document.body) {
+      headingRef.current?.focus();
+    }
+  }, [opened]);
+
+  // After a change of mode, the new field takes focus, the caret at its end.
+  const focusAfterSwitch = useRef(false);
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!focusAfterSwitch.current || !field) return;
+    focusAfterSwitch.current = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [draft.mode]);
+
+  const switchTo = (mode: Mode, text: string) => {
+    focusAfterSwitch.current = true;
+    setDraft({ mode, text });
+    go(mode === "where" ? "?where=" : searchOf({ mode: "q", q: text.trim() }), true);
+  };
+  const toggle = () =>
+    draft.mode === "q"
+      ? switchTo("where", draft.text)
+      : // A title is one line: line breaks become spaces.
+        switchTo("q", draft.text.replace(/[\r\n]+/g, " "));
+
+  const onTitleChange = (text: string) => {
+    const parsed = parseSearchInput(text);
+    if (startsClause(text) && parsed.mode === "where") switchTo("where", parsed.where);
+    else setDraft({ mode: "q", text });
+  };
+
+  // A clause's run moves the field's selection to the mistake the server
+  // finds, if it finds one. Only after a run the person asked for: a clause
+  // arriving in the address does not take focus.
+  const selectRefusal = useRef(false);
+  const run = () => {
+    const where = draft.text;
+    const search = searchOf({ mode: "where", where: where.trim() === "" ? "" : where });
+    selectRefusal.current = true;
+    if (search === location.search) {
+      if (address.input) void results.refetch();
+      return;
+    }
+    const ran = params.get("where");
+    go(search, !(ran !== null && ran.trim() !== ""));
+  };
+  const onClauseKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      run();
+    }
+  };
+  const onSubmit = () => {
+    if (draft.mode === "where") {
+      run();
+      return;
+    }
+    // Enter in the title field: the search at once, without waiting.
+    const search = searchOf({ mode: "q", q: draft.text.trim() });
+    if (search !== location.search) go(search, true);
+  };
+
+  const refusal = results.error;
+  useEffect(() => {
+    if (!selectRefusal.current || !isClauseRefused(refusal)) return;
+    selectRefusal.current = false;
+    const field = fieldRef.current;
+    const position = refusal.refusal.position;
+    if (!field || position === null || field.value !== address.text) return;
+    const start = utf16Index(field.value, position);
+    field.focus();
+    field.setSelectionRange(start, codePointEnd(field.value, start));
+  }, [refusal, address.text]);
+
+  const tasks: Task[] = results.data?.pages.flat() ?? [];
+  const complete = !results.hasNextPage;
+  const { hasNextPage, isFetching, isPlaceholderData, fetchNextPage } = results;
+  const onNearEnd = useCallback(() => {
+    if (hasNextPage && !isFetching && !isPlaceholderData) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [hasNextPage, isFetching, isPlaceholderData, fetchNextPage]);
+
+  // What goes where the results go.
+  let body = null;
+  let status = "";
+  let invalid = false;
+  let described = false;
+  if (!sameMode || (address.input === null && address.refusal === null)) {
+    body = <SearchHelp mode={draft.mode} layout={layout} />;
+  } else if (address.refusal !== null) {
+    invalid = described = true;
+    body = (
+      <p role="alert" id={errorId} className="text-warn">
+        {address.refusal}
+      </p>
+    );
+  } else if (results.data && me) {
+    if (results.isPlaceholderData) status = "Searching…";
+    else if (tasks.length === 0) {
+      status =
+        address.input?.mode === "q"
+          ? `No titles contain “${address.input.q}”.`
+          : "No tasks match this clause.";
+    } else {
+      status = complete
+        ? tasksText(tasks.length)
+        : `${tasksText(tasks.length)} so far; more load as you scroll.`;
+    }
+    body =
+      tasks.length > 0 ? (
+        <Results
+          tasks={tasks}
+          today={me.today}
+          layout={layout}
+          selectedId={null}
+          completing={completion.completing}
+          advanced={completion.advanced}
+          onComplete={completion.onComplete}
+          complete={complete}
+          onNearEnd={onNearEnd}
+          label="Results"
+        />
+      ) : null;
+  } else if (results.isError) {
+    const err = results.error;
+    if (isClauseRefused(err) && address.input?.mode === "where") {
+      invalid = described = true;
+      body = (
+        <WhereError
+          clause={address.input.where}
+          message={err.refusal.message}
+          position={err.refusal.position}
+          id={errorId}
+        />
+      );
+    } else if (!(isApiError(err) && err.kind === "signed-out")) {
+      invalid = isApiError(err) && err.kind === "validation";
+      described = true;
+      body = (
+        <Failure
+          id={errorId}
+          message={failureMessage(err, address.input?.mode ?? "q")}
+          retry={!invalid}
+          busy={results.isFetching}
+          onRetry={() => void results.refetch()}
+          layout={layout}
+        />
+      );
+    }
+  } else {
+    status = "Searching…";
+    body = <Loading layout={layout} />;
+  }
+
+  const fieldClass = cn(
+    "min-w-0 flex-1 rounded-md border border-control bg-raised px-2.5 text-fg placeholder:text-muted",
+    phone ? "min-h-11 py-2.5" : "py-[7px]",
+  );
+  const setField = (el: HTMLInputElement | HTMLTextAreaElement | null) => {
+    fieldRef.current = el;
+    return searchFieldRef(el);
+  };
+  const fieldProps = {
+    id: fieldId,
+    ref: setField,
+    "aria-invalid": invalid || undefined,
+    "aria-describedby": described ? errorId : undefined,
+    autoComplete: "off",
+    autoCapitalize: "off",
+    autoCorrect: "off",
+    spellCheck: false,
+  };
+
+  return (
+    <div className={cn("flex flex-col", phone ? "gap-4" : "gap-5")}>
+      <h1
+        ref={headingRef}
+        id={headingId}
+        tabIndex={-1}
+        className="text-[19px] leading-[1.3] font-semibold outline-none max-md:text-[21px]"
+      >
+        Search
+      </h1>
+      <form
+        role="search"
+        aria-labelledby={headingId}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSubmit();
+        }}
+        className="flex flex-col gap-2"
+      >
+        <label htmlFor={fieldId} className="text-meta text-muted">
+          {draft.mode === "q" ? "Search titles" : "WHERE clause"}
+        </label>
+        <div className="flex items-start gap-2">
+          {draft.mode === "q" ? (
+            <input
+              {...fieldProps}
+              type="text"
+              value={draft.text}
+              onChange={(e) => onTitleChange(e.target.value)}
+              enterKeyHint="search"
+              placeholder="Part of a title"
+              className={fieldClass}
+            />
+          ) : (
+            <textarea
+              {...fieldProps}
+              value={draft.text}
+              onChange={(e) => setDraft({ mode: "where", text: e.target.value })}
+              onKeyDown={onClauseKey}
+              rows={3}
+              placeholder="is_ready AND priority = 1"
+              className={cn(fieldClass, "resize-y font-mono text-[13px] leading-[1.5]")}
+            />
+          )}
+          <Button
+            variant="plain"
+            size={layout}
+            aria-pressed={draft.mode === "where"}
+            onClick={toggle}
+            className="aria-pressed:bg-chip aria-pressed:font-semibold"
+          >
+            SQL
+          </Button>
+        </div>
+        {draft.mode === "where" ? (
+          <div className="flex items-center gap-3">
+            <Button type="submit" variant="plain" size={layout}>
+              Run
+            </Button>
+            {phone ? null : (
+              <span className="text-small text-muted">
+                <Kbd>{commandKey()}</Kbd> <Kbd>Enter</Kbd>
+              </span>
+            )}
+          </div>
+        ) : null}
+      </form>
+      <div aria-busy={results.isFetching || undefined} className="flex flex-col gap-2">
+        <p role="status" className="min-h-[17px] text-small text-muted tabular-nums">
+          {status}
+        </p>
+        {body}
+      </div>
+    </div>
+  );
+}
+
+/** A list's failure, in words fit to show: Gray's own for BUSY on a clause (design 13), the server's for a refused list, report's for the rest. */
+function failureMessage(err: unknown, mode: Mode): string {
+  if (!isApiError(err)) return UNEXPECTED_MESSAGE;
+  if (err.kind === "busy") return mode === "where" ? FILTER_BUSY : messages.busy;
+  return messageOf(err);
+}
+
+function Failure(props: {
+  id: string;
+  message: string;
+  retry: boolean;
+  busy: boolean;
+  onRetry(): void;
+  layout: Layout;
+}) {
+  return (
+    <div role="alert" id={props.id} className="flex flex-col items-start gap-3">
+      <p className="text-warn">{props.message}</p>
+      {props.retry ? (
+        <Button variant="plain" size={props.layout} disabled={props.busy} onClick={props.onRetry}>
+          Try again
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Rows' shapes while a search is first asked for, so the list does not jump in. */
+function Loading({ layout }: { layout: Layout }) {
+  return (
+    <div data-testid="search-loading" aria-hidden="true" className="flex flex-col gap-px">
+      {[0, 1, 2].map((i) => (
+        <div
+          key={i}
+          data-placeholder=""
+          className="rounded-sm bg-chip"
+          style={{ height: ROW_HEIGHT[layout] - 1 }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * When a refetch fails while results are shown, they stay, and a toast
+ * says they may be out of date, once per failure; as the home does.
+ */
+function useRefreshFailure(results: ReturnType<typeof useSearchResults>) {
+  const failedWithData = results.isError && results.data !== undefined;
+  const err = results.error;
+  const at = results.errorUpdatedAt;
+  useEffect(() => {
+    if (!failedWithData) return;
+    if (isApiError(err) && (err.kind === "signed-out" || err.kind === "unavailable")) return;
+    toast.show({ title: "Couldn't refresh the results.", description: messageOf(err) });
+  }, [failedWithData, err, at]);
+}

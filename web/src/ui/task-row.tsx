@@ -1,4 +1,5 @@
 import { Repeat } from "lucide-react";
+import type { CSSProperties, Ref } from "react";
 import { Link } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
@@ -22,6 +23,19 @@ export interface TaskRowProps {
   /** A repeating task's new date, shown for a moment after completion (Task 10). */
   advanced?: boolean;
   onComplete(task: Task): void;
+  /**
+   * The row's place in a virtualised list (features/search/results.tsx),
+   * which mounts only the rows near the screen: its 0-based index in the
+   * whole list and the list's size (-1 while more may come), which
+   * assistive technology reads as "3 of 120"; where it is drawn; and the
+   * ref that measures it. A list that renders every row leaves it out.
+   */
+  virtual?: {
+    index: number;
+    setSize: number;
+    style: CSSProperties;
+    ref: Ref<HTMLLIElement>;
+  };
 }
 
 /**
@@ -46,6 +60,7 @@ export function TaskRow({
   completing,
   advanced,
   onComplete,
+  virtual,
 }: TaskRowProps) {
   const phone = layout === "phone";
   const done = Boolean(completing) || task.completed_at !== null;
@@ -78,6 +93,11 @@ export function TaskRow({
   return (
     <li
       id={"row-" + task.id}
+      ref={virtual?.ref}
+      data-index={virtual?.index}
+      aria-posinset={virtual ? virtual.index + 1 : undefined}
+      aria-setsize={virtual?.setSize}
+      style={virtual?.style}
       className={cn(
         "border-t border-line transition-colors duration-300",
         (selected || advanced) && "bg-chip",

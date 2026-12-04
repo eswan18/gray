@@ -1,36 +1,130 @@
 import { Search } from "lucide-react";
+import { useCallback, useState, type FormEvent } from "react";
+import { useMatch, useNavigate } from "react-router";
 
+import { parseSearchInput, searchHref } from "@/features/search/parse-input";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { Kbd } from "@/ui/kbd";
 
+type SearchField = HTMLInputElement | HTMLTextAreaElement;
+
 /**
- * MOUNTING POINT for the header's search (plan Task 14). The header
- * renders this between the wordmark and the account button. Task 14
- * replaces this export's body: the field navigates to /search?q=… (or
- * ?where=…), is hidden on /search, and the phone's button goes to
- * /search. Until then it is the design's field on desktop, an input named
- * "Search" with the / hint (the plan's Task 8), and on a phone a 44 px
- * button named "Search"; neither goes anywhere yet.
+ * The search fields mounted now, the latest last: the header's on every
+ * page but /search, and the search screen's own there.
+ */
+const fields: SearchField[] = [];
+
+/**
+ * A ref callback for a search field, which makes it the one / focuses
+ * while it is mounted. The header's field and the search screen's use it.
+ */
+export function searchFieldRef(el: SearchField | null): (() => void) | undefined {
+  if (!el) return undefined;
+  fields.push(el);
+  return () => {
+    const i = fields.indexOf(el);
+    if (i >= 0) fields.splice(i, 1);
+  };
+}
+
+/**
+ * FOR THE KEYBOARD (Task 16): focuses the search field on screen, the
+ * search screen's own on /search and the header's elsewhere, with its text
+ * selected, and says whether there was one. On a phone there is none (the
+ * header has a button); useFocusSearch then goes to /search.
+ */
+export function focusSearchField(): boolean {
+  const field = fields.findLast((el) => el.isConnected);
+  if (!field) return false;
+  field.focus();
+  field.select();
+  return true;
+}
+
+/** The navigation state that tells the search screen to take focus in its field when it opens: a search begun in the header, or by /. */
+export const SEARCH_ARRIVAL = { focusField: true } as const;
+
+/**
+ * FOR THE KEYBOARD (Task 16), the / key: a function that focuses the
+ * search field on screen (focusSearchField), or, when there is none, goes
+ * to /search with its field focused.
+ */
+export function useFocusSearch(): () => void {
+  const navigate = useNavigate();
+  return useCallback(() => {
+    if (!focusSearchField()) void navigate("/search", { state: SEARCH_ARRIVAL });
+  }, [navigate]);
+}
+
+/**
+ * The header's search (design 5; plan Task 14), between the wordmark and
+ * the account button, on every page but /search, which has its own. On
+ * desktop a field named "Search" with the / hint: Enter goes to
+ * /search?q=… with what it holds, or to /search?where=… when it begins
+ * with WHERE, and the search screen takes focus in its own field. On a
+ * phone a 44 px button named "Search" that goes to /search, its field
+ * focused.
  */
 export function HeaderSearch({ layout }: { layout: Layout }) {
+  const navigate = useNavigate();
+  const onSearchScreen = useMatch("/search") !== null;
+  const [text, setText] = useState("");
+  if (onSearchScreen) return null;
+
   if (layout === "phone") {
     return (
-      <Button variant="icon" size="phone" aria-label="Search">
+      <Button
+        variant="icon"
+        size="phone"
+        aria-label="Search"
+        onClick={() => void navigate("/search", { state: SEARCH_ARRIVAL })}
+      >
         <Search aria-hidden="true" size={20} />
       </Button>
     );
   }
+
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void navigate(searchHref(parseSearchInput(text)), { state: SEARCH_ARRIVAL });
+  };
   return (
-    // The ring is the label's, around the whole field, when the input has focus.
-    <label className="flex w-[320px] max-w-[50%] min-w-0 items-center gap-2 rounded-md border border-line px-2.5 py-[7px] text-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus">
-      <Search aria-hidden="true" size={14} className="shrink-0" />
-      <input
-        aria-label="Search"
-        placeholder="Search"
-        className="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-muted"
-      />
-      <Kbd>/</Kbd>
-    </label>
+    <form
+      role="search"
+      aria-label="Search your tasks"
+      onSubmit={submit}
+      className="flex w-[320px] max-w-[50%] min-w-0"
+    >
+      {/* The ring is the label's, around the whole field, when the input has focus. */}
+      <label className="flex w-full min-w-0 items-center gap-2 rounded-md border border-line px-2.5 py-[7px] text-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus">
+        <Search aria-hidden="true" size={14} className="shrink-0" />
+        <input
+          ref={searchFieldRef}
+          aria-label="Search"
+          placeholder="Search"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          enterKeyHint="search"
+          autoComplete="off"
+          spellCheck={false}
+          className="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-muted"
+        />
+        <Kbd>/</Kbd>
+      </label>
+    </form>
+  );
+}
+
+/**
+ * What /search shows on a first load while its screen's code arrives (the
+ * route's hydrateFallbackElement, routes.tsx): its heading, in the shell,
+ * busy, so nothing jumps when the screen replaces it.
+ */
+export function SearchPending() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-4">
+      <h1 className="text-[19px] leading-[1.3] font-semibold max-md:text-[21px]">Search</h1>
+    </div>
   );
 }

@@ -161,10 +161,17 @@ describe("the shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
   });
 
-  it("keeps /search for the search screen, a page not found until it is built", async () => {
+  it("shows the search screen at /search, inside the shell, whose header then has no search field", async () => {
     signedIn();
-    renderApp("/search?where=is_ready");
-    expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    renderApp("/search");
+    // Its heading shows in the shell while the screen's own chunk loads.
+    expect(await screen.findByRole("heading", { level: 1, name: "Search" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Not found" })).toBeNull();
+    const field = await screen.findByRole("textbox", { name: "Search titles" });
+    expect(main()).toContainElement(field);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(within(header()).queryByRole("textbox")).toBeNull();
+    expect(within(header()).getByRole("button", { name: "Account" })).toBeInTheDocument();
   });
 
   it("asks for the home once, however the shell renders around it", async () => {
