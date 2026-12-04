@@ -35,6 +35,8 @@ export interface ResultsProps {
   label: string;
   /** The window's size before it is measured: the tests give it, since jsdom has no layout. */
   initialRect?: { width: number; height: number };
+  /** Where the window is scrolled to as the list mounts: a search returned to by Back, where it was left; the top otherwise. */
+  initialOffset?: number;
 }
 
 /** The task id of the row holding el, if any: rows are li#row-<id>. */
@@ -73,6 +75,7 @@ export function Results({
   onNearEnd,
   label,
   initialRect,
+  initialOffset,
 }: ResultsProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -101,6 +104,7 @@ export function Results({
     overscan: OVERSCAN,
     scrollMargin,
     initialRect,
+    initialOffset: initialOffset ?? 0,
     getItemKey: (index) => tasks[index].id,
     rangeExtractor,
     // jsdom measures everything as 0 tall; a real row never is.

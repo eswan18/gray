@@ -8,7 +8,7 @@ import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { answers, deferred, ok, until, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
-import { renderWithProviders } from "@/test/render";
+import { renderApp, renderWithProviders } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
 // While an undo window is open (Task 10) no list is read again, so a task
@@ -186,3 +186,35 @@ it.each(["light", "dark"] as const)(
     expect(results.violations).toEqual([]);
   },
 );
+
+it("shows a task added from the phone's add sheet in the window too, at once, at the top of the phone's home", async () => {
+  const milk = task({ title: "Buy milk", due_date: TODAY, display_due_date: TODAY });
+  answers("get", "/api/v1/me", ok(makeUser()));
+  const homes = answers("get", "/api/internal/home", ok(before()), ok(before()));
+  const posts = answers("post", "/api/v1/tasks", ok(milk));
+  const user = userEvent.setup();
+  const { gate } = renderApp("/", { layout: "phone" });
+  await screen.findByRole("link", { name: "Read a book" });
+  // On a phone the home has no field of its own: the add button's sheet is it.
+  expect(screen.queryByRole("textbox", { name: "Add a task" })).toBeNull();
+  const release = gate.hold();
+  await user.click(screen.getByRole("button", { name: "Add a task" }));
+  const sheet = await screen.findByRole("dialog", { name: "Add a task" });
+  await user.type(within(sheet).getByRole("textbox", { name: "Add a task" }), "Buy milk{Enter}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(posts).toHaveLength(1);
+
+  const region = await screen.findByRole("region", { name: "Just added" });
+  expect(within(region).getByRole("link", { name: "Buy milk" })).toBeInTheDocument();
+  // Phone rows: the 44 px checkbox and the swipe.
+  expect(within(region).getByRole("checkbox", { name: "Complete “Buy milk”" })).toHaveClass(
+    "size-11",
+  );
+  expect(
+    region.compareDocumentPosition(screen.getByRole("region", { name: "Ready" })) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(homes).toHaveLength(1);
+  act(() => release());
+  await waitFor(() => expect(homes).toHaveLength(2));
+});

@@ -4,10 +4,11 @@ import axe from "axe-core";
 
 import { messages } from "@/api/errors";
 import type { FilterValidation, Task } from "@/api/types.gen";
+import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { CLAUSE_TOO_LONG, FILTER_BUSY, TITLE_TOO_LONG } from "@/features/search/search-screen";
 import { EXAMPLE_CLAUSES, TITLE_HELP } from "@/features/search/search-help";
 import { utf16Index } from "@/lib/positions";
-import { home, task, user as makeUser } from "@/test/fixtures";
+import { home, project, task, user as makeUser } from "@/test/fixtures";
 import { http, HttpResponse } from "msw";
 
 import { answers, busy, deferred, gray, ok, spyOnSends, until } from "@/test/http";
@@ -24,7 +25,21 @@ const VALID: FilterValidation = { valid: true, error: null };
 
 function signedIn() {
   answers("get", "/api/v1/me", ok(makeUser()));
-  // The completion slot reads the home (slots/complete.ts).
+}
+
+/** The home, for a test that starts there. */
+function atHome() {
+  answers("get", "/api/internal/home", ok(home()));
+}
+
+/** What the task panel reads for t, opened from a result: the task, its comments, the projects and their labels. */
+function openable(t: Task) {
+  answers("get", `/api/v1/tasks/${t.id}`, ok(t));
+  answers("get", `/api/v1/tasks/${t.id}/comments`, ok([]));
+  answers("get", `/api/v1/tasks/${t.id}/events`, ok([]));
+  answers("get", "/api/v1/projects", ok([project({ id: t.project_id })]));
+  answers("get", "/api/v1/projects/:id/labels", ok([]));
+  // The panel opens beside the home.
   answers("get", "/api/internal/home", ok(home()));
 }
 
@@ -401,12 +416,31 @@ describe("a WHERE clause", () => {
 describe("the results", () => {
   it("are the home's rows, opening the task, with a completed task shown done", async () => {
     answers("get", "/api/v1/tasks", ok([milk, done]));
+    openable(milk);
     const { router } = await open("/search?q=milk");
     const link = await screen.findByRole("link", { name: "Buy milk" });
     expect(link).toHaveAttribute("href", "/task/" + milk.id);
     expect(screen.getByRole("checkbox", { name: "Complete “Milk the cow”" })).toBeChecked();
     await userEvent.setup().click(link);
     expect(router.state.location.pathname).toBe("/task/" + milk.id);
+    await screen.findByRole("complementary", { name: "Buy milk" });
+  });
+
+  it("offer nothing to press on a task already completed: its box is read only and sends nothing", async () => {
+    answers("get", "/api/v1/tasks", ok([milk, done]));
+    const sends = spyOnSends();
+    await open("/search?q=milk");
+    const box = await screen.findByRole("checkbox", { name: "Complete “Milk the cow”" });
+    expect(box).toBeChecked();
+    expect(box).toHaveAttribute("aria-readonly", "true");
+    const user = userEvent.setup();
+    await user.click(box);
+    box.focus();
+    await user.keyboard(" {Enter}");
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(sends().filter((p) => p.endsWith("/complete"))).toEqual([]);
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    expect(within(notifications).queryAllByRole("listitem")).toEqual([]);
   });
 
   it("say more may come at 1,000, and ask for the next page as the list nears its end", async () => {
@@ -460,20 +494,44 @@ describe("the results", () => {
     expect(listed).toHaveLength(2);
   });
 
-  it("complete a task through the home's completion, then are asked for again", async () => {
+  it("complete a task as the home's rows do: at once, with Undo, the lists held until its window closes", async () => {
     const listed = answers("get", "/api/v1/tasks", ok([milk, oat]), ok([oat]));
     const posts = answers(
       "post",
       `/api/v1/tasks/${milk.id}/complete`,
       ok({ ...milk, completed_at: "2026-12-03T10:00:00Z" }),
     );
-    await open("/search?q=milk");
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("checkbox", { name: "Complete “Buy milk”" }));
-    await waitFor(() => expect(posts).toHaveLength(1));
+    const sends = spyOnSends();
+    const { gate } = await open("/search?q=milk");
+    const box = await screen.findByRole("checkbox", { name: "Complete “Buy milk”" });
+    vi.useFakeTimers();
+    act(() => box.click());
+    expect(box).toBeChecked();
+    await act(() => until(() => posts.length === 1));
     expect(posts[0].headers.get("Content-Type")).toBe("application/json");
-    await waitFor(() => expect(listed).toHaveLength(2));
-    await waitFor(() => expect(screen.queryByRole("link", { name: "Buy milk" })).toBeNull());
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    await act(() =>
+      until(() => within(notifications).queryByRole("button", { name: "Undo" }) !== null),
+    );
+    expect(within(notifications).getByRole("listitem")).toHaveTextContent("Completed “Buy milk”");
+    expect(gate.held).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 1_000));
+    expect(listed).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(() => until(() => listed.length === 2));
+    await act(() => until(() => screen.queryByRole("link", { name: "Buy milk" }) === null));
+    expect(gate.held).toBe(false);
+    // The search's own lists only: the home is never asked for here.
+    expect(sends()).not.toContain("/api/internal/home");
+  });
+
+  it("never ask for the home", async () => {
+    answers("get", "/api/v1/tasks", ok([milk, oat]));
+    const sends = spyOnSends();
+    await open("/search?q=milk");
+    await screen.findByRole("link", { name: "Buy milk" });
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(sends()).not.toContain("/api/internal/home");
   });
 
   it("are asked for again when the window regains focus, unless the refetch gate is held", async () => {
@@ -548,18 +606,49 @@ describe("the address", () => {
 
   it("brings a title search and its results back after opening a task", async () => {
     answers("get", "/api/v1/tasks", ok([milk]));
+    openable(milk);
     const { router } = await open("/search?q=milk");
     await userEvent.setup().click(await screen.findByRole("link", { name: "Buy milk" }));
     expect(router.state.location.pathname).toBe("/task/" + milk.id);
+    await screen.findByRole("complementary", { name: "Buy milk" });
     await act(() => router.navigate(-1));
     expect(await screen.findByRole("textbox", { name: "Search titles" })).toHaveValue("milk");
     expect(await screen.findByRole("link", { name: "Buy milk" })).toBeInTheDocument();
+  });
+
+  it("brings back the window's place in the results after Back from a task, and only after Back", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => task({ title: `Milk ${i + 1}` }));
+    answers("get", "/api/v1/tasks", ok(many));
+    const target = many[120];
+    openable(target);
+    // The virtualiser puts the window where the list starts as it mounts.
+    const scrolls = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const tops = () => scrolls.mock.calls.map(([to]) => (to as ScrollToOptions).top);
+    const { router } = await open("/search?q=milk");
+    await screen.findByRole("link", { name: "Milk 1" });
+    expect(tops()).toEqual([0]);
+    scrollWindowTo(39 * 110);
+    const link = await screen.findByRole("link", { name: target.title });
+    await userEvent.setup().click(link);
+    await screen.findByRole("complementary", { name: target.title });
+    scrollWindowTo(0); // the home, beside the panel, where the window is now
+    scrolls.mockClear();
+    await act(() => router.navigate(-1));
+    await screen.findByRole("link", { name: target.title });
+    expect(tops()).toEqual([39 * 110]);
+    // A search reached afresh, by a link, starts at the top.
+    scrolls.mockClear();
+    await act(() => router.navigate("/"));
+    await act(() => router.navigate("/search?q=milk"));
+    await screen.findByRole("link", { name: "Milk 1" });
+    expect(tops()).toEqual([0]);
   });
 });
 
 describe("the header's search", () => {
   it("goes to /search?q=… on Enter, then gives way to the screen's own field, focused", async () => {
     signedIn();
+    atHome();
     answers("get", "/api/v1/tasks", ok([milk]));
     const { router } = renderApp("/");
     const user = userEvent.setup();
@@ -575,6 +664,7 @@ describe("the header's search", () => {
 
   it("goes to a clause when what it holds begins with WHERE", async () => {
     signedIn();
+    atHome();
     answers("post", "/api/v1/filters/validate", ok(VALID));
     const listed = answers("get", "/api/v1/tasks", ok([milk]));
     const { router } = renderApp("/");
@@ -588,6 +678,7 @@ describe("the header's search", () => {
 
   it("is a 44 px button on a phone that opens the search, its field focused", async () => {
     signedIn();
+    atHome();
     const { router } = renderApp("/", { layout: "phone" });
     const button = await screen.findByRole("button", { name: "Search" });
     expect(screen.getByRole("banner")).toContainElement(button);
@@ -599,6 +690,7 @@ describe("the header's search", () => {
 
   it("is what / focuses: the header's field, or the screen's own on /search", async () => {
     signedIn();
+    atHome();
     const { router } = renderApp("/");
     const header = await screen.findByRole("textbox", { name: "Search" });
     act(() => {

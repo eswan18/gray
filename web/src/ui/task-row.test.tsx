@@ -204,11 +204,18 @@ describe("on a phone", () => {
   it("completes with the checkbox, and shows completing as on desktop", async () => {
     const user = userEvent.setup();
     const t = rent();
+    const open = row(t, "phone");
+    await user.click(within(open.li).getByRole("checkbox"));
+    expect(open.onComplete).toHaveBeenCalledWith(t);
+    open.unmount();
+
     const { li, onComplete } = row(t, "phone", { completing: true });
     expect(within(li).getByRole("checkbox")).toBeChecked();
     expect(within(li).getByRole("link")).toHaveClass("line-through", "text-muted");
+    // Being completed: read only, so a second press asks for nothing.
+    expect(within(li).getByRole("checkbox")).toHaveAttribute("aria-readonly", "true");
     await user.click(within(li).getByRole("checkbox"));
-    expect(onComplete).toHaveBeenCalledWith(t);
+    expect(onComplete).not.toHaveBeenCalled();
   });
 
   it("says an overdue date is overdue", () => {

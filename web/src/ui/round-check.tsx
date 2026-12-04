@@ -11,6 +11,12 @@ export type RoundCheckProps = {
   onChange(next: boolean): void;
   size: RoundCheckSize;
   disabled?: boolean;
+  /**
+   * Shown as it is and not changed by a press, though it keeps its place in
+   * the tab order (aria-readonly): a row's task already completed, which
+   * only the panel's Reopen, or an Undo, takes back.
+   */
+  readOnly?: boolean;
 };
 
 // The circle's size, and the button around it: on a phone a 44 px target,
@@ -34,18 +40,29 @@ const target: Record<RoundCheckSize, string> = {
  * ring is muted (3:1 or more on every background); checked, the circle is
  * filled fg with an on-inverse check.
  */
-export function RoundCheck({ checked, label, onChange, size, disabled }: RoundCheckProps) {
+export function RoundCheck({
+  checked,
+  label,
+  onChange,
+  size,
+  disabled,
+  readOnly,
+}: RoundCheckProps) {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={checked}
       aria-label={label}
+      aria-readonly={readOnly || undefined}
       disabled={disabled}
-      onClick={() => onChange(!checked)}
+      onClick={() => {
+        if (!readOnly) onChange(!checked);
+      }}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full",
         "disabled:cursor-not-allowed disabled:opacity-60",
+        readOnly && "cursor-default",
         target[size],
       )}
     >

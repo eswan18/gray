@@ -84,6 +84,9 @@ export function TaskRow({
       <RoundCheck
         size={phone ? "phone-row" : "row"}
         checked={done}
+        // Completed, or being completed: a press would ask the server to
+        // complete it again. Undo, or the panel's Reopen, takes it back.
+        readOnly={done}
         label={`Complete “${task.title}”`}
         onChange={() => onComplete(task)}
       />

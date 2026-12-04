@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
 
 import { isApiError, messages } from "@/api/errors";
@@ -126,6 +134,7 @@ export function SearchScreen() {
   const sameMode = draft.mode === address.mode;
   const results = useSearchResults(sameMode ? address.input : null);
   useRefreshFailure(results);
+  const startAt = useScrollKept(location.key, navigationType === "POP");
 
   const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -277,6 +286,7 @@ export function SearchScreen() {
           complete={complete}
           onNearEnd={onNearEnd}
           label="Results"
+          initialOffset={startAt}
         />
       ) : null;
   } else if (results.isError) {
@@ -404,6 +414,40 @@ export function SearchScreen() {
       </div>
     </div>
   );
+}
+
+/** Where the window was scrolled on each search left for another page, by its history entry. */
+const scrolledTo = new Map<string, number>();
+
+/**
+ * Keeps the window's place on a search the person leaves (to open a task,
+ * say), and returns it when Back or Forward comes back to that search
+ * (pop), for the results to start at: they come back from the query cache
+ * at once, as tall as before, and the virtualiser scrolls the window to
+ * where it starts as it mounts (Results' initialOffset), which is the top
+ * otherwise. key is the history entry's.
+ */
+function useScrollKept(key: string, pop: boolean): number | undefined {
+  const keyRef = useRef(key);
+  const lastY = useRef(0);
+  useLayoutEffect(() => {
+    keyRef.current = key;
+  }, [key]);
+  // The place is read as the person scrolls, not as the screen goes, when
+  // the next page may already have moved the window.
+  useEffect(() => {
+    lastY.current = window.scrollY;
+    const onScroll = () => {
+      lastY.current = window.scrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      scrolledTo.set(keyRef.current, lastY.current);
+    };
+  }, []);
+  const [restore] = useState(() => (pop ? scrolledTo.get(key) : undefined));
+  return restore;
 }
 
 /** A list's failure, in words fit to show: Gray's own for BUSY on a clause (design 13), the server's for a refused list, report's for the rest. */

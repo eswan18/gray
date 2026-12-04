@@ -53,6 +53,22 @@ it("does nothing when disabled", async () => {
   expect(onChange).not.toHaveBeenCalled();
 });
 
+it("does nothing when read only, but stays in the tab order and says it is read only", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  render(<RoundCheck checked label="Complete" onChange={onChange} size="row" readOnly />);
+  const box = screen.getByRole("checkbox", { name: "Complete" });
+  expect(box).toBeChecked();
+  expect(box).not.toBeDisabled();
+  expect(box).toHaveAttribute("aria-readonly", "true");
+  await user.click(box);
+  await user.tab();
+  await user.tab({ shift: true });
+  expect(box).toHaveFocus();
+  await user.keyboard(" {Enter}");
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it.each(["phone-row", "phone-panel"] as const)("gives %s a 44 px target", (size) => {
   render(<RoundCheck checked={false} label="Complete" onChange={() => {}} size={size} />);
   expect(screen.getByRole("checkbox")).toHaveClass("size-11");
