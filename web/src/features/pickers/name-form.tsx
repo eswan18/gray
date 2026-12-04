@@ -38,7 +38,8 @@ export type NameFormProps = {
  *     scrolled into view, as it is again when a message comes.
  *   - The name is checked as the server checks it (names.ts) before
  *     anything is sent: a name too long or holding NUL is said beside the
- *     field as it is typed, a blank one when Add is pressed.
+ *     field as it is typed; a blank one, and a label's named like a date
+ *     shortcut (3d), when Add is pressed, until the name changes.
  *   - One request at a time: a second Enter, a held Enter's repeats, the
  *     Enter that ends an input method's composition and Add pressed while
  *     one is on its way send nothing; the field is read-only until the
@@ -56,7 +57,8 @@ export type NameFormProps = {
 export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
   const phone = layout === "phone";
   const [text, setText] = useState("");
-  // Add was pressed on a blank name: say so until the name changes.
+  // Add was pressed on a name refused only then (blank, or a label's like
+  // a date shortcut): say so until the name changes.
   const [tried, setTried] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -112,7 +114,7 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
 
   function submit() {
     if (inFlight.current) return;
-    if (nameProblem(text, what, { blank: true }) !== null) {
+    if (nameProblem(text, what, { adding: true }) !== null) {
       setTried(true);
       return;
     }
@@ -127,7 +129,7 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
     submit();
   }
 
-  const shown = nameProblem(text, what, { blank: tried }) ?? problem?.message ?? null;
+  const shown = nameProblem(text, what, { adding: tried }) ?? problem?.message ?? null;
   const use = shown !== null && shown === problem?.message ? problem.use : undefined;
 
   // A message, and the label it offers, in view as they come.

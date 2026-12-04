@@ -5,7 +5,12 @@ import { useState } from "react";
 
 import { whyNot } from "@/features/keyboard/shortcuts";
 import { NameForm, type NameFormProps, type Problem } from "@/features/pickers/name-form";
-import { NAME_NUL, NAME_REQUIRED, NAME_TOO_LONG } from "@/features/pickers/names";
+import {
+  LABEL_DATE_SHORTCUT,
+  NAME_NUL,
+  NAME_REQUIRED,
+  NAME_TOO_LONG,
+} from "@/features/pickers/names";
 import { deferred } from "@/test/http";
 
 // The inline form a picker opens for a new project's or label's name: a
@@ -110,6 +115,32 @@ describe("the form", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(NAME_NUL);
     await user.click(add());
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a label named like a date shortcut when Add is pressed, in the server's words, and sends nothing", async () => {
+    const { user, onSubmit } = setup();
+    await user.type(field(), " 3d ");
+    // Not while typing: a longer name, 3days, passes through 3d.
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent(LABEL_DATE_SHORTCUT);
+    expect(field()).toHaveAttribute("aria-invalid", "true");
+    expect(field()).toHaveAccessibleDescription(LABEL_DATE_SHORTCUT);
+    await user.click(add());
+    expect(onSubmit).not.toHaveBeenCalled();
+    // Said until the name changes.
+    await user.click(field());
+    await user.keyboard("{Backspace}ays");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(onSubmit).toHaveBeenCalledWith("3days");
+  });
+
+  it("sends a project named like a date shortcut: only a label's name is restricted", async () => {
+    const { user, onSubmit } = setup({ what: "project" });
+    await user.type(screen.getByRole("textbox", { name: "Name of the new project" }), "3d{Enter}");
+    expect(onSubmit).toHaveBeenCalledWith("3d");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows what the caller says beside the field, as text, until the name changes", async () => {

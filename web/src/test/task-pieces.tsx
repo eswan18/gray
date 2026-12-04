@@ -114,6 +114,9 @@ export const SERVER = {
   labelNotInProject: "a label must belong to the task's project",
   tooManyLabels: "a task may have at most 50 labels",
   nameInUse: "already in use",
+  // api/internal/rules, DateShortcutNameMessage.
+  dateShortcutName:
+    "a label cannot be named like a date shortcut, such as 3d or 2w (digits and then d, w, m or y)",
 } as const;
 
 const notFound = gray(404, "NOT_FOUND", "Not found");

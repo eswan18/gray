@@ -662,6 +662,18 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
   add` and `gray label add` do, makes each run of white space inside a
   name one space: a page shows such a run as one space, so two names
   differing only there would look the same.
+- **A label is not named like a date shortcut** (the owner's decision,
+  the server's rule since migration 0012): a label's name that is, once
+  trimmed and its white space made single spaces, one or more ASCII
+  digits and then exactly one of d, w, m or y, in either case (`3d`,
+  `10W`), is refused when Add is pressed, before anything is sent, in the
+  server's words beside the field ("a label cannot be named like a date
+  shortcut, such as 3d or 2w (digits and then d, w, m or y)"); `+3d`, `3
+  d`, `3days` and a digit of another script are fine, and a project's
+  name is not restricted. Not while typing, since `3days` passes through
+  `3d`. The app's copy (`names.ts`) is held to the server's table of
+  names; the server's own refusal, which a name the app let through would
+  meet were the two ever to differ, is shown beside the field as it comes.
 - **Where:** "New project…", the last option of quick add's Project select
   and of the panel's; "New label…", under the labels of the panel's
   popover and of quick add's expander. Each opens a small form in place: a

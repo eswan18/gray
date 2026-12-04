@@ -504,6 +504,39 @@ describe("a new label", () => {
     expect(srv.writes()[1]).toBe(`PUT labels {"label_ids":["${elsewhere.id}","${HEALTH.id}"]}`);
   });
 
+  it("refuses a name like a date shortcut, such as 2W, before anything is sent, in the server's words", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.type(nameField(), "2W");
+    await user.click(addLabel());
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(SERVER.dateShortcutName);
+    expect(nameField()).toHaveAccessibleDescription(SERVER.dateShortcutName);
+    await settleSteps(5);
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("shows the server's refusal of a name like a date shortcut beside the field", async () => {
+    // The server's rule and the app's copy of it (names.ts) agree; were the
+    // server's ever to reach further, as for an app older than a change to
+    // it, the name the app let through is refused in the server's words,
+    // beside the field.
+    const { srv, user } = await open();
+    srv.refuseNext(
+      "POST project labels",
+      gray(400, "VALIDATION_ERROR", "Invalid request", {
+        fields: { name: [SERVER.dateShortcutName] },
+      }),
+    );
+    await openForm(user);
+    await user.type(nameField(), "3days{Enter}");
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(SERVER.dateShortcutName);
+    expect(nameField()).toHaveAccessibleDescription(SERVER.dateShortcutName);
+    expect(nameField()).toHaveValue("3days");
+    expect(srv.writes()).toEqual([`POST project labels {"name":"3days"}`]);
+    expect(chips()).toEqual(["health"]);
+  });
+
   it("shows the server's words for a name it refuses for another reason", async () => {
     const { srv, user } = await open();
     srv.refuseNext(

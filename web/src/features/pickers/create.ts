@@ -15,14 +15,16 @@ import { messageOf } from "@/lib/report";
  * is what was made, or what to say beside the name's field.
  *
  * The server's rules (api/internal/ops): a name is 1 to 100 characters
- * after trimming, with no NUL (checked here first, names.ts); projects may
- * share a name; a label's must not be another live label's of its project,
- * as the database compares names (exactly: the builtin C.UTF-8 collation is
- * deterministic), and one that is answers 400 VALIDATION_ERROR naming the
- * field name, "already in use" (ops' uniqueFields,
- * labels_project_id_name_live_key). Any member of a project may make its
- * labels (the labels_insert policy); a project the caller is not in, or one
- * deleted, answers 404.
+ * after trimming, with no NUL, and a label's is not shaped like a date
+ * shortcut, such as 3d (all checked here first, names.ts; whatever the
+ * server refuses in the name anyway is shown in its words, nameMessage);
+ * projects may share a name; a label's must not be another live label's
+ * of its project, as the database compares names (exactly: the builtin
+ * C.UTF-8 collation is deterministic), and one that is answers 400
+ * VALIDATION_ERROR naming the field name, "already in use" (ops'
+ * uniqueFields, labels_project_id_name_live_key). Any member of a project
+ * may make its labels (the labels_insert policy); a project the caller is
+ * not in, or one deleted, answers 404.
  */
 
 export const LABEL_UNKNOWN =
