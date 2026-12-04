@@ -51,8 +51,9 @@ const (
 // addTaskFlags registers the flags of design 6.1 on cmd.
 func addTaskFlags(cmd *cobra.Command, f *taskFlags) {
 	fs := cmd.Flags()
-	fs.StringVar(&f.due, flagDue, "", "the `DATE` it is due: today, tomorrow, a weekday (mon … sun), +3d, +2w, +1m, +1y, 2026-12-05, 12-05 or none")
-	fs.Var(placeholder(&f.at, "HH:MM"), flagAt, "the time of day it is due, 24-hour, such as 09:30 or 9:30")
+	fs.StringVar(&f.due, flagDue, "", "the `DATE` it is due: today (tod), tomorrow (tom), a weekday (mon … sun), "+
+		"apr 15 or 15 apr, 4/15, +3d, +2w, +1m, +1y, 2026-12-05, 12-05 or none; a year after a month and day (apr 15 2027, 4/15/2027)")
+	fs.Var(placeholder(&f.at, "HH:MM"), flagAt, "the time of day it is due: 14:30 or 9:30 (24-hour), 2pm, 2:30pm, 12am or noon")
 	fs.StringVar(&f.every, flagEvery, "", "repeat by a `PRESET`: day, week, month, year, 3d, 2w, 6m, 1y, weekday, mon,wed,fri, month-end or none")
 	fs.StringVar(&f.rrule, flagRRule, "", "repeat by an iCalendar `RULE`, sent as it is, such as FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1")
 	fs.StringVar(&f.repeatMode, flagRepeatMode, "", "where a repeating task's next date counts from, a `MODE`: schedule, after-today or from-completion")

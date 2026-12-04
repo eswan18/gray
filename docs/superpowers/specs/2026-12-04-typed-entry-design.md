@@ -443,7 +443,10 @@ without a year, past the month's last in a leap year: there is no 30
 February but there is a 29th), `+N` with more than 4 digits, or a result
 outside **1900-01-01 to 2200-12-31**, the server's range for a due date.
 `due apr 123` has no date's shape (DAY has at most two digits), so `due` is
-text and nothing is noted.
+text and nothing is noted. A date that both names no day and falls outside
+the range is `no-such-day` (`1899-02-29`, 11.7): the range is checked only
+of a day that exists. A year of `0000` is a year like any other on the
+Gregorian calendar (so a leap year), and outside the range (11.8).
 
 A **time** is one word, comparing `am`, `pm` and `noon` without case:
 
@@ -474,6 +477,18 @@ every word the phrase would have taken stay text, and one note says which
 word was not understood (8.12, 8.15). A phrase with no date is a **time
 alone**.
 
+Exactly, a phrase is read in two steps. First its words are found by shape
+alone: which words would be its date (by the shapes above, whether or not
+they name a day) and its time (by the shapes of a time, whether or not it
+names one), so that what a phrase spans never depends on today. Then its
+date and its time are checked, in the order they were typed; the first
+that names nothing (a date that names no day or falls outside the range, a
+time that names none) gives the one note, whose span is the whole phrase,
+and the phrase is not taken. Either way reading goes on after the phrase's
+last word, so its words are never read again: `due +12345d` gives one note,
+not one for `due` and another for `+12345d`, and `due +12345d p1` still
+reads `p1` (11.3 to 11.6).
+
 A **relative date marker** is a word of row 4 of 5.3, then optionally an
 at-time (8.10), with the same rule for invalid words: `+12345d` stays text
 with a note (8.13).
@@ -496,13 +511,19 @@ The **repeat** begins at `every` and takes the period that follows it. A
 | N, then a unit word: `day` `days` `week` `weeks` `month` `months` `year` `years` | 2 | N and the unit's first letter: `every 3 days` is `3d` |
 | A weekday list | 1 or more | the list's names joined by commas |
 
-N is one or more ASCII digits; letters compare without case. A **weekday
-list** is read so: take the first word; while what is taken ends with a
+N is one or more ASCII digits, read as a number, leading zeros and all; the
+preset given to `dates.Every` writes N without them (`every 007 days` is
+`7d`, 11.9; `every 00001000d` is `1000d`, 11.10), so that any number of
+digits that names 1 to 1000 is read. Letters compare without case. A
+**weekday list** is read so: take the first word; while what is taken ends with a
 comma and another word follows, take that word too, joining it without the
 white space. What is taken must then be weekday names (5.4) separated by
 single commas, with no empty name: `mon,wed,fri`, `mon, wed, fri` (8.17),
 `tue`, `Monday,FRIDAY`. Otherwise no period begins there (`every mon,
-then` is text).
+then` is text). The preset given to `dates.Every` is the days named, each
+once, Monday first, in three letters joined by commas (`mon,fri` for
+`Monday,FRIDAY,mon`): the rule is the same as for the list as typed, and a
+list of any length is read (11.11).
 
 The rule is what the CLI's `dates.Every` writes for the preset (design of
 the CLI, 6.3; `api/internal/cli/dates/every.go`):
@@ -641,6 +662,14 @@ Monday 7 December at 9:00; 8.18, with 14:00 still ahead, today at 14:00;
 "Earlier than now" compares whole minutes: a time is past once its minute
 is over, so at 10:00 `due 10am` is today (8.19).
 
+An implied date is not held to the range: on the last day of 2200, `due
+9am` once 9:00 has passed is 2201-01-01, which the server refuses (11.13).
+Only typed words can stay in the title, and an implied date has none.
+
+A typed repeat that starts today is design Q1's answer, and lives in one
+place in each implementation (`namedDaysStartToday` in the Go), so that
+reversing it changes one line and the rows 5.4 and 8.18.
+
 An explicit date is never moved: `due today 9am` at 10:00 is today at
 9:00, overdue at once. A time alone joins an explicit date the caller
 gives, and nothing rolls (9.3).
@@ -701,7 +730,11 @@ title. Notes do not stop the task.
 | `not-a-period` | a repeat's N was 0 or over 1000 | the period's words, and why: `too-small` or `too-large` |
 | `not-looked-up` | a name word whose list the caller does not have (the web, while it loads or after it failed) | the name, `projects` or `labels` |
 
-Each note carries the span of the words it is about. A dismissed (put
+Each note carries the span of the words it is about: the whole phrase,
+repeat or relative date for `not-a-date`, `not-a-time` and `not-a-period`,
+the name word for the others. Its text is the words not understood, as
+typed: the date's words (`feb 30`, `+12345d`), the time's word (`25:00`),
+the period's words (`0 days`), or the name word (`/Hoem`). A dismissed (put
 back) marker has no note.
 
 ### 5.14 Putting a marker back
@@ -715,7 +748,9 @@ can drop them: once the words of a put-back marker change, it is read
 again (10.3). A label's chip puts back every occurrence of it, one kept
 text each (10.4). Putting back one of two duplicates ends the refusal
 (10.5). The unused kept texts are the kept list in the order given, less
-one occurrence of each text for each marker it covered (11.1).
+one occurrence of each text for each marker it covered (11.1). Only a
+marker that would be taken is compared with the kept texts: one whose
+words name nothing keeps its note, and the kept text stays unused (11.12).
 
 ### 5.15 The result
 
@@ -788,6 +823,12 @@ means every time today has passed.
   so (sections 7.5, 8.5).
 - The parser reads no clock and no zone itself; both are inputs, as in the
   CLI's `dates` package (`TestDatesReadsNoClock`).
+- A today outside the server's range, 1900-01-01 to 2200-12-31, or none,
+  is a caller's mistake the server never makes; the parser then takes
+  today as not known: a date relative to it is a `not-a-date` note whose
+  why is `no-today`, and an implied date cannot be worked out, which
+  refuses `needs-date`. A now outside 0 to 1440 is held to it. The fixture
+  has neither (Go: `TestTodayNotKnown`, `TestNowIsHeld`).
 - The web parses again each minute while `uses_now` is true, so the chips
   show the date that will be sent.
 
@@ -923,11 +964,18 @@ exactly as given: read no due, every, p1 to p4, /project or +label in it".
 ### 7.7 `--due` and `--at`
 
 `--due` takes every date of 5.4 (one to three words in one value, as
-`--due "apr 15"`), and `none`; its error lists the forms: `today (tod),
+`--due "apr 15"`, any white space around and between them), and `none`;
+the value must be one date whole (`apr 15 15` is not understood), and a
+`+N` of more than 4 digits is not understood, as before; its error lists
+the forms: `today (tod),
 tomorrow (tom), yesterday, a weekday (mon … sun), apr 15 or 15 apr (with a
 year: apr 15 2027), 4/15 (4/15/2027), +3d, +2w, +1m, +1y, 2026-12-05,
 12-05, none`. Its range stays as now (0001 to 9999, the server refusing
-outside its own). `--at` takes every time of 5.4, and `none`.
+outside its own). `--at` takes every time of 5.4, and `none`; its error
+lists `14:30 or 9:30 (24-hour), 2pm, 2:30pm, 12am, noon, none`, and says of
+a 12-hour time whose hour is not 1 to 12 that "a 12-hour time's hour is
+from 1 to 12". (Their usage keeps the placeholder `HH:MM`, which a test of
+the help pins, and lists the forms.)
 
 ## 8. The web: quick add
 
@@ -1222,6 +1270,29 @@ added are the cases' section 11.
   shown.
 - **Text that is not UTF-8** (5.1): kept as it was, each stray byte a code
   point; only the command line can give it.
+- **A phrase read whole by shape** (5.4, 11.3 to 11.6): the design's "every
+  word the phrase would have taken" did not say whether the phrase stops at
+  its first bad word, which word a note is about when two are bad, or
+  where reading goes on. Reading by shape first makes what a phrase spans
+  independent of today, so `Scan` can find it before `GET /me`.
+- **`no-such-day` before `out-of-range`; year 0000** (5.4, 11.7, 11.8).
+- **A repeat's N and weekday lists, written plainly for `dates.Every`**
+  (5.6, 11.9 to 11.11): `Every` refuses more than four digits and inputs
+  over 100 characters, so N with leading zeros, or a long list, would
+  otherwise be read by the grammar and refused by `Every`.
+- **Kept texts and words that name nothing** (5.14, 11.12).
+- **An implied date is not held to the range** (5.11, 11.13).
+- **Today not known; now held** (6): Go only, for totality.
+- **Notes' text and span** (5.13): the design named what each note holds,
+  not which words; and the Go's notes carry the CLI's reason in words
+  (`Note.Reason`, Go only), defined once (`typed.ReasonOutOfRange`,
+  `ReasonTooFar`, `ReasonInterval`, and `dates`' own for a day that does
+  not exist).
+- **`--due` and `--at`** (7.7): white space between a date's words, a
+  `+N` of five digits or more still "not understood", and the 12-hour
+  message; `FuzzParse`'s bound on a message's length is now worked out from
+  how a message is built, since 40 escaped code points of input with the
+  longer list of forms passed 400 bytes.
 - **Keeping every part** (10): keeping every part's text can read a label
   that was not read before: `/Home +errand` reads `/Home` and notes
   `+errand`, which Home lacks; with `/Home` put back, the project in effect

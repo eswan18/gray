@@ -1,2 +1,2 @@
-error: --due "next friday" is not a date gray understands. Use one of: today, tomorrow, yesterday, a weekday (mon … sun), +3d, +2w, +1m, +1y, 2026-12-05, 12-05, none.
+error: --due "next friday" is not a date gray understands. Use one of: today (tod), tomorrow (tom), yesterday, a weekday (mon … sun), apr 15 or 15 apr (with a year: apr 15 2027), 4/15 (4/15/2027), +3d, +2w, +1m, +1y, 2026-12-05, 12-05, none.
 Run 'gray add --help' for usage.

@@ -4,6 +4,8 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+
+	"github.com/eswan18/gray/api/wire"
 )
 
 // resolver is one Resolve: design 5.10's steps 2 (what needs today or the
@@ -11,8 +13,10 @@ import (
 type resolver struct {
 	s     *Scanned
 	in    Input
-	kept  []string // the kept texts not yet used
-	cands []cand   // the markers taken, in text order
+	today wire.Date // in.Today, or zero when it is not known (design 6)
+	now   int       // in.Now, held to 0 to 1440
+	kept  []string  // the kept texts not yet used
+	cands []cand    // the markers taken, in text order
 	notes []Note
 }
 
@@ -27,7 +31,10 @@ type cand struct {
 // Resolve finishes the parse (design 5.10, steps 2 to 8) with what in
 // gives. in.Labels must be the labels of ProjectInEffect's project.
 func (s *Scanned) Resolve(in Input) Result {
-	r := &resolver{s: s, in: in, kept: slices.Clone(s.kept)}
+	r := &resolver{s: s, in: in, kept: slices.Clone(s.kept), now: min(max(in.Now, 0), 1440)}
+	if !in.Today.IsZero() && inRange(in.Today) {
+		r.today = in.Today
+	}
 	r.read()
 	return r.finish()
 }
@@ -46,7 +53,11 @@ func (s *Scanned) projectInEffect(_ []Name, g Given, def uuid.UUID) uuid.UUID {
 // would be taken is put back (design 5.14).
 func (r *resolver) read() {
 	for i, seg := range r.s.segs {
-		p, ok := r.value(seg)
+		p, note, ok := r.value(seg)
+		if note != nil {
+			r.notes = append(r.notes, *note)
+			continue
+		}
 		if !ok {
 			continue
 		}
@@ -58,15 +69,29 @@ func (r *resolver) read() {
 	}
 }
 
-// value is the part seg would be, or false when its words are text.
-func (r *resolver) value(seg segment) (Part, bool) {
+// value is the part seg would be; or the note that says why its words,
+// which name nothing, are text; or false when its words are text with no
+// note.
+func (r *resolver) value(seg segment) (Part, *Note, bool) {
 	p := Part{Kind: seg.kind, Span: r.s.span(seg), Text: r.s.source(seg)}
 	switch seg.kind {
+	case KindDue, KindDate:
+		if note := r.when(seg, &p, r.today); note != nil {
+			return Part{}, note, false
+		}
+		return p, nil, true
+	case KindRepeat:
+		if seg.badPeriod != "" {
+			return Part{}, &Note{Kind: NoteNotAPeriod, Span: p.Span, Text: r.s.between(seg.periodFirst, seg.last),
+				Why: seg.badPeriod, Reason: ReasonInterval}, false
+		}
+		p.Rule, p.Preset = seg.rule, seg.preset
+		return p, nil, true
 	case KindPriority:
 		p.Priority = seg.priority
-		return p, true
+		return p, nil, true
 	}
-	return Part{}, false
+	return Part{}, nil, false
 }
 
 // parts are the markers taken.
@@ -104,14 +129,52 @@ func (r *resolver) finish() Result {
 		return res
 	}
 
-	// The fields.
-	var priority *int
-	for _, p := range parts {
+	// The fields the text set. After step 5 there is at most one marker of
+	// each kind but labels.
+	var (
+		due      *Part // a due phrase or a relative date
+		repeat   *Part
+		priority *int
+	)
+	for i, p := range parts {
 		switch p.Kind {
+		case KindDue, KindDate:
+			due = &parts[i]
+		case KindRepeat:
+			repeat = &parts[i]
 		case KindPriority:
 			n := p.Priority
 			priority = &n
 		}
+	}
+	var dueDate *wire.Date
+	var dueTime *wire.TimeOfDay
+	var rrule *string
+	if due != nil {
+		dueDate, dueTime = clone(due.Date), clone(due.Time)
+	}
+	if repeat != nil {
+		rrule = clone(&repeat.Rule)
+	}
+
+	// Step 7: a date the text implies (design 5.11), when no date is
+	// explicit and the text took a repeat or a time alone.
+	usesNow := false
+	if dueDate == nil && (repeat != nil || due != nil) {
+		l := anyDay
+		if rrule != nil {
+			var ok bool
+			if l, ok = landsOn(*rrule); !ok {
+				res.Refusal = &Refusal{Kind: RefusalNeedsDate}
+				return res
+			}
+		}
+		d, ok := r.implied(l, dueTime)
+		if !ok {
+			res.Refusal = &Refusal{Kind: RefusalNeedsDate}
+			return res
+		}
+		dueDate, usesNow = &d, dueTime != nil
 	}
 
 	// Step 8: the title.
@@ -130,8 +193,28 @@ func (r *resolver) finish() Result {
 		return res
 	}
 	res.Title = title
-	res.Priority = priority
+	res.DueDate, res.DueTime, res.Priority, res.RRule, res.UsesNow = dueDate, dueTime, priority, rrule, usesNow
 	return res
+}
+
+// implied is the implied date with l's landing days and the time at in
+// effect (design 5.11), or false when today is not known (design 6) or no
+// such day can be written.
+func (r *resolver) implied(l landing, at *wire.TimeOfDay) (wire.Date, bool) {
+	if r.today.IsZero() {
+		return wire.Date{}, false
+	}
+	return implied(l, r.today, at, r.now)
+}
+
+// clone is a copy of *p, or nil, so that a result's fields and its parts
+// share nothing.
+func clone[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // duplicateOrder is the order in which kinds are checked for two markers

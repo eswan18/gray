@@ -1,2 +1,2 @@
-error: --at "25:00": there is no hour 25. Use one of: HH:MM or H:MM from 00:00 to 23:59, 24-hour, such as 09:30 or 9:30, none.
+error: --at "25:00": there is no hour 25. Use one of: 14:30 or 9:30 (24-hour), 2pm, 2:30pm, 12am, noon, none.
 Run 'gray add --help' for usage.

@@ -9,7 +9,7 @@ import (
 
 // builtThrough is the last task of the plan built: TestCases runs the rows
 // whose task is at most it.
-const builtThrough = 1
+const builtThrough = 2
 
 // want is what a row expects, compared whole: every member of the result.
 type want struct {
@@ -306,6 +306,28 @@ var caseRows = []caseRow{
 	{id: "11.1", text: "Fix p1", kept: []string{"x", "p1", "y", "p1"}, task: 1, want: want{title: "Fix p1",
 		unused: []string{"x", "y", "p1"}}},
 	{id: "11.2", text: "p3", task: 1, want: want{refusal: "no-title", parts: []string{"priority:p3=3"}}},
+	{id: "11.3", text: "Plan due 1899-01-01 2pm", task: 2, want: want{title: "Plan due 1899-01-01 2pm",
+		notes: []string{"not-a-date:due 1899-01-01 2pm;text=1899-01-01;why=out-of-range"}}},
+	{id: "11.4", text: "Party due feb 30 25:00", task: 2, want: want{title: "Party due feb 30 25:00",
+		notes: []string{"not-a-date:due feb 30 25:00;text=feb 30;why=no-such-day"}}},
+	{id: "11.5", text: "Meet due 25:00 feb 30", task: 2, want: want{title: "Meet due 25:00 feb 30",
+		notes: []string{"not-a-time:due 25:00 feb 30;text=25:00"}}},
+	{id: "11.6", text: "Plan due +12345d p1", task: 2, want: want{title: "Plan due +12345d", priority: 1,
+		parts: []string{"priority:p1=1"}, notes: []string{"not-a-date:due +12345d;text=+12345d;why=too-far"}}},
+	{id: "11.7", text: "Plan due 1899-02-29", task: 2, want: want{title: "Plan due 1899-02-29",
+		notes: []string{"not-a-date:due 1899-02-29;text=1899-02-29;why=no-such-day"}}},
+	{id: "11.8", text: "Plan due 0000-01-01", task: 2, want: want{title: "Plan due 0000-01-01",
+		notes: []string{"not-a-date:due 0000-01-01;text=0000-01-01;why=out-of-range"}}},
+	{id: "11.9", text: "Stretch every 007 days", task: 2, want: want{title: "Stretch", rule: "FREQ=DAILY;INTERVAL=7",
+		due: "2026-12-04", parts: []string{"repeat:every 007 days=FREQ=DAILY;INTERVAL=7"}}},
+	{id: "11.10", text: "Pay every 00001000d", task: 2, want: want{title: "Pay", rule: "FREQ=DAILY;INTERVAL=1000",
+		due: "2026-12-04", parts: []string{"repeat:every 00001000d=FREQ=DAILY;INTERVAL=1000"}}},
+	{id: "11.11", text: "Gym every mon,Mon,MON,monday,Monday,MONDAY,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon", task: 2, want: want{title: "Gym", rule: "FREQ=WEEKLY;BYDAY=MO",
+		due: "2026-12-07", parts: []string{"repeat:every mon,Mon,MON,monday,Monday,MONDAY,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon=FREQ=WEEKLY;BYDAY=MO"}}},
+	{id: "11.12", text: "Party due feb 30", kept: []string{"due feb 30"}, task: 2, want: want{title: "Party due feb 30",
+		notes: []string{"not-a-date:due feb 30;text=feb 30;why=no-such-day"}, unused: []string{"due feb 30"}}},
+	{id: "11.13", text: "Standup due 9am", today: "2200-12-31", task: 2, want: want{title: "Standup", due: "2201-01-01",
+		at: "09:00", usesNow: true, parts: []string{"due:due 9am=-@09:00"}}},
 
 	// The plan's rows (Task 1).
 	{id: "w.1", text: "", task: 1, want: want{refusal: "no-title"}},
@@ -316,6 +338,29 @@ var caseRows = []caseRow{
 	{id: "w.6", text: "Fix sink p1", kept: []string{"p1"}, task: 1, want: want{title: "Fix sink p1"}},
 	{id: "w.7", text: "p1 Fix p1", kept: []string{"p1"}, task: 1, want: want{title: "p1 Fix", priority: 1,
 		parts: []string{"priority:p1=1"}}},
+
+	// The plan's rows (Task 2).
+	{id: "w.8", text: "Dentist due tom at", task: 2, want: want{title: "Dentist at", due: "2026-12-05",
+		parts: []string{"due:due tom=2026-12-05"}}},
+	{id: "w.9", text: "Meet due fri 2pm 3pm", task: 2, want: want{title: "Meet 3pm", due: "2026-12-11", at: "14:00",
+		parts: []string{"due:due fri 2pm=2026-12-11@14:00"}}},
+	{id: "w.10", text: "Gym every mon,", task: 2, want: want{title: "Gym every mon,"}},
+	{id: "w.11", text: "Gym every mon, then rest", task: 2, want: want{title: "Gym every mon, then rest"}},
+	{id: "w.12", text: "Gym every monday,FRIDAY", task: 2, want: want{title: "Gym", rule: "FREQ=WEEKLY;BYDAY=MO,FR",
+		due: "2026-12-04", parts: []string{"repeat:every monday,FRIDAY=FREQ=WEEKLY;BYDAY=MO,FR"}}},
+	{id: "w.13", text: "Run every mon,tue,wed,thu,fri,sat,sun", task: 2, want: want{title: "Run", rule: "FREQ=DAILY",
+		due: "2026-12-04", parts: []string{"repeat:every mon,tue,wed,thu,fri,sat,sun=FREQ=DAILY"}}},
+	{id: "w.14", text: "Pay every 1001 days", task: 2, want: want{title: "Pay every 1001 days",
+		notes: []string{"not-a-period:every 1001 days;text=1001 days;why=too-large"}}},
+	{id: "w.15", text: "Pay every 3", task: 2, want: want{title: "Pay every 3"}},
+	{id: "w.16", text: `Read due "fri"`, task: 2, want: want{title: `Read due "fri"`}},
+	{id: "w.17", text: "Plan due apr 15 1430", task: 2, want: want{title: "Plan due apr 15 1430",
+		notes: []string{"not-a-date:due apr 15 1430;text=apr 15 1430;why=out-of-range"}}},
+	{id: "w.18", text: "Call +0d", task: 2, want: want{title: "Call", due: "2026-12-04", parts: []string{"date:+0d=2026-12-04"}}},
+	{id: "w.19", text: "Due due due fri", task: 2, want: want{title: "Due due", due: "2026-12-11",
+		parts: []string{"due:due fri=2026-12-11"}}},
+	{id: "w.20", text: "Renew +3w 2pm +1d", task: 2, want: want{refusal: "duplicate:due:+3w 2pm|+1d",
+		parts: []string{"date:+3w 2pm=2026-12-25@14:00", "date:+1d=2026-12-05"}}},
 }
 
 // parseRow parses a row in the world.

@@ -266,3 +266,14 @@ lists why.
 |---|---|---|---|---|
 | 11.1 | Fix p1 | kept: x, p1, y, p1 | Fix p1 | nothing; unused kept: x, y, p1 (the kept list in its order, less one for each marker covered; 5.14) |
 | 11.2 | p3 | | — | refused: a task needs a title; p3 is read, but no priority is set (a refused line's fields are empty; 5.15) |
+| 11.3 | Plan due 1899-01-01 2pm | | same | nothing; note: "1899-01-01" is outside 1900-01-01 to 2200-12-31; the note's span is the whole phrase, `2pm` included (a phrase is read whole by shape; 5.4) |
+| 11.4 | Party due feb 30 25:00 | | same | nothing; note: "feb 30" is not a date (the first word that names nothing, in the order typed; 5.4) |
+| 11.5 | Meet due 25:00 feb 30 | | same | nothing; note: "25:00" is not a time (5.4) |
+| 11.6 | Plan due +12345d p1 | | Plan due +12345d | priority 1; one note: "+12345d" is not a date, too far (reading goes on after the phrase; 5.4) |
+| 11.7 | Plan due 1899-02-29 | | same | nothing; note: no such day, not out of range (5.4) |
+| 11.8 | Plan due 0000-01-01 | | same | nothing; note: outside 1900-01-01 to 2200-12-31 (5.4) |
+| 11.9 | Stretch every 007 days | | Stretch | every 7 days; due 2026-12-04 (5.6) |
+| 11.10 | Pay every 00001000d | | Pay | every 1000 days; due 2026-12-04 (5.6) |
+| 11.11 | Gym every mon,Mon,MON,monday,Monday,MONDAY,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon | | Gym | weekly on Mon; due 2026-12-07 (a weekday list of any length; 5.6) |
+| 11.12 | Party due feb 30 | kept: due feb 30 | same | nothing; note: "feb 30" is not a date; unused kept: due feb 30 (only a marker that would be taken is put back; 5.14) |
+| 11.13 | Standup due 9am | today 2200-12-31 | Standup | 2201-01-01 09:00 (an implied date is not held to the range; the server refuses it; 5.11) |

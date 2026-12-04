@@ -2,6 +2,8 @@ package typed
 
 import (
 	"strings"
+
+	"github.com/eswan18/gray/api/internal/cli/dates"
 )
 
 // segment is a marker as Scan reads it (design 5.10, step 2): the words it
@@ -10,6 +12,17 @@ import (
 type segment struct {
 	kind        Kind
 	first, last int // the words it covers, inclusive
+
+	// due and date: the date and the time read, by their shapes (when.go).
+	date                *dates.DateRead // nil for none (a time alone)
+	dateFirst, dateLast int             // the date's words
+	time                *timeRead       // nil for none
+	timeFirst           bool            // the time came before the date (design 5.4's second form)
+
+	// repeat: the preset and its rule, or why the period names none.
+	preset, rule string
+	periodFirst  int    // the period's first word
+	badPeriod    string // WhyTooSmall or WhyTooLarge, or ""
 
 	priority int    // priority
 	name     string // project and label: the name, without its sigil or quotes
@@ -83,11 +96,15 @@ func markerAt(ws []word, i int) (segment, bool) {
 	}
 	if s, ok := keyword(w.text); ok {
 		switch s {
+		case "due":
+			return dueAt(ws, i)
+		case "every":
+			return everyAt(ws, i)
 		case "p1", "p2", "p3", "p4":
 			return segment{kind: KindPriority, first: i, last: i, priority: int(s[1] - '0')}, true
 		}
 		if isShortcut(s) {
-			return segment{}, false
+			return relativeAt(ws, i), true
 		}
 	}
 	// Rows 5 and 6: a sigil and at least one more code point.
@@ -103,8 +120,12 @@ func markerAt(ws []word, i int) (segment, bool) {
 
 // source is seg's source text: from its first word's first code point to
 // its last word's last, as typed.
-func (s *Scanned) source(seg segment) string {
-	return s.text[s.words[seg.first].bstart:s.words[seg.last].bend]
+func (s *Scanned) source(seg segment) string { return s.between(seg.first, seg.last) }
+
+// between is the text from word first's first code point to word last's
+// last, as typed.
+func (s *Scanned) between(first, last int) string {
+	return s.text[s.words[first].bstart:s.words[last].bend]
 }
 
 // span is seg's span.

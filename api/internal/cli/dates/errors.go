@@ -87,6 +87,23 @@ func normalize(input string) (string, bool) {
 	return string(b), true
 }
 
+// lowerWord is word with its ASCII letters in lower case, or false when it
+// holds anything but printable ASCII, U+0021 to U+007E: one word of a typed
+// form, which is never a look-alike letter, an invisible character or
+// white space.
+func lowerWord(word string) (string, bool) {
+	b := []byte(word)
+	for i, c := range b {
+		switch {
+		case c < 0x21 || c > 0x7e:
+			return "", false
+		case c >= 'A' && c <= 'Z':
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b), true
+}
+
 // digits reads s, 1 to max ASCII digits, as a number.
 func digits(s string, max int) (int, bool) {
 	if s == "" || len(s) > max {

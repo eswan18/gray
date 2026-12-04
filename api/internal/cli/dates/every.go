@@ -10,8 +10,12 @@ var everyForms = []string{"day", "week", "month", "year", "3d", "2w", "6m", "1y"
 	"month-end", "none"}
 
 // maxInterval is the largest INTERVAL the server accepts (internal/rules),
-// which TestTheCLIsBoundsAreTheServers pins.
-const maxInterval = 1000
+// which TestTheCLIsBoundsAreTheServers pins; MaxInterval is it for typed
+// entry's repeats.
+const (
+	maxInterval = 1000
+	MaxInterval = maxInterval
+)
 
 // byDayCodes are the weekdays in a rule's order, Monday first.
 var byDayCodes = []string{"MO", "TU", "WE", "TH", "FR", "SA", "SU"}
