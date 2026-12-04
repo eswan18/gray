@@ -333,8 +333,12 @@ func markerPlaces(root map[string]any, marker string) (fences, below, anywhere i
 	return fences, below, anywhere
 }
 
-// rollForwardRead is the name of roll-forward's request.
-const rollForwardRead = "roll-forward's read"
+// rollForwardRead is the name of roll-forward's request, and titleSearch
+// the title search's.
+const (
+	rollForwardRead = "roll-forward's read"
+	titleSearch     = "a title search"
+)
 
 // shapeRequest is one of the server's statements on gray.tasks, as a
 // request makes it.
@@ -360,8 +364,8 @@ func taskIDs(list []wire.Task, err error) ([]uuid.UUID, error) {
 }
 
 // shapeRequests are the list (a page of 200 and of 1), a get, a resolve,
-// roll-forward's read, and the filters of design 7.2(a), each carrying
-// fenceMarker.
+// roll-forward's read, a title search, and the filters of design 7.2(a),
+// each carrying fenceMarker.
 func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 	t.Helper()
 	ctx := context.Background()
@@ -426,6 +430,16 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			explain: explain(overdueToRollSQL, today, (*wire.Date)(nil), 200, uuid.Nil),
 			want:    s.liveWhere(func(c callerTask) bool { return c.recurring && c.overdue() }),
 		},
+		{
+			// The caller's titles are a01 to a24, so "A1", matched ignoring
+			// case, is a10 to a19; the other user's are b1 to bN.
+			name: titleSearch,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				return TaskIDsWithTitle(ctx, tx, "A1")
+			},
+			explain: explain(taskIDsWithTitleSQL, likeContains("A1"), MaxFilterMatches+1),
+			want:    s.liveWhere(func(c callerTask) bool { return c.n >= 10 && c.n <= 19 }),
+		},
 	}
 	everyColumn := `id IS NOT NULL AND title IS NOT NULL AND description IS NOT NULL AND project IS NOT NULL
 		AND labels IS NOT NULL AND priority IS NOT NULL AND (due_date IS NULL OR due_date IS NOT NULL)
@@ -480,15 +494,15 @@ var requestShapes = []requestShape{
 		// project, the shape in which roll-forward's read and the filter
 		// scanned (W3, design 6.1): Postgres estimates the policy's = ANY
 		// as ten elements of one in ndistinct each, which in a table of
-		// three projects is the whole table. Roll-forward's read and every
-		// filter scan it. The list, a get and a resolve do not, for this
-		// caller, with the setting or without: the list does for a
-		// one-project caller, TestListReadsOnlyTheCallersTasks's shape, and
-		// a get and a resolve only in a small table (below).
+		// three projects is the whole table. Roll-forward's read, the title
+		// search and every filter scan it. The list, a get and a resolve do
+		// not, for this caller, with the setting or without: the list does
+		// for a one-project caller, TestListReadsOnlyTheCallersTasks's
+		// shape, and a get and a resolve only in a small table (below).
 		name: "few projects",
 		spec: shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 14_000, otherLabels: 5_000, otherLinks: 5_000},
 		tempted: func(r shapeRequest) []string {
-			if r.filter || r.name == rollForwardRead {
+			if r.filter || r.name == rollForwardRead || r.name == titleSearch {
 				return []string{"gray.tasks"}
 			}
 			return nil
