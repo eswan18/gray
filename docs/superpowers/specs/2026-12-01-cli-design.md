@@ -733,6 +733,16 @@ approved.
   the first of gray's columns dropped, before ↻ (*my call*: a note
   changes nothing a command does to the task; a repeat changes what `done`
   does). `--json` is unchanged; it already carries `description`.
+- **2026-12-04, label names (6, 6.2).** `label add` and `label rename`
+  refuse a name shaped like a date shortcut's body, one or more ASCII
+  digits and then `d`, `w`, `m` or `y` in either case (`3d`, `10W`), with
+  any number of digits, before any request, in the server's words; the
+  server and, for live labels, the database (migration 0012) refuse it
+  too. A name beginning with a plus is not refused: `+3d` as a label would
+  be typed `++3d`. Why: typed task entry is to read `+name` as a label,
+  and `+3d` is a date (6.2); the owner chose to forbid the ambiguous names
+  rather than resolve them in a parser. A label already so named is still
+  found by its name, so it can be renamed or deleted.
 
 ### Known limits found during the build
 

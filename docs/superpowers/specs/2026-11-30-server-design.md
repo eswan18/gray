@@ -656,6 +656,13 @@ deleted (400).
   100, and 50 live labels a task, so data written by other means cannot
   void the filter's bounds. The rest (not blank, no NUL, a comment's and a
   saved filter's lengths) is the server's alone.
+- **A label's name** cannot look like a date shortcut's body, the `3d` of
+  `+3d`: one or more ASCII digits and then one of `d`, `w`, `m` or `y`, in
+  either case, after trimming (`rules.IsDateShortcutName`), refused on the
+  field `name` with "a label cannot be named like a date shortcut, such as
+  3d or 2w (digits and then d, w, m or y)", on create and on rename. The
+  database refuses a live label so named too (section 10, item 19), and
+  gray refuses the name before sending it, in the same words.
 - **Listing.** `GET /tasks` takes `where` (a filter expression), or
   `filter_id` (a saved filter), plus optional `project_id`. With neither,
   the filter is the built-in default `is_ready AND completed_at IS NULL`.
@@ -1181,7 +1188,8 @@ enabled and forced, policies, column-level grants, isolation tests, the
 safety check still passing). Items 1 to 12 are migration
 `0006_server_schema`, item 13 is `0007_completed_at_check`, items 14 and
 15 are `0008_field_limits`, item 16 is `0009_task_neighbour_index`, item
-17 is `0010_user_username` and item 18 is `0011_membership_array`.
+17 is `0010_user_username`, item 18 is `0011_membership_array` and item
+19 is `0012_label_names`.
 
 1. **`gray.filters`:** `user_id`, `name`, `where_clause`, `position`; unique
    live name per user; visible and writable only by its owner.
@@ -1271,6 +1279,20 @@ safety check still passing). Items 1 to 12 are migration
     once or none, asking with `NOWAIT` every 50 ms for up to 30 seconds; a
     migration that fails on a lock (55P03, 40P01) is recorded at the
     previous version again, not dirty, so that the next run starts it over.
+19. **Label names that look like dates** (2026-12-04, the owner's decision
+    for typed task entry, where `+name` is a label and `+3d` a date):
+    `labels_name_not_a_date_shortcut`, `CHECK (deleted_at IS NOT NULL OR
+    name !~ '^[0123456789]+[dDwWmMyY]$')` on `gray.labels`. Any number of
+    digits, not only the shortcut's 1 to 4. The bracket expressions list
+    literal characters and `~` is case-sensitive, so the rule depends on no
+    collation. Live labels only: Postgres checks a `CHECK` against every
+    updated row, whatever columns the `UPDATE` sets, so a rule on every row
+    would refuse the soft-delete of a label that broke it. Added validated:
+    a live label already so named makes the migration fail, applying
+    nothing but leaving version 12 recorded as dirty, so the runbook's
+    pre-flight query comes first. It locks `gray.labels` with item 18's
+    loop. `TestLabelNameRuleAgrees` holds Go's rule and this one to the
+    same verdicts.
 
 ## 11. Configuration
 
@@ -1602,3 +1624,8 @@ why, so that the deviations can be reviewed in one place.
   match's labels; and a migration that failed on a lock was left dirty,
   which no retry could get past (the membership design,
   `2026-12-03-membership-performance-design.md`).
+- **2026-12-04, label names (7.3, 10).** A label's name cannot look like a
+  date shortcut's body (section 7.3), in Go, in gray and, for live
+  labels, in the database (section 10, item 19). Why: typed task entry is
+  to read `+name` as a label, and `+3d` is a date; the owner chose to
+  forbid the ambiguous names rather than resolve them in a parser.
