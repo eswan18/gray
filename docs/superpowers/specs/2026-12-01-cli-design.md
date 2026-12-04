@@ -677,6 +677,15 @@ approved.
   not run: it reads back an address a person pastes.
 - **2026-12-02, interrupts and broken pipes.** An interrupted write that
   may have been applied says so; a closed stdout ends gray quietly.
+- **2026-12-03, skip warnings for raw rules (6.3).** The warning that a
+  repeat skips months or years was meant for a preset's rule, but `add` and
+  `edit` gave it for `--rrule` too, reading only `FREQ` and `BYMONTHDAY`:
+  `FREQ=MONTHLY;BYMONTHDAY=15` due on the 31st was said to repeat on the
+  31st. It is now given only for a rule `show` puts into words, whose day is
+  surely its due date's (a preset's, or `FREQ` with at most `INTERVAL`); a
+  rule with other parts gets none, even one that does skip
+  (`BYMONTHDAY=31`), since a false warning is worse than none. Its truth is
+  tested against the server's rule engine.
 
 ### Known limits found during the build
 

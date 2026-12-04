@@ -517,6 +517,34 @@ func TestSkippedMonthsAgainstTheServer(t *testing.T) {
 	assert.Equal(t, "warning: this task repeats on 29 February, so it repeats only in leap years\n", r.Stderr)
 }
 
+// A rule given to --rrule whose parts put it on another day than its due
+// date's is not warned of, by add or by edit: the server's next date shows
+// what the warning would have got wrong.
+func TestRawRulesAreNotWarnedOfFalsely(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "raw-rules")
+	for _, tt := range []struct{ rule, due, next string }{
+		{"FREQ=MONTHLY;BYMONTHDAY=15", "2027-01-31", "2027-02-15"},
+		{"FREQ=MONTHLY;BYDAY=-1FR", "2027-01-31", "2027-02-26"},
+		{"FREQ=YEARLY;BYMONTH=3", "2028-02-29", "2028-03-29"},
+	} {
+		r := h.Run("add", "Raw", "--rrule", tt.rule, "--due", tt.due, "--json")
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		assert.Empty(t, r.Stderr, "add --rrule %s --due %s", tt.rule, tt.due)
+		var task wire.Task
+		require.NoError(t, json.Unmarshal([]byte(r.Stdout), &task))
+
+		r = h.Run("edit", task.ShortID, "--rrule", tt.rule, "--due", tt.due)
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		assert.Empty(t, r.Stderr, "edit --rrule %s --due %s", tt.rule, tt.due)
+
+		r = h.Run("done", task.ShortID)
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		assert.Equal(t, tt.next, *h.OwnTask(t, sub, task.ID).DueDate, "%s due %s", tt.rule, tt.due)
+	}
+}
+
 // Runs of spaces in a title cannot push part of it to a line of its own
 // that looks like another candidate: the server makes each run one space,
 // and gray cuts each candidate to one line of the terminal (review M1).

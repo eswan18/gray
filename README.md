@@ -504,7 +504,11 @@ skips the months that have no such day, and a yearly one on 29 February
 repeats only in leap years. `gray add` and `gray edit` make such a task and
 warn: `warning: this task repeats on the 31st, so it skips the months that
 have no 31st; --every month-end repeats on the last day of every month
-instead`. `gray show` describes a repeat as the server will apply it.
+instead`. They warn only where the day is surely the due date's: for a
+preset's rule, or one of `FREQ` and `INTERVAL` alone. A rule with other
+parts, such as `BYMONTHDAY=15` or `BYDAY=-1FR`, can repeat on another day,
+and is not warned of. `gray show` describes a repeat as the server will
+apply it.
 
 ### Filters
 

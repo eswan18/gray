@@ -172,8 +172,55 @@ func TestSkipWarning(t *testing.T) {
 		{"FREQ=YEARLY", "2027-01-31", ""},
 		{"FREQ=DAILY", "2027-01-31", ""},
 		{"FREQ=WEEKLY;BYDAY=MO", "2027-01-31", ""},
+		// A rule given to --rrule is warned of as a preset's is when gray puts
+		// it into words (Describe): its day is then its due date's.
+		{"INTERVAL=3;FREQ=MONTHLY", "2027-01-29", "warning: this task repeats on the 29th, so it skips the months that have no 29th; " +
+			"--every month-end repeats on the last day of every month instead"},
+		// Any other rule is not: its parts can put it on another day than its
+		// due date's, and gray says nothing it cannot be sure of.
+		{"FREQ=MONTHLY;BYMONTHDAY=15", "2027-01-31", ""},   // the 15th of every month
+		{"FREQ=MONTHLY;BYDAY=-1FR", "2027-01-31", ""},      // the last Friday of every month
+		{"FREQ=YEARLY;BYMONTH=3", "2028-02-29", ""},        // 29 March every year
+		{"FREQ=MONTHLY;BYMONTHDAY=1,15", "2027-01-30", ""}, // the 1st and the 15th
+		{"FREQ=MONTHLY;BYMONTHDAY=-2", "2027-01-30", ""},   // the day before the last
+		{"FREQ=MONTHLY;BYDAY=2MO", "2027-01-31", ""},
+		{"FREQ=MONTHLY;BYDAY=MO", "2027-01-31", ""},
+		{"FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1", "2027-01-29", ""},
+		{"FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", "2027-01-29", ""},
+		{"FREQ=MONTHLY;BYMONTH=1,3,5,7", "2027-01-31", ""},
+		{"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1", "2028-02-29", ""},
+		{"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28", "2028-02-29", ""},
+		{"FREQ=YEARLY;BYDAY=-1MO;BYMONTH=5", "2028-02-29", ""},
+		{"FREQ=YEARLY;BYMONTHDAY=29", "2028-02-29", ""},
+		// Such a rule may skip months too, but gray does not put it into words,
+		// so it does not warn of it either: show shows it as it is.
+		{"FREQ=MONTHLY;BYMONTHDAY=31", "2027-01-31", ""},
+		{"FREQ=MONTHLY;UNTIL=20271231", "2027-01-31", ""},
+		{"FREQ=MONTHLY;WKST=SU", "2027-01-31", ""},
+		{"FREQ=YEARLY;BYMONTH=2", "2028-02-29", ""},
+		{"FREQ=MONTHLY;BYMONTHDAY=-1;BYMONTH=2", "2027-01-31", ""},
+		{"RRULE:FREQ=MONTHLY", "2027-01-31", ""},
+		{"freq=monthly", "2027-01-31", ""},
 	} {
 		assert.Equal(t, tt.warning, SkipWarning(tt.rule, mustParse(tt.due)), "%s due %s", tt.rule, tt.due)
 	}
 	assert.Empty(t, SkipWarning("FREQ=MONTHLY", wire.Date{}))
+}
+
+// A warning is given only for a rule Describe puts into words, and its
+// words say the same: that months or years are skipped.
+func TestSkipWarningOnlyForDescribedRules(t *testing.T) {
+	for _, rule := range []string{"FREQ=MONTHLY", "FREQ=MONTHLY;INTERVAL=2", "FREQ=YEARLY", "FREQ=MONTHLY;BYMONTHDAY=31",
+		"FREQ=MONTHLY;BYMONTHDAY=15", "FREQ=MONTHLY;BYDAY=-1FR", "FREQ=YEARLY;BYMONTH=3", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"} {
+		for _, due := range []string{"2027-01-31", "2027-01-30", "2028-02-29", "2027-03-31"} {
+			w := SkipWarning(rule, mustParse(due))
+			if w == "" {
+				continue
+			}
+			words, ok := Describe(rule, mustParse(due))
+			assert.True(t, ok, "%s due %s is warned of but not described", rule, due)
+			assert.True(t, strings.Contains(words, "skipped") || strings.Contains(words, "leap years only"),
+				"%s due %s is warned of, but described as %q", rule, due, words)
+		}
+	}
 }

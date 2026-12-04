@@ -228,7 +228,8 @@ func dueDetail(t wire.Task) string {
 }
 
 // warnSkips warns, on stderr, when rule, from --every or --rrule, will skip
-// months or years that have no day of due (dates.SkipWarning).
+// months or years that have no day of due (dates.SkipWarning, which warns
+// only of a rule whose day is surely due's).
 func (a *app) warnSkips(rule string, due wire.Date) {
 	if w := dates.SkipWarning(rule, due); w != "" {
 		a.notice(w)

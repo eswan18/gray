@@ -260,6 +260,27 @@ func TestEdit(t *testing.T) {
 	runActionRows(t, "TestEdit", rows)
 }
 
+// A rule given to --rrule whose day is not its due date's is not warned of,
+// whether the edit gives the rule or the due date.
+func TestEditWarnsOnlyOfWhatIsSkipped(t *testing.T) {
+	for _, tt := range []struct {
+		rule, due string
+		args      []string
+	}{
+		{"FREQ=MONTHLY;BYMONTHDAY=15", "2027-01-31", []string{"--rrule", "FREQ=MONTHLY;BYMONTHDAY=15", "--due", "2027-01-31"}},
+		{"FREQ=MONTHLY;BYDAY=-1FR", "2027-01-31", []string{"--rrule", "FREQ=MONTHLY;BYDAY=-1FR"}},
+		{"FREQ=YEARLY;BYMONTH=3", "2028-02-29", []string{"--due", "2028-02-29"}},
+	} {
+		s := newAPIEnv(t)
+		was := buyMilk(fakeapi.Due(tt.due), fakeapi.Repeating(tt.rule, "schedule"))
+		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", fakeapi.OK(was))
+		s.fake.Reply(http.MethodPatch, actionPath(milkID, ""), fakeapi.OK(was))
+		r := s.run(append([]string{"edit", "a3f9"}, tt.args...)...)
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Empty(t, r.stderr, "%v", tt.args)
+	}
+}
+
 func TestEditMovesWithP(t *testing.T) {
 	projects := func(s *apiEnv) {
 		s.fake.Reply(http.MethodGet, pathProjects, fakeapi.OK([]wire.Project{fakeapi.Inbox, fakeapi.Work}))

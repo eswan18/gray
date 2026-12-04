@@ -41,100 +41,122 @@ const maxDescribedInterval = 9999
 //	FREQ=MONTHLY, due 2027-01-31     every month on the 31st (months without a 31st are skipped)
 //	FREQ=YEARLY, due 2028-02-29      every 29 February (leap years only)
 func Describe(rule string, due wire.Date) (words string, ok bool) {
-	if rule == "" || len(rule) > maxInput {
+	p, ok := parsePlain(rule)
+	if !ok {
 		return "", false
+	}
+	if p.interval == 1 && len(p.days) == 5 && p.days[0] == 0 && p.days[4] == 4 {
+		return "every weekday", true
+	}
+	if p.onTheDay() && due.IsZero() {
+		return "", false
+	}
+	if p.freq == "YEARLY" && due.Month() == time.February && due.Day() == 29 {
+		if p.interval == 1 {
+			return "every 29 February (leap years only)", true
+		}
+		return "every " + strconv.Itoa(p.interval) + " years on 29 February (years without a 29 February are skipped)", true
+	}
+	unit := unitWords[p.freq]
+	every := "every " + unit[0]
+	if p.interval > 1 {
+		every = "every " + strconv.Itoa(p.interval) + " " + unit[1]
+	}
+	switch {
+	case len(p.days) > 0:
+		names := make([]string, len(p.days))
+		for i, d := range p.days {
+			names[i] = dayWords[d]
+		}
+		every += " on " + joinAnd(names)
+	case p.lastDay && p.interval == 1:
+		every += " on its last day"
+	case p.lastDay:
+		every += " on the last day"
+	case p.freq == "MONTHLY" && due.Day() >= 29:
+		nth := Ordinal(due.Day())
+		every += " on the " + nth + " (months without a " + nth + " are skipped)"
+	}
+	return every, true
+}
+
+// plainRule is a rule Describe puts into words, read into its parts.
+type plainRule struct {
+	freq     string // DAILY, WEEKLY, MONTHLY or YEARLY
+	interval int    // 1 when the rule has no INTERVAL
+	days     []int  // a weekly rule's BYDAY, as indexes of byDayCodes, in order
+	lastDay  bool   // a monthly rule's BYMONTHDAY=-1
+}
+
+// onTheDay reports whether p repeats on its due date's day of the month: a
+// monthly rule without BYMONTHDAY=-1, or a yearly rule, which repeats on
+// its due date's day and month. The iCalendar standard takes them from the
+// due date because the rule names no day.
+func (p plainRule) onTheDay() bool {
+	return (p.freq == "MONTHLY" && !p.lastDay) || p.freq == "YEARLY"
+}
+
+// parsePlain reads rule as Describe takes it (its comment says which rules
+// those are): ok is false for any other rule.
+func parsePlain(rule string) (p plainRule, ok bool) {
+	if rule == "" || len(rule) > maxInput {
+		return p, false
 	}
 	parts := map[string]string{}
 	for _, part := range strings.Split(rule, ";") {
 		key, value, found := strings.Cut(part, "=")
 		if !found || value == "" {
-			return "", false
+			return p, false
 		}
 		if _, seen := parts[key]; seen {
-			return "", false
+			return p, false
 		}
 		parts[key] = value
 	}
-	freq := parts["FREQ"]
-	unit, known := unitWords[freq]
-	if !known {
-		return "", false
+	p.freq = parts["FREQ"]
+	if _, known := unitWords[p.freq]; !known {
+		return p, false
 	}
-	interval := 1
+	p.interval = 1
 	if v, given := parts["INTERVAL"]; given {
 		n, ok := digits(v, 4)
 		if !ok || n < 1 || n > maxDescribedInterval {
-			return "", false
+			return p, false
 		}
-		interval = n
+		p.interval = n
 	}
-	var days []int
 	if v, given := parts["BYDAY"]; given {
-		if freq != "WEEKLY" {
-			return "", false
+		if p.freq != "WEEKLY" {
+			return p, false
 		}
 		var on [7]bool
 		for _, code := range strings.Split(v, ",") {
 			i := indexOf(byDayCodes, code)
 			if i < 0 || on[i] {
-				return "", false
+				return p, false
 			}
 			on[i] = true
 		}
 		for i, set := range on {
 			if set {
-				days = append(days, i)
+				p.days = append(p.days, i)
 			}
 		}
 	}
-	lastDay := false
 	if v, given := parts["BYMONTHDAY"]; given {
-		if freq != "MONTHLY" || v != "-1" {
-			return "", false
+		if p.freq != "MONTHLY" || v != "-1" {
+			return p, false
 		}
-		lastDay = true
+		p.lastDay = true
 	}
 	for key := range parts {
 		switch key {
 		case "FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY":
 		default:
-			return "", false
+			return p, false
 		}
 	}
-
-	if interval == 1 && len(days) == 5 && days[0] == 0 && days[4] == 4 {
-		return "every weekday", true
-	}
-	onTheDay := (freq == "MONTHLY" && !lastDay) || freq == "YEARLY"
-	if onTheDay && due.IsZero() {
-		return "", false
-	}
-	if freq == "YEARLY" && due.Month() == time.February && due.Day() == 29 {
-		if interval == 1 {
-			return "every 29 February (leap years only)", true
-		}
-		return "every " + strconv.Itoa(interval) + " years on 29 February (years without a 29 February are skipped)", true
-	}
-	every := "every " + unit[0]
-	if interval > 1 {
-		every = "every " + strconv.Itoa(interval) + " " + unit[1]
-	}
-	switch {
-	case len(days) > 0:
-		names := make([]string, len(days))
-		for i, d := range days {
-			names[i] = dayWords[d]
-		}
-		every += " on " + joinAnd(names)
-	case lastDay && interval == 1:
-		every += " on its last day"
-	case lastDay:
-		every += " on the last day"
-	case freq == "MONTHLY" && due.Day() >= 29:
-		nth := Ordinal(due.Day())
-		every += " on the " + nth + " (months without a " + nth + " are skipped)"
-	}
-	return every, true
+	return p, true
 }
 
 // Ordinal is n as "1st", "2nd", "3rd", "4th", … "29th", "31st".
@@ -171,30 +193,28 @@ func joinAnd(items []string) string {
 }
 
 // SkipWarning is the warning gray gives when it makes a task due on due
-// repeat by rule, a rule a preset made, and the rule will skip months or
+// repeat by rule, from --every or --rrule, and the rule will skip months or
 // years that have no such day (Describe): "" when it skips none. The task
 // is made all the same, as the standard has it; the warning names what is
 // skipped and, for months, the preset that gives every month's last day.
+//
+// Only a rule Describe puts into words is warned of, since only such a
+// rule's day is surely its due date's: a rule with any other part, such as
+// BYMONTHDAY=15, BYDAY=-1FR or BYMONTH=3, can repeat on another day, and a
+// warning that named the due date's would be false. Such a rule can skip
+// months too (BYMONTHDAY=31), but gray does not put it into words, and
+// says nothing of it either; show shows it as it is.
 func SkipWarning(rule string, due wire.Date) string {
-	if due.IsZero() {
+	p, ok := parsePlain(rule)
+	if !ok || due.IsZero() || !p.onTheDay() {
 		return ""
 	}
-	freq, lastDay := "", false
-	for _, part := range strings.Split(rule, ";") {
-		key, value, _ := strings.Cut(part, "=")
-		switch key {
-		case "FREQ":
-			freq = value
-		case "BYMONTHDAY":
-			lastDay = value == "-1"
-		}
-	}
 	switch {
-	case freq == "MONTHLY" && !lastDay && due.Day() >= 29:
+	case p.freq == "MONTHLY" && due.Day() >= 29:
 		nth := Ordinal(due.Day())
 		return "warning: this task repeats on the " + nth + ", so it skips the months that have no " + nth +
 			"; --every month-end repeats on the last day of every month instead"
-	case freq == "YEARLY" && due.Month() == time.February && due.Day() == 29:
+	case p.freq == "YEARLY" && due.Month() == time.February && due.Day() == 29:
 		return "warning: this task repeats on 29 February, so it repeats only in leap years"
 	}
 	return ""
