@@ -120,7 +120,10 @@ func whileWaiting(t *testing.T, db *testdb.DB, up func() error, during func(ctx 
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- up() }()
-	// A deadline that only bounds a hang.
+	// A deadline that only bounds a hang. pg_locks shows every database's
+	// locks, and parallel subtests wait for the same key in theirs, so only
+	// a waiter in this database counts: another's had let a file go on
+	// before it was even marked dirty.
 	deadline := time.Now().Add(time.Minute)
 	for waiting := false; !waiting; {
 		select {
@@ -130,6 +133,7 @@ func whileWaiting(t *testing.T, db *testdb.DB, up func() error, during func(ctx 
 		}
 		require.True(t, time.Now().Before(deadline), "the migration never waited")
 		require.NoError(t, db.Owner.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory'
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
 			AND classid = 4242 AND objid = 4242 AND objsubid = 2 AND NOT granted)`).Scan(&waiting))
 		if !waiting {
 			time.Sleep(20 * time.Millisecond)
