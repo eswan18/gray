@@ -372,9 +372,15 @@ export function QuickAdd({
       aria-keyshortcuts={inline && !phone ? "n" : undefined}
       aria-invalid={titleError ? true : undefined}
       aria-describedby={described || undefined}
+      data-quick-add-title=""
       className={cn(
         "min-w-0 text-[15px] text-fg placeholder:text-muted",
-        inline ? "flex-1 bg-transparent" : "w-full rounded-md border border-control bg-raised px-3",
+        // Inline, the field's focus is drawn on the frame around it (below),
+        // as the header's search draws its own: a ring on the bare input sat
+        // inside the frame like a second box.
+        inline
+          ? "flex-1 bg-transparent outline-none"
+          : "w-full rounded-md border border-control bg-raised px-3",
         phone && "min-h-11",
       )}
     />
@@ -481,7 +487,7 @@ export function QuickAdd({
       aria-busy={sending || undefined}
       className={
         inline
-          ? "rounded-lg border border-line bg-raised focus-within:border-control"
+          ? "rounded-lg border border-line bg-raised focus-within:border-control has-[[data-quick-add-title]:focus]:border-focus has-[[data-quick-add-title]:focus]:shadow-[0_0_0_1px_var(--gray-focus)]"
           : "flex flex-col gap-3"
       }
     >
