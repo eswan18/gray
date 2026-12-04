@@ -43,6 +43,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 import { arrowOnClosedSelect } from "@/test/task-panel";
+import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Toaster } from "@/ui/toast";
 
 const DRAFT = "quick-add";
@@ -1129,6 +1130,34 @@ describe("layout", () => {
     expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
     await user.click(more());
     expect(add()).toBeVisible();
+  });
+
+  it("draws the inline field's focus on its frame, which leaves More its own ring (ui/field-frame.ts)", async () => {
+    const { user } = setup();
+    const frame = field().closest("form")!;
+    expect(frame).toHaveClass(...fieldFrame.split(" "), "rounded-lg");
+    expect(field()).toHaveAttribute("data-framed-field");
+    expect(field()).toHaveClass(...framedField.split(" "));
+    expect(more()).not.toHaveAttribute("data-framed-field");
+    expect(more().className).not.toMatch(/outline/);
+    // The expander's controls, in the frame too, are each their own box,
+    // ringed: the frame answers its one field only.
+    await user.click(more());
+    await within(projectSelect()).findByRole("option", { name: "Errands" });
+    const framed = frame.querySelectorAll("[data-framed-field]");
+    expect(framed).toHaveLength(1);
+    expect(framed[0]).toBe(field());
+    for (const el of [dueDate(), dueTime(), projectSelect(), add()]) {
+      expect(el.className).not.toMatch(/outline/);
+    }
+  });
+
+  it("gives the phone's sheet field its own box and ring: no frame", () => {
+    setup({ layout: "phone", variant: "sheet" });
+    expect(field()).not.toHaveAttribute("data-framed-field");
+    expect(field()).toHaveClass("rounded-md", "border", "border-control");
+    expect(field().className).not.toMatch(/outline/);
+    expect(field().closest("form")!.className).not.toMatch(/has-\[/);
   });
 });
 

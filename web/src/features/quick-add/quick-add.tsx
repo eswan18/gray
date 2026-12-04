@@ -32,6 +32,7 @@ import { report } from "@/lib/report";
 import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
 import { toast } from "@/ui/toast-store";
 
@@ -378,15 +379,12 @@ export function QuickAdd({
       aria-keyshortcuts={inline && !phone ? "n" : undefined}
       aria-invalid={titleError ? true : undefined}
       aria-describedby={described || undefined}
-      data-quick-add-title=""
+      // Inline, the field is framed, and its focus drawn on the frame
+      // (ui/field-frame.ts); in the sheet it is its own box, ringed.
+      data-framed-field={inline ? "" : undefined}
       className={cn(
         "min-w-0 text-[15px] text-fg placeholder:text-muted",
-        // Inline, the field's focus is drawn on the frame around it (below),
-        // as the header's search draws its own: a ring on the bare input sat
-        // inside the frame like a second box.
-        inline
-          ? "flex-1 bg-transparent outline-none"
-          : "w-full rounded-md border border-control bg-raised px-3",
+        inline ? [framedField, "flex-1"] : "w-full rounded-md border border-control bg-raised px-3",
         phone && "min-h-11",
       )}
     />
@@ -493,7 +491,9 @@ export function QuickAdd({
       aria-busy={sending || undefined}
       className={
         inline
-          ? "rounded-lg border border-line bg-raised focus-within:border-control has-[[data-quick-add-title]:focus]:border-focus has-[[data-quick-add-title]:focus]:shadow-[0_0_0_1px_var(--gray-focus)]"
+          ? // Focus on More or in the expander darkens the frame's line to
+            // the control colour; the field's focus is the frame's own.
+            cn(fieldFrame, "rounded-lg bg-raised focus-within:border-control")
           : "flex flex-col gap-3"
       }
     >

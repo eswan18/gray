@@ -876,6 +876,14 @@ treat a change to what it renders, stores or sends as a security change.
   contrast in both themes and fails under 4.5:1 for text and 3:1 for a
   control's border and the focus ring. Meaning never rests on colour
   alone.
+- **Focus is the global ring** (`index.css`'s `:focus-visible`), except
+  on a text field drawn bare inside a frame that is the visible control
+  (quick add's inline field, the header's search): the frame draws it,
+  with `ui/field-frame.ts` (`fieldFrame` on the frame, `framedField` and
+  `data-framed-field` on the field), never a ring on the bare input
+  inside it. Any other control in the frame keeps its own ring, and a
+  field that is its own box keeps the global ring. The browser suite's
+  `TestAFramedFieldShowsItsFocusOnItsFrame` measures it.
 - **The keyboard's shortcuts** never act in a field, a menu, a dialog or
   the notifications (`shortcuts.ts`, `whyNot`), and, while a task's panel
   lies over the page (768 to 1,099 px wide, `usePanelOver`), not on the
