@@ -1,9 +1,11 @@
-import { screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { http } from "msw";
 
-import type { Task } from "@/api/types.gen";
+import type { Label, Task } from "@/api/types.gen";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
-import { fakeClockForScreens, settle } from "@/test/task-panel";
+import { server } from "@/test/server";
+import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import {
   brief,
   label,
@@ -14,11 +16,12 @@ import {
 } from "@/test/task-pieces";
 
 // The Labels row (web design 6, "Edit"; plan Task 13): the task's labels as
-// chips, and "Change labels", a popover of the project's existing labels
-// (none is made here: that is the CLI's in version 1). Each toggle sends the
-// whole new set, PUT /tasks/{ref}/labels, at most 50; it shows before the
-// server answers and goes back, with the message, when refused. It waits its
-// turn with the task's other edits, so it never crosses a field's edit.
+// chips, and "Change labels", a popover of the project's existing labels,
+// and "New label…" under them (web design 16; "a new label", below). Each
+// toggle sends the whole new set, PUT /tasks/{ref}/labels, at most 50; it
+// shows before the server answers and goes back, with the message, when
+// refused. It waits its turn with the task's other edits, so it never
+// crosses a field's edit.
 
 fakeClockForScreens();
 
@@ -351,5 +354,293 @@ describe("with the task's other edits", () => {
     await openPopover(user);
     await user.click(box("phone"));
     await settle(() => srv.reads(`/api/v1/tasks/${TASK.id}`) === 2 && homes.length === 2);
+  });
+});
+
+// A new label from the popover (web design 16, the first follow-up): "New
+// label…" opens a field for its name; Add makes it in the task's project,
+// a create sent once, and then puts it on the task through the task's
+// edits, as a toggle does: two requests, in that order.
+describe("a new label", () => {
+  const newLabel = () => within(popover()).getByRole("button", { name: "New label…" });
+  const nameField = () => within(popover()).getByRole("textbox", { name: "Name of the new label" });
+  const addLabel = () => within(popover()).getByRole("button", { name: "Add label" });
+  const madeId = (srv: { labels: Label[] }, name: string) =>
+    srv.labels.find((l) => l.name === name && l.project_id === HOME.id)?.id;
+
+  async function openForm(user: Awaited<ReturnType<typeof open>>["user"]) {
+    await openPopover(user);
+    await user.click(newLabel());
+    await settle(() => screen.queryByRole("textbox", { name: "Name of the new label" }) !== null);
+  }
+
+  it("is offered under the project's labels, and opens a labelled field with focus in it", async () => {
+    const { user } = await open();
+    await openPopover(user);
+    expect(newLabel()).toBeInTheDocument();
+    await user.click(newLabel());
+    await settle(() => screen.queryByRole("textbox", { name: "Name of the new label" }) !== null);
+    expect(nameField()).toHaveFocus();
+    expect(within(popover()).queryByRole("button", { name: "New label…" })).toBeNull();
+  });
+
+  it("is offered for a project with no labels yet", async () => {
+    const { user } = await open({ ...TASK, labels: [], label_ids: [] }, { labels: [MEETINGS] });
+    await openPopover(user);
+    expect(within(popover()).getByText("This project has no labels yet.")).toBeInTheDocument();
+    expect(newLabel()).toBeEnabled();
+  });
+
+  it("makes the label in the task's project, once, then puts it on the task", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.type(nameField(), "  errand  {Enter}");
+    await settle(() => srv.writes().length === 2);
+    const id = madeId(srv, "errand");
+    expect(srv.writes()).toEqual([
+      `POST project labels {"name":"errand"}`,
+      `PUT labels {"label_ids":["${id}","${HEALTH.id}"]}`,
+    ]);
+    expect(srv.log.find((s) => s.method === "POST")?.url.pathname).toBe(
+      `/api/v1/projects/${HOME.id}/labels`,
+    );
+    // In the list at once, checked, without reading the labels again.
+    await settle(() => chips().join() === "errand,health");
+    expect(box("errand")).toBeChecked();
+    expect(srv.reads(`/api/v1/projects/${HOME.id}/labels`)).toBe(1);
+    expect(within(popover()).getByRole("status")).toHaveTextContent(
+      "Created “errand” and put it on the task.",
+    );
+    // The form closes, and focus goes back to what opened it.
+    expect(within(popover()).queryByRole("textbox", { name: "Name of the new label" })).toBeNull();
+    expect(newLabel()).toHaveFocus();
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it("closes on Cancel, and on Escape without closing the popover, focus back on New label…", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.type(nameField(), "errand");
+    await user.click(within(popover()).getByRole("button", { name: "Cancel" }));
+    expect(newLabel()).toHaveFocus();
+
+    await user.click(newLabel());
+    await settle(() => screen.queryByRole("textbox", { name: "Name of the new label" }) !== null);
+    // Nothing typed is kept: a name is not a draft.
+    expect(nameField()).toHaveValue("");
+    await user.keyboard("{Escape}");
+    expect(popover()).toBeInTheDocument();
+    expect(newLabel()).toHaveFocus();
+    expect(srv.writes()).toEqual([]);
+
+    // The popover's own Escape is untouched.
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Labels" }) === null);
+    expect(changeLabels()).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Pay rent" })).toBeInTheDocument();
+  });
+
+  it("checks the name as the server would before anything is sent", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.click(addLabel());
+    expect(within(popover()).getByRole("alert")).toHaveTextContent("Give the label a name.");
+    await user.click(nameField());
+    await user.paste("a".repeat(101));
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "A label's name is at most 100 characters.",
+    );
+    await user.keyboard("{Enter}");
+    await settleSteps(5);
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("offers the label the project has already, sending nothing, and puts it on the task when chosen", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.type(nameField(), "phone");
+    await act(() => user.keyboard("{Enter}"));
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "There's already a label “phone” in this project.",
+    );
+    expect(srv.writes()).toEqual([]);
+    await act(() => user.click(within(popover()).getByRole("button", { name: "Use “phone”" })));
+    await settle(() => srv.writes().length === 1);
+    expect(srv.writes()).toEqual([`PUT labels {"label_ids":["${HEALTH.id}","${PHONE.id}"]}`]);
+    await settle(() => chips().join() === "health,phone");
+    expect(within(popover()).getByRole("status")).toHaveTextContent("Put “phone” on the task.");
+  });
+
+  it("says a label already on the task is on it, and sends nothing", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.type(nameField(), "health");
+    await act(() => user.keyboard("{Enter}"));
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    await act(() => user.click(within(popover()).getByRole("button", { name: "Use “health”" })));
+    await settle(() => within(popover()).queryByRole("status")?.textContent !== "");
+    expect(within(popover()).getByRole("status")).toHaveTextContent("“health” is on the task.");
+    await settleSteps(5);
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("offers a label of the name made elsewhere since the list was read, which the server refuses to make twice", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    const elsewhere = label("errand", HOME);
+    srv.labels = [...srv.labels, elsewhere];
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("button", { name: "Use “errand”" }) !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "There's already a label “errand” in this project.",
+    );
+    // The labels were read again, and it is listed.
+    expect(srv.reads(`/api/v1/projects/${HOME.id}/labels`)).toBe(2);
+    expect(box("errand")).not.toBeChecked();
+    expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);
+    await user.click(within(popover()).getByRole("button", { name: "Use “errand”" }));
+    await settle(() => srv.writes().length === 2);
+    expect(srv.writes()[1]).toBe(`PUT labels {"label_ids":["${elsewhere.id}","${HEALTH.id}"]}`);
+  });
+
+  it("shows the server's words for a name it refuses for another reason", async () => {
+    const { srv, user } = await open();
+    srv.refuseNext(
+      "POST project labels",
+      gray(400, "VALIDATION_ERROR", "Invalid request", {
+        fields: { name: ["<i>name</i> must be at most 100 characters"] },
+      }),
+    );
+    await openForm(user);
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "<i>name</i> must be at most 100 characters",
+    );
+    expect(popover().querySelector("i")).toBeNull();
+    expect(nameField()).toHaveValue("errand");
+  });
+
+  it("sends a create once when its outcome is unknown, says so, reads the labels again and puts nothing on the task", async () => {
+    const { srv, user } = await open();
+    srv.refuseNext("POST project labels", timeout);
+    await openForm(user);
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "Gray didn't confirm the label was created; it may or may not have been. Check the project's labels before adding it again.",
+    );
+    await settleSteps();
+    expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);
+    expect(srv.reads(`/api/v1/projects/${HOME.id}/labels`)).toBe(2);
+    expect(within(popover()).queryByRole("button", { name: /^Use / })).toBeNull();
+    expect(nameField()).toHaveValue("errand");
+    expect(chips()).toEqual(["health"]);
+  });
+
+  it("offers, and does not put on, a label whose create was made though not confirmed", async () => {
+    const { srv, user } = await open();
+    srv.refuseNext("POST project labels", () => {
+      srv.labels = [...srv.labels, label("errand", HOME)];
+      return timeout();
+    });
+    await openForm(user);
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("button", { name: "Use “errand”" }) !== null);
+    await settleSteps();
+    expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);
+    expect(box("errand")).not.toBeChecked();
+    expect(chips()).toEqual(["health"]);
+  });
+
+  it("keeps the list and the form when the labels cannot be read again after an unknown create", async () => {
+    const { srv, user } = await open();
+    srv.refuseNext("POST project labels", timeout);
+    await openForm(user);
+    server.use(
+      http.get(`/api/v1/projects/${HOME.id}/labels`, () => gray(500, "DATABASE_ERROR", "x")()),
+    );
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "Gray didn't confirm the label was created",
+    );
+    expect(box("phone")).toBeInTheDocument();
+    expect(nameField()).toHaveValue("errand");
+  });
+
+  it("lists a label made but not put on the task unchecked, saying why", async () => {
+    const { srv, user } = await open();
+    srv.refuseNext("PUT labels", gray(409, "CONFLICT", "Changed meanwhile"));
+    await openForm(user);
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => srv.writes().length === 2);
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "Created “errand”, but it wasn't put on the task: Changed meanwhile",
+    );
+    expect(box("errand")).not.toBeChecked();
+    expect(chips()).toEqual(["health"]);
+    expect(toastTexts()).toEqual([]);
+    expect(newLabel()).toHaveFocus();
+  });
+
+  it("says a project gone meanwhile is gone", async () => {
+    const { srv, user } = await open();
+    srv.refuseNext("POST project labels", gray(404, "NOT_FOUND", "Not found"));
+    await openForm(user);
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "This project was deleted, or you're no longer in it.",
+    );
+  });
+
+  it("sends one create for two Enters in one moment", async () => {
+    const { srv, user } = await open();
+    srv.hold("POST project labels");
+    await openForm(user);
+    await user.type(nameField(), "errand");
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+    await user.click(addLabel());
+    await brief();
+    expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);
+    srv.release("POST project labels");
+    await settle(() => srv.writes().length === 2);
+    await brief();
+    expect(srv.writes().filter((w) => w.startsWith("POST"))).toHaveLength(1);
+  });
+});
+
+describe("a new label at the limit of 50", () => {
+  const many = Array.from({ length: 51 }, (_, i) => label(`m${String(i).padStart(2, "0")}`, HOME));
+  const fifty = many.slice(0, 50);
+  const full = { ...TASK, labels: fifty.map((l) => l.name), label_ids: fifty.map((l) => l.id) };
+
+  it("is not offered for a task with 50 labels, saying why: it could be made but not put on", async () => {
+    const { user } = await open(full, { labels: many });
+    await openPopover(user);
+    const entry = within(popover()).getByRole("button", { name: "New label…" });
+    expect(entry).toBeDisabled();
+    expect(entry).toHaveAccessibleDescription("A task has at most 50 labels.");
+  });
+
+  it("makes nothing when the task reached 50 while its name was typed", async () => {
+    const t = { ...full, labels: full.labels.slice(1), label_ids: full.label_ids.slice(1) };
+    const { srv, user } = await open(t, { labels: many });
+    await openPopover(user);
+    await user.click(within(popover()).getByRole("button", { name: "New label…" }));
+    await settle(() => screen.queryByRole("textbox", { name: "Name of the new label" }) !== null);
+    await user.type(within(popover()).getByRole("textbox", { name: "Name of the new label" }), "x");
+    await user.click(box("m00"));
+    await settle(() => srv.writes().length === 1);
+    await act(() => user.click(within(popover()).getByRole("button", { name: "Add label" })));
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent("A task has at most 50 labels.");
+    await settleSteps(5);
+    expect(srv.writes()).toHaveLength(1);
+    expect(srv.writes()[0]).toMatch(/^PUT labels/);
   });
 });

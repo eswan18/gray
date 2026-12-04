@@ -365,7 +365,9 @@ its own address.
   and the app reads no cookie and sends no `Authorization`. No other
   origin, no inline script, no service worker: the page's own
   Content-Security-Policy refuses them.
-- Creating projects, labels and saved filters still needs the CLI.
+- A project or a label can be created where one is chosen (quick add's
+  Project and Labels, and a task's Project and Change labels), but
+  renaming or deleting one, and any saved filter, still needs the CLI.
 - No offline use; changes made elsewhere appear on the next read (after
   every change, and when the app regains focus), not live.
 - A raw `WHERE` search takes the user's one filter turn: a second at the

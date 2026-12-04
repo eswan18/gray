@@ -1,0 +1,187 @@
+import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
+
+import { nameProblem, normalizeName, type NameOf } from "@/features/pickers/names";
+import { controlClass } from "@/features/task/fields/field-row";
+import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+
+/** What the caller says beside the field after a name was sent: why it was not made, and perhaps another way. */
+export type Problem = {
+  /** Plain text, shown as text: it may hold the server's words. */
+  message: string;
+  /**
+   * Another way out, offered as a button "Use “<name>”": a label of that
+   * name the project already has. onUse's answer is shown as onSubmit's.
+   */
+  use?: { name: string; onUse(): Promise<Problem | null> };
+};
+
+export type NameFormProps = {
+  what: NameOf;
+  layout: "desktop" | "phone";
+  /**
+   * Sends name, already checked as the server checks it and made one line,
+   * once. Resolves with what to say beside the field, or with null when it
+   * is done, the caller then closing the form. Never rejects.
+   */
+  onSubmit(name: string): Promise<Problem | null>;
+  /** Cancel or Escape: the caller closes the form and puts focus back where it came from. */
+  onCancel(): void;
+};
+
+/**
+ * The inline form a picker opens for a new project's or label's name (web
+ * design 16, "A new project or label from the pickers"): a field labelled
+ * "Name of the new <what>", then Cancel and "Add <what>".
+ *
+ *   - Focus is put in the field when it opens, and the whole form is
+ *     scrolled into view, as it is again when a message comes.
+ *   - The name is checked as the server checks it (names.ts) before
+ *     anything is sent: a name too long or holding NUL is said beside the
+ *     field as it is typed, a blank one when Add is pressed.
+ *   - One request at a time: a second Enter, a held Enter's repeats, the
+ *     Enter that ends an input method's composition and Add pressed while
+ *     one is on its way send nothing; the field is read-only until the
+ *     answer, and Cancel and Escape wait for it too.
+ *   - Enter in the field adds and never submits a form around it (quick
+ *     add's, which would add the task).
+ *   - Escape is the form's alone: heard on the window before anything else
+ *     (a Radix popover or dialog listens on the document, as it captures),
+ *     it cancels the form and goes no further, so the popover, sheet or
+ *     panel around it stays open and no keyboard shortcut hears it.
+ *   - What is typed is not kept as a draft (lib/drafts.ts): a name is a
+ *     few words, typed and sent at once, and is lost when the form closes.
+ *   - What the caller answers is shown as text, beside the field.
+ */
+export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
+  const phone = layout === "phone";
+  const [text, setText] = useState("");
+  // Add was pressed on a blank name: say so until the name changes.
+  const [tried, setTried] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+  // The guard itself: set before the first await, so a second Enter in the
+  // same moment, before React renders again, finds it.
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const root = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
+  const messageId = useId();
+
+  useEffect(() => {
+    mounted.current = true;
+    // The whole form in view, its buttons too: in a popover near the
+    // bottom of a phone's screen, focus alone would show only the field.
+    input.current?.focus({ preventScroll: true });
+    root.current?.scrollIntoView({ block: "nearest" });
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const cancel = () => {
+    if (!inFlight.current) onCancel();
+  };
+  const onEscape = useEffectEvent((e: globalThis.KeyboardEvent) => {
+    if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+    if (!(e.target instanceof Node) || !root.current?.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancel();
+  });
+  useEffect(() => {
+    const listener = (e: globalThis.KeyboardEvent) => onEscape(e);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, []);
+
+  async function run(send: () => Promise<Problem | null>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const answer = await send();
+      if (mounted.current) setProblem(answer);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  function submit() {
+    if (inFlight.current) return;
+    if (nameProblem(text, what, { blank: true }) !== null) {
+      setTried(true);
+      return;
+    }
+    void run(() => onSubmit(normalizeName(text)));
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    // Never the form's around it: quick add's would add the task.
+    e.preventDefault();
+    if (e.repeat || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    submit();
+  }
+
+  const shown = nameProblem(text, what, { blank: tried }) ?? problem?.message ?? null;
+  const use = shown !== null && shown === problem?.message ? problem.use : undefined;
+
+  // A message, and the label it offers, in view as they come.
+  useEffect(() => {
+    if (shown !== null) root.current?.scrollIntoView({ block: "nearest" });
+  }, [shown, use]);
+
+  return (
+    <div ref={root} data-name-form="" className="flex w-full min-w-0 flex-col gap-1.5">
+      <label htmlFor={fieldId} className="text-small text-muted">
+        Name of the new {what}
+      </label>
+      <input
+        ref={input}
+        id={fieldId}
+        type="text"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setTried(false);
+          setProblem(null);
+        }}
+        onKeyDown={onKeyDown}
+        readOnly={busy}
+        autoComplete="off"
+        enterKeyHint="done"
+        aria-invalid={shown !== null ? true : undefined}
+        aria-describedby={shown !== null ? messageId : undefined}
+        className={cn(controlClass, "w-full min-w-0", phone && "min-h-11")}
+      />
+      {shown !== null && (
+        <p id={messageId} role="alert" className="text-small text-warn [overflow-wrap:anywhere]">
+          {shown}
+        </p>
+      )}
+      {use && (
+        <Button
+          variant="plain"
+          size={layout}
+          aria-disabled={busy || undefined}
+          onClick={() => void run(use.onUse)}
+          className="self-start text-left whitespace-normal [overflow-wrap:anywhere]"
+        >
+          Use “{use.name}”
+        </Button>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
+          Cancel
+        </Button>
+        <Button variant="plain" size={layout} aria-disabled={busy || undefined} onClick={submit}>
+          Add {what}
+        </Button>
+      </div>
+    </div>
+  );
+}

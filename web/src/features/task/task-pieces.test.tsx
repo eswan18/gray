@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 
 import { taskPieces } from "@/features/task/task-pieces";
@@ -60,8 +60,22 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
   await user.click(screen.getByRole("button", { name: "Change labels" }));
   await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
   expect(small(screen.getByRole("dialog", { name: "Labels" }))).toEqual([]);
+  // The new label's form, and the label it offers instead of one it has.
+  await user.click(screen.getByRole("button", { name: "New label…" }));
+  await user.type(screen.getByRole("textbox", { name: "Name of the new label" }), "phone");
+  await act(() => user.keyboard("{Enter}"));
+  await settle(() => screen.queryByRole("button", { name: "Use “phone”" }) !== null);
+  expect(small(screen.getByRole("dialog", { name: "Labels" }))).toEqual([]);
+  await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await settle(() => screen.queryByRole("dialog") === null);
+
+  // The new project's form, in the select's place.
+  await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "New project…");
+  await settle(() => screen.queryByRole("textbox", { name: "Name of the new project" }) !== null);
+  expect(small(screen.getByRole("region", { name: "Water plants" }))).toEqual([]);
+  await user.keyboard("{Escape}");
 
   await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
   await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "Work");
@@ -119,8 +133,45 @@ describe("accessibility", () => {
     await user.click(screen.getByRole("checkbox", { name: "phone" }));
     await settle(() => screen.queryByRole("alert") !== null);
     expect(await violations()).toEqual([]);
+    // A new label: its form; a name the project has, offered instead; a
+    // name too long; and one made, said in the status.
+    await user.click(screen.getByRole("button", { name: "New label…" }));
+    expect(await violations()).toEqual([]);
+    const name = () => screen.getByRole("textbox", { name: "Name of the new label" });
+    await user.type(name(), "phone");
+    await act(() => user.keyboard("{Enter}"));
+    await settle(() => screen.queryByRole("button", { name: "Use “phone”" }) !== null);
+    expect(await violations()).toEqual([]);
+    await user.clear(name());
+    await user.click(name());
+    await user.paste("x".repeat(101));
+    expect(await violations()).toEqual([]);
+    await user.clear(name());
+    await user.type(name(), "errand{Enter}");
+    await settle(() => screen.queryByText("Created “errand” and put it on the task.") !== null);
+    expect(await violations()).toEqual([]);
     await user.keyboard("{Escape}");
     await settle(() => screen.queryByRole("dialog", { name: "Labels" }) === null);
+
+    // A new project: its form, a name refused beside it, and the move's
+    // question once it is made (the task has labels).
+    await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "New project…");
+    await settle(() => screen.queryByRole("textbox", { name: "Name of the new project" }) !== null);
+    expect(await violations()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Give the project a name.");
+    expect(await violations()).toEqual([]);
+    await user.type(
+      screen.getByRole("textbox", { name: "Name of the new project" }),
+      "Garden{Enter}",
+    );
+    await settle(() => screen.queryByRole("alertdialog", { name: "Move to Garden?" }) !== null);
+    expect(await violations()).toEqual([]);
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }),
+    );
+    await settle(() => screen.queryByRole("alertdialog") === null);
 
     // The move's warning.
     await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));

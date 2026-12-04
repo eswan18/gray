@@ -71,12 +71,13 @@ describe("the Project row", () => {
     expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
     await openSelect(user);
     expect(select()).toHaveFocus();
-    await settle(() => within(select()).queryAllByRole("option").length === 2);
+    await settle(() => within(select()).queryAllByRole("option").length === 3);
+    // The last makes a project, rather than being one (see "a new project").
     expect(
       within(select())
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Home", "Work"]);
+    ).toEqual(["Home", "Work", "New project…"]);
     expect(select().value).toBe(HOME.id);
   });
 
@@ -103,7 +104,7 @@ describe("by keyboard", () => {
   /** The select open, its projects listed. */
   async function listed(user: Awaited<ReturnType<typeof open>>["user"]) {
     await openSelect(user);
-    await settle(() => within(select()).queryAllByRole("option").length === 2);
+    await settle(() => within(select()).queryAllByRole("option").length === 3);
   }
 
   it("moves through the projects with the arrows, moving nothing, and moves to the one shown on Enter", async () => {
@@ -374,5 +375,222 @@ describe("with the task's other edits", () => {
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()[1]).toBe(`POST move {"project_id":"${WORK.id}"}`);
     expect(toastTexts()).toEqual(["Moved to Work / Removed labels: phone"]);
+  });
+});
+
+// A new project from the Project select (web design 16, the first
+// follow-up): its last option, "New project…", opens a field for the name
+// in the select's place; it is never a move. Add makes the project, a
+// create sent once, and then the move goes as a choice of any project
+// does: for a task with labels, through the same question that names the
+// labels it removes; Cancel there leaves the project made and the task
+// where it was, and says so.
+describe("a new project", () => {
+  const nameField = () =>
+    screen.getByRole("textbox", { name: "Name of the new project", hidden: true });
+  const noForm = () =>
+    screen.queryByRole("textbox", { name: "Name of the new project", hidden: true }) === null;
+  const madeId = (srv: { projects: { id: string; name: string }[] }, name: string) =>
+    srv.projects.find((p) => p.name === name)?.id;
+
+  async function listed(user: Awaited<ReturnType<typeof open>>["user"]) {
+    await openSelect(user);
+    await settle(() => within(select()).queryByRole("option", { name: "New project…" }) !== null);
+  }
+
+  it("is the select's last option", async () => {
+    const { user } = await open();
+    await listed(user);
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Home", "Work", "New project…"]);
+  });
+
+  it("opens a labelled field on a choice by the pointer, moving nothing, with focus in it", async () => {
+    const { srv, user } = await open(BARE);
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    expect(nameField()).toHaveFocus();
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it("is passed over by the arrows, and opens the field on Enter", async () => {
+    const { srv, user } = await open(BARE);
+    await listed(user);
+    arrowOnClosedSelect(select(), "ArrowDown"); // Work
+    arrowOnClosedSelect(select(), "ArrowDown"); // New project…
+    await settleSteps();
+    expect(select()).toHaveDisplayValue("New project…");
+    expect(select()).toHaveFocus();
+    expect(noForm()).toBe(true);
+    await user.keyboard("{Enter}");
+    await settle(() => !noForm());
+    expect(nameField()).toHaveFocus();
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("chooses nothing when focus leaves it shown by the arrows: no move, no field", async () => {
+    const { srv, user } = await open(BARE);
+    await listed(user);
+    arrowOnClosedSelect(select(), "ArrowDown");
+    arrowOnClosedSelect(select(), "ArrowDown");
+    await settleSteps();
+    await user.tab();
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    expect(noForm()).toBe(true);
+    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(shows("Home")).toBe(true);
+  });
+
+  it("closes on Escape, and on Cancel, sending nothing, the panel open and focus back on the value", async () => {
+    const { srv, user } = await open(BARE);
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), "Garden");
+    await user.keyboard("{Escape}");
+    expect(noForm()).toBe(true);
+    expect(valueButton()).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Pay rent" })).toBeInTheDocument();
+    expect(where()).toBe(`/task/${BARE.id}`);
+
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(noForm()).toBe(true);
+    expect(valueButton()).toHaveFocus();
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("checks the name as the server would before anything is sent", async () => {
+    const { srv, user } = await open(BARE);
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), "   {Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Give the project a name.");
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("makes the project, once, then asks before moving a task with labels, naming them", async () => {
+    const { srv, user } = await open();
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), " Garden {Enter}");
+    await settle(() => screen.queryByRole("alertdialog") !== null);
+    const garden = screen.getByRole("alertdialog", { name: "Move to Garden?" });
+    expect(garden).toHaveAccessibleDescription(
+      "Its labels (health, phone) will be removed, since labels belong to a project.",
+    );
+    expect(within(garden).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    // Made, and not moved: the move waits for the answer.
+    await settleSteps();
+    expect(srv.writes()).toEqual([`POST projects {"name":"Garden"}`]);
+    expect(shows("Home")).toBe(true);
+
+    await user.click(within(garden).getByRole("button", { name: "Move" }));
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes()).toEqual([
+      `POST projects {"name":"Garden"}`,
+      `POST move {"project_id":"${madeId(srv, "Garden")}"}`,
+    ]);
+    expect(toastTexts()).toEqual(["Moved to Garden / Removed labels: health, phone"]);
+    await settle(() => shows("Garden"));
+  });
+
+  it("leaves the project made and the task where it was on Cancel, and says so", async () => {
+    const { srv, user } = await open();
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), "Garden{Enter}");
+    await settle(() => screen.queryByRole("alertdialog") !== null);
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }),
+    );
+    await settle(noDialog);
+    await settle(() => toastTexts().length === 1);
+    expect(toastTexts()).toEqual(["Created the project “Garden” / The task stays in Home."]);
+    expect(valueButton()).toHaveFocus();
+    await settleSteps();
+    expect(srv.writes()).toEqual([`POST projects {"name":"Garden"}`]);
+    expect(shows("Home")).toBe(true);
+    // It is there to choose, without reading the projects again.
+    await openSelect(user);
+    expect(within(select()).getByRole("option", { name: "Garden" })).toBeInTheDocument();
+    expect(srv.reads("/api/v1/projects")).toBe(1);
+  });
+
+  it("moves a task without labels at once once made, as a choice of any project does", async () => {
+    const { srv, user } = await open(BARE);
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), "Garden{Enter}");
+    await settle(() => toastTexts().length === 1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(srv.writes()).toEqual([
+      `POST projects {"name":"Garden"}`,
+      `POST move {"project_id":"${madeId(srv, "Garden")}"}`,
+    ]);
+    expect(toastTexts()).toEqual(["Moved to Garden"]);
+    await settle(() => shows("Garden"));
+  });
+
+  it("sends a create once when its outcome is unknown, says so, reads the projects again and moves nothing", async () => {
+    const { srv, user } = await open(BARE);
+    srv.refuseNext("POST projects", timeout);
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), "Garden{Enter}");
+    await settle(() => screen.queryByRole("alert") !== null);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Gray didn't confirm the project was created; it may or may not have been. Check the list of projects before adding it again.",
+    );
+    await settleSteps();
+    expect(srv.writes()).toEqual([`POST projects {"name":"Garden"}`]);
+    expect(srv.reads("/api/v1/projects")).toBe(2);
+    // The form stays, with the name, for another try once the list is checked.
+    expect(nameField()).toHaveValue("Garden");
+    expect(srv.task?.project_id).toBe(HOME.id);
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it("sends one create for two Enters in one moment", async () => {
+    const { srv, user } = await open(BARE);
+    srv.hold("POST projects");
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    await user.type(nameField(), "Garden");
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+    await brief();
+    expect(srv.writes()).toEqual([`POST projects {"name":"Garden"}`]);
+    srv.release("POST projects");
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes().filter((w) => w.startsWith("POST projects"))).toHaveLength(1);
+  });
+
+  it("works on a phone: the picker's choice opens the field, with 44 px targets", async () => {
+    const { srv, user } = await openPanel(BARE, {
+      me: ME,
+      projects: [HOME, WORK],
+      labels: [HEALTH, PHONE],
+      layout: "phone",
+    });
+    await choose(user, "New project…");
+    await settle(() => !noForm());
+    expect(nameField()).toHaveClass("min-h-11");
+    expect(screen.getByRole("button", { name: "Add project" })).toHaveClass("min-h-11");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("min-h-11");
+    await user.type(nameField(), "Garden{Enter}");
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes()[1]).toBe(`POST move {"project_id":"${madeId(srv, "Garden")}"}`);
   });
 });

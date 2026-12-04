@@ -3,6 +3,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
@@ -18,7 +19,10 @@ import { useLabels, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
-import type { Task, TaskCreate, User } from "@/api/types.gen";
+import type { Label, Project, Task, TaskCreate, User } from "@/api/types.gen";
+import { makeLabel, makeProject } from "@/features/pickers/create";
+import { NameForm, type Problem } from "@/features/pickers/name-form";
+import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import { collapseWhiteSpace, normalizeTitle, titleProblem } from "@/features/quick-add/title";
 import { defaultProjectId } from "@/lib/defaults";
 import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
@@ -45,6 +49,8 @@ export const DATE_RANGE = "Choose a due date from 1 Jan 1900 to 31 Dec 2200.";
 export const DATE_PARTIAL = "Enter a whole date, or clear it.";
 export const TIME_PARTIAL = "Enter a whole time, or clear it.";
 export const LABELS_MAX = `A task can have at most ${MAX_LABELS} labels.`;
+/** The Project select's last option, which opens the new project's form: never a project's id (a UUID). */
+export const NEW_PROJECT = "new-project";
 
 /** The fields of a new task quick add sets, by their names on the wire. */
 type Field = "title" | "due_date" | "due_time" | "project_id" | "label_ids";
@@ -553,6 +559,16 @@ type MoreFieldsProps = {
  * the due date and time, the project, and the chosen project's labels.
  * Labels belong to one project, so choosing another project clears every
  * chosen label, and says which.
+ *
+ * A new project or label (web design 16): the Project select's last
+ * option, "New project…", opens a field for the new project's name under
+ * the select, when chosen by the pointer, from the open list or a phone's
+ * picker, or by Enter once the arrows reach it (the arrows alone, and
+ * leaving it, choose nothing); "New label…", under the labels, opens one
+ * for a label of the chosen project. One form is open at a time. A project
+ * made (makeProject) is chosen, as a choice of it would be; a label made
+ * (makeLabel) is checked. Each create is sent once, and neither form adds
+ * the task: Enter in it adds the project or the label.
  */
 function MoreFields({
   phone,
@@ -568,8 +584,34 @@ function MoreFields({
   onProject,
   onLabel,
 }: MoreFieldsProps) {
+  const qc = useQueryClient();
   const projects = useProjects();
   const labels = useLabels(projectId);
+  // The one form open, if any: the new project's or the new label's.
+  const [creating, setCreating] = useState<"project" | "label" | null>(null);
+  // The select shows "New project…", reached by the arrows, not yet chosen.
+  const [onNew, setOnNew] = useState(false);
+  // What the new label's form said as it closed, in the labels' status.
+  const [labelNote, setLabelNote] = useState<string | null>(null);
+  const keyed = useRef(false);
+  const select = useRef<HTMLSelectElement>(null);
+  // What is chosen when a create is answered, which may be after a change.
+  const latest = useRef({ choice, projectId });
+  useLayoutEffect(() => {
+    latest.current = { choice, projectId };
+  });
+  // The project's form closed: focus back on the select, unless the person
+  // put it somewhere meanwhile (the other form, a control). In the commit
+  // itself, as NewLabelEntry does: the phone's sheet traps focus, and takes
+  // focus that falls to the page to its container.
+  const wasCreating = useRef(creating);
+  useLayoutEffect(() => {
+    if (wasCreating.current === "project" && creating === null) {
+      const active = document.activeElement;
+      if (active === null || active === document.body) select.current?.focus();
+    }
+    wasCreating.current = creating;
+  }, [creating]);
   const ids = {
     date: useId(),
     dateError: useId(),
@@ -586,18 +628,64 @@ function MoreFields({
   );
   const missing = projects.data && !projects.data.some((p) => p.id === projectId);
 
+  async function addProject(name: string): Promise<Problem | null> {
+    const made = await makeProject(qc, name);
+    if (!made.ok) return { message: made.message };
+    chooseProject(made.project.id);
+    setCreating(null);
+    return null;
+  }
+
+  /** "New label…": a label of name made in the chosen project, and checked. */
+  async function addLabel(name: string): Promise<Answer> {
+    // A label can be made, but not added with a task that has 50: make none.
+    if (latest.current.choice.labelIds.length >= MAX_LABELS) {
+      return { kind: "problem", message: LABELS_MAX };
+    }
+    const at = latest.current.projectId;
+    const made = await makeLabel(qc, at, name);
+    if (!made.ok) {
+      const { existing } = made;
+      return {
+        kind: "problem",
+        message: made.message,
+        use: existing && { name: existing.name, onUse: async () => takeLabel(existing) },
+      };
+    }
+    // Another project was chosen meanwhile: the label is the other's.
+    if (latest.current.projectId !== at) {
+      return done(`Created “${made.label.name}” in the project chosen before.`);
+    }
+    onLabel(made.label.id, true);
+    return done(`Created “${made.label.name}” and chose it for this task.`);
+  }
+
+  /** A label the project has already, offered for a name typed again: checked. */
+  function takeLabel(l: Label): Answer {
+    const { choice: now, projectId: at } = latest.current;
+    if (l.project_id !== at) return done(`“${l.name}” is a label of the project chosen before.`);
+    if (!now.labelIds.includes(l.id)) {
+      if (now.labelIds.length >= MAX_LABELS) return { kind: "problem", message: LABELS_MAX };
+      onLabel(l.id, true);
+    }
+    return done(`Chose “${l.name}” for this task.`);
+  }
+
   function chooseProject(id: string) {
-    const was = projects.data?.find((p) => p.id === projectId)?.name;
-    const names = (labels.data ?? [])
-      .filter((l) => choice.labelIds.includes(l.id))
+    // As chosen now: a project made is chosen once its create is answered.
+    const { choice: now, projectId: from } = latest.current;
+    const was = qc.getQueryData<Project[]>(keys.projects)?.find((p) => p.id === from)?.name;
+    const names = (qc.getQueryData<Label[]>(keys.labels(from)) ?? [])
+      .filter((l) => now.labelIds.includes(l.id))
       .map((l) => l.name);
     let note: string | null = null;
-    if (choice.labelIds.length > 0) {
+    if (now.labelIds.length > 0) {
       note =
-        was && names.length === choice.labelIds.length
+        was && names.length === now.labelIds.length
           ? `Cleared the labels of ${was}: ${names.join(", ")}.`
-          : `Cleared ${choice.labelIds.length === 1 ? "1 label" : `${choice.labelIds.length} labels`} of the other project.`;
+          : `Cleared ${now.labelIds.length === 1 ? "1 label" : `${now.labelIds.length} labels`} of the other project.`;
     }
+    setLabelNote(null);
     onProject(id, note);
   }
 
@@ -639,9 +727,39 @@ function MoreFields({
       </Row>
       <Row phone={phone} label={<label htmlFor={ids.project}>Project</label>}>
         <select
+          ref={select}
           id={ids.project}
-          value={projectId}
-          onChange={(e) => chooseProject(e.target.value)}
+          value={onNew ? NEW_PROJECT : projectId}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              // Enter on "New project…" shown by the arrows chooses it.
+              if (onNew) {
+                e.preventDefault();
+                setOnNew(false);
+                setCreating("project");
+              }
+              return;
+            }
+            // A change in this key's turn is the arrows' (as ChoiceSelect
+            // tells them): cleared once the key's default action is done.
+            keyed.current = true;
+            setTimeout(() => {
+              keyed.current = false;
+            }, 0);
+          }}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (next === NEW_PROJECT) {
+              // The arrows pass over it; a choice of it opens the form.
+              if (keyed.current) setOnNew(true);
+              else setCreating("project");
+              return;
+            }
+            setOnNew(false);
+            if (next !== projectId) chooseProject(next);
+          }}
+          // Left showing "New project…": nothing chosen, the project kept.
+          onBlur={() => setOnNew(false)}
           aria-invalid={errors.project_id ? true : undefined}
           aria-describedby={errors.project_id ? ids.projectError : undefined}
           className={cn(control, !phone && "max-w-full")}
@@ -654,6 +772,7 @@ function MoreFields({
                   {p.name}
                 </option>
               ))}
+              <option value={NEW_PROJECT}>New project…</option>
             </>
           ) : (
             <option value={projectId}>
@@ -662,6 +781,16 @@ function MoreFields({
           )}
         </select>
         {errors.project_id ? <Message id={ids.projectError}>{errors.project_id}</Message> : null}
+        {creating === "project" ? (
+          <div className={cn("mt-1 w-full", !phone && "max-w-[360px]")}>
+            <NameForm
+              what="project"
+              layout={phone ? "phone" : "desktop"}
+              onSubmit={addProject}
+              onCancel={() => setCreating(null)}
+            />
+          </div>
+        ) : null}
       </Row>
       <Row phone={phone} label={<span id={ids.labels}>Labels</span>}>
         <div
@@ -686,7 +815,10 @@ function MoreFields({
                       <input
                         type="checkbox"
                         checked={choice.labelIds.includes(l.id)}
-                        onChange={(e) => onLabel(l.id, e.target.checked)}
+                        onChange={(e) => {
+                          setLabelNote(null);
+                          onLabel(l.id, e.target.checked);
+                        }}
                         className="size-4 shrink-0 accent-fg"
                       />
                       <span className="truncate">{l.name}</span>
@@ -701,14 +833,27 @@ function MoreFields({
             </p>
           )}
           <p role="status" className="text-meta text-muted [overflow-wrap:anywhere]">
-            {cleared}
+            {cleared ?? labelNote}
           </p>
           {labelsError ? <Message id={ids.labelsError}>{labelsError}</Message> : null}
+          {labels.data ? (
+            <NewLabelEntry
+              layout={phone ? "phone" : "desktop"}
+              open={creating === "label"}
+              onOpenChange={(open) => setCreating(open ? "label" : null)}
+              onAdd={addLabel}
+              onNote={setLabelNote}
+              className={cn(!phone && "max-w-[360px]")}
+            />
+          ) : null}
         </div>
       </Row>
     </div>
   );
 }
+
+/** A new label's form closing, saying text: politely. */
+const done = (text: string): Answer => ({ kind: "done", note: { text } });
 
 /** One field of the expander: its label in the 96 px column on desktop, above it on a phone. */
 function Row({

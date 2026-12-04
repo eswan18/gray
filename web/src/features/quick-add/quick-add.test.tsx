@@ -42,6 +42,7 @@ import {
 import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
+import { arrowOnClosedSelect } from "@/test/task-panel";
 import { Toaster } from "@/ui/toast";
 
 const DRAFT = "quick-add";
@@ -787,6 +788,8 @@ describe("focus", () => {
     expect(box).toBeChecked();
     await user.tab();
     await user.tab();
+    expect(within(labelGroup()).getByRole("button", { name: "New label…" })).toHaveFocus();
+    await user.tab();
     expect(add()).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -797,6 +800,238 @@ describe("focus", () => {
       label_ids: [urgent.id],
     });
     await waitFor(() => expect(field()).toHaveFocus());
+  });
+});
+
+// A new project or label from quick add's expander (web design 16, the
+// first follow-up): "New project…", the Project select's last option, and
+// "New label…" under the labels, each open a field for the name. A project
+// made is chosen for the task, clearing the labels chosen for the one
+// before, as a choice does; a label made is checked for it. Each create is
+// sent once; neither field ever adds the task.
+describe("a new project or label", () => {
+  const garden = project({ name: "Garden" });
+  const errand = label(errands.id, "errand");
+  const projectField = () => screen.getByRole("textbox", { name: "Name of the new project" });
+  const labelField = () => screen.getByRole("textbox", { name: "Name of the new label" });
+  const newLabel = () => within(labelGroup()).getByRole("button", { name: "New label…" });
+  const options = () =>
+    within(projectSelect())
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+
+  /** The expander open, with the projects listed. */
+  async function opened(options: Options = {}) {
+    const s = await ready(options);
+    await s.user.click(more());
+    await within(projectSelect()).findByRole("option", { name: "New project…" });
+    return s;
+  }
+
+  it("offers New project… last in the Project select", async () => {
+    await opened();
+    expect(options()).toEqual(["Personal", "Errands", "Work", "New project…"]);
+  });
+
+  it("opens the project's field on a choice of New project…, the project chosen still", async () => {
+    const posts = answers("post", "/api/v1/projects", ok(garden));
+    const { user } = await opened();
+    await user.selectOptions(projectSelect(), "New project…");
+    expect(projectField()).toHaveFocus();
+    expect(projectSelect()).toHaveValue(PERSONAL_PROJECT_ID);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("makes the project, once, and chooses it for the task, clearing the labels chosen as a choice does", async () => {
+    const posts = answers("post", "/api/v1/projects", ok(garden));
+    const tasks = tasksPosted();
+    const { user, labelRequests } = await opened();
+    await user.type(field(), "Buy milk");
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("checkbox", { name: "urgent" }));
+
+    await user.selectOptions(projectSelect(), "New project…");
+    await user.type(projectField(), "  Garden {Enter}");
+    await waitFor(() => expect(projectSelect()).toHaveValue(garden.id));
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toBe(`{"name":"Garden"}`);
+    expect(options()).toEqual(["Personal", "Errands", "Work", "Garden", "New project…"]);
+    expect(within(labelGroup()).getByRole("status")).toHaveTextContent(
+      "Cleared the labels of Errands: urgent.",
+    );
+    // A project just made has no labels: none is asked for.
+    expect(within(labelGroup()).getByText("This project has no labels.")).toBeVisible();
+    expect(labelRequests).not.toContain(garden.id);
+    // The field closes, and focus goes back to the select.
+    expect(screen.queryByRole("textbox", { name: "Name of the new project" })).toBeNull();
+    expect(projectSelect()).toHaveFocus();
+    // The name's Enter added no task; the title's does, to the new project.
+    expect(tasks).toHaveLength(0);
+    enter(field());
+    await waitFor(() => expect(tasks).toHaveLength(1));
+    expect(bodyOf(tasks[0])).toEqual({ title: "Buy milk", project_id: garden.id });
+  });
+
+  it("passes over New project… with the arrows, opens its field on Enter, and chooses nothing when left", async () => {
+    const tasks = tasksPosted();
+    const { user } = await opened();
+    await user.type(field(), "Buy milk");
+    projectSelect().focus();
+    arrowOnClosedSelect(projectSelect() as HTMLSelectElement, "ArrowUp"); // stays on Personal
+    for (let i = 0; i < 3; i++)
+      arrowOnClosedSelect(projectSelect() as HTMLSelectElement, "ArrowDown");
+    await waitFor(() => expect(projectSelect()).toHaveDisplayValue("New project…"));
+    expect(screen.queryByRole("textbox", { name: "Name of the new project" })).toBeNull();
+    // Left showing it: nothing chosen, the project before kept.
+    await user.tab();
+    await waitFor(() => expect(projectSelect()).toHaveDisplayValue("Work"));
+    expect(screen.queryByRole("textbox", { name: "Name of the new project" })).toBeNull();
+
+    projectSelect().focus();
+    arrowOnClosedSelect(projectSelect() as HTMLSelectElement, "ArrowDown");
+    await waitFor(() => expect(projectSelect()).toHaveDisplayValue("New project…"));
+    await user.keyboard("{Enter}");
+    expect(projectField()).toHaveFocus();
+    expect(tasks).toHaveLength(0);
+  });
+
+  it("closes on Escape and Cancel, focus back on the select, the field's text kept and the sheet open", async () => {
+    const { user } = await opened({ layout: "phone", variant: "sheet" });
+    await user.type(field(), "Buy milk");
+    const heard: string[] = [];
+    const listener = (e: KeyboardEvent) => heard.push(e.key);
+    window.addEventListener("keydown", listener);
+    try {
+      await user.selectOptions(projectSelect(), "New project…");
+      await user.type(projectField(), "Gar");
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("textbox", { name: "Name of the new project" })).toBeNull();
+      expect(projectSelect()).toHaveFocus();
+      // The form's alone: neither the sheet nor a shortcut heard it.
+      expect(heard).not.toContain("Escape");
+    } finally {
+      window.removeEventListener("keydown", listener);
+    }
+    expect(screen.getByRole("dialog", { name: "Add a task" })).toBeInTheDocument();
+    expect(field()).toHaveValue("Buy milk");
+
+    await user.selectOptions(projectSelect(), "New project…");
+    // Nothing typed is kept: a name is not a draft.
+    expect(projectField()).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(projectSelect()).toHaveFocus();
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+  });
+
+  it("says when a project's create was not confirmed, chooses nothing, and reads the projects again", async () => {
+    const posts = answers("post", "/api/v1/projects", timeout);
+    const { user, projects } = await opened();
+    await user.selectOptions(projectSelect(), "New project…");
+    await user.type(projectField(), "Garden{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Gray didn't confirm the project was created; it may or may not have been. Check the list of projects before adding it again.",
+    );
+    expect(posts).toHaveLength(1);
+    expect(projectSelect()).toHaveValue(PERSONAL_PROJECT_ID);
+    await waitFor(() => expect(projects).toHaveLength(2));
+  });
+
+  it("makes a label in the chosen project, once, and checks it for the task", async () => {
+    const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, ok(errand));
+    const tasks = tasksPosted();
+    const { user } = await opened();
+    await user.type(field(), "Buy milk");
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
+    expect(labelField()).toHaveFocus();
+    await user.type(labelField(), "errand{Enter}");
+    await waitFor(() =>
+      expect(within(labelGroup()).getByRole("checkbox", { name: "errand" })).toBeChecked(),
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toBe(`{"name":"errand"}`);
+    expect(newLabel()).toHaveFocus();
+    expect(
+      within(labelGroup()).getByText("Created “errand” and chose it for this task."),
+    ).toBeVisible();
+    expect(tasks).toHaveLength(0);
+    enter(field());
+    await waitFor(() => expect(tasks).toHaveLength(1));
+    expect(bodyOf(tasks[0])).toEqual({
+      title: "Buy milk",
+      project_id: errands.id,
+      label_ids: [errand.id],
+    });
+  });
+
+  it("offers a label the project has already rather than making it", async () => {
+    const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, ok(errand));
+    const { user } = await opened();
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
+    await user.type(labelField(), "urgent{Enter}");
+    expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(
+      "There's already a label “urgent” in this project.",
+    );
+    await user.click(within(labelGroup()).getByRole("button", { name: "Use “urgent”" }));
+    expect(within(labelGroup()).getByRole("checkbox", { name: "urgent" })).toBeChecked();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("says when a label's create was not confirmed, checks nothing, and reads the labels again", async () => {
+    const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, timeout);
+    const { user, labelRequests } = await opened();
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
+    await user.type(labelField(), "errand{Enter}");
+    expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(
+      "Gray didn't confirm the label was created; it may or may not have been.",
+    );
+    expect(posts).toHaveLength(1);
+    expect(labelRequests.filter((id) => id === errands.id)).toHaveLength(2);
+    expect(
+      within(labelGroup())
+        .getAllByRole("checkbox")
+        .filter((b) => (b as HTMLInputElement).checked),
+    ).toEqual([]);
+  });
+
+  it("makes no label for a task with 50 chosen: it could not be added", async () => {
+    const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, ok(errand));
+    const many = Array.from({ length: 50 }, (_, i) => label(errands.id, `l${i}`));
+    const { user } = await opened({ labels: { ...labelsOf, [errands.id]: many } });
+    await user.selectOptions(projectSelect(), "Errands");
+    await within(labelGroup()).findByRole("checkbox", { name: "l0" });
+    for (const box of within(labelGroup()).getAllByRole("checkbox")) await user.click(box);
+    await user.click(newLabel());
+    await user.type(labelField(), "errand{Enter}");
+    expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(LABELS_MAX);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("keeps one form open at a time", async () => {
+    const { user } = await opened();
+    await user.click(newLabel());
+    expect(labelField()).toHaveFocus();
+    await user.selectOptions(projectSelect(), "New project…");
+    expect(projectField()).toHaveFocus();
+    expect(screen.queryByRole("textbox", { name: "Name of the new label" })).toBeNull();
+    await user.click(newLabel());
+    expect(screen.queryByRole("textbox", { name: "Name of the new project" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+  });
+
+  it("gives a phone 44 px targets", async () => {
+    const { user } = await opened({ layout: "phone", variant: "sheet" });
+    expect(newLabel()).toHaveClass("min-h-11");
+    await user.selectOptions(projectSelect(), "New project…");
+    for (const el of [
+      projectField(),
+      screen.getByRole("button", { name: "Add project" }),
+      screen.getByRole("button", { name: "Cancel" }),
+    ]) {
+      expect(el).toHaveClass("min-h-11");
+    }
   });
 });
 
@@ -924,6 +1159,25 @@ for (const theme of ["light", "dark"] as const) {
       await user.selectOptions(projectSelect(), "Work");
       await within(labelGroup()).findByRole("checkbox", { name: "deep" });
       await check("open, with labels cleared");
+
+      // A new project's field, and a name refused beside it.
+      await user.selectOptions(projectSelect(), "New project…");
+      await check("a new project's field");
+      await user.click(screen.getByRole("button", { name: "Add project" }));
+      await screen.findByText("Give the project a name.");
+      await check("a new project's name refused");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      // A new label's field, a name the project has, offered, and chosen.
+      await user.click(within(labelGroup()).getByRole("button", { name: "New label…" }));
+      await user.type(
+        screen.getByRole("textbox", { name: "Name of the new label" }),
+        "deep{Enter}",
+      );
+      await within(labelGroup()).findByRole("button", { name: "Use “deep”" });
+      await check("a new label's name the project has");
+      await user.click(within(labelGroup()).getByRole("button", { name: "Use “deep”" }));
+      await within(labelGroup()).findByText("Chose “deep” for this task.");
+      await check("a label offered, chosen");
 
       fireEvent.change(dueTime(), { target: { value: "09:30" } });
       enter(field());

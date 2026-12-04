@@ -7,11 +7,15 @@ import { useLabels } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Label, Task } from "@/api/types.gen";
+import { makeLabel } from "@/features/pickers/create";
+import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import { fieldMessage } from "@/features/task/fields/field-save";
 import { FieldRow } from "@/features/task/fields/field-row";
 import { messageOf, tell } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange, type LabelsChange } from "@/features/task/use-task-edit";
+// The server's order of labels: by name under C.UTF-8 (by code point), then id.
+import { byNameThenId } from "@/lib/order";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { LabelChip } from "@/ui/label-chip";
@@ -23,21 +27,7 @@ export const NO_LABELS = "This project has no labels yet.";
 
 const NAMES = ["label_ids"] as const;
 
-/** a before b as the server orders labels (by name under the database's C.UTF-8 collation, then id): by code point. */
-export function byCodePoint(a: string, b: string): number {
-  const x = [...a];
-  const y = [...b];
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!;
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
-
 type Named = { id: string; name: string };
-
-const byNameThenId = (a: Named, b: Named) =>
-  byCodePoint(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** The task's labels as pairs: label_ids and labels align index for index (gray.tasks_computed). */
 function taskLabels(task: Task): Named[] {
@@ -66,15 +56,22 @@ export function toggled(task: Task, label: Named, on: boolean): LabelsChange {
 /**
  * The Labels row (web design 6, "Edit"): the task's labels as chips, or
  * None, and "Change labels", a popover of checkboxes, one for each of the
- * project's labels (read when it opens; none is made here, that is the
- * CLI's in version 1). Each toggle sends the whole new set, PUT
- * /tasks/{ref}/labels (repeatable), in its turn with the task's other edits
- * (useTaskChange), so it never crosses a field's edit; the chips change at
- * once and go back if the server refuses. At 50 chosen the others are
- * disabled. A set refused because a label is no longer in the project (one
- * deleted elsewhere meanwhile) shows the server's message, and the labels
- * and the task are read again so that the next toggle is sent against the
- * server's.
+ * project's labels (read when it opens). Each toggle sends the whole new
+ * set, PUT /tasks/{ref}/labels (repeatable), in its turn with the task's
+ * other edits (useTaskChange), so it never crosses a field's edit; the
+ * chips change at once and go back if the server refuses. At 50 chosen the
+ * others are disabled. A set refused because a label is no longer in the
+ * project (one deleted elsewhere meanwhile) shows the server's message, and
+ * the labels and the task are read again so that the next toggle is sent
+ * against the server's.
+ *
+ * Under the checkboxes, "New label…" (web design 16) makes a label in the
+ * task's project and puts it on the task: two requests, the create sent
+ * once (makeLabel), then the set in its turn, as a toggle's. A name the
+ * project has a label of already is not sent: that label is offered
+ * instead. A create whose outcome is unknown puts nothing on the task. A
+ * label made but not put on is listed unchecked, with why. A task with 50
+ * labels is offered no new one: it could be made, but not put on.
  */
 export function LabelsField({ task, layout }: TaskPieceProps) {
   const qc = useQueryClient();
@@ -104,6 +101,63 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
         tell(err, "changed", "the labels");
       }
     });
+  };
+
+  /**
+   * Puts label on the task, in its turn, as a toggle does, and says how
+   * it went beside "New label…": made says it was just made.
+   */
+  const putOn = async (label: Named, made: boolean): Promise<Answer> => {
+    const now = shownNow(qc, task);
+    const it = `“${label.name}”`;
+    if (now.label_ids.includes(label.id)) return done(`${it} is on the task.`);
+    const left = (why: string) =>
+      done(
+        made
+          ? `Created ${it}, but it wasn't put on the task: ${why}`
+          : `${it} wasn't put on the task: ${why}`,
+        true,
+      );
+    const next = toggled(now, label, true);
+    if (next.label_ids.length > MAX_LABELS) return left(AT_MOST);
+    setError(undefined);
+    try {
+      await change.mutateAsync(next);
+      return done(made ? `Created ${it} and put it on the task.` : `Put ${it} on the task.`);
+    } catch (err) {
+      if (fieldMessage(err, NAMES) !== null) {
+        void qc.invalidateQueries({ queryKey: keys.labels(task.project_id) });
+      }
+      // The task is gone: the panel closes as it is read again.
+      if (isApiError(err) && err.kind === "not-found") return done("");
+      if (isApiError(err) && err.kind === "outcome-unknown") {
+        return done(
+          `${made ? `Created ${it}; ` : ""}Gray didn't confirm it was put on the task, so it may or may not have been.`,
+          true,
+        );
+      }
+      return left(messageOf(err));
+    }
+  };
+
+  /** "New label…": a label of name made in the task's project, then put on the task. */
+  const addNew = async (name: string): Promise<Answer> => {
+    // A label can be made, but not put on a task that has 50: make none.
+    if (shownNow(qc, task).label_ids.length >= MAX_LABELS) return problem(AT_MOST);
+    const projectId = task.project_id;
+    const made = await makeLabel(qc, projectId, name);
+    if (!made.ok) {
+      const { existing } = made;
+      return problem(
+        made.message,
+        existing && { name: existing.name, onUse: () => putOn(existing, false) },
+      );
+    }
+    // Moved meanwhile: the label is its old project's, and cannot go on the task.
+    if (shownNow(qc, task).project_id !== projectId) {
+      return done(`Created “${made.label.name}”, but the task has moved to another project.`, true);
+    }
+    return putOn(made.label, true);
   };
 
   const names = task.labels;
@@ -152,7 +206,7 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                     {error}
                   </p>
                 )}
-                {open && <Choices task={task} layout={layout} onToggle={toggle} />}
+                {open && <Choices task={task} layout={layout} onToggle={toggle} onAdd={addNew} />}
                 <Popover.Close asChild>
                   <Button variant="plain" size={layout} className="self-end">
                     Done
@@ -167,22 +221,39 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
   );
 }
 
-/** The popover's checkboxes, from the project's labels, read as it opens. */
+/** What a new label's form shows, and what closes it, saying note. */
+const problem = (message: string, use?: { name: string; onUse(): Promise<Answer> }): Answer => ({
+  kind: "problem",
+  message,
+  use,
+});
+const done = (text: string, alert = false): Answer => ({ kind: "done", note: { text, alert } });
+
+/**
+ * The popover's checkboxes, from the project's labels, read as it opens,
+ * and under them "New label…", once the labels are there to check a new
+ * name against.
+ */
 function Choices({
   task,
   layout,
   onToggle,
+  onAdd,
 }: {
   task: Task;
   layout: TaskPieceProps["layout"];
   onToggle(label: Named, on: boolean): void;
+  onAdd(name: string): Promise<Answer>;
 }) {
   const labels = useLabels(task.project_id);
+  const [adding, setAdding] = useState(false);
   const noteId = useId();
   const phone = layout === "phone";
 
   if (labels.isPending) return <p className="text-muted">Loading labels…</p>;
-  if (labels.isError) {
+  // A read again that failed (after a create whose outcome is unknown, say)
+  // keeps the list it had, and the form open under it.
+  if (labels.data === undefined) {
     return (
       <div className="flex flex-col items-start gap-2">
         <p className="text-muted">{messageOf(labels.error)}</p>
@@ -193,7 +264,6 @@ function Choices({
     );
   }
   const choices = offered(task, labels.data);
-  if (choices.length === 0) return <p className="text-muted">{NO_LABELS}</p>;
   const chosen = new Set(task.label_ids);
   const full = chosen.size >= MAX_LABELS;
   return (
@@ -203,33 +273,46 @@ function Choices({
           {AT_MOST}
         </p>
       )}
-      <ul className="flex flex-col">
-        {choices.map((l) => {
-          const on = chosen.has(l.id);
-          const disabled = full && !on;
-          return (
-            <li key={l.id}>
-              <label
-                className={cn(
-                  "flex items-center gap-2 rounded-md px-1 py-1 [overflow-wrap:anywhere]",
-                  phone && "min-h-11",
-                  disabled ? "cursor-not-allowed text-muted" : "cursor-pointer hover:bg-chip",
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={on}
-                  disabled={disabled}
-                  aria-describedby={disabled ? noteId : undefined}
-                  onChange={(e) => onToggle(l, e.target.checked)}
-                  className={cn("size-4 shrink-0 accent-[var(--gray-fg)]", phone && "size-5")}
-                />
-                {l.name}
-              </label>
-            </li>
-          );
-        })}
-      </ul>
+      {choices.length === 0 ? (
+        <p className="text-muted">{NO_LABELS}</p>
+      ) : (
+        <ul className="flex flex-col">
+          {choices.map((l) => {
+            const on = chosen.has(l.id);
+            const disabled = full && !on;
+            return (
+              <li key={l.id}>
+                <label
+                  className={cn(
+                    "flex items-center gap-2 rounded-md px-1 py-1 [overflow-wrap:anywhere]",
+                    phone && "min-h-11",
+                    disabled ? "cursor-not-allowed text-muted" : "cursor-pointer hover:bg-chip",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={disabled}
+                    aria-describedby={disabled ? noteId : undefined}
+                    onChange={(e) => onToggle(l, e.target.checked)}
+                    className={cn("size-4 shrink-0 accent-[var(--gray-fg)]", phone && "size-5")}
+                  />
+                  {l.name}
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <NewLabelEntry
+        layout={layout}
+        open={adding}
+        onOpenChange={setAdding}
+        disabled={full && !adding}
+        describedBy={noteId}
+        onAdd={onAdd}
+        className="border-t border-line pt-2"
+      />
     </>
   );
 }
