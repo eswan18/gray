@@ -844,16 +844,36 @@ refuses to go on: it exits 1 and logs, for version 4,
 `Dirty database version 4. Fix and force version.` The schema safety check
 reports the same state as a `migration:` problem.
 
+One failure the command undoes itself: a migration that fails only because
+a request held a table it needed, on a lock timeout, a lock it would not
+wait for, or a deadlock (SQLSTATE 55P03 or 40P01). A migration file of two
+statements or more is one transaction, which Postgres then rolled back
+whole, so the command records the previous version again, not dirty, still
+exits 1, and says so ("could not lock a table it needed ... recorded again,
+not dirty"); the next run, such as the migrate Job's retry, starts the
+migration over. It leaves the mark when the file is one statement, which
+Postgres runs outside a transaction block, so that part of it may have
+committed, or when the file ends its transaction itself, and says that too
+("stays recorded as dirty, for a person to repair"). No migration after 11
+may be either (`TestMigrationsAreOneTransaction`).
+Migration 11 is the one that can fail so: it tries for 30 seconds to lock
+its tables at a moment no request holds them, and then gives up; and the
+two views it replaces, which it cannot lock first, can deadlock it with a
+request reading one, until Postgres ends one of the two after a second.
+
 There are no down migrations, so recovery is by hand:
 
 1. Find and fix the cause of the failure.
 2. Repair whatever the failed migration left half-done. The runner sends
    each migration file to Postgres as one batch of statements, which
-   Postgres runs as a single transaction, so a migration that failed on one
-   of its statements normally left none of its changes behind. If the
-   command was stopped instead, by its time limit, a signal or the platform,
-   the migration may have committed just before the stop. Check which of its
-   changes exist. The database must end either exactly as the previous
+   Postgres runs as a single transaction when the file holds two
+   statements or more, so a migration that failed on one of its statements
+   normally left none of its changes behind. A file of one statement runs
+   outside a transaction block: a `DO` block in it may have committed part
+   of its work, and a `CREATE INDEX CONCURRENTLY` may have left an invalid
+   index. If the command was stopped instead, by its time limit, a signal
+   or the platform, the migration may have committed just before the stop.
+   Check which of its changes exist. The database must end either exactly as the previous
    migration left it or exactly as the failed migration would have; undo or
    complete by hand anything in between.
 3. As the database owner, record the last migration that is fully applied,

@@ -26,27 +26,39 @@ import (
 const MaxFilterMatches = 50_000
 
 // The statements that run a filter, in order, inside a savepoint. JIT
-// compilation is off, the statement timeout bounds the filter
-// (filterStatementTimeout, passed as its argument), CURRENT_DATE and
-// now()::date mean the user's day, every unqualified function, operator
-// and type name means pg_catalog's, and the filter runs as gray_filter.
-// Each is transaction-local, and rolling back to the savepoint undoes all
-// five together.
+// compilation and sequential scans are off, the statement timeout bounds
+// the filter (filterStatementTimeout, passed as its argument),
+// CURRENT_DATE and now()::date mean the user's day, every unqualified
+// function, operator and type name means pg_catalog's, and the filter runs
+// as gray_filter. Each is transaction-local, and rolling back to the
+// savepoint undoes all six together.
 //
 // JIT is off because Postgres compiles a plan whose estimated cost is over
 // jit_above_cost before it reads the first row, and nothing interrupts the
 // compiler: the statement timeout is checked only once it returns. A user
 // with enough tasks takes any filter over that cost, and compiling takes
-// time in proportion to the expression, which the view multiplies: each
-// reference to is_overdue is 59 nodes. Review measured 10.6 to 18.5 s for
-// a filter of under 2,000 bytes naming it 160 times, against 0.13 s with
-// JIT off. Filters run over one user's tasks and lose nothing by it. It is
-// set before the role, as a setting of the server's, and first, so that
-// the two set_config statements after it are never compiled either: SET
-// is not planned, but a SELECT is, and in a transaction that compiles
-// everything one took over 2 s on a busy machine.
+// time in proportion to the plan: is_overdue's expression alone is 60
+// nodes. Review measured 10.6 to 18.5 s for a filter of under 2,000 bytes
+// naming it 160 times, before the fence in api.tasks computed each column
+// once a row, against 0.13 s with JIT off. Filters run over one user's
+// tasks and lose nothing by it. It is set before the role, as a setting of
+// the server's, and first, so that the two set_config statements after it
+// are never compiled either: SET is not planned, but a SELECT is, and in a
+// transaction that compiles everything one took over 2 s on a busy
+// machine.
+//
+// Sequential scans are off, second, so that the filter reaches gray.tasks
+// through the index the policies' membership array can be the condition
+// of, and reads no other user's row in a plan Postgres would otherwise
+// choose (membership design, D6). Every request transaction already turns
+// them off (internal/db's firstStatement); the filter does it again so
+// that its settings are whole in themselves, as it does JIT's, and because
+// the plan tests run setUpFilter in transactions that statement did not
+// start. The fence in api.tasks, not this setting, is what keeps the
+// filter's expressions off other users' rows.
 const (
 	filterJITSQL        = `SET LOCAL jit = off`
+	filterSeqScanSQL    = `SET LOCAL enable_seqscan = off`
 	filterTimeoutSQL    = `SELECT set_config('statement_timeout', $1, true)`
 	filterTimezoneSQL   = `SELECT set_config('TimeZone', $1, true)`
 	filterSearchPathSQL = `SET LOCAL search_path = pg_catalog, pg_temp`
@@ -166,14 +178,14 @@ const (
 // and returns the ids of the tasks in api.tasks it matches (design section
 // 9.3). timezone is the user's, an IANA name read from the database.
 //
-// It opens a savepoint; in it turns JIT off and sets a 2-second statement
-// timeout, the time zone, a search path of pg_catalog and pg_temp, and the
-// role gray_filter (setUpFilter); runs the filter; and always rolls back to
-// the savepoint, whether the filter succeeded or failed. That undoes the
-// five settings together and leaves tx usable after a failed filter. If
-// the rollback itself fails, the error says so and tx must not be used
-// again: the caller's callback must return the error, so that db.WithUser
-// rolls the transaction back.
+// It opens a savepoint; in it turns JIT and sequential scans off and sets a
+// 2-second statement timeout, the time zone, a search path of pg_catalog
+// and pg_temp, and the role gray_filter (setUpFilter); runs the filter; and
+// always rolls back to the savepoint, whether the filter succeeded or
+// failed. That undoes the six settings together and leaves tx usable after
+// a failed filter. If the rollback itself fails, the error says so and tx
+// must not be used again: the caller's callback must return the error, so
+// that db.WithUser rolls the transaction back.
 //
 // The statements run on a context of their own, detached from ctx with a
 // 3-second deadline, so that a request that ends while its filter runs
@@ -194,8 +206,8 @@ func TaskIDsMatching(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone 
 // filter's statement timeout and the server's deadline on its statements,
 // in place of 2 and 3 seconds. The server never uses it: it is for tests,
 // here and in internal/ops, of what is not the filter's timeout (the cap
-// on matches, who sees which tasks), which a busy machine's 2 seconds could
-// otherwise answer first.
+// on matches, who sees which tasks, the plans), which a busy machine's 2
+// seconds could otherwise answer first.
 func TaskIDsMatchingWithin(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string,
 	timeout time.Duration) ([]uuid.UUID, error) {
 	return taskIDsMatching(ctx, tx, expr, timezone, timeout, timeout)
@@ -271,6 +283,9 @@ func setUpFilter(ctx context.Context, sp pgx.Tx, timezone string, statementTimeo
 	}
 	if _, err := sp.Exec(ctx, filterJITSQL); err != nil {
 		return wrap("turn off JIT for the filter", err)
+	}
+	if _, err := sp.Exec(ctx, filterSeqScanSQL); err != nil {
+		return wrap("turn off sequential scans for the filter", err)
 	}
 	if _, err := sp.Exec(ctx, filterTimeoutSQL, strconv.FormatInt(statementTimeout.Milliseconds(), 10)+"ms"); err != nil {
 		return wrap("set the filter's timeout", err)

@@ -289,7 +289,7 @@ func TestOnlyThreeDefinerFunctions(t *testing.T) {
 	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[definer])
 	require.NoError(t, err)
 
-	want := []string{"gray.create_project", "gray.ensure_user", "gray.is_project_member"}
+	want := []string{"gray.create_project", "gray.ensure_user", "gray.member_project_ids"}
 	names := make([]string, len(got))
 	for i, fn := range got {
 		names[i] = fn.Name

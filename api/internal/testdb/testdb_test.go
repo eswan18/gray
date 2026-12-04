@@ -47,6 +47,24 @@ func TestDatabasesHaveABoundedCollation(t *testing.T) {
 	assert.Equal(t, "en_US.utf8", collate)
 }
 
+// Unanalyzed leaves a database whose tables have no statistics however many
+// rows they get, and Analyze gives them statistics.
+func TestStatisticsStates(t *testing.T) {
+	db := testdb.Fresh(t)
+	db.Unanalyzed(t)
+	ctx := context.Background()
+	user := db.NewUser(t, "UTC")
+	_, err := db.Owner.Exec(ctx, `INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+		SELECT $1, 't' || g, 'stay', $2 FROM generate_series(1, 100) g`, db.PersonalProject(t, user), user)
+	require.NoError(t, err)
+	db.RequireNoStatistics(t)
+	db.Analyze(t)
+	var n int
+	require.NoError(t, db.Owner.QueryRow(ctx,
+		`SELECT count(*) FROM pg_stats WHERE schemaname = 'gray' AND tablename = 'tasks'`).Scan(&n))
+	assert.Positive(t, n)
+}
+
 // A transaction body that panics (or calls t.FailNow) must still return its
 // connection to the pool, or closing the pool at cleanup waits forever.
 func TestAsUserReleasesConnectionWhenFnPanics(t *testing.T) {

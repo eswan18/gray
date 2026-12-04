@@ -18,11 +18,11 @@ import (
 
 // txState is what running a filter changes inside the savepoint and must
 // put back: the role, the search path, the time zone, the statement
-// timeout, JIT, and, though nothing in the sequence sets it, the current
-// user.
+// timeout, JIT, sequential scans, and, though nothing in the sequence sets
+// it, the current user.
 type txState struct {
-	Role, SearchPath, TimeZone, Timeout, JIT string
-	UserID                                   uuid.UUID
+	Role, SearchPath, TimeZone, Timeout, JIT, SeqScan string
+	UserID                                            uuid.UUID
 }
 
 func readState(t *testing.T, ctx context.Context, tx pgx.Tx) txState {
@@ -30,8 +30,9 @@ func readState(t *testing.T, ctx context.Context, tx pgx.Tx) txState {
 	var s txState
 	require.NoError(t, tx.QueryRow(ctx, `
 		SELECT current_user, current_setting('search_path'), current_setting('TimeZone'),
-		       current_setting('statement_timeout'), current_setting('jit'), gray.current_user_id()`).
-		Scan(&s.Role, &s.SearchPath, &s.TimeZone, &s.Timeout, &s.JIT, &s.UserID))
+		       current_setting('statement_timeout'), current_setting('jit'), current_setting('enable_seqscan'),
+		       gray.current_user_id()`).
+		Scan(&s.Role, &s.SearchPath, &s.TimeZone, &s.Timeout, &s.JIT, &s.SeqScan, &s.UserID))
 	return s
 }
 
@@ -68,9 +69,9 @@ func filterDB(t *testing.T) (*testdb.DB, *db.Pool, uuid.UUID, uuid.UUID, uuid.UU
 
 // After every outcome of running a filter, success or each kind of
 // failure, the next statement in the same transaction runs as gray_app,
-// with the search path, time zone, statement timeout and JIT setting the
-// transaction had before, and as the same current user; and the
-// transaction still commits.
+// with the search path, time zone, statement timeout, JIT setting and
+// sequential-scan setting the transaction had before, and as the same
+// current user; and the transaction still commits.
 func TestTaskIDsMatchingLeavesTheTransactionAsItWas(t *testing.T) {
 	t.Parallel()
 	tdb, pool, a, _, aTask := filterDB(t)
@@ -98,12 +99,13 @@ func TestTaskIDsMatchingLeavesTheTransactionAsItWas(t *testing.T) {
 			`SELECT set_config('TimeZone', 'Europe/Paris', true)`,
 			`SET LOCAL search_path = public`,
 			`SET LOCAL jit = on`,
+			`SET LOCAL enable_seqscan = on`,
 		} {
 			_, err := tx.Exec(ctx, s)
 			require.NoError(t, err)
 		}
 		before := readState(t, ctx, tx)
-		require.Equal(t, txState{"gray_app", "public", "Europe/Paris", "7s", "on", a}, before)
+		require.Equal(t, txState{"gray_app", "public", "Europe/Paris", "7s", "on", "on", a}, before)
 
 		for _, tc := range cases {
 			ids, err := store.TaskIDsMatching(ctx, tx, mustParse(t, tc.where), "UTC")

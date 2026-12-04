@@ -568,8 +568,8 @@ func TestCheckDefinerWithoutSearchPath(t *testing.T) {
 	} {
 		t.Run(alter, func(t *testing.T) {
 			db := testdb.Fresh(t)
-			ownerExec(t, db, `ALTER FUNCTION gray.is_project_member(uuid) `+alter)
-			requireOneProblem(t, check(db), "definer:", "gray.is_project_member(uuid)", "search_path")
+			ownerExec(t, db, `ALTER FUNCTION gray.member_project_ids() `+alter)
+			requireOneProblem(t, check(db), "definer:", "gray.member_project_ids()", "search_path")
 		})
 	}
 }
@@ -577,7 +577,7 @@ func TestCheckDefinerWithoutSearchPath(t *testing.T) {
 // The rule is about the schemas the path lists, not how it was spelled.
 func TestCheckDefinerSearchPathSpelling(t *testing.T) {
 	db := testdb.Fresh(t)
-	ownerExec(t, db, `ALTER FUNCTION gray.is_project_member(uuid) SET search_path TO "gray","pg_temp"`)
+	ownerExec(t, db, `ALTER FUNCTION gray.member_project_ids() SET search_path TO "gray","pg_temp"`)
 	require.NoError(t, check(db))
 }
 

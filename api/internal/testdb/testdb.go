@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +67,16 @@ const builtinLocale = `TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE
 // GRAY_REQUIRE_DOCKER is 1.
 func Fresh(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, true, builtinLocale)
+	return newDB(t, migrate.Up, builtinLocale)
+}
+
+// AtVersion is Fresh with a database migrated only as far as version, for
+// tests of a later migration against a database it has yet to run on.
+func AtVersion(t testing.TB, version uint) *DB {
+	t.Helper()
+	return newDB(t, func(ctx context.Context, databaseURL string) error {
+		return migrate.UpTo(ctx, databaseURL, version)
+	}, builtinLocale)
 }
 
 // FreshLibc is Fresh with a database whose default collation is the libc
@@ -75,7 +85,7 @@ func Fresh(t testing.TB) *DB {
 // refuses every libc locale but C, POSIX and C.UTF-8.
 func FreshLibc(t testing.TB, locale string) *DB {
 	t.Helper()
-	return newDB(t, true, `TEMPLATE template0 LOCALE_PROVIDER libc LOCALE `+quoteLiteral(locale))
+	return newDB(t, migrate.Up, `TEMPLATE template0 LOCALE_PROVIDER libc LOCALE `+quoteLiteral(locale))
 }
 
 // Unmigrated returns a new, empty database owned by gray_owner. App and
@@ -83,7 +93,7 @@ func FreshLibc(t testing.TB, locale string) *DB {
 // if GRAY_REQUIRE_DOCKER is 1.
 func Unmigrated(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, false, builtinLocale)
+	return newDB(t, nil, builtinLocale)
 }
 
 // quoteLiteral is s as an SQL string literal.
@@ -211,8 +221,8 @@ func dockerHealth(ctx context.Context) (err error) {
 }
 
 // newDB creates a database with locale, the CREATE DATABASE options that
-// set its encoding's locale, and migrates it if migrated is true.
-func newDB(t testing.TB, migrated bool, locale string) *DB {
+// set its encoding's locale, and migrates it with apply unless apply is nil.
+func newDB(t testing.TB, apply func(ctx context.Context, databaseURL string) error, locale string) *DB {
 	t.Helper()
 	c := getCluster(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -230,9 +240,9 @@ func newDB(t testing.TB, migrated bool, locale string) *DB {
 	}
 
 	db := &DB{OwnerURL: c.url(ownerRole, c.ownerPassword, name)}
-	if migrated {
+	if apply != nil {
 		roleMu.Lock()
-		err := migrate.Up(ctx, db.OwnerURL)
+		err := apply(ctx, db.OwnerURL)
 		roleMu.Unlock()
 		if err != nil {
 			t.Fatalf("testdb: migrate database %s: %v", name, err)
@@ -240,7 +250,7 @@ func newDB(t testing.TB, migrated bool, locale string) *DB {
 	}
 
 	db.Owner = connect(t, ctx, db.OwnerURL, ownerRole)
-	if !migrated {
+	if apply == nil {
 		return db
 	}
 
@@ -360,6 +370,75 @@ func (db *DB) inAppTx(t testing.TB, setting *string, fn func(tx pgx.Tx) error) e
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// grayTables are the tables in schema gray, for the statistics helpers.
+var grayTables = []string{"gray.users", "gray.projects", "gray.project_members", "gray.tasks",
+	"gray.task_events", "gray.labels", "gray.task_labels", "gray.comments", "gray.filters"}
+
+// Unanalyzed turns autovacuum off on every table in gray, as the owner, so
+// that the database stays as one Postgres has never analyzed however many
+// rows it gets, and fails the test if any table has statistics already.
+// Call it before seeding. It changes this database's tables, not a role.
+func (db *DB) Unanalyzed(t testing.TB) {
+	t.Helper()
+	ctx := context.Background()
+	for _, table := range grayTables {
+		if _, err := db.Owner.Exec(ctx, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`); err != nil {
+			t.Fatalf("testdb: turn autovacuum off on %s: %v", table, err)
+		}
+	}
+	db.RequireNoStatistics(t)
+}
+
+// RequireNoStatistics fails the test if Postgres holds statistics on any
+// column of a table in gray.
+func (db *DB) RequireNoStatistics(t testing.TB) {
+	t.Helper()
+	var n int
+	if err := db.Owner.QueryRow(context.Background(),
+		`SELECT count(*) FROM pg_stats WHERE schemaname = 'gray'`).Scan(&n); err != nil {
+		t.Fatalf("testdb: read pg_stats: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("testdb: %d columns in gray have statistics; the database is not unanalyzed", n)
+	}
+}
+
+// Analyze gathers statistics on every table in gray, as the owner. A table
+// under 30,000 rows (300 times the default statistics target) is read
+// whole, so its statistics are the same on every run.
+func (db *DB) Analyze(t testing.TB) {
+	t.Helper()
+	if _, err := db.Owner.Exec(context.Background(), `ANALYZE `+strings.Join(grayTables, ", ")); err != nil {
+		t.Fatalf("testdb: analyze: %v", err)
+	}
+}
+
+// LimitCPU limits the container this database lives in to cpus CPUs with
+// docker update, for a measurement made by hand. The container is every
+// database's in this test binary, so a test that calls it runs alone
+// (-run). It finds the container by the host port in OwnerURL.
+func (db *DB) LimitCPU(t testing.TB, cpus string) {
+	t.Helper()
+	u, err := url.Parse(db.OwnerURL)
+	if err != nil {
+		t.Fatalf("testdb: parse the owner's URL: %v", err)
+	}
+	out, err := exec.Command("docker", "ps", "--format", "{{.ID}} {{.Ports}}").Output()
+	if err != nil {
+		t.Fatalf("testdb: docker ps: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		id, ports, _ := strings.Cut(line, " ")
+		if strings.Contains(ports, ":"+u.Port()+"->5432/tcp") {
+			if out, err := exec.Command("docker", "update", "--cpus", cpus, id).CombinedOutput(); err != nil {
+				t.Fatalf("testdb: docker update --cpus %s %s: %v: %s", cpus, id, err, out)
+			}
+			return
+		}
+	}
+	t.Fatalf("testdb: no container publishes port %s", u.Port())
 }
 
 func rollback(t testing.TB, ctx context.Context, tx pgx.Tx) {

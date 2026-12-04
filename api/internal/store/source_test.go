@@ -608,13 +608,13 @@ func declaredIn(fn *ast.FuncDecl, name string) bool {
 }
 
 // TestFilterSequence pins the statements that run a filter: setUpFilter
-// runs exactly the five settings, in order, each a constant with the
+// runs exactly the six settings, in order, each a constant with the
 // expected text, and TaskIDsMatching, through taskIDsMatching with the
 // filter's 2-second statement timeout and the server's 3-second deadline,
 // opens the savepoint, sets up the filter in it, and runs the filter in
 // it, in that order. JIT goes off first, so that no statement after it is
-// compiled, and inside the savepoint, so that rolling back the savepoint
-// restores it with the rest.
+// compiled, and sequential scans second, both inside the savepoint, so
+// that rolling back the savepoint restores them with the rest.
 func TestFilterSequence(t *testing.T) {
 	assert.Equal(t, `SELECT set_config('statement_timeout', $1, true)`, filterTimeoutSQL)
 	assert.Equal(t, 2*time.Second, filterStatementTimeout)
@@ -622,6 +622,7 @@ func TestFilterSequence(t *testing.T) {
 	assert.Equal(t, `SELECT set_config('TimeZone', $1, true)`, filterTimezoneSQL)
 	assert.Equal(t, `SET LOCAL search_path = pg_catalog, pg_temp`, filterSearchPathSQL)
 	assert.Equal(t, `SET LOCAL jit = off`, filterJITSQL)
+	assert.Equal(t, `SET LOCAL enable_seqscan = off`, filterSeqScanSQL)
 	assert.Equal(t, `SET LOCAL ROLE gray_filter`, filterRoleSQL)
 
 	fset := token.NewFileSet()
@@ -676,7 +677,8 @@ func TestFilterSequence(t *testing.T) {
 			execs = append(execs, c.args[1])
 		}
 	}
-	assert.Equal(t, []string{"filterJITSQL", "filterTimeoutSQL", "filterTimezoneSQL", "filterSearchPathSQL", "filterRoleSQL"}, execs)
+	assert.Equal(t, []string{"filterJITSQL", "filterSeqScanSQL", "filterTimeoutSQL", "filterTimezoneSQL",
+		"filterSearchPathSQL", "filterRoleSQL"}, execs)
 
 	exported := funcs["TaskIDsMatching"]
 	require.NotNil(t, exported)

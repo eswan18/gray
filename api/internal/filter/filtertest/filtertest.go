@@ -231,6 +231,36 @@ var Accepted = []string{
 	`created_at IN (CURRENT_TIMESTAMP, '2026-01-01')`,
 	`due_date IN (CURRENT_DATE, CURRENT_DATE - 1, DATE '2026-01-01', '2026-01-02')`,
 	`is_ready IN (true, false) AND id IN ('00000000-0000-0000-0000-000000000001')`,
+	// Shapes near maxPlanNodes before migration 0011 put a fence in
+	// api.tasks, when the model charged a computed column's whole
+	// expression to every reference and to every copy an IN it cannot
+	// prove is one = ANY makes, once per item. Behind the fence Postgres
+	// computes the column once a row, and the model charges its weight once
+	// a filter and every reference and copy plainColumnWeight
+	// (internal/filter, columnWeights). Each is given with its count before
+	// and now. The first was refused before; the rest were accepted, and
+	// the fence's first model, which charged every reference a column's
+	// first-reference weight, refused them (membership design, problem
+	// 16). Those whose items are integers against a boolean fail when run
+	// (42883, boolean = integer); the others run, and their plans are a
+	// few hundred nodes.
+	//
+	// 45,013, now 3,117.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 149) + `is_overdue) IN (1, 2, 3, 4, 5)`,
+	// The NULL hides the left side's type from the model, so the IN counts
+	// once per item; Postgres builds one = ANY. 39,486, now 2,854.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 16) + `NULL) IN (` + strings.Repeat(`'t', `, 40) + `'t')`,
+	// 39,577, now 2,833.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 13) + `is_overdue) IN (` + strings.Repeat(`1, `, 46) + `1)`,
+	// 39,613, now 2,757.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 131) + `is_overdue) IN (1, 2, 3, 4, 5)`,
+	// Under a BETWEEN, which copies its left side twice: 39,791, now 2,935.
+	`(GREATEST(` + strings.Repeat(`is_overdue, `, 11) + `NULL) IN (` + strings.Repeat(`'t', `, 29) + `'t')) BETWEEN false AND true`,
+	// One such IN inside another: 39,471, now 3,175.
+	`GREATEST(GREATEST(` + strings.Repeat(`is_overdue, `, 5) + `NULL) IN (` + strings.Repeat(`'t', `, 9) + `'t'), NULL) IN (` +
+		strings.Repeat(`'t', `, 12) + `'t')`,
+	// is_ready beside is_overdue: 36,459, now 4,110.
+	`GREATEST(` + strings.Repeat(`is_overdue, `, 48) + strings.Repeat(`is_ready, `, 93) + `NULL) IN (` + strings.Repeat(`'t', `, 6) + `'t')`,
 }
 
 // Rejection is a filter Parse must refuse, with the kind of error and a
@@ -256,6 +286,8 @@ var Rejected = []Rejection{
 	{`current_setting('app.current_user_id') = 'x'`, notAllowed, `function "current_setting" is not allowed`},
 	{`pg_sleep(10) IS NULL`, notAllowed, `function "pg_sleep" is not allowed in a filter`},
 	{`pg_catalog.pg_sleep(1) IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter ("pg_sleep")`},
+	{`gray.member_project_ids() IS NULL`, notAllowed, `function names cannot be schema-qualified in a filter ("member_project_ids")`},
+	{`member_project_ids() IS NULL`, notAllowed, `function "member_project_ids" is not allowed in a filter`},
 	{`repeat('x', 1000000000) = ''`, notAllowed, `function "repeat" is not allowed`},
 	{`lpad('x', 1000000000) = ''`, notAllowed, `function "lpad" is not allowed`},
 	{`rpad('x', 1000000000) = ''`, notAllowed, `function "rpad" is not allowed`},
@@ -706,10 +738,6 @@ var Rejected = []Rejection{
 	{`regexp_count(title, 'a') > 0`, notAllowed, regex},
 	{`textregexeq(title, 'a')`, notAllowed, regex},
 	{`similar_to_escape('a') = ''`, notAllowed, regex},
-	// The plan, with each computed column at its weight in the
-	// view, and the labels' subqueries, counted as Postgres copies them.
-	{`GREATEST(` + strings.Repeat(`is_overdue, `, 149) + `is_overdue) IN (1, 2, 3, 4, 5)`, filter.KindTooLarge,
-		`the filter is too complex for the database to plan`},
 	{strings.Repeat(`labels[1] BETWEEN 'a' AND 'b' OR `, 4) + `labels[1] BETWEEN 'a' AND 'b'`, filter.KindTooLarge,
 		`a filter may refer to labels at most 8 times, counting each copy`},
 }
@@ -785,9 +813,10 @@ func NestedScalarIn(levels, items int) string {
 }
 
 // JITAttack is the third review's filter: two references to labels and
-// GREATEST of refs references to is_overdue, a 59-node expression in the
-// view, under BETWEEN, which copies it. With 160, it took 10.6 to 18.5 s to
-// compile with JIT, before the server turned JIT off for filters.
+// GREATEST of refs references to is_overdue, a 60-node expression in the
+// view, computed once a row behind the fence since migration 0011, under
+// BETWEEN, which copies it. With 160, it took 10.6 to 18.5 s to compile
+// with JIT, before the server turned JIT off for filters.
 func JITAttack(refs int) string {
 	return `'a'=ANY(labels) OR 'b'=ANY(labels) OR GREATEST(` +
 		strings.TrimSuffix(strings.Repeat("is_overdue, ", refs), ", ") + `) BETWEEN false AND true`

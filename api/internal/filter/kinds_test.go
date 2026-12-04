@@ -278,8 +278,10 @@ func TestExpandedSize(t *testing.T) {
 	assert.Equal(t, maxExpandedNodes+1, size(t, review(`priority = 1`, 12, 4)))
 }
 
-// The same walk, weighted, counts the plan and the labels: each column at
-// its weight, times the copies Postgres may make of it.
+// The same walk, weighted, counts the plan and the labels: the plan each
+// node at its planWeight and each column the filter names, once, at the
+// rest of its weight; the labels each reference, times the copies Postgres
+// may make of it.
 func TestWeightedSize(t *testing.T) {
 	weighed := func(t *testing.T, expr string, weight func(*pgparse.Node) int, limit int) int {
 		t.Helper()
@@ -287,21 +289,62 @@ func TestWeightedSize(t *testing.T) {
 		require.NoError(t, err)
 		return n
 	}
-	plan := func(expr string) int { return weighed(t, expr, planWeight, maxPlanNodes) }
-	// A_Expr, its name, ColumnRef at 59 and its name, A_Const.
-	assert.Equal(t, 63, plan(`is_overdue = true`))
-	assert.Equal(t, 5, plan(`priority = 1`))
-	// BETWEEN's left side twice: 2 × (59 + 1) + the A_Expr, its name, its
+	// plan is the model's count less planAroundAFilter, which every filter
+	// adds.
+	plan := func(expr string) int {
+		t.Helper()
+		n, err := planSize(parsed(t, expr), maxPlanNodes)
+		require.NoError(t, err)
+		if n > maxPlanNodes {
+			return n
+		}
+		return n - planAroundAFilter
+	}
+	// is_overdue's expression, once: 75 less the 3 its reference counts.
+	const overdue = 75 - plainColumnWeight
+	// A_Expr, its name, ColumnRef at 3 and its name, A_Const; and is_overdue's
+	// expression.
+	assert.Equal(t, 7+overdue, plan(`is_overdue = true`))
+	// A plain column is its reference alone.
+	assert.Equal(t, 7, plan(`priority = 1`))
+	// A column named three times is computed once.
+	assert.Equal(t, 1+3*4+overdue, plan(`is_overdue AND is_overdue AND is_overdue`))
+	assert.Equal(t, 1+2*4+overdue+37-plainColumnWeight, plan(`is_overdue AND is_ready`))
+	// A date keyword counts 2, for the cast Postgres may put on it.
+	assert.Equal(t, 1+1+2+3+1, plan(`CURRENT_DATE < created_at`))
+	// BETWEEN's left side twice: 2 × (3 + 1) + the A_Expr, its name, its
 	// list and two bounds.
-	assert.Equal(t, 125, plan(`is_overdue BETWEEN false AND true`))
-	// GREATEST of k: 1 + k × 60, twice.
-	assert.Equal(t, 2*(1+160*60)+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 159)+`is_overdue) BETWEEN false AND true`))
-	// Counted once per item of an IN that may not be one = ANY, and
-	// stopped just past the budget; once for one that is.
-	assert.Equal(t, maxPlanNodes+1, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (1, 2, 3, 4, 5)`))
-	assert.Equal(t, 9001+3+5, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (true, false, true, false, true)`))
-	// A simple CASE's test is planned once.
-	assert.Equal(t, 63+4, plan(`CASE is_overdue WHEN true THEN 1 WHEN false THEN 2 END`))
+	assert.Equal(t, 13+overdue, plan(`is_overdue BETWEEN false AND true`))
+	// GREATEST of k: 1 + k × 4, twice.
+	assert.Equal(t, 2*(1+160*4)+5+overdue, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 159)+`is_overdue) BETWEEN false AND true`))
+	// is_overdue named 164 times under a BETWEEN, the densest filter the
+	// 2,000-byte input allows: a model that charged every reference the
+	// column's whole expression counted it 19,687 before the fence, and
+	// 20,015 with the weights first measured behind it.
+	assert.Equal(t, 2*(1+164*4)+5+overdue, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 163)+`is_overdue) BETWEEN false AND true`))
+	// Counted once per item of an IN that may not be one = ANY; once for
+	// one that is.
+	assert.Equal(t, 5*(1+150*4)+3+5+overdue, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (1, 2, 3, 4, 5)`))
+	assert.Equal(t, 1+150*4+3+5+overdue, plan(`GREATEST(`+strings.Repeat(`is_overdue, `, 149)+`is_overdue) IN (true, false, true, false, true)`))
+	// A simple CASE's test is planned once, and the CASE counts what
+	// Postgres adds to it: 3 for each WHEN and 1 for the missing ELSE; a
+	// searched CASE, only the 1.
+	assert.Equal(t, 1+2*3+1+4+2*3+overdue, plan(`CASE is_overdue WHEN true THEN 1 WHEN false THEN 2 END`))
+	assert.Equal(t, 1+2*3+4+2*3+1+overdue, plan(`CASE is_overdue WHEN true THEN 1 WHEN false THEN 2 ELSE 3 END`))
+	// = and its name, the CASE and its NULL default, the WHEN, priority = 1
+	// (7), and two constants.
+	assert.Equal(t, 2+2+1+7+2, plan(`CASE WHEN priority = 1 THEN 1 END = 1`))
+	// Every filter counts planAroundAFilter.
+	n, err := planSize(parsed(t, `true`), maxPlanNodes)
+	require.NoError(t, err)
+	assert.Equal(t, 1+planAroundAFilter, n)
+	// The count stops just past its limit however much a tree copies: here
+	// the review's attack, which Parse refuses on other grounds first.
+	x := `priority = 1`
+	for range 12 {
+		x = "(CASE WHEN " + x + " THEN labels END)IN(ARRAY['a'],ARRAY['a'],ARRAY['a'],ARRAY['a'])"
+	}
+	assert.Equal(t, maxPlanNodes+1, plan(x))
 
 	labels := func(expr string) int { return weighed(t, expr, labelsWeight, MaxLabelsRefs) }
 	assert.Equal(t, 0, labels(`priority = 1`))

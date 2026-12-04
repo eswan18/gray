@@ -27,16 +27,21 @@ import (
 // deleted tasks and tasks of deleted projects included; and a reference is
 // resolved among the same tasks. They are the tasks of the projects the
 // caller is a live member of: exactly the rows the tasks_select policy,
-// gray.is_project_member(project_id), lets the caller read.
+// project_id = ANY ((SELECT gray.member_project_ids())::uuid[]), lets the
+// caller read (migration 0011).
 //
 // Both are found at a cost that depends on the caller's own tasks alone,
 // never on other users': each reads gray.tasks one of the caller's
 // projects at a time, through the index on (project_id, id) (migration
-// 0009), and row-level security still applies to every row read. Reading
-// gray.tasks whole, or along its primary key, would also read other users'
-// tasks, each one a call of gray.is_project_member, only for the policy to
-// drop it; and a short id taken from neighbours in the whole table would
-// depend on, and so reveal something of, other users' task ids.
+// 0009), and row-level security still applies to every row read. A get
+// and a resolve find a task's neighbours by shortID's probes, whose row
+// comparisons only that index can serve; a list finds its page's by one
+// window over the caller's tasks (listTasksSQL), which reaches the index
+// because every transaction turns sequential scans off. Reading gray.tasks
+// whole, or along its primary key, would also read other users' tasks,
+// only for the policy to drop them; and a short id taken from neighbours
+// in the whole table would depend on, and so reveal something of, other
+// users' task ids.
 
 // myProjects is a WITH item: the projects whose tasks the caller can see,
 // those with a live membership of the caller's. The policy on
@@ -133,23 +138,77 @@ const taskListOrder = `
     CASE WHEN NOT $4::boolean THEN t.id END ASC,
     CASE WHEN $4::boolean THEN t.id END DESC`
 
+// listPage is a WITH item, page: the ids and sort keys of the tasks among
+// $1 that are in project $2, or in any project when $2 is NULL, in
+// taskListOrder, paged by $5 and $6. It names no label column of
+// gray.tasks_computed, so the view builds none for it.
+const listPage = `page AS MATERIALIZED (
+    SELECT t.id, t.display_due_date, t.priority, t.created_at, t.updated_at, t.title, t.completed_at
+    FROM gray.tasks_computed t
+    WHERE t.id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR t.project_id = $2::uuid)
+    ORDER BY ` + taskListOrder + `
+    LIMIT $5 OFFSET $6
+)`
+
 const (
 	getTaskSQL = `WITH ` + myProjects + `
 SELECT ` + taskColumns + `
 FROM gray.tasks_computed t CROSS JOIN ` + shortID + `
 WHERE t.id = $1`
 
-	// The tasks among $1 that are in project $2, or in any project when $2
-	// is NULL, in taskListOrder, paged by $5 and $6. The page is chosen
-	// first, so short ids are computed for its tasks alone.
-	listTasksSQL = `WITH ` + myProjects + `
+	// The tasks of listPage's page, in taskListOrder, each read by id from
+	// gray.tasks_computed, so that a task's labels and label ids are built
+	// for the page alone, not for every match (membership design, D7). The
+	// page and the lookups run in one statement, so they share one snapshot
+	// and one now(); the final ORDER BY repeats the page's, which ends in
+	// the id and so is total.
+	//
+	// The short ids come from one pass of a window over the caller's tasks,
+	// deleted ones and those of deleted projects included, read one of the
+	// caller's projects at a time: lag and lead in id order are each task's
+	// neighbours, the ones shortID's probes find, and the formula is
+	// shortID's. The window has no PARTITION BY, so the filter to the page's
+	// ids cannot be pushed below it. Both CTEs are MATERIALIZED and the
+	// window is filtered by an array of the page's ids, so that no estimate
+	// can put the window inside a nested loop. It costs the caller's task
+	// count once a list, where the probes cost two descents per project for
+	// each row of the page (D8).
+	//
+	// The per-project read has no bound on the id: only the setting that
+	// every transaction turns sequential scans off with (internal/db's
+	// firstStatement) keeps Postgres reading each project through
+	// (project_id, id) rather than scanning the whole table, which it did
+	// for a caller with one project beside one user with many tasks in
+	// another (W1). TestListReadsOnlyTheCallersTasks holds it in that shape,
+	// with a control that scans without the setting, and
+	// TestListMatchesTheOldList holds the rows to the list's earlier
+	// statement.
+	listTasksSQL = `WITH ` + myProjects + `,
+` + listPage + `,
+sid AS MATERIALIZED (
+    SELECT n.id, left(n.hex, greatest(4,
+               (strpos((('x' || n.hex)::bit(128) # ('x' || n.prev)::bit(128))::text, '1') - 1) / 4 + 1,
+               (strpos((('x' || n.hex)::bit(128) # ('x' || n.next)::bit(128))::text, '1') - 1) / 4 + 1
+           )) AS short_id
+    FROM (
+        SELECT w.id, replace(w.id::text, '-', '') AS hex,
+               replace(w.prev::text, '-', '') AS prev, replace(w.next::text, '-', '') AS next
+        FROM (
+            SELECT x.id, lag(x.id) OVER o AS prev, lead(x.id) OVER o AS next
+            FROM my_projects m CROSS JOIN LATERAL (
+                SELECT x.id FROM gray.tasks x WHERE x.project_id = m.project_id OFFSET 0
+            ) x
+            WINDOW o AS (ORDER BY x.id)
+        ) w
+        WHERE w.id = ANY (ARRAY(SELECT id FROM page))
+    ) n
+)
 SELECT ` + taskColumns + `
-FROM (
-    SELECT t.* FROM gray.tasks_computed t
-    WHERE t.id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR t.project_id = $2::uuid)
-    ORDER BY ` + taskListOrder + `
-    LIMIT $5 OFFSET $6
-) t CROSS JOIN ` + shortID + `
+FROM page p CROSS JOIN LATERAL (
+    SELECT c.* FROM gray.tasks_computed c WHERE c.id = p.id LIMIT 1
+) t LEFT JOIN LATERAL (
+    SELECT sid.short_id FROM sid WHERE sid.id = t.id
+) s ON true
 ORDER BY ` + taskListOrder
 
 	// Inserts nothing, and so returns no row, unless the project is live and
@@ -207,14 +266,21 @@ WHERE NOT EXISTS (
 
 	// Retires every live link of task $1, to a live label or not, and
 	// returns the names of the live labels among them, in the order
-	// gray.tasks_computed lists a task's labels.
+	// gray.tasks_computed lists a task's labels. Each label is looked up by
+	// its id, in a LATERAL sub-query that OFFSET 0 keeps from being
+	// flattened into a join, as gray.tasks_computed's are (migration 0011,
+	// step 7): as a join, Postgres may read gray.labels whole along its
+	// primary key, every user's labels, in a merge join.
 	removeTaskLabelsSQL = `WITH retired AS (
     UPDATE gray.task_labels AS tl SET deleted_at = now()
     WHERE tl.task_id = $1 AND tl.deleted_at IS NULL
     RETURNING tl.label_id
 )
-SELECT l.name FROM retired JOIN gray.labels l ON l.id = retired.label_id
-WHERE l.deleted_at IS NULL
+SELECT l.name FROM retired CROSS JOIN LATERAL (
+    SELECT l.id, l.name FROM gray.labels l
+    WHERE l.id = retired.label_id AND l.deleted_at IS NULL
+    OFFSET 0
+) l
 ORDER BY l.name, l.id`
 
 	// What the task actions read of a live task, locked until the

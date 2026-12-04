@@ -169,7 +169,7 @@ func check(input string, tree *pgparse.Node) (Expr, error) {
 		return Expr{}, tooLarge("a filter may refer to labels at most %d times, counting each copy Postgres "+
 			"makes, such as two for the left side of a BETWEEN", MaxLabelsRefs)
 	}
-	plan, err := expandedSize(tree, planWeight, planCopiesOf, maxPlanNodes)
+	plan, err := planSize(tree, maxPlanNodes)
 	if err != nil {
 		return Expr{}, err
 	}
@@ -285,16 +285,86 @@ func labelsWeight(n *pgparse.Node) int {
 	return 0
 }
 
-// planWeight is a node's weight in the plan: a column's from
-// columnWeights, or 1.
-func planWeight(n *pgparse.Node) int {
-	if fields := n.GetColumnRef().GetFields(); len(fields) == 1 {
-		if w, ok := columnWeights[fields[0].GetString_().GetSval()]; ok {
-			return w
+// planSize is the plan model's count for tree, which maxPlanNodes bounds
+// (see columnWeights): each node at its planWeight, every operand counted
+// once for each copy the plan holds of it (planCopiesOf), each reference to
+// a column at plainColumnWeight; then, once for each column the filter
+// names, however often, the rest of that column's weight, the expression
+// the fence in api.tasks computes for it once a row; and planAroundAFilter.
+// It stops counting just past limit.
+func planSize(tree *pgparse.Node, limit int) (int, error) {
+	size, err := expandedSize(tree, planWeight, planCopiesOf, limit)
+	if err != nil {
+		return 0, err
+	}
+	size = min(size+planAroundAFilter, limit+1)
+	named := map[string]bool{}
+	err = pgparse.Walk(tree, func(n *pgparse.Node, _ int) error {
+		if fields := n.GetColumnRef().GetFields(); len(fields) == 1 {
+			named[fields[0].GetString_().GetSval()] = true
 		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("filter: plan size: %w", err)
+	}
+	for name := range named {
+		size = min(size+ColumnWeight(name)-plainColumnWeight, limit+1)
+	}
+	return size, nil
+}
+
+// planWeight is a node's own weight in the plan, before planSize adds a
+// column's expression once: plainColumnWeight for a column reference,
+// sqlValueFunctionWeight for a date keyword, a CASE itself and the nodes
+// Postgres adds to it that the parse tree does not have
+// (caseNodesPerWhen, caseNodesWithoutElse), and 1 for any other node.
+func planWeight(n *pgparse.Node) int {
+	if n.GetColumnRef() != nil {
+		return plainColumnWeight
+	}
+	if n.GetSqlvalueFunction() != nil {
+		return sqlValueFunctionWeight
+	}
+	if e := n.GetCaseExpr(); e != nil {
+		w := 1
+		if e.GetArg() != nil {
+			w += caseNodesPerWhen * len(e.GetArgs())
+		}
+		if e.GetDefresult() == nil {
+			w += caseNodesWithoutElse
+		}
+		return w
 	}
 	return 1
 }
+
+// planAroundAFilter is what any filter may add to the plan beyond its own
+// expression: a filter with a condition that names no column, such as
+// CURRENT_DATE > '2026-01-01', beside one that does, gets a gating Result
+// above the fence for it, which repeats the fence's outputs, a target entry
+// and a reference for each of at most 15 columns, besides its own node.
+// Measured, such a Result added 19 nodes beyond the conditions themselves;
+// it can add at most 31.
+const planAroundAFilter = 32
+
+// sqlValueFunctionWeight is a date keyword's weight, such as CURRENT_DATE:
+// itself, and the coercion Postgres adds where it meets another type, as
+// in COALESCE(CURRENT_DATE, CURRENT_TIMESTAMP), which plans CURRENT_DATE
+// as a cast of it to timestamptz. A constant's coercion is folded into the
+// constant, and a column's is within plainColumnWeight.
+const sqlValueFunctionWeight = 2
+
+// The nodes Postgres's plan of a CASE has that its parse tree does not
+// (transformCaseExpr in parse_expr.c). A simple CASE, CASE x WHEN v THEN
+// ..., compares x with each WHEN's value: each WHEN plans as a comparison
+// of a placeholder for x, a CaseTestExpr, with v, and the placeholder is
+// coerced to the comparison's type when x's differs, as for an int2 x and
+// a numeric v. A CASE with no ELSE has a NULL constant for its default.
+const (
+	caseNodesPerWhen     = 3
+	caseNodesWithoutElse = 1
+)
 
 // planCopiesOf is copiesOf for the plan: what the plan holds, rather than
 // what Postgres may evaluate. IN's left side is in it once where the cost
@@ -314,10 +384,14 @@ func planCopiesOf(parent, child *pgparse.Node) int {
 
 // ColumnType returns the type of column name of api.tasks as this package
 // assumes it, in Postgres's short spelling (int2, text[], timestamptz), or
-// "" for a name that is not a column. ColumnWeight returns the nodes the
-// column puts in the plan where a filter names it (columnWeights), or 0.
+// "" for a name that is not a column. ColumnWeight returns the column's
+// weight in the plan model, which bounds the nodes its first reference
+// puts in the plan (columnWeights, or plainColumnWeight), or 0;
+// PlainColumnWeight is what every later reference, and every copy, is
+// charged, and PlanAroundAFilter what any filter is. PlanNodes returns the
+// model's count for input, uncapped, whether or not Parse would accept it.
 // They are for the tests in internal/store that hold them to the migrated
-// view.
+// view and to the plans Postgres makes.
 func ColumnType(name string) string { return columnTypes[name] }
 
 // ColumnWeight: see ColumnType.
@@ -328,7 +402,25 @@ func ColumnWeight(name string) int {
 	if w, ok := columnWeights[name]; ok {
 		return w
 	}
-	return 1
+	return plainColumnWeight
+}
+
+// PlainColumnWeight and PlanAroundAFilter: see ColumnType.
+const (
+	PlainColumnWeight = plainColumnWeight
+	PlanAroundAFilter = planAroundAFilter
+)
+
+// PlanNodes: see ColumnType.
+func PlanNodes(input string) (int, error) {
+	tree, err := pgparse.ParseWhere(input)
+	if err != nil {
+		return 0, fmt.Errorf("filter: parse: %w", err)
+	}
+	if err := castArrayLiterals(tree); err != nil {
+		return 0, err
+	}
+	return planSize(tree, math.MaxInt32)
 }
 
 // copiesOf returns how many times Postgres may evaluate child, a node

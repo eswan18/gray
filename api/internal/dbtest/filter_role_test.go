@@ -102,6 +102,9 @@ func filterRoleCannotTouchTables(t *testing.T, db *testdb.DB) {
 		// A user is set, so create_project's own refusal when there is none
 		// cannot be what fails here: that one is not "permission denied".
 		`SELECT gray.create_project('x')`,
+		// The policies' membership function: gray_filter reaches it only
+		// through the policies, never by name (migration 0011).
+		`SELECT gray.member_project_ids()`,
 	} {
 		t.Run(sql, func(t *testing.T) {
 			requirePermissionDenied(t, run(sql))
@@ -113,6 +116,52 @@ func filterRoleCannotTouchTables(t *testing.T, db *testdb.DB) {
 	t.Run("INSERT INTO api.tasks", func(t *testing.T) {
 		require.Error(t, run(`INSERT INTO api.tasks (title) VALUES ('x')`))
 	})
+}
+
+// Through api.tasks, as gray_filter, a transaction with no current user, a
+// malformed one, or one whose memberships are all deleted sees nothing:
+// gray.member_project_ids() is '{}' for each, and project_id = ANY ('{}') is
+// false in every policy (migration 0011). TestDeletedMembershipGrantsNothing
+// covers the same through gray_app.
+func TestFilterRoleFailsClosed(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	a := newAccount(t, db)
+	// A user with a task in their personal project, who was a member of a's
+	// project too, and is a member of nothing now.
+	gone := db.NewUser(t, "UTC")
+	_, err := db.Owner.Exec(ctx, `
+		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+		VALUES ($1, 'a task', 'stay', $2)`, db.PersonalProject(t, gone), gone)
+	require.NoError(t, err)
+	_, err = db.Owner.Exec(ctx, `
+		INSERT INTO gray.project_members (project_id, user_id, role) VALUES ($1, $2, 'member')`, a.project, gone)
+	require.NoError(t, err)
+	_, err = db.Owner.Exec(ctx, `UPDATE gray.project_members SET deleted_at = now() WHERE user_id = $1`, gone)
+	require.NoError(t, err)
+
+	asFilterRole := func(fn func(pgx.Tx) error) func(pgx.Tx) error {
+		return func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SET LOCAL ROLE gray_filter`); err != nil {
+				return err
+			}
+			return fn(tx)
+		}
+	}
+	for name, run := range map[string]func(func(pgx.Tx) error) error{
+		"no current user":          func(fn func(pgx.Tx) error) error { return db.AsNobody(t, asFilterRole(fn)) },
+		"a malformed one":          func(fn func(pgx.Tx) error) error { return db.AsSetting(t, "not-a-uuid", asFilterRole(fn)) },
+		"only deleted memberships": func(fn func(pgx.Tx) error) error { return db.AsUser(t, gone, asFilterRole(fn)) },
+	} {
+		var ids []uuid.UUID
+		require.NoError(t, run(queryIDs(`SELECT id FROM api.tasks`, &ids)), name)
+		assert.Empty(t, ids, name)
+	}
+
+	// The control: a member sees the task.
+	var ids []uuid.UUID
+	require.NoError(t, asFilter(t, db, a.user, queryIDs(`SELECT id FROM api.tasks`, &ids)))
+	assert.Equal(t, []uuid.UUID{a.task}, ids)
 }
 
 // api.tasks belongs to gray_views, and so does gray.tasks_computed, which it

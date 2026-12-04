@@ -44,8 +44,22 @@ WHERE l.id = $1 AND l.deleted_at IS NULL AND ` + labelProjectIsLive
 	// Retires every live link to a label. A live task_labels row whose label
 	// is deleted is invisible in gray.tasks_computed but still pins its task
 	// to the label's project, so deleting a label must do this too.
+	//
+	// The links are found by their tasks: a live link is in its label's
+	// project (the check_task_label_in_project trigger), so its task is one
+	// of that project's, and task_id = ANY of those, deleted ones included,
+	// is a condition on the leading column of every index on task_labels
+	// but the primary key (migration 0011), which any scan of one of them
+	// therefore uses. Named by label_id alone, the links could be reached
+	// only through a condition on a later column, and Postgres skip scanned
+	// the live unique index, or read a whole one in a bitmap scan, reading
+	// every user's entries with the policy's array.
 	unlinkLabelSQL = `UPDATE gray.task_labels SET deleted_at = now()
-WHERE label_id = $1 AND deleted_at IS NULL`
+WHERE label_id = $1 AND deleted_at IS NULL
+  AND task_id = ANY (ARRAY(
+      SELECT t.id FROM gray.tasks t
+      WHERE t.project_id = (SELECT l.project_id FROM gray.labels l WHERE l.id = $1)
+  ))`
 )
 
 var labelList = listQuery{

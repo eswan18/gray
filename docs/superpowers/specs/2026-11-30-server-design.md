@@ -195,9 +195,20 @@ which can quote a value from the request.
 - `db.WithUser(ctx, userID, fn)` opens a transaction whose first statement
   is `SELECT set_config('app.current_user_id', $1, true), set_config('role',
   'none', true), set_config('statement_timeout', '9s', true),
-  set_config('lock_timeout', '5s', true)`, runs `fn`, then commits, or rolls
-  back on error or panic. `db.WithNobody` is the same with no user. There is
-  no way to run a query outside one of them.
+  set_config('lock_timeout', '5s', true), set_config('jit', 'off', true),
+  set_config('enable_seqscan', 'off', true)`, runs `fn`, then commits, or
+  rolls back on error or panic. `db.WithNobody` is the same with no user.
+  There is no way to run a query outside one of them.
+- That statement also turns JIT and sequential scans off for the
+  transaction (migration 0011's change, 2026-12-03). JIT gained no request
+  anything where it was measured, and the statement timeout does not
+  interrupt the compiler. With sequential scans off, a statement on
+  `gray.tasks` reaches it through `(project_id, id)`, where the policies'
+  membership array is the index condition, and reads none of another
+  user's rows: without the setting, the list's short ids and its page,
+  roll-forward's read and filters scanned every user's tasks in a database
+  with few projects. The setting only steers; a statement no index can
+  serve still scans.
 - **No database work outlives its request.** That first statement bounds
   every later statement of the transaction at 9 seconds, inside the
   request's 10-second deadline, and every lock wait at 5 seconds, each for
@@ -998,11 +1009,22 @@ model: a filter may name `description` at most 4 times, `title` 8, `labels`
 8 and `project` 32; and the tree may have at most 2,000 nodes once each
 operand Postgres copies is counted once per copy (`IN`'s left side per
 item, `BETWEEN`'s twice, a simple `CASE`'s test per `WHEN`). The plan
-itself is bounded too, at 40,000 nodes with each column counted at the
-plan nodes the view expands one reference to it into (`is_overdue` 59,
-`labels` 66, `is_ready` 24, `due_date` 17; a test measures them from the
-migrated view): about 7 ms to plan and start on the reference machine,
-work Postgres does before it reads the first row.
+itself is bounded too, at 40,000 nodes (about 7 ms to plan and start on the
+reference machine, work Postgres does before it reads the first row),
+counting each column the filter names once at its weight, what its first
+reference adds to the plan behind the fence in `api.tasks` (migration
+0011), measured in an empty database and three seeded shapes, with
+statistics and without, plus a quarter (`labels` 115, `is_overdue` 75,
+`is_ready` 37, `due_date` 20, `project` 8, `is_recurring` 4, every other
+column 3; `TestColumnsMatchTheView` measures them from the migrated view),
+and every reference and copy at 3; plus what Postgres adds that the tree
+lacks (3 nodes for each `WHEN` of a simple `CASE`, 1 for a missing `ELSE`,
+2 for a date keyword, and 32 for a gating `Result` above the fence). Behind
+the fence a column is computed once a row however often the filter names
+it, so no filter within the 2,000-node expanded budget counts more than
+8,273, and the plan budget refuses nothing while the fence stands; it
+stays as the stated bound, which would bind again if the expanded budget
+rose past about 9,900 nodes, the weights grew, or the fence went.
 
 **What the bounds rest on.** The model's sizes are the field limits of
 section 7.3, which the server enforces on every write and the database
@@ -1019,26 +1041,26 @@ The SQL that runs is **rebuilt from the validated tree**, never the user's
 text. The rebuilt SQL must parse back to the same tree, and is refused if
 it is longer than 2,000 bytes.
 
-**Known limitation: other users' rows.** Three costs that the app's
-owner alone can live with, but other users could not:
-
-- **The plan may scan every user's tasks.** The row-security policies
-  decide a task's visibility by calling `gray.is_project_member`, whose
-  selectivity the planner cannot estimate, so once the tables have
-  statistics the plan of a list's filter step (section 9.3) may read all
-  of `gray.tasks` and apply the policy to each row.
-- **A filter's cheap parts may run over other users' rows.** Postgres may
-  evaluate cheap, leakproof parts of the filter, such as comparisons, in
-  that scan before the policy. Nothing is returned that way, but the
-  filter's time then depends on other users' data, not only the caller's:
-  a cost that scales with everyone's tasks, and a timing signal.
-- **Label filters are slow.** A filter costs about 0.4 ms per task for
-  each reference to `labels`.
-
-All three are to be fixed together, before the app is shared with other
-users, by a redesign of the policies and the view that drives them from
-the caller's project memberships, so that no plan reads another user's
-tasks: a schema change, in a new migration. Meanwhile the bounds above
+**Other users' rows** *(resolved in migration 0011, 2026-12-03)*. Every
+policy once called `gray.is_project_member` for each row read, whose
+selectivity the planner could not estimate, so a plan could read every
+user's tasks, evaluate a filter's cheap, leakproof parts on them before
+the policy (a cost that scaled with everyone's tasks, and a timing
+signal), and build labels slowly, about 0.4 ms per task for each
+reference to `labels`. Now the policies compare `project_id = ANY
+((SELECT gray.member_project_ids())::uuid[])`, an array computed once a
+statement that can be an index condition; every request transaction runs
+with sequential scans off (5.2); `api.tasks` reads `gray.tasks_computed`
+behind a fence, `OFFSET 0`, so a filter's expressions run only on rows the
+policies passed, whatever the plan; and `gray.tasks_computed` looks each
+link's label up by key. A filter reads none of another user's rows in the
+measured shapes, and its time depends on the caller's data alone; the
+fence's cost is that every filter reads all of the caller's tasks,
+however selective it is: about 1 ms per 1,000 of them without
+statistics, as the membership design measured it.
+`TestRequestsReadOnlyTheCallersRows` holds it, one database per shape, in
+both statistics states, and `TestEveryStatementReadsOnlyTheCallersRows`
+holds every request's statements in small databases. The bounds above
 hold for each row the filter is evaluated on, and the statement timeout
 bounds the whole. The view's own sort of a task's labels, by name, runs
 under the database's collation, not `COLLATE "C"`; the `collation:` rule
@@ -1056,7 +1078,13 @@ rows they read, and the short ids they give, depend on the caller's tasks
 alone and never on another user's, and their cost grows with the number
 of the caller's projects. Before, matching a prefix along the primary key
 read other users' tasks too, so every task route's time grew with every
-user's tasks.
+user's tasks. Since migration 0011 a list finds its page's short ids by
+one window (`lag` and `lead` in id order) over the caller's tasks, read
+project by project by equality on `project_id`, which costs the caller's
+task count once a list rather than two descents per project for each row
+of the page; that read has no bound on the id, and reaches the index only
+because sequential scans are off (5.2). A get and a resolve keep the
+probes.
 
 ### 9.3 Execution
 
@@ -1073,8 +1101,12 @@ database connection:
 3. A second `WithUser` transaction runs the filter inside a savepoint, and
    gives the turn back as soon as the database has finished with it:
    1. `SET LOCAL jit = off`, first, so that none of the statements after
-      it is compiled either; set the statement timeout to 2 seconds *(my
-      call)*; set the transaction's `TimeZone` to the user's timezone, so
+      it is compiled either, then `SET LOCAL enable_seqscan = off`, so that
+      the filter reads `gray.tasks` through an index whatever the
+      transaction set (both repeat what the transaction's first statement
+      set, 5.2, so that the filter's settings are whole in themselves);
+      set the statement timeout to 2 seconds *(my call)*; set the
+      transaction's `TimeZone` to the user's timezone, so
       `CURRENT_DATE` and `now()::date` mean the user's day; and `SET LOCAL
       search_path = pg_catalog, pg_temp`, because the allowlist checks
       names but Postgres resolves functions, operators and types through
@@ -1091,20 +1123,23 @@ database connection:
    4. Roll back to the savepoint, which restores the role and every
       setting above at once. It runs even when the request has ended, bounded
       at 5 seconds; if it fails, the whole transaction is rolled back.
-   5. As `gray_app`, select the full tasks from `gray.tasks_computed` for
-      those ids, applying the optional `project_id`, then the sort, then
-      `limit` and `offset`.
+   5. As `gray_app`, choose the page from the ids and the sort keys alone,
+      applying the optional `project_id`, then the sort, then `limit` and
+      `offset`; then read the page's tasks from `gray.tasks_computed` by
+      id, in the same statement, so that labels are built for the page
+      alone, and find their short ids (9.2).
 
 Project scoping, sorting and paging happen last because `api.tasks`
 deliberately has no project id, and limiting before them would drop tasks.
 The request's own deadline (section 5.3) bounds all of it.
 
-**JIT is off for filters.** Postgres compiles a large plan before it reads
-the first row, and the statement timeout is checked only once the compiler
-returns: an accepted filter of under 2,000 bytes, naming `is_overdue` 160
-times, compiled for 10.6 to 18.5 seconds with JIT on, against 0.13 s with
-it off, and no bound on the plan's size that ordinary filters fit under
-kept compilation short.
+**JIT is off in every transaction (5.2), and again for filters.** Postgres
+compiles a large plan before it reads the first row, and the statement
+timeout is checked only once the compiler returns: an accepted filter of
+under 2,000 bytes, naming `is_overdue` 160 times, compiled for 10.6 to
+18.5 seconds with JIT on, against 0.13 s with it off (before the fence),
+and no bound on the plan's size that ordinary filters fit under kept
+compilation short.
 
 ### 9.4 Errors
 
@@ -1145,8 +1180,8 @@ Each is a new migration with the same standing rules as project 1 (RLS
 enabled and forced, policies, column-level grants, isolation tests, the
 safety check still passing). Items 1 to 12 are migration
 `0006_server_schema`, item 13 is `0007_completed_at_check`, items 14 and
-15 are `0008_field_limits`, item 16 is `0009_task_neighbour_index` and
-item 17 is `0010_user_username`.
+15 are `0008_field_limits`, item 16 is `0009_task_neighbour_index`, item
+17 is `0010_user_username` and item 18 is `0011_membership_array`.
 
 1. **`gray.filters`:** `user_id`, `name`, `where_clause`, `position`; unique
    live name per user; visible and writable only by its owner.
@@ -1181,13 +1216,15 @@ item 17 is `0010_user_username`.
     4.
 10. **`task_labels` unique index** (same review): the live unique index
     becomes `(project_id, task_id, label_id)`, so an insert cannot reveal
-    whether another user's task carries a label.
+    whether another user's task carries a label. (Item 18 leads it with
+    `task_id`, keeping the same columns.)
 11. **`due_time` needs `due_date`** (same review): `CHECK (due_time IS NULL
     OR due_date IS NOT NULL)` on `gray.tasks`.
 12. **Tidy** (from project 1's review): revoke `EXECUTE` on
    `gray.current_user_id` and `gray.is_project_member` from `gray_views`,
    which never calls them (functions in views and policies run as the
-   caller).
+   caller). (Item 18 drops `is_project_member`; its replacement is not
+   granted to `gray_views` either.)
 13. **`completed_at` lower bound** (found while building): `CHECK
     (completed_at >= TIMESTAMPTZ '1900-01-01 00:00:00+00')` on
     `gray.tasks`, the bound the server already applies to a task created
@@ -1219,6 +1256,21 @@ item 17 is `0010_user_username`.
 17. **`users.username`**, identity's username (section 6.1): nullable,
     1 to 100 characters (`users_username_length`), and `UPDATE` granted to
     `gray_app` on that column only.
+18. **Membership as an array** (2026-12-03; the membership design,
+    `2026-12-03-membership-performance-design.md`):
+    `gray.member_project_ids()`, a `SECURITY DEFINER` function returning
+    the current user's live memberships as a `uuid[]` (`'{}'` with none),
+    executable by `gray_app` and `gray_filter` only, replaces
+    `gray.is_project_member` in all 17 policies that tested membership,
+    which now test `X = ANY ((SELECT gray.member_project_ids())::uuid[])`,
+    and `is_project_member` is dropped; the live unique index on
+    `task_labels` becomes `(task_id, project_id, label_id)`; `api.tasks`
+    reads `gray.tasks_computed` behind an `OFFSET 0` fence, with the same
+    columns; and `gray.tasks_computed` looks a task's labels up one link at
+    a time, by key. The migration locks its seven tables first, all at
+    once or none, asking with `NOWAIT` every 50 ms for up to 30 seconds; a
+    migration that fails on a lock (55P03, 40P01) is recorded at the
+    previous version again, not dirty, so that the next run starts it over.
 
 ## 11. Configuration
 
@@ -1288,6 +1340,38 @@ Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 - **`api`:** handlers through `httptest`: the error envelope, the cross-site
   check, 404-not-403 for another user's row, limits.
 - **Start-up:** the server refuses to boot when the safety check fails.
+- **Plans** (since migration 0011): `TestRequestsReadOnlyTheCallersRows`
+  builds one database per shape (a two-project caller beside another
+  user's 14,000 tasks in one project or over 200, and beside a few) and
+  statistics state, and checks, for the list, a get, a resolve,
+  roll-forward's read and eight filters, through the store's own
+  functions, the rows each reads, that it reads no table of `gray` by a
+  sequential scan or along an index without its leading column, where a
+  filter's expressions sit (on the fence or above it, under a forced scan
+  too), that the membership function runs once a statement, and, in the
+  shapes that tempt a scan, a control that scans without the setting.
+  `TestListReadsOnlyTheCallersTasks` does the same for the list's window
+  beside a one-project caller; `TestListMatchesTheOldList` holds the list
+  to its earlier statement, and `TestListBuildsLabelsForThePageOnly` its
+  label sub-plans to the page; `TestPoliciesTestMembershipByArray`,
+  `TestMemberProjectIDs`, `TestFilterRoleFailsClosed` and
+  `TestAPITasksIsFenced` hold the schema. Measurements made by hand carry
+  the `measure` build tag.
+- **Every statement:** `TestEveryStatementReadsOnlyTheCallersRows` records
+  every statement of 27 kinds of request, the writes included, in 40 small
+  databases in each statistics state, replays them with `EXPLAIN
+  (ANALYZE)`, and requires every scan of a table of `gray` to be an index
+  scan bounded by an equality on its index's leading column.
+  `TestColumnsMatchTheView` measures the plan model's weights in an empty
+  database and three seeded shapes in both statistics states, and checks a
+  second reference, copies, and that the model bounds the plan of every
+  filter it plans.
+- **Migrations:** `TestMigrationsAreOneTransaction` holds every file to one
+  transaction, and `TestUpUndoesOnlyALockFailure` the runner to undoing
+  the dirty mark of a lock failure alone; migration 0011 is run against
+  live requests (`TestMembershipMigrationWaitsOutARequest`,
+  `TestMembershipMigrationAndARequestBothComplete`,
+  `TestMembershipMigrationGivesUpAndIsRetried`).
 - **Generated types:** `cmd/gentypes` is tested against hand-written
   TypeScript for representative types, and CI fails when the committed
   file is stale (`make types-check`). CI also runs the suite under the
@@ -1506,3 +1590,15 @@ why, so that the deviations can be reviewed in one place.
   minute, so a connection goes after 4 to 5 minutes unused. Its ping on
   acquiring a connection idle for over a second is unchanged, so a
   connection Neon closed while it was suspended is replaced, not used.
+- **2026-12-03, membership and list performance (5.2, 9.2, 9.3, 10, 13).**
+  Migration 0011 (section 10, item 18); JIT and sequential scans off in
+  every transaction, and again in the filter's savepoint; a list chooses
+  its page from ids and sort keys before it builds labels, and finds its
+  short ids by one window; the plan model charges a column's weight once
+  a filter, measured behind the fence; a migration that fails on a lock is
+  recorded at the previous version again. Why: every policy called a
+  function once a row, so plans followed the whole database and read other
+  users' rows, filters had a timing side channel, and a list built every
+  match's labels; and a migration that failed on a lock was left dirty,
+  which no retry could get past (the membership design,
+  `2026-12-03-membership-performance-design.md`).

@@ -108,7 +108,7 @@ var uniqueFields = map[string]fieldError{
 	// A live link of a task to a label, twice. The operations that link
 	// labels lock the task first, so only a writer that does not could
 	// reach it.
-	"task_labels_project_id_task_id_label_id_live_key": {"label_ids", "a label was put on the task twice at once; try again"},
+	"task_labels_task_id_project_id_label_id_live_key": {"label_ids", "a label was put on the task twice at once; try again"},
 }
 
 // checkFields maps every CHECK constraint on a table the server writes, and

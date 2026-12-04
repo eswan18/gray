@@ -106,12 +106,14 @@ func TestOpenCancelsStatementsWhenTheContextEnds(t *testing.T) {
 
 // TestFirstStatement pins the statement that starts every transaction, and
 // that begin sends it first, before fn runs: it sets the current user,
-// resets the role, and bounds every statement and every lock wait, each for
-// the transaction only (set_config's third argument true; never a session
-// setting, which would outlive the transaction on a pooled connection).
+// resets the role, bounds every statement and every lock wait, and turns
+// JIT and sequential scans off, each for the transaction only
+// (set_config's third argument true; never a session setting, which would
+// outlive the transaction on a pooled connection).
 func TestFirstStatement(t *testing.T) {
 	assert.Equal(t, "SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', true), "+
-		"set_config('statement_timeout', '9s', true), set_config('lock_timeout', '5s', true)", firstStatement)
+		"set_config('statement_timeout', '9s', true), set_config('lock_timeout', '5s', true), "+
+		"set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)", firstStatement)
 
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "db.go", nil, 0)

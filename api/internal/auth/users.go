@@ -226,6 +226,10 @@ func (l *lookups) turn(ctx context.Context, wait time.Duration) (release func(),
 const setUsernameSQL = `UPDATE gray.users SET username = $1::text
 WHERE id = gray.current_user_id() AND deleted_at IS NULL AND username IS DISTINCT FROM $1::text`
 
+// ensureUserSQL finds or creates the Gray user for an identity subject, with
+// a display name and a time zone for a new one, and returns its id.
+const ensureUserSQL = `SELECT gray.ensure_user($1::text, $2::text, $3::text)`
+
 // ensureUser finds or creates the Gray user for sub with gray.ensure_user,
 // and then, in a transaction of that user's, stores the username claim as
 // the user's username (usableUsername), or NULL when it is not one the
@@ -240,8 +244,7 @@ func (a *Auth) ensureUser(ctx context.Context, sub uuid.UUID, username, timezone
 	err := a.pool.WithNobody(ctx, func(tx pgx.Tx) error {
 		// The canonical form of sub is stored, so that the row is found by
 		// the id, as the allowlist compares it, however identity spells it.
-		return tx.QueryRow(ctx, `SELECT gray.ensure_user($1::text, $2::text, $3::text)`,
-			sub.String(), display, timezone).Scan(&id)
+		return tx.QueryRow(ctx, ensureUserSQL, sub.String(), display, timezone).Scan(&id)
 	})
 	if err != nil {
 		return uuid.Nil, err

@@ -362,7 +362,7 @@ func TestFunctionGrants(t *testing.T) {
 	roles := []string{"gray_app", "gray_views", "gray_filter", "public"}
 	want := map[string][]bool{
 		"gray.current_user_id()":             {true, false, true, false},
-		"gray.is_project_member(uuid)":       {true, false, true, false},
+		"gray.member_project_ids()":          {true, false, true, false},
 		"gray.ensure_user(text, text, text)": {true, false, false, false},
 		"gray.create_project(text)":          {true, false, false, false},
 		"gray.check_iana_timezone()":         {false, false, false, false},

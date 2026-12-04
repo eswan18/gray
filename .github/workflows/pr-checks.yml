@@ -101,10 +101,18 @@ jobs:
         # run in the same binary by design. The runner has Docker, so a
         # database test that cannot reach it fails instead of skipping, and
         # kustomize, so a manifest test cannot skip either.
+        #
+        # -timeout bounds each package's tests, so that one that hangs fails
+        # with every goroutine's stack while the job has time left. The
+        # slowest package is internal/store, whose plan tests run here only
+        # (//go:build !race): 140 s alone with GOMAXPROCS=1 and its Postgres
+        # held to half a CPU (the final review, on a 10-core laptop; 41 s
+        # unlimited). 15 minutes is about six times that, and with the race
+        # run's 10 and the other steps fits the job's 30.
         env:
           GRAY_REQUIRE_DOCKER: "1"
           GRAY_REQUIRE_KUSTOMIZE: "1"
-        run: go test -count=1 ./...
+        run: go test -count=1 -timeout 15m ./...
 
       - name: go test -race
         # The same tests under the race detector. Each is a new binary per
@@ -112,10 +120,19 @@ jobs:
         # internal/dbtest/nologin again runs once in its binary and finds no
         # roles. The plain run above stays: it tests the build the server
         # ships, which the parser's stack checks depend on.
+        #
+        # internal/store's plan and rows-read tests are left out here
+        # (//go:build !race): they test Postgres's plans, not Go's
+        # concurrency, and under the detector the package took 506 s alone
+        # with GOMAXPROCS=1 and its Postgres held to half a CPU, and more
+        # than 628 s in the whole suite so held, against go test's default
+        # of 10 minutes. Without them it takes 92 s so held, the slowest
+        # package still (internal/dbtest 49 s, internal/filter 46 s at
+        # GOMAXPROCS=1). 10 minutes is about six times that.
         env:
           GRAY_REQUIRE_DOCKER: "1"
           GRAY_REQUIRE_KUSTOMIZE: "1"
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 10m ./...
 
       - name: Fuzz the filter parser
         # 30 seconds of FuzzParse, seeded with every accepted and refused
