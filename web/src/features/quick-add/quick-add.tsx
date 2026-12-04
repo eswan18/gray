@@ -23,6 +23,9 @@ import { collapseWhiteSpace, normalizeTitle, titleProblem } from "@/features/qui
 import { defaultProjectId } from "@/lib/defaults";
 import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
 import { report } from "@/lib/report";
+// The range of dates the database takes (tasks_due_date_range), as the
+// panel's date fields use it.
+import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { Kbd } from "@/ui/kbd";
@@ -32,10 +35,6 @@ import { toast } from "@/ui/toast-store";
 export const DRAFT_NAME = "quick-add";
 /** The most labels a task may have (ops.MaxLabelsPerTask). */
 export const MAX_LABELS = 50;
-/** The range of dates the database takes (tasks_due_date_range). */
-const MIN_DATE = "1900-01-01";
-const MAX_DATE = "2200-12-31";
-
 export const OUTCOME_UNKNOWN =
   "Gray didn't confirm the task was added; it may or may not have been. Check the list before adding it again.";
 export const OFFLINE =
@@ -106,7 +105,7 @@ export const quickAddRef = {
 };
 
 function inRange(date: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= MIN_DATE && date <= MAX_DATE;
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= FIRST_DATE && date <= LAST_DATE;
 }
 
 /** The server's messages for the fields quick add shows, or null when it named none of them. */
@@ -609,8 +608,8 @@ function MoreFields({
           id={ids.date}
           ref={dateRef}
           type="date"
-          min={MIN_DATE}
-          max={MAX_DATE}
+          min={FIRST_DATE}
+          max={LAST_DATE}
           value={choice.dueDate}
           onChange={(e) => onDate(e.target.value)}
           aria-invalid={errors.due_date ? true : undefined}

@@ -79,7 +79,7 @@ function isGuardAfterUnknown(err: unknown): err is ApiError {
   );
 }
 
-/** An RFC 3339 timestamp as nanoseconds since 1970, or null; exact to the nanosecond, as Go's time.Equal compares. */
+/** An RFC 3339 timestamp as nanoseconds since 1970, or null; exact to the nanosecond, as Go's time.Equal and Postgres compare. */
 function instant(s: string): bigint | null {
   const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/i.exec(s);
   if (!m) return null;
@@ -88,7 +88,13 @@ function instant(s: string): bigint | null {
   return BigInt(seconds) * 1_000_000n + BigInt((m[2] ?? "").padEnd(9, "0"));
 }
 
-function sameInstant(a: string, b: string): boolean {
+/**
+ * Whether two RFC 3339 timestamps are the same instant, to the nanosecond,
+ * whatever their offsets: false when either is not one. A task's
+ * updated_at and its event's occurred_at are the same transaction's time
+ * when nothing has changed the task since the event (CLAUDE.md, "Traps").
+ */
+export function sameInstant(a: string, b: string): boolean {
   const x = instant(a);
   return x !== null && x === instant(b);
 }

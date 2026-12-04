@@ -1,9 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState, type FormEvent, type RefObject } from "react";
 
 import { isApiError } from "@/api/errors";
 import { keys } from "@/api/keys";
+import { rollsForward } from "@/api/query-client";
 import { useRefetchGate, type RefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { User } from "@/api/types.gen";
@@ -17,11 +18,6 @@ import { toast } from "@/ui/toast-store";
 export const ZONE_WARNING = "Dates, “today” and what is overdue will be read in the new time zone.";
 
 type Layout = "desktop" | "phone";
-
-/** Whether reading key runs the server's roll-forward: a task list or a task (query-client.ts). */
-function rollsForward(key: QueryKey): boolean {
-  return key[0] === keys.taskLists[0] || key[0] === keys.task("")[0];
-}
 
 /**
  * After a change of zone, everything the server computes from it (today,

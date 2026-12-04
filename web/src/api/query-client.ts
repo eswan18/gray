@@ -4,7 +4,7 @@ import { keys } from "@/api/keys";
 import { RefetchGate } from "@/api/refetch-gate";
 
 /** Whether fetching a query runs the server's roll-forward: a task list (ops.ListTasks) or a task (ops.GetTask). */
-function rollsForward(key: QueryKey): boolean {
+export function rollsForward(key: QueryKey): boolean {
   return key[0] === keys.taskLists[0] || key[0] === keys.task("")[0];
 }
 

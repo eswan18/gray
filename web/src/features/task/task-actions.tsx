@@ -3,7 +3,7 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { isApiError } from "@/api/errors";
-import { actOnOccurrence } from "@/api/history";
+import { actOnOccurrence, sameInstant } from "@/api/history";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Task, TaskEvent } from "@/api/types.gen";
@@ -31,19 +31,9 @@ export function newestEventKey(taskId: string) {
   return [...keys.task(taskId), "newest-event"] as const;
 }
 
-/** An RFC 3339 timestamp as nanoseconds since 1970, or null: exact, as Postgres compares them. */
-function instant(s: string): bigint | null {
-  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/i.exec(s);
-  if (!m) return null;
-  const seconds = Date.parse(`${m[1]}${m[3].toUpperCase()}`);
-  if (Number.isNaN(seconds)) return null;
-  return BigInt(seconds) * 1_000_000n + BigInt((m[2] ?? "").padEnd(9, "0"));
-}
-
 /** Whether the task's row has not changed since e was written: every action stamps both with its transaction's time. */
 function unchangedSince(task: Task, e: TaskEvent): boolean {
-  const at = instant(task.updated_at);
-  return at !== null && at === instant(e.occurred_at);
+  return sameInstant(task.updated_at, e.occurred_at);
 }
 
 /**
