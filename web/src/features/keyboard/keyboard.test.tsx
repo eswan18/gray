@@ -175,6 +175,34 @@ describe("x", () => {
     await act(() => until(() => !s.gate.held));
   });
 
+  it("leaves Undo offered when Escape then clears the selection, and the reopen can be sent", async () => {
+    const s = await open();
+    const reopens: string[] = [];
+    server.use(
+      http.post("/api/v1/tasks/:id/reopen", ({ params }) => {
+        reopens.push(String(params.id));
+        return HttpResponse.json(all.find((t) => t.id === params.id));
+      }),
+    );
+    await s.user.keyboard("j");
+    vi.useFakeTimers();
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    await act(() =>
+      until(() => within(notifications).queryByRole("button", { name: "Undo" }) !== null),
+    );
+    // Escape on the page: the selection goes, as ever, and the toast stays.
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(selected()).toEqual([]);
+    expect(within(notifications).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(s.gate.held).toBe(true);
+    fireEvent.click(within(notifications).getByRole("button", { name: "Undo" }));
+    await act(() => until(() => reopens.length === 1));
+    expect(reopens).toEqual([rent.id]);
+    await act(() => until(() => !s.gate.held));
+  });
+
   it("completes nothing when nothing is selected", async () => {
     const s = await open();
     await s.user.keyboard("x");

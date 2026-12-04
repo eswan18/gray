@@ -125,14 +125,38 @@ function usePause(viewport: RefObject<HTMLOListElement | null>): () => void {
 // colour is `inverse` itself.
 const onInverseFocus = "focus-visible:outline-2 focus-visible:outline-on-inverse";
 
+/** The notifications region, as Radix labels it: inside it, a toast's own keys. */
+const NOTIFICATIONS = "[role='region'][aria-label^='Notifications']";
+
 function ToastItem({ toast: t }: { toast: ShownToast }) {
   const action = t.action;
+  // Radix makes each toast a dismissable layer, and the newest closes on
+  // any Escape, wherever focus is, leaving the key unhandled so that the
+  // page acts on it too: x then Escape (to clear the selection, or close
+  // the panel) would throw away the Undo just offered. An Escape from
+  // outside the notifications is the page's: noted here, before Radix asks
+  // to close, and that request is ignored. Its default is not prevented,
+  // so the page's own Escape still runs. Inside the notifications (focus
+  // on a toast, its Undo or Dismiss), Escape closes the toast, as Radix
+  // does.
+  const pageEscape = useRef(false);
   return (
     <RadixToast.Root
       type={t.polite ? "background" : "foreground"}
       duration={t.duration ?? DEFAULT_DURATION_MS}
+      // Shown for as long as the store holds it: the store decides.
+      open
+      onEscapeKeyDown={(event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        pageEscape.current = target?.closest(NOTIFICATIONS) == null;
+      }}
       onOpenChange={(open) => {
-        if (!open) toast.dismiss(t.id);
+        if (open) return;
+        if (pageEscape.current) {
+          pageEscape.current = false;
+          return;
+        }
+        toast.dismiss(t.id);
       }}
       className={cn(
         "relative flex items-start gap-3 overflow-hidden rounded-lg bg-inverse py-3 pr-2 pl-4 text-on-inverse",

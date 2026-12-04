@@ -164,13 +164,52 @@ describe("dismissing", () => {
     expect(items()).toHaveLength(0);
   });
 
-  it("closes on Escape when it has focus", async () => {
+  it("closes on Escape when it has focus, or focus is on its action", async () => {
     const user = userEvent.setup();
     render(<Toaster />);
     show({ title: "Saved", duration: Infinity });
     items()[0].focus();
     await user.keyboard("{Escape}");
     expect(items()).toHaveLength(0);
+    show({
+      title: "Completed",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo it", onClick() {} },
+    });
+    within(region()).getByRole("button", { name: "Undo" }).focus();
+    await user.keyboard("{Escape}");
+    expect(items()).toHaveLength(0);
+  });
+
+  it("stays on an Escape pressed elsewhere on the page, which goes on to do its own job", async () => {
+    const user = userEvent.setup();
+    const onPageEscape = vi.fn((e: KeyboardEvent) => e.defaultPrevented);
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Toaster />
+      </>,
+    );
+    window.addEventListener("keydown", onPageEscape);
+    try {
+      const closed = vi.fn();
+      show({ title: "Older", duration: Infinity });
+      show({ title: "Completed", duration: Infinity, onClose: closed });
+      screen.getByRole("button", { name: "Elsewhere" }).focus();
+      await user.keyboard("{Escape}");
+      await user.keyboard("{Escape}");
+      expect(items()).toHaveLength(2);
+      expect(closed).not.toHaveBeenCalled();
+      // The key reached the page, not handled by the toasts.
+      expect(onPageEscape).toHaveBeenCalledTimes(2);
+      expect(onPageEscape.mock.results.map((r) => r.value)).toEqual([false, false]);
+      // Nor does it leave one closing later: its Dismiss still works, once.
+      await user.click(within(items()[1]).getByRole("button", { name: "Dismiss" }));
+      expect(items()).toHaveLength(1);
+      expect(closed).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", onPageEscape);
+    }
   });
 });
 
