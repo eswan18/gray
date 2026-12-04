@@ -947,3 +947,211 @@ also fails, fix forward.
 **A migration that failed partway** leaves the database marked dirty: follow
 "When a migration fails" in `README.md`, connecting with
 `psql "$(secret_value gray_<env>_migrate_database_url)"`.
+
+## A migration that changes policies
+
+Before any release whose migration changes a policy, or locks two or more
+tables of `gray` (CLAUDE.md, "A migration that changes a policy, or locks
+two or more existing tables"), on staging and then on production. Such a
+migration begins by trying, for 30 seconds, to lock its tables at a moment
+no request holds any of them, and gives up rather than queue. Production
+holds your real data, and there is no going back past a migration but a
+restore, so the restore point in step 3 is not optional.
+
+Staging takes the release as soon as its pull request merges, so do steps
+1 to 4 on staging before merging, and on production just before `bif
+promote gray`. These use the owner's address, the direct host, and one
+more helper; `<env>` is `staging` or `prod`:
+
+```sh
+# psql as the owner on <env>'s direct host: owner_psql <env> [psql arguments]
+owner_psql() { local env=$1; shift; psql "$(secret_value "gray_${env}_migrate_database_url")" -X "$@"; }
+```
+
+1. **The version.** The database is at the migration before the release's,
+   and not dirty:
+
+   ```sh
+   owner_psql <env> -At -c 'SELECT version, dirty FROM public.schema_migrations;'
+   ```
+
+   **Success:** `<previous version>|f`. A `t` is a migration that failed
+   earlier: repair it first ("When a migration fails", `README.md`).
+2. **Statistics.** Read whether Postgres has ever analyzed each table:
+
+   ```sh
+   owner_psql <env> -c "SELECT relname, n_live_tup, n_mod_since_analyze, last_analyze, last_autoanalyze
+     FROM pg_stat_user_tables WHERE schemaname = 'gray' ORDER BY relname;"
+   ```
+
+   If `labels`, `projects`, `project_members` or `users` has both
+   `last_analyze` and `last_autoanalyze` empty, analyze them once, by hand:
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 -c 'ANALYZE gray.labels, gray.projects, gray.project_members, gray.users;'
+   ```
+
+   It changes no data and takes a moment. Never schedule it: anything
+   periodic that touches the database keeps Neon's compute from
+   suspending. Autovacuum analyzes a table only after more than 50 of its
+   rows change, so a small account's tables may never have been.
+3. **A restore point** (production; on staging if you would want one). In
+   Neon, create a branch of `production` from the current point in time
+   (**Branches → New branch**), named `before-<version>-<date>`, just
+   before promoting. It is the way back if the migration must be undone:
+   Neon's branch restore of `production`, to that point or from that
+   branch, followed by setting the image back to the previous release
+   ("Rolling back", above); anything written after the point is lost.
+   Delete the branch once the release has run for a while.
+4. **Long transactions.** A session that holds one of the migration's
+   tables for more than 30 seconds makes it give up:
+
+   ```sh
+   owner_psql <env> -c "SELECT pid, usename, application_name, state,
+       date_trunc('second', now() - xact_start) AS in_transaction, wait_event_type
+     FROM pg_stat_activity
+     WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL
+     ORDER BY xact_start;"
+   ```
+
+   **Success:** nothing, or rows a few seconds old: each of the server's
+   statements ends within 9 seconds, and its transactions soon after. A
+   row in a transaction for longer,
+   or `idle in transaction`, is most likely a `psql` of yours left open:
+   end it. Otherwise wait and look again. Giving up costs nothing (step 6),
+   but every attempt that gives up is another 30 seconds.
+5. **Staging, after the merge.** Watch the Job and the Deployment as in
+   step 6, with `gray-staging` for `gray-prod`, then run the migration's
+   own checks (below for migration 11) on staging, and the CLI check in a
+   project made for it, so that no task of yours is touched:
+
+   ```sh
+   export GRAY_SERVER=https://staging.graytasks.com    # this shell only; on production, leave it unset
+   gray whoami || gray login
+   gray project add rollout-check
+   gray label add urgent --project rollout-check
+   gray add "Rollout check" -P rollout-check -l urgent --due today   # prints the task's short id: <ref>
+   gray ls                                            # a list
+   gray ls --where "'urgent' = ANY(labels)"           # a label filter: the new task among the rows
+   gray show <ref>                                    # a reference by prefix, and a task's view
+   gray edit <ref> -p 1                               # an edit
+   gray done <ref>                                    # a completion
+   gray label rm urgent --project rollout-check --yes # deleting a label retires its links
+   gray show <ref>                                    # no labels now
+   gray project rm rollout-check --yes
+   unset GRAY_SERVER
+   ```
+
+   **Success:** every command answers, with no `TIMEOUT` and no
+   `DATABASE_ERROR`. Nothing is ever deleted for good: the project, its
+   label and its task stay in the database, marked deleted, and nothing of
+   yours is changed.
+6. **Production.** Steps 1 to 4 on production, then `bif promote gray`.
+   ArgoCD runs the migrate Job, then rolls the Deployment. Read the Job's
+   log:
+
+   ```sh
+   kubectl -n gray-prod logs job/gray-migrate -f
+   ```
+
+   - `msg="database is up to date" version=<version>`: go on.
+   - "could not lock a table it needed (SQLSTATE 55P03)" or "(SQLSTATE
+     40P01)", then "version `<previous>` is recorded again, not dirty, so
+     the next run starts it over": nothing was applied and nothing needs
+     repair. The Job's second attempt, and then ArgoCD's sync retries,
+     run it again by themselves; follow them with `kubectl -n gray-prod
+     logs -l job-name=gray-migrate --tail=50`. If every attempt gives up,
+     look at step 4 again.
+   - Anything else, "stays recorded as dirty, for a person to repair"
+     among it, leaves the version recorded as the new one, dirty: follow
+     "When a migration fails" in `README.md`, with `owner_psql prod` for
+     its SQL. Record the previous version only once the migration's own
+     check below shows that nothing of it was applied.
+
+   Then watch the Deployment until its new pod is ready:
+
+   ```sh
+   kubectl -n gray-prod rollout status deploy/gray --timeout=10m
+   ```
+
+   **Success:** `deployment "gray" successfully rolled out`. Until then the
+   old pod serves, but it cannot start again: there is one replica, and
+   against the new version its start-up check refuses to start, so if it
+   restarts in that window production is down until the new pod is ready.
+   If the new pod does not become ready, its log says why
+   (`kubectl -n gray-prod logs deploy/gray`); fix forward ("Rolling
+   back").
+7. **Afterwards.** The migration's checks and the CLI check (step 5) on
+   production. A week later, step 2's query again, to see whether
+   autovacuum has analyzed the tables by itself.
+
+### Migration 11: membership as an array
+
+Migration 11 (`0011_membership_array.up.sql`) changes all 17 policies that
+test project membership, replaces `gray.is_project_member` with
+`gray.member_project_ids`, rebuilds an index of `gray.task_labels`, and
+fences `api.tasks` (section 8 of the membership design,
+`docs/superpowers/specs/2026-12-03-membership-performance-design.md`).
+Follow the list above, with these values.
+
+- **Step 1:** `10|f`.
+- **Step 2:** also note, for the design's record, whether Neon compiles
+  with JIT: `owner_psql prod -At -c "SELECT pg_jit_available(), current_setting('jit');"`.
+- **Step 3:** the branch `before-0011-<date>`.
+- **The migration's checks**, on staging in step 5 and on production in
+  step 7:
+
+  ```sh
+  owner_psql <env> -At -v ON_ERROR_STOP=1 <<'SQL'
+  SELECT 'version: ' || version || ', dirty: ' || dirty FROM public.schema_migrations;
+  SELECT 'definers: ' || string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.proname)
+    FROM pg_proc p WHERE p.pronamespace = 'gray'::regnamespace AND p.prosecdef;
+  SELECT 'policies naming is_project_member: ' || count(*) FROM pg_policies
+    WHERE schemaname = 'gray' AND (qual LIKE '%is_project_member%' OR with_check LIKE '%is_project_member%');
+  SELECT 'task_labels indexes: ' || string_agg(indexname, ', ' ORDER BY indexname)
+    FROM pg_indexes WHERE schemaname = 'gray' AND tablename = 'task_labels';
+  SELECT 'api.tasks: ' || array_to_string(reloptions, ',') || ', fenced: '
+         || (pg_get_viewdef('api.tasks'::regclass) LIKE '%OFFSET 0%')
+    FROM pg_class WHERE oid = 'api.tasks'::regclass;
+  SQL
+  ```
+
+  **Success:**
+
+  ```
+  version: 11, dirty: false
+  definers: gray.create_project(text), gray.ensure_user(text,text,text), gray.member_project_ids()
+  policies naming is_project_member: 0
+  task_labels indexes: task_labels_pkey, task_labels_task_id_project_id_idx, task_labels_task_id_project_id_label_id_live_key
+  api.tasks: security_barrier=true, fenced: true
+  ```
+
+- **Whether anything of 11 was applied**, before recording version 10 by
+  hand after a failure that left 11 dirty (step 6):
+
+  ```sh
+  owner_psql prod -At -v ON_ERROR_STOP=1 <<'SQL'
+  SELECT 'member_project_ids absent: ' || (to_regprocedure('gray.member_project_ids()') IS NULL)
+      || ', is_project_member present: ' || (to_regprocedure('gray.is_project_member(uuid)') IS NOT NULL)
+      || ', old index present: ' || (to_regclass('gray.task_labels_project_id_task_id_label_id_live_key') IS NOT NULL)
+      || ', new index absent: ' || (to_regclass('gray.task_labels_task_id_project_id_label_id_live_key') IS NULL)
+      || ', policies naming is_project_member: '
+      || (SELECT count(*) FROM pg_policies WHERE schemaname = 'gray'
+            AND (qual LIKE '%is_project_member%' OR with_check LIKE '%is_project_member%'))
+      || ', api.tasks unfenced: ' || (pg_get_viewdef('api.tasks'::regclass) NOT LIKE '%OFFSET 0%');
+  SQL
+  ```
+
+  **Nothing applied:** `member_project_ids absent: true, is_project_member
+  present: true, old index present: true, new index absent: true, policies
+  naming is_project_member: 17, api.tasks unfenced: true`. Only then:
+
+  ```sh
+  owner_psql prod -v ON_ERROR_STOP=1 -c 'UPDATE public.schema_migrations SET version = 10, dirty = false;'
+  ```
+
+  and sync `gray-prod` again in ArgoCD. The file is one transaction of 36
+  statements, so it is applied whole or not at all; if the query shows
+  every change made (`false, false, false, false, 0, false`), 11 is fully
+  applied: record `version = 11` instead. Anything between is not 11's
+  doing: stop and look before changing the record.

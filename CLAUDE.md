@@ -461,12 +461,32 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `TestRequestsReadOnlyTheCallersRows`' "the control scans" does; if the
   control stops failing, the fixture no longer tests what it claims.
 - A new kind of request, or a new statement in one, goes in
-  `everyRequest` (`internal/store/statements_db_test.go`).
+  `everyRequest` (`internal/store/statements_db_test.go`), as
+  `internal/ops` composes it from the store's functions.
+  `TestEveryRequestCallsEveryStoreFunction` reads store's source and fails
+  on an exported function that takes a `pgx.Tx` and that no request there
+  calls, unless `notInEveryRequest` says why.
   `TestEveryStatementReadsOnlyTheCallersRows` runs every kind in 40 small
-  databases in each statistics state, records every statement it sends,
-  replays them with `EXPLAIN (ANALYZE)`, and requires every scan of a table
-  of `gray` to be an index scan bounded by an equality on its index's
-  leading column. A new task read or filter shape also goes in
+  databases in each statistics state. It records every statement a request
+  sends and replays them with `EXPLAIN (ANALYZE)`, and it reads the plans
+  Postgres reports as the request runs (`testdb.ExplainNested`, through
+  `auto_explain`), which add what `EXPLAIN` shows as one node: the bodies
+  of the `SECURITY DEFINER` functions, triggers' queries and foreign keys'
+  checks. Every scan of a table of `gray` in any of those plans must be an
+  index scan bounded by an equality on its index's leading column
+  (`testdb.LeadingWalks`), but one it accepts and logs: in
+  `gray.member_project_ids()`'s body, with statistics, a skip scan of
+  `project_members_project_id_user_id_key` on `user_id`, which its
+  `ORDER BY` invites (`membershipSkipScan`; a migration should drop the
+  `ORDER BY`). Sign-in's statements are `auth`'s, which store's tests may
+  not import: `TestSignInReadsOnlyByKey` (`internal/auth`) holds them the
+  same way, with the checks shared through `testdb`. A plan that shows in
+  few databases is caught in most runs, not in every run: the label join
+  of the membership design's problem 19 showed in 2 to 5 of 40 databases a
+  run in the final review's four runs, and at 2 in 40 all 40 databases
+  miss it in about one run in eight ((38/40)^40, 13%), at 5 in 40 in one
+  in two hundred. A failure there, even once, is real; a pass is evidence,
+  not proof. A new task read or filter shape also goes in
   `shapeRequests` (`internal/store/requests_db_test.go`), which
   `TestRequestsReadOnlyTheCallersRows` runs beside another user's 14,000
   tasks in one project or over 200, and beside a few, bounding the rows it
@@ -855,20 +875,27 @@ change to its output, its storage or its requests as a security change.
   `TestMembershipMigrationAndARequestBothComplete` and
   `TestMembershipMigrationGivesUpAndIsRetried` hold 0011's loop to its
   behaviour.
-- **A label is looked up by key, one link at a time.**
+- **A task's labels are looked up one link at a time, never by a join.**
   `gray.tasks_computed`'s `labels` and `label_ids`, and the store's
-  `removeTaskLabelsSQL`, find each live link's label by its id in a
-  `LATERAL` sub-query ending in `OFFSET 0`, which Postgres cannot flatten
-  into a join (migration 0011, step 7). Written as a join, Postgres planned
-  it, in small databases with statistics, as a merge join that read
-  `gray.labels` whole along `labels_pkey`, the policy only a filter: every
-  user's labels, whatever the sequential-scan setting, and in some
-  databases only, so in some test runs only. Never join one table of
-  `gray` to another where a walk of a whole index could serve the join;
-  look the row up by key in a sub-query that cannot be flattened.
-  `TestEveryStatementReadsOnlyTheCallersRows` catches such a walk, over 40
-  databases in each statistics state, because one database may not show
-  it.
+  `removeTaskLabelsSQL`, find each live link's label in a `LATERAL`
+  sub-query ending in `OFFSET 0`, which Postgres cannot flatten into a
+  join (migration 0011, step 7). With statistics on `gray.labels`, Postgres
+  reads the link's own label by its id, through `labels_pkey`. While
+  `gray.labels` has never been analyzed, it reaches the label through
+  `labels_project_id_name_live_key` instead, with the membership array as
+  the index condition and the id as a filter, and so reads all of the
+  caller's labels for each link: only the caller's rows, as many as the
+  caller has labels, for each link it looks up. Written as a join,
+  Postgres planned it, in small databases with statistics, as a merge join
+  that read `gray.labels` whole along `labels_pkey`, the policy only a
+  filter: every user's labels, whatever the sequential-scan setting, and
+  in some databases only, so in some test runs only. Never join one table
+  of `gray` to another where a walk of a whole index could serve the join;
+  look the row up in a sub-query that cannot be flattened, bounded by its
+  own key or the caller's. `TestEveryStatementReadsOnlyTheCallersRows`
+  looks for such a walk over 40 databases in each statistics state,
+  because one database may not show it, and catches it in most runs, not
+  every run (see "Tests").
 - **Find `task_labels` rows by task.** Since migration 0011 every index on
   `task_labels` but the primary key leads with `task_id`: the live unique
   index `task_labels_task_id_project_id_label_id_live_key`, on `(task_id,

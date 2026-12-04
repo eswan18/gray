@@ -175,8 +175,15 @@ ran the tests and confirmed 1 and 2.
     sub-selects joined a task's links to `gray.labels` by a merge join along
     `labels_pkey`, an index scan with no condition and the policy a filter,
     reading every user's labels: in a table of a few dozen rows that costs
-    less than a probe per link, and which plan wins varied between
-    databases (22 to 31 of 40) and between test runs. Task 6 had hidden it
+    less than a probe per link, and which plan won varied between
+    databases and between test runs. The build recorded it in 22 to 31 of
+    40 databases; the final review, in four runs, saw it in 2 to 5 of 40 a
+    run. Neither is a rate to rely on. At 2 in 40, a run of 40 databases
+    misses it altogether with probability (38/40)^40, about 13%, one run in
+    eight; at 5 in 40, about 0.5%; at 22 in 40, never in practice. So
+    `TestEveryStatementReadsOnlyTheCallersRows` catches a regression of
+    this kind in most runs, not in every run: one failure is real, and a
+    pass is evidence, not proof. Task 6 had hidden it
     by leaving the other user's labels out of its small shape. Migration
     0011's step 7 replaces `gray.tasks_computed` so that each link looks its
     label up in a `LATERAL` sub-query ending in `OFFSET 0`, which cannot
@@ -288,6 +295,21 @@ recovery, the tests, CI and the documents.
     the plan, and a cost the model missed shows in the counts. A lock held
     for 2.5 seconds reproduced the failure before the change, and the test
     passes with it after.
+25. **The documents said more than was so.** CLAUDE.md's trap "A label is
+    looked up by key, one link at a time" held only with statistics: while
+    `gray.labels` has never been analyzed, Postgres reaches a link's label
+    through `labels_project_id_name_live_key`, the membership array the
+    index condition and the id a filter, and reads all of the caller's
+    labels for each link (on 18.7: 5 read and 4 removed for each of 6
+    links, none of another user's 20). That is only the caller's rows, and
+    bounded, so the trap now says so, as step 7 does (5.1). CLAUDE.md said
+    the statement test runs every kind of request, which problem 23 made
+    true; it now names `TestEveryRequestCallsEveryStoreFunction`, and says
+    what a walk seen in few databases means for a run (problem 19). And
+    section 8's rollout had no commands: the runbook now has them, with a
+    restore point before production, which holds the owner's own data, and
+    every check written as a command, tried on a database at version 10
+    and at 11.
 
 ## 1. What and why
 
@@ -687,7 +709,10 @@ statements the same way, in an implicit transaction. Its steps, in order:
    problem 19)*. `gray.tasks_computed` is replaced, by the same procedure
    in schema `gray`, so that its `labels` and `label_ids` sub-selects look
    each live link's label up in a `LATERAL` sub-query ending in `OFFSET 0`,
-   by the label's id, rather than joining the links to `gray.labels`. The
+   rather than joining the links to `gray.labels`: by the label's id once
+   `gray.labels` has statistics, and before that through the caller's
+   labels, the membership array the index condition and the id a filter
+   (corrected after the final review, problem 25). The
    columns, their order and every row are unchanged; `security_barrier` is
    restated. The view cannot be locked in step 0 either, so it shares step
    6's deadlock window and recovery. In the same change, the store's
@@ -928,13 +953,19 @@ caller's own. Section 7.2 turns that into tests, one database per shape.
   No user can steer it.
 - **The routes not measured.** Labels, comments, projects and saved filters
   were not measured, under the old schema or the new. Their conditions are
-  ids and server constants. *Since checked* (problems 19 and 20):
-  `TestEveryStatementReadsOnlyTheCallersRows` replays every statement of 27
-  kinds of request, the writes included, in 40 small databases in each
-  statistics state, and requires every scan of a table of `gray` to be
-  bounded by an equality on its index's leading column. Two walks were
-  found and closed: the labels' merge join and the label unlink. Its time
-  is not measured.
+  ids and server constants. *Since checked* (problems 19, 20 and 23):
+  `TestEveryStatementReadsOnlyTheCallersRows` replays every statement of 40
+  kinds of request, the writes included, which call every function of the
+  store that sends one (`TestEveryRequestCallsEveryStoreFunction`), in 40
+  small databases in each statistics state, and checks the plans Postgres
+  reports for the statements that functions, triggers and foreign keys run
+  inside them too; `TestSignInReadsOnlyByKey` does the same for sign-in.
+  Every scan of a table of `gray` must be bounded by an equality on its
+  index's leading column. Two walks were found and closed, the labels'
+  merge join and the label unlink, and one accepted and left for a
+  migration: `gray.member_project_ids()`'s skip scan (problem 23). Its
+  time is not measured, and a walk that shows in few databases can pass a
+  run (problem 19).
 
 Roll-forward's read, which the first draft left open, is closed by D6 in
 the measured shape. The list's page and short ids, which the first draft
@@ -1102,6 +1133,11 @@ smoke-image`: the server's start-up safety check changes with
 and starts it.
 
 ## 8. Rollout
+
+*Since the final review*, `docs/deploy-runbook.md` holds this rollout as
+commands: "A migration that changes policies", the checklist for any such
+migration, and "Migration 11: membership as an array", its values and
+checks (problem 25). Where the two differ, the runbook is the later.
 
 There are no down migrations. Once 0011 runs, rollback is forward-only: an
 earlier image refuses to start against it (the `migration:` rule), as the
