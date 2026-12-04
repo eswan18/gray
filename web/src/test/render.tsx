@@ -2,12 +2,12 @@ import type { ReactElement, ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { HttpHandler } from "msw";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, MemoryRouter, type RouteObject } from "react-router";
 
 import { createApiClients } from "@/api/query-client";
 import { RefetchGateProvider } from "@/api/refetch-gate";
 import { App } from "@/app";
-import { createTestRouter } from "@/routes";
+import { createTestRouter, routes } from "@/routes";
 import { setMedia } from "@/test/media";
 import { server } from "@/test/server";
 import { ThemeProvider } from "@/theme/theme";
@@ -56,16 +56,43 @@ export function renderWithProviders(ui: ReactElement, options: RenderOptions = {
  *
  *   const { router } = renderApp("/task/0123abcd", { layout: "phone" });
  *   await act(() => router.navigate(-1));
+ *
+ * options.routes replaces routes.tsx's, for a test that changes one of
+ * them (holding a screen's code back, say).
  */
-export function renderApp(url = "/", options: Omit<RenderOptions, "url"> = {}) {
+export function renderApp(
+  url = "/",
+  options: Omit<RenderOptions, "url"> & { routes?: RouteObject[] } = {},
+) {
   if (options.handlers) server.use(...options.handlers);
   setMedia({ phone: options.layout === "phone" });
   const clients = createApiClients();
-  const router = createTestRouter(url);
+  const router = options.routes
+    ? createMemoryRouter(options.routes, { initialEntries: [url] })
+    : createTestRouter(url);
   const view = render(
     <ThemeProvider>
       <App router={router} clients={clients} />
     </ThemeProvider>,
   );
   return { ...view, router, ...clients };
+}
+
+/** Each route's lazy function, nested ones too. */
+function lazyLoads(rs: RouteObject[]): (() => Promise<unknown>)[] {
+  return rs.flatMap((r) => [
+    ...(typeof r.lazy === "function" ? [r.lazy] : []),
+    ...lazyLoads(r.children ?? []),
+  ]);
+}
+
+/**
+ * Loads the code of every screen that routes.tsx loads only when it is
+ * first needed (its lazy routes: the search screen), for a file whose tests
+ * open one: run it in beforeAll. A test then waits on the screen alone, not
+ * also on importing its code, which Vitest transforms on first import in
+ * each file's worker, as slowly as a busy machine makes it.
+ */
+export async function loadLazyRoutes(): Promise<void> {
+  await Promise.all(lazyLoads(routes).map((load) => load()));
 }

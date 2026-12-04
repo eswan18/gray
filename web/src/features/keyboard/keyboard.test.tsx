@@ -10,13 +10,16 @@ import { SHORTCUTS } from "@/features/keyboard/shortcuts";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, ok, until } from "@/test/http";
 import { setMedia } from "@/test/media";
-import { renderApp, type Layout } from "@/test/render";
+import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 
 // The keyboard in the app as it is put together (plan Task 16): the
 // shell's bindings over the home's rows, the search's results and the
 // task panel, through the one guard (shortcuts.ts) and the one selection
 // (selection.ts). Desktop only.
+
+// The search screen's code, loaded before the tests that open it.
+beforeAll(loadLazyRoutes);
 
 const TODAY = "2026-12-03";
 const FINANCE = project({ name: "Finance" });

@@ -904,6 +904,15 @@ treat a change to what it renders, stores or sends as a security change.
   and the request queue and the toasts are module stores every test in a
   file shares, so a test that leaves an answer held starves the next of
   request slots: answer everything a test holds before it ends.
+- **A screen loaded on first use replaces its placeholder.** On a first
+  load at `/search` the shell shows the search's heading until the
+  screen's code arrives, and the screen's own heading, of the same role
+  and name, then replaces it: an element a `findBy` returned can be out of
+  the document by the next line. Wait for something only the screen has,
+  and read the rest after it; to test the placeholder, hold the code back
+  (`renderApp`'s `routes`, as `routes.test.tsx` does); and in a file that
+  opens such a screen, load its code first (`beforeAll(loadLazyRoutes)`),
+  so that a test waits on the screen, not on Vitest importing its code.
 
 ### Repository
 

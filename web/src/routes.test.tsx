@@ -1,12 +1,16 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
+import type { RouteObject } from "react-router";
 
 import type { Home } from "@/api/types.gen";
+import { routes } from "@/routes";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, gray, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
-import { renderApp } from "@/test/render";
+import { loadLazyRoutes, renderApp } from "@/test/render";
+
+beforeAll(loadLazyRoutes);
 
 const ID = "0123abcd-0000-4000-8000-000000000000";
 
@@ -45,6 +49,28 @@ function openable() {
 
 const header = () => screen.getByRole("banner");
 const main = () => screen.getByRole("main");
+
+/** routes.tsx's routes, but the search screen's code arrives only when arrive is called. */
+function holdingTheSearchScreen() {
+  let arrive!: () => void;
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  const hold = (r: RouteObject): RouteObject => {
+    if (r.index) return r;
+    if (r.path === "search" && typeof r.lazy === "function") {
+      const load = r.lazy;
+      return {
+        ...r,
+        lazy: async () => {
+          const route = await load();
+          await arrived;
+          return route;
+        },
+      };
+    }
+    return { ...r, children: r.children?.map(hold) };
+  };
+  return { routes: routes.map(hold), arrive };
+}
 
 describe("the shell", () => {
   it("renders the home at /, inside the header and the labelled main", async () => {
@@ -169,14 +195,34 @@ describe("the shell", () => {
   it("shows the search screen at /search, inside the shell, whose header then has no search field", async () => {
     signedIn();
     renderApp("/search");
-    // Its heading shows in the shell while the screen's own chunk loads.
-    expect(await screen.findByRole("heading", { level: 1, name: "Search" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 1, name: "Not found" })).toBeNull();
+    // The screen's own field first, then everything else as it is with the
+    // screen there. Until the screen's code arrives the shell shows an h1
+    // of the same name in its place (the next test): one found before then
+    // can be replaced before the next line reads it.
     const field = await screen.findByRole("textbox", { name: "Search titles" });
     expect(main()).toContainElement(field);
+    expect(main()).toContainElement(screen.getByRole("heading", { level: 1, name: "Search" }));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { level: 1, name: "Not found" })).toBeNull();
     expect(within(header()).queryByRole("textbox")).toBeNull();
     expect(within(header()).getByRole("button", { name: "Account" })).toBeInTheDocument();
+  });
+
+  it("shows the search's heading in the shell, busy, until the screen's code arrives, then the screen in its place", async () => {
+    signedIn();
+    const held = holdingTheSearchScreen();
+    renderApp("/search", { routes: held.routes });
+    const pending = await screen.findByRole("heading", { level: 1, name: "Search" });
+    expect(main()).toContainElement(pending);
+    expect(pending.parentElement).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("heading", { level: 1, name: "Not found" })).toBeNull();
+    expect(within(header()).queryByRole("textbox")).toBeNull();
+
+    held.arrive();
+    expect(await screen.findByRole("textbox", { name: "Search titles" })).toBeInTheDocument();
+    expect(pending).not.toBeInTheDocument();
+    expect(main()).toContainElement(screen.getByRole("heading", { level: 1, name: "Search" }));
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
   it("asks for the home once, however the shell renders around it", async () => {
