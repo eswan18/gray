@@ -187,10 +187,11 @@ Errors are wrapped with context and never discarded; no panics outside
 `main`; `context.Context` comes first in anything that does I/O; logging is
 `log/slog` and never logs tokens, cookies, secrets, email addresses,
 connection strings, filter text or filter results. A Postgres error is
-logged by its SQLSTATE, constraint, table and routine, never by its message,
-which can quote a value from the request. That holds for every log line of
-both commands, with no exception: the health check's failed ping, a refusal
-to start and a failed migration too (`db.LogAttrs`). A migration's
+logged by its SQLSTATE, constraint, table and routine, never by its message
+or detail, which can quote a value from the request. That holds for every
+log line of both commands, with no exception: the health check's failed
+ping, a refusal to start and a failed migration too (`db.LogAttrs`, and its
+copy in `api`, which may not import `db`, for the ping). A migration's
 statement can read stored rows, and golang-migrate copies Postgres's
 message and detail ("Key (name)=(...) is duplicated") into its own error,
 so a failed migration is logged by the Postgres error's identifiers and the
@@ -1328,7 +1329,9 @@ no `.env` loading.
 Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 
 - **`rules`:** table tests of next-occurrence for every repeat mode,
-  including month ends, leap days, `UNTIL`, and each rejected rule form.
+  including month ends, leap days, `UNTIL`, and each rejected rule form;
+  and every shape of rule accepted, through each public function, against
+  a naive reading that walks the calendar a day at a time, fuzzed too.
 - **`filter`:** table tests of accepted and rejected expressions (every
   never-allowed item in 9.2), and a fuzz test whose property is: any input
   is either rejected, or rebuilds to SQL that re-parses to an allowed tree.
@@ -1385,8 +1388,9 @@ Real Postgres through `testdb`, as `gray_app`; no mocks of the database.
 - **Generated types:** `cmd/gentypes` is tested against hand-written
   TypeScript for representative types, and CI fails when the committed
   file is stale (`make types-check`). CI also runs the suite under the
-  race detector, fuzzes the filter parser for 30 seconds, and runs the
-  parser's and the filter's tests on musl (`Go (musl)`).
+  race detector, fuzzes the filter parser and the repeat rules for 30
+  seconds each, and runs the parser's and the filter's tests on musl
+  (`Go (musl)`).
 
 ## 14. Left to the builder
 
