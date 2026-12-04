@@ -9,7 +9,7 @@ import { QuickAdd } from "@/features/quick-add/quick-add";
 import type { Layout } from "@/lib/use-layout";
 
 /**
- * MOUNTING POINT for quick add (plan Task 9). The home screen renders this
+ * Where the app mounts quick add. The home screen renders this
  * first in its column, above the sections. On desktop: the inline field,
  * and under it the tasks just added while an undo window holds the lists
  * back (just-added.tsx). On a phone the field is the add button's sheet

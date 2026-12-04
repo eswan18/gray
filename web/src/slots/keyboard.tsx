@@ -1,5 +1,5 @@
 /**
- * MOUNTING POINT for the keyboard (plan Task 16), features/keyboard.
+ * Where the app mounts the keyboard, features/keyboard.
  *
  * The shell renders ShellShortcuts once, inside the session gate, within
  * ScreenKeysProvider: the bindings (n, /, j, k, x, Enter, Escape, ?;

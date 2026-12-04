@@ -14,7 +14,7 @@ export interface RowCompletion {
 }
 
 /**
- * MOUNTING POINT for completion with undo (plan Task 10). The home screen
+ * Where the app mounts completion with undo. The home screen
  * calls this once and passes what it returns to every row: completion
  * with undo (features/complete/use-complete.ts), whose state is the app's,
  * so every caller sees the same rows completing.

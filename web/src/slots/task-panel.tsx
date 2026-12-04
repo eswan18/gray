@@ -8,7 +8,7 @@ import { report } from "@/lib/report";
 import { toast } from "@/ui/toast-store";
 
 /**
- * MOUNTING POINT for the task panel (plan Tasks 11 and 13). The shell
+ * Where the app mounts the task panel. The shell
  * renders it whenever the address is /task/:id: on desktop the panel
  * beside main, after the home's column; on a phone the task's screen
  * alone, inside main, in place of the home and the header (it has its own
