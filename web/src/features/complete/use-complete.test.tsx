@@ -443,9 +443,13 @@ describe("a refused completion", () => {
     async (_name, reply, words) => {
       const s = serve();
       s.route("post", completeOf(plants), reply);
-      const { gate, counts } = await open(s, [ok(before()), ok(before())]);
+      // The lists' read after the refusal is asked for and held: what the
+      // row shows meanwhile is the completion's own rollback, not a new home.
+      const reread = later<Home>();
+      const { gate, counts, queryClient } = await open(s, [ok(before()), reread.reply]);
       await press(s, plants);
       await settle(() => s.homes() === 2);
+      expect(cached(queryClient, plants.id)?.completed_at).toBeNull();
       expect(box("Water plants")).not.toBeChecked();
       expect(link("Water plants")).not.toHaveClass("line-through");
       expect(toastText()).toEqual([expect.stringContaining(words)]);
@@ -454,6 +458,8 @@ describe("a refused completion", () => {
       expect(s.count("POST", completeOf(plants))).toBe(1);
       expect(counts).toEqual({ holds: 1, releases: 1 });
       expect(gate.held).toBe(false);
+      reread.resolve(before());
+      await settle(() => queryClient.isFetching() === 0);
     },
   );
 
