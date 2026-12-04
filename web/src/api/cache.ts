@@ -1,7 +1,17 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
 import type { Task } from "@/api/types.gen";
+
+/**
+ * Whether a query holds data: the predicate for stopping a read already on
+ * its way before writing the cache (cancelQueries), so that only a read
+ * that would land over something shown is stopped. A first read, with
+ * nothing yet to show, is left to finish: stopped, it would leave its
+ * screen loading until something reads it again, which an undo window can
+ * hold back.
+ */
+export const kept = (q: Query) => q.state.data !== undefined;
 
 /** Whether v is a task as the server sends one, by members every task has and nothing else holding a task does. */
 function isTask(v: object): v is Task {

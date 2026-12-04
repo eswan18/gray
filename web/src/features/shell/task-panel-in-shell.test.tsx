@@ -405,6 +405,38 @@ describe("a task opened by a short reference, as the CLI prints it", () => {
 
 const panel2 = (title: string) => screen.getByRole("complementary", { name: title });
 
+describe("an edit in a panel opened by its address, while the home is first read", () => {
+  it("leaves that first read alone, so the home shows once it is answered", async () => {
+    const first = deferred<void>();
+    const s = serve([
+      async () => {
+        await first.promise;
+        return ok(homeOf(all))();
+      },
+    ]);
+    const view = renderApp(`/task/${rent.id}`);
+    await waitFor(() => expect(panelLoaded()).toBe(true));
+    expect(s.homes()).toBe(1);
+    // Another task's undo window, as it were: no list is read again after
+    // the edit, so only the first read can show the home.
+    const release = view.gate.hold();
+    const user = userEvent.setup();
+    await user.click(within(panel()).getByRole("button", { name: "Title: Pay rent, change" }));
+    const input = within(panel()).getByRole("textbox", { name: "Title" });
+    await user.clear(input);
+    await user.type(input, "Pay rent now{Enter}");
+    await waitFor(() => expect(s.count(`PATCH ${rent.id}`)).toBe(1));
+    s.answerEdit(rent);
+    first.resolve();
+    // The home's rows, the edited one among them, not its loading bars for good.
+    expect(await within(main()).findByRole("link", { name: "Water plants" })).toBeInTheDocument();
+    expect(screen.queryByTestId("home-loading")).toBeNull();
+    expect(s.homes()).toBe(1);
+    release();
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+  });
+});
+
 describe("a delete from the panel, in the shell", () => {
   it("leaves focus on the next row, which keeps it once the lists are read again without the task", async () => {
     const s = serve([ok(homeOf(all)), ok(homeOf([plants, stamps]))]);

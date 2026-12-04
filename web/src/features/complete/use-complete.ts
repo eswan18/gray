@@ -1,7 +1,7 @@
-import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-import { cachedTask, markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
+import { cachedTask, kept, markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
 import { isApiError } from "@/api/errors";
 import { actOnOccurrence } from "@/api/history";
 import { keys } from "@/api/keys";
@@ -36,8 +36,6 @@ export function useComplete(): (task: Task) => Promise<void> {
   const gate = useRefetchGate();
   return useCallback((task: Task) => complete(qc, gate, task), [qc, gate]);
 }
-
-const kept = (q: Query) => q.state.data !== undefined;
 
 /**
  * One completion, with undo (web design 6), from the press to the window's

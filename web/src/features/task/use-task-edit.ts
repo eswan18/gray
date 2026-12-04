@@ -12,7 +12,7 @@ import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { Task, TaskPatch } from "@/api/types.gen";
-import { putTaskInLists } from "@/api/cache";
+import { kept, putTaskInLists } from "@/api/cache";
 
 // How the panel's edits reach the screen and the server (web design 6):
 //
@@ -248,7 +248,7 @@ export function useTaskChange<V extends TaskChange, R>(
     onMutate: async (): Promise<EditMark> => {
       // A list read already on its way may hold the row as it was; it is
       // read again once the change is answered.
-      await qc.cancelQueries({ queryKey: keys.taskLists });
+      await qc.cancelQueries({ queryKey: keys.taskLists, predicate: kept });
       putTaskInLists(qc, withEdits(serverCopy(), waiting(qc, id)));
       return { edit: true };
     },
