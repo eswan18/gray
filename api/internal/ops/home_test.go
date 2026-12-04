@@ -166,15 +166,18 @@ func (e *env) seedHome(user uuid.UUID, zone string, now time.Time) map[string]uu
 }
 
 // homeOrder is a section's order: shown due date, undated last; due time,
-// untimed last; priority; title, by code point as the test databases'
-// C.UTF-8 orders it; id. A date "YYYY-MM-DD" and a time "HH:MM" sort as
-// their text.
+// untimed last; priority; creation; id, byte by byte, as Postgres compares
+// a uuid. It is this test's own copy, changed on purpose when the order
+// is: the tie-break before the id was the title, and is creation, as in a
+// task list's default order, so that a task renamed keeps its place and
+// tasks come in the order they were added, as gray ls lists them. A date
+// "YYYY-MM-DD" and a time "HH:MM" sort as their text.
 func homeOrder(a, b wire.Task) int {
 	return cmp.Or(
 		nullsLast(a.DisplayDueDate, b.DisplayDueDate),
 		nullsLast(a.DueTime, b.DueTime),
 		cmp.Compare(a.Priority, b.Priority),
-		cmp.Compare(a.Title, b.Title),
+		a.CreatedAt.Compare(b.CreatedAt),
 		slices.Compare(a.ID[:], b.ID[:]),
 	)
 }
@@ -356,9 +359,11 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 			assert.Equal(t, s.section, got, "%s: %s", u.name, s.name)
 		}
 	}
-	// Time first, untimed after; then priority 1; then title. rolled,
-	// priority 4 like bumped and today, is between them by title.
-	assert.Equal(t, []string{"today-timed-later", "repeating", "bumped", "rolled", "today"}, titles(homeA.Sections[1].Tasks))
+	// Time first, untimed after; then priority 1; then creation, each seed
+	// made in its own request in homeSeeds' order: today, bumped and rolled,
+	// all priority 4 and untimed, as they were made, not by title (bumped,
+	// rolled, today).
+	assert.Equal(t, []string{"today-timed-later", "repeating", "today", "bumped", "rolled"}, titles(homeA.Sections[1].Tasks))
 
 	// A moves to a zone on another date.
 	moved := zoneOnAnotherDate(t, time.Now(), zone)
@@ -401,7 +406,10 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 }
 
 // A section counts all its tasks and lists the first 50, in its order; Coming
-// up's days count every one of its tasks, not only the 50 it lists.
+// up's days count every one of its tasks, not only the 50 it lists. Tasks
+// alike but for when they were made come in the order they were made, and
+// a task renamed keeps its place; tasks made at the same instant, in one
+// statement, come by id (checkHome holds every section to homeOrder).
 func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -410,22 +418,40 @@ func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 	require.NoError(t, err)
 	today := e.today(e.a)
 	project := e.personal(e.a)
-	e.asUser(e.a, func(tx pgx.Tx) error {
-		_, err := tx.Exec(e.ctx, `INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
-			SELECT $1, 't' || lpad(g::text, 2, '0'), 'stay', gray.current_user_id()
-			FROM generate_series(0, 54) g`, project)
-		return err
-	})
+	// One transaction a task, so that each has a creation time of its own
+	// (created_at is the transaction's now()), made from t54 down to t00:
+	// Ready lists the 50 made first, t54 to t05, where by title it would
+	// list t00 to t49.
+	for g := 54; g >= 0; g-- {
+		e.asUser(e.a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(e.ctx, `INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+				VALUES ($1, $2, 'stay', gray.current_user_id())`, project, fmt.Sprintf("t%02d", g))
+			return err
+		})
+	}
 	home, _ := e.checkHome(e.a, nil)
 	ready := home.Sections[2]
 	require.Equal(t, "ready", ready.Key)
 	assert.Equal(t, 55, ready.Count)
 	assert.Equal(t, 50, ready.Limit)
 	var want []string
-	for i := range 50 {
+	for i := 54; i > 4; i-- {
 		want = append(want, fmt.Sprintf("t%02d", i))
 	}
 	assert.Equal(t, want, titles(ready.Tasks))
+
+	// Renamed, the first made stays first, and the last made shown stays
+	// last.
+	first, last := ready.Tasks[0], ready.Tasks[len(ready.Tasks)-1]
+	_, err = e.ops.UpdateTask(e.ctx, e.a, first.ID.String(), wire.TaskPatch{Title: wire.Some("zz renamed")})
+	require.NoError(t, err)
+	_, err = e.ops.UpdateTask(e.ctx, e.a, last.ID.String(), wire.TaskPatch{Title: wire.Some("a renamed")})
+	require.NoError(t, err)
+	home, _ = e.checkHome(e.a, nil)
+	ready = home.Sections[2]
+	require.Len(t, ready.Tasks, 50)
+	assert.Equal(t, first.ID, ready.Tasks[0].ID, "the first made, renamed, is still first")
+	assert.Equal(t, last.ID, ready.Tasks[49].ID, "the 50th made, renamed, is still 50th")
 
 	e.asUser(e.a, func(tx pgx.Tx) error {
 		_, err := tx.Exec(e.ctx, `INSERT INTO gray.tasks (project_id, title, due_date, overdue_mode, created_by)

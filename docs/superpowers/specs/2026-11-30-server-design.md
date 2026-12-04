@@ -736,7 +736,13 @@ home screen's four sections in display order (Overdue, Today, Ready,
 Coming up), each with its key, name, the SQL clause the screen shows, its
 total count, its first 50 tasks and, for Coming up, a count for each of
 its seven days (`days`), with `limit`, `hide_when_empty` and
-`group_by_day`. After the roll-forward, in its own short transaction as a
+`group_by_day`. A section's tasks are ordered by displayed due date
+(undated last), due time (a date's untimed tasks after its timed ones),
+priority, creation time and id, ending as a task list's default order
+does (7.3, "Listing"), so that a task renamed keeps its place and tasks
+otherwise alike come as `gray ls` lists them, in the order they were
+added. *(Changed 2026-12-04: the tie-break before the id was the
+title.)* After the roll-forward, in its own short transaction as a
 list's, one statement over `gray.tasks_computed`, as the user, places each
 open task in at most one section by the same four rules the screen shows
 (`store/home.go` writes each rule twice, as the shown clause and as the
@@ -744,9 +750,10 @@ statement's `CASE`, side by side); it reads the view's `today`, never
 `CURRENT_DATE`, and takes no filter turn, no role switch and no match
 limit. `TestHomeSectionsAreTheirSQL` runs each shown clause through the
 real filter path, as a task list's `where`, and requires it to select
-exactly the tasks the endpoint put in that section, for two users, across
-a day boundary and a change of time zone, with timed, bumped, expired,
-rolled and completed tasks.
+exactly the tasks the endpoint put in that section, and to list the first
+50 of them in that order, for two users, across a day boundary and a
+change of time zone, with timed, bumped, expired, rolled and completed
+tasks.
 
 ### 7.5 The web app's files
 

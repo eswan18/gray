@@ -132,7 +132,9 @@ against the filter's parser and allowlist and the view's columns.
 `CURRENT_DATE` is the account's date, as everywhere in Gray. The date shown
 and grouped by is the one `api.tasks` calls `due_date` (the display date).
 Within a section, rows sort by due date, then time, then priority, then
-title; Coming up's limit of 50 is for the section, not per day.
+creation, then id, as a task list's default order does (`gray ls`); see
+16, "The home screen". Coming up's limit of 50 is for the section, not
+per day.
 
 **A row.** A round checkbox; the title on one line, cut with an ellipsis; a
 repeat mark; a priority badge (P1–P3; none for the default); the project;
@@ -469,6 +471,13 @@ The owner's decisions made while it was built are marked as such.
 - **Tasks that are not ready, and due in more than seven days or never,
   are in no section** (the owner, accepted): the four rules leave them
   out, as the SQL shown says. Search finds them.
+- **A section's last tie-break is creation, not title** (2026-12-04, a
+  choice the owner delegated; 5 first said title): after due date, time and
+  priority, tasks come in the order they were made, then by id, as in a
+  task list's default order and `gray ls`, so that a task renamed keeps
+  its place, tasks come in the order they were added, and the home and
+  the CLI agree. The order stays total, and the statement and its plans
+  are otherwise unchanged. The "Just added" strip is not affected.
 - **No starter filters:** a new account gets none; saved filters stay the
   CLI's (2, non-goals).
 
