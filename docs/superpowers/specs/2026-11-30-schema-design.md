@@ -545,6 +545,22 @@ These do not block this project. Each needs a decision in the project named.
   The migration lock is per database, while roles belong to the cluster, so
   two first-time migrations can race to create them. It does not arise on
   Neon, where each branch is its own cluster; the tests serialise it.
+- **`is_overdue` flips back for up to an hour after a daylight-saving
+  fall-back (the next migration that replaces `gray.tasks_computed`).**
+  The view decides that a timed task due today is overdue by comparing
+  wall-clock times, `due_time < (now() AT TIME ZONE users.timezone)::time`,
+  so on the day a zone falls back a task due in the repeated hour is
+  overdue in its first pass, not overdue again once the clocks go back,
+  and overdue again when the second pass reaches its time.
+  `TestKnownLimitationIsOverdueFlipsBackAfterAFallBack`
+  (`api/internal/dbtest/dst_test.go`) pins today's behaviour. *The owner's
+  decision, 2026-12-04:* fix it by comparing instants, `(due_date +
+  due_time) AT TIME ZONE users.timezone < now()`, folded into the next
+  migration that replaces `gray.tasks_computed` for another reason, not in
+  a migration of its own. Storage stays wall-clock: `due_date` and
+  `due_time` keep meaning a date and a time in the user's zone. That
+  migration replaces the test's fall-back expectations with the new,
+  monotonic ones rather than deleting the test.
 - **What the safety check does not enforce.** It checks structure, not
   content: any single policy on a table satisfies it; it does not check the
   grants of `gray_app` and `gray_filter`, `security_barrier` on the views,
@@ -590,3 +606,7 @@ the first migration is one file or several.
   cost per row made plans follow the whole database, read other users'
   rows, and gave filters a timing side channel (the membership design,
   section 1).
+- **2026-12-04, an open item (12).** The daylight-saving limitation of
+  `is_overdue` is recorded with the owner's decision: compare instants,
+  in the next migration that replaces `gray.tasks_computed`, with storage
+  staying wall-clock. No migration changes yet.

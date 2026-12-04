@@ -1,11 +1,14 @@
 # Gray Tasks: Web App — Design
 
 **Date:** 2026-12-03
-**Status:** approved by the owner on 2026-12-03 with the decisions in
-section 15. Corrected after a builder's
-check against the server's code (2026-12-03). It is built after the CLI
-branch merges, because both change the Makefile, CI and the types file. Calls marked *(my call)* were made
-while writing and were not explicitly agreed in conversation.
+**Status:** built (branch `web`, 2026-12-04). Approved by the owner on
+2026-12-03 with the decisions in section 15, and corrected after a
+builder's check against the server's code (2026-12-03). It was built
+after the CLI and performance branches merged, from the plan
+`docs/superpowers/plans/2026-12-03-web.md`; section 16 records every
+departure from it, and the owner's decisions made while it was built.
+Calls marked *(my call)* were made while writing and were not explicitly
+agreed in conversation.
 
 ## 1. What and why
 
@@ -415,3 +418,153 @@ whether the date control is custom or a library's; animation timings.
    default project comes later; nothing in version 1 may make that hard
    (the default is read from one place).
 5. Ledger style; light and dark themes.
+
+## 16. Changes during the build
+
+Each entry says what the build did that this design did not say, or did
+otherwise, and why, so that the departures can be reviewed in one place.
+The owner's decisions made while it was built are marked as such.
+
+**The server**
+
+- **Home sections carry `days`, `limit`, `hide_when_empty` and
+  `group_by_day`** (8.2): Coming up's count for each of its seven days
+  over the whole section, so a day's count is right beyond the first 50
+  tasks, and every section is rendered from the server's data (12).
+- **Static serving** (8.1): files only from an `os.Root` and only with an
+  extension in an explicit table, never `.html` or `.map`; `index.html`
+  read once at start-up; `/assets` without a slash treated as the assets
+  directory, never the page; the server's paths (`/api`, `/oauth`)
+  compared ignoring case, so `/API/v1/me` is the API's JSON 404; `Range`
+  and the headers that would answer 412 or 416 dropped, so every error is
+  the envelope. Server design 7.5.
+- **The title search** (8.3) is 1 to 100 characters after trimming, may
+  be narrowed by `project_id`, and fails past the filter's 50,000 matches.
+  Postgres 18's builtin `C.UTF-8` folds case beyond ASCII: `élan` finds
+  `Élan`.
+
+**The home screen**
+
+- **The section's SQL is one line** (the owner, 2026-12-04): cut with an
+  ellipsis, on desktop and phone, and a button named "Show the SQL for
+  <Section>: <the whole clause>", which opens a popover named by the
+  section holding the whole clause, as text, selected and ready to copy;
+  Escape or Close closes it and focus returns to the line.
+- **"? for keyboard shortcuts"** (the owner, 2026-12-04): the home's foot
+  on desktop is no longer a line listing the keys but this button, which
+  opens the "Keyboard shortcuts" dialog, the one place the keys are
+  listed.
+- **Coming up's rows show only their time** (the owner, 2026-12-04):
+  inside an open day, whose heading names the date, a row's due cell says
+  its time ("11:00"), or nothing.
+- **A brand-new account** sees one line of help in place of the four
+  empty sections (5, "Empty states").
+- **The "Just added" strip.** No list may be read again while an undo
+  window is open (6), so a task added then would appear in its section
+  only when the window closes, up to six seconds later. Such a task shows
+  at once in a strip above the sections, from the desktop field and the
+  phone's add sheet alike, until a newer home places it. The browser
+  still places no task in a section.
+- **Tasks that are not ready, and due in more than seven days or never,
+  are in no section** (the owner, accepted): the four rules leave them
+  out, as the SQL shown says. Search finds them.
+- **No starter filters:** a new account gets none; saved filters stay the
+  CLI's (2, non-goals).
+
+**Completing and the task**
+
+- **Undo** opens a window of 6 seconds from the completion's answer,
+  paused while the person is in the notifications (WCAG 2.2.1); one
+  refetch gate holds every task list, and the task's own read too, since
+  `GET /tasks/{ref}` rolls forward as well.
+- **Complete and skip retry as the CLI's do,** including its history
+  check after a retried attempt refused by the occurrence guard (7); an
+  undated one-off's completion names no occurrence and is sent once.
+- **A completion waits its turn behind the panel's edits of that task**
+  (the task's edits are sent one at a time, in a scope of their own):
+  from the panel's checkbox or the task's row, it is sent once every edit
+  made before it is answered, naming the occurrence the server then
+  holds, so that a due date edit still on its way cannot make it name a
+  date the server does not hold yet. The row and the panel still show it
+  completed at once.
+- **Reopen does not undo a skip,** and a skip or a roll-forward since a
+  completion leaves nothing to undo, as the server decides
+  (`ops.ReopenTask`); **delete has no undo**, since the server has no
+  undelete: it asks first.
+- **The ready date is carried over as a lead** when a one-off starts to
+  repeat, and back when it stops, in the same request, as the CLI's
+  `gray edit` does (6, corrected during the build).
+- **Repeat presets** add "Every week" (on the due date's weekday), "Last
+  day of the month", and, beside "Every N months", "On the last day of the
+  month", so that the warning for skipped months can name a choice the
+  editor has. The warning is the CLI's, in the web app's words, naming the
+  first month or year skipped, and the port is held to the Go's own
+  output for every case of the CLI's tests and thousands more
+  (`web/src/lib/repeat-cases.gen.json`, `make repeat-cases`).
+- **Priority and Project are native selects that take the keyboard:** a
+  choice by the pointer, from the open list or a phone's picker counts at
+  once; the arrows on a closed select (which Chrome on Windows and Linux
+  turns into changes) only move it, and Enter, or leaving it, chooses what
+  it shows; Escape keeps the value.
+- **The panel between 768 and 1,099 px** lies over the right of the page,
+  below the header, which stays in reach (search, the account menu); the
+  page beneath it is inert while it is open, and the keys that act on
+  rows do nothing there, so neither Tab nor a key reaches a row it covers.
+  From 1,100 px it sits beside the column.
+- **Enter is a new line in a comment on a phone,** whose on-screen
+  keyboard has no Shift+Enter; the Add comment button sends it. On
+  desktop Enter sends and Shift+Enter is a new line.
+- **Creating a project or a label from the pickers** is deferred to the
+  first follow-up; until then the CLI makes them (13).
+
+**Search, errors and sign-in**
+
+- **Search pages rather than capping:** a page is 1,000 tasks, the most a
+  list gives, and the next page is asked for as the results are scrolled
+  near their end, so the count shown is exact and no match is cut off.
+- **Drafts live in `sessionStorage`,** not `localStorage` (7): they
+  survive the trip to identity and back and a reload, in that tab, and go
+  when the tab closes, so half-written text does not outlive the visit on
+  a shared computer; signing out clears them, and a test fails if the
+  panel's code names `localStorage` at all.
+- **The "Not allowed" page (403) has no way out:** it shows the server's
+  message and offers neither sign-in (7) nor sign-out. A way to sign out
+  from it is a follow-up.
+
+**How it is built and tested**
+
+- **Requests:** at most 3 in flight per tab, first in first out, a
+  retry's wait holding no slot; every non-`GET` carries `Content-Type:
+  application/json`, body or none.
+- **Static output:** no data: URL (`assetsInlineLimit: 0`), no source map,
+  no inline script; a test of the built output holds them to the page's
+  policy.
+- **The end-to-end suite** (11) is `api/internal/webtest`, in Go, driving
+  Chrome for Testing's `chrome-headless-shell`, pinned by version and
+  SHA-256, through `chromedp`; axe-core comes from the web app's lockfile.
+  Elements are found by role and accessible name, the contract
+  `docs/web-accessible-names.md` lists.
+- **The image** builds the app in a third stage, on Node pinned by
+  digest, and copies only its output to `/app/web` (10).
+
+**Not verified without a real phone**
+
+The suite emulates a phone in headless Chrome; these need a real device
+before the owner relies on them (10):
+
+- Signing in from the app installed to the home screen on an iPhone,
+  which leaves for identity and must come back to the installed app.
+- Installing: the icon (the maskable one on Android, the touch icon on
+  iOS), opening full screen, and the status bar's colour in each theme.
+- Swiping a row right to complete with a finger: the distance and flick
+  that complete, the screen's edges left to the system's back gesture,
+  vertical scrolling never taken for a swipe, and no swipe while the page
+  is pinch-zoomed.
+- The add sheet staying above the on-screen keyboard, and the add button
+  above the home indicator (the safe-area inset).
+- The phone's own pickers for dates, times, Priority and Project, a choice
+  in each saving at once.
+- Enter making a new line in a comment, and the button sending it.
+- Coming back to the app after a while: the lists read again, and a tab
+  left open across a deploy reloading itself once.
+
