@@ -77,6 +77,20 @@ describe("the built files", () => {
     expect(files.some((f) => /^assets\/inter-latin-.+\.woff2$/.test(f))).toBe(true);
     expect(files.some((f) => /^assets\/jetbrains-mono-latin-.+\.woff2$/.test(f))).toBe(true);
   });
+
+  it("keep the packages in a chunk of their own, which the page asks for, and no chunk over 500 kB", () => {
+    // A deploy that changes only the app's code changes only its chunk; a
+    // returning browser keeps the packages' from its cache.
+    const vendor = files.filter((f) => /^assets\/vendor-.+\.js$/.test(f));
+    expect(vendor).toHaveLength(1);
+    const preloads = [...doc.querySelectorAll('link[rel="modulepreload"]')].map((l) =>
+      l.getAttribute("href"),
+    );
+    expect(preloads).toContain("/" + vendor[0]);
+    for (const f of files.filter((f) => /^assets\/.+\.js$/.test(f))) {
+      expect(readFileSync(path.join(dist, f)).length, f).toBeLessThan(500_000);
+    }
+  });
 });
 
 describe("the theme's first paint", () => {

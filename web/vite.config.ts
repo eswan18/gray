@@ -30,6 +30,23 @@ export default defineConfig({
     assetsInlineLimit: 0,
     // Every browser the app supports has modulepreload.
     modulePreload: { polyfill: false },
+    rolldownOptions: {
+      output: {
+        // The packages in a chunk of their own, apart from the app's code:
+        // a deploy that changes only the app (most do) changes only the
+        // app's chunk, and a returning browser keeps the packages' from
+        // its cache (assets are immutable). The search's virtualiser stays
+        // in the search's own chunk, loaded when the search first is.
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor",
+              test: /[\\/]node_modules[\\/](?!@tanstack[\\/](react-virtual|virtual-core)[\\/])/,
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     name: "web",
