@@ -55,6 +55,12 @@ export interface ToastInput {
   duration?: number;
   /** Milliseconds of a draining bar, from when it is set. */
   countdown?: number;
+  /**
+   * Announced politely, after what a screen reader is saying, instead of at
+   * once: for a confirmation nothing waits on, such as quick add's "Added …".
+   * Left out, a toast is announced at once (Radix's "foreground").
+   */
+  polite?: boolean;
 }
 
 /** A toast as the Toaster renders it. */

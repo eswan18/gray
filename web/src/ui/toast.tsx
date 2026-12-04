@@ -66,6 +66,7 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
   const action = t.action;
   return (
     <RadixToast.Root
+      type={t.polite ? "background" : "foreground"}
       duration={t.duration ?? DEFAULT_DURATION_MS}
       onOpenChange={(open) => {
         if (!open) toast.dismiss(t.id);
