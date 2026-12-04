@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 
@@ -601,7 +601,10 @@ describe("the server's refusal", () => {
     await user.keyboard("{Escape}");
     expect(presets()).toBeInTheDocument();
     answer();
-    expect(await screen.findByRole("button", { name: /^Repeats: / })).toHaveFocus();
+    // The value is back once the save is answered, and takes focus in the
+    // effect after it returns (useEditorFocus): wait for that, not only for
+    // the button, which a loaded machine has shown a moment before it.
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Repeats: / })).toHaveFocus());
   });
 });
 
