@@ -91,7 +91,7 @@ func detailRows(t wire.Task, o Options) []kv {
 		}
 		rows = append(rows, kv{"Ready", v, ""})
 	case t.ReadyLeadDays != nil:
-		rows = append(rows, kv{"Ready", leadText(*t.ReadyLeadDays), ""})
+		rows = append(rows, kv{"Ready", LeadText(*t.ReadyLeadDays), ""})
 	}
 	if t.RRule != nil {
 		// A rule a preset could have made is put into words; any other is
@@ -136,8 +136,9 @@ func detailRows(t wire.Task, o Options) []kv {
 	)
 }
 
-// leadText is a repeating task's ready lead in words.
-func leadText(days int) string {
+// LeadText is a repeating task's ready lead in words, as show and edit
+// say it.
+func LeadText(days int) string {
 	switch days {
 	case 0:
 		return "on each due date"

@@ -284,6 +284,112 @@ func TestEditWarnsOnlyOfWhatIsSkipped(t *testing.T) {
 	}
 }
 
+// A one-off task may have a ready date and a repeating one a lead, never
+// the other way round, and a due time needs a due date (the server's
+// rules): an edit that changes which kind the task is, or clears its due
+// date, sends the whole change, carrying the ready date or lead over,
+// counted from the due date the task ends with, so that the task is ready
+// on the same day, and says what it did. --ready given says what it is.
+func TestEditCarriesTheReadyOver(t *testing.T) {
+	readyOn := func(s string) func(*wire.Task) {
+		return func(t *wire.Task) {
+			d, err := wire.ParseDate(s)
+			if err != nil {
+				panic(err)
+			}
+			t.ReadyDate = &d
+		}
+	}
+	lead := func(days int) func(*wire.Task) { return func(t *wire.Task) { t.ReadyLeadDays = &days } }
+	at := func(t *wire.Task) { t.DueTime = timeOfDay(t2("09:30")) }
+	bumpNext := func(t *wire.Task) { t.OverdueMode = "bump_next" }
+	const toLead = ", as a repeating task has no ready date\n"
+	const toDate = ", as a one-off task has no lead\n"
+	for _, tt := range []struct {
+		name   string
+		task   wire.Task
+		args   []string
+		body   string
+		stderr string
+	}{
+		{"a ready date becomes a lead", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-08")), []string{"--every", "week"},
+			`{"ready_date":null,"ready_lead_days":2,"rrule":"FREQ=WEEKLY"}`,
+			"note: the ready date 2027-01-08 is now a lead (ready 2 days before each due date)" + toLead},
+		{"by --rrule too", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-09")), []string{"--rrule", "FREQ=DAILY"},
+			`{"ready_date":null,"ready_lead_days":1,"rrule":"FREQ=DAILY"}`,
+			"note: the ready date 2027-01-09 is now a lead (ready 1 day before each due date)" + toLead},
+		{"counted from the new due date", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-08")),
+			[]string{"--every", "week", "--due", "2027-01-15"},
+			`{"due_date":"2027-01-15","ready_date":null,"ready_lead_days":7,"rrule":"FREQ=WEEKLY"}`,
+			"note: the ready date 2027-01-08 is now a lead (ready 7 days before each due date)" + toLead},
+		{"a ready date on the due date", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-10")), []string{"--every", "week"},
+			`{"ready_date":null,"ready_lead_days":0,"rrule":"FREQ=WEEKLY"}`,
+			"note: the ready date 2027-01-10 is now a lead (ready on each due date)" + toLead},
+		{"a ready date after the due date", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-12")), []string{"--every", "week"},
+			`{"ready_date":null,"rrule":"FREQ=WEEKLY"}`,
+			"note: the ready date 2027-01-12 was removed: it is after the due date, and a repeating task is ready a number " +
+				"of days before each due date (give one with --ready)\n"},
+		{"a ready date too long before", buyMilk(fakeapi.Due("2040-01-10"), readyOn("2027-01-08")), []string{"--every", "year"},
+			`{"ready_date":null,"rrule":"FREQ=YEARLY"}`,
+			"note: the ready date 2027-01-08 was removed: it is more than 3660 days before the due date, the longest lead " +
+				"a repeating task may have (give one with --ready)\n"},
+		{"a lead given", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-08")), []string{"--every", "week", "--ready", "3d"},
+			`{"ready_date":null,"ready_lead_days":3,"rrule":"FREQ=WEEKLY"}`, ""},
+		{"no lead given", buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-08")), []string{"--every", "week", "--ready", "none"},
+			`{"ready_date":null,"ready_lead_days":null,"rrule":"FREQ=WEEKLY"}`, ""},
+		{"no ready date", buyMilk(fakeapi.Due("2027-01-10")), []string{"--every", "week"}, `{"rrule":"FREQ=WEEKLY"}`, ""},
+		{"a lead becomes a ready date", waterPlants(lead(2)), []string{"--every", "none"},
+			`{"ready_date":"2026-11-26","ready_lead_days":null,"rrule":null,"repeat_mode":null}`,
+			"note: the lead (ready 2 days before each due date) is now the ready date 2026-11-26" + toDate},
+		{"counted back from the new due date", waterPlants(lead(2)), []string{"--every", "none", "--due", "2027-01-10"},
+			`{"due_date":"2027-01-10","ready_date":"2027-01-08","ready_lead_days":null,"rrule":null,"repeat_mode":null}`,
+			"note: the lead (ready 2 days before each due date) is now the ready date 2027-01-08" + toDate},
+		{"a lead of none days", waterPlants(lead(0)), []string{"--every", "none"},
+			`{"ready_date":"2026-11-28","ready_lead_days":null,"rrule":null,"repeat_mode":null}`,
+			"note: the lead (ready on each due date) is now the ready date 2026-11-28" + toDate},
+		{"a lead with no due date left", waterPlants(lead(2)), []string{"--every", "none", "--due", "none"},
+			`{"due_date":null,"ready_lead_days":null,"rrule":null,"repeat_mode":null}`,
+			"note: the lead (ready 2 days before each due date) was removed: the task has no due date to count it back " +
+				"from, and a one-off task has no lead (give a ready date with --ready)\n"},
+		{"a lead that would fall before 1900", waterPlants(lead(10)), []string{"--every", "none", "--due", "1900-01-05"},
+			`{"due_date":"1900-01-05","ready_lead_days":null,"rrule":null,"repeat_mode":null}`,
+			"note: the lead (ready 10 days before each due date) was removed: counted back from the due date it would " +
+				"fall before 1900-01-01 (give a ready date with --ready)\n"},
+		{"a ready date given", waterPlants(lead(2)), []string{"--every", "none", "--ready", "2026-12-24"},
+			`{"ready_date":"2026-12-24","ready_lead_days":null,"rrule":null,"repeat_mode":null}`, ""},
+		{"bump_next and a lead", waterPlants(lead(2), bumpNext), []string{"--every", "none"},
+			`{"ready_date":"2026-11-26","ready_lead_days":null,"rrule":null,"repeat_mode":null,"overdue_mode":"stay"}`,
+			"note: overdue mode is now stay; only a repeating task can bump to its next occurrence\n" +
+				"note: the lead (ready 2 days before each due date) is now the ready date 2026-11-26" + toDate},
+		{"no lead", waterPlants(), []string{"--every", "none"},
+			`{"ready_lead_days":null,"rrule":null,"repeat_mode":null}`, ""},
+		{"a due date cleared takes its time", buyMilk(at), []string{"--due", "none"},
+			`{"due_date":null,"due_time":null}`,
+			"note: the due time 09:30 was removed too, as a task without a due date has no due time\n"},
+		{"unless --at is given", buyMilk(at), []string{"--due", "none", "--at", "10:00"},
+			`{"due_date":null,"due_time":"10:00"}`, ""},
+		{"a due date changed keeps its time", buyMilk(at), []string{"--due", "2027-01-10"}, `{"due_date":"2027-01-10"}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newAPIEnv(t)
+			s.fake.Reply(http.MethodGet, pathTasks+"/"+tt.task.ShortID, fakeapi.OK(tt.task))
+			s.fake.Reply(http.MethodPatch, actionPath(tt.task.ID.String(), ""), fakeapi.OK(tt.task))
+			r := s.run(append([]string{"edit", tt.task.ShortID}, tt.args...)...)
+			require.Equal(t, ExitOK, r.code, r.stderr)
+			assert.Equal(t, tt.body, s.body(t, http.MethodPatch, actionPath(tt.task.ID.String(), "")))
+			assert.Equal(t, tt.stderr, r.stderr)
+		})
+	}
+
+	// A refused edit says nothing of what it would have carried over.
+	s := newAPIEnv(t)
+	s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", fakeapi.OK(buyMilk(fakeapi.Due("2027-01-10"), readyOn("2027-01-08"))))
+	s.fake.Reply(http.MethodPatch, actionPath(milkID, ""), invalid("Invalid request", map[string][]string{"rrule": {"no"}}))
+	r := s.run("edit", "a3f9", "--every", "week")
+	assert.Equal(t, ExitFailure, r.code)
+	assert.NotContains(t, r.stderr, "note:")
+}
+
 func TestEditMovesWithP(t *testing.T) {
 	projects := func(s *apiEnv) {
 		s.fake.Reply(http.MethodGet, pathProjects, fakeapi.OK([]wire.Project{fakeapi.Inbox, fakeapi.Work}))

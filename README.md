@@ -488,6 +488,13 @@ settings get timezone`), whatever this machine's clock says.
 repeating task `--ready` is a lead, such as `2d` or `1w`, before each due
 date.
 
+So `gray edit --every` on a one-off task turns its ready date into a lead,
+counted back from the due date, and `gray edit --every none` turns a lead
+into a ready date, so that the task is ready on the same day, and says so;
+a ready date after the due date, or more than 3660 days before it, is
+removed instead. `--ready` given with them says what it is to be.
+`gray edit --due none` takes the due time with it.
+
 | `--every` | Repeats |
 |---|---|
 | `day`, `week`, `month`, `year` | Every day, week, month or year |

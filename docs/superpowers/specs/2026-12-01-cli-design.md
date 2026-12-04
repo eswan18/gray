@@ -697,6 +697,23 @@ approved.
   names the first month or year skipped (2100). A monthly warning with an
   interval suggests the rule for the last day of the same months, not
   `--every month-end`, which would repeat every month.
+- **2026-12-03, an edit sends the whole change (6.1).** A repeating task
+  has a lead and no ready date, a one-off a ready date and no lead, and a
+  due time needs a due date; the server merges a patch onto the task and
+  refuses what is left inconsistent. `edit --every` (or `--rrule`) on a
+  one-off with a ready date was refused, even with `--ready 2d` or
+  `--ready none`; `--every none` dropped a lead in silence, so the task
+  was ready at once; `--due none` on a task with a time was refused,
+  against `--at`. Now `--every` turns the ready date into a lead counted
+  back from the due date the task ends with, and `--every none` turns a
+  lead into a ready date, so that the task is ready on the same day (*my
+  call*: dropping it would show at once a task the person had hidden
+  until then); a ready date after the due date, or more than 3,660 days
+  before it, is removed. `--ready` given says what it is instead, and
+  `--due none` clears the time unless `--at` is given. A note on stderr
+  says each, once the PATCH is made. Contradictory flags (`--every none
+  --repeat-mode`, `--every none --overdue bump-next`, `--due none` on a
+  repeating task) are still the server's to refuse.
 
 ### Known limits found during the build
 
