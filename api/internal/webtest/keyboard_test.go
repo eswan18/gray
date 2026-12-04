@@ -28,6 +28,15 @@ func TestKeyboardOnly(t *testing.T) {
 	h.Go("/")
 	h.WaitVisible(Row("Beta"))
 
+	// A row's checkbox: a target of at least 24 px (WCAG 2.5.8), its circle
+	// drawn at 18.
+	box := h.Box(Checkbox("Complete “Alpha”"))
+	assert.GreaterOrEqual(t, box.Width, 24.0, "the checkbox's target width")
+	assert.GreaterOrEqual(t, box.Height, 24.0, "the checkbox's target height")
+	var circle float64
+	h.Eval(`document.querySelector('[role="checkbox"] > span').getBoundingClientRect().width`, &circle)
+	assert.InDelta(t, 18, circle, 0.5, "the circle as drawn")
+
 	// Tab, from the top, in order, each with a visible outline.
 	want := []El{Link("Skip to tasks"), Field("Search"), Button("Account"), Field("Add a task"),
 		Checkbox("Complete “Alpha”"), Link("Alpha"), Checkbox("Complete “Beta”"), Link("Beta")}

@@ -87,3 +87,14 @@ it("shows the check only when checked, hidden from assistive technology", () => 
   rerender(<RoundCheck checked label="Complete" onChange={() => {}} size="panel" />);
   expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
 });
+
+it.each(["row", "panel"] as const)(
+  "gives the %s checkbox a target of at least 24 px (WCAG 2.5.8), its circle drawn as before",
+  (size) => {
+    render(<RoundCheck checked={false} label="Complete" onChange={() => {}} size={size} />);
+    const box = screen.getByRole("checkbox", { name: "Complete" });
+    // jsdom has no layout: the classes are the sizes. The browser suite measures them.
+    expect(box).toHaveClass("size-6");
+    expect(box.firstElementChild).toHaveClass(size === "row" ? "size-[18px]" : "size-[22px]");
+  },
+);

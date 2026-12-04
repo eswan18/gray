@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useRef } from "react";
 
-import { SHORTCUTS } from "@/features/keyboard/shortcuts";
+import { OTHER_KEYS, SHORTCUTS } from "@/features/keyboard/shortcuts";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { Kbd } from "@/ui/kbd";
@@ -11,7 +11,8 @@ import { Kbd } from "@/ui/kbd";
 const KEY_NAMES: Readonly<Record<string, string>> = { Escape: "Esc" };
 
 /**
- * "Keyboard shortcuts" (the ? key): every shortcut in SHORTCUTS, each key
+ * "Keyboard shortcuts" (the ? key): every shortcut in SHORTCUTS, and F8
+ * (OTHER_KEYS), each key
  * in a Kbd beside what it does, and a line on where they work. A Radix
  * dialog, modal: focus moves into it and stays there, Escape and Close
  * close it, and focus goes back to where it was when it opened (a dialog
@@ -61,7 +62,7 @@ export function ShortcutsDialog({
             They work anywhere on the page but in a field, a menu or a dialog.
           </Dialog.Description>
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5">
-            {SHORTCUTS.map((s) => (
+            {[...SHORTCUTS, ...OTHER_KEYS].map((s) => (
               <div key={s.keys.join(" ")} className="contents">
                 <dt className="flex items-center gap-1 whitespace-nowrap">
                   {s.keys.map((k, i) => (

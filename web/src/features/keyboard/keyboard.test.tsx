@@ -381,7 +381,9 @@ describe("n, / and ?", () => {
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
     for (const s of SHORTCUTS) expect(within(dialog).getByText(s.does)).toBeInTheDocument();
     const listed = [...dialog.querySelectorAll("kbd")].map((k) => k.textContent);
-    expect(listed).toEqual(["j", "k", "x", "Enter", "n", "/", "Esc", "?"]);
+    expect(listed).toEqual(["j", "k", "x", "Enter", "n", "/", "Esc", "?", "F8"]);
+    // F8 is the notifications', where Undo is: listed, though no shortcut of the app's.
+    expect(within(dialog).getByText(/Go to the notifications/)).toBeInTheDocument();
 
     // Focus stays inside; no key reaches the page.
     await view.user.tab();

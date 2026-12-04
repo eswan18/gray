@@ -16,6 +16,15 @@ export const SHORTCUTS = [
   { keys: ["?"], does: "Show these shortcuts" },
 ] as const satisfies readonly { keys: readonly string[]; does: string }[];
 
+/**
+ * Keys the list shows that are not the app's shortcuts, and work anywhere,
+ * a field included: F8 is the notifications' own (Radix Toast), the way to
+ * an Undo without the pointer.
+ */
+export const OTHER_KEYS = [
+  { keys: ["F8"], does: "Go to the notifications, where Undo is" },
+] as const satisfies readonly { keys: readonly string[]; does: string }[];
+
 /** A key a shortcut is bound to: KeyboardEvent.key's value for it. */
 export type ShortcutKey = (typeof SHORTCUTS)[number]["keys"][number];
 

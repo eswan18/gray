@@ -127,6 +127,8 @@ describe("adding a comment", () => {
     expect(field()).toHaveValue("");
     expect(draftOf(TASK)).toBeNull();
     expect(items()).toEqual(["You · Thu 3 Dec, 04:30Paid by card"]);
+    // Said to a screen reader, which the new item in the list is not.
+    expect(screen.getByText("Comment added")).toHaveAttribute("role", "status");
     await settle(() => srv.reads(`/api/v1/tasks/${TASK.id}/comments`) === 2);
     await settleSteps();
     expect(homes).toHaveLength(1);

@@ -166,7 +166,9 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
       )}
     >
       <div className="min-w-0 flex-1 py-0.5">
-        <RadixToast.Title className="font-medium [overflow-wrap:anywhere]">
+        {/* At most three lines, by style alone: the text, and so what a
+            screen reader is told, is whole. */}
+        <RadixToast.Title className="line-clamp-3 font-medium [overflow-wrap:anywhere]">
           {t.title}
         </RadixToast.Title>
         {t.description ? (

@@ -107,6 +107,9 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
   const errorId = useId();
   const [text, setText] = useState(() => draft.read());
   const [problem, setProblem] = useState<string>();
+  // What a screen reader is told once a comment is added: the list gains
+  // an item, which nothing announces.
+  const [said, setSaid] = useState("");
   // The text as the handlers see it, at once, and for an answer that
   // arrives after more was typed.
   const current = useRef(text);
@@ -132,11 +135,14 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
     // One at a time: a second press while one is on its way sends nothing.
     once(() => {
       setProblem(undefined);
+      setSaid("");
       return add
         .mutateAsync(body)
         .then((added) => {
           // What was sent goes; anything typed since stays, as a draft.
           if (current.current === sent) update("");
+          // Changed each time, so that a second comment is said again.
+          setSaid((was) => (was === "Comment added" ? "Comment added." : "Comment added"));
           qc.setQueryData<Comment[]>(keys.comments(task.id), (list) =>
             list && !list.some((c) => c.id === added.id) ? [...list, added] : list,
           );
@@ -192,6 +198,10 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
           {problem}
         </p>
       )}
+      {/* Always there, so that what it comes to say is announced. */}
+      <span role="status" className="sr-only">
+        {said}
+      </span>
       <Button
         variant="plain"
         size={layout}

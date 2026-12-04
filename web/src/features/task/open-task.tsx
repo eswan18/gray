@@ -18,6 +18,7 @@ import { useRefetchGate } from "@/api/refetch-gate";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { useShownTask } from "@/features/task/use-task-edit";
+import { useDocumentTitle } from "@/lib/document-title";
 import { captureFocus, returnFocusAfter, rowLeaving } from "@/lib/focus-return";
 import { NOT_FOUND_MESSAGE } from "@/lib/report";
 import { Button } from "@/ui/button";
@@ -96,7 +97,9 @@ export function useOpenTask(taskId: string, onClose: () => void) {
   // about to hold its whole id, and the panel it then opens shows it, so no
   // edit can be begun in this one, which goes.
   const resolving = read !== undefined && read.id !== taskId;
-  return { task: resolving ? undefined : shown, me: me.data, gone, failure, retry };
+  const task = resolving ? undefined : shown;
+  useDocumentTitle(task?.title ?? "");
+  return { task, me: me.data, gone, failure, retry };
 }
 
 /**

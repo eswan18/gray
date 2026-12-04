@@ -27,10 +27,13 @@ const circle: Record<RoundCheckSize, string> = {
   panel: "size-[22px]",
   "phone-panel": "size-[24px]",
 };
+// On desktop a target of 24 px (WCAG 2.5.8), the circle centred in it, and
+// a negative margin, so the row and the panel lay out as they did around
+// the circle alone.
 const target: Record<RoundCheckSize, string> = {
-  row: "",
+  row: "size-6 -m-[3px]",
   "phone-row": "size-11 -ml-3",
-  panel: "mt-[3px]",
+  panel: "size-6 -mx-px mt-[2px] -mb-px",
   "phone-panel": "size-11",
 };
 

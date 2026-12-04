@@ -487,3 +487,16 @@ it.each(["light", "dark"] as const)(
     expect(results.violations).toEqual([]);
   },
 );
+
+it("shows a long title in at most three lines, and the whole of it to assistive technology", async () => {
+  render(<Toaster />);
+  const long = `Completed “${"A very long title ".repeat(30).trim()}”`;
+  show({ title: long, duration: Infinity });
+  const title = within(region()).getByText(long);
+  expect(title).toHaveClass("line-clamp-3");
+  // Clamped by style alone: the text is whole, and announced whole.
+  expect(title.textContent).toBe(long);
+  expect(
+    await screen.findByText(long, { selector: "[role=status] *, [role=status]", exact: false }),
+  ).toBeInTheDocument();
+});

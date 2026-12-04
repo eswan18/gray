@@ -232,9 +232,7 @@ describe("moving a task with labels", () => {
     // says it is moving, and a status says so to a screen reader.
     expect(shows("Moving to Work…")).toBe(true);
     expect(chipCount()).toBe(2);
-    expect(screen.getByRole("status", { hidden: true, name: "" })).toHaveTextContent(
-      "Moving to Work…",
-    );
+    expect(screen.getByText("Moving to Work…", { selector: "[role=status]" })).toBeInTheDocument();
 
     srv.release("POST move");
     await settle(() => toastTexts().length === 1);

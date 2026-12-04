@@ -34,6 +34,7 @@ import { useRowCompletion } from "@/slots/complete";
 import { useScreenSelection } from "@/slots/keyboard";
 import { searchFieldRef } from "@/slots/search";
 import { Button } from "@/ui/button";
+import { useDocumentTitle } from "@/lib/document-title";
 import { cn } from "@/ui/cn";
 import { Kbd } from "@/ui/kbd";
 import { toast } from "@/ui/toast-store";
@@ -99,6 +100,7 @@ function tasksText(n: number): string {
  * virtualised list paged from the server, with the count above them.
  */
 export function SearchScreen() {
+  useDocumentTitle("Search");
   const layout = useLayout();
   const phone = layout === "phone";
   const location = useLocation();
