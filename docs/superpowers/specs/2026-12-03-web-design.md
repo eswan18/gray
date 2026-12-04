@@ -159,8 +159,9 @@ account sees the quick add and one line of help.
 - **Edit** in the panel: title, description, due date and time, when it
   becomes ready (a date for a one-off task; a number of days before the due
   date for a repeating one, since the server refuses a ready date on a
-  repeating task, and making a task repeat clears its ready date in the same
-  request), priority, project (a move; the panel says labels will be removed, as the
+  repeating task; making a task repeat turns its ready date into that lead,
+  and stopping a repeat turns the lead back into a ready date, in the same
+  request and as the CLI does, with a note saying so before saving), priority, project (a move; the panel says labels will be removed, as the
   server does), labels (from the project's existing ones), and repeat from
   presets (daily, weekdays, weekly on chosen days, monthly, yearly, every N
   days/weeks/months) with the repeat mode. A monthly or yearly repeat on a
