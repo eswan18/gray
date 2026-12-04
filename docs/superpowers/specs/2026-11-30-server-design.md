@@ -659,9 +659,14 @@ deleted (400).
 - **Listing.** `GET /tasks` takes `where` (a filter expression), or
   `filter_id` (a saved filter), plus optional `project_id`. With neither,
   the filter is the built-in default `is_ready AND completed_at IS NULL`.
-  Default order: displayed due date (nulls last), priority, creation time.
-  Before listing, the server rolls the user's `bump_next` tasks forward
-  (section 8.4).
+  Default order: displayed due date (nulls last), due time (a date's
+  untimed tasks after its timed ones), priority, creation time, id. A
+  bumped task is ordered as it is shown: on its displayed date, at its own
+  due time. `sort=due_date` orders by the same date and time, then id.
+  `order=desc` reverses every term, but undated and untimed tasks stay
+  last, as missing values do under every key. *(Added after the owner's
+  first lists, which ignored the time of day.)* Before listing, the server
+  rolls the user's `bump_next` tasks forward (section 8.4).
 - **Creating.** Required: `title`. `project_id` defaults to the user's
   personal project. `overdue_mode` and `repeat_mode` default from the user's
   new-task settings; if the default overdue mode is `bump_next` and the task

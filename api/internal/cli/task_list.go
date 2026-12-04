@@ -48,7 +48,8 @@ func newListCmd(a *app) *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List tasks",
 		Long: `List tasks. With no flags, the server's default list: the tasks that are
-ready and not completed, by due date. Each line is a task: its short id,
+ready and not completed, by due date and time, a day's untimed tasks after
+its timed ones, then by priority. Each line is a task: its short id,
 its title, ` + render.NoteMark + ` when it has a note (gray show prints it), its priority, its
 due date, ` + render.RepeatMark + ` when it repeats, and its labels.
 

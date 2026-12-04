@@ -406,7 +406,7 @@ Every command has `--help`, with examples. The commands:
 | Command | What it does |
 |---|---|
 | `gray add TITLE...` | Adds a task; prints its short id and how to undo it |
-| `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date; `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
+| `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date and time (a day's untimed tasks after its timed ones); `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
 | `gray show [REF]` | Shows one task in full |
 | `gray edit [REF]` | Changes a task: `-t`/`--title`, the dates, the repeat, `-p`, `-n`, `-P` (moves it), `--label`, `--add-label`, `--rm-label` |
 | `gray done [REF...]` | Completes tasks; a repeating one moves to its next date |
