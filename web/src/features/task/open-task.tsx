@@ -48,17 +48,26 @@ export function useOpenTask(taskId: string, onClose: () => void) {
   const me = useMe();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // The address as the task was opened, and whether it has been replaced:
+  // once, from the address it was opened at, never again as the address
+  // changes (a Back pressed before this panel has gone would otherwise
+  // bring it back).
   const location = useLocation();
+  const arrival = useRef({ key: location.key, state: location.state as unknown });
+  const replaced = useRef(false);
   const read = query.data;
   useEffect(() => {
-    if (read === undefined || read.id === taskId) return;
-    if (qc.getQueryData(keys.task(read.id)) === undefined)
+    if (read === undefined || read.id === taskId || replaced.current) return;
+    replaced.current = true;
+    if (qc.getQueryData(keys.task(read.id)) === undefined) {
       qc.setQueryData(keys.task(read.id), read);
+    }
     // Where the app started stays where it started: Back from it must not
     // leave the app (useTaskClose).
-    const state: FirstEntry | null = location.key === "default" ? { firstEntry: true } : null;
-    void navigate(`/task/${read.id}`, { replace: true, state: state ?? location.state });
-  }, [read, taskId, qc, navigate, location.key, location.state]);
+    const { key, state } = arrival.current;
+    const first: FirstEntry | null = key === "default" ? { firstEntry: true } : null;
+    void navigate(`/task/${read.id}`, { replace: true, state: first ?? state });
+  }, [read, taskId, qc, navigate]);
   const closed = useRef(false);
   const gone = useCallback(() => {
     if (closed.current) return;
@@ -80,7 +89,11 @@ export function useOpenTask(taskId: string, onClose: () => void) {
     if (query.isError) void query.refetch();
     if (me.isError) void me.refetch();
   };
-  return { task: shown, me: me.data, gone, failure, retry };
+  // Read by another reference, the task is not shown here: the address is
+  // about to hold its whole id, and the panel it then opens shows it, so no
+  // edit can be begun in this one, which goes.
+  const resolving = read !== undefined && read.id !== taskId;
+  return { task: resolving ? undefined : shown, me: me.data, gone, failure, retry };
 }
 
 /**

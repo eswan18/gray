@@ -371,12 +371,10 @@ describe("a task opened by a short reference, as the CLI prints it", () => {
     const short = rent.id.slice(0, 8);
     const view = renderApp(`/task/${short}`);
     await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
-    await waitFor(() => expect(panelLoaded()).toBe(true));
     // Replaced, not pushed: Back does not come back to the short address.
     expect(view.router.state.historyAction).toBe("REPLACE");
-
     const user = userEvent.setup();
-    await user.click(within(panel()).getByRole("button", { name: "Title: Pay rent, change" }));
+    await user.click(await screen.findByRole("button", { name: "Title: Pay rent, change" }));
     const input = within(panel()).getByRole("textbox", { name: "Title" });
     await user.clear(input);
     await user.type(input, "Pay rent now{Enter}");
@@ -398,8 +396,9 @@ describe("a task opened by a short reference, as the CLI prints it", () => {
     resolveRefs(s);
     const view = renderApp(`/task/${rent.id.slice(0, 8)}`, { layout: "phone" });
     await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
+    await screen.findByRole("button", { name: "Title: Pay rent, change" });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
   });
 });
