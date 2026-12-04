@@ -199,6 +199,37 @@ without `kustomize`. *Since fixed on `main`* (#23, `14dfdd1`), on which
 this branch was rebased before its final verification; it passes there
 with `kustomize` 5.8.2 and skips without it (section 13).
 
+### By the final review of the branch
+
+Migration 0011's SQL and the server's code stood; these are in the
+recovery, the tests, CI and the documents.
+
+22. **The recovery could mark a partly committed migration clean.**
+    `undoLockFailure` trusted `TestMigrationsAreOneTransaction` that each
+    file is one transaction, but the test read only each statement's first
+    word. Postgres runs a file of one statement outside a transaction
+    block, so a lone `DO` block can `COMMIT` partway: the review's
+    one-statement file left its table behind after the 55P03, and a 0012
+    of one `DO` loop committing a batch at a time passed the test; a lone
+    `CREATE INDEX CONCURRENTLY` leaves an invalid index (checked by hand on
+    18.7). A file of two statements or more runs as one implicit
+    transaction, in which those fail with 2D000 or 25001 and roll the whole
+    file back (`TestSeveralStatementsCannotCommitPartway`). So the
+    recovery now undoes only a file of two statements or more with no
+    transaction control and nothing that commits as it goes
+    (`oneTransaction`), the test refuses a one-statement migration after
+    0011, `CALL`, `VACUUM`, `REINDEX` and `CONCURRENTLY`, and
+    `TestMigrationsLockTheirTablesFirst` holds every migration from 0011 on
+    to the lock loop's rule (CLAUDE.md). The recovery's guards were also
+    held by no test: adding 57014 to the lock failures, or dropping the
+    check that the error is the recorded file's own, left
+    `TestUpUndoesOnlyALockFailure` passing. It and
+    `TestUndoLockFailureActsOnlyOnItsFilesOwnError` now fail on each.
+    Migrations 0001 to 0010 meet the new statement rules; 0007 is one
+    statement, and 0003, 0006 and 0008 change policies or lock several
+    tables without the loop. All are applied everywhere, so the rules
+    start after them.
+
 ## 1. What and why
 
 Gray's database is its security boundary: row-level security decides what
@@ -497,11 +528,13 @@ statements the same way, in an implicit transaction. Its steps, in order:
    runs 0011 from the start. Meanwhile the database is exactly 10's, so
    the running pod, built for 10, keeps serving and can restart. `Up` does
    this only for an error from running the file itself, with SQLSTATE 55P03
-   or 40P01, while the record is that file's version and dirty. It relies
-   on every migration being one transaction, which
-   `TestMigrationsAreOneTransaction` holds: no file may control its
-   transaction. Any other failure keeps golang-migrate's dirty mark, for a
-   person to repair (README, "When a migration fails").
+   or 40P01, while the record is that file's version and dirty, and only
+   when the file is one transaction: two statements or more, which
+   Postgres runs as one implicit transaction, none of which ends the
+   transaction or commits as it goes (`oneTransaction`; revised after the
+   final review, problem 22). `TestMigrationsAreOneTransaction` holds every
+   migration after 0011 to that. Any other failure keeps golang-migrate's
+   dirty mark, for a person to repair (README, "When a migration fails").
 
    The tests: `TestMembershipMigrationWaitsOutARequest` (a request holds
    `gray.comments` for a second; another reading the other six meanwhile

@@ -6,11 +6,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"slices"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/golang-migrate/migrate/v4/database"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -75,70 +79,283 @@ func TestUpOnSecondDatabaseInSameCluster(t *testing.T) {
 	testdb.Fresh(t) // fails the test itself if migrate.Up errors
 }
 
-// A migration that fails only because a request held a table it needed,
-// SQLSTATE 55P03 or 40P01, has been rolled back whole, so Up records the
-// previous version again, not dirty, and still fails; the next run starts
-// the migration over. The first migration failing so leaves no version at
-// all. Any other failure keeps golang-migrate's dirty mark, which refuses
-// every later run until a person repairs it. Migration 0011 giving up on
-// its locks is TestMembershipMigrationGivesUpAndIsRetried, in
-// internal/dbtest.
-func TestUpUndoesOnlyALockFailure(t *testing.T) {
+// record is a row of public.schema_migrations.
+type record struct {
+	Version uint
+	Dirty   bool
+}
+
+// records reads public.schema_migrations.
+func records(t *testing.T, db *testdb.DB) []record {
+	t.Helper()
+	rows, err := db.Owner.Query(context.Background(), `SELECT version, dirty FROM public.schema_migrations`)
+	require.NoError(t, err)
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[record])
+	require.NoError(t, err)
+	return got
+}
+
+// tableExists reports whether table exists in db.
+func tableExists(t *testing.T, db *testdb.DB, table string) bool {
+	t.Helper()
+	var exists bool
+	require.NoError(t, db.Owner.QueryRow(context.Background(), `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
+	return exists
+}
+
+// waitForTheTest is a statement that makes a migration file wait until the
+// test lets it go on (whileWaiting).
+const waitForTheTest = `SELECT pg_advisory_xact_lock(4242, 4242);`
+
+// whileWaiting runs up while the test holds the advisory lock that
+// waitForTheTest waits for, runs during once a migration file waits for it,
+// then lets the file go on, and returns up's error.
+func whileWaiting(t *testing.T, db *testdb.DB, up func() error, during func(ctx context.Context)) error {
+	t.Helper()
 	ctx := context.Background()
+	conn, err := db.Owner.Acquire(ctx)
+	require.NoError(t, err)
+	defer conn.Release()
+	_, err = conn.Exec(ctx, `SELECT pg_advisory_lock(4242, 4242)`)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- up() }()
+	// A deadline that only bounds a hang.
+	deadline := time.Now().Add(time.Minute)
+	for waiting := false; !waiting; {
+		select {
+		case err := <-done:
+			require.FailNow(t, "the migration ended before it waited", "%v", err)
+		default:
+		}
+		require.True(t, time.Now().Before(deadline), "the migration never waited")
+		require.NoError(t, db.Owner.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory'
+			AND classid = 4242 AND objid = 4242 AND objsubid = 2 AND NOT granted)`).Scan(&waiting))
+		if !waiting {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	during(ctx)
+	_, err = conn.Exec(ctx, `SELECT pg_advisory_unlock(4242, 4242)`)
+	require.NoError(t, err)
+	return <-done
+}
+
+// A migration that fails only because a request held a table it needed,
+// SQLSTATE 55P03 or 40P01, has been rolled back whole when its file is one
+// transaction, so Up records the previous version again, not dirty, and
+// still fails; the next run starts the migration over. The first migration
+// failing so leaves no version at all. Any other failure keeps
+// golang-migrate's dirty mark, which refuses every later run until a person
+// repairs it: another SQLSTATE, a statement timeout among them; a lock
+// failure in a file Postgres may have committed part of; a lock failure
+// recording the version after the file has committed, which comes from
+// another query than the file; and one while the record names another
+// version than the file's. Migration 0011 giving up on its locks is
+// TestMembershipMigrationGivesUpAndIsRetried, in internal/dbtest.
+func TestUpUndoesOnlyALockFailure(t *testing.T) {
 	const first = `CREATE TABLE public.first ();`
 	const second = `CREATE TABLE public.second ();`
+	// The third is two statements, as a migration the recovery may undo
+	// is, so that only the file check stops it being undone in its case.
+	const third = `CREATE TABLE public.third (); COMMENT ON TABLE public.third IS 'the third';`
+	file := func(sql string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(sql + "\n")} }
 	failing := func(sql, condition string) *fstest.MapFile {
-		return &fstest.MapFile{Data: []byte(sql + "\nDO $$ BEGIN RAISE " + condition + "; END $$;\n")}
-	}
-	ok := func(sql string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(sql + "\n")} }
-	type record struct {
-		Version uint
-		Dirty   bool
+		return file(sql + "\nDO $$ BEGIN RAISE " + condition + "; END $$;")
 	}
 	for _, c := range []struct {
 		name   string
 		files  fstest.MapFS
 		code   string
 		record []record
+		left   []string // what the failure left behind; every other table of first, second and third is absent
+		says   string   // a part of the error's text, when the recovery explains itself
+		// during, when set, runs while the file waits for the test
+		// (whileWaiting), and returns what to do once Up has returned.
+		during func(t *testing.T, ctx context.Context, db *testdb.DB) (after func())
 	}{
-		{"a deadlock", fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": failing(second, "deadlock_detected")},
-			"40P01", []record{{1, false}}},
-		{"a lock timeout", fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": failing(second, "lock_not_available")},
-			"55P03", []record{{1, false}}},
-		{"the first migration's lock timeout", fstest.MapFS{"1_first.up.sql": failing(first, "lock_not_available")},
-			"55P03", []record{}},
-		{"another error", fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": failing(second, "division_by_zero")},
-			"22012", []record{{2, true}}},
+		{name: "a deadlock", files: fstest.MapFS{"1_first.up.sql": file(first), "2_second.up.sql": failing(second, "deadlock_detected")},
+			code: "40P01", record: []record{{1, false}}, left: []string{"public.first"}, says: "recorded again, not dirty"},
+		{name: "a lock timeout", files: fstest.MapFS{"1_first.up.sql": file(first), "2_second.up.sql": failing(second, "lock_not_available")},
+			code: "55P03", record: []record{{1, false}}, left: []string{"public.first"}, says: "recorded again, not dirty"},
+		{name: "the first migration's lock timeout", files: fstest.MapFS{"1_first.up.sql": failing(first, "lock_not_available")},
+			code: "55P03", record: []record{}, says: "recorded again, not dirty"},
+		{name: "another error", files: fstest.MapFS{"1_first.up.sql": file(first), "2_second.up.sql": failing(second, "division_by_zero")},
+			code: "22012", record: []record{{2, true}}, left: []string{"public.first"}},
+		{name: "a statement timeout", files: fstest.MapFS{"1_first.up.sql": file(first), "2_second.up.sql": failing(second, "query_canceled")},
+			code: "57014", record: []record{{2, true}}, left: []string{"public.first"}},
+		{
+			// The review's file: Postgres runs one statement outside a
+			// transaction block, so the DO block's COMMIT keeps the table.
+			name: "a lock failure in a file of one statement",
+			files: fstest.MapFS{"1_first.up.sql": file(first),
+				"2_second.up.sql": file(`DO $$ BEGIN CREATE TABLE public.second (); COMMIT; RAISE lock_not_available; END $$`)},
+			code: "55P03", record: []record{{2, true}}, left: []string{"public.first", "public.second"},
+			says: "it is 1 statement, which Postgres runs outside a transaction block",
+		},
+		{
+			name: "a lock failure in a file that commits",
+			files: fstest.MapFS{"1_first.up.sql": file(first),
+				"2_second.up.sql": failing(second+"\nCOMMIT;\n"+third, "lock_not_available")},
+			code: "55P03", record: []record{{2, true}}, left: []string{"public.first", "public.second"},
+			says: "its statement 2 begins COMMIT",
+		},
+		{
+			// The file runs and commits, and then recording it as done
+			// waits for a request that holds public.schema_migrations, until
+			// the file's own lock timeout: a lock failure, from another
+			// query than the file's, after the migration committed. The
+			// request still holds the table while Up returns, so a wrongful
+			// undo could not record anything either:
+			// TestUndoLockFailureActsOnlyOnItsFilesOwnError holds the check
+			// on the query without it.
+			name: "a lock failure recording the version",
+			files: fstest.MapFS{"1_first.up.sql": file(first),
+				"2_second.up.sql": file(second + "\n" + waitForTheTest + "\nSET lock_timeout = '100ms';")},
+			code: "55P03", record: []record{{2, true}}, left: []string{"public.first", "public.second"},
+			during: func(t *testing.T, ctx context.Context, db *testdb.DB) func() {
+				tx, err := db.Owner.Begin(ctx)
+				require.NoError(t, err)
+				_, err = tx.Exec(ctx, `LOCK TABLE public.schema_migrations IN ACCESS SHARE MODE`)
+				require.NoError(t, err)
+				return func() { require.NoError(t, tx.Rollback(ctx)) }
+			},
+		},
+		{
+			// Someone records version 3 while 2 runs: the record is not the
+			// failed file's, so nothing says the database is as 2's
+			// predecessor left it.
+			name: "a lock failure while the record names another version",
+			files: fstest.MapFS{"1_first.up.sql": file(first),
+				"2_second.up.sql": failing(second+"\n"+waitForTheTest, "lock_not_available"), "3_third.up.sql": file(third)},
+			code: "55P03", record: []record{{3, true}}, left: []string{"public.first"},
+			during: func(t *testing.T, ctx context.Context, db *testdb.DB) func() {
+				_, err := db.Owner.Exec(ctx, `UPDATE public.schema_migrations SET version = 3`)
+				require.NoError(t, err)
+				return func() {}
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
 			db := testdb.Unmigrated(t)
-			err := migrate.UpFrom(ctx, db.OwnerURL, c.files)
-			assert.ErrorContains(t, err, "(SQLSTATE "+c.code+")")
-			rows, err := db.Owner.Query(ctx, `SELECT version, dirty FROM public.schema_migrations`)
-			require.NoError(t, err)
-			got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[record])
-			require.NoError(t, err)
-			assert.Equal(t, c.record, got, "public.schema_migrations")
-			// The failed file left nothing behind: it was one transaction.
-			failed := "public.second"
-			if len(c.files) == 1 {
-				failed = "public.first"
+			up := func() error { return migrate.UpFrom(ctx, db.OwnerURL, c.files) }
+			var err error
+			if c.during == nil {
+				err = up()
+			} else {
+				var after func()
+				err = whileWaiting(t, db, up, func(ctx context.Context) { after = c.during(t, ctx, db) })
+				after()
 			}
-			var exists bool
-			require.NoError(t, db.Owner.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, failed).Scan(&exists))
-			assert.False(t, exists, "%s exists", failed)
+			assert.ErrorContains(t, err, "(SQLSTATE "+c.code+")")
+			if c.says != "" {
+				assert.ErrorContains(t, err, c.says)
+			}
+			assert.Equal(t, c.record, records(t, db), "public.schema_migrations")
+			for _, table := range []string{"public.first", "public.second", "public.third"} {
+				assert.Equal(t, slices.Contains(c.left, table), tableExists(t, db, table), "%s exists", table)
+			}
 
 			// The next run, once the lock is to be had, which the files
 			// now succeeding stand for.
-			fixed := fstest.MapFS{"1_first.up.sql": ok(first), "2_second.up.sql": ok(second)}
+			fixed := fstest.MapFS{"1_first.up.sql": file(first), "2_second.up.sql": file(second)}
 			err = migrate.UpFrom(ctx, db.OwnerURL, fixed)
 			if len(c.record) > 0 && c.record[0].Dirty {
-				assert.ErrorContains(t, err, "Dirty database version 2")
+				assert.ErrorContains(t, err, fmt.Sprintf("Dirty database version %d", c.record[0].Version))
 				return
 			}
 			require.NoError(t, err)
-			require.NoError(t, db.Owner.QueryRow(ctx, `SELECT to_regclass('public.second') IS NOT NULL`).Scan(&exists))
-			assert.True(t, exists)
+			assert.True(t, tableExists(t, db, "public.second"))
+		})
+	}
+}
+
+// The recovery's guards one at a time, each against an error made to pass
+// every other: it undoes only a lock failure whose query is the whole text
+// of the migration the record names, while that record is dirty. A lock
+// failure in recording a version after its file has committed comes from
+// another query (a TRUNCATE of the record), and so would one statement of a
+// file, were golang-migrate to send a file a statement at a time; the
+// record can name another migration, or be clean, when someone else has
+// written it meanwhile. TestUpUndoesOnlyALockFailure has the first and the
+// third from a real run, where the lock that failed the TRUNCATE would also
+// have kept a wrongful undo from recording anything.
+func TestUndoLockFailureActsOnlyOnItsFilesOwnError(t *testing.T) {
+	const second = "CREATE TABLE public.second ();\nCOMMENT ON TABLE public.second IS 'the second';\n"
+	const third = "CREATE TABLE public.third ();\nCOMMENT ON TABLE public.third IS 'the third';\n"
+	files := fstest.MapFS{
+		"1_first.up.sql":  {Data: []byte("CREATE TABLE public.first ();\nCOMMENT ON TABLE public.first IS 'the first';\n")},
+		"2_second.up.sql": {Data: []byte(second)},
+		"3_third.up.sql":  {Data: []byte(third)},
+	}
+	failure := func(query, code string) error {
+		return database.Error{OrigErr: &pgconn.PgError{Severity: "ERROR", Message: "failed", Code: code},
+			Err: "migration failed", Query: []byte(query)}
+	}
+	for _, c := range []struct {
+		name   string
+		dirty  bool
+		err    error
+		record record
+	}{
+		{"the file's own lock failure", true, failure(second, "55P03"), record{1, false}},
+		{"its own deadlock", true, failure(second, "40P01"), record{1, false}},
+		{"its own statement timeout", true, failure(second, "57014"), record{2, true}},
+		{"a lock failure of another query", true, failure(`TRUNCATE "public"."schema_migrations"`, "55P03"), record{2, true}},
+		{"a lock failure of one of its statements", true, failure("CREATE TABLE public.second ();", "55P03"), record{2, true}},
+		{"a lock failure of another migration", true, failure(third, "55P03"), record{2, true}},
+		{"its own lock failure, the record clean", false, failure(second, "55P03"), record{2, false}},
+		{"its own lock failure, as a pointer", true, ptr(failure(second, "55P03").(database.Error)), record{2, true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			db := testdb.Unmigrated(t)
+			require.NoError(t, migrate.UpFrom(ctx, db.OwnerURL, fstest.MapFS{
+				"1_first.up.sql": files["1_first.up.sql"], "2_second.up.sql": files["2_second.up.sql"]}))
+			_, err := db.Owner.Exec(ctx, `UPDATE public.schema_migrations SET dirty = $1`, c.dirty)
+			require.NoError(t, err)
+			err = migrate.UndoLockFailure(db.OwnerURL, files, c.err)
+			assert.ErrorContains(t, err, "failed")
+			assert.Equal(t, []record{c.record}, records(t, db))
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// What undoLockFailure relies on, in Postgres itself: a file of two
+// statements or more runs as one transaction, in which nothing commits
+// partway. A DO block's or a procedure's COMMIT fails with 2D000, and
+// CONCURRENTLY and VACUUM refuse to run, with 25001; the file's first
+// statement is rolled back with the rest. A file of one statement is not so
+// held: "a lock failure in a file of one statement", above.
+func TestSeveralStatementsCannotCommitPartway(t *testing.T) {
+	const commits = `CREATE TABLE public.third (); COMMIT; RAISE lock_not_available;`
+	for _, c := range []struct {
+		name, setup, statement, code string
+	}{
+		{"a DO block's COMMIT", "SELECT 1;", `DO $$ BEGIN ` + commits + ` END $$;`, "2D000"},
+		{"a procedure's COMMIT", `CREATE PROCEDURE public.commits() LANGUAGE plpgsql AS $$ BEGIN ` + commits + ` END $$;`,
+			`CALL public.commits();`, "2D000"},
+		{"CREATE INDEX CONCURRENTLY", "SELECT 1;", `CREATE INDEX CONCURRENTLY second_x ON public.second (x);`, "25001"},
+		{"REINDEX CONCURRENTLY", "SELECT 1;", `REINDEX TABLE CONCURRENTLY public.second;`, "25001"},
+		{"VACUUM", "SELECT 1;", `VACUUM public.second;`, "25001"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			db := testdb.Unmigrated(t)
+			err := migrate.UpFrom(ctx, db.OwnerURL, fstest.MapFS{
+				"1_setup.up.sql":  {Data: []byte(c.setup + "\nCREATE TABLE public.first ();")},
+				"2_second.up.sql": {Data: []byte("CREATE TABLE public.second (x int);\n" + c.statement)},
+			})
+			assert.ErrorContains(t, err, "(SQLSTATE "+c.code+")")
+			assert.Equal(t, []record{{2, true}}, records(t, db))
+			assert.False(t, tableExists(t, db, "public.second"), "the file's first statement was committed")
+			assert.False(t, tableExists(t, db, "public.third"), "the DO block or the procedure committed")
 		})
 	}
 }

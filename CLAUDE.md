@@ -88,15 +88,28 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   database records only the version it reached and would silently differ.
 - A migration file holds no transaction control: no `BEGIN`, `COMMIT`,
   `ROLLBACK`, `SAVEPOINT` or other statement that starts or ends a
-  transaction, and function bodies dollar-quoted, not `BEGIN ATOMIC`.
-  golang-migrate sends each file as one string, which Postgres runs as one
-  transaction, so a file that fails leaves nothing of itself behind
-  (`TestMigrationsAreOneTransaction`). `migrate.Up` relies on it: when a
-  migration fails while running with SQLSTATE 55P03 (a lock timeout or
-  `NOWAIT`) or 40P01 (a deadlock), it records the previous version again,
-  not dirty, and still fails, so that the next run, such as the migrate
-  Job's retry, starts the migration over (`TestUpUndoesOnlyALockFailure`).
-  Any other failure stays recorded as dirty, for a person to repair
+  transaction, and function bodies dollar-quoted, not `BEGIN ATOMIC`; no
+  statement that commits as it goes or refuses a transaction (`CALL`,
+  `VACUUM`, `REINDEX`, anything `CONCURRENTLY`); and, after 0011, at least
+  two statements, unless `oneStatementMigrations` lists it with a reason
+  (`TestMigrationsAreOneTransaction`, which reads each file's top-level
+  statements as Postgres splits them). golang-migrate sends each file as
+  one string. Postgres runs a string of two statements or more as one
+  implicit transaction, in which a `COMMIT` inside a `DO` block or a
+  procedure fails (2D000) and `CONCURRENTLY` and `VACUUM` refuse to run
+  (25001), so a file that fails leaves nothing of itself behind
+  (`TestSeveralStatementsCannotCommitPartway`); a string of one statement
+  it runs outside a transaction block, where a `DO` block may `COMMIT`
+  partway and `CREATE INDEX CONCURRENTLY` commits between its phases.
+  `migrate.Up` relies on it: when a migration fails while running with
+  SQLSTATE 55P03 (a lock timeout or `NOWAIT`) or 40P01 (a deadlock), the
+  error is that of running the file the record names, the record is dirty,
+  and the file is one transaction by those rules (`oneTransaction` in
+  `internal/migrate`), it records the previous version again, not dirty,
+  and still fails, so that the next run, such as the migrate Job's retry,
+  starts the migration over (`TestUpUndoesOnlyALockFailure`,
+  `TestUndoLockFailureActsOnlyOnItsFilesOwnError`). Any other failure,
+  57014 among them, stays recorded as dirty, for a person to repair
   (`README.md`, "When a migration fails").
 - There are three roles: `gray_app` (the server), `gray_views` (owns the
   views) and `gray_filter` (runs users' filters). Each is `NOSUPERUSER
@@ -793,25 +806,42 @@ change to its output, its storage or its requests as a security change.
   `TestPoliciesTestMembershipByArray` checks every policy's form, and
   `TestRequestsReadOnlyTheCallersRows` that the function runs once a
   statement ("the policy function runs once a statement").
-- **A migration that changes policies on several tables locks them all
-  first, all at once or none, and never queues.** As 0011's step 0 does: a
-  `DO` block asks for every such table in one `LOCK TABLE ... IN ACCESS
-  EXCLUSIVE MODE NOWAIT` and, while a request holds one, again every 50
-  ms, giving up after 30 seconds with 55P03; a failed attempt's
-  subtransaction rolls back and releases what it took, and `SET LOCAL
-  statement_timeout` sits above the deadline so that the connection's own
-  cannot cut it short. A plain `LOCK`, or locks taken one `ALTER POLICY`
-  at a time, queue: they can deadlock with a request that holds one table
-  and waits for another, and every new request queues behind them. The
-  migrating role cannot lock a view `gray_views` owns, so a migration that
-  also replaces one keeps a small deadlock window with a request reading
-  it, until Postgres ends one of the two after a second. A migration that
-  fails on a lock is rolled back whole and recorded at the previous version
-  again (the migrations rule, above).
+- **A migration that changes a policy, or locks two or more existing
+  tables of `gray`, locks them all first, all at once or none, and never
+  queues.** As 0011's step 0 does: `SET LOCAL lock_timeout` and `SET LOCAL
+  statement_timeout`, then a `DO` block that asks for every such table in
+  one `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE NOWAIT` and, while a request
+  holds one, again every 50 ms, giving up after 30 seconds with 55P03; a
+  failed attempt's subtransaction rolls back and releases what it took,
+  and the statement timeout sits above the deadline so that the
+  connection's own cannot cut it short. A plain `LOCK`, or locks taken one
+  `ALTER POLICY` at a time, queue: they can deadlock with a request that
+  holds one table and waits for another, and every new request queues
+  behind them. The migrating role cannot lock a view `gray_views` owns, so
+  a migration that also replaces one keeps a small deadlock window with a
+  request reading it, until Postgres ends one of the two after a second. A
+  migration that fails on a lock is rolled back whole and recorded at the
+  previous version again (the migrations rule, above).
+  `TestMigrationsLockTheirTablesFirst` (`internal/migrate/locks_test.go`)
+  holds every migration from 0011 on to this rule, read from its text: a
+  migration locks an existing table of `gray` (one it did not create
+  earlier in the file) when a top-level statement names it in `CREATE`,
+  `ALTER` or `DROP POLICY`, `ALTER TABLE`, `DROP TABLE`, `TRUNCATE`,
+  `LOCK`, `CREATE INDEX`, the `CREATE`, `ALTER` or `DROP` of a trigger or a
+  rule, or `CLUSTER`, as the table of an index that `DROP INDEX` or `ALTER
+  INDEX` names, or after `REFERENCES` in `CREATE TABLE` or `ALTER TABLE`;
+  every such table is named with its schema. One that changes a policy on
+  such a table, or locks two or more, begins with the two `SET LOCAL`s and
+  nothing else, then the `DO` block, whose body has the `LOOP`, one `LOCK
+  TABLE ... IN ACCESS EXCLUSIVE MODE NOWAIT` naming every one of those
+  tables, an `EXCEPTION WHEN lock_not_available` handler, `pg_sleep`, a
+  deadline from `clock_timestamp()`, and `RAISE lock_not_available`.
+  Migrations 0003, 0006 and 0008 predate the rule and break it.
   `TestMembershipMigrationLocksItsTablesFirst`,
   `TestMembershipMigrationWaitsOutARequest`,
   `TestMembershipMigrationAndARequestBothComplete` and
-  `TestMembershipMigrationGivesUpAndIsRetried` hold 0011 to it.
+  `TestMembershipMigrationGivesUpAndIsRetried` hold 0011's loop to its
+  behaviour.
 - **A label is looked up by key, one link at a time.**
   `gray.tasks_computed`'s `labels` and `label_ids`, and the store's
   `removeTaskLabelsSQL`, find each live link's label by its id in a
