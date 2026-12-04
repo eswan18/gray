@@ -13,11 +13,21 @@ import { cn } from "@/ui/cn";
  * The menu is not portalled and is placed with position: fixed, so
  * nothing here may set a transform, a filter or an overflow clip.
  */
-export function Header({ layout }: { layout: Layout }) {
+export function Header({ layout, stuck = false }: { layout: Layout; stuck?: boolean }) {
   const me = useMe().data;
   const phone = layout === "phone";
   return (
-    <header className={cn(headerFrame, "gap-4")}>
+    <header
+      className={cn(
+        headerFrame,
+        "gap-4",
+        // A task's panel lies over the page below it (768 to 1,099 px): the
+        // header is held at the top, above the panel and its shadow, so the
+        // panel's top always meets its rule, scrolled or not. Sticky makes
+        // no containing block for the menu's position: fixed.
+        stuck && "sticky top-0 z-30 bg-bg",
+      )}
+    >
       <Link
         to="/"
         className={cn(

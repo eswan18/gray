@@ -856,6 +856,14 @@ func (tab *Tab) Phone() {
 		chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3)))
 }
 
+// Viewport makes the page width × height CSS pixels, as a desktop window
+// of that size: a narrower desktop than the tab's own (desktopWidth), such
+// as one where the task panel lies over the page (768 to 1,099 px).
+func (tab *Tab) Viewport(width, height int64) {
+	tab.t.Helper()
+	tab.do(fmt.Sprintf("make the window %d × %d", width, height), chromedp.EmulateViewport(width, height))
+}
+
 // Go opens path on the server in this tab, as typing its address would,
 // waits for the page's load event and returns the document's response.
 func (tab *Tab) Go(path string) *network.Response {

@@ -221,7 +221,7 @@ describe("a task's address", () => {
     // to its top from 1,100 px, it then fits the window, scrolled or not,
     // and adds no height to the page (measured in a browser by webtest).
     expect(panel.parentElement).toContainElement(header());
-    expect(panel).toHaveClass("h-dvh", "min-[1100px]:sticky", "min-[1100px]:top-0");
+    expect(panel).toHaveClass("min-[1100px]:h-dvh", "min-[1100px]:sticky", "min-[1100px]:top-0");
 
     await act(() => router.navigate(-1));
     expect(router.state.location.pathname).toBe("/");

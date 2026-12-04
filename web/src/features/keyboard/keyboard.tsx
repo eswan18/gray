@@ -17,7 +17,7 @@ import { useShortcuts, type Binding, type ShortcutKey } from "@/features/keyboar
 import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
 import { useTaskClose } from "@/features/task/task-route";
-import { useLayout, type Layout } from "@/lib/use-layout";
+import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
 import { useFocusSearch } from "@/slots/search";
 import { Kbd } from "@/ui/kbd";
 
@@ -155,12 +155,18 @@ export function useScreenSelection(
  *   Escape  closes the open task; else clears the selection. Inside the
  *           panel the panel closes itself and the key goes no further.
  *   ?       opens "Keyboard shortcuts"
+ *
+ * While a task's panel lies over the page (768 to 1,099 px wide, where
+ * main is inert: shell.tsx), the keys that act on what it covers, n, j,
+ * k, x and Enter, do nothing and leave the key to the browser: the rows
+ * and quick add are beneath it. /, Escape and ? act as ever.
  */
 export function ShellShortcuts({ layout }: { layout: Layout }) {
   const navigate = useNavigate();
   const keys = useContext(ScreenKeysContext);
   const screen = keys?.host ?? null;
   const taskOpen = useMatch("/task/:id") !== null;
+  const covered = usePanelOver() && taskOpen;
   const closeTask = useTaskClose("desktop");
   const focusSearch = useFocusSearch();
   const complete = useComplete();
@@ -173,18 +179,19 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
 
   const bindings: Record<ShortcutKey, Binding> = {
     n: () => {
+      if (covered) return false;
       if (!quickAddRef.focus()) void navigate("/", { state: { focusQuickAdd: true } });
     },
     "/": () => focusSearch(),
-    j: () => screen?.current?.next(),
-    k: () => screen?.current?.prev(),
+    j: () => (covered ? false : screen?.current?.next()),
+    k: () => (covered ? false : screen?.current?.prev()),
     x: () => {
-      const task = screen?.current?.selected();
+      const task = covered ? null : screen?.current?.selected();
       if (!task) return false;
       void complete(task);
     },
     Enter: () => {
-      if (document.activeElement?.closest(OPENS_ITSELF)) return false;
+      if (covered || document.activeElement?.closest(OPENS_ITSELF)) return false;
       const task = screen?.current?.selected();
       if (!task) return false;
       void navigate(`/task/${task.id}`);

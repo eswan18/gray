@@ -1,8 +1,12 @@
 package webtest
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -89,6 +93,111 @@ func TestKeyboardOnly(t *testing.T) {
 	h.WaitVisible(Dialog("Keyboard shortcuts"))
 	h.Press("Escape")
 	h.WaitGone(Dialog("Keyboard shortcuts"))
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// TestThePanelOverThePage: from 768 to 1,099 px wide a task's panel lies
+// over the page, below the header. The header's search and account button
+// stay uncovered and in reach, the header held at the top when the page is
+// scrolled; Tab goes from the header into the panel and round again, never
+// to a row or quick add beneath it; j, k, x and n leave the rows alone; the
+// skip link goes to the panel's title. Escape closes it, focus goes back to
+// the task's row, and the rows are in reach again.
+func TestThePanelOverThePage(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("narrow")
+	alpha := h.CreateTask(u, wire.TaskCreate{Title: "Alpha"})
+	// Enough rows to scroll the page at this height.
+	for i := range 30 {
+		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Filler %02d", i)})
+	}
+	h.Viewport(960, 700)
+	h.Go("/")
+	h.WaitVisible(Row("Alpha"))
+	h.Click(Link("Alpha"))
+	h.WaitURL("/task/" + alpha.ID.String())
+	h.WaitVisible(Panel("Alpha"))
+	h.WaitFocus(Heading("Alpha"))
+	h.WaitSettled()
+	// WCAG's rules only: the page beneath is inert, so, as under any modal
+	// layer, the document's accessibility tree holds neither main nor the
+	// home's h1, which two of axe's best practices (landmark-one-main,
+	// page-has-heading-one) look for. Beside the page, from 1,100 px,
+	// TestEveryScreenIsAccessible holds the panel to all of them.
+	h.AxeWCAG("the panel over the page")
+
+	// Below the header's rule, scrolled or not; the search and the account
+	// button uncovered (Click fails on a covered element).
+	for _, scroll := range []int{0, 600} {
+		h.Eval(fmt.Sprintf(`window.scrollTo(0, %d), window.scrollY`, scroll), new(float64))
+		h.WaitStill()
+		header, panel := h.Box(Role("banner", "")), h.Box(Panel("Alpha"))
+		assert.InDelta(t, 0, header.Y, 0.5, "scrolled %d: the header is at the top", scroll)
+		assert.InDelta(t, header.Y+header.Height, panel.Y, 0.5, "scrolled %d: the panel starts at the header's rule", scroll)
+		h.Click(Button("Account"))
+		h.WaitVisible(MenuItem("Sign out"))
+		h.Press("Escape")
+		h.WaitGone(MenuItem("Sign out"))
+		h.Click(Field("Search"))
+		h.WaitFocus(Field("Search"))
+	}
+
+	// Tab from the account button: into the panel, round its controls and
+	// back to the header, never beneath it.
+	h.Focus(Button("Account"))
+	where := func() string {
+		var s string
+		h.Eval(`(() => {
+			const el = document.activeElement;
+			if (!el || el === document.body) return "nowhere";
+			if (el.closest("main")) return "main";
+			if (el.closest("aside")) return "panel";
+			if (el.closest("header")) return "header";
+			return "page";
+		})()`, &s)
+		return s
+	}
+	var path []string
+	for range 40 {
+		h.Press("Tab")
+		path = append(path, where()+" "+h.Focused())
+	}
+	assert.True(t, strings.HasPrefix(path[0], "panel "), "Tab from the account button goes into the panel, not to %s", path[0])
+	for _, p := range path {
+		assert.False(t, strings.HasPrefix(p, "main "), "Tab reached %s, beneath the panel: %v", p, path)
+	}
+	assert.True(t, slices.ContainsFunc(path, func(p string) bool { return strings.HasPrefix(p, "header ") }),
+		"Tab came round to the header again: %v", path)
+	// Shift+Tab from the panel's first control goes back to the header.
+	h.Focus(Button("Account"))
+	h.Press("Tab")
+	h.Press("Tab", chromedp.ModifierShift)
+	h.WaitFocus(Button("Account"))
+
+	// The rows' keys: nothing beneath the panel moves or completes.
+	h.Focus(Heading("Alpha"))
+	for _, k := range []string{"j", "j", "k", "x", "n"} {
+		h.Press(k)
+	}
+	assert.Equal(t, "panel", where(), "focus stays in the panel")
+	assert.Equal(t, "/task/"+alpha.ID.String(), h.Location())
+	assert.Nil(t, h.Task(u, alpha.ID).CompletedAt, "x completed nothing")
+
+	// The skip link: the panel's title.
+	h.Focus(Link("Skip to tasks"))
+	h.Press("Enter")
+	h.WaitFocus(Heading("Alpha"))
+
+	// Escape: closed, focus on the task's row, and the rows in reach.
+	h.Press("Escape")
+	h.WaitURL("/")
+	h.WaitGone(Panel("Alpha"))
+	h.WaitFocus(Link("Alpha"))
+	h.Press("j")
+	h.WaitFocus(Link("Alpha"))
+	h.Press("j")
+	h.WaitFocus(Link("Filler 00"))
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

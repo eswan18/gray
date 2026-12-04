@@ -231,6 +231,89 @@ describe("Enter and Escape", () => {
   });
 });
 
+describe("where the panel lies over the page (768 to 1,099 px)", () => {
+  /** A task's panel open over the home, at a width under 1,100 px, with focus on its title. */
+  async function overThePage() {
+    setMedia({ narrow: true });
+    const view = await open(`/task/${book.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    await waitFor(() => expect(panel()).toContainElement(document.activeElement as HTMLElement));
+    return view;
+  }
+
+  it("leaves the rows beneath it out of reach: main is inert, the header and the panel are not", async () => {
+    await overThePage();
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
+    expect(screen.getByRole("banner")).not.toHaveAttribute("inert");
+    expect(panel()).not.toHaveAttribute("inert");
+    expect(screen.getByRole("banner").closest("[inert]")).toBeNull();
+    expect(panel()!.closest("[inert]")).toBeNull();
+    // Past the header is the panel: the skip link goes to its title.
+    act(() => screen.getByRole("button", { name: "Account" }).focus());
+    fireEvent.click(screen.getByRole("link", { name: "Skip to tasks" }));
+    expect(screen.getByRole("heading", { name: "Read a book" })).toHaveFocus();
+  });
+
+  it("gives j, k, x, Enter and n nothing to do beneath it; Escape closes it, and they act again", async () => {
+    // At this width with no panel the rows' keys act: j selects a row.
+    setMedia({ narrow: true });
+    const view = await open();
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    await act(() => view.router.navigate(`/task/${book.id}`));
+    await screen.findByRole("heading", { name: "Comments" });
+    await waitFor(() => expect(panel()).toContainElement(document.activeElement as HTMLElement));
+
+    // Over the page: the selection beneath stays where it was, and nothing acts on it.
+    await view.user.keyboard("jkj");
+    expect(selected()).toEqual(["Pay rent"]);
+    expect(panel()).toContainElement(document.activeElement as HTMLElement);
+    await view.user.keyboard("x");
+    act(() => screen.getByRole("heading", { name: "Read a book" }).focus());
+    await view.user.keyboard("{Enter}");
+    await view.user.keyboard("n");
+    expect(screen.getByRole("textbox", { name: "Add a task", hidden: true })).not.toHaveFocus();
+    expect(where(view)).toBe(`/task/${book.id}`);
+    expect(view.completions()).toEqual([]);
+
+    // Escape closes it; the rows are in reach again.
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Water plants"]);
+    expect(linkOf(plants)).toHaveFocus();
+  });
+
+  it("leaves / and ? to the header and the page: the search takes focus, the list of shortcuts opens", async () => {
+    const view = await overThePage();
+    await view.user.keyboard("?");
+    const list = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(list).not.toBeInTheDocument());
+    await view.user.keyboard("/");
+    const search = within(screen.getByRole("banner")).getByRole("textbox", { name: "Search" });
+    expect(search).toHaveFocus();
+    expect(where(view)).toBe(`/task/${book.id}`);
+  });
+
+  it("is beside the page from 1,100 px: main is not inert, and the rows' keys act", async () => {
+    const view = await open(`/task/${book.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    act(() => setMedia({ narrow: true }));
+    await waitFor(() =>
+      expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert"),
+    );
+    act(() => setMedia({ narrow: false }));
+    await waitFor(() => expect(screen.getByRole("main")).not.toHaveAttribute("inert"));
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+  });
+});
+
 describe("n, / and ?", () => {
   it("n focuses quick add, where every key is text and nothing moves", async () => {
     const view = await open();
