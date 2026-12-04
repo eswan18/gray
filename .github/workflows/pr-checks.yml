@@ -188,10 +188,10 @@ jobs:
     # has reported on a pull request (README.md, "Continuous integration").
     name: Image
     runs-on: ubuntu-latest
-    # A cold build, every time: pulling the Go image, compiling the parser's
-    # C, linking the server, then the smoke test's Postgres and nine checks,
-    # about four minutes in all. The limit leaves a wide margin and still
-    # stops a hung build.
+    # A cold build, every time: pulling the Node and Go images, building the
+    # web app beside compiling the parser's C and linking the server, then
+    # the smoke test's Postgres and its checks, about four minutes in all.
+    # The limit leaves a wide margin and still stops a hung build.
     timeout-minutes: 15
     defaults:
       run:
@@ -210,10 +210,11 @@ jobs:
         run: docker build --build-arg GIT_SHA="${GITHUB_SHA::7}" --tag gray:ci .
 
       - name: Smoke test
-        # scripts/smoke-image.sh: the image's configuration, then migrate and
-        # serve, read-only and as user 1001, against a Postgres 18 container
-        # pinned by digest, and the parser's stack check refusing a 1 MB
-        # stack.
+        # scripts/smoke-image.sh: the image's configuration and the web
+        # app's files, then migrate and serve, read-only and as user 1001,
+        # against a Postgres 18 container pinned by digest; the web app's
+        # page and files with their headers; and the parser's stack check
+        # refusing a 1 MB stack.
         run: scripts/smoke-image.sh gray:ci
 
   cli:
@@ -278,6 +279,75 @@ jobs:
 
       - name: The CLI's tests, with cgo off
         run: make cli-test
+
+  web:
+    # Keep this name stable: branch rules match required checks by name.
+    # It is not yet a required check of the main ruleset; add it once it
+    # has reported on a pull request (README.md, "Continuous integration").
+    # The web app's lint, format, types, unit tests and build, then the
+    # built output against the page's policy. After the install, each step
+    # is one command of make web-check, in its order, so a person runs
+    # exactly what CI does; api/internal/deploytest's TestCIChecksTheWebApp
+    # holds the two together. The web app's repeat cases are checked by the
+    # Go job (TestWebRepeatCases, which make repeat-cases-check runs), so
+    # not again here.
+    name: Web
+    runs-on: ubuntu-latest
+    # Under a minute on a laptop: the install, the unit tests and the
+    # build. The limit leaves a wide margin and still stops a hang.
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          # npm's download cache, keyed by the lockfile. npm ci still checks
+          # every package it installs against the lockfile's integrity hash.
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        # Exactly the lockfile's packages, and none of their install
+        # scripts: web/.npmrc says so, and the flag holds without it.
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        working-directory: web
+        run: npm run lint
+
+      - name: Format
+        working-directory: web
+        run: npm run format:check
+
+      - name: Types
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Unit tests
+        working-directory: web
+        run: npm test
+
+      - name: Build
+        working-directory: web
+        run: npm run build
+
+      - name: The built output
+        # scripts/dist.test.ts reads web/dist: the page's policy, no source
+        # map, the manifest and its icons.
+        working-directory: web
+        run: npm run test:dist
+
+      # The end-to-end suite (web plan, Task 18) goes here, after the build
+      # it serves: setup-go, make e2e-browser, then go test of
+      # ./internal/webtest/ in api/. It arrives with the suite; nothing
+      # stands in for it until then.
 
   secrets:
     # Keep this name stable: branch rules match required checks by name.

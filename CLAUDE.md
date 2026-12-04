@@ -549,9 +549,17 @@ who can reach what.
 - The image runs as user 1001 with a read-only root file system, so the
   server must never write to disk.
 - Every image the build or CI pulls is pinned by digest, with its tag and
-  the command that resolved it in a comment: the `Dockerfile`'s two
-  stages, the Cloud Build builder and BuildKit, and the smoke test's
-  Postgres.
+  the command that resolved it in a comment: the `Dockerfile`'s three
+  stages (the web app's Node, Go, and the runtime), the Cloud Build
+  builder and BuildKit, and the smoke test's Postgres
+  (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s).
+- The image holds the web app's build output alone, `/app/web`
+  (`ENV WEB_DIST`), never Node or a package; its Node stage runs
+  `npm ci --ignore-scripts`. `.dockerignore` sends all of `web/` but its
+  installed packages, builds and secret-shaped files (`.npmrc`, `.env*`,
+  `*.pem`), tests included, because Tailwind reads every file there for
+  class names: leave one out and the image's CSS differs from the one the
+  `Web` job tested (`TestTheBuildContextIsWhatTheImageReads`).
 - `internal/deploytest` is test-only (its one non-test file holds the
   package comment) and may import `internal/config` and nothing else from
   this module.
@@ -681,12 +689,13 @@ change to its output, its storage or its requests as a security change.
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports five checks, `Go`, `Go (musl)`, `Image`, `Secrets` and
-  `CLI`. The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by
-  name; add `Image` and `CLI` once each has reported on a pull request.
-  Keep all five names stable: a renamed check would no longer satisfy the
-  rule, and the rule would wait for a check that never reports.
-  `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the names.
+  workflow reports six checks, `Go`, `Go (musl)`, `Image`, `Secrets`,
+  `CLI` and `Web`. The `main` ruleset requires `Go`, `Go (musl)` and
+  `Secrets` by name; add `Image`, `CLI` and `Web` once each has reported
+  on a pull request. Keep all six names stable: a renamed check would no
+  longer satisfy the rule, and the rule would wait for a check that never
+  reports. `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the
+  names.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 

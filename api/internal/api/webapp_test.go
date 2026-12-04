@@ -3,7 +3,10 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/api"
 	"github.com/eswan18/gray/api/internal/auth"
+	"github.com/eswan18/gray/api/internal/httpx"
 	"github.com/eswan18/gray/api/internal/ops"
 )
 
@@ -145,6 +149,27 @@ func TestNoAppMeansNotFound(t *testing.T) {
 		}
 		assert.Equal(t, http.StatusOK, e.anon().do(http.MethodGet, "/api/live", nil).Code)
 	}
+}
+
+// The image's smoke test (scripts/smoke-image.sh) holds the image's page to
+// the app's policy and every other response to the API's, each written out
+// there as a string: they are exactly the server's.
+func TestSmokeTestKnowsTheAppPolicy(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "smoke-image.sh"))
+	require.NoError(t, err)
+	assigned := func(name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`(?m)^`+name+"=\"([^\"$`\\\\]*)\"$").FindAllSubmatch(script, -1)
+		require.Len(t, m, 1, "scripts/smoke-image.sh sets %s once, to a plain double-quoted string", name)
+		return string(m[0][1])
+	}
+	assert.Equal(t, api.AppPolicy(), assigned("app_policy"))
+
+	rec := httptest.NewRecorder()
+	httpx.SecurityHeaders(http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/nope", nil))
+	apiPolicy := rec.Header().Get("Content-Security-Policy")
+	require.NotEmpty(t, apiPolicy)
+	assert.Equal(t, apiPolicy, assigned("api_policy"))
 }
 
 // logLines parses a JSON log, one record a line.
