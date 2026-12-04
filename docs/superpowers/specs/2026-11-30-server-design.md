@@ -188,7 +188,15 @@ Errors are wrapped with context and never discarded; no panics outside
 `log/slog` and never logs tokens, cookies, secrets, email addresses,
 connection strings, filter text or filter results. A Postgres error is
 logged by its SQLSTATE, constraint, table and routine, never by its message,
-which can quote a value from the request.
+which can quote a value from the request. That holds for every log line of
+both commands, with no exception: the health check's failed ping, a refusal
+to start and a failed migration too (`db.LogAttrs`). A migration's
+statement can read stored rows, and golang-migrate copies Postgres's
+message and detail ("Key (name)=(...) is duplicated") into its own error,
+so a failed migration is logged by the Postgres error's identifiers and the
+line of the migration, with that text cut out. A ping and the start-up
+checks read no stored row, but a rule with no exceptions is the one that is
+kept, and the SQLSTATE names each way they fail.
 
 ### 5.2 Database access
 
@@ -430,12 +438,14 @@ Copied from Haruspex, minus impersonation:
   shared for 10 s. Both are keyed on a hash of the **refresh token**, never
   on the access token alone: the access-token cookie has usually expired by
   the time a refresh is needed, and an empty key would hand one user's new
-  tokens to another. Only identity's `invalid_grant` clears the session,
-  and it is remembered for 60 s; any other failure sets the backoff and
-  keeps the current token. A redirect from the token endpoint is never
-  followed, since the request carries the client secret and a code or a
-  refresh token, and is no verdict whatever its body says: a refresh backs
-  off and a sign-in fails.
+  tokens to another. Only identity's `invalid_grant`, with status 400 (RFC
+  6749 section 5.2, and the pair identity's integration guide ends a
+  session on), clears the session, and it is remembered for 60 s; any
+  other failure, the same code with another status among them, sets the
+  backoff and keeps the current token. A redirect from the token endpoint
+  is never followed, since the request carries the client secret and a
+  code or a refresh token, and is no verdict whatever its body says: a
+  refresh backs off and a sign-in fails.
 - **One budget for calls to identity's token endpoint.** Identity allows
   each caller 300 requests a minute across its token and key endpoints,
   and every call from Gray comes from one address. So code exchanges and
@@ -1602,3 +1612,12 @@ why, so that the deviations can be reviewed in one place.
   match's labels; and a migration that failed on a lock was left dirty,
   which no retry could get past (the membership design,
   `2026-12-03-membership-performance-design.md`).
+- **2026-12-04, logging and refresh refusals (5.1, 6.2).** A Postgres
+  error is logged by its identifiers in the health check, a refusal to
+  start and a failed migration too, never by its message; and a refresh
+  ends the session only on `invalid_grant` with status 400. Why: a failed
+  migration's log line held Postgres's message and detail, which can quote
+  stored values, and the migration's whole SQL; and `invalid_grant` with
+  another status is not identity's answer (identity sends it with 400 only,
+  as RFC 6749 section 5.2 has it), so a proxy's or a bug's body could have
+  ended every session.

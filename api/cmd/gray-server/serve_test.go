@@ -194,6 +194,31 @@ func TestStartingLineNamesTheBuild(t *testing.T) {
 	assert.Contains(t, out.String(), "cannot reach the database")
 }
 
+// A refusal to start that is Postgres's is logged by its SQLSTATE, never by
+// its message (design 5.1): here the database refuses gray_app's password.
+func TestARefusalToStartLogsNoPostgresMessage(t *testing.T) {
+	tdb := testdb.Fresh(t)
+	u, err := url.Parse(tdb.AppURL)
+	require.NoError(t, err)
+	wrong := marker(t, "wrong")
+	u.User = url.UserPassword(u.User.Username(), wrong)
+	vars, _ := serveEnv(t, u.String())
+	keepLoggers(t)
+
+	var out bytes.Buffer
+	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
+	var stopped map[string]any
+	for _, line := range jsonLines(t, out.String()) {
+		if line["msg"] == "the server stopped" {
+			stopped = line
+		}
+	}
+	require.NotNil(t, stopped, out.String())
+	assert.Equal(t, "28P01", stopped["sqlstate"], out.String())
+	assert.NotContains(t, out.String(), "password authentication failed", "Postgres's message was logged")
+	assert.NotContains(t, out.String(), wrong)
+}
+
 // The real stack check passes here, as it must wherever the tests run.
 func TestTheStackCheckPassesHere(t *testing.T) {
 	tdb := testdb.Fresh(t)

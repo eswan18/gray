@@ -99,7 +99,9 @@ func runServe(ctx context.Context, getenv func(string) string, stderr io.Writer,
 	// The packages log through slog's default.
 	slog.SetDefault(logger)
 	if err := serve(ctx, logger, cfg, opts); err != nil {
-		logger.Error("the server stopped", "error", err)
+		// A refusal to start can be Postgres's, as a refused password or
+		// a failed check is: logged by its SQLSTATE, never its message.
+		logger.Error("the server stopped", db.LogAttrs(err)...)
 		return 1
 	}
 	return 0
