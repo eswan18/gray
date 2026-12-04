@@ -38,9 +38,25 @@ class JustAddedStore {
     this.entries = [...this.entries.filter((e) => e.after >= after && e.id !== id), { id, after }];
     for (const listener of [...this.listeners]) listener();
   }
+
+  /** Lets id go: the task is gone. */
+  remove(id: string): void {
+    if (!this.entries.some((e) => e.id === id)) return;
+    this.entries = this.entries.filter((e) => e.id !== id);
+    for (const listener of [...this.listeners]) listener();
+  }
 }
 
 const stores = new WeakMap<QueryClient, JustAddedStore>();
+
+/**
+ * The task id is gone (deleted from its panel, or found deleted): it
+ * leaves the strip at once, not when the next home arrives, which an undo
+ * window may hold back for six seconds.
+ */
+export function forgetJustAdded(qc: QueryClient, id: string): void {
+  justAddedOf(qc).remove(id);
+}
 
 function justAddedOf(qc: QueryClient): JustAddedStore {
   let store = stores.get(qc);

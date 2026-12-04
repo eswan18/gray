@@ -16,6 +16,7 @@ import { useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { useTaskPanelHost } from "@/features/task/task-host";
+import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { useShownTask } from "@/features/task/use-task-edit";
 import { captureFocus, returnFocusAfter, rowLeaving } from "@/lib/focus-return";
 import { NOT_FOUND_MESSAGE } from "@/lib/report";
@@ -76,8 +77,10 @@ export function useOpenTask(taskId: string, onClose: () => void) {
     gate.invalidateLists();
     // Its row goes when the lists are read again: focus goes to another.
     rowLeaving(taskId);
+    // The "Just added" strip lets it go now, the lists perhaps held back.
+    forgetJustAdded(qc, taskId);
     onClose();
-  }, [host, gate, onClose, taskId]);
+  }, [host, gate, onClose, taskId, qc]);
 
   const notFound = isApiError(query.error) && query.error.kind === "not-found";
   useEffect(() => {

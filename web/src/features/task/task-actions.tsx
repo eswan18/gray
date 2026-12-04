@@ -7,6 +7,7 @@ import { actOnOccurrence } from "@/api/history";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Task, TaskEvent } from "@/api/types.gen";
+import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { formatDate } from "@/lib/dates";
 import { useInFlight } from "@/features/task/in-flight";
@@ -128,6 +129,7 @@ export function TaskActions({
   // to a row that stays, since the task's own goes when the lists are read.
   const close = () => {
     rowLeaving(task.id);
+    forgetJustAdded(qc, task.id);
     closeTask();
   };
   const [asking, setAsking] = useState(false);

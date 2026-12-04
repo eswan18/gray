@@ -2,11 +2,15 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 
+import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { HomeScreen } from "@/features/home/home-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { http, HttpResponse } from "msw";
+
 import { answers, deferred, ok, until, type Reply } from "@/test/http";
+import { server } from "@/test/server";
 import { setMedia } from "@/test/media";
 import { renderApp, renderWithProviders } from "@/test/render";
 import { Toaster } from "@/ui/toast";
@@ -218,4 +222,58 @@ it("shows a task added from the phone's add sheet in the window too, at once, at
   expect(homes).toHaveLength(1);
   act(() => release());
   await waitFor(() => expect(homes).toHaveLength(2));
+});
+
+describe("a task deleted while it is just added (the review's scenario C)", () => {
+  /** The whole app, an undo window held, "Buy milk" added and shown in the strip, its panel open from there. */
+  async function addedAndOpened(getTask: (milk: Task) => Response) {
+    const milk = task({ title: "Buy milk" });
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers("get", "/api/internal/home", ok(before()));
+    answers("post", "/api/v1/tasks", ok(milk));
+    server.use(
+      http.get(`/api/v1/tasks/${milk.id}`, () => getTask(milk)),
+      http.get(`/api/v1/tasks/${milk.id}/comments`, () => HttpResponse.json([])),
+      http.get(`/api/v1/tasks/${milk.id}/events`, () => HttpResponse.json([])),
+      http.get("/api/v1/projects", () => HttpResponse.json([])),
+      http.delete(`/api/v1/tasks/${milk.id}`, () => new HttpResponse(null, { status: 204 })),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/");
+    await screen.findByRole("link", { name: "Read a book" });
+    const release = view.gate.hold(); // an undo window, as it were
+    await add(user, "Buy milk");
+    const region = await screen.findByRole("region", { name: "Just added" });
+    await user.click(within(region).getByRole("link", { name: "Buy milk" }));
+    return { user, view, release, milk };
+  }
+
+  it("leaves the strip when it is deleted from its panel, the window still open", async () => {
+    const { user, view, release } = await addedAndOpened((milk) => HttpResponse.json(milk));
+    const panel = await screen.findByRole("complementary", { name: "Buy milk" });
+    await user.click(within(panel).getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete this task?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(view.gate.held).toBe(true);
+    expect(strip()).toBeNull();
+    expect(screen.queryByRole("link", { name: "Buy milk" })).toBeNull();
+    release();
+  });
+
+  it("leaves the strip when its panel finds it gone (404), the window still open", async () => {
+    const { view, release, milk } = await addedAndOpened(() =>
+      HttpResponse.json(
+        { error: { code: "NOT_FOUND", message: "task not found" } },
+        { status: 404 },
+      ),
+    );
+    await screen.findByRole("complementary", { name: "Buy milk" });
+    // Read again (deleted elsewhere meanwhile): not found.
+    await act(() => view.queryClient.invalidateQueries({ queryKey: keys.task(milk.id) }));
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(view.gate.held).toBe(true);
+    await waitFor(() => expect(strip()).toBeNull());
+    release();
+  });
 });
