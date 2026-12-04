@@ -26,6 +26,7 @@ const panel = [
   path.join(src, "lib/linkify.test.tsx"),
   path.join(src, "lib/focus-return.ts"),
   path.join(src, "test/task-panel.tsx"),
+  path.join(src, "test/task-pieces.tsx"),
 ]
   .filter((file) => /\.tsx?$/.test(file))
   .filter((file) => !file.endsWith(path.join("features/task/drafts.test.ts")));
@@ -38,6 +39,18 @@ it("reads the panel's files", () => {
       "features/task/fields/title-field.tsx",
       "features/task/fields/description-field.tsx",
       "features/task/task-panel.test.tsx",
+      // Task 13's pieces, and the stand-ins they reach the toaster through.
+      "features/task/fields/labels-field.tsx",
+      "features/task/fields/project-field.tsx",
+      "features/task/task-actions.tsx",
+      "features/task/comments.tsx",
+      "features/task/confirm-dialog.tsx",
+      "features/task/in-flight.ts",
+      "features/task/task-pieces.ts",
+      "features/task/notices.ts",
+      "features/task/toast-store.ts",
+      "features/task/report.ts",
+      "test/task-pieces.tsx",
     ]),
   );
 });

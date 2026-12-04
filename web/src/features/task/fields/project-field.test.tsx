@@ -1,0 +1,245 @@
+import { screen, within } from "@testing-library/react";
+
+import type { Task } from "@/api/types.gen";
+import { resetToasts } from "@/features/task/notices";
+import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
+import { gray, timeout } from "@/test/http";
+import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
+import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
+
+// The Project row (web design 6, "Edit"; plan Task 13): a native select of
+// the caller's projects. A move takes the task's labels off, since labels
+// belong to a project (ops.MoveTask retires every label link), so the panel
+// warns first, naming them, and says after which the server removed. A move
+// is sent once (not repeatable) and is not shown before it is answered.
+
+fakeClockForScreens();
+afterEach(() => resetToasts());
+
+const ME = makeUser({ today: "2026-12-03" });
+const HOME = project({ name: "Home" });
+const WORK = project({ name: "Work" });
+const HEALTH = label("health", HOME);
+const PHONE = label("phone", HOME);
+
+const LABELLED = makeTask({
+  title: "Pay rent",
+  project_id: HOME.id,
+  project_name: "Home",
+  labels: ["health", "phone"],
+  label_ids: [HEALTH.id, PHONE.id],
+});
+const BARE = { ...LABELLED, labels: [], label_ids: [] };
+
+async function open(t: Task = LABELLED) {
+  return openPanel(t, { me: ME, projects: [HOME, WORK], labels: [HEALTH, PHONE] });
+}
+
+// hidden: a modal dialog hides the rest of the page from the accessibility tree while open.
+const select = () =>
+  screen.getByRole<HTMLSelectElement>("combobox", { name: "Project", hidden: true });
+const dialog = () => screen.getByRole("alertdialog", { name: "Move to Work?" });
+const noDialog = () => screen.queryByRole("alertdialog") === null;
+const chipCount = () =>
+  document.querySelector("[data-labels]")?.querySelectorAll("[data-chip]").length;
+
+async function choose(user: Awaited<ReturnType<typeof open>>["user"], name: string) {
+  await settle(() => within(select()).queryByRole("option", { name }) !== null);
+  await user.selectOptions(select(), name);
+}
+
+describe("the Project row", () => {
+  it("is a select of the caller's projects, the task's chosen", async () => {
+    await open();
+    await settle(() => within(select()).queryAllByRole("option").length === 2);
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Home", "Work"]);
+    expect(select().value).toBe(HOME.id);
+  });
+
+  it("shows the task's project while the projects are read", async () => {
+    await open();
+    expect(select().value).toBe(HOME.id);
+    expect(select()).toHaveDisplayValue("Home");
+  });
+});
+
+describe("moving a task with labels", () => {
+  it("asks first, naming the labels, with Cancel focused, and sends nothing yet", async () => {
+    const { srv, user } = await open();
+    await choose(user, "Work");
+    await settle(() => !noDialog());
+    expect(dialog()).toHaveAccessibleDescription(
+      "Its labels (health, phone) will be removed, since labels belong to a project.",
+    );
+    expect(within(dialog()).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(srv.writes()).toEqual([]);
+    // The row still shows where the task is.
+    expect(select().value).toBe(HOME.id);
+  });
+
+  it("sends nothing on Cancel, and gives focus back to the select", async () => {
+    const { srv, user } = await open();
+    await choose(user, "Work");
+    await settle(() => !noDialog());
+    await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    await settle(noDialog);
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    expect(select().value).toBe(HOME.id);
+    expect(select()).toHaveFocus();
+  });
+
+  it("sends nothing on Escape, which closes the dialog and not the panel", async () => {
+    const { srv, user } = await open();
+    await choose(user, "Work");
+    await settle(() => !noDialog());
+    await user.keyboard("{Escape}");
+    await settle(noDialog);
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    expect(screen.getByRole("complementary", { name: "Pay rent" })).toBeInTheDocument();
+    expect(where()).toBe(`/task/${LABELLED.id}`);
+  });
+
+  it("sends nothing on Enter, Cancel being the default", async () => {
+    const { srv, user } = await open();
+    await choose(user, "Work");
+    await settle(() => !noDialog());
+    await user.keyboard("{Enter}");
+    await settle(noDialog);
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+  });
+
+  it("moves on Move, once, and says which labels the server removed", async () => {
+    const { srv, user, homes } = await open();
+    await settle(() => homes.length === 1);
+    srv.hold("POST move");
+    await choose(user, "Work");
+    await settle(() => !noDialog());
+    await user.click(within(dialog()).getByRole("button", { name: "Move" }));
+    await settle(() => srv.writes().length === 1);
+    expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
+    // Not shown before it is answered: a move is not repeatable.
+    expect(select().value).toBe(HOME.id);
+    expect(chipCount()).toBe(2);
+    expect(screen.getByText("Moving to Work…")).toHaveAttribute("role", "status");
+
+    srv.release("POST move");
+    await settle(() => toastTexts().length === 1);
+    expect(toastTexts()).toEqual(["Moved to Work / Removed labels: health, phone"]);
+    await settle(() => select().value === WORK.id && chipCount() === 0);
+    await settle(() => homes.length === 2);
+    expect(srv.writes()).toHaveLength(1);
+  });
+
+  it("names the labels the server removed, not the ones the screen had", async () => {
+    const { srv, user } = await open(BARE);
+    // Elsewhere, a label is put on the task after the panel read it.
+    srv.task = { ...LABELLED, labels: ["phone"], label_ids: [PHONE.id] };
+    await choose(user, "Work");
+    // No labels on screen: it moves at once.
+    await settle(() => toastTexts().length === 1);
+    expect(toastTexts()).toEqual(["Moved to Work / Removed labels: phone"]);
+  });
+});
+
+describe("moving a task without labels", () => {
+  it("moves at once, without asking", async () => {
+    const { srv, user } = await open(BARE);
+    await choose(user, "Work");
+    await settle(() => toastTexts().length === 1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
+    expect(toastTexts()).toEqual(["Moved to Work"]);
+    await settle(() => select().value === WORK.id);
+  });
+
+  it("does nothing for the project it is in", async () => {
+    const { srv, user } = await open(BARE);
+    await choose(user, "Home");
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    expect(toastTexts()).toEqual([]);
+  });
+});
+
+describe("a move that fails", () => {
+  it("is sent once on a timeout, says it may or may not have been made, and reads the task again", async () => {
+    const { srv, user, homes } = await open(BARE);
+    await settle(() => homes.length === 1);
+    srv.refuseNext("POST move", timeout);
+    await choose(user, "Work");
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes()).toHaveLength(1);
+    expect(toastTexts()).toEqual([
+      "Gray didn't confirm it; the task may or may not have been moved.",
+    ]);
+    await settle(() => srv.reads(`/api/v1/tasks/${BARE.id}`) === 2 && homes.length >= 2);
+    expect(select().value).toBe(HOME.id);
+  });
+
+  it("says so when the project is gone, and reads the projects again", async () => {
+    const { srv, user } = await open(BARE);
+    srv.refuseNext("POST move", gray(404, "NOT_FOUND", "Not found"));
+    await choose(user, "Work");
+    await settle(() => toastTexts().length === 1);
+    expect(toastTexts()).toEqual([
+      "Couldn't move the task / The project, or the task, is no longer there.",
+    ]);
+    await settle(() => srv.reads("/api/v1/projects") === 2);
+  });
+
+  it("shows a refusal's message", async () => {
+    const { srv, user } = await open(BARE);
+    srv.refuseNext("POST move", gray(409, "CONFLICT", "Changed meanwhile"));
+    await choose(user, "Work");
+    await settle(() => toastTexts().length === 1);
+    expect(toastTexts()).toEqual(["Changed meanwhile"]);
+    expect(select().value).toBe(HOME.id);
+  });
+});
+
+describe("with the task's other edits", () => {
+  it("waits for a title edit made first, and keeps it", async () => {
+    const { srv, user } = await open(BARE);
+    srv.hold("PATCH");
+    await user.click(screen.getByRole("button", { name: "Title: Pay rent, change" }));
+    await user.type(screen.getByRole("textbox", { name: "Title" }), "!{Enter}");
+    await settle(() => srv.writes().length === 1);
+    await choose(user, "Work");
+    await brief();
+    expect(srv.writes()).toEqual(['PATCH {"title":"Pay rent!"}']);
+
+    srv.release("PATCH");
+    await settle(() => srv.writes().length === 2);
+    expect(srv.writes()[1]).toBe(`POST move {"project_id":"${WORK.id}"}`);
+    await settle(() => toastTexts().length === 1 && select().value === WORK.id);
+    expect(screen.getByRole("button", { name: "Title: Pay rent!, change" })).toBeInTheDocument();
+  });
+
+  it("names the labels a label change still on its way will have put on", async () => {
+    const { srv, user } = await open(BARE);
+    srv.hold("PUT labels");
+    await user.click(screen.getByRole("button", { name: "Change labels" }));
+    await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
+    await user.click(screen.getByRole("checkbox", { name: "phone" }));
+    await user.keyboard("{Escape}");
+    await choose(user, "Work");
+    await settle(() => !noDialog());
+    expect(dialog()).toHaveAccessibleDescription(
+      "Its labels (phone) will be removed, since labels belong to a project.",
+    );
+    await user.click(within(dialog()).getByRole("button", { name: "Move" }));
+    await brief();
+    expect(srv.writes()).toHaveLength(1);
+    srv.release("PUT labels");
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes()[1]).toBe(`POST move {"project_id":"${WORK.id}"}`);
+    expect(toastTexts()).toEqual(["Moved to Work / Removed labels: phone"]);
+  });
+});

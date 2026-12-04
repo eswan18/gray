@@ -29,6 +29,15 @@ import { putTaskInLists } from "@/features/task/task-cache";
 //   - The rows in the cached lists are given the shown task at once, and
 //     again as each edit is answered; the task and every list are read
 //     again, through the refetch gate, once the last edit is answered.
+//
+// Every other change of the task from the panel (its labels, a move, a
+// skip, a reopen, a delete: Task 13) is one of these edits too
+// (useTaskChange): it waits its turn behind the edits made before it, and
+// the ones made after wait for it, so that, say, a label change and a
+// title edit never cross on their way to the server. A label change shows
+// on top of the server's copy as a field's edit does; the others are not
+// repeatable, or only the answer can say what they did, so they show
+// nothing until answered.
 
 /** The members a patch may carry: wire.TaskPatch's, every one (the type check fails on one missing or extra). */
 const PATCHABLE = {
@@ -61,6 +70,39 @@ export function applyPatch(task: Task, patch: TaskPatch): Task {
   return next;
 }
 
+/**
+ * The whole set of the task's labels, as PUT /tasks/{ref}/labels takes it,
+ * with the names the screen shows until the server answers: label_ids and
+ * labels align index for index, in the server's order (labels-field.tsx).
+ */
+export type LabelsChange = {
+  readonly change: "labels";
+  readonly label_ids: readonly string[];
+  readonly labels: readonly string[];
+};
+
+/** A change that shows nothing until it is answered: a move, a skip (of the task as shown when asked), a reopen, a delete. */
+export type ActionChange =
+  | { readonly change: "move"; readonly project_id: string }
+  | { readonly change: "skip"; readonly task: Task }
+  | { readonly change: "reopen" }
+  | { readonly change: "delete" };
+
+/** One change of a task waiting its turn: a field's patch, or one of the others. */
+export type TaskChange = TaskPatch | LabelsChange | ActionChange;
+
+/** Whether c is a field's patch, which has no member named change (wire.TaskPatch has none). */
+function isPatch(c: TaskChange): c is TaskPatch {
+  return !Object.hasOwn(c, "change");
+}
+
+/** task as it shows with c applied: a patch's members, a label change's set; the others change nothing until answered. */
+export function applyChange(task: Task, c: TaskChange): Task {
+  if (isPatch(c)) return applyPatch(task, c);
+  if (c.change === "labels") return { ...task, label_ids: [...c.label_ids], labels: [...c.labels] };
+  return task;
+}
+
 /** The mutation key of one task's edits. */
 export function editKey(taskId: string) {
   return ["task-edit", taskId] as const;
@@ -69,18 +111,18 @@ export function editKey(taskId: string) {
 /** What onMutate gives an edit, by which its own answer tells it apart from the edits still waiting. */
 type EditMark = { readonly edit: true };
 
-/** The patches of taskId's edits not yet answered, in the order made, leaving out the edit marked except. */
-function waiting(qc: QueryClient, taskId: string, except?: EditMark): TaskPatch[] {
+/** The changes of taskId not yet answered, in the order made, leaving out the one marked except. */
+function waiting(qc: QueryClient, taskId: string, except?: EditMark): TaskChange[] {
   return qc
     .getMutationCache()
     .findAll({ mutationKey: editKey(taskId), status: "pending" })
     .filter((m) => except === undefined || m.state.context !== except)
-    .map((m) => m.state.variables as TaskPatch | undefined)
-    .filter((p): p is TaskPatch => p !== undefined);
+    .map((m) => m.state.variables as TaskChange | undefined)
+    .filter((c): c is TaskChange => c !== undefined);
 }
 
-function withEdits(base: Task, patches: readonly TaskPatch[]): Task {
-  return patches.reduce(applyPatch, base);
+function withEdits(base: Task, changes: readonly TaskChange[]): Task {
+  return changes.reduce(applyChange, base);
 }
 
 /**
@@ -90,15 +132,99 @@ function withEdits(base: Task, patches: readonly TaskPatch[]): Task {
  */
 export function useShownTask(taskId: string) {
   const query = useTask(taskId);
-  const patches = useMutationState({
+  const changes = useMutationState({
     filters: { mutationKey: editKey(taskId), status: "pending" },
-    select: (m) => m.state.variables as TaskPatch,
+    select: (m) => m.state.variables as TaskChange,
   });
   const shown = useMemo(
-    () => (query.data === undefined ? undefined : withEdits(query.data, patches)),
-    [query.data, patches],
+    () => (query.data === undefined ? undefined : withEdits(query.data, changes)),
+    [query.data, changes],
   );
   return { query, shown };
+}
+
+/**
+ * task as the screen is about to show it, read now: the server's copy with
+ * every change not yet answered on top. A change built on the task (a
+ * label set, the occurrence a skip names) is built on this, not on the
+ * task a component last rendered, which lags a change made a moment
+ * before (TanStack tells the screen of a new change on its next tick).
+ */
+export function shownNow(qc: QueryClient, task: Task): Task {
+  return withEdits(qc.getQueryData<Task>(keys.task(task.id)) ?? task, waiting(qc, task.id));
+}
+
+/** How a change ended, for choosing what is read again after it. */
+export type ChangeOutcome<R> = { ok: true; value: R } | { ok: false; error: unknown };
+
+export type TaskChangeOptions<V extends TaskChange, R> = {
+  /** Sends the change, in its turn. */
+  send(change: V): Promise<R>;
+  /** The task the answer holds, which becomes the server's copy; null when it holds none (a delete). */
+  saved(answer: R): Task | null;
+  /**
+   * What is read again once the task's last change is answered: "task",
+   * the task and every list (the default); "lists", the lists alone, when
+   * the task is gone and a read of it could only say so again.
+   */
+  reread?(outcome: ChangeOutcome<R>): "task" | "lists";
+};
+
+/**
+ * One change of task, sent in its turn with the task's other edits: the
+ * same mutation key and scope as useTaskEdit's, so one at a time in the
+ * order made, and the same layering (applyChange) until it is answered.
+ * Its answer's task becomes the server's copy, and the cached lists' rows
+ * show it with the changes still waiting on top; a refusal leaves the
+ * server's copy as it was. Once the task's last change is answered, the
+ * task and every list are read again through the gate. The promise of
+ * mutateAsync rejects with the ApiError, for the caller to tell.
+ */
+export function useTaskChange<V extends TaskChange, R>(
+  task: Task,
+  { send, saved, reread }: TaskChangeOptions<V, R>,
+) {
+  const qc = useQueryClient();
+  const gate = useRefetchGate();
+  const id = task.id;
+  const serverCopy = () => qc.getQueryData<Task>(keys.task(id)) ?? task;
+  const settled = (outcome: ChangeOutcome<R>) => {
+    // This change still counts as pending here. The last one to be
+    // answered asks for the reads, so that none is answered with the task
+    // as it was before a change still on its way.
+    if (qc.isMutating({ mutationKey: editKey(id) }) > 1) return;
+    if ((reread?.(outcome) ?? "task") === "lists") gate.invalidateLists();
+    else gate.taskChanged(id);
+  };
+  return useMutation({
+    mutationKey: editKey(id),
+    // One at a time, in the order made: a later change waits for the
+    // answer to an earlier one, whatever it changes.
+    scope: { id: `task-edit:${id}` },
+    mutationFn: send,
+    onMutate: async (): Promise<EditMark> => {
+      // A list read already on its way may hold the row as it was; it is
+      // read again once the change is answered.
+      await qc.cancelQueries({ queryKey: keys.taskLists });
+      putTaskInLists(qc, withEdits(serverCopy(), waiting(qc, id)));
+      return { edit: true };
+    },
+    onSuccess: async (answer, _change, mark) => {
+      const task = saved(answer);
+      if (task === null) return;
+      // A read of the task sent before this answer may hold the task as it
+      // was before the change, and would land on top of it: drop it.
+      await qc.cancelQueries({ queryKey: keys.task(id), exact: true });
+      qc.setQueryData(keys.task(id), task);
+      putTaskInLists(qc, withEdits(task, waiting(qc, id, mark)));
+    },
+    onError: (_err, _change, mark) => {
+      putTaskInLists(qc, withEdits(serverCopy(), waiting(qc, id, mark)));
+    },
+    onSettled: (answer, error) => {
+      settled(error === null ? { ok: true, value: answer as R } : { ok: false, error });
+    },
+  });
 }
 
 /**
@@ -111,38 +237,9 @@ export function useShownTask(taskId: string) {
  * of the task's edits is answered, through the gate.
  */
 export function useTaskEdit(task: Task) {
-  const qc = useQueryClient();
-  const gate = useRefetchGate();
   const id = task.id;
-  const serverCopy = () => qc.getQueryData<Task>(keys.task(id)) ?? task;
-  return useMutation({
-    mutationKey: editKey(id),
-    // One at a time, in the order made: a later edit waits for the answer
-    // to an earlier one, whatever the field.
-    scope: { id: `task-edit:${id}` },
-    mutationFn: (patch: TaskPatch) => api.updateTask(id, patch),
-    onMutate: async (): Promise<EditMark> => {
-      // A list read already on its way may hold the row as it was; it is
-      // read again once the edit is answered.
-      await qc.cancelQueries({ queryKey: keys.taskLists });
-      putTaskInLists(qc, withEdits(serverCopy(), waiting(qc, id)));
-      return { edit: true };
-    },
-    onSuccess: async (saved, _patch, mark) => {
-      // A read of the task sent before this answer may hold the task as it
-      // was before the edit, and would land on top of it: drop it.
-      await qc.cancelQueries({ queryKey: keys.task(id), exact: true });
-      qc.setQueryData(keys.task(id), saved);
-      putTaskInLists(qc, withEdits(saved, waiting(qc, id, mark)));
-    },
-    onError: (_err, _patch, mark) => {
-      putTaskInLists(qc, withEdits(serverCopy(), waiting(qc, id, mark)));
-    },
-    onSettled: () => {
-      // This edit still counts as pending here. The last one to be
-      // answered asks for the reads, so that none is answered with the
-      // task as it was before an edit still on its way.
-      if (qc.isMutating({ mutationKey: editKey(id) }) <= 1) gate.taskChanged(id);
-    },
+  return useTaskChange(task, {
+    send: (patch: TaskPatch) => api.updateTask(id, patch),
+    saved: (saved: Task) => saved,
   });
 }

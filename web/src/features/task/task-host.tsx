@@ -16,8 +16,7 @@ export type TaskPieceProps = { task: Task; me: User; layout: FieldLayout };
  *     notify: (title) => toast.show({ title }),        // Task 10's toaster
  *     report: (err, verbed) => report(err, verbed, gate), // Task 15
  *     complete: useComplete(),                         // Task 10
- *     project: ProjectField, labels: LabelsField,      // Task 13
- *     comments: Comments, actions: TaskActions,        // Task 13
+ *     ...taskPieces,  // Task 13 (task-pieces.ts): project, labels, comments, actions
  *   }}>
  */
 export interface TaskPanelHost {
