@@ -31,7 +31,7 @@ export type NameFormProps = {
 
 /**
  * The inline form a picker opens for a new project's or label's name (web
- * design 16, "A new project or label from the pickers"): a field labelled
+ * design 6, "A new project or label"): a field labelled
  * "Name of the new <what>", then Cancel and "Add <what>".
  *
  *   - Focus is put in the field when it opens, and the whole form is

@@ -291,7 +291,7 @@ func measurements(tdb *testdb.DB, f *measureFixture) []measured {
 // and a comment; measureTargets tasks of each kind an operation uses up;
 // 200 overdue bump_next tasks; labels and projects to delete; and another
 // user's 14,000 tasks in one project, 100 of them overdue bump_next, the
-// shape in which roll-forward's read scanned gray.tasks (design, W3). Every
+// shape in which roll-forward's read scanned gray.tasks (design, 5.4). Every
 // table stays under 30,000 rows.
 func seedMeasure(t *testing.T, tdb *testdb.DB) *measureFixture {
 	t.Helper()

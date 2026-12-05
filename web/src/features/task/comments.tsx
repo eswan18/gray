@@ -17,7 +17,7 @@ import { Linkified } from "@/lib/linkify";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 
-/** The server's bound on a comment's body, after trimming, in characters (CLAUDE.md, "Field limits"). */
+/** The server's bound on a comment's body, after trimming, in characters (api/CLAUDE.md, "Field limits"). */
 export const MAX_COMMENT = 20_000;
 export const BLANK_COMMENT = "A comment can't be empty.";
 export const LONG_COMMENT = "A comment is at most 20,000 characters.";

@@ -378,8 +378,8 @@ describe("with the task's other edits", () => {
   });
 });
 
-// A new project from the Project select (web design 16, the first
-// follow-up): its last option, "New project…", opens a field for the name
+// A new project from the Project select (web design 6, "A new project or label"): its last
+// option, "New project…", opens a field for the name
 // in the select's place; it is never a move. Add makes the project, a
 // create sent once, and then the move goes as a choice of any project
 // does: for a task with labels, through the same question that names the

@@ -216,7 +216,8 @@ Each overlay adds:
   both together and a build only ever applies its own migrations.
 - `command: ["/app/gray-server", "migrate"]`, `serviceAccountName:
   gray-{env}-migrate-ksa`, the same security context as the application,
-  `restartPolicy: Never`, a small retry limit and a deadline.
+  `restartPolicy: Never`, a retry limit of 1 (`backoffLimit`) and a
+  deadline of 25 minutes (`activeDeadlineSeconds: 1500`).
 - **The owner's database URL reaches it as a file, never as a Kubernetes
   Secret.** A SecretProviderClass `gray-{env}-migrate` maps
   `gray_{env}_migrate_database_url` to a file and has **no** synced-Secret
@@ -238,12 +239,12 @@ Each overlay adds:
   with no migration rolls back normally. This is accepted for now *(my
   call)*; the fix for a bad release that carried a migration is another
   release.
-- A test over the manifests (as Haruspex has) pins what a careless edit
-  would break: the base has no Job, no migrate volume and no service
-  account; each overlay's Job uses the application's image name and the
-  migrate service account; the migrate class has no synced Secret; the
-  application's class and container never mention the migrate secret; each
-  environment refers only to its own secrets.
+- A test over the manifests (`api/internal/deploytest`, as Haruspex has)
+  pins what a careless edit would break: the base has no Job, no migrate
+  volume and no service account; each overlay's Job uses the application's
+  image name and the migrate service account; the migrate class has no
+  synced Secret; the application's class and container never mention the
+  migrate secret; each environment refers only to its own secrets.
 
 ### 6.4 ArgoCD
 
@@ -306,11 +307,9 @@ default, stated so that a change is a visible edit. The server runs at most
 four filters at once, each holding a connection for a few seconds, and
 refuses to start with fewer than eight.
 
-**A correction to the server design,** since made there: it gave the
-session audience as `ethanswan:gray`, copied from Haruspex. Identity
-accepts that form only for registrations that predate its resource model.
-Gray's audiences are the `https` URIs above. These are configuration
-values; no code changes.
+Gray's audiences are the `https` URIs above, not a name in Haruspex's
+style such as `ethanswan:gray`: identity accepts that form only for
+registrations that predate its resource model.
 
 The owner's identity user id is not secret and is committed in the
 ConfigMap with a comment saying whose it is.
@@ -359,16 +358,13 @@ done.
   roles and the password, so staging needs only its own two addresses.
 - No role is ever created in Neon's console: a role made there is a member
   of `neon_superuser`, which the server's start-up check refuses.
-- **To verify during bootstrap, before relying on previews:** bifrost builds
-  a preview's database address by asking Neon's API for the connection
-  string of `gray_app` on the preview branch. Neon's documentation does not
-  say whether its API can return the password of a role created by SQL, nor
-  whether a child branch keeps such a role's password. Haruspex's previews
-  use an application role the same way, which suggests it works, but how
-  that role was created on Neon is not recorded. The runbook checks this
-  with one API call right after the bootstrap. If Neon cannot return it,
-  previews for Gray wait on a bifrost change, and staging and production
-  are unaffected.
+- Bifrost builds a preview's database address by asking Neon's API for the
+  connection string of `gray_app` on the preview branch. Neon's
+  documentation does not say whether its API can return the password of a
+  role created by SQL, nor whether a child branch keeps such a role's
+  password; it does both, as the runbook's one API call right after the
+  bootstrap shows (step 4g). Were it to stop, previews for Gray would wait
+  on a bifrost change, and staging and production would be unaffected.
 
 ## 11. Build, infrastructure and bifrost
 
@@ -434,7 +430,8 @@ order:
 
 - The manifest test of 6.3.
 - `kustomize build` of each overlay and of the base in CI.
-- The image: built in CI on pull requests (not pushed), and a smoke test
+- The image: built in CI on pull requests (not pushed, and with no registry
+  cache, so the job needs no credential), and a smoke test
   that the container starts `serve` against a migrated test database,
   passes its start-up checks including the stack check, and answers
   `/api/health`; and that `migrate` with `DATABASE_URL_FILE` applies
@@ -476,40 +473,3 @@ order:
   slower than 5 seconds would fail it with `500 DATABASE_ERROR` ("Database
   error"), or one past the request's deadline with `503 TIMEOUT` and
   `Retry-After`; the next request finds the compute awake.
-
-## 15. Left to the builder
-
-The exact base images and their digests; probe timings; the Job's retry
-limit and deadline; resource numbers beyond those given; the layout of the
-manifest test; whether the CI image build uses the same cache as Cloud
-Build.
-
-## 16. Changes during the build
-
-What changed in this draft once the server was built, and why.
-
-- **2026-12-01, probes (6.1).** Liveness moves from `GET /api/health` to
-  the new `GET /api/live`, which never touches the database; readiness
-  stays on `/api/health`. Why: a liveness probe that pinged the database
-  would restart the pod during a Neon wake-up, and the restarted server
-  refuses to start until the database answers.
-- **2026-12-01, shutdown (6.1).** The server's own `SHUTDOWN_DELAY` takes
-  the pod out of rotation before it stops accepting connections, so no
-  `preStop` hook is used, and the grace period is set to 40 s. Why: the
-  endpoints are removed concurrently with SIGTERM, and the runtime image
-  has no shell for a `preStop` sleep.
-- **2026-12-01, configuration (8).** `DATABASE_MAX_CONNS` is listed. Why:
-  the server now sets its pool's size explicitly and refuses to start
-  below 8.
-- **2026-12-02, probes (6.1, 11, 14).** Readiness moves from
-  `GET /api/health` to `GET /api/live`, like the other two probes, and the
-  production uptime check uses `/api/live` too. Why: `/api/health` pings the
-  database (at most once a second), so a readiness probe every 5 seconds,
-  in staging, production and every preview, would keep Neon's computes
-  from ever suspending, exhausting the free tier's monthly compute and then
-  suspending production. Readiness on `/api/live` loses nothing with one
-  replica (6.1 gives the reasons). The first request after an idle period
-  now waits for the compute to resume (14). The shutdown above no longer
-  takes the pod out of rotation through readiness: Kubernetes removes a
-  terminating pod from the endpoints itself, and `SHUTDOWN_DELAY` keeps the
-  server serving while that takes effect.

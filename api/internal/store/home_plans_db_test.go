@@ -15,12 +15,12 @@ import (
 )
 
 // Not under the race detector (the build line above): it checks the plans
-// Postgres chooses and the rows they read, not Go's concurrency (CLAUDE.md,
-// "Commands").
+// Postgres chooses and the rows they read, not Go's concurrency
+// (api/CLAUDE.md, "Commands").
 
 // The home screen reads gray.tasks only through the caller's projects, in
 // the shape that tempts the list's short-id window to scan the whole table
-// (TestListReadsOnlyTheCallersTasks's, membership design W1): a caller with
+// (TestListReadsOnlyTheCallersTasks's, membership design 5.2): a caller with
 // one project and 24 tasks, 4 of them deleted, beside one user with 14,000
 // tasks in a single project, each statistics state in its own database.
 // homeSQL reads all of the caller's open tasks and then the window over

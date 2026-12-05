@@ -32,7 +32,7 @@ type HomeSection struct {
 	Name string `json:"name"`
 	// SQL is the section's whole rule, exclusions included, as a filter
 	// over api.tasks: a task list whose where is SQL selects exactly the
-	// section's tasks (owner's decision, web design 15.1).
+	// section's tasks (owner's decision, web design 5).
 	SQL string `json:"sql"`
 	// Count is how many tasks the section holds; Tasks are the first Limit
 	// of them, by due date (undated last), then time (untimed last), then

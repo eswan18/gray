@@ -17,7 +17,7 @@ import {
 
 // The Labels row (web design 6, "Edit"; plan Task 13): the task's labels as
 // chips, and "Change labels", a popover of the project's existing labels,
-// and "New label…" under them (web design 16; "a new label", below). Each
+// and "New label…" under them (web design 6, "A new project or label"; "a new label", below). Each
 // toggle sends the whole new set, PUT /tasks/{ref}/labels, at most 50; it
 // shows before the server answers and goes back, with the message, when
 // refused. It waits its turn with the task's other edits, so it never
@@ -357,7 +357,7 @@ describe("with the task's other edits", () => {
   });
 });
 
-// A new label from the popover (web design 16, the first follow-up): "New
+// A new label from the popover (web design 6, "A new project or label"): "New
 // label…" opens a field for its name; Add makes it in the task's project,
 // a create sent once, and then puts it on the task through the task's
 // edits, as a toggle does: two requests, in that order.

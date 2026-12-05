@@ -58,7 +58,7 @@ func TestKey(t *testing.T) {
 
 // TestKeyFoldsAsEqualFold: on single code points, two keys are equal
 // exactly when strings.EqualFold, which walks the same orbits, says so
-// (design Q13); and the fold table the web gets (design 9) has 1,428 code
+// (design 5.8); and the fold table the web gets (design 9) has 1,428 code
 // points outside ASCII, as the design counts them under Unicode 15.0.
 func TestKeyFoldsAsEqualFold(t *testing.T) {
 	outside := 0
