@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Calendar, Folder, Repeat, X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
 import { UNDER_TEXT } from "@/features/quick-add/gutter";
@@ -12,7 +12,6 @@ import {
 } from "@/features/quick-add/typed-words";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { LabelChip } from "@/ui/label-chip";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export interface ChipsProps {
@@ -38,9 +37,65 @@ export interface ChipsProps {
   focusField(): void;
 }
 
-/** A chip's face: the label chip's, for every chip. */
-const face =
-  "inline-block max-w-full truncate rounded-sm bg-chip px-[7px] py-px align-middle text-fg";
+/** A chip's ground: the label chip's (ui/label-chip.tsx), with room for a mark before its text. */
+const ground =
+  "inline-flex max-w-full min-w-0 items-center gap-1 rounded-sm bg-chip px-[7px] py-px align-middle text-fg";
+
+/** An icon before a chip's text: muted, 13 px, never giving way to the text. */
+const icon = { size: 13, "aria-hidden": true, className: "shrink-0 text-muted" } as const;
+
+/**
+ * What a chip holds, said by a mark before its text: a calendar, the repeat
+ * a task row shows, a folder, and, for a label, a hash, as text in the
+ * muted colour, which weighs no more than the icons' thin outlines (the
+ * icon's four strokes at 13 px are denser than a folder's one). The hash is
+ * never selected or copied with the name, nor cut with it. A priority has
+ * no mark: the badge's bold says it.
+ */
+function Mark({ of }: { of: Exclude<ChipModel["kind"], "pending"> }) {
+  switch (of) {
+    case "due":
+      return <Calendar {...icon} />;
+    case "repeat":
+      return <Repeat {...icon} />;
+    case "project":
+      return <Folder {...icon} />;
+    case "label":
+      return <span className="shrink-0 text-muted select-none">#</span>;
+    case "priority":
+      return null;
+  }
+}
+
+/**
+ * A chip's face, hidden from a screen reader, which hears its words
+ * instead: its mark, then its text, which takes its own direction
+ * (dir="auto") in an element of its own, so that right-to-left text sits
+ * beside the mark without moving it, and is cut short alone. A priority is
+ * in the row's badge's size and bold; a name still being looked up is
+ * muted, with its kind's mark.
+ */
+function Face({ chip, phone }: { chip: ChipModel; phone: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        ground,
+        phone ? "text-[13px]" : "text-meta",
+        chip.kind === "pending" && "text-muted",
+      )}
+    >
+      <Mark of={chip.kind === "pending" ? chip.of : chip.kind} />
+      <span dir="auto" className="min-w-0 truncate">
+        {chip.kind === "priority" ? (
+          <span className="text-badge font-semibold">{chip.shown}</span>
+        ) : (
+          chip.shown
+        )}
+      </span>
+    </span>
+  );
+}
 
 /** A phrase, each name or typed fragment in it isolated in a <bdi>. */
 function Words({ phrase }: { phrase: Phrase }) {
@@ -114,15 +169,7 @@ export function Chips({
                 const at = places.get(c.key) ?? -1;
                 return (
                   <li key={c.key} className="inline-flex max-w-full min-w-0 items-center">
-                    <span aria-hidden="true" dir="auto" className="min-w-0">
-                      {c.kind === "label" ? (
-                        <LabelChip name={c.shown} size={phone ? "phone" : "desktop"} />
-                      ) : (
-                        <span className={cn(face, phone ? "text-[13px]" : "text-meta")}>
-                          {c.shown}
-                        </span>
-                      )}
-                    </span>
+                    <Face chip={c} phone={phone} />
                     <VisuallyHidden>{c.spoken}</VisuallyHidden>
                     {at >= 0 ? (
                       <Button
