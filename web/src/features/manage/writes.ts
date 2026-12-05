@@ -56,6 +56,14 @@ export type Changed<T> =
 /** A delete's answer: done (or already done elsewhere), or not, a toast having said why. */
 export type Removed = { ok: true } | { ok: false };
 
+/**
+ * What a thing's own screen does once the server has it gone (deleted now,
+ * or already: already true), before the caches forget it: it leaves for
+ * the Overview, so that nothing on screen reads the thing again as its
+ * caches go (a read of a project's screen would answer not found).
+ */
+export type Leave = (already: boolean) => Promise<void> | void;
+
 export function offline(thing: Thing, verbed: string): string {
   return `You're offline, so the ${thing} wasn't ${verbed}.`;
 }
@@ -202,9 +210,14 @@ export async function renameProject(
 /**
  * Deletes project, sent once: the server soft-deletes the project row, and
  * its tasks, labels and comments are then not found anywhere. The personal
- * project is refused (400), in the server's words.
+ * project is refused (400), in the server's words. Gone, leave runs first,
+ * when given (its own screen's).
  */
-export async function deleteProject(clients: Clients, project: Project): Promise<Removed> {
+export async function deleteProject(
+  clients: Clients,
+  project: Project,
+  leave?: Leave,
+): Promise<Removed> {
   const { qc, gate } = clients;
   if (isOffline()) {
     toast.show({ title: offline("project", "deleted") });
@@ -214,6 +227,7 @@ export async function deleteProject(clients: Clients, project: Project): Promise
     await api.deleteProject(project.id);
   } catch (err) {
     if (notFound(err)) {
+      await leave?.(true);
       await forgetProject(clients, project.id);
       readAgain(qc, keys.projects);
       toast.show({ title: alreadyDeleted("project", project.name) });
@@ -227,6 +241,7 @@ export async function deleteProject(clients: Clients, project: Project): Promise
     }
     return { ok: false };
   }
+  await leave?.(false);
   await forgetProject(clients, project.id);
   return { ok: true };
 }
@@ -436,8 +451,15 @@ export async function updateFilter(
   return { ok: true, value: changed };
 }
 
-/** Deletes filter, sent once; tasks are not changed, so no task list is read again. */
-export async function deleteFilter({ qc }: Clients, filter: SavedFilter): Promise<Removed> {
+/**
+ * Deletes filter, sent once; tasks are not changed, so no task list is
+ * read again. Gone, leave runs first, when given (its own screen's).
+ */
+export async function deleteFilter(
+  { qc }: Clients,
+  filter: SavedFilter,
+  leave?: Leave,
+): Promise<Removed> {
   if (isOffline()) {
     toast.show({ title: offline("filter", "deleted") });
     return { ok: false };
@@ -446,6 +468,7 @@ export async function deleteFilter({ qc }: Clients, filter: SavedFilter): Promis
     await api.deleteFilter(filter.id);
   } catch (err) {
     if (notFound(err)) {
+      await leave?.(true);
       await forgetFilter(qc, filter.id);
       readAgain(qc, keys.filters);
       toast.show({ title: alreadyDeleted("filter", filter.name) });
@@ -456,6 +479,7 @@ export async function deleteFilter({ qc }: Clients, filter: SavedFilter): Promis
     if (unknown(err)) readAgain(qc, keys.filters);
     return { ok: false };
   }
+  await leave?.(false);
   await forgetFilter(qc, filter.id);
   return { ok: true };
 }

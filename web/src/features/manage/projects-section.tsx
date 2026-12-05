@@ -41,6 +41,25 @@ export function projectActionsName(name: string): string {
 export const PERSONAL_NOTE = "Your default project · can't be deleted";
 
 /**
+ * The quiet line beside a project's name as it is typed (design 7.1): a
+ * name another project (not self) has, ignoring case as typed entry folds
+ * names, is let through, and said; null for none.
+ */
+export function anotherProjectNamed(
+  projects: readonly Project[] | undefined,
+  name: string,
+  self: string | null,
+): ReactNode {
+  const key = nameKey(name);
+  const other = projects?.find((p) => p.id !== self && nameKey(p.name) === key);
+  return other ? (
+    <>
+      You have another project named “<bdi>{other.name}</bdi>”.
+    </>
+  ) : null;
+}
+
+/**
  * Manage's Projects (phase 2 design 6.8): a row for each project, in the
  * rail's order, its name a link to its screen, its open count from the
  * Overview's data ("6 open"), and its ⋮ with Rename… and, but for the
@@ -63,18 +82,7 @@ export function ProjectsSection({ layout, open, onOpen }: SectionProps) {
   const list = projects.data ? inRailOrder(projects.data) : undefined;
   const ids = list?.map((p) => p.id) ?? [];
 
-  /** The quiet line for a name another project (not self) has, ignoring case, as typed entry folds names. */
-  const sameName =
-    (self: string | null) =>
-    (name: string): ReactNode => {
-      const key = nameKey(name);
-      const other = list?.find((p) => p.id !== self && nameKey(p.name) === key);
-      return other ? (
-        <>
-          You have another project named “<bdi>{other.name}</bdi>”.
-        </>
-      ) : null;
-    };
+  const sameName = (self: string | null) => (name: string) => anotherProjectNamed(list, name, self);
 
   const openForm = (form: "new-project" | `rename-project:${string}`) => {
     setStatus(null);

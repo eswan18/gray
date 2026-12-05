@@ -227,6 +227,38 @@ describe("deleting a project", () => {
     expect(shown()).toEqual([]);
   });
 
+  it("leaves its screen first, given leave, before its caches forget it: deleted now or already", async () => {
+    for (const reply of [noContent, gray(404, "NOT_FOUND", "Not found")]) {
+      const { qc, clients } = setup();
+      qc.setQueryData(keys.projects, [personal, work]);
+      qc.setQueryData(keys.projectHome(work.id), projectHome([], { project: work }));
+      answers("delete", `/api/v1/projects/${work.id}`, reply);
+      const seen: { projects: unknown; screen: unknown; already: boolean }[] = [];
+      const leave = vi.fn((already: boolean) => {
+        seen.push({
+          projects: qc.getQueryData(keys.projects),
+          screen: qc.getQueryData(keys.projectHome(work.id)),
+          already,
+        });
+      });
+      expect(await settled(deleteProject(clients, work, leave))).toEqual({ ok: true });
+      expect(leave).toHaveBeenCalledTimes(1);
+      expect(seen[0].projects).toEqual([personal, work]);
+      expect(seen[0].screen).toBeDefined();
+      expect(seen[0].already).toBe(reply !== noContent);
+      expect(projects(qc)).toEqual([personal]);
+    }
+  });
+
+  it("never leaves when the project is not deleted", async () => {
+    const { qc, clients } = setup();
+    qc.setQueryData(keys.projects, [personal, work]);
+    answers("delete", `/api/v1/projects/${work.id}`, timeout);
+    const leave = vi.fn();
+    expect(await settled(deleteProject(clients, work, leave))).toEqual({ ok: false });
+    expect(leave).not.toHaveBeenCalled();
+  });
+
   it("says the server's refusal of the personal project in a toast, and changes nothing", async () => {
     const { qc, lists, shown, clients } = setup();
     qc.setQueryData(keys.projects, [personal, work]);
@@ -622,6 +654,21 @@ describe("changing a filter", () => {
 describe("deleting a filter", () => {
   const waiting = savedFilter({ name: "Waiting" });
   const apple = savedFilter({ name: "apple" });
+
+  it("leaves its screen first, given leave, before its caches forget it", async () => {
+    const { qc, clients } = setup();
+    qc.setQueryData(keys.filters, [waiting, apple]);
+    qc.setQueryData(keys.filterTasks(waiting.id), { pages: [[]], pageParams: [0] });
+    answers("delete", `/api/v1/filters/${waiting.id}`, noContent);
+    const seen: unknown[] = [];
+    const leave = vi.fn(() => {
+      seen.push(qc.getQueryData(keys.filterTasks(waiting.id)));
+    });
+    expect(await settled(deleteFilter(clients, waiting, leave))).toEqual({ ok: true });
+    expect(leave).toHaveBeenCalledWith(false);
+    expect(seen[0]).toBeDefined();
+    expect(qc.getQueryData(keys.filterTasks(waiting.id))).toBeUndefined();
+  });
 
   it("sends one DELETE, takes it out and removes its list, reading no task list again", async () => {
     const { qc, lists, clients } = setup();
