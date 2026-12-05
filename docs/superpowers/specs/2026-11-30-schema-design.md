@@ -403,40 +403,57 @@ Definitions *(my calls)*:
   `bump_today` task is therefore never overdue by date, only by time of day.
   `due_date` and `due_time` are a date and a time on the user's clock, in
   the user's zone; "that moment has passed" compares instants, not clock
-  readings (migration 0013). A timed task is overdue from the first moment
-  the user's clock shows its displayed due date and time or later, and
-  stays overdue:
-  - a time the clock shows once, from that instant;
+  readings (migration 0013). A timed task's due moment is the first
+  instant at which the user's clock shows its displayed due date and time.
+  The task is overdue once that moment has passed, strictly: not at the
+  instant itself, and from a microsecond later. It then stays overdue:
+  - a time the clock shows once is overdue once that instant has passed;
   - a time the clock repeats, in the hour (or half hour, or two) the
-    user's zone falls back, from its first occurrence, through the second
-    pass;
-  - a time the clock skips, in the gap the zone springs forward over, from
-    the moment the clock jumps past it, the end of the gap: in
-    America/Chicago, 02:30 on 2026-03-08 at 03:00 CDT.
+    user's zone falls back, is overdue once its first occurrence has
+    passed, and stays overdue through the second pass;
+  - a time the clock skips, in the gap the zone springs forward over, has
+    no such instant: it is overdue from the moment the clock jumps past
+    it, the end of the gap, that moment included (in America/Chicago,
+    02:30 on 2026-03-08 from 03:00 CDT);
+  - a due time of 24:00 is the next midnight, and the task is overdue at
+    that midnight itself, because its displayed due date is then past.
 
   That is how a person reads a deadline: it has passed once the clock has
-  shown it, and it does not un-pass when the clock is set back. It is not
+  passed it, and it does not un-pass when the clock is set back. It is not
   Postgres's own reading of `(due_date + due_time) AT TIME ZONE zone`,
   which (the Postgres 18 documentation, Appendix B.2, "Handling of Invalid
   or Ambiguous Timestamps") gives a skipped time the UTC offset in force
   just before the change and a repeated one the offset in force just after
   it, the later of the two instants either way: Chicago's skipped 02:30 at
   03:30 CDT, and a repeated 01:30 at its second occurrence, an hour after
-  the clock first showed it. So the view holds a timed task overdue when
+  the clock first passed it. So the view holds a timed task overdue when
   its date and time are earlier than the user's clock now reads, which
   decides every time the clock shows once and every skipped one; or when
   its date and time, read with the UTC offset in force a day before them,
-  name an instant that has passed and at which the clock showed them,
-  which for a repeated time is its first occurrence. That instant is
-  checked because, for a time within a day after a fall-back, it is an
-  hour early, and the clock then showed another time. An
-  untimed task is overdue once the user's date is past its displayed due
-  date. `TestIsOverdueAcrossDaylightSaving` holds the view to all of this
-  in zones whose changes are an hour, half an hour (Australia/Lord_Howe),
-  two hours (Antarctica/Troll) and at midnight (America/Santiago), and
+  name an instant earlier than now at which the clock showed them, which
+  for a repeated time is its first occurrence. That instant is checked
+  because, for a time within a day after a fall-back, it is an hour early,
+  and the clock then showed another time. An untimed task is overdue once
+  the user's date is past its displayed due date, from that midnight
+  itself. `TestIsOverdueAcrossDaylightSaving` holds the view to all of
+  this, to the microsecond, in zones whose changes are an hour, half an
+  hour (Australia/Lord_Howe), two hours (Antarctica/Troll) and at midnight
+  (America/Santiago), and
   `TestPostgresReadsASkippedOrRepeatedTimeAsTheLaterInstant` pins
   Postgres's own reading. Readiness, expiry, bumping and the displayed due
   date compare whole dates in the user's zone.
+
+  Two limits are known and accepted. An untimed task's `is_overdue`, like
+  date-based expiry and `bump_today`, follows the user's current date, and
+  in the few zones whose fall-back once crossed midnight
+  (America/St_Johns, America/Goose_Bay and America/Moncton before 2011,
+  Antarctica/Casey in 2010) that date went back for about an hour, so
+  those could flip back for that hour; no change in tzdata 2026f from 2011
+  to 2200 does so. And the timed reading assumes a zone's changes are more
+  than a day apart: were a future tzdata to put a fall-back within 24
+  hours plus its length of another change, a task would be overdue late,
+  never early, and nothing would fail. The closest changes today are 167
+  hours apart.
 - `is_ready`: true when there is no ready date or lead, or when the ready
   point (the date, or due date minus lead) is today or earlier. It ignores
   completion.

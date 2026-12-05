@@ -1,6 +1,5 @@
--- A timed task is overdue from the first moment the user's clock shows its
--- due date and time or later, and stays overdue: is_overdue compares
--- instants, not wall-clock readings.
+-- A timed task is overdue once its due moment has passed, and stays
+-- overdue: is_overdue compares instants, not wall-clock readings.
 --
 -- Storage stays wall-clock: due_date and due_time are a date and a time on
 -- the user's clock, in the user's zone, as before. Until now
@@ -8,28 +7,31 @@
 -- them with the user's clock now, (now() AT TIME ZONE users.timezone), so
 -- on the day a zone falls back a task due in the repeated hour was overdue
 -- in the first pass, not overdue again once the clocks went back, and
--- overdue again when the second pass reached its time. Now it is overdue
--- from the earliest instant at which the user's clock shows its due time
--- or later:
+-- overdue again when the second pass reached its time. Now its due moment
+-- is the first instant at which the user's clock shows its due date and
+-- time, and it is overdue strictly after that instant, as before: not at
+-- the instant itself, and from a microsecond later. So:
 --
--- - a time the clock shows once is overdue once that instant has passed,
---   as before;
+-- - a time the clock shows once is overdue once that instant has passed;
 -- - a time the clock repeats, in the hour (or half hour, or two) a zone
---   falls back, is overdue from its first occurrence, and stays overdue
---   through the second pass;
--- - a time the clock skips, in the gap a zone springs forward over, is
---   overdue from the moment the clock jumps past it, the end of the gap:
---   America/Chicago's 02:30 on 2026-03-08 at 03:00 CDT, as before.
+--   falls back, is overdue once its first occurrence has passed, and
+--   stays overdue through the second pass;
+-- - a time the clock skips, in the gap a zone springs forward over, has
+--   no such instant, and is overdue from the moment the clock jumps past
+--   it, the end of the gap, that moment included: America/Chicago's 02:30
+--   on 2026-03-08 from 03:00 CDT, as before;
+-- - a due time of 24:00 is the next midnight, and the task is overdue at
+--   that midnight itself, because its due date is then past.
 --
 -- That is the reading a person keeps: a deadline has passed once the clock
--- has shown it, and it does not un-pass when the clock is set back. It is
+-- has passed it, and it does not un-pass when the clock is set back. It is
 -- not the reading Postgres gives (due_date + due_time) AT TIME ZONE zone:
 -- the Postgres 18 documentation (Appendix B.2, "Handling of Invalid or
 -- Ambiguous Timestamps") gives a skipped time the UTC offset in force just
 -- before the change and a repeated one the offset in force just after it,
 -- the later of the two instants either way. Chicago's skipped 02:30 would
--- be overdue only at 03:30 CDT, and a repeated 01:30 only at its second
--- occurrence, an hour after the clock first showed it.
+-- be overdue only after 03:30 CDT, and a repeated 01:30 only after its
+-- second occurrence, an hour after the clock first passed it.
 --
 -- So the view computes, from the due date as shown (display_due_date,
 -- after bump_today) and the due time:
@@ -41,18 +43,19 @@
 --                    occurrence;
 --
 -- and a timed task is overdue when at_local is earlier than now_local, or
--- when first_at has passed and the clock showed at_local at first_at. The
--- first decides every time the clock shows once, and every skipped time,
--- since the clock's reading passes a skipped time exactly at the end of
--- the gap. The second adds a repeated time's second pass, once its first
--- occurrence is past. Its check that the clock showed at_local at first_at
--- matters for a time within a day after a fall-back: Chicago's 02:30 on
--- 2026-11-01, read with the day before's CDT offset, is 01:30 CST, an
--- hour early, when the clock showed 01:30, so the second is false. first_at subtracts and adds
--- 24 hours, not a day: an instant plus a day is a day of the session's
--- calendar, and a filter's savepoint sets the session's zone to the
--- user's. It rests, as Postgres's own reading does, on a zone's changes
--- being more than a day apart.
+-- when first_at is earlier than now and the clock showed at_local at
+-- first_at. The first decides every time the clock shows once, and every
+-- skipped time, since the clock's reading passes a skipped time exactly at
+-- the end of the gap. The second adds a repeated time's second pass, once
+-- its first occurrence is past. Its check that the clock showed at_local
+-- at first_at matters for a time within a day after a fall-back:
+-- Chicago's 02:30 on 2026-11-01, read with the day before's CDT offset, is
+-- 01:30 CST, an hour early, when the clock showed 01:30, so the second is
+-- false. first_at subtracts and adds 24 hours, not a day: an instant plus
+-- a day is a day of the session's calendar, and a filter's savepoint sets
+-- the session's zone to the user's. It rests, as Postgres's own reading
+-- does, on a zone's changes being more than a day apart; were two closer,
+-- the task would be overdue late, never early, and nothing would fail.
 --
 -- An untimed task is overdue once the user's date is past its due date,
 -- comparing dates in the user's zone, as before, and so is any task whose
@@ -95,9 +98,13 @@
 -- seconds: if it ends it, with 55P03, the file, one transaction, rolls
 -- back whole, its SET ROLE with it, and internal/migrate records version
 -- 12 again, not dirty, so that the migrate Job's retry starts it over
--- (TestOverdueMigrationQueuesForTheView).
+-- (TestOverdueMigrationQueuesForTheView). The statement timeout is set
+-- above it, as 0011 and 0012 set theirs, so that a connection's own
+-- shorter one cannot end the wait first with 57014, which internal/migrate
+-- leaves recorded as dirty.
 
 SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 GRANT CREATE ON SCHEMA gray TO gray_views;
 SET ROLE gray_views;

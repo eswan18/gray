@@ -1282,9 +1282,9 @@ wrong".
 
 Migration 13 (`0013_overdue_instants.up.sql`) replaces
 `gray.tasks_computed` so that `is_overdue` compares instants: a timed task
-is overdue from the first moment the user's clock shows its due date and
-time, and no longer stops being overdue for up to an hour after the
-user's zone falls back (schema design, section 7, `is_overdue`). It
+is overdue once the first moment the user's clock shows its due date and
+time has passed, and no longer stops being overdue for up to an hour
+after the user's zone falls back (schema design, section 7, `is_overdue`). It
 changes no row, policy or grant, and `due_date` and `due_time` mean what
 they meant. It is an ordinary migration: merge, glance at staging,
 promote ("An ordinary migration"). It does replace a view, which "A

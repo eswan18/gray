@@ -194,15 +194,18 @@ root `CLAUDE.md`, "Commands". Besides them:
   date makes every read of the view fail.
 - `due_date` and `due_time` are a date and a time on the user's clock,
   but `is_overdue` compares instants (migration 0013): a timed task is
-  overdue from the first moment the user's clock shows its displayed due
-  date and time or later, so a time in a fall-back's repeated hour from
-  its first occurrence and one in a spring-forward's gap from the end of
-  the gap, never Postgres's own `(due_date + due_time) AT TIME ZONE
-  zone`, which takes the later instant either way. Anything new that
-  compares a due time with the clock reads it as `gray.tasks_computed`
-  does (`TestIsOverdueAcrossDaylightSaving`), and adds hours, never a
-  day, to an instant: an instant plus a day is a day of the session's
-  calendar, and a filter sets the session's zone to the user's.
+  overdue once its due moment has passed, strictly, the due moment being
+  the first instant the user's clock shows its displayed due date and
+  time, so a time in a fall-back's repeated hour is overdue once its first
+  occurrence has passed; a time in a spring-forward's gap from the end of
+  the gap, that instant included; and a due time of 24:00 from that
+  midnight itself, its date then past. Never Postgres's own `(due_date +
+  due_time) AT TIME ZONE zone`, which takes the later instant either
+  way. Anything new that compares a due time with the clock reads it as
+  `gray.tasks_computed` does (`TestIsOverdueAcrossDaylightSaving`, to the
+  microsecond), and adds hours, never a day, to an instant: an instant
+  plus a day is a day of the session's calendar, and a filter sets the
+  session's zone to the user's.
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
@@ -926,9 +929,10 @@ change to its output, its storage or its requests as a security change.
   CONSTRAINT` never queues ahead of every task read
   (`TestLabelNameMigrationWaitsOutARequest`). A migration that only
   replaces a view, as 0013 does, locks no table and needs no loop: it
-  queues for the view under its own `SET LOCAL lock_timeout = '5s'`,
-  holding only `ACCESS SHARE` on the tables, so it cannot deadlock with a
-  request (`TestOverdueMigrationQueuesForTheView`).
+  queues for the view under its own `SET LOCAL lock_timeout = '5s'`, with
+  `SET LOCAL statement_timeout` above it so that the wait ends in 55P03,
+  never 57014, holding only `ACCESS SHARE` on the tables, so it cannot
+  deadlock with a request (`TestOverdueMigrationQueuesForTheView`).
 - **A task's labels are looked up one link at a time, never by a join.**
   `gray.tasks_computed`'s `labels` and `label_ids`, and the store's
   `removeTaskLabelsSQL`, find each live link's label in a `LATERAL`

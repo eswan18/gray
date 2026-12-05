@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -53,15 +54,21 @@ type dstCheck struct {
 	want      bool
 }
 
-// A timed task is overdue from the first moment the user's clock shows its
-// due date and time or later, and stays overdue (migration 0013). On the
-// day a zone falls back, a due time in the repeated hour is overdue from
-// its first occurrence, through the second pass, which once made it not
-// overdue again (America/Chicago at 07:00Z, 07:15Z and 07:29Z); on the day
-// it springs forward, a due time the clock skips is overdue from the moment
-// the clock jumps past it, the end of the gap. A due time just after the
-// repeated hour, read with the offset before the change, would come an
-// hour early: it does not. An untimed task is overdue once the user's date
+// A timed task is overdue once its due moment has passed, the first instant
+// the user's clock shows its due date and time, and stays overdue
+// (migration 0013): not at that instant itself, and from a microsecond
+// later. On the day a zone falls back, a due time in the repeated hour is
+// overdue once its first occurrence has passed, and through the second
+// pass, which once made it not overdue again (America/Chicago at 07:00Z,
+// 07:15Z and 07:29Z); on the day it springs forward, a due time the clock
+// skips is overdue from the moment the clock jumps past it, the end of the
+// gap, that moment included. A due time of 24:00 is overdue at the next
+// midnight itself, when its date is past, as an untimed task is. The
+// microsecond checks pin each comparison's strictness, and so the instant
+// a task turns overdue: at a time the clock shows once, either comparison
+// made inclusive would make it overdue at the instant itself. A due time
+// just after the repeated hour, read with the offset before the change,
+// would come an hour early: it does not. An untimed task is overdue once the user's date
 // is past its due date, so a second pass through the evening before
 // midnight (America/Santiago) does not make it overdue. Lord Howe's changes
 // are half an hour and Troll's two hours, so that the reading rests on no
@@ -79,11 +86,14 @@ func TestIsOverdueAcrossDaylightSaving(t *testing.T) {
 		{name: "due in the repeated hour", zone: "America/Chicago", due: "2026-11-01", time: "01:30",
 			checks: []dstCheck{
 				{"2026-11-01 06:29:00+00", "01:29 CDT, the first pass", false},
+				{"2026-11-01 06:30:00+00", "01:30 CDT exactly, its first occurrence", false},
+				{"2026-11-01 06:30:00.000001+00", "a microsecond after its first occurrence", true},
 				{"2026-11-01 06:31:00+00", "01:31 CDT, the first pass", true},
 				{"2026-11-01 06:59:00+00", "01:59 CDT, the first pass", true},
 				{"2026-11-01 07:00:00+00", "01:00 CST, the second pass", true},
 				{"2026-11-01 07:15:00+00", "01:15 CST, the second pass", true},
 				{"2026-11-01 07:29:00+00", "01:29 CST, the second pass", true},
+				{"2026-11-01 07:30:00+00", "01:30 CST exactly, its second occurrence", true},
 				{"2026-11-01 07:31:00+00", "01:31 CST, the second pass", true},
 				{"2026-11-02 06:00:00+00", "00:00 CST the next day", true},
 			}},
@@ -102,14 +112,15 @@ func TestIsOverdueAcrossDaylightSaving(t *testing.T) {
 			}},
 		{name: "due before the repeated hour", zone: "America/Chicago", due: "2026-11-01", time: "00:30",
 			checks: []dstCheck{
-				{"2026-11-01 05:29:00+00", "00:29 CDT", false},
-				{"2026-11-01 05:31:00+00", "00:31 CDT", true},
+				{"2026-11-01 05:29:59.999999+00", "a microsecond before 00:30 CDT", false},
+				{"2026-11-01 05:30:00+00", "00:30 CDT exactly", false},
+				{"2026-11-01 05:30:00.000001+00", "a microsecond after 00:30 CDT", true},
 				{"2026-11-01 07:15:00+00", "01:15 CST, the second pass", true},
 			}},
 		{name: "untimed, due the day before", zone: "America/Chicago", due: "2026-10-31",
 			checks: []dstCheck{
-				{"2026-11-01 04:59:00+00", "23:59 CDT on the due date", false},
-				{"2026-11-01 05:00:00+00", "00:00 CDT the next day", true},
+				{"2026-11-01 04:59:59.999999+00", "a microsecond before midnight", false},
+				{"2026-11-01 05:00:00+00", "00:00 CDT the next day, exactly", true},
 				{"2026-11-01 07:15:00+00", "01:15 CST, the second pass", true},
 			}},
 		{name: "untimed, due on the day", zone: "America/Chicago", due: "2026-11-01",
@@ -118,12 +129,17 @@ func TestIsOverdueAcrossDaylightSaving(t *testing.T) {
 				{"2026-11-02 05:59:00+00", "23:59 CST on the due date", false},
 				{"2026-11-02 06:00:00+00", "00:00 CST the next day", true},
 			}},
+		{name: "due at 24:00", zone: "America/Chicago", due: "2026-11-01", time: "24:00",
+			checks: []dstCheck{
+				{"2026-11-02 05:59:59.999999+00", "a microsecond before midnight", false},
+				{"2026-11-02 06:00:00+00", "00:00 CST the next day, exactly, the date past", true},
+			}},
 		// America/Chicago springs forward on 2026-03-08: 02:00 CST becomes
 		// 03:00 CDT at 08:00Z, so 02:00 to 02:59 never comes.
 		{name: "due in the skipped hour", zone: "America/Chicago", due: "2026-03-08", time: "02:30",
 			checks: []dstCheck{
-				{"2026-03-08 07:59:00+00", "01:59 CST", false},
-				{"2026-03-08 08:00:00+00", "03:00 CDT, the clock past 02:30", true},
+				{"2026-03-08 07:59:59.999999+00", "a microsecond before the clock jumps", false},
+				{"2026-03-08 08:00:00+00", "03:00 CDT exactly, the clock past 02:30", true},
 				{"2026-03-08 08:29:00+00", "03:29 CDT", true},
 				{"2026-03-08 09:00:00+00", "04:00 CDT", true},
 			}},
@@ -135,7 +151,8 @@ func TestIsOverdueAcrossDaylightSaving(t *testing.T) {
 		{name: "due after the skipped hour", zone: "America/Chicago", due: "2026-03-08", time: "03:30",
 			checks: []dstCheck{
 				{"2026-03-08 08:29:00+00", "03:29 CDT", false},
-				{"2026-03-08 08:31:00+00", "03:31 CDT", true},
+				{"2026-03-08 08:30:00+00", "03:30 CDT exactly", false},
+				{"2026-03-08 08:30:00.000001+00", "a microsecond after 03:30 CDT", true},
 			}},
 		// Australia/Lord_Howe moves by half an hour: on 2026-04-05, 02:00
 		// +11 becomes 01:30 +1030 at 15:00Z on the 4th; on 2026-10-04,
@@ -248,9 +265,10 @@ func TestIsOverdueAcrossDaylightSaving(t *testing.T) {
 // and one in a fall-back overlap the offset in force just after it. Either
 // way it is the later of the two instants the time could name: a skipped
 // 02:30 is 03:30 on the new clock, and a repeated 01:30 is its second
-// occurrence, an hour after the clock first showed it. The view's reading
-// is the earliest moment the clock shows the time or later
-// (TestIsOverdueAcrossDaylightSaving), an hour sooner in each case here.
+// occurrence, an hour after the clock first showed it. The view's due
+// moment is the earliest instant the clock shows the time, or for a
+// skipped time the end of the gap (TestIsOverdueAcrossDaylightSaving), an
+// hour sooner in each case here.
 // AT TIME ZONE resolves the offset as the documentation's literal input
 // does; this pins it, so that a change in Postgres is noticed.
 func TestPostgresReadsASkippedOrRepeatedTimeAsTheLaterInstant(t *testing.T) {
@@ -397,15 +415,17 @@ func TestIsOverdueIsDefinedForEveryRowAndZone(t *testing.T) {
 
 // Migration 0013 replaces gray.tasks_computed and locks no table, so it has
 // no lock loop: the migrating role cannot lock a view gray_views owns, and
-// gray_views could lock it only by locking every table the view reads too.
-// So it queues for the view, behind any request reading it, for at most the
-// 5-second lock timeout it sets, and a request that arrives meanwhile
-// queues behind it. Nothing it holds while it waits, ACCESS SHARE on the
-// tables the view reads, conflicts with a request's locks, so a request
-// cannot deadlock with it: the request reading the view writes a task and
-// reads the view again while the migration waits, and both complete, the
-// request behind them too. A request that holds the view past the lock
-// timeout makes the migration give up with 55P03; nothing of it is
+// LOCK on a view locks every table the view reads too. So it queues for
+// the view, behind any request reading it, for at most the 5-second lock
+// timeout it sets, and a request that arrives meanwhile queues behind it.
+// Nothing it holds while it waits, ACCESS SHARE on the tables the view
+// reads, conflicts with a request's locks, so a request cannot deadlock
+// with it: the request reading the view writes a task and reads the view
+// again while the migration waits, and both complete, the request behind
+// them too. A request that holds the view past the lock timeout makes the
+// migration give up with 55P03, even on a connection whose own statement
+// timeout is shorter, which the migration's SET LOCAL statement_timeout
+// overrides (a 57014 would be left recorded as dirty); nothing of it is
 // applied, version 12 is recorded again, not dirty, and the retry
 // completes.
 func TestOverdueMigrationQueuesForTheView(t *testing.T) {
@@ -475,7 +495,12 @@ func TestOverdueMigrationQueuesForTheView(t *testing.T) {
 		_, err := holder.Exec(ctx, `SELECT count(*) FROM gray.tasks_computed`)
 		require.NoError(t, err)
 
-		err = migrate.Up(ctx, tdb.OwnerURL)
+		u, err := url.Parse(tdb.OwnerURL)
+		require.NoError(t, err)
+		q := u.Query()
+		q.Set("statement_timeout", "2s")
+		u.RawQuery = q.Encode()
+		err = migrate.Up(ctx, u.String())
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "(SQLSTATE 55P03)")
 		requireRecorded(t, tdb, 12, false)
