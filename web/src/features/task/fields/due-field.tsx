@@ -2,16 +2,12 @@ import { useId, useState, type FormEvent } from "react";
 
 import type { DateString, Task, TaskPatch } from "@/api/types.gen";
 import { dueText } from "@/lib/dates";
-import {
-  controlClass,
-  FieldRow,
-  type FieldIds,
-  type FieldLayout,
-} from "@/features/task/fields/field-row";
+import { FieldRow, type FieldIds, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { controlClass } from "@/ui/control";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export const TIME_NEEDS_DATE = "A time needs a date.";

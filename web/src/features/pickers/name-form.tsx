@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { nameProblem, normalizeName, type NameOf } from "@/features/pickers/names";
-import { controlClass } from "@/features/task/fields/field-row";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { controlClass } from "@/ui/control";
 
 /** What the caller says beside the field after a name was sent: why it was not made, and perhaps another way. */
 export type Problem = {

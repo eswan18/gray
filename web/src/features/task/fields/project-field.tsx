@@ -11,13 +11,13 @@ import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { useInFlight } from "@/features/task/in-flight";
-import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
+import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { messageOf, tell, toast } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange } from "@/features/task/use-task-edit";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { selectArrow } from "@/ui/control";
+import { controlClass } from "@/ui/control";
 
 /** The warning before a move takes labels off (web design 6): labels belong to a project. */
 export function labelsWillGo(names: readonly string[]): string {
@@ -188,6 +188,8 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
   const qc = useQueryClient();
   const projects = useProjects();
   const valueRef = useRef<HTMLButtonElement>(null);
+  // The editor's row: the select, and its Try again when the projects failed.
+  const rowRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   // The editor shows the new project's form in the select's place.
   const [creating, setCreating] = useState(false);
@@ -230,7 +232,7 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
           ) : (
             // At most the row's width: a select is as wide as its longest
             // option, and a long project's name took it past the panel.
-            <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
+            <div ref={rowRef} className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
               <ChoiceSelect
                 labelledBy={ids.labelId}
                 value={task.project_id}
@@ -246,8 +248,8 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
                   if (to) choose(to);
                 }}
                 // Leaving the editor commits and closes it; moving to its Try again does not.
-                staysOpenFor={(next, select) => select.parentElement?.contains(next) ?? false}
-                className={cn(controlClass, selectArrow, "max-w-full", phone && "min-h-11")}
+                staysOpenFor={(next) => rowRef.current?.contains(next) ?? false}
+                className={cn(controlClass, "max-w-full", phone && "min-h-11")}
               >
                 {!listed && <option value={task.project_id}>{task.project_name}</option>}
                 {options.map((p) => (

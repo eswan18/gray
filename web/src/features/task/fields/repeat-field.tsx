@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 
 import { isApiError, messages } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
-import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
+import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import {
   carryNote,
   carryReady,
@@ -26,7 +26,8 @@ import {
 } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { selectArrow } from "@/ui/control";
+import { controlClass } from "@/ui/control";
+import { Select } from "@/ui/select";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export type { FieldLayout };
@@ -314,7 +315,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
       onKeyDown={onKeyDown}
       className="flex min-w-0 flex-col items-start gap-2.5"
     >
-      <select
+      <Select
         ref={presetRef}
         id={ids.preset}
         aria-labelledby={labelId}
@@ -329,7 +330,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
         )}
         value={draft.choice}
         onChange={(e) => change({ choice: e.target.value as Choice })}
-        className={cn(control, selectArrow, phone && "min-h-11")}
+        className={cn(control, phone && "min-h-11")}
       >
         {task.rrule !== null && fromRule(task.rrule).kind === "custom" && (
           <option value="custom">Keep the current rule</option>
@@ -339,7 +340,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
             {c.label}
           </option>
         ))}
-      </select>
+      </Select>
       {refused.rrule && (
         <p id={ids.ruleError} role="alert" className="text-small text-warn">
           {refused.rrule}
@@ -422,18 +423,18 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
             <VisuallyHidden asChild>
               <label htmlFor={ids.unit}>Unit</label>
             </VisuallyHidden>
-            <select
+            <Select
               id={ids.unit}
               value={draft.unit}
               onChange={(e) => change({ unit: e.target.value as Unit })}
-              className={cn(control, selectArrow, phone && "min-h-11")}
+              className={cn(control, phone && "min-h-11")}
             >
               {UNITS.map((u) => (
                 <option key={u.value} value={u.value}>
                   {u.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           {draft.unit === "month" && (
             <label
@@ -464,13 +465,13 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
             <label htmlFor={ids.mode} className="text-muted">
               Next date
             </label>
-            <select
+            <Select
               id={ids.mode}
               value={draft.mode}
               aria-invalid={refused.mode ? true : undefined}
               aria-describedby={refused.mode ? ids.modeError : undefined}
               onChange={(e) => change({ mode: e.target.value })}
-              className={cn(control, selectArrow, phone && "min-h-11")}
+              className={cn(control, phone && "min-h-11")}
             >
               {modes.map((m) => {
                 const words = modeWords(m);
@@ -480,7 +481,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
                   </option>
                 );
               })}
-            </select>
+            </Select>
           </div>
           {refused.mode && (
             <p id={ids.modeError} role="alert" className="text-small text-warn">

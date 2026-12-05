@@ -13,7 +13,8 @@ import { browserTimeZone } from "@/lib/sign-in";
 import { isIanaZone, timezones } from "@/lib/timezones";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { control, controlHeight, selectArrow } from "@/ui/control";
+import { controlClass } from "@/ui/control";
+import { Select } from "@/ui/select";
 import { dialog, dialogTitle, scrim } from "@/ui/surface";
 import { toast } from "@/ui/toast-store";
 
@@ -127,7 +128,7 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
       <label htmlFor={selectId} className="text-muted">
         Time zone
       </label>
-      <select
+      <Select
         id={selectId}
         value={choice}
         onChange={(e) => {
@@ -136,7 +137,8 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
         }}
         aria-describedby={error ? errorId : undefined}
         aria-invalid={error ? true : undefined}
-        className={cn(control, selectArrow, "w-full", phone ? "min-h-11" : controlHeight)}
+        wrapperClassName="w-full"
+        className={cn(controlClass, "w-full", phone && "min-h-11")}
       >
         {choice === "" ? (
           <option value="" disabled>
@@ -148,7 +150,7 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
             {zone.replaceAll("_", " ")}
           </option>
         ))}
-      </select>
+      </Select>
       {device !== choice && zones.includes(device) && device !== me.timezone ? (
         <Button
           variant="ghost"

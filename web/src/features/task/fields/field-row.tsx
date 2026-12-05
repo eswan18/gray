@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react"
 
 import { escapeUsed } from "@/features/task/escape";
 import { cn } from "@/ui/cn";
-import { control, controlHeight } from "@/ui/control";
 
 export type FieldLayout = "desktop" | "phone";
 
@@ -75,9 +74,6 @@ const labelClass: Record<FieldLayout, string> = {
   // repeat's "Next date" no longer fits beside its select.
   phone: "w-26 shrink-0 whitespace-nowrap text-muted",
 };
-
-/** A one-line control's look while being edited (ui/control.ts): the app's field box, at the height of the buttons beside it. */
-export const controlClass = cn(control, controlHeight);
 
 /**
  * One row of the task panel's fields (web design 6, "Edit"): the label,
