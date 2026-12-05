@@ -370,7 +370,8 @@ root `CLAUDE.md`, "Commands". Besides them:
   value; arrays never `null`; `Cache-Control: no-store` on every `/api`
   and `/oauth` response; bodies at most 1 MiB. Lists take `limit`
   (default 200, at most 1000), `offset`, and `sort` and `order` from an
-  allowlist.
+  allowlist; rows with equal sort keys are ordered by id, descending under
+  `order=desc` (`internal/ops`' `TestListPagingIsStable`).
 - In a request type, a patch member is a `wire.Optional` and every other
   optional member a pointer or slice, each tagged `omitzero`, so that a
   client encoding one (the CLI imports `wire`) leaves out what it did not

@@ -60,9 +60,10 @@ func (e *UnknownSortError) Error() string {
 // package-level variable. query selects the rows, up to but not including
 // ORDER BY; sorts maps each sort key a request may give to the column it
 // orders by; defaultSort is the key used when the request gives none;
-// tiebreak is the row's id, the last ordering term, so that rows with the
-// same sort key come in the same order on every page; page is the LIMIT and
-// OFFSET clause, with the parameter numbers that follow the query's own.
+// tiebreak is the row's id, the last ordering term, in the key's direction,
+// so that rows with the same sort key come in the same order on every page
+// (internal/ops' TestListPagingIsStable); page is the LIMIT and OFFSET
+// clause, with the parameter numbers that follow the query's own.
 type listQuery struct {
 	query       string
 	sorts       map[string]string

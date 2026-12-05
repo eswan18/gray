@@ -1,7 +1,10 @@
 package ops_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -18,16 +21,20 @@ import (
 type lister struct {
 	name string
 	keys []string // every sort key the list accepts
-	list func(e *env, p ops.ListParams) ([]uuid.UUID, error)
+	// unique are the keys no two of the list's live rows can share (a
+	// label's name in its project, a filter's name for its user), so no tie
+	// on them is left for the id to break.
+	unique []string
+	list   func(e *env, p ops.ListParams) ([]uuid.UUID, error)
 }
 
 func listers(project, task uuid.UUID) []lister {
 	return []lister{
-		{"projects", []string{"name", "created_at", "updated_at"}, func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "projects", keys: []string{"name", "created_at", "updated_at"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
 			ps, err := e.ops.ListProjects(e.ctx, e.a, p)
 			return projectIDs(ps), err
 		}},
-		{"labels", []string{"name", "created_at", "updated_at"}, func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "labels", keys: []string{"name", "created_at", "updated_at"}, unique: []string{"name"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
 			ls, err := e.ops.ListLabels(e.ctx, e.a, project, p)
 			ids := make([]uuid.UUID, len(ls))
 			for i, l := range ls {
@@ -35,7 +42,15 @@ func listers(project, task uuid.UUID) []lister {
 			}
 			return ids, err
 		}},
-		{"comments", []string{"created_at", "updated_at"}, func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "filters", keys: []string{"name", "position", "created_at", "updated_at"}, unique: []string{"name"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+			fs, err := e.ops.ListFilters(e.ctx, e.a, p)
+			ids := make([]uuid.UUID, len(fs))
+			for i, f := range fs {
+				ids[i] = f.ID
+			}
+			return ids, err
+		}},
+		{name: "comments", keys: []string{"created_at", "updated_at"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
 			cs, err := e.ops.ListComments(e.ctx, e.a, task.String(), p)
 			ids := make([]uuid.UUID, len(cs))
 			for i, c := range cs {
@@ -43,7 +58,7 @@ func listers(project, task uuid.UUID) []lister {
 			}
 			return ids, err
 		}},
-		{"events", []string{"occurred_at"}, func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "events", keys: []string{"occurred_at"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
 			evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.String(), p)
 			ids := make([]uuid.UUID, len(evs))
 			for i, ev := range evs {
@@ -52,6 +67,16 @@ func listers(project, task uuid.UUID) []lister {
 			return ids, err
 		}},
 	}
+}
+
+// byID is ids in the order the id alone gives them, Postgres's order of
+// uuid (bytewise), ascending, or descending when desc.
+func byID(ids []uuid.UUID, desc bool) []uuid.UUID {
+	sorted := slices.SortedFunc(slices.Values(ids), func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	if desc {
+		slices.Reverse(sorted)
+	}
+	return sorted
 }
 
 func TestListParamsAreValidated(t *testing.T) {
@@ -107,7 +132,12 @@ func TestListParamsAreValidated(t *testing.T) {
 }
 
 // Paging is stable even when every row has the same sort key: the id breaks
-// ties, so pages neither repeat nor skip rows.
+// ties, so pages neither repeat nor skip rows. The id runs in the list's
+// direction, as a task list reverses every term: rows with equal keys come
+// in ascending order of id under order=asc and descending under
+// order=desc. Each list's rows tie on every key that two of them can share,
+// and there are five or more, so an order the id does not decide matches
+// by luck at most one time in 120.
 func TestListPagingIsStable(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -119,6 +149,19 @@ func TestListPagingIsStable(t *testing.T) {
 		require.NoError(t, err)
 		all[p.ID] = true
 	}
+	// The personal project named alike, and every project given the same
+	// timestamps, as the owner, so that they tie on every key.
+	_, err = e.tdb.Owner.Exec(e.ctx, `UPDATE gray.projects SET name = 'Same', created_at = '2026-01-01', updated_at = '2026-01-01' WHERE id = ANY($1)`,
+		slices.Collect(maps.Keys(all)))
+	require.NoError(t, err)
+	filters := map[uuid.UUID]bool{}
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		f, err := e.ops.CreateFilter(e.ctx, e.a, wire.FilterCreate{Name: name, Where: "true"})
+		require.NoError(t, err)
+		filters[f.ID] = true
+	}
+	_, err = e.tdb.Owner.Exec(e.ctx, `UPDATE gray.filters SET created_at = '2026-01-01', updated_at = '2026-01-01' WHERE user_id = $1`, e.a)
+	require.NoError(t, err)
 	labels := map[uuid.UUID]bool{}
 	for _, name := range []string{"a", "b", "c", "d", "e"} {
 		l, err := e.ops.CreateLabel(e.ctx, e.a, project.ID, wire.LabelCreate{Name: name})
@@ -152,7 +195,7 @@ func TestListPagingIsStable(t *testing.T) {
 		events[id] = true
 	}
 
-	wants := map[string]map[uuid.UUID]bool{"projects": all, "labels": labels, "comments": comments, "events": events}
+	wants := map[string]map[uuid.UUID]bool{"projects": all, "labels": labels, "filters": filters, "comments": comments, "events": events}
 	for _, l := range listers(project.ID, task) {
 		want := wants[l.name]
 		for _, key := range l.keys {
@@ -160,6 +203,10 @@ func TestListPagingIsStable(t *testing.T) {
 				full, err := l.list(e, ops.ListParams{Sort: key, Order: order})
 				require.NoError(t, err)
 				require.Len(t, full, len(want))
+				if !slices.Contains(l.unique, key) {
+					assert.Equal(t, byID(full, order == "desc"), full,
+						"%s by %s %s: rows with equal keys are ordered by id, in the list's direction", l.name, key, order)
+				}
 
 				var paged []uuid.UUID
 				for offset := 0; offset < len(want)+2; offset += 2 {
