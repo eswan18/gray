@@ -65,16 +65,17 @@ var cliCalls = []string{
 // call it. A route the server gains fails TestFakeAPIRoutesExistOnTheServer
 // until it is put in one list or the other.
 var notCalled = map[string]string{
-	"GET /api/health":              "the platform's readiness probe",
-	"GET /api/live":                "the platform's liveness probe",
-	"GET /api/internal/home":       "the web app's own route, not the public API (web design 8.2)",
-	"GET /oauth/login":             "the browser's sign-in, with cookies",
-	"GET /oauth/callback":          "the browser's sign-in, with cookies",
-	"POST /api/v1/logout":          "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",
-	"GET /api/v1/projects/{id}":    "projects are named from the list (design 6.1)",
-	"PATCH /api/v1/comments/{id}":  "comments are not edited from the command line",
-	"DELETE /api/v1/comments/{id}": "comments are not deleted from the command line",
-	"PATCH /api/v1/filters/{id}":   "a filter is replaced by saving it again",
+	"GET /api/health":                      "the platform's readiness probe",
+	"GET /api/live":                        "the platform's liveness probe",
+	"GET /api/internal/home":               "the web app's own route, not the public API (web design 8.2)",
+	"GET /api/internal/projects/{id}/home": "the web app's own route, not the public API (web design 8.2)",
+	"GET /oauth/login":                     "the browser's sign-in, with cookies",
+	"GET /oauth/callback":                  "the browser's sign-in, with cookies",
+	"POST /api/v1/logout":                  "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",
+	"GET /api/v1/projects/{id}":            "projects are named from the list (design 6.1)",
+	"PATCH /api/v1/comments/{id}":          "comments are not edited from the command line",
+	"DELETE /api/v1/comments/{id}":         "comments are not deleted from the command line",
+	"PATCH /api/v1/filters/{id}":           "a filter is replaced by saving it again",
 }
 
 func TestFakeAPIRoutesExistOnTheServer(t *testing.T) {

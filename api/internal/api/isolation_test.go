@@ -71,6 +71,8 @@ func TestTwoUsersNeverSeeEachOthersData(t *testing.T) {
 		{"GET", path("projects", a.personal), nil},
 		{"DELETE", path("projects", a.personal), nil},
 		{"GET", path("projects", a.project, "labels"), nil},
+		{"GET", "/api/internal/projects/" + a.project + "/home", nil},
+		{"GET", "/api/internal/projects/" + a.personal + "/home", nil},
 		{"POST", path("projects", a.project, "labels"), map[string]string{"name": "planted"}},
 		{"PATCH", path("labels", a.label), map[string]string{"name": "renamed"}},
 		{"DELETE", path("labels", a.label), nil},

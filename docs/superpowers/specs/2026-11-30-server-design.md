@@ -613,6 +613,7 @@ session has both scopes.
 | GET | `/api/v1/me` | user | gray:read | `Me` | 200 `User` |
 | PATCH | `/api/v1/me` | user | gray:write | `UpdateMe` (`UserPatch`) | 200 `User` |
 | GET | `/api/internal/home` | user | gray:read | `Home`; **internal and unstable**: the web app's own (below) | 200 `Home` (`internal/webwire`) |
+| GET | `/api/internal/projects/{id}/home` | user | gray:read | `ProjectHome`; **internal and unstable**: the web app's own (below) | 200 `ProjectHome` (`internal/webwire`) |
 | GET | `/api/v1/projects` | user | gray:read | `ListProjects` | 200 `Project[]` |
 | POST | `/api/v1/projects` | user | gray:write | `CreateProject` (`ProjectCreate`) | 200 `Project` |
 | GET | `/api/v1/projects/{id}` | user | gray:read | `GetProject` | 200 `Project` |
@@ -644,11 +645,12 @@ session has both scopes.
 | PATCH | `/api/v1/filters/{id}` | user | gray:write | `UpdateFilter` (`FilterPatch`) | 200 `SavedFilter` |
 | DELETE | `/api/v1/filters/{id}` | user | gray:write | `DeleteFilter` (soft) | 204 |
 
-The types are `wire`'s, but for `GET /api/internal/home`'s, which are
-`internal/webwire`'s. That route is the web app's own home screen (web
-design, sections 5 and 8.2), not part of the public API: it is unstable and
+The types are `wire`'s, but for the two routes under `/api/internal`,
+whose types are `internal/webwire`'s. Those routes are the web app's own
+home screen and a project's (web design, sections 5 and 8.2; web phase 2
+design, section 10), not part of the public API: they are unstable and
 may change whenever the web app does, and the CLI and every other client
-must not call it. It takes no query string. `{id}` is a UUID in its
+must not call them. They take no query string. `{id}` is a UUID in its
 36-character form;
 anything else is 404. `{ref}` is a **task reference**: a full UUID, or a
 prefix of one of 4 to 32 hexadecimal digits, case and hyphens ignored, such
@@ -764,8 +766,8 @@ deleted (400).
 Routes under `/api/internal/` are the web app's own (web design 8.2, the
 owner's decision), not the public API: unstable, free to change
 whenever the web app does, and never called by the CLI or any other
-client. There is one, `GET /api/internal/home`. Each is a `GET` `user`
-route, behind the cross-site check and sign-in like the rest, with its
+client. There are two, `GET /api/internal/home` and
+`GET /api/internal/projects/{id}/home`. Each is a `GET` `user` route, behind the cross-site check and sign-in like the rest, with its
 `gray:read` scope for a bearer caller: keeping the CLI off them is its
 dependency guard (`TestCLIDependencyGraph` refuses `internal/webwire` in
 the gray binary's import graph) and review, not a refusal of bearer
@@ -773,12 +775,15 @@ tokens. Their types live in `internal/webwire` (`webwire.Types()`), which
 `cmd/gentypes` writes into the web app's one types file, each marked as
 not the public API. The app's writes all go through `/api/v1`.
 
-`GET /api/internal/home` answers `Home`: the account's `today` and the
+`GET /api/internal/home` answers `Home`: the account's `today`, the
 home screen's four sections in display order (Overdue, Today, Ready,
 Coming up), each with its key, name, the SQL clause the screen shows, its
 total count, its first 50 tasks and, for Coming up, a count for each of
 its seven days (`days`), with `limit`, `hide_when_empty` and
-`group_by_day`. A section's tasks are ordered by displayed due date
+`group_by_day`; and `open_counts`, for each live project of the caller's
+that holds an open task, its id and how many (open as `api.tasks` shows
+it with `completed_at IS NULL`: not completed, not expired, of a live
+project), in order of project id, a project with none absent. A section's tasks are ordered by displayed due date
 (undated last), due time (a date's untimed tasks after its timed ones),
 priority, creation time and id, ending as a task list's default order
 does (7.3, "Listing"), so that a task renamed keeps its place and tasks
@@ -795,15 +800,50 @@ displayed due date alone: Overdue is an earlier day, Today today,
 whether or not a timed task's time has passed, Coming up the next seven
 days, and Ready a ready task due later or never (web design 5); none
 reads `is_overdue`, which keeps its meaning for a filter and marks a row
-that is late, in Today too.
+that is late, in Today too. The open counts are a second statement in the
+same transaction, after the sections, so that both describe one moment:
+one grouped count over `gray.tasks_computed`, which names no label
+column, so builds no labels, and takes no filter turn.
+
+`GET /api/internal/projects/{id}/home` answers `ProjectHome`: `today`,
+the project as `GET /api/v1/projects/{id}` gives it, and five sections:
+the four above, each holding the project's tasks alone, and Later,
+`NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date >
+CURRENT_DATE + 7)`, shown only when it holds a task (`hide_when_empty`).
+Later is what the home leaves out: open, not ready, and undated or due
+beyond the next seven days. By the displayed due date a task is on an
+earlier day, today, one of the next seven or later or never, and Ready
+and Later split the last by `is_ready`, which is never null; so the five
+are disjoint and hold every open task of the project, and their counts
+sum to its entry in the home's `open_counts`. On a project's screen each
+shown clause is its rule within the project, which a task list states as
+that `where` with the project's `project_id`. It is composed as the home
+is: the roll, then, in a second transaction, the user, the project (404
+unless row-level security shows it live: unknown, another user's and
+deleted alike) and one statement, the home's with `t.project_id = $2` in
+its `placed` and Later's branch in its `CASE`; the short ids come from
+the window over all of the caller's tasks, as on every list, so that a
+task's short id is the same everywhere.
+
 `TestHomeSectionsAreTheirSQL` runs each shown clause through the real
 filter path, as a task list's `where`, and requires it to select
 exactly the tasks the endpoint put in that section, and to list the first
 50 of them in that order, for two users, across a day boundary and a
 change of time zone, with timed, bumped, expired, rolled and completed
-tasks; `TestHomeSectionsOverEveryKindOfTask` does the same over a grid
-of due dates, times either side of now, overdue modes and readiness, and
-places each task by the rule written out in the test.
+tasks; and runs each clause with each live project's `project_id` against
+that project's home in the same way, requiring its five sections to hold
+every open task of the project once and their counts to sum to its open
+count, and the open counts to be each project's open tasks, a project
+with none, a deleted one and another user's absent.
+`TestHomeSectionsOverEveryKindOfTask` does the same over a grid of due
+dates, times either side of now, overdue modes and readiness, and places
+each task by the rule written out in the test, on the home and on its
+project's home, where Later takes what the home leaves out. The plan
+tests hold both statements and the counts to reading only the caller's
+rows of `gray.tasks`, by an index bounded by the caller's projects, in
+both statistics states (`TestHomeReadsOnlyTheCallersTasks`,
+`TestHomeBuildsLabelsForThePageOnly`, `everyRequest` and
+`shapeRequests`, `api/CLAUDE.md`, "Tests").
 
 ### 7.5 The web app's files
 
