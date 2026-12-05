@@ -200,8 +200,9 @@ describe("its lines", () => {
     expect(count("Today")).toHaveAttribute("aria-hidden", "true");
     expect(count("Upcoming")).toHaveClass("text-muted");
     expect(count("Work")).toHaveTextContent("8");
-    // Keep open shows its key.
+    // Keep open shows its key, and spans the rail as every line does.
     expect(within(keepOpen()).getByText("[").tagName).toBe("KBD");
+    expect(keepOpen().parentElement).toHaveClass("flex", "flex-col");
   });
 });
 

@@ -224,7 +224,8 @@ export function Rail() {
             mark={() => <ListFilter aria-hidden="true" size={18} strokeWidth={1.75} />}
           />
         </div>
-        <div className="shrink-0 border-t border-line py-2">
+        {/* A column, so that Keep open spans the rail as every line does. */}
+        <div className="flex shrink-0 flex-col border-t border-line py-2">
           <button
             type="button"
             aria-pressed={pinned}
