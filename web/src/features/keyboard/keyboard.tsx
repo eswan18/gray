@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useMatch, useNavigate } from "react-router";
+import { useLocation, useMatch, useNavigate } from "react-router";
 
 import type { Task } from "@/api/types.gen";
 import { useComplete } from "@/features/complete/use-complete";
@@ -16,7 +16,9 @@ import { useSelection, type Selection } from "@/features/keyboard/selection";
 import { useShortcuts, type Binding, type ShortcutKey } from "@/features/keyboard/shortcuts";
 import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
+import { useRailHost } from "@/features/rail/rail-host";
 import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
+import { toggleRailPin } from "@/lib/rail-pin";
 import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
 import { useOpenRowMenuFromKeys } from "@/slots/row-menu";
 import { useFocusSearch } from "@/slots/search";
@@ -162,15 +164,27 @@ export function useScreenSelection(
  *           item; Shift+F10 and the menu key, the platforms' own way to a
  *           context menu, do too, in place of the browser's
  *   ?       opens "Keyboard shortcuts"
+ *   g o, g t, g u
+ *           go to the Overview, Today, Upcoming (the current screen's
+ *           own address taking its place, adding no entry)
+ *   g p, g f
+ *           open the rail with focus on the current project or saved
+ *           filter, else the first (rail-host.tsx); ↑, ↓ and Enter from
+ *           there, Escape back to where focus was; nothing when the
+ *           group is empty
+ *   [       keeps the rail open, or stops (lib/rail-pin.ts)
  *
- * While a task's panel lies over the page (768 to 1,099 px wide, where
- * main is inert: shell.tsx), the keys that act on what it covers, n, j,
+ * While a task's panel lies over the page (usePanelOver: 768 to 1,099 px
+ * wide, or to 1,279 px with the rail pinned, where main is inert:
+ * shell.tsx), the keys that act on what it covers, n, j,
  * k, x, Enter and the menu's keys, do nothing and leave the key to the
  * browser: the rows and quick add are beneath it. /, Escape and ? act as
  * ever.
  */
 export function ShellShortcuts({ layout }: { layout: Layout }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const rail = useRailHost();
   const keys = useContext(ScreenKeysContext);
   const screen = keys?.host ?? null;
   const taskOpen = useMatch("/task/:id") !== null;
@@ -187,6 +201,9 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   // A phone has no keys; a window narrowed to one closes the list.
   if (!desktop && help) setHelp(false);
 
+  // A screen's own address takes its place, adding no entry, as the rail's
+  // link to the current screen does.
+  const goTo = (to: string) => void navigate(to, { replace: pathname === to });
   const rowMenu: Binding = () =>
     covered ? false : openRowMenu(screen?.current?.selected()?.id ?? null);
   const bindings: Record<ShortcutKey, Binding> = {
@@ -216,6 +233,12 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
     "Shift+F10": rowMenu,
     ContextMenu: rowMenu,
     "?": () => setHelp(true),
+    "g o": () => goTo("/"),
+    "g t": () => goTo("/today"),
+    "g u": () => goTo("/upcoming"),
+    "g p": () => rail?.current?.focusGroup("projects") ?? false,
+    "g f": () => rail?.current?.focusGroup("filters") ?? false,
+    "[": () => toggleRailPin(),
   };
   useShortcuts(bindings, desktop);
   return desktop ? <ShortcutsDialog open={help} onOpenChange={setHelp} /> : null;

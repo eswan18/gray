@@ -333,13 +333,16 @@ describe("the items", () => {
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"priority":2}']));
   });
 
-  it("Project reads the projects only once it opens, and moves a task without labels at once", async () => {
+  it("Project lists the projects, read at most once more as it opens, and moves a task without labels at once", async () => {
     const s = await open();
     const projectReads = () => s.srv.reads("/api/v1/projects");
     await s.user.click(more("Pay rent"));
+    // On desktop the rail has read them already (phase 2 design 5.4); the
+    // submenu reads them again only if they have gone stale meanwhile.
     const before = projectReads();
+    expect(before).toBeGreaterThanOrEqual(1);
     const group = await sub(s.user, "Project");
-    expect(projectReads()).toBe(before + 1);
+    expect(projectReads()).toBeLessThanOrEqual(before + 1);
     expect(within(group).getByRole("menuitemradio", { name: "Finance" })).toHaveAttribute(
       "aria-checked",
       "true",

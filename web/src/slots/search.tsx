@@ -131,7 +131,7 @@ let searchScreen: Awaited<ReturnType<typeof importSearchScreen>> | undefined;
 
 /**
  * The search screen's code, a chunk of its own loaded when first needed:
- * by its route (routes.tsx), or behind a task's sheet (SearchBehindSlot).
+ * by its route (routes.tsx), or behind a task (SearchBehindSlot).
  * Once loaded it is known here, so that the search shown behind a sheet
  * needs no wait.
  */
@@ -146,10 +146,11 @@ const LazySearchBehind = lazy(async () => ({
 
 /**
  * Where the app mounts the search a task was opened from, behind the
- * task's sheet on a phone (the shell; search-screen.tsx's SearchBehind).
- * Its code is the search screen's, already here when the task was opened
- * from the search; after a reload it arrives first, the search's heading
- * standing in for it (SearchPending), out of sight behind the sheet. Which
+ * task's sheet on a phone and beside or under its panel on desktop (the
+ * list host, features/shell/list-host.tsx; search-screen.tsx's
+ * SearchBehind). Its code is the search screen's, already here when the
+ * task was opened from the search; after a reload it arrives first, the
+ * search's heading standing in for it (SearchPending). Which
  * of the two is chosen once, as it mounts, so that the search is not
  * mounted again when the code arrives.
  */

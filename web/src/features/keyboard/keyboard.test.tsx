@@ -7,7 +7,16 @@ import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { SHORTCUTS } from "@/features/keyboard/shortcuts";
-import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
+import { railPinned, setRailPinned } from "@/lib/rail-pin";
+import {
+  home,
+  homeSection,
+  project,
+  projectHome,
+  savedFilter,
+  task,
+  user as makeUser,
+} from "@/test/fixtures";
 import { answers, ok, until } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
@@ -20,6 +29,7 @@ import { server } from "@/test/server";
 
 // The search screen's code, loaded before the tests that open it.
 beforeAll(loadLazyRoutes);
+afterEach(() => setRailPinned(false));
 
 const TODAY = "2026-12-03";
 const FINANCE = project({ name: "Finance" });
@@ -315,7 +325,7 @@ describe("Enter and Escape", () => {
   });
 });
 
-describe("where the panel lies over the page (768 to 1,099 px)", () => {
+describe("where the panel lies over the page (768 to 1,099 px; 1,279 px with the rail pinned)", () => {
   /** A task's panel open over the home, at a width under 1,100 px, with focus on its title. */
   async function overThePage() {
     setMedia({ narrow: true });
@@ -396,6 +406,24 @@ describe("where the panel lies over the page (768 to 1,099 px)", () => {
     await view.user.keyboard("j");
     expect(selected()).toEqual(["Pay rent"]);
   });
+
+  it("lies over the page up to 1,279 px with the rail pinned, where the rows' keys do nothing", async () => {
+    setMedia({ width: 1200 });
+    const view = await open();
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    act(() => setRailPinned(true));
+    await act(() => view.router.navigate(`/task/${book.id}`));
+    await screen.findByRole("heading", { name: "Comments" });
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
+    await view.user.keyboard("jj");
+    expect(selected()).toEqual(["Pay rent"]);
+    act(() => setMedia({ width: 1280 }));
+    await waitFor(() => expect(screen.getByRole("main")).not.toHaveAttribute("inert"));
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Water plants"]);
+    act(() => setRailPinned(false));
+  });
 });
 
 describe("n, / and ?", () => {
@@ -447,10 +475,27 @@ describe("n, / and ?", () => {
       "Menu",
       "n",
       "/",
+      "g",
+      "o",
+      "g",
+      "t",
+      "g",
+      "u",
+      "g",
+      "p",
+      "g",
+      "f",
+      "[",
       "Esc",
       "?",
       "F8",
     ]);
+    // A sequence's keys are joined by "then", alternatives by "or".
+    const gThenO = within(dialog).getByText(SHORTCUTS[6].does).previousElementSibling!;
+    expect(gThenO).toHaveTextContent("gtheno");
+    expect(within(gThenO as HTMLElement).getByText("then")).toBeInTheDocument();
+    const jOrK = within(dialog).getByText(SHORTCUTS[0].does).previousElementSibling!;
+    expect(within(jOrK as HTMLElement).getByText("or")).toBeInTheDocument();
     // The right-click, and Shift for the browser's own menu.
     expect(within(dialog).getByText(/hold Shift as you right-click/)).toBeInTheDocument();
     // F8 is the notifications', where Undo is: listed, though no shortcut of the app's.
@@ -550,6 +595,139 @@ describe("never while something else has the keyboard", () => {
     expect(selected()).toEqual([]);
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
     expect(undo).toHaveFocus();
+  });
+});
+
+describe("the g keys and [ (phase 2 design 9)", () => {
+  const rail = () => screen.getByRole("navigation", { name: "Go to" });
+  const railLink = (name: string) => within(rail()).getByRole("link", { name });
+  const WORK = project({ name: "Work" });
+
+  /** The app with two projects, Finance and Work, and each project's screen. */
+  async function withProjects(url = "/") {
+    const s = serve();
+    server.use(
+      http.get("/api/v1/projects", () => HttpResponse.json([FINANCE, WORK])),
+      http.get("/api/internal/projects/:id/home", ({ params }) =>
+        HttpResponse.json(projectHome([], { project: params.id === WORK.id ? WORK : FINANCE })),
+      ),
+    );
+    const view = renderApp(url);
+    await waitFor(() => expect(railLink("Work")).toBeInTheDocument());
+    return { ...s, ...view, user: userEvent.setup() };
+  }
+
+  it("g t, g u and g o go to Today, Upcoming and the Overview, focus on each heading", async () => {
+    const view = await open();
+    await view.user.keyboard("gt");
+    expect(where(view)).toBe("/today");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Today" })).toHaveFocus(),
+    );
+    await view.user.keyboard("gu");
+    expect(where(view)).toBe("/upcoming");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Upcoming" })).toHaveFocus(),
+    );
+    await view.user.keyboard("go");
+    expect(where(view)).toBe("/");
+  });
+
+  it("add no entry going to the screen on show", async () => {
+    const view = await open("/");
+    await view.user.keyboard("gt");
+    expect(where(view)).toBe("/today");
+    expect(view.router.state.historyAction).toBe("PUSH");
+    await view.user.keyboard("gt");
+    expect(where(view)).toBe("/today");
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    // One Back returns to where g t was first pressed.
+    await act(() => view.router.navigate(-1));
+    expect(where(view)).toBe("/");
+  });
+
+  it("g then j still moves the selection", async () => {
+    const view = await open();
+    await view.user.keyboard("gj");
+    expect(selected()).toEqual(["Pay rent"]);
+    expect(where(view)).toBe("/");
+  });
+
+  it("g p opens the rail on the current project, ↓ and Enter go to the next, Escape puts focus back", async () => {
+    const view = await withProjects(`/projects/${FINANCE.id}`);
+    const heading = await screen.findByRole("heading", { level: 1, name: "Finance" });
+    act(() => heading.focus());
+    await view.user.keyboard("gp");
+    expect(railLink("Finance")).toHaveFocus();
+    expect(rail().dataset.state).toBe("open");
+    await view.user.keyboard("{Escape}");
+    expect(heading).toHaveFocus();
+    expect(rail().dataset.state).toBe("closed");
+
+    await view.user.keyboard("gp{ArrowDown}");
+    expect(railLink("Work")).toHaveFocus();
+    await view.user.keyboard("{Enter}");
+    expect(where(view)).toBe(`/projects/${WORK.id}`);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Work" })).toHaveFocus(),
+    );
+    await waitFor(() => expect(rail().dataset.state).toBe("closed"));
+  });
+
+  it("g p puts focus on the first project where none is on show", async () => {
+    const view = await withProjects("/");
+    await view.user.keyboard("gp");
+    expect(railLink("Finance")).toHaveFocus();
+  });
+
+  it("g f does nothing when there are no saved filters, and goes to the rail's when there are", async () => {
+    const view = await open();
+    await view.user.keyboard("gf");
+    expect(rail()).not.toContainElement(document.activeElement as HTMLElement);
+    expect(rail().dataset.state).toBe("closed");
+    view.unmount();
+
+    const urgent = savedFilter({ name: "Urgent" });
+    server.use(http.get("/api/v1/filters", () => HttpResponse.json([urgent])));
+    const again = await open();
+    await waitFor(() => expect(railLink("Urgent")).toBeInTheDocument());
+    await again.user.keyboard("gf");
+    expect(railLink("Urgent")).toHaveFocus();
+  });
+
+  it("[ keeps the rail open, or stops, and typed in a field is text", async () => {
+    const view = await open();
+    await view.user.keyboard("[[");
+    expect(railPinned()).toBe(true);
+    expect(rail().dataset.state).toBe("open");
+    expect(within(rail()).getByRole("button", { name: "Keep open" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await view.user.keyboard("[[");
+    expect(railPinned()).toBe(false);
+    const add = screen.getByRole("textbox", { name: "Add a task" });
+    await view.user.click(add);
+    await view.user.keyboard("[[gt");
+    expect(add).toHaveValue("[gt");
+    expect(railPinned()).toBe(false);
+    expect(where(view)).toBe("/");
+  });
+
+  it("do nothing while a layer is open", async () => {
+    const view = await open();
+    await view.user.keyboard("?");
+    await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    await view.user.keyboard("gt[[");
+    expect(where(view)).toBe("/");
+    expect(railPinned()).toBe(false);
+  });
+
+  it("[ does nothing on a phone, which has no rail and no keys", async () => {
+    const view = await open("/", "phone");
+    await view.user.keyboard("[[gt");
+    expect(railPinned()).toBe(false);
+    expect(where(view)).toBe("/");
   });
 });
 
