@@ -545,5 +545,20 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			return err
 		}},
 		{"delete a saved filter", func(ctx context.Context, tx pgx.Tx) error { return DeleteFilter(ctx, tx, savedFilter) }},
+		// internal/ops' resolvers (names.go): each reads every page of a
+		// list, a thousand at a time, oldest first, in one transaction; here
+		// one page is every page.
+		{"resolve a project's name", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := ListProjects(ctx, tx, Page{Limit: 1000, Sort: "created_at"})
+			return err
+		}},
+		{"resolve labels", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := ListLabels(ctx, tx, task.project, Page{Limit: 1000, Sort: "created_at"})
+			return err
+		}},
+		{"resolve a filter's name", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := ListFilters(ctx, tx, Page{Limit: 1000, Sort: "created_at"})
+			return err
+		}},
 	}
 }
