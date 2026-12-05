@@ -5,6 +5,7 @@ import type { DateString, User } from "@/api/types.gen";
 import {
   chipsOf,
   failedNote,
+  labelsElsewhere,
   noteWords,
   refusalWords,
   STILL_LOOKING,
@@ -12,9 +13,10 @@ import {
   zoneNote,
   type ChipModel,
   type Context,
+  type Phrase,
 } from "@/features/quick-add/typed-words";
 import { defaultProjectId } from "@/lib/defaults";
-import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
+import { readDraftEntry, writeDraft } from "@/lib/drafts";
 import { skipWarning } from "@/lib/repeat";
 import { nowFor } from "@/lib/typed/reference";
 import {
@@ -28,9 +30,6 @@ import {
   type Result,
 } from "@/lib/typed/typed";
 
-/** The draft the texts put back with × are kept in, a JSON array, beside the text's (design 8.6, Q16). */
-export const KEPT_DRAFT = "quick-add-kept";
-
 /** How long the chips must be still before the status says what was read (design 8.6: 750 to 1,500 ms). */
 export const STATUS_PAUSE = 1000;
 
@@ -43,37 +42,30 @@ export interface Typed {
   /** A /name or +name whose list is on its way: Enter adds nothing. */
   pending: boolean;
   /** The notes in the web's words (design 8.5), and the zone's when the parse used now and Intl refused it. */
-  notes: string[];
-  /** The refusal in the web's words, or null; no title only once Enter is pressed, and only when something was read. */
-  refusal: string | null;
-  /** The skip warning of a typed repeat (design 8.1), or "". */
+  notes: Phrase[];
+  /**
+   * The refusal in the web's words, or null: the parse's, else that of
+   * labels chosen under More for a task the title puts elsewhere (8.4); no
+   * title only once Enter is pressed, and only when something was read.
+   */
+  refusal: Phrase | null;
+  /** The skip warning of a typed repeat (design 8.1), or "": none on a refused line. */
   warning: string;
-  /** What the status says: what was read, once the chips have been still for STATUS_PAUSE ms. */
+  /** What was read, the notes and a refusal in words, now: the field's description. */
+  summary: string;
+  /** What the status says: the summary, once the chips have been still for STATUS_PAUSE ms. */
   status: string;
   /** What the words were made with: today, the default project, the projects' names. */
   context: Context;
   /** × on a chip: keeps its texts in the title (design 8.2, 5.14). */
   keep(texts: readonly string[]): void;
-  /** The field's text changed: the kept texts no marker has any more are dropped. */
+  /**
+   * The field's text changed: kept with the kept texts in the draft, those
+   * no marker has any more dropped.
+   */
   textChanged(next: string): void;
-  /** The task was added: the kept texts and their draft go with the text. */
+  /** The task was added: the kept texts go with the text (whose draft the caller clears). */
   clear(): void;
-}
-
-function readKept(): string[] {
-  const raw = readDraft(KEPT_DRAFT);
-  if (raw === "") return [];
-  try {
-    const kept: unknown = JSON.parse(raw);
-    return Array.isArray(kept) && kept.every((k) => typeof k === "string") ? kept : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeKept(kept: readonly string[]): void {
-  if (kept.length === 0) clearDraft(KEPT_DRAFT);
-  else writeDraft(KEPT_DRAFT, JSON.stringify(kept));
 }
 
 /** A store of the clock's minute: its subscription wakes at each minute's start. */
@@ -111,10 +103,13 @@ const named = (list: readonly { id: string; name: string }[]): Name[] =>
  *   - Today is the caller's (the home's, else me.today); now is the
  *     device's clock read in me.timezone, never the browser's own zone,
  *     read again at each minute's start while the line needs it.
- *   - The texts put back with × are kept, and in the draft KEPT_DRAFT;
- *     those no marker has any more are dropped as the text changes.
- *   - The status says what was read once the chips have been still for
- *     STATUS_PAUSE ms, and only when that differs from what it said last.
+ *   - The texts put back with × are kept, in the text's own draft (draft),
+ *     so that the two are kept and let go together; those no marker has
+ *     any more are dropped as the text changes.
+ *   - The status says what was read, the notes and a refusal once the
+ *     chips have been still for STATUS_PAUSE ms, and only when that differs
+ *     from what it said last; a refusal is an alert only once Enter is
+ *     pressed on it (the caller's), so typing is never interrupted.
  */
 export function useTyped(
   text: string,
@@ -122,10 +117,21 @@ export function useTyped(
     me,
     today,
     given,
+    chosen,
     enterPressed,
-  }: { me: User; today: DateString; given: Given; enterPressed: boolean },
+    draft,
+  }: {
+    me: User;
+    today: DateString;
+    given: Given;
+    /** More's project, and how many of its labels are chosen there. */
+    chosen: { project: string; labels: number };
+    enterPressed: boolean;
+    /** The draft the text is kept in (lib/drafts), and the kept texts with it. */
+    draft: string;
+  },
 ): Typed {
-  const [kept, setKept] = useState<readonly string[]>(readKept);
+  const [kept, setKept] = useState<readonly string[]>(() => readDraftEntry(draft).kept);
   const scanned = useMemo(() => scan(text, kept), [text, kept]);
   const need = needs(scanned, given);
   const def = defaultProjectId(me);
@@ -169,10 +175,10 @@ export function useTyped(
   const pendingNotes = result.notes.filter(
     (n) => n.kind === "not-looked-up" && failedList(n) === null,
   );
-  const notes: string[] = [];
+  const notes: Phrase[] = [];
   for (const n of result.notes) {
     if (n.kind !== "not-looked-up") {
-      const words = noteWords(n, text, context);
+      const words = noteWords(n, scanned.points, context);
       if (words !== null) notes.push(words);
       continue;
     }
@@ -183,20 +189,27 @@ export function useTyped(
 
   const chips = chipsOf(result, pendingNotes, context);
   const pending = pendingNotes.length > 0;
+  // Labels chosen under More are its project's: the title may not put the
+  // task elsewhere (design 8.4).
+  const elsewhere =
+    chosen.labels > 0 && result.project !== chosen.project
+      ? labelsElsewhere(chosen.project, result.project, context)
+      : null;
+  const noTitle = result.refusal?.kind === "no-title";
   const refusal =
-    result.refusal === null ||
-    (result.refusal.kind === "no-title" && !(enterPressed && result.parts.length > 0))
-      ? null
-      : refusalWords(result.refusal, result, given, context);
+    result.refusal === null
+      ? elsewhere
+      : noTitle && !(enterPressed && result.parts.length > 0)
+        ? null
+        : refusalWords(result.refusal, result, given, context);
   const repeat = result.parts.find((p) => p.kind === "repeat");
   const warning =
-    repeat?.kind === "repeat" && result.refusal === null
-      ? skipWarning(repeat.rule, result.due_date)
-      : "";
+    repeat?.kind === "repeat" && refusal === null ? skipWarning(repeat.rule, result.due_date) : "";
 
   // The status: set once the chips have been still for the pause, and only
-  // when it differs from what it said last (design 8.6).
-  const summary = summaryOf(chips, notes);
+  // when it differs from what it said last (design 8.6). "No title" is not
+  // in it: it arises only on Enter, whose alert says it.
+  const summary = summaryOf(chips, notes, noTitle ? null : refusal);
   const [said, setSaid] = useState("");
   const lastSaid = useRef("");
   useEffect(() => {
@@ -215,34 +228,35 @@ export function useTyped(
     notes,
     refusal,
     warning,
+    summary,
     status: enterPressed && pending ? STILL_LOOKING : said,
     context,
     keep(texts) {
       const next = [...kept, ...texts];
       setKept(next);
-      writeKept(next);
+      writeDraft(draft, text, next);
     },
     textChanged(next) {
-      if (kept.length === 0) return;
       // Which kept texts a marker of next has needs no list (design 5.14:
       // a name word is compared before it is looked up), only today.
-      const unused = resolve(scan(next, kept), {
-        today,
-        now: 0,
-        defaultProject: def,
-        projects: null,
-        labels: null,
-        given: {},
-      }).unused_kept;
-      if (unused.length === 0) return;
+      const unused =
+        kept.length === 0
+          ? []
+          : resolve(scan(next, kept), {
+              today,
+              now: 0,
+              defaultProject: def,
+              projects: null,
+              labels: null,
+              given: {},
+            }).unused_kept;
       const left = [...kept];
       for (const u of unused) left.splice(left.indexOf(u), 1);
-      setKept(left);
-      writeKept(left);
+      if (unused.length > 0) setKept(left);
+      writeDraft(draft, next, left);
     },
     clear() {
       setKept([]);
-      clearDraft(KEPT_DRAFT);
     },
   };
 }

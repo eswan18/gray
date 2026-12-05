@@ -151,11 +151,64 @@ export function chipsOf(result: Result, pending: readonly Note[], ctx: Context):
   return [...due, ...repeats, ...priorities, ...inOrder(projects), ...inOrder(labelChips)];
 }
 
-/** The status' words (design 8.6): "Read from the title: due tomorrow at 14:00, priority 2, label health.", then the notes; "" for nothing. */
-export function summaryOf(chips: readonly ChipModel[], notes: readonly string[]): string {
-  const read =
-    chips.length > 0 ? `Read from the title: ${chips.map((c) => c.said).join(", ")}.` : "";
-  return [read, ...notes].filter((s) => s !== "").join(" ");
+/**
+ * A sentence with the person's words in it: each name or typed fragment
+ * inserted is kept apart from the sentence around it ({ bdi }), so that
+ * right-to-left text, or a direction override, in a name cannot reorder
+ * the rest of the sentence. Chips render each such piece in a <bdi>.
+ */
+export type Phrase = readonly (string | { bdi: string })[];
+
+/**
+ * phrase`No project is called “${name}”…`: the sentence, each string
+ * inserted one of the person's (isolated), each Phrase inserted the app's
+ * own words (as they are).
+ */
+function phrase(strings: TemplateStringsArray, ...values: (string | Phrase)[]): Phrase {
+  const out: (string | { bdi: string })[] = [strings[0]];
+  values.forEach((v, i) => {
+    if (typeof v === "string") out.push({ bdi: v });
+    else out.push(...v);
+    out.push(strings[i + 1]);
+  });
+  return out.filter((piece) => piece !== "");
+}
+
+/** A phrase as plain text: for the status and the field's description. */
+export function phraseText(p: Phrase): string {
+  return p.map((piece) => (typeof piece === "string" ? piece : piece.bdi)).join("");
+}
+
+/**
+ * The most chips the list shows, and notes their lines: a line holding more
+ * (a paste of thousands of words) shows these and how many more, and is
+ * still sent whole as its parse reads it. A task has at most 50 labels, so a
+ * line that can be sent never has more than about 55 chips.
+ */
+export const SHOWN_CHIPS = 60;
+export const SHOWN_NOTES = 10;
+
+/** "and 3 more": what the list or the notes leave out. */
+export const moreWords = (n: number) => `and ${n} more`;
+
+/**
+ * The status' words, which describe the field too (design 8.6): "Read from
+ * the title: due tomorrow at 14:00, priority 2, label health.", then the
+ * notes, then the refusal; "" for nothing. Bounded as the list is.
+ */
+export function summaryOf(
+  chips: readonly ChipModel[],
+  notes: readonly Phrase[],
+  refusal: Phrase | null,
+): string {
+  const said = chips.slice(0, SHOWN_CHIPS).map((c) => c.said);
+  if (chips.length > SHOWN_CHIPS) said.push(moreWords(chips.length - SHOWN_CHIPS));
+  const read = said.length > 0 ? `Read from the title: ${said.join(", ")}.` : "";
+  const noted = notes.slice(0, SHOWN_NOTES).map(phraseText);
+  if (notes.length > SHOWN_NOTES) noted.push(`And ${notes.length - SHOWN_NOTES} more notes.`);
+  return [read, ...noted, refusal === null ? "" : phraseText(refusal)]
+    .filter((s) => s !== "")
+    .join(" ");
 }
 
 /** What the status says when Enter is pressed while a list is on its way (design 8.3). */
@@ -165,36 +218,37 @@ export const STILL_LOOKING =
 /** The refusal of a line that leaves nothing for a title (design 8.5). */
 export const NO_TITLE = "Add a title too: every word was read as a detail of the task.";
 
-/** The project id's name in a sentence's subject: its name, else your personal project, else this project. */
-function projectWords(id: string, ctx: Context, capital: boolean): string {
+/** The project id in a sentence: its name, else your personal project, else this project. */
+function projectWords(id: string, ctx: Context, capital: boolean): Phrase {
   const name = ctx.projectName(id);
-  if (name !== null) return name;
+  if (name !== null) return [{ bdi: name }];
   const words = id === ctx.defaultProject ? "your personal project" : "this project";
-  return capital ? words.charAt(0).toUpperCase() + words.slice(1) : words;
+  return [capital ? words.charAt(0).toUpperCase() + words.slice(1) : words];
 }
 
 /**
  * A note in the web's words (design 8.5), or null for a not-looked-up note,
- * whose words depend on whether its list failed (failedNote). text is the
- * line typed, for the whole phrase of a repeat that names no period.
+ * whose words depend on whether its list failed (failedNote). points are
+ * the line's code points, split once (Scanned.points), for the whole phrase
+ * of a repeat that names no period.
  */
-export function noteWords(note: Note, text: string, ctx: Context): string | null {
+export function noteWords(note: Note, points: readonly string[], ctx: Context): Phrase | null {
   switch (note.kind) {
     case "unknown-project":
-      return `No project is called “${note.name}”, so “${note.text}” stays in the title.`;
+      return phrase`No project is called “${note.name}”, so “${note.text}” stays in the title.`;
     case "ambiguous-project":
-      return `More than one project is called “${note.name}”, so “${note.text}” stays in the title.`;
+      return phrase`More than one project is called “${note.name}”, so “${note.text}” stays in the title.`;
     case "unknown-label":
-      return `${projectWords(note.project, ctx, true)} has no label “${note.name}”, so “${note.text}” stays in the title.`;
+      return phrase`${projectWords(note.project, ctx, true)} has no label “${note.name}”, so “${note.text}” stays in the title.`;
     case "ambiguous-label":
-      return `${projectWords(note.project, ctx, true)} has more than one label called “${note.name}”, so “${note.text}” stays in the title.`;
+      return phrase`${projectWords(note.project, ctx, true)} has more than one label called “${note.name}”, so “${note.text}” stays in the title.`;
     case "not-a-date":
-      return `“${note.text}” isn't a date, so it stays in the title.`;
+      return phrase`“${note.text}” isn't a date, so it stays in the title.`;
     case "not-a-time":
-      return `“${note.text}” isn't a time, so it stays in the title.`;
+      return phrase`“${note.text}” isn't a time, so it stays in the title.`;
     case "not-a-period": {
-      const phrase = Array.from(text).slice(note.start, note.end).join("");
-      return `“${phrase}” isn't a repeat Gray can make, so it stays in the title.`;
+      const words = points.slice(note.start, note.end).join("");
+      return phrase`“${words}” isn't a repeat Gray can make, so it stays in the title.`;
     }
     case "not-looked-up":
       return null;
@@ -202,13 +256,13 @@ export function noteWords(note: Note, text: string, ctx: Context): string | null
 }
 
 /** A not-looked-up note whose list could not be loaded (design 8.3): which list failed decides the words. */
-export function failedNote(note: Note, failed: "projects" | "labels"): string {
-  return `Your ${failed} couldn't be loaded, so “${note.text}” stays in the title.`;
+export function failedNote(note: Note, failed: "projects" | "labels"): Phrase {
+  return phrase`Your ${[failed]} couldn't be loaded, so “${note.text}” stays in the title.`;
 }
 
 /** The note for a parse that used now in a zone the browser does not know (design 8.5). */
-export function zoneNote(zone: string): string {
-  return `This browser doesn't know the time zone ${zone}, so the time is taken as not yet passed today.`;
+export function zoneNote(zone: string): Phrase {
+  return phrase`This browser doesn't know the time zone ${zone}, so the time is taken as not yet passed today.`;
 }
 
 const TWO: Record<Extract<Refusal, { kind: "duplicate" }>["of"], string> = {
@@ -223,27 +277,27 @@ const TWO: Record<Extract<Refusal, { kind: "duplicate" }>["of"], string> = {
  * which gives a due date, a due time and a project (8.4); the CLI's flag's
  * none, a priority and a rule never come from it, and are said plainly.
  */
-export function refusalWords(refusal: Refusal, result: Result, given: Given, ctx: Context): string {
+export function refusalWords(refusal: Refusal, result: Result, given: Given, ctx: Context): Phrase {
   switch (refusal.kind) {
     case "duplicate":
-      return `The title has ${TWO[refusal.of]}, “${refusal.texts[0]}” and “${refusal.texts[1]}”. Keep one.`;
+      return phrase`The title has ${[TWO[refusal.of]]}, “${refusal.texts[0]}” and “${refusal.texts[1]}”. Keep one.`;
     case "no-title":
-      return NO_TITLE;
+      return [NO_TITLE];
     case "needs-date":
-      return "Gray can't tell when this repeat first falls: add a due date too.";
+      return ["Gray can't tell when this repeat first falls: add a due date too."];
     case "conflict": {
       const part = result.parts.find((p) => p.text === refusal.text);
       const when = part?.kind === "due" || part?.kind === "date" ? part : null;
       if (refusal.field === "due_date" && when?.date && given.due_date) {
-        return `The title says due ${formatDate(when.date, ctx.today)}, but More says ${formatDate(given.due_date, ctx.today)}. Change one.`;
+        return phrase`The title says due ${formatDate(when.date, ctx.today)}, but More says ${formatDate(given.due_date, ctx.today)}. Change one.`;
       }
       if (refusal.field === "due_time" && when?.time && given.due_time) {
-        return `The title says ${when.time}, but More says ${given.due_time}. Change one.`;
+        return phrase`The title says ${when.time}, but More says ${given.due_time}. Change one.`;
       }
       if (refusal.field === "project" && part?.kind === "project" && given.project) {
-        return `The title says ${part.name}, but More says ${projectWords(given.project, ctx, false)}. Change one.`;
+        return phrase`The title says ${part.name}, but More says ${projectWords(given.project, ctx, false)}. Change one.`;
       }
-      return `The title says “${refusal.text}”, but More says otherwise. Change one.`;
+      return phrase`The title says “${refusal.text}”, but More says otherwise. Change one.`;
     }
   }
 }
@@ -252,8 +306,8 @@ export function refusalWords(refusal: Refusal, result: Result, given: Given, ctx
  * The refusal of labels chosen under More for a task the title puts in
  * another project (design 8.4): the labels are More's project's.
  */
-export function labelsElsewhere(moreProject: string, inEffect: string, ctx: Context): string {
+export function labelsElsewhere(moreProject: string, inEffect: string, ctx: Context): Phrase {
   const theirs = ctx.projectName(moreProject);
-  const owner = theirs === null ? "another project’s" : `${theirs}’s`;
-  return `The labels chosen under More are ${owner}, but the title puts the task in ${projectWords(inEffect, ctx, false)}. Clear them, or change the title.`;
+  const owner: Phrase = theirs === null ? ["another project’s"] : [{ bdi: theirs }, "’s"];
+  return phrase`The labels chosen under More are ${owner}, but the title puts the task in ${projectWords(inEffect, ctx, false)}. Clear them, or change the title.`;
 }

@@ -35,8 +35,16 @@ export const MAX_DRAFT_LENGTH = 20_000;
 /** The most drafts kept at once; writing another lets the least recently written go. */
 export const MAX_DRAFTS = 20;
 
-/** What is stored: the text, when it was last written (for choosing which to let go), and whose it is. */
-type Stored = { text: string; at: number; user: string };
+/**
+ * What is stored: the text, when it was last written (for choosing which to
+ * let go), and whose it is; and, for quick add, the texts put back into its
+ * title (kept), in the same entry, so that they are never kept or let go
+ * apart from the text they belong to.
+ */
+type Stored = { text: string; at: number; user: string; kept?: string[] };
+
+/** A draft's text and its kept texts. */
+export type DraftEntry = { text: string; kept: string[] };
 
 /** The signed-in user's id, once GET /me has answered in this page; null before. */
 let owner: string | null = null;
@@ -113,16 +121,47 @@ export function forgetDraftsOwner(): void {
 
 /** The text kept under name for the signed-in user, or "" when there is none. */
 export function readDraft(name: string): string {
+  return readDraftEntry(name).text;
+}
+
+/**
+ * The text and the kept texts under name for the signed-in user: "" and
+ * none when there is no draft, and no kept texts for a draft written
+ * without them, or holding anything but a list of strings.
+ */
+export function readDraftEntry(name: string): DraftEntry {
   try {
     const stored = parse(storage()?.getItem(DRAFT_PREFIX + name) ?? null);
-    return stored !== null && owner !== null && stored.user === owner ? bounded(stored.text) : "";
+    if (stored === null || owner === null || stored.user !== owner) return { text: "", kept: [] };
+    const kept =
+      Array.isArray(stored.kept) && stored.kept.every((k) => typeof k === "string")
+        ? boundedKept(stored.kept)
+        : [];
+    return { text: bounded(stored.text), kept };
   } catch {
-    return "";
+    return { text: "", kept: [] };
   }
 }
 
-/** Keeps text under name for the signed-in user, at most MAX_DRAFT_LENGTH characters of it; "" removes the draft. Nothing before the user is known. */
-export function writeDraft(name: string, text: string): void {
+/** kept, whole texts from the first, at most MAX_DRAFT_LENGTH characters of them in all. */
+function boundedKept(kept: readonly string[]): string[] {
+  const out: string[] = [];
+  let length = 0;
+  for (const k of kept) {
+    length += k.length;
+    if (length > MAX_DRAFT_LENGTH) break;
+    out.push(k);
+  }
+  return out;
+}
+
+/**
+ * Keeps text under name for the signed-in user, at most MAX_DRAFT_LENGTH
+ * characters of it, and with it kept, quick add's put-back texts (as many
+ * whole ones, from the first, as make MAX_DRAFT_LENGTH characters); ""
+ * removes the draft, kept texts and all. Nothing before the user is known.
+ */
+export function writeDraft(name: string, text: string, kept: readonly string[] = []): void {
   if (text === "") {
     clearDraft(name);
     return;
@@ -143,7 +182,9 @@ export function writeDraft(name: string, text: string): void {
         s.removeItem(k);
       }
     }
-    s.setItem(key, JSON.stringify({ text: bounded(text), at: Date.now(), user } satisfies Stored));
+    const stored: Stored = { text: bounded(text), at: Date.now(), user };
+    if (kept.length > 0) stored.kept = boundedKept(kept);
+    s.setItem(key, JSON.stringify(stored));
   } catch {
     // No room or no storage: the draft is not kept, and nothing else changes.
   }

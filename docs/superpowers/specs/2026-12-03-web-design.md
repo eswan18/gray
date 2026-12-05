@@ -41,7 +41,10 @@ uses the browser session that already works.
 - Task history; settings other than the time zone.
 - Editable definitions for the home screen's sections.
 - Offline use; live updates pushed from the server.
-- Natural-language entry; drag to reorder.
+- Natural-language entry (guessing at dates and names in free text); drag
+  to reorder. Quick add reads typed markers instead, a closed list (`due
+  fri`, `p2`, `/Home`, `+health`), shown as chips before anything is sent:
+  `2026-12-04-typed-entry-design.md`.
 - A sidebar or drawer, built-in views beyond the home screen, and a choice
   of landing screen: these are the next phase (section 12).
 

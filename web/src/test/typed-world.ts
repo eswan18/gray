@@ -23,6 +23,8 @@ export function typist(overrides: Partial<User> = {}): User {
 export const personal = project({ id: PERSONAL_PROJECT_ID, name: "Personal", is_personal: true });
 export const home = project({ name: "Home" });
 export const work = project({ name: "Work" });
+/** A project whose name holds a right-to-left override (U+202E), which must not reorder a sentence it is in. */
+export const reversed = project({ name: "Ho\u202eme" });
 
 function label(projectId: string, name: string): Label {
   return {
@@ -43,7 +45,21 @@ const labelsOf: Record<string, Label[]> = {
   [personal.id]: [errand, health],
   [home.id]: [plumbing],
   [work.id]: [deep],
+  [reversed.id]: [],
 };
+
+/**
+ * A text matcher for a whole sentence whose names and typed words are in
+ * <bdi> elements of their own: the innermost element shown whose text is
+ * text (the field's hidden description says it too).
+ */
+export function sentence(text: string) {
+  return (_: string, el: Element | null) =>
+    el !== null &&
+    el.textContent === text &&
+    el.closest("[hidden]") === null &&
+    ![...el.children].some((child) => child.textContent === text);
+}
 
 /** How serveWorld answers a list: at once, held until released, or with the server's 500. */
 type Answer = "now" | "hold" | "fail";
@@ -70,7 +86,7 @@ export function serveWorld(options: { projects?: Answer; labels?: Answer } = {})
   server.use(
     http.get("/api/v1/projects", () => {
       requests.push("projects");
-      return reply(options.projects, projectsHeld.promise, [personal, home, work]);
+      return reply(options.projects, projectsHeld.promise, [personal, home, work, reversed]);
     }),
     http.get("/api/v1/projects/:id/labels", ({ params }) => {
       requests.push(`labels:${String(params.id)}`);

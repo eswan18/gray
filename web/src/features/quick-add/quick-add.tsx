@@ -26,10 +26,9 @@ import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import { Chips } from "@/features/quick-add/chips";
 import { Message } from "@/features/quick-add/message";
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
-import { labelsElsewhere } from "@/features/quick-add/typed-words";
 import { useTyped } from "@/features/quick-add/use-typed";
 import { defaultProjectId } from "@/lib/defaults";
-import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
+import { clearDraft, readDraft } from "@/lib/drafts";
 import { report } from "@/lib/report";
 // The range of dates the database takes (tasks_due_date_range), as the
 // panel's date fields use it.
@@ -213,8 +212,7 @@ export function QuickAdd({
   const panelId = useId();
   const titleErrorId = useId();
   const noticeId = useId();
-  const chipsId = useId();
-  const notesId = useId();
+  const summaryId = useId();
 
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -235,14 +233,18 @@ export function QuickAdd({
   if (choice.dueDate !== "") given.due_date = choice.dueDate;
   if (choice.dueTime !== "") given.due_time = choice.dueTime;
   if (choice.projectId !== null) given.project = choice.projectId;
-  const typed = useTyped(text, { me, today, given, enterPressed });
+  // Labels chosen under More are its project's: the title may not put the
+  // task elsewhere (useTyped refuses it).
+  const typed = useTyped(text, {
+    me,
+    today,
+    given,
+    chosen: { project: projectId, labels: choice.labelIds.length },
+    enterPressed,
+    draft: DRAFT_NAME,
+  });
   const result = typed.result;
-  // Labels chosen under More are its project's: the title may not put the task elsewhere.
-  const refusal =
-    typed.refusal ??
-    (choice.labelIds.length > 0 && result.project !== projectId
-      ? labelsElsewhere(projectId, result.project, typed.context)
-      : null);
+  const refusal = typed.refusal;
   // The title's own problems are the parse's title's, not the line's.
   const titleError = errors.title ?? titleProblem(result.title);
   const labelsError =
@@ -268,7 +270,7 @@ export function QuickAdd({
 
   function change(value: string) {
     setText(value);
-    writeDraft(DRAFT_NAME, value);
+    // Kept as the draft, with the texts put back (useTyped).
     typed.textChanged(value);
     clearErrors("title");
     setTextErrors({});
@@ -451,8 +453,7 @@ export function QuickAdd({
   const described = [
     titleError ? titleErrorId : null,
     notice ? noticeId : null,
-    typed.chips.length > 0 ? chipsId : null,
-    typed.notes.length > 0 ? notesId : null,
+    typed.summary !== "" ? summaryId : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -529,13 +530,14 @@ export function QuickAdd({
       chips={typed.chips}
       notes={typed.notes}
       refusal={refusal}
+      refusalAlert={enterPressed}
       warning={typed.warning}
+      summary={typed.summary}
+      summaryId={summaryId}
       status={typed.status}
       errors={FIELDS.flatMap((f) => textErrors[f] ?? [])}
       phone={phone}
       inline={inline}
-      listId={chipsId}
-      notesId={notesId}
       onKeep={(texts) => typed.keep(texts)}
       focusField={() => input.current?.focus()}
     />

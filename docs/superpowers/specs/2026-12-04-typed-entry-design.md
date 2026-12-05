@@ -1119,7 +1119,15 @@ skips months shows the panel's warning (`skipWarning`, in the web's words)
 under the chips.
 
 The list is a `<ul>` named "Read from the title". Notes (5.13) are muted
-lines under the list; a refusal is an alert under them (8.5).
+lines under the list; a refusal is a line under them (8.5). A chip's face
+takes its own direction (`dir="auto"`, as a task row's title does), and in
+a note or a refusal each name and each typed word is isolated (`<bdi>`),
+so right-to-left text or a direction override in a project's name cannot
+reorder the sentence around it. The list shows at most 60 chips and the
+notes at most 10 lines, each then saying how many more ("and 12 more"): a
+line that can be sent has at most about 55 chips (50 labels), so only a
+paste of thousands of words meets the bound, and it is still parsed, and
+sent, whole.
 
 ### 8.2 ×
 
@@ -1157,11 +1165,15 @@ refused. "More" shows only its own choices; the chips show the text's.
 
 ### 8.5 Messages
 
-Refusals are a `role="alert"` paragraph under the chips (the existing
-`Message`), shown as soon as they arise, except `no-title`, shown when
-Enter is pressed (a line being typed often starts with a marker), and only
-when something was read: a blank field sends nothing and says nothing, as
-now. Enter sends nothing while any refusal holds.
+A refusal is a paragraph under the chips, shown as soon as it arises, but
+not an alert while the line is being typed (`Read p1 p23` passes through
+two priorities at `p2`): the status says it once typing pauses (8.6), and
+Enter pressed on a refused line makes it an alert (the existing
+`Message`), which typing again makes a plain line once more. `no-title`
+is shown only when Enter is pressed (a line being typed often starts
+with a marker), and only when something was read: a blank field sends
+nothing and says nothing, as now. Enter sends nothing while any refusal
+holds.
 
 - duplicate: `The title has two due dates, “due fri” and “+3w”. Keep one.`
   (`two repeats`, `two priorities`, `two projects`)
@@ -1200,23 +1212,28 @@ field's text.
 
 ### 8.6 Accessibility, keyboard and drafts
 
-- The field's `aria-describedby` includes the chip list and the notes, so
-  focusing the field reads what has been read and why words stay.
-- A visually hidden `role="status"` says what was read, once the person
-  pauses: its text is set 1 second after the last change to the chips or
-  the notes, and only when the summary differs from the last one said
-  ("Read from the title: due tomorrow at 14:00, priority 2, label health.",
-  then each note; empty when nothing is read). So typing `due tom` does
-  not announce `due t` or `due to`, and a note is said once, not at each
-  keystroke. Enter while a lookup is on its way sets it at once to the
-  status of 8.3.
+- The field's `aria-describedby` names a hidden node holding the
+  summary below, kept up to date as the line is typed, so focusing the
+  field reads what has been read, why words stay and what is refused (and
+  not each ×'s name, which describing it by the list would add).
+- A visually hidden `role="status"` says the summary once the person
+  pauses: its text is set 1 second after the last change to the chips,
+  the notes or the refusal, and only when the summary differs from the
+  last one said ("Read from the title: due tomorrow at 14:00, priority 2,
+  label health.", then each note, then the refusal; empty when nothing is
+  read; `no-title`, which only Enter shows, is said by its alert alone).
+  So typing `due tom` does not announce `due t` or `due to`, and a note or
+  a refusal is said once, not at each keystroke. Enter while a lookup is
+  on its way sets it at once to the status of 8.3.
 - The × buttons are in the tab order after "More" (inline, where the chips
   are under the field's row; in the phone's sheet, where they are under
   the field, before it), each at least 24 px (44 px on a phone), with the
   app's focus ring.
 - Enter in the field adds the task as now. Escape leaves the field as now.
-- The kept texts are the draft `quick-add-kept`, a JSON array, written on
-  every × and cleared with the text's draft; restored with the text (Q16).
+- The kept texts are kept in the text's own draft entry (`quick-add`,
+  beside its text), written on every × and every change, so that the two
+  are restored, cut to the drafts' length bound and let go together
+  (Q16); a draft holding text alone has none.
 - Once a task is added, the chips, the kept texts and their draft go with
   the text.
 
@@ -1461,6 +1478,10 @@ TypeScript would read a line otherwise than the Go. The port follows each:
 - **`--every` alone** still needs `--due`; only a typed repeat finds its
   own first date (Q14).
 - **A `--rrule` rule** with a typed time alone is refused (5.12).
+- **Two identical markers.** Kept texts match by text, the first marker in
+  the line first (5.14): on the web, × on the second of two `p1`s puts
+  back the first, and the second is read in its place; the title and the
+  task are the same either way.
 
 ## 13. Left to the builder
 

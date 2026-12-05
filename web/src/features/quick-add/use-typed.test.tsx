@@ -2,11 +2,11 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 
 import { QuickAdd } from "@/features/quick-add/quick-add";
-import { KEPT_DRAFT, STATUS_PAUSE } from "@/features/quick-add/use-typed";
-import { readDraft, writeDraft } from "@/lib/drafts";
+import { STATUS_PAUSE } from "@/features/quick-add/use-typed";
+import { readDraftEntry, writeDraft } from "@/lib/drafts";
 import { renderWithProviders } from "@/test/render";
 import { fakeClockForScreens, screenUser, settle } from "@/test/task-panel";
-import { home, personal, serveWorld, TODAY, typist } from "@/test/typed-world";
+import { home, personal, sentence, serveWorld, TODAY, typist } from "@/test/typed-world";
 
 /**
  * Quick add's reading of a typed line (typed entry design 6 and 8): what it
@@ -51,7 +51,9 @@ describe("lookups", () => {
     renderWithProviders(<QuickAdd me={typist()} today={TODAY} layout="desktop" />);
     typeLine("Fix sink /Home");
     expect(
-      await screen.findByText("Your projects couldn't be loaded, so “/Home” stays in the title."),
+      await screen.findByText(
+        sentence("Your projects couldn't be loaded, so “/Home” stays in the title."),
+      ),
     ).toBeInTheDocument();
   });
 });
@@ -64,11 +66,14 @@ describe("×", () => {
     fireEvent.click(keepButton("p2")!);
     expect(keepButton("p2")).toBeNull();
     expect(field()).toHaveValue("Call dentist due tom 2pm p2");
-    expect(JSON.parse(readDraft(KEPT_DRAFT))).toEqual(["p2"]);
+    expect(readDraftEntry("quick-add")).toEqual({
+      text: "Call dentist due tom 2pm p2",
+      kept: ["p2"],
+    });
 
     // Its words changed: it is read again once they come back.
     typeLine("Call dentist due tom 2pm p");
-    expect(readDraft(KEPT_DRAFT)).toBe("");
+    expect(readDraftEntry("quick-add").kept).toEqual([]);
     typeLine("Call dentist due tom 2pm p2");
     expect(keepButton("p2")).not.toBeNull();
   });
@@ -80,12 +85,11 @@ describe("×", () => {
     expect(screen.getAllByRole("button", { name: /^Keep/ })).toHaveLength(1);
     fireEvent.click(keepButton("+errand")!);
     expect(screen.queryByRole("list", { name: "Read from the title" })).toBeNull();
-    expect(JSON.parse(readDraft(KEPT_DRAFT))).toEqual(["+errand", "+errand"]);
+    expect(readDraftEntry("quick-add").kept).toEqual(["+errand", "+errand"]);
   });
 
   it("restores the kept draft with the text's", async () => {
-    writeDraft("quick-add", "Call dentist due tom 2pm p2");
-    writeDraft(KEPT_DRAFT, JSON.stringify(["p2"]));
+    writeDraft("quick-add", "Call dentist due tom 2pm p2", ["p2"]);
     setup();
     expect(field()).toHaveValue("Call dentist due tom 2pm p2");
     expect(await screen.findByText("Due tomorrow at 14:00")).toBeInTheDocument();
@@ -102,8 +106,16 @@ describe("the clock and the status", () => {
     setup();
     typeLine("Standup due 10am");
     expect(screen.getByText("Due today at 10:00")).toBeInTheDocument();
+    // The status's pause first, whose render would read the clock again
+    // itself: what renders after it is the minute's tick alone (M6).
+    await act(() => vi.advanceTimersByTimeAsync(STATUS_PAUSE));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Read from the title: due today at 10:00.",
+    );
+    await act(() => vi.advanceTimersByTimeAsync(28_000));
+    expect(screen.getByText("Due today at 10:00")).toBeInTheDocument();
     // 10:01 in Chicago: 10:00 has passed, with no keystroke.
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
     expect(screen.getByText("Due tomorrow at 10:00")).toBeInTheDocument();
   });
 
@@ -157,7 +169,9 @@ describe("the clock and the status", () => {
     typeLine("Standup due 9am");
     expect(
       screen.getByText(
-        "This browser doesn't know the time zone Mars/Olympus, so the time is taken as not yet passed today.",
+        sentence(
+          "This browser doesn't know the time zone Mars/Olympus, so the time is taken as not yet passed today.",
+        ),
       ),
     ).toBeInTheDocument();
     // Now is taken as 0: 09:00 is still to come today.
@@ -230,4 +244,15 @@ it("keeps every chip's × reachable by the keyboard, after More", async () => {
   await user.keyboard("{Enter}");
   await waitFor(() => expect(field()).toHaveFocus());
   expect(within(document.body).queryByRole("list", { name: "Read from the title" })).toBeNull();
+});
+
+it("reads a long line in time proportional to it: the line is split into code points once, not once a note", () => {
+  setup();
+  const spy = vi.spyOn(Array, "from");
+  typeLine(`x ${"every 0 days ".repeat(1_500)}`);
+  // 1,500 notes; the scan's one split, and none of the notes' own (counted
+  // before any query, which splits lists of its own).
+  const calls = spy.mock.calls.length;
+  expect(screen.getByText("and 1490 more")).toBeInTheDocument();
+  expect(calls).toBeLessThan(10);
 });
