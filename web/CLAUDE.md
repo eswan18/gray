@@ -330,10 +330,12 @@ treat a change to what it renders, stores or sends as a security change.
   is `WHITE_SPACE` (`features/quick-add/title.ts`), never `\s` or
   `trim()`; lower A to Z by arithmetic once a word is printable ASCII,
   never `toLowerCase` (the Kelvin sign is `k` to it); read digits `[0-9]`
-  one by one, never `Number` or `parseInt` on the raw text; dates on
-  integers (`lib/repeat`'s day numbers), never `Date`; tables in a `Map`
-  (a plain object finds `toString`); names folded by `fold.gen.ts`, never
-  `toUpperCase` or `localeCompare`. The fixture holds most of these;
+  one by one, never `Number` or `parseInt` on the raw text (so `#1e3` is
+  no issue number); dates on integers (`lib/repeat`'s day numbers), never
+  `Date`; tables in a `Map` (a plain object finds `toString`); names
+  folded by `fold.gen.ts`, never `toUpperCase` or `localeCompare`; the
+  escape's backslash compared as the number U+005C, never a look-alike
+  (`¥`, `＼`) or a regular expression. The fixture holds most of these;
   `typed.test.ts`'s pitfall rows the rest.
 - **A name or typed word inside a sentence the app shows goes in a
   `<bdi>`** (quick add's notes and refusals, `typed-words.ts`'s

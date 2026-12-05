@@ -2,12 +2,15 @@ package typed
 
 import (
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/cli/dates"
 )
 
 // vocabulary is what randomTexts builds lines from: markers, their forms,
@@ -32,6 +35,13 @@ var vocabulary = []string{
 	"/Home", "/home", "/Hoem", "/Work", "/garden", "/Garden", `/"Side project"`, "/\U0000201CSide project\U0000201D",
 	"/'Side project'", "/", "/api/v1", "//x", `/""`, "+errand", "+plumbing", "+urgent", "+health", `+"to read"`,
 	"+Errand", "+", "C++", "2+2",
+	// # for a label, and # that is text
+	"#errand", "#ERRAND", "#plumbing", "#urgent", `#"to read"`, "#\U0000201Cto read\U0000201D", `#""`, "#", "##",
+	"#123", "#42", "#1#2", `#"123"`, "#3d", "#fff", "#errand.", "#123,", "##errand", "#+3d", "+#x", "C#", "a#b",
+	"+123", "#1e3", "\U0000FF03errand",
+	// a backslash: escapes, and backslashes that escape nothing
+	`\#fff`, `\p1`, `\P2`, `\/Home`, `\+errand`, `\#errand`, `\due`, `\every`, `\+3d`, `\/"Side project"`, `\#123`,
+	`\\p1`, `\`, `C:\temp`, `\o/`, `\p5`, "\U0000FF3Cp1", "\U000000A5p1",
 	// quotes, alone and in words
 	`"`, "'", "\U0000201C", "\U0000201D", "\U00002018", "\U00002019", `"due`, `fri"`, `"p1"`, "Anna's", "'90s", "Smiths'",
 	`"a b"`, "\U000000AB", "\U000000BB",
@@ -78,13 +88,13 @@ func propertyTexts(t testing.TB) []string {
 	return append(texts, randomTexts(1, 2000)...)
 }
 
-// titleFromSpans is design 5.9 worked out from the text and the parts'
-// spans alone, apart from split, so that a fault in split cannot hide in
-// both: the text, a code point at a time (a byte that begins no character
-// one code point, kept as it was), less each part's span and the run of
-// white space just before it, without the white space around what is
-// left.
-func titleFromSpans(text string, parts []Part) string {
+// titleFromSpans is design 5.9 worked out from the text, the parts' spans
+// and the escapes alone, apart from split, so that a fault in split cannot
+// hide in both: the text, a code point at a time (a byte that begins no
+// character one code point, kept as it was), less each part's span and the
+// run of white space just before it, and less each escape's backslash,
+// without the white space around what is left.
+func titleFromSpans(text string, parts []Part, escapes []int) string {
 	var points []string
 	var runes []rune
 	for i := 0; i < len(text); {
@@ -99,6 +109,11 @@ func titleFromSpans(text string, parts []Part) string {
 		}
 		for k := p.Span.Start - 1; k >= 0 && k < len(drop) && isWhiteSpace(runes[k]); k-- {
 			drop[k] = true
+		}
+	}
+	for _, e := range escapes {
+		if e >= 0 && e < len(drop) {
+			drop[e] = true
 		}
 	}
 	var b strings.Builder
@@ -164,7 +179,7 @@ func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 	r1, r2 := parse(nil), parse(nil)
 	require.Equal(t, r1, r2, "deterministic: %q", text)
 	requireSpansIn(t, text, r1)
-	if len(r1.Parts) == 0 && r1.Refusal == nil {
+	if len(r1.Parts) == 0 && len(r1.Escapes) == 0 && r1.Refusal == nil {
 		require.Equal(t, strings.TrimFunc(text, unicode.IsSpace), r1.Title, "no marker: the text, trimmed: %q", text)
 	}
 	if r1.Refusal == nil {
@@ -181,9 +196,9 @@ func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 			}
 		}
 	}
-	title := titleFromSpans(text, r1.Parts)
+	title := titleFromSpans(text, r1.Parts, r1.Escapes)
 	if r1.Refusal == nil {
-		require.Equal(t, title, r1.Title, "the title is the text less its parts: %q", text)
+		require.Equal(t, title, r1.Title, "the title is the text less its parts and its escapes' backslashes: %q", text)
 	} else {
 		require.Empty(t, r1.Title, "a refused line has no title: %q", text)
 		require.Nil(t, r1.DueDate)
@@ -210,7 +225,9 @@ func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 		require.Empty(t, all.UnusedKept, "keeping every part uses every kept text: %q", text)
 		if len(all.Parts) == 0 {
 			if all.Refusal == nil {
-				require.Equal(t, titleFromSpans(text, nil), all.Title, "keeping every part gives the text: %q", text)
+				require.Equal(t, titleFromSpans(text, nil, all.Escapes), all.Title, "keeping every part gives the text: %q",
+					text)
+				require.Equal(t, r1.Escapes, all.Escapes, "kept texts change no escape: %q", text)
 			}
 			break
 		}
@@ -220,7 +237,169 @@ func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 		}
 		parts = all.Parts
 	}
+	requireMarkersAtWordStarts(t, text, r1)
+	requireSigilsAlike(t, text, in, r1)
+	requireEscapesChangeTheReading(t, text, in, r1)
 	return r1
+}
+
+// codePoints is text a code point at a time, each as typed: a byte that
+// begins no character is one code point, kept as it was.
+func codePoints(text string) []string {
+	var points []string
+	for i := 0; i < len(text); {
+		_, n := utf8.DecodeRuneInString(text[i:])
+		points = append(points, text[i:i+n])
+		i += n
+	}
+	return points
+}
+
+// onlyDigitsAndHashes reports whether s holds nothing but ASCII digits and
+// #: what # may not begin a label's name with alone (design 5.3).
+func onlyDigitsAndHashes(s string) bool {
+	return strings.Trim(s, "0123456789#") == ""
+}
+
+// requireMarkersAtWordStarts holds r's parts and notes to design 5.3, read
+// here from the text apart from split: each begins at the first code point
+// of a run of code points that are not white space, and ends at the last,
+// so that a sigil inside a word (C#, a#b, C++, 2+2) begins nothing; and none
+// begins at a # whose run is # and ASCII digits alone (#, ##, #123), which
+// is text with no note.
+func requireMarkersAtWordStarts(t testing.TB, text string, r Result) {
+	t.Helper()
+	points := codePoints(text)
+	white := func(k int) bool {
+		r, _ := utf8.DecodeRuneInString(points[k])
+		return isWhiteSpace(r)
+	}
+	spans := make([]Span, 0, len(r.Parts)+len(r.Notes))
+	for _, p := range r.Parts {
+		spans = append(spans, p.Span)
+	}
+	for _, n := range r.Notes {
+		spans = append(spans, n.Span)
+	}
+	for _, s := range spans {
+		require.True(t, s.Start == 0 || !white(s.Start) && white(s.Start-1), "%q: %v begins inside a word", text, s)
+		require.True(t, s.End == len(points) || white(s.End), "%q: %v ends inside a word", text, s)
+		if points[s.Start] == "#" {
+			end := s.Start + 1
+			for end < len(points) && !white(end) {
+				end++
+			}
+			run := strings.Join(points[s.Start+1:end], "")
+			require.False(t, onlyDigitsAndHashes(run), "%q: %v begins at # and digits alone", text, s)
+		}
+		require.NotContains(t, r.Escapes, s.Start, "%q: %v begins at an escape", text, s)
+	}
+	// An escape is a backslash, U+005C and no other, that begins a word and
+	// is followed by more of it (design 5.3).
+	for i, e := range r.Escapes {
+		require.True(t, e >= 0 && e+1 < len(points), "%q: escape %d", text, e)
+		require.Equal(t, `\`, points[e], "%q: escape %d is a backslash", text, e)
+		require.True(t, (e == 0 || white(e-1)) && !white(e+1), "%q: escape %d begins a word", text, e)
+		require.True(t, i == 0 || r.Escapes[i-1] < e, "%q: escapes in text order", text)
+	}
+}
+
+// reading is r as what was read, without where: its spans and escapes left
+// out, so that two lines that differ by a code point can be compared.
+func reading(r Result) Result {
+	r.Parts, r.Notes, r.Escapes = slices.Clone(r.Parts), slices.Clone(r.Notes), nil
+	for i := range r.Parts {
+		r.Parts[i].Span = Span{}
+	}
+	for i := range r.Notes {
+		r.Notes[i].Span = Span{}
+	}
+	return r
+}
+
+// requireEscapesChangeTheReading holds a backslash to design 5.3's
+// promise: it disappears only when it changed what was read. Without an
+// escape's backslash the line reads otherwise (its word begins a marker);
+// without any other backslash that begins a word and is followed by more
+// of it, nothing begins where the backslash was (it escaped nothing).
+func requireEscapesChangeTheReading(t testing.TB, text string, in Input, r Result) {
+	t.Helper()
+	points := codePoints(text)
+	for k, p := range points {
+		if p != `\` || k+1 == len(points) {
+			continue
+		}
+		next, _ := utf8.DecodeRuneInString(points[k+1])
+		if prev, _ := utf8.DecodeRuneInString(strings.Join(points[max(k-1, 0):k], "")); k > 0 && !isWhiteSpace(prev) ||
+			isWhiteSpace(next) {
+			continue
+		}
+		without := strings.Join(points[:k], "") + strings.Join(points[k+1:], "")
+		other := Parse(without, nil, in, worldLabels)
+		if slices.Contains(r.Escapes, k) {
+			require.NotEqual(t, reading(r), reading(other), "%q: the escape at %d changed nothing that was read", text, k)
+			continue
+		}
+		for _, part := range other.Parts {
+			require.NotEqual(t, k, part.Span.Start, "%q: the backslash at %d stayed, but escaped a marker", text, k)
+		}
+		for _, n := range other.Notes {
+			require.NotEqual(t, k, n.Span.Start, "%q: the backslash at %d stayed, but escaped a marker", text, k)
+		}
+	}
+}
+
+// requireSigilsAlike holds # to + (design 5.3, 5.8): the text, with the
+// sigil of each label word r read or noted swapped (# for +, + for #), reads
+// exactly as r, part for part and note for note, but for the sigils. A +
+// word whose name is # and ASCII digits alone is left as it is, since #
+// begins no such name; so is a # word that + would make a relative date
+// (#3d), which + always is.
+func requireSigilsAlike(t testing.TB, text string, in Input, r Result) {
+	t.Helper()
+	points := codePoints(text)
+	// swap swaps the sigil of the word s, if it may be.
+	swap := func(s Span) bool {
+		rest := strings.Join(points[s.Start+1:s.End], "")
+		switch {
+		case points[s.Start] == "+" && !onlyDigitsAndHashes(rest):
+			points[s.Start] = "#"
+		case points[s.Start] == "#" && !dates.IsShortcutBody(rest):
+			points[s.Start] = "+"
+		default:
+			return false
+		}
+		return true
+	}
+	var parts, notes []int // the indices of the parts and notes swapped
+	for i, p := range r.Parts {
+		if p.Kind == KindLabel && swap(p.Span) {
+			parts = append(parts, i)
+		}
+	}
+	for i, n := range r.Notes {
+		label := n.Kind == NoteUnknownLabel || n.Kind == NoteAmbiguousLabel || n.Kind == NoteNotLookedUp && n.Why == ListLabels
+		if label && swap(n.Span) {
+			notes = append(notes, i)
+		}
+	}
+	if len(parts)+len(notes) == 0 {
+		return
+	}
+	other := strings.Join(points, "")
+	spanText := func(s Span) string { return strings.Join(points[s.Start:s.End], "") }
+	want := r
+	want.Parts, want.Notes = slices.Clone(r.Parts), slices.Clone(r.Notes)
+	for _, i := range parts {
+		want.Parts[i].Text = spanText(want.Parts[i].Span)
+	}
+	for _, i := range notes {
+		want.Notes[i].Text = spanText(want.Notes[i].Span)
+	}
+	if r.Refusal == nil {
+		want.Title = titleFromSpans(other, r.Parts, r.Escapes)
+	}
+	require.Equal(t, want, Parse(other, nil, in, worldLabels), "%q and %q read alike but for their sigils", text, other)
 }
 
 func TestProperties(t *testing.T) {
@@ -241,13 +420,14 @@ func TestTitleFromSpansIsSplitsTitle(t *testing.T) {
 	for _, row := range caseRows {
 		r := parseRow(t, row)
 		if r.Refusal == nil {
-			require.Equal(t, r.Title, titleFromSpans(row.text, r.Parts), "%s: %q", row.id, row.text)
+			require.Equal(t, r.Title, titleFromSpans(row.text, r.Parts, r.Escapes), "%s: %q", row.id, row.text)
 		}
 	}
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		require.Equal(t, unicode.IsSpace(r), isWhiteSpace(r), "%U", r)
 	}
-	require.Equal(t, "Pay   rent", titleFromSpans("Pay   rent  due fri", []Part{{Span: Span{12, 19}}}))
-	require.Equal(t, "Fix sink", titleFromSpans("  p2\tFix sink\U00003000", []Part{{Span: Span{2, 4}}}))
-	require.Equal(t, "a\xff b", titleFromSpans("a\xff b p1", []Part{{Span: Span{5, 7}}}))
+	require.Equal(t, "Pay   rent", titleFromSpans("Pay   rent  due fri", []Part{{Span: Span{12, 19}}}, nil))
+	require.Equal(t, "Fix sink", titleFromSpans("  p2\tFix sink\U00003000", []Part{{Span: Span{2, 4}}}, nil))
+	require.Equal(t, "a\xff b", titleFromSpans("a\xff b p1", []Part{{Span: Span{5, 7}}}, nil))
+	require.Equal(t, "x #fff", titleFromSpans(`x \#fff p1`, []Part{{Span: Span{8, 10}}}, []int{2}))
 }

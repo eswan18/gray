@@ -59,7 +59,7 @@ create request the client builds from it.
 | Topic | Decision | Source |
 |---|---|---|
 | Kind of grammar | Markers only, no language guessing | Owner, cases |
-| Markers | `due <date> [[at] <time>]`, `+Nd\|w\|m\|y`, `every <period>`, `p1`..`p4`, `/project`, `+label` | Owner |
+| Markers | `due <date> [[at] <time>]`, `+Nd\|w\|m\|y`, `every <period>`, `p1`..`p4`, `/project`, `+label` or `#label` | Owner |
 | What introduces a date | Only `due` (and `+N`); never `by`, `on`, or a bare date word | Owner |
 | `due fri` on a Friday | Next week's | Owner |
 | Today | The account's date in the account's zone | Owner |
@@ -91,6 +91,9 @@ create request the client builds from it.
 | Quote characters | `"` `“` `”` and `'` `‘` `’` | 5.1 |
 | Typed and "More" | Conflicts refused, as with flags | 8.4 |
 | Trailing punctuation | Not stripped | 5.3 |
+| `#label` | A second sigil for a label, equal to `+`; `#` with only digits or `#` after it is text, with no note (`#123`, `##`) | Owner, 5.3 |
+| `#` in the CLI | Read as on the web, but `+` stays the form the help and README teach: a shell drops an unquoted `#` | Owner, 7.6 |
+| A backslash | Before a word that would begin a marker, keeps the word as text and leaves the title; every other backslash stays as typed | Owner, 5.3 |
 | Pending lookups on the web | Enter waits for none; it says why | 8.3 |
 | Chips put back | Kept with the draft | 8.6 |
 | CLI output | A "read from the title" line | 7.4 |
@@ -182,7 +185,9 @@ The text is split into **words**, left to right:
 1. White space between words is skipped. A word begins at the first code
    point that is not white space.
 2. An **opening quote** is a quote character that is the first code point
-   of a word, or the second when the first is `/` or `+`.
+   of a word, or the second when the first is a **sigil**: `/`, `+` or `#`,
+   or the third when the first is a backslash and the second a sigil
+   (`\/"Side project"` is one word, an escape: 5.3).
 3. From an opening quote, the **closing quote** is the first later code
    point of the same family that is followed by white space or by the end
    of the text. If there is one, everything from the opening to the closing
@@ -197,9 +202,9 @@ space, optional white space. Each word has its start and end offsets.
 
 - A word that begins with a quoted span is a **quoted word**. It is never
   read: it is title text, quotes and all (7.4, 8.22).
-- A word that is `/` or `+` followed by a quoted span is a **quoted name**,
+- A word that is a sigil followed by a quoted span is a **quoted name**,
   whose name is the span's content, without the quotes (4.7, 4.8, 8.20,
-  8.21).
+  8.21, 12.4).
 - Every other word is a **plain word**.
 
 Examples: in `Fix Anna's bike`, the `'` is not at a word's start: three
@@ -223,7 +228,7 @@ these that applies decides what it begins:
 | 3 | `p1`, `p2`, `p3` or `p4` | a priority (5.7) |
 | 4 | `+`, then one or more ASCII digits, then one of `d` `w` `m` `y`, and nothing else | a relative date (5.4), with an optional time |
 | 5 | `/` and a name: at least one more code point, or a quoted span with content | a project (5.8) |
-| 6 | `+` and a name, as in 5, not matching 4 | a label (5.8) |
+| 6 | `+` and a name, as in 5, not matching 4; or `#` and a name, as in 5, that is a quoted span or holds a code point other than an ASCII digit or `#` | a label (5.8) |
 | — | anything else, and every quoted word | text |
 
 Rows 1 to 4 compare the word ignoring ASCII case (5.1). Only plain words
@@ -233,8 +238,21 @@ its **source text** runs from its first word's first code point to its last
 word's last, white space between them included, exactly as typed.
 
 `/` and `+` alone, and `/""`, are text. A name may itself begin with a
-sigil: `//x` names the project `/x`, and `++3d` the label `+3d` (migration
-0012's comment). `C++` and `2+2` do not begin with a sigil (7.8, 7.9).
+sigil: `//x` names the project `/x`, `++3d` the label `+3d` (migration
+0012's comment), and `##x` the label `#x`. `C++` and `2+2` do not begin
+with a sigil (7.8, 7.9), nor do `C#` and `a#b` (12.20, 12.21).
+
+`#` is a second sigil for a label, the same as `+` in everything a label
+word does (5.8, 5.13, 5.14): `#errand` and `+errand` name one label, and
+`+errand #errand` is that label once (12.6). It differs only where `#` is
+common in titles that mean no label: `#` begins a label word only when
+what follows it holds a code point other than an ASCII digit or `#`. So
+an issue number (`Fix issue #123`, 12.14), `#` alone and a heading's `##`
+are text, with no note (12.19), and `#123,` is a label word, since its
+comma is not a digit (12.26). A quoted name is a name whatever its
+content (`#"123"`, 12.18), and a label whose name is all digits can be
+typed `+123`. `#3d` is a label word, never a date (12.24): row 4 is `+`'s
+alone.
 `sat@example.com`, `overdue` and `4/5` are not keywords or forms on their
 own (7.5 to 7.7); `4/5` is read as a date only after `due`.
 
@@ -243,6 +261,33 @@ is no weekday, so `due fri.` stays text (8.32), and `/Home,` names the
 project `Home,`, with a note when there is no such project. Stripping it
 would make names that end in punctuation untypeable without quotes, and
 add a rule to every form.
+
+**Escapes.** A backslash, `\` (U+005C and no other code point), that is a
+word's first code point and is followed by more of the word makes the
+word an **escape** when the rest of the word, standing in its place,
+would begin a marker by the table above, its later words read as they
+are. An escape is title text, never read, like a quoted word, and the
+title has it without its backslash (5.9): `copy color \#fff` is the title
+`copy color #fff` (13.1), `finish \p1 draft` sets no priority (13.2). The
+rest of the word is read by shape alone, as Scan reads it, with nothing
+looked up and no kept text: `\/Home` asks for no projects, and `\/Hoem`
+gets no note (13.3, 13.15, 13.32). An escape covers its own word only:
+`\due tomorrow` begins no due phrase, and `tomorrow` is then a word on
+its own, as it is with no `due` before it (13.5); so `\due +3d` is the
+title `due` and the relative date `+3d` (13.11). An escaped quoted name is
+the whole word, quotes and all (`\/"Side project"`, 13.8).
+
+Every other backslash stays exactly as typed: one inside or at the end of
+a word (`C:\temp`, `a\b`), one alone, one inside quotes, after a bracket
+or a quote (`(\p1)`, `"\p1"`), and one before a word that would begin no
+marker (`\o/`, `\n`, `\hello`, `\#123`, `\due` with no date after it,
+`\every now`): a backslash leaves the title only when it changed what was
+read. Two backslashes escape nothing (`\\#fff`, 13.24): the rest of the
+word after the first begins with the second, and a word that begins with
+a backslash begins no marker, so both stay; this needs no rule of its own.
+A word that begins with a backslash is never a marker's later word (no
+date, time or period begins with one), so every such word is met where a
+marker may begin, and the test above is all that decides it.
 
 ### 5.4 Dates and the due phrase
 
@@ -414,11 +459,12 @@ personal project, `defaultProjectId(me)` on the web). When two project
 words name projects, which refuses the line (4.9), the first is the project
 in effect, as a refused line still reports it (11.16).
 
-**Labels** are looked up among the labels of the project in effect, by the
-same comparison: one match is that label (4.3, 4.4, 4.8); none leaves the
-word as text with a note (4.6, 9.12); two or more leave it as text with a
-note (8.25). A label of another project is not found (4.6). The same label
-twice is that label once (4.11); each word is still a part (5.15).
+**Labels**, typed with `+` or `#` alike, are looked up among the labels of
+the project in effect, by the same comparison: one match is that label
+(4.3, 4.4, 4.8); none leaves the word as text with a note (4.6, 9.12); two
+or more leave it as text with a note (8.25). A label of another project is
+not found (4.6). The same label twice is that label once (4.11); each word
+is still a part (5.15).
 
 So resolution takes **two passes**: the project words first, which fix the
 project in effect, then the label words, against that project's labels.
@@ -441,12 +487,14 @@ in.
 
 The **title** is the words not taken by a marker, in order, each after the
 first keeping the run of white space that came before it in the text, and
-nothing before the first or after the last. Quoted words keep their
-quotes (7.4). With no marker taken, the title is the text without the
-white space around it. So the person's own spacing is kept, and a marker
-taken takes the white space before it with it; the server does the same
-with a title (`rules.NormalizeTitle` trims the white space around it and
-keeps every run inside it).
+nothing before the first or after the last; an escape without its
+backslash (5.3). Quoted words keep their quotes (7.4). With no marker
+taken and no escape, the title is the text without the white space around
+it. A title's bound, 500 characters once trimmed (5.16), is the title's,
+the escapes' backslashes gone. So the person's own spacing is kept, and a
+marker taken takes the white space before it with it; the server does the
+same with a title (`rules.NormalizeTitle` trims the white space around it
+and keeps every run inside it).
 
 So `Call due fri mom` gives `Call mom` (1.18), `Dentist due tom 2` gives
 `Dentist 2` (2.8), `p2 Fix sink` gives `Fix sink` (3.2), and `Pay   rent
@@ -459,9 +507,11 @@ The parse runs in these steps:
 
 1. Split into words (5.2).
 2. Left to right, at each word not yet taken, read the marker it begins
-   (5.3), or take it as text. A marker that would be taken but whose source
-   text is one the caller has put back (5.14) is not taken: its words are
-   text, and reading goes on after its last word.
+   (5.3), or take it as text; a word that begins with a backslash is an
+   escape when its rest would begin a marker, and text either way. A
+   marker that would be taken but whose source text is one the caller has
+   put back (5.14) is not taken: its words are text, and reading goes on
+   after its last word.
 3. Look up the project words (5.8), and fix the project in effect.
 4. Look up the label words in it.
 5. Refuse duplicates (5.12).
@@ -473,10 +523,10 @@ Reading left to right with each marker taking what it can cannot depend on
 the order the markers were typed in, because the markers' first words are
 disjoint (no word begins two kinds of marker: the six rows of 5.3 exclude
 one another), and no marker takes a word that could begin another. The
-words a due phrase takes (dates, `at`, times), a repeat takes (periods) and
-a relative date takes (`at`, times) are never `due`, `every` or `p1` to
-`p4`, and never begin with `/`; the one that may begin with `+` is a due
-phrase's `+3w`, which gives the same date as `+3w` alone. So the
+words a due phrase takes (dates, `at`, times), a repeat takes (periods)
+and a relative date takes (`at`, times) are never `due`, `every` or `p1`
+to `p4`, and never begin with `/` or `#`; the one that may begin with `+`
+is a due phrase's `+3w`, which gives the same date as `+3w` alone. So the
 split of the text into markers is unique, and each marker's value depends
 only on its own words, except a label's (on the project in effect, fixed
 before any label is looked up) and an implied date (on every marker and
@@ -630,6 +680,14 @@ Every name word that matches nothing gets a note, a path such as
 rule, and the note is the only sign of a mistyped name. Notes are quiet:
 stderr on the CLI, muted text on the web.
 
+A `#` word gets the note a `+` word gets, though `#` in a title is more
+often meant as no label than `+` is (a colour such as `#fff`, 12.22, a
+hashtag). The digits rule of 5.3 already keeps the commonest such use, an
+issue number, from being a name word at all; what is left is as likely a
+mistyped label (`#erand`) as not, and the note is the only sign of one; a
+quieter note for one sigil would make the two differ where the fixture
+and the property tests hold them equal; and the note is quiet already.
+
 ### 5.14 Putting a marker back
 
 The caller may give a list of **kept** texts: source texts of markers that
@@ -643,13 +701,20 @@ text each (10.4). Putting back one of two duplicates ends the refusal
 (10.5). The unused kept texts are the kept list in the order given, less
 one occurrence of each text for each marker it covered (11.1).
 
-A name word (`/name`, `+name`) is compared with the kept texts before it is
-looked up: one put back is not looked up, gets no note whether or not its
-name would be found (unknown, ambiguous, or its list not looked up), and
-uses its kept text (11.18). A due phrase, relative date or repeat is read
-before it is compared, since what its words name needs no list: one whose
-words name nothing is no marker that would be taken, keeps its note, and
-the kept text stays unused (11.12).
+A kept text is the words as typed, the sigil included: `+errand` puts
+back no `#errand` (12.12), and a label's chip, typed both ways, keeps
+each (12.11). An escape is no marker: no kept text puts one back, and
+none uses a kept text, so `\p1 p1` with `p1` kept is the title `p1 p1`
+with nothing unused (13.29), and `\due tomorrow` with `due tomorrow` kept
+leaves the kept text unused (13.30).
+
+A name word (`/name`, `+name`, `#name`) is compared with the kept texts
+before it is looked up: one put back is not looked up, gets no note
+whether or not its name would be found (unknown, ambiguous, or its list
+not looked up), and uses its kept text (11.18). A due phrase, relative
+date or repeat is read before it is compared, since what its words name
+needs no list: one whose words name nothing is no marker that would be
+taken, keeps its note, and the kept text stays unused (11.12).
 
 ### 5.15 The result
 
@@ -668,11 +733,13 @@ Both implementations return the same result for the same input:
 | `refusal` | 5.12, or null; when set, `title` and every field must not be sent |
 | `uses_now` | true when an implied date was worked out with a time in effect: the result depends on the clock (section 6) |
 | `unused_kept` | 5.14 |
+| `escapes` | the offsets, in code points, of the backslashes the escapes removed from the title (5.3), in text order |
 
 A refused line's `title` is empty, `due_date`, `due_time`, `priority` and
 `rrule` are null, `labels` is empty and `uses_now` is false, whatever the
 text read; `project` and `project_named` are the project in effect as
-always, and `parts`, `notes` and `unused_kept` are what was read (11.2).
+always, and `parts`, `notes`, `unused_kept` and `escapes` are what was
+read (11.2).
 So a refusal found early (a duplicate, at step 5 of 5.10) and one found
 late (no title, at step 8) look alike, and nothing that was not worked
 out is shown.
@@ -794,7 +861,7 @@ Each flag is the caller's value of its field (5.12):
 | priority | `-p`, `--priority` | `p1` … `p4` |
 | project | `-P`, `--project` | `/name` |
 | repeat | `--every`, `--rrule` | `every …` |
-| labels | `-l`, `--label` | `+name`; added together, never in conflict |
+| labels | `-l`, `--label` | `+name`, or `#name` (7.6); added together, never in conflict |
 
 `--ready`, `--repeat-mode`, `--overdue` and `--note` have no marker. A
 typed repeat makes the task repeating for `--ready`'s reading (a lead, not
@@ -806,11 +873,12 @@ is refused naming its words (`"every week" in the title: a task due
 2200-12-31 would next be due 2201-01-07, …`). A field the title set and no
 flag did is the one a server's refusal of it is shown against, as `TITLE`.
 
-With nothing read, the title sent is the arguments joined, exactly as
-before typed entry, and the requests are the same; a line refused for
-anything that needs no lookup (two priorities, `p1` with `-p 2`, nothing
-left for a title) is refused before the client is made, so no sign-in is
-renewed for it.
+With nothing read and no escape, the title sent is the arguments joined,
+exactly as before typed entry, and the requests are the same; an escape
+asks for nothing, but its backslash leaves the title sent; a line refused
+for anything that needs no lookup (two priorities, `p1` with `-p 2`,
+nothing left for a title) is refused before the client is made, so no
+sign-in is renewed for it.
 
 Refusals (exit status 2, nothing sent), each worded with the CLI's
 `quoteArg` for the quoted texts:
@@ -898,6 +966,11 @@ its title, and why; a name's note says how to say what was meant:
   project Work are named "urgent", in any case; to label a task with one
   give -l with its id (gray label list --project Work shows them), and to
   take a title as typed give --literal`
+- a label word named like a date shortcut (`#3d`, or `+"3d"`), which no
+  label may be (migration 0012), and which the person may have meant as
+  the date: `note: the task was added with "#3d" in its title, since no
+  label may be named "3d", as a date shortcut is; for the date that long
+  after today type +3d, and to take a title as typed give --literal`
 - a date: `note: the task was added with "due feb 30" in its title, since
   "feb 30" names no day: there is no 30 February` (the reason is `dates`'
   own, after a colon, so that its own parentheses never nest: `"feb 29
@@ -921,14 +994,31 @@ a name with spaces, put the title in single quotes: gray add 'Read "due
 tomorrow" essay', gray add 'Email /"Side project"'; or use single quotes
 inside double ones. --literal takes the title exactly as given." `--due`'s
 and `--at`'s help list the new forms. `--literal`'s: "take the title
-exactly as given: read no due, every, p1 to p4, /project or +label in it".
-The help and the README also say that typed entry is on by default, so a
-title an older script passes is read when it holds a bare `p1`, `due` and
-a date, `every` and a period, or `/` or `+` and an existing name, and that
-such a script should give `--literal`.
+exactly as given: read no due, every, p1 to p4, /project, +label or
+#label in it". The help and the README also say that typed entry is on by
+default, so a title an older script passes is read when it holds a bare
+`p1`, `due` and a date, `every` and a period, or `/`, `+` or `#` and an
+existing name, and that such a script should give `--literal`.
 
-What gray receives, measured in bash 3.2 and zsh 5.9 (both alike), and so
-what the README's table says:
+`#label` is read by the CLI as by the web (one grammar), but the help, its
+examples, the notes' hints and the README teach `+label`, with one
+paragraph on `#`: "#LABEL is a label too, as in the web app, where your
+shell passes it on: inside quotes, as in gray add 'Buy milk #errand'.
+Unquoted, # starts a comment in bash and in many zsh setups, which
+silently drop it and every word after it, so +LABEL is the one to type
+here. # and digits alone, as in #123, stay in the title." A hint on
+quoting a name with spaces (7.5) shows `+` whichever sigil was typed: its
+example is in single quotes, where either reaches gray. And one on the
+escape: "A backslash before a word that would be read as a marker keeps
+the word in the title, without the backslash: gray add 'copy color
+\#fff'. Unquoted, your shell takes the backslash for itself, so quote the
+title, as there, or double the backslash; --literal takes a whole title
+as typed." The "read from the title" line and the notes say nothing of
+escapes: an escape is title text, and the title is the action line's.
+
+What gray receives, measured in bash 3.2 and zsh 5.9 (alike but for an
+unquoted `#` at a word's start, which the rows say), and so what the
+README's table and its paragraph on `#` say:
 
 | Typed | Arguments gray receives | Read |
 |---|---|---|
@@ -943,6 +1033,17 @@ what the README's table says:
 | `gray add Book +"to read"` | `Book`, `+to read` | `+to` names no label: kept, with a note |
 | `gray add Email /“Side project”` | `Email`, `/“Side`, `project”` | the project: a shell leaves curly quotes alone, and the joined text holds the quoted name |
 | `gray add Fix Anna's bike` | (the shell waits for a closing `'`) | such a title needs double quotes around it |
+| `gray add Buy milk #errand` | bash: `Buy`, `milk` (`#errand` and every word after it are a comment). zsh: `Buy`, `milk`, `#errand` with no configuration (`zsh -f`); as bash with `interactive_comments` set; nothing with `extended_glob` (`bad pattern: #errand`) | bash: the title `Buy milk`, with no label and no note; zsh -f: the label errand |
+| `gray add 'Buy milk #errand'` | `Buy milk #errand` | the label errand |
+| `gray add Buy milk '#errand'` | `Buy`, `milk`, `#errand` | the label errand |
+| `gray add Fix issue '#123'` | `Fix`, `issue`, `#123` | the title as typed, with no note |
+| `gray add Learn C# issue#12` | `Learn`, `C#`, `issue#12` (zsh with `extended_glob`: `no matches found: C#`) | the title as typed: a `#` inside a word starts no comment |
+| `gray add copy color \#fff` | `copy`, `color`, `#fff` | `#fff`, a label word: the shell took the backslash (and with it the `#`'s comment) |
+| `gray add copy color '\#fff'`, `"\#fff"` or `\\#fff` | `copy`, `color`, `\#fff` | the title `copy color #fff` |
+| `gray add 'copy color \#fff'` or `"copy color \#fff"` | `copy color \#fff` | the title `copy color #fff` |
+| `gray add finish \p1 draft` | `finish`, `p1`, `draft` | priority 1: the shell took the backslash |
+| `gray add finish '\p1' draft`, `"\p1"` or `\\p1` | `finish`, `\p1`, `draft` | the title `finish p1 draft` |
+| `gray add 'C:\temp \\server\share'` | `C:\temp \\server\share` | the title as typed: no backslash there escapes |
 
 ### 7.7 `--due` and `--at`
 
@@ -994,12 +1095,17 @@ badge's bold says it.
 The due chip shows the date and time that will be sent, merged with
 "More"; while the line is refused, which sends nothing, each due chip
 shows its own phrase's date and time instead (a time alone as `14:00`,
-said `Due at 14:00`). A pending chip stands in its kind's place among
-the projects or the labels. Each chip but a pending one ends in a button
-×, named `Keep “<source text>” in the title`; a label typed more than once
-is one chip, named by its first occurrence. A typed repeat whose rule
-skips months shows the panel's warning (`skipWarning`, in the web's words)
-under the chips.
+said `Due at 14:00`). A pending chip stands in its kind's place among the
+projects or the labels. Each chip but a pending one ends in a button ×,
+named `Keep “<source text>” in the title`; a label typed more than once is
+one chip, named by its first occurrence. A label typed `+health` or
+`#health` has the one face, the hash and `health`, read or being looked
+up; what a screen reader hears of it, the × and a note name the words as
+typed (`Keep “#health” in the title`, `Looking up “+health”`, `Personal
+has no label “plumbing”, so “#plumbing” stays in the title.`), and the ×
+of a label typed both ways keeps each occurrence as it was typed. A typed
+repeat whose rule skips months shows the panel's warning (`skipWarning`,
+in the web's words) under the chips.
 
 The list is a `<ul>` named "Read from the title". Notes (5.13) are muted
 lines under the list; a refusal is a line under them (8.5). A chip's text
@@ -1148,7 +1254,7 @@ The JSON, one row to a line:
             "projects": [{"id": "…", "name": "Personal", "labels": [{"id": "…", "name": "errand"}, …]}, …]},
   "groups": [
     {"name": "cases", "rows": [
-      {"id": "1.1", "text": "Buy milk due tomorrow", "want": {"title": "Buy milk", "due_date": "2026-12-05", "due_time": null, "priority": null, "rrule": null, "project": "…", "project_named": false, "labels": [], "parts": [["due", 9, 21, "due tomorrow", "2026-12-05", null]], "notes": [], "refusal": null, "uses_now": false, "unused_kept": []}},
+      {"id": "1.1", "text": "Buy milk due tomorrow", "want": {"title": "Buy milk", "due_date": "2026-12-05", "due_time": null, "priority": null, "rrule": null, "project": "…", "project_named": false, "labels": [], "parts": [["due", 9, 21, "due tomorrow", "2026-12-05", null]], "notes": [], "refusal": null, "uses_now": false, "unused_kept": [], "escapes": []}},
       …
     ]},
     …
@@ -1167,7 +1273,7 @@ a UTF-16 offset, it is the code point offset plus the number of code
 points above U+FFFF before it (the file's note says so, and the `words`
 group has rows beyond the Basic Multilingual Plane, where the two differ).
 
-Groups, as `TestWebTypedCases` builds them (about 5,700 rows, 2.3 MB):
+Groups, as `TestWebTypedCases` builds them (about 5,800 rows, 2.4 MB):
 
 - `cases`: every row of the Go's case table (`cases_test.go`): the cases
   by number and the plan's and the review's rows (`w.N`, `m.N`), each
@@ -1187,7 +1293,13 @@ Groups, as `TestWebTypedCases` builds them (about 5,700 rows, 2.3 MB):
   those whose first day depends on today, on each day of a week and at
   month ends, with and without a time; and every set of weekdays.
 - `words`: each quote character opening with each closing, unclosed,
-  inside a word, after each sigil and none; each white-space code point as
+  inside a word, after each sigil and none; `#` alone, with digits and `#`
+  only, inside a word, beside another sigil, and before what a number's
+  reading would take for digits (`#1e3`, `#0x1f`, other scripts' digits);
+  a backslash before each kind of marker's first word and a quoted name,
+  before a marker's later word, before words that begin none, doubled,
+  alone, last, inside a word, after a bracket or a quote, inside quotes,
+  and the characters a font may draw as one; each white-space code point as
   a separator, around a text and alone; code points that are not white
   space; characters beyond the Basic Multilingual Plane; look-alike and
   full-width letters; `due toString 5` and other prototype words.
@@ -1228,7 +1340,10 @@ than the Go. The port follows each:
   `parseFloat` on the raw text (they take signs, white space, `0x`,
   `Infinity`); cap N while accumulating, as the Go does at 1001, so that
   `every 18446744073709551623 days` is too large, not 7 days; count the
-  digits of `+N`, leading zeros included, before converting.
+  digits of `+N`, leading zeros included, before converting. Whether a
+  `#` word is digits and `#` alone (5.3) is the same test, a unit at a
+  time: `Number` takes `#1e3` and `#0x1f` for numbers, and `\p{Nd}`
+  another script's digits, all of which are label words.
 - **Dates** on integers, or `Date.UTC` with `setUTCFullYear` (`Date.UTC`
   maps years 0 to 99 to 1900 to 1999), never local time; year 0 is a leap
   year; a month and day searches today's year and the 8 after it.
@@ -1242,6 +1357,11 @@ than the Go. The port follows each:
   `__proto__`, so `due toString 5` or `every 3 constructor` would be read.
   Fixture rows w.47 to w.50 hold them as text.
 - **Quotes** by their six exact code points (5.1), never a Unicode class.
+- **The backslash** by its code point, U+005C, compared as a number: not
+  `¥` (U+00A5) or `₩` (U+20A9), which some fonts draw in its place, nor
+  `＼` (U+FF3C), `∖` (U+2216), `﹨` (U+FE68) or `⧵` (U+29F5), and never
+  through a regular expression whose own escaping can match more (rows
+  13.28 and the pitfall rows).
 - **Rules.** `plainRule` exactly as 5.11 states it, with its two
   constraints; the writer of a repeat's rule from its preset as
   `dates.Every` writes it, all seven days being `FREQ=DAILY`.
@@ -1276,6 +1396,20 @@ than the Go. The port follows each:
 - Work proportional to the input (`TestWeekdayListIsLinear`,
   `TestNamesAreKeyedOnce`): a long weekday list, and many name words
   against many names, measured in bytes allocated at two sizes.
+- Two properties of the sigils, held on the same lines and in
+  `FuzzTyped`: no part or note begins inside a word, nor at a `#` whose
+  word is `#` and ASCII digits alone, read from the text apart from the
+  code's splitting; and the text with each label word's sigil swapped
+  (`#` for `+`, `+` for `#`, but for a `+` before digits alone and a `#`
+  before a shortcut's body) reads exactly as before but for the sigils.
+- Two properties of the backslash, held on the same lines and in
+  `FuzzTyped`: the line without an escape's backslash reads otherwise
+  (what it read, spans and escapes aside), and the line without any other
+  backslash that begins a word and is followed by more of it reads nothing
+  that begins where the backslash was; with an independent check that each
+  escape is a U+005C beginning a word and followed by more of it, that
+  nothing read begins at one, and that the title is the text less the
+  parts and the escapes' backslashes.
 - `FuzzTyped`: the properties above on arbitrary text, any today and any
   now, with seeds from the cases.
 - `TestTypedReadsNoClock`, as `dates`' test.
@@ -1350,6 +1484,24 @@ than the Go. The port follows each:
   title (5.2).
 - **Paths and phone numbers** (`/etc/hosts`, `+1`) get an unknown-name note
   (5.13).
+- **`#` in a title.** `#` and digits alone is text (5.3), but a colour
+  (`#fff`), a hashtag, or an issue number with punctuation stuck to it
+  (`#123,`, `#42.`) is a label word: it stays in the title with a note
+  when no label has its name, and is read when one does (12.22, 12.26).
+- **`#` in a shell.** Unquoted at a word's start, `#` begins a comment in
+  bash and in many zsh setups, which drop it and the words after it before
+  gray runs, so gray cannot say so (7.6); the CLI teaches `+`.
+- **A label named with digits alone** is typed `+123` or `#"123"`, never
+  `#123`.
+- **A backslash in a shell.** Unquoted, the shell takes a backslash for
+  itself before gray runs: `\#fff` reaches gray as `#fff`, a label word,
+  and `\p1` as `p1` (7.6). The escape needs quotes or a doubled backslash
+  there; `--literal` takes a whole title as typed.
+- **An escape covers one word.** `\due tomorrow` keeps both words, but
+  only because `tomorrow` alone reads nothing; `\due +3d` reads `+3d`
+  (13.11). A marker's later word, such as the time in `due tom 2pm`, is
+  not escaped by a backslash before it: `due tom \2pm` reads `due tom` and
+  keeps `\2pm`, backslash and all, since `2pm` alone begins no marker.
 - **The shell** removes quotes before gray sees them (7.1, 7.6).
 - **Name matching** differs from `--project`'s for names holding control,
   bidirectional or invisible characters (5.8).

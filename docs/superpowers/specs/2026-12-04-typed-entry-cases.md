@@ -33,6 +33,13 @@ disagree, one of them is wrong.
 - `due tom` = `due tomorrow`; `due tod` = `due today` (D).
 - A label cannot be named like a date shortcut (migration 0012), so `+3d`
   is always a date.
+- `#label` is a label as `+label` is, in both clients; `#` followed only by
+  digits is text (`Fix issue #123`). The CLI keeps `+` as the form to
+  type, since a shell drops an unquoted `#` and what follows it (section
+  12).
+- A backslash before a word that would be read as a marker keeps that word
+  as plain text, and leaves the title: `copy color \#fff` is the title
+  `copy color #fff`. Every other backslash stays as typed (section 13).
 
 ### The rules the rows cite by letter
 
@@ -276,3 +283,91 @@ that says it, and why.
 | 11.16 | Fix /Work p1 p1 | | — | refused: two priorities; the project in effect is still Work (5.8, 5.15) |
 | 11.17 | Fix sink +plumbing /Home | kept: /Home | same | nothing; note: Personal has no label "plumbing" (a project put back leaves the default in effect; 5.8, 5.14) |
 | 11.18 | Plant /garden | kept: /garden | same | nothing; no note, and no unused kept text (a name word is compared with the kept texts before it is looked up, so one put back gets no note, whether or not its name is found; 5.14) |
+
+## 12. `#` for a label
+
+`#` is a second sigil for a label, equal to `+` in everything a label word
+does (design 5.3, 5.8): every quote form, matching, the project in effect,
+notes, duplicates and kept texts. It differs only where `#` is common in
+ordinary titles: `#` begins a label word only when the rest of the word
+holds a character other than an ASCII digit or `#`, so an issue number,
+`#`, `##` and `###` are text, with no note. `#` inside a word is a
+character, as `+` is (7.8). A label whose name is all digits takes `+`, or
+quotes.
+
+| # | Typed | Kept or given | Title | Parsed |
+|---|---|---|---|---|
+| 12.1 | Buy milk #errand | | Buy milk | label errand (4.4) |
+| 12.2 | Fix sink /Home #plumbing +urgent | | Fix sink | Home; labels plumbing, urgent (either sigil, side by side; 4.3) |
+| 12.3 | Buy milk #plumbing | | same | nothing; note: no label "plumbing" in Personal (4.6) |
+| 12.4 | Book #"to read" | | Book | label to read (4.8) |
+| 12.5 | Book #“to read” | | Book | label to read (every quote form `+` takes; 8.20) |
+| 12.6 | Buy milk +errand #errand #ERRAND | | Buy milk | label errand, once (a label typed either way is one label; 4.11) |
+| 12.7 | Triage /Work #urgent | | Triage #urgent | project Work; note: two labels of Work are named "urgent" (8.25) |
+| 12.8 | #health p3 | | — | refused: a task needs a title (8.34) |
+| 12.9 | #plumbing Fix sink /Home | | Fix sink | Home; plumbing (the order typed does not matter; design 5.8) |
+| 12.10 | Buy milk #errand | given: project Home | same | project Home; note: no label "errand" in Home (9.12) |
+| 12.11 | Buy milk +errand #errand | kept: +errand, #errand | same | nothing (a label's chip puts back every occurrence, each as typed; 10.4) |
+| 12.12 | Buy milk #errand | kept: +errand | Buy milk | label errand; unused kept: +errand (a kept text is the words as typed, and `+errand` is not `#errand`; design 5.14) |
+| 12.13 | Fix sink /Home #plumbing | the projects not looked up | same | nothing; notes: "/Home" not looked up (projects); "#plumbing" not looked up (labels) (11.14) |
+| 12.14 | Fix issue #123 | | same | nothing, and no note: `#` and only digits is text |
+| 12.15 | Reply to PR #42 | | same | nothing |
+| 12.16 | Read chapter #3 | | same | nothing |
+| 12.17 | Sort #123 and +123 | | same | nothing; note: no label "123" in Personal, for `+123` only (a name of digits takes `+`; m.1) |
+| 12.18 | Fix #"123" | | same | nothing; note: no label "123" in Personal (a quoted name is a name, digits and all) |
+| 12.19 | Heading # and ## and ### | | same | nothing (`#` alone, or `#` with only digits and `#` after it, is text) |
+| 12.20 | Learn C# in F# minor | | same | nothing (`#` inside a word is a character; 7.8) |
+| 12.21 | Fix a#b and x#errand | | same | nothing |
+| 12.22 | Paint it #fff | | same | nothing; note: no label "fff" in Personal (a colour is a name word unless it is all digits) |
+| 12.23 | Paint it #123456 | | same | nothing |
+| 12.24 | Plan #3d | | same | nothing; note: no label "3d" in Personal (`#3d` is a label word, never a date, and no label can be named `3d`; design 5.3) |
+| 12.25 | Buy milk #errand. | | same | nothing; note: no label "errand." in Personal (punctuation stuck to a word makes it another word; 8.32) |
+| 12.26 | Fix issues #123, #124 | | same | nothing; note: no label "123," in Personal, for `#123,` only (the comma makes it another word, not digits alone; design 12) |
+| 12.27 | Buy milk (#errand) | | same | nothing (a word that begins with a bracket begins with no sigil) |
+| 12.28 | Buy "#errand" milk | | same | nothing (quoted; 7.4) |
+| 12.29 | x ##errand | | same | nothing; note: no label "#errand" in Personal (a name may begin with a sigil, as in `++3d`; design 5.3) |
+
+## 13. A backslash keeps a word as typed
+
+A backslash, `\` (U+005C) and no other character, that is a word's first
+character escapes the word when the word without it would begin a marker
+(design 5.3): the word is then plain text, never read, and the title has
+it without the backslash. The test is by shape alone, so an escaped name
+is looked up nowhere and noted nowhere. Every other backslash stays
+exactly as typed: a backslash disappears only when it changed what was
+read. "Escapes" lists where the backslashes removed were, in code points.
+
+| # | Typed | Kept or given | Title | Parsed |
+|---|---|---|---|---|
+| 13.1 | copy color \#fff | | copy color #fff | nothing; escapes: 11 |
+| 13.2 | finish \p1 draft | | finish p1 draft | nothing; escapes: 7 |
+| 13.3 | call \/Home office | | call /Home office | nothing, and no projects looked up; escapes: 5 |
+| 13.4 | Buy \+errand | | Buy +errand | nothing; escapes: 4 |
+| 13.5 | \due tomorrow | | due tomorrow | nothing: the escape covers `due`, so no phrase begins, and `tomorrow` is a word on its own, as without `due`; escapes: 0 |
+| 13.6 | Water plants \every week | | Water plants every week | nothing; escapes: 13 |
+| 13.7 | Read \+3d notes | | Read +3d notes | nothing; escapes: 5 |
+| 13.8 | Email \/"Side project" | | Email /"Side project" | nothing: the escaped word is the whole quoted name; escapes: 6 |
+| 13.9 | Book \#"to read" | | Book #"to read" | nothing; escapes: 5 |
+| 13.10 | \p1 | | p1 | nothing, and not refused: the escaped word is a title; escapes: 0 |
+| 13.11 | \due +3d | | due | due 2026-12-07: the escape covers `due` alone, and `+3d` stands on its own; escapes: 0 |
+| 13.12 | \#fff #errand p1 | | #fff | label errand; priority 1; escapes: 0 |
+| 13.13 | p1 \p1 | | p1 | priority 1 (an escaped word is no second priority); escapes: 3 |
+| 13.14 | Party \due feb 30 | | Party due feb 30 | nothing, and no note: an escaped phrase is not read; escapes: 6 |
+| 13.15 | Call \/Hoem | | Call /Hoem | nothing, and no note; escapes: 5 |
+| 13.16 | Copy C:\temp to \\server\share | | same | nothing: a backslash inside a word, or before a word that begins no marker, stays |
+| 13.17 | Draw \o/ and a\b | | same | nothing |
+| 13.18 | Print \n and \hello | | same | nothing |
+| 13.19 | Fix \ and trailing \ | | same | nothing: a backslash alone is a word of its own |
+| 13.20 | Fix issue \#123 | | same | nothing: `#123` is text already, so the backslash escapes nothing and stays |
+| 13.21 | Pay \due | | same | nothing: `due` with no date after it begins no marker |
+| 13.22 | Call mom \every now and then | | same | nothing |
+| 13.23 | Fix \p5 | | same | nothing |
+| 13.24 | x \\#fff | | same | nothing: what follows the first backslash begins with a second, which begins no marker, so both stay, by the rule above and no other |
+| 13.25 | x \/ \+ \# \/"" | | same | nothing: a sigil alone, or with no name, begins no marker |
+| 13.26 | due \tomorrow | | same | nothing: `\tomorrow` is no date, so `due` is text; and `tomorrow` begins no marker, so its backslash stays |
+| 13.27 | x (\p1) "\p1" '\p1 | | same | nothing: a backslash after a bracket or a quote is not a word's first character, and quoted text is never read |
+| 13.28 | x ＼p1 ¥p1 ₩p1 ∖p1 | | same | nothing: only U+005C escapes, not the full-width backslash, the yen or won sign some fonts draw for it, or the set minus |
+| 13.29 | \p1 p1 | kept: p1 | p1 p1 | nothing; no unused kept text: the kept text puts back the marker, and the escaped word, no marker, uses none; escapes: 0 |
+| 13.30 | \due tomorrow | kept: due tomorrow | due tomorrow | nothing; unused kept: due tomorrow; escapes: 0 |
+| 13.31 | 🥛 \#fff שלום p2 | | 🥛 #fff שלום | priority 2; escapes: 2 (in code points, the glass of milk being one) |
+| 13.32 | x \/Home \+errand | the projects not looked up | x /Home +errand | nothing, and no note: an escaped name is looked up nowhere; escapes: 2, 9 |

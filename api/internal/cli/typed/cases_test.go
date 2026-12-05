@@ -20,6 +20,7 @@ type want struct {
 	refusal  string   // refusalString's: "", "duplicate:priority:p1|p2", "conflict:project:/Home", "needs-date", "no-title"
 	usesNow  bool
 	unused   []string
+	escapes  []int // the code point offsets of the backslashes escapes removed
 }
 
 type caseRow struct {
@@ -446,6 +447,101 @@ var caseRows = []caseRow{
 	{id: "m.2", text: "Fix /H", want: want{title: "Fix /H", notes: []string{"unknown-project:/H;name=H"}}},
 	{id: "m.3", text: "Dentist due tom 12am", given: givenRow{at: "none"}, want: want{
 		refusal: "conflict:due_time:due tom 12am", parts: []string{"due:due tom 12am=2026-12-05@00:00"}}},
+
+	// 12. # for a label: + in everything a label word does, but # and only
+	// digits (or #) is text, with no note.
+	{id: "12.1", text: "Buy milk #errand", want: want{title: "Buy milk", labels: []string{"errand"},
+		parts: []string{"label:#errand=errand"}}},
+	{id: "12.2", text: "Fix sink /Home #plumbing +urgent", want: want{title: "Fix sink", project: "Home",
+		labels: []string{"plumbing", "urgent"},
+		parts:  []string{"project:/Home=Home", "label:#plumbing=plumbing", "label:+urgent=urgent"}}},
+	{id: "12.3", text: "Buy milk #plumbing", want: want{title: "Buy milk #plumbing",
+		notes: []string{"unknown-label:#plumbing;name=plumbing;project=Personal"}}},
+	{id: "12.4", text: `Book #"to read"`, want: want{title: "Book", labels: []string{"to read"},
+		parts: []string{`label:#"to read"=to read`}}},
+	{id: "12.5", text: "Book #\U0000201Cto read\U0000201D", want: want{title: "Book", labels: []string{"to read"},
+		parts: []string{"label:#\U0000201Cto read\U0000201D=to read"}}},
+	{id: "12.6", text: "Buy milk +errand #errand #ERRAND", want: want{title: "Buy milk", labels: []string{"errand"},
+		parts: []string{"label:+errand=errand", "label:#errand=errand", "label:#ERRAND=errand"}}},
+	{id: "12.7", text: "Triage /Work #urgent", want: want{title: "Triage #urgent", project: "Work",
+		parts: []string{"project:/Work=Work"}, notes: []string{"ambiguous-label:#urgent;name=urgent;project=Work;count=2"}}},
+	{id: "12.8", text: "#health p3", want: want{refusal: "no-title",
+		parts: []string{"label:#health=health", "priority:p3=3"}}},
+	{id: "12.9", text: "#plumbing Fix sink /Home", want: want{title: "Fix sink", project: "Home",
+		labels: []string{"plumbing"}, parts: []string{"label:#plumbing=plumbing", "project:/Home=Home"}}},
+	{id: "12.10", text: "Buy milk #errand", given: givenRow{project: "Home"}, want: want{
+		title: "Buy milk #errand", project: "Home", notes: []string{"unknown-label:#errand;name=errand;project=Home"}}},
+	{id: "12.11", text: "Buy milk +errand #errand", kept: []string{"+errand", "#errand"}, want: want{
+		title: "Buy milk +errand #errand"}},
+	{id: "12.12", text: "Buy milk #errand", kept: []string{"+errand"}, want: want{title: "Buy milk",
+		labels: []string{"errand"}, parts: []string{"label:#errand=errand"}, unused: []string{"+errand"}}},
+	{id: "12.13", text: "Fix sink /Home #plumbing", notLookedUp: "projects", want: want{title: "Fix sink /Home #plumbing",
+		notes: []string{"not-looked-up:/Home;name=Home;why=projects", "not-looked-up:#plumbing;name=plumbing;why=labels"}}},
+	{id: "12.14", text: "Fix issue #123", want: want{title: "Fix issue #123"}},
+	{id: "12.15", text: "Reply to PR #42", want: want{title: "Reply to PR #42"}},
+	{id: "12.16", text: "Read chapter #3", want: want{title: "Read chapter #3"}},
+	{id: "12.17", text: "Sort #123 and +123", want: want{title: "Sort #123 and +123",
+		notes: []string{"unknown-label:+123;name=123;project=Personal"}}},
+	{id: "12.18", text: `Fix #"123"`, want: want{title: `Fix #"123"`,
+		notes: []string{`unknown-label:#"123";name=123;project=Personal`}}},
+	{id: "12.19", text: "Heading # and ## and ###", want: want{title: "Heading # and ## and ###"}},
+	{id: "12.20", text: "Learn C# in F# minor", want: want{title: "Learn C# in F# minor"}},
+	{id: "12.21", text: "Fix a#b and x#errand", want: want{title: "Fix a#b and x#errand"}},
+	{id: "12.22", text: "Paint it #fff", want: want{title: "Paint it #fff",
+		notes: []string{"unknown-label:#fff;name=fff;project=Personal"}}},
+	{id: "12.23", text: "Paint it #123456", want: want{title: "Paint it #123456"}},
+	{id: "12.24", text: "Plan #3d", want: want{title: "Plan #3d",
+		notes: []string{"unknown-label:#3d;name=3d;project=Personal"}}},
+	{id: "12.25", text: "Buy milk #errand.", want: want{title: "Buy milk #errand.",
+		notes: []string{"unknown-label:#errand.;name=errand.;project=Personal"}}},
+	{id: "12.26", text: "Fix issues #123, #124", want: want{title: "Fix issues #123, #124",
+		notes: []string{"unknown-label:#123,;name=123,;project=Personal"}}},
+	{id: "12.27", text: "Buy milk (#errand)", want: want{title: "Buy milk (#errand)"}},
+	{id: "12.28", text: `Buy "#errand" milk`, want: want{title: `Buy "#errand" milk`}},
+	{id: "12.29", text: "x ##errand", want: want{title: "x ##errand",
+		notes: []string{"unknown-label:##errand;name=#errand;project=Personal"}}},
+	// 13. A backslash keeps a word as typed: before a word that would begin
+	// a marker, by shape, it makes the word plain text and leaves the title;
+	// every other backslash stays.
+	{id: "13.1", text: `copy color \#fff`, want: want{title: "copy color #fff", escapes: []int{11}}},
+	{id: "13.2", text: `finish \p1 draft`, want: want{title: "finish p1 draft", escapes: []int{7}}},
+	{id: "13.3", text: `call \/Home office`, want: want{title: "call /Home office", escapes: []int{5}}},
+	{id: "13.4", text: `Buy \+errand`, want: want{title: "Buy +errand", escapes: []int{4}}},
+	{id: "13.5", text: `\due tomorrow`, want: want{title: "due tomorrow", escapes: []int{0}}},
+	{id: "13.6", text: `Water plants \every week`, want: want{title: "Water plants every week", escapes: []int{13}}},
+	{id: "13.7", text: `Read \+3d notes`, want: want{title: "Read +3d notes", escapes: []int{5}}},
+	{id: "13.8", text: `Email \/"Side project"`, want: want{title: `Email /"Side project"`, escapes: []int{6}}},
+	{id: "13.9", text: `Book \#"to read"`, want: want{title: `Book #"to read"`, escapes: []int{5}}},
+	{id: "13.10", text: `\p1`, want: want{title: "p1", escapes: []int{0}}},
+	{id: "13.11", text: `\due +3d`, want: want{title: "due", due: "2026-12-07", parts: []string{"date:+3d=2026-12-07"},
+		escapes: []int{0}}},
+	{id: "13.12", text: `\#fff #errand p1`, want: want{title: "#fff", labels: []string{"errand"}, priority: 1,
+		parts: []string{"label:#errand=errand", "priority:p1=1"}, escapes: []int{0}}},
+	{id: "13.13", text: `p1 \p1`, want: want{title: "p1", priority: 1, parts: []string{"priority:p1=1"}, escapes: []int{3}}},
+	{id: "13.14", text: `Party \due feb 30`, want: want{title: "Party due feb 30", escapes: []int{6}}},
+	{id: "13.15", text: `Call \/Hoem`, want: want{title: "Call /Hoem", escapes: []int{5}}},
+	{id: "13.16", text: `Copy C:\temp to \\server\share`, want: want{title: `Copy C:\temp to \\server\share`}},
+	{id: "13.17", text: `Draw \o/ and a\b`, want: want{title: `Draw \o/ and a\b`}},
+	{id: "13.18", text: `Print \n and \hello`, want: want{title: `Print \n and \hello`}},
+	{id: "13.19", text: `Fix \ and trailing \`, want: want{title: `Fix \ and trailing \`}},
+	{id: "13.20", text: `Fix issue \#123`, want: want{title: `Fix issue \#123`}},
+	{id: "13.21", text: `Pay \due`, want: want{title: `Pay \due`}},
+	{id: "13.22", text: `Call mom \every now and then`, want: want{title: `Call mom \every now and then`}},
+	{id: "13.23", text: `Fix \p5`, want: want{title: `Fix \p5`}},
+	{id: "13.24", text: `x \\#fff`, want: want{title: `x \\#fff`}},
+	{id: "13.25", text: `x \/ \+ \# \/""`, want: want{title: `x \/ \+ \# \/""`}},
+	{id: "13.26", text: `due \tomorrow`, want: want{title: `due \tomorrow`}},
+	{id: "13.27", text: `x (\p1) "\p1" '\p1`, want: want{title: `x (\p1) "\p1" '\p1`}},
+	{id: "13.28", text: "x \U0000FF3Cp1 \U000000A5p1 \U000020A9p1 \U00002216p1",
+		want: want{title: "x \U0000FF3Cp1 \U000000A5p1 \U000020A9p1 \U00002216p1"}},
+	{id: "13.29", text: `\p1 p1`, kept: []string{"p1"}, want: want{title: "p1 p1", escapes: []int{0}}},
+	{id: "13.30", text: `\due tomorrow`, kept: []string{"due tomorrow"}, want: want{title: "due tomorrow",
+		unused: []string{"due tomorrow"}, escapes: []int{0}}},
+	{id: "13.31", text: "\U0001F95B \\#fff \U000005E9\U000005DC\U000005D5\U000005DD p2", want: want{
+		title: "\U0001F95B #fff \U000005E9\U000005DC\U000005D5\U000005DD", priority: 2, parts: []string{"priority:p2=2"},
+		escapes: []int{2}}},
+	{id: "13.32", text: `x \/Home \+errand`, notLookedUp: "projects", want: want{title: "x /Home +errand",
+		escapes: []int{2, 9}}},
 }
 
 // parseRow parses a row in the world.
@@ -490,6 +586,9 @@ func got(text string, r Result) want {
 	if len(r.UnusedKept) > 0 {
 		w.unused = r.UnusedKept
 	}
+	if len(r.Escapes) > 0 {
+		w.escapes = r.Escapes
+	}
 	return w
 }
 
@@ -516,11 +615,12 @@ func TestCases(t *testing.T) {
 // TestResultsAreNeverNil: every list of a result is empty, never nil, so
 // that a result is encoded as the fixture writes it ([] and not null).
 func TestResultsAreNeverNil(t *testing.T) {
-	for _, text := range []string{"", "Buy milk", "p1", "p1 p2"} {
+	for _, text := range []string{"", "Buy milk", "p1", "p1 p2", `\p1`} {
 		r := Parse(text, nil, Input{Default: uuid.New()}, func(uuid.UUID) []Name { return nil })
 		require.NotNil(t, r.Labels, "%q", text)
 		require.NotNil(t, r.Parts, "%q", text)
 		require.NotNil(t, r.Notes, "%q", text)
 		require.NotNil(t, r.UnusedKept, "%q", text)
+		require.NotNil(t, r.Escapes, "%q", text)
 	}
 }

@@ -167,6 +167,7 @@ type (
 		Refusal      []any    `json:"refusal"`
 		UsesNow      bool     `json:"uses_now"`
 		UnusedKept   []string `json:"unused_kept"`
+		Escapes      []int    `json:"escapes"`
 	}
 )
 
@@ -231,7 +232,8 @@ func wantOf(r Result) fixtureWant {
 	}
 	w := fixtureWant{Title: r.Title, DueDate: str(r.DueDate, r.DueDate != nil), DueTime: str(r.DueTime, r.DueTime != nil),
 		Priority: r.Priority, RRule: r.RRule, Project: r.Project.String(), ProjectNamed: r.ProjectNamed,
-		Labels: []string{}, Parts: [][]any{}, Notes: [][]any{}, UsesNow: r.UsesNow, UnusedKept: r.UnusedKept}
+		Labels: []string{}, Parts: [][]any{}, Notes: [][]any{}, UsesNow: r.UsesNow, UnusedKept: r.UnusedKept,
+		Escapes: r.Escapes}
 	for _, l := range r.Labels {
 		w.Labels = append(w.Labels, l.String())
 	}
@@ -297,7 +299,8 @@ func webTypedCasesJSON(t *testing.T) []byte {
 		"(design 5.1); a UTF-16 offset is the code point offset plus the number of code points above U+FFFF before "+
 		"it. A part is [kind, start, end, text, value...]: due and date [date or null, time or null], repeat [rule], "+
 		"priority [n], project and label [id]. A note is [kind, start, end, text, name, project or \"\", count, why]. "+
-		"A refusal is null or [kind, of or field or \"\", texts].") + ",\n")
+		"A refusal is null or [kind, of or field or \"\", texts]. Escapes are the offsets of the backslashes escapes "+
+		"removed from the title (design 5.3).") + ",\n")
 	b.WriteString(`  "first_date": ` + jsonText(t, dates.FirstDate.String()) + ",\n")
 	b.WriteString(`  "last_date": ` + jsonText(t, dates.LastDate.String()) + ",\n")
 	b.WriteString(`  "max_interval": ` + strconv.Itoa(dates.MaxInterval) + ",\n")
@@ -516,7 +519,41 @@ func wordsGroup() group {
 		}
 		g.add(genRow{text: "Book +" + open + "to read" + open}, genRow{text: "Read " + open + "due tomorrow"},
 			genRow{text: "x" + open + "a b" + open + " p1"}, genRow{text: "#" + open + "a b" + open + " p1"},
-			genRow{text: "x /" + open + open}, genRow{text: "x +" + open + " " + open})
+			genRow{text: "x /" + open + open}, genRow{text: "x +" + open + " " + open},
+			genRow{text: "Book #" + open + "to read" + open}, genRow{text: "x #" + open + open},
+			genRow{text: "x #" + open + " " + open}, genRow{text: "x #" + open + "123" + open},
+			genRow{text: "x@" + open + "a b" + open + " p1"})
+	}
+	// # for a label, and # that is text (design 5.3): alone, with digits and
+	// # only, inside a word, after another sigil or before one, and words
+	// that a number's reading would take for digits (design 9.1).
+	for _, text := range []string{"x #", "x ##", "x ###", "x #1", "x #0", "x #123456", "x #0042", "x #1#2", "x ##12",
+		"x #12a", "x #a12", "x #errand#", "x #+3d", "x #+errand", "x +#errand", "x +#12", "x #/Home", "x /#Home",
+		"x #3d", "x #3D", "x #+3", "x C# F#", "x a#errand", "x #errand,", "x (#errand)", `x #""`, `x #"" p1`, "x #'90s",
+		"x #1e3", "x #0x1f", "x #-1", "x #+1", "x #1.5", "x #Infinity", "x #NaN", "x # 12", "x #\U0000FF11\U0000FF12",
+		"x #\U00000661\U00000662", "x #\U0001D7D9", "x #\U0000200B12", "x #12\U0000200B", "x \U0000FF03errand",
+		"x \U0000266Ferrand", "x #\U0001F95B", "Fix issue #123 due fri p1", "#123", "#errand", "# p1", "x due #3d",
+		"x due fri #errand", "x every #3 days", "x #errand +errand #ERRAND +Errand"} {
+		g.add(genRow{text: text})
+	}
+	// A backslash (design 5.3): before each kind of marker's first word, a
+	// quoted name, a word of a marker that is not its first, and words that
+	// begin none; two, alone, last, inside a word, after a bracket or a
+	// quote, inside quotes; and the characters a font may draw as one.
+	for _, text := range []string{`x \due fri`, `x \due 9am`, `x \due at 2pm`, `x \due tom 2pm p1`, `x \DUE fri`, `x \every day`,
+		`x \every 2 weeks`, `x \every mon, wed`, `x \every 0 days`, `x \p1`, `x \P4`, `x \+3d`, `x \+3d 9am`, `x \+12345d`,
+		`x \/Home`, `x \/home +plumbing`, `x \/Home \+plumbing`, `x \/Hoem`, `x \/garden`, `x \+errand`, `x \+plumbing`,
+		`x \#errand`, `x \#fff`, `x \/"Side project"`, `x \/'Side project'`, "x \\/\U0000201CSide project\U0000201D",
+		`x \+"to read"`, `x \#"to read"`, `x \/"Side project`, `x \/""`, `x \+""`, `x \/`, `x \+`, `x \#`, `x \#123`, `x \##`,
+		`x \due`, `x \due fri.`, `x \every now`, `x \p5`, `x \p0`, `x \+3`, `x \tom`, `x \fri`, `x \2pm`, `x due \fri`,
+		`x due \+3d`, `x due fri \2pm`, `x due tom at \2pm`, `x every \day`, `x every mon, \wed`, `x +3w \9am`, `x \\p1`,
+		`x \\\p1`, `x \\#fff`, `\`, `x \`, `\ x`, `x \ p1`, `x a\p1`, `x C:\temp`, `x \\server\share`, `x \o/`, `x \n`,
+		`x (\p1)`, `x "\p1"`, `x '\p1`, `x "a \p1 b"`, `x \"p1"`, `x \"due fri" p1`, `x \'p1'`,
+		"x \U0000FF3Cp1", "x \U000000A5p1", "x \U000020A9p1", "x \U00002216p1", "x \U0000FE68p1", "x \U000029F5p1",
+		"x \\\U0000200Bp1", "x \U0000200B\\p1", "\U0001F95B \\p1 \U0001F95B", "\U000005E9 \\#fff \U000005DD",
+		"x \\p1\U0000202E", `\p1 \p2 \p3`, `\p1 p1`, `p1 \p1 p2`, `\#fff #errand p1 \/Home /Home`, `\due tomorrow p1`,
+		`\due +3d`, `\every week due fri`, `\p1 due tomorrow`} {
+		g.add(genRow{text: text})
 	}
 	for _, text := range []string{"", `He said "a "b" c" d p1`, `"a" "b" p1`, `"Side project", p1`, `"a"b c" p1`,
 		`/ "a" p1`, "+ p1", "/ p1", "//x", "++3d", "+/x", "/+x", "x '90s due fri Smiths'", "Fix Anna's bike due fri",
@@ -546,7 +583,9 @@ func namesGroup() group {
 		"x /\"side\U000000A0project\"", "x /\"Side\U00003000Project\"", "x /side", "x /GARDEN", "x /garden",
 		"x /Garden", "x +ERRAND", `x +"TO  READ"`, "x +\"to\U00002003read\"", "x /Work +URGENT", "x /Work +Urgent",
 		"x /work +uRGENT", "x /PERSONAL +Errand", "x +Errand /Personal", "x /Home,", "x /Home.", "x /Hom", "x /Homes",
-		"x /Home +PLUMBING +plumbing +Plumbing", "x /\"Home\"", "x /'home'"} {
+		"x /Home +PLUMBING +plumbing +Plumbing", "x /\"Home\"", "x /'home'", "x #ERRAND", `x #"TO  READ"`,
+		"x #\"to\U00002003read\"", "x /Work #URGENT", "x /work #Urgent", "x #Errand /Personal",
+		"x /Home #PLUMBING +plumbing #Plumbing", "x #to read", "x #\U0000017Fun"} {
 		g.add(genRow{text: text})
 	}
 	// Each orbit once: at its least member when that is outside ASCII, else
@@ -604,6 +643,8 @@ func givenGroup() group {
 		{"x /Home", givenRow{project: "Home"}}, {"x /Home", givenRow{project: "Work"}}, {"x", givenRow{project: "Work"}},
 		{"x +urgent", givenRow{project: "Work"}}, {"x +plumbing", givenRow{project: "Home"}},
 		{"x /Hoem +plumbing", givenRow{project: "Home"}}, {"x /home +plumbing", givenRow{project: "Home"}},
+		{"x #urgent", givenRow{project: "Work"}}, {"x #plumbing", givenRow{project: "Home"}},
+		{"x /home #plumbing", givenRow{project: "Home"}}, {"x #123", givenRow{project: "Home"}},
 		{"x every week", givenRow{rrule: "FREQ=WEEKLY"}}, {"x every week", givenRow{rrule: "FREQ=DAILY"}},
 		{"x every week", givenRow{rrule: "none"}}, {"x", givenRow{rrule: "FREQ=WEEKLY"}}, {"x", givenRow{rrule: "none"}},
 		{"x every week due fri", givenRow{rrule: "FREQ=WEEKLY", due: "2026-12-11", at: "09:00", priority: 2}},
@@ -664,13 +705,33 @@ func keptGroup() group {
 		{"due tomorrow", []string{"due tomorrow"}},
 		{"p1 Fix p1", []string{"p1"}},
 		{"Read \"due tomorrow\" essay due tomorrow", []string{"due tomorrow"}},
+		// A label typed with #: kept as typed, + and # being other texts.
+		{"Buy milk +errand #errand", []string{"+errand", "#errand"}},
+		{"Buy milk +errand #errand", []string{"#errand"}},
+		{"Buy milk +errand #errand", []string{"+errand", "+errand"}},
+		{"Buy milk #errand", []string{"+errand"}},
+		{"Fix sink /Home #plumbing", []string{"/Home"}},
+		{"x /Hoem #plumbing", []string{"#plumbing"}},
+		{"Fix issue #123", []string{"#123"}},
+		// An escape is no marker: it neither puts back nor is put back.
+		{`\p1 p1`, []string{"p1"}},
+		{`p1 \p1`, []string{"p1"}},
+		{`\p1`, []string{"p1"}},
+		{`\p1`, []string{`\p1`}},
+		{`\due tomorrow due fri`, []string{"due tomorrow"}},
+		{`x \/Home /Home`, []string{"/Home"}},
 	} {
 		g.add(genRow{text: r.text, kept: r.kept})
 	}
 	g.add(genRow{text: "Fix sink /Home +plumbing", kept: []string{"/Home"}, notLookedUp: ListProjects},
 		genRow{text: "Fix sink /Home +plumbing", notLookedUp: ListProjects},
 		genRow{text: "Fix sink /Home +plumbing", notLookedUp: ListLabels},
-		genRow{text: "Fix sink /Home +plumbing", kept: []string{"+plumbing"}, notLookedUp: ListLabels})
+		genRow{text: "Fix sink /Home +plumbing", kept: []string{"+plumbing"}, notLookedUp: ListLabels},
+		genRow{text: "Buy milk #errand #123", notLookedUp: ListLabels},
+		genRow{text: "Buy milk #errand", kept: []string{"#errand"}, notLookedUp: ListLabels},
+		genRow{text: "Fix issue #123 /Home", notLookedUp: ListProjects},
+		genRow{text: `x \/Home \+errand`, notLookedUp: ListProjects},
+		genRow{text: `x \#errand #errand`, notLookedUp: ListLabels})
 	return g
 }
 

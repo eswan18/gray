@@ -112,6 +112,19 @@ func TestNeeds(t *testing.T) {
 		{`x "due fri"`, Given{}, Needs{}},
 		{`x /"" +`, Given{}, Needs{}},
 		{"x p1", Given{}, Needs{}},
+		// # is a label's sigil as + is, and # and only digits is text: an
+		// issue number asks for nothing.
+		{"x #errand", Given{}, Needs{Labels: true, Default: true}},
+		{`x #"to read"`, Given{}, Needs{Labels: true, Default: true}},
+		{"x #fff", Given{}, Needs{Labels: true, Default: true}},
+		{"x #errand", Given{Project: &home}, Needs{Labels: true}},
+		{"Fix issue #123", Given{}, Needs{}},
+		{"x # ## ### #1#2 C# a#b", Given{}, Needs{}},
+		{`x #""`, Given{}, Needs{}},
+		// An escape is never read: it asks for nothing.
+		{`x \/Home \+errand \#fff`, Given{}, Needs{}},
+		{`x \due fri \due 9am \every day \+3d`, Given{}, Needs{}},
+		{`x \/Home /Work`, Given{}, Needs{Projects: true}},
 	} {
 		require.Equal(t, tt.want, Scan(tt.text, nil).Needs(tt.given), "%q", tt.text)
 	}

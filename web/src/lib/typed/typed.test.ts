@@ -46,6 +46,7 @@ type Want = {
   refusal: unknown[] | null;
   uses_now: boolean;
   unused_kept: string[];
+  escapes: number[];
 };
 type Row = {
   id?: string;
@@ -142,6 +143,7 @@ function toWant(r: Result): Want {
             : [r.refusal.kind, "", []],
     uses_now: r.uses_now,
     unused_kept: r.unused_kept,
+    escapes: r.escapes,
   };
 }
 
@@ -239,6 +241,14 @@ describe("JavaScript's pitfalls (design 9.1)", () => {
     "x due 4/15/2.0e3",
     "x due 1e1:00",
     "x due 0x9:00",
+    // Characters a font may draw as a backslash, or a regular expression
+    // misread as one: none escapes.
+    "x \uff3cp1",
+    "x \u00a5p1",
+    "x \u20a9p1",
+    "x \u2216p1",
+    "x \ufe68p1",
+    "x \u29f5p1",
   ])("reads nothing in %j", (text) => {
     expect(read(text)).toEqual({ title: text, parts: [], notes: [] });
   });
@@ -253,6 +263,38 @@ describe("JavaScript's pitfalls (design 9.1)", () => {
       parts: [],
       notes: ["unknown-label:+3e1d"],
     });
+  });
+  // # and ASCII digits alone is text; what Number, parseInt or a Unicode
+  // \p{Nd} would take for digits is a label word, as the Go reads it.
+  it.each([
+    "#1e3",
+    "#0x1f",
+    "#-1",
+    "#+1",
+    "#1.5",
+    "#Infinity",
+    "#\u0661\u0662",
+    "#１２",
+    "#𝟙",
+    "#1_000",
+    "#12\u200b",
+  ])("reads %j as a label word, not as digits", (word) => {
+    expect(read(`x ${word}`)).toEqual({
+      title: `x ${word}`,
+      parts: [],
+      notes: [`unknown-label:${word}`],
+    });
+  });
+  it.each(["#1", "#0042", "#123456", "#", "##", "#1#2"])(
+    "reads %j as text, with no note",
+    (word) => {
+      expect(read(`x ${word}`)).toEqual({ title: `x ${word}`, parts: [], notes: [] });
+    },
+  );
+  it("escapes with U+005C alone, before a word that would begin a marker", () => {
+    expect(read("x \\p1")).toEqual({ title: "x p1", parts: [], notes: [] });
+    expect(read("x \\\\p1")).toEqual({ title: "x \\\\p1", parts: [], notes: [] });
+    expect(read("x \\p5")).toEqual({ title: "x \\p5", parts: [], notes: [] });
   });
   it("still reads the ASCII words", () => {
     expect(read("Gym every WEEK").parts).toEqual(["repeat:every WEEK"]);
@@ -306,6 +348,13 @@ describe("needs", () => {
       labels: true,
       default: false,
     });
+  });
+  it("asks for the labels for #name as for +name, and for nothing for # and digits", () => {
+    expect(needsOf("x #errand")).toMatchObject({ projects: false, labels: true, default: true });
+    expect(needsOf('x #"to read"')).toMatchObject({ labels: true });
+    const none = { today: false, now: false, projects: false, labels: false, default: false };
+    expect(needsOf("Fix issue #123")).toEqual(none);
+    expect(needsOf("x # ## #1#2 C# a#b")).toEqual(none);
   });
   it("asks for today and now as the Go does", () => {
     expect(needsOf("x due fri")).toMatchObject({ today: true, now: false });
@@ -367,6 +416,21 @@ const VOCABULARY = [
   ...["Smiths'", '"a b"', "«", "»", "Buy", "milk", "Call", "mom", "Fix", "sink", "the"],
   ...["a", "é", "ｄｕｅ", "ԁue", "Café", "ſun", "p​1"],
   ...["\u{1f95b}", "x\u{1d54f}y"],
+  ...["#errand", "#ERRAND", "#plumbing", "#urgent", '#"to read"', "#“to read”", '#""', "#"],
+  ...["##", "#123", "#42", "#1#2", '#"123"', "#3d", "#fff", "#errand.", "#123,", "##errand"],
+  ...["#+3d", "+#x", "C#", "a#b", "+123", "#1e3", "＃errand"],
+  ...["\\#fff", "\\p1", "\\P2", "\\/Home", "\\+errand", "\\#errand", "\\due", "\\every", "\\+3d"],
+  ...[
+    '\\/"Side project"',
+    "\\#123",
+    "\\\\p1",
+    "\\",
+    "C:\\temp",
+    "\\o/",
+    "\\p5",
+    "\uff3cp1",
+    "\u00a5p1",
+  ],
 ];
 const SEPARATORS = [" ", " ", " ", " ", "  ", "\t", " ", "　", "\n", ""];
 
@@ -394,18 +458,24 @@ function randomTexts(seed: number, n: number): string[] {
 const isWhiteSpace = (s: string) => WHITE_SPACE.has(s.codePointAt(0) ?? -1);
 
 /**
- * The title worked out from the text and the parts' spans alone (design
- * 5.9), apart from the port's own splitting into words: the text's code
- * points less each part's span and the run of white space just before it,
- * without the white space around what is left.
+ * The title worked out from the text, the parts' spans and the escapes
+ * alone (design 5.9), apart from the port's own splitting into words: the
+ * text's code points less each part's span and the run of white space just
+ * before it, and less each escape's backslash, without the white space
+ * around what is left.
  */
-function titleFromSpans(text: string, parts: readonly { start: number; end: number }[]): string {
+function titleFromSpans(
+  text: string,
+  parts: readonly { start: number; end: number }[],
+  escapes: readonly number[],
+): string {
   const points = Array.from(text);
   const drop = points.map(() => false);
   for (const p of parts) {
     for (let k = p.start; k < p.end && k < drop.length; k++) drop[k] = true;
     for (let k = p.start - 1; k >= 0 && isWhiteSpace(points[k]); k--) drop[k] = true;
   }
+  for (const e of escapes) drop[e] = true;
   const kept = points.filter((_, k) => !drop[k]);
   let a = 0;
   let b = kept.length;
@@ -416,9 +486,10 @@ function titleFromSpans(text: string, parts: readonly { start: number; end: numb
 
 /**
  * The quoted words of text (design 5.2), read here apart from the port: at
- * each word's start, a quote character, or one after / or +, opens a span
- * that the first later member of its family followed by white space or the
- * end closes; a word that is such a span is a quoted word.
+ * each word's start, a quote character, or one after /, + or #, or after a
+ * backslash and one of them, opens a span that the first later member of
+ * its family followed by white space or the end closes; a word that is such
+ * a span is a quoted word.
  */
 function quotedWords(text: string): string[] {
   const family = (s: string | undefined) =>
@@ -431,7 +502,8 @@ function quotedWords(text: string): string[] {
       k++;
       continue;
     }
-    const q = (points[k] === "/" || points[k] === "+") && k + 1 < points.length ? k + 1 : k;
+    const sigil = (at: number) => at + 1 < points.length && "/+#".includes(points[at]);
+    const q = points[k] === "\\" && sigil(k + 1) ? k + 2 : sigil(k) ? k + 1 : k;
     const members = family(points[q]);
     let close = -1;
     for (let c = q + 1; members !== "" && c < points.length; c++) {
@@ -470,6 +542,7 @@ describe("properties, over generated lines", () => {
 
   it("holds for every line: deterministic, spans in order and their own text, the title the text less its parts", () => {
     let read = 0;
+    let escaped = 0;
     for (const [i, text] of texts.entries()) {
       const v = variants[i % variants.length];
       const input = {
@@ -492,12 +565,44 @@ describe("properties, over generated lines", () => {
       for (const n of r.notes) {
         expect(0 <= n.start && n.start < n.end && n.end <= points.length, text).toBe(true);
       }
+      // Read here apart from the port (design 5.3): no part or note begins
+      // inside a word (C#, a#b, C++), nor at a # whose word is # and ASCII
+      // digits alone (#, ##, #123), which is text with no note.
+      for (const s of [...r.parts, ...r.notes]) {
+        const atStart = s.start === 0 || isWhiteSpace(points[s.start - 1]);
+        expect(atStart && !isWhiteSpace(points[s.start]), text).toBe(true);
+        if (points[s.start] === "#") {
+          let end = s.start + 1;
+          while (end < points.length && !isWhiteSpace(points[end])) end++;
+          expect(/^[0-9#]*$/.test(points.slice(s.start + 1, end).join("")), text).toBe(false);
+        }
+      }
+      // An escape is a backslash, U+005C and no other, that begins a word
+      // and is followed by more of it; nothing read begins at one; and
+      // without its backslash the line reads otherwise (design 5.3).
+      for (const e of r.escapes) {
+        const atStart = e === 0 || isWhiteSpace(points[e - 1]);
+        expect(points[e] === "\\" && atStart && e + 1 < points.length, text).toBe(true);
+        expect(isWhiteSpace(points[e + 1]), text).toBe(false);
+        expect(
+          [...r.parts, ...r.notes].some((s) => s.start === e),
+          text,
+        ).toBe(false);
+        const other = parse(
+          [...points.slice(0, e), ...points.slice(e + 1)].join(""),
+          [],
+          input,
+          labelsOf,
+        );
+        expect(reading(other), text).not.toEqual(reading(r));
+      }
+      if (r.escapes.length > 0) escaped++;
       if (r.parts.length > 0) read++;
-      if (r.parts.length === 0 && r.refusal === null) {
-        expect(r.title, text).toBe(titleFromSpans(text, []));
+      if (r.parts.length === 0 && r.escapes.length === 0 && r.refusal === null) {
+        expect(r.title, text).toBe(titleFromSpans(text, [], []));
       }
       if (r.refusal === null) {
-        expect(r.title, text).toBe(titleFromSpans(text, r.parts));
+        expect(r.title, text).toBe(titleFromSpans(text, r.parts, r.escapes));
         for (const q of quotedWords(text)) expect(r.title, text).toContain(q);
       } else {
         expect(r.title, text).toBe("");
@@ -528,5 +633,17 @@ describe("properties, over generated lines", () => {
       }
     }
     expect(read).toBeGreaterThan(300);
+    expect(escaped).toBeGreaterThan(50);
   });
 });
+
+/** reading: r as what was read, without where: its spans and escapes left out. */
+function reading(r: Result) {
+  const nowhere = { start: 0, end: 0 };
+  return {
+    ...r,
+    escapes: [],
+    parts: r.parts.map((p) => ({ ...p, ...nowhere })),
+    notes: r.notes.map((n) => ({ ...n, ...nowhere })),
+  };
+}

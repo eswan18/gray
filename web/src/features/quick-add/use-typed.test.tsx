@@ -46,6 +46,16 @@ describe("lookups", () => {
     expect(requests).toEqual(["projects", `labels:${home.id}`, `labels:${personal.id}`]);
   });
 
+  it("asks for the labels for #name as for +name, and for no list for # and digits or an escaped word", async () => {
+    const { requests } = setup();
+    typeLine("Fix issue #123 \\#fff \\/Home \\+errand p1");
+    await screen.findByText("Priority 1");
+    expect(requests).toEqual([]);
+    typeLine("Buy milk #errand");
+    await screen.findByText("Label: errand");
+    expect(requests).toEqual([`labels:${personal.id}`]);
+  });
+
   it("leaves a name in the title, with a note, when its list cannot be loaded", async () => {
     serveWorld({ projects: "fail" });
     renderWithProviders(<QuickAdd me={typist()} today={TODAY} layout="desktop" />);
@@ -86,6 +96,16 @@ describe("×", () => {
     fireEvent.click(keepButton("+errand")!);
     expect(screen.queryByRole("list", { name: "Read from the title" })).toBeNull();
     expect(readDraftEntry("quick-add").kept).toEqual(["+errand", "+errand"]);
+  });
+
+  it("puts back a label typed both ways, each occurrence as typed", async () => {
+    setup();
+    typeLine("Buy milk +errand #errand");
+    await screen.findByText("Label: errand");
+    expect(screen.getAllByRole("button", { name: /^Keep/ })).toHaveLength(1);
+    fireEvent.click(keepButton("+errand")!);
+    expect(screen.queryByRole("list", { name: "Read from the title" })).toBeNull();
+    expect(readDraftEntry("quick-add").kept).toEqual(["+errand", "#errand"]);
   });
 
   it("restores the kept draft with the text's", async () => {

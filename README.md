@@ -349,7 +349,7 @@ Quick add reads a typed line as the CLI's add does ("Typing a task's
 details", below): typing `Call dentist due tom 2pm p2 +health` shows
 chips under the field for the due date, the priority and the label, each
 with a × that keeps its words in the title instead, and Enter adds what
-the chips show.
+the chips show. A label may be typed `#health` as well as `+health`.
 
 ### Running it locally
 
@@ -564,7 +564,7 @@ gray add Renew passport +3w
 | `every PERIOD` | A repeat: `every day`, `every 2 weeks`, `every 3d`, `every weekday`, `every mon,wed,fri`, `every month-end`. With no date, it starts on its first day from today |
 | `p1` to `p4` | The priority |
 | `/PROJECT` | The project, by name in any case |
-| `+LABEL` | A label of the task's project, by name in any case; as many as you like |
+| `+LABEL` | A label of the task's project, by name in any case; as many as you like. `#LABEL` is one too, inside quotes (below) |
 
 The markers' words compare without case, and a marker may stand anywhere
 in the line. Under the action line, gray says what it read, and what each
@@ -575,19 +575,19 @@ marker meant:
     read from the title: due tom 2pm (Sat 2026-12-05 14:00), p2, +home
 ```
 
-A `/name` or `+name` that matches none of your projects or labels, or
-several, and a date, time or repeat that names nothing (`due feb 30`,
-`due tom 25:00`), stay in the title: the task is made with them there, and
-a note on stderr says so and how to say what you meant (`-P`, `-l`, or
-`--literal`). Two of one marker (two priorities, two due dates), a flag
+A `/name`, `+name` or `#name` that matches none of your projects or
+labels, or several, and a date, time or repeat that names nothing
+(`due feb 30`, `due tom 25:00`), stay in the title: the task is made with
+them there, and a note on stderr says so and how to say what you meant
+(`-P`, `-l`, or `--literal`). Two of one marker (two priorities, two due dates), a flag
 that disagrees with a marker (`p1` and `-p 2`; `due fri` and `--due mon`)
 and a line that leaves nothing for a title are refused, and nothing is
 sent; a flag that agrees with a marker is no conflict, and labels from
 markers and from `-l` are added together.
 
 This is on by default, so a title that holds a bare `p1`, `due` and a date,
-`every` and a period, or `/` or `+` and the name of one of your projects or
-labels is read, also when a script passes the title.
+`every` and a period, or `/`, `+` or `#` and the name of one of your
+projects or labels is read, also when a script passes the title.
 `gray add --literal` takes the title exactly as given and reads no marker,
 as a script that passes arbitrary titles should:
 
@@ -595,6 +595,19 @@ as a script that passes arbitrary titles should:
 gray add --literal Read p1 of the report
 gray add 'Read "due tomorrow" essay'
 gray add "Order a desk /'Home'"
+```
+
+A backslash before a word that would be read as a marker keeps the word in
+the title, without the backslash: `copy color \#fff` is the title
+`copy color #fff`, and `finish \p1 draft` sets no priority. Any other
+backslash stays as typed (`C:\temp`, `\#123`, `\due` with no date after
+it, `\\#fff`), so a backslash leaves the title only when it changed what was
+read. Unquoted, your shell takes the backslash for itself: `\#fff` reaches
+gray as `#fff`, a label word, and `\p1` as `p1`. So put the title in single
+quotes, or double the backslash (`\\#fff` reaches gray as `\#fff`):
+
+```sh
+gray add 'copy color \#fff'
 ```
 
 Your shell removes the quotes it reads before gray sees them, so quotes
@@ -612,9 +625,27 @@ zsh both give gray:
 | `gray add Email /“Side project”` | `Email`, `/“Side`, `project”` | the project Side project: curly quotes are not the shell's |
 
 gray joins its arguments with single spaces and reads the result as one
-line. A quote opens only at the start of a word (or after the `/` or `+`
-of a name) and closes only before white space or the end, so `Anna's` is a
-word like any other.
+line. A quote opens only at the start of a word (or after the `/`, `+`
+or `#` of a name) and closes only before white space or the end, so
+`Anna's` is a word like any other.
+
+`#` is a label's sigil too, as in the web app: `#errand` is `+errand`.
+But at the start of a word your shell takes an unquoted `#` for a comment:
+bash drops it and every word after it, so `gray add Buy milk #errand` adds
+"Buy milk", with no label and no note. zsh with no configuration
+(`zsh -f`) passes it on, drops it as bash does once
+`interactive_comments` is set, as many configurations set it, and refuses
+the line (`bad pattern`) with `extended_glob`. So type `+errand`, or put
+the `#` inside quotes:
+
+```sh
+gray add 'Water the plants #home'
+```
+
+A `#` inside a word (`C#`, `issue#12`) starts no comment, and gray reads
+it as a character of the word; and gray reads `#` with only digits after
+it (`#123`, `#42`) as title text, with no note, so an issue number stays
+as it is. A label whose name is all digits takes `+` (`+2027`).
 
 ### References and short ids
 

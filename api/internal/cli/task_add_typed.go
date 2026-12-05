@@ -342,6 +342,12 @@ func (n typedNotes) line(note typed.Note) string {
 		return kept + strconv.Itoa(note.Count) + " projects are named " + name + ", in any case; to put a task in one " +
 			"give -P with its id (gray project list shows them), and to take a title as typed give --literal"
 	case typed.NoteUnknownLabel:
+		if dates.IsShortcutBody(note.Name) {
+			// #3d, or +"3d": no label may be named so (migration 0012),
+			// and +3d is the date the person may have meant.
+			return kept + "no label may be named " + name + ", as a date shortcut is; for the date that long after " +
+				"today type +" + note.Name + ", and to take a title as typed give --literal"
+		}
 		where, list := n.labelsWhere(note.Project)
 		if hint := n.quoteHint(note, "label", "+"); hint != "" {
 			return kept + where + " has no label " + name + hint + " (or give -l, or --literal to take a title as typed)"
