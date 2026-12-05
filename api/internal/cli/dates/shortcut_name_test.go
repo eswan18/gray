@@ -42,13 +42,17 @@ func TestIsShortcutBodyMirrorsTheShortcut(t *testing.T) {
 			return
 		}
 		checked++
-		sc, err := read("+" + s)
-		relative := err == nil && (sc.kind == relDays || sc.kind == relMonths)
+		// As --due reads it, and as typed entry reads one word.
+		dr, _, err := readInput("+" + s)
+		relative := err == nil && (dr.Date.sc.kind == relDays || dr.Date.sc.kind == relMonths)
+		word := DateWords([]string{"+" + s})
+		typed := word.Shape == ADate && word.Words == 1 && (word.Date.sc.kind == relDays || word.Date.sc.kind == relMonths)
+		tooFar := word.Shape == NoSuchDate && word.Why == TooFar
 		switch {
-		case relative:
+		case relative || typed || tooFar:
 			assert.True(t, IsShortcutBody(s), "+%s is a date, so %q may not name a label", s, s)
 		case IsShortcutBody(s):
-			assert.Fail(t, "IsShortcutBody refuses a name that is no shortcut", "%q: +%s reads as %v, %v", s, s, sc, err)
+			assert.Fail(t, "IsShortcutBody refuses a name that is no shortcut", "%q: +%s reads as %+v, %v", s, s, dr, err)
 		}
 	})
 	assert.Greater(t, checked, 100_000)
@@ -59,8 +63,14 @@ func TestIsShortcutBodyMirrorsTheShortcut(t *testing.T) {
 		for _, unit := range []string{"d", "W", "m", "Y"} {
 			s := strings.Repeat("9", n) + unit
 			assert.True(t, IsShortcutBody(s), "%q", s)
-			_, err := read("+" + s)
+			_, _, err := readInput("+" + s)
 			assert.Equal(t, n <= maxShortcutDigits, err == nil, "+%s: %v", s, err)
+			word := DateWords([]string{"+" + s})
+			if n <= maxShortcutDigits {
+				assert.Equal(t, ADate, word.Shape, "+%s", s)
+			} else {
+				assert.Equal(t, DateRead{Shape: NoSuchDate, Words: 1, Why: TooFar, Detail: word.Detail}, word, "+%s", s)
+			}
 		}
 	}
 	// A lead, 3d of --ready 3d, is a shortcut's body too.

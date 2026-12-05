@@ -1,0 +1,2 @@
+error: nothing is left for the title once "p3" and "due 2026-12-25" are read: give the task a title, or give --literal to take these words as the title
+Run 'gray add --help' for usage.

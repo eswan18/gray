@@ -1,0 +1,1 @@
+note: the task was added with "/Home" in its title, since no project is named "Home"; the project "Home Office" has spaces in its name, which need quotes that reach gray: put the title in single quotes, as in gray add '... /"Home Office"' (or give -P, or --literal to take a title as typed)

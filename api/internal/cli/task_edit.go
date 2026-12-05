@@ -82,7 +82,7 @@ after the other changes were made, gray edit says exactly what was made.` + pick
 	fs.Lookup(flagLabel).Usage = "set the labels exactly, each a `LABEL` of the task's project; repeat it for more; none removes them all"
 	fs.Lookup(flagProject).Usage = "move the task to `PROJECT`, by name or full id, after the other changes"
 	fs.Lookup(flagNote).Usage = `the description, as ` + "`TEXT`" + `; -n "" removes it`
-	fs.Lookup(flagAt).Usage = "the time of day it is due, 24-hour, such as 09:30 or 9:30, or none"
+	fs.Lookup(flagAt).Usage = "the time of day it is due: 14:30 or 9:30 (24-hour), 2pm, 2:30pm, 12am or noon; or none"
 	return cmd
 }
 

@@ -216,3 +216,26 @@ func Action(w io.Writer, a ActionLine, o Options) error {
 	_, err := io.WriteString(w, strings.TrimRight(head+title+painted.String(), " ")+"\n")
 	return err
 }
+
+// readHead begins the line Read writes, indented under an action line.
+const readHead = "    read from the title: "
+
+// Read writes what gray add read from a typed title (typed entry design
+// 7.4), the line under its action line: "    read from the title: " and
+// items, each what was typed and what it meant, joined by ", ". Each item
+// is cleaned, since it is the person's own text and a name of the
+// server's; the line's runs of spaces are made one, and on a terminal of
+// known width it is cut to fit, to no fewer than 10 columns after its
+// head, as an action line's title is. No items, no line.
+func Read(w io.Writer, items []string, o Options) error {
+	if len(items) == 0 {
+		return nil
+	}
+	cleaned := make([]string, len(items))
+	for i, item := range items {
+		cleaned[i] = termtext.Clean(item)
+	}
+	line := o.fitLine(strings.Join(cleaned, ", "), max(o.Width-o.measure(readHead), minTitleWidth))
+	_, err := io.WriteString(w, strings.TrimRight(readHead+line, " ")+"\n")
+	return err
+}

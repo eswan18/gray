@@ -1,0 +1,2 @@
+error: "every week" in the title: a task due 2200-12-31 would next be due 2201-01-07, after 2200-12-31, the last date a task may have, so it would never repeat; give --literal to take the title as typed
+Run 'gray add --help' for usage.

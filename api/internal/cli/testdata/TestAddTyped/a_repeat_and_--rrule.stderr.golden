@@ -1,0 +1,2 @@
+error: the title says "every week", but --rrule says "FREQ=DAILY": give one of them
+Run 'gray add --help' for usage.

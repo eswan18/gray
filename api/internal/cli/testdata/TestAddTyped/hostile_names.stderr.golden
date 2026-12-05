@@ -1,0 +1,2 @@
+note: the task was added with "/Wo\x1b]0;x\ark\u202e" in its title, since no project is named "Wo\x1b]0;x\ark\u202e" (gray project list shows yours); to put a task in a project give -P, and to take a title as typed give --literal
+note: the task was added with "+\xffurg\x1b[2Jent" in its title, since your personal project has no label "\xffurg\x1b[2Jent" (gray label list shows its labels); to label a task give -l, and to take a title as typed give --literal

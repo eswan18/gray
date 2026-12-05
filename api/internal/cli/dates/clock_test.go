@@ -152,10 +152,13 @@ func oracle(input string, today civil) string {
 	n := daysFromCivil(today)
 	weekday := ((n % 7) + 7 + 4) % 7 // 0 is Sunday; 1970-01-01 was a Thursday
 	names := map[string]int{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
+	if m, d, ok := oracleMonthDay(input); ok {
+		input = fmt.Sprintf("%02d-%02d", m, d)
+	}
 	switch {
-	case input == "today":
+	case input == "today" || input == "tod":
 		return today.String()
-	case input == "tomorrow":
+	case input == "tomorrow" || input == "tom":
 		return civilFromDays(n + 1).String()
 	case input == "yesterday":
 		return civilFromDays(n - 1).String()
@@ -193,9 +196,37 @@ func oracle(input string, today civil) string {
 	return ""
 }
 
+// oracleMonths are the month names, three letters, in order.
+var oracleMonths = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
+
+// oracleMonthDay reads the typed month-and-day forms without a year (apr
+// 15, 15 apr, 4/15) as a month and a day, which mean what MM-DD means.
+func oracleMonthDay(input string) (m, d int, ok bool) {
+	if a, b, found := strings.Cut(input, "/"); found {
+		m, err1 := strconv.Atoi(a)
+		d, err2 := strconv.Atoi(b)
+		return m, d, err1 == nil && err2 == nil
+	}
+	a, b, found := strings.Cut(input, " ")
+	if !found {
+		return 0, 0, false
+	}
+	if _, err := strconv.Atoi(a); err == nil {
+		a, b = b, a
+	}
+	for i, name := range oracleMonths {
+		if name == a {
+			d, err := strconv.Atoi(b)
+			return i + 1, d, err == nil
+		}
+	}
+	return 0, 0, false
+}
+
 // relativeInputs are the shortcuts the day-boundary tests try.
 var relativeInputs = []string{"today", "tomorrow", "yesterday", "mon", "tue", "wed", "thu", "fri", "sat", "sun",
-	"+1d", "+6d", "+1w", "+1m", "+13m", "+1y", "+4y", "02-29", "12-31", "01-01", "03-01"}
+	"+1d", "+6d", "+1w", "+1m", "+13m", "+1y", "+4y", "02-29", "12-31", "01-01", "03-01", "tod", "tom", "feb 29",
+	"29 feb", "2/29", "dec 31", "1/1", "jan 1", "mar 1", "12/31"}
 
 // TestTodayAtTheDayBoundaries: for accounts in zones from UTC−12 to UTC+14,
 // on half- and quarter-hour offsets and across DST changes both ways
@@ -259,13 +290,18 @@ func TestAgainstAnIndependentCalendar(t *testing.T) {
 		today, err := wire.NewDate(c.y, time.Month(c.m), c.d)
 		require.NoError(t, err)
 		var in string
-		switch r.IntN(4) {
+		switch r.IntN(5) {
 		case 0:
 			in = relativeInputs[r.IntN(len(relativeInputs))]
 		case 1:
 			in = fmt.Sprintf("+%d%c", r.IntN(10000), "dwmy"[r.IntN(4)])
 		case 2:
 			in = fmt.Sprintf("+%d%c", r.IntN(40), "dwmy"[r.IntN(4)])
+		case 3:
+			m := 1 + r.IntN(12)
+			d := 1 + r.IntN(monthDays(2000, m))
+			in = [3]string{fmt.Sprintf("%s %d", oracleMonths[m-1], d), fmt.Sprintf("%d %s", d, oracleMonths[m-1]),
+				fmt.Sprintf("%d/%d", m, d)}[r.IntN(3)]
 		default:
 			m := 1 + r.IntN(12)
 			in = fmt.Sprintf("%02d-%02d", m, 1+r.IntN(monthDays(2000, m)))
@@ -289,7 +325,7 @@ func TestDatesReadsNoClock(t *testing.T) {
 	banned := map[string]bool{"time.Now": true, "time.Local": true, "time.Since": true, "time.Until": true,
 		"time.LoadLocation": true, "time.Sleep": true}
 	allowed := map[string]bool{"errors": true, "fmt": true, "strconv": true, "strings": true, "time": true,
-		"github.com/eswan18/gray/api/wire": true}
+		"unicode": true, "github.com/eswan18/gray/api/wire": true}
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	fset := token.NewFileSet()

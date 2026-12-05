@@ -1,0 +1,2 @@
+error: the title says due Fri 2026-12-04 ("due fri"), but --due says Mon 2026-12-07: give one of them
+Run 'gray add --help' for usage.

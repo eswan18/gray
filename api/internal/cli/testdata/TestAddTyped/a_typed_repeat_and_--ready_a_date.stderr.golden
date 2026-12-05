@@ -1,0 +1,2 @@
+error: --ready "tomorrow": a repeating task's --ready is a lead before each due date, such as 2d or 1w, not a date
+Run 'gray add --help' for usage.

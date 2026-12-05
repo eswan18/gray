@@ -39,7 +39,7 @@ CHROME_SHA256_LINUX_ARM64 := 8d7a9a98ef485a4bf084381a46f54feb19636b7c7eb6d30ddac
 CHROME_SHA256_MAC_ARM64 := 24b1a428a745e8ec69b3d299af0f1ec33b2f8e6a34e19bffe723cbbacd718baa
 CHROME_SHA256_MAC_X64 := a15b97a52366001b9c59d74b1265e8e5d12f2dae29cbf8314af491fd0243ff40
 
-.PHONY: types types-check repeat-cases repeat-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e
+.PHONY: types types-check repeat-cases repeat-cases-check typed-cases typed-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e
 
 # types writes TYPES_FILE.
 types:
@@ -60,6 +60,18 @@ repeat-cases:
 
 repeat-cases-check:
 	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebRepeatCases$$' ./internal/cli/dates
+
+# typed-cases writes web/src/lib/typed/typed-cases.gen.json and fold.gen.ts:
+# every case of typed entry's Go tests (api/internal/cli/typed) and thousands
+# more, with the Go's result for each, and the case folding names compare
+# by, which web/src/lib/typed holds the web app's port to.
+# typed-cases-check fails, naming the first line that differs, when either
+# is out of date; go test ./... runs the same check (TestWebTypedCases).
+typed-cases:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebTypedCases$$' ./internal/cli/typed -update
+
+typed-cases-check:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebTypedCases$$' ./internal/cli/typed
 
 # cli builds the command-line client for this machine, bin/gray. It is pure
 # Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.

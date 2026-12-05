@@ -1,0 +1,1 @@
+note: the task was added with "/home" in its title, since 2 projects are named "home", in any case; to put a task in one give -P with its id (gray project list shows them), and to take a title as typed give --literal

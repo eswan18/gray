@@ -1,0 +1,2 @@
+error: the title has two due dates, "due fri" and "+3w": keep one, or give --literal to take the title as typed
+Run 'gray add --help' for usage.

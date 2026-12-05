@@ -1,0 +1,2 @@
+error: the title has two priorities, "p1" and "p2": keep one, or give --literal to take the title as typed
+Run 'gray add --help' for usage.

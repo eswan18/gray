@@ -39,7 +39,13 @@ const requestProperties = [
 
 export default defineConfig(
   {
-    ignores: ["dist/**", "coverage/**", "node_modules/**", "src/api/types.gen.ts"],
+    ignores: [
+      "dist/**",
+      "coverage/**",
+      "node_modules/**",
+      "src/api/types.gen.ts",
+      "src/lib/typed/fold.gen.ts",
+    ],
   },
   js.configs.recommended,
   tseslint.configs.recommended,
