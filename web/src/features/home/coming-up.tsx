@@ -100,3 +100,63 @@ export function ComingUp({
     </ul>
   );
 }
+
+export type UpcomingDaysProps = Pick<
+  SectionProps,
+  "section" | "today" | "layout" | "selectedId" | "completing" | "advanced" | "onComplete"
+>;
+
+/**
+ * Coming up, open (phase 2 design 6.4: Upcoming): each day of section.days
+ * a section of its own headed by the day as the app writes it and its
+ * count, "Mon 7 Dec · 2 tasks", then its rows. The days are what the
+ * screen is for, so they are headings, not the Overview's toggles. As
+ * there, the count is the server's whole-section count for the day, and a
+ * day past the answer's 50 tasks shows its count with fewer rows, or none.
+ * Within its day a row says only its time, or nothing.
+ */
+export function UpcomingDays({
+  section,
+  today,
+  layout,
+  selectedId,
+  completing,
+  advanced,
+  onComplete,
+}: UpcomingDaysProps) {
+  const base = useId();
+  const phone = layout === "phone";
+  return (
+    <div className={cn("flex flex-col", phone ? "gap-[22px]" : "gap-[30px]")}>
+      {section.days.map((day) => {
+        const headingId = `${base}-${day.date}`;
+        const tasks = section.tasks.filter((t) => t.display_due_date === day.date);
+        return (
+          <section key={day.date} aria-labelledby={headingId} className="flex flex-col">
+            <h2 id={headingId} className={cn("font-semibold", phone ? "mb-1" : "mb-2")}>
+              <span>{formatDay(day.date)}</span>{" "}
+              <span className="text-meta font-normal text-muted">· {tasksText(day.count)}</span>
+            </h2>
+            {tasks.length > 0 ? (
+              <ul>
+                {tasks.map((t) => (
+                  <TaskRow
+                    key={t.id}
+                    withinDay
+                    task={t}
+                    today={today}
+                    layout={layout}
+                    selected={t.id === selectedId}
+                    completing={completing.has(t.id)}
+                    advanced={advanced.has(t.id)}
+                    onComplete={onComplete}
+                  />
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

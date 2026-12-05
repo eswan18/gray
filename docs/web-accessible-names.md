@@ -32,9 +32,10 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - The notifications region, "Notifications (F8)", holds every toast.
 - The time zone dialog: "Time zone".
 
-## The home
+## The Overview
 
-- A visually hidden level-one heading "Home".
+- A visually hidden level-one heading "Overview", which names the page
+  ("Overview · Gray").
 - Quick add: field "Add a task" (desktop). On a phone, button "Add a
   task", opening dialog "Add a task", which holds its own field "Add a
   task" and a button "Add". Escape in the desktop field leaves it.
