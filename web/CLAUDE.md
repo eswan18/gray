@@ -1,0 +1,250 @@
+# Working on the web app
+
+Standing rules and known traps for `web/`, and for its end-to-end suite,
+`api/internal/webtest`. The root `CLAUDE.md` holds what applies
+everywhere, the commands among them (`make web-check`, `make web-e2e`);
+the server that serves the app, and its `/api/internal` routes, keep
+their rules in `api/CLAUDE.md`. A path such as `internal/webtest` is
+under `api/`; one such as `src/api/client.ts` is under `web/`.
+
+## Standing rules
+
+### Web app
+
+`README.md`'s "The web app" says what it is and how to run it. Every
+byte it shows came from a user, and it runs with the user's session:
+treat a change to what it renders, stores or sends as a security change.
+
+- **Text from the server is rendered as text, never as HTML.** No
+  `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`, `eval`,
+  `new Function`: ESLint refuses them in `src/` (`eslint.config.js`),
+  and `src/lint-rules.test.ts` proves each rule fires. A description or a
+  comment is linkified by splitting its text into strings and `<a>`
+  elements for `http` and `https` URLs only (`lib/linkify.tsx`).
+- **No credential in JavaScript.** The session is the server's HttpOnly
+  cookie: the app never reads or writes `document.cookie` or
+  `cookieStore` (lint refuses both, tests included), sends no
+  `Authorization`, and stores no token anywhere. Sign-in is a top-level
+  navigation to `/oauth/login`.
+- **Every request goes through `src/api/client.ts`.** ESLint refuses
+  `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon`
+  anywhere else but tests. The client sends only to this page's own
+  origin, under `/api/v1` or `/api/internal`, with
+  `credentials: "same-origin"`, follows no redirect, and gives every request but a
+  `GET` `Content-Type: application/json`, body or none (the server's
+  cross-site rule; `client.test.ts` asserts it for every method, and
+  `routes.test.ts` covers every route function's method, path, body and
+  kind).
+  At most 3 requests are in flight per tab, first in first out, and a
+  retry's wait holds no slot (`queue.ts`, `MAX_IN_FLIGHT`; the server
+  allows a user 4). It retries by the CLI's rules (`retry.ts`): `BUSY`
+  once, for any request, after `Retry-After`; `TIMEOUT`, no answer in 30
+  seconds, or an edge's 502 to 504 once, only for a read or a repeatable
+  write (every `PATCH`, setting labels, and complete or skip naming its
+  occurrence, with the CLI's history check after a retry, `history.ts`);
+  any other write whose outcome is unknown is reported as "may or may not
+  have been made", never retried. A new route function goes in
+  `routes.ts` with its `kind`.
+- **The page's policy.** `index.html` carries its own
+  Content-Security-Policy (`appPolicy` in `api/internal/api/webapp.go`):
+  scripts, styles, fonts, images, the manifest and requests from this
+  origin only, no inline script, `frame-ancestors 'none'`. So: no other
+  origin (fonts and icons are bundled), no inline script (the first-paint
+  script is the file `public/theme.js`), no data: URL (Vite's
+  `assetsInlineLimit: 0`), no source map, no service worker. The built
+  output's test, `scripts/dist.test.ts` (`npm run test:dist`, after the
+  build), holds `web/dist` to that, and the end-to-end suite fails its
+  flows on any violation the browser reports. `scripts/smoke-image.sh` keeps a copy of
+  the policy, which `TestSmokeTestKnowsTheAppPolicy` holds equal.
+- **The refetch gate.** Reading a task list, or a task, runs the server's
+  roll-forward (`ops.ListTasks`, `ops.GetTask`), after which the server
+  may refuse an Undo. So every invalidation of a list or a task goes
+  through `RefetchGate` (`src/api/refetch-gate.ts`: `invalidateLists`,
+  `taskChanged`), never `invalidateQueries` on `keys.taskLists` or
+  `keys.task` directly; a completion holds the gate for its undo window,
+  and what was asked for meanwhile runs once when the last hold is
+  released, exactly once (`use-complete.test.tsx` counts holds and
+  releases). The query client's focus, reconnect and mount refetches
+  respect it (`query-client.ts`). A read already on its way is stopped
+  before a write to the cache only when it would land over data shown
+  (`cancelQueries` with `kept`, `api/cache.ts`); a first read is left to
+  finish. A search refetches at most `MAX_REFETCH_PAGES` (2) pages, since
+  each page of a `WHERE` search takes the user's one filter turn.
+- **A task's own key holds the server's copy only.** The panel shows it
+  with its edits not yet answered on top (`use-task-edit.ts`); the edits
+  of one task, and every other change of it from the panel, share the
+  mutation scope `task-edit:<id>`, one at a time in the order made, and a
+  completion takes its turn among them (`sendInTurn`), naming the
+  occurrence the server holds once they are answered.
+- **Drafts live in `sessionStorage` only,** through `lib/drafts.ts`, each
+  stored with its user's id: the session gate tells the store who is
+  signed in as `GET /me` answers (`claimDrafts`), every other account's
+  draft goes, and before that nothing is read or written. Sign-out clears
+  them. Nothing of the panel's, or the stores it keeps text in, may name
+  `localStorage` (`features/task/no-local-storage.test.ts`); the theme's
+  choice is the one thing kept there.
+- **The default project is read in one place:** `defaultProjectId(me)` in
+  `lib/defaults.ts` (owner's decision, web design 12); `defaults.test.ts`
+  fails if any other code reads `personal_project_id`.
+- **Dates are strings.** A calendar date is `"YYYY-MM-DD"`, already the
+  account's; today is the server's (`me.today`, the home's `today`).
+  Nothing parses one with `Date` or reads it in the browser's zone:
+  `lib/dates.ts` formats one at its noon in UTC, and `lib/repeat.ts` reads
+  them as integers.
+- **The repeat words are a port of the CLI's** (`internal/cli/dates`:
+  `Describe`, `SkipWarning`, `Ordinal`, `Every`, `LeadOf`, `ReadyOn`),
+  held to the Go's own output for every case of its tests and thousands
+  more: `web/src/lib/repeat-cases.gen.json`, which `make repeat-cases`
+  writes and `TestWebRepeatCases` (`make repeat-cases-check`, and
+  `go test ./...`) checks. Change the two together, then regenerate.
+- **Colours come only from the tokens** (`src/theme/tokens.ts`, as CSS
+  variables in `index.css`); `tokens.test.ts` computes every pair's
+  contrast in both themes and fails under 4.5:1 for text and 3:1 for a
+  control's border and the focus ring. Meaning never rests on colour
+  alone.
+- **Focus is the global ring** (`index.css`'s `:focus-visible`), except
+  on a text field drawn bare inside a frame that is the visible control
+  (quick add's inline field, the header's search): the frame draws it,
+  with `ui/field-frame.ts` (`fieldFrame` on the frame, `framedField` and
+  `data-framed-field` on the field), never a ring on the bare input
+  inside it. Any other control in the frame keeps its own ring, and a
+  field that is its own box keeps the global ring. The browser suite's
+  `TestAFramedFieldShowsItsFocusOnItsFrame` measures it.
+- **The keyboard's shortcuts** never act in a field, a menu, a dialog or
+  the notifications (`shortcuts.ts`, `whyNot`), and, while a task's panel
+  lies over the page (768 to 1,099 px wide, `usePanelOver`), not on the
+  rows it covers: `main` is inert then, and the header stays in reach.
+  `SHORTCUTS` is the one list the bindings and the `?` dialog share.
+- **Dependencies** (`web/README.md`): every version exact
+  (`save-exact`), the lockfile committed, install scripts off
+  (`web/.npmrc`, and `npm ci --ignore-scripts` in CI and the image); a
+  release adopted at least seven days after it was published, unless it
+  fixes a security problem (`npm view <name> time`). A new dependency is
+  said in its commit.
+- **`src/api/types.gen.ts` is generated** (`make types`, from `wire` and
+  `webwire`) and never edited by hand; Prettier and ESLint leave it out so
+  that `make types-check`'s byte-for-byte comparison holds.
+- **Unit tests never wait on the wall clock.** Undo windows, retries and
+  debounces run under Vitest's fake timers, and these are the traps other
+  builders met: MSW's answers pass through fetch's own timers, so they
+  arrive only as the clock moves (`until` in `test/http.ts`, `settle` and
+  `settleSteps` in `test/task-panel.tsx`, which step timer by timer);
+  Testing Library's async wrapper waits on a timer only Jest's fake
+  timers advance, so screens under Vitest's use `fakeClockForScreens` and
+  `screenUser()` (user-event with no delay); TanStack tells its observers
+  of a change on its next tick, so step the clock once
+  (`advanceTimersByTimeAsync(0)`) before asserting on what it drives; a
+  navigation is a React transition, landed only as its own `act` ends;
+  and the request queue and the toasts are module stores every test in a
+  file shares, so a test that leaves an answer held starves the next of
+  request slots: answer everything a test holds before it ends.
+- **A screen loaded on first use replaces its placeholder.** On a first
+  load at `/search` the shell shows the search's heading until the
+  screen's code arrives, and the screen's own heading, of the same role
+  and name, then replaces it: an element a `findBy` returned can be out of
+  the document by the next line. Wait for something only the screen has,
+  and read the rest after it; to test the placeholder, hold the code back
+  (`renderApp`'s `routes`, as `routes.test.tsx` does); and in a file that
+  opens such a screen, load its code first (`beforeAll(loadLazyRoutes)`),
+  so that a test waits on the screen, not on Vitest importing its code.
+
+### The end-to-end suite
+
+- `internal/webtest` is the web app's end-to-end suite, test files only
+  (its one other file, `doc.go`, holds the package comment), like
+  `internal/clitest`, whose harness it copies: the real handler over one
+  shared test database a binary, the stub identity, no `t.Parallel`. It
+  serves the built app on a loopback port with `APP_BASE_URL` that
+  address, and drives Chrome for Testing's `chrome-headless-shell` through
+  `github.com/chromedp/chromedp`, which only its test files may import
+  (`TestTheBrowserDriverStaysInTests`; neither binary links it). A user
+  signs in through the browser, by the server's real `/oauth/login`, the
+  stub identity and the callback, never by planted cookies; each person
+  is a tab in a browser context of their own (`NewTab`). Cookie names come
+  from `auth.CookieNames`.
+- The browser is pinned by version and by the SHA-256 of each platform's
+  archive (`CHROME_VERSION` and `CHROME_SHA256_*` in the `Makefile`,
+  which the suite reads to refuse a browser left by an older pin);
+  `scripts/fetch-chrome.sh` downloads only from
+  `storage.googleapis.com/chrome-for-testing-public` and refuses an
+  archive that differs. Google publishes no checksums for these archives,
+  so a pin is trust on first download: to move to a newer browser, take
+  the newest Stable version at least a week old from
+  `known-good-versions.json`, download every platform's archive, check
+  each archive's MD5 against the `x-goog-hash` Google's storage reports
+  for it, and record the SHA-256s with the version in one commit. Never
+  write a checksum not computed from a downloaded archive.
+- In the suite, the browser reaches loopback only (every host name,
+  `localhost` included, resolves to nothing; no proxy), runs in a fixed
+  zone and locale (`testZone`, Asia/Tokyo; `testLocale`, en-GB) whatever
+  the machine's, and gets none of the test's environment. Every wait is on
+  a condition, polled and bounded by `stepTimeout`, and fails saying what
+  it waited for; never a sleep. A date a flow expects comes from the
+  user's `today` by the database's clock (`Harness.Me`), never Go's clock.
+  Elements are found by ARIA role and accessible name, as the browser
+  computes them (`Button`, `Field`, `Row`, `Panel`...), never by CSS
+  class or test id: a screen keeps the names the design and the suite's
+  flows give its controls. Seed and assert through `Ops`, as the test's
+  own user, or `DB.Owner` scoped to that user's rows.
+- Every flow of version 1 runs. A flow written ahead of its screen (the
+  next phases, web design 12) is skipped with `waitsFor(t, "…")`, naming
+  what it waits for; when the screen merges, deleting that line is the
+  change, and a failure then means the screen and its design disagree.
+- The roles and accessible names the suite finds elements by are a
+  contract, listed in `docs/web-accessible-names.md`: a screen keeps them,
+  and a change to one changes the suite and that list in the same commit.
+
+## Traps
+
+- **A list refetch runs roll-forward,** which can make the server refuse
+  an Undo: hold the refetch gate for as long as an Undo is offered, and
+  route every invalidation of a list or a task through it (see "Web
+  app").
+- **TanStack refetches every page of an infinite query.** A search's
+  refetch is bounded by the `pages` option its infinite fetch reads
+  (`use-search.ts`); without it a long `WHERE` search ran one filter per
+  page after every change.
+- **A touch gesture the page handles itself must stop the browser's
+  fling,** or the tap after it is swallowed on Chromium (Android, ChromeOS
+  and Linux; not macOS). Chrome starts a fling whenever a finger lifts
+  still moving, even where touch-action leaves it nothing to scroll (a
+  row's pan-y, a toast's none), and takes a tap that lands while the
+  fling runs for the one that stops it: the tap's pointer events reach the
+  page, its click never comes. Undo tapped just after a brisk swipe did
+  nothing. Prevent the default of the touch's moves once the gesture is
+  the page's, and only when the event is `cancelable`, from a touchmove
+  listener added natively with `{ passive: false }` before the touch
+  starts (Chrome's compositor hears of one added at the press only with
+  the page's next frame); and know that Chrome sends no touchmove until a
+  touch leaves its own slop (8 dp on Android), and sends the rest
+  uncancellable if that first one is not prevented. The rows do it
+  (`use-swipe.ts`, the machine's `ownsMoves` and `firstTouchMove`), the
+  toasts too (`ui/toast.tsx`); `TestPhoneFlickThenUndo` holds it on
+  Linux, the Web job's, and passes on macOS either way, and
+  `TestPhoneScrollFromARow` that a vertical drag from a row still
+  scrolls. Such a listener makes a touch that starts on its element wait
+  for the main thread until it scrolls (a frame, idle). The suite's
+  `Swipe` lifts the finger at rest, and leaves no fling; `Flick` lifts it
+  moving, as people do. The suite cannot show what a busy main thread
+  does to a touch: Chrome's DevTools sends the next injected touch only
+  once the page has handled the last.
+- **Radix Toast closes the newest toast on any Escape,** wherever focus
+  is, and leaves the key to the page. `ui/toast.tsx` ignores an Escape
+  from outside the notifications, without preventing its default, so the
+  page's own Escape still runs; inside them it dismisses.
+- **jsdom has no layout and no `inert`.** The virtualised results render
+  nothing unless given `initialRect`; `inert` is only an attribute there,
+  so code tests `hasAttribute("inert")`, and focus and Tab order under it
+  are tested in the browser suite.
+- **Vite inlines small files as data: URLs** unless `assetsInlineLimit`
+  is 0, and the page's policy would block them.
+- **Under reduced motion a style lags a frame.** The end-to-end suite
+  emulates `prefers-reduced-motion: reduce`, under which the app's
+  styles give every element `transition-duration: 0.01ms`; with
+  `transition-property` at its initial `all`, every change of a property
+  is then a transition, and a computed style read in the frame it starts
+  is the old value. After a change of theme, a colour read or an axe run
+  saw the previous theme one time in three until the suite waited for
+  running transitions to end (`WaitStill`, which `WaitSettled` and `Axe`
+  call). Read a computed style only after it.

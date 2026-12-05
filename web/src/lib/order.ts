@@ -1,6 +1,6 @@
 /**
  * The server's order of names: by code point, as Postgres orders text under
- * the database's builtin C.UTF-8 collation (CLAUDE.md, the collation rule),
+ * the database's builtin C.UTF-8 collation (api/CLAUDE.md, the collation rule),
  * not by any locale's.
  */
 

@@ -1,21 +1,15 @@
 # Gray Tasks: Typed Task Entry — the Cases
 
 **Date:** 2026-12-04
-**Status:** sections 1 to 7 are draft 2 as the owner reviewed it on
-2026-12-04, with the owner's answers ("Settled", below) folded in. Section
-8 adds rows for the owner's later answers (D and E, relayed the same day)
-and for the recommendations of the design's "Questions found while
-writing"; sections 9 and 10 add rows for the flags, the expander and the
-web's ×. Every row added or changed after draft 2 says so. The design is
+**Status:** settled and built (2026-12-04). The design is
 `2026-12-04-typed-entry-design.md` ("the design"); its section 5 is the
 grammar these rows follow, and every row here is a row of the shared
 fixture (design section 9), under its number.
 
 This is the specification by example. Where a row and the design's rules
-disagree, one of them is wrong; the design's "Questions found while
-writing" lists each such place found.
+disagree, one of them is wrong.
 
-## Decided with the owner
+## The owner's rules
 
 - Marker grammar, no guessing: `due <date> [[at] <time>]`, `+Nd|w|m|y`,
   `every <period>`, `p1`..`p4`, `/project`, `+label`.
@@ -23,6 +17,11 @@ writing" lists each such place found.
   the date.
 - `due fri` on a Friday is next week's. "Today" is the account's date.
 - `every` takes a period only; the date comes from `due`.
+- A typed repeat with no date starts on the first day on or after today
+  that it lands on, so `every mon,wed,fri` typed on a Friday starts today
+  (5.4), while `due fri` on a Friday is next week's: one day named by its
+  weekday, on that weekday, is next week, because "today" says today; a
+  repeat names a pattern, not a day.
 - A project or label that does not exist stays in the title as text (the
   CLI prints a note). Names with spaces need quotes. Names match ignoring
   case; an ambiguous name is left as text with a note.
@@ -31,11 +30,11 @@ writing" lists each such place found.
   a flag that disagrees with a typed marker is refused.
 - On by default in `gray add` and the web's quick add. Creation only.
 - Go (CLI) and TypeScript (web), held to one generated fixture.
-- `due tom` = `due tomorrow`; `due tod` = `due today` (answer D).
-- A label cannot be named like a date shortcut (migration 0012, PR #33),
-  so `+3d` is always a date.
+- `due tom` = `due tomorrow`; `due tod` = `due today` (D).
+- A label cannot be named like a date shortcut (migration 0012), so `+3d`
+  is always a date.
 
-### Settled 2026-12-04 (owner)
+### The rules the rows cite by letter
 
 - **A.** The same marker twice (two priorities, two projects, two `due`,
   two `every`): refused with a clear message. The same label twice is just
@@ -43,16 +42,13 @@ writing" lists each such place found.
 - **B.** A repeat with only a time (`every weekday due 9am`): the next
   matching day at that time.
 - **C.** Nothing left for a title: refused ("a task needs a title").
-- **D.** *(Answered later the same day, replacing draft 2's "assistant's
-  call" of `tom` only.)* `tod` is supported as a short form of `today`,
-  beside `tom` for `tomorrow`. `tod` and `tom` are short forms only in a
-  date's place, never bare words. No other short forms: `tmrw`, `tmw`,
-  `2day` and the like stay text. Weekdays and months short (three
-  letters) or full.
-- **E.** *(Confirmed later the same day.)* The `--due` flag accepts
-  everything typed `due` accepts, `tod`, `tom`, month names and `m/d`
-  included: one date grammar.
-- **2.7 stands:** a time alone that has passed today means tomorrow.
+- **D.** `tod` is a short form of `today`, beside `tom` for `tomorrow`.
+  `tod` and `tom` are short forms only in a date's place, never bare
+  words. No other short forms: `tmrw`, `tmw`, `2day` and the like stay
+  text. Weekdays and months short (three letters) or full.
+- **E.** The `--due` flag accepts everything typed `due` accepts, `tod`,
+  `tom`, month names and `m/d` included: one date grammar.
+- **2.7:** a time alone that has passed today means tomorrow.
 
 ## The world every row assumes
 
@@ -63,9 +59,9 @@ zone, **America/Chicago**.
 |---|---|
 | Personal (the default) | errand, health, "to read" |
 | Home | plumbing, urgent |
-| Work | Urgent, urgent *(added: two labels differing only in case)* |
+| Work | Urgent, urgent (two labels differing only in case) |
 | "Side project" | none |
-| Garden, garden *(added: two projects differing only in case)* | none |
+| Garden, garden (two projects differing only in case) | none |
 
 A row's "Parsed" lists only what the text set. A task's project is the
 default, Personal, unless a row says otherwise. "Note" is what the CLI
@@ -120,7 +116,7 @@ prints on stderr and the web shows under the chips; the design's sections
 | 3.3 | Fix sink P1 | Fix sink | priority 1 |
 | 3.4 | Fix sink p4 | Fix sink | priority 4 (the default, said aloud) |
 | 3.5 | Fix sink p5 | Fix sink p5 | nothing |
-| 3.6 | Fix sink p1 p2 | — | refused: two priorities (A; draft 2 left this open) |
+| 3.6 | Fix sink p1 p2 | — | refused: two priorities (A) |
 
 ## 4. Project and labels
 
@@ -134,8 +130,8 @@ prints on stderr and the web shows under the chips; the design's sections
 | 4.6 | Buy milk +plumbing | Buy milk +plumbing | nothing (plumbing is Home's, the task is Personal's); note: no label "plumbing" in Personal |
 | 4.7 | Email /"Side project" | Email | project Side project |
 | 4.8 | Book +"to read" | Book | label to read |
-| 4.9 | Fix /Home sink /Work | — | refused: two projects (A; draft 2 left this open) |
-| 4.10 | Fix the /api/v1 route | Fix the /api/v1 route | nothing (no project "api/v1"); note: no project "api/v1" *(the note is added: every unknown name gets one)* |
+| 4.9 | Fix /Home sink /Work | — | refused: two projects (A) |
+| 4.10 | Fix the /api/v1 route | Fix the /api/v1 route | nothing (no project "api/v1"); note: no project "api/v1" (every unknown name gets one) |
 | 4.11 | Buy milk +errand +errand | Buy milk | label errand, once |
 
 ## 5. Repeats
@@ -145,7 +141,7 @@ prints on stderr and the web shows under the chips; the design's sections
 | 5.1 | Water plants every day | Water plants | daily; due 2026-12-04 |
 | 5.2 | Water plants every 3 days | Water plants | every 3 days; due 2026-12-04 |
 | 5.3 | Standup every weekday due 9am | Standup | weekdays; 2026-12-07 09:00 (B: 9:00 has passed today, so the next weekday) |
-| 5.4 | Gym every mon,wed,fri | Gym | weekly Mon/Wed/Fri; due **2026-12-04** *(changed: draft 2 said 2026-12-07; today, a Friday, is one of the days. Design question Q1)* |
+| 5.4 | Gym every mon,wed,fri | Gym | weekly Mon/Wed/Fri; due 2026-12-04 (a repeat with no date starts on its first day on or after today, and today, a Friday, is one; unlike `due fri`, 1.4; design 5.11) |
 | 5.5 | Team sync every tue | Team sync | weekly on Tue; due 2026-12-08 |
 | 5.6 | Pay rent every month due jan 1 | Pay rent | monthly; due 2027-01-01 |
 | 5.7 | Close books every month-end | Close books | last day of month; due 2026-12-31 |
@@ -153,7 +149,7 @@ prints on stderr and the web shows under the chips; the design's sections
 | 5.9 | Birthday card every year due mar 3 | Birthday card | yearly; due 2027-03-03 |
 | 5.10 | Call mom every now and then | Call mom every now and then | nothing |
 | 5.11 | Water plants every week | Water plants | weekly; due 2026-12-04 |
-| 5.12 | Water plants every 2w | Water plants | every 2 weeks (the CLI's short form); due 2026-12-04 *(the date is added: draft 2 gave none)* |
+| 5.12 | Water plants every 2w | Water plants | every 2 weeks (the CLI's short form); due 2026-12-04 |
 
 ## 6. Combined
 
@@ -177,13 +173,12 @@ prints on stderr and the web shows under the chips; the design's sections
 | 7.8 | C++ homework | same | nothing |
 | 7.9 | 2+2 worksheet | same | nothing |
 | 7.10 | Check what's due tomorrow | Check what's | due 2026-12-05 (a known false match; the chip's × or --literal undoes it) |
-| 7.11 | due tomorrow | — | refused: a task needs a title (C; draft 2 left this open) |
+| 7.11 | due tomorrow | — | refused: a task needs a title (C) |
 
-## 8. Added while writing the design
+## 8. More of the grammar
 
-Rows for the owner's answers D and E, and for the recommendations of the
-design's questions (each names its question). A recommendation the owner
-rejects changes its rows.
+Rows for D and E, and for the rules of the design's section 5 that the
+rows above leave open.
 
 | # | Typed | Title | Parsed |
 |---|---|---|---|
@@ -192,22 +187,22 @@ rejects changes its rows.
 | 8.3 | Buy milk tom | same | nothing (D: `tom` alone is a word) |
 | 8.4 | Pick a tod | same | nothing (D) |
 | 8.5 | Buy milk due tmrw | same | nothing (D: no other short forms) |
-| 8.6 | File taxes due apr 15 2028 | File taxes | due 2028-04-15 (Q4) |
-| 8.7 | File taxes due 4/15/2028 | File taxes | due 2028-04-15 (Q4) |
-| 8.8 | Dentist due 2pm tomorrow | Dentist | 2026-12-05 14:00 (Q5) |
-| 8.9 | Standup due at 2pm | Standup | 2026-12-04 14:00 (Q5) |
-| 8.10 | Renew passport +3w 9am | Renew passport | 2026-12-25 09:00 (Q6) |
-| 8.11 | Pay bills due yesterday | Pay bills | due 2026-12-03 (Q7: one date grammar) |
-| 8.12 | Party due feb 30 | same | nothing; note: "feb 30" is not a date (Q8) |
-| 8.13 | Plan due +12345d | same | nothing; note: not a date, too far (Q8) |
-| 8.14 | Water plants every 0 days | same | nothing; note: the interval must be at least 1 (Q8) |
-| 8.15 | Dentist due tom 25:00 | same | nothing; note: "25:00" is not a time (Q8) |
-| 8.16 | Plan due 1899-12-31 | same | nothing; note: outside 1900-01-01 to 2200-12-31 (Q8) |
+| 8.6 | File taxes due apr 15 2028 | File taxes | due 2028-04-15 (design 5.4) |
+| 8.7 | File taxes due 4/15/2028 | File taxes | due 2028-04-15 (design 5.4) |
+| 8.8 | Dentist due 2pm tomorrow | Dentist | 2026-12-05 14:00 (design 5.4) |
+| 8.9 | Standup due at 2pm | Standup | 2026-12-04 14:00 (design 5.4) |
+| 8.10 | Renew passport +3w 9am | Renew passport | 2026-12-25 09:00 (design 5.4) |
+| 8.11 | Pay bills due yesterday | Pay bills | due 2026-12-03 (E: one date grammar) |
+| 8.12 | Party due feb 30 | same | nothing; note: "feb 30" is not a date (design 5.4) |
+| 8.13 | Plan due +12345d | same | nothing; note: not a date, too far (design 5.4) |
+| 8.14 | Water plants every 0 days | same | nothing; note: the interval must be at least 1 (design 5.6) |
+| 8.15 | Dentist due tom 25:00 | same | nothing; note: "25:00" is not a time (design 5.4) |
+| 8.16 | Plan due 1899-12-31 | same | nothing; note: outside 1900-01-01 to 2200-12-31 (design 5.4) |
 | 8.17 | Gym every mon, wed, fri | Gym | weekly Mon/Wed/Fri; due 2026-12-04 (a list may have spaces after its commas) |
 | 8.18 | Standup every weekday due 2pm | Standup | weekdays; 2026-12-04 14:00 (B: 14:00 has not passed, and Friday is a weekday) |
 | 8.19 | Standup due 10am | Standup | 2026-12-04 10:00 (it is 10:00: a time passes only once its minute is over) |
 | 8.20 | Email /“Side project” | Email | project Side project (the curly quotes a phone types) |
-| 8.21 | Email /'Side project' | Email | project Side project (single quotes count too, Q10) |
+| 8.21 | Email /'Side project' | Email | project Side project (single quotes count too, design 5.1) |
 | 8.22 | Read “due tomorrow” essay | same | nothing (quoted, curly) |
 | 8.23 | Fix Anna's bike due fri | Fix Anna's bike | due 2026-12-11 (a quote inside a word is a character) |
 | 8.24 | Plant /garden | same | nothing; note: two projects are named "garden" |
@@ -217,8 +212,8 @@ rejects changes its rows.
 | 8.28 | Renew passport due fri +3w | — | refused: two due dates (A: `+3w` is a date) |
 | 8.29 | Water plants every day every week | — | refused: two repeats (A) |
 | 8.30 | Due diligence due fri | Due diligence | due 2026-12-11 (`Due` followed by no date is a word) |
-| 8.31 | Pay   rent  due fri | Pay   rent | due 2026-12-11 (the spacing between the words left is kept, Q3) |
-| 8.32 | Call mom due fri. | same | nothing (punctuation stuck to a word makes it another word, Q12) |
+| 8.31 | Pay   rent  due fri | Pay   rent | due 2026-12-11 (the spacing between the words left is kept, design 5.9) |
+| 8.32 | Call mom due fri. | same | nothing (punctuation stuck to a word makes it another word, design 5.3) |
 | 8.33 | Fix sink /Hoem /Home | Fix sink /Hoem | project Home; note: no project "Hoem" (a name left as text is not a second project) |
 | 8.34 | +health p3 | — | refused: a task needs a title (C) |
 | 8.35 | Read "due tomorrow | same | nothing (a quote with no closing quote is an ordinary character, so `"due` is a word that is not `due`) |
@@ -256,11 +251,10 @@ both give alike is no conflict; values that differ are refused (design
 | 10.4 | Buy milk +errand +errand | +errand, +errand | Buy milk +errand +errand | nothing (a label's chip puts back every occurrence) |
 | 10.5 | Fix sink p1 p2 | p2 | Fix sink p2 | priority 1 (putting one back ends the refusal) |
 
-## 11. Added while building
+## 11. Finer points
 
-Rows for what the design left open and the build had to decide. Each names
-the section of the design that now says it, and the design's section 14
-lists why.
+Rows for the grammar's finer points. Each names the section of the design
+that says it, and why.
 
 | # | Typed | Kept or given | Title | Parsed |
 |---|---|---|---|---|

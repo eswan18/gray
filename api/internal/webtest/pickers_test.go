@@ -14,8 +14,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The first follow-up to the web app (web design 16, "A new project or
-// label from the pickers"): a project or a label is made where one is
+// A new project or label from the pickers (web design 6, "A new project
+// or label"): a project or a label is made where one is
 // chosen. The names are docs/web-accessible-names.md's, "A new project or
 // label".
 

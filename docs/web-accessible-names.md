@@ -2,8 +2,8 @@
 
 The browser suite, `api/internal/webtest`, finds every element of the web
 app by its ARIA role and its accessible name, as Chrome computes them,
-never by a CSS class, a test id or the shape of the DOM (`CLAUDE.md`, "Web
-app"). These names are therefore a contract: the screens keep them, and a
+never by a CSS class, a test id or the shape of the DOM (`web/CLAUDE.md`, "The
+end-to-end suite"). These names are therefore a contract: the screens keep them, and a
 change to one is a change to the suite in the same commit. A name is what
 a person using a screen reader hears, so it is also the app's own promise
 to them.
@@ -109,7 +109,7 @@ the one to flick away by the "Undo" it holds.
 
 ## A new project or label
 
-The pickers' way to make one (web design 16), the same wherever it is:
+The pickers' way to make one (web design 6, "A new project or label"), the same wherever it is:
 
 - "New project…" is a select's last option (quick add's Project, the
   panel's Project), never a project: chosen, by the pointer, the open

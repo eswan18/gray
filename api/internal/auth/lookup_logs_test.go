@@ -33,7 +33,7 @@ func marker(t *testing.T, prefix string) string {
 // A user lookup that fails with a Postgres error is logged by the error's
 // SQLSTATE, constraint, table, schema, column and routine, as every other
 // database error the server logs, never by its message or detail: either
-// can quote a value from the request (CLAUDE.md, "Logging"). Each path
+// can quote a value from the request (api/CLAUDE.md, "Logging"). Each path
 // that looks a user up is tried: a bearer request, a browser session and
 // the sign-in callback. An error that is not Postgres's, pgx's or the
 // server's own, is logged as it is.

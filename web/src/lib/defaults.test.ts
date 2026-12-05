@@ -7,7 +7,7 @@ import { user } from "@/test/fixtures";
 
 const P = "0f000000-0000-4000-8000-0000000000aa";
 
-it("is the personal project (owner's decision 15.4)", () => {
+it("is the personal project (owner's decision, web design 5)", () => {
   expect(defaultProjectId(user({ personal_project_id: P }))).toBe(P);
 });
 

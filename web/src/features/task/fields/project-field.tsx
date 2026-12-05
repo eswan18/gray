@@ -68,7 +68,7 @@ export function madeNotMoved(name: string, stays: string): { title: string; desc
  * which labels the server removed. The project the task is in already does
  * nothing.
  *
- * The select's last option, "New project…" (web design 16), is never a
+ * The select's last option, "New project…" (web design 6, "A new project or label"), is never a
  * move: chosen (by the pointer, from the open list or a phone's picker, or
  * Enter on it), it puts the new project's form (NameForm) in the select's
  * place; left showing it after the arrows reached it, it chooses nothing.

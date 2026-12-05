@@ -46,7 +46,7 @@ func TestImplied(t *testing.T) {
 	}{
 		{"weekdays, 9:00 past (5.3)", weekdays, &nine, 600, "", "2026-12-07"},
 		{"weekdays, 14:00 ahead (8.18)", weekdays, &two, 600, "", "2026-12-04"},
-		{"mon,wed,fri on a Friday (5.4, Q1)", monWedFri, nil, 600, "", "2026-12-04"},
+		{"mon,wed,fri on a Friday (5.4, design 5.11)", monWedFri, nil, 600, "", "2026-12-04"},
 		{"tue on a Friday (5.5)", tue, nil, 600, "", "2026-12-08"},
 		{"month-end (5.7)", monthEnd, nil, 600, "", "2026-12-31"},
 		{"month-end on the last day", monthEnd, nil, 600, "2027-02-28", "2027-02-28"},

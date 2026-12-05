@@ -2,7 +2,7 @@ import type { ErrorCode } from "@/api/types.gen";
 
 /**
  * Whether sending a request twice could do more than sending it once
- * (CLAUDE.md, the CLI's rule): a read changes nothing; a repeatable write
+ * (api/CLAUDE.md, the CLI's rule): a read changes nothing; a repeatable write
  * changes nothing more the second time (every PATCH, PUT labels, POST
  * /filters/validate, and complete and skip when they name their
  * occurrence); every other write is sent once.
