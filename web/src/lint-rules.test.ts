@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 import { ESLint, type Linter } from "eslint";
 
 // The lint rules that hold the web design's security constraints (section
-// 9): text from the server is never HTML, the app never touches cookies, and
-// every request goes through src/api/client.ts. Each snippet below must be
+// 9): text from the server is never HTML, the app never touches cookies,
+// every request goes through src/api/client.ts, and nothing is written to
+// the console. Each snippet below must be
 // refused by the rule that names it, so a rule that stops firing (a renamed
 // option, a selector that no longer matches) fails here, not in review.
 
@@ -146,10 +147,17 @@ function describeMessages(messages: Linter.LintMessage[]): string {
   return messages.map((m) => `${m.ruleId ?? "fatal"}: ${m.message}`).join("\n") || "(none)";
 }
 
+const consoles: Refusal[] = [
+  { code: `export function f(text: string) { console.info(text); }`, rule: "no-console" },
+  { code: `export function f(text: string) { console.log(text); }`, rule: "no-console" },
+  { code: `export function f(e: unknown) { console.error(e); }`, rule: "no-console" },
+];
+
 describe.each([
   ["an HTML sink", htmlSinks],
   ["a cookie", cookies],
   ["a request outside the client", requests],
+  ["a console call", consoles],
 ])("lint refuses %s", (_, cases) => {
   it.each(cases)("$code", async ({ code, rule, message }) => {
     const messages = await lint(code, "src/features/x.tsx");

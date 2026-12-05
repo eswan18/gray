@@ -342,6 +342,12 @@ them); and a phone layout that installs to the home screen. The design is
 `docs/superpowers/specs/2026-12-03-web-design.md`, which also lists what
 is not yet verified on a real phone.
 
+Quick add reads a typed line as the CLI's add does ("Typing a task's
+details", below): typing `Call dentist due tom 2pm p2 +health` shows
+chips under the field for the due date, the priority and the label, each
+with a × that keeps its words in the title instead, and Enter adds what
+the chips show.
+
 ### Running it locally
 
 The app talks only to its own origin, so in development Vite's server

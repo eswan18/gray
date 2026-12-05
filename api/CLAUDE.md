@@ -697,6 +697,12 @@ change to its output, its storage or its requests as a security change.
 - gray's `msgOccurrenceGuard` must equal the server's `msgChanged` in
   `api/internal/ops/task_actions.go`, which `TestTheOccurrenceGuardIsTheServers`
   reads from the server's source; change them together.
+- Typed entry's grammar (`internal/cli/typed`, design
+  `2026-12-04-typed-entry-design.md` section 5) has a second
+  implementation, the web app's port (`web/CLAUDE.md`, "Web app"). **A
+  new marker or form is three changes:** the Go, the TypeScript and the
+  cases (`2026-12-04-typed-entry-cases.md`), then `make typed-cases`; a
+  row of the cases that the rules do not give is a defect in one of them.
 - Tests never use the production default server: every test `Env` names
   its own server and `fakeapi.LoopbackOnly()`, which refuses any host that
   is not loopback (`TestTestEnvRefusesRealHosts`). They never wait on the

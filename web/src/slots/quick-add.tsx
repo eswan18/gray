@@ -48,8 +48,14 @@ function InlineQuickAdd({
   return (
     <>
       {layout === "desktop" ? (
-        // eslint-disable-next-line jsx-a11y/no-autofocus -- the person pressed n to type here
-        <QuickAdd me={me} layout={layout} onAdded={onAdded} autoFocus={focusOnArrival} />
+        <QuickAdd
+          me={me}
+          today={today}
+          layout={layout}
+          onAdded={onAdded}
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- the person pressed n to type here
+          autoFocus={focusOnArrival}
+        />
       ) : null}
       <JustAdded ids={ids} today={today} layout={layout} selectedId={selectedId} />
     </>
