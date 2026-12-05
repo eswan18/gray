@@ -172,7 +172,9 @@ section.
 **A row.** A round checkbox; the title on one line, cut with an ellipsis; a
 repeat mark; a priority badge (P1–P3; none for the default); the project;
 the due date or time, right-aligned. An overdue date is in the warning
-colour and bold. On a phone the row has two lines (title; then project,
+colour and bold, with "Overdue, " before it for a screen reader; the
+task's Due, in the panel, the sheet and the row menu's Due popover, shows
+one the same way (`ui/overdue.tsx`). On a phone the row has two lines (title; then project,
 priority and repeat) and the checkbox's touch area is at least 44 px; on
 desktop its target is 24 px (WCAG 2.5.8). Inside an open day of Coming
 up, whose heading names the date, a row's due cell says only its time

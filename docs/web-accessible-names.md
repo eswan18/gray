@@ -124,7 +124,8 @@ the one to flick away by the "Undo" it holds.
 - The panel's checkbox: `Complete “<title>”`, as a row's.
 - Every field's value is a button named "<label>: <value>, change":
   "Title: <title>, change", "Due: <due>, change" ("None" when there is
-  none), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
+  none; an overdue date said as a row says it, "Due: Overdue, Fri 4 Dec,
+  09:00, change"), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
   <name>, change" ("Moving to <name>…" while a move is on its way),
   "Repeats: …, change". "When overdue" is shown, not edited.
 - The editors, each labelled: "Title" (a text field); "Description" (a

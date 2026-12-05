@@ -8,6 +8,7 @@ import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
+import { OVERDUE_WORDS, overdueDate } from "@/ui/overdue";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export const TIME_NEEDS_DATE = "A time needs a date.";
@@ -45,11 +46,14 @@ export function DueField({
     setEditing(false);
   };
   const text = dueText(task, today);
+  // Overdue as a row shows it (ui/overdue.tsx): marked, and said first.
+  const overdue = task.is_overdue && task.due_date !== null;
   return (
     <FieldRow
       label="Due"
       layout={layout}
-      value={text}
+      value={overdue ? <span className={overdueDate}>{text}</span> : text}
+      valueText={overdue ? `${OVERDUE_WORDS}${text}` : text}
       onEdit={() => setEditing(true)}
       editing={editing}
       onCancel={close}
