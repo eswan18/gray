@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -11,9 +12,35 @@ import (
 
 // A label belongs to one project, which it never leaves: gray_app may not
 // update labels.project_id. It is visible to the project's members, and
-// found only while it and its project are live.
+// found only while it and its project are live. Its name is unique among
+// the project's live labels ignoring case (migration 0014).
 
 const labelColumns = `l.id, l.project_id, l.name, l.created_at, l.updated_at`
+
+// labelKeyOpen and labelKeyClose, around a name, are its folded key: the
+// expression migration 0014's live unique index,
+// labels_project_id_folded_name_live_key, compares names by, character for
+// character, so that a lookup by it finds exactly the label the index
+// would refuse a name for. Such a lookup reads the project's live labels
+// through that index by project_id, the folded comparison a filter: under
+// row-level security Postgres evaluates no function that is not
+// leakproof, as casefold is not, before the policy. It is typed entry's
+// Key (internal/cli/typed) in SQL: Unicode's composed form, each run of
+// the 25 White_Space characters one space and none around the name, then
+// Unicode's simple case folding (casefold, under the builtin C.UTF-8
+// locale). TestLabelKeyIsTypedEntrysKey (internal/clitest) compares the
+// two, and TestLabelNameIndex (internal/dbtest) holds this text to the
+// index's.
+const (
+	labelKeyOpen  = `casefold(btrim(regexp_replace(normalize(`
+	labelKeyClose = `, NFC), '[\t\n\v\f\r \U00000085\U000000a0\U00001680\U00002000\U00002001\U00002002\U00002003\U00002004` +
+		`\U00002005\U00002006\U00002007\U00002008\U00002009\U0000200a\U00002028\U00002029\U0000202f\U0000205f\U00003000]+', ` +
+		`' ', 'g'), ' '))`
+)
+
+// LabelKeySQL is the folded key of the text $1, for tests that hold the
+// store's key to the index's and to typed entry's.
+const LabelKeySQL = `SELECT ` + labelKeyOpen + `$1::text` + labelKeyClose
 
 // labelProjectIsLive is true when the project of the label aliased l is
 // live.
@@ -33,6 +60,25 @@ WHERE l.id = $1 AND l.deleted_at IS NULL AND ` + labelProjectIsLive
 	createLabelSQL = `INSERT INTO gray.labels AS l (project_id, name)
 SELECT p.id, $2::text FROM gray.projects p WHERE p.id = $1 AND p.deleted_at IS NULL
 RETURNING ` + labelColumns
+
+	// The live label of the live project $1 whose name folds as $2 does: the
+	// one the live unique index would refuse $2 for. The index allows at
+	// most one.
+	createLabelTakenSQL = `SELECT l.name FROM gray.labels l
+WHERE l.project_id = $1 AND l.deleted_at IS NULL
+  AND ` + labelKeyOpen + `l.name` + labelKeyClose + ` = ` + labelKeyOpen + `$2::text` + labelKeyClose + `
+  AND ` + labelProjectIsLive
+
+	// The live label, other than the label $1, of $1's project whose name
+	// folds as $2 does, while $1 and its project are live. The project is
+	// read by the label's id, in a sub-select of its own, never by a join
+	// of labels to labels (api/CLAUDE.md, "A task's labels are looked up
+	// one link at a time"), so each read of labels is bounded by its key.
+	renameLabelTakenSQL = `SELECT o.name FROM gray.labels o
+WHERE o.project_id = (SELECT l.project_id FROM gray.labels l
+                      WHERE l.id = $1 AND l.deleted_at IS NULL AND ` + labelProjectIsLive + `)
+  AND o.id <> $1 AND o.deleted_at IS NULL
+  AND ` + labelKeyOpen + `o.name` + labelKeyClose + ` = ` + labelKeyOpen + `$2::text` + labelKeyClose
 
 	renameLabelSQL = `UPDATE gray.labels AS l SET name = $2
 WHERE l.id = $1 AND l.deleted_at IS NULL AND ` + labelProjectIsLive + `
@@ -107,16 +153,50 @@ func GetLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID) (wire.Label, error) 
 	return l, wrap("read a label", err)
 }
 
+// LabelNameTakenError is a name another live label of the project has
+// already, ignoring case, as the live unique index compares names
+// (labelKeyOpen): Existing is that label's name, as it is spelled. The
+// name is in the field, never in the error's text.
+type LabelNameTakenError struct{ Existing string }
+
+func (e *LabelNameTakenError) Error() string {
+	return "another live label of the project has that name, ignoring case"
+}
+
+// labelNameTaken is a *LabelNameTakenError for the label's name row reads,
+// or nil when it reads none.
+func labelNameTaken(row pgx.Row) error {
+	var existing string
+	err := row.Scan(&existing)
+	switch {
+	case err == nil:
+		return &LabelNameTakenError{Existing: existing}
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	}
+	return err
+}
+
 // CreateLabel makes a label named name in a live project the caller can
-// see, and is ErrNotFound for any other.
+// see, and is ErrNotFound for any other. A name another live label of the
+// project has, ignoring case, is a *LabelNameTakenError naming that label,
+// read first; the live unique index refuses one that a concurrent request
+// gave a label after that read.
 func CreateLabel(ctx context.Context, tx pgx.Tx, projectID uuid.UUID, name string) (wire.Label, error) {
+	if err := labelNameTaken(tx.QueryRow(ctx, createLabelTakenSQL, projectID, name)); err != nil {
+		return wire.Label{}, wrap("create a label", err)
+	}
 	var l wire.Label
 	err := noRow(scanLabel(tx.QueryRow(ctx, createLabelSQL, projectID, name), &l))
 	return l, wrap("create a label", err)
 }
 
-// RenameLabel sets a live label's name.
+// RenameLabel sets a live label's name, under CreateLabel's rule; a label
+// may take its own name in another case.
 func RenameLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string) (wire.Label, error) {
+	if err := labelNameTaken(tx.QueryRow(ctx, renameLabelTakenSQL, id, name)); err != nil {
+		return wire.Label{}, wrap("rename a label", err)
+	}
 	var l wire.Label
 	err := noRow(scanLabel(tx.QueryRow(ctx, renameLabelSQL, id, name), &l))
 	return l, wrap("rename a label", err)

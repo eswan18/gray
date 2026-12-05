@@ -154,7 +154,7 @@ func TestAsViolationOnTheRealSchema(t *testing.T) {
 	t.Run("Unique", func(t *testing.T) {
 		v := f.asAlice(t, `INSERT INTO gray.labels (project_id, name) VALUES ($1, 'mine')`, f.aliceProject)
 		assert.Equal(t, db.Unique, v.Kind)
-		assert.Equal(t, "labels_project_id_name_live_key", v.Constraint)
+		assert.Equal(t, "labels_project_id_folded_name_live_key", v.Constraint)
 		assert.Equal(t, "labels", v.Table)
 	})
 
@@ -268,7 +268,7 @@ func TestAsViolationOnTheRealSchema(t *testing.T) {
 func TestLogAttrsNeverHoldPostgresText(t *testing.T) {
 	const message, detail = "duplicate key value violates something-private", "Key (name)=(private-value) exists."
 	pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: message, Detail: detail,
-		ConstraintName: "labels_project_id_name_live_key", TableName: "labels", SchemaName: "gray",
+		ConstraintName: "labels_project_id_folded_name_live_key", TableName: "labels", SchemaName: "gray",
 		ColumnName: "name", Routine: "_bt_check_unique"}
 	attrs := func(err error) map[string]any {
 		got := db.LogAttrs(err)
@@ -281,7 +281,7 @@ func TestLogAttrsNeverHoldPostgresText(t *testing.T) {
 	}
 
 	got := attrs(fmt.Errorf("store: create a label: %w", pgErr))
-	assert.Equal(t, map[string]any{"sqlstate": "23505", "constraint": "labels_project_id_name_live_key",
+	assert.Equal(t, map[string]any{"sqlstate": "23505", "constraint": "labels_project_id_folded_name_live_key",
 		"table": "labels", "schema": "gray", "column": "name", "routine": "_bt_check_unique",
 		"error": "store: create a label: (Postgres error 23505)"}, got)
 
