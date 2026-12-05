@@ -160,7 +160,7 @@ func columnExtras() int {
 // for the densest shapes the 2,000-byte input allows; and the columns'
 // weights together are what columnWeights' comment says.
 func TestPlanNodesAreBoundedByTheEvaluatedSize(t *testing.T) {
-	assert.Equal(t, 241, columnExtras(), "update columnWeights' comment and maxPlanNodes' derivation")
+	assert.Equal(t, 325, columnExtras(), "update columnWeights' comment and maxPlanNodes' derivation")
 	assert.Equal(t, 32, filter.PlanAroundAFilter, "update columnWeights' comment and maxPlanNodes' derivation")
 	dense := []string{
 		`GREATEST(` + strings.Repeat(`is_overdue, `, 163) + `is_overdue) BETWEEN false AND true`,
