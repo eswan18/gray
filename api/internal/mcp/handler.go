@@ -1,0 +1,165 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/eswan18/gray/api/internal/httpx"
+)
+
+// Path is where the MCP server is served.
+const Path = "/mcp"
+
+// Claims are what the gate verified about a request's token (auth's
+// MCPClaims, as internal/api hands them over): never the token.
+type Claims struct {
+	// Sub is identity's user id: one person.
+	Sub uuid.UUID
+	// ClientID is the client identity issued the token to, which the line
+	// logged for each tool call names.
+	ClientID string
+	// Scopes are the token's scopes.
+	Scopes []string
+}
+
+func (c Claims) has(scope string) bool { return slices.Contains(c.Scopes, scope) }
+
+// Options are what internal/api gives the MCP server: the operations, and
+// what it needs of sign-in and of the request slots, which this package
+// does not import.
+type Options struct {
+	// Ops runs the operations: *ops.Ops.
+	Ops Operations
+	// Claims is the request's verified claims, which auth.MCPGate put on
+	// its context, and false for a request that did not pass the gate.
+	Claims func(ctx context.Context) (Claims, bool)
+	// User is the Gray user of the request's caller (auth.MCPUser): found,
+	// or created on first sight, through sign-in's cached, single-flight,
+	// bounded lookup. Its errors are *httpx.Error.
+	User func(ctx context.Context) (uuid.UUID, error)
+	// Slots are the request slots every route that needs a caller takes,
+	// one per user per request; a tool call takes one when it runs.
+	Slots *httpx.RequestLimiter
+	// InsufficientScope is the WWW-Authenticate value of a step-up
+	// challenge that names scope (auth.MCPChallenge).
+	InsufficientScope func(scope string) string
+	// Version names the build, which initialize's answer reports.
+	Version string
+	// Now is the write budget's clock; nil is time.Now.
+	Now func() time.Time
+	// Log is where the tool calls' lines go, and the SDK's errors; nil is
+	// slog's default at the time of each line.
+	Log *slog.Logger
+}
+
+// Handler serves POST /mcp, behind internal/api's chain for the route
+// (doc.go). Make it once, with NewHandler: it holds the write budget and
+// the schema cache, which every request shares.
+type Handler struct {
+	o       Options
+	budget  *budget
+	schemas *mcpsdk.SchemaCache
+	sdk     *mcpsdk.StreamableHTTPHandler
+}
+
+// NewHandler builds the MCP server's handler. It makes no network or
+// database call.
+func NewHandler(o Options) *Handler {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	h := &Handler{o: o, budget: newBudget(o.Now), schemas: mcpsdk.NewSchemaCache()}
+	h.sdk = mcpsdk.NewStreamableHTTPHandler(h.serverFor, &mcpsdk.StreamableHTTPOptions{
+		// No sessions: no Mcp-Session-Id is issued or read, every POST is
+		// served on its own by a server built for its caller, and GET and
+		// DELETE are 405 (the router answers them first).
+		Stateless: true,
+		// Every POST is answered with one JSON object, never a stream.
+		JSONResponse: true,
+		// The body cap every route has (httpx.LimitBody), for the SDK's own
+		// read too: a larger body is 413.
+		MaxRequestBodyBytes: httpx.MaxBodyBytes,
+		Logger:              h.quietLogger(),
+	})
+	return h
+}
+
+// The refusals Handler answers itself, before the SDK.
+const (
+	msgBatch  = "One JSON-RPC message per request: batches are not accepted"
+	msgNoGate = "The MCP server was reached without sign-in"
+)
+
+// ServeHTTP answers POST /mcp for a request that passed the gate. A JSON
+// array, a batch of the 2025-03-26 revision, is 400 before the SDK sees
+// it: one message per request, so one tool call (design 10). Everything
+// else is the SDK's, with the request's server built for its caller.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.o.Claims(r.Context())
+	if !ok {
+		slog.ErrorContext(r.Context(), "mcp: a request reached the MCP server without passing the gate")
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusInternalServerError, Code: httpx.CodeUnknown,
+			Message: msgNoGate})
+		return
+	}
+	// The body has been read into memory already (httpx.BodyBuffer); an
+	// oversized or broken one is left for the SDK to answer, from what is
+	// put back.
+	if body, err := readBody(r); err == nil && isBatch(body) {
+		httpx.WriteError(w, r, httpx.Validation(msgBatch, nil))
+		return
+	}
+	st := &requestState{ctx: r.Context(), claims: claims}
+	h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
+}
+
+// readBody reads r's body, at most httpx.MaxBodyBytes of it, and puts back
+// on r every byte it read followed by the rest, so that the SDK reads the
+// body whole, and answers what is wrong with it.
+func readBody(r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	read, err := io.ReadAll(io.LimitReader(r.Body, httpx.MaxBodyBytes+1))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(read), r.Body), r.Body}
+	if err != nil {
+		return nil, err
+	}
+	return read, nil
+}
+
+// isBatch reports whether body is a JSON array: its first byte that is not
+// JSON's white space is [. The SDK reads a batch exactly so.
+func isBatch(body []byte) bool {
+	rest := bytes.TrimLeft(body, " \t\r\n")
+	return len(rest) > 0 && rest[0] == '['
+}
+
+// OriginRule is the MCP specification's Origin check (design 6.6): a
+// request whose Origin header is there more than once, is "null", or is not
+// one well-formed http or https origin is 403. Any well-formed origin
+// passes: what origin Claude's servers send is not documented, a page on
+// another site cannot reach /mcp at all (httpx.JSONOnly, and no CORS), and
+// /mcp reads no cookie. It comes before the gate.
+func OriginRule(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origins := r.Header.Values("Origin")
+		if len(origins) > 1 || (len(origins) == 1 && !httpx.IsOrigin(origins[0])) {
+			httpx.WriteError(w, r, &httpx.Error{Status: http.StatusForbidden, Code: httpx.CodeUnauthorized,
+				Message: "Origin refused: it must be one http or https origin"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

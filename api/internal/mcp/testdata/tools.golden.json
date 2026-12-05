@@ -1,0 +1,197 @@
+[
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Today's overview"
+    },
+    "description": "Today's view of Gray: the account's date today (YYYY-MM-DD) and its time zone, which every date and time in Gray is read in; the defaults a new task gets; and the four sections of Gray's home screen. overdue holds open tasks shown on an earlier day; today, open tasks shown on today, whether or not their time has passed; ready, ready open tasks that are undated or due more than seven days from now; coming_up, open tasks due in the next seven days, with a count for each day. Each section has its total count, its first tasks (per_section, default 10) in the home screen's order, and sql, the where clause that selects exactly its tasks, which list_tasks takes to page through the rest. A task that is not ready and is undated or due further ahead is in no section.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "per_section": {
+          "type": "integer",
+          "description": "how many tasks each section lists, 0 to 50",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false
+    },
+    "name": "get_overview",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "today": {
+          "type": "string",
+          "description": "the account's date today, YYYY-MM-DD"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "the time zone every date and time in Gray is read in"
+        },
+        "display_name": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "new_task_repeat_mode": {
+          "type": "string",
+          "description": "the repeat_mode a new repeating task gets"
+        },
+        "new_task_overdue_mode": {
+          "type": "string",
+          "description": "the overdue_mode a new task gets"
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "overdue, today, ready or coming_up"
+              },
+              "name": {
+                "type": "string"
+              },
+              "sql": {
+                "type": "string",
+                "description": "the where clause that selects exactly this section's tasks, for list_tasks"
+              },
+              "count": {
+                "type": "integer",
+                "description": "how many tasks the section holds"
+              },
+              "tasks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "ref": {
+                      "type": "string",
+                      "description": "the task's short id, which every task tool takes; it may grow as tasks are added"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "project": {
+                      "type": "string",
+                      "description": "the project's name"
+                    },
+                    "priority": {
+                      "type": "integer",
+                      "description": "1 (highest) to 4 (none)"
+                    },
+                    "due_date": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "the stored due date, YYYY-MM-DD: what add_task and update_task set and complete_task names"
+                    },
+                    "shown_on": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "the date Gray shows the task on, and a filter's due_date: today for an overdue bump_today task, else due_date"
+                    },
+                    "due_time": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "HH:MM"
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "label names"
+                    },
+                    "is_recurring": {
+                      "type": "boolean"
+                    },
+                    "is_ready": {
+                      "type": "boolean"
+                    },
+                    "is_overdue": {
+                      "type": "boolean"
+                    },
+                    "completed_at": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "description": "null while open; a repeating task stays open"
+                    }
+                  },
+                  "required": [
+                    "ref",
+                    "title",
+                    "project",
+                    "priority",
+                    "due_date",
+                    "shown_on",
+                    "due_time",
+                    "labels",
+                    "is_recurring",
+                    "is_ready",
+                    "is_overdue",
+                    "completed_at"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "its first tasks, in the home screen's order"
+              },
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "date",
+                    "count"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "coming_up only: each day's count"
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "sql",
+              "count",
+              "tasks",
+              "days"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "today",
+        "timezone",
+        "display_name",
+        "new_task_repeat_mode",
+        "new_task_overdue_mode",
+        "sections"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Today's overview"
+  }
+]

@@ -14,6 +14,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/api"
 	"github.com/eswan18/gray/api/internal/auth"
+	"github.com/eswan18/gray/api/internal/auth/idptest"
 )
 
 // row is a route as the table shows it.
@@ -68,11 +69,14 @@ var wantRoutes = []row{
 	{"GET", "/api/v1/filters/{id}", api.User, "gray:read", "GetFilter"},
 	{"PATCH", "/api/v1/filters/{id}", api.User, "gray:write", "UpdateFilter"},
 	{"DELETE", "/api/v1/filters/{id}", api.User, "gray:write", "DeleteFilter"},
+	{"POST", "/mcp", api.MCP, "", "MCP: the tools of internal/mcp"},
+	{"GET", "/.well-known/oauth-protected-resource/mcp", api.Public, "", "MCP: protected-resource metadata"},
 }
 
 // The public routes, named one by one: anything else needs a caller, or is
 // sign-in or sign-out.
-var publicRoutes = []string{"GET /api/health", "GET /api/live", "GET /api/v1/config"}
+var publicRoutes = []string{"GET /api/health", "GET /api/live", "GET /api/v1/config",
+	"GET /.well-known/oauth-protected-resource/mcp"}
 
 func rowsOf(routes []api.Route) []row {
 	var out []row
@@ -106,6 +110,10 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 			assert.True(t, strings.HasPrefix(r.Path, "/oauth/"), r.Path)
 		case api.SignOut:
 			assert.Equal(t, "POST /api/v1/logout", r.Method+" "+r.Path)
+		case api.MCP:
+			// Its tools check their own scopes, where they run.
+			assert.Equal(t, "POST /mcp", r.Method+" "+r.Path)
+			assert.Empty(t, r.Scope)
 		}
 	}
 	assert.Equal(t, publicRoutes, public)
@@ -223,6 +231,30 @@ func TestEveryRouteRefusesWhatItMust(t *testing.T) {
 				resp := e.serve(req)
 				resp.requireError(t, http.StatusForbidden, "UNAUTHORIZED", "Cross-site request refused")
 				assert.Empty(t, resp.rec.Result().Cookies(), "a refused sign-out clears nothing")
+
+			case api.MCP:
+				// Its own sign-in, which reads no cookie: nothing but a
+				// token for the MCP server's resource gets past it, and a
+				// request no page on another site could send.
+				challenge := `Bearer resource_metadata="` + appBase + `/.well-known/oauth-protected-resource/mcp", ` +
+					`scope="gray:read gray:write"`
+				for _, req := range []*http.Request{mcpRequest("", listTools), browser.newRequest(route.Method, path, listTools)} {
+					resp := e.serve(req)
+					resp.requireError(t, http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted")
+					assert.Equal(t, challenge, resp.Header.Get("WWW-Authenticate"))
+				}
+				for _, token := range []string{"not-a-token", reader.token, writer.token, browser.token} {
+					resp := e.serve(mcpRequest(token, listTools))
+					resp.requireError(t, http.StatusUnauthorized, "UNAUTHORIZED", "Token not accepted")
+					assert.True(t, strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), `Bearer error="invalid_token"`))
+				}
+				good := e.idp.MCPToken(mcpResource, idptest.NewSub(), "gray:read gray:write")
+				form := mcpRequest(good, listTools)
+				form.Header.Set("Content-Type", "text/plain")
+				e.serve(form).requireError(t, http.StatusForbidden, "UNAUTHORIZED", "Cross-site request refused")
+				null := mcpRequest(good, listTools)
+				null.Header.Set("Origin", "null")
+				e.serve(null).requireError(t, http.StatusForbidden, "UNAUTHORIZED")
 
 			default:
 				t.Fatalf("route %s %s is not classified", route.Method, route.Path)

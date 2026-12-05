@@ -104,13 +104,15 @@ func readRegular(root *os.Root, name string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// isServerPath reports whether p is the server's own, /api or /oauth or a
-// path under either, compared ignoring case: no such path ever falls
-// through to the app, so an API client with a wrong URL, in any case, is
-// told so in JSON.
+// isServerPath reports whether p is the server's own, /api, /oauth, /mcp
+// or /.well-known or a path under one of them, compared ignoring case: no
+// such path ever falls through to the app, so an API or MCP client with a
+// wrong URL, in any case, is told so in JSON. A client probing for
+// /.well-known/oauth-protected-resource, which no route has, reads the
+// JSON 404, not the app's page.
 func isServerPath(p string) bool {
 	lower := strings.ToLower(p)
-	for _, prefix := range []string{"/api", "/oauth"} {
+	for _, prefix := range []string{"/api", "/oauth", "/mcp", "/.well-known"} {
 		if lower == prefix || strings.HasPrefix(lower, prefix+"/") {
 			return true
 		}

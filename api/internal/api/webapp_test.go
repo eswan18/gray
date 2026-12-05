@@ -16,6 +16,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/api"
 	"github.com/eswan18/gray/api/internal/auth"
+	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/httpx"
 	"github.com/eswan18/gray/api/internal/ops"
 )
@@ -30,6 +31,19 @@ func newAppEnv(t *testing.T, dist string) (*env, *syncBuffer) {
 	e.cfg.WebDist = dist
 	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
 	return e, logs
+}
+
+// captureStartUp builds a server with change applied to a new env's
+// configuration, with slog's default logger sent to the buffer it returns.
+// It reaches no database: building one does not.
+func captureStartUp(t *testing.T, change func(e *env)) *syncBuffer {
+	t.Helper()
+	e := &env{t: t, cfg: config.Config{AppBaseURL: appBase, MCPResourceURL: mcpResource,
+		IDPPublicURL: "https://identity.test", DatabaseMaxConns: config.DefaultDatabaseMaxConns}}
+	change(e)
+	logs := captureLogs(t)
+	api.Handler(ops.New(nil), auth.New(e.cfg, nil, nil), nil, e.cfg)
+	return logs
 }
 
 // allMethods are the methods TestServerPathsNeverFallThrough tries.
@@ -84,6 +98,9 @@ func TestServerPathsNeverFallThrough(t *testing.T) {
 	}
 	require.Len(t, serverPaths, len(unknownPaths)-2)
 	paths := slices.Concat(serverPaths, malformedIDPaths(), []string{
+		"/mcp/", "/MCP", "/Mcp", "/mcp/x", "/mcp.js", "/.well-known", "/.well-known/", "/.well-known/x",
+		"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server",
+		"/.well-known/oauth-protected-resource/mcp/x", "/.WELL-KNOWN/oauth-protected-resource/mcp",
 		"/api/internal/nope", "/api/internal/home/x", "/API/internal/home", "/api/internal/home.js", "/API/v1/me", "/Api/v1/tasks", "/Oauth/nope", "/OAUTH/LOGIN",
 		"/OAuth", "/API", "/api/x.js", "/api/app-abc123.js", "/oauth/x.png", "/api/v1/tasks/x/y.js",
 		"/API/assets/app-abc123.js", "/api/v1/../../assets/app-abc123.js", "/oauth/../theme.js",
@@ -192,18 +209,38 @@ func TestTheAppIsLoggedAtStartUp(t *testing.T) {
 	dist := api.WriteDist(t)
 	_, logs := newAppEnv(t, dist)
 	lines := logLines(t, logs)
-	require.Len(t, lines, 1, "%s", logs)
-	assert.Equal(t, "INFO", lines[0]["level"])
-	assert.Equal(t, "api: serving the web app", lines[0]["msg"])
-	assert.Equal(t, dist, lines[0]["web_dist"])
+	require.Len(t, lines, 2, "%s", logs)
+	assert.Equal(t, "api: serving MCP", lines[0]["msg"], "the MCP line comes first")
+	assert.Equal(t, "INFO", lines[1]["level"])
+	assert.Equal(t, "api: serving the web app", lines[1]["msg"])
+	assert.Equal(t, dist, lines[1]["web_dist"])
 
 	for _, missing := range []string{filepath.Join(t.TempDir(), "missing"), ""} {
 		_, logs := newAppEnv(t, missing)
 		lines := logLines(t, logs)
-		require.Len(t, lines, 1, "%s", logs)
-		assert.Equal(t, "WARN", lines[0]["level"])
-		assert.Equal(t, "api: the web app is not served; its pages answer NOT_FOUND", lines[0]["msg"])
-		assert.Equal(t, missing, lines[0]["web_dist"])
-		assert.Contains(t, lines[0]["reason"], "WEB_DIST")
+		require.Len(t, lines, 2, "%s", logs)
+		assert.Equal(t, "WARN", lines[1]["level"])
+		assert.Equal(t, "api: the web app is not served; its pages answer NOT_FOUND", lines[1]["msg"])
+		assert.Equal(t, missing, lines[1]["web_dist"])
+		assert.Contains(t, lines[1]["reason"], "WEB_DIST")
+	}
+}
+
+// Handler, which runs once at start-up, says whether it serves MCP, and,
+// when not, why (design 6.7): unset, or on another origin, as a preview's
+// inherited MCP_RESOURCE_URL is.
+func TestMCPIsLoggedAtStartUp(t *testing.T) {
+	for _, c := range []struct{ resource, msg, attr, want string }{
+		{mcpResource, "api: serving MCP", "resource", mcpResource},
+		{"", "api: MCP is off; /mcp answers 503", "reason", "MCP_RESOURCE_URL is not set"},
+		{"https://staging.gray.test/mcp", "api: MCP is off; /mcp answers 503", "reason",
+			"MCP_RESOURCE_URL is not on APP_BASE_URL's origin"},
+	} {
+		logs := captureStartUp(t, func(e *env) { e.cfg.MCPResourceURL = c.resource })
+		lines := logLines(t, logs)
+		require.NotEmpty(t, lines)
+		assert.Equal(t, "INFO", lines[0]["level"])
+		assert.Equal(t, c.msg, lines[0]["msg"])
+		assert.Equal(t, c.want, lines[0][c.attr])
 	}
 }

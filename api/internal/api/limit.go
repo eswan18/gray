@@ -60,6 +60,16 @@ func userRequestSlots(cfg config.Config) int {
 	return conns - reservedConns - auth.MaxUserLookups
 }
 
+// mcpKey is the request's MCP caller, which auth.MCPGate has made sure of,
+// as the body buffer counts it: by the token's subject, one person.
+func mcpKey(r *http.Request) (string, bool) {
+	c, ok := auth.MCPClaimsFrom(r.Context())
+	if !ok {
+		return "", false
+	}
+	return c.Sub.String(), true
+}
+
 // callerKey is the request's caller, which auth.Require has made sure of,
 // as the request limiter counts it: by Gray user, whatever the credential.
 func callerKey(r *http.Request) (string, bool) {
