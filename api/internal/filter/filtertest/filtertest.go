@@ -813,10 +813,11 @@ func NestedScalarIn(levels, items int) string {
 }
 
 // JITAttack is the third review's filter: two references to labels and
-// GREATEST of refs references to is_overdue, a 60-node expression in the
-// view, computed once a row behind the fence since migration 0011, under
-// BETWEEN, which copies it. With 160, it took 10.6 to 18.5 s to compile
-// with JIT, before the server turned JIT off for filters.
+// GREATEST of refs references to is_overdue, an expression of 125 to 127
+// plan nodes in the view, computed once a row behind the fence since
+// migration 0011, under BETWEEN, which copies it. With 160, when the
+// expression was 60 nodes, it took 10.6 to 18.5 s to compile with JIT,
+// before the server turned JIT off for filters.
 func JITAttack(refs int) string {
 	return `'a'=ANY(labels) OR 'b'=ANY(labels) OR GREATEST(` +
 		strings.TrimSuffix(strings.Repeat("is_overdue, ", refs), ", ") + `) BETWEEN false AND true`

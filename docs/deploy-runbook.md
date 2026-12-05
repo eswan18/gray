@@ -1277,3 +1277,38 @@ wrong".
    **Success:** `12|f` and `labels_name_not_a_date_shortcut|t`; and
    `gray label add 3d` answers that a label cannot be named like a date
    shortcut, before sending anything.
+
+## Migration 13: overdue across daylight saving
+
+Migration 13 (`0013_overdue_instants.up.sql`) replaces
+`gray.tasks_computed` so that `is_overdue` compares instants: a timed task
+is overdue once the first moment the user's clock shows its due date and
+time has passed, and no longer stops being overdue for up to an hour
+after the user's zone falls back (schema design, section 7, `is_overdue`). It
+changes no row, policy or grant, and `due_date` and `due_time` mean what
+they meant. It is an ordinary migration: merge, glance at staging,
+promote ("An ordinary migration"). It does replace a view, which "A
+migration that changes policies" covers, but as for 12 the restore point
+(`before-0013-<date>`) is optional: nothing of yours changes, and a fault
+in the view is fixed by the next migration.
+
+One thing is its own: it waits for the view. It locks no table, so it has
+no lock loop, and replacing the view queues behind any request that is
+reading tasks, for at most the 5 seconds of its lock timeout; requests
+that arrive meanwhile wait behind it, for a moment in the usual case. Of
+the tables it holds only what no request's lock conflicts with, so,
+unlike 11, which held its seven tables while it replaced the views, it
+cannot deadlock with a request (`TestOverdueMigrationQueuesForTheView`).
+If a session holds the view for longer, it gives up with 55P03, version
+12 is recorded again, not dirty, and the Job's retries run it again ("If
+something goes wrong": a long transaction, with 5 seconds in place of
+30).
+
+- **Its check** (optional), on staging and then on production:
+
+  ```sh
+  owner_psql <env> -At -c "SELECT version || '|' || dirty FROM public.schema_migrations;" \
+    -c "SELECT pg_get_viewdef('gray.tasks_computed'::regclass) LIKE '%first_at%';"
+  ```
+
+  **Applied:** `13|f` and `t`.

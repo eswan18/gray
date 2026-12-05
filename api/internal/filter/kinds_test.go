@@ -300,8 +300,8 @@ func TestWeightedSize(t *testing.T) {
 		}
 		return n - planAroundAFilter
 	}
-	// is_overdue's expression, once: 75 less the 3 its reference counts.
-	const overdue = 75 - plainColumnWeight
+	// is_overdue's expression, once: 159 less the 3 its reference counts.
+	const overdue = 159 - plainColumnWeight
 	// A_Expr, its name, ColumnRef at 3 and its name, A_Const; and is_overdue's
 	// expression.
 	assert.Equal(t, 7+overdue, plan(`is_overdue = true`))

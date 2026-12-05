@@ -1164,7 +1164,7 @@ reference machine, work Postgres does before it reads the first row),
 counting each column the filter names once at its weight, what its first
 reference adds to the plan behind the fence in `api.tasks` (migration
 0011), measured in an empty database and three seeded shapes, with
-statistics and without, plus a quarter (`labels` 115, `is_overdue` 75,
+statistics and without, plus a quarter (`labels` 115, `is_overdue` 159,
 `is_ready` 37, `due_date` 20, `project` 8, `is_recurring` 4, every other
 column 3; `TestColumnsMatchTheView` measures them from the migrated view),
 and every reference and copy at 3; plus what Postgres adds that the tree
@@ -1172,7 +1172,7 @@ lacks (3 nodes for each `WHEN` of a simple `CASE`, 1 for a missing `ELSE`,
 2 for a date keyword, and 32 for a gating `Result` above the fence). Behind
 the fence a column is computed once a row however often the filter names
 it, so no filter within the 2,000-node expanded budget counts more than
-8,273, and the plan budget refuses nothing while the fence stands; it
+8,357, and the plan budget refuses nothing while the fence stands; it
 stays as the stated bound, which would bind again if the expanded budget
 rose past about 9,900 nodes, the weights grew, or the fence went.
 

@@ -37,10 +37,11 @@ const MaxFilterMatches = 50_000
 // jit_above_cost before it reads the first row, and nothing interrupts the
 // compiler: the statement timeout is checked only once it returns. A user
 // with enough tasks takes any filter over that cost, and compiling takes
-// time in proportion to the plan: is_overdue's expression alone is 60
-// nodes. Review measured 10.6 to 18.5 s for a filter of under 2,000 bytes
-// naming it 160 times, before the fence in api.tasks computed each column
-// once a row, against 0.13 s with JIT off. Filters run over one user's
+// time in proportion to the plan: is_overdue's expression alone is 125 to
+// 127 nodes. Review measured 10.6 to 18.5 s for a filter of under 2,000
+// bytes naming it 160 times, when the expression was 60 nodes and before
+// the fence in api.tasks computed each column once a row, against 0.13 s
+// with JIT off. Filters run over one user's
 // tasks and lose nothing by it. It is set before the role, as a setting of
 // the server's, and first, so that the two set_config statements after it
 // are never compiled either: SET is not planned, but a SELECT is, and in a

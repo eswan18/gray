@@ -401,6 +401,59 @@ Definitions *(my calls)*:
 - `is_overdue`: the task is not completed and its displayed due date is
   before today, or it has a `due_time` and that moment has passed. A
   `bump_today` task is therefore never overdue by date, only by time of day.
+  `due_date` and `due_time` are a date and a time on the user's clock, in
+  the user's zone; "that moment has passed" compares instants, not clock
+  readings (migration 0013). A timed task's due moment is the first
+  instant at which the user's clock shows its displayed due date and time.
+  The task is overdue once that moment has passed, strictly: not at the
+  instant itself, and from a microsecond later. It then stays overdue:
+  - a time the clock shows once is overdue once that instant has passed;
+  - a time the clock repeats, in the hour (or half hour, or two) the
+    user's zone falls back, is overdue once its first occurrence has
+    passed, and stays overdue through the second pass;
+  - a time the clock skips, in the gap the zone springs forward over, has
+    no such instant: it is overdue from the moment the clock jumps past
+    it, the end of the gap, that moment included (in America/Chicago,
+    02:30 on 2026-03-08 from 03:00 CDT);
+  - a due time of 24:00 is the next midnight, and the task is overdue at
+    that midnight itself, because its displayed due date is then past.
+
+  That is how a person reads a deadline: it has passed once the clock has
+  passed it, and it does not un-pass when the clock is set back. It is not
+  Postgres's own reading of `(due_date + due_time) AT TIME ZONE zone`,
+  which (the Postgres 18 documentation, Appendix B.2, "Handling of Invalid
+  or Ambiguous Timestamps") gives a skipped time the UTC offset in force
+  just before the change and a repeated one the offset in force just after
+  it, the later of the two instants either way: Chicago's skipped 02:30 at
+  03:30 CDT, and a repeated 01:30 at its second occurrence, an hour after
+  the clock first passed it. So the view holds a timed task overdue when
+  its date and time are earlier than the user's clock now reads, which
+  decides every time the clock shows once and every skipped one; or when
+  its date and time, read with the UTC offset in force a day before them,
+  name an instant earlier than now at which the clock showed them, which
+  for a repeated time is its first occurrence. That instant is checked
+  because, for a time within a day after a fall-back, it is an hour early,
+  and the clock then showed another time. An untimed task is overdue once
+  the user's date is past its displayed due date, from that midnight
+  itself. `TestIsOverdueAcrossDaylightSaving` holds the view to all of
+  this, to the microsecond, in zones whose changes are an hour, half an
+  hour (Australia/Lord_Howe), two hours (Antarctica/Troll) and at midnight
+  (America/Santiago), and
+  `TestPostgresReadsASkippedOrRepeatedTimeAsTheLaterInstant` pins
+  Postgres's own reading. Readiness, expiry, bumping and the displayed due
+  date compare whole dates in the user's zone.
+
+  Two limits are known and accepted. An untimed task's `is_overdue`, like
+  date-based expiry and `bump_today`, follows the user's current date, and
+  in the few zones whose fall-back once crossed midnight
+  (America/St_Johns, America/Goose_Bay and America/Moncton before 2011,
+  Antarctica/Casey in 2010) that date went back for about an hour, so
+  those could flip back for that hour; no change in tzdata 2026f from 2011
+  to 2200 does so. And the timed reading assumes a zone's changes are more
+  than a day apart: were a future tzdata to put a fall-back within 24
+  hours plus its length of another change, a task would be overdue late,
+  never early, and nothing would fail. The closest changes today are 167
+  hours apart.
 - `is_ready`: true when there is no ready date or lead, or when the ready
   point (the date, or due date minus lead) is today or earlier. It ignores
   completion.
@@ -496,7 +549,8 @@ password generated at run time, as the manual step does on Neon.
   `task_events` rows.
 - **Constraints:** each rule in 6.3 rejects the bad combination.
 - **View logic:** `bump_today`, `expire`, `is_ready` and `is_overdue` across
-  timezones either side of midnight.
+  timezones either side of midnight, and `is_overdue` across
+  daylight-saving changes.
 - **Safety check:** passes on the migrated database; fails when a table
   without RLS, an owner-run view or an extra `SECURITY DEFINER` function is
   added.
@@ -521,22 +575,6 @@ These do not block this project. Each needs a decision in the project named.
   The migration lock is per database, while roles belong to the cluster, so
   two first-time migrations can race to create them. It does not arise on
   Neon, where each branch is its own cluster; the tests serialise it.
-- **`is_overdue` flips back for up to an hour after a daylight-saving
-  fall-back (the next migration that replaces `gray.tasks_computed`).**
-  The view decides that a timed task due today is overdue by comparing
-  wall-clock times, `due_time < (now() AT TIME ZONE users.timezone)::time`,
-  so on the day a zone falls back a task due in the repeated hour is
-  overdue in its first pass, not overdue again once the clocks go back,
-  and overdue again when the second pass reaches its time.
-  `TestKnownLimitationIsOverdueFlipsBackAfterAFallBack`
-  (`api/internal/dbtest/dst_test.go`) pins today's behaviour. *The owner's
-  decision:* fix it by comparing instants, `(due_date +
-  due_time) AT TIME ZONE users.timezone < now()`, folded into the next
-  migration that replaces `gray.tasks_computed` for another reason, not in
-  a migration of its own. Storage stays wall-clock: `due_date` and
-  `due_time` keep meaning a date and a time in the user's zone. That
-  migration replaces the test's fall-back expectations with the new,
-  monotonic ones rather than deleting the test.
 - **What the safety check does not enforce.** It checks structure, not
   content: any single policy on a table satisfies it; it does not check the
   grants of `gray_app` and `gray_filter`, `security_barrier` on the views,
