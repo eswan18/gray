@@ -773,6 +773,8 @@ describe("accessibility", () => {
     await user.tab();
     expect(screen.getByRole("link", { name: "Buy milk" })).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole("button", { name: "More actions for “Buy milk”" })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole("checkbox", { name: "Complete “Oat milk”" })).toHaveFocus();
   });
 

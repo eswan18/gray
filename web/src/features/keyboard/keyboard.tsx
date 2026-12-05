@@ -18,6 +18,7 @@ import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
 import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
 import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
+import { useOpenRowMenuFromKeys } from "@/slots/row-menu";
 import { useFocusSearch } from "@/slots/search";
 import { Kbd } from "@/ui/kbd";
 
@@ -156,12 +157,17 @@ export function useScreenSelection(
  *   Escape  closes the open task, by its one close (useTaskClose); else
  *           clears the selection. Inside the panel the panel closes
  *           itself and the key goes no further.
+ *   .       opens the actions menu of the row holding focus, else of the
+ *           selected row (slots/row-menu), under its ⋮, focus on its first
+ *           item; Shift+F10 and the menu key, the platforms' own way to a
+ *           context menu, do too, in place of the browser's
  *   ?       opens "Keyboard shortcuts"
  *
  * While a task's panel lies over the page (768 to 1,099 px wide, where
  * main is inert: shell.tsx), the keys that act on what it covers, n, j,
- * k, x and Enter, do nothing and leave the key to the browser: the rows
- * and quick add are beneath it. /, Escape and ? act as ever.
+ * k, x, Enter and the menu's keys, do nothing and leave the key to the
+ * browser: the rows and quick add are beneath it. /, Escape and ? act as
+ * ever.
  */
 export function ShellShortcuts({ layout }: { layout: Layout }) {
   const navigate = useNavigate();
@@ -173,6 +179,7 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   const goToTask = useGoToTask();
   const focusSearch = useFocusSearch();
   const complete = useComplete();
+  const openRowMenu = useOpenRowMenuFromKeys();
   const [ownHelp, setOwnHelp] = useState(false);
   const help = keys ? keys.help : ownHelp;
   const setHelp = keys ? keys.setHelp : setOwnHelp;
@@ -180,6 +187,8 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   // A phone has no keys; a window narrowed to one closes the list.
   if (!desktop && help) setHelp(false);
 
+  const rowMenu: Binding = () =>
+    covered ? false : openRowMenu(screen?.current?.selected()?.id ?? null);
   const bindings: Record<ShortcutKey, Binding> = {
     n: () => {
       if (covered) return false;
@@ -203,6 +212,9 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
       if (taskOpen) closeTask();
       else return screen?.current?.clear() ?? false;
     },
+    ".": rowMenu,
+    "Shift+F10": rowMenu,
+    ContextMenu: rowMenu,
     "?": () => setHelp(true),
   };
   useShortcuts(bindings, desktop);

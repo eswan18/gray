@@ -1,5 +1,5 @@
 import { Repeat } from "lucide-react";
-import { useLayoutEffect, type CSSProperties, type Ref } from "react";
+import { useCallback, useLayoutEffect, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
@@ -8,6 +8,7 @@ import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
 import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/slots/phone";
+import { MoreButton, useRowMenu } from "@/slots/row-menu";
 import { cn } from "@/ui/cn";
 import { PriorityBadge } from "@/ui/priority-badge";
 import { RoundCheck } from "@/ui/round-check";
@@ -38,7 +39,7 @@ export interface TaskRowProps {
     index: number;
     setSize: number;
     style: CSSProperties;
-    ref: Ref<HTMLLIElement>;
+    ref: (el: HTMLLIElement | null) => void;
   };
 }
 
@@ -53,6 +54,13 @@ export interface TaskRowProps {
  * link tells the task where it was opened from (task-entry.ts), which a
  * phone shows behind the task's sheet; beside another task's panel, it
  * opens its task in that one's place in history (taskLink).
+ *
+ * Its menu of quick actions (web design 6, "Quick actions"; slots/row-menu)
+ * opens, on desktop, from the ⋮ at its end (shown while the row is
+ * hovered or holds focus, always taking its room), from a right-click
+ * anywhere on it, and from the keyboard's "."; on a phone, from a finger
+ * held on it. While the menu, or what it opened, is open, the row shows
+ * current, as the keyboard's selection does.
  *
  * Every string of the task's is a React text child: nothing here can
  * become HTML (design 9). Titles and project names take their own
@@ -78,6 +86,16 @@ export function TaskRow({
   useLayoutEffect(() => {
     if (selected && takeRowFocus(task.id)) focusRow(task.id);
   }, [selected, task.id]);
+  const menu = useRowMenu(task, today, layout);
+  const measure = virtual?.ref;
+  const { rowRef } = menu;
+  const liRef = useCallback(
+    (el: HTMLLIElement | null) => {
+      rowRef(el);
+      measure?.(el);
+    },
+    [rowRef, measure],
+  );
   const opens = taskLink(location, task.id);
   const title = (
     <Link
@@ -115,17 +133,18 @@ export function TaskRow({
   return (
     <li
       id={"row-" + task.id}
-      ref={virtual?.ref}
+      ref={liRef}
       data-index={virtual?.index}
       aria-posinset={virtual ? virtual.index + 1 : undefined}
       aria-setsize={virtual?.setSize}
       style={virtual?.style}
+      onContextMenu={menu.onContextMenu}
       className={cn(
-        "border-t border-line transition-colors duration-300",
-        (selected || advanced) && "bg-chip",
+        "group/row border-t border-line transition-colors duration-300",
+        (selected || advanced || menu.open) && "bg-chip",
       )}
     >
-      <RowSwipe layout={layout} onComplete={() => onComplete(task)}>
+      <RowSwipe layout={layout} onComplete={() => onComplete(task)} onLongPress={menu.onLongPress}>
         <div
           data-row-line=""
           className={cn(
@@ -157,6 +176,7 @@ export function TaskRow({
             withinDay={withinDay}
             className={phone ? "pl-2" : "w-[92px]"}
           />
+          {menu.more ? <MoreButton {...menu.more} /> : null}
         </div>
       </RowSwipe>
     </li>

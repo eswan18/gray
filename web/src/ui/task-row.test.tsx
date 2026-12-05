@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import type { Task } from "@/api/types.gen";
 import { task } from "@/test/fixtures";
+import { RowMenuProvider } from "@/slots/row-menu";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { TaskRow, type TaskRowProps } from "@/ui/task-row";
 
@@ -225,5 +226,43 @@ describe("on a phone", () => {
     );
     expect(li.querySelector("time")).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
     expect(li.querySelector("time")).toHaveClass("text-warn", "font-semibold");
+  });
+});
+
+describe("its menu of quick actions (slots/row-menu)", () => {
+  function inShell(t: Task, layout: Layout) {
+    const view = renderWithProviders(
+      <RowMenuProvider>
+        <main id="main">
+          <ul>
+            <TaskRow task={t} today={TODAY} layout={layout} onComplete={vi.fn()} />
+          </ul>
+        </main>
+      </RowMenuProvider>,
+      { layout },
+    );
+    return view.container.querySelector("li")!;
+  }
+
+  it("is no part of a row outside the shell, which has no menus", () => {
+    const { li } = row(rent());
+    expect(within(li).queryByRole("button", { name: /^More actions/ })).toBeNull();
+  });
+
+  it("is the ⋮ at a desktop row's end, after the date, named for the task", () => {
+    const li = inShell(rent(), "desktop");
+    const more = within(li).getByRole("button", { name: "More actions for “Pay rent”" });
+    expect(more).toHaveAttribute("aria-haspopup", "menu");
+    expect(line(li).lastElementChild).toBe(more);
+    expect(li).toHaveClass("group/row");
+  });
+
+  it("is a finger held on a phone's row, which has no ⋮, and selects no text there nor shows a callout", () => {
+    const li = inShell(rent(), "phone");
+    expect(within(li).queryByRole("button", { name: /^More actions/ })).toBeNull();
+    expect(li.querySelector("[data-swipe-row]")).toHaveClass(
+      "select-none",
+      "[-webkit-touch-callout:none]",
+    );
   });
 });

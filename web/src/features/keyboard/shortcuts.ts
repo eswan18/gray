@@ -10,6 +10,10 @@ export const SHORTCUTS = [
   { keys: ["j", "k"], does: "Select the next or the previous task in the list" },
   { keys: ["x"], does: "Complete the selected task" },
   { keys: ["Enter"], does: "Open the selected task" },
+  {
+    keys: [".", "Shift+F10", "ContextMenu"],
+    does: "Show the actions of the focused or selected task",
+  },
   { keys: ["n"], does: "Add a task" },
   { keys: ["/"], does: "Search" },
   { keys: ["Escape"], does: "Close the open task, or clear the selection" },
@@ -25,8 +29,17 @@ export const OTHER_KEYS = [
   { keys: ["F8"], does: "Go to the notifications, where Undo is" },
 ] as const satisfies readonly { keys: readonly string[]; does: string }[];
 
-/** A key a shortcut is bound to: KeyboardEvent.key's value for it. */
+/**
+ * A key a shortcut is bound to: KeyboardEvent.key's value for it, or, for
+ * a chord with Shift that names no character of its own, "Shift+" and the
+ * key's (Shift+F10, the platforms' other way to a context menu).
+ */
 export type ShortcutKey = (typeof SHORTCUTS)[number]["keys"][number];
+
+/** The name a key press is bound by: e.key, or "Shift+F10". */
+export function shortcutName(event: Pick<KeyboardEvent, "key" | "shiftKey">): string {
+  return event.key === "F10" && event.shiftKey ? "Shift+F10" : event.key;
+}
 
 /** Elements in which keys are text, never shortcuts. */
 const TYPING = [
@@ -43,8 +56,10 @@ const TYPING = [
 
 /**
  * Elements that own the keys pressed inside them: a dialog, a menu or a
- * listbox (Radix's, or any), and a form, which is what every editor is (a
- * field of the task panel being changed, quick add, the search).
+ * listbox (Radix's, or any: a row's menu of quick actions, and its
+ * submenus and its sheet, among them), and a form, which is what every
+ * editor is (a field of the task panel being changed, quick add, the
+ * search).
  */
 const OWNS_KEYS = [
   "[role='dialog']",
@@ -55,7 +70,11 @@ const OWNS_KEYS = [
   "form",
 ].join(", ");
 
-/** A layer open anywhere on the page, which owns the keyboard wherever focus is. */
+/**
+ * A layer open anywhere on the page, which owns the keyboard wherever focus
+ * is: so while a row's menu is open, or the Due editor or a question it
+ * opened, no key acts on the rows beneath, wherever focus has wandered.
+ */
 const OPEN_LAYER = [
   "[role='dialog'][data-state='open']",
   "[role='alertdialog'][data-state='open']",
@@ -122,7 +141,7 @@ export function useShortcuts(
   // An effect event sees the latest bindings without subscribing again,
   // and without a ref written during render, which the hooks lint refuses.
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    const action = (bindings as Record<string, Binding | undefined>)[e.key];
+    const action = (bindings as Record<string, Binding | undefined>)[shortcutName(e)];
     if (!action || whyNot(e) !== null) return;
     if (action() !== false) e.preventDefault();
   });
