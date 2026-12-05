@@ -1,0 +1,851 @@
+import { useQuery } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import userEvent from "@testing-library/user-event";
+import { http } from "msw";
+
+import { NOT_FOUND_MESSAGE } from "@/lib/report";
+import { OCCURRENCE_GUARD } from "@/api/history";
+import { keys } from "@/api/keys";
+import type { RefetchGate } from "@/api/refetch-gate";
+import { api } from "@/api/routes";
+import type { Home, Task, TaskEvent } from "@/api/types.gen";
+import { complete, useComplete } from "@/features/complete/use-complete";
+import { ADVANCED_MS, UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { HomeScreen } from "@/features/home/home-screen";
+import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
+import { answers, deferred, gray, ok, timeout, until, type Reply } from "@/test/http";
+import { renderApp, renderWithProviders } from "@/test/render";
+import { server } from "@/test/server";
+import { Toaster } from "@/ui/toast";
+import { RoundCheck } from "@/ui/round-check";
+
+// Completion from a row, with undo (web design 6; the plan's Task 10). The
+// row is completed at once; Undo is offered for UNDO_WINDOW_MS from the
+// answer, and is sent only once the completion has been answered; and no
+// task list is read again until the window closes or the undo is done,
+// since reading one runs the server's roll-forward, after which it may
+// refuse the undo. Every test runs on the fake clock once the home is
+// shown, and counts the refetch gate's holds and releases: a hold never
+// released would freeze every list.
+
+const TODAY = "2026-12-03";
+const TOMORROW = "2026-12-04";
+const ANSWERED_AT = "2026-12-03T10:00:00Z";
+const HOME = "/api/internal/home";
+
+const plants = task({ title: "Water plants", due_date: TODAY, display_due_date: TODAY });
+const rent = task({
+  title: "Pay rent",
+  due_date: TODAY,
+  display_due_date: TODAY,
+  is_recurring: true,
+  rrule: "FREQ=DAILY",
+  repeat_mode: "schedule",
+});
+const book = task({ title: "Read a book" }); // undated: its completion is sent once
+const stamps = task({ title: "Buy stamps", due_date: TODAY, display_due_date: TODAY });
+const hinge = task({ title: "Fix the hinge", due_date: TODAY, display_due_date: TODAY });
+
+const before = (): Home =>
+  home([
+    homeSection({ key: "today", tasks: [plants, rent, stamps, hinge] }),
+    homeSection({ key: "ready", tasks: [book] }),
+  ]);
+const without = (...gone: Task[]): Home =>
+  home([
+    homeSection({
+      key: "today",
+      tasks: [plants, rent, stamps, hinge].filter((t) => !gone.includes(t)),
+    }),
+    homeSection({ key: "ready", tasks: [book].filter((t) => !gone.includes(t)) }),
+  ]);
+
+const done = (t: Task): Task => ({ ...t, completed_at: ANSWERED_AT, updated_at: ANSWERED_AT });
+const rentNext: Task = { ...rent, due_date: TOMORROW, display_due_date: TOMORROW };
+
+const completeOf = (t: Task) => `/api/v1/tasks/${t.id}/complete`;
+const reopenOf = (t: Task) => `/api/v1/tasks/${t.id}/reopen`;
+
+type Sent = { method: string; path: string; at: number };
+
+/**
+ * The server: each route answers its requests in turn, the last answer for
+ * every one after, and every request is written down in the order the
+ * server sees it, with the fake clock's time.
+ */
+function serve() {
+  const sent: Sent[] = [];
+  const route = (method: "get" | "post", path: string, ...replies: Reply[]) => {
+    let i = 0;
+    server.use(
+      http[method](path, ({ request }) => {
+        sent.push({ method: request.method, path: new URL(request.url).pathname, at: Date.now() });
+        return replies[Math.min(i++, replies.length - 1)]();
+      }),
+    );
+  };
+  const count = (method: string, path: string) =>
+    sent.filter((s) => s.method === method && s.path === path).length;
+  const homes = () => count("GET", HOME);
+  return { sent, route, count, homes };
+}
+
+/** A reply held until the test gives it. */
+function later<T>() {
+  const d = deferred<T>();
+  const reply: Reply = async () => Response.json(await d.promise);
+  return { ...d, reply };
+}
+
+/** The gate each test counts, checked when it ends. */
+let counted: { gate: RefetchGate; counts: { holds: number; releases: number } } | null = null;
+
+// Whatever path a test takes, it ends with every hold released, each once:
+// a hold left behind would freeze every list for good.
+afterEach(() => {
+  const c = counted;
+  counted = null;
+  if (!c) return;
+  expect(c.counts.releases, "releases, as many as holds").toBe(c.counts.holds);
+  expect(c.gate.held, "the gate, free").toBe(false);
+});
+
+/** gate.hold, counted: how many holds were taken and how many of their releases were called. */
+function countHolds(gate: RefetchGate) {
+  const counts = { holds: 0, releases: 0 };
+  counted = { gate, counts };
+  const hold = gate.hold.bind(gate);
+  vi.spyOn(gate, "hold").mockImplementation(() => {
+    counts.holds += 1;
+    const release = hold();
+    return () => {
+      counts.releases += 1;
+      release();
+    };
+  });
+  return counts;
+}
+
+/** The home and the toasts, shown; then the fake clock. */
+async function open(s: ReturnType<typeof serve>, homeReplies: Reply[] = [ok(before())]) {
+  answers("get", "/api/v1/me", ok(makeUser()));
+  s.route("get", HOME, ...homeReplies);
+  const view = renderWithProviders(
+    <>
+      <main aria-label="Tasks">
+        <HomeScreen />
+      </main>
+      <Toaster />
+    </>,
+  );
+  const counts = countHolds(view.gate);
+  await screen.findByRole("link", { name: "Water plants" });
+  await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+  vi.useFakeTimers();
+  return { ...view, counts };
+}
+
+const step = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const settle = (done: () => boolean) => act(() => until(done));
+
+const box = (title: string) => screen.getByRole("checkbox", { name: `Complete “${title}”` });
+const link = (title: string) => screen.queryByRole("link", { name: title });
+const notifications = () => screen.getByRole("region", { name: /^Notifications/ });
+const toasts = () => within(notifications()).queryAllByRole("listitem");
+const toastText = () => toasts().map((li) => li.textContent ?? "");
+const undoButton = (n = 0) => within(notifications()).getAllByRole("button", { name: "Undo" })[n];
+
+/** The task as the cached home has it now. */
+function cached(qc: { getQueryData<T>(key: readonly unknown[]): T | undefined }, id: string) {
+  return qc
+    .getQueryData<Home>(keys.home)
+    ?.sections.flatMap((s) => s.tasks)
+    .find((t) => t.id === id);
+}
+
+/** Presses the row's checkbox, and runs the clock until the completion has reached the server. */
+async function press(s: ReturnType<typeof serve>, t: Task) {
+  const sent = s.count("POST", completeOf(t));
+  fireEvent.click(box(t.title));
+  await settle(() => s.count("POST", completeOf(t)) > sent);
+}
+
+describe("completing from a row", () => {
+  it("checks the box and strikes the title before the server answers, and offers Undo", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    await open(s);
+    fireEvent.click(box("Water plants"));
+    expect(box("Water plants")).toBeChecked();
+    expect(link("Water plants")).toHaveClass("line-through");
+    await settle(() => s.count("POST", completeOf(plants)) === 1);
+    expect(toastText()).toEqual([expect.stringContaining("Completed “Water plants”")]);
+    expect(undoButton()).toBeVisible();
+    // The checkbox keeps its name, as the end-to-end suite finds it.
+    expect(box("Water plants")).toHaveAccessibleName("Complete “Water plants”");
+    answer.resolve(done(plants));
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("keeps a one-off completed through the window, and asks for the home once, when it closes", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    answer.resolve(done(plants));
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    const answeredAt = Date.now();
+    expect(gate.held).toBe(true);
+
+    await step(UNDO_WINDOW_MS - 1);
+    expect(s.homes()).toBe(1);
+    expect(box("Water plants")).toBeChecked();
+    expect(link("Water plants")).toHaveClass("line-through");
+    expect(undoButton()).toBeVisible();
+
+    await step(1);
+    await settle(() => s.homes() === 2);
+    expect(s.sent.at(-1)).toEqual({ method: "GET", path: HOME, at: answeredAt + UNDO_WINDOW_MS });
+    await settle(() => link("Water plants") === null);
+    expect(toastText()).toEqual([]);
+    await step(60_000);
+    expect(s.homes()).toBe(2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+    expect(gate.held).toBe(false);
+  });
+
+  it("shows a repeating task's new date, highlighted until ADVANCED_MS, in its row until the window closes", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(rent), answer.reply);
+    const { queryClient, counts } = await open(s, [
+      ok(before()),
+      ok(
+        home([
+          homeSection({ key: "today", tasks: [plants, stamps, hinge] }),
+          homeSection({ key: "coming_up", tasks: [rentNext] }),
+        ]),
+      ),
+    ]);
+    await press(s, rent);
+    expect(box("Pay rent")).toBeChecked();
+    answer.resolve(rentNext);
+    await settle(() => cached(queryClient, rent.id)?.due_date === TOMORROW);
+
+    const row = link("Pay rent")!.closest("li")!;
+    expect(within(row).getByText("Fri 4 Dec")).toBeInTheDocument();
+    expect(box("Pay rent")).not.toBeChecked();
+    expect(row).toHaveClass("bg-chip");
+    // Still under Today: only the server's next home places it.
+    expect(
+      within(screen.getByRole("region", { name: "Today" })).getByRole("link", { name: "Pay rent" }),
+    ).toBe(link("Pay rent"));
+
+    await step(ADVANCED_MS - 1);
+    expect(link("Pay rent")!.closest("li")).toHaveClass("bg-chip");
+    await step(1);
+    expect(link("Pay rent")!.closest("li")).not.toHaveClass("bg-chip");
+
+    await step(UNDO_WINDOW_MS - ADVANCED_MS);
+    await settle(() => s.homes() === 2);
+    await settle(
+      () =>
+        within(screen.getByRole("region", { name: "Today" })).queryByRole("link", {
+          name: "Pay rent",
+        }) === null,
+    );
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("sends nothing more for a press on a row already being completed, or completed", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    const { queryClient, counts } = await open(s);
+    await press(s, plants);
+    fireEvent.click(box("Water plants"));
+    fireEvent.keyDown(box("Water plants"), { key: " " });
+    answer.resolve(done(plants));
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    fireEvent.click(box("Water plants"));
+    await step(1_000);
+    expect(s.count("POST", completeOf(plants))).toBe(1);
+    expect(toasts()).toHaveLength(1);
+    expect(counts.holds).toBe(1);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+});
+
+describe("asked twice for one task", () => {
+  it("completes it once: a second call while the first is on its way, or after it, sends nothing", async () => {
+    // Every caller (a row's box, the panel's, x, a swipe) may ask again for
+    // a task already being completed, with the task as it was when it
+    // asked; useComplete itself sends the one completion.
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    const { queryClient, gate, counts } = await open(s);
+    void complete(queryClient, gate, plants);
+    void complete(queryClient, gate, plants);
+    await settle(() => s.count("POST", completeOf(plants)) === 1);
+    answer.resolve(done(plants));
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    void complete(queryClient, gate, plants); // the task as it was, before the answer
+    void complete(queryClient, gate, done(plants));
+    await step(1_000);
+    expect(s.count("POST", completeOf(plants))).toBe(1);
+    expect(toasts()).toHaveLength(1);
+    expect(counts.holds).toBe(1);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+});
+
+describe("undo", () => {
+  it("waits for the completion's answer before it sends the reopen, then shows the task reopened", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    s.route("post", reopenOf(plants), ok(plants));
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    fireEvent.click(undoButton());
+    expect(toastText()).toEqual([expect.stringContaining("Reopening “Water plants”…")]);
+    expect(within(notifications()).queryByRole("button", { name: "Undo" })).toBeNull();
+
+    // However long the completion takes, the reopen waits for it.
+    await step(10_000);
+    expect(s.count("POST", reopenOf(plants))).toBe(0);
+    expect(s.homes()).toBe(1);
+
+    answer.resolve(done(plants));
+    await settle(() => s.count("POST", reopenOf(plants)) === 1);
+    await settle(() => toastText().some((t) => t.includes("Reopened “Water plants”")));
+    expect(cached(queryClient, plants.id)?.completed_at).toBeNull();
+    expect(box("Water plants")).not.toBeChecked();
+    await settle(() => s.homes() === 2);
+    expect(s.sent.map((r) => `${r.method} ${r.path}`)).toEqual([
+      `GET ${HOME}`,
+      `POST ${completeOf(plants)}`,
+      `POST ${reopenOf(plants)}`,
+      `GET ${HOME}`,
+    ]);
+    await step(UNDO_WINDOW_MS * 2);
+    expect(s.homes()).toBe(2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+    expect(gate.held).toBe(false);
+  });
+
+  it("sends the reopen at once inside the window, and the window's timer then asks for nothing", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const reopened = later<Task>();
+    s.route("post", reopenOf(plants), reopened.reply);
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(1_000);
+    fireEvent.click(undoButton());
+    await settle(() => s.count("POST", reopenOf(plants)) === 1);
+    // Until the reopen is answered the lists still wait.
+    await step(UNDO_WINDOW_MS);
+    expect(s.homes()).toBe(1);
+    expect(gate.held).toBe(true);
+    reopened.resolve(plants);
+    await settle(() => s.homes() === 2);
+    expect(toastText()).toEqual([expect.stringContaining("Reopened “Water plants”")]);
+    await step(UNDO_WINDOW_MS * 2);
+    expect(s.homes()).toBe(2);
+    expect(toastText()).toEqual([]);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it.each([
+    [
+      "a conflict",
+      gray(
+        409,
+        "CONFLICT",
+        "This task was edited after it was completed; reopen is no longer possible",
+      ),
+      "This task was edited after it was completed; reopen is no longer possible",
+    ],
+    [
+      "nothing to undo",
+      gray(
+        400,
+        "VALIDATION_ERROR",
+        "Nothing to undo: the task's most recent change was not a completion",
+      ),
+      "Nothing to undo: the task's most recent change was not a completion",
+    ],
+  ])(
+    "says the server's words when the reopen is refused (%s), and leaves the task completed",
+    async (_name, reply, words) => {
+      const s = serve();
+      s.route("post", completeOf(plants), ok(done(plants)));
+      s.route("post", reopenOf(plants), reply);
+      const refetched = later<Home>();
+      const { queryClient, counts } = await open(s, [ok(before()), refetched.reply]);
+      await press(s, plants);
+      await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+      fireEvent.click(undoButton());
+      await settle(() => s.homes() === 2);
+      expect(toastText()).toEqual([expect.stringContaining("Couldn't undo")]);
+      expect(toastText()).toEqual([expect.stringContaining(words)]);
+      // Still completed on screen until the server's home says otherwise.
+      expect(cached(queryClient, plants.id)?.completed_at).toBe(ANSWERED_AT);
+      expect(box("Water plants")).toBeChecked();
+      refetched.resolve(without(plants));
+      await settle(() => link("Water plants") === null);
+      expect(s.count("POST", reopenOf(plants))).toBe(1);
+      expect(counts).toEqual({ holds: 1, releases: 1 });
+    },
+  );
+
+  it("says a reopen with no answer may or may not have been made, sends it once, and reads the lists", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    s.route("post", reopenOf(plants), timeout);
+    const { queryClient, counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    fireEvent.click(undoButton());
+    await settle(() => toastText().some((t) => t.includes("may or may not")));
+    expect(toastText()).toEqual([
+      expect.stringContaining(
+        "Gray didn't confirm it; the task may or may not have been reopened.",
+      ),
+    ]);
+    await settle(() => s.homes() === 2);
+    await step(5_000);
+    expect(s.count("POST", reopenOf(plants))).toBe(1);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+});
+
+describe("a refused completion", () => {
+  it.each([
+    ["the occurrence guard", gray(400, "VALIDATION_ERROR", OCCURRENCE_GUARD), OCCURRENCE_GUARD],
+    [
+      "a conflict",
+      gray(409, "CONFLICT", "The task has changed since this request began; try again"),
+      "The task has changed since this request began; try again",
+    ],
+    ["not found", gray(404, "NOT_FOUND", "task not found"), NOT_FOUND_MESSAGE],
+  ])(
+    "puts the row back, says why, and reads the lists at once (%s)",
+    async (_name, reply, words) => {
+      const s = serve();
+      s.route("post", completeOf(plants), reply);
+      // The lists' read after the refusal is asked for and held: what the
+      // row shows meanwhile is the completion's own rollback, not a new home.
+      const reread = later<Home>();
+      const { gate, counts, queryClient } = await open(s, [ok(before()), reread.reply]);
+      await press(s, plants);
+      await settle(() => s.homes() === 2);
+      expect(cached(queryClient, plants.id)?.completed_at).toBeNull();
+      expect(box("Water plants")).not.toBeChecked();
+      expect(link("Water plants")).not.toHaveClass("line-through");
+      expect(toastText()).toEqual([expect.stringContaining(words)]);
+      expect(within(notifications()).queryByRole("button", { name: "Undo" })).toBeNull();
+      // Sent once: a refusal is not retried.
+      expect(s.count("POST", completeOf(plants))).toBe(1);
+      expect(counts).toEqual({ holds: 1, releases: 1 });
+      expect(gate.held).toBe(false);
+      reread.resolve(before());
+      await settle(() => queryClient.isFetching() === 0);
+    },
+  );
+
+  it("says an undated one-off's completion with no answer may or may not have been made, sent once", async () => {
+    const s = serve();
+    s.route("post", completeOf(book), timeout);
+    const { counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, book);
+    await settle(() => s.homes() === 2);
+    expect(toastText()).toEqual([
+      expect.stringContaining(
+        "Gray didn't confirm it; the task may or may not have been completed.",
+      ),
+    ]);
+    await step(5_000);
+    expect(s.count("POST", completeOf(book))).toBe(1);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("takes a dated task's TIMEOUT then the guard, with the history showing the completion, as done", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), timeout, gray(400, "VALIDATION_ERROR", OCCURRENCE_GUARD));
+    const event: TaskEvent = {
+      id: "e1",
+      task_id: plants.id,
+      actor_id: makeUser().id,
+      kind: "completed",
+      occurrence_date: TODAY,
+      occurred_at: ANSWERED_AT,
+    };
+    s.route("get", `/api/v1/tasks/${plants.id}/events`, ok([event]));
+    s.route("get", `/api/v1/tasks/${plants.id}`, ok(done(plants)));
+    const { queryClient, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    expect(s.count("POST", completeOf(plants))).toBe(2);
+    expect(toastText()).toEqual([expect.stringContaining("Completed “Water plants”")]);
+    expect(undoButton()).toBeVisible();
+    expect(s.homes()).toBe(1);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("shows no toast when the session has ended, and lets the lists go", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), gray(401, "UNAUTHORIZED", "Sign in to continue"));
+    const { gate, counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await settle(() => counts.releases === 1);
+    expect(toastText()).toEqual([]);
+    expect(box("Water plants")).not.toBeChecked();
+    expect(gate.held).toBe(false);
+  });
+});
+
+describe("the lists while a window is open", () => {
+  it("are not read on focus nor when another change asks, and are read once when it closes", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      gate.invalidateLists();
+      gate.taskChanged(plants.id);
+    });
+    await step(UNDO_WINDOW_MS - 1);
+    expect(s.homes()).toBe(1);
+    await step(1);
+    await settle(() => s.homes() === 2);
+    await step(60_000);
+    expect(s.homes()).toBe(2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("stop a read already under way when the box is pressed, so its older answer cannot put the row back", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const stale = later<Home>();
+    const { queryClient } = await open(s, [ok(before()), stale.reply, ok(without(plants))]);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await settle(() => s.homes() === 2);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    stale.resolve(before());
+    await step(100);
+    expect(cached(queryClient, plants.id)?.completed_at).toBe(ANSWERED_AT);
+    expect(box("Water plants")).toBeChecked();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 3);
+    await settle(() => link("Water plants") === null);
+  });
+
+  it("give each of two completions its own toast and window, and are read once, after the later closes", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    s.route("post", completeOf(rent), ok(rentNext));
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    // Asked of the cache, not only of the server: a second invalidation
+    // would cancel the first read and send another, which may reach Gray.
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const listReads = () =>
+      invalidate.mock.calls.filter(([f]) => f?.queryKey?.[0] === keys.taskLists[0]).length;
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    const first = Date.now();
+    await step(2_000);
+    await press(s, rent);
+    await settle(() => cached(queryClient, rent.id)?.due_date === TOMORROW);
+    const second = Date.now();
+    expect(toastText()).toEqual([
+      expect.stringContaining("Completed “Water plants”"),
+      expect.stringContaining("Completed “Pay rent”"),
+    ]);
+    await step(first + UNDO_WINDOW_MS - Date.now());
+    // The first window has closed, the second holds the lists.
+    expect(toastText()).toEqual([expect.stringContaining("Completed “Pay rent”")]);
+    expect(counts).toEqual({ holds: 2, releases: 1 });
+    expect(gate.held).toBe(true);
+    await step(second + UNDO_WINDOW_MS - Date.now() - 1);
+    expect(s.homes()).toBe(1);
+    expect(listReads()).toBe(0);
+    await step(1);
+    await settle(() => s.homes() === 2);
+    await step(60_000);
+    expect(s.homes()).toBe(2);
+    expect(listReads()).toBe(1);
+    expect(counts).toEqual({ holds: 2, releases: 2 });
+  });
+
+  it("show at most three toasts: a fourth lets the oldest's window close, and the rest hold the lists", async () => {
+    const s = serve();
+    for (const t of [plants, stamps, hinge]) s.route("post", completeOf(t), ok(done(t)));
+    s.route("post", completeOf(rent), ok(rentNext));
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(before())]);
+    for (const t of [plants, stamps, hinge]) {
+      await press(s, t);
+      await settle(() => cached(queryClient, t.id)?.completed_at === ANSWERED_AT);
+    }
+    expect(toasts()).toHaveLength(3);
+    expect(counts).toEqual({ holds: 3, releases: 0 });
+    await press(s, rent);
+    await settle(() => counts.releases === 1);
+    expect(toastText()).toEqual([
+      expect.stringContaining("Completed “Buy stamps”"),
+      expect.stringContaining("Completed “Fix the hinge”"),
+      expect.stringContaining("Completed “Pay rent”"),
+    ]);
+    expect(gate.held).toBe(true);
+    expect(s.homes()).toBe(1);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+    await step(60_000);
+    expect(s.homes()).toBe(2);
+    expect(counts).toEqual({ holds: 4, releases: 4 });
+    expect(gate.held).toBe(false);
+  });
+
+  it("close the window at once when its toast is dismissed: no reopen, the lists read once", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(1_000);
+    fireEvent.click(within(notifications()).getByRole("button", { name: "Dismiss" }));
+    await settle(() => s.homes() === 2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+    expect(gate.held).toBe(false);
+    await step(UNDO_WINDOW_MS * 2);
+    expect(s.homes()).toBe(2);
+    expect(s.count("POST", reopenOf(plants))).toBe(0);
+  });
+
+  it("outlast the screen: unmounted mid-window, the window still closes and lets the lists go, once", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient, gate, counts, unmount } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    unmount();
+    await step(UNDO_WINDOW_MS - 1);
+    expect(gate.held).toBe(true);
+    await step(1);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+    expect(gate.held).toBe(false);
+    // Nothing shows the home now; it is marked to be read when something does.
+    expect(queryClient.getQueryState(keys.home)?.isInvalidated).toBe(true);
+    expect(s.homes()).toBe(1);
+  });
+});
+
+describe("navigating while a window is open", () => {
+  it("holds the home back when it is shown again, and reads it once the window closes", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    answers("get", "/api/v1/me", ok(makeUser()));
+    s.route("get", HOME, ok(before()), ok(without(plants)));
+    const app = renderApp("/");
+    const counts = countHolds(app.gate);
+    await screen.findByRole("link", { name: "Water plants" });
+    await waitFor(() => expect(app.queryClient.isFetching()).toBe(0));
+    vi.useFakeTimers();
+    await press(s, plants);
+    await settle(() => cached(app.queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    const answeredAt = Date.now();
+
+    await act(() => app.router.navigate("/search"));
+    await step(5_500); // past the 5 s the home stays fresh
+    await act(() => app.router.navigate("/"));
+    await step(0);
+    expect(screen.getByRole("link", { name: "Water plants" })).toBeInTheDocument();
+    expect(s.homes()).toBe(1);
+
+    await step(answeredAt + UNDO_WINDOW_MS - Date.now());
+    await settle(() => s.homes() === 2);
+    await settle(() => link("Water plants") === null);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+    expect(app.gate.held).toBe(false);
+  });
+});
+
+describe("pausing (WCAG 2.2.1)", () => {
+  const viewport = () => notifications().querySelector("ol")!;
+
+  it("stops the window while the pointer is over the notifications, and goes on when it leaves", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(2_000);
+    fireEvent.pointerEnter(viewport());
+    await step(60_000);
+    expect(s.homes()).toBe(1);
+    expect(undoButton()).toBeVisible();
+    fireEvent.pointerLeave(viewport());
+    await step(UNDO_WINDOW_MS - 2_000 - 1);
+    expect(s.homes()).toBe(1);
+    await step(1);
+    await settle(() => s.homes() === 2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("stops it while focus is in the notifications (F8), and goes on when focus leaves", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient, counts } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    fireEvent.keyDown(document, { key: "F8", code: "F8" });
+    expect(notifications().contains(document.activeElement)).toBe(true);
+    // Undo is reached by the keyboard from there.
+    undoButton().focus();
+    await step(60_000);
+    expect(s.homes()).toBe(1);
+    act(() => box("Water plants").focus());
+    await step(UNDO_WINDOW_MS - 1);
+    expect(s.homes()).toBe(1);
+    await step(1);
+    await settle(() => s.homes() === 2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+});
+
+describe("from the task panel (useComplete)", () => {
+  /** A stand-in for the panel's checkbox: the task from its own key, completed through the hook. */
+  function Panel({ id }: { id: string }) {
+    const { data } = useQuery({
+      queryKey: keys.task(id),
+      queryFn: ({ signal }) => api.task(id, signal),
+    });
+    const complete = useComplete();
+    if (!data) return null;
+    return (
+      <RoundCheck
+        size="panel"
+        label={`Complete “${data.title}”`}
+        checked={data.completed_at !== null}
+        onChange={() => void complete(data)}
+      />
+    );
+  }
+
+  it("completes the task shown in the panel at once, with the same undo", async () => {
+    const s = serve();
+    s.route("get", `/api/v1/tasks/${plants.id}`, ok(plants));
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), answer.reply);
+    s.route("post", reopenOf(plants), ok(plants));
+    answers("get", "/api/v1/me", ok(makeUser()));
+    s.route("get", HOME, ok(before()), ok(before()));
+    const view = renderWithProviders(
+      <>
+        <main aria-label="Tasks">
+          <HomeScreen />
+        </main>
+        <aside aria-label="Task">
+          <Panel id={plants.id} />
+        </aside>
+        <Toaster />
+      </>,
+    );
+    const counts = countHolds(view.gate);
+    const panel = () => within(screen.getByRole("complementary", { name: "Task" }));
+    await waitFor(() => panel().getByRole("checkbox", { name: "Complete “Water plants”" }));
+    await screen.findByRole("link", { name: "Water plants" });
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    vi.useFakeTimers();
+
+    fireEvent.click(panel().getByRole("checkbox", { name: "Complete “Water plants”" }));
+    await step(0); // TanStack tells its observers on the next turn
+    // The panel and the row alike, before the answer.
+    const row = () =>
+      within(screen.getByRole("main")).getByRole("checkbox", { name: "Complete “Water plants”" });
+    expect(panel().getByRole("checkbox", { name: "Complete “Water plants”" })).toBeChecked();
+    expect(row()).toBeChecked();
+    await settle(() => s.count("POST", completeOf(plants)) === 1);
+    answer.resolve(done(plants));
+    await settle(() => cached(view.queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    expect(view.queryClient.getQueryData<Task>(keys.task(plants.id))?.completed_at).toBe(
+      ANSWERED_AT,
+    );
+    fireEvent.click(undoButton());
+    await settle(() => toastText().some((t) => t.includes("Reopened “Water plants”")));
+    expect(panel().getByRole("checkbox", { name: "Complete “Water plants”" })).not.toBeChecked();
+    await settle(() => s.homes() === 2);
+    // The task's own key is read again too, once the lists may be.
+    await settle(() => s.count("GET", `/api/v1/tasks/${plants.id}`) === 2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+});
+
+describe("accessibility", () => {
+  it("announces the completion, and Undo is reached and pressed by the keyboard: F8, Tab, Enter", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    s.route("post", reopenOf(plants), ok(plants));
+    const { queryClient } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await step(50); // Radix writes its announcement two frames later
+    // Radix's live region, at once rather than politely: Undo is waiting.
+    const live = [...document.querySelectorAll('[role=status][aria-live="assertive"]')]
+      .map((e) => e.textContent)
+      .join();
+    expect(live).toContain("Completed “Water plants”");
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    // The keyboard on the wall clock: Testing Library's user events wait on
+    // timers only Jest's fake clock would run. Pressing Undo ends the window,
+    // so nothing below waits on its time.
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    await user.keyboard("[F8]");
+    await user.tab();
+    await user.tab();
+    expect(undoButton()).toHaveFocus();
+    expect(undoButton()).toHaveAccessibleName("Undo");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(s.homes()).toBe(2));
+    expect(s.count("POST", reopenOf(plants))).toBe(1);
+    await screen.findByText("Reopened “Water plants”");
+  });
+
+  it.each(["light", "dark"] as const)(
+    "has no violations axe can find with an Undo toast showing (%s)",
+    async (theme) => {
+      document.documentElement.setAttribute("data-theme", theme);
+      const s = serve();
+      s.route("post", completeOf(rent), ok(rentNext));
+      const { queryClient } = await open(s, [ok(before()), ok(before())]);
+      await press(s, rent);
+      await settle(() => cached(queryClient, rent.id)?.due_date === TOMORROW);
+      vi.useRealTimers();
+      const results = await axe.run(document.body, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(results.violations).toEqual([]);
+      // Leave nothing to fire after the test: dismissed, the window closes.
+      act(() => fireEvent.click(within(notifications()).getByRole("button", { name: "Dismiss" })));
+      await waitFor(() => expect(s.homes()).toBe(2));
+      expect(toasts()).toHaveLength(0);
+    },
+  );
+});

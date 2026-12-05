@@ -1,0 +1,729 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, Plus } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { useNavigate } from "react-router";
+
+import { isApiError } from "@/api/errors";
+import { useLabels, useProjects } from "@/api/hooks";
+import { keys } from "@/api/keys";
+import { useRefetchGate } from "@/api/refetch-gate";
+import { api } from "@/api/routes";
+import type { Task, TaskCreate, User } from "@/api/types.gen";
+import { collapseWhiteSpace, normalizeTitle, titleProblem } from "@/features/quick-add/title";
+import { defaultProjectId } from "@/lib/defaults";
+import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
+import { report } from "@/lib/report";
+// The range of dates the database takes (tasks_due_date_range), as the
+// panel's date fields use it.
+import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
+import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+import { Kbd } from "@/ui/kbd";
+import { toast } from "@/ui/toast-store";
+
+/** The draft quick add keeps its text in (lib/drafts.ts): the inline field's and the phone sheet's alike. */
+export const DRAFT_NAME = "quick-add";
+/** The most labels a task may have (ops.MaxLabelsPerTask). */
+export const MAX_LABELS = 50;
+export const OUTCOME_UNKNOWN =
+  "Gray didn't confirm the task was added; it may or may not have been. Check the list before adding it again.";
+export const OFFLINE =
+  "You're offline, so the task wasn't added. It's kept here: add it again once you're back online.";
+export const PROJECT_GONE = "That project was deleted, or you're no longer in it.";
+export const TIME_NEEDS_DATE = "A due time needs a due date.";
+export const DATE_RANGE = "Choose a due date from 1 Jan 1900 to 31 Dec 2200.";
+export const DATE_PARTIAL = "Enter a whole date, or clear it.";
+export const TIME_PARTIAL = "Enter a whole time, or clear it.";
+export const LABELS_MAX = `A task can have at most ${MAX_LABELS} labels.`;
+
+/** The fields of a new task quick add sets, by their names on the wire. */
+type Field = "title" | "due_date" | "due_time" | "project_id" | "label_ids";
+const FIELDS: readonly Field[] = ["title", "due_date", "due_time", "project_id", "label_ids"];
+/** Those the expander holds: a message about one opens it, so the message is on screen. */
+const EXPANDER_FIELDS: ReadonlySet<Field> = new Set([
+  "due_date",
+  "due_time",
+  "project_id",
+  "label_ids",
+]);
+type Errors = Partial<Record<Field, string>>;
+
+/** What the expander has chosen. A null project is the default, read when the task is sent. */
+type Choice = {
+  dueDate: string;
+  dueTime: string;
+  projectId: string | null;
+  labelIds: readonly string[];
+};
+const NO_CHOICE: Choice = { dueDate: "", dueTime: "", projectId: null, labelIds: [] };
+
+type Layout = "desktop" | "phone";
+
+export interface QuickAddProps {
+  /** The signed-in user: the default project is read from it, through defaultProjectId alone. */
+  me: User;
+  /** A phone's controls are 44 px targets, and it shows no key hint. */
+  layout: Layout;
+  /**
+   * "inline": the home's field, first on the screen, on desktop (the shell
+   * mounts it). "sheet": inside the phone's add sheet (Task 17's dialog
+   * "Add a task"), with its "Add" button always shown. Inline when left out.
+   */
+  variant?: "inline" | "sheet";
+  /** Puts focus in the field when it mounts, as the phone's sheet wants. */
+  autoFocus?: boolean;
+  /** Called with the task once the server has made it: the sheet closes itself. */
+  onAdded?(task: Task): void;
+}
+
+// The inline field on screen now, for quickAddRef. One at a time: the home
+// has one, and the phone's sheet never registers (a phone has no n key).
+let inlineField: HTMLInputElement | null = null;
+
+/**
+ * What the keyboard's n (Task 16) calls: focuses the home's inline field
+ * and says whether there was one to focus. False on a phone or on a screen
+ * without quick add, where a caller may open the phone's sheet instead.
+ */
+export const quickAddRef = {
+  focus(): boolean {
+    const el = inlineField;
+    if (!el || !el.isConnected) return false;
+    el.focus();
+    return true;
+  },
+};
+
+function inRange(date: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= FIRST_DATE && date <= LAST_DATE;
+}
+
+/** The server's messages for the fields quick add shows, or null when it named none of them. */
+function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | null {
+  const found: Errors = {};
+  for (const f of FIELDS) {
+    const msgs = fields[f];
+    if (msgs && msgs.length > 0) found[f] = msgs.join(" ");
+  }
+  return Object.keys(found).length > 0 ? found : null;
+}
+
+/**
+ * Quick add (web design 5, "Quick add"): one field, first on the home
+ * screen. Enter adds the task to the default project (defaultProjectId:
+ * the personal project in version 1, owner's decision 15.4) with no dates.
+ * "More" reveals typed controls for the due date and time, the project
+ * and the project's labels.
+ *
+ *   - What is typed is the "quick-add" draft (lib/drafts.ts), written on
+ *     every change, so a sign-in redirect or a reload loses none of it. It
+ *     is cleared once the task is made, and kept when it is not, or when
+ *     nobody knows (web design 7).
+ *   - One request at a time: a second Enter, a held Enter's repeats, the
+ *     Enter that ends an input method's composition, and Add pressed while
+ *     sending send nothing; the field is read-only until the answer.
+ *   - Pasted lines become one title, each run of white space one space.
+ *   - A create is never repeated (api/routes.ts, kind "once"): when Gray
+ *     does not confirm it, the field says the task may or may not have
+ *     been added, keeps the text and the lists are read again.
+ *   - The new task shows in its section once the lists are read again,
+ *     through the refetch gate: while an undo window is open, when it
+ *     closes (the plan's open question 6).
+ */
+export function QuickAdd({
+  me,
+  layout,
+  variant = "inline",
+  autoFocus = false,
+  onAdded,
+}: QuickAddProps) {
+  const qc = useQueryClient();
+  const gate = useRefetchGate();
+  const navigate = useNavigate();
+  const phone = layout === "phone";
+  const inline = variant === "inline";
+
+  const [text, setText] = useState(() => readDraft(DRAFT_NAME));
+  const [expanded, setExpanded] = useState(false);
+  // The expander's controls stay mounted, hidden, once first opened, so
+  // what a date control holds unfinished is still checked when it is shut.
+  const [opened, setOpened] = useState(false);
+  const [choice, setChoice] = useState<Choice>(NO_CHOICE);
+  const [errors, setErrors] = useState<Errors>({});
+  const [notice, setNotice] = useState<string | null>(null);
+  const [cleared, setCleared] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  // The guard itself: set before the first await, so a second Enter in
+  // the same moment, before React renders again, finds it.
+  const inFlight = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const timeRef = useRef<HTMLInputElement>(null);
+  const panelId = useId();
+  const titleErrorId = useId();
+  const noticeId = useId();
+
+  useEffect(() => {
+    if (autoFocus) input.current?.focus();
+  }, [autoFocus]);
+
+  useEffect(() => {
+    if (!inline) return;
+    const el = input.current;
+    inlineField = el;
+    return () => {
+      if (inlineField === el) inlineField = null;
+    };
+  }, [inline]);
+
+  const projectId = choice.projectId ?? defaultProjectId(me);
+  const titleError = errors.title ?? titleProblem(text);
+  const labelsError =
+    errors.label_ids ?? (choice.labelIds.length > MAX_LABELS ? LABELS_MAX : undefined);
+
+  function open() {
+    setExpanded(true);
+    setOpened(true);
+  }
+
+  function show(found: Errors) {
+    setErrors(found);
+    if (FIELDS.some((f) => found[f] && EXPANDER_FIELDS.has(f))) open();
+  }
+
+  function clearErrors(...fields: Field[]) {
+    setErrors((e) => {
+      const next = { ...e };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+  }
+
+  function change(value: string) {
+    setText(value);
+    writeDraft(DRAFT_NAME, value);
+    clearErrors("title");
+    setNotice(null);
+  }
+
+  async function submit() {
+    if (inFlight.current) return;
+    const title = normalizeTitle(text);
+    if (title === "" || titleProblem(text)) return; // a problem is already shown beside the field
+
+    const found: Errors = {};
+    if (dateRef.current?.validity.badInput) found.due_date = DATE_PARTIAL;
+    else if (choice.dueDate !== "" && !inRange(choice.dueDate)) found.due_date = DATE_RANGE;
+    if (timeRef.current?.validity.badInput) found.due_time = TIME_PARTIAL;
+    else if (choice.dueTime !== "" && choice.dueDate === "" && !found.due_date) {
+      found.due_time = TIME_NEEDS_DATE;
+    }
+    if (choice.labelIds.length > MAX_LABELS) found.label_ids = LABELS_MAX;
+    if (Object.keys(found).length > 0) {
+      show(found);
+      return;
+    }
+    // Offline, the request could not reach Gray: say for certain it was
+    // not added, rather than that nobody knows.
+    if (navigator.onLine === false) {
+      setNotice(OFFLINE);
+      return;
+    }
+
+    const body: TaskCreate = { title, project_id: projectId };
+    if (choice.dueDate !== "") body.due_date = choice.dueDate;
+    if (choice.dueTime !== "") body.due_time = choice.dueTime;
+    if (choice.labelIds.length > 0) body.label_ids = [...choice.labelIds];
+
+    inFlight.current = true;
+    setSending(true);
+    setErrors({});
+    setNotice(null);
+    try {
+      added(await api.createTask(body));
+    } catch (err) {
+      failed(err);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  }
+
+  function added(task: Task) {
+    // Cleared even when the field has gone meanwhile (the sheet closed):
+    // a draft left behind would offer to add the task a second time.
+    clearDraft(DRAFT_NAME);
+    setText("");
+    setChoice(NO_CHOICE);
+    setCleared(null);
+    const id = toast.show({
+      title: `Added “${task.title}”`,
+      polite: true,
+      action: {
+        label: "Open",
+        altText: `Open “${task.title}”`,
+        onClick: () => {
+          toast.dismiss(id);
+          void navigate(`/task/${task.id}`);
+        },
+      },
+    });
+    if (form.current?.contains(document.activeElement)) input.current?.focus();
+    onAdded?.(task);
+    gate.invalidateLists();
+  }
+
+  function failed(err: unknown) {
+    if (isApiError(err)) {
+      switch (err.kind) {
+        case "validation": {
+          const found = placed(err.fields);
+          if (found) {
+            show(found);
+            return;
+          }
+          break; // a refusal about no field here: report's toast
+        }
+        case "outcome-unknown":
+          setNotice(OUTCOME_UNKNOWN);
+          gate.invalidateLists();
+          return;
+        case "not-found":
+          // Nothing quick add sends names a task: the project is what is gone.
+          show({ project_id: PROJECT_GONE });
+          void qc.invalidateQueries({ queryKey: keys.projects });
+          return;
+      }
+    }
+    // Not allowed, busy, a server error, a conflict: a toast. Signed out:
+    // none, since the sign-in screen replaces this one; the draft waits.
+    report(err, "added", gate);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") {
+      // Leaves the field. In the sheet Escape is the dialog's, which closes
+      // and puts focus back where it was; a blur there would drop focus
+      // out of the dialog.
+      if (inline) e.currentTarget.blur();
+      return;
+    }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    // A held Enter repeats; an input method's Enter ends its composition
+    // (Safari's comes after compositionend, isComposing false, keyCode 229).
+    if (e.repeat || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    void submit();
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLInputElement>) {
+    const pasted = e.clipboardData.getData("text/plain");
+    const oneLine = collapseWhiteSpace(pasted);
+    if (oneLine === pasted) return; // the browser pastes it as it is
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setRangeText(
+      oneLine,
+      el.selectionStart ?? el.value.length,
+      el.selectionEnd ?? el.value.length,
+      "end",
+    );
+    change(el.value);
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submit();
+  }
+
+  const described = [titleError ? titleErrorId : null, notice ? noticeId : null]
+    .filter(Boolean)
+    .join(" ");
+  const setCount =
+    (choice.dueDate !== "" ? 1 : 0) +
+    (choice.dueTime !== "" ? 1 : 0) +
+    (choice.projectId !== null && choice.projectId !== defaultProjectId(me) ? 1 : 0) +
+    (choice.labelIds.length > 0 ? 1 : 0);
+
+  const field = (
+    <input
+      ref={input}
+      type="text"
+      aria-label="Add a task"
+      placeholder="Add a task"
+      value={text}
+      onChange={(e) => change(e.target.value)}
+      onKeyDown={onKeyDown}
+      onPaste={onPaste}
+      readOnly={sending}
+      autoComplete="off"
+      enterKeyHint="done"
+      aria-keyshortcuts={inline && !phone ? "n" : undefined}
+      aria-invalid={titleError ? true : undefined}
+      aria-describedby={described || undefined}
+      data-quick-add-title=""
+      className={cn(
+        "min-w-0 text-[15px] text-fg placeholder:text-muted",
+        // Inline, the field's focus is drawn on the frame around it (below),
+        // as the header's search draws its own: a ring on the bare input sat
+        // inside the frame like a second box.
+        inline
+          ? "flex-1 bg-transparent outline-none"
+          : "w-full rounded-md border border-control bg-raised px-3",
+        phone && "min-h-11",
+      )}
+    />
+  );
+
+  const more = (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-controls={panelId}
+      onClick={() => (expanded ? setExpanded(false) : open())}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-meta text-muted",
+        "hover:bg-chip hover:text-fg",
+        phone && "min-h-11 px-3",
+        !inline && "self-start",
+      )}
+    >
+      More
+      {!expanded && setCount > 0 ? ` · ${setCount} set` : null}
+      <ChevronDown
+        aria-hidden="true"
+        size={14}
+        className={cn("transition-transform duration-150", expanded && "rotate-180")}
+      />
+    </button>
+  );
+
+  const add = (
+    <Button
+      type="submit"
+      variant="plain"
+      size={phone ? "phone" : "desktop"}
+      aria-disabled={sending || undefined}
+      className="self-end font-medium"
+    >
+      Add
+    </Button>
+  );
+
+  const messages = (
+    <>
+      {titleError ? (
+        <Message id={titleErrorId} inline={inline}>
+          {titleError}
+        </Message>
+      ) : null}
+      {notice ? (
+        <Message id={noticeId} inline={inline}>
+          {notice}
+        </Message>
+      ) : null}
+    </>
+  );
+
+  const panel = (
+    <div
+      id={panelId}
+      hidden={!expanded}
+      className={cn("flex flex-col gap-3", inline && "border-t border-line px-3 py-3")}
+    >
+      {opened ? (
+        <MoreFields
+          phone={phone}
+          choice={choice}
+          projectId={projectId}
+          errors={errors}
+          labelsError={labelsError}
+          cleared={cleared}
+          dateRef={dateRef}
+          timeRef={timeRef}
+          onDate={(dueDate) => {
+            setChoice((c) => ({ ...c, dueDate }));
+            clearErrors("due_date", "due_time");
+          }}
+          onTime={(dueTime) => {
+            setChoice((c) => ({ ...c, dueTime }));
+            clearErrors("due_time");
+          }}
+          onProject={(id, note) => {
+            setChoice((c) => ({ ...c, projectId: id, labelIds: [] }));
+            setCleared(note);
+            clearErrors("project_id", "label_ids");
+          }}
+          onLabel={(id, on) => {
+            setChoice((c) => ({
+              ...c,
+              labelIds: on ? [...c.labelIds, id] : c.labelIds.filter((x) => x !== id),
+            }));
+            setCleared(null);
+            clearErrors("label_ids");
+          }}
+        />
+      ) : null}
+      {inline ? add : null}
+    </div>
+  );
+
+  return (
+    <form
+      ref={form}
+      noValidate
+      onSubmit={onSubmit}
+      aria-busy={sending || undefined}
+      className={
+        inline
+          ? "rounded-lg border border-line bg-raised focus-within:border-control has-[[data-quick-add-title]:focus]:border-focus has-[[data-quick-add-title]:focus]:shadow-[0_0_0_1px_var(--gray-focus)]"
+          : "flex flex-col gap-3"
+      }
+    >
+      {inline ? (
+        <>
+          <div className="flex items-center gap-2.5 px-3 py-[11px]">
+            <Plus aria-hidden="true" size={16} className="shrink-0 text-muted" />
+            {field}
+            {more}
+            {phone ? null : (
+              <span aria-hidden="true">
+                <Kbd>n</Kbd>
+              </span>
+            )}
+          </div>
+          {messages}
+          {panel}
+        </>
+      ) : (
+        <>
+          {field}
+          {messages}
+          {more}
+          {panel}
+          {add}
+        </>
+      )}
+    </form>
+  );
+}
+
+/** A message beside the field it is about, announced when it appears. */
+function Message({ id, inline, children }: { id: string; inline?: boolean; children: ReactNode }) {
+  return (
+    <p
+      id={id}
+      role="alert"
+      className={cn("text-meta text-warn [overflow-wrap:anywhere]", inline && "px-3 pb-2.5")}
+    >
+      {children}
+    </p>
+  );
+}
+
+type MoreFieldsProps = {
+  phone: boolean;
+  choice: Choice;
+  projectId: string;
+  errors: Errors;
+  labelsError: string | undefined;
+  cleared: string | null;
+  dateRef: RefObject<HTMLInputElement | null>;
+  timeRef: RefObject<HTMLInputElement | null>;
+  onDate(date: string): void;
+  onTime(time: string): void;
+  /** A new project; note says which chosen labels were cleared, or is null. */
+  onProject(id: string, note: string | null): void;
+  onLabel(id: string, on: boolean): void;
+};
+
+/**
+ * The expander's controls, each native and labelled (the plan's call 10):
+ * the due date and time, the project, and the chosen project's labels.
+ * Labels belong to one project, so choosing another project clears every
+ * chosen label, and says which.
+ */
+function MoreFields({
+  phone,
+  choice,
+  projectId,
+  errors,
+  labelsError,
+  cleared,
+  dateRef,
+  timeRef,
+  onDate,
+  onTime,
+  onProject,
+  onLabel,
+}: MoreFieldsProps) {
+  const projects = useProjects();
+  const labels = useLabels(projectId);
+  const ids = {
+    date: useId(),
+    dateError: useId(),
+    time: useId(),
+    timeError: useId(),
+    project: useId(),
+    projectError: useId(),
+    labels: useId(),
+    labelsError: useId(),
+  };
+  const control = cn(
+    "rounded-md border border-control bg-raised px-2 text-fg",
+    phone ? "min-h-11 w-full" : "min-h-8",
+  );
+  const missing = projects.data && !projects.data.some((p) => p.id === projectId);
+
+  function chooseProject(id: string) {
+    const was = projects.data?.find((p) => p.id === projectId)?.name;
+    const names = (labels.data ?? [])
+      .filter((l) => choice.labelIds.includes(l.id))
+      .map((l) => l.name);
+    let note: string | null = null;
+    if (choice.labelIds.length > 0) {
+      note =
+        was && names.length === choice.labelIds.length
+          ? `Cleared the labels of ${was}: ${names.join(", ")}.`
+          : `Cleared ${choice.labelIds.length === 1 ? "1 label" : `${choice.labelIds.length} labels`} of the other project.`;
+    }
+    onProject(id, note);
+  }
+
+  return (
+    <div
+      className={
+        phone
+          ? "flex flex-col gap-3"
+          : "grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5"
+      }
+    >
+      <Row phone={phone} label={<label htmlFor={ids.date}>Due date</label>}>
+        <input
+          id={ids.date}
+          ref={dateRef}
+          type="date"
+          min={FIRST_DATE}
+          max={LAST_DATE}
+          value={choice.dueDate}
+          onChange={(e) => onDate(e.target.value)}
+          aria-invalid={errors.due_date ? true : undefined}
+          aria-describedby={errors.due_date ? ids.dateError : undefined}
+          className={control}
+        />
+        {errors.due_date ? <Message id={ids.dateError}>{errors.due_date}</Message> : null}
+      </Row>
+      <Row phone={phone} label={<label htmlFor={ids.time}>Due time</label>}>
+        <input
+          id={ids.time}
+          ref={timeRef}
+          type="time"
+          value={choice.dueTime}
+          onChange={(e) => onTime(e.target.value)}
+          aria-invalid={errors.due_time ? true : undefined}
+          aria-describedby={errors.due_time ? ids.timeError : undefined}
+          className={control}
+        />
+        {errors.due_time ? <Message id={ids.timeError}>{errors.due_time}</Message> : null}
+      </Row>
+      <Row phone={phone} label={<label htmlFor={ids.project}>Project</label>}>
+        <select
+          id={ids.project}
+          value={projectId}
+          onChange={(e) => chooseProject(e.target.value)}
+          aria-invalid={errors.project_id ? true : undefined}
+          aria-describedby={errors.project_id ? ids.projectError : undefined}
+          className={cn(control, !phone && "max-w-full")}
+        >
+          {projects.data ? (
+            <>
+              {missing ? <option value={projectId}>A project no longer available</option> : null}
+              {projects.data.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </>
+          ) : (
+            <option value={projectId}>
+              {projects.isError ? "Projects couldn't be loaded" : "Loading projects…"}
+            </option>
+          )}
+        </select>
+        {errors.project_id ? <Message id={ids.projectError}>{errors.project_id}</Message> : null}
+      </Row>
+      <Row phone={phone} label={<span id={ids.labels}>Labels</span>}>
+        <div
+          role="group"
+          aria-labelledby={ids.labels}
+          aria-describedby={labelsError ? ids.labelsError : undefined}
+          className="flex flex-col gap-1"
+        >
+          {labels.data ? (
+            labels.data.length === 0 ? (
+              <p className="text-muted">This project has no labels.</p>
+            ) : (
+              <ul className="flex flex-wrap gap-x-4">
+                {labels.data.map((l) => (
+                  <li key={l.id} className="min-w-0">
+                    <label
+                      className={cn(
+                        "inline-flex max-w-full items-center gap-1.5",
+                        phone ? "min-h-11" : "min-h-8",
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={choice.labelIds.includes(l.id)}
+                        onChange={(e) => onLabel(l.id, e.target.checked)}
+                        className="size-4 shrink-0 accent-fg"
+                      />
+                      <span className="truncate">{l.name}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : (
+            <p className="text-muted">
+              {labels.isError ? "Labels couldn't be loaded." : "Loading labels…"}
+            </p>
+          )}
+          <p role="status" className="text-meta text-muted [overflow-wrap:anywhere]">
+            {cleared}
+          </p>
+          {labelsError ? <Message id={ids.labelsError}>{labelsError}</Message> : null}
+        </div>
+      </Row>
+    </div>
+  );
+}
+
+/** One field of the expander: its label in the 96 px column on desktop, above it on a phone. */
+function Row({
+  phone,
+  label,
+  children,
+}: {
+  phone: boolean;
+  label: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <div className={cn("text-muted", phone ? "-mb-2" : "flex min-h-8 items-center")}>{label}</div>
+      <div className="flex min-w-0 flex-col gap-1">{children}</div>
+    </>
+  );
+}

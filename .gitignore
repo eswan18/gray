@@ -5,6 +5,10 @@
 dist/
 /bin/
 
+# The web app's installed packages and test coverage.
+node_modules/
+coverage/
+
 # Editors and OS.
 .idea/
 .vscode/

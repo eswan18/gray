@@ -37,6 +37,7 @@ var wantRoutes = []row{
 	{"POST", "/api/v1/logout", api.SignOut, "", "auth: Logout"},
 	{"GET", "/api/v1/me", api.User, "gray:read", "Me"},
 	{"PATCH", "/api/v1/me", api.User, "gray:write", "UpdateMe"},
+	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
 	{"GET", "/api/v1/projects", api.User, "gray:read", "ListProjects"},
 	{"POST", "/api/v1/projects", api.User, "gray:write", "CreateProject"},
 	{"GET", "/api/v1/projects/{id}", api.User, "gray:read", "GetProject"},
@@ -100,7 +101,7 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 				want = api.ScopeRead
 			}
 			assert.Equal(t, want, r.Scope, "%s %s", r.Method, r.Path)
-			assert.True(t, strings.HasPrefix(r.Path, "/api/v1/"), r.Path)
+			assert.True(t, strings.HasPrefix(r.Path, "/api/v1/") || strings.HasPrefix(r.Path, "/api/internal/"), r.Path)
 		case api.SignIn:
 			assert.True(t, strings.HasPrefix(r.Path, "/oauth/"), r.Path)
 		case api.SignOut:
@@ -108,6 +109,15 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 		}
 	}
 	assert.Equal(t, publicRoutes, public)
+
+	// The web app's own routes, under /api/internal, only read: its writes
+	// go through the public API (web design 8.2).
+	for _, r := range api.Routes() {
+		if strings.HasPrefix(r.Path, "/api/internal/") {
+			assert.Equal(t, http.MethodGet, r.Method, r.Path)
+			assert.Equal(t, api.User, r.Access, r.Path)
+		}
+	}
 
 	// Routes returns a copy.
 	routes := api.Routes()
@@ -221,26 +231,37 @@ func TestEveryRouteRefusesWhatItMust(t *testing.T) {
 	}
 }
 
+// unknownPaths name no route. TestServerPathsNeverFallThrough sends them to
+// a server that serves the web app too.
+var unknownPaths = []string{
+	"/", "/favicon.ico", "/api", "/api/", "/api/v1", "/api/v1/", "/api/v1/nope", "/api/v2/tasks",
+	"/api/v1/tasks/abc/def", "/api/v1/tasks/", "/api/v1/projects/x/labels/y", "/oauth", "/oauth/nope",
+	"/api/v1/me/", "/api/healthz", "/API/v1/me",
+	"/api/v1//me", "/api/v1/./me", "/api/v1/tasks/../me", "//api/v1/me", "/api/v1/projects/../../health",
+}
+
+// malformedIDPaths name a route's path with an id that is not one.
+func malformedIDPaths() []string {
+	return []string{
+		"/api/v1/projects/not-a-uuid", "/api/v1/projects/0123", "/api/v1/projects/{" + uuid.NewString() + "}",
+		"/api/v1/projects/" + strings.ReplaceAll(uuid.NewString(), "-", ""),
+		"/api/v1/projects/urn:uuid:" + uuid.NewString(), "/api/v1/filters/x", "/api/v1/projects/x/labels",
+	}
+}
+
 // A path no route has is NOT_FOUND, as the envelope, whoever asks; a path
-// that names something with a malformed id is NOT_FOUND too.
+// that names something with a malformed id is NOT_FOUND too. This server
+// has no WebDist, so it serves no web app, and / is NOT_FOUND like any
+// other path no route has (webapp_test.go covers a server with the app).
 func TestUnknownPathsAreNotFound(t *testing.T) {
 	e := newEnv(t)
 	user := e.user()
-	for _, path := range []string{
-		"/", "/favicon.ico", "/api", "/api/", "/api/v1", "/api/v1/", "/api/v1/nope", "/api/v2/tasks",
-		"/api/v1/tasks/abc/def", "/api/v1/tasks/", "/api/v1/projects/x/labels/y", "/oauth", "/oauth/nope",
-		"/api/v1/me/", "/api/healthz", "/API/v1/me",
-		"/api/v1//me", "/api/v1/./me", "/api/v1/tasks/../me", "//api/v1/me", "/api/v1/projects/../../health",
-	} {
+	for _, path := range unknownPaths {
 		for _, c := range []*client{e.anon(), user} {
 			c.do(http.MethodGet, path, nil).requireError(t, http.StatusNotFound, "NOT_FOUND", "Not found")
 		}
 	}
-	for _, path := range []string{
-		"/api/v1/projects/not-a-uuid", "/api/v1/projects/0123", "/api/v1/projects/{" + uuid.NewString() + "}",
-		"/api/v1/projects/" + strings.ReplaceAll(uuid.NewString(), "-", ""),
-		"/api/v1/projects/urn:uuid:" + uuid.NewString(), "/api/v1/filters/x", "/api/v1/projects/x/labels",
-	} {
+	for _, path := range malformedIDPaths() {
 		user.do(http.MethodGet, path, nil).requireError(t, http.StatusNotFound, "NOT_FOUND")
 	}
 	for _, path := range []string{"/api/v1/labels/x", "/api/v1/comments/x"} {

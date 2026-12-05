@@ -1,9 +1,7 @@
-# The web app's TypeScript types, generated from the Go wire types by
-# api/cmd/gentypes. gentypes runs inside the api module, so TYPES_FILE is
-# relative to api/. Until web/ exists the file is kept beside the Go types,
-# api/wire/types.gen.ts; once it does, TYPES_FILE becomes
-# ../web/src/api/types.gen.ts.
-TYPES_FILE := wire/types.gen.ts
+# The web app's TypeScript types, generated from the Go types of api/wire
+# by api/cmd/gentypes. gentypes runs inside the api module, so TYPES_FILE is
+# relative to api/.
+TYPES_FILE := ../web/src/api/types.gen.ts
 
 # VERSION is stamped into the gray binary; make cli VERSION=v1.2.3 sets it.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -22,7 +20,26 @@ PLATFORM ?=
 CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: types types-check cli install uninstall cli-all cli-check cli-test image smoke-image
+# The browser the web app's end-to-end suite (api/internal/webtest) drives:
+# Chrome for Testing's chrome-headless-shell, pinned by version and by the
+# SHA-256 of each platform's archive, as scripts/fetch-chrome.sh downloads it
+# from storage.googleapis.com/chrome-for-testing-public/<version>/<platform>/.
+# Google publishes no checksums for these archives, so each value below was
+# computed when the version was pinned, from the archive then downloaded,
+# whose MD5 matched the one Google's storage reports for it (x-goog-hash);
+# an archive that differs fails the script. The version is the newest Stable
+# release at least a week old when it was pinned (158.0.8127.91, published
+# 2026-11-22, pinned 2026-12-03), resolved from
+#   https://googlechromelabs.github.io/chrome-for-testing/known-good-versions.json
+# and the Last-Modified of each archive. internal/webtest reads these lines:
+# keep each on one line, in this form.
+CHROME_VERSION := 158.0.8127.91
+CHROME_SHA256_LINUX64 := 95fd6e7f5c7244545102abd33ae7a01b58d84e19e646416a5a50f34d13c92a01
+CHROME_SHA256_LINUX_ARM64 := 8d7a9a98ef485a4bf084381a46f54feb19636b7c7eb6d30ddac631ac2397d680
+CHROME_SHA256_MAC_ARM64 := 24b1a428a745e8ec69b3d299af0f1ec33b2f8e6a34e19bffe723cbbacd718baa
+CHROME_SHA256_MAC_X64 := a15b97a52366001b9c59d74b1265e8e5d12f2dae29cbf8314af491fd0243ff40
+
+.PHONY: types types-check repeat-cases repeat-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e
 
 # types writes TYPES_FILE.
 types:
@@ -31,6 +48,18 @@ types:
 # types-check fails, printing what differs, when TYPES_FILE is out of date.
 types-check:
 	cd api && go run ./cmd/gentypes -check $(TYPES_FILE)
+
+# repeat-cases writes web/src/lib/repeat-cases.gen.json: every case of the
+# CLI's tests of its repeat words (api/internal/cli/dates: Describe,
+# SkipWarning, Ordinal, Every) and thousands more, with what the Go gives
+# for each, which web/src/lib/repeat.test.ts holds the web app's port to.
+# repeat-cases-check fails, naming the first line that differs, when the
+# file is out of date; go test ./... runs the same check (TestWebRepeatCases).
+repeat-cases:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebRepeatCases$$' ./internal/cli/dates -update
+
+repeat-cases-check:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebRepeatCases$$' ./internal/cli/dates
 
 # cli builds the command-line client for this machine, bin/gray. It is pure
 # Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.
@@ -86,3 +115,30 @@ image:
 # smoke-image builds IMAGE and runs scripts/smoke-image.sh against it.
 smoke-image: image
 	scripts/smoke-image.sh $(IMAGE)
+
+# The web app (web/). npm ci installs exactly the lockfile's packages and
+# runs none of their install scripts (web/.npmrc).
+web-install:
+	cd web && npm ci
+
+# web-check runs what the Web job runs before its end-to-end suite. The
+# build's own test (test:dist) reads web/dist, so it comes after the build.
+web-check:
+	cd web && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build && npm run test:dist
+
+# e2e-browser puts the pinned browser for this machine in bin/chrome/ (and
+# its verified archive in bin/chrome-archives/), downloading it only when it
+# is missing. The end-to-end suite never downloads anything itself.
+e2e-browser:
+	scripts/fetch-chrome.sh $(CHROME_VERSION) linux64=$(CHROME_SHA256_LINUX64) \
+		linux-arm64=$(CHROME_SHA256_LINUX_ARM64) mac-arm64=$(CHROME_SHA256_MAC_ARM64) \
+		mac-x64=$(CHROME_SHA256_MAC_X64)
+
+# web-e2e builds the web app and runs the end-to-end suite against it in the
+# pinned browser. It needs web-install first, Docker and a C compiler, and
+# the network once, for the browser. go test ./... skips the suite when the
+# build or the browser is missing; here it fails instead.
+web-e2e: e2e-browser
+	cd web && npm run build
+	cd api && GRAY_REQUIRE_BROWSER=1 GRAY_REQUIRE_DOCKER=1 GRAY_WEB_DIST="$(CURDIR)/web/dist" \
+		go test -count=1 -timeout 20m ./internal/webtest/

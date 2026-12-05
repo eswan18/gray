@@ -67,6 +67,7 @@ var cliCalls = []string{
 var notCalled = map[string]string{
 	"GET /api/health":              "the platform's readiness probe",
 	"GET /api/live":                "the platform's liveness probe",
+	"GET /api/internal/home":       "the web app's own route, not the public API (web design 8.2)",
 	"GET /oauth/login":             "the browser's sign-in, with cookies",
 	"GET /oauth/callback":          "the browser's sign-in, with cookies",
 	"POST /api/v1/logout":          "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",

@@ -14,6 +14,35 @@ var dateForms = []string{"today", "tomorrow", "yesterday", "a weekday (mon … s
 // maxShortcutDigits is the most digits of N in +Nd, +Nw, +Nm and +Ny.
 const maxShortcutDigits = 4
 
+// IsShortcutBody reports whether s, exactly as given, is shaped like what
+// follows the plus of +Nd, +Nw, +Nm and +Ny: one or more ASCII digits, of
+// any number, not only up to maxShortcutDigits, and then one of d, w, m or
+// y, in either case. A plus and such a body is always a date, or a date too
+// far to accept, never anything else, so a label may not be named so:
+// gray label add and rename refuse it, as the server does
+// (rules.IsDateShortcutName, which TestIsShortcutBodyIsTheServersRule holds
+// this to).
+func IsShortcutBody(s string) bool {
+	if len(s) < 2 || !shortcutUnit(s[len(s)-1]) {
+		return false
+	}
+	for i := range len(s) - 1 {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// shortcutUnit reports whether c is the unit of a shortcut, in either case.
+func shortcutUnit(c byte) bool {
+	switch c {
+	case 'd', 'D', 'w', 'W', 'm', 'M', 'y', 'Y':
+		return true
+	}
+	return false
+}
+
 // weekdays are the names of the days, three letters and whole.
 var weekdays = map[string]time.Weekday{
 	"sun": time.Sunday, "sunday": time.Sunday, "mon": time.Monday, "monday": time.Monday,

@@ -1,11 +1,13 @@
 # Working on Gray Tasks
 
 Standing rules and known traps for anyone changing this repository, person or
-agent. Read them before you change the schema, the server or the
-command-line client. `README.md` says what the project is and how to run
-it; the designs are in `docs/superpowers/specs/`: the schema's in
-`2026-11-30-schema-design.md`, the server's in
-`2026-11-30-server-design.md`, the CLI's in `2026-12-01-cli-design.md`.
+agent. Read them before you change the schema, the server, the
+command-line client or the web app. `README.md` says what the project is
+and how to run it; the designs are in `docs/superpowers/specs/`: the
+schema's in `2026-11-30-schema-design.md`, the server's in
+`2026-11-30-server-design.md`, the CLI's in `2026-12-01-cli-design.md`,
+the web app's in `2026-12-03-web-design.md` (its section 16 records what
+the build changed).
 
 Users filter their tasks with real SQL `WHERE` clauses, so the database is the
 security boundary: roles, grants and row-level security are what keep one
@@ -26,7 +28,11 @@ go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rul
 
 and, from the repository root, `make types-check`; after changing the
 command-line client, also `make cli-check` and `make cli-test`, which the
-`CLI` job runs.
+`CLI` job runs; after changing the web app, `make web-check` and `make
+web-e2e`, which the `Web` job runs (Node from `web/.nvmrc`: `nvm use` in
+`web/`, and `make web-install` once); after changing the CLI's repeat
+words (`internal/cli/dates`), `make repeat-cases`, which rewrites the web
+app's fixture (see "Web app").
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
@@ -39,6 +45,22 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `bash-completion` package. Without them it skips; with
   `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the `CLI` job, which installs
   the package, it fails instead.
+- The web app's end-to-end suite (`internal/webtest`) needs, besides
+  Docker, the built app (`make web-install`, then `npm run build` in
+  `web/`, or `GRAY_WEB_DIST` naming a build) and the pinned browser (`make
+  e2e-browser`, which downloads it once into `bin/chrome/`). Without either
+  it skips, saying which and how to get it; with `GRAY_REQUIRE_BROWSER=1`,
+  as `make web-e2e` and the `Web` job set, it fails instead. It never
+  builds or downloads anything itself, so `go test ./...` stays as fast
+  and offline as before. After changing the web app, the server's
+  handling of `/`, `/oauth` or cookies, or anything the suite drives, run
+  `make web-e2e` from the root: it builds the app, fetches the browser if
+  missing, and runs the suite (about 40 seconds once Docker's image is
+  pulled). A `web/dist` older than the app's sources is refused, so the
+  suite never passes against a stale build. A failing step's message has
+  the page's address, text and last console lines; with
+  `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (the `Web`
+  job keeps them).
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
   the version the `Go` job pins (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
@@ -49,7 +71,11 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   suite once under a CPU limit, since CI is slower than a laptop and
   timing-sensitive tests have failed there: every Postgres container the run
   starts held to half a CPU (`docker update --cpus 0.5` on each, as `docker
-  events` reports it starting; only your run's, if the daemon is shared: a
+  events --filter type=container --filter event=start --filter
+  image=postgres:18-alpine --format '{{.Actor.ID}}'` reports it starting;
+  Docker 29 has no `{{.ID}}` there, and with it the loop throttles nothing,
+  silently: check one container's `HostConfig.NanoCpus` is 500000000; only
+  your run's, if the daemon is shared: a
   test binary prints its `Test SessionID`, and its containers carry it as
   the label `org.testcontainers.sessionId`), and `GOMAXPROCS=1
   GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout 30m ./...`. A test
@@ -68,8 +94,8 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   several each). Keep a new shape's tables small (see "Tests"). These test
   Postgres's plans and the rows it reads, not Go's concurrency, so their
   files (`internal/store`'s `statements_db_test.go`,
-  `requests_db_test.go`, `weights_db_test.go` and `list_plans_db_test.go`)
-  are built `//go:build !race`, and run in the plain run only. A new test
+  `requests_db_test.go`, `weights_db_test.go`, `list_plans_db_test.go` and
+  `home_plans_db_test.go`) are built `//go:build !race`, and run in the plain run only. A new test
   of that kind goes in one of them or in a file with the same line; what
   they share with the package's other tests lives in a file without it
   (`plans_db_test.go`), and both builds must compile: `go vet ./...` and
@@ -355,14 +381,21 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   | Package | May import from this module |
   |---|---|
   | `wire` | nothing: the standard library and `github.com/google/uuid` only, since the CLI imports it |
+  | `webwire` | `wire` only, besides what `wire` may import |
   | `config`, `db`, `httpx`, `rules`, `filter/pgparse` | nothing |
   | `filter` | `filter/pgparse` |
   | `store` | `filter`, `wire` |
-  | `ops` | `db`, `filter`, `rules`, `store`, `wire` |
+  | `ops` | `db`, `filter`, `rules`, `store`, `webwire`, `wire` |
   | `auth` | `config`, `db`, `httpx` |
-  | `api` | `auth`, `config`, `httpx`, `ops`, `wire` |
+  | `api` | `auth`, `config`, `httpx`, `ops`, `webwire`, `wire` |
   | `cmd/gray-server` | what it wires; the only importer of `api` |
-  | `cmd/gentypes` | `wire` |
+  | `cmd/gentypes` | `webwire`, `wire` |
+
+  Three packages are test files only, imported by nothing:
+  `internal/clitest` and `internal/webtest` (each may import the server's
+  packages, which they start, and `wire`; only `webtest`'s files import
+  `github.com/chromedp/chromedp`, `TestTheBrowserDriverStaysInTests`), and
+  `internal/deploytest` (`internal/config` alone).
 
 - The error envelope is `{"error":{"code","message","fields"?}}`, and its
   codes are the `Code` constants of `internal/httpx`: `VALIDATION_ERROR`
@@ -385,10 +418,28 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   set rather than sending `null`. The server reads an absent member and a
   `null` one alike, except in a patch, where `null` clears. No response
   type is tagged `omitzero` or `omitempty`.
-- Every struct in `wire` is listed in `wire.Types()`, and every patch member
-  the server refuses as null in `wire.NonNullable()`; tests fail otherwise.
-  `api/wire/types.gen.ts` is generated from them by `make types`, and CI
-  fails when it is stale. Never edit it by hand.
+- Every struct in `wire` is listed in `wire.Types()`, every struct in
+  `internal/webwire` in `webwire.Types()`, and every patch member the
+  server refuses as null in `wire.NonNullable()`; tests fail otherwise.
+  `web/src/api/types.gen.ts` is generated from them by `make types`, each
+  of `webwire`'s marked as the web app's own, and CI fails when it is
+  stale. Never edit it by hand.
+- The web app is served by `internal/api`'s router fallback from
+  `WEB_DIST` (`webapp.go`; server design 7.5), not by the route table:
+  `index.html`, read once at start-up, only for `GET` and `HEAD` of a path
+  that is not the server's (`/api` or `/oauth`, or under either, compared
+  ignoring case) and has no extension, with `no-store` and the app's own
+  policy; files only from an `os.Root`, only with an extension in
+  `fileTypes`, each with its explicit `Content-Type`, never `.html` or
+  `.map`; anything else, a missing asset included, the JSON 404. Every
+  other response keeps the API's `default-src 'none'`.
+  `TestServerPathsNeverFallThrough` and `TestWhatIsNeverServed` pin it.
+- Routes under `/api/internal` are the web app's own (web design 8.2): not
+  the public API, free to change with the web app, and never called by the
+  CLI or any other client. Their types live in `internal/webwire`, apart
+  from `wire`, which the CLI imports and whose import graph may not hold
+  `webwire` (`TestCLIDependencyGraph`). Each is a `GET` `User` route
+  (`TestTheRouteTableIsExactly`); the app's writes go through `/api/v1`.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at
   most 20,000; project, label and filter names 1 to 100 after trimming; at
@@ -400,7 +451,16 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   (`internal/dbtest`) fails when the database's limits, the Go limits and
   the cost model's sizes disagree; never raise one without re-deriving the
   filter's bounds (the header of `internal/filter/allowlist.go`) and
-  adding a migration.
+  adding a migration. A label's name, after trimming, also may not look
+  like a date shortcut's body: one or more ASCII digits and then one of
+  `d`, `w`, `m` or `y`, in either case (`3d`, `10W`), so that in typed
+  task entry `+3d` is always a date and any other `+name` a label. Go
+  (`rules.IsDateShortcutName`), gray (`dates.IsShortcutBody`, before
+  sending) and the database, for live labels (migration 0012,
+  `labels_name_not_a_date_shortcut`, matched with literal bracket
+  expressions and `~`, so no collation decides it), refuse it alike;
+  `TestLabelNameRuleAgrees` and `TestIsShortcutBodyIsTheServersRule` fail
+  when they disagree. Change the three together.
 - Filter limits: input at most 2,000 bytes; tree depth at most 50 and at
   most 500 nodes; work per row at most `filter.MaxRowWork`; a 2-second
   statement timeout; at most 50,000 matching ids; one filter at a time per
@@ -447,6 +507,12 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `neondb_owner`; a superuser would hide ownership and grant mistakes.
 - Tests that need Docker skip with a clear message when it is unavailable,
   or fail when `GRAY_REQUIRE_DOCKER` is `1`.
+- When Docker answers "No such image" to `testdb`'s container start, which
+  a create racing another test binary's pull of the image can be told,
+  `testdb` pulls the image itself, reading the pull to its end and failing
+  on any error the pull reports, and starts once more (`startPostgres`).
+  It retries on that answer alone, and only once. CI pulls the image
+  before the tests (`TestCIPullsTheImageFirst`), so it is not raced there.
 - Every database in one test binary shares the cluster's roles. A test that
   changes a role's attributes or memberships must undo the change when it
   ends, as `alterRoles` in the safety check's tests does, and must not run in
@@ -517,6 +583,49 @@ command-line client, also `make cli-check` and `make cli-test`, which the
   `TestRequestsReadOnlyTheCallersRows` runs beside another user's 14,000
   tasks in one project or over 200, and beside a few, bounding the rows it
   reads.
+- `internal/webtest` is the web app's end-to-end suite, test files only
+  (its one other file, `doc.go`, holds the package comment), like
+  `internal/clitest`, whose harness it copies: the real handler over one
+  shared test database a binary, the stub identity, no `t.Parallel`. It
+  serves the built app on a loopback port with `APP_BASE_URL` that
+  address, and drives Chrome for Testing's `chrome-headless-shell` through
+  `github.com/chromedp/chromedp`, which only its test files may import
+  (`TestTheBrowserDriverStaysInTests`; neither binary links it). A user
+  signs in through the browser, by the server's real `/oauth/login`, the
+  stub identity and the callback, never by planted cookies; each person
+  is a tab in a browser context of their own (`NewTab`). Cookie names come
+  from `auth.CookieNames`.
+- The browser is pinned by version and by the SHA-256 of each platform's
+  archive (`CHROME_VERSION` and `CHROME_SHA256_*` in the `Makefile`,
+  which the suite reads to refuse a browser left by an older pin);
+  `scripts/fetch-chrome.sh` downloads only from
+  `storage.googleapis.com/chrome-for-testing-public` and refuses an
+  archive that differs. Google publishes no checksums for these archives,
+  so a pin is trust on first download: to move to a newer browser, take
+  the newest Stable version at least a week old from
+  `known-good-versions.json`, download every platform's archive, check
+  each archive's MD5 against the `x-goog-hash` Google's storage reports
+  for it, and record the SHA-256s with the version in one commit. Never
+  write a checksum not computed from a downloaded archive.
+- In the suite, the browser reaches loopback only (every host name,
+  `localhost` included, resolves to nothing; no proxy), runs in a fixed
+  zone and locale (`testZone`, Asia/Tokyo; `testLocale`, en-GB) whatever
+  the machine's, and gets none of the test's environment. Every wait is on
+  a condition, polled and bounded by `stepTimeout`, and fails saying what
+  it waited for; never a sleep. A date a flow expects comes from the
+  user's `today` by the database's clock (`Harness.Me`), never Go's clock.
+  Elements are found by ARIA role and accessible name, as the browser
+  computes them (`Button`, `Field`, `Row`, `Panel`...), never by CSS
+  class or test id: a screen keeps the names the design and the suite's
+  flows give its controls. Seed and assert through `Ops`, as the test's
+  own user, or `DB.Owner` scoped to that user's rows.
+- Every flow of version 1 runs. A flow written ahead of its screen (the
+  next phases, web design 12) is skipped with `waitsFor(t, "…")`, naming
+  what it waits for; when the screen merges, deleting that line is the
+  change, and a failure then means the screen and its design disagree.
+- The roles and accessible names the suite finds elements by are a
+  contract, listed in `docs/web-accessible-names.md`: a screen keeps them,
+  and a change to one changes the suite and that list in the same commit.
 - `internal/rules` is checked against a second, deliberately naive reading
   of repeat rules, `refEval` in `reference_test.go`: it walks the calendar
   a day at a time, and decides each mode's anchor and lower bound, `UNTIL`,
@@ -625,9 +734,21 @@ who can reach what.
 - The image runs as user 1001 with a read-only root file system, so the
   server must never write to disk.
 - Every image the build or CI pulls is pinned by digest, with its tag and
-  the command that resolved it in a comment: the `Dockerfile`'s two
-  stages, the Cloud Build builder and BuildKit, and the smoke test's
-  Postgres.
+  the command that resolved it in a comment: the `Dockerfile`'s three
+  stages (the web app's Node, Go, and the runtime), the Cloud Build
+  builder and BuildKit, and the smoke test's Postgres
+  (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s). The Go tests'
+  containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
+  the tag the smoke test pins, and Testcontainers its reaper by the tag its
+  release names. The `Go` and `Web` jobs pull that Postgres tag once before
+  their tests (`TestCIPullsTheImageFirst`).
+- The image holds the web app's build output alone, `/app/web`
+  (`ENV WEB_DIST`), never Node or a package; its Node stage runs
+  `npm ci --ignore-scripts`. `.dockerignore` sends all of `web/` but its
+  installed packages, builds and secret-shaped files (`.npmrc`, `.env*`,
+  `*.pem`), tests included, because Tailwind reads every file there for
+  class names: leave one out and the image's CSS differs from the one the
+  `Web` job tested (`TestTheBuildContextIsWhatTheImageReads`).
 - `internal/deploytest` is test-only (its one non-test file holds the
   package comment) and may import `internal/config` and nothing else from
   this module.
@@ -754,15 +875,149 @@ change to its output, its storage or its requests as a security change.
   `\U0000XXXX`, since some editing tools turn `\uXXXX` into the literal
   character.
 
+### Web app
+
+`README.md`'s "The web app" says what it is and how to run it; the web
+design's section 16 records every change made while it was built. Every
+byte it shows came from a user, and it runs with the user's session:
+treat a change to what it renders, stores or sends as a security change.
+
+- **Text from the server is rendered as text, never as HTML.** No
+  `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`, `eval`, `new
+  Function`: ESLint refuses them in `src/` (`eslint.config.js`), and
+  `src/lint-rules.test.ts` proves each rule fires. A description or a
+  comment is linkified by splitting its text into strings and `<a>`
+  elements for `http` and `https` URLs only (`lib/linkify.tsx`).
+- **No credential in JavaScript.** The session is the server's HttpOnly
+  cookie: the app never reads or writes `document.cookie` or
+  `cookieStore` (lint refuses both, tests included), sends no
+  `Authorization`, and stores no token anywhere. Sign-in is a top-level
+  navigation to `/oauth/login`.
+- **Every request goes through `src/api/client.ts`.** ESLint refuses
+  `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon`
+  anywhere else but tests. The client sends only to this page's own
+  origin, under `/api/v1` or `/api/internal`, with `credentials:
+  "same-origin"`, follows no redirect, and gives every request but a
+  `GET` `Content-Type: application/json`, body or none (the server's
+  cross-site rule; `client.test.ts` asserts it for every method, and
+  `routes.test.ts` covers every route function's method, path, body and
+  kind).
+  At most 3 requests are in flight per tab, first in first out, and a
+  retry's wait holds no slot (`queue.ts`, `MAX_IN_FLIGHT`; the server
+  allows a user 4). It retries by the CLI's rules (`retry.ts`): `BUSY`
+  once, for any request, after `Retry-After`; `TIMEOUT`, no answer in 30
+  seconds, or an edge's 502 to 504 once, only for a read or a repeatable
+  write (every `PATCH`, setting labels, and complete or skip naming its
+  occurrence, with the CLI's history check after a retry, `history.ts`);
+  any other write whose outcome is unknown is reported as "may or may not
+  have been made", never retried. A new route function goes in
+  `routes.ts` with its `kind`.
+- **The page's policy.** `index.html` carries its own
+  Content-Security-Policy (`appPolicy` in `api/internal/api/webapp.go`):
+  scripts, styles, fonts, images, the manifest and requests from this
+  origin only, no inline script, `frame-ancestors 'none'`. So: no other
+  origin (fonts and icons are bundled), no inline script (the first-paint
+  script is the file `public/theme.js`), no data: URL (Vite's
+  `assetsInlineLimit: 0`), no source map, no service worker. The built
+  output's test, `scripts/dist.test.ts` (`npm run test:dist`, after the
+  build), holds `web/dist` to that, and the end-to-end suite fails its
+  flows on any violation the browser reports. `scripts/smoke-image.sh` keeps a copy of
+  the policy, which `TestSmokeTestKnowsTheAppPolicy` holds equal.
+- **The refetch gate.** Reading a task list, or a task, runs the server's
+  roll-forward (`ops.ListTasks`, `ops.GetTask`), after which the server
+  may refuse an Undo. So every invalidation of a list or a task goes
+  through `RefetchGate` (`src/api/refetch-gate.ts`: `invalidateLists`,
+  `taskChanged`), never `invalidateQueries` on `keys.taskLists` or
+  `keys.task` directly; a completion holds the gate for its undo window,
+  and what was asked for meanwhile runs once when the last hold is
+  released, exactly once (`use-complete.test.tsx` counts holds and
+  releases). The query client's focus, reconnect and mount refetches
+  respect it (`query-client.ts`). A read already on its way is stopped
+  before a write to the cache only when it would land over data shown
+  (`cancelQueries` with `kept`, `api/cache.ts`); a first read is left to
+  finish. A search refetches at most `MAX_REFETCH_PAGES` (2) pages, since
+  each page of a `WHERE` search takes the user's one filter turn.
+- **A task's own key holds the server's copy only.** The panel shows it
+  with its edits not yet answered on top (`use-task-edit.ts`); the edits
+  of one task, and every other change of it from the panel, share the
+  mutation scope `task-edit:<id>`, one at a time in the order made, and a
+  completion takes its turn among them (`sendInTurn`), naming the
+  occurrence the server holds once they are answered.
+- **Drafts live in `sessionStorage` only,** through `lib/drafts.ts`, each
+  stored with its user's id: the session gate tells the store who is
+  signed in as `GET /me` answers (`claimDrafts`), every other account's
+  draft goes, and before that nothing is read or written. Sign-out clears
+  them. Nothing of the panel's, or the stores it keeps text in, may name
+  `localStorage` (`features/task/no-local-storage.test.ts`); the theme's
+  choice is the one thing kept there.
+- **The default project is read in one place:** `defaultProjectId(me)` in
+  `lib/defaults.ts` (owner's decision 15.4); `defaults.test.ts` fails if
+  any other code reads `personal_project_id`.
+- **Dates are strings.** A calendar date is `"YYYY-MM-DD"`, already the
+  account's; today is the server's (`me.today`, the home's `today`).
+  Nothing parses one with `Date` or reads it in the browser's zone:
+  `lib/dates.ts` formats one at its noon in UTC, and `lib/repeat.ts` reads
+  them as integers.
+- **The repeat words are a port of the CLI's** (`internal/cli/dates`:
+  `Describe`, `SkipWarning`, `Ordinal`, `Every`, `LeadOf`, `ReadyOn`),
+  held to the Go's own output for every case of its tests and thousands
+  more: `web/src/lib/repeat-cases.gen.json`, which `make repeat-cases`
+  writes and `TestWebRepeatCases` (`make repeat-cases-check`, and `go test
+  ./...`) checks. Change the two together, then regenerate.
+- **Colours come only from the tokens** (`src/theme/tokens.ts`, as CSS
+  variables in `index.css`); `tokens.test.ts` computes every pair's
+  contrast in both themes and fails under 4.5:1 for text and 3:1 for a
+  control's border and the focus ring. Meaning never rests on colour
+  alone.
+- **The keyboard's shortcuts** never act in a field, a menu, a dialog or
+  the notifications (`shortcuts.ts`, `whyNot`), and, while a task's panel
+  lies over the page (768 to 1,099 px wide, `usePanelOver`), not on the
+  rows it covers: `main` is inert then, and the header stays in reach.
+  `SHORTCUTS` is the one list the bindings and the `?` dialog share.
+- **Dependencies** (`web/README.md`): every version exact
+  (`save-exact`), the lockfile committed, install scripts off
+  (`web/.npmrc`, and `npm ci --ignore-scripts` in CI and the image); a
+  release adopted at least seven days after it was published, unless it
+  fixes a security problem (`npm view <name> time`). A new dependency is
+  said in its commit.
+- **`src/api/types.gen.ts` is generated** (`make types`, from `wire` and
+  `webwire`) and never edited by hand; Prettier and ESLint leave it out so
+  that `make types-check`'s byte-for-byte comparison holds.
+- **Unit tests never wait on the wall clock.** Undo windows, retries and
+  debounces run under Vitest's fake timers, and these are the traps other
+  builders met: MSW's answers pass through fetch's own timers, so they
+  arrive only as the clock moves (`until` in `test/http.ts`, `settle` and
+  `settleSteps` in `test/task-panel.tsx`, which step timer by timer);
+  Testing Library's async wrapper waits on a timer only Jest's fake
+  timers advance, so screens under Vitest's use `fakeClockForScreens` and
+  `screenUser()` (user-event with no delay); TanStack tells its observers
+  of a change on its next tick, so step the clock once
+  (`advanceTimersByTimeAsync(0)`) before asserting on what it drives; a
+  navigation is a React transition, landed only as its own `act` ends;
+  and the request queue and the toasts are module stores every test in a
+  file shares, so a test that leaves an answer held starves the next of
+  request slots: answer everything a test holds before it ends.
+- **A screen loaded on first use replaces its placeholder.** On a first
+  load at `/search` the shell shows the search's heading until the
+  screen's code arrives, and the screen's own heading, of the same role
+  and name, then replaces it: an element a `findBy` returned can be out of
+  the document by the next line. Wait for something only the screen has,
+  and read the rest after it; to test the placeholder, hold the code back
+  (`renderApp`'s `routes`, as `routes.test.tsx` does); and in a file that
+  opens such a screen, load its code first (`beforeAll(loadLazyRoutes)`),
+  so that a test waits on the screen, not on Vitest importing its code.
+
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports five checks, `Go`, `Go (musl)`, `Image`, `Secrets` and
-  `CLI`. The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by
-  name; add `Image` and `CLI` once each has reported on a pull request.
-  Keep all five names stable: a renamed check would no longer satisfy the
-  rule, and the rule would wait for a check that never reports.
-  `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the names.
+  workflow reports six checks, `Go`, `Go (musl)`, `Image`, `Secrets`,
+  `CLI` and `Web`. The `main` ruleset requires `Go`, `Go (musl)` and
+  `Secrets` by name; add `Image`, `CLI` and `Web` once each has reported
+  on a pull request. Keep all six names stable: a renamed check would no
+  longer satisfy the rule, and the rule would wait for a check that never
+  reports. `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the
+  names.
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 
@@ -965,7 +1220,10 @@ change to its output, its storage or its requests as a security change.
   `TestMembershipMigrationWaitsOutARequest`,
   `TestMembershipMigrationAndARequestBothComplete` and
   `TestMembershipMigrationGivesUpAndIsRetried` hold 0011's loop to its
-  behaviour.
+  behaviour. Migration 0012 locks its one table, `gray.labels`, with the
+  same loop, which the rule does not ask of one table, so that its `ADD
+  CONSTRAINT` never queues ahead of every task read
+  (`TestLabelNameMigrationWaitsOutARequest`).
 - **A task's labels are looked up one link at a time, never by a join.**
   `gray.tasks_computed`'s `labels` and `label_ids`, and the store's
   `removeTaskLabelsSQL`, find each live link's label in a `LATERAL`
@@ -1045,9 +1303,38 @@ change to its output, its storage or its requests as a security change.
   delete's answer among them. The picker reads in its caller's goroutine,
   each read bounded by `select(2)` (`poll(2)` does not work on a terminal on
   macOS), and its restore discards what was typed and not read.
+- **A list refetch runs roll-forward,** which can make the server refuse
+  an Undo: hold the refetch gate for as long as an Undo is offered, and
+  route every invalidation of a list or a task through it (see "Web
+  app").
+- **TanStack refetches every page of an infinite query.** A search's
+  refetch is bounded by the `pages` option its infinite fetch reads
+  (`use-search.ts`); without it a long `WHERE` search ran one filter per
+  page after every change.
+- **Radix Toast closes the newest toast on any Escape,** wherever focus
+  is, and leaves the key to the page. `ui/toast.tsx` ignores an Escape
+  from outside the notifications, without preventing its default, so the
+  page's own Escape still runs; inside them it dismisses.
+- **jsdom has no layout and no `inert`.** The virtualised results render
+  nothing unless given `initialRect`; `inert` is only an attribute there,
+  so code tests `hasAttribute("inert")`, and focus and Tab order under it
+  are tested in the browser suite.
+- **Vite inlines small files as data: URLs** unless `assetsInlineLimit`
+  is 0, and the page's policy would block them.
+- **An API path in another case** (`/API/v1/me`) must never fall through
+  to the app: `isServerPath` compares ignoring case.
 - **gitleaks over this worktree** must be given the real git directory
   (`GIT_DIR`): mounted at the same path, it can scan 0 commits and report
   no leaks.
+- **Under reduced motion a style lags a frame.** The end-to-end suite
+  emulates `prefers-reduced-motion: reduce`, under which the app's
+  styles give every element `transition-duration: 0.01ms`; with
+  `transition-property` at its initial `all`, every change of a property
+  is then a transition, and a computed style read in the frame it starts
+  is the old value. After a change of theme, a colour read or an axe run
+  saw the previous theme one time in three until the suite waited for
+  running transitions to end (`WaitStill`, which `WaitSettled` and `Axe`
+  call). Read a computed style only after it.
 
 ## The schema safety check
 

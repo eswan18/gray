@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
@@ -60,6 +61,8 @@ func TestErrorTranslation(t *testing.T) {
 			map[string][]string{"label_ids": {"a label must belong to the task's project"}}, false},
 		{"priority check", pgErr("23514", "tasks_priority_check"), false, CodeValidation,
 			map[string][]string{"priority": {"priority must be 1, 2, 3 or 4"}}, false},
+		{"label named like a date", pgErr("23514", "labels_name_not_a_date_shortcut"), false, CodeValidation,
+			map[string][]string{"name": {rules.DateShortcutNameMessage}}, false},
 		{"unknown check", pgErr("23514", "project_members_role_check"), false, CodeDatabase, nil, true},
 		{"a unique name under check", pgErr("23514", "labels_project_id_name_live_key"), false, CodeDatabase, nil, true},
 		{"rls refusal", &pgconn.PgError{Code: "42501", Routine: "ExecWithCheckOptions",
@@ -192,6 +195,9 @@ func TestMappedConstraintsExist(t *testing.T) {
 	normalizeText(errs, "name", strings.Repeat("x", maxName+1), maxName)
 	assert.Equal(t, errs["name"], []string{checkFields["projects_name_length"].message})
 	assert.Equal(t, errs["name"], []string{checkFields["labels_name_length"].message})
+	errs = fieldErrors{}
+	labelName(errs, " 3d ")
+	assert.Equal(t, errs["name"], []string{checkFields["labels_name_not_a_date_shortcut"].message})
 }
 
 // Each constraint a refusal can name is mapped to a field about that
@@ -219,6 +225,9 @@ func TestEachMappedConstraintNamesItsOwnField(t *testing.T) {
 		"tasks_ready_date_one_off_only":        "ready_date",
 		"tasks_ready_lead_days_repeating_only": "ready_lead_days",
 		"tasks_due_time_needs_due_date":        "due_time",
+		// On live labels only, so it names deleted_at too; the name is what
+		// the caller must change.
+		"labels_name_not_a_date_shortcut": "name",
 	}
 	triggerFields := map[string]string{
 		"task_labels_label_in_project": "label_ids",

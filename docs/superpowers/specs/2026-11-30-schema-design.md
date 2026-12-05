@@ -356,6 +356,24 @@ CASCADE`, which must reach deleted links too. Every index on
 found by task: deleting a label names its links by `task_id = ANY` of its
 project's tasks.
 
+*Added in migration 0012:* a live label's name cannot look like a date
+shortcut's body: one or more ASCII digits and then one of `d`, `w`, `m`
+or `y`, in either case, such as `3d`, `10W` or `1m`
+(`labels_name_not_a_date_shortcut`, `CHECK (deleted_at IS NOT NULL OR
+name !~ '^[0123456789]+[dDwWmMyY]$')`). Typed task entry is to read
+`+name` as a label and the CLI reads `+3d` as a date, so the owner chose
+to forbid the ambiguous names: a plus, digits and a unit is then always a
+date. Any number of digits is refused, not only the shortcut's 1 to 4. The
+expression lists its characters in literal bracket expressions and is
+matched case-sensitively, so it depends on no collation, character class
+or case folding. It binds live labels only, as the live unique index
+does: Postgres checks a `CHECK` against every updated row whatever the
+`UPDATE` sets, and a rule on every row would refuse the soft-delete of a
+label that broke it. It was added validated, so a database holding a live
+label so named, in a live or a deleted project, cannot take the migration
+until the label is renamed or deleted (`docs/deploy-runbook.md`,
+"Migration 12: label names").
+
 ## 7. The public `tasks` view
 
 `api.tasks`, one row per live, non-expired task the current user can see:
@@ -545,6 +563,22 @@ These do not block this project. Each needs a decision in the project named.
   The migration lock is per database, while roles belong to the cluster, so
   two first-time migrations can race to create them. It does not arise on
   Neon, where each branch is its own cluster; the tests serialise it.
+- **`is_overdue` flips back for up to an hour after a daylight-saving
+  fall-back (the next migration that replaces `gray.tasks_computed`).**
+  The view decides that a timed task due today is overdue by comparing
+  wall-clock times, `due_time < (now() AT TIME ZONE users.timezone)::time`,
+  so on the day a zone falls back a task due in the repeated hour is
+  overdue in its first pass, not overdue again once the clocks go back,
+  and overdue again when the second pass reaches its time.
+  `TestKnownLimitationIsOverdueFlipsBackAfterAFallBack`
+  (`api/internal/dbtest/dst_test.go`) pins today's behaviour. *The owner's
+  decision, 2026-12-04:* fix it by comparing instants, `(due_date +
+  due_time) AT TIME ZONE users.timezone < now()`, folded into the next
+  migration that replaces `gray.tasks_computed` for another reason, not in
+  a migration of its own. Storage stays wall-clock: `due_date` and
+  `due_time` keep meaning a date and a time in the user's zone. That
+  migration replaces the test's fall-back expectations with the new,
+  monotonic ones rather than deleting the test.
 - **What the safety check does not enforce.** It checks structure, not
   content: any single policy on a table satisfies it; it does not check the
   grants of `gray_app` and `gray_filter`, `security_barrier` on the views,
@@ -590,3 +624,14 @@ the first migration is one file or several.
   cost per row made plans follow the whole database, read other users'
   rows, and gave filters a timing side channel (the membership design,
   section 1).
+- **2026-12-04, label names (6.6).** Migration 0012 adds
+  `labels_name_not_a_date_shortcut`: no live label is named like a date
+  shortcut's body (digits and then `d`, `w`, `m` or `y`, in either case),
+  so that in typed task entry `+3d` is always a date and any other `+name`
+  a label. It locks `gray.labels` as 0011 locks its tables. Why: the
+  owner's decision for natural-language task entry, which forbids the
+  ambiguous names rather than resolving them in a parser.
+- **2026-12-04, an open item (12).** The daylight-saving limitation of
+  `is_overdue` is recorded with the owner's decision: compare instants,
+  in the next migration that replaces `gray.tasks_computed`, with storage
+  staying wall-clock. No migration changes yet.

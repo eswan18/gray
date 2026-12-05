@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Gray's mark: the app's round checkbox, an on-inverse ring whose stroke is a twelfth of the icon, on an inverse square with rounded corners. scripts/icons.mjs draws the PNGs from it. -->
+  <rect width="24" height="24" rx="5.25" fill="#1C1C1A"/>
+  <circle cx="12" cy="12" r="6.75" fill="none" stroke="#FAFAF8" stroke-width="2"/>
+</svg>

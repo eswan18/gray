@@ -1,13 +1,23 @@
 # An allow-list: nothing enters the build context unless it is named below.
-# The image is built from api/ alone (see the Dockerfile), and a context that
-# starts empty cannot pick up a secret, a .env file or a stray directory
-# because somebody forgot to exclude it. .git is not in it, which is why the
-# commit reaches the binary as the GIT_SHA build argument.
+# The image is built from api/ and from what web/'s build reads (see the
+# Dockerfile), and a context that starts empty cannot pick up a secret, a
+# .env file or a stray directory because somebody forgot to exclude it. .git
+# is not in it, which is why the commit reaches the binary as the GIT_SHA
+# build argument. api/internal/deploytest's
+# TestTheBuildContextIsWhatTheImageReads matches paths against this file as
+# BuildKit does.
 *
 
 # The Go module: the server's source and the migrations it embeds
 # (api/migrations/*.sql), which must stay in.
 !api
+
+# The web app (the web stage), all of it that git keeps, tests included:
+# Tailwind finds the classes it writes by reading every file under web/, so
+# the build makes the same files from the same files as the Web job's,
+# which its tests checked. Not its installed packages or an earlier build
+# (excluded below).
+!web
 
 # Exclusions inside what was just allowed. These come last so they win.
 **/*_test.go
@@ -15,3 +25,11 @@
 **/.env*
 **/*.pem
 **/.DS_Store
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+# An .npmrc can hold a registry token. The build does not read web/'s,
+# which only turns install scripts off: the Dockerfile's npm ci does that
+# with a flag.
+**/.npmrc

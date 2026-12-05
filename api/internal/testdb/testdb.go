@@ -3,9 +3,12 @@
 // neondb_owner (spec 10).
 //
 // Each test binary starts one postgres:18-alpine container on first use;
-// Testcontainers' reaper removes it when the binary exits. Every call then
-// creates a new database in that container. Roles are cluster-wide, so all
-// databases in one binary share gray_owner, gray_app and the rest.
+// Testcontainers' reaper removes it when the binary exits. When Docker
+// answers that the image does not exist, which a create racing another
+// binary's pull of it can be told, the start pulls it and tries once more
+// (startPostgres). Every call then creates a new database in that
+// container. Roles are cluster-wide, so all databases in one binary share
+// gray_owner, gray_app and the rest.
 //
 // Every database is created from template0 with the builtin provider's
 // C.UTF-8 as its default collation, as README tells a local database to be
@@ -173,12 +176,14 @@ func startCluster() (*cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctr, err := postgres.Run(ctx, image,
-		postgres.WithDatabase("postgres"),
-		postgres.WithUsername("postgres"),
-		postgres.WithPassword(superPassword),
-		postgres.BasicWaitStrategies(),
-	)
+	ctr, err := startPostgres(ctx, func(ctx context.Context) (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, image,
+			postgres.WithDatabase("postgres"),
+			postgres.WithUsername("postgres"),
+			postgres.WithPassword(superPassword),
+			postgres.BasicWaitStrategies(),
+		)
+	}, pullWithDocker)
 	if err != nil {
 		return nil, fmt.Errorf("start %s container: %w", image, err)
 	}

@@ -1,0 +1,114 @@
+# The web app's roles and accessible names
+
+The browser suite, `api/internal/webtest`, finds every element of the web
+app by its ARIA role and its accessible name, as Chrome computes them,
+never by a CSS class, a test id or the shape of the DOM (`CLAUDE.md`, "Web
+app"). These names are therefore a contract: the screens keep them, and a
+change to one is a change to the suite in the same commit. A name is what
+a person using a screen reader hears, so it is also the app's own promise
+to them.
+
+Quotation marks in names are the typographic ones the app writes: `“` and
+`”`. Dates are as the app writes them (`Fri 4 Dec`; another year's `27 Nov
+2027`).
+
+## Signing in
+
+- The sign-in screen: button "Sign in".
+- `/?error=not_invited`: heading "This account isn't invited", button
+  "Sign in with another account".
+- `/?error=sign_in_failed`: heading "Signing in didn't work", button
+  "Try again".
+
+## The shell
+
+- Link "Skip to tasks", first in the tab order, visible on focus. It
+  moves focus to main, or, while the task panel lies over the page (768
+  to 1,099 px wide), to the panel's title.
+- The header (`banner`): on desktop the field "Search"; on a phone a
+  button "Search"; button "Account", opening a menu with the item "Time
+  zone: <zone>…", the theme's radio items, and "Sign out".
+- Main is the landmark "Tasks".
+- The notifications region, "Notifications (F8)", holds every toast.
+- The time zone dialog: "Time zone".
+
+## The home
+
+- A visually hidden level-one heading "Home".
+- Quick add: field "Add a task" (desktop). On a phone, button "Add a
+  task", opening dialog "Add a task", which holds its own field "Add a
+  task" and a button "Add". Escape in the desktop field leaves it.
+- Each section is a `<section>` labelled by its heading (role `region`):
+  "Overdue", "Today", "Ready", "Coming up" (styled in capitals; the
+  suite compares ignoring case).
+- Each section's rule is one line and a button named "Show the SQL for
+  <Section>: <the clause, whole>"; it opens a popover, a dialog named
+  "<Section>", holding the whole clause, with a "Close" button. Escape
+  closes it and focus returns to the button.
+- A row is an `<li>` holding the title as a link to `/task/<the task's
+  whole id>`; its checkbox is named `Complete “<title>”`.
+- A section with more than its 50 rows ends in a link "Show all <N>",
+  which opens the search with the section's clause.
+- Coming up's days are buttons whose names start with the day as the app
+  writes it, then the count: "Fri 4 Dec, 2 tasks". Inside an open day a
+  row's due cell shows its time ("11:00") or nothing, never the date.
+- On desktop, the foot's button "? for keyboard shortcuts" opens the
+  dialog "Keyboard shortcuts", as the `?` key does.
+
+## Toasts
+
+`Completed “<title>”` with a button "Undo"; `Reopened “<title>”`;
+`Deleted “<title>”`; "Already deleted"; "Moved to <project>" with
+"Removed labels: <names>"; "Skipped to <date>" (`Skipped to Fri 4 Dec`).
+
+## The task panel (desktop) and the task screen (phone)
+
+- Desktop: an `<aside>` (role `complementary`) named by the task's title,
+  with focus on the title's heading when it opens, and a button "Close".
+  Phone: the task's screen in main, with buttons "Back", "Skip this one"
+  (for an open repeating task) and "Delete task".
+- The panel's checkbox: `Complete “<title>”`, as a row's.
+- Every field's value is a button named "<label>: <value>, change":
+  "Title: <title>, change", "Due: <due>, change" ("None" when there is
+  none), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
+  <name>, change" ("Moving to <name>…" while a move is on its way),
+  "Repeats: …, change". "When overdue" is shown, not edited.
+- The editors, each labelled: "Title" (a text field); "Description" (a
+  textarea, opened by "Add a description" when there is none); "Due date"
+  and "Due time"; "Ready date" for a one-off, "Days before due" for a
+  repeating task; "Priority" and "Project" (native selects); "Repeats" (a
+  select of the presets). In every field's editor Escape cancels; Enter
+  saves the title, the dates and the lead, and Ctrl+Enter or Cmd+Enter the
+  description (where Enter is a new line). Due, Ready, Description and
+  Repeats have "Save" and "Cancel" buttons. Priority and Project choose
+  on a pointer choice at once, and by keyboard on Enter or on leaving the
+  select; the arrows only move it.
+- Labels: the list of chips and a button "Change labels", opening a
+  popover of checkboxes, one named by each of the project's labels.
+- Dialogs: "Move to <name>?" (for a task with labels) with "Move" and
+  "Cancel", and "Delete this task?" with "Delete" and "Cancel"; Cancel is
+  focused in each.
+- Actions: "Skip this one", "Reopen" and "Delete" (desktop's footer).
+- Comments: heading "Comments", field "Add a comment", button "Add
+  comment".
+
+## Search
+
+- Heading "Search"; field "Search titles", or, with the "SQL" toggle
+  (`aria-pressed`) or a text starting with `WHERE`, field "WHERE clause"
+  and button "Run". A refused clause is shown in a `role="alert"`, the
+  server's message with a caret at its position.
+- The screen's state is in the address: `?q=` and `?where=`.
+
+## The keyboard
+
+- Dialog "Keyboard shortcuts".
+
+## Notes for the suite
+
+- Under `prefers-reduced-motion: reduce`, which the suite emulates, every
+  change of a style is a 0.01 ms transition, so a computed style read in
+  the frame it starts is the old value: read one only after `WaitStill`.
+- `POST /api/v1/tasks` answers 200, not 201.
+- A list whose page is inert (the task panel over the page) is out of the
+  accessibility tree: its rows cannot be found while it is.
