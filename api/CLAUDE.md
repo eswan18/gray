@@ -456,6 +456,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   on any error the pull reports, and starts once more (`startPostgres`).
   It retries on that answer alone, and only once. CI pulls the image
   before the tests (`TestCIPullsTheImageFirst`), so it is not raced there.
+- `testdb` tries the whole container start once more when it fails for
+  any reason (`startTwice`), each try under its own deadline, removing
+  what the failed try left and saying its error and how long it took on
+  standard error: under load a start has failed on time alone. A binary
+  whose start fails twice is worth a look, not a re-run.
 - Every database in one test binary shares the cluster's roles. A test that
   changes a role's attributes or memberships must undo the change when it
   ends, as `alterRoles` in the safety check's tests does, and must not run in
@@ -702,7 +707,12 @@ change to its output, its storage or its requests as a security change.
   comparison with the clock, which can miss the timer's one wake-up and
   wait for ever: CI's pty tests hung so for ten minutes. Every wait on a
   child process or a pseudo-terminal has a bound that fails the test, and
-  the child is killed when the test ends. `internal/clitest` shares one database per test binary, so
+  the child is killed when the test ends. A test of the built gray on a
+  pseudo-terminal never types a key that must land within one of the
+  binary's own real waits, such as `picker.Settle`: whether it does is
+  timing. Such a rule is held in `internal/cli` with an injected `After`
+  (`TestRmIgnoresWhatComesJustAfterThePick`), and the binary's wiring of
+  stdin by `TestSystemEnvActsOnStdin`. `internal/clitest` shares one database per test binary, so
   it has no `t.Parallel` (`New` refuses one) and scopes every assertion to
   the test's own user (`OwnCount`, `OwnTask`). `fakeapi`'s routes follow
   `api.Routes()` (`TestFakeAPIRoutesExistOnTheServer`).
@@ -993,6 +1003,14 @@ change to its output, its storage or its requests as a security change.
   delete's answer among them. The picker reads in its caller's goroutine,
   each read bounded by `select(2)` (`poll(2)` does not work on a terminal on
   macOS), and its restore discards what was typed and not read.
+- **A second stop signal can come as raw mode is entered.** gray exits as
+  soon as `picker.Abandon` returns, so `Pick` prepares its items and
+  registers itself for `Abandon` before it enters raw mode, and enters it
+  under its session's terminal lock, which `Abandon`'s restore takes too:
+  `Abandon` either finds the terminal not yet raw, and `Pick` then never
+  makes it so, or waits for raw mode to be on and restores it. Enter raw
+  mode nowhere else, and never outside that lock
+  (`TestAbandonAsRawModeIsEntered`).
 - **An API path in another case** (`/API/v1/me`) must never fall through
   to the app: `isServerPath` compares ignoring case.
 
