@@ -273,3 +273,23 @@ func TestABodyOverTheCapAndANotification(t *testing.T) {
 	assert.Empty(t, readAll(t, res))
 	assert.Empty(t, w.calls())
 }
+
+// noStore sets Cache-Control: no-store as the headers are written, over
+// whatever was set, on WriteHeader, a first Write or a first Flush, and
+// passes the flush through.
+func TestNoStoreOverridesTheSDKsCacheControl(t *testing.T) {
+	for name, write := range map[string]func(w http.ResponseWriter){
+		"WriteHeader": func(w http.ResponseWriter) { w.WriteHeader(http.StatusAccepted) },
+		"Write":       func(w http.ResponseWriter) { _, _ = w.Write([]byte("{}")) },
+		"Flush":       func(w http.ResponseWriter) { _ = http.NewResponseController(w).Flush() },
+	} {
+		rec := httptest.NewRecorder()
+		w := &noStore{ResponseWriter: rec}
+		w.Header().Set("Cache-Control", "no-cache, no-transform")
+		write(w)
+		assert.Equal(t, []string{"no-store"}, rec.Result().Header.Values("Cache-Control"), name)
+		if name == "Flush" {
+			assert.True(t, rec.Flushed)
+		}
+	}
+}

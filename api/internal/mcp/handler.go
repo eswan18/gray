@@ -105,6 +105,7 @@ const (
 // it: one message per request, so one tool call (design 10). Everything
 // else is the SDK's, with the request's server built for its caller.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w = &noStore{ResponseWriter: w}
 	claims, ok := h.o.Claims(r.Context())
 	if !ok {
 		slog.ErrorContext(r.Context(), "mcp: a request reached the MCP server without passing the gate")
@@ -203,6 +204,42 @@ func decodeHeader(v string) (string, bool) {
 	}
 	return string(b), true
 }
+
+// noStore keeps every answer of /mcp Cache-Control: no-store, as every
+// answer of the route table is (httpx.NoStore): the SDK sets its own,
+// "no-cache, no-transform", on every POST it answers, over the one the
+// router set. It sets no-store again as the answer's headers are written,
+// whatever was set before. Flush and Unwrap pass through, so that
+// http.ResponseController, which the SDK flushes with, reaches the
+// server's own writer.
+type noStore struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (n *noStore) WriteHeader(status int) {
+	if !n.wrote {
+		n.wrote = true
+		n.Header().Set("Cache-Control", "no-store")
+	}
+	n.ResponseWriter.WriteHeader(status)
+}
+
+func (n *noStore) Write(b []byte) (int, error) {
+	if !n.wrote {
+		n.WriteHeader(http.StatusOK)
+	}
+	return n.ResponseWriter.Write(b)
+}
+
+func (n *noStore) Flush() {
+	if !n.wrote {
+		n.WriteHeader(http.StatusOK)
+	}
+	_ = http.NewResponseController(n.ResponseWriter).Flush()
+}
+
+func (n *noStore) Unwrap() http.ResponseWriter { return n.ResponseWriter }
 
 // readBody reads r's body, at most httpx.MaxBodyBytes of it, and puts back
 // on r every byte it read followed by the rest, so that the SDK reads the
