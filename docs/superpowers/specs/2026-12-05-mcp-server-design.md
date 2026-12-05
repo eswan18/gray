@@ -292,11 +292,25 @@ the SDK, and never reads a cookie: a request without `Authorization` is
 | Identity's keys unreachable | 503, `Retry-After: 30` |
 | `sub` not on `ALLOWED_USER_IDS` | 403 `UNAUTHORIZED` "This account has not been invited to Gray yet", no challenge |
 | Neither `gray:read` nor `gray:write` | 403, `Bearer error="insufficient_scope", scope="gray:read gray:write", resource_metadata="…"` |
-| A 2026-07-28 `tools/call` whose `Mcp-Name` is a tool needing a scope the token lacks | 403, `Bearer error="insufficient_scope", scope="<that scope>", resource_metadata="…"` (step-up, [authorization, "Scope Challenge Handling"][authz]); answered by `mcp.Handler` from the headers, which the SDK holds to the body |
+| A 2026-07-28 `tools/call` whose `Mcp-Name` is a tool needing a scope the token lacks | 403, `Bearer error="insufficient_scope", scope="gray:read gray:write", resource_metadata="…"`, the body naming the scope it lacks (step-up, [authorization, "Scope Challenge Handling"][authz]); answered by `mcp.Handler` from the headers, which the SDK holds to the body |
 
 Bodies are Gray's error envelope. A 401 is what makes Claude start
 sign-in, and the challenge's `scope` is what it asks for
 ([authorization, "Scope Selection Strategy"][authz]).
+
+The step-up challenge names the scope the call needs and the one the
+token already has, which with Gray's two scopes is always both. The
+2026-07-28 revision has the challenge name "the minimum scopes needed
+for the operation", adds that "servers are not required to include the
+client's previously granted scopes", and makes "scope accumulation
+across operations" the client's job; the 2025-11-25 revision, which
+Claude's clients also speak, calls "both existing relevant scopes and
+newly required scopes" its "recommended approach", "to prevent clients
+from losing previously granted permissions" ([authorization 2025-11-25,
+"Scope Challenge Handling"][authz-2025]). Naming both satisfies the
+older revision's recommendation and is allowed by the newer one, so a
+client that re-authorizes with exactly the scopes challenged keeps
+reading when it gains writing.
 
 ### 6.4 Scopes
 
@@ -1196,6 +1210,7 @@ sharing a project.
 
 [transports]: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 [authz]: https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization
+[authz-2025]: https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization
 [tools]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 [schema]: https://modelcontextprotocol.io/specification/2026-07-28/schema
 [claude-review]: https://claude.com/docs/connectors/building/review-criteria

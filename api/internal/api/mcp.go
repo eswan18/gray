@@ -28,8 +28,8 @@ func (s *server) newMCP(cfg config.Config) http.Handler {
 		},
 		User:  func(ctx context.Context) (uuid.UUID, error) { return s.auth.MCPUser(ctx) },
 		Slots: s.requests,
-		InsufficientScope: func(scope string) string {
-			return auth.MCPChallenge("insufficient_scope", scope, metadata)
+		InsufficientScope: func(scopes string) string {
+			return auth.MCPChallenge("insufficient_scope", scopes, metadata)
 		},
 		Version: s.version,
 	})

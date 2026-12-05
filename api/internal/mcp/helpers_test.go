@@ -115,7 +115,7 @@ func newWorld(t *testing.T, opts ...func(*worldOpts)) *world {
 			return testUser, nil
 		},
 		Slots:             w.slots,
-		InsufficientScope: func(scope string) string { return `Bearer error="insufficient_scope", scope="` + scope + `"` },
+		InsufficientScope: func(scopes string) string { return `Bearer error="insufficient_scope", scope="` + scopes + `"` },
 		Version:           "test",
 		Now:               w.clock.Now,
 		Log:               o.log,

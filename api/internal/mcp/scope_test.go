@@ -34,7 +34,8 @@ func TestTheStepUpChallenge(t *testing.T) {
 		res := w.modernCall(c.scopes, c.tool, c.header, map[string]any{"title": "x"})
 		body := readAll(t, res)
 		assert.Equal(t, http.StatusForbidden, res.StatusCode, "%s %s: %s", c.scopes, c.tool, body)
-		assert.Equal(t, `Bearer error="insufficient_scope", scope="`+c.scope+`"`, res.Header.Get("WWW-Authenticate"))
+		assert.Equal(t, `Bearer error="insufficient_scope", scope="gray:read gray:write"`, res.Header.Get("WWW-Authenticate"),
+			"the scope needed and the one the token has")
 		assert.JSONEq(t, `{"error":{"code":"UNAUTHORIZED","message":"This token does not grant `+c.scope+`"}}`, body)
 	}
 	assert.Empty(t, w.calls(), "nothing was looked up or ran")

@@ -51,8 +51,8 @@ type Options struct {
 	// one per user per request; a tool call takes one when it runs.
 	Slots *httpx.RequestLimiter
 	// InsufficientScope is the WWW-Authenticate value of a step-up
-	// challenge that names scope (auth.MCPChallenge).
-	InsufficientScope func(scope string) string
+	// challenge that names scopes, space-separated (auth.MCPChallenge).
+	InsufficientScope func(scopes string) string
 	// Version names the build, which initialize's answer reports.
 	Version string
 	// Now is the write budget's clock; nil is time.Now.
@@ -121,7 +121,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scope, refuse := h.stepUp(r, claims); refuse {
-		w.Header().Set("WWW-Authenticate", h.o.InsufficientScope(scope))
+		w.Header().Set("WWW-Authenticate", h.o.InsufficientScope(challengeScopes(claims, scope)))
 		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusForbidden, Code: httpx.CodeUnauthorized,
 			Message: "This token does not grant " + scope})
 		return
@@ -177,6 +177,27 @@ func (h *Handler) stepUp(r *http.Request, c Claims) (scope string, refuse bool) 
 		return "", false
 	}
 	return d.scope, true
+}
+
+// challengeScopes are the scopes a step-up challenge names: the one the
+// call needs and every scope of Gray's the token already has, in the order
+// a challenge names them. The 2026-07-28 specification has the challenge
+// name "the minimum scopes needed for the operation", with "servers are
+// not required to include the client's previously granted scopes", and
+// leaves keeping them to the client; the 2025-11-25 one, which Claude's
+// clients also speak, recommends "both existing relevant scopes and newly
+// required scopes to prevent clients from losing previously granted
+// permissions". With Gray's two scopes that is always both, the gate's own
+// challenge, which either revision allows, so that a client that
+// re-authorizes with exactly the scopes challenged loses nothing.
+func challengeScopes(c Claims, need string) string {
+	var out []string
+	for _, s := range []string{scopeRead, scopeWrite} {
+		if s == need || c.has(s) {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func firstOf(v []string) string {

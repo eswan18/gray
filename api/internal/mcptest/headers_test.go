@@ -60,3 +60,27 @@ func TestSuccessfulAnswersKeepTheRoutesHeaders(t *testing.T) {
 		})
 	}
 }
+
+// The step-up challenge, as the server builds it (internal/api's mcp.go):
+// a 2026-07-28 tools/call of a tool the token lacks the scope for is 403
+// insufficient_scope, naming the scope it needs beside the one the token
+// has, so that a client that re-authorizes with exactly the challenged
+// scopes keeps what it had (the 2025-11-25 specification's recommended
+// approach, which the 2026-07-28 one permits), and the metadata.
+func TestTheStepUpChallengeEndToEnd(t *testing.T) {
+	h := New(t)
+	want := `Bearer error="insufficient_scope", scope="gray:read gray:write", resource_metadata="` +
+		h.URL + `/.well-known/oauth-protected-resource/mcp"`
+	for scope, call := range map[string]map[string]any{
+		"gray:read":  {"name": "add_task", "arguments": map[string]any{"title": "x"}},
+		"gray:write": {"name": "list_projects", "arguments": map[string]any{}},
+	} {
+		p := h.NewPerson(scope)
+		res, body := h.Post(modernBody("tools/call", call), "Authorization", "Bearer "+p.Token,
+			"MCP-Protocol-Version", Modern, "Mcp-Method", "tools/call", "Mcp-Name", call["name"].(string))
+		assert.Equal(t, http.StatusForbidden, res.StatusCode, body)
+		assert.Equal(t, []string{want}, res.Header.Values("WWW-Authenticate"), scope)
+		_, made := p.UserID()
+		assert.False(t, made, "nothing ran")
+	}
+}
