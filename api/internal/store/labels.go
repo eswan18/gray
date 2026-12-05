@@ -123,17 +123,20 @@ func RenameLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string) (wir
 }
 
 // DeleteLabel soft-deletes a live label and every live task_labels row that
-// points at it, in the caller's transaction.
-func DeleteLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+// points at it, in the caller's transaction, and returns how many such rows
+// it retired: one for each task the label was on, a deleted task's
+// included, whose live link is retired too.
+func DeleteLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID) (int, error) {
 	tag, err := tx.Exec(ctx, deleteLabelSQL, id)
 	if err != nil {
-		return wrap("delete a label", err)
+		return 0, wrap("delete a label", err)
 	}
 	if err := affected(tag.RowsAffected()); err != nil {
-		return wrap("delete a label", err)
+		return 0, wrap("delete a label", err)
 	}
-	if _, err := tx.Exec(ctx, unlinkLabelSQL, id); err != nil {
-		return wrap("remove a deleted label from its tasks", err)
+	tag, err = tx.Exec(ctx, unlinkLabelSQL, id)
+	if err != nil {
+		return 0, wrap("remove a deleted label from its tasks", err)
 	}
-	return nil
+	return int(tag.RowsAffected()), nil
 }

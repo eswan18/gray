@@ -98,7 +98,7 @@ func TestListWithProjectAppliesTheLimitAfterTheProject(t *testing.T) {
 
 	// B's project, a deleted one and a random id are not found.
 	gone := e.newProject(e.a, "Gone")
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, gone))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, gone)))
 	for _, p := range []uuid.UUID{e.personal(e.b), gone, uuid.New()} {
 		_, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{ProjectID: &p})
 		requireNotFound(t, err)
@@ -329,12 +329,16 @@ func TestSavedFilterRoundTrip(t *testing.T) {
 	got2 := e.list(e.a, wire.TaskListParams{FilterID: &created.ID})
 	assert.ElementsMatch(t, []uuid.UUID{p1.ID, p2.ID}, taskIDs(got2))
 
-	require.NoError(t, e.ops.DeleteFilter(e.ctx, e.a, created.ID))
+	deleted, err := e.ops.DeleteFilter(e.ctx, e.a, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedFilter{ID: created.ID, Name: "Soon"}, deleted)
 	_, err = e.ops.GetFilter(e.ctx, e.a, created.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateFilter(e.ctx, e.a, created.ID, wire.FilterPatch{Name: wire.Some("x")})
 	requireNotFound(t, err)
-	requireNotFound(t, e.ops.DeleteFilter(e.ctx, e.a, created.ID))
+	deleted, err = e.ops.DeleteFilter(e.ctx, e.a, created.ID)
+	requireNotFound(t, err)
+	assert.Zero(t, deleted)
 	_, err = e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{FilterID: &created.ID})
 	requireNotFound(t, err)
 	list, err = e.ops.ListFilters(e.ctx, e.a, ops.ListParams{})
@@ -413,7 +417,9 @@ func TestSavedFilterIsolation(t *testing.T) {
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateFilter(e.ctx, e.b, fa.ID, wire.FilterPatch{})
 	requireNotFound(t, err)
-	requireNotFound(t, e.ops.DeleteFilter(e.ctx, e.b, fa.ID))
+	deleted, err := e.ops.DeleteFilter(e.ctx, e.b, fa.ID)
+	requireNotFound(t, err)
+	assert.Zero(t, deleted)
 	list, err := e.ops.ListFilters(e.ctx, e.b, ops.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, list)

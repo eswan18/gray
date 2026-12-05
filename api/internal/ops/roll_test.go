@@ -93,11 +93,11 @@ func TestRollOverdue(t *testing.T) {
 	completed := e.mustCreate(e.a, wire.TaskCreate{Title: "completed", DueDate: &threeWeeks, RRule: strp("FREQ=WEEKLY"),
 		OverdueMode: strp("bump_next"), CompletedAt: &done})
 	deleted := bump("deleted", threeWeeks, "FREQ=WEEKLY")
-	require.NoError(t, e.ops.DeleteTask(e.ctx, e.a, deleted.ID.String()))
+	require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.a, deleted.ID.String())))
 	gone := e.newProject(e.a, "Gone")
 	inGone := e.mustCreate(e.a, wire.TaskCreate{Title: "in gone", ProjectID: &gone, DueDate: &threeWeeks,
 		RRule: strp("FREQ=WEEKLY"), OverdueMode: strp("bump_next")})
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, gone))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, gone)))
 	future := bump("future", addDays(t, today, 3), "FREQ=WEEKLY")
 	bTask := e.mustCreate(e.b, wire.TaskCreate{Title: "B's", DueDate: &threeWeeks, RRule: strp("FREQ=WEEKLY"), OverdueMode: strp("bump_next")})
 

@@ -166,10 +166,10 @@ func (e *env) seedHome(user uuid.UUID, zone string, now time.Time) map[string]uu
 		}
 		ids[s.name] = e.mustCreate(user, in).ID
 		if s.thenDelete {
-			require.NoError(e.t, e.ops.DeleteTask(e.ctx, user, ids[s.name].String()))
+			require.NoError(e.t, errOf(e.ops.DeleteTask(e.ctx, user, ids[s.name].String())))
 		}
 	}
-	require.NoError(e.t, e.ops.DeleteProject(e.ctx, user, doomed.ID))
+	require.NoError(e.t, errOf(e.ops.DeleteProject(e.ctx, user, doomed.ID)))
 	return ids
 }
 
