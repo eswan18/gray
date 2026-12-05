@@ -71,7 +71,9 @@ const rowClass: Record<FieldLayout, string> = {
 };
 const labelClass: Record<FieldLayout, string> = {
   desktop: "text-muted",
-  phone: "w-28 shrink-0 text-muted",
+  // "When overdue" is 103.3 px at a phone's 15 px; any wider, and a
+  // repeat's "Next date" no longer fits beside its select.
+  phone: "w-26 shrink-0 whitespace-nowrap text-muted",
 };
 
 /** A one-line control's look while being edited (ui/control.ts): the app's field box, at the height of the buttons beside it. */
