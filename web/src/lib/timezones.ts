@@ -2,7 +2,7 @@
  * The time zones Gray accepts, as the browser knows them.
  *
  * The database takes UTC and the tz database's Area/Location names only
- * (gray.check_iana_timezone, CLAUDE.md "The time zone rule"): not the
+ * (gray.check_iana_timezone, api/CLAUDE.md "The time zone rule"): not the
  * legacy names (EST, GB, Zulu), which read as abbreviations. The server
  * keeps a zone sent at sign-in only when it is at most 64 characters of
  * letters, digits, "_", "+", "-" and "/" (api/internal/auth/users.go,

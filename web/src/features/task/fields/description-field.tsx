@@ -8,7 +8,7 @@ import { Linkified } from "@/lib/linkify";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 
-/** The server's bound on a description, in characters (CLAUDE.md, "Field limits"). */
+/** The server's bound on a description, in characters (api/CLAUDE.md, "Field limits"). */
 export const MAX_DESCRIPTION = 20_000;
 export const LONG_DESCRIPTION = "A description is at most 20,000 characters.";
 

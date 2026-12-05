@@ -306,7 +306,7 @@ func TestShellWord(t *testing.T) {
 // TestTypedKeyIsFoldKey: a name typed in a line (/Home, +errand) compares
 // as --project and --label compare it, foldKey, for every name without
 // the control, bidirectional or invisible characters termtext.Clean
-// changes (typed entry design Q13): the names of these tests, each in
+// changes (typed entry design 5.8): the names of these tests, each in
 // other cases and spacings, and every member of every case-folding orbit.
 func TestTypedKeyIsFoldKey(t *testing.T) {
 	names := []string{"errand", "Errand", "ERRAND", "  errand", "Home", "home", "hOmE", "HOME", "  Home",

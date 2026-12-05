@@ -140,7 +140,7 @@ var caseRows = []caseRow{
 	{id: "5.3", text: "Standup every weekday due 9am", want: want{title: "Standup",
 		rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", due: "2026-12-07", at: "09:00", usesNow: true,
 		parts: []string{"repeat:every weekday=FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "due:due 9am=-@09:00"}}},
-	// Q1: a repeat with no date starts on the first day on or after today
+	// Design 5.11: a repeat with no date starts on the first day on or after today
 	// that it lands on (namedDaysStartToday).
 	{id: "5.4", text: "Gym every mon,wed,fri", want: want{title: "Gym", rule: "FREQ=WEEKLY;BYDAY=MO,WE,FR",
 		due: "2026-12-04", parts: []string{"repeat:every mon,wed,fri=FREQ=WEEKLY;BYDAY=MO,WE,FR"}}},
@@ -187,7 +187,7 @@ var caseRows = []caseRow{
 		parts: []string{"due:due tomorrow=2026-12-05"}}},
 	{id: "7.11", text: "due tomorrow", want: want{refusal: "no-title", parts: []string{"due:due tomorrow=2026-12-05"}}},
 
-	// 8. Added while writing the design
+	// 8. More of the grammar
 	{id: "8.1", text: "Buy milk due tod", want: want{title: "Buy milk", due: "2026-12-04",
 		parts: []string{"due:due tod=2026-12-04"}}},
 	{id: "8.2", text: "Standup due tod 2pm", want: want{title: "Standup", due: "2026-12-04", at: "14:00",
@@ -297,7 +297,7 @@ var caseRows = []caseRow{
 	{id: "10.5", text: "Fix sink p1 p2", kept: []string{"p2"}, want: want{title: "Fix sink p2", priority: 1,
 		parts: []string{"priority:p1=1"}}},
 
-	// 11. Added while building (the cases' section 11)
+	// 11. Finer points (the cases' section 11)
 	{id: "11.1", text: "Fix p1", kept: []string{"x", "p1", "y", "p1"}, want: want{title: "Fix p1",
 		unused: []string{"x", "y", "p1"}}},
 	{id: "11.2", text: "p3", want: want{refusal: "no-title", parts: []string{"priority:p3=3"}}},

@@ -17,7 +17,7 @@ import (
 	"github.com/eswan18/gray/api/internal/testdb"
 )
 
-// D8's condition (membership design, section 10), measured once by hand:
+// D8's condition (membership design, D8 and 12.3), measured once by hand:
 // a page of 1 for a 10,000-task, 20-project account, at one CPU, in both
 // statistics states, with the window (listTasksSQL) and with shortID's
 // probes for the page's rows (listTasksProbesSQL). If the window costs more

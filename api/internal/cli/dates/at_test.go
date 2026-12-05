@@ -19,8 +19,8 @@ func TestAt(t *testing.T) {
 	_, none, err := At("None")
 	require.NoError(t, err)
 	assert.True(t, none)
-	// H:MM as well, 24-hour; and the typed forms (typed entry design 5.4,
-	// Q9): 12-hour with am or pm, and noon.
+	// H:MM as well, 24-hour; and the typed forms (typed entry design 5.4
+	// and 5.5): 12-hour with am or pm, and noon.
 	for in, want := range map[string]string{"9:05": "09:05", "0:00": "00:00", " 7:30": "07:30", "2pm": "14:00",
 		"2PM": "14:00", "2:30pm": "14:30", "12am": "00:00", "12:30am": "00:30", "12pm": "12:00", "11pm": "23:00",
 		"1am": "01:00", "09am": "09:00", "noon": "12:00", "Noon": "12:00", "12:59PM": "12:59", "11:59pm": "23:59"} {

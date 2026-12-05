@@ -186,16 +186,6 @@ name: delete it (**Repositories → 2nd gen → the connection → Delete**) and
 make it again as above. Step 3's `pulumi up` fails to create `gray-repository`
 until this step is right.
 
-**Fallback (only if you decided not to change bifrost yet; the plan's open
-question 11):** `gray-preview-build` stays a 1st-gen, global trigger, so
-`eswan18/gray` must also be connected the 1st-gen way. Console → **Cloud
-Build → Repositories → 1st gen → Connect repository**, region **global**,
-source **GitHub (Cloud Build GitHub App)** → **Continue**, account
-`eswan18`, select `eswan18/gray` (if it is not listed, **Edit repositories on
-GitHub** and give the app access to `gray`), tick the acknowledgement,
-**Connect**, then **Done** on the trigger page. Expect `eswan18/gray` among the
-1st-gen repositories.
-
 ## 3. Infra: the first Pulumi change
 
 1. When PR I1's checks pass, merge it.
@@ -221,8 +211,7 @@ gcloud builds triggers describe gray-preview-build --region=us-central1 --projec
 kubectl get clusterissuer letsencrypt-dns01 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 ```
 
-print `gray-build ^main$`, `gray-preview-build` and `True`. Under the fallback,
-`gray-preview-build` is global: describe it without `--region`.
+print `gray-build ^main$`, `gray-preview-build` and `True`.
 
 **If it fails:** `gray-repository` failing to create, naming the connection,
 means step 2 (no connection called `github-eswan18` in `us-central1`, or not
@@ -910,8 +899,7 @@ but keep the path `/api/live`.
 
 The web app ships in the server's image (`/app/web`, `WEB_DIST`), so the
 release that first holds it deploys as any other. Before `bif promote
-gray` takes it to production, check what no automated test can (web
-design, section 16):
+gray` takes it to production, check what no automated test can:
 
 1. **The suite on the merge commit.** From the root, on `main` at the
    merge: `make web-install && make web-e2e`. It must pass.
@@ -936,8 +924,8 @@ design, section 16):
    deploy reach the tab. The tab must go on working, or reload itself once
    and then work; never a blank page.
 
-The web design's section 16 also lists what needs a real phone to
-verify; none of it blocks the release.
+The web design (`docs/superpowers/specs/2026-12-03-web-design.md`) also
+lists what needs a real phone to verify; none of it blocks the release.
 
 ## Rolling back
 
@@ -1146,9 +1134,8 @@ test project membership, replaces `gray.is_project_member` with
 `gray.member_project_ids`, rebuilds an index of `gray.task_labels`, and
 fences `api.tasks` (section 8 of the membership design,
 `docs/superpowers/specs/2026-12-03-membership-performance-design.md`). It
-is merged, and the merge applied it to staging; production gets it at the
-next `bif promote gray`. It changes policies, so make the restore point
-first (`before-0011-<date>`); nothing else is done by hand.
+changes policies, so make the restore point first (`before-0011-<date>`);
+nothing else is done by hand.
 
 - **Its catalog checks** (optional), on either environment:
 
@@ -1226,10 +1213,11 @@ preview of the branch migrates a copy of staging's database, so it fails
 the same way while staging holds such a label.
 
 It locks `gray.labels` with migration 11's loop, for at most 30 seconds,
-so steps 1 (`11|f`), 4 and 6 of "A migration that changes policies"
-apply to it as written; step 2 does not, and step 3's restore point
-(`before-0012-<date>`) is optional, since nothing of yours changes. The
-`owner_psql` helper is that section's.
+so "If something goes wrong" applies to it as written, and before it
+"The version" is `11|f`. The restore point of "A migration that changes
+policies" (`before-0012-<date>`) is optional, since nothing of yours
+changes. The `owner_psql` helper is the one under "If something goes
+wrong".
 
 1. **Pre-flight.** List every live label the constraint would refuse:
 

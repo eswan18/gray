@@ -804,8 +804,8 @@ describe("focus", () => {
   });
 });
 
-// A new project or label from quick add's expander (web design 16, the
-// first follow-up): "New project…", the Project select's last option, and
+// A new project or label from quick add's expander (web design 6, "A new project or label"):
+// "New project…", the Project select's last option, and
 // "New label…" under the labels, each open a field for the name. A project
 // made is chosen for the task, clearing the labels chosen for the one
 // before, as a choice does; a label made is checked for it. Each create is
