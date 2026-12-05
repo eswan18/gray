@@ -10,7 +10,13 @@ import {
 import { Link, useLocation } from "react-router";
 
 import { useFilters, useHome, useProjects } from "@/api/hooks";
-import { currentScreen, railLists, type RailItem, type ViewKey } from "@/features/rail/rail-model";
+import {
+  currentScreen,
+  railLists,
+  readsTheHome,
+  type RailItem,
+  type ViewKey,
+} from "@/features/rail/rail-model";
 import { useRailHost, type RailControl, type RailGroup } from "@/features/rail/rail-host";
 import { useRailState } from "@/features/rail/use-rail-state";
 import { focusMain } from "@/features/shell/focus-main";
@@ -26,9 +32,6 @@ const VIEW_ICONS: Readonly<Record<ViewKey, LucideIcon>> = {
   today: Sun,
   upcoming: CalendarRange,
 };
-
-/** The screens whose own data is the Overview's (keys.home): with one on show, the rail asks for nothing more. */
-const SHOWS_THE_HOME = new Set(["overview", "today", "upcoming"]);
 
 /** What the arrow keys, Home and End move between: every link and button of the rail. */
 const STOPS = "a[href], button:not(:disabled)";
@@ -70,7 +73,7 @@ export function Rail() {
   const { shown, pinned, openNow, close } = rail;
   const projects = useProjects();
   const filters = useFilters();
-  const home = useHome({ enabled: shown && !SHOWS_THE_HOME.has(current?.kind ?? "") });
+  const home = useHome({ enabled: shown && !readsTheHome(current) });
   const lists = railLists({
     projects: projects.data,
     filters: filters.data,

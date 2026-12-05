@@ -2,6 +2,7 @@ import type { Home, Project, SavedFilter } from "@/api/types.gen";
 import { HOME_NAME } from "@/features/home/home-screen";
 import { WHITE_SPACE } from "@/features/quick-add/title";
 import { listBehind, listScreenOf, type ListScreen } from "@/features/task/task-entry";
+import { nameKey } from "@/lib/typed/typed";
 
 /**
  * What the rail (desktop) and the phone's "Go to" sheet both list, and
@@ -32,6 +33,15 @@ export function currentScreen(location: { pathname: string; state: unknown }): S
   }
   if (pathname === "/manage" || pathname === "/manage/") return { kind: "manage" };
   return listScreenOf(pathname);
+}
+
+/**
+ * Whether the screen on show reads the Overview's data itself (the
+ * Overview, Today and Upcoming), so that the rail and the sheet, which
+ * read it for their counts, need ask for nothing more there.
+ */
+export function readsTheHome(screen: Screen | null): boolean {
+  return screen?.kind === "overview" || screen?.kind === "today" || screen?.kind === "upcoming";
 }
 
 /**
@@ -248,4 +258,28 @@ export function screenName(
       return filters.find((f) => f.id === screen.id)?.name ?? "Saved filter not found";
     }
   }
+}
+
+/**
+ * The lines whose names hold what was typed (the phone's "Go to" field,
+ * phase 2 design 5.7), names and text compared as typed entry folds names
+ * (nameKey: white space collapsed, case folded as Go folds it), never by
+ * toLowerCase; every line when nothing was typed. A group whose list has
+ * not arrived stays undefined.
+ */
+export function narrowed(lists: RailLists, typed: string): RailLists {
+  const key = nameKey(typed);
+  if (key === "") return lists;
+  const keep = <T extends RailItem>(lines: T[]) =>
+    lines.filter((l) => nameKey(l.name).includes(key));
+  return {
+    views: keep(lists.views),
+    projects: lists.projects && keep(lists.projects),
+    filters: lists.filters && keep(lists.filters),
+  };
+}
+
+/** Every line of lists in order, the views first. */
+export function linesOf(lists: RailLists): RailItem[] {
+  return [...lists.views, ...(lists.projects ?? []), ...(lists.filters ?? [])];
 }

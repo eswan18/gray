@@ -4,8 +4,11 @@ import {
   currentScreen,
   inRailOrder,
   letterOf,
+  linesOf,
+  narrowed,
   projectCountWords,
   railLists,
+  readsTheHome,
   screenName,
   todayCountWords,
   upcomingCountWords,
@@ -257,5 +260,63 @@ describe("the screen's name", () => {
   it("is not known for a project or a filter while its list is on its way", () => {
     expect(screenName({ kind: "project", id: WORK.id }, undefined, [])).toBeNull();
     expect(screenName({ kind: "filter", id: WAITING.id }, [], undefined)).toBeNull();
+  });
+});
+
+describe("narrowing by what was typed", () => {
+  const lists = () =>
+    railLists({
+      projects: [PERSONAL, HOMEP, WORK, project({ name: "École" })],
+      filters: [THIS_WEEK, WAITING],
+      home: undefined,
+      current: null,
+    });
+  const names = (typed: string) => linesOf(narrowed(lists(), typed)).map((l) => l.name);
+
+  it("keeps every line, views first, when nothing was typed", () => {
+    expect(names("")).toEqual([
+      HOME_NAME,
+      "Today",
+      "Upcoming",
+      "Personal",
+      "Home",
+      "Work",
+      "École",
+      "This week",
+      "Waiting on someone",
+    ]);
+    expect(names("   ")).toHaveLength(9);
+  });
+
+  it("keeps the lines whose names hold it, case folded as typed entry folds names", () => {
+    expect(names("wo")).toEqual(["Work"]);
+    expect(names("WO")).toEqual(["Work"]);
+    expect(names("école")).toEqual(["École"]);
+    expect(names("o")).toEqual(
+      expect.arrayContaining(["Upcoming", "Personal", "Home", "Work", "Waiting on someone"]),
+    );
+    expect(names(" this   WEEK ")).toEqual(["This week"]);
+    expect(names("zz")).toEqual([]);
+  });
+
+  it("leaves a group not yet arrived undefined", () => {
+    const n = narrowed(
+      railLists({ projects: undefined, filters: undefined, home: undefined, current: null }),
+      "to",
+    );
+    expect(n.views.map((v) => v.name)).toEqual(["Today"]);
+    expect(n.projects).toBeUndefined();
+    expect(n.filters).toBeUndefined();
+  });
+});
+
+describe("the screens that read the Overview's data themselves", () => {
+  it("are the Overview, Today and Upcoming", () => {
+    expect(readsTheHome({ kind: "overview" })).toBe(true);
+    expect(readsTheHome({ kind: "today" })).toBe(true);
+    expect(readsTheHome({ kind: "upcoming" })).toBe(true);
+    expect(readsTheHome({ kind: "project", id: "p" })).toBe(false);
+    expect(readsTheHome({ kind: "search" })).toBe(false);
+    expect(readsTheHome(null)).toBe(false);
   });
 });
