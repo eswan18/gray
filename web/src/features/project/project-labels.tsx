@@ -55,7 +55,7 @@ export function ProjectLabels({
   }
 
   return (
-    <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
       {sorted.length > 0 ? (
         <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1.5">
           {sorted.map((l) => (
