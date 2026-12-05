@@ -55,7 +55,7 @@ export type FilterEditorProps = {
   /** The filter was deleted elsewhere: a toast said so; the caller closes the editor. Cancel's when left out. */
   onGone?(): void;
   /** Whether focus goes to the name as the editor opens: not when it opens of itself, on a draft kept from before a reload. */
-  autoFocus?: boolean;
+  focusOnOpen?: boolean;
 };
 
 /** The name of the clause's draft (lib/drafts.ts): filter:<id>, or filter:new. */
@@ -95,7 +95,7 @@ export function FilterEditor({
   onSaved,
   onCancel,
   onGone,
-  autoFocus = true,
+  focusOnOpen = true,
 }: FilterEditorProps) {
   const phone = layout === "phone";
   const qc = useQueryClient();
@@ -133,13 +133,13 @@ export function FilterEditor({
 
   useEffect(() => {
     mounted.current = true;
-    if (autoFocus) nameRef.current?.focus({ preventScroll: true });
+    if (focusOnOpen) nameRef.current?.focus({ preventScroll: true });
     root.current?.scrollIntoView({ block: "nearest" });
     return () => {
       mounted.current = false;
       pending.current?.controller.abort();
     };
-  }, [autoFocus]);
+  }, [focusOnOpen]);
 
   /** Checks text with the server, once for each text; null when stopped. */
   const check = useCallback((text: string): Promise<Verdict | null> => {

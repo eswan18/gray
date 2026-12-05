@@ -32,6 +32,8 @@ export type NewLabelEntryProps = {
    * its own.
    */
   onNote?(text: string | null): void;
+  /** Hands the caller "New label…" itself (and null once it is gone), so that it can put focus there: Manage, after a label is deleted. */
+  triggerRef?(el: HTMLButtonElement | null): void;
   className?: string;
 };
 
@@ -50,6 +52,7 @@ export function NewLabelEntry({
   describedBy,
   onAdd,
   onNote,
+  triggerRef,
   className,
 }: NewLabelEntryProps) {
   const [own, setOwn] = useState<Note | null>(null);
@@ -98,7 +101,10 @@ export function NewLabelEntry({
         />
       ) : (
         <Button
-          ref={trigger}
+          ref={(el) => {
+            trigger.current = el;
+            triggerRef?.(el);
+          }}
           variant="ghost"
           size={layout}
           disabled={disabled}
