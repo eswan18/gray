@@ -43,6 +43,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 import { arrowOnClosedSelect } from "@/test/task-panel";
+import { control } from "@/ui/control";
 import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Toaster } from "@/ui/toast";
 
@@ -1098,6 +1099,10 @@ describe("the names the end-to-end suite finds", () => {
   });
 });
 
+/** The classes of el (an element, or a class list) that touch its outline: its own ring, if any. */
+const outlines = (el: HTMLElement | string) =>
+  (typeof el === "string" ? el : el.className).split(/\s+/).filter((c) => c.includes("outline"));
+
 describe("layout", () => {
   it("shows the n key on desktop, and names it as the field's shortcut", () => {
     setup();
@@ -1175,16 +1180,19 @@ describe("layout", () => {
     const framed = frame.querySelectorAll("[data-framed-field]");
     expect(framed).toHaveLength(1);
     expect(framed[0]).toBe(field());
-    for (const el of [dueDate(), dueTime(), projectSelect(), add()]) {
-      expect(el.className).not.toMatch(/outline/);
+    // The global ring: a field's laid over its border, as every field that
+    // is its own box has it (ui/control.ts), and Add's as it is.
+    for (const el of [dueDate(), dueTime(), projectSelect()]) {
+      expect(outlines(el)).toEqual(outlines(control));
     }
+    expect(outlines(add())).toEqual([]);
   });
 
   it("gives the phone's sheet field its own box and ring: no frame", () => {
     setup({ layout: "phone", variant: "sheet" });
     expect(field()).not.toHaveAttribute("data-framed-field");
     expect(field()).toHaveClass("rounded-md", "border", "border-control");
-    expect(field().className).not.toMatch(/outline/);
+    expect(outlines(field())).toEqual(outlines(control));
     expect(field().closest("form")!.className).not.toMatch(/has-\[/);
   });
 });

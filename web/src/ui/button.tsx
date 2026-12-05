@@ -11,9 +11,11 @@ type Common = Omit<ComponentProps<"button">, "aria-label"> & {
 type IconButtonProps = Common & { variant: "icon"; "aria-label": string };
 
 /**
- * plain and danger are bordered, 32 px tall on desktop, a one-line
- * control's height (ui/control.ts), and taller only when their words wrap;
- * ghost is a borderless one.
+ * plain and danger are bordered; ghost is a borderless one. Each is 32 px
+ * tall on desktop, a one-line control's height (ui/control.ts), and taller
+ * only when its words wrap, so that an editor's Save and Cancel, or a
+ * form's Add and Cancel, are one height side by side (ghost's box shows on
+ * hover and focus); on a phone each is a 44 px target.
  */
 type TextButtonProps = Common & {
   variant: "plain" | "danger" | "ghost";
@@ -26,7 +28,7 @@ const variants = {
   plain: "min-h-8 rounded-md border border-line-strong bg-raised px-3 py-1 text-fg hover:bg-chip",
   danger:
     "min-h-8 rounded-md border border-line-strong bg-raised px-3 py-1 text-warn hover:bg-chip",
-  ghost: "rounded-md px-2 py-1 text-fg hover:bg-chip",
+  ghost: "min-h-8 rounded-md px-2 py-1 text-fg hover:bg-chip",
   icon: "rounded-md text-muted hover:bg-chip hover:text-fg",
 } as const;
 

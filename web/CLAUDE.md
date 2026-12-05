@@ -127,9 +127,9 @@ treat a change to what it renders, stores or sends as a security change.
   under a modal come from `ui/surface.ts`; a field that is its own box,
   and its height, from `ui/control.ts` (`controlClass`); every select from
   `ui/select.tsx`, never a bare `<select>`; a button from `ui/button.tsx`.
-  On desktop a one-line field and a bordered button are both 32 px tall,
-  so an editor's or a dialog's controls line up; on a phone each is a
-  44 px target. A select with its native look keeps the platform's own
+  On desktop a one-line field and a button with words, bordered or not
+  (a borderless Cancel beside Save), are all 32 px tall, so an editor's
+  or a dialog's controls line up; on a phone each is a 44 px target. A select with its native look keeps the platform's own
   height (Safari; Chrome on macOS), which the pinned headless browser does
   not show. The scrim is its own token: `inverse`, light in the dark
   theme, washes the page out instead of dimming it.
@@ -139,8 +139,11 @@ treat a change to what it renders, stores or sends as a security change.
   with `ui/field-frame.ts` (`fieldFrame` on the frame, `framedField` and
   `data-framed-field` on the field), never a ring on the bare input
   inside it. Any other control in the frame keeps its own ring, and a
-  field that is its own box keeps the global ring. The browser suite's
-  `TestAFramedFieldShowsItsFocusOnItsFrame` measures it.
+  field that is its own box keeps the global ring, laid over its own
+  border by `ui/control.ts` (`control`) so that the two read as one
+  frame, never 2 px out as on a button. The browser suite's
+  `TestAFramedFieldShowsItsFocusOnItsFrame` and `TestAFieldsFocusIsOneFrame`
+  measure them.
 - **The keyboard's shortcuts** never act in a field, a menu, a dialog or
   the notifications (`shortcuts.ts`, `whyNot`), nor while one is open
   anywhere (a row's menu, its Due editor, its sheet), and, while a task's
@@ -373,6 +376,15 @@ treat a change to what it renders, stores or sends as a security change.
   `Emulation.setEmulatedMedia` takes `hover` and `pointer` and ignores
   them; a phone's or a touch screen's tab is a finger's by touch
   emulation (`Phone`, `TouchScreen`). A tab's `Pointer()` says which.
+- **A tap leaves `:hover` behind on a touch laptop.** Tailwind's `hover:`
+  asks only `(hover: hover)`, which a touch laptop's trackpad answers, and
+  a finger's tap there keeps what it tapped hovered until the pointer
+  next moves elsewhere, so a row's title would stay underlined. A hover
+  look that must not stay after a tap (the underlines of a row's title
+  and of the panel's values) uses `mouse-hover:` (`index.css`: a pointer
+  that hovers on a device with no touch screen, the ⋮'s rule), with
+  `focus-visible:` for the keyboard. The suite cannot make such a device:
+  its tabs are a mouse's or a finger's.
 - **A built chunk is at most 500 kB** (`scripts/dist.test.ts`): the
   packages and Radix's primitives are two chunks (`vite.config.ts`),
   since one passed the limit once the row menu's submenus were in it.

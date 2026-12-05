@@ -187,13 +187,20 @@ an earlier day's date with its time when it has one ("Fri 4 Dec,
 09:00"), so that a row under Overdue says since when; a later day's date
 alone ("Fri 18 Dec"). On desktop the due column is as wide as its widest
 text, an earlier day of another year with its time ("10 May 2025,
-23:59", 124 px), so that every row's project ends at one edge; on a
-phone the due text takes what it needs from the title, which is cut. An
+23:59", 124 px), so that every row's project ends at one edge. The
+title and the project share what the line leaves them, the title first:
+the project takes the room the title does not need, up to its own width
+and at most 320 px, and is cut only there, but keeps 160 px of itself
+(all of it, when shorter) beside however long a title; so a short
+title shows a long project whole, and a long title is cut before the
+project is. On a phone the due text shares the title's line and takes
+what it needs from the title, which is cut. An
 overdue date or time is in the warning colour and bold, with "Overdue, "
 before it for a screen reader, whichever section it is in; the
 task's Due, in the panel, the sheet and the row menu's Due popover, shows
-one the same way (`ui/overdue.tsx`). On a phone the row has two lines (title; then project,
-priority and repeat) and the checkbox's touch area is at least 44 px; on
+one the same way (`ui/overdue.tsx`). On a phone the row has two lines (the
+title and the due text; then project, priority and repeat, under both and
+as wide as the row) and the checkbox's touch area is at least 44 px; on
 desktop its target is 24 px (WCAG 2.5.8). Inside an open day of Coming
 up, whose heading names the date, a row's due cell says only its time
 ("11:00"), or nothing. On desktop the row ends in a ⋮, its menu of quick
