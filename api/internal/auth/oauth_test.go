@@ -346,9 +346,9 @@ func TestCallbackFailures(t *testing.T) {
 		},
 		"the exchange times out": func(e *testEnv) {
 			e.auth.exchangeTimeout = 100 * time.Millisecond
-			e.idp.DelayToken(2 * time.Second)
+			e.idp.HoldToken(e.t)
 		},
-		"the token has the wrong audience": func(e *testEnv) { e.idp.Audience = "ethanswan:other" },
+		"the token has the wrong audience": func(e *testEnv) { e.idp.SetAudience("ethanswan:other") },
 		"identity's keys are unreachable":  func(e *testEnv) { e.idp.FailKeys(true) },
 		"no client secret":                 func(e *testEnv) { e.auth.cfg.IDPClientSecret = "" },
 	}
