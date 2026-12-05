@@ -119,9 +119,20 @@ func (s *keySet) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 		s.mu.Unlock()
 		return nil, err
 	}
+	// Otherwise join the fetch in flight, or start one, still holding the
+	// lock the checks above took. Let go between the two, a fetch could end
+	// in the gap and be followed at once by another, for a request that its
+	// failure or its keys already answer.
+	f := s.inflight
+	if f == nil {
+		f = &keyFetch{done: make(chan struct{})}
+		s.inflight = f
+		s.attemptedAt = now
+		go s.fetch(f)
+	}
 	s.mu.Unlock()
 
-	if err := s.reload(ctx); err != nil {
+	if err := f.wait(ctx); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -132,19 +143,9 @@ func (s *keySet) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) 
 	return nil, errUnknownKey
 }
 
-// reload fetches the key set. Concurrent callers share one fetch, which
-// runs on its own deadline, so one caller going away fails no other.
-func (s *keySet) reload(ctx context.Context) error {
-	s.mu.Lock()
-	f := s.inflight
-	if f == nil {
-		f = &keyFetch{done: make(chan struct{})}
-		s.inflight = f
-		s.attemptedAt = s.now()
-		go s.fetch(f)
-	}
-	s.mu.Unlock()
-
+// wait waits for the fetch, which concurrent callers share and which runs
+// on its own deadline, so one caller going away fails no other.
+func (f *keyFetch) wait(ctx context.Context) error {
 	select {
 	case <-f.done:
 		return f.err

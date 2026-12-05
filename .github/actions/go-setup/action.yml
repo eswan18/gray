@@ -1,0 +1,51 @@
+name: Go, with the Go jobs' cache
+description: >-
+  Installs Go as api/go.mod says and restores the module and build caches
+  that the Go checks job saves. It never saves them itself, so the Go tests'
+  shards, which each build only their own packages, never race to save a
+  key or save one that lacks what the others build.
+outputs:
+  cache-hit:
+    description: '"true" when the cache was restored by its exact key.'
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: The cache's exact key, for the job that saves it.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  gomodcache:
+    description: The module cache's directory.
+    value: ${{ steps.setup.outputs.GOMODCACHE }}
+  gocache:
+    description: The build cache's directory.
+    value: ${{ steps.setup.outputs.GOCACHE }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: api/go.mod
+        # setup-go's own cache would be restored and saved by every job that
+        # uses it, under one key: the restore below replaces it.
+        cache: false
+
+    - id: prefix
+      # The key, as setup-go's was: the runner's system and image, the Go
+      # release and go.sum, which pins the parser's version. Go itself
+      # rebuilds an entry when the C compiler changes.
+      shell: bash
+      env:
+        GO_VERSION: ${{ steps.setup.outputs.go-version }}
+      run: echo "prefix=go-tests-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}-go${GO_VERSION}-" >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.setup.outputs.GOMODCACHE }}
+          ${{ steps.setup.outputs.GOCACHE }}
+        key: ${{ steps.prefix.outputs.prefix }}${{ hashFiles('api/go.sum') }}
+        # When go.sum has changed, the newest cache of the same Go and
+        # image: most of what it holds still applies, and Go checks every
+        # entry by its content. cache-hit stays false, so the Go checks job
+        # saves the new key.
+        restore-keys: ${{ steps.prefix.outputs.prefix }}
