@@ -62,8 +62,16 @@ func TestSplit(t *testing.T) {
 		{" \t\n", nil},
 		// The quote must open the word: in the middle of one it is a letter.
 		{`x"a b"`, []string{`[0,3) x"a plain`, `[4,6) b" plain`}},
-		// Only after / or +, not after another sigil.
-		{`#"a b"`, []string{`[0,3) #"a plain`, `[4,6) b" plain`}},
+		// After /, + or #, and no other character.
+		{`#"a b"`, []string{`[0,6) #"a b" named:a b`}},
+		{"#\U00002018a b\U00002019", []string{"[0,6) #\U00002018a b\U00002019 named:a b"}},
+		{`#"123"`, []string{`[0,6) #"123" named:123`}},
+		{`#""`, []string{`[0,3) #"" named:`}},
+		{"#", []string{"[0,1) # plain"}},
+		{`# "a"`, []string{"[0,1) # plain", `[2,5) "a" quoted`}},
+		{`x#"a b"`, []string{`[0,4) x#"a plain`, `[5,7) b" plain`}},
+		{`@"a b"`, []string{`[0,3) @"a plain`, `[4,6) b" plain`}},
+		{"\U0000FF03\"a b\"", []string{"[0,3) \U0000FF03\"a plain", "[4,6) b\" plain"}},
 		{`+"to read"`, []string{`[0,10) +"to read" named:to read`}},
 		// A closing quote followed by a letter does not close.
 		{`"a"b c"`, []string{`[0,7) "a"b c" quoted`}},

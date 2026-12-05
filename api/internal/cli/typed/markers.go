@@ -54,6 +54,30 @@ func isShortcut(s string) bool {
 	return s != "" && s[0] == '+' && dates.IsShortcutBody(s[1:])
 }
 
+// sigilKind is what a word that begins with sigil names (design 5.3, rows
+// 5 and 6): a project after /, a label after + or #.
+func sigilKind(sigil byte) Kind {
+	if sigil == '/' {
+		return KindProject
+	}
+	return KindLabel
+}
+
+// hashName reports whether name, what follows a # in a plain word, makes
+// the word a label word (design 5.3, row 6): when it holds a code point
+// other than an ASCII digit or #. So an issue number (#123), # alone and a
+// heading's ## are text, with no note: # is common in titles where + is
+// not. A label whose name is all digits takes + (+123) or quotes (#"123").
+// A byte that begins no character is a code point that is neither.
+func hashName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c != '#' && (c < '0' || c > '9') {
+			return true
+		}
+	}
+	return false
+}
+
 // readMarkers reads ws left to right (design 5.10, step 2): at each word
 // not yet in a marker, the marker it begins, if any. A marker's words are
 // never read again, whether Resolve takes it or not.
@@ -78,15 +102,12 @@ func markerAt(ws []word, i int) (segment, bool) {
 	case w.quoted:
 		return segment{}, false
 	case w.named:
-		// Rows 5 and 6: a sigil and a quoted span with content.
+		// Rows 5 and 6: a sigil and a quoted span with content, whatever
+		// the content: #"123" names the label 123.
 		if w.name == "" {
 			return segment{}, false
 		}
-		kind := KindProject
-		if w.text[0] == '+' {
-			kind = KindLabel
-		}
-		return segment{kind: kind, first: i, last: i, name: w.name}, true
+		return segment{kind: sigilKind(w.text[0]), first: i, last: i, name: w.name}, true
 	}
 	if s, ok := keyword(w.text); ok {
 		switch s {
@@ -101,13 +122,10 @@ func markerAt(ws []word, i int) (segment, bool) {
 			return relativeAt(ws, i), true
 		}
 	}
-	// Rows 5 and 6: a sigil and at least one more code point.
-	if len(w.text) > 1 && (w.text[0] == '/' || w.text[0] == '+') {
-		kind := KindProject
-		if w.text[0] == '+' {
-			kind = KindLabel
-		}
-		return segment{kind: kind, first: i, last: i, name: w.text[1:]}, true
+	// Rows 5 and 6: a sigil and at least one more code point; after #, one
+	// that is neither an ASCII digit nor #.
+	if len(w.text) > 1 && isSigil(rune(w.text[0])) && (w.text[0] != '#' || hashName(w.text[1:])) {
+		return segment{kind: sigilKind(w.text[0]), first: i, last: i, name: w.text[1:]}, true
 	}
 	return segment{}, false
 }

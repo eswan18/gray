@@ -516,7 +516,22 @@ func wordsGroup() group {
 		}
 		g.add(genRow{text: "Book +" + open + "to read" + open}, genRow{text: "Read " + open + "due tomorrow"},
 			genRow{text: "x" + open + "a b" + open + " p1"}, genRow{text: "#" + open + "a b" + open + " p1"},
-			genRow{text: "x /" + open + open}, genRow{text: "x +" + open + " " + open})
+			genRow{text: "x /" + open + open}, genRow{text: "x +" + open + " " + open},
+			genRow{text: "Book #" + open + "to read" + open}, genRow{text: "x #" + open + open},
+			genRow{text: "x #" + open + " " + open}, genRow{text: "x #" + open + "123" + open},
+			genRow{text: "x@" + open + "a b" + open + " p1"})
+	}
+	// # for a label, and # that is text (design 5.3): alone, with digits and
+	// # only, inside a word, after another sigil or before one, and words
+	// that a number's reading would take for digits (design 9.1).
+	for _, text := range []string{"x #", "x ##", "x ###", "x #1", "x #0", "x #123456", "x #0042", "x #1#2", "x ##12",
+		"x #12a", "x #a12", "x #errand#", "x #+3d", "x #+errand", "x +#errand", "x +#12", "x #/Home", "x /#Home",
+		"x #3d", "x #3D", "x #+3", "x C# F#", "x a#errand", "x #errand,", "x (#errand)", `x #""`, `x #"" p1`, "x #'90s",
+		"x #1e3", "x #0x1f", "x #-1", "x #+1", "x #1.5", "x #Infinity", "x #NaN", "x # 12", "x #\U0000FF11\U0000FF12",
+		"x #\U00000661\U00000662", "x #\U0001D7D9", "x #\U0000200B12", "x #12\U0000200B", "x \U0000FF03errand",
+		"x \U0000266Ferrand", "x #\U0001F95B", "Fix issue #123 due fri p1", "#123", "#errand", "# p1", "x due #3d",
+		"x due fri #errand", "x every #3 days", "x #errand +errand #ERRAND +Errand"} {
+		g.add(genRow{text: text})
 	}
 	for _, text := range []string{"", `He said "a "b" c" d p1`, `"a" "b" p1`, `"Side project", p1`, `"a"b c" p1`,
 		`/ "a" p1`, "+ p1", "/ p1", "//x", "++3d", "+/x", "/+x", "x '90s due fri Smiths'", "Fix Anna's bike due fri",
@@ -546,7 +561,9 @@ func namesGroup() group {
 		"x /\"side\U000000A0project\"", "x /\"Side\U00003000Project\"", "x /side", "x /GARDEN", "x /garden",
 		"x /Garden", "x +ERRAND", `x +"TO  READ"`, "x +\"to\U00002003read\"", "x /Work +URGENT", "x /Work +Urgent",
 		"x /work +uRGENT", "x /PERSONAL +Errand", "x +Errand /Personal", "x /Home,", "x /Home.", "x /Hom", "x /Homes",
-		"x /Home +PLUMBING +plumbing +Plumbing", "x /\"Home\"", "x /'home'"} {
+		"x /Home +PLUMBING +plumbing +Plumbing", "x /\"Home\"", "x /'home'", "x #ERRAND", `x #"TO  READ"`,
+		"x #\"to\U00002003read\"", "x /Work #URGENT", "x /work #Urgent", "x #Errand /Personal",
+		"x /Home #PLUMBING +plumbing #Plumbing", "x #to read", "x #\U0000017Fun"} {
 		g.add(genRow{text: text})
 	}
 	// Each orbit once: at its least member when that is outside ASCII, else
@@ -604,6 +621,8 @@ func givenGroup() group {
 		{"x /Home", givenRow{project: "Home"}}, {"x /Home", givenRow{project: "Work"}}, {"x", givenRow{project: "Work"}},
 		{"x +urgent", givenRow{project: "Work"}}, {"x +plumbing", givenRow{project: "Home"}},
 		{"x /Hoem +plumbing", givenRow{project: "Home"}}, {"x /home +plumbing", givenRow{project: "Home"}},
+		{"x #urgent", givenRow{project: "Work"}}, {"x #plumbing", givenRow{project: "Home"}},
+		{"x /home #plumbing", givenRow{project: "Home"}}, {"x #123", givenRow{project: "Home"}},
 		{"x every week", givenRow{rrule: "FREQ=WEEKLY"}}, {"x every week", givenRow{rrule: "FREQ=DAILY"}},
 		{"x every week", givenRow{rrule: "none"}}, {"x", givenRow{rrule: "FREQ=WEEKLY"}}, {"x", givenRow{rrule: "none"}},
 		{"x every week due fri", givenRow{rrule: "FREQ=WEEKLY", due: "2026-12-11", at: "09:00", priority: 2}},
@@ -664,13 +683,24 @@ func keptGroup() group {
 		{"due tomorrow", []string{"due tomorrow"}},
 		{"p1 Fix p1", []string{"p1"}},
 		{"Read \"due tomorrow\" essay due tomorrow", []string{"due tomorrow"}},
+		// A label typed with #: kept as typed, + and # being other texts.
+		{"Buy milk +errand #errand", []string{"+errand", "#errand"}},
+		{"Buy milk +errand #errand", []string{"#errand"}},
+		{"Buy milk +errand #errand", []string{"+errand", "+errand"}},
+		{"Buy milk #errand", []string{"+errand"}},
+		{"Fix sink /Home #plumbing", []string{"/Home"}},
+		{"x /Hoem #plumbing", []string{"#plumbing"}},
+		{"Fix issue #123", []string{"#123"}},
 	} {
 		g.add(genRow{text: r.text, kept: r.kept})
 	}
 	g.add(genRow{text: "Fix sink /Home +plumbing", kept: []string{"/Home"}, notLookedUp: ListProjects},
 		genRow{text: "Fix sink /Home +plumbing", notLookedUp: ListProjects},
 		genRow{text: "Fix sink /Home +plumbing", notLookedUp: ListLabels},
-		genRow{text: "Fix sink /Home +plumbing", kept: []string{"+plumbing"}, notLookedUp: ListLabels})
+		genRow{text: "Fix sink /Home +plumbing", kept: []string{"+plumbing"}, notLookedUp: ListLabels},
+		genRow{text: "Buy milk #errand #123", notLookedUp: ListLabels},
+		genRow{text: "Buy milk #errand", kept: []string{"#errand"}, notLookedUp: ListLabels},
+		genRow{text: "Fix issue #123 /Home", notLookedUp: ListProjects})
 	return g
 }
 

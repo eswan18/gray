@@ -21,6 +21,10 @@ func family(r rune) int {
 	return 0
 }
 
+// isSigil reports whether r begins a name (design 5.3): / a project's, +
+// and # a label's.
+func isSigil(r rune) bool { return r == '/' || r == '+' || r == '#' }
+
 // word is a word of the text (design 5.2).
 type word struct {
 	start, end   int    // code points, end exclusive
@@ -28,15 +32,16 @@ type word struct {
 	text         string // as typed
 	before       string // the white space before it; "" for the first word
 	quoted       bool   // it begins with a quoted span: title text, never read
-	named        bool   // it is / or + and a quoted span
+	named        bool   // it is a sigil (/, + or #) and a quoted span
 	name         string // that span's content
 }
 
 // split splits text into words (design 5.2): white space between words is
 // skipped; a quote character that is a word's first code point, or its
-// second after / or +, opens a quoted span when a later code point of its
-// family is followed by white space or the end of the text, which closes
-// it and ends the word; otherwise a word runs to the next white space.
+// second after a sigil (/, + or #), opens a quoted span when a later code
+// point of its family is followed by white space or the end of the text,
+// which closes it and ends the word; otherwise a word runs to the next
+// white space.
 func split(text string) []word {
 	// Each code point and the byte it starts at. A byte that begins no
 	// character is a code point of its own, as range over a string reads
@@ -81,8 +86,8 @@ func split(text string) []word {
 		if len(ws) > 0 {
 			w.before = text[at[i]:at[j]]
 		}
-		q := j // where an opening quote may be: first, or after / or +
-		if (rs[j] == '/' || rs[j] == '+') && j+1 < n {
+		q := j // where an opening quote may be: first, or after a sigil
+		if isSigil(rs[j]) && j+1 < n {
 			q = j + 1
 		}
 		end := -1

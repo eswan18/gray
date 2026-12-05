@@ -2,12 +2,15 @@ package typed
 
 import (
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/eswan18/gray/api/internal/cli/dates"
 )
 
 // vocabulary is what randomTexts builds lines from: markers, their forms,
@@ -32,6 +35,10 @@ var vocabulary = []string{
 	"/Home", "/home", "/Hoem", "/Work", "/garden", "/Garden", `/"Side project"`, "/\U0000201CSide project\U0000201D",
 	"/'Side project'", "/", "/api/v1", "//x", `/""`, "+errand", "+plumbing", "+urgent", "+health", `+"to read"`,
 	"+Errand", "+", "C++", "2+2",
+	// # for a label, and # that is text
+	"#errand", "#ERRAND", "#plumbing", "#urgent", `#"to read"`, "#\U0000201Cto read\U0000201D", `#""`, "#", "##",
+	"#123", "#42", "#1#2", `#"123"`, "#3d", "#fff", "#errand.", "#123,", "##errand", "#+3d", "+#x", "C#", "a#b",
+	"+123", "#1e3", "\U0000FF03errand",
 	// quotes, alone and in words
 	`"`, "'", "\U0000201C", "\U0000201D", "\U00002018", "\U00002019", `"due`, `fri"`, `"p1"`, "Anna's", "'90s", "Smiths'",
 	`"a b"`, "\U000000AB", "\U000000BB",
@@ -220,7 +227,114 @@ func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 		}
 		parts = all.Parts
 	}
+	requireMarkersAtWordStarts(t, text, r1)
+	requireSigilsAlike(t, text, in, r1)
 	return r1
+}
+
+// codePoints is text a code point at a time, each as typed: a byte that
+// begins no character is one code point, kept as it was.
+func codePoints(text string) []string {
+	var points []string
+	for i := 0; i < len(text); {
+		_, n := utf8.DecodeRuneInString(text[i:])
+		points = append(points, text[i:i+n])
+		i += n
+	}
+	return points
+}
+
+// onlyDigitsAndHashes reports whether s holds nothing but ASCII digits and
+// #: what # may not begin a label's name with alone (design 5.3).
+func onlyDigitsAndHashes(s string) bool {
+	return strings.Trim(s, "0123456789#") == ""
+}
+
+// requireMarkersAtWordStarts holds r's parts and notes to design 5.3, read
+// here from the text apart from split: each begins at the first code point
+// of a run of code points that are not white space, and ends at the last,
+// so that a sigil inside a word (C#, a#b, C++, 2+2) begins nothing; and none
+// begins at a # whose run is # and ASCII digits alone (#, ##, #123), which
+// is text with no note.
+func requireMarkersAtWordStarts(t testing.TB, text string, r Result) {
+	t.Helper()
+	points := codePoints(text)
+	white := func(k int) bool {
+		r, _ := utf8.DecodeRuneInString(points[k])
+		return isWhiteSpace(r)
+	}
+	spans := make([]Span, 0, len(r.Parts)+len(r.Notes))
+	for _, p := range r.Parts {
+		spans = append(spans, p.Span)
+	}
+	for _, n := range r.Notes {
+		spans = append(spans, n.Span)
+	}
+	for _, s := range spans {
+		require.True(t, s.Start == 0 || !white(s.Start) && white(s.Start-1), "%q: %v begins inside a word", text, s)
+		require.True(t, s.End == len(points) || white(s.End), "%q: %v ends inside a word", text, s)
+		if points[s.Start] == "#" {
+			end := s.Start + 1
+			for end < len(points) && !white(end) {
+				end++
+			}
+			run := strings.Join(points[s.Start+1:end], "")
+			require.False(t, onlyDigitsAndHashes(run), "%q: %v begins at # and digits alone", text, s)
+		}
+	}
+}
+
+// requireSigilsAlike holds # to + (design 5.3, 5.8): the text, with the
+// sigil of each label word r read or noted swapped (# for +, + for #), reads
+// exactly as r, part for part and note for note, but for the sigils. A +
+// word whose name is # and ASCII digits alone is left as it is, since #
+// begins no such name; so is a # word that + would make a relative date
+// (#3d), which + always is.
+func requireSigilsAlike(t testing.TB, text string, in Input, r Result) {
+	t.Helper()
+	points := codePoints(text)
+	// swap swaps the sigil of the word s, if it may be.
+	swap := func(s Span) bool {
+		rest := strings.Join(points[s.Start+1:s.End], "")
+		switch {
+		case points[s.Start] == "+" && !onlyDigitsAndHashes(rest):
+			points[s.Start] = "#"
+		case points[s.Start] == "#" && !dates.IsShortcutBody(rest):
+			points[s.Start] = "+"
+		default:
+			return false
+		}
+		return true
+	}
+	var parts, notes []int // the indices of the parts and notes swapped
+	for i, p := range r.Parts {
+		if p.Kind == KindLabel && swap(p.Span) {
+			parts = append(parts, i)
+		}
+	}
+	for i, n := range r.Notes {
+		label := n.Kind == NoteUnknownLabel || n.Kind == NoteAmbiguousLabel || n.Kind == NoteNotLookedUp && n.Why == ListLabels
+		if label && swap(n.Span) {
+			notes = append(notes, i)
+		}
+	}
+	if len(parts)+len(notes) == 0 {
+		return
+	}
+	other := strings.Join(points, "")
+	spanText := func(s Span) string { return strings.Join(points[s.Start:s.End], "") }
+	want := r
+	want.Parts, want.Notes = slices.Clone(r.Parts), slices.Clone(r.Notes)
+	for _, i := range parts {
+		want.Parts[i].Text = spanText(want.Parts[i].Span)
+	}
+	for _, i := range notes {
+		want.Notes[i].Text = spanText(want.Notes[i].Span)
+	}
+	if r.Refusal == nil {
+		want.Title = titleFromSpans(other, r.Parts)
+	}
+	require.Equal(t, want, Parse(other, nil, in, worldLabels), "%q and %q read alike but for their sigils", text, other)
 }
 
 func TestProperties(t *testing.T) {

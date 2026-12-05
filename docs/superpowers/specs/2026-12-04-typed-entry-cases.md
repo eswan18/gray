@@ -33,6 +33,10 @@ disagree, one of them is wrong.
 - `due tom` = `due tomorrow`; `due tod` = `due today` (D).
 - A label cannot be named like a date shortcut (migration 0012), so `+3d`
   is always a date.
+- `#label` is a label as `+label` is, in both clients; `#` followed only by
+  digits is text (`Fix issue #123`). The CLI keeps `+` as the form to
+  type, since a shell drops an unquoted `#` and what follows it (section
+  12).
 
 ### The rules the rows cite by letter
 
@@ -276,3 +280,46 @@ that says it, and why.
 | 11.16 | Fix /Work p1 p1 | | — | refused: two priorities; the project in effect is still Work (5.8, 5.15) |
 | 11.17 | Fix sink +plumbing /Home | kept: /Home | same | nothing; note: Personal has no label "plumbing" (a project put back leaves the default in effect; 5.8, 5.14) |
 | 11.18 | Plant /garden | kept: /garden | same | nothing; no note, and no unused kept text (a name word is compared with the kept texts before it is looked up, so one put back gets no note, whether or not its name is found; 5.14) |
+
+## 12. `#` for a label
+
+`#` is a second sigil for a label, equal to `+` in everything a label word
+does (design 5.3, 5.8): every quote form, matching, the project in effect,
+notes, duplicates and kept texts. It differs only where `#` is common in
+ordinary titles: `#` begins a label word only when the rest of the word
+holds a character other than an ASCII digit or `#`, so an issue number,
+`#`, `##` and `###` are text, with no note. `#` inside a word is a
+character, as `+` is (7.8). A label whose name is all digits takes `+`, or
+quotes.
+
+| # | Typed | Kept or given | Title | Parsed |
+|---|---|---|---|---|
+| 12.1 | Buy milk #errand | | Buy milk | label errand (4.4) |
+| 12.2 | Fix sink /Home #plumbing +urgent | | Fix sink | Home; labels plumbing, urgent (either sigil, side by side; 4.3) |
+| 12.3 | Buy milk #plumbing | | same | nothing; note: no label "plumbing" in Personal (4.6) |
+| 12.4 | Book #"to read" | | Book | label to read (4.8) |
+| 12.5 | Book #“to read” | | Book | label to read (every quote form `+` takes; 8.20) |
+| 12.6 | Buy milk +errand #errand #ERRAND | | Buy milk | label errand, once (a label typed either way is one label; 4.11) |
+| 12.7 | Triage /Work #urgent | | Triage #urgent | project Work; note: two labels of Work are named "urgent" (8.25) |
+| 12.8 | #health p3 | | — | refused: a task needs a title (8.34) |
+| 12.9 | #plumbing Fix sink /Home | | Fix sink | Home; plumbing (the order typed does not matter; design 5.8) |
+| 12.10 | Buy milk #errand | given: project Home | same | project Home; note: no label "errand" in Home (9.12) |
+| 12.11 | Buy milk +errand #errand | kept: +errand, #errand | same | nothing (a label's chip puts back every occurrence, each as typed; 10.4) |
+| 12.12 | Buy milk #errand | kept: +errand | Buy milk | label errand; unused kept: +errand (a kept text is the words as typed, and `+errand` is not `#errand`; design 5.14) |
+| 12.13 | Fix sink /Home #plumbing | the projects not looked up | same | nothing; notes: "/Home" not looked up (projects); "#plumbing" not looked up (labels) (11.14) |
+| 12.14 | Fix issue #123 | | same | nothing, and no note: `#` and only digits is text |
+| 12.15 | Reply to PR #42 | | same | nothing |
+| 12.16 | Read chapter #3 | | same | nothing |
+| 12.17 | Sort #123 and +123 | | same | nothing; note: no label "123" in Personal, for `+123` only (a name of digits takes `+`; m.1) |
+| 12.18 | Fix #"123" | | same | nothing; note: no label "123" in Personal (a quoted name is a name, digits and all) |
+| 12.19 | Heading # and ## and ### | | same | nothing (`#` alone, or `#` with only digits and `#` after it, is text) |
+| 12.20 | Learn C# in F# minor | | same | nothing (`#` inside a word is a character; 7.8) |
+| 12.21 | Fix a#b and x#errand | | same | nothing |
+| 12.22 | Paint it #fff | | same | nothing; note: no label "fff" in Personal (a colour is a name word unless it is all digits) |
+| 12.23 | Paint it #123456 | | same | nothing |
+| 12.24 | Plan #3d | | same | nothing; note: no label "3d" in Personal (`#3d` is a label word, never a date, and no label can be named `3d`; design 5.3) |
+| 12.25 | Buy milk #errand. | | same | nothing; note: no label "errand." in Personal (punctuation stuck to a word makes it another word; 8.32) |
+| 12.26 | Fix issues #123, #124 | | same | nothing; note: no label "123," in Personal, for `#123,` only (the comma makes it another word, not digits alone; design 12) |
+| 12.27 | Buy milk (#errand) | | same | nothing (a word that begins with a bracket begins with no sigil) |
+| 12.28 | Buy "#errand" milk | | same | nothing (quoted; 7.4) |
+| 12.29 | x ##errand | | same | nothing; note: no label "#errand" in Personal (a name may begin with a sigil, as in `++3d`; design 5.3) |

@@ -37,7 +37,7 @@ const (
 	KindRepeat   Kind = "repeat"   // every week
 	KindPriority Kind = "priority" // p1 to p4
 	KindProject  Kind = "project"  // /Home
-	KindLabel    Kind = "label"    // +errand
+	KindLabel    Kind = "label"    // +errand, or #errand
 )
 
 // The kinds of note (design 5.13).

@@ -178,10 +178,16 @@ const NAMED_DAYS_START_TODAY = true;
 
 const SLASH = 0x2f;
 const PLUS = 0x2b;
+const HASH = 0x23;
 
 /** isSpace: design 5.1's white space, Go's unicode.IsSpace. */
 function isSpace(cp: number): boolean {
   return WHITE_SPACE.has(cp);
+}
+
+/** isSigil: a code point that begins a name (design 5.3): / a project's, + and # a label's. */
+function isSigil(cp: number): boolean {
+  return cp === SLASH || cp === PLUS || cp === HASH;
 }
 
 /** family: a quote character's family (design 5.1): 1 double, 2 single, 0 none. */
@@ -206,14 +212,14 @@ type Word = {
   text: string; // as typed
   before: string; // the white space before it; "" for the first word
   quoted: boolean; // it begins with a quoted span: title text, never read
-  named: boolean; // it is / or + and a quoted span
+  named: boolean; // it is a sigil (/, + or #) and a quoted span
   name: string; // that span's content
 };
 
 /**
  * split: the text's words (design 5.2). White space between words is
  * skipped; a quote character that is a word's first code point, or its
- * second after / or +, opens a quoted span when a later code point of its
+ * second after a sigil (/, + or #), opens a quoted span when a later code point of its
  * family is followed by white space or the end, which closes it and ends
  * the word; otherwise a word runs to the next white space. Each opening
  * quote's closing one is found at once (closer), so that a text of quotes
@@ -238,8 +244,8 @@ function split(points: readonly string[], cps: readonly number[]): Word[] {
     while (j < n && isSpace(cps[j])) j++;
     if (j === n) break;
     const before = ws.length > 0 ? points.slice(i, j).join("") : "";
-    // Where an opening quote may be: first, or after / or +.
-    const q = (cps[j] === SLASH || cps[j] === PLUS) && j + 1 < n ? j + 1 : j;
+    // Where an opening quote may be: first, or after a sigil.
+    const q = isSigil(cps[j]) && j + 1 < n ? j + 1 : j;
     let end = -1;
     const f = family(cps[q]);
     if (f !== 0) {
@@ -671,6 +677,27 @@ function isShortcut(s: string): boolean {
   return s.startsWith("+") && isShortcutBody(s.slice(1));
 }
 
+/** sigilKind: what a word that begins with sigil names (design 5.3, rows 5 and 6): / a project, + and # a label. */
+function sigilKind(text: string): "project" | "label" {
+  return text.startsWith("/") ? "project" : "label";
+}
+
+/**
+ * hashName: whether name, what follows a # in a plain word, makes the word
+ * a label word (design 5.3, row 6): when it holds a code point other than
+ * an ASCII digit or #, tested as [0-9] one unit at a time, never by Number
+ * or a \d of some other script (design 9.1). So #123, # and ## are text.
+ * A unit outside ASCII, a lone surrogate's too, is neither, as the Go's
+ * stray byte is.
+ */
+function hashName(name: string): boolean {
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c !== HASH && (c < 0x30 || c > 0x39)) return true;
+  }
+  return false;
+}
+
 /** readMarkers: the words left to right (design 5.10, step 2), each marker's words never read again. */
 function readMarkers(ws: readonly Word[]): Segment[] {
   const segs: Segment[] = [];
@@ -692,9 +719,9 @@ function markerAt(ws: readonly Word[], i: number): Segment | null {
   const w = ws[i];
   if (w.quoted) return null;
   if (w.named) {
-    // Rows 5 and 6: a sigil and a quoted span with content.
+    // Rows 5 and 6: a sigil and a quoted span with content, whatever the content: #"123" names the label 123.
     if (w.name === "") return null;
-    const seg = segment(w.text.startsWith("+") ? "label" : "project", i, i);
+    const seg = segment(sigilKind(w.text), i, i);
     seg.name = w.name;
     return seg;
   }
@@ -716,9 +743,10 @@ function markerAt(ws: readonly Word[], i: number): Segment | null {
     }
     if (isShortcut(s)) return relativeAt(ws, i);
   }
-  // Rows 5 and 6: a sigil and at least one more code point.
-  if (w.text.length > 1 && (w.text.startsWith("/") || w.text.startsWith("+"))) {
-    const seg = segment(w.text.startsWith("+") ? "label" : "project", i, i);
+  // Rows 5 and 6: a sigil and at least one more code point; after #, one that is neither an ASCII digit nor #.
+  const first = w.text.charCodeAt(0);
+  if (w.text.length > 1 && isSigil(first) && (first !== HASH || hashName(w.text.slice(1)))) {
+    const seg = segment(sigilKind(w.text), i, i);
     seg.name = w.text.slice(1);
     return seg;
   }
