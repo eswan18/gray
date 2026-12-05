@@ -512,7 +512,7 @@ var requestShapes = []requestShape{
 	{
 		// A two-project caller beside one user's 14,000 tasks in a single
 		// project, the shape in which roll-forward's read and the filter
-		// scanned (W3, design 6.1): Postgres estimates the policy's = ANY
+		// scanned (design 5.4 and 6.1): Postgres estimates the policy's = ANY
 		// as ten elements of one in ndistinct each, which in a table of
 		// three projects is the whole table. Roll-forward's read, the title
 		// search, the home screen and every filter scan it. The list, a get
@@ -565,8 +565,8 @@ var requestShapes = []requestShape{
 // No request reads another user's rows, in any shape or statistics state
 // (membership design, 7.2(a), (b) and (c)). Each shape and state is its own
 // database, shared by the subtests, which only read. The control runs where
-// the shape tempts a scan, with statistics: W1 and W3 were seen with them,
-// and without them nothing in these shapes scanned, with the setting or
+// the shape tempts a scan, with statistics: the design's scans (5.2, 5.4)
+// were seen with them, and without them nothing in these shapes scanned, with the setting or
 // without. The list's own control is TestListReadsOnlyTheCallersTasks's.
 func TestRequestsReadOnlyTheCallersRows(t *testing.T) {
 	t.Parallel()

@@ -30,7 +30,7 @@ import (
 // gray only through an index whose leading column it bounds by equality,
 // in many small databases, where a table is a few pages and Postgres would
 // sooner read a whole one than descend an index into it (membership
-// design, problems 19 and 20).
+// design, 5.1 step 7 and 7.2(i)).
 
 // smallDatabases is how many fresh small databases, in each statistics
 // state, TestEveryStatementReadsOnlyTheCallersRows builds. A plan that
@@ -137,8 +137,8 @@ func TestEveryStatementReadsOnlyTheCallersRows(t *testing.T) {
 // user's. With an ORDER BY in its array_agg, Postgres had skip scanned
 // project_members_project_id_user_id_key on user_id instead, in every small
 // database with statistics, one descent for each project in the database,
-// for the rows already in project order (the final review, design problem
-// 23); the array is only ever compared with = ANY, so its order is nothing.
+// for the rows already in project order (membership design, 5.1 step 1);
+// the array is only ever compared with = ANY, so its order is nothing.
 func readsMembershipsByUser(root map[string]any) bool {
 	// byUser counts the scans of project_members_user_id_idx by user_id, and
 	// other every other scan.

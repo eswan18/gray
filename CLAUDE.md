@@ -6,8 +6,7 @@ command-line client or the web app. `README.md` says what the project is
 and how to run it; the designs are in `docs/superpowers/specs/`: the
 schema's in `2026-11-30-schema-design.md`, the server's in
 `2026-11-30-server-design.md`, the CLI's in `2026-12-01-cli-design.md`,
-the web app's in `2026-12-03-web-design.md` (its section 16 records what
-the build changed).
+the web app's in `2026-12-03-web-design.md`.
 
 Users filter their tasks with real SQL `WHERE` clauses, so the database is the
 security boundary: roles, grants and row-level security are what keep one
@@ -574,8 +573,8 @@ app's fixture (see "Web app").
   not import: `TestSignInReadsOnlyByKey` (`internal/auth`) holds them the
   same way, with the checks shared through `testdb`. A plan that shows in
   few databases is caught in most runs, not in every run: the label join
-  of the membership design's problem 19 showed in 2 to 5 of 40 databases a
-  run in the final review's four runs, and at 2 in 40 all 40 databases
+  of the membership design's 5.1, step 7 showed in 2 to 5 of 40 databases
+  a run in four runs (its 7.2(i)), and at 2 in 40 all 40 databases
   miss it in about one run in eight ((38/40)^40, 13%), at 5 in 40 in one
   in two hundred. A failure there, even once, is real; a pass is evidence,
   not proof. A new task read or filter shape also goes in
@@ -759,8 +758,7 @@ who can reach what.
 
 ### Command-line client
 
-`README.md`'s "The command-line client" says how it is used; section 14 of
-its design records every change made while it was built. Every byte it
+`README.md`'s "The command-line client" says how it is used. Every byte it
 shows and every request it makes is a user's data or sign-in: treat a
 change to its output, its storage or its requests as a security change.
 
@@ -877,8 +875,7 @@ change to its output, its storage or its requests as a security change.
 
 ### Web app
 
-`README.md`'s "The web app" says what it is and how to run it; the web
-design's section 16 records every change made while it was built. Every
+`README.md`'s "The web app" says what it is and how to run it. Every
 byte it shows came from a user, and it runs with the user's session:
 treat a change to what it renders, stores or sends as a security change.
 
@@ -952,8 +949,8 @@ treat a change to what it renders, stores or sends as a security change.
   `localStorage` (`features/task/no-local-storage.test.ts`); the theme's
   choice is the one thing kept there.
 - **The default project is read in one place:** `defaultProjectId(me)` in
-  `lib/defaults.ts` (owner's decision 15.4); `defaults.test.ts` fails if
-  any other code reads `personal_project_id`.
+  `lib/defaults.ts` (owner's decision, web design 12); `defaults.test.ts`
+  fails if any other code reads `personal_project_id`.
 - **Dates are strings.** A calendar date is `"YYYY-MM-DD"`, already the
   account's; today is the server's (`me.today`, the home's `today`).
   Nothing parses one with `Date` or reads it in the browser's zone:

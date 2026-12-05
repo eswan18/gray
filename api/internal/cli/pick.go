@@ -68,8 +68,8 @@ the text begin with j, k or q). Without a terminal, give a reference.`
 const maxPickerHeight = 10
 
 // The picker's footer when its list fills a page, which may leave tasks
-// out (final review, Minor 4): typing narrows only what was listed. Each
-// fits in 80 columns.
+// out (CLI design, section 5, "The picker"): typing narrows only what was
+// listed. Each fits in 80 columns.
 const (
 	msgFirstPage       = "Only the first 200 tasks; pass a reference (gray ls --where or --project)"
 	msgFirstReopenPage = "Only the 20 most recently changed; pass a reference (gray ls --where)"

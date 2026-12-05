@@ -23,7 +23,7 @@ type HomeSection struct {
 // shows them; homeSQL numbers section i as i+1. Each SQL is the section's
 // whole rule over api.tasks, its exclusions included, so that a task list
 // whose where is that SQL selects exactly the section's tasks (the owner's
-// decision, web design 15.1). homeSQL's CASE is the same four rules over
+// decision, web design 5). homeSQL's CASE is the same four rules over
 // gray.tasks_computed, where api.tasks' due_date is display_due_date,
 // CURRENT_DATE, in a filter's time zone, is the view's today, and api.tasks'
 // own condition, NOT is_expired, is the WHERE's; internal/ops'

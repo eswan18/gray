@@ -326,7 +326,7 @@ func sectionOf(sections map[uuid.UUID]string, ids map[string]uuid.UUID, name str
 
 // Each section's SQL, run as a task list's where through the real filter
 // path, selects exactly the tasks Home put in that section (the owner's
-// decision, web design 15.1): for two users with the same kinds of task,
+// decision, web design 5): for two users with the same kinds of task,
 // before and after a change of time zone that moves one's date. checkHome
 // holds each home to its SQL; this test seeds design 5's cases and checks
 // where each one lands.

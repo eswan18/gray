@@ -6,7 +6,7 @@ import { PERSONAL_PROJECT_ID, project, task, user as makeUser } from "@/test/fix
 import { answers, ok } from "@/test/http";
 import { renderWithProviders } from "@/test/render";
 
-// The later setting for a default project (owner's decision 15.4) will
+// The later setting for a default project (web design 12) will
 // change defaultProjectId's body and nothing else. Here that function is
 // made to give another project, as the setting would: quick add must follow
 // it, in the request and in the expander's choice, without being told

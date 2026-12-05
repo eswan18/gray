@@ -81,11 +81,11 @@ export const api = {
       kind: "read",
       signal,
     }),
-  // A project or a label from the pickers (web design 16): a create, so
-  // sent once, never again after an answer that does not say (the CLI's
-  // gray project add and gray label add). The server trims the name; a
-  // label's must be free among its project's live labels, a project's need
-  // not be.
+  // A project or a label from the pickers (web design 6, "A new project or
+  // label"): a create, so sent once, never again after an answer that does not
+  // say (the CLI's gray project add and gray label add). The server trims the
+  // name; a label's must be free among its project's live labels, a project's
+  // need not be.
   createProject: async (name: string) =>
     send<Project>({
       method: "POST",

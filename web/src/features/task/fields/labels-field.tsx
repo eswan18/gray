@@ -65,7 +65,7 @@ export function toggled(task: Task, label: Named, on: boolean): LabelsChange {
  * the labels and the task are read again so that the next toggle is sent
  * against the server's.
  *
- * Under the checkboxes, "New label…" (web design 16) makes a label in the
+ * Under the checkboxes, "New label…" (web design 6, "A new project or label") makes a label in the
  * task's project and puts it on the task: two requests, the create sent
  * once (makeLabel), then the set in its turn, as a toggle's. A name the
  * project has a label of already is not sent: that label is offered

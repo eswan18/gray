@@ -1,11 +1,10 @@
 # Gray's web app
 
 What it is and how to run it is in the repository's `README.md`, "The web
-app"; the standing rules for changing it are in `CLAUDE.md`, "Web app".
-The design is `docs/superpowers/specs/2026-12-03-web-design.md` (its
-section 16 records what the build changed); the plan it was built from is
-`docs/superpowers/plans/2026-12-03-web.md`. The roles and accessible names
-the end-to-end suite finds elements by are listed in
+app"; the standing rules for changing it are in `CLAUDE.md`, "Web app". The
+design is `docs/superpowers/specs/2026-12-03-web-design.md`; the plan it was
+built from is `docs/superpowers/plans/2026-12-03-web.md`. The roles and
+accessible names the end-to-end suite finds elements by are listed in
 `docs/web-accessible-names.md`.
 
 ## Dependencies

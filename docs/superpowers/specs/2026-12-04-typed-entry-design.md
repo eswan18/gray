@@ -1,186 +1,10 @@
 # Gray Tasks: Typed Task Entry — Design
 
 **Date:** 2026-12-04
-**Status:** written on 2026-12-04 from the grammar and the cases the owner
-settled that day (`2026-12-04-typed-entry-cases.md`, "the cases"). The
-owner is away and asked for work to go on by best judgment: every question
-found while writing is answered below with a recommendation, the
-recommendations are built into this design and into the plan
-(`docs/superpowers/plans/2026-12-04-typed-entry.md`), and the owner reviews
-them on return. Every call made while writing that changes what a person
-can type or gets is one of the questions below. The words of messages,
+**Status:** built (2026-12-04), from the grammar and the cases settled
+that day (`2026-12-04-typed-entry-cases.md`, "the cases") and the plan
+`docs/superpowers/plans/2026-12-04-typed-entry.md`. The words of messages,
 notes and chips (sections 7 and 8) are *(my call)*.
-
-## Questions found while writing
-
-Each has a recommended answer, marked **Recommendation**, which the rest
-of this design follows. Q1 changes a row of the cases; the others settle
-what the cases leave open or say how the grammar meets the code. Rows the
-recommendations add are in the cases' section 8 and name their question.
-
-**Q1. Row 5.4 does not follow from the other rows and from B.**
-`Gym every mon,wed,fri`, typed on Friday 4 December, says due 2026-12-07,
-the Monday. But 5.1 and 5.11 start a daily and a weekly repeat today; B
-says a repeat with only a time starts on "the next matching day at that
-time", which, for `every weekday due 2pm` typed at 10:00 on a Friday, is
-today; and Friday is one of Mon, Wed, Fri. The only rule that gives
-2026-12-07 for 5.4 is "a repeat on named weekdays never starts today",
-borrowed from `due fri` on a Friday being next week's. That rule then
-makes `Standup every weekday`, typed on a Monday morning, start on
-Tuesday, while `every day` starts today. **Recommendation:** a typed repeat
-with no date starts on the first day on or after today that it lands on;
-a time in effect that has already passed today skips today (section
-5.11). 5.4 becomes 2026-12-04, marked as changed in the cases with its old
-value; 5.3 and 5.5 are unchanged; 8.17 and 8.18 pin the rule. `due fri`
-keeps its own rule: naming one day by its weekday, on that weekday, means
-next week, because "today" says today; a repeat names a pattern, not a day.
-
-**Q2. On the CLI the shell removes the quotes the cases rely on.**
-`gray add Email /"Side project"` reaches gray as two arguments, `Email` and
-`/Side project`; `gray add Read "due tomorrow" essay` as three, the middle
-`due tomorrow`. `gray add` joins its arguments with single spaces, so it
-would see `/Side` (an unknown project) and `due tomorrow` (a date). Options:
-read each argument that holds white space as a quoted span; or read the
-joined text exactly as the web reads its field. The first guesses at the
-shell's quoting, cannot tell `gray add "Buy milk due tom"` (one argument,
-meant to be read) from `gray add Read "due tomorrow" essay` (meant to be
-kept), and gives the CLI a grammar the fixture cannot hold.
-**Recommendation:** the CLI reads the joined text exactly as the web reads
-its field, and quotes meant for gray must reach it: put the title in single
-quotes (`gray add 'Email /"Side project"'`), or use single quotes inside
-double ones (`gray add "Email /'Side project'"`, which Q10 makes work), or
-give `--literal`. `gray add --help`, the README and the unknown-name note
-say so (section 7.6).
-
-**Q3. "White space collapsed as the server does": the server does not
-collapse it.** `rules.NormalizeTitle` trims the white space around a title
-and keeps every run inside it; `gray add "Buy  oat" milk` stores `Buy  oat
-milk` today (`TestAdd`, "words joined by single spaces"). **Recommendation:**
-the title is the words that remain, each after the first keeping the white
-space that came before it in the text, and nothing around them (section
-5.9). The user's own spacing is kept; a removed marker takes the white
-space before it with it; a text with no marker gives the text itself,
-trimmed. Row 8.31.
-
-**Q4. A year after a month name or `m/d`.** None of the forms takes a year
-but ISO's, so `File taxes due apr 15 2028` would give due 2027-04-15 and the
-title `File taxes 2028`. **Recommendation:** a month-and-day form, and
-`m/d`, may end in a four-digit year (`apr 15 2028`, `15 apr 2028`,
-`4/15/2028`). Rows 8.6 and 8.7.
-
-**Q5. A time before its date, and `at` before a time alone.** `Dentist due
-2pm tomorrow` would give today at 14:00 and the title `Dentist tomorrow`.
-**Recommendation:** `due` takes `<date> [[at] <time>]` as settled, and also
-`[at] <time> [<date>]`. Rows 8.8 and 8.9.
-
-**Q6. A time after a `+3w` standing alone.** The settled grammar gives
-`due` a time and `+3w` none, so `Renew passport +3w 9am` would keep `9am`
-in the title while `due +3w 9am` takes it. **Recommendation:** a time rides
-with `+Nd` as with `due`: `+3w 9am`, `+3w at 9am`. Row 8.10.
-
-**Q7. Which `--due` forms typed `due` takes.** E makes `--due` take
-everything `due` takes; `--due` also takes `yesterday` and `none`.
-**Recommendation:** one date grammar for both, except `none`, which is a
-flag's way of saying "no date" and means nothing typed. `due yesterday` is
-read (row 8.11).
-
-**Q8. Words shaped like a date, a time or a repeat that name none.** The
-brief says an invalid date such as `feb 30` stays text; nothing says
-whether anything tells the person, and the same question arises for
-`+12345d`, `25:00`, `13pm`, `every 0 days`, `every 1001 days` and dates
-outside the server's 1900-01-01 to 2200-12-31. **Recommendation:** every
-word of the phrase stays in the title, and a note says what was not
-understood and why (section 5.13), as for an unknown name. A phrase is
-taken whole or not at all: `due tom 25:00` keeps all three words. Rows 8.12
-to 8.16.
-
-**Q9. Times on the `--at` flag.** E is about dates. If `due tom 2pm` works,
-`--at 2pm` should too. **Recommendation:** one time grammar: `--at` takes
-every time typed `due` takes (`2pm`, `2:30pm`, `12am`, `noon`, as well as
-`14:30` and `9:30`), and `none`.
-
-**Q10. Which quote characters count.** **Recommendation:** the straight
-and curly double quotes (`"` `“` `”`) and the straight and curly single
-quotes (`'` `‘` `’`), each family closing with any of its own members. A
-quote opens a span only at the start of a word (or just after the `/` or
-`+` of a name), and closes only where white space or the end of the text
-follows it, so `Anna's` and `kids’` are just letters. Single quotes make
-`gray add "Email /'Side project'"` work (Q2). Rows 8.20 to 8.23 and 8.35.
-The price: a word opening with an apostrophe (`'90s`) followed later by a
-word ending in one (`Smiths'`) quotes everything between (section 12).
-
-**Q11. Typed markers and quick add's "More".** The brief leaves open which
-wins. **Recommendation:** the CLI's rule, for one rule in both clients: a
-field the text and "More" both set is refused when they differ, and taken
-once when they agree; a field only one of them sets is taken from it, so a
-typed time joins a date chosen under "More" (rows 9.x); typed labels are
-added to the ones chosen under "More", which is refused when those belong
-to a project other than the one the task goes to (section 8.4).
-
-**Q12. Punctuation stuck to a marker.** `Call mom due fri.` and `Fix sink
-/Home,` hold the words `fri.` and `/Home,`. Stripping trailing punctuation
-would make names that end in it untypeable without quotes and adds a rule
-to every form. **Recommendation:** none is stripped; such a word is not the
-form (`fri.` is no weekday; `/Home,` names the project `Home,`), so the
-phrase stays text (`due fri.`) or gets an unknown-name note (`/Home,`).
-Row 8.32; section 12.
-
-**Q13. "Ignoring case", exactly.** The CLI's flags compare names by
-`foldKey` (`internal/cli/resolve.go`): `termtext.Clean`, runs of spaces made
-one, trimmed, NFC, then Unicode simple case folding. The web must compare
-exactly as the Go does, and porting `termtext.Clean` is out of proportion.
-**Recommendation:** typed names compare by NFC, white-space runs made one
-space, trimmed, then simple case folding exactly as Go's `unicode.SimpleFold`
-defines it (each code point to the least member of its orbit, as `foldKey`
-does). The web gets the folding as a table the Go generates beside the
-fixture (`fold.gen.ts`, 1,428 code points outside ASCII under Unicode
-15.0, Go's version; ASCII's 26 letters fold in code), not from the
-browser's own case mapping, which differs (`ſ`, `ς`, `ı`). The only
-difference from `--project` is for names holding control, bidirectional
-or invisible characters, which gray refuses to create (section 12).
-
-**Q14. `--every` alone, with no date.** A typed repeat with no date starts
-on its first landing day (5.1); the flag form `gray add Gym --every mon`
-still needs `--due`, as today (the server refuses it). **Recommendation:**
-leave the flags as they are (creation by flags is unchanged by this
-design); the typed form is the shorter way.
-
-**Q15. Quick add while it is still reading the projects or labels.** A
-`/name` or `+name` cannot be read until the list it is looked up in has
-arrived. **Recommendation:** while a lookup is on its way, its word shows
-a pending chip, and Enter adds nothing and says why in the chips' status;
-a lookup that fails leaves the word in the title with a note (section 8.3).
-What is sent is always what the chips showed.
-
-**Q16. A chip put back, across a reload.** The quick-add draft keeps the
-text across a sign-in redirect; if it did not keep the × too, a due date
-the person had put back would be read again. **Recommendation:** the texts
-put back are a second draft, `quick-add-kept`, written and cleared with the
-text's (section 8.6).
-
-**Q17. What the CLI says it read.** The web shows chips before the task is
-made; the CLI can say only afterwards. **Recommendation:** when the title
-gave anything, `gray add` prints a second line under its action line,
-`    read from the title: …`, listing each marker as typed and what it meant
-(section 7.4), so that a false match such as 7.10 is seen at once and undone
-with the undo the action line prints.
-
-**Q18. Notes for names that are not meant as names.** By the settled rule,
-4.10's `/api/v1`, a path such as `/etc/hosts` or a phone number's `+1`
-each get an unknown-name note. **Recommendation:** keep the rule (one
-rule, and the note is the only sign of a mistyped project); the note is
-quiet (stderr on the CLI, muted text on the web). Row 4.10 gains its note.
-
-**Q19. The order things merge in.** The web app is not on `main` (PRs #29
-and #32), and migration 0012 is PR #33. **Recommendation:** the Go parser
-and `gray add` (plan Tasks 1 to 4) start from `main` now and merge after
-#33, which they rely on for `+3d` always being a date; the fixture's writer,
-the TypeScript port, quick add and the browser flow (Tasks 5 to 8) start
-once #29 and #32 have merged. The plan's Task 0 says how.
-
-Rows the rules here could not derive: none, once 5.4 is changed as Q1
-recommends. Draft 2's three open rows (3.6, 4.9, 7.11) follow from A and
-C; 5.12 gains the date the rules give; 4.10 gains its note (Q18).
 
 ## 1. What and why
 
@@ -218,7 +42,7 @@ create request the client builds from it.
 - An hours unit (`+3h`), or times relative to now.
 - Highlighting inside the field.
 - Changing the flags' own behaviour beyond `--due` and `--at` taking the
-  typed forms (Q7, Q9, Q14).
+  typed forms (7.7).
 
 **Anti-goals**
 
@@ -242,7 +66,7 @@ create request the client builds from it.
 | `every` | Takes a period only; the date comes from `due` | Owner |
 | Unknown project or label | Stays in the title as text, with a note | Owner |
 | Names with spaces | Need quotes | Owner |
-| Name matching | Ignoring case; an ambiguous name stays text with a note | Owner; exact folding Q13 |
+| Name matching | Ignoring case; an ambiguous name stays text with a note | Owner; exact folding 5.8 |
 | Text inside quotes | Never read | Owner |
 | The same marker twice | Refused; the same label twice is that label | Owner, A |
 | A repeat with only a time | The next matching day at that time | Owner, B |
@@ -255,21 +79,21 @@ create request the client builds from it.
 | CLI escape | `--literal`; a flag that disagrees with a typed marker is refused | Owner |
 | Implementations | Go for the CLI, TypeScript for the web, one fixture the Go writes | Owner |
 | `+3d` | Always a date: labels may not be named like a shortcut (migration 0012) | Owner, PR #33 |
-| A repeat with no date | Starts on its first landing day on or after today | Q1 |
-| The CLI and the shell's quotes | The joined arguments are read as typed text | Q2 |
-| The title's spacing | The words left keep the white space before them; trimmed | Q3 |
-| Years | Optional after a month name or `m/d` | Q4 |
-| Time before date; `due at 2pm` | Both read | Q5 |
-| A time after `+3w` | Read | Q6 |
-| `due yesterday` | Read; `due none` is not | Q7 |
-| Shaped but not valid | Stays text, with a note | Q8 |
-| `--at` | Takes the typed time forms | Q9 |
-| Quote characters | `"` `“` `”` and `'` `‘` `’` | Q10 |
-| Typed and "More" | Conflicts refused, as with flags | Q11 |
-| Trailing punctuation | Not stripped | Q12 |
-| Pending lookups on the web | Enter waits for none; it says why | Q15 |
-| Chips put back | Kept with the draft | Q16 |
-| CLI output | A "read from the title" line | Q17 |
+| A repeat with no date | Starts on its first landing day on or after today | Owner, 5.11 |
+| The CLI and the shell's quotes | The joined arguments are read as typed text | 7.1 |
+| The title's spacing | The words left keep the white space before them; trimmed | 5.9 |
+| Years | Optional after a month name or `m/d` | 5.4 |
+| Time before date; `due at 2pm` | Both read | 5.4 |
+| A time after `+3w` | Read | 5.4 |
+| `due yesterday` | Read; `due none` is not | 5.4 |
+| Shaped but not valid | Stays text, with a note | 5.4, 5.13 |
+| `--at` | Takes the typed time forms | 7.7 |
+| Quote characters | `"` `“` `”` and `'` `‘` `’` | 5.1 |
+| Typed and "More" | Conflicts refused, as with flags | 8.4 |
+| Trailing punctuation | Not stripped | 5.3 |
+| Pending lookups on the web | Enter waits for none; it says why | 8.3 |
+| Chips put back | Kept with the draft | 8.6 |
+| CLI output | A "read from the title" line | 7.4 |
 
 ## 4. Approaches considered
 
@@ -414,6 +238,12 @@ sigil: `//x` names the project `/x`, and `++3d` the label `+3d` (migration
 `sat@example.com`, `overdue` and `4/5` are not keywords or forms on their
 own (7.5 to 7.7); `4/5` is read as a date only after `due`.
 
+Punctuation stuck to a word is part of it, and none is stripped: `fri.`
+is no weekday, so `due fri.` stays text (8.32), and `/Home,` names the
+project `Home,`, with a note when there is no such project. Stripping it
+would make names that end in punctuation untypeable without quotes, and
+add a rule to every form.
+
 ### 5.4 Dates and the due phrase
 
 A **date** is one of these, comparing ASCII letters without case:
@@ -483,7 +313,8 @@ alone**.
 Exactly, a phrase is read in two steps. First its words are found by shape
 alone: which words would be its date (by the shapes above, whether or not
 they name a day) and its time (by the shapes of a time, whether or not it
-names one), so that what a phrase spans never depends on today. Then its
+names one), so that what a phrase spans never depends on today, and the
+CLI's split (7.2) finds it before reading today. Then its
 date and its time are checked, in the order they were typed; the first
 that names nothing (a date that names no day or falls outside the range, a
 time that names none) gives the one note, whose span is the whole phrase,
@@ -500,7 +331,8 @@ with a note (8.13).
 
 The times of 5.4 are the only times. They are read only inside a due
 phrase or after a relative date marker: `Call at 5pm` has no marker (2.9).
-`--at` takes the same forms, and `none` (Q9).
+`--at` takes the same forms, and `none` (7.7): one time grammar, as there
+is one date grammar.
 
 ### 5.6 Repeats
 
@@ -517,7 +349,8 @@ The **repeat** begins at `every` and takes the period that follows it. A
 N is one or more ASCII digits, read as a number, leading zeros and all; the
 preset given to `dates.Every` writes N without them (`every 007 days` is
 `7d`, 11.9; `every 00001000d` is `1000d`, 11.10), so that any number of
-digits that names 1 to 1000 is read. Letters compare without case. A
+digits that names 1 to 1000 is read, though `dates.Every` itself refuses
+more than four digits. Letters compare without case. A
 **weekday list** is read so: take the first word; while what is taken ends with a
 comma and another word follows, take that word too, joining it without the
 white space. What is taken must then be weekday names (5.4) separated by
@@ -526,7 +359,8 @@ single commas, with no empty name: `mon,wed,fri`, `mon, wed, fri` (8.17),
 then` is text). The preset given to `dates.Every` is the days named, each
 once, Monday first, in three letters joined by commas (`mon,fri` for
 `Monday,FRIDAY,mon`): the rule is the same as for the list as typed, and a
-list of any length is read (11.11).
+list of any length is read (11.11), though `dates.Every` itself refuses an
+input over 100 characters.
 
 The rule is what the CLI's `dates.Every` writes for the preset (design of
 the CLI, 6.3; `api/internal/cli/dates/every.go`):
@@ -560,7 +394,13 @@ then each code point replaced by the least code point of its simple
 case-folding orbit, the orbit Go's `unicode.SimpleFold` walks (the folding
 step of the CLI's `foldKey`). Two names match when their keys are equal.
 The TypeScript reads the orbits from `fold.gen.ts`, which the Go writes
-(section 9), never from the browser's own case mapping (Q13).
+(section 9): 1,428 code points outside ASCII under Unicode 15.0, Go's
+version, ASCII's 26 letters folding in code. It never uses the browser's
+own case mapping, which differs (`ſ`, `ς`, `ı`). The key leaves out
+`foldKey`'s `termtext.Clean`, whose port would be out of proportion, so
+a typed name compares as `--project` compares it except for names
+holding control, bidirectional or invisible characters, which gray
+refuses to create (section 12; `TestTypedKeyIsFoldKey`).
 
 **Projects.** A project word's name is looked up among the caller's
 projects (all of them, as `GET /projects` lists them): one match is that
@@ -601,9 +441,12 @@ in.
 
 The **title** is the words not taken by a marker, in order, each after the
 first keeping the run of white space that came before it in the text, and
-nothing before the first or after the last (Q3). Quoted words keep their
+nothing before the first or after the last. Quoted words keep their
 quotes (7.4). With no marker taken, the title is the text without the
-white space around it.
+white space around it. So the person's own spacing is kept, and a marker
+taken takes the white space before it with it; the server does the same
+with a title (`rules.NormalizeTitle` trims the white space around it and
+keeps every run inside it).
 
 So `Call due fri mom` gives `Call mom` (1.18), `Dentist due tom 2` gives
 `Dentist 2` (2.8), `p2 Fix sink` gives `Fix sink` (3.2), and `Pay   rent
@@ -686,7 +529,7 @@ has landing days gray can work out, and is placed (w.31 to w.36). A rule
 of any other shape (only a CLI's `--rrule` can give one) has no landing
 days gray can work out: an implied date with it is refused (5.12).
 
-So: 5.1, 5.2 and 5.11 start today; 5.4 today, a Friday (Q1); 5.5 Tuesday
+So: 5.1, 5.2 and 5.11 start today; 5.4 today, a Friday; 5.5 Tuesday
 8 December; 5.7 the 31st; 5.3, with 9:00 already past and today a weekday,
 Monday 7 December at 9:00; 8.18, with 14:00 still ahead, today at 14:00;
 9.11, a typed time with the flag's repeat, Monday at 9:00.
@@ -698,9 +541,16 @@ An implied date is not held to the range: on the last day of 2200, `due
 9am` once 9:00 has passed is 2201-01-01, which the server refuses (11.13).
 Only typed words can stay in the title, and an implied date has none.
 
-A typed repeat that starts today is design Q1's answer, and lives in one
-place in each implementation (`namedDaysStartToday` in the Go), so that
-reversing it changes one line and the rows 5.4 and 8.18.
+So a typed repeat with no date starts today when today is one of its
+days (the owner's decision): `Gym every mon,wed,fri` typed on a Friday is
+due that Friday (5.4), while `Call mom due fri` typed on a Friday is due
+next week (1.4). Naming one day by its weekday, on that weekday, means
+next week, because "today" says today; a repeat names a pattern, not a
+day. A rule that a repeat on named weekdays never starts today would
+make `Standup every weekday`, typed on a Monday morning, start on
+Tuesday, while `every day` starts today. The rule lives in one place in
+each implementation (`namedDaysStartToday` in the Go), so that reversing
+it changes one line and the rows 5.4 and 8.18.
 
 An explicit date is never moved: `due today 9am` at 10:00 is today at
 9:00, overdue at once. A time alone joins an explicit date the caller
@@ -770,7 +620,15 @@ repeat or relative date for `not-a-date`, `not-a-time` and `not-a-period`,
 the name word for the others. Its text is the words not understood, as
 typed: the date's words (`feb 30`, `+12345d`), the time's word (`25:00`),
 the period's words (`0 days`), or the name word (`/Hoem`). A dismissed (put
-back) marker has no note.
+back) marker has no note. The Go's notes also carry the CLI's reason in
+words (`Note.Reason`, Go only), each defined once (`typed.ReasonOutOfRange`,
+`ReasonTooFar`, `ReasonInterval`, and `dates`' own for a day that does not
+exist).
+
+Every name word that matches nothing gets a note, a path such as
+`/api/v1` or `/etc/hosts` and a phone number's `+1` included (4.10): one
+rule, and the note is the only sign of a mistyped name. Notes are quiet:
+stderr on the CLI, muted text on the web.
 
 ### 5.14 Putting a marker back
 
@@ -815,6 +673,9 @@ A refused line's `title` is empty, `due_date`, `due_time`, `priority` and
 `rrule` are null, `labels` is empty and `uses_now` is false, whatever the
 text read; `project` and `project_named` are the project in effect as
 always, and `parts`, `notes` and `unused_kept` are what was read (11.2).
+So a refusal found early (a duplicate, at step 5 of 5.10) and one found
+late (no title, at step 8) look alike, and nothing that was not worked
+out is shown.
 
 `Parts` are what the web's chips are built from and what the CLI's "read
 from the title" line lists. A field whose value came from the caller has no
@@ -879,10 +740,17 @@ means every time today has passed.
 ### 7.1 What is read
 
 `gray add` reads its arguments joined by single spaces (as now) as typed
-text (Q2), with today and now from section 6, the caller's values from its
+text, with today and now from section 6, the caller's values from its
 flags, and the projects and labels it looks up. `--literal` turns it off:
 the joined arguments are the title exactly as now, and the flags alone set
 the rest. Creation only: `gray edit -t` takes a title as typed.
+
+The shell removes the quotes it reads, so quotes meant for gray must reach
+it (7.6). Reading each argument that holds white space as a quoted span
+instead would guess at the shell's quoting: it cannot tell `gray add "Buy
+milk due tom"` (one argument, meant to be read) from `gray add Read "due
+tomorrow" essay` (meant to be kept), and it would give the CLI a grammar
+the fixture cannot hold.
 
 ### 7.2 Requests
 
@@ -977,7 +845,10 @@ alone by its time and the date it was given); a repeat by
 `dates.Describe`'s words (or the rule where it gives none; words that end
 in a parenthesis of their own have it as a clause after `; `), and a
 project or label by the name it matched, each only when that is not what
-was typed (a quoted name's quotes aside).
+was typed (a quoted name's quotes aside). The web shows its chips before
+the task is made; the CLI can say only afterwards, so this line is what
+shows a false match such as 7.10 at once, to be undone with the undo the
+action line prints.
 
 ```
 $ gray add Call dentist due tom 2pm p2 +health
@@ -1103,7 +974,7 @@ Nothing is shown when nothing was read.
 | priority | `P2` | `Priority 2` |
 | project | `Home` | `Project: Home` |
 | label | `health` (as `LabelChip`) | `Label: health` |
-| pending | `/Home …` (a name being looked up, Q15) | `Looking up “/Home”` |
+| pending | `/Home …` (a name being looked up, 8.3) | `Looking up “/Home”` |
 
 The due chip shows the date and time that will be sent, merged with
 "More". Each chip but a pending one ends in a button ×, named `Keep
@@ -1137,8 +1008,9 @@ so “/Home” stays in the title." (`labels` likewise).
 
 ### 8.4 "More"
 
-"More" is the caller's side of 5.12 (Q11): its due date, due time and
-project are the given values; it has no priority or repeat. A field set in
+"More" is the caller's side of 5.12, as the CLI's flags are, so that both
+clients have one rule: its due date, due time and project are the given
+values; it has no priority or repeat. A field set in
 both, differently, is refused; a field set in one is taken from it. Typed
 labels are added to the labels chosen under "More", which are the labels of
 "More"'s project (or the default's); if the project in effect is another
@@ -1189,7 +1061,8 @@ field's text.
   (44 px on a phone), with the app's focus ring.
 - Enter in the field adds the task as now. Escape leaves the field as now.
 - The kept texts are the draft `quick-add-kept`, a JSON array, written on
-  every × and cleared with the text's draft; restored with the text (Q16).
+  every × and cleared with the text's draft; restored with the text, so
+  that a marker put back is not read again after a sign-in's redirect.
 - Once a task is added, the chips, the kept texts and their draft go with
   the text.
 
@@ -1282,8 +1155,8 @@ and requires every member of `want` to be equal.
 
 ### 9.1 Porting it: what JavaScript gets wrong by default
 
-The review of the Go parser listed where a straightforward port in
-TypeScript would read a line otherwise than the Go. The port follows each:
+Here a straightforward port in TypeScript would read a line otherwise
+than the Go. The port follows each:
 
 - **Code points.** Iterate by code point (`for…of`, `Array.from`), never by
   index into the string; spans are code points (5.1), so convert from
@@ -1398,11 +1271,9 @@ TypeScript would read a line otherwise than the Go. The port follows each:
   TypeScript and the cases together.
 - `docs/web-accessible-names.md`: quick add's list "Read from the title",
   its × buttons, the pending chip, the status.
-- The CLI design's section 14 and the web design's section 16: an entry
-  each pointing here; the web design's non-goal "Natural-language entry"
-  stays, with a note that typed markers are not that.
+- The web design's non-goal "Natural-language entry" stays, with a note
+  that typed markers are not that.
 - `gray add --help`, `--due`, `--at`, `--literal`.
-- This design's section 14 records what the build changes.
 
 ## 12. Known limits
 
@@ -1413,18 +1284,18 @@ TypeScript would read a line otherwise than the Go. The port follows each:
 - **Bare dates do nothing.** `Buy milk tomorrow` has no date: only `due`
   and `+N` give one.
 - **Punctuation** stuck to a word makes it another word (`due fri.`,
-  `/Home,`) (Q12).
+  `/Home,`) (5.3).
 - **Not read:** `2 pm` (two words), `midnight`, `tues`, `thurs`, `sept`,
   ordinals (`15th`), `next fri`, `end of month`, `in 3 days`, a two-digit
   year, `every mon and fri` (`and fri` stays in the title).
 - **A leading apostrophe** opens a single-quoted span that a later word
   ending in an apostrophe closes, keeping every marker between them in the
-  title (Q10).
+  title (5.2).
 - **Paths and phone numbers** (`/etc/hosts`, `+1`) get an unknown-name note
-  (Q18).
-- **The shell** removes quotes before gray sees them (Q2).
+  (5.13).
+- **The shell** removes quotes before gray sees them (7.1, 7.6).
 - **Name matching** differs from `--project`'s for names holding control,
-  bidirectional or invisible characters (Q13).
+  bidirectional or invisible characters (5.8).
 - **Other languages' quotation marks** are characters.
 - **Unicode versions.** The Go folds and composes by Unicode 15.0.0, a
   browser by its own version: a name holding a character assigned since
@@ -1432,7 +1303,7 @@ TypeScript would read a line otherwise than the Go. The port follows each:
 - **The clock.** "Has the time passed" reads the device's clock in the
   account's zone (section 6): a wrong clock moves a time alone by a day.
 - **`--every` alone** still needs `--due`; only a typed repeat finds its
-  own first date (Q14).
+  own first date (the server refuses a repeating task with no due date).
 - **A `--rrule` rule** with a typed time alone is refused (5.12).
 
 ## 13. Left to the builder
@@ -1443,52 +1314,3 @@ and `web/src/lib/typed`; the chips' look, within the tokens and the Ledger
 style; the status's pause, from 750 to 1,500 ms; the random group's
 vocabulary and size, at least 2,000 rows; whether `dates` exposes one
 reader of a date's words or several.
-
-## 14. Changes during the build
-
-Each change made while building goes here, with its reason. Rows the build
-added are the cases' section 11.
-
-- **Unused kept texts' order** (5.14, 11.1): the design did not say it, and
-  two implementations must agree on it.
-- **A refused line's fields** (5.15, 11.2): the design said only that a
-  refused line's fields "must not be sent". They are now empty, so that a
-  refusal reported early (a duplicate, at step 5) and one reported late (no
-  title, at step 8) look alike, and nothing that was not worked out is
-  shown.
-- **Text that is not UTF-8** (5.1): kept as it was, each stray byte a code
-  point; only the command line can give it.
-- **A phrase read whole by shape** (5.4, 11.3 to 11.6): the design's "every
-  word the phrase would have taken" did not say whether the phrase stops at
-  its first bad word, which word a note is about when two are bad, or
-  where reading goes on. Reading by shape first makes what a phrase spans
-  independent of today, so `Scan` can find it before `GET /me`.
-- **`no-such-day` before `out-of-range`; year 0000** (5.4, 11.7, 11.8).
-- **A repeat's N and weekday lists, written plainly for `dates.Every`**
-  (5.6, 11.9 to 11.11): `Every` refuses more than four digits and inputs
-  over 100 characters, so N with leading zeros, or a long list, would
-  otherwise be read by the grammar and refused by `Every`.
-- **Kept texts and words that name nothing** (5.14, 11.12).
-- **An implied date is not held to the range** (5.11, 11.13).
-- **Today not known; now outside 0 to 1440** (6): Go only, for totality.
-- **Notes' text and span** (5.13): the design named what each note holds,
-  not which words; and the Go's notes carry the CLI's reason in words
-  (`Note.Reason`, Go only), defined once (`typed.ReasonOutOfRange`,
-  `ReasonTooFar`, `ReasonInterval`, and `dates`' own for a day that does
-  not exist).
-- **`--due` and `--at`** (7.7): white space between a date's words, a
-  `+N` of five digits or more still "not understood", and the 12-hour
-  message; `FuzzParse`'s bound on a message's length is now worked out from
-  how a message is built, since 40 escaped code points of input with the
-  longer list of forms passed 400 bytes.
-- **Projects not looked up** (5.8, 11.14): the design did not say where a
-  label is looked up while the project in effect is not yet known.
-- **The marker a due date conflict names** (5.12, 11.15), and **the
-  project in effect of a line with two projects** (5.8, 11.16).
-- **What the split needs** (7.2): `Needs` may ask for more than the line
-  needs, never less; the default can turn out to be needed after the
-  projects are read.
-- **Keeping every part** (10): keeping every part's text can read a label
-  that was not read before: `/Home +errand` reads `/Home` and notes
-  `+errand`, which Home lacks; with `/Home` put back, the project in effect
-  is the default, which has `errand`. The property is stated for two rounds.

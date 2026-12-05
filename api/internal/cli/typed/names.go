@@ -11,7 +11,7 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/dates"
 )
 
-// Key is a name as typed names compare (design 5.8, Q13): in Unicode NFC,
+// Key is a name as typed names compare (design 5.8): in Unicode NFC,
 // each run of white space (design 5.1) one space, the white space around
 // it removed, then each code point the least of its simple case-folding
 // orbit, as unicode.SimpleFold walks it. Two names match when their keys

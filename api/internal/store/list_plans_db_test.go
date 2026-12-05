@@ -25,7 +25,7 @@ import (
 
 // The list reads gray.tasks only through the caller's projects, in the
 // shape that tempts its short-id window to scan the whole table
-// (membership design, W1 and section 12.3): a caller with one project and 24
+// (membership design, 5.2 and 12.3): a caller with one project and 24
 // tasks, 4 of them deleted, beside one user with 14,000 tasks in a single
 // project, each statistics state in its own database. For a page of 200
 // and a page of 1, ListTasks reads no more of gray.tasks and its indexes
@@ -35,7 +35,8 @@ import (
 // gray.tasks. The control turns sequential scans back on after the
 // transaction's first statement: with statistics the list then scans the
 // table and reads the other user's rows, so this test fails without the
-// setting (W4). Without statistics it is logged, not asserted. A caller
+// setting (membership design, 7.1). Without statistics it is logged, not
+// asserted. A caller
 // with two projects did not tempt the scan, even beside 29,000 tasks.
 func TestListReadsOnlyTheCallersTasks(t *testing.T) {
 	t.Parallel()

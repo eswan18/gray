@@ -108,7 +108,7 @@ func dueAt(ws []word, i int) (segment, bool) {
 }
 
 // relativeAt reads a relative date at ws[i], a word of design 5.3's row 4,
-// and the at-time after it (design 5.4, Q6).
+// and the at-time after it (design 5.4).
 func relativeAt(ws []word, i int) segment {
 	seg := segment{kind: KindDate, first: i, last: i}
 	dateAt(ws, i, &seg)
@@ -345,13 +345,12 @@ func landsOn(rule string) (landing, bool) {
 	return anyDay, true
 }
 
-// namedDaysStartToday is design Q1's answer, the one place it lives: a
-// typed repeat with no date starts on the first day on or after today that
-// it lands on, so "every mon,wed,fri" typed on a Friday starts that Friday
-// (the cases' 5.4). Were it false, a repeat on named weekdays would never
-// start today, as draft 2 of the cases had it (5.4 on Monday 7 December,
-// 8.18 on Monday at 14:00), while "due fri" on a Friday keeps meaning next
-// week's either way.
+// namedDaysStartToday is the owner's rule of design 5.11, the one place it
+// lives: a typed repeat with no date starts on the first day on or after
+// today that it lands on, so "every mon,wed,fri" typed on a Friday starts
+// that Friday (the cases' 5.4). Were it false, a repeat on named weekdays
+// would never start today (5.4 on Monday 7 December, 8.18 on Monday at
+// 14:00), while "due fri" on a Friday keeps meaning next week's either way.
 const namedDaysStartToday = true
 
 // implied is the first day from today on which l lands, passing over

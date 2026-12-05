@@ -109,7 +109,7 @@ the one to flick away by the "Undo" it holds.
 
 ## A new project or label
 
-The pickers' way to make one (web design 16), the same wherever it is:
+The pickers' way to make one (web design 6, "A new project or label"), the same wherever it is:
 
 - "New project…" is a select's last option (quick add's Project, the
   panel's Project), never a project: chosen, by the pointer, the open

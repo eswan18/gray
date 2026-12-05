@@ -136,10 +136,9 @@ Neon the owner may not be permitted to, so nothing may depend on it.
 - Every table in `gray` has `ENABLE` and `FORCE ROW LEVEL SECURITY`.
 - The server opens each request in a transaction whose first statement
   sets `app.current_user_id` for the transaction,
-  `set_config('app.current_user_id', $1, true)`. *(Since the server
-  project, the same statement also resets the role, sets the timeouts and,
-  since migration 0011, turns JIT and sequential scans off; server design,
-  section 5.2.)*
+  `set_config('app.current_user_id', $1, true)`. *(The same statement
+  also resets the role, sets the timeouts and turns JIT and sequential
+  scans off; server design, section 5.2.)*
 - A helper `gray.current_user_id()` returns that setting as a `uuid`, or
   `NULL` when it is missing or empty. Every policy compares against it, so an
   unset user matches no rows (fail closed).
@@ -155,23 +154,35 @@ Neon the owner may not be permitted to, so nothing may depend on it.
 - `SECURITY DEFINER` functions are limited to a short named allowlist, each
   with a pinned `search_path`; the safety check (section 8) fails on any
   function outside it. The list *(my call)*:
-  - `gray.member_project_ids()` *(migration 0011; it replaced the first
-    list's `gray.is_project_member(project_id)`, which every policy called
-    once for each row read)*: the current user's live memberships as a
-    `uuid[]`, and `'{}'`, never `NULL`, when there is no current user, a
-    malformed one or no live membership. Every policy that tests membership
-    compares `X = ANY ((SELECT gray.member_project_ids())::uuid[])`, which
-    Postgres evaluates once a statement, as an InitPlan, and can use as an
-    index condition on `project_id`. A policy on `project_members` that
-    queried `project_members` would recurse, so membership is read here;
-    and `gray_filter`, which reaches it through the views' policies, holds
-    nothing in `gray`.
+  - `gray.member_project_ids()` *(migration 0011)*: the current user's
+    live memberships as a `uuid[]`, and `'{}'`, never `NULL`, when there is
+    no current user, a malformed one or no live membership. Every policy
+    that tests membership compares `X = ANY ((SELECT
+    gray.member_project_ids())::uuid[])`, which Postgres evaluates once a
+    statement, as an InitPlan, and can use as an index condition on
+    `project_id`. A function a policy calls once for each row read, which
+    Postgres can neither inline nor index, makes every read's cost grow
+    with the number of projects (with 2,002 projects and 200,000 tasks,
+    one user's read of `gray.tasks_computed` took about 10 ms, nearly all
+    of it in that function), and lets a plan evaluate cheap parts of a
+    user's filter over other users' rows before the policy, so that a
+    filter's time grows with the whole table (server design, section 9.2;
+    the membership design, `2026-12-03-membership-performance-design.md`).
+    A policy on `project_members` that queried `project_members` would
+    recurse, so membership is read here; and `gray_filter`, which reaches
+    it through the views' policies, holds nothing in `gray`.
   - `gray.ensure_user(idp_user_id, display_name, timezone)`: first sign-in,
     where no user row exists yet. Creates the user, the personal project and
     its membership atomically and returns the user ID.
   - `gray.create_project(name)`: creates a project and its creator's `owner`
     membership together, since nobody is a member of a project that does not
     exist yet.
+- The insert policies require `created_by`, `author_id` and `actor_id` to
+  be the current user, and `gray_app`'s `INSERT` grants are per column,
+  never on `id`, `created_at`, `updated_at` or `deleted_at` (migration
+  0006; server design, section 10, items 4 and 9), so a server bug can
+  neither attribute a row to someone else, nor backdate it, nor choose its
+  id, which could collide with another user's row and reveal it.
 - `gray_app` gets no direct `INSERT`/`UPDATE` on `project_members` for now
   *(my call)*: memberships are written only by the functions above. Adding
   and removing members belongs to the sharing project.
@@ -180,14 +191,13 @@ Neon the owner may not be permitted to, so nothing may depend on it.
   checks this and fails otherwise.
 - Migrations revoke `EXECUTE` from `PUBLIC` on every function in `gray` and
   grant it per role: `gray_filter` gets only `current_user_id` and
-  `member_project_ids` (`is_project_member` before migration 0011);
-  `gray_app` gets all of them.
+  `member_project_ids`; `gray_app` gets all of them.
 
-### 5.4 Views (a correction to the conversation)
+### 5.4 Views
 
-In conversation I said every view would be `security_invoker`. That does not
-work with a filter role limited to views: an invoker view needs its caller to
-hold `SELECT` on the underlying tables. Instead:
+A `security_invoker` view does not work with a filter role limited to
+views: an invoker view needs its caller to hold `SELECT` on the underlying
+tables. Instead:
 
 - Views in `api` are owned by `gray_views`, are **not** `security_invoker`,
   and are `security_barrier`. They run with `gray_views`' rights. Because
@@ -207,32 +217,23 @@ straight after, and the migration
 role must be able to `SET ROLE gray_views` (on Postgres 16+ the creator of a
 role gets `ADMIN` on it but not `SET`, so the migration grants it to itself).
 
-**Verified on Neon, 2026-12-01:** the arrangement above is the one in use;
-the fallback was not needed. On a throwaway Neon branch (Postgres 18.7),
-`neondb_owner` (not a superuser; `BYPASSRLS` and `CREATEROLE`) ran all five
-migrations, including creating the roles, granting itself `SET` on
-`gray_views` and handing both views over. `gray_app` could log in with a
-password set through SQL and was a member of `gray_filter` only; the schema
-safety check passed with no platform objects tripping it; `gray_views` owned
-exactly the two views; the filter role read `api.tasks` and was refused
-everything else; and one user could not see another's task through any of
-the three relations. The test is `api/internal/dbtest/neon_test.go`, behind
-the `neon` build tag. The local tests, which then ran Postgres 17, were
-moved to Postgres 18 afterwards to match.
-
-**Originally to verify, on a real Neon branch:** that `neondb_owner` can do
-this. If
-it cannot, the fallback is `security_invoker` views plus `SELECT` on the base
-tables for `gray_filter`, relying on the parser and RLS. The owner has
-**pre-approved** this fallback: RLS still limits a filter to the user's own
-rows, and the loss is the column barrier. The builder must report which of
-the two ended up in use.
+**On Neon.** On a throwaway Neon branch (Postgres 18.7), `neondb_owner`
+(not a superuser; `BYPASSRLS` and `CREATEROLE`) ran migrations 0001 to
+0005, including creating the roles, granting itself `SET` on `gray_views`
+and handing both views over.
+`gray_app` could log in with a password set through SQL and was a member of
+`gray_filter` only; the schema safety check passed with no platform objects
+tripping it; `gray_views` owned exactly the two views; the filter role read
+`api.tasks` and was refused everything else; and one user could not see
+another's task through any of the three relations. The test is
+`api/internal/dbtest/neon_test.go`, behind the `neon` build tag.
 
 ## 6. Tables
 
 Common to every table *(my call unless noted)*: `id uuid primary key default
 gen_random_uuid()`, `created_at` and `updated_at timestamptz` (the latter
-maintained by a trigger), and `deleted_at timestamptz` (soft delete; the
+maintained by a `BEFORE UPDATE` trigger calling `gray.set_updated_at()`),
+and `deleted_at timestamptz` (soft delete; the
 owner's decision). Enumerations are `text` with `CHECK` constraints, not
 Postgres enum types, because they are easier to migrate.
 
@@ -244,15 +245,16 @@ null` (IANA name), `personal_project_id uuid` (references `projects`),
 
 The last two are the owner's "defaults for new tasks". They are copied onto a
 task at creation; changing them never changes existing tasks. A new user
-starts with `schedule` and `stay` (agreed with the owner). No email is
-stored *(my call)*: identity owns it.
+starts with `schedule` and `stay` (agreed with the owner). A one-off task
+cannot take `bump_next` (6.3), so when that is the default the server
+copies `stay` onto a one-off instead (server design, section 7.3). No email
+is stored *(my call)*: identity owns it.
 
-*Added by the server project, migration 0010:* `username text`, identity's
-username, NULL when unknown and otherwise 1 to 100 characters
-(`users_username_length`). Sign-in stores it from the access token, as the
-signed-in user, through `gray_app`'s `UPDATE (username)` grant under the
-`users_update` policy; `gray.ensure_user` is unchanged (server design,
-section 6.1).
+*Migration 0010:* `username text`, identity's username, NULL when unknown
+and otherwise 1 to 100 characters (`users_username_length`). Sign-in
+stores it from the access token, as the signed-in user, through
+`gray_app`'s `UPDATE (username)` grant under the `users_update` policy;
+`gray.ensure_user` does not write it (server design, section 6.1).
 
 ### 6.2 `projects`, `project_members`
 
@@ -279,7 +281,7 @@ except `users.personal_project_id`.
 | `completed_at` | timestamptz | Set when a one-off is completed or a repeating task's rule ends |
 | `created_by` | uuid | |
 | `parent_task_id` | uuid | Reserved for subtasks; unused |
-| `position` | text or numeric | Reserved for manual ordering; unused |
+| `position` | text | Reserved for manual ordering; unused |
 | `assignee_id` | uuid | Reserved; unused |
 
 Constraints:
@@ -288,16 +290,14 @@ Constraints:
   `repeat_mode` null.
 - `overdue_mode = 'bump_next'` requires `rrule`.
 - `ready_date` requires `rrule` null; `ready_lead_days` requires `rrule` set.
-- *Added by the server project:* `due_time` requires `due_date`, the
-  lead and the dates are bounded (migration 0006), `completed_at` is no
-  earlier than 1900-01-01 UTC (0007), and the title is at most 500
-  characters and the description at most 20,000 (0008), the sizes the
-  filter's cost bound rests on (server design, section 9.2).
+- `due_time` requires `due_date`, the lead and the dates are bounded
+  (migration 0006), `completed_at` is no earlier than 1900-01-01 UTC
+  (0007), and the title is at most 500 characters and the description at
+  most 20,000 (0008), the sizes the filter's cost bound rests on (server
+  design, section 9.2).
 
-Migration 0009 indexes `(project_id, id)`, in place of `project_id` alone,
-so that short ids and task references read one project's rows at a time.
-
-"Ready" replaces the earlier word "visible" at the owner's request.
+Migration 0009 indexes `(project_id, id)`, so that short ids and task
+references read one project's rows at a time.
 
 ### 6.4 Overdue behaviour
 
@@ -312,14 +312,15 @@ function, because of the caller rule in 5.4.
   by leaving the task out *(my call: the row stays, the view excludes it)*.
 - `bump_next`: needs a stored change, because Postgres cannot evaluate
   iCalendar rules. Something outside the database advances `due_date` and
-  logs a `skipped` event. **Who does that is deliberately left open**: the
-  owner is unsure about doing it when a user's tasks are loaded and is open
-  to a background Kubernetes job later. The schema does not depend on the
-  answer.
+  logs a `skipped` event. The server does it when it loads a user's tasks,
+  inside that user's own request, as an operation a background job can
+  call later (server design, section 8.4). The schema does not depend on
+  which.
 
 ### 6.5 `task_events`
 
-Append-only log: `task_id`, `kind` (`completed` or `skipped`),
+Append-only log: `task_id`, `kind` (`completed`, `skipped`, or
+`reopened` from migration 0006),
 `occurrence_date date` (the due date that was completed or skipped),
 `occurred_at timestamptz`, `actor_id uuid`. `gray_app` gets `SELECT` and
 `INSERT` only. The owner needs completions tracked but does not need rich
@@ -331,7 +332,17 @@ querying of them, so this table is not in the public view set yet.
 are per project, the owner's decision). `task_labels`: `task_id`, `label_id`.
 `comments`: `task_id`, `author_id`, `body text not null`.
 
-*Added by the server project, migration 0008:* a project's and a label's
+*Migration 0006:* a plain foreign key keeps `label_id` pointing at a label,
+and the trigger `check_task_label_in_project` requires a **live**
+`task_labels` row's label to be in the row's project, raising 23514 as
+`task_labels_label_in_project`. Removing a label from a task is a soft
+delete, and `gray_app` cannot hard-delete the link, so a rule on every row
+would let a dead link pin its task to the old project for good. A live
+link still blocks a move, so the server's move retires the task's live
+label links before it changes the project (server design, section 10,
+item 3).
+
+*Migration 0008:* a project's and a label's
 name are at most 100 characters, and a task has at most 50 live
 `task_labels` rows. A `CHECK` sees one row, so the trigger
 `check_task_label_count` counts a task's live links whenever a row becomes
@@ -345,22 +356,22 @@ at `READ COMMITTED` only. It runs as the writer, not `SECURITY
 DEFINER`, and, like every trigger function, holds no `EXECUTE` grant:
 Postgres does not check that privilege when a trigger fires.
 
-*Changed in migration 0011:* the live unique index on `task_labels` is
+*Migration 0011:* the live unique index on `task_labels` is
 `task_labels_task_id_project_id_label_id_live_key`, on `(task_id,
-project_id, label_id) WHERE deleted_at IS NULL`, in place of 0006's, which
-led with `project_id`; its columns, and so its uniqueness, are the same, so
-a task's links are one index descent however many projects the caller has.
-0003's `(task_id, project_id)` index stays for the foreign key's `ON UPDATE
-CASCADE`, which must reach deleted links too. Every index on
-`task_labels` but the primary key now leads with `task_id`, so links are
+project_id, label_id) WHERE deleted_at IS NULL`, so a task's links are one
+index descent however many projects the caller has. `project_id` is in it
+so that an insert cannot reveal whether another user's task carries a
+label. 0003's `(task_id, project_id)` index serves the foreign key's `ON
+UPDATE CASCADE`, which must reach deleted links too. Every index on
+`task_labels` but the primary key leads with `task_id`, so links are
 found by task: deleting a label names its links by `task_id = ANY` of its
 project's tasks.
 
-*Added in migration 0012:* a live label's name cannot look like a date
+*Migration 0012:* a live label's name cannot look like a date
 shortcut's body: one or more ASCII digits and then one of `d`, `w`, `m`
 or `y`, in either case, such as `3d`, `10W` or `1m`
 (`labels_name_not_a_date_shortcut`, `CHECK (deleted_at IS NOT NULL OR
-name !~ '^[0123456789]+[dDwWmMyY]$')`). Typed task entry is to read
+name !~ '^[0123456789]+[dDwWmMyY]$')`). Typed task entry reads
 `+name` as a label and the CLI reads `+3d` as a date, so the owner chose
 to forbid the ambiguous names: a plus, digits and a unit is then always a
 date. Any number of digits is refused, not only the shortcut's 1 to 4. The
@@ -383,8 +394,7 @@ until the label is renamed or deleted (`docs/deploy-runbook.md`,
 `due_time`, `is_overdue`, `is_ready`, `is_recurring`, `completed_at`,
 `created_at`, `updated_at`.
 
-Definitions *(my calls; these are permanent public columns, so the owner
-should check them)*:
+Definitions *(my calls)*:
 
 - Completed tasks **are** in the view, with `completed_at` set. Soft-deleted
   and expired tasks are not.
@@ -402,25 +412,22 @@ and `api.tasks` selects its conservative subset from it, so expiry, bumping
 and readiness are never reimplemented in Go.
 
 `gray.tasks_computed` is owned by `gray_views` and is **not**
-`security_invoker`, the same arrangement as `api.tasks`. (Corrected while
-building: the first draft made it an invoker view, but Postgres checks the
-tables under an invoker view as the current user even when it is reached
-through another role's view, so `gray_filter` was refused.) RLS still binds,
-because `gray_views` cannot bypass it and the policies read the caller's
-`app.current_user_id`.
+`security_invoker`, the same arrangement as `api.tasks`: Postgres checks
+the tables under an invoker view as the current user even when it is
+reached through another role's view, so `gray_filter` would be refused.
+RLS still binds, because `gray_views` cannot bypass it and the policies
+read the caller's `app.current_user_id`.
 
-*Changed in migration 0011:* `api.tasks` reads `gray.tasks_computed`
+*Migration 0011:* `api.tasks` reads `gray.tasks_computed`
 through a sub-query aliased `fence` that ends in `OFFSET 0` and names its
 15 columns, so that Postgres never pushes a filter's condition into it: a
 filter's expressions run only on rows the policies have passed, whatever
-the plan, and each column a filter names is computed once a row. Its
-columns, their names, types and order are unchanged, and `WHERE NOT
-is_expired` stays outside the fence. `gray.tasks_computed`'s `labels` and
-`label_ids` look each live link's label up by its id in a `LATERAL`
+the plan, and each column a filter names is computed once a row. `WHERE
+NOT is_expired` stays outside the fence. `gray.tasks_computed`'s `labels`
+and `label_ids` look each live link's label up by its id in a `LATERAL`
 sub-query ending in `OFFSET 0`, which cannot become a join, so no plan
-reads every user's labels along an index to build them; their values and
-order are unchanged. Both views stay `security_barrier` and owned by
-`gray_views`.
+reads every user's labels along an index to build them. Both views are
+`security_barrier` and owned by `gray_views`.
 
 The four booleans are never NULL, and an undated task is neither overdue nor
 expired; an undated `bump_today` task stays undated.
@@ -444,11 +451,10 @@ unless:
 - every view satisfies 5.4;
 - no `SECURITY DEFINER` function exists outside the allowlist in 5.3, and
   `PUBLIC` holds `EXECUTE` on no function in `gray`;
-- *(added by the server project)* the database's default collation, and
-  that of every column in `gray` and `api` with one of its own, is the
-  builtin provider's, ICU's or libc's `C`, `POSIX` or `C.UTF-8`, and every
-  such column's is deterministic (the `collation:` rule; server design,
-  section 9.2);
+- the database's default collation, and that of every column in `gray`
+  and `api` with one of its own, is the builtin provider's, ICU's or
+  libc's `C`, `POSIX` or `C.UTF-8`, and every such column's is
+  deterministic (the `collation:` rule; server design, section 9.2);
 - the applied migration version equals the newest one in the build, and is
   not marked dirty.
 
@@ -465,8 +471,9 @@ project it runs in tests against the migrated database.
   on.
 - It must take a lock so two pods starting together apply each migration
   once.
-- Recommended tool: `golang-migrate` with its embedded-file source, because
-  identity already uses it. The builder may choose otherwise.
+- The tool is `golang-migrate` with its embedded-file source, because
+  identity already uses it. This project's schema is migrations 0001 to
+  0005.
 
 ## 10. Tests
 
@@ -476,7 +483,8 @@ the owner, except to seed and assert.
 
 Migrations run in tests as a **non-superuser** owner with `CREATEROLE` and
 `BYPASSRLS`, mirroring `neondb_owner`. A superuser would hide the ownership
-and grant problems in 5.4.
+and grant problems in 5.4. That owner gives `gray_app` its login, with a
+password generated at run time, as the manual step does on Neon.
 
 - **Isolation:** for every table and for `api.tasks`, user A cannot read,
   insert into, update or soft-delete user B's rows, and a transaction with no
@@ -495,70 +503,20 @@ and grant problems in 5.4.
 
 ## 11. Layout
 
-*(my call, following Haruspex)* One repository: `api/` (the Go module) and
-later `cli/` and `web/`. This project creates `api/` with the migrate
-subcommand, the safety-check package, a test-database package, and the
-migrations in `api/migrations/`. (Changed while planning from
-`db/migrations/`: Go can only embed files inside its own module.) CI
-includes secret scanning.
+*(my call, following Haruspex)* One repository: `api/` (the Go module,
+its path in `api/go.mod`) and later `cli/` and `web/`. This project
+creates `api/` with the migrate subcommand, the safety-check package, a
+test-database package, and the migrations in `api/migrations/`, inside the
+module because Go can only embed files inside its own module. CI includes
+secret scanning.
 
-## 12. Known open items (found while building)
+## 12. Known open items
 
 These do not block this project. Each needs a decision in the project named.
 
-- **Moving a labelled task (server project).** `task_labels` ties each row to
-  both its task's project and its label's project. Removing a label is a soft
-  delete, so the dead row still binds the task to the old project, and
-  `gray_app` cannot hard-delete it. A task that has ever had a label
-  therefore cannot change project. Candidate fixes: enforce "label in the
-  same project" with a trigger that looks only at live rows, in place of the
-  composite label foreign key; or a narrow function that moves a task and
-  retires its label rows. Changing this is a constraint swap on a join
-  table, not a data migration. *Resolved in migration 0006:* the trigger
-  `check_task_label_in_project` checks live rows only, and the server's
-  move retires the task's live label links before it changes the project.
-- **`bump_next` as a new-task default (server project).** A user may set it,
-  but one-off tasks reject it, so the server must substitute another mode
-  when it copies the default onto a one-off task. *Resolved in the server:*
-  it substitutes `stay`.
 - **Subtasks across projects (when subtasks are built).** `parent_task_id`
   is a single-column key, so nothing yet keeps a subtask in its parent's
   project.
-
-- **Policy cost grows with the number of projects (server project, before
-  real load).** Every policy called `gray.is_project_member` once per row,
-  and Postgres could neither inline nor index it. Measured with 2,002 projects
-  and 200,000 tasks, one user's read of `gray.tasks_computed` took about
-  10 ms, nearly all of it calling the function for every project. That is
-  fine at the scale of a few friends. The fix is a policy-only migration,
-  for example a function returning the user's project ids used as
-  `project_id = ANY (...)`. The server project found a second reason to
-  make that change before the app is shared: a plan can evaluate cheap
-  parts of a user's filter over other users' rows before the policy, so a
-  filter's time grows with the whole table (server design, section 9.2).
-  *Resolved in migration 0011:* the policies compare with
-  `gray.member_project_ids()`'s array, once a statement and as an index
-  condition; every request transaction runs with sequential scans off; and
-  `api.tasks` is fenced (5.3, 7; the membership design,
-  `2026-12-03-membership-performance-design.md`).
-- **Inserts are not restricted by column (server project's first
-  migration).** `gray_app` may set any column on insert, so a server bug
-  could forge `created_by`, `created_at` or a chosen `id`. The server design
-  adds the who-did-it checks; column-level `INSERT` grants excluding `id`,
-  `created_at`, `updated_at` and `deleted_at` belong in the same migration.
-  *Resolved in migration 0006,* with both.
-- **Two small existence oracles, each needing a victim's random UUID
-  (server project's first migration).** The live unique index on
-  `task_labels (task_id, label_id)` answers differently depending on whether
-  another user's task has a given label; adding `project_id` to it closes
-  that. A client-chosen `tasks.id` can collide with an existing one; the
-  column-level `INSERT` grants close that. *Resolved in migration 0006,*
-  with both. (Migration 0011 reorders the index's columns, led by
-  `task_id`, and keeps `project_id` in it for this reason; 6.6.)
-- **A due time without a due date is accepted** and is never overdue.
-  `due_time` is a permanent public column, so the server project should add
-  `CHECK (due_time IS NULL OR due_date IS NOT NULL)`. *Resolved in
-  migration 0006.*
 - **Migrating two databases in one cluster at the same moment can fail.**
   The migration lock is per database, while roles belong to the cluster, so
   two first-time migrations can race to create them. It does not arise on
@@ -572,7 +530,7 @@ These do not block this project. Each needs a decision in the project named.
   and overdue again when the second pass reaches its time.
   `TestKnownLimitationIsOverdueFlipsBackAfterAFallBack`
   (`api/internal/dbtest/dst_test.go`) pins today's behaviour. *The owner's
-  decision, 2026-12-04:* fix it by comparing instants, `(due_date +
+  decision:* fix it by comparing instants, `(due_date +
   due_time) AT TIME ZONE users.timezone < now()`, folded into the next
   migration that replaces `gray.tasks_computed` for another reason, not in
   a migration of its own. Storage stays wall-clock: `due_date` and
@@ -585,53 +543,3 @@ These do not block this project. Each needs a decision in the project named.
   or who may execute `ensure_user` and `create_project`. Tests pin all of
   these for the migrated state, so a bad migration fails CI, but drift made
   by hand in a live database would not stop the server from starting.
-
-## 13. Left to the builder
-
-Exact policy SQL; index choices; the trigger for `updated_at`; the type of
-`position`; the Go module path; how tests give `gray_app` a login; whether
-the first migration is one file or several.
-
-## 14. Changes during the build
-
-- **2026-12-01, open items (12).** The server project resolved five of the
-  open items in migration 0006, or in the server itself for the
-  `bump_next` default; each is marked where it is listed. Migration 0007
-  added a lower bound on `tasks.completed_at` (1900-01-01 UTC). The policy
-  cost item gained a second reason, from the filter's review. The others
-  remain open.
-- **2026-12-01, the server project's later migrations (6.1, 6.3, 6.6).**
-  Migration 0008 puts the field limits the filter's cost bound rests on in
-  the database: length `CHECK`s on a task's title (500) and description
-  (20,000) and on project and label names (100), and the trigger
-  `check_task_label_count` for at most 50 live labels on a task. Migration
-  0009 replaces the index on `tasks (project_id)` with one on
-  `(project_id, id)`, for short ids and task references. Migration 0010
-  adds `users.username`, identity's username, which `gray_app` may update
-  on the current user's own row only, through a column grant.
-- **2026-12-01, the safety check (8).** The server project added the
-  `collation:` rule, which refuses a default or column collation under
-  which comparing text takes time no length bounds, or a nondeterministic
-  column collation. Databases are created with the builtin provider's
-  `C.UTF-8`.
-- **2026-12-03, membership as an array (5.3, 6.6, 7, 12).** Migration 0011
-  replaces `gray.is_project_member` with `gray.member_project_ids()` in all
-  17 policies that tested membership and drops it, so the definers are
-  still three; leads the live label index with `task_id`; fences
-  `api.tasks` behind `OFFSET 0`; and has `gray.tasks_computed` look a
-  task's labels up one link at a time, by key. It locks its seven tables
-  first, all at once or none, never queueing for them. Why: the policies'
-  cost per row made plans follow the whole database, read other users'
-  rows, and gave filters a timing side channel (the membership design,
-  section 1).
-- **2026-12-04, label names (6.6).** Migration 0012 adds
-  `labels_name_not_a_date_shortcut`: no live label is named like a date
-  shortcut's body (digits and then `d`, `w`, `m` or `y`, in either case),
-  so that in typed task entry `+3d` is always a date and any other `+name`
-  a label. It locks `gray.labels` as 0011 locks its tables. Why: the
-  owner's decision for natural-language task entry, which forbids the
-  ambiguous names rather than resolving them in a parser.
-- **2026-12-04, an open item (12).** The daylight-saving limitation of
-  `is_overdue` is recorded with the owner's decision: compare instants,
-  in the next migration that replaces `gray.tasks_computed`, with storage
-  staying wall-clock. No migration changes yet.
