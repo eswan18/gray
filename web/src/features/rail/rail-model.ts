@@ -60,10 +60,16 @@ export function letterOf(name: string): string {
   return "";
 }
 
-/** A number as the app writes counts: 1,000. */
-function figure(n: number): string {
+/**
+ * A count as the rail, the sheet and the screens' headings write it:
+ * 1,000. The words below are the counts a screen reader hears, the same
+ * in the rail and on the screen they count.
+ */
+export function countFigure(n: number): string {
   return n.toLocaleString("en-GB");
 }
+
+const figure = countFigure;
 
 /** "1 task", "5 tasks". */
 function tasks(n: number): string {
@@ -79,12 +85,12 @@ export function todayCountWords(total: number, overdue: number): string {
   return overdue > 0 ? `${tasks(total)}, ${figure(overdue)} overdue` : tasks(total);
 }
 
-/** Upcoming's count in words: "4 tasks". */
+/** Upcoming's count in words (the rail's, the sheet's and Upcoming's own): "4 tasks". */
 export function upcomingCountWords(total: number): string {
   return tasks(total);
 }
 
-/** A project's open count in words: "8 open tasks". */
+/** A project's open count in words (the rail's, the sheet's and its screen's): "8 open tasks". */
 export function projectCountWords(open: number): string {
   return open === 1 ? "1 open task" : `${figure(open)} open tasks`;
 }

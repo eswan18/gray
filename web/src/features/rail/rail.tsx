@@ -11,6 +11,7 @@ import { Link, useLocation } from "react-router";
 
 import { useFilters, useHome, useProjects } from "@/api/hooks";
 import {
+  countFigure,
   currentScreen,
   railLists,
   readsTheHome,
@@ -363,7 +364,7 @@ function RailLine({
               line.warn ? "font-semibold text-warn" : "text-muted",
             )}
           >
-            {line.count.toLocaleString("en-GB")}
+            {countFigure(line.count)}
           </span>
         ) : null}
         {line.description === null ? null : (

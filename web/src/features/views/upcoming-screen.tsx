@@ -7,7 +7,8 @@ import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { SectionRule } from "@/features/home/section-rule";
 import { useSectionSelection } from "@/features/home/sections";
-import { ShowAll, tasksText } from "@/features/home/show-all";
+import { ShowAll } from "@/features/home/show-all";
+import { countFigure, upcomingCountWords } from "@/features/rail/rail-model";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { useLayout } from "@/lib/use-layout";
@@ -97,7 +98,10 @@ export function UpcomingScreen() {
       <div className="flex flex-col">
         <ScreenHeading title={NAME}>
           {section ? (
-            <HeadingCount shown={String(section.count)} said={tasksText(section.count)} />
+            <HeadingCount
+              shown={countFigure(section.count)}
+              said={upcomingCountWords(section.count)}
+            />
           ) : null}
         </ScreenHeading>
         {section ? <SectionRule name={NAME} sql={section.sql} layout={layout} /> : null}

@@ -4,6 +4,7 @@ import axe from "axe-core";
 
 import { messages } from "@/api/errors";
 import type { Home, Task } from "@/api/types.gen";
+import { upcomingCountWords } from "@/features/rail/rail-model";
 import { UpcomingScreen } from "@/features/views/upcoming-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
@@ -107,6 +108,24 @@ describe("Upcoming", () => {
     const all = screen.getByRole("link", { name: "Show all 53" });
     expect(all).toHaveAttribute("href", "/search?where=" + encodeURIComponent(CLAUSE));
     expect(wed.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("writes its count as the rail does, past a thousand too", async () => {
+    answers(
+      "get",
+      "/api/internal/home",
+      ok(
+        home([
+          homeSection({ key: "coming_up", tasks: [due("2026-12-05", "Haircut")], count: 1200 }),
+        ]),
+      ),
+    );
+    show();
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Upcoming" });
+    const count = h1.nextElementSibling as HTMLElement;
+    expect(within(count).getByText("1,200")).toHaveAttribute("aria-hidden", "true");
+    expect(within(count).getByText(upcomingCountWords(1200))).toBeInTheDocument();
+    expect(upcomingCountWords(1200)).toBe("1,200 tasks");
   });
 
   it("has no Show all when every task is shown", async () => {

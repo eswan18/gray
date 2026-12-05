@@ -15,6 +15,7 @@ import { useFilters, useHome, useProjects } from "@/api/hooks";
 import { useSheetDrag } from "@/features/phone/use-sheet-drag";
 import { useVisibleArea } from "@/features/phone/viewport";
 import {
+  countFigure,
   currentScreen,
   linesOf,
   narrowed,
@@ -342,7 +343,7 @@ function Line({
               line.warn ? "font-semibold text-warn" : "text-muted",
             )}
           >
-            {line.count.toLocaleString("en-GB")}
+            {countFigure(line.count)}
           </span>
         ) : null}
         {line.description === null ? null : (

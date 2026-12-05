@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { useState } from "react";
+import { projectCountWords } from "@/features/rail/rail-model";
 
 import { messages } from "@/api/errors";
 import { keys } from "@/api/keys";
@@ -120,6 +121,22 @@ describe("a project's screen", () => {
     expect(within(count).getByText("5 open")).toHaveAttribute("aria-hidden", "true");
     expect(within(count).getByText("5 open tasks")).toBeInTheDocument();
     expect(homes).toHaveLength(1);
+  });
+
+  it("writes its open count as the rail does, past a thousand too", async () => {
+    const big = projectHome(
+      [
+        homeSection({ key: "ready", tasks: [plan], count: 1000 }),
+        homeSection({ key: "later", tasks: [someday], count: 200 }),
+      ],
+      { project: work },
+    );
+    show({ home: ok(big) });
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Work" });
+    await screen.findByRole("region", { name: "Later" });
+    const count = h1.nextElementSibling as HTMLElement;
+    expect(within(count).getByText("1,200 open")).toHaveAttribute("aria-hidden", "true");
+    expect(within(count).getByText(projectCountWords(1200))).toBeInTheDocument();
   });
 
   it("shows the Overview's sections scoped to it, and Later, in the server's order", async () => {

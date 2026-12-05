@@ -6,6 +6,7 @@ import { useState } from "react";
 import { messages } from "@/api/errors";
 import { keys } from "@/api/keys";
 import type { Home } from "@/api/types.gen";
+import { todayCountWords } from "@/features/rail/rail-model";
 import { TodayScreen } from "@/features/views/today-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
@@ -86,6 +87,25 @@ describe("Today", () => {
     // The eye sees 5; a screen reader hears the whole.
     expect(within(count as HTMLElement).getByText("5 tasks, 2 overdue")).toBeInTheDocument();
     expect(within(count as HTMLElement).getByText("5")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("writes its count as the rail does, past a thousand too", async () => {
+    answers(
+      "get",
+      "/api/internal/home",
+      ok(
+        home([
+          homeSection({ key: "overdue", tasks: [late("Renew passport")], count: 1001 }),
+          homeSection({ key: "today", tasks: [due("Water plants")], count: 199 }),
+        ]),
+      ),
+    );
+    show();
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Today" });
+    const count = h1.nextElementSibling as HTMLElement;
+    expect(within(count).getByText("1,200")).toHaveAttribute("aria-hidden", "true");
+    expect(within(count).getByText(todayCountWords(1200, 1001))).toBeInTheDocument();
+    expect(todayCountWords(1200, 1001)).toBe("1,200 tasks, 1,001 overdue");
   });
 
   it("counts without overdue words when nothing is overdue, and hides Overdue", async () => {

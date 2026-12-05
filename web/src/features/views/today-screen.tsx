@@ -7,7 +7,7 @@ import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { sectionRowIds, Sections, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { todayCountWords } from "@/features/rail/rail-model";
+import { countFigure, todayCountWords } from "@/features/rail/rail-model";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
@@ -87,7 +87,7 @@ export function TodayScreen() {
       {/* Its count, once known, beside it; the heading stays the same element meanwhile. */}
       <ScreenHeading title="Today">
         {home.data ? (
-          <HeadingCount shown={String(total)} said={todayCountWords(total, overdue)} />
+          <HeadingCount shown={countFigure(total)} said={todayCountWords(total, overdue)} />
         ) : null}
       </ScreenHeading>
       <QuickAddSlot layout={layout} selectedId={selectedId} screen={TODAY_SCREEN} />

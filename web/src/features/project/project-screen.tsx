@@ -9,6 +9,7 @@ import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/features/home/sections";
 import { ProjectLabels } from "@/features/project/project-labels";
+import { countFigure, projectCountWords } from "@/features/rail/rail-model";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { ScreenNotFound } from "@/features/views/screen-not-found";
@@ -16,9 +17,9 @@ import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 
-/** "8 open", as the heading shows its count; "8 open tasks", as it is said. */
+/** "8 open", as the heading shows its count; "8 open tasks", as it is said, and as the rail says it. */
 function openWords(n: number): { shown: string; said: string } {
-  return { shown: `${n} open`, said: n === 1 ? "1 open task" : `${n} open tasks` };
+  return { shown: `${countFigure(n)} open`, said: projectCountWords(n) };
 }
 
 /**
