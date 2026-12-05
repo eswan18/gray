@@ -250,9 +250,16 @@ session path, which already refuses a token whose `aud` holds
 A token for `/mcp` is checked as a CLI token is (server design 6.3):
 ES256 by one of identity's keys, `typ` `at+jwt`, `iss` equal to
 `IDP_PUBLIC_URL`, `exp`, `iat`, `sub` and `client_id` present, and `aud`
-containing `MCP_RESOURCE_URL` exactly. `client_id` is not restricted: it
-is whichever client identity issued the token to, which the person
-approved on identity's consent screen.
+exactly `MCP_RESOURCE_URL` and nothing else: a string, or an array of
+that one value, as identity mints it. A token whose `aud` names another
+resource beside it is refused, so a token for `/mcp` is good at `/mcp`
+alone. `/api`'s bearer path keeps its rule, `aud` holding
+`API_RESOURCE_URL` and not `MCP_RESOURCE_URL`: it is the path every CLI
+already signs in through, and identity mints one audience there too, so
+the stricter rule would change nothing today and risk refusing a live
+client. `client_id` is not restricted: it is whichever client identity
+issued the token to, which the person approved on identity's consent
+screen.
 
 ### 6.2 Metadata
 

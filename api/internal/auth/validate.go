@@ -88,9 +88,9 @@ func (a *Auth) validateBearer(ctx context.Context, raw string) (tokenClaims, err
 }
 
 // validateMCP checks a token from an Authorization header on /mcp (MCP
-// design 6.1): as validateBearer, except that aud must contain the MCP
-// server's resource exactly (Config.MCPResource) and none of the other
-// paths' audiences, IDP_AUDIENCE and API_RESOURCE_URL. So a token for one
+// design 6.1): as validateBearer, except that aud must be exactly the MCP
+// server's resource (Config.MCPResource), as a string or an array of that
+// one value, and so none of the other paths' audiences. So a token for one
 // of Gray's front doors is good at that one only. client_id may be any
 // client: the one identity issued the token to, which the person approved.
 func (a *Auth) validateMCP(ctx context.Context, raw string) (tokenClaims, error) {
@@ -210,13 +210,13 @@ func (a *Auth) checkClaims(c jwt.MapClaims, path pathKind) (tokenClaims, error) 
 			return out, invalid("aud is the MCP server's; an MCP token is not the API's")
 		}
 	case mcpPath:
+		// Exactly the MCP server's resource, alone: identity mints aud as a
+		// one-element array, and a token that names anything beside it, an
+		// unrelated resource or another of Gray's paths, is not one /mcp
+		// takes.
 		resource, on := a.cfg.MCPResource()
-		if !on || !slices.Contains(auds, resource) {
-			return out, invalid("aud is not this MCP server")
-		}
-		if (a.cfg.APIResourceURL != "" && slices.Contains(auds, a.cfg.APIResourceURL)) ||
-			(a.cfg.IDPAudience != "" && slices.Contains(auds, a.cfg.IDPAudience)) {
-			return out, invalid("aud is another path's as well; an MCP token is for /mcp alone")
+		if !on || len(auds) != 1 || auds[0] != resource {
+			return out, invalid("aud is not this MCP server alone")
 		}
 	}
 

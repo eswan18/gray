@@ -127,6 +127,11 @@ func TestMCPGateRefusals(t *testing.T) {
 			Aud: []string{testMCPResource, idptest.DefaultResource}}), false, invalid},
 		{"the MCP and the session audiences", "Bearer " + tok(idptest.TokenOptions{
 			Aud: []string{testMCPResource, idptest.DefaultAudience}}), false, invalid},
+		{"the MCP resource and an unrelated one", "Bearer " + tok(idptest.TokenOptions{
+			Aud: []string{testMCPResource, "https://other.test/mcp"}}), false, invalid},
+		{"the MCP resource twice", "Bearer " + tok(idptest.TokenOptions{
+			Aud: []string{testMCPResource, testMCPResource}}), false, invalid},
+		{"an empty aud", "Bearer " + tok(idptest.TokenOptions{Aud: []string{}}), false, invalid},
 		{"neither scope", "Bearer " + e.idp.MCPToken(testMCPResource, sub, "openid profile"), false,
 			want{http.StatusForbidden, httpx.CodeUnauthorized, "This token does not grant gray:read gray:write",
 				challengeMCPNoScope}},
@@ -154,6 +159,22 @@ func TestMCPGateRefusals(t *testing.T) {
 	}
 	acquired, _, _ := e.pool.Stats()
 	assert.Zero(t, acquired)
+}
+
+// The audience is the MCP resource and nothing else (MCP design 6.1):
+// identity mints aud as a one-element array, and a token for /mcp is for
+// /mcp alone. As a string, or an array of that one value, it passes.
+func TestMCPGateTakesTheResourceAsTheOnlyAudience(t *testing.T) {
+	e := newEnvNoDB(t)
+	sub := idptest.NewSub()
+	for name, o := range map[string]idptest.TokenOptions{
+		"an array of one": {Aud: []string{testMCPResource}},
+		"a string":        {AudString: testMCPResource},
+	} {
+		o.Sub, o.Scope, o.ClientID = sub, "gray:read", idptest.MCPClientID
+		res := e.serveMCP(mcpRequest("Bearer " + e.idp.Token(o)))
+		assert.NotNil(t, res.claims, "%s: %d %s", name, res.rec.Code, res.rec.Body)
+	}
 }
 
 // Off, MCP answers 503 to everything, whatever the request carries, without
