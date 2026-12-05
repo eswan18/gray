@@ -8,12 +8,27 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request cancels the run it supersedes, on every job, so
+# that its checks wait for no runner busy with a commit nobody will merge. A
+# push to main is never cancelled, nor queued behind another: each run has a
+# group of its own.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  go:
-    # Keep this name stable: branch rules match required checks by name.
-    name: Go
+  go-checks:
+    # Not a required check: the Go job below is, and it passes only when
+    # this job and every shard of the Go tests passed. Everything the Go
+    # module checks once, rather than per shard: formatting, vet, the
+    # generated types, and the fuzzers.
+    name: Go checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Under two minutes when the cache is restored by its key: the checks
+    # take seconds and the fuzzers 30 each. A run that misses the key also
+    # builds every test binary for the cache, plain and under the race
+    # detector; 20 minutes covers that from nothing and still stops a hang.
+    timeout-minutes: 20
     defaults:
       run:
         # An explicit bash runs each step with -e and -o pipefail.
@@ -24,31 +39,15 @@ jobs:
       # a missing C compiler fails the build instead of quietly turning cgo
       # off.
       CGO_ENABLED: "1"
-      # The manifest tests (internal/deploytest) render k8s/ with kustomize.
-      # 5.8.2 is the release built on sigs.k8s.io/kustomize/api v0.21.2, the
-      # library bifrost renders previews with (its kustomize/go.mod at the tag
-      # kustomize/v5.8.2).
-      KUSTOMIZE_VERSION: 5.8.2
-      # SHA-256 of kustomize_v5.8.2_linux_amd64.tar.gz, as listed in the
-      # release's checksums.txt.
-      KUSTOMIZE_SHA256: 06af0a202c2b831207d0173f9c9cdb1b30abceca0747cb3fbb72792d26055c95
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: api/go.mod
-          # The cache holds the module cache and the build cache, which
-          # holds the parser's compiled C. Its key includes the hash of
-          # go.sum, which pins the parser's version, and the runner's image
-          # and Go version; Go itself rebuilds an entry when the C compiler
-          # changes. A key is saved once, by the first run that misses it,
-          # and that run builds everything the later steps build: the
-          # tests, their race-detector builds and the fuzzer's.
-          cache: true
-          cache-dependency-path: api/go.sum
+      - name: Go
+        # Go and the cache this job saves, below, restored.
+        id: go
+        uses: ./.github/actions/go-setup
 
       - name: Download modules
         # The CLI's dependency guard (cmd/gray's TestCLIDependencyGraph)
@@ -78,12 +77,149 @@ jobs:
         working-directory: .
         run: make types-check
 
+      - name: Fuzz the filter parser
+        # 30 seconds of FuzzParse, seeded with every accepted and refused
+        # filter in its tests, on top of those seeds as ordinary tests in
+        # the Go tests.
+        run: go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
+
+      - name: Fuzz the repeat rules
+        # 30 seconds of FuzzRepeatRule, seeded with every accepted and
+        # refused rule in its tests: no input panics, and for each rule the
+        # server accepts, every function that complete, skip and the roll
+        # use answers in bounded time, after its lower bound, inside the
+        # range of dates, and as the naive reference reading of the rule
+        # does within 400 days (internal/rules/reference_test.go). On two
+        # workers of a laptop it ran about a million inputs in 30 seconds.
+        run: go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
+
+      - name: Show a failing fuzz input
+        # A fuzzer writes an input that fails to its package's
+        # testdata/fuzz/; print it, so it can be added to the seeds by hand.
+        if: failure()
+        run: |
+          git status --porcelain --untracked-files=all -- internal/filter/testdata/fuzz internal/rules/testdata/fuzz | while read -r _ path; do
+            echo "== $path"
+            cat "../$path"
+          done
+
+      - name: Build every test, for the cache
+        # This job alone saves the Go jobs' cache, once for each key, and
+        # only from a run whose every step passed: the shards restore it and
+        # save nothing, since each builds only its own packages. So that it
+        # holds what they build, every package's tests are built here, plain
+        # and under the race detector, as go test builds them, vet included;
+        # -exec true then runs each binary as true, which runs nothing. The
+        # fuzzers' builds and vet's are already in it.
+        if: steps.go.outputs.cache-hit != 'true'
+        run: |
+          go test -count=1 -exec true ./...
+          go test -race -count=1 -exec true ./...
+
+      - name: Save the cache
+        if: steps.go.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.gomodcache }}
+            ${{ steps.go.outputs.gocache }}
+          key: ${{ steps.go.outputs.key }}
+
+  go-test:
+    # Not a required check: the Go job below is. The module's tests, as
+    # go test -count=1 ./... and go test -race -count=1 ./... run them,
+    # split by package into shards that run at once, one job each, so that
+    # the run takes about as long as its slowest package rather than the
+    # sum. Each package runs in exactly one shard of each run.
+    name: Go tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    # A shard's setup takes under a minute and its tests at most about four
+    # (internal/store's, in the plain run). The limit sits above the plain
+    # run's 15-minute -timeout and the setup, so that a package that hangs
+    # fails with every goroutine's stack before the job is stopped.
+    timeout-minutes: 20
+    strategy:
+      # Every shard runs to its end, so that one failure shows every other.
+      fail-fast: false
+      matrix:
+        # A shard names its packages, or, as the rest of its run, the
+        # packages it leaves to the run's other shards: it runs every
+        # package go list ./... finds but those, so that a package added
+        # later runs without anyone changing this file. Each run has one
+        # rest. internal/deploytest's TestCIRunsEveryPackageOnce fails
+        # unless each package of go list ./... runs in exactly one shard of
+        # each run, and every package named exists.
+        #
+        # The shards follow the packages' times on this runner: the plain
+        # run's slowest are internal/store (214 s, whose plan tests run in
+        # the plain run only), internal/dbtest (139) and internal/ops
+        # (118); under the race detector, internal/filter (191),
+        # internal/store (149), internal/dbtest (144), internal/ops (120)
+        # and internal/rules (105). Every other package takes under 100 s
+        # in either run.
+        include:
+          - name: store
+            race: false
+            packages: ./internal/store
+          - name: dbtest, ops
+            race: false
+            packages: ./internal/dbtest ./internal/ops
+          - name: the rest
+            race: false
+            except: ./internal/store ./internal/dbtest ./internal/ops
+          - name: race, filter
+            race: true
+            packages: ./internal/filter
+          - name: race, store
+            race: true
+            packages: ./internal/store
+          - name: race, dbtest
+            race: true
+            packages: ./internal/dbtest
+          - name: race, ops, rules
+            race: true
+            packages: ./internal/ops ./internal/rules
+          - name: race, the rest
+            race: true
+            except: ./internal/filter ./internal/store ./internal/dbtest ./internal/ops ./internal/rules
+    defaults:
+      run:
+        shell: bash
+        working-directory: api
+    env:
+      CGO_ENABLED: "1"
+      # The manifest tests (internal/deploytest) render k8s/ with kustomize.
+      # 5.8.2 is the release built on sigs.k8s.io/kustomize/api v0.21.2, the
+      # library bifrost renders previews with (its kustomize/go.mod at the tag
+      # kustomize/v5.8.2).
+      KUSTOMIZE_VERSION: 5.8.2
+      # SHA-256 of kustomize_v5.8.2_linux_amd64.tar.gz, as listed in the
+      # release's checksums.txt.
+      KUSTOMIZE_SHA256: 06af0a202c2b831207d0173f9c9cdb1b30abceca0747cb3fbb72792d26055c95
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Go
+        # Go and the Go checks job's cache, restored; never saved here.
+        uses: ./.github/actions/go-setup
+
+      - name: Download modules
+        # Every target's modules, before the CLI's dependency guard lists
+        # them with GOPROXY=off.
+        run: go mod download
+
+      - name: C toolchain
+        run: gcc --version
+
       - name: Install kustomize
         # For the manifest tests, as the Secrets job installs gitleaks: the
         # pinned release, checked against its SHA-256 before it is unpacked,
-        # put on PATH for the steps after this one. A failed download is
-        # tried three more times, so a moment's trouble at GitHub does not
-        # fail the required check.
+        # put on PATH for the steps after this one. Every shard installs
+        # it, so internal/deploytest cannot skip in whichever shard runs it.
+        # A failed download is tried three more times, so a moment's
+        # trouble at GitHub does not fail the required check.
         run: |
           archive="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
           curl --fail --silent --show-error --location --proto '=https' --retry 3 --retry-all-errors \
@@ -116,6 +252,30 @@ jobs:
           done
           exit 1
 
+      - name: The shard's packages
+        # Listed as go test would list them, with the race detector's build
+        # tag in its run, and written one a line for the step below. A
+        # package named that does not exist fails here.
+        env:
+          RACE: ${{ matrix.race }}
+          PACKAGES: ${{ matrix.packages }}
+          EXCEPT: ${{ matrix.except }}
+        run: |
+          flags=()
+          if [ "$RACE" = true ]; then flags=(-race); fi
+          if [ -n "$PACKAGES" ] && [ -z "$EXCEPT" ]; then
+            read -ra named <<< "$PACKAGES"
+            go list "${flags[@]}" "${named[@]}" > "$RUNNER_TEMP/packages"
+          elif [ -z "$PACKAGES" ] && [ -n "$EXCEPT" ]; then
+            read -ra named <<< "$EXCEPT"
+            others="$(go list "${flags[@]}" "${named[@]}")"
+            go list "${flags[@]}" ./... | grep --invert-match --line-regexp --fixed-strings --regexp "$others" > "$RUNNER_TEMP/packages"
+          else
+            echo "The shard must name either its packages or, as the rest, the packages it leaves out."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/packages"
+
       - name: go test
         # -count=1 bypasses the test cache, which cannot see the database,
         # and runs each test once: internal/dbtest/nologin fails on a second
@@ -128,19 +288,21 @@ jobs:
         # slowest package is internal/store, whose plan tests run here only
         # (//go:build !race): 140 s alone with GOMAXPROCS=1 and its Postgres
         # held to half a CPU (membership design, 7.1, on a 10-core laptop;
-        # 41 s unlimited). 15 minutes is about six times that, and with the race
-        # run's 10 and the other steps fits the job's 30.
+        # 41 s unlimited). 15 minutes is about six times that.
+        if: ${{ !matrix.race }}
         env:
           GRAY_REQUIRE_DOCKER: "1"
           GRAY_REQUIRE_KUSTOMIZE: "1"
-        run: go test -count=1 -timeout 15m ./...
+        run: |
+          mapfile -t packages < "$RUNNER_TEMP/packages"
+          go test -count=1 -timeout 15m "${packages[@]}"
 
       - name: go test -race
         # The same tests under the race detector. Each is a new binary per
         # package, which starts its own database container, so
         # internal/dbtest/nologin again runs once in its binary and finds no
-        # roles. The plain run above stays: it tests the build the server
-        # ships, which the parser's stack checks depend on.
+        # roles. The plain run stays: it tests the build the server ships,
+        # which the parser's stack checks depend on.
         #
         # internal/store's plan and rows-read tests are left out here
         # (//go:build !race): they test Postgres's plans, not Go's
@@ -150,35 +312,34 @@ jobs:
         # of 10 minutes. Without them it takes 92 s so held, the slowest
         # package still (internal/dbtest 49 s, internal/filter 46 s at
         # GOMAXPROCS=1). 10 minutes is about six times that.
+        if: ${{ matrix.race }}
         env:
           GRAY_REQUIRE_DOCKER: "1"
           GRAY_REQUIRE_KUSTOMIZE: "1"
-        run: go test -race -count=1 -timeout 10m ./...
-
-      - name: Fuzz the filter parser
-        # 30 seconds of FuzzParse, seeded with every accepted and refused
-        # filter in its tests, on top of those seeds as ordinary tests above.
-        run: go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
-
-      - name: Fuzz the repeat rules
-        # 30 seconds of FuzzRepeatRule, seeded with every accepted and
-        # refused rule in its tests: no input panics, and for each rule the
-        # server accepts, every function that complete, skip and the roll
-        # use answers in bounded time, after its lower bound, inside the
-        # range of dates, and as the naive reference reading of the rule
-        # does within 400 days (internal/rules/reference_test.go). On two
-        # workers of a laptop it ran about a million inputs in 30 seconds.
-        run: go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
-
-      - name: Show a failing fuzz input
-        # A fuzzer writes an input that fails to its package's
-        # testdata/fuzz/; print it, so it can be added to the seeds by hand.
-        if: failure()
         run: |
-          git status --porcelain --untracked-files=all -- internal/filter/testdata/fuzz internal/rules/testdata/fuzz | while read -r _ path; do
-            echo "== $path"
-            cat "../$path"
-          done
+          mapfile -t packages < "$RUNNER_TEMP/packages"
+          go test -race -count=1 -timeout 10m "${packages[@]}"
+
+  go:
+    # Keep this name stable: branch rules match required checks by name.
+    # It is a required check of the main ruleset, and stands for every Go
+    # job above: it passes only when the Go checks and every shard of the
+    # Go tests passed. It runs whatever they did (always()), because a
+    # job skipped for a failed dependency reports no failure, and a
+    # dependency that failed, was cancelled or was skipped fails it here.
+    name: Go
+    needs: [go-checks, go-test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every Go job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        shell: bash
+        run: |
+          echo "$NEEDS" | jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq --exit-status 'length > 0 and all(.[]; .result == "success")' > /dev/null
 
   go-musl:
     # Keep this name stable: branch rules match required checks by name.
@@ -280,9 +441,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
-          # A cache of its own: the Makefile in the key keeps this job,
-          # which never builds the parser's C, from saving the key the Go
-          # job's cache is restored from.
+          # A cache of its own: this job never builds the parser's C. The
+          # Makefile in the key keeps it apart from the Web job's, and
+          # setup-go's prefix from the Go jobs' (.github/actions/go-setup).
           cache: true
           cache-dependency-path: |
             api/go.sum
@@ -321,7 +482,7 @@ jobs:
     # exactly what CI does; then the end-to-end suite against that build,
     # as make web-e2e runs it. api/internal/deploytest's
     # TestCIChecksTheWebApp holds the job to both. The web app's repeat
-    # cases are checked by the Go job (TestWebRepeatCases, which make
+    # cases are checked by the Go tests (TestWebRepeatCases, which make
     # repeat-cases-check runs), so not again here.
     name: Web
     runs-on: ubuntu-latest
@@ -382,8 +543,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
-          # A cache of its own: with the lockfile in its key, this job
-          # never saves the key the Go job's cache is restored from.
+          # A cache of its own: the lockfile in the key keeps it apart from
+          # the CLI job's, and setup-go's prefix from the Go jobs'.
           cache: true
           cache-dependency-path: |
             api/go.sum
@@ -416,7 +577,7 @@ jobs:
 
       - name: The suite's Postgres image
         # The suite's database, the tag internal/testdb names, pulled before
-        # the suite starts its container, as the Go job pulls it (see there):
+        # the suite starts its container, as the Go tests pull it (see there):
         # a registry that cannot be reached fails this step, not the flows.
         run: |
           for _ in 1 2 3; do

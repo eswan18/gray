@@ -76,7 +76,7 @@ either is stale, naming the first line that differs).
   `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (the `Web`
   job keeps them).
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
-  the version the `Go` job pins (5.8.2). Without it they skip; with
+  the version the `Go tests` jobs pin (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
   anything under `k8s/` or either Cloud Build file, run them with it set.
   After changing the `Dockerfile` or the server's start-up, run
@@ -103,8 +103,8 @@ root, so their rules are here; the rest of the deployment's are in
   (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s). The Go tests'
   containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
   the tag the smoke test pins, and Testcontainers its reaper by the tag its
-  release names. The `Go` and `Web` jobs pull that Postgres tag once before
-  their tests (`TestCIPullsTheImageFirst`).
+  release names. Every shard of the `Go tests` and the `Web` job pull that
+  Postgres tag once before their tests (`TestCIPullsTheImageFirst`).
 - The image holds the web app's build output alone, `/app/web`
   (`ENV WEB_DIST`), never Node or a package; its Node stage runs
   `npm ci --ignore-scripts`. `.dockerignore` sends all of `web/` but its
@@ -116,13 +116,35 @@ root, so their rules are here; the rest of the deployment's are in
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports six checks, `Go`, `Go (musl)`, `Image`, `Secrets`,
-  `CLI` and `Web`. The `main` ruleset requires `Go`, `Go (musl)` and
-  `Secrets` by name; add `Image`, `CLI` and `Web` once each has reported
-  on a pull request. Keep all six names stable: a renamed check would no
-  longer satisfy the rule, and the rule would wait for a check that never
-  reports. `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the
-  names.
+  workflow reports six checks by stable names, `Go`, `Go (musl)`,
+  `Image`, `Secrets`, `CLI` and `Web`, besides `Go checks` and one `Go
+  tests (…)` for each shard of the Go tests, which no rule requires: `Go`
+  runs after them and passes only when every one of them passed. The
+  `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name; add
+  `Image`, `CLI` and `Web` once each has reported on a pull request, and
+  never a shard, whose name follows the shards. Keep all six names
+  stable: a renamed check would no longer satisfy the rule, and the rule
+  would wait for a check that never reports. `TestCIBuildsTheCLI`
+  (`api/cmd/gray/ci_test.go`) pins the names.
+- CI runs the Go module's tests in shards, a job each (the `go-test`
+  matrix of `.github/workflows/pr-checks.yml`), the plain run's and the
+  race detector's apart, so that the run takes about as long as its
+  slowest package. A shard names its packages, or is its run's rest,
+  which runs every package `go list ./...` finds but those the run's
+  other shards name: a new package runs there, with no change to the
+  workflow. When one package slows its shard, give it a shard of its own,
+  or one beside packages it fits with, from the times the runs report.
+  `TestCIRunsEveryPackageOnce` (`api/internal/deploytest/go_ci_test.go`)
+  fails unless each package runs in exactly one shard of each run, and
+  `TestCIGoJobs` holds the shards' commands, their timeouts and the `Go`
+  gate. What runs once (`gofmt`, `go vet`, `make types-check`, the
+  fuzzers) runs in `Go checks`, which alone saves the Go jobs' cache, and
+  only when its key missed: it then builds every package's tests, plain
+  and under the race detector, so that the cache holds what every shard
+  builds. The shards only restore it (`.github/actions/go-setup`).
+- A push to a pull request cancels the run of the one before it; a run on
+  `main` is never cancelled or queued
+  (`TestCICancelsOnlySupersededPullRequestRuns`).
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 - No secret, password or connection string is ever committed. Tests generate
