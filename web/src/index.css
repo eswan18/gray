@@ -83,6 +83,9 @@
   --color-scrim: var(--gray-scrim);
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  /* SQL as typed: no ligature draws <= as ≤, or != as ≠, which no one can
+     type back. */
+  --font-mono--font-feature-settings: "calt" 0, "liga" 0;
   --text-meta: 12.5px;
   --text-small: 12px;
   --text-badge: 11px;
