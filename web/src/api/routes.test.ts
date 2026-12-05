@@ -85,6 +85,22 @@ const rows: Row[] = [
     kind: "read",
   },
   {
+    name: "createProject",
+    call: () => api.createProject("Garden"),
+    method: "POST",
+    path: "/api/v1/projects",
+    body: { name: "Garden" },
+    kind: "once",
+  },
+  {
+    name: "createLabel",
+    call: () => api.createLabel("p1", "errand"),
+    method: "POST",
+    path: "/api/v1/projects/p1/labels",
+    body: { name: "errand" },
+    kind: "once",
+  },
+  {
     name: "labels",
     call: () => api.labels("p1"),
     method: "GET",
@@ -267,6 +283,7 @@ it("refuses, unsent, an id that would name another route", async () => {
     await expect(api.task(bad)).rejects.toThrow(/not an id/);
     await expect(api.deleteTask(bad)).rejects.toThrow(/not an id/);
     await expect(api.completeTask(task({ id: bad }))).rejects.toThrow(/not an id/);
+    await expect(api.createLabel(bad, "errand")).rejects.toThrow(/not an id/);
   }
 });
 

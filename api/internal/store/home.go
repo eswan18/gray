@@ -68,19 +68,22 @@ type HomeDay struct {
 // labels, and gives each open task api.tasks shows the number of the
 // section whose rule it meets, or NULL. ranked numbers each section's tasks
 // in its order, by shown due date (undated last), time (untimed last),
-// priority, title and id, and counts them; page keeps the first $1 of each,
-// and days counts Coming up's by date. The tasks of the page alone are then
-// read whole, by id, with their short ids, as listTasksSQL reads its page,
-// so that labels are built for at most four times $1 tasks and the short
-// ids are the list's. Every WITH item is MATERIALIZED, so that no estimate
-// can move a later step inside an earlier one's scan. The WHERE's
-// completed_at IS NULL drops nothing a rule would keep, since every rule
-// requires it. The CASE uses the view's today, never CURRENT_DATE: the
-// request's own transaction runs in the session's time zone, not the
-// caller's.
+// priority, creation and id, and counts them. Its last terms, creation and
+// then the id, which makes the order total, are a task list's default
+// order's (taskListOrder; gray ls), so that a task renamed keeps its place
+// and tasks otherwise alike come in the order they were added. page keeps
+// the first $1 of each, and days counts Coming up's by date. The tasks of
+// the page alone are then read whole, by id, with their short ids, as
+// listTasksSQL reads its page, so that labels are built for at most four
+// times $1 tasks and the short ids are the list's. Every WITH item is
+// MATERIALIZED, so that no estimate can move a later step inside an
+// earlier one's scan. The WHERE's completed_at IS NULL drops nothing a
+// rule would keep, since every rule requires it. The CASE uses the view's
+// today, never CURRENT_DATE: the request's own transaction runs in the
+// session's time zone, not the caller's.
 const homeSQL = `WITH ` + myProjects + `,
 placed AS MATERIALIZED (
-    SELECT t.id, t.display_due_date, t.due_time, t.priority, t.title,
+    SELECT t.id, t.display_due_date, t.due_time, t.priority, t.created_at,
            CASE
                WHEN t.is_overdue AND t.completed_at IS NULL THEN 1
                WHEN t.display_due_date = t.today AND NOT t.is_overdue AND t.completed_at IS NULL THEN 2
@@ -95,7 +98,7 @@ ranked AS MATERIALIZED (
     SELECT p.id, p.section, p.display_due_date,
            row_number() OVER (PARTITION BY p.section
                ORDER BY p.display_due_date ASC NULLS LAST, p.due_time ASC NULLS LAST,
-                        p.priority, p.title, p.id) AS place,
+                        p.priority, p.created_at, p.id) AS place,
            count(*) OVER (PARTITION BY p.section) AS section_count
     FROM placed p
     WHERE p.section IS NOT NULL

@@ -2,7 +2,6 @@ import { screen, within } from "@testing-library/react";
 import { http, HttpResponse, type HttpHandler } from "msw";
 
 import type { Task } from "@/api/types.gen";
-import { resetToasts } from "@/features/task/notices";
 import { GONE_MESSAGE } from "@/features/task/open-task";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
@@ -27,7 +26,6 @@ import {
 // with the task's edits, and the lists are read again after.
 
 fakeClockForScreens();
-afterEach(() => resetToasts());
 
 const ME = makeUser({ today: "2026-12-03" });
 const AT = "2026-12-02T10:00:00.123456Z";

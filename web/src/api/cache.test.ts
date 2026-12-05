@@ -1,8 +1,16 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
-import { cachedTask, markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
+import {
+  addLabel,
+  addProject,
+  cachedTask,
+  markCompleting,
+  putTaskInLists,
+  replaceTask,
+} from "@/api/cache";
 import { keys } from "@/api/keys";
-import type { Home, Task } from "@/api/types.gen";
+import { rollsForward } from "@/api/query-client";
+import type { Home, Label, Task } from "@/api/types.gen";
 import { home, homeSection, project, task } from "@/test/fixtures";
 
 const TODAY = "2026-12-03";
@@ -171,5 +179,95 @@ describe("cachedTask", () => {
     qc.setQueryData(keys.task(book.id), { ...book, title: "Own" });
     expect(cachedTask(qc, book.id)?.title).toBe("Own");
     expect(cachedTask(qc, "0f000000-0000-4000-8000-00000000dead")).toBeUndefined();
+  });
+});
+
+describe("addProject and addLabel", () => {
+  const made = (id: string, name: string, projectId = "p1"): Label => ({
+    id,
+    project_id: projectId,
+    name,
+    created_at: "2026-12-04T09:00:00Z",
+    updated_at: "2026-12-04T09:00:00Z",
+  });
+
+  it("put a new project last in the cached list, as the server lists them (by when made), and know it has no labels", async () => {
+    const qc = new QueryClient();
+    const first = project({ name: "Personal" });
+    const garden = project({ name: "Garden" });
+    qc.setQueryData(keys.projects, [first]);
+    await addProject(qc, garden);
+    expect(qc.getQueryData(keys.projects)).toEqual([first, garden]);
+    expect(qc.getQueryData(keys.labels(garden.id))).toEqual([]);
+    // Once only, should the list have been read with it already.
+    await addProject(qc, garden);
+    expect(qc.getQueryData(keys.projects)).toEqual([first, garden]);
+  });
+
+  it("put a new label in the cached list where the server lists it: by name by code point, then id", async () => {
+    const qc = new QueryClient();
+    const errands = made("b", "errands");
+    const zebra = made("c", "Zebra");
+    qc.setQueryData(keys.labels("p1"), [zebra, errands]);
+    await addLabel(qc, made("a", "health"));
+    await addLabel(qc, made("0", "Apple"));
+    expect(qc.getQueryData<Label[]>(keys.labels("p1"))!.map((l) => l.name)).toEqual([
+      "Apple",
+      "Zebra",
+      "errands",
+      "health",
+    ]);
+    // Another project's list is not touched.
+    expect(qc.getQueryData(keys.labels("p2"))).toBeUndefined();
+  });
+
+  it("read the list instead when none is cached, rather than show one entry as the whole list", async () => {
+    const qc = new QueryClient();
+    const reads = { projects: 0, labels: 0 };
+    // Observed, as a screen would hold them, so that invalidating reads them.
+    const off = [
+      new QueryObserver(qc, {
+        queryKey: keys.projects,
+        queryFn: () => (reads.projects++, []),
+        enabled: false,
+      }).subscribe(() => {}),
+      new QueryObserver(qc, {
+        queryKey: keys.labels("p1"),
+        queryFn: () => (reads.labels++, []),
+        enabled: false,
+      }).subscribe(() => {}),
+    ];
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    await addProject(qc, project({ name: "Garden" }));
+    await addLabel(qc, made("a", "health"));
+    expect(qc.getQueryData(keys.projects)).toBeUndefined();
+    expect(qc.getQueryData(keys.labels("p1"))).toBeUndefined();
+    expect(spy.mock.calls.map(([f]) => f?.queryKey)).toEqual([keys.projects, keys.labels("p1")]);
+    off.forEach((f) => f());
+  });
+
+  it("stop a read of the list already on its way, which could land without the new one", async () => {
+    const qc = new QueryClient();
+    const errands = made("b", "errands");
+    qc.setQueryData(keys.labels("p1"), [errands]);
+    const late = qc.fetchQuery({
+      queryKey: keys.labels("p1"),
+      queryFn: () => new Promise<Label[]>((resolve) => setTimeout(() => resolve([errands]), 10)),
+      staleTime: 0,
+    });
+    late.catch(() => {});
+    const health = made("a", "health");
+    await addLabel(qc, health);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(qc.getQueryData(keys.labels("p1"))).toEqual([errands, health]);
+  });
+
+  it("touch no task list or task: neither runs the server's roll-forward, and the refetch gate holds neither", async () => {
+    const { qc, h } = filled();
+    await addProject(qc, project({ name: "Garden" }));
+    await addLabel(qc, made("a", "health"));
+    expect(homeOf(qc)).toBe(h);
+    expect(rollsForward(keys.projects)).toBe(false);
+    expect(rollsForward(keys.labels("p1"))).toBe(false);
   });
 });

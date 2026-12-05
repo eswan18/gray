@@ -35,7 +35,16 @@ import { HomeProbe, screenUser, settle } from "@/test/task-panel";
 
 /** The task's writes, by method and route: what hold and refuseNext name. */
 export type Write =
-  "PATCH" | "PUT labels" | "POST move" | "POST skip" | "POST reopen" | "DELETE" | "POST comments";
+  | "PATCH"
+  | "PUT labels"
+  | "POST move"
+  | "POST skip"
+  | "POST reopen"
+  | "DELETE"
+  | "POST comments"
+  // The creates the pickers send: POST /projects, POST /projects/:id/labels.
+  | "POST projects"
+  | "POST project labels";
 
 export type PanelServerOptions = {
   /** The caller's projects, the task's own among them. */
@@ -104,6 +113,10 @@ export const SERVER = {
   editedAfter: "This task was edited after it was completed; reopen is no longer possible",
   labelNotInProject: "a label must belong to the task's project",
   tooManyLabels: "a task may have at most 50 labels",
+  nameInUse: "already in use",
+  // api/internal/rules, DateShortcutNameMessage.
+  dateShortcutName:
+    "a label cannot be named like a date shortcut, such as 3d or 2w (digits and then d, w, m or y)",
 } as const;
 
 const notFound = gray(404, "NOT_FOUND", "Not found");
@@ -123,7 +136,8 @@ function byCodePoint(a: string, b: string): number {
  * A server holding one task and the signed-in user, and what the panel's
  * pieces read and write: GET /me, /projects, /projects/:id/labels, the task,
  * its events and its comments; PATCH, PUT labels, move, skip, reopen,
- * DELETE and POST comments, each answered as ops answers it. Every request
+ * DELETE and POST comments, and the pickers' POST /projects and POST
+ * /projects/:id/labels, each answered as ops answers it. Every request
  * is recorded in order (log); hold(write) keeps each such request waiting
  * until release(write); refuseNext(write, reply) answers the next one with
  * reply instead.
@@ -174,7 +188,45 @@ export function fakePanelServer(initial: Task, me: User, options: PanelServerOpt
     http.get("/api/v1/projects/:id/labels", async ({ request, params }) => {
       await record(request);
       if (!projects.some((p) => p.id === params.id)) return notFound();
-      return HttpResponse.json(labels.filter((l) => l.project_id === params.id));
+      return HttpResponse.json(
+        labels
+          .filter((l) => l.project_id === params.id)
+          .sort((a, b) => byCodePoint(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+      );
+    }),
+    // ops.CreateProject: the name trimmed; projects may share one.
+    http.post("/api/v1/projects", async ({ request }) => {
+      const seen = await record(request);
+      const refusal = await turn("POST projects");
+      if (refusal) return refusal();
+      serial += 1;
+      const p: Project = {
+        id: `9e000000-0000-4000-8000-${String(serial).padStart(12, "0")}`,
+        name: (JSON.parse(seen.body) as { name: string }).name.trim(),
+        is_personal: false,
+        created_at: "2026-12-03T09:30:00Z",
+        updated_at: "2026-12-03T09:30:00Z",
+      };
+      projects = [...projects, p];
+      return HttpResponse.json(p);
+    }),
+    // ops.CreateLabel: in a project of the caller's, its name free among
+    // the project's live labels (labels_project_id_name_live_key).
+    http.post("/api/v1/projects/:id/labels", async ({ request, params }) => {
+      const seen = await record(request);
+      const refusal = await turn("POST project labels");
+      if (refusal) return refusal();
+      const project = projects.find((p) => p.id === params.id);
+      if (project === undefined) return notFound();
+      const name = (JSON.parse(seen.body) as { name: string }).name.trim();
+      if (labels.some((l) => l.project_id === project.id && l.name === name)) {
+        return gray(400, "VALIDATION_ERROR", "Invalid request", {
+          fields: { name: [SERVER.nameInUse] },
+        })();
+      }
+      const made = label(name, project);
+      labels = [...labels, made];
+      return HttpResponse.json(made);
     }),
     http.get("/api/v1/tasks/:id", async ({ request, params }) => {
       await record(request);
@@ -305,8 +357,16 @@ export function fakePanelServer(initial: Task, me: User, options: PanelServerOpt
     }),
   );
 
-  /** "<METHOD> <route> <body>" for a request to the task: "PUT labels {…}", "PATCH {…}", "DELETE". */
+  /**
+   * "<METHOD> <route> <body>" for a request to the task: "PUT labels {…}",
+   * "PATCH {…}", "DELETE"; and for a create, "POST projects {…}" and "POST
+   * project labels {…}".
+   */
   const describe = (s: Seen): string => {
+    if (s.url.pathname === "/api/v1/projects") return `${s.method} projects ${s.body}`;
+    if (/^\/api\/v1\/projects\/[^/]+\/labels$/.test(s.url.pathname)) {
+      return `${s.method} project labels ${s.body}`;
+    }
     const route = /^\/api\/v1\/tasks\/[^/]+(?:\/(.+))?$/.exec(s.url.pathname)?.[1];
     return [s.method, route, s.body].filter((part) => part !== undefined && part !== "").join(" ");
   };
@@ -323,9 +383,17 @@ export function fakePanelServer(initial: Task, me: User, options: PanelServerOpt
     set projects(ps: Project[]) {
       projects = ps;
     },
+    /** Every project's live labels, as the server holds them now. */
+    get labels(): Label[] {
+      return labels;
+    },
     /** Replaces every project's labels: one created or deleted elsewhere. */
     set labels(ls: Label[]) {
       labels = ls;
+    },
+    /** The caller's projects, as the server holds them now. */
+    get projects(): Project[] {
+      return projects;
     },
     comments,
     events,

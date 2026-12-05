@@ -15,7 +15,8 @@ import (
 
 // TestKeyboardOnly: from the top of the home, Tab reaches the skip link,
 // the search, the account button, quick add, then each row's checkbox and
-// title in order, each showing a focus outline; n focuses quick add, where
+// title in order, each showing its focus (its own ring, or, for the search
+// and quick add, their frame's: FocusLook); n focuses quick add, where
 // j, x, n and / are typed, not obeyed; Escape leaves it; j j selects the
 // second row; Enter opens its panel and Escape closes it, focus going back
 // to the row; x completes it; ? opens the list of shortcuts, and Escape
@@ -37,7 +38,7 @@ func TestKeyboardOnly(t *testing.T) {
 	h.Eval(`document.querySelector('[role="checkbox"] > span').getBoundingClientRect().width`, &circle)
 	assert.InDelta(t, 18, circle, 0.5, "the circle as drawn")
 
-	// Tab, from the top, in order, each with a visible outline.
+	// Tab, from the top, in order, each showing its focus.
 	want := []El{Link("Skip to tasks"), Field("Search"), Button("Account"), Field("Add a task"),
 		Checkbox("Complete “Alpha”"), Link("Alpha"), Checkbox("Complete “Beta”"), Link("Beta")}
 	var reached []string
@@ -49,20 +50,10 @@ func TestKeyboardOnly(t *testing.T) {
 		h.Press("Tab")
 		focused := h.Focused()
 		reached = append(reached, focused)
-		// The ring is the focused element's, or, for a field drawn inside a
-		// frame, the frame's: the header's search's label, which :focus-within
-		// rings, or quick add's form, whose border and shadow turn the focus
-		// colour.
-		var outline string
-		h.Eval(`(() => {
-			const el = document.activeElement;
-			const own = getComputedStyle(el).outlineStyle;
-			const frame = el.matches("input, textarea, select") ? el.closest("label, form") : null;
-			if (own !== "none" || !frame) return own;
-			const style = getComputedStyle(frame);
-			return style.outlineStyle !== "none" || style.boxShadow === "none" ? style.outlineStyle : "frame";
-		})()`, &outline)
-		assert.NotEqual(t, "none", outline, "%s has focus but no outline", focused)
+		// The focus is the element's own ring, or, for a field drawn bare
+		// inside a frame (the header's search, quick add), the frame's.
+		look := h.FocusLook()
+		assert.Contains(t, []string{"ring", "frame"}, look, "%s has focus but shows %s", focused, look)
 		if h.HasFocus(want[next]) {
 			next++
 		}
@@ -107,6 +98,96 @@ func TestKeyboardOnly(t *testing.T) {
 	h.WaitGone(Dialog("Keyboard shortcuts"))
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
+}
+
+// TestAFramedFieldShowsItsFocusOnItsFrame: quick add's field and the
+// header's search, each drawn bare inside a frame (web/src/ui/field-frame.ts),
+// show the keyboard's focus on the frame, in either theme: the frame's
+// border and a 1 px shadow outside it in the focus colour, the field with no
+// outline of its own, and nothing moved. More, beside the field in quick
+// add's frame, keeps its own ring, the global one, and the frame then shows
+// no focus. A title too long makes the field invalid: its message is shown,
+// and the frame's focus still.
+func TestAFramedFieldShowsItsFocusOnItsFrame(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("framed")
+	h.CreateTask(u, wire.TaskCreate{Title: "Alpha"})
+	quickAdd := Field("Add a task")
+	more := RoleMatching("button", `^More\b`)
+	for _, scheme := range []string{"light", "dark"} {
+		h.SetScheme(scheme)
+		h.Go("/")
+		h.WaitVisible(Row("Alpha"))
+		h.WaitAttr("html", "data-theme", scheme)
+		h.WaitSettled()
+		var focus string
+		h.Eval(`(() => {
+			const probe = document.createElement("i");
+			probe.style.color = "var(--gray-focus)";
+			document.body.append(probe);
+			const colour = getComputedStyle(probe).color;
+			probe.remove();
+			return colour;
+		})()`, &focus)
+
+		for _, f := range []struct {
+			field El
+			key   string
+		}{{quickAdd, "n"}, {Field("Search"), "/"}} {
+			before := h.framedBoxes()
+			h.Press(f.key)
+			h.WaitFocus(f.field)
+			assert.Equal(t, "frame", h.FocusLook(), "%s (%s)", f.field, scheme)
+			assert.Equal(t, before, h.framedBoxes(), "%s's focus moved the field or its frame (%s)", f.field, scheme)
+			h.Eval(`document.activeElement.blur()`, nil)
+		}
+
+		// More, the next stop after the field, in the same frame: its own
+		// ring; the frame only its line darkened, which is no focus colour.
+		h.Press("n")
+		h.WaitFocus(quickAdd)
+		h.Press("Tab")
+		h.WaitFocus(more)
+		assert.Equal(t, "ring", h.FocusLook(), "More (%s)", scheme)
+		assert.Equal(t, "solid", h.Style(more, "outline-style"), "More's ring (%s)", scheme)
+		assert.Equal(t, "2px", h.Style(more, "outline-width"), "More's ring (%s)", scheme)
+		assert.Equal(t, "2px", h.Style(more, "outline-offset"), "More's ring (%s)", scheme)
+		assert.Equal(t, focus, h.Style(more, "outline-color"), "More's ring (%s)", scheme)
+		var frame struct{ Border, Shadow string }
+		h.Eval(`(() => {
+			const s = getComputedStyle(document.querySelector('[aria-label="Add a task"]').closest("form"));
+			return { Border: s.borderTopColor, Shadow: s.boxShadow };
+		})()`, &frame)
+		assert.NotEqual(t, focus, frame.Border, "the frame's border while More has focus (%s)", scheme)
+		assert.NotContains(t, frame.Shadow, focus, "the frame's shadow while More has focus (%s)", scheme)
+
+		// Invalid, and focused: the message, and the frame's focus still.
+		h.SetInputValue(quickAdd, strings.Repeat("a", 501))
+		h.WaitText("A title is at most 500 characters.")
+		assert.Equal(t, "true", h.Attr(quickAdd, "aria-invalid"))
+		h.WaitFocus(quickAdd)
+		assert.Equal(t, "frame", h.FocusLook(), "an invalid field's focus (%s)", scheme)
+		h.SetInputValue(quickAdd, "")
+		h.Eval(`document.activeElement.blur()`, nil)
+	}
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// framedBoxes are the boxes of every framed field on the page and of its
+// frame (as FocusLook finds it), as JSON.
+func (tab *Tab) framedBoxes() string {
+	tab.t.Helper()
+	var boxes string
+	tab.Eval(`JSON.stringify([...document.querySelectorAll("[data-framed-field]")].map((el) => {
+		let frame = el.parentElement;
+		while (frame && getComputedStyle(frame).borderTopWidth === "0px") frame = frame.parentElement;
+		return [el, frame].map((e) => {
+			const r = e.getBoundingClientRect();
+			return [r.x, r.y, r.width, r.height];
+		});
+	}))`, &boxes)
+	return boxes
 }
 
 // TestThePanelOverThePage: from 768 to 1,099 px wide a task's panel lies

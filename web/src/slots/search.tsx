@@ -5,6 +5,8 @@ import { useMatch, useNavigate } from "react-router";
 import { parseSearchInput, searchHref } from "@/features/search/parse-input";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
 
 type SearchField = HTMLInputElement | HTMLTextAreaElement;
@@ -96,8 +98,13 @@ export function HeaderSearch({ layout }: { layout: Layout }) {
       onSubmit={submit}
       className="flex w-[320px] max-w-[50%] min-w-0"
     >
-      {/* The ring is the label's, around the whole field, when the input has focus. */}
-      <label className="flex w-full min-w-0 items-center gap-2 rounded-md border border-line px-2.5 py-[7px] text-muted focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus">
+      {/* The label is the field's frame, which draws its focus (ui/field-frame.ts). */}
+      <label
+        className={cn(
+          fieldFrame,
+          "flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-[7px] text-muted",
+        )}
+      >
         <Search aria-hidden="true" size={14} className="shrink-0" />
         <input
           ref={searchFieldRef}
@@ -109,7 +116,8 @@ export function HeaderSearch({ layout }: { layout: Layout }) {
           enterKeyHint="search"
           autoComplete="off"
           spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-muted"
+          data-framed-field=""
+          className={cn(framedField, "min-w-0 flex-1 text-fg placeholder:text-muted")}
         />
         <Kbd>/</Kbd>
       </label>

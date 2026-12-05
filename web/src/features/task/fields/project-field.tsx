@@ -6,6 +6,8 @@ import { useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { MoveResult, Project } from "@/api/types.gen";
+import { makeProject } from "@/features/pickers/create";
+import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { useInFlight } from "@/features/task/in-flight";
@@ -41,6 +43,14 @@ export const MOVE_NOT_FOUND = {
   description: "The project, or the task, is no longer there.",
 };
 
+/** The select's last option, which opens the new project's form: never a project's id (a UUID). */
+export const NEW_PROJECT = "new-project";
+
+/** A project made from the select, the move to it not made (its question cancelled): where the task stays. */
+export function madeNotMoved(name: string, stays: string): { title: string; description: string } {
+  return { title: `Created the project “${name}”`, description: `The task stays in ${stays}.` };
+}
+
 /**
  * The Project row (web design 6, "Edit"): its value, as every field's, a
  * button named "Project: <name>, change" (FieldRow), which opens a native
@@ -57,12 +67,28 @@ export const MOVE_NOT_FOUND = {
  * meanwhile the row says it is moving, and after, a toast says where to and
  * which labels the server removed. The project the task is in already does
  * nothing.
+ *
+ * The select's last option, "New project…" (web design 16), is never a
+ * move: chosen (by the pointer, from the open list or a phone's picker, or
+ * Enter on it), it puts the new project's form (NameForm) in the select's
+ * place; left showing it after the arrows reached it, it chooses nothing.
+ * The form's Add makes the project, a create sent once (makeProject), and
+ * then the move goes as a choice of any project does: for a task with
+ * labels, through the same question naming the labels it removes. Cancel
+ * there leaves the project made and the task where it was, and a toast
+ * says so. Escape or Cancel in the form closes the editor, focus back on
+ * the value.
  */
 export function ProjectField({ task, layout }: TaskPieceProps) {
   const qc = useQueryClient();
   const projects = useProjects();
   const valueRef = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
+  // The editor shows the new project's form in the select's place.
+  const [creating, setCreating] = useState(false);
+  // The project the question asks about was just made from the select:
+  // Cancel then says the project is there and the task is not in it.
+  const fresh = useRef(false);
   // The project asked about stays named while the dialog closes.
   const [target, setTarget] = useState<Project | null>(null);
   const [asking, setAsking] = useState(false);
@@ -107,17 +133,34 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
         .finally(() => setMoving(null));
     });
 
-  const choose = (projectId: string) => {
-    if (move.isPending || projectId === shownNow(qc, task).project_id) return;
-    const to = options.find((p) => p.id === projectId);
-    if (!to) return;
+  const choose = (to: Project, made = false) => {
+    if (move.isPending || to.id === shownNow(qc, task).project_id) {
+      // Made, but a move is on its way already: the task is not moved there.
+      if (made) toast.show(madeNotMoved(to.name, shownNow(qc, task).project_name));
+      return;
+    }
     // The labels as they are now, a label change a moment ago included.
     if (shownNow(qc, task).labels.length > 0) {
+      fresh.current = made;
       setTarget(to);
       setAsking(true);
     } else {
       go(to);
     }
+  };
+
+  const close = () => {
+    setEditing(false);
+    setCreating(false);
+  };
+
+  /** The form's Add: the project made, then the move, as any choice's. */
+  const create = async (name: string): Promise<Problem | null> => {
+    const made = await makeProject(qc, name);
+    if (!made.ok) return { message: made.message };
+    close();
+    choose(made.project, true);
+    return null;
   };
 
   return (
@@ -128,39 +171,53 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
         value={moving !== null ? `Moving to ${moving}…` : task.project_name}
         onEdit={() => setEditing(true)}
         editing={editing}
-        onCancel={() => setEditing(false)}
+        onCancel={close}
         valueRef={valueRef}
       >
-        {(ids) => (
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <ChoiceSelect
-              labelledBy={ids.labelId}
-              value={task.project_id}
-              onCommit={(chosen) => {
-                setEditing(false);
-                choose(chosen);
-              }}
-              // Leaving the editor commits and closes it; moving to its Try again does not.
-              staysOpenFor={(next, select) => select.parentElement?.contains(next) ?? false}
-              className={cn(controlClass, "max-w-full py-0.5", phone && "min-h-11")}
-            >
-              {!listed && <option value={task.project_id}>{task.project_name}</option>}
-              {options.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </ChoiceSelect>
-            {projects.isError && (
-              <span className="flex items-center gap-2 text-small text-muted">
-                {messageOf(projects.error)}
-                <Button variant="ghost" size={layout} onClick={() => void projects.refetch()}>
-                  Try again
-                </Button>
-              </span>
-            )}
-          </div>
-        )}
+        {(ids) =>
+          creating ? (
+            <div className="w-full max-w-[360px]">
+              <NameForm what="project" layout={layout} onSubmit={create} onCancel={close} />
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <ChoiceSelect
+                labelledBy={ids.labelId}
+                value={task.project_id}
+                onCommit={(chosen, by) => {
+                  if (chosen === NEW_PROJECT) {
+                    // Chosen, it opens the form; left showing, it chooses nothing.
+                    if (by === "chosen") setCreating(true);
+                    else close();
+                    return;
+                  }
+                  setEditing(false);
+                  const to = options.find((p) => p.id === chosen);
+                  if (to) choose(to);
+                }}
+                // Leaving the editor commits and closes it; moving to its Try again does not.
+                staysOpenFor={(next, select) => select.parentElement?.contains(next) ?? false}
+                className={cn(controlClass, "max-w-full py-0.5", phone && "min-h-11")}
+              >
+                {!listed && <option value={task.project_id}>{task.project_name}</option>}
+                {options.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+                {projects.data && <option value={NEW_PROJECT}>New project…</option>}
+              </ChoiceSelect>
+              {projects.isError && (
+                <span className="flex items-center gap-2 text-small text-muted">
+                  {messageOf(projects.error)}
+                  <Button variant="ghost" size={layout} onClick={() => void projects.refetch()}>
+                    Try again
+                  </Button>
+                </span>
+              )}
+            </div>
+          )
+        }
       </FieldRow>
       {/* Always there, so that what it comes to say is announced. */}
       <span role="status" className="sr-only">
@@ -168,11 +225,19 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
       </span>
       <ConfirmDialog
         open={asking}
-        onOpenChange={setAsking}
+        onOpenChange={(open) => {
+          setAsking(open);
+          // Cancelled (Move clears fresh first): the project made stays.
+          if (!open && fresh.current && target) {
+            fresh.current = false;
+            toast.show(madeNotMoved(target.name, shownNow(qc, task).project_name));
+          }
+        }}
         title={`Move to ${target?.name ?? ""}?`}
         description={labelsWillGo(task.labels)}
         confirmLabel="Move"
         onConfirm={() => {
+          fresh.current = false;
           if (target) go(target);
         }}
         layout={layout}
