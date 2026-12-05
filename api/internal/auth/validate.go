@@ -48,7 +48,7 @@ var errUnknownKey = invalid("no published key has the token's kid")
 type tokenClaims struct {
 	sub      uuid.UUID
 	username string   // "" when absent
-	clientID string   // "" when absent; never on the bearer path
+	clientID string   // "" when absent; never on the bearer and MCP paths
 	scopes   []string // the scope claim split on white space
 	exp      time.Time
 }
@@ -58,6 +58,9 @@ type pathKind int
 const (
 	sessionPath pathKind = iota
 	bearerPath
+	// mcpPath is /mcp's (MCP design 6.1): the bearer path's rules with
+	// the MCP server's own resource as the audience.
+	mcpPath
 )
 
 // validateSession checks a token from the token cookie (design 6.2):
@@ -65,9 +68,10 @@ const (
 // exp required and in the future, with no allowance; nbf, if present, not
 // in the future; iat, if present, a number not more than iatAllowance
 // ahead; sub a UUID; aud containing IDP_AUDIENCE and not containing
-// API_RESOURCE_URL, so that a bearer token, possibly held by a third party,
-// never becomes a browser session; and client_id equal to IDP_CLIENT_ID,
-// Gray's own web client, the only client that obtains session tokens.
+// API_RESOURCE_URL or MCP_RESOURCE_URL, so that a token another client
+// holds, possibly a third party's, never becomes a browser session; and
+// client_id equal to IDP_CLIENT_ID, Gray's own web client, the only client
+// that obtains session tokens.
 //
 // Its errors are errInvalidToken and errKeysUnreachable.
 func (a *Auth) validateSession(ctx context.Context, raw string) (tokenClaims, error) {
@@ -76,10 +80,21 @@ func (a *Auth) validateSession(ctx context.Context, raw string) (tokenClaims, er
 
 // validateBearer checks a token from an Authorization header (design 6.3):
 // as validateSession, except that exp, iat, sub and client_id must all be
-// present and aud must contain API_RESOURCE_URL exactly. A session token
-// fails for its audience.
+// present and aud must contain API_RESOURCE_URL exactly and must not
+// contain MCP_RESOURCE_URL. A session token, or an MCP token, fails for its
+// audience.
 func (a *Auth) validateBearer(ctx context.Context, raw string) (tokenClaims, error) {
 	return a.validate(ctx, raw, bearerPath)
+}
+
+// validateMCP checks a token from an Authorization header on /mcp (MCP
+// design 6.1): as validateBearer, except that aud must contain the MCP
+// server's resource exactly (Config.MCPResource) and none of the other
+// paths' audiences, IDP_AUDIENCE and API_RESOURCE_URL. So a token for one
+// of Gray's front doors is good at that one only. client_id may be any
+// client: the one identity issued the token to, which the person approved.
+func (a *Auth) validateMCP(ctx context.Context, raw string) (tokenClaims, error) {
+	return a.validate(ctx, raw, mcpPath)
 }
 
 func (a *Auth) validate(ctx context.Context, raw string, path pathKind) (tokenClaims, error) {
@@ -160,7 +175,7 @@ func (a *Auth) checkClaims(c jwt.MapClaims, path pathKind) (tokenClaims, error) 
 	}
 	iat, present, ok := timeClaim(c, "iat")
 	switch {
-	case !present && path == bearerPath:
+	case !present && path != sessionPath:
 		return out, invalid("no iat")
 	case present && (!ok || iat.After(now.Add(iatAllowance))):
 		return out, invalid("iat is not a time, or is in the future")
@@ -184,9 +199,24 @@ func (a *Auth) checkClaims(c jwt.MapClaims, path pathKind) (tokenClaims, error) 
 		if a.cfg.APIResourceURL != "" && slices.Contains(auds, a.cfg.APIResourceURL) {
 			return out, invalid("aud is the bearer audience; a bearer token is not a session")
 		}
+		if a.cfg.MCPResourceURL != "" && slices.Contains(auds, a.cfg.MCPResourceURL) {
+			return out, invalid("aud is the MCP server's; an MCP token is not a session")
+		}
 	case bearerPath:
 		if a.cfg.APIResourceURL == "" || !slices.Contains(auds, a.cfg.APIResourceURL) {
 			return out, invalid("aud is not this API")
+		}
+		if a.cfg.MCPResourceURL != "" && slices.Contains(auds, a.cfg.MCPResourceURL) {
+			return out, invalid("aud is the MCP server's; an MCP token is not the API's")
+		}
+	case mcpPath:
+		resource, on := a.cfg.MCPResource()
+		if !on || !slices.Contains(auds, resource) {
+			return out, invalid("aud is not this MCP server")
+		}
+		if (a.cfg.APIResourceURL != "" && slices.Contains(auds, a.cfg.APIResourceURL)) ||
+			(a.cfg.IDPAudience != "" && slices.Contains(auds, a.cfg.IDPAudience)) {
+			return out, invalid("aud is another path's as well; an MCP token is for /mcp alone")
 		}
 	}
 
@@ -207,7 +237,7 @@ func (a *Auth) checkClaims(c jwt.MapClaims, path pathKind) (tokenClaims, error) 
 		if a.cfg.IDPClientID == "" || out.clientID != a.cfg.IDPClientID {
 			return out, invalid("client_id is not this app's web client")
 		}
-	case bearerPath:
+	case bearerPath, mcpPath:
 		if out.clientID == "" {
 			return out, invalid("no client_id")
 		}
