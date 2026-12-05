@@ -113,6 +113,23 @@ button at the bottom right. The field reads typed entry
 the field, each with a × that keeps its words in the title instead; what
 Enter sends is what the chips show.
 
+The expander, "More", lays its fields out as the task panel does, a row
+a field, each led by its quiet label: "Due" (a date and a time side by
+side, named "Due date" and "Due time", as the panel's Due editor names
+them), "Project" and "Labels". Every control has one height (32 px, a
+phone's 44) and the panel's control look, and is as wide as its value,
+not the row; the project's select is drawn as the app's own control on
+every browser, its list and a phone's picker still the system's (Safari
+otherwise draws it in its own type and height, beside a date of
+another). An empty date or time shows its fields muted, as a
+placeholder. A project with no labels says so on the line of "New
+label…". On desktop the chips and the expander's rows hang from the
+title's own edge, past the field's + icon, and Add, with the Enter key's
+sign beside its word, closes the last row at its right. On a phone each
+field is a ruled line of the add sheet, its label at the left, as the
+task's sheet draws its fields, and More and Add share a line while More
+is shut.
+
 **Sections**, in this order. Each has a small-caps heading, a count, the
 SQL that defines it in monospace, and its rows. The SQL is one line, cut
 with an ellipsis, on desktop and phone; the line is a button named "Show

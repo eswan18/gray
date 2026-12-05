@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Plus } from "lucide-react";
+import { ChevronDown, CornerDownLeft, Plus } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -23,9 +23,11 @@ import { makeLabel, makeProject } from "@/features/pickers/create";
 import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import { Chips } from "@/features/quick-add/chips";
+import { UNDER_TEXT } from "@/features/quick-add/gutter";
 import { Message } from "@/features/quick-add/message";
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
 import { useTyped } from "@/features/quick-add/use-typed";
+import { controlClass } from "@/features/task/fields/field-row";
 import { useGoToTask } from "@/features/task/task-navigation";
 import { defaultProjectId } from "@/lib/defaults";
 import { clearDraft, readDraft } from "@/lib/drafts";
@@ -38,7 +40,9 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
+import { Select } from "@/ui/select";
 import { toast } from "@/ui/toast-store";
+import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /** The draft quick add keeps its text in (lib/drafts.ts): the inline field's and the phone sheet's alike. */
 export const DRAFT_NAME = "quick-add";
@@ -501,7 +505,9 @@ export function QuickAdd({
         "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-meta text-muted",
         "hover:bg-chip hover:text-fg",
         phone && "min-h-11 px-3",
-        !inline && "self-start",
+        // In the sheet, its word starts at the sheet's edge, where the
+        // labels of More's rows do.
+        !inline && "-ml-3",
       )}
     >
       More
@@ -514,15 +520,20 @@ export function QuickAdd({
     </button>
   );
 
+  // Inline, Add closes More's last row at its right, as tall as More's
+  // controls; in the sheet it ends the line of More, and the sheet. The
+  // return key beside it says that Enter in the field adds too (a phone's
+  // keyboard shows its own).
   const add = (
     <Button
       type="submit"
       variant="plain"
       size={phone ? "phone" : "desktop"}
       aria-disabled={sending || undefined}
-      className="self-end font-medium"
+      className={cn("font-medium", inline ? "self-end" : "ml-auto", !phone && "min-h-8 py-1")}
     >
       Add
+      {phone ? null : <CornerDownLeft aria-hidden="true" size={14} className="text-muted" />}
     </Button>
   );
 
@@ -563,7 +574,12 @@ export function QuickAdd({
     <div
       id={panelId}
       hidden={!expanded}
-      className={cn("flex flex-col gap-3", inline && "border-t border-line px-3 py-3")}
+      className={
+        inline
+          ? cn("flex items-end gap-4 border-t border-line py-3", UNDER_TEXT)
+          : // In the sheet, a line of its own between More and Add.
+            "basis-full border-t border-line"
+      }
     >
       {opened ? (
         <MoreFields
@@ -637,9 +653,14 @@ export function QuickAdd({
           {field}
           {chips}
           {messages}
-          {more}
-          {panel}
-          {add}
+          {/* More and Add share a line while More is shut, and More's
+              fields come between them, a line of their own, when it is
+              open: the order the eye reads is the order Tab takes. */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
+            {more}
+            {panel}
+            {add}
+          </div>
         </>
       )}
     </form>
@@ -667,6 +688,15 @@ type MoreFieldsProps = {
  * the due date and time, the project, and the chosen project's labels.
  * Labels belong to one project, so choosing another project clears every
  * chosen label, and says which.
+ *
+ * They are laid out as the task panel's fields are (web design 5, "Quick
+ * add"): a row a field, its quiet label first, "Due", "Project" and
+ * "Labels", and every control of one height (32 px; a phone's 44) and in
+ * the panel's control look (controlClass), as wide as its value. The date
+ * and the time share the row "Due", each named by a hidden label ("Due
+ * date", "Due time"), as the panel's Due editor names them. On desktop
+ * the labels are a column beside the controls; on a phone each row is a
+ * line of the sheet, ruled, as the task's sheet draws its fields.
  *
  * A new project or label (web design 6, "A new project or label"): the Project select's last
  * option, "New project…", opens a field for the new project's name under
@@ -721,6 +751,7 @@ function MoreFields({
     wasCreating.current = creating;
   }, [creating]);
   const ids = {
+    due: useId(),
     date: useId(),
     dateError: useId(),
     time: useId(),
@@ -730,10 +761,13 @@ function MoreFields({
     labels: useId(),
     labelsError: useId(),
   };
-  const control = cn(
-    "rounded-md border border-control bg-raised px-2 text-fg",
-    phone ? "min-h-11 w-full" : "min-h-8",
-  );
+  // The panel's control, one height for every control here. On desktop the
+  // date and the project, one above the other, are at least 144 px wide,
+  // so that their boxes end together; a date or time not given shows its
+  // empty fields muted, as a placeholder is.
+  const control = cn(controlClass, "py-0", phone ? "min-h-11" : "min-h-8");
+  // A line of the labels, as tall as a control, so its words sit level with the row's label.
+  const line = phone ? "min-h-11" : "min-h-8";
   const missing = projects.data && !projects.data.some((p) => p.id === projectId);
 
   async function addProject(name: string): Promise<Problem | null> {
@@ -799,42 +833,47 @@ function MoreFields({
 
   return (
     <div
-      className={
-        phone
-          ? "flex flex-col gap-3"
-          : "grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5"
-      }
+      className={cn(
+        "min-w-0 flex-1",
+        phone ? "flex flex-col" : "grid grid-cols-[64px_minmax(0,1fr)] items-start gap-x-3 gap-y-2",
+      )}
     >
-      <Row phone={phone} label={<label htmlFor={ids.date}>Due date</label>}>
-        <input
-          id={ids.date}
-          ref={dateRef}
-          type="date"
-          min={FIRST_DATE}
-          max={LAST_DATE}
-          value={choice.dueDate}
-          onChange={(e) => onDate(e.target.value)}
-          aria-invalid={errors.due_date ? true : undefined}
-          aria-describedby={errors.due_date ? ids.dateError : undefined}
-          className={control}
-        />
+      <Row phone={phone} label={<span id={ids.due}>Due</span>}>
+        <div role="group" aria-labelledby={ids.due} className="flex flex-wrap items-center gap-2">
+          <VisuallyHidden asChild>
+            <label htmlFor={ids.date}>Due date</label>
+          </VisuallyHidden>
+          <input
+            id={ids.date}
+            ref={dateRef}
+            type="date"
+            min={FIRST_DATE}
+            max={LAST_DATE}
+            value={choice.dueDate}
+            onChange={(e) => onDate(e.target.value)}
+            aria-invalid={errors.due_date ? true : undefined}
+            aria-describedby={errors.due_date ? ids.dateError : undefined}
+            className={cn(control, !phone && "min-w-36", choice.dueDate === "" && "text-muted")}
+          />
+          <VisuallyHidden asChild>
+            <label htmlFor={ids.time}>Due time</label>
+          </VisuallyHidden>
+          <input
+            id={ids.time}
+            ref={timeRef}
+            type="time"
+            value={choice.dueTime}
+            onChange={(e) => onTime(e.target.value)}
+            aria-invalid={errors.due_time ? true : undefined}
+            aria-describedby={errors.due_time ? ids.timeError : undefined}
+            className={cn(control, choice.dueTime === "" && "text-muted")}
+          />
+        </div>
         {errors.due_date ? <Message id={ids.dateError}>{errors.due_date}</Message> : null}
-      </Row>
-      <Row phone={phone} label={<label htmlFor={ids.time}>Due time</label>}>
-        <input
-          id={ids.time}
-          ref={timeRef}
-          type="time"
-          value={choice.dueTime}
-          onChange={(e) => onTime(e.target.value)}
-          aria-invalid={errors.due_time ? true : undefined}
-          aria-describedby={errors.due_time ? ids.timeError : undefined}
-          className={control}
-        />
         {errors.due_time ? <Message id={ids.timeError}>{errors.due_time}</Message> : null}
       </Row>
       <Row phone={phone} label={<label htmlFor={ids.project}>Project</label>}>
-        <select
+        <Select
           ref={select}
           id={ids.project}
           value={onNew ? NEW_PROJECT : projectId}
@@ -870,7 +909,7 @@ function MoreFields({
           onBlur={() => setOnNew(false)}
           aria-invalid={errors.project_id ? true : undefined}
           aria-describedby={errors.project_id ? ids.projectError : undefined}
-          className={cn(control, !phone && "max-w-full")}
+          className={cn(control, !phone && "min-w-36")}
         >
           {projects.data ? (
             <>
@@ -887,7 +926,7 @@ function MoreFields({
               {projects.isError ? "Projects couldn't be loaded" : "Loading projects…"}
             </option>
           )}
-        </select>
+        </Select>
         {errors.project_id ? <Message id={ids.projectError}>{errors.project_id}</Message> : null}
         {creating === "project" ? (
           <div className={cn("mt-1 w-full", !phone && "max-w-[360px]")}>
@@ -905,54 +944,67 @@ function MoreFields({
           role="group"
           aria-labelledby={ids.labels}
           aria-describedby={labelsError ? ids.labelsError : undefined}
-          className="flex flex-col gap-1"
+          className="flex w-full min-w-0 flex-col"
         >
-          {labels.data ? (
-            labels.data.length === 0 ? (
-              <p className="text-muted">This project has no labels.</p>
+          {/* The labels, then "New label…" after them on the same line,
+              or after the words saying there are none: one line for an
+              empty project, not two. Its form, open, takes a line. */}
+          <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", line)}>
+            {labels.data ? (
+              labels.data.length === 0 ? (
+                <p className="text-muted">This project has no labels.</p>
+              ) : (
+                // Each label's hover reaches past its box, which stays level
+                // with the controls above.
+                <ul className="-ml-1.5 flex min-w-0 flex-wrap">
+                  {labels.data.map((l) => (
+                    <li key={l.id} className="min-w-0">
+                      <label
+                        className={cn(
+                          "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5",
+                          "hover:bg-chip",
+                          line,
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={choice.labelIds.includes(l.id)}
+                          onChange={(e) => {
+                            setLabelNote(null);
+                            onLabel(l.id, e.target.checked);
+                          }}
+                          className={cn("shrink-0 accent-fg", phone ? "size-5" : "size-4")}
+                        />
+                        <span className="truncate">{l.name}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )
             ) : (
-              <ul className="flex flex-wrap gap-x-4">
-                {labels.data.map((l) => (
-                  <li key={l.id} className="min-w-0">
-                    <label
-                      className={cn(
-                        "inline-flex max-w-full items-center gap-1.5",
-                        phone ? "min-h-11" : "min-h-8",
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={choice.labelIds.includes(l.id)}
-                        onChange={(e) => {
-                          setLabelNote(null);
-                          onLabel(l.id, e.target.checked);
-                        }}
-                        className="size-4 shrink-0 accent-fg"
-                      />
-                      <span className="truncate">{l.name}</span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : (
-            <p className="text-muted">
-              {labels.isError ? "Labels couldn't be loaded." : "Loading labels…"}
-            </p>
-          )}
-          <p role="status" className="text-meta text-muted [overflow-wrap:anywhere]">
+              <p className="text-muted">
+                {labels.isError ? "Labels couldn't be loaded." : "Loading labels…"}
+              </p>
+            )}
+            {labels.data ? (
+              <NewLabelEntry
+                layout={phone ? "phone" : "desktop"}
+                open={creating === "label"}
+                onOpenChange={(open) => setCreating(open ? "label" : null)}
+                onAdd={addLabel}
+                onNote={setLabelNote}
+                className={cn(creating === "label" && "mt-1 basis-full", !phone && "max-w-[360px]")}
+              />
+            ) : null}
+          </div>
+          {/* Always there, so that what it comes to say is announced. */}
+          <p role="status" className="text-meta text-muted [overflow-wrap:anywhere] not-empty:mt-1">
             {cleared ?? labelNote}
           </p>
-          {labelsError ? <Message id={ids.labelsError}>{labelsError}</Message> : null}
-          {labels.data ? (
-            <NewLabelEntry
-              layout={phone ? "phone" : "desktop"}
-              open={creating === "label"}
-              onOpenChange={(open) => setCreating(open ? "label" : null)}
-              onAdd={addLabel}
-              onNote={setLabelNote}
-              className={cn(!phone && "max-w-[360px]")}
-            />
+          {labelsError ? (
+            <div className="mt-1">
+              <Message id={ids.labelsError}>{labelsError}</Message>
+            </div>
           ) : null}
         </div>
       </Row>
@@ -963,7 +1015,12 @@ function MoreFields({
 /** A new label's form closing, saying text: politely. */
 const done = (text: string): Answer => ({ kind: "done", note: { text } });
 
-/** One field of the expander: its label in the 96 px column on desktop, above it on a phone. */
+/**
+ * One field of the expander. On desktop, its label in the grid's first
+ * column, level with the row's first line of controls. On a phone, a line
+ * of the sheet: the label at its left, the controls after it, a rule under
+ * it, as the task's sheet draws a field (FieldRow's phone layout).
+ */
 function Row({
   phone,
   label,
@@ -973,10 +1030,19 @@ function Row({
   label: ReactNode;
   children: ReactNode;
 }) {
+  const controls = <div className="flex min-w-0 flex-1 flex-col items-start gap-1">{children}</div>;
+  if (phone) {
+    return (
+      <div className="flex items-start gap-3 border-b border-line py-1.5">
+        <div className="flex min-h-11 w-20 shrink-0 items-center text-muted">{label}</div>
+        {controls}
+      </div>
+    );
+  }
   return (
     <>
-      <div className={cn("text-muted", phone ? "-mb-2" : "flex min-h-8 items-center")}>{label}</div>
-      <div className="flex min-w-0 flex-col gap-1">{children}</div>
+      <div className="flex min-h-8 items-center text-muted">{label}</div>
+      {controls}
     </>
   );
 }

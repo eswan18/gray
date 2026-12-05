@@ -1132,6 +1132,34 @@ describe("layout", () => {
     expect(add()).toBeVisible();
   });
 
+  it("puts the due date and time in one row, “Due”, each still named by its own label", async () => {
+    const { user } = setup();
+    await user.click(more());
+    const due = screen.getByRole("group", { name: "Due" });
+    expect(within(due).getByLabelText("Due date")).toBe(dueDate());
+    expect(within(due).getByLabelText("Due time")).toBe(dueTime());
+  });
+
+  it("draws the project's select as the app's control, not the platform's, the same select still", async () => {
+    const { user } = setup();
+    await user.click(more());
+    expect(projectSelect().tagName).toBe("SELECT");
+    expect(projectSelect()).toHaveClass("appearance-none", "min-h-8", "border-control");
+  });
+
+  it("hints at Enter beside Add on desktop, a hint outside its name", async () => {
+    const { user } = setup();
+    await user.click(more());
+    expect(add()).toHaveAccessibleName("Add");
+    expect(add().querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("gives a phone's Add no key hint", () => {
+    setup({ layout: "phone", variant: "sheet" });
+    expect(add()).toHaveAccessibleName("Add");
+    expect(add().querySelector("svg")).toBeNull();
+  });
+
   it("draws the inline field's focus on its frame, which leaves More its own ring (ui/field-frame.ts)", async () => {
     const { user } = setup();
     const frame = field().closest("form")!;
