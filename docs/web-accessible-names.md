@@ -38,13 +38,13 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Quick add: field "Add a task" (desktop). On a phone, button "Add a
   task", opening dialog "Add a task", which holds its own field "Add a
   task" and a button "Add". Escape in the desktop field leaves it.
-- Quick add's "More" holds the fields "Due date", "Due time" and
-  "Project" (a native select), and the group "Labels" of checkboxes, each
-  named by its label. The select's last option is "New project…", which
-  opens the field "Name of the new project" with buttons "Cancel" and "Add
-  project" under the select; under the labels, the button "New label…"
-  opens the field "Name of the new label" with "Cancel" and "Add label"
-  (see "A new project or label").
+- Quick add's "More" holds the fields "Due date" and "Due time" (in the
+  group "Due") and "Project" (a native select), and the group "Labels" of
+  checkboxes, each named by its label. The select's last option is "New
+  project…", which opens the field "Name of the new project" with buttons
+  "Cancel" and "Add project" under the select; under the labels, the
+  button "New label…" opens the field "Name of the new label" with
+  "Cancel" and "Add label" (see "A new project or label").
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
 - Each section is a `<section>` labelled by its heading (role `region`):
