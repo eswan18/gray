@@ -30,10 +30,12 @@ root `CLAUDE.md`, "Commands". Besides them:
   GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout 30m ./...`. A test
   that fails only there is timing-sensitive: make it assert counts or plan
   shapes instead of time, or widen a deadline that only bounds a hang;
-  never skip it. CI gives each package's tests an explicit `-timeout`, 15m
-  in the plain run and 10m under the race detector, each sized in
-  `.github/workflows/pr-checks.yml` from a measurement, and the `Go` job,
-  which runs the suite twice and fuzzes, has 30 minutes in all.
+  never skip it. CI runs the suite in shards, a job each (the root
+  `CLAUDE.md`, "Repository"), and gives each package's tests an explicit
+  `-timeout`, 15m in the plain run and 10m under the race detector, each
+  sized in `.github/workflows/pr-checks.yml` from a measurement; each
+  shard's job has 20 minutes, which leave its setup room beyond the plain
+  run's `-timeout` (`TestCIGoJobs`).
 - Some database tests are slow by design:
   `TestMembershipMigrationGivesUpAndIsRetried` waits out migration 0011's
   30 seconds of lock attempts, and `internal/store`'s plan tests build and
@@ -553,7 +555,7 @@ root `CLAUDE.md`, "Commands". Besides them:
   `TestPublicFunctionsAgainstTheReference` runs each shape of rule
   `ValidateRule` accepts (`refShapes`) through the public functions, and
   `FuzzRepeatRule` compares their answers with the reference's, within 400
-  days, for any rule `ValidateRule` accepts; the `Go` job fuzzes it for 30
+  days, for any rule `ValidateRule` accepts; the `Go checks` job fuzzes it for 30
   seconds (see the root `CLAUDE.md`, "Commands"). Keep the reference independent: it shares
   nothing with the code it checks but `Date` and the mode constants, never
   calls `parseRule`, the rrule library or any other non-test code of the

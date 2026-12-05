@@ -857,17 +857,30 @@ refuses as null to `wire.NonNullable()`; tests fail until it is.
 ## Continuous integration
 
 `.github/workflows/pr-checks.yml` runs on every pull request and every push
-to `main`, as six jobs:
+to `main`. A push to a pull request cancels the run of the push before it;
+a run on `main` is never cancelled. Its jobs:
 
-- **`Go`:** `go mod download`, `gofmt`, `go vet`, `make types-check`, the
-  tests, the tests again under the race detector, and 30 seconds each of
-  fuzzing the filter parser and the repeat rules, all with cgo and Docker.
-  It installs a pinned `kustomize`, checked against its SHA-256, so the
-  manifest tests run here too and cannot skip, and pulls the tests'
+- **`Go tests (…)`:** the tests, and the tests again under the race
+  detector, with cgo and Docker, split by package into shards that run at
+  once, one job each, so that the run takes about as long as its slowest
+  package. A shard runs the packages it names, or, as the rest of its
+  run, every package no other shard of its run names, so every package
+  runs once in each run and a new one needs no change to the workflow.
+  Each shard installs a pinned `kustomize`, checked against its SHA-256,
+  so the manifest tests run and cannot skip, and pulls the tests'
   `postgres:18-alpine` once before them. The command-line client's tests
   and its guards (no cgo, no server package in the binary, code that
-  differs by operating system kept in its named files) run here, and so are
-  required from the start.
+  differs by operating system kept in its named files) run here, and so
+  are required from the start.
+- **`Go checks`:** `go mod download`, `gofmt`, `go vet`, `make
+  types-check`, and 30 seconds each of fuzzing the filter parser and the
+  repeat rules, with cgo. It alone saves the Go jobs' cache of modules and
+  builds, which the shards restore: when the cache missed its key, it
+  builds every package's tests, plain and under the race detector, so
+  that the cache holds what every shard builds.
+- **`Go`:** runs once the Go checks and every shard have finished, and
+  passes only when every one of them passed. It is the check the ruleset
+  requires for all of them.
 - **`CLI`:** the command-line client with cgo off, through the `Makefile`:
   `make cli-all` builds it for the four platforms, `make cli-check` vets it
   for each and for Windows and compiles it for Windows, and `make cli-test`
@@ -894,7 +907,9 @@ to `main`, as six jobs:
 The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name.
 `Image`, `CLI` and `Web` are not required yet: add each to the ruleset
 once it has reported on a pull request, since a rule that names a check
-that has never run waits for it forever. Keep all six names stable, for
+that has never run waits for it forever. `Go checks` and the shards are
+never required: `Go` stands for them, and the shards' names follow the
+shards. Keep the other six names stable, for
 the same reason (`TestCIBuildsTheCLI` pins them).
 
 ## Deploying

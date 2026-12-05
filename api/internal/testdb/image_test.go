@@ -213,9 +213,9 @@ func TestCIPullsTheImageFirst(t *testing.T) {
 				job.Name, s.Name, image)
 		}
 	}
-	// The jobs that run them: the Go job's tests and the Web job's
-	// end-to-end suite. CLI's are the command-line client's alone.
-	assert.ElementsMatch(t, []string{"Go", "Web"}, withDB)
+	// The jobs that run them: the Go tests, every shard of them, and the Web
+	// job's end-to-end suite. CLI's are the command-line client's alone.
+	assert.ElementsMatch(t, []string{"Go tests (${{ matrix.name }})", "Web"}, withDB)
 }
 
 // The container's start is tried twice at most: once more when the first
