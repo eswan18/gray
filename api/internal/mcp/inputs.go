@@ -157,10 +157,16 @@ func withDefault(s *jsonschema.Schema, v any) *jsonschema.Schema {
 func noArguments() *jsonschema.Schema { return object() }
 
 // argError is a tool's own refusal of an argument the schema let through,
-// naming the member, as every refusal does (design 7.1).
+// naming the member, as every refusal does (design 7.1); with no member,
+// a refusal of the arguments together, whose message names the members.
 type argError struct{ member, message string }
 
-func (e *argError) Error() string { return e.member + ": " + e.message }
+func (e *argError) Error() string {
+	if e.member == "" {
+		return e.message
+	}
+	return e.member + ": " + e.message
+}
 
 var uuidShape = regexp.MustCompile(uuidPattern)
 

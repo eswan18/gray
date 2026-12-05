@@ -80,9 +80,6 @@ func TestUpdateTaskKeepsAbsentNullAndValueApart(t *testing.T) {
 		RRule:         wire.Null[string](),
 	}, args[2])
 
-	callTool(t, session, "update_task", map[string]any{"task": "aaaa7"})
-	assert.Equal(t, wire.TaskPatch{}, w.ops.argsOf("UpdateTask")[2], "an empty patch")
-
 	// What may not be cleared, the schema refuses as null.
 	for _, member := range []string{"title", "priority", "overdue_mode"} {
 		res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "update_task",
@@ -185,13 +182,13 @@ func TestAWritesFailures(t *testing.T) {
 	for _, err := range []error{opsErr("TIMEOUT", "The request took too long"), opsErr("DATABASE_ERROR", "x"),
 		opsErr("UNKNOWN_ERROR", "x"), errors.New("raw")} {
 		w.ops.fail("UpdateTask", err)
-		assert.Equal(t, msgMayOrMayNot, toolError(t, callTool(t, session, "update_task", map[string]any{"task": "abcd"})))
+		assert.Equal(t, msgMayOrMayNot, toolError(t, callTool(t, session, "update_task", map[string]any{"task": "abcd", "priority": 2})))
 	}
 	w.ops.fail("UpdateTask", opsErr("BUSY", "Busy now"))
-	assert.Equal(t, "Busy now\n"+msgNothingDone, toolError(t, callTool(t, session, "update_task", map[string]any{"task": "abcd"})))
+	assert.Equal(t, "Busy now\n"+msgNothingDone, toolError(t, callTool(t, session, "update_task", map[string]any{"task": "abcd", "priority": 2})))
 	w.ops.fail("UpdateTask", opsErr("CONFLICT", "This task was edited after it was completed; reopen is no longer possible"))
 	assert.Equal(t, "This task was edited after it was completed; reopen is no longer possible",
-		toolError(t, callTool(t, session, "update_task", map[string]any{"task": "abcd"})))
+		toolError(t, callTool(t, session, "update_task", map[string]any{"task": "abcd", "priority": 2})))
 
 	// A failure of a read before the change: nothing was changed.
 	w.ops.fail("ResolveProject", opsErr("DATABASE_ERROR", "x"))
@@ -205,4 +202,26 @@ func TestAWritesFailures(t *testing.T) {
 	assert.Equal(t, "Too many sign-ins at once; try again in a moment\n"+msgNothingDone,
 		toolError(t, callTool(t, session, "add_task", map[string]any{"title": "x"})))
 	assert.Nil(t, w.ops.argsOf("CreateTask"))
+}
+
+// An update that names nothing to change is refused, naming what can be
+// changed, before the write budget, the user's lookup or any operation: it
+// spends nothing, however often it is sent, and it says nothing changed
+// rather than "Changed". The same holds for update_filter.
+func TestAnEmptyUpdateIsRefusedAndSpendsNothing(t *testing.T) {
+	w := newWorld(t)
+	session := w.connect(legacy, "gray:write")
+	for i := 0; i < writeBurst+10; i++ {
+		assert.Equal(t, "Nothing to change: give one or more of title, priority, overdue_mode, description, "+
+			"due_date, due_time, ready_date, ready_lead_days, rrule and repeat_mode. Nothing was done",
+			toolError(t, callTool(t, session, "update_task", map[string]any{"task": "aaaa7"})))
+		assert.Equal(t, "Nothing to change: give name, where or both. Nothing was done",
+			toolError(t, callTool(t, session, "update_filter", map[string]any{"id": uuid.NewString()})))
+	}
+	assert.Empty(t, w.calls(), "no lookup, no operation")
+	assert.Zero(t, w.handler.budget.people(), "no budget spent")
+
+	// A null is a change: it clears.
+	callTool(t, session, "update_task", map[string]any{"task": "aaaa7", "description": nil})
+	assert.Equal(t, wire.TaskPatch{Description: wire.Null[string]()}, w.ops.argsOf("UpdateTask")[2])
 }

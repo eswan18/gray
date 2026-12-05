@@ -2677,7 +2677,7 @@
       "readOnlyHint": false,
       "title": "Change a saved filter"
     },
-    "description": "Change a saved filter, given by its id: its name, its where clause, or both; a clause is checked as save_filter checks one. The old values are not kept. Returns the filter.",
+    "description": "Change a saved filter, given by its id: its name, its where clause, or both, and at least one; a clause is checked as save_filter checks one. The old values are not kept. Returns the filter.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2745,7 +2745,7 @@
       "readOnlyHint": false,
       "title": "Change a task"
     },
-    "description": "Change a task's fields, the task by its ref or id: give only what changes. null clears description, due_date, due_time, ready_date, ready_lead_days, rrule or repeat_mode; title, priority and overdue_mode cannot be cleared. Values and rules are add_task's, and the task as changed is checked as a new one is: a due_time needs a due_date; giving a one-off task an rrule makes it repeat (it then needs a due_date, and ready_lead_days instead of a ready_date); clearing rrule makes it a one-off (clear repeat_mode and ready_lead_days with it, and change an overdue_mode of bump_next). An error names each field that is wrong, and then nothing changes. The values replaced are not kept anywhere. The project, labels and completion are changed by move_task, set_task_labels, complete_task and reopen_task. Returns the task.",
+    "description": "Change a task's fields, the task by its ref or id: give only what changes, and at least one field. null clears description, due_date, due_time, ready_date, ready_lead_days, rrule or repeat_mode; title, priority and overdue_mode cannot be cleared. Values and rules are add_task's, and the task as changed is checked as a new one is: a due_time needs a due_date; giving a one-off task an rrule makes it repeat (it then needs a due_date, and ready_lead_days instead of a ready_date); clearing rrule makes it a one-off (clear repeat_mode and ready_lead_days with it, and change an overdue_mode of bump_next). An error names each field that is wrong, and then nothing changes. The values replaced are not kept anywhere. The project, labels and completion are changed by move_task, set_task_labels, complete_task and reopen_task. Returns the task.",
     "inputSchema": {
       "type": "object",
       "properties": {

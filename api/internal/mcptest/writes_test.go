@@ -219,3 +219,20 @@ func snapshot(t *testing.T, h *Harness, s *seeded) string {
 	require.NoError(t, err)
 	return out
 }
+
+// An update that names nothing to change is refused, and changes nothing:
+// the task's updated_at stands.
+func TestAnEmptyUpdateChangesNothing(t *testing.T) {
+	h := New(t)
+	s := seed(t, h, "gray:read gray:write")
+	session := s.Connect(Modern)
+	before, err := h.Ops.GetTask(context.Background(), s.user, s.task.ID.String())
+	require.NoError(t, err)
+	text := Fails(t, Call(t, session, "update_task", map[string]any{"task": s.task.ShortID}))
+	assert.True(t, strings.HasPrefix(text, "Nothing to change: give one or more of title"), text)
+	text = Fails(t, Call(t, session, "update_filter", map[string]any{"id": s.filter.ID.String()}))
+	assert.True(t, strings.HasPrefix(text, "Nothing to change"), text)
+	after, err := h.Ops.GetTask(context.Background(), s.user, s.task.ID.String())
+	require.NoError(t, err)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
+}

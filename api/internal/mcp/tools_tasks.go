@@ -166,6 +166,19 @@ type updateTaskIn struct {
 	RepeatMode    wire.Optional[string] `json:"repeat_mode"`
 }
 
+// check refuses an update that names nothing to change: it would change
+// nothing, and say "Changed".
+func (in updateTaskIn) check() error {
+	for _, set := range []bool{in.Title.Set, in.Priority.Set, in.OverdueMode.Set, in.Description.Set, in.DueDate.Set,
+		in.DueTime.Set, in.ReadyDate.Set, in.ReadyLeadDays.Set, in.RRule.Set, in.RepeatMode.Set} {
+		if set {
+			return nil
+		}
+	}
+	return &argError{message: "Nothing to change: give one or more of title, priority, overdue_mode, description, " +
+		"due_date, due_time, ready_date, ready_lead_days, rrule and repeat_mode. Nothing was done"}
+}
+
 func updateTask() toolDef {
 	return define(toolDef{
 		name: "update_task", title: "Change a task", description: describeUpdateTask, scope: scopeWrite,

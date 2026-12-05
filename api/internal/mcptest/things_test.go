@@ -62,8 +62,8 @@ func TestTheProjectLabelAndFilterWrites(t *testing.T) {
 	changed := Out[filterOut](t, Call(t, session, "update_filter", map[string]any{"id": urgent.ID, "where": "priority = 2"})).Filter
 	assert.Equal(t, "Soon", changed.Name)
 	assert.Equal(t, "priority = 2", changed.Where)
-	same := Out[filterOut](t, Call(t, session, "update_filter", map[string]any{"id": urgent.ID})).Filter
-	assert.Equal(t, changed, same, "an empty patch returns the filter")
+	// An empty patch is refused (TestAnEmptyUpdateChangesNothing).
+	Fails(t, Call(t, session, "update_filter", map[string]any{"id": urgent.ID}))
 }
 
 // Renaming a project makes a saved filter that compares its old name match

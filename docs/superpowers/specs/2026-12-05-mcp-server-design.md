@@ -155,9 +155,10 @@ POST /mcp
   │   Mcp-Name names a tool the token lacks the scope for is 403 insufficient_scope
   │ SDK (stateless, JSON responses) → initialize / tools/list / ping: answered, no database
   │ tools/call → the tool's wrapper:
-  │     scope check (the authority) → write budget (writes) → the Gray user (auth's
-  │     cached, single-flight lookup) → one request slot (httpx.RequestLimiter) →
-  │     ops calls, one transaction at a time → result → one log line
+  │     scope check (the authority) → an update that changes nothing refused →
+  │     write budget (writes) → the Gray user (auth's cached, single-flight lookup) →
+  │     one request slot (httpx.RequestLimiter) → ops calls, one transaction at a
+  │     time → result → one log line
 ```
 
 Everything a tool does runs inside one request slot, so the per-user cap
@@ -330,6 +331,13 @@ HTTP layer did or did not challenge (Haruspex's rule: the challenge is a
 courtesy for well-formed modern requests; the tool's check is the
 authority). `tools/list` lists every tool to every token, so that a
 read-only token's write call can lead to a step-up.
+
+A write tool returns what it changed, so a token with `gray:write` and
+not `gray:read` reads back each task, project, label or filter it
+writes, as `POST` and `PATCH` on `/api/v1` answer a write-only token
+with what they wrote, and the candidates of a name it cannot resolve.
+This is kept: the scopes separate the tools a token may call, not the
+data a write may show.
 
 ### 6.5 Users
 
@@ -658,14 +666,20 @@ Input: `title` string 1–500, required; `project` name or id;
 
 #### `update_task` — "Change a task"
 
-> Change a task's fields, the task by its ref or id: give only what changes. null clears description, due_date, due_time, ready_date, ready_lead_days, rrule or repeat_mode; title, priority and overdue_mode cannot be cleared. Values and rules are add_task's, and the task as changed is checked as a new one is: a due_time needs a due_date; giving a one-off task an rrule makes it repeat (it then needs a due_date, and ready_lead_days instead of a ready_date); clearing rrule makes it a one-off (clear repeat_mode and ready_lead_days with it, and change an overdue_mode of bump_next). An error names each field that is wrong, and then nothing changes. The values replaced are not kept anywhere. The project, labels and completion are changed by move_task, set_task_labels, complete_task and reopen_task. Returns the task.
+> Change a task's fields, the task by its ref or id: give only what changes, and at least one field. null clears description, due_date, due_time, ready_date, ready_lead_days, rrule or repeat_mode; title, priority and overdue_mode cannot be cleared. Values and rules are add_task's, and the task as changed is checked as a new one is: a due_time needs a due_date; giving a one-off task an rrule makes it repeat (it then needs a due_date, and ready_lead_days instead of a ready_date); clearing rrule makes it a one-off (clear repeat_mode and ready_lead_days with it, and change an overdue_mode of bump_next). An error names each field that is wrong, and then nothing changes. The values replaced are not kept anywhere. The project, labels and completion are changed by move_task, set_task_labels, complete_task and reopen_task. Returns the task.
 
 Input: `task` ref, required; `title` string 1–500; `priority` 1–4;
 `overdue_mode` enum; and nullable: `description` ≤ 20,000, `due_date`
 date, `due_time` time, `ready_date` date, `ready_lead_days` 0–3,660,
 `rrule` ≤ 500, `repeat_mode` enum. Absent leaves a field alone; the input
 type holds each as a `wire.Optional`, so absent, null and a value stay
-apart. Output: `{task}`.
+apart. A call that gives none of them is a tool error naming them, after
+the scope check and before the write budget, so that it spends nothing
+and does not say "Changed": `PATCH /api/v1/tasks/{ref}` answers an empty
+patch with the task unchanged, which suits a client that builds its
+patch from a form, but a model that sends nothing to change has made a
+mistake it should see. `update_filter` refuses a call with neither
+`name` nor `where` the same way. Output: `{task}`.
 
 #### `complete_task` — "Complete a task"
 
@@ -765,7 +779,7 @@ Output: `{filter}`.
 
 #### `update_filter` — "Change a saved filter"
 
-> Change a saved filter, given by its id: its name, its where clause, or both; a clause is checked as save_filter checks one. The old values are not kept. Returns the filter.
+> Change a saved filter, given by its id: its name, its where clause, or both, and at least one; a clause is checked as save_filter checks one. The old values are not kept. Returns the filter.
 
 Input: `id` id, required; `name` string 1–100; `where` string ≤ 2,000.
 Output: `{filter}`.

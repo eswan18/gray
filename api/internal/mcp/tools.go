@@ -81,7 +81,11 @@ func define[In, Out any](d toolDef, body func(c *call, in In) (Out, string, erro
 					res, err = h.recovered(st, &d, rec, r), nil
 				}
 			}()
-			c, refusal := h.begin(ctx, st, &d, rec)
+			var check func() error
+			if v, ok := any(in).(checked); ok {
+				check = v.check
+			}
+			c, refusal := h.begin(ctx, st, &d, rec, check)
 			if refusal != nil {
 				return refusal, zero, nil
 			}
@@ -104,6 +108,12 @@ func define[In, Out any](d toolDef, body func(c *call, in In) (Out, string, erro
 	return d
 }
 
+// checked is an input that refuses some of its own values, beyond what the
+// schema can say; begin checks it before it spends anything.
+type checked interface {
+	check() error
+}
+
 // running is a call under way, with what gives back what it took.
 type running struct {
 	call
@@ -113,17 +123,26 @@ type running struct {
 // begin is everything a tool call does before its body, in this order
 // (design 5.1): the scope check, which the server's middleware has already
 // made before the arguments were checked and which is made again here, at
-// the tool, the authority; the write budget, for a write; the Gray user,
+// the tool, the authority; the input's own check, when it has one (an
+// update that changes nothing), so that a call refused for its arguments
+// alone spends nothing; the write budget, for a write; the Gray user,
 // looked up through auth's cached, single-flight lookup; and one of the
 // user's request slots, the same slots the web app's and the CLI's
 // requests take, taken with no connection held. Anything refused is a tool
 // error that ran nothing. The call's work runs under the HTTP request's
 // context, so that the request's deadline reaches the database, and ends
 // too when the SDK ends the call.
-func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *callRecord) (*running, *mcpsdk.CallToolResult) {
+func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *callRecord, check func() error) (*running, *mcpsdk.CallToolResult) {
 	if !st.claims.has(d.scope) {
 		rec.outcome = outcomeScope
 		return nil, errorResult(needsScope(d.scope))
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			text, outcome := failure(err)
+			rec.outcome = outcome
+			return nil, errorResult(text)
+		}
 	}
 	if d.write() && !h.budget.take(st.claims.Sub) {
 		rec.outcome = outcomeBudget

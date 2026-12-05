@@ -184,10 +184,11 @@ const (
 		"no later occurrence. occurrence_date is required, as for complete_task: the task's due_date now, " +
 		"so a repeated call changes nothing more. Returns the task."
 
-	describeUpdateFilter = "Change a saved filter, given by its id: its name, its where clause, or both; a clause is checked " +
-		"as save_filter checks one. The old values are not kept. Returns the filter."
+	describeUpdateFilter = "Change a saved filter, given by its id: its name, its where clause, or both, and at least one; a " +
+		"clause is checked as save_filter checks one. The old values are not kept. Returns the filter."
 
-	describeUpdateTask = "Change a task's fields, the task by its ref or id: give only what changes. null clears " +
+	describeUpdateTask = "Change a task's fields, the task by its ref or id: give only what changes, and at least one " +
+		"field. null clears " +
 		"description, due_date, due_time, ready_date, ready_lead_days, rrule or repeat_mode; title, " +
 		"priority and overdue_mode cannot be cleared. Values and rules are add_task's, and the task as " +
 		"changed is checked as a new one is: a due_time needs a due_date; giving a one-off task an rrule " +

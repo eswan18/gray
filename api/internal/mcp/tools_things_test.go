@@ -39,8 +39,8 @@ func TestProjectLabelAndFilterWrites(t *testing.T) {
 
 	callTool(t, session, "update_filter", map[string]any{"id": id, "where": "priority <= 2"})
 	assert.Equal(t, wire.FilterPatch{Where: wire.Some("priority <= 2")}, w.ops.argsOf("UpdateFilter")[2])
-	callTool(t, session, "update_filter", map[string]any{"id": id})
-	assert.Equal(t, wire.FilterPatch{}, w.ops.argsOf("UpdateFilter")[2], "an empty patch, which ops answers")
+	callTool(t, session, "update_filter", map[string]any{"id": id, "name": "Soon"})
+	assert.Equal(t, wire.FilterPatch{Name: wire.Some("Soon")}, w.ops.argsOf("UpdateFilter")[2])
 
 	// A rename takes an id only: a name, a short id or a braced id is
 	// refused by the schema, and nothing runs.

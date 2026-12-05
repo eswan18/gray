@@ -156,6 +156,15 @@ type updateFilterIn struct {
 	Where *string `json:"where"`
 }
 
+// check refuses an update that names nothing to change, as update_task's
+// does.
+func (in updateFilterIn) check() error {
+	if in.Name == nil && in.Where == nil {
+		return &argError{message: "Nothing to change: give name, where or both. Nothing was done"}
+	}
+	return nil
+}
+
 func updateFilter() toolDef {
 	return define(toolDef{
 		name: "update_filter", title: "Change a saved filter", description: describeUpdateFilter, scope: scopeWrite,
