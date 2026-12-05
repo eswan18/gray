@@ -460,10 +460,11 @@ words name projects, which refuses the line (4.9), the first is the project
 in effect, as a refused line still reports it (11.16).
 
 **Labels**, typed with `+` or `#` alike, are looked up among the labels of
-the project in effect, by the same comparison: one match is that label (4.3, 4.4, 4.8); none leaves the
-word as text with a note (4.6, 9.12); two or more leave it as text with a
-note (8.25). A label of another project is not found (4.6). The same label
-twice is that label once (4.11); each word is still a part (5.15).
+the project in effect, by the same comparison: one match is that label
+(4.3, 4.4, 4.8); none leaves the word as text with a note (4.6, 9.12); two
+or more leave it as text with a note (8.25). A label of another project is
+not found (4.6). The same label twice is that label once (4.11); each word
+is still a part (5.15).
 
 So resolution takes **two passes**: the project words first, which fix the
 project in effect, then the label words, against that project's labels.
@@ -490,10 +491,10 @@ nothing before the first or after the last; an escape without its
 backslash (5.3). Quoted words keep their quotes (7.4). With no marker
 taken and no escape, the title is the text without the white space around
 it. A title's bound, 500 characters once trimmed (5.16), is the title's,
-the escapes' backslashes gone. So the person's own spacing is kept, and a marker
-taken takes the white space before it with it; the server does the same
-with a title (`rules.NormalizeTitle` trims the white space around it and
-keeps every run inside it).
+the escapes' backslashes gone. So the person's own spacing is kept, and a
+marker taken takes the white space before it with it; the server does the
+same with a title (`rules.NormalizeTitle` trims the white space around it
+and keeps every run inside it).
 
 So `Call due fri mom` gives `Call mom` (1.18), `Dentist due tom 2` gives
 `Dentist 2` (2.8), `p2 Fix sink` gives `Fix sink` (3.2), and `Pay   rent
@@ -507,9 +508,10 @@ The parse runs in these steps:
 1. Split into words (5.2).
 2. Left to right, at each word not yet taken, read the marker it begins
    (5.3), or take it as text; a word that begins with a backslash is an
-   escape when its rest would begin a marker, and text either way. A marker that would be taken but whose source
-   text is one the caller has put back (5.14) is not taken: its words are
-   text, and reading goes on after its last word.
+   escape when its rest would begin a marker, and text either way. A
+   marker that would be taken but whose source text is one the caller has
+   put back (5.14) is not taken: its words are text, and reading goes on
+   after its last word.
 3. Look up the project words (5.8), and fix the project in effect.
 4. Look up the label words in it.
 5. Refuse duplicates (5.12).
@@ -521,10 +523,10 @@ Reading left to right with each marker taking what it can cannot depend on
 the order the markers were typed in, because the markers' first words are
 disjoint (no word begins two kinds of marker: the six rows of 5.3 exclude
 one another), and no marker takes a word that could begin another. The
-words a due phrase takes (dates, `at`, times), a repeat takes (periods) and
-a relative date takes (`at`, times) are never `due`, `every` or `p1` to
-`p4`, and never begin with `/` or `#`; the one that may begin with `+` is a due
-phrase's `+3w`, which gives the same date as `+3w` alone. So the
+words a due phrase takes (dates, `at`, times), a repeat takes (periods)
+and a relative date takes (`at`, times) are never `due`, `every` or `p1`
+to `p4`, and never begin with `/` or `#`; the one that may begin with `+`
+is a due phrase's `+3w`, which gives the same date as `+3w` alone. So the
 split of the text into markers is unique, and each marker's value depends
 only on its own words, except a label's (on the project in effect, fixed
 before any label is looked up) and an implied date (on every marker and
@@ -706,13 +708,13 @@ none uses a kept text, so `\p1 p1` with `p1` kept is the title `p1 p1`
 with nothing unused (13.29), and `\due tomorrow` with `due tomorrow` kept
 leaves the kept text unused (13.30).
 
-A name word (`/name`, `+name`, `#name`) is compared with the kept texts before it is
-looked up: one put back is not looked up, gets no note whether or not its
-name would be found (unknown, ambiguous, or its list not looked up), and
-uses its kept text (11.18). A due phrase, relative date or repeat is read
-before it is compared, since what its words name needs no list: one whose
-words name nothing is no marker that would be taken, keeps its note, and
-the kept text stays unused (11.12).
+A name word (`/name`, `+name`, `#name`) is compared with the kept texts
+before it is looked up: one put back is not looked up, gets no note
+whether or not its name would be found (unknown, ambiguous, or its list
+not looked up), and uses its kept text (11.18). A due phrase, relative
+date or repeat is read before it is compared, since what its words name
+needs no list: one whose words name nothing is no marker that would be
+taken, keeps its note, and the kept text stays unused (11.12).
 
 ### 5.15 The result
 
@@ -873,10 +875,10 @@ flag did is the one a server's refusal of it is shown against, as `TITLE`.
 
 With nothing read and no escape, the title sent is the arguments joined,
 exactly as before typed entry, and the requests are the same; an escape
-asks for nothing, but its backslash leaves the title sent; a line refused for
-anything that needs no lookup (two priorities, `p1` with `-p 2`, nothing
-left for a title) is refused before the client is made, so no sign-in is
-renewed for it.
+asks for nothing, but its backslash leaves the title sent; a line refused
+for anything that needs no lookup (two priorities, `p1` with `-p 2`,
+nothing left for a title) is refused before the client is made, so no
+sign-in is renewed for it.
 
 Refusals (exit status 2, nothing sent), each worded with the CLI's
 `quoteArg` for the quoted texts:
@@ -1093,17 +1095,17 @@ badge's bold says it.
 The due chip shows the date and time that will be sent, merged with
 "More"; while the line is refused, which sends nothing, each due chip
 shows its own phrase's date and time instead (a time alone as `14:00`,
-said `Due at 14:00`). A pending chip stands in its kind's place among
-the projects or the labels. Each chip but a pending one ends in a button
-×, named `Keep “<source text>” in the title`; a label typed more than once
-is one chip, named by its first occurrence. A label typed `+health` or
+said `Due at 14:00`). A pending chip stands in its kind's place among the
+projects or the labels. Each chip but a pending one ends in a button ×,
+named `Keep “<source text>” in the title`; a label typed more than once is
+one chip, named by its first occurrence. A label typed `+health` or
 `#health` has the one face, the hash and `health`, read or being looked
 up; what a screen reader hears of it, the × and a note name the words as
 typed (`Keep “#health” in the title`, `Looking up “+health”`, `Personal
 has no label “plumbing”, so “#plumbing” stays in the title.`), and the ×
-of a label typed both ways keeps each occurrence as it was typed. A typed repeat whose rule
-skips months shows the panel's warning (`skipWarning`, in the web's words)
-under the chips.
+of a label typed both ways keeps each occurrence as it was typed. A typed
+repeat whose rule skips months shows the panel's warning (`skipWarning`,
+in the web's words) under the chips.
 
 The list is a `<ul>` named "Read from the title". Notes (5.13) are muted
 lines under the list; a refusal is a line under them (8.5). A chip's text
