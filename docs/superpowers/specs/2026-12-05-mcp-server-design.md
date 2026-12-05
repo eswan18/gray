@@ -3,8 +3,9 @@
 **Date:** 2026-12-05
 **Status:** designed, not built. The plan is
 `docs/superpowers/plans/2026-12-05-mcp-server.md`. The owner's decisions
-are in section 2; calls marked *(my call)* were made while writing and
-were not agreed in conversation; section 18 lists what is still open.
+are in section 2, those on the design's own questions included (items 8
+to 11); calls marked *(my call)* were made while writing and were not
+agreed in conversation. Nothing is open.
 
 ## 1. What and why
 
@@ -48,6 +49,15 @@ These are the owner's and are not reopened here.
    examples and the limits; a refused clause comes back as a useful error,
    in the server's own words, never Postgres's.
 7. **`add_task` takes structured fields only,** never the typed-entry line.
+8. **Only the four deletes are marked destructive.** Every other write
+   tool is `destructiveHint: false` (section 7.2 says why).
+9. **The write budget** is 60 changes at once and then one a second per
+   person (section 10).
+10. **Comments are not edited or deleted, and settings are not changed,
+    in version 1** (section 17); each is one tool when wanted.
+11. **Which assistants may connect is identity's allow-list,** as it is
+    (section 6.1): Gray does not restrict tokens by `client_id`, which
+    would duplicate it.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -422,22 +432,22 @@ type: create, update, and delete", [connector review][claude-review]).
 | `list_labels` | read | `ResolveProject`, `ListLabels` | true | | |
 | `list_filters` | read | `ListFilters` | true | | |
 | `add_task` | write | `ResolveProject`, `ResolveLabels`, `CreateTask` | false | false | false |
-| `update_task` | write | `UpdateTask` | false | **true** | true |
+| `update_task` | write | `UpdateTask` | false | false | true |
 | `complete_task` | write | `CompleteTask` | false | false | true |
 | `skip_task` | write | `SkipTask` | false | false | true |
 | `reopen_task` | write | `ReopenTask` | false | false | false |
-| `move_task` | write | `ResolveProject`, `MoveTask` | false | **true** | true |
-| `set_task_labels` | write | `GetTask`, `ResolveLabels`, `SetTaskLabels` | false | **true** | true |
+| `move_task` | write | `ResolveProject`, `MoveTask` | false | false | true |
+| `set_task_labels` | write | `GetTask`, `ResolveLabels`, `SetTaskLabels` | false | false | true |
 | `add_comment` | write | `CreateComment` | false | false | false |
 | `delete_task` | write | `DeleteTask` | false | **true** | true |
 | `create_project` | write | `CreateProject` | false | false | false |
-| `rename_project` | write | `UpdateProject` | false | **true** | true |
+| `rename_project` | write | `UpdateProject` | false | false | true |
 | `delete_project` | write | `DeleteProject` | false | **true** | true |
 | `create_label` | write | `ResolveProject`, `CreateLabel` | false | false | false |
-| `rename_label` | write | `UpdateLabel` | false | **true** | true |
+| `rename_label` | write | `UpdateLabel` | false | false | true |
 | `delete_label` | write | `DeleteLabel` | false | **true** | true |
 | `save_filter` | write | `CreateFilter` | false | false | false |
-| `update_filter` | write | `UpdateFilter` | false | **true** | true |
+| `update_filter` | write | `UpdateFilter` | false | false | true |
 | `delete_filter` | write | `DeleteFilter` | false | **true** | true |
 
 Every tool also has `openWorldHint: false` (its world is the person's
@@ -455,26 +465,33 @@ Anthropic asks for `destructiveHint: true` on "tools that modify or delete
 data" and says read-only tools can run without asking while destructive
 ones can require confirmation, depending on the person's settings
 ([connector review][claude-review]). Read strictly, every write but a
-create is destructive. Gray reads it as **a tool is destructive when it
-can remove or overwrite something a person wrote or chose, and nothing in
-Gray keeps the old value**:
+create is destructive, since an edit overwrites what was there.
 
-- **Destructive:** the four deletes; `update_task` (a changed title, date
-  or description is not kept: edits write no history); `move_task` (it
-  takes every label off); `set_task_labels` (it replaces the set);
-  `rename_project`, `rename_label` (the old name is gone, and a saved
-  filter that compared it stops matching); `update_filter`.
-- **Not destructive:** the creates and `add_comment`, which only add;
-  `complete_task`, `skip_task` and `reopen_task`, which lose nothing: each
-  writes an event to the task's append-only history naming the occurrence
-  it acted on, a completion is undone by `reopen_task`, and a skip's
-  occurrence is in the history for `update_task` to put back.
+**Gray uses `destructiveHint` to mean "removes an object for good"**, a
+narrower reading than the specification's "may perform destructive
+updates", and deliberately so (the owner's decision 8). Only the four
+deletes carry `destructiveHint: true`; every other write tool, the edits
+included, carries `destructiveHint: false`. The deletes are the calls a
+client should stop and ask about: "just mark the call as destructive;
+that's enough". If the edits carried the same mark it would no longer
+single the deletes out, and a person who lets an assistant edit freely
+would be asked as often for a reschedule as for a deletion, and would
+learn to approve without reading, the deletes included.
 
-So "move my dentist appointment to Thursday" (`update_task`) may ask,
-while "mark it done" does not *(my call; open question 1)*. Marking every
-edit non-destructive would be inaccurate under both readings; marking
-completion destructive would put "done" behind the same prompt as
-"delete project" and teach a person to approve without reading.
+What the narrower reading leaves out is said in words instead. An edit
+overwrites the previous value, and Gray keeps no copy of it: edits write
+no history. So the description of each edit tool says what it
+overwrites or takes off (7.4): `update_task`, that the values it
+replaces are not kept anywhere; `move_task`, that it takes every label
+off the task and lists the names removed; `set_task_labels`, that it
+replaces the whole list, so a label left out comes off; the renames,
+that the old name is gone and a saved filter that compared it stops
+matching; `update_filter`, that the old values are not kept. The
+creates and `add_comment` only add; `complete_task`, `skip_task` and
+`reopen_task` lose nothing: each writes an event to the task's
+append-only history naming the occurrence it acted on, a completion is
+undone by `reopen_task`, and a skip's occurrence is in the history for
+`update_task` to put back.
 
 **Idempotent** is true where the same arguments a second time change
 nothing more: updates, renames, label sets and moves leave the same end
@@ -651,7 +668,7 @@ Input: `task` ref, required; `project` name or id, required. Output:
 
 #### `set_task_labels` — "Set a task's labels"
 
-> Make a task's labels exactly the given list, the task by its ref or id: names or ids of labels of the task's project, at most 50. A label not in the list comes off, and [] removes them all. To add a label, pass the labels the task has and the new one. A name that is not a label of the project is an error, and create_label makes one. Returns the task.
+> Make a task's labels exactly the given list, the task by its ref or id: names or ids of labels of the task's project, at most 50. The list replaces the labels the task had: a label not in it comes off, and [] removes them all; nothing keeps the old list. To add a label, pass the labels the task has and the new one. A name that is not a label of the project is an error, and create_label makes one. Returns the task.
 
 Input: `task` ref, required; `labels` array of 0–50 names or ids,
 required. The tool reads the task (`GetTask`) to learn its project, then
@@ -836,7 +853,7 @@ that does not check may add the task twice. That is the known limit.
 | Requests in flight | 4 per Gray user across every front door, `DATABASE_MAX_CONNS` less 4 in all, 2 s wait, then `BUSY`; taken per tool call | `httpx.RequestLimiter` |
 | Filters | 1 at a time per user, 4 per process, 2 s wait; 2 s run; 2,000 bytes; 50,000 matches | `ops.ListTasks` |
 | Deadline | 10 s per request (`apiTimeout`); 9 s statement and 5 s lock timeouts per transaction | `httpx.Deadline`, `db` |
-| Writes | 60 at once, then 1 a second, per person across every MCP client; over it, a tool error "Too many changes in a short time; nothing was done. Try again in a minute" *(my call; open question 2)* | `mcp`'s write budget |
+| Writes | 60 at once, then 1 a second, per person across every MCP client; over it, a tool error "Too many changes in a short time; nothing was done. Try again in a minute" (decision 9) | `mcp`'s write budget |
 | Labels per argument | 50 (`ops.MaxLabelsPerTask`) | schema, `ops` |
 | Text | the field limits (title 500, description and comment 20,000, names 100) | schema, `ops`, database |
 | List page | 25 by default, 100 at most; overview 10 a section, 50 at most | the tools |
@@ -904,8 +921,9 @@ result carries them to a model that also reads instructions. Gray's part:
   a title or comment they will read. Once projects are shared, `get_task`'s
   comments and other members' tasks carry another person's text; `by_you`
   marks a comment's provenance, and the server instructions call all of
-  it data. A delete or a destructive edit prompted by such text still
-  meets the client's confirmation.
+  it data. A delete prompted by such text still meets the client's
+  confirmation; an edit does not (7.2), and is bounded by the scopes,
+  the write budget and the person's own settings for each tool.
 
 ## 13. Nothing periodic
 
@@ -1128,26 +1146,6 @@ sharing a project.
   over 25,000 tokens); `get_task`'s `comments` can ask for fewer.
 - `tools/list` is ordered by name, the SDK's order, which is deterministic
   as the specification asks.
-
-## 18. Open questions for the owner
-
-1. **Edits as destructive.** `update_task`, `move_task`,
-   `set_task_labels`, the renames and `update_filter` are marked
-   destructive (7.2), so claude.ai may ask before rescheduling a task.
-   *Recommendation:* keep it: it is what the specification's and
-   Anthropic's wording say, and a person who finds it tiresome can set
-   `update_task` to "always allow" in claude.ai while deletes keep asking.
-2. **The write budget,** 60 at once and then 1 a second per person.
-   *Recommendation:* keep it; it lets a bulk change of 60 tasks through at
-   once and stops a loop within a minute.
-3. **Comments and settings left out.** Editing or deleting a comment and
-   changing the time zone are not tools. *Recommendation:* leave them out
-   of version 1; each is one tool when wanted.
-4. **Which assistants.** The resource admits every client identity's
-   `CIMD_ALLOWED_HOSTS` admits, today `claude.ai` and `chatgpt.com`,
-   behind identity's consent and Gray's allowlist. *Recommendation:*
-   accept it; restricting by `client_id` in Gray would duplicate
-   identity's allow-list.
 
 ## Sources
 
