@@ -22,7 +22,7 @@ PLATFORM ?=
 CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 CLI_LDFLAGS = -s -w -X main.version=$(VERSION)
 
-.PHONY: types types-check cli install uninstall cli-all cli-check cli-test image smoke-image
+.PHONY: types types-check typed-cases typed-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image
 
 # types writes TYPES_FILE.
 types:
@@ -31,6 +31,18 @@ types:
 # types-check fails, printing what differs, when TYPES_FILE is out of date.
 types-check:
 	cd api && go run ./cmd/gentypes -check $(TYPES_FILE)
+
+# typed-cases writes web/src/lib/typed/typed-cases.gen.json and fold.gen.ts:
+# every case of typed entry's Go tests (api/internal/cli/typed) and thousands
+# more, with the Go's result for each, and the case folding names compare
+# by, which web/src/lib/typed holds the web app's port to.
+# typed-cases-check fails, naming the first line that differs, when either
+# is out of date; go test ./... runs the same check (TestWebTypedCases).
+typed-cases:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebTypedCases$$' ./internal/cli/typed -update
+
+typed-cases-check:
+	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebTypedCases$$' ./internal/cli/typed
 
 # cli builds the command-line client for this machine, bin/gray. It is pure
 # Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.

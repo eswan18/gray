@@ -1228,29 +1228,54 @@ The JSON, one row to a line:
 
 A row may override `today` and `now`, and give `given` (`due_date`,
 `due_time`, `priority`, `project`, `rrule`, each a value or `null` for a
-flag's `none`), `kept`, and `not_looked_up` (`projects`, `labels`). Ids
-are fixed UUIDs of the world. Groups:
+flag's `none`), `kept`, `not_looked_up` (`projects`, `labels`), and
+`projects`: a world of its own, in the world's shape, whose projects and
+their labels replace the world's for that row (the default project's id
+stays the world's). Ids are fixed UUIDs. Spans are code points, the
+design's unit, and the port counts in code points too; where the web needs
+a UTF-16 offset, it is the code point offset plus the number of code
+points above U+FFFF before it (the file's note says so, and the `words`
+group has rows beyond the Basic Multilingual Plane, where the two differ).
 
-- `cases`: every row of the cases, by number.
-- `dates`: each row of `dates`' own `TestParse` table that is a date form,
-  as `x due <input>` against its today; each of its malformed inputs; each
-  form of 5.4 across today's being each weekday, month ends, 31 December,
-  28 and 29 February, and the bounds of the range.
-- `times`: each time form, valid and shaped but invalid, alone and after
-  `due tom`, at now 0, 1, 599, 600, 601, 1439 and 1440.
-- `repeats`: each preset of `TestEvery`, each word form, each weekday list
-  with and without spaces, with no date, with a time, and with a date,
-  across the seven weekdays and month ends.
-- `words`: each quote character opening and closing, unclosed, inside a
-  word, after each sigil; each white-space code point as a separator; empty
-  and white-space-only texts.
-- `names`: the world's names in other cases and spacings; for each fold
-  orbit outside ASCII, a project named by one member typed as another.
-- `given`, `kept`: the cases' sections 9 and 10, and each field's
-  conflicts and agreements.
-- `random`: at least 2,000 lines from a seeded generator over a vocabulary
-  of keywords, forms, near misses (`dues`, `p0`, `+3`, `/`, `every now`),
-  names, quotes and white space, with what the Go gives for each.
+Groups, as `TestWebTypedCases` builds them (about 5,700 rows, 2.3 MB):
+
+- `cases`: every row of the Go's case table (`cases_test.go`): the cases
+  by number and the plan's and the review's rows (`w.N`, `m.N`), each
+  checked against its compact expectation as it is written.
+- `dates`: each date form of 5.4 after `due`, and words nearly a date: the
+  forms relative to today against the boundary todays (the world's
+  Friday, 31 December, 31 January, 28 February, a leap day, 1900-01-01,
+  2200-12-31), each `+N` standing alone too, and on each day of a week;
+  the other forms, which depend on today less, against three; `+1m` on
+  every day of 2027 and of 2028; `due feb 29` from the first and the last
+  day of every month of both.
+- `times`: each time form, valid, shaped but invalid, and nearly a time,
+  alone after `due` at now 0, 600 and 1440, after a date, after `at`,
+  before a date and after `+3w`; and times at their minute and either side
+  of it, from 00:00 to 23:59.
+- `repeats`: each period form, with no date, with a time and with a date;
+  those whose first day depends on today, on each day of a week and at
+  month ends, with and without a time; and every set of weekdays.
+- `words`: each quote character opening with each closing, unclosed,
+  inside a word, after each sigil and none; each white-space code point as
+  a separator, around a text and alone; code points that are not white
+  space; characters beyond the Basic Multilingual Plane; look-alike and
+  full-width letters; `due toString 5` and other prototype words.
+- `names`: the world's names in other cases, spacings and quotes; and every
+  case-folding orbit with a member outside ASCII, five a row, as labels of
+  the personal project in a world of the row's own, each named with the
+  orbit's least member and typed with its greatest.
+- `given`: each field given beside a marker that sets it alike,
+  differently and as a flag's none, and alone; and, after a time alone,
+  each rule a caller may give, placed by 5.11's expression or not.
+- `kept`: markers put back, one, all, none that a marker has, twice, one
+  of two duplicates, a project whose label then moves, a name that names
+  nothing, words that name nothing; and lists not looked up.
+- `random`: `randomTexts(1, 2000)`, the property tests' lines, from a
+  seeded generator over a vocabulary of keywords, forms, near misses
+  (`dues`, `p0`, `+3`, `/`, `every now`), names, quotes and white space,
+  each under one of the property tests' variants of today, now and the
+  caller's values in turn.
 
 The TypeScript's test (`web/src/lib/typed/typed.test.ts`) parses every row
 and requires every member of `want` to be equal.
