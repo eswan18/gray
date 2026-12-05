@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/eswan18/gray/api/wire"
@@ -17,25 +18,57 @@ type HomeSection struct {
 	HideWhenEmpty bool
 	// GroupByDay: the screen groups the section by due date.
 	GroupByDay bool
+	// ProjectOnly: the section is a project's home's alone (web phase 2
+	// design 10.2); the Overview's home has every other.
+	ProjectOnly bool
 }
 
+// Each section's rule, twice, side by side: as the screen shows it, over
+// api.tasks, and as the home's CASE branch, over gray.tasks_computed, where
+// api.tasks' due_date is display_due_date and CURRENT_DATE, in a filter's
+// time zone, is the view's today. internal/ops' TestHomeSectionsAreTheirSQL
+// holds each pair together, through the real filter path.
+const (
+	overdueRule = `due_date < CURRENT_DATE AND completed_at IS NULL`
+	overdueCase = `t.display_due_date < t.today AND t.completed_at IS NULL`
+
+	todayRule = `due_date = CURRENT_DATE AND completed_at IS NULL`
+	todayCase = `t.display_due_date = t.today AND t.completed_at IS NULL`
+
+	readyRule = `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)`
+	readyCase = `t.is_ready AND t.completed_at IS NULL
+                    AND (t.display_due_date IS NULL OR t.display_due_date > t.today + 7)`
+
+	comingUpRule = `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL`
+	comingUpCase = `t.display_due_date BETWEEN t.today + 1 AND t.today + 7 AND t.completed_at IS NULL`
+
+	laterRule = `NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)`
+	laterCase = `NOT t.is_ready AND t.completed_at IS NULL
+                    AND (t.display_due_date IS NULL OR t.display_due_date > t.today + 7)`
+)
+
 // HomeSections are the home screen's sections, in the order the screen
-// shows them; homeSQL numbers section i as i+1. Each SQL is the section's
-// whole rule over api.tasks, its exclusions included, so that a task list
-// whose where is that SQL selects exactly the section's tasks (the owner's
-// decision, web design 5). homeSQL's CASE is the same four rules over
-// gray.tasks_computed, where api.tasks' due_date is display_due_date,
-// CURRENT_DATE, in a filter's time zone, is the view's today, and api.tasks'
-// own condition, NOT is_expired, is the WHERE's; internal/ops'
-// TestHomeSectionsAreTheirSQL holds the two together.
+// shows them; the home's statements number section i as i+1. The
+// Overview's home (homeSQL) has the first four; a project's home
+// (projectHomeSQL) has all five, Later, the one ProjectOnly section, last,
+// so that a section's number is its index in either. Each SQL is the
+// section's whole rule over api.tasks, its exclusions included, so that a
+// task list whose where is that SQL selects exactly the section's tasks
+// (the owner's decision, web design 5); on a project's home, a task list
+// with that where and the project's project_id. api.tasks' own condition,
+// NOT is_expired, is the statements' WHERE.
 //
-// The rules are disjoint by the shown due date alone, so a task is in one
-// section at most and the CASE's order changes nothing: Overdue's tasks
-// are shown on a day before today, Today's on it, Coming up's on one of the
-// next seven days and Ready's after them or on none. Together they hold
-// every open task api.tasks shows that is due within seven days or is
-// ready: what none holds is a task that is not ready and has no due date
-// or one more than seven days away.
+// The rules are disjoint, so a task is in one section at most and the
+// CASE's order changes nothing. By the shown due date alone, a task is
+// shown on a day before today (Overdue), on today (Today), on one of the
+// next seven days (Coming up), or after them or on none; Ready and Later
+// split that last case by is_ready, which is never null: a one-off's is
+// whether its ready date has come, and a repeating task's whether its due
+// date less its lead days has, a repeating task always having a due date
+// (tasks_repeating_needs_due_date). So Overdue, Today, Ready and Coming up
+// hold every open task api.tasks shows that is due within seven days or is
+// ready, and with Later every open task it shows: within a project, the
+// five sections' counts sum to the project's open count (OpenCounts).
 //
 // No rule reads is_overdue. A task due today is in Today whether or not its
 // time has passed, and Overdue holds only earlier days (the owner's
@@ -46,12 +79,11 @@ type HomeSection struct {
 // day is always overdue, so Overdue holds only overdue tasks, and every
 // task a filter on is_overdue finds is in Overdue or Today.
 var HomeSections = [...]HomeSection{
-	{Key: "overdue", Name: "Overdue", SQL: "due_date < CURRENT_DATE AND completed_at IS NULL", HideWhenEmpty: true},
-	{Key: "today", Name: "Today", SQL: "due_date = CURRENT_DATE AND completed_at IS NULL"},
-	{Key: "ready", Name: "Ready",
-		SQL: "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)"},
-	{Key: "coming_up", Name: "Coming up",
-		SQL: "due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL", GroupByDay: true},
+	{Key: "overdue", Name: "Overdue", SQL: overdueRule, HideWhenEmpty: true},
+	{Key: "today", Name: "Today", SQL: todayRule},
+	{Key: "ready", Name: "Ready", SQL: readyRule},
+	{Key: "coming_up", Name: "Coming up", SQL: comingUpRule, GroupByDay: true},
+	{Key: "later", Name: "Later", SQL: laterRule, HideWhenEmpty: true, ProjectOnly: true},
 }
 
 // HomeRow is one task of the home screen, with its section (an index of
@@ -67,10 +99,13 @@ type HomeDay struct {
 	Count int
 }
 
-// homeSQL reads the home screen: each section's first $1 tasks, in the
-// section's order, each with its section's number (1 to 4, HomeSections'
-// order) and size, and Coming up's days, each with its count over the
-// whole section, carried on every row as two arrays.
+// homeSQL reads the Overview's home screen: each section's first $1 tasks,
+// in the section's order, each with its section's number (1 to 4,
+// HomeSections' order) and size, and Coming up's days, each with its count
+// over the whole section, carried on every row as two arrays.
+// projectHomeSQL reads a project's, $2: the same, with Later, numbered 5.
+// The two are made of the same pieces and differ only in placed: a
+// project's keeps that project's tasks alone and has Later's branch.
 //
 // placed reads gray.tasks_computed once, without the columns that build
 // labels, and gives each open task api.tasks shows the number of the
@@ -84,26 +119,46 @@ type HomeDay struct {
 // added. page keeps the first $1 of each, and days counts Coming up's by
 // date. The tasks of the page alone are then read whole, by id, with their
 // short ids, as listTasksSQL reads its page, so that labels are built for
-// at most four times $1 tasks and the short ids are the list's. Every WITH
+// at most four (on a project's home, five) times $1 tasks and the short
+// ids are the list's: the window over all of the caller's tasks, so that a
+// task's short id is the same on a project's home as anywhere. Every WITH
 // item is MATERIALIZED, so that no estimate can move a later step inside
 // an earlier one's scan. The WHERE's completed_at IS NULL drops nothing a
 // rule would keep, since every rule requires it. The CASE uses the view's
 // today, never CURRENT_DATE: the request's own transaction runs in the
 // session's time zone, not the caller's.
-const homeSQL = `WITH ` + myProjects + `,
+const (
+	homeSQL = `WITH ` + myProjects + `,
 placed AS MATERIALIZED (
     SELECT t.id, t.display_due_date, t.due_time, t.priority, t.created_at,
            CASE
-               WHEN t.display_due_date < t.today AND t.completed_at IS NULL THEN 1
-               WHEN t.display_due_date = t.today AND t.completed_at IS NULL THEN 2
-               WHEN t.is_ready AND t.completed_at IS NULL
-                    AND (t.display_due_date IS NULL OR t.display_due_date > t.today + 7) THEN 3
-               WHEN t.display_due_date BETWEEN t.today + 1 AND t.today + 7 AND t.completed_at IS NULL THEN 4
+               ` + homeCaseBranches + `
            END AS section
     FROM gray.tasks_computed t
     WHERE NOT t.is_expired AND t.completed_at IS NULL
 ),
-ranked AS MATERIALIZED (
+` + homeTail
+
+	projectHomeSQL = `WITH ` + myProjects + `,
+placed AS MATERIALIZED (
+    SELECT t.id, t.display_due_date, t.due_time, t.priority, t.created_at,
+           CASE
+               ` + homeCaseBranches + `
+               WHEN ` + laterCase + ` THEN 5
+           END AS section
+    FROM gray.tasks_computed t
+    WHERE NOT t.is_expired AND t.completed_at IS NULL AND t.project_id = $2::uuid
+),
+` + homeTail
+
+	// homeCaseBranches are the Overview's four sections' branches.
+	homeCaseBranches = `WHEN ` + overdueCase + ` THEN 1
+               WHEN ` + todayCase + ` THEN 2
+               WHEN ` + readyCase + ` THEN 3
+               WHEN ` + comingUpCase + ` THEN 4`
+
+	// homeTail is what follows placed in both statements.
+	homeTail = `ranked AS MATERIALIZED (
     SELECT p.id, p.section, p.display_due_date,
            row_number() OVER (PARTITION BY p.section
                ORDER BY p.display_due_date ASC NULLS LAST, p.due_time ASC NULLS LAST,
@@ -130,6 +185,19 @@ FROM page p CROSS JOIN LATERAL (
     SELECT sid.short_id FROM sid WHERE sid.id = t.id
 ) s ON true
 ORDER BY p.section, p.place`
+)
+
+// openCountsSQL is how many open tasks each of the caller's live projects
+// holds, open as api.tasks and the home's sections mean it: not completed,
+// not expired, live, of a live project. A project with none has no row. It
+// names no label column, so the view builds no labels for it, and reads
+// gray.tasks as homeSQL's placed does: the caller's tasks, through the
+// policy's array of the caller's projects.
+const openCountsSQL = `SELECT t.project_id, count(*)
+FROM gray.tasks_computed t
+WHERE NOT t.is_expired AND t.completed_at IS NULL
+GROUP BY t.project_id
+ORDER BY t.project_id`
 
 // prefixed is a row whose first columns are scanned into head and the rest
 // as Scan's caller asks, so that scanTask can read a task that follows
@@ -141,12 +209,20 @@ type prefixed struct {
 
 func (p prefixed) Scan(dest ...any) error { return p.Row.Scan(append(p.head, dest...)...) }
 
-// HomeTasks reads the home screen (homeSQL) with at most limit tasks a
-// section, in each section's order, sections in HomeSections' order; and
-// each day of Coming up once, with its count over the whole section, in
-// order of date.
-func HomeTasks(ctx context.Context, tx pgx.Tx, limit int) ([]HomeRow, []HomeDay, error) {
-	rows, err := tx.Query(ctx, homeSQL, limit)
+// HomeTasks reads the home screen with at most limit tasks a section, in
+// each section's order, sections in HomeSections' order; and each day of
+// Coming up once, with its count over the whole section, in order of date.
+// With a nil project it reads the Overview's (homeSQL), else that project's
+// (projectHomeSQL), which a project the caller cannot see leaves empty: the
+// caller checks the project first.
+func HomeTasks(ctx context.Context, tx pgx.Tx, limit int, project *uuid.UUID) ([]HomeRow, []HomeDay, error) {
+	var rows pgx.Rows
+	var err error
+	if project == nil {
+		rows, err = tx.Query(ctx, homeSQL, limit)
+	} else {
+		rows, err = tx.Query(ctx, projectHomeSQL, limit, *project)
+	}
 	if err != nil {
 		return nil, nil, wrap("read the home screen", err)
 	}
@@ -178,4 +254,30 @@ func HomeTasks(ctx context.Context, tx pgx.Tx, limit int) ([]HomeRow, []HomeDay,
 		return nil, nil, wrap("read the home screen", err)
 	}
 	return out, days, nil
+}
+
+// ProjectOpenCount is how many open tasks a project holds.
+type ProjectOpenCount struct {
+	ProjectID uuid.UUID
+	Count     int
+}
+
+// OpenCounts reads each of the caller's live projects that holds an open
+// task, with how many it holds, in order of project id (openCountsSQL).
+func OpenCounts(ctx context.Context, tx pgx.Tx) ([]ProjectOpenCount, error) {
+	rows, err := tx.Query(ctx, openCountsSQL)
+	if err != nil {
+		return nil, wrap("count the open tasks", err)
+	}
+	counts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProjectOpenCount, error) {
+		var c ProjectOpenCount
+		var n int64
+		err := row.Scan(&c.ProjectID, &n)
+		c.Count = int(n)
+		return c, err
+	})
+	if err != nil {
+		return nil, wrap("count the open tasks", err)
+	}
+	return counts, nil
 }

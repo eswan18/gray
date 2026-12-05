@@ -47,7 +47,7 @@ func (o *Ops) Home(ctx context.Context, userID uuid.UUID) (webwire.Home, error) 
 		if err != nil {
 			return err
 		}
-		rows, days, err := store.HomeTasks(ctx, tx, homeLimit)
+		rows, days, err := store.HomeTasks(ctx, tx, homeLimit, nil)
 		if err != nil {
 			return err
 		}

@@ -357,7 +357,23 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			if _, err := GetMe(ctx, tx); err != nil {
 				return err
 			}
-			_, _, err := HomeTasks(ctx, tx, 50)
+			if _, _, err := HomeTasks(ctx, tx, 50, nil); err != nil {
+				return err
+			}
+			_, err := OpenCounts(ctx, tx)
+			return err
+		}},
+		// A project's home screen (GET /api/internal/projects/{id}/home), as
+		// internal/ops' ProjectHome composes its second transaction; its
+		// first, the roll, is "list a project's tasks"'s.
+		{"read a project's home screen", func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := GetMe(ctx, tx); err != nil {
+				return err
+			}
+			if _, err := GetProject(ctx, tx, task.project); err != nil {
+				return err
+			}
+			_, _, err := HomeTasks(ctx, tx, 50, &task.project)
 			return err
 		}},
 		{"roll forward", func(ctx context.Context, tx pgx.Tx) error {

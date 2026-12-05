@@ -335,11 +335,14 @@ func markerPlaces(root map[string]any, marker string) (fences, below, anywhere i
 }
 
 // rollForwardRead is the name of roll-forward's request, titleSearch the
-// title search's and theHome the home screen's.
+// title search's, theHome the home screen's, aProjectsHome a project's home
+// screen's and theOpenCounts the open counts'.
 const (
 	rollForwardRead = "roll-forward's read"
 	titleSearch     = "a title search"
 	theHome         = "the home screen"
+	aProjectsHome   = "the project's home screen"
+	theOpenCounts   = "the open counts"
 )
 
 // shapeRequest is one of the server's statements on gray.tasks, as a
@@ -357,6 +360,17 @@ type shapeRequest struct {
 	filter  bool // a filter, whose expressions must stay above the fence
 }
 
+// projectsOf is the project of each of tasks that match, once a task.
+func projectsOf(tasks []callerTask, match func(callerTask) bool) []uuid.UUID {
+	var out []uuid.UUID
+	for _, c := range tasks {
+		if match(c) {
+			out = append(out, c.project)
+		}
+	}
+	return out
+}
+
 func taskIDs(list []wire.Task, err error) ([]uuid.UUID, error) {
 	var ids []uuid.UUID
 	for _, task := range list {
@@ -366,8 +380,9 @@ func taskIDs(list []wire.Task, err error) ([]uuid.UUID, error) {
 }
 
 // shapeRequests are the list (a page of 200 and of 1), a get, a resolve,
-// roll-forward's read, a title search, the home screen, and the filters of
-// design 7.2(a), each carrying fenceMarker.
+// roll-forward's read, a title search, the home screen, a project's home
+// screen, the open counts, and the filters of design 7.2(a), each carrying
+// fenceMarker.
 func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 	t.Helper()
 	ctx := context.Background()
@@ -380,6 +395,9 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 	target := s.tasks[10].id
 	lo, hi, err := prefixRange(hexOf(target)[:8])
 	require.NoError(t, err)
+	// first is the caller's first project, the personal one, whose home
+	// "the project's home screen" reads.
+	first := s.tasks[0].project
 	explain := func(sql string, args ...any) func(context.Context, pgx.Tx, ...string) map[string]any {
 		return func(ctx context.Context, tx pgx.Tx, settings ...string) map[string]any {
 			for _, setting := range settings {
@@ -450,7 +468,7 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			// 50 to a section.
 			name: theHome,
 			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
-				rows, _, err := HomeTasks(ctx, tx, 50)
+				rows, _, err := HomeTasks(ctx, tx, 50, nil)
 				var ids []uuid.UUID
 				for _, r := range rows {
 					ids = append(ids, r.Task.ID)
@@ -459,6 +477,40 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			},
 			explain: explain(homeSQL, 50),
 			want:    s.liveWhere(func(c callerTask) bool { return !c.completed }),
+		},
+		{
+			// The caller's first project's home: every open task of it is in
+			// a section, as on the Overview's, and Later holds none here,
+			// since every undated task of the shape is ready.
+			name: aProjectsHome,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				rows, _, err := HomeTasks(ctx, tx, 50, &first)
+				var ids []uuid.UUID
+				for _, r := range rows {
+					ids = append(ids, r.Task.ID)
+				}
+				return ids, err
+			},
+			explain: explain(projectHomeSQL, 50, first),
+			want:    s.liveWhere(func(c callerTask) bool { return !c.completed && c.project == first }),
+		},
+		{
+			// The open counts answer no task: run gives each project's id once
+			// for each task it counts, and want each open task's project, so
+			// that the two are equal exactly when every count is.
+			name: theOpenCounts,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				counts, err := OpenCounts(ctx, tx)
+				var ids []uuid.UUID
+				for _, c := range counts {
+					for range c.Count {
+						ids = append(ids, c.ProjectID)
+					}
+				}
+				return ids, err
+			},
+			explain: explain(openCountsSQL),
+			want:    projectsOf(s.tasks, func(c callerTask) bool { return !c.deleted && !c.completed }),
 		},
 	}
 	everyColumn := `id IS NOT NULL AND title IS NOT NULL AND description IS NOT NULL AND project IS NOT NULL
@@ -515,16 +567,19 @@ var requestShapes = []requestShape{
 		// scanned (design 5.4 and 6.1): Postgres estimates the policy's = ANY
 		// as ten elements of one in ndistinct each, which in a table of
 		// three projects is the whole table. Roll-forward's read, the title
-		// search, the home screen and every filter scan it. The list, a get
-		// and a resolve do not, for this caller, with the setting or without:
-		// the list does for a one-project caller, the shape of
-		// TestListReadsOnlyTheCallersTasks (and of
-		// TestHomeReadsOnlyTheCallersTasks, where the home does too), and a
-		// get and a resolve only in a small table (below).
+		// search, the home screen, the open counts and every filter scan it.
+		// The list, a project's home screen, a get and a resolve do not, for
+		// this caller, with the setting or without: the list and a project's
+		// home, whose short ids are the list's window, do for a one-project
+		// caller, the shape of TestListReadsOnlyTheCallersTasks (and of
+		// TestHomeReadsOnlyTheCallersTasks, where the home, a project's home
+		// and the open counts do too), and a get and a resolve only in a
+		// small table (below).
 		name: "few projects",
 		spec: shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 14_000, otherLabels: 5_000, otherLinks: 5_000},
 		tempted: func(r shapeRequest) []string {
-			if r.filter || r.name == rollForwardRead || r.name == titleSearch || r.name == theHome {
+			switch {
+			case r.filter, r.name == rollForwardRead, r.name == titleSearch, r.name == theHome, r.name == theOpenCounts:
 				return []string{"gray.tasks"}
 			}
 			return nil
@@ -665,7 +720,8 @@ func fenceHoldsUnderAScan(t *testing.T, s *shape) {
 
 // gray.member_project_ids() runs once a statement, as an InitPlan, and no
 // condition evaluated row by row calls it: for a list of 1,000, a filter,
-// a get, a resolve (7.2(c)) and the home screen. Every node that shows a
+// a get, a resolve (7.2(c)), the home screen, a project's home screen and
+// the open counts. Every node that shows a
 // call is the root of an InitPlan run at most once.
 func policyFunctionRunsOnce(t *testing.T, s *shape) {
 	ctx := context.Background()
@@ -674,11 +730,13 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 	require.NoError(t, err)
 	require.NoError(t, s.pool.WithUser(ctx, s.caller, func(tx pgx.Tx) error {
 		plans := map[string]map[string]any{
-			"the list":  explainPlan(t, ctx, tx, listTasksSQL, s.live, (*uuid.UUID)(nil), "", false, 1000, 0),
-			"a get":     explainPlan(t, ctx, tx, getTaskSQL, target),
-			"a resolve": explainPlan(t, ctx, tx, resolveTaskSQL, lo, hi),
-			"a filter":  planRoot(t, explainFilter(t, ctx, tx, "ANALYZE, VERBOSE, FORMAT JSON", parseFilter(t, "true"))),
-			"the home":  explainPlan(t, ctx, tx, homeSQL, 50),
+			"the list":           explainPlan(t, ctx, tx, listTasksSQL, s.live, (*uuid.UUID)(nil), "", false, 1000, 0),
+			"a get":              explainPlan(t, ctx, tx, getTaskSQL, target),
+			"a resolve":          explainPlan(t, ctx, tx, resolveTaskSQL, lo, hi),
+			"a filter":           planRoot(t, explainFilter(t, ctx, tx, "ANALYZE, VERBOSE, FORMAT JSON", parseFilter(t, "true"))),
+			"the home":           explainPlan(t, ctx, tx, homeSQL, 50),
+			"the project's home": explainPlan(t, ctx, tx, projectHomeSQL, 50, s.tasks[0].project),
+			"the open counts":    explainPlan(t, ctx, tx, openCountsSQL),
 		}
 		for name, root := range plans {
 			calls, ran := 0, 0
@@ -705,7 +763,8 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 // statement, reads the caller's memberships through
 // project_members_user_id_idx by user_id, beside the shape's other user, and
 // so reads no other user's index entries (readsMembershipsByUser): for a
-// get, a list, a filter and the home screen, as Postgres reports the
+// get, a list, a filter, the home screen, a project's home screen and the
+// open counts, as Postgres reports the
 // body's plan when it runs (testdb.ExplainNested), which EXPLAIN shows as
 // an InitPlan's one node.
 func membershipsReadByUser(t *testing.T, s *shape) {
@@ -718,7 +777,12 @@ func membershipsReadByUser(t *testing.T, s *shape) {
 	for name, run := range map[string]func(tx pgx.Tx) error{
 		"a get":    func(tx pgx.Tx) error { _, err := GetTask(ctx, tx, s.tasks[10].id); return err },
 		"the list": func(tx pgx.Tx) error { _, err := ListTasks(ctx, tx, s.live, nil, Page{Limit: 200}); return err },
-		"the home": func(tx pgx.Tx) error { _, _, err := HomeTasks(ctx, tx, 50); return err },
+		"the home": func(tx pgx.Tx) error { _, _, err := HomeTasks(ctx, tx, 50, nil); return err },
+		"the project's home": func(tx pgx.Tx) error {
+			_, _, err := HomeTasks(ctx, tx, 50, &s.tasks[0].project)
+			return err
+		},
+		"the open counts": func(tx pgx.Tx) error { _, err := OpenCounts(ctx, tx); return err },
 		"a filter": func(tx pgx.Tx) error {
 			_, err := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 			return err
