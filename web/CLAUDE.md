@@ -89,11 +89,22 @@ treat a change to what it renders, stores or sends as a security change.
   `readDraftEntry`), never a draft of their own, so that eviction and the
   length bound take both or neither. Nothing of the panel's or quick
   add's, or the stores they keep text in, may name `localStorage`
-  (`features/task/no-local-storage.test.ts`); the theme's choice is the
-  one thing kept there.
-- **The default project is read in one place:** `defaultProjectId(me)` in
-  `lib/defaults.ts` (owner's decision, web design 12); `defaults.test.ts`
-  fails if any other code reads `personal_project_id`.
+  (`features/task/no-local-storage.test.ts`).
+- **`localStorage` holds two things: the theme's choice and the rail's
+  pin.** Only `theme/theme.tsx` and `lib/rail-pin.ts` name it
+  (`src/storage-rules.test.ts`, over all of `src/`). Neither holds a word
+  a person typed or anything of their tasks, and both outlive sign-out.
+  The pin is `gray:rail`, `pinned` or nothing, every read and write in
+  `try`: storage that refuses means unpinned, or, once this visit pinned
+  it, pinned for the visit. It is the device's, not the account's: a
+  laptop and a large monitor want different ones.
+- **Quick add's defaults are read in one place,** `lib/defaults.ts`:
+  `defaultProjectId(me, screenProjectId)`, the screen's project on a
+  project's screen and else the personal project (owner's decision, web
+  design 12; phase 2 design 8), and `defaultDueDate(screen, today)`,
+  today on Today alone. `defaults.test.ts` fails if any other code reads
+  `personal_project_id`. A phone's add button finds the screen's project
+  in the address (`/projects/<id>`; behind a task, none).
 - **Dates are strings.** A calendar date is `"YYYY-MM-DD"`, already the
   account's; today is the server's (`me.today`, the home's `today`).
   Nothing parses one with `Date` or reads it in the browser's zone:
@@ -144,11 +155,15 @@ treat a change to what it renders, stores or sends as a security change.
 - **The keyboard's shortcuts** never act in a field, a menu, a dialog or
   the notifications (`shortcuts.ts`, `whyNot`), nor while one is open
   anywhere (a row's menu, its Due editor, its sheet), and, while a task's
-  panel lies over the page (768 to 1,099 px wide, `usePanelOver`), not on
-  the rows it covers: `main` is inert then, and the header stays in
-  reach. `SHORTCUTS` is the one list the bindings and the `?` dialog
-  share; a chord with Shift that names no character (Shift+F10) is bound
-  by its name (`shortcutName`).
+  panel lies over the page (768 to 1,099 px wide with the rail collapsed,
+  to 1,279 px with it pinned: `usePanelOver`, which the panel's classes
+  read too), not on the rows it covers: `main` is inert then, and the
+  header and the rail stay in reach. `SHORTCUTS` is the one list the
+  bindings and the `?` dialog share; a chord with Shift that names no
+  character (Shift+F10) is bound by its name (`shortcutName`). A
+  sequence (`g` then a key) is an entry of its own; each of its keys
+  passes `whyNot` alone, and a `g` waits `SEQUENCE_MS` (1,500 ms) for the
+  next, which, naming nothing, does what it does alone.
 - **A row's menu of quick actions is the app's one** (`features/row-menu`;
   web design 6, "Quick actions"): the shell's `RowMenuProvider` renders
   the one open menu, outside every row, and rows reach it through
@@ -168,17 +183,28 @@ treat a change to what it renders, stores or sends as a security change.
   the phone's sheet is itself a Radix modal, and prevents the default of
   every Escape as it is captured, to keep Radix from closing it before an
   editor inside hears the key.
-- **On a phone a task is a sheet over the list it was opened from**
-  (`task-sheet.tsx`; web design 6, "On a phone"), the address still
-  `/task/<id>`. A row's link puts where it was opened from in the
-  address's state (`features/task/task-entry.ts`), which the shell reads to
-  show the search behind the sheet (`SearchBehind`, which names no page,
-  takes no focus and reads nothing again as it mounts); anything else has
-  the home behind it. It closes as the desktop's panel does (below).
+- **A task lies over the list it was opened from, on both layouts**
+  (phase 2 design 6.9): beside or under the desktop's panel, under the
+  phone's sheet (`task-sheet.tsx`), the address still `/task/<id>`. A
+  row's link, Enter and quick add's Open put where it was opened from in
+  the address's state (`features/task/task-entry.ts`), and `listBehind`
+  reads it back, accepting every list address (`/`, `/today`,
+  `/upcoming`, `/projects/<id>`, `/filters/<id>`, `/search`) and nothing
+  else; anything else, a task opened from outside the app included, has
+  the Overview behind it. The list routes and the task's render one
+  element, `ListHost` (`features/shell/list-host.tsx`), so that a list
+  keeps its state (open days, the selection, the window's place) while a
+  task opens and closes over it; keep it so, and never give a list route
+  an element of its own. `ListHost` works a project's or a filter's id
+  out of the list's address, never the router's params, which at
+  `/task/:id` are the task's. Behind a task a screen names no page, takes
+  no focus and reads nothing again as it mounts (`useBehindTask`; the
+  shared hooks' `behind`, `SearchBehind`). It closes as the desktop's
+  panel does (below).
 - **A task closes one way on both layouts** (web design 6, "Open"):
   through its one close, `useTaskClose` (`features/task/task-navigation.tsx`),
   which goes back one entry when the task was opened in the app, and puts
-  the home in its place where the app started (the router's `default`
+  the Overview in its place where the app started (the router's `default`
   key, or `isFirstEntry`); nothing pushes `/` to close a task. Every way
   out takes it: the panel's and the sheet's Close and Escape, the sheet's
   backdrop and drag, the keyboard's Escape on the page, a delete, a task
@@ -188,6 +214,33 @@ treat a change to what it renders, stores or sends as a security change.
   `useGoToTask` (Enter, quick add's Open): over an open task it replaces
   that task's entry, keeping where it stood (`inPlaceOf`), so that one
   Close or Back returns to the list.
+- **A screen's level-one heading is `ScreenHeading`**
+  (`features/shell/screen-heading.tsx`), the Overview's hidden one too:
+  it names the page, and takes focus when a link brought the person (a
+  push or a replace), never on a first load, a pop, behind a task, or
+  when the screen already put focus inside main. A screen of one of many
+  (a project's, a filter's) renders keyed by its id, so that it decides
+  afresh for each; the browser suite finds it as `ScreenHeading`.
+- **The rail and the phone's "Go to" list the same lines from one
+  model,** `features/rail/rail-model.ts`: the screen on show
+  (`currentScreen`, the list behind an open task), the lines in order,
+  the counts and their words, which the screens' headings use too, so
+  that a count beside a screen's name and beside its line read alike.
+  The counts are the Overview's data (`keys.home`), asked for only while
+  they show (the rail open or pinned, the sheet open) and never on a
+  screen that reads it already (`readsTheHome`): a rail that read it
+  always would add a request to every screen and after every change. The
+  keyboard reaches the rail through `rail-host.tsx`, never through the
+  page's elements. The phone's sheet, choosing a line, keeps Radix from
+  putting focus back on its trigger (`onCloseAutoFocus`): the new
+  screen's heading takes it.
+- **A pointer opens the rail by its own type, never the window's
+  media queries:** a `pointerenter` from a mouse or a pen starts the
+  150 ms intent; a finger's never does (a touch laptop's trackpad
+  hovers, its screen does not). Only the keyboard's focus
+  (`:focus-visible`, and no press just given inside it) opens it or holds
+  it open: a click's focus would flash it open on the way to the next
+  screen, and keep it open after.
 - **Dependencies** (`web/README.md`): every version exact
   (`save-exact`), the lockfile committed, install scripts off
   (`web/.npmrc`, and `npm ci --ignore-scripts` in CI and the image); a
@@ -263,6 +316,9 @@ treat a change to what it renders, stores or sends as a security change.
   next phases, web design 12) is skipped with `waitsFor(t, "…")`, naming
   what it waits for; when the screen merges, deleting that line is the
   change, and a failure then means the screen and its design disagree.
+- After the viewport changes (`Viewport`, `Phone`), the media queries'
+  change reaches the page with its next frame: wait for the layout the
+  flow expects (`waitRailWidth`, an element shown) before measuring.
 - The roles and accessible names the suite finds elements by are a
   contract, listed in `docs/web-accessible-names.md`: a screen keeps them,
   and a change to one changes the suite and that list in the same commit.

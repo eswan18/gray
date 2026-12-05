@@ -668,7 +668,12 @@ func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Look around"})
 	// Each page opened anew is a client with a cap of its own: the page
 	// before it is let finish first, so that the most in flight is one
-	// page's.
+	// page's. Its reads begin once GET /me has answered, which leaves a gap
+	// with none in flight: so first the Overview's sections and the rail's
+	// projects, whose reads begin with the saved filters', and then none
+	// in flight.
+	h.WaitVisible(Section("Today"))
+	h.WaitVisible(Role("list", "Projects").Within(Role("navigation", "Go to")))
 	h.WaitAPIIdle()
 	h.Go("/")
 	h.WaitVisible(Row("Look around"))

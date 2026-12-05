@@ -336,15 +336,25 @@ section 7 of the server design.
 Gray's primary interface, served by the server itself at its own address
 (`/`), so it uses the browser session sign-in already sets: the Overview,
 quick add and four sections (Overdue, Today, Ready, Coming up), each with
-the SQL that defines it; completion with undo; a task panel that
+the SQL that defines it; Today and Upcoming, each a screen of its own; a
+screen for each project, the Overview's sections narrowed to it with a
+fifth, Later, its labels, and quick add adding to it; a screen for each
+saved filter, the server's run of its saved clause; on desktop an icon
+rail at the left that opens on hover or the keyboard's focus and can be
+kept open (`[`), and on a phone a "Go to" sheet from the screen's name in
+the header, each counting what Today, Upcoming and each project hold;
+`g` then a key to go to a screen; completion with undo; a task panel that
 edits every field, with comments; a menu of quick actions on every task
 row (complete, skip, the due date and its repeat, priority, project,
 labels, delete), from the row's ⋮, a right-click, the `.` key, or a
-finger held on the row on a phone; search by title or by a raw `WHERE`
-clause; light and dark themes; keyboard shortcuts on desktop (`?` lists
-them); and a phone layout that installs to the home screen. The design is
+finger held on the row on a phone; a task opened over the list it came
+from; search by title or by a raw `WHERE` clause, narrowed to a project
+from that project's "Show all"; light and dark themes; keyboard
+shortcuts on desktop (`?` lists them); and a phone layout that installs
+to the home screen. The design is
 `docs/superpowers/specs/2026-12-03-web-design.md`, which also lists what
-is not yet verified on a real phone.
+is not yet verified on a real phone, and its second phase, the rail and
+the screens, `docs/superpowers/specs/2026-12-05-web-phase2-design.md`.
 
 Quick add reads a typed line as the CLI's add does ("Typing a task's
 details", below): typing `Call dentist due tom 2pm p2 +health` shows

@@ -28,14 +28,53 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - The header (`banner`): on desktop the field "Search"; on a phone a
   button "Search"; button "Account", opening a menu with the item "Time
   zone: <zone>…", the theme's radio items, and "Sign out".
-- Main is the landmark "Tasks".
+- Main is the landmark "Tasks", on every screen.
 - The notifications region, "Notifications (F8)", holds every toast.
 - The time zone dialog: "Time zone".
+- Every screen's name is its level-one heading, which names the page too
+  ("Today · Gray"); a link that brings a person to a screen (the rail,
+  "Go to", the `g` keys, a not-found screen's link) puts focus on it. The
+  suite finds it as `ScreenHeading(<name>)`, since a section's level-two
+  heading can share its name ("Today" on Today).
+
+## The rail (desktop)
+
+- The landmark `navigation` "Go to", after the header and before main.
+- Links named by the screen's whole name: "Overview", "Today",
+  "Upcoming"; then the list "Projects" of a link named by each project's
+  whole name, the personal project first; then the list "Saved filters"
+  of a link named by each saved filter's name, left out when there are
+  none. Collapsed, a link shows only its icon or its project's first
+  letter, its name visually hidden; open (240 px), its name and count.
+- Where its count is known, a link is described by it: Today `5 tasks,
+  2 overdue` (or `3 tasks` with none overdue), Upcoming `4 tasks`, a
+  project `8 open tasks` (`1 open task`); the Overview and a saved filter
+  have none. The suite reads it as `Description`.
+- The screen on show's link (the list behind an open task, while one is
+  open) has `aria-current="page"`; a not-found screen marks none.
+- At its foot the toggle button "Keep open" (`aria-pressed`,
+  `aria-keyshortcuts="["`).
+- A list that could not be read says so, open: "Couldn’t load your
+  projects." or "Couldn’t load your saved filters.", with the button
+  "Try again".
+
+## The phone's header and "Go to"
+
+- The header: link "Gray" (to the Overview), a separator hidden from
+  assistive technology, then the button `Go to: <screen name>`
+  (`aria-haspopup="dialog"`), whose visible text is the screen's name.
+- The sheet: dialog "Go to", whose heading "Go to" takes focus as it
+  opens; the field "Find a view, project or filter"; the rail's links,
+  lists, descriptions and `aria-current`; "Nothing matches “<text>”." when
+  nothing does; and the button "Close". Focus goes back to the header's
+  button when it closes, or to the new screen's heading when a line was
+  chosen. The suite drags it down by its header (`DragSheet`).
 
 ## The Overview
 
 - A visually hidden level-one heading "Overview", which names the page
-  ("Overview · Gray").
+  ("Overview · Gray"). Nothing a person sees calls this screen "Home": a
+  project may be named Home.
 - Quick add: field "Add a task" (desktop). On a phone, button "Add a
   task", opening dialog "Add a task", which holds its own field "Add a
   task" and a button "Add". Escape in the desktop field leaves it.
@@ -75,6 +114,57 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   `DueCell(<title>)`.
 - On desktop, the foot's button "? for keyboard shortcuts" opens the
   dialog "Keyboard shortcuts", as the `?` key does.
+
+## Today
+
+- Heading "Today", with its count beside it, said `5 tasks, 2 overdue`
+  as the rail says it.
+- The Overview's sections "Overdue" (when not empty) and "Today", as the
+  Overview has them; with neither holding a task, "Nothing due today."
+- Quick add's field keeps its name "Add a task" (its placeholder "Add a
+  task for today").
+
+## Upcoming
+
+- Heading "Upcoming", its count said `3 tasks`; the rule's button "Show
+  the SQL for Upcoming: <the clause>", opening the dialog "Upcoming".
+- Each day with tasks is a section (role `region`) named by its level-two
+  heading, the day and its count: `Sat 5 Dec · 2 tasks`. A row there has
+  no due cell, or its time alone.
+- "Show all <N>" when the count passes the rows; "Nothing due in the
+  next seven days." when empty.
+
+## A project's screen
+
+- Heading, the project's name, its count beside it ("8 open", said `8
+  open tasks`).
+- The list "Labels of <name>" of the project's labels as text, then the
+  button "New label…" and its form (see "A new project or label").
+- The sections "Overdue" and "Later" (each when not empty), "Today",
+  "Ready" and "Coming up", as the Overview's; each rule's dialog holds,
+  under the clause, "Only the tasks of the project “<name>”."; "Show all
+  <N>" opens the search narrowed to the project.
+- A row shows the task's labels where the Overview's shows its project
+  (`#finance +1`).
+- Quick add's placeholder "Add a task to <name>"; "No open tasks in this
+  project." when it has none.
+- Not found: heading "Project not found", the line "This project was
+  deleted, or you're no longer in it.", and the link "Go to the
+  Overview".
+
+## A saved filter's screen
+
+- Heading, the filter's name, its count beside it ("6", said `6 tasks`;
+  `1,000 tasks so far` while pages remain); the rule's button "Show the
+  SQL for <name>: <the clause>", opening the dialog "<name>".
+- Its tasks in the list "Tasks"; "No tasks match this filter." when none
+  does.
+- A run the server refuses: a `role="alert"` saying "This filter doesn't
+  run: <the server's words>.", with the clause and a caret at the mistake
+  when the server finds one; busy and other failures say so, with "Try
+  again".
+- Not found: heading "Saved filter not found", the line "This saved
+  filter was deleted.", and the link "Go to the Overview".
 
 ## Quick add's chips
 
@@ -236,15 +326,29 @@ Every row's, wherever rows are (web design 6, "Quick actions").
   (`aria-pressed`) or a text starting with `WHERE`, field "WHERE clause"
   and button "Run". A refused clause is shown in a `role="alert"`, the
   server's message with a caret at its position.
-- The screen's state is in the address: `?q=` and `?where=`.
+- The screen's state is in the address: `?q=`, `?where=`, and
+  `&project=<id>` for a search narrowed to a project, shown above the
+  field as the text "In <name>" with the button "Search all projects".
+  A scope naming a project the person cannot see says "This project was
+  deleted, or you're no longer in it.", with "Search all projects".
 
 ## The keyboard
 
 - Dialog "Keyboard shortcuts". Its keys are each in a `kbd`: the row
   menu's `.`, "Shift+F10" and "Menu" among them, and a line under them
-  on the right-click and Shift.
+  on the right-click and Shift. A sequence's keys are joined by "then":
+  `g` then `o`, `t` or `u` go to the Overview, Today or Upcoming; `g`
+  then `p` or `f` put focus on the rail's current project or saved filter
+  (else its first), opening it; `[` is Keep open.
+- In the rail, ↑ and ↓ move between its links and Keep open, Home and
+  End to the first and last, and Escape puts focus back where it was
+  before `g p` or `g f` sent it there, else on main (with a task's panel
+  over main, on the panel's title).
 
 ## Notes for the suite
+
+- After the viewport changes, the media queries' change reaches the page
+  with its next frame: read a layout after the page has drawn it.
 
 - A desktop tab is a mouse's, `(hover: hover)` and `(pointer: fine)`, on
   every machine (the browser's `blink-settings`); a tab after `Phone` or
