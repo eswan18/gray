@@ -192,7 +192,6 @@ describe("the lines", () => {
     [{ kind: "filter", id: WAITING.id }, `filter:${WAITING.id}`],
     [{ kind: "project", id: "unknown" }, null],
     [{ kind: "search" }, null],
-    [{ kind: "manage" }, null],
     [null, null],
   ])("mark %j's line current", (current, key) => {
     const l = lists(current);
@@ -216,7 +215,7 @@ describe("the screen on show", () => {
     ["/projects/p1", { kind: "project", id: "p1" }],
     ["/filters/f1", { kind: "filter", id: "f1" }],
     ["/search", { kind: "search" }],
-    ["/manage", { kind: "manage" }],
+    ["/manage", null],
     ["/nope", null],
     ["/projects", null],
   ])("at %s is %j", (pathname, screen) => {
@@ -247,7 +246,6 @@ describe("the screen's name", () => {
     [{ kind: "today" }, "Today"],
     [{ kind: "upcoming" }, "Upcoming"],
     [{ kind: "search" }, "Search"],
-    [{ kind: "manage" }, "Manage"],
     [{ kind: "project", id: WORK.id }, "Work"],
     [{ kind: "project", id: "gone" }, "Project not found"],
     [{ kind: "filter", id: WAITING.id }, "Waiting on someone"],

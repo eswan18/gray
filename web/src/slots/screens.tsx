@@ -5,7 +5,7 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
  * Where the app mounts the screens of phase 2 (phase 2 design 6): Today,
- * Upcoming, a project's, a saved filter's, and Manage. Each is a chunk of
+ * Upcoming, a project's and a saved filter's. Each is a chunk of
  * its own, loaded when first needed: by its route (routes.tsx), or by
  * whatever shows it behind an open task. Each loader gives its screen by
  * the name its module exports, which does not change, whatever the screen
@@ -15,7 +15,6 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
  *   UpcomingScreen()               features/views/upcoming-screen.tsx
  *   ProjectScreen({ projectId })   features/project/project-screen.tsx
  *   FilterScreen({ filterId })     features/filter/filter-screen.tsx
- *   ManageScreen()                 features/manage/manage-screen.tsx
  *
  * A screen of one of many (a project's, a filter's) is given its id, read
  * from its address by whatever renders it, and rendered with the id as its
@@ -27,7 +26,6 @@ const importToday = () => import("@/features/views/today-screen");
 const importUpcoming = () => import("@/features/views/upcoming-screen");
 const importProject = () => import("@/features/project/project-screen");
 const importFilter = () => import("@/features/filter/filter-screen");
-const importManage = () => import("@/features/manage/manage-screen");
 
 /** Each screen's code once it has arrived, so that what shows it next needs no wait. */
 const loaded: {
@@ -35,7 +33,6 @@ const loaded: {
   upcoming?: Awaited<ReturnType<typeof importUpcoming>>;
   project?: Awaited<ReturnType<typeof importProject>>;
   filter?: Awaited<ReturnType<typeof importFilter>>;
-  manage?: Awaited<ReturnType<typeof importManage>>;
 } = {};
 
 export const loadTodayScreen = async () => (loaded.today ??= await importToday()).TodayScreen;
@@ -44,7 +41,6 @@ export const loadUpcomingScreen = async () =>
 export const loadProjectScreen = async () =>
   (loaded.project ??= await importProject()).ProjectScreen;
 export const loadFilterScreen = async () => (loaded.filter ??= await importFilter()).FilterScreen;
-export const loadManageScreen = async () => (loaded.manage ??= await importManage()).ManageScreen;
 
 /**
  * Every screen's code, for a test file that opens them (test/render.tsx's
@@ -57,7 +53,6 @@ export async function loadScreens(): Promise<void> {
     loadUpcomingScreen(),
     loadProjectScreen(),
     loadFilterScreen(),
-    loadManageScreen(),
   ]);
 }
 
@@ -65,7 +60,7 @@ export async function loadScreens(): Promise<void> {
  * What a screen's address shows on a first load while the screen's code
  * arrives (its route's hydrateFallbackElement, routes.tsx), in the shell,
  * busy: the heading, when the address alone names the screen (Today,
- * Upcoming, Manage), so that nothing jumps when the screen replaces it. It
+ * Upcoming), so that nothing jumps when the screen replaces it. It
  * names no page and takes no focus; the screen does both. Being replaced,
  * an element found in it can be gone by the next line of a test: wait for
  * what only the screen has (the page's name, say).

@@ -6,7 +6,6 @@ import { RouteError } from "@/features/shell/route-error";
 import { Shell } from "@/features/shell/shell";
 import {
   loadFilterScreen,
-  loadManageScreen,
   loadProjectScreen,
   loadTodayScreen,
   loadUpcomingScreen,
@@ -55,11 +54,6 @@ export const routes: RouteObject[] = [
       listRoute("upcoming", loadUpcomingScreen, "Upcoming"),
       listRoute("projects/:id", loadProjectScreen),
       listRoute("filters/:id", loadFilterScreen),
-      {
-        path: "manage",
-        lazy: async () => ({ Component: await loadManageScreen() }),
-        hydrateFallbackElement: <ScreenPending title="Manage" />,
-      },
       // The search screen, a chunk of its own loaded when first needed
       // (Task 14; slots/search.tsx); on a first load at /search, its heading
       // meanwhile. The function form of lazy: the router empties an object

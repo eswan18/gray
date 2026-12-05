@@ -462,7 +462,6 @@ describe("the screens of phase 2", () => {
     ["/upcoming", "Upcoming"],
     [`/projects/${WORK_ID}`, "Work"],
     [`/filters/${URGENT_ID}`, "Urgent"],
-    ["/manage", "Manage"],
   ])("shows %s inside the header and the labelled main, its heading %s", async (url, name) => {
     serveTheScreens();
     renderApp(url);
@@ -491,7 +490,6 @@ describe("the screens of phase 2", () => {
   it.each([
     ["/today", "today", "Today"],
     ["/upcoming", "upcoming", "Upcoming"],
-    ["/manage", "manage", "Manage"],
   ])(
     "shows %s's heading in the shell, busy, until the screen's code arrives",
     async (url, path, name) => {

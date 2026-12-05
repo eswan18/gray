@@ -13,8 +13,8 @@ import { nameKey } from "@/lib/typed/typed";
  * data, and draw what this gives.
  */
 
-/** A screen the rail or the sheet can show as current: a list screen, or Manage. */
-export type Screen = ListScreen | { kind: "manage" };
+/** A screen the rail or the sheet can show as current: a list screen. */
+export type Screen = ListScreen;
 
 /** Where a task is open: /task/<ref>. */
 const TASK_ADDRESS = /^\/task\/[^/]+\/?$/;
@@ -31,7 +31,6 @@ export function currentScreen(location: { pathname: string; state: unknown }): S
     const behind = listBehind(state);
     return (behind && listScreenOf(behind.pathname)) ?? { kind: "overview" };
   }
-  if (pathname === "/manage" || pathname === "/manage/") return { kind: "manage" };
   return listScreenOf(pathname);
 }
 
@@ -247,8 +246,6 @@ export function screenName(
       return "Upcoming";
     case "search":
       return "Search";
-    case "manage":
-      return "Manage";
     case "project": {
       if (!projects) return null;
       return projects.find((p) => p.id === screen.id)?.name ?? "Project not found";
