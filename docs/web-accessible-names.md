@@ -93,6 +93,9 @@ its field.
 
 ## Toasts
 
+Each toast is a list item of the notifications region; the suite finds
+the one to flick away by the "Undo" it holds.
+
 `Completed “<title>”` with a button "Undo"; `Reopened “<title>”`;
 `Deleted “<title>”`; "Already deleted"; "Moved to <project>" with
 "Removed labels: <names>"; "Skipped to <date>" (`Skipped to Fri 4 Dec`).

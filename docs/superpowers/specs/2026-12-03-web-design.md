@@ -533,6 +533,41 @@ The owner's decisions made while it was built are marked as such.
 - **Escape on the page leaves the toasts alone** (Radix Toast closed the
   newest on any Escape): x then Escape, to clear the selection or close
   the panel, keeps the Undo. On a toast, Escape still dismisses it.
+- **A sideways touch stops the browser's fling** (2026-12-04, found when
+  the suite's own swipe failed on Linux). Chrome on Android, ChromeOS and
+  Linux starts a fling whenever a finger lifts still moving, even from a
+  row whose touch-action (pan-y) leaves it nothing to scroll, and swallows
+  a tap that lands while the fling runs, as the one that stops it. In the
+  pinned Chrome on Linux, Undo tapped some 50 ms after a row was flicked
+  away at 750 or 1,500 px/s was lost 8 times in 8, and 240 ms after a
+  1,500 px/s flick 3 in 4; a tap after a row was flicked to the left, or a
+  toast flicked away, was lost 4 in 4. A row now prevents the default of a
+  touch's moves once it has decided the touch is sideways (a swipe, or a
+  drag to the left), never before and never for a vertical one, through a
+  touchmove listener of its own that is not passive, there from the row's
+  mount while the page is not pinch-zoomed. Chrome sends a touch's first
+  touchmove only once the touch leaves its own slop, 8 dp on Android,
+  under the row's 10 px, and sends the rest uncancellable when that one is
+  not prevented (a build whose slop was over the browser's lost the tap 3
+  times in 4), so that first touchmove decides a touch still pending, by
+  the same rule. A toast's moves (Radix makes it touch-action: none, for
+  its swipe to dismiss) are all prevented likewise. None of 74 such taps
+  was lost afterwards. A listener added at the press instead passed every
+  test here, but only because the suite's touches wait for the page
+  (below); by Chrome's design its compositor hears of such a listener with
+  the page's next frame, too late for a touch that begins while the main
+  thread is busy. The cost: a touch that starts on a row, or on the add
+  button over one, is sent blocking until it scrolls, so a vertical scroll
+  from a row starts about a frame later than before with the main thread
+  idle (from the touch to the browser's scroll: 46 to 54 ms before, 62 to
+  71 ms after; from a section's heading, 42 to 54 ms either way), and, by
+  Chrome's design, waits for a busy main thread's task to end, which the
+  suite cannot measure: Chrome's DevTools sends an injected touch only
+  once the page has handled the one before. Pan-y does not spare a
+  vertical pan the wait: a row's blocking listener makes the compositor's
+  allowed touch-action none. `TestPhoneFlickThenUndo` holds the fix, on
+  Linux (the Web job), and `TestPhoneScrollFromARow` that a vertical drag
+  from a row still scrolls; Chrome on macOS never swallowed the tap.
 - **Focus stays among the rows** when the focused row leaves (completed,
   its window closed): the next row, else the one before, else main, on
   the home as in the search.
@@ -645,6 +680,15 @@ before the owner relies on them (10):
   that complete, the screen's edges left to the system's back gesture,
   vertical scrolling never taken for a swipe, and no swipe while the page
   is pinch-zoomed.
+- The tap after a swipe (16, "A sideways touch stops the browser's
+  fling"). On Android's Chrome: swipe a row away fast and tap Undo at
+  once, and again a moment later, both for a swipe that starts slowly
+  and for one whose finger lands already moving; flick a row to the left,
+  and a toast away to the right, and tap something at once; every tap
+  must act. On an iPhone's Safari: the same; a vertical scroll that
+  starts on a row must start as smoothly as one that starts between
+  rows, the page busy too (just after an Undo); and a pinch on a row must
+  still zoom.
 - The add sheet staying above the on-screen keyboard, and the add button
   above the home indicator (the safe-area inset).
 - The phone's own pickers for dates, times, Priority and Project, a choice

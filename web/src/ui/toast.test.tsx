@@ -155,6 +155,51 @@ describe("the action", () => {
   });
 });
 
+describe("a touch on a toast", () => {
+  /** A touchmove on target: whether its default was prevented, and how often preventDefault was called. */
+  function touchMove(target: Element, cancelable = true) {
+    const e = new TouchEvent("touchmove", { bubbles: true, cancelable });
+    const prevent = vi.spyOn(e, "preventDefault");
+    target.dispatchEvent(e);
+    return { prevented: e.defaultPrevented, calls: prevent.mock.calls.length };
+  }
+
+  it("leaves no fling: its moves' default is prevented, by a listener that is not passive", () => {
+    const added = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const removed = vi.spyOn(EventTarget.prototype, "removeEventListener");
+    const { unmount } = render(<Toaster />);
+    show({
+      title: "Completed “Pay rent”",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo completing “Pay rent”", onClick() {} },
+    });
+    const li = items()[0];
+    // Radix's own: no touch on a toast scrolls.
+    expect(li.style.touchAction).toBe("none");
+    const own = (spy: typeof added) =>
+      spy.mock.calls.filter(([type], i) => spy.mock.contexts[i] === li && type === "touchmove");
+    expect(own(added).map(([, , options]) => options)).toEqual([{ passive: false }]);
+    expect(touchMove(li).prevented).toBe(true);
+    expect(touchMove(within(li).getByRole("button", { name: "Undo" })).prevented).toBe(true);
+    // One the browser has made uncancellable is left alone.
+    expect(touchMove(li, false)).toEqual({ prevented: false, calls: 0 });
+
+    unmount();
+    expect(own(removed).map(([, fn]) => fn)).toEqual(own(added).map(([, fn]) => fn));
+  });
+
+  it("leaves the page's own touches alone", () => {
+    render(
+      <>
+        <p>Page</p>
+        <Toaster />
+      </>,
+    );
+    show({ title: "Saved", duration: Infinity });
+    expect(touchMove(screen.getByText("Page")).prevented).toBe(false);
+  });
+});
+
 describe("dismissing", () => {
   it("closes on its Dismiss button", async () => {
     const user = userEvent.setup();

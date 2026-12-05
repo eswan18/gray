@@ -1319,6 +1319,30 @@ treat a change to what it renders, stores or sends as a security change.
   refetch is bounded by the `pages` option its infinite fetch reads
   (`use-search.ts`); without it a long `WHERE` search ran one filter per
   page after every change.
+- **A touch gesture the page handles itself must stop the browser's
+  fling,** or the tap after it is swallowed on Chromium (Android, ChromeOS
+  and Linux; not macOS). Chrome starts a fling whenever a finger lifts
+  still moving, even where touch-action leaves it nothing to scroll (a
+  row's pan-y, a toast's none), and takes a tap that lands while the
+  fling runs for the one that stops it: the tap's pointer events reach the
+  page, its click never comes. Undo tapped just after a brisk swipe did
+  nothing. Prevent the default of the touch's moves once the gesture is
+  the page's, and only when the event is `cancelable`, from a touchmove
+  listener added natively with `{ passive: false }` before the touch
+  starts (Chrome's compositor hears of one added at the press only with
+  the page's next frame); and know that Chrome sends no touchmove until a
+  touch leaves its own slop (8 dp on Android), and sends the rest
+  uncancellable if that first one is not prevented. The rows do it
+  (`use-swipe.ts`, the machine's `ownsMoves` and `firstTouchMove`), the
+  toasts too (`ui/toast.tsx`); `TestPhoneFlickThenUndo` holds it on
+  Linux, the Web job's, and passes on macOS either way, and
+  `TestPhoneScrollFromARow` that a vertical drag from a row still
+  scrolls. Such a listener makes a touch that starts on its element wait
+  for the main thread until it scrolls (a frame, idle). The suite's
+  `Swipe` lifts the finger at rest, and leaves no fling; `Flick` lifts it
+  moving, as people do. The suite cannot show what a busy main thread
+  does to a touch: Chrome's DevTools sends the next injected touch only
+  once the page has handled the last.
 - **Radix Toast closes the newest toast on any Escape,** wherever focus
   is, and leaves the key to the page. `ui/toast.tsx` ignores an Escape
   from outside the notifications, without preventing its default, so the

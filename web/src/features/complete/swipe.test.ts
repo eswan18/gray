@@ -5,12 +5,14 @@ import {
   click,
   CLICK_WINDOW_MS,
   EDGE_PX,
+  firstTouchMove,
   FLICK_MIN_PX,
   FLICK_PX_PER_MS,
   IDLE,
   moveTo,
   offsetOf,
   otherPress,
+  ownsMoves,
   press,
   progressOf,
   release,
@@ -385,6 +387,157 @@ describe("multi-touch", () => {
     expect(g.phase).toBe("pending");
     if (g.phase === "idle") throw new Error("unreachable");
     expect(g.id).toBe(9);
+  });
+});
+
+describe("owning the touch's moves, so the browser leaves no fling (ownsMoves)", () => {
+  it("not before the decision: not at the press, nor within the slop", () => {
+    expect(ownsMoves(press(IDLE, down()))).toBe(false);
+    const within = drag([
+      [SLOP_PX, 0],
+      [-SLOP_PX, SLOP_PX],
+    ]);
+    expect(within.phase).toBe("pending");
+    expect(ownsMoves(within)).toBe(false);
+  });
+
+  it("from the decision on, for a swipe, wherever the finger drifts after", () => {
+    const g = drag([[SLOP_PX + 1, 0]]);
+    expect(g.phase).toBe("swiping");
+    expect(ownsMoves(g)).toBe(true);
+    expect(ownsMoves(moveTo(g, { id: 1, x: X - 40, y: Y + 90, t: 1100 }))).toBe(true);
+  });
+
+  it("for a drag to the left, declined but sideways, and on however it turns", () => {
+    const g = drag([[-(SLOP_PX + 1), 0]]);
+    expect(g.phase).toBe("declined");
+    expect(ownsMoves(g)).toBe(true);
+    expect(ownsMoves(moveTo(g, { id: 1, x: X, y: Y + 150, t: 1100 }))).toBe(true);
+    expect(ownsMoves(drag([[-13, 12]]))).toBe(true);
+  });
+
+  it("never for a touch declined as vertical, however far across it goes after", () => {
+    for (const path of [[[0, 20]], [[3, -15]], [[-5, 11]]] as [number, number][][]) {
+      const g = drag(path);
+      expect(g.phase).toBe("declined");
+      expect(ownsMoves(g)).toBe(false);
+      expect(ownsMoves(moveTo(g, { id: 1, x: X + 200, y: Y, t: 1100 }))).toBe(false);
+      expect(ownsMoves(moveTo(g, { id: 1, x: X - 200, y: Y, t: 1100 }))).toBe(false);
+    }
+  });
+
+  it("never at 45°, which is the page's scroll", () => {
+    expect(ownsMoves(drag([[12, 12]]))).toBe(false);
+    expect(ownsMoves(drag([[-12, 12]]))).toBe(false);
+    expect(ownsMoves(drag([[-12, -12]]))).toBe(false);
+  });
+
+  it("never for a pen, which swipes all the same", () => {
+    const right = drag(slowRight(60), { type: "pen" });
+    expect(right.phase).toBe("swiping");
+    expect(ownsMoves(right)).toBe(false);
+    expect(ownsMoves(drag([[-20, 0]], { type: "pen" }))).toBe(false);
+  });
+
+  it("no longer once interrupted: a second finger's pinch is the browser's", () => {
+    const swiping = drag(slowRight(60));
+    expect(ownsMoves(otherPress(swiping, { id: 2, type: "touch", primary: false, t: 1500 }))).toBe(
+      false,
+    );
+    expect(ownsMoves(press(swiping, down({ id: 2, primary: false, x: 150 })))).toBe(false);
+    expect(ownsMoves(abort(swiping))).toBe(false);
+    const left = drag([[-20, 0]]);
+    expect(ownsMoves(otherPress(left, { id: 2, type: "touch", primary: false, t: 1500 }))).toBe(
+      false,
+    );
+    expect(ownsMoves(abort(left))).toBe(false);
+  });
+
+  it("no longer once released or cancelled", () => {
+    expect(ownsMoves(up(drag(slowRight(150)), 150, 2000).gesture)).toBe(false);
+    expect(ownsMoves(up(drag([[-20, 0]]), -20, 2000).gesture)).toBe(false);
+    expect(ownsMoves(cancel(drag(slowRight(60)), 1))).toBe(false);
+    expect(ownsMoves(IDLE)).toBe(false);
+  });
+});
+
+describe("the browser's first touchmove (firstTouchMove)", () => {
+  it("decides a pending touch once the browser has held back an earlier move's touchmove", () => {
+    // Chrome sends no touchmove until the touch leaves its own slop, which
+    // on Android (8 dp) is under SLOP_PX.
+    const g = drag([
+      [3, 0],
+      [6, 1],
+      [9, 2],
+    ]);
+    expect(g.phase).toBe("pending");
+    const now = firstTouchMove(g);
+    expect(now.phase).toBe("swiping");
+    expect(offsetOf(now)).toBe(9);
+    expect(ownsMoves(now)).toBe(true);
+  });
+
+  it("decides by the axis lock's own rule: vertical is declined and the browser's, left is sideways", () => {
+    const down = firstTouchMove(
+      drag([
+        [1, 3],
+        [2, 6],
+        [4, 9],
+      ]),
+    );
+    expect(down.phase).toBe("declined");
+    expect(ownsMoves(down)).toBe(false);
+    const diagonal = firstTouchMove(
+      drag([
+        [3, 3],
+        [7, 7],
+      ]),
+    );
+    expect(diagonal.phase).toBe("declined");
+    expect(ownsMoves(diagonal)).toBe(false);
+    const left = firstTouchMove(
+      drag([
+        [-3, 0],
+        [-8, 1],
+      ]),
+    );
+    expect(left.phase).toBe("declined");
+    expect(ownsMoves(left)).toBe(true);
+  });
+
+  it("decides a first move already half the slop away, though none was held back", () => {
+    const g = drag([[SLOP_PX / 2, 2]]);
+    expect(g.phase).toBe("pending");
+    expect(firstTouchMove(g).phase).toBe("swiping");
+  });
+
+  it("leaves a touch to the slop when the browser showed no slop of its own", () => {
+    // A touchmove with the first small move, as a browser that sends every move does.
+    const first = drag([[2, 1]]);
+    expect(firstTouchMove(first)).toBe(first);
+    // Moves held back, but under 2 px: too little to read a direction from.
+    const still = drag([
+      [1, 0],
+      [1, 1],
+    ]);
+    expect(firstTouchMove(still)).toBe(still);
+  });
+
+  it("changes nothing once decided, nor for a pen, nor when idle", () => {
+    const swiping = drag([[SLOP_PX + 1, 0]]);
+    expect(firstTouchMove(swiping)).toBe(swiping);
+    const vertical = drag([[0, SLOP_PX + 1]]);
+    expect(firstTouchMove(vertical)).toBe(vertical);
+    const pen = drag(
+      [
+        [3, 0],
+        [6, 0],
+        [9, 0],
+      ],
+      { type: "pen" },
+    );
+    expect(firstTouchMove(pen)).toBe(pen);
+    expect(firstTouchMove(IDLE)).toBe(IDLE);
   });
 });
 
