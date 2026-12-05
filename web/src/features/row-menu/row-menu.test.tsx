@@ -607,6 +607,16 @@ describe("on a phone", () => {
     );
   });
 
+  it("a contextmenu with no finger down (a mouse's, a key's) leaves the next tap alone", async () => {
+    // Windows sends a mouse's contextmenu after its button is up, and a
+    // key's has no pointer at all: nothing is lifting, and the sheet's
+    // first tap must act.
+    const s = await open(rent, { layout: "phone" });
+    fireEvent.contextMenu(screen.getByRole("link", { name: "Pay rent" }));
+    await s.user.click(within(sheet()).getByRole("button", { name: "P3" }));
+    await waitFor(() => expect(writes(s)).toEqual(['PATCH {"priority":3}']));
+  });
+
   it("Android's contextmenu opens it too, the browser's turned down", async () => {
     await open(rent, { layout: "phone" });
     expect(fireEvent.contextMenu(screen.getByRole("link", { name: "Pay rent" }))).toBe(false);

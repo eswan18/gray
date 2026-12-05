@@ -3,6 +3,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -35,6 +36,7 @@ const StoreContext = createContext<RowMenuStore | null>(null);
 export function RowMenuProvider({ children }: { children: ReactNode }) {
   const [store] = useState(() => new RowMenuStore());
   const session = useSyncExternalStore(store.subscribe, store.get, store.get);
+  useEffect(followFingers, []);
   return (
     <StoreContext.Provider value={store}>
       {children}
@@ -49,20 +51,57 @@ function linkOf(row: Element | null): HTMLElement | null {
 }
 
 /**
+ * The touch and pen pointers down on the page now, from the window's own
+ * view of them (the provider listens while it is mounted): whether a
+ * contextmenu came while a finger is down (Android's long press), or with
+ * none (a mouse's, on Windows after its button is up; a key's).
+ */
+const fingersDown = new Set<number>();
+
+function followFingers(): () => void {
+  const capture = true;
+  const down = (e: globalThis.PointerEvent) => {
+    if (e.pointerType === "touch" || e.pointerType === "pen") fingersDown.add(e.pointerId);
+  };
+  const up = (e: globalThis.PointerEvent) => fingersDown.delete(e.pointerId);
+  window.addEventListener("pointerdown", down, capture);
+  window.addEventListener("pointerup", up, capture);
+  window.addEventListener("pointercancel", up, capture);
+  return () => {
+    window.removeEventListener("pointerdown", down, capture);
+    window.removeEventListener("pointerup", up, capture);
+    window.removeEventListener("pointercancel", up, capture);
+    fingersDown.clear();
+    swallowing = false;
+  };
+}
+
+/** Whether a lift's click is already waiting to be swallowed. */
+let swallowing = false;
+
+/**
  * A finger's lift after the long press that opened the menu (or after
  * Android's contextmenu, which comes while the finger is down) may be
  * followed by a click wherever it lifts, which could be the sheet now
  * risen under it. That click is swallowed, once, if it comes within
  * CLICK_WINDOW_MS of the lift and before any other press: a tap of the
- * sheet's, however soon, has a press of its own, and acts.
+ * sheet's, however soon, has a press of its own, and acts. Only while a
+ * finger is down: with none (a mouse's contextmenu, a key's), the next
+ * lift is a tap's, and nothing is swallowed. Armed once, however many
+ * ways the one press asked (the long press, then Android's contextmenu).
  */
 function swallowTheLiftsClick(): void {
+  if (fingersDown.size === 0 || swallowing) return;
+  swallowing = true;
   const capture = true;
+  const pressed = new Set(fingersDown);
   const onUp = (up: globalThis.PointerEvent) => {
+    if (!pressed.has(up.pointerId)) return;
     window.removeEventListener("pointerup", onUp, capture);
     window.removeEventListener("pointercancel", onUp, capture);
     const until = up.timeStamp + CLICK_WINDOW_MS;
     const stop = () => {
+      swallowing = false;
       window.removeEventListener("click", onClick, capture);
       window.removeEventListener("pointerdown", stop, capture);
     };
