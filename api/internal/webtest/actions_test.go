@@ -904,6 +904,14 @@ func (tab *Tab) DragVertically(e El, dy float64) {
 // (swipeStepGap) apart, and lifts it lift after its last move.
 func (tab *Tab) drag(e El, dx, dy, stepPx float64, lift time.Duration, what string) {
 	tab.t.Helper()
+	tab.dragFrom(tab.pressPoint(e, 0.4, -1), dx, dy, stepPx, lift, what)
+}
+
+// pressPoint waits until e is uncovered where a finger presses on it, and
+// returns that point: fx of its width across, and fy px below its top, or
+// halfway down when fy is negative.
+func (tab *Tab) pressPoint(e El, fx, fy float64) [2]float64 {
+	tab.t.Helper()
 	var at [2]float64
 	tab.waitUntil(e.desc+" to be uncovered where a swipe starts", func(ctx context.Context) (bool, error) {
 		f, err := tab.only(ctx, e)
@@ -920,9 +928,21 @@ func (tab *Tab) drag(e El, dx, dy, stepPx float64, lift time.Duration, what stri
 		}`, &b); err != nil {
 			return false, err
 		}
-		at = [2]float64{b.X + b.Width*0.4, b.Y + b.Height/2}
+		y := b.Y + b.Height/2
+		if fy >= 0 {
+			y = b.Y + fy
+		}
+		at = [2]float64{b.X + b.Width*fx, y}
 		return true, tab.uncovered(ctx, f.backend, e, at)
 	})
+	return at
+}
+
+// dragFrom presses a finger at the point at, in the viewport, moves it dx
+// CSS pixels across and dy down in moves of at most stepPx, one frame
+// (swipeStepGap) apart, and lifts it lift after its last move.
+func (tab *Tab) dragFrom(at [2]float64, dx, dy, stepPx float64, lift time.Duration, what string) {
+	tab.t.Helper()
 	x, y := at[0], at[1]
 	touch := func(typ input.DispatchTouchEventType, f float64) chromedp.Action[chromedp.Void] {
 		points := []*input.TouchPoint{{X: x + dx*f, Y: y + dy*f, ID: new(1.0)}}
@@ -941,6 +961,38 @@ func (tab *Tab) drag(e El, dx, dy, stepPx float64, lift time.Duration, what stri
 	// The finger lifts, still or moving: a pace, not a wait for anything.
 	steps = append(steps, chromedp.Sleep(lift), touch(input.DispatchTouchEventTypeTouchEnd, 1))
 	tab.do(what, steps...)
+}
+
+// DragSheet draws a finger dy CSS pixels down from the top of e, a phone's
+// task sheet: from its grab handle, in its middle, 8 px below its top edge,
+// where the sheet's header takes the drag (use-sheet-drag.ts), at Swipe's
+// pace, lifted at rest.
+func (tab *Tab) DragSheet(e El, dy float64) {
+	tab.t.Helper()
+	tab.dragFrom(tab.pressPoint(e, 0.5, 8), 0, dy, swipeStepPx, swipeRest,
+		fmt.Sprintf("drag %s down by %.0f px", e.desc, dy))
+}
+
+// FlickSheet draws a finger dy CSS pixels down from where DragSheet starts
+// on e at about speed CSS pixels a second, and lifts it a frame after its
+// last move, still moving, as Flick does.
+func (tab *Tab) FlickSheet(e El, dy, speed float64) {
+	tab.t.Helper()
+	step := speed * swipeStepGap.Seconds()
+	tab.dragFrom(tab.pressPoint(e, 0.5, 8), 0, dy, step, swipeStepGap,
+		fmt.Sprintf("flick %s down by %.0f px at %.0f px/s", e.desc, dy, speed))
+}
+
+// TapAbove taps the page above e, in the middle of the strip between the
+// window's top and e's: where a phone's task sheet leaves the page behind
+// it in sight, dimmed, its backdrop.
+func (tab *Tab) TapAbove(e El) {
+	tab.t.Helper()
+	b := tab.Box(e)
+	if b.Y < 2 {
+		tab.fail("%s has no room above it to tap: its top is at %.0f px", e.desc, b.Y)
+	}
+	tab.do("tap above "+e.desc, chromedp.TapXY(b.X+b.Width/2, b.Y/2))
 }
 
 // A swipe's moves: at most this far, this long apart (one frame); and how

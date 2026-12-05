@@ -37,7 +37,7 @@ export interface TaskPanelHost {
   labels?: ComponentType<TaskPieceProps>;
   /** The comments, after the fields. */
   comments?: ComponentType<TaskPieceProps>;
-  /** Skip, Reopen and Delete: the footer of the desktop panel, the header of the phone's screen. */
+  /** Skip, Reopen and Delete: the footer of the desktop panel, the header of the phone's sheet. */
   actions?: ComponentType<TaskPieceProps & { place: "footer" | "header" }>;
 }
 

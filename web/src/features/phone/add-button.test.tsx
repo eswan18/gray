@@ -107,12 +107,15 @@ describe("the add button", () => {
     expect(space()).toBeNull();
   });
 
-  it("is not on the task screen, nor its room", async () => {
-    const { me } = setup("phone", "/task/0123abcd-0000-4000-8000-000000000000");
-    await waitFor(() => expect(me).toHaveLength(1));
-    await act(async () => {});
-    expect(screen.queryByRole("button", { name: "Add a task" })).toBeNull();
-    expect(space()).toBeNull();
+  it("stays under a task's sheet, with its room, out of reach", async () => {
+    setup("phone", "/task/0123abcd-0000-4000-8000-000000000000");
+    const button = await addButton();
+    // Where it was, so that nothing behind the sheet moves; inert, as the
+    // page behind the sheet is (the shell).
+    expect(button).toHaveAttribute("inert");
+    expect(space()).not.toBeNull();
+    act(() => void nav.go!("/"));
+    expect(button).not.toHaveAttribute("inert");
   });
 });
 
@@ -121,7 +124,10 @@ describe("the sheet", () => {
     const { user } = setup();
     await open(user);
     expect(within(sheet()).getByRole("button", { name: "Add" })).toBeInTheDocument();
-    const button = screen.getByRole("button", { name: "Add a task", hidden: true });
+    // Hidden by the dialog itself (aria-hidden), so nameless to a query.
+    const button = screen
+      .getAllByRole("button", { hidden: true })
+      .find((b) => b.getAttribute("aria-label") === "Add a task")!;
     expect(button).toHaveClass("invisible");
     expect(button).toHaveAttribute("aria-expanded", "true");
   });
@@ -259,12 +265,12 @@ describe("the sheet", () => {
     expect(readDraft("quick-add")).toBe("Kept");
   });
 
-  it("closes when the task screen opens, and does not come back by itself", async () => {
+  it("closes when a task opens over it, and does not come back by itself", async () => {
     const { user } = setup();
     await open(user);
     act(() => void nav.go!("/task/0123abcd-0000-4000-8000-000000000000"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add a task", hidden: true })).toBeNull();
+    expect(await addButton()).toHaveAttribute("inert");
     act(() => void nav.go!("/"));
     expect(await addButton()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -384,7 +390,7 @@ describe("in the app", () => {
     expect(screen.queryByRole("button", { name: "Add a task" })).toBeNull();
   });
 
-  it("is not on the phone's task screen", async () => {
+  it("is under the phone's task sheet, out of reach, its room kept", async () => {
     signedIn();
     const reading = task({ id: ID, title: "Read a book" });
     answers("get", `/api/v1/tasks/${ID}`, ok(reading));
@@ -392,11 +398,15 @@ describe("in the app", () => {
     answers("get", "/api/v1/projects", ok([project({ id: reading.project_id })]));
     answers("get", "/api/v1/projects/:id/labels", ok([]));
     renderApp("/task/" + ID, { layout: "phone" });
-    const taskScreen = await screen.findByRole("region", { name: "Read a book" });
-    expect(screen.getByRole("main")).toContainElement(taskScreen);
-    await screen.findByRole("heading", { name: "Comments" });
+    const taskSheet = await screen.findByRole("dialog", { name: "Read a book" });
+    await within(taskSheet).findByRole("heading", { name: "Comments" });
+    // Behind the sheet, hidden from assistive technology and inert.
     expect(screen.queryByRole("button", { name: "Add a task" })).toBeNull();
-    expect(space()).toBeNull();
+    const button = screen
+      .getAllByRole("button", { hidden: true })
+      .find((b) => b.getAttribute("aria-label") === "Add a task");
+    expect(button).toHaveAttribute("inert");
+    expect(space()).not.toBeNull();
   });
 
   it("opens the sheet over the phone's home, whose rows swipe", async () => {

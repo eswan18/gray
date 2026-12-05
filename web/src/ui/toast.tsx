@@ -2,6 +2,7 @@ import * as RadixToast from "@radix-ui/react-toast";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
+import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/ui/cn";
 import {
   DEFAULT_DURATION_MS,
@@ -62,6 +63,13 @@ export function Toaster() {
       ))}
       <RadixToast.Viewport
         ref={viewport}
+        // Off: Radix announces each toast itself, by a status of its own.
+        // Said all the same, so that a modal dialog or sheet (the task's,
+        // on a phone) leaves the toasts in the accessibility tree: Radix
+        // hides everything outside a modal (aria-hidden), but never an
+        // element with aria-live, and Undo must stay reachable over the
+        // task's sheet, where completing it offers one.
+        aria-live="off"
         className={cn(
           "fixed bottom-6 left-6 z-50 m-0 flex w-[360px] list-none flex-col gap-2 p-0",
           "max-md:inset-x-4 max-md:bottom-[calc(96px+env(safe-area-inset-bottom))] max-md:w-auto",
@@ -187,6 +195,13 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
       }}
       className={cn(
         "relative flex items-start gap-3 overflow-hidden rounded-lg bg-inverse py-3 pr-2 pl-4 text-on-inverse",
+        // Radix makes a toast shown before a modal opened (the Undo of a row
+        // completed just before a task's sheet) let presses through to the
+        // modal beneath it, though it is drawn above it: a tap on its Undo
+        // pressed whatever of the sheet lay there. A toast takes its own
+        // presses; Radix counts the notifications a part of every modal (a
+        // branch of its layers), so a press there closes none.
+        "pointer-events-auto!",
         "shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
         "data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[swipe=cancel]:translate-x-0",
         "data-[swipe=end]:translate-x-[var(--radix-toast-swipe-end-x)]",
@@ -238,14 +253,6 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
   );
 }
 
-function reducedMotion(): boolean {
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A bar along the toast's foot that drains until endsAt: decoration,
  * hidden from assistive technology. While paused (endsAt undefined) it
@@ -279,7 +286,7 @@ function Countdown({
     if (typeof el.animate !== "function") return;
     const animation = el.animate([{ transform: scale(remaining) }, { transform: "scaleX(0)" }], {
       duration: remaining,
-      easing: reducedMotion()
+      easing: prefersReducedMotion()
         ? `steps(${Math.max(1, Math.ceil(remaining / 1_000))}, end)`
         : "linear",
       fill: "forwards",

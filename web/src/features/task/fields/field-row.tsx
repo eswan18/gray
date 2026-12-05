@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 
+import { escapeUsed } from "@/features/task/escape";
 import { cn } from "@/ui/cn";
 
 export type FieldLayout = "desktop" | "phone";
@@ -112,15 +113,16 @@ export function FieldRow({
   let body: ReactNode;
   if (onEdit && editing && children) {
     body = (
-      // Escape cancels from any of the editor's controls. The listener only
-      // hears keys bubbling from those real controls; the wrapper takes no
-      // focus and does nothing else.
+      // Escape cancels from any of the editor's controls, unless a dialog
+      // above used it (escape.ts). The listener only hears keys bubbling
+      // from those real controls; the wrapper takes no focus and does
+      // nothing else.
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions
       <div
         ref={editorRef}
         className="flex w-full min-w-0 flex-col items-start gap-2"
         onKeyDown={(e) => {
-          if (e.key !== "Escape" || e.defaultPrevented || !onCancel) return;
+          if (e.key !== "Escape" || escapeUsed(e) || !onCancel) return;
           e.preventDefault();
           e.stopPropagation();
           onCancel();

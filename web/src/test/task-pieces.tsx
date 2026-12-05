@@ -476,19 +476,18 @@ function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
   const taskId = /^\/task\/([^/]+)$/.exec(pathname)?.[1];
   return (
     <>
-      {(taskId === undefined || layout === "desktop") && (
-        <main id="main">
-          <h1>Home</h1>
-          <HomeProbe />
-          <ul>
-            {rows.map((t) => (
-              <li key={t.id} id={`row-${t.id}`}>
-                <Link to={`/task/${t.id}`}>{t.title}</Link>
-              </li>
-            ))}
-          </ul>
-        </main>
-      )}
+      {/* On a phone the task's sheet lies over the page, inert behind it. */}
+      <main id="main" inert={layout === "phone" && taskId !== undefined}>
+        <h1>Home</h1>
+        <HomeProbe />
+        <ul>
+          {rows.map((t) => (
+            <li key={t.id} id={`row-${t.id}`}>
+              <Link to={`/task/${t.id}`}>{t.title}</Link>
+            </li>
+          ))}
+        </ul>
+      </main>
       {taskId !== undefined && <TaskRoute taskId={taskId} layout={layout} />}
       <footer>
         <p data-testid="where">{pathname + search}</p>

@@ -55,7 +55,7 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
       )
       .filter((el) => !/\b(?:size|min-h)-(?:1[1-9]|[2-9]\d)\b/.test(el.className))
       .map((el) => el.getAttribute("aria-label") ?? el.textContent);
-  expect(small(screen.getByRole("region", { name: "Water plants" }))).toEqual([]);
+  expect(small(screen.getByRole("dialog", { name: "Water plants" }))).toEqual([]);
 
   await user.click(screen.getByRole("button", { name: "Change labels" }));
   await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
@@ -68,13 +68,15 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
   expect(small(screen.getByRole("dialog", { name: "Labels" }))).toEqual([]);
   await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
-  await settle(() => screen.queryByRole("dialog") === null);
+  await settle(() => screen.queryByRole("dialog", { name: "Labels" }) === null);
+  // Each Escape closed only what was on top: the form, then the popover.
+  expect(screen.getByRole("dialog", { name: "Water plants" })).toBeInTheDocument();
 
   // The new project's form, in the select's place.
   await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
   await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "New project…");
   await settle(() => screen.queryByRole("textbox", { name: "Name of the new project" }) !== null);
-  expect(small(screen.getByRole("region", { name: "Water plants" }))).toEqual([]);
+  expect(small(screen.getByRole("dialog", { name: "Water plants" }))).toEqual([]);
   await user.keyboard("{Escape}");
 
   await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));

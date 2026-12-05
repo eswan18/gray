@@ -1,8 +1,9 @@
 import { Search } from "lucide-react";
-import { useCallback, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useState, type FormEvent } from "react";
 import { useMatch, useNavigate } from "react-router";
 
 import { parseSearchInput, searchHref } from "@/features/search/parse-input";
+import type { ListAddress } from "@/features/task/task-entry";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -122,6 +123,43 @@ export function HeaderSearch({ layout }: { layout: Layout }) {
         <Kbd>/</Kbd>
       </label>
     </form>
+  );
+}
+
+const importSearchScreen = () => import("@/features/search/search-screen");
+let searchScreen: Awaited<ReturnType<typeof importSearchScreen>> | undefined;
+
+/**
+ * The search screen's code, a chunk of its own loaded when first needed:
+ * by its route (routes.tsx), or behind a task's sheet (SearchBehindSlot).
+ * Once loaded it is known here, so that the search shown behind a sheet
+ * needs no wait.
+ */
+export async function loadSearchScreen() {
+  searchScreen ??= await importSearchScreen();
+  return searchScreen;
+}
+
+const LazySearchBehind = lazy(async () => ({
+  default: (await loadSearchScreen()).SearchBehind,
+}));
+
+/**
+ * Where the app mounts the search a task was opened from, behind the
+ * task's sheet on a phone (the shell; search-screen.tsx's SearchBehind).
+ * Its code is the search screen's, already here when the task was opened
+ * from the search; after a reload it arrives first, the search's heading
+ * standing in for it (SearchPending), out of sight behind the sheet. Which
+ * of the two is chosen once, as it mounts, so that the search is not
+ * mounted again when the code arrives.
+ */
+export function SearchBehindSlot({ location }: { location: ListAddress }) {
+  const [loaded] = useState(() => searchScreen);
+  if (loaded) return <loaded.SearchBehind location={location} />;
+  return (
+    <Suspense fallback={<SearchPending />}>
+      <LazySearchBehind location={location} />
+    </Suspense>
   );
 }
 

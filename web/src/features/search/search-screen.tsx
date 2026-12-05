@@ -8,7 +8,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useNavigationType, type Location } from "react-router";
 
 import { isApiError, messages } from "@/api/errors";
 import { useMe } from "@/api/hooks";
@@ -26,6 +26,7 @@ import {
 import { Results, ROW_HEIGHT } from "@/features/search/results";
 import { commandKey, SearchHelp } from "@/features/search/search-help";
 import { isClauseRefused, useSearchResults } from "@/features/search/use-search";
+import type { ListAddress } from "@/features/task/task-entry";
 import { WhereError } from "@/features/search/where-error";
 import { codePointEnd, utf16Index } from "@/lib/positions";
 import { messageOf, UNEXPECTED_MESSAGE } from "@/lib/report";
@@ -101,12 +102,46 @@ function tasksText(n: number): string {
  */
 export function SearchScreen() {
   useDocumentTitle("Search");
+  const location = useLocation();
+  const pop = useNavigationType() === "POP";
+  return <SearchPage location={location} pop={pop} behind={false} />;
+}
+
+/**
+ * The search a task was opened from, behind the task's sheet on a phone
+ * (the shell, at /task/<id>), as it was at its own address, from which it
+ * reads its state: its words, its results from the query cache, and the
+ * window's place in them, as Back to it would. It is out of reach behind
+ * the sheet, so it names no page (the task does), takes no focus, and reads
+ * nothing again as it mounts that it already has; Back, to the search's own
+ * address, shows the search itself again.
+ */
+export function SearchBehind({ location }: { location: ListAddress }) {
+  const at = useMemo<Location>(
+    () => ({ ...location, hash: "", state: null, mask: undefined }),
+    [location],
+  );
+  return <SearchPage location={at} pop behind />;
+}
+
+/**
+ * The search, at location: its own address (SearchScreen), or the one a
+ * task was opened from (SearchBehind). pop: arrived at by Back or Forward,
+ * or shown again, rather than by a link.
+ */
+function SearchPage({
+  location,
+  pop,
+  behind,
+}: {
+  location: Location;
+  pop: boolean;
+  behind: boolean;
+}) {
   const layout = useLayout();
   const phone = layout === "phone";
-  const location = useLocation();
   const navigate = useNavigate();
-  const navigationType = useNavigationType();
-  const [params] = useSearchParams();
+  const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const address = readAddress(params);
   const me = useMe().data;
   const completion = useRowCompletion();
@@ -136,9 +171,9 @@ export function SearchScreen() {
   );
 
   const sameMode = draft.mode === address.mode;
-  const results = useSearchResults(sameMode ? address.input : null);
+  const results = useSearchResults(sameMode ? address.input : null, { behind });
   useRefreshFailure(results);
-  const startAt = useScrollKept(location.key, navigationType === "POP");
+  const startAt = useScrollKept(location.key, pop);
 
   const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -157,10 +192,11 @@ export function SearchScreen() {
 
   // Where focus goes when the screen opens: into the field when the search
   // began in the header (or by /); onto the heading when the person came
-  // by a link (focus was left on nothing); nowhere on a first load or Back.
+  // by a link (focus was left on nothing); nowhere on a first load, on Back
+  // (to the row of a task just closed, focus-return.ts), or behind a task.
   const [opened] = useState(() => ({
-    focusField: (location.state as { focusField?: boolean } | null)?.focusField === true,
-    byLink: navigationType !== "POP",
+    focusField: !pop && (location.state as { focusField?: boolean } | null)?.focusField === true,
+    byLink: !pop,
   }));
   useEffect(() => {
     const field = fieldRef.current;
@@ -445,8 +481,12 @@ function useScrollKept(key: string, pop: boolean): number | undefined {
   // the next page may already have moved the window.
   useEffect(() => {
     lastY.current = window.scrollY;
+    // Kept as it changes, not only as the screen goes: the same search
+    // mounted again at once, behind a task's sheet (SearchBehind), reads it
+    // before this one has gone.
     const onScroll = () => {
       lastY.current = window.scrollY;
+      scrolledTo.set(keyRef.current, lastY.current);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {

@@ -42,8 +42,9 @@ function listenForFocus(): void {
 export function createQueryClient(gate: () => RefetchGate | undefined): QueryClient {
   listenForFocus();
   const held = (q: Query) => rollsForward(q.queryKey) && gate()?.held === true;
-  // A list shown again while held (the home, after a phone's Back from a
-  // task) shows what it had; every list is read once the gate is released.
+  // A list shown again while held (the search, after a phone's sheet over
+  // it closes) shows what it had; every list is read once the gate is
+  // released.
   const listHeld = (q: Query) => q.queryKey[0] === keys.taskLists[0] && gate()?.held === true;
   return new QueryClient({
     defaultOptions: {

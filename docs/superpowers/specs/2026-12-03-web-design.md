@@ -186,18 +186,52 @@ empty sections.
   holds, so that a due date edit still on its way cannot make it name a
   date the server does not hold yet. The row and the panel show it
   completed at once.
-- **Open** a task: a panel on the right on desktop, a full screen on a
-  phone, with its own address so Back works and a link can be shared. The
-  address carries the task's full id, since short ids grow and can become
-  ambiguous. A task opened by a short id (as the CLI prints it, or pasted)
-  is read by it once, and the address is then replaced by the task's
-  whole id, the one key every write to the task uses; Back from it, where
-  the app started, still stays in the app. Between 768 and 1,099 px wide
-  the panel lies over the right of the page, below the header, which
+- **Open** a task: a panel on the right on desktop, a sheet over the page
+  on a phone, with its own address so Back works and a link can be
+  shared. The address carries the task's full id, since short ids grow and
+  can become ambiguous. A task opened by a short id (as the CLI prints it,
+  or pasted) is read by it once, and the address is then replaced by the
+  task's whole id, the one key every write to the task uses; closing it,
+  where the app started, still stays in the app. Between 768 and 1,099 px
+  wide the panel lies over the right of the page, below the header, which
   stays in reach (search, the account menu); the page beneath it is inert
   while it is open, and the keys that act on rows do nothing there, so
   neither Tab nor a key reaches a row it covers. From 1,100 px it sits
   beside the column.
+- **On a phone** (owner's decision: "a modal rather than send us to a new
+  page… basically the whole screen, but clearly not a new page", with "a
+  way to easily close it again") the task is a sheet, as the add button's
+  is: a modal dialog named by
+  the task's title that rises from the bottom (not with reduced motion),
+  rounded at the top, and covers the screen but a strip of 44 px (past the
+  top's safe area) where the page it lies over shows, dimmed: a layer over
+  the page, not a page, and the strip a 44 px target. Behind it is the
+  list it was opened from: the home, or the search, as it was at its
+  address (a row's link says where it was opened from, in the address's
+  history entry, so that a reload and Forward keep it); a task opened from
+  outside the app, a shared link, lies over the home. The page behind is
+  inert, out of the accessibility tree, and does not scroll; focus goes
+  to the task's title, stays in the sheet, and goes back to the task's row
+  when it closes. Its header, which never scrolls, holds a grab handle,
+  the task's actions (Skip this one, Reopen, Delete task) and Close; the
+  task below scrolls on its own. It closes by Close (at the top right, where
+  a sheet's close is looked for, and the nearer top corner to a right
+  thumb), a tap on the dimmed strip, Escape (unless something on top of the
+  task uses it: an editor cancels its edit, a dialog or the Labels popover
+  closes alone), the browser's or the system's Back, and a drag of its
+  header down: the sheet follows the finger and closes past a quarter of
+  its height (96 px at least) or on a flick down (a row's flick: 0.5 px/ms
+  over the last 100 ms, 40 px at least), and springs back otherwise; a
+  drag on the task below scrolls it, never moves the sheet. Every way goes
+  back in history when the task was opened from the app, so that no entry
+  is left for Back to open it again (Forward does), and, where the app
+  started, replaces the task's address with the home's; one way at most
+  acts, however many are taken before the address changes. Its foot sits
+  on the visual viewport's, as the add sheet's: with the on-screen keyboard
+  up it sits on the keyboard, shortened to what shows, and the field being
+  typed in, with its Save or Add comment, is scrolled into sight. Toasts lie
+  above it, in reach, a press on one never closing it. On desktop, Close
+  and Escape go to "/", a new entry.
 - **Edit** in the panel: title, description, due date and time, when it
   becomes ready (a date for a one-off task; a number of days before the due
   date for a repeating one, since the server refuses a ready date on a
@@ -360,7 +394,7 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
 - **Not found** (404): the task was deleted elsewhere or the link is stale;
   the panel closes with a message and the lists refetch.
 - **A task that fails to render** shows "Couldn't show this task" in the
-  panel's place, with Close or Back; the home stays.
+  panel's place, or in the sheet's, with Close; the home stays.
 - **Conflict** (409): the server's message, as a toast.
 - **Validation** (400): the message beside the field when the field is on
   screen; otherwise a toast.
@@ -476,8 +510,9 @@ query is written against the schema as that leaves it.
   plan's task numbers in some comments come from how the build was merged.
 - **State.** Server data in TanStack Query, keyed so that one change
   invalidates exactly the lists it can affect. No other global store.
-- **Routing.** `/` (home), `/task/:ref` (home with the panel open; the
-  full-screen task on a phone), `/search`. Adding the later phases is adding
+- **Routing.** `/` (home), `/task/:ref` (home with the panel open; on a
+  phone the task's sheet over the home, or over the search it was opened
+  from), `/search`. Adding the later phases is adding
   routes and a shell around them. The page's title names the screen:
   "Home · Gray", "Search · Gray", "<the task's title> · Gray".
 - **Session.** The browser's session cookie, set by the server; the app
@@ -506,8 +541,11 @@ query is written against the schema as that leaves it.
   selection or close the panel, keeps the Undo; on a toast, Escape
   dismisses it.
 - **Phone.** Touch targets at least 44 px; swipe right on a row to
-  complete; the add button; a web app manifest and icons so it installs and
-  opens full screen. No service worker.
+  complete; the add button; a task in a sheet over the page (6, "On a
+  phone"); a web app manifest and icons so it installs and opens full
+  screen. No service worker. The sheet's header, which a finger drags,
+  stops the fling of a lift still moving as a row does (below), for every
+  touch on it, since nothing in it scrolls.
 - **The tap after a swipe.** Chrome on Android, ChromeOS and Linux starts
   a fling whenever a finger lifts still moving, even from a row whose
   touch-action (pan-y) leaves it nothing to scroll, and swallows a tap
@@ -631,6 +669,17 @@ them (10):
   an Undo); and a pinch on a row must still zoom.
 - The add sheet staying above the on-screen keyboard, and the add button
   above the home indicator (the safe-area inset).
+- The task's sheet (6, "On a phone"): dragging its header down with a
+  finger (that it follows, the quarter of its height that closes it, a
+  flick that closes it short of that, and the spring back), and a tap at
+  once after flicking it away; the system's Back gesture closing it; the
+  task scrolling inside it without the page behind it scrolling or the
+  browser's pull to refresh starting; the on-screen keyboard, with the
+  sheet on it and the field typed in (a date, the title, the comment box
+  and its Add comment) in sight, on iOS too, whose Safari pans the visual
+  viewport as it shows a field; the strip of the page above it, the
+  status bar's in the installed app included, being enough to read as the
+  page and to tap; and VoiceOver and TalkBack reaching Undo over it.
 - The phone's own pickers for dates, times, Priority and Project, a choice
   in each saving at once.
 - Enter making a new line in a comment, and the button sending it.

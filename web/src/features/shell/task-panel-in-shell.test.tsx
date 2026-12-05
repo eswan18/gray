@@ -9,7 +9,7 @@ import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
-import { renderApp, type Layout } from "@/test/render";
+import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 
 // The real task panel in the real shell (slots/task-panel.tsx): its host
@@ -20,6 +20,9 @@ import { server } from "@/test/server";
 // focus on a row that stays, and a move answered 404 for a task that is
 // gone is told once. And on a phone, one row completes once however many
 // times it is swiped and pressed.
+
+// The search's code, loaded before any test opens a task over it.
+beforeAll(loadLazyRoutes);
 
 const TODAY = "2026-12-03";
 const ANSWERED_AT = "2026-12-03T10:00:00Z";
@@ -391,15 +394,19 @@ describe("a task opened by a short reference, as the CLI prints it", () => {
     ).toBeInTheDocument();
   });
 
-  it("on a phone, keeps Back in the app when the short address was where it started", async () => {
+  it("on a phone, closes to the home in the address's place when the short address was where it started", async () => {
     const s = serve([ok(homeOf(all))], "phone");
     resolveRefs(s);
     const view = renderApp(`/task/${rent.id.slice(0, 8)}`, { layout: "phone" });
     await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
     await screen.findByRole("button", { name: "Title: Pay rent, change" });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+    // In the app, and in the task's place: Back has no task to bring back.
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await act(() => view.router.navigate(-1));
+    expect(view.router.state.location.pathname).toBe("/");
   });
 });
 
@@ -548,9 +555,106 @@ describe("a task the panel cannot show", () => {
         expect(screen.queryByRole("heading", { name: "Something went wrong" })).toBeNull();
       }
       const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: layout === "phone" ? "Back" : "Close" }));
+      await user.click(screen.getByRole("button", { name: "Close" }));
       await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
       expect(await within(main()).findByRole("link", { name: "Water plants" })).toBeVisible();
     },
   );
+});
+
+describe("on a phone, the task's sheet in the shell", () => {
+  const sheetOf = (title: string) => screen.getByRole("dialog", { name: title });
+  const sheetLoaded = (title: string) =>
+    screen.queryByRole("dialog", { name: title }) !== null &&
+    screen.queryByRole("heading", { name: "Comments" }) !== null;
+
+  it("opens over the home from a row and closes back to it, leaving no entry for Back to open it again", async () => {
+    serve([ok(homeOf(all))], "phone");
+    const view = renderApp("/", { layout: "phone" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Pay rent" }));
+    expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`);
+    await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
+    // The home is behind it, out of reach, the header too.
+    expect(screen.getByRole("link", { name: "Water plants", hidden: true })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Water plants" })).toBeNull();
+    expect(screen.queryByRole("banner")).toBeNull();
+    expect(document.title).toBe("Pay rent · Gray");
+
+    await user.click(within(sheetOf("Pay rent")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+    // Gone back, not on to a new "/": Back from here leaves the home.
+    expect(view.router.state.historyAction).toBe("POP");
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+    expect(document.title).toBe("Home · Gray");
+    // Forward opens it again, and Back closes it.
+    await act(() => view.router.navigate(1));
+    await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
+    await act(() => view.router.navigate(-1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(view.router.state.location.pathname).toBe("/");
+  });
+
+  it("opens from the search over the search, as it was, and Back brings back the search with focus on the row", async () => {
+    serve([ok(homeOf(all))], "phone");
+    const lists = answers("get", "/api/v1/tasks", ok([rent, plants]));
+    const view = renderApp("/search?q=a", { layout: "phone" });
+    const user = userEvent.setup();
+    const row = await screen.findByRole("link", { name: "Pay rent" });
+    // The results grown old, as a minute's reading leaves them.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 60_000);
+    await user.click(row);
+    await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
+    // Nobody looks at them behind the sheet: they are not read again.
+    expect(lists).toHaveLength(1);
+    // Behind it the search, its words and its results, not the home.
+    expect(screen.getByRole("textbox", { name: "Search titles", hidden: true })).toHaveValue("a");
+    expect(screen.getByRole("link", { name: "Water plants", hidden: true })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Home", hidden: true })).toBeNull();
+    // The task names the page; the search behind it does not.
+    expect(document.title).toBe("Pay rent · Gray");
+
+    await act(() => view.router.navigate(-1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(view.router.state.location.search).toBe("?q=a");
+    expect(screen.getByRole("textbox", { name: "Search titles" })).toHaveValue("a");
+    // The search itself, shown again, reads them as ever.
+    await waitFor(() => expect(lists).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+    expect(document.title).toBe("Search · Gray");
+  });
+
+  it("shows the home behind a task whose address the app was opened at", async () => {
+    serve([ok(homeOf(all))], "phone");
+    renderApp(`/task/${rent.id}`, { layout: "phone" });
+    await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
+    expect(await screen.findByRole("heading", { name: "Home", hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Water plants", hidden: true })).toBeInTheDocument();
+  });
+
+  it("completes from its checkbox with the toast's Undo in reach above it, a press there leaving it open", async () => {
+    const s = serve([ok(homeOf(all))], "phone");
+    const view = renderApp(`/task/${rent.id}`, { layout: "phone" });
+    await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    vi.useFakeTimers();
+
+    fireEvent.click(boxIn(sheetOf("Pay rent"), "Pay rent"));
+    await settle(() => s.count(`POST complete ${rent.id}`) === 1);
+    s.answer(rent);
+    await settle(
+      () => view.queryClient.getQueryData<Task>(keys.task(rent.id))?.completed_at === ANSWERED_AT,
+    );
+    // The notifications are not hidden by the sheet, as the page behind it is.
+    const undo = undoFor("Pay rent");
+    fireEvent.pointerDown(undo, { pointerType: "touch", isPrimary: true, button: 0 });
+    fireEvent.pointerUp(undo, { pointerType: "touch", isPrimary: true, button: 0 });
+    fireEvent.click(undo);
+    await settle(() => s.count(`POST reopen ${rent.id}`) === 1);
+    await step(100);
+    expect(sheetOf("Pay rent")).toBeInTheDocument();
+    expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`);
+    await step(UNDO_WINDOW_MS);
+  });
 });

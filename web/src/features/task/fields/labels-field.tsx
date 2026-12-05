@@ -195,8 +195,9 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 align="start"
                 sideOffset={6}
                 collisionPadding={16}
+                // Above the phone's task sheet (z-40), as every popover is.
                 className={cn(
-                  "z-30 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
+                  "z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
                   "w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto rounded-lg",
                   "border border-line bg-raised p-3 text-fg shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
                 )}

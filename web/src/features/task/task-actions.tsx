@@ -86,7 +86,7 @@ const afterDelete = (o: ChangeOutcome<void>) => (o.ok || isNotFound(o.error) ? "
 
 /**
  * Skip, Reopen and Delete (web design 6): the desktop panel's footer
- * (place "footer"), the phone screen's header ("header", 44 px targets,
+ * (place "footer"), the phone sheet's header ("header", 44 px targets,
  * Delete an icon named "Delete task"). Each is sent in its turn with the
  * task's edits (useTaskChange), is shown only once answered, and is
  * followed by a read of the task and the lists.

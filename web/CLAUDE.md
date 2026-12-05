@@ -136,6 +136,23 @@ treat a change to what it renders, stores or sends as a security change.
   lies over the page (768 to 1,099 px wide, `usePanelOver`), not on the
   rows it covers: `main` is inert then, and the header stays in reach.
   `SHORTCUTS` is the one list the bindings and the `?` dialog share.
+- **Escape in an open task closes only what is on top.** An editor takes
+  it for its own edit and stops its propagation; a dialog or popover above
+  the task takes it as Radix captures it; what is left closes the task
+  (`closeOnEscape`). Whether something used the key is asked of
+  `escapeUsed` (`features/task/escape.ts`), never of `defaultPrevented`:
+  the phone's sheet is itself a Radix modal, and prevents the default of
+  every Escape as it is captured, to keep Radix from closing it before an
+  editor inside hears the key.
+- **On a phone a task is a sheet over the list it was opened from**
+  (`task-sheet.tsx`; web design 6, "On a phone"), the address still
+  `/task/<id>`. A row's link puts where it was opened from in the
+  address's state (`features/task/task-entry.ts`), which the shell reads to
+  show the search behind the sheet (`SearchBehind`, which names no page,
+  takes no focus and reads nothing again as it mounts); anything else has
+  the home behind it. Every way the sheet closes goes through the task's
+  one close, at most once, which goes back in history, or replaces the
+  address where the app started (`useTaskClose`).
 - **Dependencies** (`web/README.md`): every version exact
   (`save-exact`), the lockfile committed, install scripts off
   (`web/.npmrc`, and `npm ci --ignore-scripts` in CI and the image); a
@@ -243,16 +260,32 @@ treat a change to what it renders, stores or sends as a security change.
   toasts too (`ui/toast.tsx`); `TestPhoneFlickThenUndo` holds it on
   Linux, the Web job's, and passes on macOS either way, and
   `TestPhoneScrollFromARow` that a vertical drag from a row still
-  scrolls. Such a listener makes a touch that starts on its element wait
-  for the main thread until it scrolls (a frame, idle). The suite's
-  `Swipe` lifts the finger at rest, and leaves no fling; `Flick` lifts it
-  moving, as people do. The suite cannot show what a busy main thread
-  does to a touch: Chrome's DevTools sends the next injected touch only
-  once the page has handled the last.
+  scrolls. The task sheet's header does it for every touch on it, as
+  nothing in it scrolls (`use-sheet-drag.ts`; `TestPhoneTaskSheet`). Such
+  a listener makes a touch that starts on its element wait for the main
+  thread until it scrolls (a frame, idle). The suite's `Swipe` lifts the
+  finger at rest, and leaves no fling; `Flick` lifts it moving, as people
+  do. The suite cannot show what a busy main thread does to a touch:
+  Chrome's DevTools sends the next injected touch only once the page has
+  handled the last, some 50 ms after it on a laptop whatever the pace
+  asked for, and the lift as late, which a flick's rule reads as a finger
+  that stopped: a flick in the suite closes or completes only past the
+  distance threshold, and the flick rule itself is the machines' unit
+  tests' (`swipe.test.ts`, `sheet-drag.test.ts`).
 - **Radix Toast closes the newest toast on any Escape,** wherever focus
   is, and leaves the key to the page. `ui/toast.tsx` ignores an Escape
   from outside the notifications, without preventing its default, so the
   page's own Escape still runs; inside them it dismisses.
+- **A modal hides the toasts and lets presses through them, unless told
+  otherwise.** Radix hides everything outside an open modal from
+  assistive technology, but never an element with `aria-live`: the toasts'
+  list carries `aria-live="off"` (Radix announces each toast itself), so
+  that Undo over the phone's task sheet can be found and pressed. And
+  Radix gives a toast shown before a modal opened `pointer-events: none`,
+  though it is drawn above the modal: a tap on its Undo pressed whatever of
+  the sheet lay beneath. Toasts are `pointer-events-auto!`; a press on one
+  closes no modal (Radix counts the notifications a branch of every layer).
+  `TestPhoneTaskSheetUndo` holds both.
 - **jsdom has no layout and no `inert`.** The virtualised results render
   nothing unless given `initialRect`; `inert` is only an attribute there,
   so code tests `hasAttribute("inert")`, and focus and Tab order under it
@@ -281,4 +314,8 @@ treat a change to what it renders, stores or sends as a security change.
   is the old value. After a change of theme, a colour read or an axe run
   saw the previous theme one time in three until the suite waited for
   running transitions to end (`WaitStill`, which `WaitSettled` and `Axe`
-  call). Read a computed style only after it.
+  call). Read a computed style only after it. The app itself reads a size
+  back at once in one place: the task's sheet, sized to the visual viewport
+  as the on-screen keyboard comes up, is then measured to keep the field
+  typed in within sight; so the sheet takes `motion-reduce:transition-none`,
+  and nothing of it transitions for a reader who asks for less motion.
