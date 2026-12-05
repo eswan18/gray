@@ -29,6 +29,21 @@ it.each(themes)("every control pair reaches 3:1 in %s", (theme) => {
   }
 });
 
+it.each(themes)(
+  "a framed field's focus changes its frame's border by 3:1 or more in %s",
+  (theme) => {
+    // ui/field-frame.ts: the border is line at rest, control while another
+    // control in the frame has focus (quick add's More), and focus while the
+    // field has it; WCAG 2.4.13 asks 3:1 between a focus indicator's states.
+    for (const was of ["line", "control"] as const) {
+      expect(
+        contrast(palette[theme].focus, palette[theme][was]),
+        `focus against ${was}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  },
+);
+
 it("computes WCAG's ratios", () => {
   expect(contrast("#000000", "#FFFFFF")).toBeCloseTo(21, 5);
   expect(contrast("#FFFFFF", "#000000")).toBeCloseTo(21, 5);

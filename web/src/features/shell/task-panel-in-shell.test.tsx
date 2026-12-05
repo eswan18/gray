@@ -467,7 +467,8 @@ describe("a move answered 404, in the shell", () => {
     await waitFor(() => expect(panelLoaded()).toBe(true));
     await user.click(within(panel()).getByRole("button", { name: /^Project: .*, change$/ }));
     const select = within(panel()).getByRole<HTMLSelectElement>("combobox", { name: "Project" });
-    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
+    // The two projects, and "New project…".
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
     s.tasks.delete(rent.id); // deleted elsewhere
     await user.selectOptions(select, "Work");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());

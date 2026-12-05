@@ -4,8 +4,10 @@ import type {
   FilterValidation,
   Home,
   Label,
+  LabelCreate,
   MoveResult,
   Project,
+  ProjectCreate,
   Task,
   TaskCreate,
   TaskEvent,
@@ -79,6 +81,18 @@ export const api = {
       kind: "read",
       signal,
     }),
+  // A project or a label from the pickers (web design 16): a create, so
+  // sent once, never again after an answer that does not say (the CLI's
+  // gray project add and gray label add). The server trims the name; a
+  // label's must be free among its project's live labels, a project's need
+  // not be.
+  createProject: async (name: string) =>
+    send<Project>({
+      method: "POST",
+      path: `${v1}/projects`,
+      body: { name } satisfies ProjectCreate,
+      kind: "once",
+    }),
   labels: async (projectId: string, signal?: AbortSignal) =>
     send<Label[]>({
       method: "GET",
@@ -86,6 +100,13 @@ export const api = {
       query: { limit: 1000 },
       kind: "read",
       signal,
+    }),
+  createLabel: async (projectId: string, name: string) =>
+    send<Label>({
+      method: "POST",
+      path: `${v1}/projects/${id(projectId)}/labels`,
+      body: { name } satisfies LabelCreate,
+      kind: "once",
     }),
   task: async (taskId: string, signal?: AbortSignal) =>
     send<Task>({ method: "GET", path: `${v1}/tasks/${id(taskId)}`, kind: "read", signal }),

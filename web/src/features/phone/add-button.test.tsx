@@ -221,6 +221,44 @@ describe("the sheet", () => {
     expect(within(sheet()).getByRole("button", { name: /^More/ })).toHaveClass("min-h-11");
   });
 
+  it("stays open on Escape in a new project's or label's field, which that Escape closes, focus back where it came from", async () => {
+    answers(
+      "get",
+      "/api/v1/projects",
+      ok([project({ id: PERSONAL_PROJECT_ID, name: "Personal" })]),
+    );
+    answers("get", `/api/v1/projects/${PERSONAL_PROJECT_ID}/labels`, ok([]));
+    const { user } = setup();
+    await open(user);
+    await user.type(field(), "Kept");
+    await user.click(within(sheet()).getByRole("button", { name: /^More/ }));
+    const select = within(sheet()).getByRole("combobox", { name: "Project" });
+    await within(select).findByRole("option", { name: "New project…" });
+
+    await user.selectOptions(select, "New project…");
+    expect(within(sheet()).getByRole("textbox", { name: "Name of the new project" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(sheet()).toBeInTheDocument();
+    expect(within(sheet()).queryByRole("textbox", { name: "Name of the new project" })).toBeNull();
+    // Back on the select, not on the sheet's container, where its focus trap
+    // puts focus that falls to the page.
+    await waitFor(() => expect(select).toHaveFocus());
+
+    const newLabel = await within(sheet()).findByRole("button", { name: "New label…" });
+    await user.click(newLabel);
+    expect(within(sheet()).getByRole("textbox", { name: "Name of the new label" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(sheet()).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(sheet()).getByRole("button", { name: "New label…" })).toHaveFocus(),
+    );
+
+    // The sheet's own Escape is untouched, and the draft is kept.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(readDraft("quick-add")).toBe("Kept");
+  });
+
   it("closes when the task screen opens, and does not come back by itself", async () => {
     const { user } = setup();
     await open(user);

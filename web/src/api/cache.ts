@@ -1,7 +1,8 @@
-import type { Query, QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
-import type { Task } from "@/api/types.gen";
+import type { Label, Project, Task } from "@/api/types.gen";
+import { byNameThenId } from "@/lib/order";
 
 /**
  * Whether a query holds data: the predicate for stopping a read already on
@@ -116,6 +117,52 @@ export function putTaskInLists(qc: QueryClient, task: Task): void {
 export function replaceTask(qc: QueryClient, task: Task): void {
   putTaskInLists(qc, task);
   qc.setQueryData(keys.task(task.id), task);
+}
+
+// A project or a label made from the pickers is in the cached lists the
+// moment the server answers: the projects (keys.projects) and a project's
+// labels (keys.labels). Neither is a task list nor a task: reading them
+// runs no roll-forward, so the refetch gate does not hold them
+// (query-client.ts's rollsForward, refetch-gate.ts) and no task list is
+// read again for them. A read of the list already on its way, which may
+// have left the server before the new one was made, is stopped first;
+// with no list cached yet, the list is read rather than shown as the new
+// one alone.
+
+/**
+ * Puts project, the server's answer to a create, in the cached projects,
+ * last, where the server lists it (ops.ListProjects: by when made), and
+ * its labels as none, which a project just made has.
+ */
+export async function addProject(qc: QueryClient, project: Project): Promise<void> {
+  await addTo(qc, keys.projects, project, (list) => list);
+  if (qc.getQueryData(keys.labels(project.id)) === undefined) {
+    qc.setQueryData<Label[]>(keys.labels(project.id), []);
+  }
+}
+
+/**
+ * Puts label, the server's answer to a create, in its project's cached
+ * labels, where the server lists it (ops.ListLabels: by name, by code
+ * point, then id).
+ */
+export async function addLabel(qc: QueryClient, label: Label): Promise<void> {
+  await addTo(qc, keys.labels(label.project_id), label, (list) => list.sort(byNameThenId));
+}
+
+async function addTo<T extends { id: string }>(
+  qc: QueryClient,
+  key: QueryKey,
+  item: T,
+  order: (list: T[]) => T[],
+): Promise<void> {
+  await qc.cancelQueries({ queryKey: key, exact: true });
+  const list = qc.getQueryData<T[]>(key);
+  if (list === undefined) {
+    void qc.invalidateQueries({ queryKey: key, exact: true });
+    return;
+  }
+  qc.setQueryData<T[]>(key, order([...list.filter((x) => x.id !== item.id), item]));
 }
 
 /**

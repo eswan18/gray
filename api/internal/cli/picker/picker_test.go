@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -445,6 +446,15 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 			done <- err
 		}()
 		require.True(t, out.WaitFor("Which?", deadline), "the picker never drew")
+		// Abandon erases only when no draw is under way, and the first
+		// frame's draw is not over when its bytes arrive: it still holds
+		// the drawing's lock for a moment, in which Abandon would rightly
+		// leave the frame (CI's race run caught that moment). The picker
+		// reads only between draws, and a moment with no key draws
+		// nothing, so once it has read one, no draw is under way, nor
+		// will one be.
+		term.Type("")
+		require.True(t, term.WaitReads(1, deadline), "the picker never read after its first frame")
 		Abandon()
 		assert.Equal(t, 1, term.Counts().Restores, "Abandon restores the terminal")
 		assert.True(t, strings.HasSuffix(out.String(), erase()))
@@ -461,58 +471,79 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 		Abandon() // with no picker open, nothing happens
 		assert.Equal(t, 1, term.Counts().Restores)
 	})
-	t.Run("abandoned while a draw waits on the terminal", func(t *testing.T) {
-		// A terminal nobody reads: the redraw's write waits. Abandon waits
-		// for nothing, and restores the terminal all the same.
-		term := pickertest.NewTerminal()
-		w := &stuckWriter{at: 2, stuck: make(chan struct{}), release: make(chan struct{})}
-		done := make(chan error, 1)
-		go func() {
-			_, err := Pick(context.Background(), tasks(), Options{Out: w, MakeRaw: term.MakeRaw, After: atOnce})
-			done <- err
-		}()
-		term.Type("\x1b[B")
-		select {
-		case <-w.stuck:
-		case <-time.After(deadline):
-			t.Fatal("the redraw never began")
-		}
-		abandoned := make(chan struct{})
-		go func() { Abandon(); close(abandoned) }()
-		select {
-		case <-abandoned:
-		case <-time.After(deadline):
-			close(w.release)
-			t.Fatal("Abandon waited for the draw")
-		}
-		assert.Equal(t, 1, term.Counts().Restores, "Abandon restores the terminal")
-		assert.False(t, term.Counts().Raw)
-		close(w.release)
-		term.Type("")
-		select {
-		case err := <-done:
-			require.ErrorIs(t, err, ErrCancelled)
-		case <-time.After(deadline):
-			t.Fatal("Pick did not return after Abandon")
-		}
-		assert.Equal(t, 1, term.Counts().Restores, "and not restored again")
-	})
+	// Abandon waits for no draw. When one is under way it restores the
+	// terminal, writes no erase, leaving the drawing on the terminal, and
+	// nothing is drawn after it: gray's main exits at once. The draw is
+	// held in its write here: the first frame's, its bytes out and its draw
+	// not yet over (the moment CI's race run caught "abandoned" in), and a
+	// redraw's, as a write to a terminal nobody reads waits.
+	for _, tt := range []struct {
+		name string
+		at   int      // the write held: 1 is the first frame
+		keys []string // typed as the picker starts
+	}{
+		{"abandoned while the first frame is drawn", 1, nil},
+		{"abandoned while a draw waits on the terminal", 2, []string{"\x1b[B"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			term := pickertest.NewTerminal()
+			w := &heldWriter{out: pickertest.NewBuffer(), at: tt.at, held: make(chan struct{}), release: make(chan struct{})}
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(w.release) }) }
+			defer func() { release(); term.Close() }() // a test that fails leaves no Pick waiting
+			done := make(chan error, 1)
+			go func() {
+				_, err := Pick(context.Background(), tasks(), Options{Out: w, MakeRaw: term.MakeRaw, After: atOnce})
+				done <- err
+			}()
+			term.Type(tt.keys...)
+			select {
+			case <-w.held:
+			case <-time.After(deadline):
+				t.Fatalf("write %d never began", tt.at)
+			}
+			drawn := w.out.String()
+			abandoned := make(chan struct{})
+			go func() { Abandon(); close(abandoned) }()
+			select {
+			case <-abandoned:
+			case <-time.After(deadline):
+				release()
+				t.Fatal("Abandon waited for the draw")
+			}
+			assert.Equal(t, 1, term.Counts().Restores, "Abandon restores the terminal")
+			assert.False(t, term.Counts().Raw)
+			assert.Equal(t, drawn, w.out.String(), "Abandon wrote while a draw was under way")
+			release()
+			term.Type("")
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, ErrCancelled)
+			case <-time.After(deadline):
+				t.Fatal("Pick did not return after Abandon")
+			}
+			assert.Equal(t, drawn, w.out.String(), "nothing is drawn after Abandon, nor erased")
+			assert.Equal(t, 1, term.Counts().Restores, "and not restored again")
+		})
+	}
 }
 
-// stuckWriter's write number at waits, until release is closed, as a
-// write to a terminal that nobody reads.
-type stuckWriter struct {
-	at, writes     int
-	stuck, release chan struct{}
+// heldWriter writes to out, and holds its write number at, once written,
+// until release is closed: a draw under way, its lock held.
+type heldWriter struct {
+	out           *pickertest.Buffer
+	at, writes    int
+	held, release chan struct{}
 }
 
-func (w *stuckWriter) Write(p []byte) (int, error) {
+func (w *heldWriter) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
 	w.writes++
 	if w.writes == w.at {
-		close(w.stuck)
+		close(w.held)
 		<-w.release
 	}
-	return len(p), nil
+	return n, err
 }
 
 // picking is a Pick running in its own goroutine, on term, drawing on out.

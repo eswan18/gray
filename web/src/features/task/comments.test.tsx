@@ -2,7 +2,6 @@ import { screen, within } from "@testing-library/react";
 import { http, HttpResponse, type HttpHandler } from "msw";
 
 import type { Task } from "@/api/types.gen";
-import { resetToasts } from "@/features/task/notices";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
 import type { Layout } from "@/test/render";
@@ -18,7 +17,6 @@ import { brief, comment, openPanel, toastTexts, type PanelServerOptions } from "
 // the text and says the comment may or may not have been added.
 
 fakeClockForScreens();
-afterEach(() => resetToasts());
 
 const ME = makeUser({ timezone: "America/New_York", today: "2026-12-03" });
 const OTHER = "0f000000-0000-4000-8000-0000000000ff";

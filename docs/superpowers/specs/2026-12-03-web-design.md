@@ -132,7 +132,9 @@ against the filter's parser and allowlist and the view's columns.
 `CURRENT_DATE` is the account's date, as everywhere in Gray. The date shown
 and grouped by is the one `api.tasks` calls `due_date` (the display date).
 Within a section, rows sort by due date, then time, then priority, then
-title; Coming up's limit of 50 is for the section, not per day.
+creation, then id, as a task list's default order does (`gray ls`); see
+16, "The home screen". Coming up's limit of 50 is for the section, not
+per day.
 
 **A row.** A round checkbox; the title on one line, cut with an ellipsis; a
 repeat mark; a priority badge (P1–P3; none for the default); the project;
@@ -390,7 +392,8 @@ that assumes there is no sidebar.
 
 ## 13. Known limits of version 1
 
-- New projects and labels need the CLI.
+- New projects and labels need the CLI. (The first follow-up makes them
+  from the pickers; renaming and deleting them still need it: 16.)
 - No offline use.
 - Changes made elsewhere appear on the next refetch, not live.
 - A raw `WHERE` search takes the user's one filter turn; a second one at
@@ -468,6 +471,13 @@ The owner's decisions made while it was built are marked as such.
 - **Tasks that are not ready, and due in more than seven days or never,
   are in no section** (the owner, accepted): the four rules leave them
   out, as the SQL shown says. Search finds them.
+- **A section's last tie-break is creation, not title** (2026-12-04, a
+  choice the owner delegated; 5 first said title): after due date, time and
+  priority, tasks come in the order they were made, then by id, as in a
+  task list's default order and `gray ls`, so that a task renamed keeps
+  its place, tasks come in the order they were added, and the home and
+  the CLI agree. The order stays total, and the statement and its plans
+  are otherwise unchanged. The "Just added" strip is not affected.
 - **No starter filters:** a new account gets none; saved filters stay the
   CLI's (2, non-goals).
 
@@ -514,8 +524,8 @@ The owner's decisions made while it was built are marked as such.
 - **Enter is a new line in a comment on a phone,** whose on-screen
   keyboard has no Shift+Enter; the Add comment button sends it. On
   desktop Enter sends and Shift+Enter is a new line.
-- **Creating a project or a label from the pickers** is deferred to the
-  first follow-up; until then the CLI makes them (13).
+- **Creating a project or a label from the pickers** was deferred to the
+  first follow-up, which built it (below, "The first follow-up").
 - **Escape on the page leaves the toasts alone** (Radix Toast closed the
   newest on any Escape): x then Escape, to clear the selection or close
   the panel, keeps the Undo. On a toast, Escape still dismisses it.
@@ -639,3 +649,87 @@ before the owner relies on them (10):
 - Coming back to the app after a while: the lists read again, and a tab
   left open across a deploy reloading itself once.
 
+
+**The first follow-up: a new project or label from the pickers**
+(2026-12-04)
+
+The owner's decision: version 1 manages no project, label or saved
+filter in the app (2, 12.2); the first follow-up adds only creation, from
+the places a person is already choosing one, since the owner met the gap
+within minutes of first use. Renaming and deleting stay the CLI's. The
+names are in `docs/web-accessible-names.md`, "A new project or label".
+
+- **The server's rules, unchanged** (`api/internal/ops`): a name is 1 to
+  100 characters after trimming, with no NUL (`normalizeText`, `maxName`);
+  projects may share a name; a label's must not be another live label's
+  of its project, compared exactly (the unique index
+  `labels_project_id_name_live_key`, under the deterministic builtin
+  C.UTF-8 collation), and a duplicate answers 400 `VALIDATION_ERROR` with
+  `{"name": ["already in use"]}` (ops' `uniqueFields`), not a 409. Any
+  member of a project may make its labels (the `labels_insert` policy).
+  The app checks the length and NUL first, and, as the CLI's `gray project
+  add` and `gray label add` do, makes each run of white space inside a
+  name one space: a page shows such a run as one space, so two names
+  differing only there would look the same.
+- **A label is not named like a date shortcut** (the owner's decision,
+  the server's rule since migration 0012): a label's name that is, once
+  trimmed and its white space made single spaces, one or more ASCII
+  digits and then exactly one of d, w, m or y, in either case (`3d`,
+  `10W`), is refused when Add is pressed, before anything is sent, in the
+  server's words beside the field ("a label cannot be named like a date
+  shortcut, such as 3d or 2w (digits and then d, w, m or y)"); `+3d`, `3
+  d`, `3days` and a digit of another script are fine, and a project's
+  name is not restricted. Not while typing, since `3days` passes through
+  `3d`. The app's copy (`names.ts`) is held to the server's table of
+  names; the server's own refusal, which a name the app let through would
+  meet were the two ever to differ, is shown beside the field as it comes.
+- **Where:** "New project…", the last option of quick add's Project select
+  and of the panel's; "New label…", under the labels of the panel's
+  popover and of quick add's expander. Each opens a small form in place: a
+  labelled field, Cancel, and Add. One form is open at a time in quick
+  add. Escape cancels the form alone: it is heard on the window, before a
+  Radix popover or dialog (which listen on the document as it captures)
+  and before any shortcut, so the popover, the phone's sheet or the panel
+  stays open. Focus goes into the field, and the form scrolls itself whole
+  into view, again when a message comes (the labels' popover, low on a
+  phone's screen, showed the field alone); focus goes back to what opened
+  the form when it closes, in the same commit, before a focus trap could
+  take it to its container. A name is not a draft: it is a few words,
+  typed and sent at once.
+- **"New project…" is never a move.** The Project selects commit as a
+  person chooses (`ChoiceSelect`, 16 above), so the option acts only when
+  chosen: by the pointer, the open list, a phone's picker, or Enter on it;
+  the arrows on a closed select pass over it, and leaving the select on it
+  chooses nothing. `ChoiceSelect` now says how a value was committed
+  ("chosen" or "left").
+- **Two requests, never one blind step.** Each create is sent once (kind
+  `once`); one whose outcome is unknown is said beside the field ("may or
+  may not have been"), its list read again, and nothing more done: no
+  label is put on, no task moved. In the panel, a label made is then put
+  on the task through the task's edits, as a toggle; a project made is
+  then moved to as a choice of any project is: for a task with labels,
+  through the same "Move to <name>?" naming the labels the move removes;
+  Cancel there leaves the project made and the task where it was, and a
+  toast says so. A task without labels moves at once, as it would to an
+  existing project (6); the toast says where.
+- **A label the project already has is offered, not refused.** A name
+  that one of the project's labels has, in the cached list, sends nothing;
+  one the server refuses as in use (made elsewhere meanwhile) has the
+  labels read again. Either way the form says so and offers the button
+  `Use “<name>”`, which puts that label on (chosen, not made): the person
+  wanted a label of that name on the task, and that one is it; offering
+  rather than doing it at once keeps Add meaning "make". A label whose
+  create was not confirmed but is found when the list is read again is
+  offered the same way, never put on by itself.
+- **The limit of 50:** a label can be made but not put on a task that has
+  50, so none is made: "New label…" is disabled in the panel for such a
+  task, saying why, and Add refuses when the task reached 50 while the
+  name was typed (quick add's count is of the labels chosen). A label made
+  that the server then would not put on the task (refused, or unknown) is
+  listed unchecked, with why.
+- **The caches:** the answer is put in the cached projects (last, as the
+  server lists them) or the project's labels (by code point, then id), a
+  read of the list already on its way stopped first; a project just made
+  is known to have no labels. Neither list is a task list: reading one
+  runs no roll-forward, so the refetch gate does not hold them, and no
+  task list is read again for a create.

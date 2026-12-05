@@ -234,6 +234,41 @@ func (p *ptyGray) press(t *testing.T, keys string) {
 	require.NoError(t, writeTerminal(p.master, keys), "%q", p.screen.String())
 }
 
+// idle returns once no draw of the picker's is under way, nor will one
+// begin: it presses Ctrl-A, which the picker ignores and which draws
+// nothing, and waits until gray has read it. A frame's bytes are on the
+// terminal before its draw is over, so a frame seen is no draw ended; but
+// the picker reads keys only between draws. A test needs it before a stop
+// that goes through picker.Abandon (a second stop signal, SIGQUIT) when it
+// asserts the erase, which Abandon writes only when no draw is under way.
+func (p *ptyGray) idle(t *testing.T) {
+	t.Helper()
+	p.press(t, "\x01")
+	end := time.Now().Add(deadline)
+	for unread(t, p.slave) {
+		require.True(t, time.Now().Before(end), "gray read no key within %s:\n%q", deadline, p.screen.String())
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// unread reports whether the terminal holds a key gray has not read. It
+// asks select(2), not FIONREAD: Linux hands a key written to the master to
+// the terminal later, from a work queue, which select waits for and
+// FIONREAD does not, so FIONREAD can count a key on its way as read.
+func unread(t *testing.T, slave *os.File) bool {
+	t.Helper()
+	fd := int(slave.Fd())
+	var readable unix.FdSet
+	readable.Set(fd)
+	var now unix.Timeval // a zero wait: what is there now
+	n, err := unix.Select(fd+1, &readable, nil, nil, &now)
+	if err == unix.EINTR {
+		return true // interrupted: the caller asks again
+	}
+	require.NoError(t, err)
+	return n > 0
+}
+
 // wait returns gray's exit status once it ends.
 func (p *ptyGray) wait(t *testing.T) int {
 	t.Helper()
@@ -299,6 +334,7 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 			code: 1, screen: "interrupted"},
 		{name: "two stop signals at once", args: []string{"done"},
 			act: func(t *testing.T, p *ptyGray) {
+				p.idle(t)
 				require.NoError(t, p.cmd.Process.Signal(syscall.SIGTERM))
 				require.NoError(t, p.cmd.Process.Signal(syscall.SIGHUP))
 			}, code: 1},
@@ -320,8 +356,10 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 				p.press(t, "n\r")
 			}, code: 1, screen: `Delete "Water plants" (7c21)? [y/N]`},
 		{name: "SIGQUIT", args: []string{"done"},
-			act:  func(t *testing.T, p *ptyGray) { require.NoError(t, p.cmd.Process.Signal(syscall.SIGQUIT)) },
-			code: 2, screen: "SIGQUIT"},
+			act: func(t *testing.T, p *ptyGray) {
+				p.idle(t)
+				require.NoError(t, p.cmd.Process.Signal(syscall.SIGQUIT))
+			}, code: 2, screen: "SIGQUIT"},
 		{name: "a pasted burst", args: []string{"rm"},
 			act: func(t *testing.T, p *ptyGray) {
 				// The pick and a yes pasted with it, in one burst: the yes
