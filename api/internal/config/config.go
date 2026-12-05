@@ -58,6 +58,12 @@ type Config struct {
 	// APIResourceURL (API_RESOURCE_URL, optional) is the audience of bearer
 	// tokens. Empty makes bearer requests answer 503.
 	APIResourceURL string
+	// MCPResourceURL (MCP_RESOURCE_URL, optional) is the MCP server's OAuth
+	// resource, the audience of the tokens /mcp accepts: an http or https
+	// URL whose path is exactly /mcp, normalised as AppBaseURL is. /mcp is
+	// served only when it is AppBaseURL followed by /mcp (MCPResource);
+	// unset, or on another origin, as a preview's is, /mcp answers 503.
+	MCPResourceURL string
 	// CLIClientID (CLI_CLIENT_ID, optional) is the client id the
 	// command-line client signs in with, a public client registered with
 	// identity. It is not secret: GET /api/v1/config gives it to anyone, so
@@ -149,6 +155,7 @@ func Load(getenv func(string) string) (Config, error) {
 		IDPClientID:     get("IDP_CLIENT_ID"),
 		IDPClientSecret: get("IDP_CLIENT_SECRET"),
 		APIResourceURL:  get("API_RESOURCE_URL"),
+		MCPResourceURL:  get("MCP_RESOURCE_URL"),
 		CLIClientID:     get("CLI_CLIENT_ID"),
 		Env:             orDefault(get("ENV"), "local"),
 		Host:            get("HOST"),
@@ -164,6 +171,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.IDPPublicURL = checkURL("IDP_PUBLIC_URL", c.IDPPublicURL, issuer)
 	c.AppBaseURL = checkURL("APP_BASE_URL", c.AppBaseURL, origin)
 	c.APIResourceURL = checkURL("API_RESOURCE_URL", c.APIResourceURL, nil)
+	c.MCPResourceURL = checkURL("MCP_RESOURCE_URL", c.MCPResourceURL, mcpResource)
 
 	ids, idProblems := allowedUserIDs(get("ALLOWED_USER_IDS"))
 	c.AllowedUserIDs = ids
@@ -290,6 +298,43 @@ func issuer(name, raw string, u *url.URL) (string, string) {
 	return hostPort(u) + strings.TrimSuffix(u.EscapedPath(), "/"), ""
 }
 
+// mcpPath is the path of the MCP server's resource, and of /mcp itself.
+const mcpPath = "/mcp"
+
+// mcpResource normalises MCP_RESOURCE_URL: an http or https URL whose path
+// is exactly /mcp, with no query or fragment, as origin gives the origin
+// and then /mcp. A token's aud is compared with it exactly, and so is
+// APP_BASE_URL followed by /mcp (MCPResource).
+func mcpResource(name, raw string, u *url.URL) (string, string) {
+	if u.Path != mcpPath || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return "", name + " must be an http or https URL whose path is exactly " + mcpPath + ", with no query or fragment"
+	}
+	return hostPort(u) + mcpPath, ""
+}
+
+// MCPResource is the MCP server's resource, and true, when /mcp is served:
+// MCP_RESOURCE_URL is set and is APP_BASE_URL followed by /mcp (design
+// 6.7). Otherwise it is "" and false, and /mcp answers 503.
+func (c Config) MCPResource() (string, bool) {
+	if c.MCPResourceURL == "" || c.AppBaseURL == "" || c.MCPResourceURL != c.AppBaseURL+mcpPath {
+		return "", false
+	}
+	return c.MCPResourceURL, true
+}
+
+// MCPOffReason says why /mcp is not served, for the start-up log line, or
+// "" when it is.
+func (c Config) MCPOffReason() string {
+	switch _, on := c.MCPResource(); {
+	case on:
+		return ""
+	case c.MCPResourceURL == "":
+		return "MCP_RESOURCE_URL is not set"
+	default:
+		return "MCP_RESOURCE_URL is not on APP_BASE_URL's origin"
+	}
+}
+
 // allowedUserIDs parses ALLOWED_USER_IDS. Each entry must be a UUID in its
 // usual 36-character form, the form identity's sub takes, and not the nil
 // UUID. A repeated id is dropped, the first kept. A problem names the entry
@@ -346,10 +391,10 @@ func (c Config) String() string {
 		return redacted
 	}
 	return fmt.Sprintf("config.Config{DatabaseURL:%s, IDPBaseURL:%q, IDPPublicURL:%q, IDPAudience:%q, "+
-		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, CLIClientID:%q, AllowedUserIDs:[%s], "+
+		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, MCPResourceURL:%q, CLIClientID:%q, AllowedUserIDs:[%s], "+
 		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, SentryDSN:%s, Port:%d, DatabaseMaxConns:%d, Production:%t}",
 		quoteSecret(c.DatabaseURL), c.IDPBaseURL, c.IDPPublicURL, c.IDPAudience,
-		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, c.CLIClientID, strings.Join(ids, " "),
+		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, c.MCPResourceURL, c.CLIClientID, strings.Join(ids, " "),
 		c.Env, c.LogLevel, c.Host, c.WebDist, quoteSecret(c.SentryDSN), c.Port, c.DatabaseMaxConns, c.Production)
 }
 
@@ -374,6 +419,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("idp_client_secret", secret(c.IDPClientSecret)),
 		slog.String("app_base_url", c.AppBaseURL),
 		slog.String("api_resource_url", c.APIResourceURL),
+		slog.String("mcp_resource_url", c.MCPResourceURL),
 		slog.String("cli_client_id", c.CLIClientID),
 		slog.String("allowed_user_ids", strings.Join(ids, ",")),
 		slog.String("env", c.Env),
