@@ -50,7 +50,11 @@ app's fixture (see `web/CLAUDE.md`, "Web app"); after changing typed
 entry's grammar (`internal/cli/typed`, or the forms of `internal/cli/dates`
 it reads), `make typed-cases`, which rewrites the web app's typed fixture
 and fold table (`make typed-cases-check`, and `go test ./...`, fail while
-either is stale, naming the first line that differs).
+either is stale, naming the first line that differs); after changing
+which packages outside the module the server imports, `make server-deps`,
+which rewrites `api/cmd/gray-server/deps.txt` (see "The image"; `make
+server-deps-check`, and `go test ./...`, fail while it is stale, naming
+what is missing or extra).
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
@@ -76,7 +80,7 @@ either is stale, naming the first line that differs).
   `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (the `Web`
   job keeps them).
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
-  the version the `Go` job pins (5.8.2). Without it they skip; with
+  the version the `Go tests` jobs pin (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
   anything under `k8s/` or either Cloud Build file, run them with it set.
   After changing the `Dockerfile` or the server's start-up, run
@@ -103,8 +107,8 @@ root, so their rules are here; the rest of the deployment's are in
   (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s). The Go tests'
   containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
   the tag the smoke test pins, and Testcontainers its reaper by the tag its
-  release names. The `Go` and `Web` jobs pull that Postgres tag once before
-  their tests (`TestCIPullsTheImageFirst`).
+  release names. Every shard of the `Go tests` and the `Web` job pull that
+  Postgres tag once before their tests (`TestCIPullsTheImageFirst`).
 - The image holds the web app's build output alone, `/app/web`
   (`ENV WEB_DIST`), never Node or a package; its Node stage runs
   `npm ci --ignore-scripts`. `.dockerignore` sends all of `web/` but its
@@ -112,17 +116,64 @@ root, so their rules are here; the rest of the deployment's are in
   `*.pem`), tests included, because Tailwind reads every file there for
   class names: leave one out and the image's CSS differs from the one the
   `Web` job tested (`TestTheBuildContextIsWhatTheImageReads`).
+- The Go stage compiles every package outside the module that the server
+  links in a layer of its own, before the source arrives, so that the
+  registry cache keeps it and a commit compiles only the module's packages.
+  `api/cmd/gray-server/deps.txt` names them by their roots (the packages the
+  module imports that no other of them reaches), generated from `go list`
+  and held to it by `TestServerDeps`; the layer changes only with it,
+  `go.mod` and `go.sum`. The layer and the server's build share one
+  environment (`CGO_ENABLED=1 GOFLAGS=-trimpath`, no other `ENV`), or Go's
+  cache keys differ and nothing is reused
+  (`TestTheImageCompilesTheServersDependenciesFirst`). The server's build
+  deletes the build cache once the binary is linked: Go touches the cache
+  entries it uses, which copies each into that step's layer, so without the
+  deletion the layer, and the registry cache that exports it every build,
+  would carry the whole dependency cache beside the binary.
+- The runtime stage's two `COPY`s are `--link`, so each layer is cached by
+  what it copies alone: the binary changes with every commit, and without
+  `--link` the web app's layer above it is remade every build, which
+  unpacks the whole web stage first (`TestTheImageBuildsTheWebApp`).
+- The Cloud Build builder, `gcr.io/cloud-builders/docker`, is pinned to the
+  digest Cloud Build's workers were seen to hold already (in the global
+  region; a step that names the bare tag records it in
+  `results.buildStepImages`), since any other digest is pulled first, about
+  310 MB and 13 to 19 seconds. That the us-central1 workers hold it too is
+  unverified; `cloudbuild.yaml`'s comment says how to tell from a build's
+  pull time and which pin to restore if they do not.
 
 ### Repository
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
-  workflow reports six checks, `Go`, `Go (musl)`, `Image`, `Secrets`,
-  `CLI` and `Web`. The `main` ruleset requires `Go`, `Go (musl)` and
-  `Secrets` by name; add `Image`, `CLI` and `Web` once each has reported
-  on a pull request. Keep all six names stable: a renamed check would no
-  longer satisfy the rule, and the rule would wait for a check that never
-  reports. `TestCIBuildsTheCLI` (`api/cmd/gray/ci_test.go`) pins the
-  names.
+  workflow reports six checks by stable names, `Go`, `Go (musl)`,
+  `Image`, `Secrets`, `CLI` and `Web`, besides `Go checks` and one `Go
+  tests (…)` for each shard of the Go tests, which no rule requires: `Go`
+  runs after them and passes only when every one of them passed. The
+  `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name; add
+  `Image`, `CLI` and `Web` once each has reported on a pull request, and
+  never a shard, whose name follows the shards. Keep all six names
+  stable: a renamed check would no longer satisfy the rule, and the rule
+  would wait for a check that never reports. `TestCIBuildsTheCLI`
+  (`api/cmd/gray/ci_test.go`) pins the names.
+- CI runs the Go module's tests in shards, a job each (the `go-test`
+  matrix of `.github/workflows/pr-checks.yml`), the plain run's and the
+  race detector's apart, so that the run takes about as long as its
+  slowest package. A shard names its packages, or is its run's rest,
+  which runs every package `go list ./...` finds but those the run's
+  other shards name: a new package runs there, with no change to the
+  workflow. When one package slows its shard, give it a shard of its own,
+  or one beside packages it fits with, from the times the runs report.
+  `TestCIRunsEveryPackageOnce` (`api/internal/deploytest/go_ci_test.go`)
+  fails unless each package runs in exactly one shard of each run, and
+  `TestCIGoJobs` holds the shards' commands, their timeouts and the `Go`
+  gate. What runs once (`gofmt`, `go vet`, `make types-check`, the
+  fuzzers) runs in `Go checks`, which alone saves the Go jobs' cache, and
+  only when its key missed: it then builds every package's tests, plain
+  and under the race detector, so that the cache holds what every shard
+  builds. The shards only restore it (`.github/actions/go-setup`).
+- A push to a pull request cancels the run of the one before it; a run on
+  `main` is never cancelled or queued
+  (`TestCICancelsOnlySupersededPullRequestRuns`).
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
 - No secret, password or connection string is ever committed. Tests generate

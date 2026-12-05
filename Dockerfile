@@ -12,7 +12,8 @@
 #             and logged as build when it starts. Default "unknown".
 #
 # There is no `# syntax=` line: it would pull a BuildKit frontend image by a
-# tag, unpinned, and the built-in frontend reads this file.
+# tag, unpinned, and the built-in frontend reads this file (COPY --link needs
+# BuildKit 0.10 or later, which every builder of it has).
 #
 # Three stages, all Debian 13 (trixie): web builds the web app with Node,
 # build builds the server with Go, and the runtime takes the output of each
@@ -57,25 +58,31 @@ WORKDIR /src/api
 ENV CGO_ENABLED=1 GOFLAGS=-trimpath
 
 COPY api/go.mod api/go.sum ./
+COPY api/cmd/gray-server/deps.txt cmd/gray-server/
 
-# Fetch and compile the heavy dependencies before the source arrives, above
-# all the parser's C, the slowest step of a cold build. This layer changes
-# only with go.mod and go.sum, so the registry cache keeps it between
-# commits, while the build below runs on every one. The environment above
-# must stay the same for both, or Go's cache keys differ and nothing is
-# reused. A package listed here that leaves go.mod fails this step: delete it
-# here too. The downloaded archives are deleted once unpacked, since nothing
-# reads them again.
-RUN go build \
-      github.com/pganalyze/pg_query_go/v6 \
-      github.com/jackc/pgx/v5/pgxpool \
-      github.com/golang-migrate/migrate/v4 \
+# Fetch and compile, before the source arrives, every package outside the
+# module that the server links, standard library and the parser's C
+# included: deps.txt names the roots of them, generated from the server's
+# imports (make server-deps; go test ./... fails while it is stale). This
+# layer changes only with go.mod, go.sum and deps.txt, so the registry cache
+# keeps it between commits, and the build below compiles only the module's
+# own packages. The environment above must stay the same for both, or Go's
+# cache keys differ and nothing is reused. The downloaded archives are
+# deleted once unpacked, since nothing reads them again.
+RUN go build $(sed -e '/^#/d' cmd/gray-server/deps.txt) \
     && find /go/pkg/mod/cache/download -name '*.zip' -delete
 
 COPY api/ ./
 
+# The build cache is deleted once the binary is linked. Go touches each cache
+# entry it uses (it updates the entry's time), and every touched file of the
+# layer above is copied whole into this step's layer: without the deletion
+# this layer, and the registry cache that exports it, would carry a copy of
+# the whole dependency cache (some 200 MB) beside the binary. Nothing reads
+# the cache after the link, so the layer is the binary alone.
 ARG GIT_SHA=unknown
-RUN go build -ldflags "-s -w -X main.version=${GIT_SHA}" -o /out/gray-server ./cmd/gray-server
+RUN go build -ldflags "-s -w -X main.version=${GIT_SHA}" -o /out/gray-server ./cmd/gray-server \
+    && rm -rf "$(go env GOCACHE)"
 
 # gcr.io/distroless/base-nossl-debian13:latest, pinned by the digest of its
 # multi-platform index, as
@@ -85,15 +92,21 @@ RUN go build -ldflags "-s -w -X main.version=${GIT_SHA}" -o /out/gray-server ./c
 # manager. nossl, because Go's TLS needs no libssl.
 FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:f21fdfe4ede467d9ea8a6caaec1f8381ea4502243a3e8bb1c43df80c6fbaaeae
 
+# Each COPY is --link: its layer is made apart from the layers below it, so
+# it is cached by what it copies alone. The binary changes with every commit
+# (GIT_SHA); without --link the web app's layer above it would be remade
+# every build too, unpacking the whole web stage (Node and its packages) to
+# copy the same files again.
+
 # Owned by root and read-only to the server's user: nothing in the image is
 # written at run time, and the cluster runs it with a read-only root file
 # system.
-COPY --from=build /out/gray-server /app/gray-server
+COPY --link --from=build /out/gray-server /app/gray-server
 
 # The web app, which serve answers the app's pages from (internal/api's
 # fallback, webapp.go): the web stage's dist and nothing else of it. Owned
 # by root, readable by the server's user and writable by it nowhere.
-COPY --from=web /src/web/dist /app/web
+COPY --link --from=web /src/web/dist /app/web
 ENV WEB_DIST=/app/web
 
 # The user is set here, not only in the manifests' securityContext, because

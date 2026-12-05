@@ -45,6 +45,9 @@ func repoFile(t *testing.T, path string) []byte {
 // trailing comment.
 var pinned = regexp.MustCompile(`^\s*(- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$`)
 
+// local is a uses: line naming one of the repository's own actions.
+var local = regexp.MustCompile(`^\s*(- )?uses: \./\.github/actions/[\w-]+$`)
+
 func TestCIBuildsTheCLI(t *testing.T) {
 	// The Makefile's targets, and the guard's.
 	makefile := string(repoFile(t, "Makefile"))
@@ -63,12 +66,15 @@ func TestCIBuildsTheCLI(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &wf))
 
 	// The required checks' names, and the others', never change: the
-	// ruleset matches checks by name.
+	// ruleset matches checks by name. Go stands for the Go checks and every
+	// shard of the Go tests, which report as checks of their own that no
+	// rule requires (internal/deploytest's TestCIGoJobs).
 	var names []string
 	for _, job := range wf.Jobs {
 		names = append(names, job.Name)
 	}
-	assert.ElementsMatch(t, []string{"Go", "Go (musl)", "Image", "Secrets", "CLI", "Web"}, names)
+	assert.ElementsMatch(t, []string{"Go", "Go (musl)", "Image", "Secrets", "CLI", "Web",
+		"Go checks", "Go tests (${{ matrix.name }})"}, names)
 
 	// The CLI job: cgo off, no services, the bash-completion package and
 	// every target's modules first, then the make targets.
@@ -86,24 +92,28 @@ func TestCIBuildsTheCLI(t *testing.T) {
 	// There, the bash completion test runs, or fails: it never skips.
 	assert.Equal(t, "1", cli.Env[requireBashCompletion])
 
-	// The Go job downloads every module before anything lists or tests them.
-	var goRuns []string
-	for _, s := range wf.Jobs["go"].Steps {
-		if s.Run != "" {
-			goRuns = append(goRuns, strings.TrimSpace(s.Run))
+	// The Go jobs download every module before anything lists or tests them.
+	for _, key := range []string{"go-checks", "go-test"} {
+		var goRuns []string
+		for _, s := range wf.Jobs[key].Steps {
+			if s.Run != "" {
+				goRuns = append(goRuns, strings.TrimSpace(s.Run))
+			}
 		}
-	}
-	download := slices.Index(goRuns, "go mod download")
-	require.GreaterOrEqual(t, download, 0, "the Go job has no go mod download step")
-	for i, r := range goRuns {
-		if strings.HasPrefix(r, "go vet") || strings.HasPrefix(r, "go test") {
-			assert.Greater(t, i, download, "%q runs before go mod download", r)
+		download := slices.Index(goRuns, "go mod download")
+		require.GreaterOrEqual(t, download, 0, "the %s job has no go mod download step", key)
+		for i, r := range goRuns {
+			if strings.Contains(r, "go vet") || strings.Contains(r, "go test") || strings.Contains(r, "go list") {
+				assert.Greater(t, i, download, "the %s job runs %q before go mod download", key, r)
+			}
 		}
 	}
 
-	// Every action pinned to a commit, with its version beside it.
+	// Every action pinned to a commit, with its version beside it, but the
+	// repository's own, under .github/actions, whose actions are pinned in
+	// turn (internal/deploytest's TestCIActionsArePinned).
 	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.Contains(line, "uses:") {
+		if strings.Contains(line, "uses:") && !local.MatchString(line) {
 			assert.Regexp(t, pinned, line)
 		}
 	}

@@ -22,14 +22,18 @@ substitutions:
 
 steps:
   # The builder and BuildKit images are cloudbuild.yaml's, pinned the same
-  # way: gcr.io/cloud-builders/docker:latest (Docker 20.10.24, buildx 0.23.0)
-  # and moby/buildkit:v0.35.1, each by the digest
-  # `docker buildx imagetools inspect` prints for that tag.
+  # way, and its comment says why and what is unverified:
+  # gcr.io/cloud-builders/docker:latest (Docker 20.10.24, buildx 0.23.0) by
+  # the digest of its 5 November 2026 build, which Cloud Build's workers in
+  # the global region were seen to hold, as
+  # `gcloud builds list --filter='substitutions.TRIGGER_NAME=haruspex-build' --limit=1 --format='value(results.buildStepImages)'`
+  # prints it, and moby/buildkit:v0.35.1 by the digest
+  # `docker buildx imagetools inspect moby/buildkit:v0.35.1` prints.
   #
   # A build with no commit gets an empty SHORT_SHA, which would push the
   # image as gray:preview-. The script refuses anything that is not a short
   # commit SHA before it builds.
-  - name: gcr.io/cloud-builders/docker@sha256:99f0e932c7c728e3443ee75c89a23acebf6e4bb8a79062b9fb92d1e5c7e72cf1
+  - name: gcr.io/cloud-builders/docker@sha256:91eaff0806a70dc0b3c853191a2da9995b2aa88d9b24196182344a4cef633603
     entrypoint: bash
     args:
       - -c
