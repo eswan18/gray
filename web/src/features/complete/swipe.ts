@@ -1,6 +1,6 @@
 /**
- * Swipe right on a row to complete it (web design 9), as a pure state
- * machine: pointer events in, with their coordinates and times; the next
+ * Swipe right on a row to complete it (web design 9), and hold a finger on
+ * it to open its actions (a long press), as a pure state machine: pointer events in, with their coordinates and times; the next
  * state out, and on release whether the row is completed. It reads no
  * clock, no element and no window, so every rule below is unit-tested
  * (swipe.test.ts); use-swipe.ts feeds it a row's pointer events.
@@ -48,6 +48,16 @@
  *     Anything else that interrupts it (a second pointer, the window
  *     losing focus, the pointer leaving the window, capture lost) declines
  *     it: the row returns, and the pointer's release completes nothing.
+ *   - A touch held still, within the slop and undecided, for
+ *     LONG_PRESS_MS is a long press (longPress, when the timer the press
+ *     started fires): the row's actions open (the row menu's sheet), the
+ *     row never moves for it however the finger moves after, its moves
+ *     are the row's (no scroll or fling under the sheet), and its release
+ *     completes nothing and swallows the click that may follow, so that
+ *     the lift neither opens the task nor presses its checkbox. Movement
+ *     past the slop, or the browser's first touchmove deciding the touch,
+ *     comes first and there is no long press. A touch only: a pen's and a
+ *     mouse's right button are the browser's contextmenu.
  *   - Directions are physical. The app's layout is left to right whatever
  *     a title's own direction (rows take dir="auto" for text only), so
  *     right is always the way to complete.
@@ -68,6 +78,8 @@ export const FLICK_WINDOW_MS = 100;
 export const FLICK_MIN_PX = 40;
 /** How long after a drag's release its click may come. */
 export const CLICK_WINDOW_MS = 500;
+/** How long a touch held still opens the row's actions: Android's and iOS's own long press. */
+export const LONG_PRESS_MS = 500;
 
 /** A pointer going down on the row. */
 export type Press = {
@@ -102,10 +114,11 @@ export type Idle = {
 
 /**
  * A pointer the row follows: "pending" until it has moved past the slop,
- * then "swiping" or "declined" until it is released.
+ * then "swiping" or "declined" until it is released; or "held", a touch
+ * pending until its long press, which opened the row's actions.
  */
 export type Tracking = {
-  phase: "pending" | "swiping" | "declined";
+  phase: "pending" | "swiping" | "declined" | "held";
   id: number;
   type: string;
   /** The press's time: the same press, heard twice, has the same. */
@@ -182,6 +195,7 @@ export function abort(g: Gesture): Gesture {
  * whose scroll is the browser's; never for a pen or a mouse.
  */
 export function ownsMoves(g: Gesture): boolean {
+  if (g.phase === "held") return g.type === "touch";
   return (g.phase === "swiping" || g.phase === "declined") && g.across && g.type === "touch";
 }
 
@@ -243,7 +257,7 @@ function decide(g: Tracking, dx: number, dy: number): Tracking {
 
 /** The tracked pointer moved. */
 export function moveTo(g: Gesture, p: Point): Gesture {
-  if (g.phase === "idle" || p.id !== g.id || g.phase === "declined") return g;
+  if (g.phase === "idle" || p.id !== g.id || g.phase === "declined" || g.phase === "held") return g;
   const samples = recent(g.samples, { x: p.x, t: p.t });
   const dx = p.x - g.x0;
   if (g.phase === "swiping") return { ...g, dx, samples };
@@ -290,11 +304,22 @@ export function release(g: Gesture, p: Point): { gesture: Gesture; complete: boo
   if (g.phase === "idle" || p.id !== g.id) return { gesture: g, complete: false };
   if (g.phase === "pending") return { gesture: IDLE, complete: false };
   const after: Idle = { phase: "idle", clickUntil: p.t + CLICK_WINDOW_MS };
-  if (g.phase === "declined") return { gesture: after, complete: false };
+  if (g.phase === "declined" || g.phase === "held") return { gesture: after, complete: false };
   const dx = p.x - g.x0;
   const flick =
     dx >= FLICK_MIN_PX && speed(recent(g.samples, { x: p.x, t: p.t })) >= FLICK_PX_PER_MS;
   return { gesture: after, complete: dx >= thresholdOf(g.width) || flick };
+}
+
+/**
+ * The long press's timer fired, the one the press at t0 started: a touch
+ * still pending, the same press, is held from now on (the row's actions
+ * open). Anything else (decided, released, another press, a pen) is as it
+ * was.
+ */
+export function longPress(g: Gesture, t0: number): Gesture {
+  if (g.phase !== "pending" || g.type !== "touch" || g.t0 !== t0) return g;
+  return { ...g, phase: "held", dx: 0 };
 }
 
 /** The browser took the tracked pointer (pointercancel): nothing done, and no click will follow. */

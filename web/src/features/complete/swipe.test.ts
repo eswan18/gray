@@ -9,6 +9,7 @@ import {
   FLICK_MIN_PX,
   FLICK_PX_PER_MS,
   IDLE,
+  longPress,
   moveTo,
   offsetOf,
   otherPress,
@@ -601,5 +602,73 @@ describe("completing", () => {
 
   it("a tap completes nothing", () => {
     expect(up(press(IDLE, down()), 0, 1050)).toEqual({ gesture: IDLE, complete: false });
+  });
+});
+
+describe("a long press (longPress), which opens the row's actions", () => {
+  it("is a touch held within the slop until the timer the press started fires", () => {
+    const g = drag([
+      [SLOP_PX, 0],
+      [-SLOP_PX, SLOP_PX],
+    ]);
+    expect(g.phase).toBe("pending");
+    const held = longPress(g, 1000);
+    expect(held.phase).toBe("held");
+    expect(offsetOf(held)).toBe(0);
+    expect(armedOf(held)).toBe(false);
+  });
+
+  it("is never one once the touch has left the slop: a swipe, a drag to the left, a scroll", () => {
+    for (const path of [slowRight(20), [[-20, 0]], [[0, 20]]] as [number, number][][]) {
+      const g = drag(path);
+      expect(g.phase).not.toBe("pending");
+      expect(longPress(g, 1000)).toBe(g);
+    }
+  });
+
+  it("is never one once the browser's first touchmove has decided the touch", () => {
+    const g = firstTouchMove(drag([[0, SLOP_PX / 2]]));
+    expect(g.phase).toBe("declined");
+    expect(longPress(g, 1000)).toBe(g);
+  });
+
+  it("is a touch's only: a pen or a mouse is never held", () => {
+    expect(longPress(press(IDLE, down({ type: "pen" })), 1000).phase).toBe("pending");
+    expect(longPress(press(IDLE, down({ type: "mouse" })), 1000)).toBe(IDLE);
+  });
+
+  it("is the press's own: a timer of an earlier press changes a later one nothing", () => {
+    const later = press(IDLE, down({ t: 3000 }));
+    expect(longPress(later, 1000)).toBe(later);
+    expect(longPress(IDLE, 1000)).toBe(IDLE);
+  });
+
+  it("then ignores the finger's moves: it never becomes a swipe", () => {
+    const held = longPress(press(IDLE, down()), 1000);
+    const moved = moveTo(held, { id: 1, x: X + 200, y: Y, t: 1900 });
+    expect(moved).toBe(held);
+    expect(offsetOf(moved)).toBe(0);
+  });
+
+  it("owns the touch's moves from then on, so nothing scrolls or flings under the actions", () => {
+    expect(ownsMoves(longPress(press(IDLE, down()), 1000))).toBe(true);
+  });
+
+  it("completes nothing when released, and swallows the click that may follow the lift", () => {
+    const held = longPress(press(IDLE, down()), 1000);
+    const { gesture, complete } = release(held, { id: 1, x: X, y: Y, t: 1700 });
+    expect(complete).toBe(false);
+    expect(gesture).toEqual({ phase: "idle", clickUntil: 1700 + CLICK_WINDOW_MS });
+    expect(click(gesture, 1750).swallow).toBe(true);
+  });
+
+  it("a second finger leaves it held, its release still swallowing the click", () => {
+    const held = longPress(press(IDLE, down()), 1000);
+    const two = otherPress(held, { id: 2, type: "touch", primary: false, t: 1600 });
+    expect(two.phase).toBe("held");
+    expect(release(two, { id: 1, x: X, y: Y, t: 1700 }).gesture).toEqual({
+      phase: "idle",
+      clickUntil: 1700 + CLICK_WINDOW_MS,
+    });
   });
 });

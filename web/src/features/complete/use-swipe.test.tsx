@@ -1,10 +1,11 @@
-import { act, fireEvent, isInaccessible, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, isInaccessible, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { useLocation } from "react-router";
 
 import type { Task } from "@/api/types.gen";
-import { CLICK_WINDOW_MS, EDGE_PX } from "@/features/complete/swipe";
+import { CLICK_WINDOW_MS, EDGE_PX, LONG_PRESS_MS, SLOP_PX } from "@/features/complete/swipe";
 import { SETTLE_MS } from "@/features/complete/use-swipe";
+import { RowSwipe } from "@/features/phone/swipe-row";
 import { task } from "@/test/fixtures";
 import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
@@ -871,5 +872,97 @@ describe("while the page is pinch-zoomed", () => {
       vv.dispatchEvent(new Event("resize"));
     });
     expect(listeners(removed).map(([, fn]) => fn)).toEqual(listeners(added).map(([, fn]) => fn));
+  });
+});
+
+describe("a finger held on a row (a long press)", () => {
+  /** A row of RowSwipe alone, phone layout, with onLongPress and onComplete spied. */
+  function held() {
+    vi.useFakeTimers();
+    const onLongPress = vi.fn();
+    const onComplete = vi.fn();
+    const onClick = vi.fn();
+    const view = renderWithProviders(
+      <RowSwipe layout="phone" onComplete={onComplete} onLongPress={onLongPress}>
+        <button type="button" onClick={onClick}>
+          Pay rent
+        </button>
+      </RowSwipe>,
+      { layout: "phone" },
+    );
+    const row = view.container.querySelector<HTMLElement>("[data-swipe-row]")!;
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 0, WIDTH, 52));
+    const button = screen.getByRole("button", { name: "Pay rent" });
+    return { onLongPress, onComplete, onClick, row, button };
+  }
+
+  it("opens the row's actions once the finger has been still for LONG_PRESS_MS", () => {
+    const { onLongPress, onComplete, button } = held();
+    const finger = pointer(button);
+    finger.down();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS - 1));
+    expect(onLongPress).not.toHaveBeenCalled();
+    finger.move(4, 3);
+    act(() => vi.advanceTimersByTime(1));
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+    // The finger slides on: it never becomes a swipe, and completes nothing.
+    finger.slide(200);
+    finger.up(200);
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("swallows the click of the lift, so the row's tap does nothing", () => {
+    const { onLongPress, onClick, button } = held();
+    const finger = pointer(button);
+    finger.down();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS));
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+    finger.up(0);
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("is never one once the finger leaves the slop: a swipe, a drag left, a scroll", () => {
+    for (const [dx, dy] of [
+      [SLOP_PX + 1, 0],
+      [-(SLOP_PX + 1), 0],
+      [0, SLOP_PX + 1],
+    ]) {
+      const { onLongPress, button } = held();
+      const finger = pointer(button);
+      finger.down();
+      finger.move(dx, dy);
+      act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+      expect(onLongPress).not.toHaveBeenCalled();
+      finger.up(dx, dy);
+      cleanup();
+    }
+  });
+
+  it("is never one for a tap, a cancelled touch, a pen or a mouse", () => {
+    const { onLongPress, onClick, button } = held();
+    const tap = pointer(button);
+    tap.down();
+    tap.up(0);
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    const scrolled = pointer(button, { id: 2 });
+    scrolled.down();
+    scrolled.cancel();
+    for (const type of ["pen", "mouse"]) {
+      pointer(button, { id: 3, type }).down();
+    }
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+    expect(onLongPress).not.toHaveBeenCalled();
+  });
+
+  it("stops its timer when the row goes", () => {
+    const { onLongPress, button } = held();
+    pointer(button).down();
+    cleanup();
+    act(() => vi.advanceTimersByTime(LONG_PRESS_MS * 2));
+    expect(onLongPress).not.toHaveBeenCalled();
   });
 });
