@@ -42,6 +42,7 @@ const (
 	outcomeBudget   = "budget"
 	outcomeInvalid  = "invalid"
 	outcomeProtocol = "protocol"
+	outcomePanic    = "panic"
 )
 
 // opFailure is an error of an ops call, with what the call named (for a

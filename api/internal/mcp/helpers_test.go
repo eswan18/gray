@@ -84,6 +84,9 @@ type world struct {
 type worldOpts struct {
 	slots *httpx.RequestLimiter
 	log   *slog.Logger
+	// wrap, when set, is the Operations the handler is given, around the
+	// fake: a test's own faults.
+	wrap func(*fakeOps) Operations
 }
 
 func newWorld(t *testing.T, opts ...func(*worldOpts)) *world {
@@ -94,8 +97,12 @@ func newWorld(t *testing.T, opts ...func(*worldOpts)) *world {
 	}
 	w := &world{t: t, slots: o.slots, clock: &fakeClock{t: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}}
 	w.ops = newFakeOps(w)
+	var operations Operations = w.ops
+	if o.wrap != nil {
+		operations = o.wrap(w.ops)
+	}
 	w.handler = NewHandler(Options{
-		Ops:    w.ops,
+		Ops:    operations,
 		Claims: stubClaims,
 		User: func(ctx context.Context) (uuid.UUID, error) {
 			w.mu.Lock()
@@ -113,7 +120,8 @@ func newWorld(t *testing.T, opts ...func(*worldOpts)) *world {
 		Now:               w.clock.Now,
 		Log:               o.log,
 	})
-	w.srv = httptest.NewServer(httpx.RequestID(OriginRule(stubGate(w.handler))))
+	// As internal/api wraps every route: the panic recovery outside.
+	w.srv = httptest.NewServer(httpx.Recover(httpx.RequestID(OriginRule(stubGate(w.handler)))))
 	t.Cleanup(w.srv.Close)
 	return w
 }

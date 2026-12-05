@@ -69,9 +69,18 @@ type call struct {
 func define[In, Out any](d toolDef, body func(c *call, in In) (Out, string, error)) toolDef {
 	d.output = outputSchema[Out]()
 	d.add = func(s *mcpsdk.Server, h *Handler, st *requestState) {
-		mcpsdk.AddTool(s, d.sdkTool(), func(ctx context.Context, _ *mcpsdk.CallToolRequest, in In) (*mcpsdk.CallToolResult, Out, error) {
+		mcpsdk.AddTool(s, d.sdkTool(), func(ctx context.Context, _ *mcpsdk.CallToolRequest, in In) (res *mcpsdk.CallToolResult, _ Out, err error) {
 			var zero Out
 			rec := recordFrom(ctx)
+			// The SDK runs this in a goroutine of its own, outside
+			// httpx.Recover: a panic here would end the process. It is
+			// recovered here, after the deferred end below has given back
+			// what the call took.
+			defer func() {
+				if r := recover(); r != nil {
+					res, err = h.recovered(st, &d, rec, r), nil
+				}
+			}()
 			c, refusal := h.begin(ctx, st, &d, rec)
 			if refusal != nil {
 				return refusal, zero, nil
@@ -126,9 +135,16 @@ func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *
 		stop()
 		cancel()
 	}
+	// Until the call is handed over, every way out, a panic included,
+	// ends the context it made.
+	handed := false
+	defer func() {
+		if !handed {
+			quit()
+		}
+	}()
 	user, err := h.o.User(work)
 	if err != nil {
-		quit()
 		text, outcome := failure(err)
 		rec.outcome = outcome
 		return nil, errorResult(text)
@@ -136,11 +152,11 @@ func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *
 	rec.user = user
 	release, err := h.o.Slots.Acquire(work, user.String())
 	if err != nil {
-		quit()
 		text, outcome := failure(err)
 		rec.outcome = outcome
 		return nil, errorResult(text)
 	}
+	handed = true
 	return &running{
 		call: call{ctx: work, ops: h.o.Ops, user: user},
 		end: func() {

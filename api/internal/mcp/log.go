@@ -2,10 +2,14 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/eswan18/gray/api/internal/httpx"
 )
@@ -121,4 +125,44 @@ func (m minLevel) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 func (m minLevel) WithGroup(name string) slog.Handler {
 	return minLevel{m.Handler.WithGroup(name), m.min}
+}
+
+// recovered is what a tool call that panicked answers: logged at error,
+// with the tool's name, the panic's type and the stack, never the panic's
+// value or the call's arguments, which can hold what a person wrote; and a
+// tool error, a write's saying the change may or may not have been made,
+// since the panic may have come after it.
+func (h *Handler) recovered(st *requestState, d *toolDef, rec *callRecord, r any) *mcpsdk.CallToolResult {
+	h.logPanic(st, d.name, r)
+	rec.outcome = outcomePanic
+	if d.write() {
+		return errorResult(msgMayOrMayNot)
+	}
+	return errorResult(msgCouldNotAnswer)
+}
+
+// recoveredMessage is recovered for a panic beneath the server's
+// middleware: in a tool call the tool's own recovery missed, or in the
+// SDK's work on any other message, which is then a JSON-RPC internal
+// error.
+func (h *Handler) recoveredMessage(st *requestState, method string, d *toolDef, rec *callRecord, r any) (mcpsdk.Result, error) {
+	if method != "tools/call" || rec == nil {
+		h.logPanic(st, method, r)
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Gray could not answer just now"}
+	}
+	if d == nil {
+		h.logPanic(st, rec.tool, r)
+		rec.outcome = outcomePanic
+		return errorResult(msgCouldNotAnswer), nil
+	}
+	return h.recovered(st, d, rec, r), nil
+}
+
+func (h *Handler) logPanic(st *requestState, where string, r any) {
+	h.logger().LogAttrs(st.ctx, slog.LevelError, "mcp: panic in a tool call",
+		slog.String("tool", where),
+		slog.String("panic_type", fmt.Sprintf("%T", r)),
+		slog.String("stack", string(debug.Stack())),
+		slog.String("request_id", httpx.RequestIDFrom(st.ctx)),
+	)
 }

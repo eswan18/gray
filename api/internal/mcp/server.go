@@ -79,7 +79,24 @@ const methodListen = "subscriptions/listen"
 // done.
 func (h *Handler) receive(st *requestState) mcpsdk.Middleware {
 	return func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
-		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		return func(ctx context.Context, method string, req mcpsdk.Request) (res mcpsdk.Result, err error) {
+			// The SDK runs every message in a goroutine of its own, outside
+			// httpx.Recover, where a panic would end the process. Each
+			// tool recovers its own (tools.go); this is the net beneath it
+			// and beneath the SDK's own work on a message.
+			var d *toolDef
+			var rec *callRecord
+			var start time.Time
+			defer func() {
+				if r := recover(); r != nil {
+					res, err = h.recoveredMessage(st, method, d, rec, r)
+				}
+				// A tool call's one line, with its outcome however it
+				// ended, a panic included.
+				if rec != nil {
+					h.logCall(st, rec, start)
+				}
+			}()
 			switch method {
 			case methodListen:
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound,
@@ -88,10 +105,8 @@ func (h *Handler) receive(st *requestState) mcpsdk.Middleware {
 			default:
 				return next(ctx, method, req)
 			}
-			start := time.Now()
-			rec := &callRecord{tool: "unknown"}
-			defer h.logCall(st, rec, start)
-			var d *toolDef
+			start = time.Now()
+			rec = &callRecord{tool: "unknown"}
 			if call, ok := req.(*mcpsdk.CallToolRequest); ok && call.Params != nil {
 				d = toolNamed(call.Params.Name)
 			}
@@ -102,7 +117,7 @@ func (h *Handler) receive(st *requestState) mcpsdk.Middleware {
 					return errorResult(needsScope(d.scope)), nil
 				}
 			}
-			res, err := next(withRecord(ctx, rec), method, req)
+			res, err = next(withRecord(ctx, rec), method, req)
 			switch {
 			case err != nil:
 				// An unknown tool, or a call the SDK could not take.

@@ -321,7 +321,15 @@ root `CLAUDE.md`, "Commands". Besides them:
   project, through which its links are found (`unlinkLabelSQL`).
 - Errors are wrapped with context and never discarded. No panics outside
   `main`. `context.Context` is the first parameter of anything that does
-  I/O.
+  I/O. `httpx.Recover` catches a panic only in the request's own
+  goroutine: a goroutine started on a request's behalf is outside it, and
+  a panic there ends the whole process. The MCP SDK handles every message
+  in a goroutine of its own, so `internal/mcp` recovers there itself: in
+  the handler every tool runs in (`define`, `tools.go`) and around every
+  message in the server's middleware (`receive`, `server.go`), logging
+  the tool, the panic's type and the stack, never its value
+  (`TestAPanicInAToolIsRecovered`). Any new goroutine that runs request
+  work recovers its own panics so.
 - Logging is `log/slog`. Never log tokens, cookies, secrets, email
   addresses, connection strings, filter text or filter results. A Postgres
   error is logged by its SQLSTATE and identifiers (constraint, table,
