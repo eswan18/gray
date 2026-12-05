@@ -29,6 +29,7 @@ export function ComingUp({
   onComplete,
   openDays,
   onToggleDay,
+  scope,
 }: SectionProps) {
   const base = useId();
   const phone = layout === "phone";
@@ -85,13 +86,14 @@ export function ComingUp({
                       completing={completing.has(t.id)}
                       advanced={advanced.has(t.id)}
                       onComplete={onComplete}
+                      meta={scope ? "labels" : "project"}
                     />
                   ))
                 : null}
             </ul>
             {open && day.count > tasks.length ? (
               <div className={cn("flex", phone ? "pb-1" : "pb-2")}>
-                <ShowAll section={section} layout={layout} />
+                <ShowAll section={section} layout={layout} projectId={scope?.projectId} />
               </div>
             ) : null}
           </li>

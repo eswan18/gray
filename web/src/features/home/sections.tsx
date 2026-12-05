@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { DateString, HomeSection, Task } from "@/api/types.gen";
-import { Section } from "@/features/home/section";
+import { Section, type SectionScope } from "@/features/home/section";
 import { useBehindTask } from "@/features/shell/screen-heading";
 import { useRowFocusKept } from "@/lib/focus-return";
 import type { Layout } from "@/lib/use-layout";
@@ -79,6 +79,8 @@ export interface SectionsProps {
   onToggleDay(date: DateString): void;
   /** A read of the list is on its way over the rows shown. */
   busy: boolean;
+  /** The project the sections are narrowed to, on a project's screen. */
+  scope?: SectionScope;
 }
 
 /**
@@ -95,6 +97,7 @@ export function Sections({
   openDays,
   onToggleDay,
   busy,
+  scope,
 }: SectionsProps) {
   return (
     <div
@@ -114,6 +117,7 @@ export function Sections({
           onComplete={completion.onComplete}
           openDays={openDays}
           onToggleDay={onToggleDay}
+          scope={scope}
         />
       ))}
     </div>
