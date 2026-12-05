@@ -24,10 +24,11 @@ jobs:
     # generated types, and the fuzzers.
     name: Go checks
     runs-on: ubuntu-latest
-    # Under two minutes when the cache is restored by its key: the checks
-    # take seconds and the fuzzers 30 each. A run that misses the key also
-    # builds every test binary for the cache, plain and under the race
-    # detector; 20 minutes covers that from nothing and still stops a hang.
+    # About 80 seconds when the cache is restored by its key: the checks
+    # take seconds and the fuzzers 30 each. A run that missed it compiles
+    # everything and builds every package's tests for the cache, plain and
+    # under the race detector: about four minutes from nothing. 20 minutes
+    # leave a wide margin and still stop a hang.
     timeout-minutes: 20
     defaults:
       run:
@@ -133,8 +134,9 @@ jobs:
     # sum. Each package runs in exactly one shard of each run.
     name: Go tests (${{ matrix.name }})
     runs-on: ubuntu-latest
-    # A shard's setup takes under a minute and its tests at most about four
-    # (internal/store's, in the plain run). The limit sits above the plain
+    # A shard's setup takes about 20 seconds and its tests at most about
+    # two and a half minutes (internal/store's, in the plain run), a minute
+    # more on a cache that missed its key. The limit sits above the plain
     # run's 15-minute -timeout and the setup, so that a package that hangs
     # fails with every goroutine's stack before the job is stopped.
     timeout-minutes: 20
@@ -150,13 +152,15 @@ jobs:
         # unless each package of go list ./... runs in exactly one shard of
         # each run, and every package named exists.
         #
-        # The shards follow the packages' times on this runner: the plain
-        # run's slowest are internal/store (214 s, whose plan tests run in
-        # the plain run only), internal/dbtest (139) and internal/ops
-        # (118); under the race detector, internal/filter (191),
-        # internal/store (149), internal/dbtest (144), internal/ops (120)
-        # and internal/rules (105). Every other package takes under 100 s
-        # in either run.
+        # The shards follow the packages' times in them, from a cache
+        # restored by its key: in the plain run internal/store's 147 s
+        # (its plan tests run in the plain run only) set the pace, beside
+        # internal/dbtest's 73 and internal/ops' 35; under the race
+        # detector, internal/store's 118 s and internal/dbtest's 85, then
+        # internal/ops' 65, internal/filter's 43 and internal/rules' 42.
+        # Each rest runs the other 30-odd packages four at a time, in about
+        # 95 s plain and 140 s under the race detector, internal/auth (64
+        # s plain) and internal/cli/typed (63 s race) the slowest of them.
         include:
           - name: store
             race: false
@@ -167,18 +171,15 @@ jobs:
           - name: the rest
             race: false
             except: ./internal/store ./internal/dbtest ./internal/ops
-          - name: race, filter
-            race: true
-            packages: ./internal/filter
           - name: race, store
             race: true
             packages: ./internal/store
           - name: race, dbtest
             race: true
             packages: ./internal/dbtest
-          - name: race, ops, rules
+          - name: race, ops, filter, rules
             race: true
-            packages: ./internal/ops ./internal/rules
+            packages: ./internal/ops ./internal/filter ./internal/rules
           - name: race, the rest
             race: true
             except: ./internal/filter ./internal/store ./internal/dbtest ./internal/ops ./internal/rules
