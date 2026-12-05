@@ -176,7 +176,16 @@ colour and bold. On a phone the row has two lines (title; then project,
 priority and repeat) and the checkbox's touch area is at least 44 px; on
 desktop its target is 24 px (WCAG 2.5.8). Inside an open day of Coming
 up, whose heading names the date, a row's due cell says only its time
-("11:00"), or nothing.
+("11:00"), or nothing. On desktop the row ends in a ⋮, its menu of quick
+actions (6, "Quick actions"), a 28 px button that takes its room whether
+it is drawn or not, so that nothing moves when it shows: drawn while the
+row is hovered or holds focus, or its menu is open, on a device whose
+primary pointer hovers and which has no touch screen (`(hover: hover) and
+(not (any-pointer: coarse))`: a desktop's mouse or trackpad), and always
+anywhere else, a tablet's and a touch laptop's included, whose finger
+cannot hover though its trackpad can; always in the tab order and to
+assistive technology. A row whose menu, or something the menu opened,
+is open shows current, as the keyboard's selection does.
 
 **Empty states.** Today and Ready say so in one quiet line. A brand-new
 account sees the quick add and one line of help, in place of the four
@@ -291,6 +300,99 @@ empty sections.
   does not undo a skip, and a skip or a roll-forward since a completion
   leaves nothing to undo, as the server decides (`ops.ReopenTask`); delete
   has no undo, since the server has no undelete, which is why it asks.
+- **Quick actions** from a row (the owner's request: "a dropdown of quick
+  actions on the web… an icon (the 3 vertical dots?) and also via right
+  click… skip; change due date (including repeat); change project;
+  change labels; change priority"), on every row: the home's sections
+  and Coming up's days, "Just added", and the search's results (a
+  section's "Show all" is a search).
+  - *Opening, on desktop*: the row's ⋮, under which the menu hangs; a
+    right-click anywhere on the row, the menu's corner at the pointer;
+    and the keyboard's `.` (as Gmail's "more actions"), Shift+F10 and the
+    menu key, on the row holding focus, else the selected one, the menu
+    under its ⋮ with focus on its first item. The browser's own menu
+    stays in reach: a right-click with Shift held, in a field or over
+    text selected in the row is the browser's, and "Keyboard shortcuts"
+    says so. Inside the open menu a right-click is the menu's (no
+    browser menu over it), but for Shift.
+  - *Opening, on a phone* (below 768 px), where rows have no ⋮: a finger
+    held still on the row for 500 ms, within the swipe's 10 px slop
+    (swipe.ts's long press; movement past the slop, or the browser
+    deciding the touch, is a swipe or a scroll, and there is no long
+    press), or Android's own contextmenu of a long press, which the row
+    turns down. The row selects no text and iOS shows no callout or link
+    preview on it (`user-select: none` and `-webkit-touch-callout: none`,
+    on the row alone). The lift neither opens the task nor presses its
+    checkbox (the swipe swallows its click), and a click the lift may
+    leave on the sheet risen under the finger is swallowed, if it comes
+    before any other press within 500 ms.
+  - *The menu*: on desktop Radix's dropdown menu, not modal, so that a
+    click elsewhere closes it and does what it does and a right-click on
+    another row opens that row's; inside main (axe's region rule); named
+    "Actions for “<title>”". On a phone a sheet in the add sheet's style,
+    a modal dialog of the same name, every target 44 px or more. One menu
+    is open at a time, the app's, outside every row: a row that a
+    refetch or the virtualised results take away takes no menu with it,
+    and nothing of the menu reaches a row's own handlers. It holds the
+    task's id and shows the cache's newest copy of it, with the changes
+    not yet answered on top; once the cache holds no copy of it (every
+    list read since has left it out, and its own key is not kept) it
+    closes, saying "“<title>” is no longer in this list."; a change
+    answered not found closes it and what it opened, saying the task is
+    gone. A row that a read takes away or moves while the menu is open
+    takes nothing of it, and the menu goes on acting on the task by its
+    id. Focus goes back, once everything it opened has closed, to what
+    had it when it opened (the ⋮; the title's link for a right-click or
+    a long press; what had focus for a key), else to the task's row
+    wherever it now is, else a row that was beside it, else main; not
+    after a click elsewhere, nor once another menu has opened. Arrows,
+    Home and End, typing a name's first letters, Enter and Escape are
+    Radix's.
+  - *Its items*, in order: **Open**, as the title does; **Complete**,
+    the row's checkbox's completion with its toast and Undo; **Reopen**,
+    where the panel offers it (the newest event is read while the menu
+    is open); **Skip this one**, for an open repeating task with a due
+    date, as the panel's ("Skipped to …"; the server has no un-skip, so
+    there is no Undo, as in the panel); **Due…**; then **Priority**,
+    **Project** and **Labels**, each with its value beside it (said as
+    its description) and a submenu on desktop, a section on a phone; and
+    **Delete…**, set apart, asking first as the panel's does ("Delete
+    this task?"; there is no Undo, since the server has no undelete). A
+    task being completed, unanswered, offers Open alone; a completed one
+    Open, Reopen (where the server would take it) and Delete….
+  - *Due…* opens the panel's own Due, Repeats and When overdue rows, the
+    Due row's editor open with focus in its date, so that there is no
+    second date or repeat editor: on desktop a modal popover under the
+    task's row, named "Due date of “<title>”", on a phone a sheet. Above
+    them the quick dates, each with its date, counted from the account's
+    today: Today, Tomorrow and In a week (today plus seven days, as the
+    CLI's `+1w`; "next week" could be read as next Monday), and No date
+    for a one-off task with a date (a repeating task needs one). A quick
+    date sends at once and closes it; the rows save as the panel's do
+    and stay, so that a date and its repeat can both be changed; Done,
+    Escape or a click outside closes it (Escape closes it whole, an
+    editor inside it included: it is what is on top).
+  - *Priority* is P1, P2, P3 and None, as the panel names them, the
+    task's checked (`menuitemradio`; on a phone toggle buttons), sent at
+    once as a PATCH. *Project* lists the caller's projects, the task's
+    checked; another moves the task through the panel's own move
+    (`useMoveTask`): a task with labels is asked first, "Move to
+    <name>?", naming the labels it loses. *Labels* lists the project's
+    labels (`menuitemcheckbox`; on a phone the panel's own picker, "New
+    label…" with it), toggled with the menu open, each the panel's set
+    in the task's turn; at 50 the rest are disabled, saying why; a set
+    refused is told in a toast on desktop (beside the labels on a phone)
+    and the labels read again. Projects and labels come from the cache,
+    and from the server only once their submenu or section opens. A new
+    project is made from the panel's Project (a form has no place in a
+    menu), and so is a new label on desktop.
+  - Every change goes through the panel's machinery (`useTaskEdit`,
+    `useTaskChange`'s turn in `task-edit:<id>`, the refetch gate,
+    `useTaskActionSends`, `useMoveTask`, `useLabelsChange`, `useComplete`),
+    shown at once where the panel's is; a refusal with no field on screen
+    is a toast (the host's report), one the Due editor's fields show is
+    beside them. While a menu, or what it opened, is open, no row key
+    acts (`whyNot`'s open layer) and the row shows current.
 - **Comments**: read and add. A comment added is announced. On a phone,
   whose on-screen keyboard has no Shift+Enter, Enter is a new line and the
   Add comment button sends; on desktop Enter sends and Shift+Enter is a
@@ -561,7 +663,10 @@ query is written against the schema as that leaves it.
   4.5:1 contrast ratio in both themes; meaning never rests on colour alone
   (overdue is also bold; priority is a labelled badge).
 - **Keyboard (desktop).** `n` add; `/` search; `j`/`k` move; `x` complete;
-  Enter open; Escape close; `?` lists them. Shortcuts never fire while
+  Enter open; `.` (or Shift+F10, or the menu key) the actions of the
+  focused or selected task (6, "Quick actions"); Escape close; `?` lists
+  them, and says that a right-click opens the same actions and Shift
+  with it the browser's own menu. Shortcuts never fire while
   typing in a field. The home's foot on desktop is a button, "? for
   keyboard shortcuts", which opens the "Keyboard shortcuts" dialog, the
   one place the keys are listed, F8 (the notifications, where Undo is)
@@ -570,7 +675,8 @@ query is written against the schema as that leaves it.
   selection or close the panel, keeps the Undo; on a toast, Escape
   dismisses it.
 - **Phone.** Touch targets at least 44 px; swipe right on a row to
-  complete; the add button; a task in a sheet over the page (6, "On a
+  complete; hold a finger on it for its actions (6, "Quick actions");
+  the add button; a task in a sheet over the page (6, "On a
   phone"); a web app manifest and icons so it installs and opens full
   screen. No service worker. The sheet's header, which a finger drags,
   stops the fling of a lift still moving as a row does (below), for every
@@ -636,10 +742,12 @@ query is written against the schema as that leaves it.
 - The build's output has no data: URL (`assetsInlineLimit: 0`), no source
   map and no inline script; a test of the built output holds them to the
   page's policy.
-- The bundle: the packages in a vendor chunk (496 kB, 155 kB gzipped),
-  the app's code in its own (138 kB), the search in a third loaded when
-  first needed, so a deploy that changes only the app costs a returning
-  browser the app's chunk alone.
+- The bundle: the packages in a vendor chunk (374 kB, 117 kB gzipped)
+  and Radix's primitives in one beside it (127 kB, 39 kB gzipped; one
+  chunk of both passed the 500 kB the build's test allows once the row
+  menu's submenus were added), the app's code in its own (230 kB), the
+  search in a fourth loaded when first needed, so a deploy that changes
+  only the app costs a returning browser the app's chunk alone.
 - Before release: confirm no Cloudflare feature that injects scripts
   (Rocket Loader, email obfuscation) is on for the zone, since the policy
   would block it; and try sign-in from the installed app on a real iPhone
@@ -669,7 +777,9 @@ query is written against the schema as that leaves it.
   `chromedp`; axe-core comes from the web app's lockfile. Elements are
   found by role and accessible name, the contract
   `docs/web-accessible-names.md` lists.
-- **Accessibility:** an automated check on each screen in both themes;
+- **Accessibility:** an automated check on each screen in both themes
+  (a row's menu, each of its submenus, its Due editor and the phone's
+  sheet among them);
   every control reachable and operable by keyboard. Focus is never lost:
   when the focused row leaves (completed, its window closed), focus goes
   to the next row, else the one before, else main, on the home as in the
@@ -711,6 +821,28 @@ them (10):
   page and to tap; and VoiceOver and TalkBack reaching Undo over it.
 - The phone's own pickers for dates, times, Priority and Project, a choice
   in each saving at once.
+- A row's long press (6, "Quick actions"): that 500 ms held still opens
+  the actions' sheet on Android's Chrome and iOS's Safari, and a finger
+  that moves first scrolls or swipes instead; that iOS shows no callout
+  or link preview, and selects no text, and Android no menu of its own;
+  that nothing under the finger acts as it lifts, the sheet risen under
+  it included; and VoiceOver's and TalkBack's own ways to the same
+  actions (their rotor or actions menu reach the task's sheet, whose
+  header has Skip, Reopen and Delete; the row's long press is a gesture
+  they may take for their own).
+
+**Not verified without a real mouse.** The suite moves an emulated
+pointer in single steps: a trackpad's and a mouse's own feel of a row's
+menu (6, "Quick actions") needs a person: the ⋮ drawn as the pointer
+comes onto a row; a submenu reached diagonally, through Radix's grace
+area; the right-click menu at the pointer, and Ctrl+click on a Mac;
+Shift and a right-click giving the browser's own menu; and a touch laptop
+with a trackpad, which shows the ⋮ always (the suite emulates a touch
+screen, not one with a trackpad beside it). The suite's desktop tabs are
+a mouse's on every machine, and its phones a finger's (webtest's
+`browserFlags`): left to itself, headless Chrome on Linux reports no
+pointing device.
+
 - Enter making a new line in a comment, and the button sending it.
 - Coming back to the app after a while: the lists read again, and a tab
   left open across a deploy reloading itself once.

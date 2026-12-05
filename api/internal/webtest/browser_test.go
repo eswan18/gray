@@ -51,12 +51,27 @@ const (
 // loopback address the test's servers listen on: the browser cannot reach
 // any other host, app.graytasks.com and staging included, whatever a page
 // asks for. no-proxy-server keeps a machine's proxy out of the way.
+//
+// blink-settings makes every tab a mouse's, whatever the machine: a
+// primary pointer that is fine and hovers, and no other (Blink's pointer
+// types: none 1, coarse 2, fine 4; hover types: none 1, hover 2). Left to
+// itself, chrome-headless-shell asks the machine: on macOS it reports a
+// mouse, and on Linux, CI's runner, no pointing device at all, (hover:
+// none) and (pointer: none), so that a style for a pointer that hovers
+// (a row's ⋮, drawn on hover) differed between the two. The protocol's
+// Emulation.setEmulatedMedia takes these features and ignores them; a
+// phone's touch emulation (Phone, TouchScreen) makes a tab's pointer
+// coarse and its hover none, on either.
 var browserFlags = map[string]any{
 	"host-resolver-rules": "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
 	"no-proxy-server":     true,
 	"lang":                testLocale,
 	"accept-lang":         testLocale,
+	"blink-settings":      mousePointer,
 }
+
+// mousePointer is the blink-settings of a desktop's mouse (browserFlags).
+const mousePointer = "primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2"
 
 // startBrowser starts the browser and returns its context, from which
 // each Tab is made. The browser stops when the test ends, on every path:

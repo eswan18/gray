@@ -56,6 +56,10 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   closes it and focus returns to the button.
 - A row is an `<li>` holding the title as a link to `/task/<the task's
   whole id>`; its checkbox is named `Complete “<title>”`.
+- On desktop a row ends in its ⋮, the button `More actions for
+  “<title>”` (`aria-haspopup="menu"`, expanded while its menu is open),
+  in the tab order after the title (see "A row's menu of quick
+  actions"). A phone's rows have none.
 - A section with more than its 50 rows ends in a link "Show all <N>",
   which opens the search with the section's clause.
 - Coming up's days are buttons whose names start with the day as the app
@@ -172,6 +176,48 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
 - Toast: `Created the project “<name>”` with "The task stays in
   <project>." when the move to a project just made is cancelled.
 
+## A row's menu of quick actions
+
+Every row's, wherever rows are (web design 6, "Quick actions").
+
+- Desktop: the menu `Actions for “<title>”` (role `menu`), opened by the
+  row's ⋮, a right-click on the row (`contextmenu`; with Shift the
+  browser's own instead), or the keys `.`, Shift+F10 and the menu key on
+  the focused or selected row. Its items, in order, those the task's
+  state offers: menuitems "Open", "Complete", "Reopen", "Skip this one",
+  "Due…"; the submenu triggers (menuitems) "Priority", "Project" and
+  "Labels", each described by its value (`None`, `P2`; the project's
+  name; the labels' names or `None`); and "Delete…".
+- Priority's submenu: the group "Priority" of menuitemradios "P1", "P2",
+  "P3", "None", the task's checked. Project's: the group "Project" of a
+  menuitemradio named by each project, the task's checked (a disabled
+  item "Loading projects…" while they are read). Labels': the group
+  "Labels" of a menuitemcheckbox named by each of the project's labels,
+  the text "A task has at most 50 labels." over them when the task has
+  50, the rest disabled; with none, a disabled item "This project has no
+  labels yet.". A list not read says why, with an item "Try again".
+- Phone: the dialog `Actions for “<title>”`, opened by a finger held on
+  the row, its heading the title. Its buttons, in order: "Close", "Open",
+  "Complete", "Reopen", "Skip this one", "Due…" (described by the due
+  date); the group "Priority" of toggle buttons (`aria-pressed`) "P1",
+  "P2", "P3", "None"; the button "Project" (`aria-expanded`, described by
+  the project's name), which opens the group "Project" of a toggle button
+  named by each project; the button "Labels" (`aria-expanded`), which
+  opens the checkboxes named by each label and "New label…", as the
+  panel's popover; and "Delete…".
+- Due…: on desktop the dialog `Due date of “<title>”` (a popover); on a
+  phone the dialog of the same name (a sheet, with "Close"). It holds the
+  group "Quick dates" of buttons whose names start "Today", "Tomorrow"
+  and "In a week", each then its date (`Tomorrow Sun 6 Dec`), and "No
+  date" for a one-off task with a date; then the panel's rows: "Due"
+  with its editor open (the fields "Due date" and "Due time", "Save",
+  "Cancel", "Clear"), "Repeats: …, change", "When overdue". On desktop a
+  button "Done" closes it.
+- Delete… asks "Delete this task?", and a move of a task with labels
+  "Move to <name>?", as the panel does (see "The task panel").
+- A task gone from every list read while its menu is open closes it, with
+  the toast `“<title>” is no longer in this list.`.
+
 ## Search
 
 - Heading "Search"; field "Search titles", or, with the "SQL" toggle
@@ -182,10 +228,17 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
 
 ## The keyboard
 
-- Dialog "Keyboard shortcuts".
+- Dialog "Keyboard shortcuts". Its keys are each in a `kbd`: the row
+  menu's `.`, "Shift+F10" and "Menu" among them, and a line under them
+  on the right-click and Shift.
 
 ## Notes for the suite
 
+- A desktop tab is a mouse's, `(hover: hover)` and `(pointer: fine)`, on
+  every machine (the browser's `blink-settings`); a tab after `Phone` or
+  `TouchScreen` is a finger's, `(hover: none)` and `(pointer: coarse)`.
+  What is drawn only on hover (a row's ⋮) is found the same on macOS and
+  on Linux, where headless Chrome would otherwise report no pointer.
 - Under `prefers-reduced-motion: reduce`, which the suite emulates, every
   change of a style is a 0.01 ms transition, so a computed style read in
   the frame it starts is the old value: read one only after `WaitStill`.
@@ -193,6 +246,12 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
 - A list whose page is inert (the task panel over the page, a phone's task
   sheet over it) is out of the accessibility tree: its rows cannot be found
   while it is.
+- A Radix submenu stays open while the pointer travels toward it, by the
+  boxes' geometry: a pointer moved straight from one submenu's trigger to
+  another's is taken, for a moment, for one on its way into the open
+  submenu, and the other does not open. The suite opens each submenu
+  from a menu of its own (`Hover` on its trigger), as a person's pointer
+  would get there.
 - Radix hides everything outside an open modal (a dialog, the phone's
   sheets) from the accessibility tree, but never an element with
   `aria-live`: the toasts' list carries `aria-live="off"` so that a toast's

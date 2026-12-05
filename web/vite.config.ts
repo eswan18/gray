@@ -32,13 +32,17 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     rolldownOptions: {
       output: {
-        // The packages in a chunk of their own, apart from the app's code:
+        // The packages in chunks of their own, apart from the app's code:
         // a deploy that changes only the app (most do) changes only the
         // app's chunk, and a returning browser keeps the packages' from
-        // its cache (assets are immutable). The search's virtualiser stays
-        // in the search's own chunk, loaded when the search first is.
+        // its cache (assets are immutable). Radix's primitives (dialogs,
+        // menus, popovers, toasts) are a chunk of their own beside the
+        // rest, so that neither passes 500 kB (scripts/dist.test.ts); both
+        // load with the page. The search's virtualiser stays in the
+        // search's own chunk, loaded when the search first is.
         codeSplitting: {
           groups: [
+            { name: "radix", test: /[\\/]node_modules[\\/]@radix-ui[\\/]/, priority: 1 },
             {
               name: "vendor",
               test: /[\\/]node_modules[\\/](?!@tanstack[\\/](react-virtual|virtual-core)[\\/])/,

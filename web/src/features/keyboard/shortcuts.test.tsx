@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 
 import {
   SHORTCUTS,
+  shortcutName,
   useShortcuts,
   whyNot,
   type Binding,
@@ -213,6 +214,33 @@ describe("whyNot", () => {
     expect(whyNot(event(document.body))).toBe("layer");
   });
 
+  it.each<[string, ReactElement]>([
+    [
+      "a row's menu of quick actions, or one of its submenus",
+      <div key="l" role="menu" aria-label="Actions for “Pay rent”" data-state="open">
+        <div role="menuitem">Open</div>
+      </div>,
+    ],
+    ["a row's menu's sheet, on a phone", <div key="l" role="dialog" data-state="open" />],
+    ["the Due editor a row's menu opened", <div key="l" role="dialog" data-state="open" />],
+  ])("refuses the row keys while %s is open, wherever focus has gone", (_name, layer) => {
+    const row = el(
+      <>
+        <ul>
+          <li id="row-1">
+            <a id="t" href="/task/1">
+              Pay rent
+            </a>
+          </li>
+        </ul>
+        {layer}
+      </>,
+    );
+    for (const key of ["j", "k", "x", "Enter", "."]) {
+      expect(whyNot(event(row, { key }))).toBe("layer");
+    }
+  });
+
   it("does not count a closed layer", () => {
     render(<div role="dialog" aria-label="d" data-state="closed" hidden />);
     expect(whyNot(event(document.body))).toBeNull();
@@ -232,7 +260,25 @@ describe("whyNot", () => {
   });
 });
 
+describe("shortcutName", () => {
+  it("is the key's own, but Shift+F10, which names no character of its own", () => {
+    expect(shortcutName({ key: ".", shiftKey: false })).toBe(".");
+    expect(shortcutName({ key: "?", shiftKey: true })).toBe("?");
+    expect(shortcutName({ key: "F10", shiftKey: true })).toBe("Shift+F10");
+    expect(shortcutName({ key: "F10", shiftKey: false })).toBe("F10");
+    expect(shortcutName({ key: "ContextMenu", shiftKey: false })).toBe("ContextMenu");
+  });
+});
+
 describe("useShortcuts", () => {
+  it("binds Shift+F10 and the menu key by their names, and F10 alone to nothing", () => {
+    const { calls } = bind();
+    expect(press(document.body, "F10")).toBe(false);
+    expect(press(document.body, "F10", { shiftKey: true })).toBe(true);
+    expect(press(document.body, "ContextMenu")).toBe(true);
+    expect(calls()).toEqual(["Shift+F10×1", "ContextMenu×1"]);
+  });
+
   it("calls the binding of a key pressed on the page, once, and stops its default", () => {
     const { spies, calls } = bind();
     expect(press(document.body, "j")).toBe(true);
@@ -360,6 +406,18 @@ describe("the one list", () => {
   it("binds each of its keys once", () => {
     const keys = SHORTCUTS.flatMap((s) => s.keys);
     expect(new Set(keys).size).toBe(keys.length);
-    expect([...keys].sort()).toEqual(["/", "?", "Enter", "Escape", "j", "k", "n", "x"]);
+    expect([...keys].sort()).toEqual([
+      ".",
+      "/",
+      "?",
+      "ContextMenu",
+      "Enter",
+      "Escape",
+      "Shift+F10",
+      "j",
+      "k",
+      "n",
+      "x",
+    ]);
   });
 });
