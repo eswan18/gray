@@ -1,10 +1,15 @@
 # Gray Tasks: Web App, Phase 2 — Design
 
 **Date:** 2026-12-05
-**Status:** designed, not built. The plan is
-`docs/superpowers/plans/2026-12-05-web-phase2.md`. Calls marked *(my
-call)* were made while writing and were not agreed with the owner; the
-questions still open are in section 16.
+**Status:** built in three pull requests, from the plan
+`docs/superpowers/plans/2026-12-05-web-phase2.md`: the server (section
+10); the rail, the "Go to" sheet and the screens (sections 5, 6.1 to 6.7,
+6.9, 6.10, 8 and 9); and managing (6.8, section 7, the ⋮ of 6.5, the
+editor of 6.6, "Save as filter…" of 6.7, and `g m`). The Manage screen's
+address, `/manage`, comes with the third. Calls marked *(my call)* were
+made while writing and were not agreed with the owner; where the build
+settled what this design left open, the passage says so in the present
+tense. The questions still open are in section 16.
 
 ## 1. What and why
 
@@ -200,10 +205,14 @@ reflows under the pointer. It opens:
   `:focus-visible`, so that a tap or click that focuses a link does not
   flash it open on the way to the next screen).
 
-It closes 300 ms after the pointer leaves it, unless focus is in it; at
+It closes 300 ms after the pointer leaves it, unless the keyboard's
+focus is in it (a focus a click or a tap gave holds nothing open); at
 once when focus leaves it and the pointer is not over it; and on Escape.
 A link followed from it leaves it open while the pointer is still over
-it.
+it. Whether a pointer can open it is its own type, read from each
+`pointerenter` (mouse or pen yes, a finger never), not the window's
+media queries, so that a touch laptop's trackpad opens it and its screen
+does not.
 
 **Pinned.** "Keep open", a toggle at the rail's foot, or the `[` key:
 open in the page's flow, 240 px, on the page's own ground, pushing the
@@ -250,8 +259,9 @@ Top to bottom:
 
 Collapsed, a rule separates the groups. Open, the groups have their
 names in the panel's small caps, "Projects" and "Filters" (hidden from
-assistive technology, which hears each list's own name), each item its
-name on one line, cut with an ellipsis, and its count at the right in
+assistive technology, which hears each list's own name), each item keeps
+its icon or letter where it was and gains its name on one line, cut with
+an ellipsis, and its count at the right in
 tabular figures, muted. Today's count is in the warning colour, and bold,
 when it holds an overdue task, and says so in words (5.5). Keep open
 shows its key, `[`. The current screen is on the chip ground in the
@@ -284,7 +294,9 @@ nothing.
   the first and last, as a convenience for the `g` keys' arrival (section
   9).
 - Escape in the rail puts focus back where it was before `g p` or `g f`
-  sent it there, else on main, and closes the rail unless it is pinned.
+  sent it there, else on main (while a task's panel lies over main, which
+  is then inert, on the panel's title), and closes the rail unless it is
+  pinned. With a task open it closes the rail alone, never the task.
 - Following a link moves focus to the new screen's heading (6.10), so the
   rail closes unless the pointer is over it or it is pinned.
 - A link is named by its text, the whole name, whether the rail is
@@ -408,7 +420,9 @@ day's count over the whole section (server design 7.4); so a day past
 the fiftieth task shows its count with fewer rows, or none, and the
 screen ends in "Show all <N>" to the search with the section's clause
 whenever the count passes the rows. Empty: "Nothing due in the next
-seven days."
+seven days." Each day is a section named by its heading. Quick add sits
+between the rule and the days, as on the Overview, and adds to the
+personal project with no date (section 8).
 
 ### 6.5 A project's screen
 
@@ -485,7 +499,8 @@ far".
   caret there, as the search's `WhereError` does.
 - `BUSY`: the search's words ("Gray is busy running another filter; try
   again in a moment.") and "Try again".
-- Not found: the not-found screen (6.1), the filters read again.
+- Not found: the not-found screen (6.1), the filters read again. A filter
+  the cached list does not hold is not found without being run.
 - Anything else: `report.ts`'s words and "Try again".
 
 The rule and name come from the cached filters (`keys.filters`); the
@@ -610,7 +625,8 @@ is its address.
   header).
 - Back and Forward (a pop) move no focus; a list returns from the cache
   as it was, its place in the window kept as the search keeps its own.
-- Choosing the current screen in the rail or the sheet adds no entry.
+- Choosing the current screen in the rail or the sheet, or its `g` key,
+  adds no entry: the address is replaced.
 
 ## 7. Managing
 
@@ -781,7 +797,9 @@ case for the screen's project.
 - Everywhere else the default is the personal project; on a filter's
   screen too (owner's decision).
 - Today's screen dates a new task today unless a date is typed or chosen
-  (More shows it), its placeholder "Add a task for today": question 2,
+  (More shows today's date as the default, not counted among the choices
+  made; cleared there, the task is added undated; a time typed or chosen
+  alone is today's), its placeholder "Add a task for today": question 2,
   section 16, assumes yes. No other screen sets a date. The date is read
   where the project is, in `lib/defaults.ts` (`defaultDueDate(screen,
   today)`), so that both defaults live in one place.
@@ -1017,15 +1035,35 @@ the counts and Later); README's line on the web app's own routes;
 
 ### 10.6 What it costs
 
-To be measured when built, by `internal/ops/measure_home_test.go`'s
-method (the membership design's dominant caller, one CPU, medians of
-15), and recorded here: the Overview's home with its counts against its
-statement without, and the project's home for the dominant caller's
-largest project, at 5,000 and 60,000 tasks, with and without statistics.
-The counts read the caller's open tasks once more, which the home's own
-`placed` does in about 13 ms at 60,000 tasks (web design 8.2); the
-project's home places one project's tasks, and pays the short-id window
-over all of the caller's tasks once a read, as every list does.
+Measured by `internal/ops/measure_home_test.go` (the membership design's
+dominant caller, whose largest project holds half of their tasks; one
+CPU, medians of 15; the lower figure of each pair with statistics, the
+higher without):
+
+| Operation | 5,000 tasks | 60,000 tasks (23,400 open) |
+|---|---|---|
+| The home's statement alone | 12 to 16 ms | 75 to 95 ms |
+| The open counts alone | 1.7 to 3.2 ms | 9 to 27 ms |
+| The home's statement and the counts, in one transaction | 13 to 17 ms | 84 to 122 ms |
+| `Home` through ops, counts included, nothing to roll | 16 to 19 ms | 91 to 130 ms |
+| The largest project's home through ops, nothing to roll | 14 to 18 ms | 74 to 92 ms |
+| Its statement alone | 12 to 16 ms | 70 to 83 ms |
+| The default list of 200, for comparison | 16 to 24 ms | 102 to 181 ms |
+
+The counts read the caller's open tasks once more, through
+`tasks_project_id_id_idx` with the policy's array as the index
+condition, and cost about what the home's own placing does: at 60,000
+tasks, 9 ms against 12 with statistics, and 27 to 30 ms against 31
+without, where Postgres joins the caller's `gray.users` row once a task
+rather than once. So they add about a tenth to the home's statement with
+statistics and more than a quarter without. Folding them into `homeSQL`'s `placed`
+would save that read, at the price of a row of their own in a statement
+that otherwise has none when no task is in a section; the statement is
+left as it is, unless the owner asks. The project's home places only the
+project's tasks (11,800 open in 6.5 ms with statistics, 26 without), and
+pays the short-id window over all of the caller's 60,000 tasks, about
+24 ms, as every list does; for the largest project it costs a little
+less than the Overview's home.
 
 ## 11. Accessible names
 

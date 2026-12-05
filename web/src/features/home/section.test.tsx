@@ -256,3 +256,69 @@ describe("a section's SQL", () => {
     }
   }
 });
+
+// On a project's screen each section is the Overview's rule within the
+// project, which the screen states in words, never as SQL (phase 2 design
+// 4 and 6.5).
+describe("a section scoped to a project", () => {
+  const WORK = { projectId: "0a0b0c0d-0000-4000-8000-000000000001", projectName: "Work" };
+
+  it("shows its clause unchanged, and says in its popover that it is the project's alone", async () => {
+    const user = userEvent.setup();
+    const section = homeSection({ key: "ready", tasks: [task({ title: "Draft the plan" })] });
+    show(section, "desktop", { scope: WORK });
+    const rule = within(region("Ready")).getByRole("button", {
+      name: `Show the SQL for Ready: ${section.sql}`,
+    });
+    expect(rule).toHaveTextContent(section.sql);
+    await user.click(rule);
+    const surface = await screen.findByRole("dialog", { name: "Ready" });
+    expect(within(surface).getByText(section.sql)).toBeInTheDocument();
+    const scope = within(surface).getByText(
+      (_, el) => el?.tagName === "P" && el.textContent === "Only the tasks of the project “Work”.",
+    );
+    expect(scope.querySelector("bdi")).toHaveTextContent("Work");
+  });
+
+  it("links to all of its tasks narrowed to the project, by its id", () => {
+    const tasks = Array.from({ length: 50 }, (_, i) => task({ title: `Task ${i + 1}` }));
+    const section = homeSection({ key: "later", tasks, count: 51 });
+    show(section, "desktop", { scope: WORK });
+    const all = within(region("Later")).getByRole("link", { name: "Show all 51" });
+    const params = new URL(all.getAttribute("href")!, "http://x").searchParams;
+    expect(new URL(all.getAttribute("href")!, "http://x").pathname).toBe("/search");
+    expect(params.get("where")).toBe(section.sql);
+    expect(params.get("project")).toBe(WORK.projectId);
+  });
+
+  it("shows its rows' labels where the Overview's show their project", () => {
+    const section = homeSection({
+      key: "ready",
+      tasks: [task({ title: "Draft the plan", project_name: "Work", labels: ["finance"] })],
+    });
+    show(section, "desktop", { scope: WORK });
+    const row = within(region("Ready")).getByRole("listitem");
+    expect(row).toHaveTextContent("#finance");
+    expect(row).not.toHaveTextContent(/Work/);
+  });
+
+  it("scopes a Coming up day's rows and its Show all too", () => {
+    const day = "2026-12-05";
+    const tasks = [task({ title: "Dentist", due_date: day, display_due_date: day, labels: ["x"] })];
+    const section = homeSection({
+      key: "coming_up",
+      tasks,
+      count: 3,
+      days: [{ date: day, count: 3 }],
+    });
+    show(section, "desktop", { scope: WORK, openDays: new Set([day]) });
+    const list = region("Coming up");
+    expect(within(list).getByRole("link", { name: "Dentist" }).closest("li")).toHaveTextContent(
+      "#x",
+    );
+    const all = within(list).getByRole("link", { name: "Show all 3" });
+    expect(new URL(all.getAttribute("href")!, "http://x").searchParams.get("project")).toBe(
+      WORK.projectId,
+    );
+  });
+});

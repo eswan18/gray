@@ -1,8 +1,12 @@
 package webtest
 
 import (
+	"context"
 	"regexp"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/wire"
 )
@@ -71,6 +75,84 @@ func TestEveryScreenIsAccessible(t *testing.T) {
 	h.Press("?")
 	h.WaitVisible(Dialog("Keyboard shortcuts"))
 	h.Axe("the shortcuts dialog")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// TestThePhase2ScreensAreAccessible: axe-core finds nothing, in either
+// theme, on the screens of phase 2 and the ways to them: the rail open
+// over the Overview and pinned; Today; Upcoming; a project's screen and
+// its rule's popover; a saved filter's screen, and one whose saved text
+// the server refuses; the search narrowed to a project; the screens of a
+// project and a filter not found; and, on a phone, the header and the
+// "Go to" sheet, whole and narrowed to nothing.
+func TestThePhase2ScreensAreAccessible(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("a11y2")
+	w := seedScreens(t, h, u)
+	broken, err := h.Ops.CreateFilter(context.Background(), u.ID, wire.FilterCreate{Name: "Broken",
+		Where: "priority = 1"})
+	require.NoError(t, err)
+	_, err = h.DB.Owner.Exec(context.Background(),
+		`UPDATE gray.filters SET where_clause = 'priority = AND' WHERE id = $1 AND user_id = $2`, broken.ID, u.ID)
+	require.NoError(t, err)
+
+	h.Go("/")
+	h.WaitVisible(Section("Ready"))
+	h.Hover(RailLink("Today"))
+	h.waitRailWidth(railOpen)
+	h.WaitVisible(RailLink("This week"))
+	h.Axe("the rail open over the Overview")
+	h.Click(keepOpen)
+	h.WaitState(keepOpen, "pressed", "true")
+	h.Hover(Field("Add a task"))
+	h.Axe("the rail pinned")
+	h.Click(keepOpen)
+	h.WaitState(keepOpen, "pressed", "false")
+
+	h.Go("/today")
+	h.WaitVisible(Section("Overdue"))
+	h.Axe("Today")
+	h.Go("/upcoming")
+	h.WaitVisible(Row("Dentist"))
+	h.Axe("Upcoming")
+	h.Go("/projects/" + w.work.ID.String())
+	h.WaitVisible(Section("Later"))
+	h.Axe("a project's screen")
+	h.Click(RoleMatching("button", `^Show the SQL for Later: `))
+	h.WaitVisible(Dialog("Later"))
+	h.Axe("a project's section's SQL")
+	h.Press("Escape")
+	h.WaitGone(Dialog("Later"))
+	h.Go("/filters/" + w.week.ID.String())
+	h.WaitVisible(Row("Dentist"))
+	h.Axe("a saved filter's screen")
+	h.Go("/filters/" + broken.ID.String())
+	h.WaitText("This filter doesn't run:")
+	h.WaitText("^")
+	h.Axe("a saved filter the server refuses")
+	h.Go("/search?q=e&project=" + w.work.ID.String())
+	h.WaitText("In Work")
+	h.WaitVisible(Row("Review the numbers"))
+	h.Axe("the search narrowed to a project")
+	h.Go("/projects/" + uuid.NewString())
+	h.WaitVisible(ScreenHeading("Project not found"))
+	h.Axe("a project not found")
+	h.Go("/filters/" + uuid.NewString())
+	h.WaitVisible(ScreenHeading("Saved filter not found"))
+	h.Axe("a saved filter not found")
+
+	h.Phone()
+	h.Go("/projects/" + w.work.ID.String())
+	h.WaitVisible(Section("Later"))
+	h.Axe("a project's screen on a phone")
+	h.Click(Button("Go to: Work"))
+	h.WaitVisible(Dialog("Go to"))
+	h.WaitVisible(Link("This week").Within(Dialog("Go to")))
+	h.Axe("the phone's Go to")
+	h.Type(Field("Find a view, project or filter"), "zz")
+	h.WaitText("Nothing matches “zz”.")
+	h.Axe("the phone's Go to, nothing matching")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

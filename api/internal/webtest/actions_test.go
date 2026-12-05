@@ -38,7 +38,9 @@ type El struct {
 	// innermost: of the elements that match, only those holding no other
 	// that matches.
 	innermost bool
-	desc      string
+	// level: only a heading of this level (1 to 6); 0, any.
+	level int
+	desc  string
 }
 
 func (e El) String() string { return e.desc }
@@ -68,6 +70,16 @@ func Region(name string) El   { return Role("region", name) }
 func Heading(name string) El {
 	return El{roles: []string{"heading"}, re: regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(name) + `$`),
 		desc: fmt.Sprintf("the heading %q", name)}
+}
+
+// ScreenHeading is a screen's level-one heading named name, ignoring case
+// as Heading does: the screen's name (phase 2 design 6.1), which a
+// section's level-two heading of the same name ("Today" on Today) is not.
+func ScreenHeading(name string) El {
+	e := Heading(name)
+	e.level = 1
+	e.desc = fmt.Sprintf("the level-one heading %q", name)
+	return e
 }
 
 // Dialog is the dialog or alert dialog named name.
@@ -108,10 +120,11 @@ func (e El) Within(container El) El {
 
 // found is one element that matched.
 type found struct {
-	backend cdp.BackendNodeID
-	role    string
-	name    string
-	props   map[string]string // the node's accessibility properties: checked, expanded, pressed, disabled…
+	backend     cdp.BackendNodeID
+	role        string
+	name        string
+	description string            // its accessible description, as the browser computes it
+	props       map[string]string // the node's accessibility properties: checked, expanded, pressed, disabled…
 }
 
 func (f found) String() string { return fmt.Sprintf("%s %q", f.role, f.name) }
@@ -152,7 +165,8 @@ func (tab *Tab) query(ctx context.Context, e El) ([]found, error) {
 		if n.Ignored || n.BackendDOMNodeID == 0 {
 			continue
 		}
-		f := found{backend: n.BackendDOMNodeID, role: axString(n.Role), name: axString(n.Name), props: map[string]string{}}
+		f := found{backend: n.BackendDOMNodeID, role: axString(n.Role), name: axString(n.Name),
+			description: axString(n.Description), props: map[string]string{}}
 		for _, p := range n.Properties {
 			f.props[string(p.Name)] = axString(p.Value)
 		}
@@ -163,6 +177,9 @@ func (tab *Tab) query(ctx context.Context, e El) ([]found, error) {
 			continue
 		}
 		if e.re == nil && e.name != "" && f.name != e.name {
+			continue
+		}
+		if e.level != 0 && f.props["level"] != fmt.Sprint(e.level) {
 			continue
 		}
 		if e.has != nil {
@@ -522,6 +539,13 @@ func (tab *Tab) Count(e El) int {
 func (tab *Tab) State(e El) map[string]string {
 	tab.t.Helper()
 	return tab.one(e).props
+}
+
+// Description is e's accessible description, as the browser computes it
+// (aria-describedby's text): what a screen reader says after its name.
+func (tab *Tab) Description(e El) string {
+	tab.t.Helper()
+	return tab.one(e).description
 }
 
 // WaitState waits until e's state name is value, such as

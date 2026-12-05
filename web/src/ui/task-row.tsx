@@ -27,6 +27,12 @@ export interface TaskRowProps {
   advanced?: boolean;
   /** In a list under its date already (an open Coming up day): the row says only its time, or nothing. */
   withinDay?: boolean;
+  /**
+   * What the row shows beside its title: the task's project, or, on a
+   * project's screen, where every row shares it, its labels (phase 2
+   * design 6.5). The project when left out.
+   */
+  meta?: "project" | "labels";
   onComplete(task: Task): void;
   /**
    * The row's place in a virtualised list (features/search/results.tsx),
@@ -78,6 +84,7 @@ export function TaskRow({
   onComplete,
   virtual,
   withinDay = false,
+  meta = "project",
 }: TaskRowProps) {
   const phone = layout === "phone";
   const location = useLocation();
@@ -157,7 +164,7 @@ export function TaskRow({
           {phone ? (
             <div className="flex min-w-0 flex-1 flex-col py-1.5">
               {title}
-              <PhoneMeta task={task} />
+              <PhoneMeta task={task} meta={meta} />
             </div>
           ) : (
             <>
@@ -166,9 +173,15 @@ export function TaskRow({
                 <Repeat role="img" aria-label="Repeats" size={13} className="shrink-0 text-muted" />
               ) : null}
               <PriorityBadge priority={task.priority} />
-              <span dir="auto" className="max-w-[160px] shrink-0 truncate text-meta text-muted">
-                {task.project_name}
-              </span>
+              {meta === "labels" ? (
+                <span className="max-w-[160px] shrink-0 truncate text-meta text-muted">
+                  <LabelsWords labels={task.labels} />
+                </span>
+              ) : (
+                <span dir="auto" className="max-w-[160px] shrink-0 truncate text-meta text-muted">
+                  {task.project_name}
+                </span>
+              )}
             </>
           )}
           <Due
@@ -184,13 +197,40 @@ export function TaskRow({
   );
 }
 
-/** The phone's second line: project, then P1 to P3, then "repeats", joined by " · ". */
-function PhoneMeta({ task }: { task: Task }) {
-  const parts = [
-    task.project_name,
+/**
+ * A task's labels in a row, in the order the server gives them: the first
+ * and how many more ("#finance +1"), nothing for none. The name in a
+ * <bdi>, so that a right-to-left one does not carry the count with it.
+ */
+function LabelsWords({ labels }: { labels: readonly string[] }) {
+  if (labels.length === 0) return null;
+  return (
+    <>
+      <bdi>#{labels[0]}</bdi>
+      {labels.length > 1 ? ` +${labels.length - 1}` : null}
+    </>
+  );
+}
+
+/**
+ * The phone's second line, its parts joined by " · ": the project (or, in
+ * the labels variant, the labels), then P1 to P3, then "repeats".
+ */
+function PhoneMeta({ task, meta }: { task: Task; meta: "project" | "labels" }) {
+  const rest = [
     task.priority >= 1 && task.priority <= 3 ? `P${task.priority}` : null,
     task.is_recurring ? "repeats" : null,
-  ].filter((p): p is string => p !== null && p !== "");
+  ].filter((p): p is string => p !== null);
+  if (meta === "labels") {
+    return (
+      <span className="truncate text-left text-meta text-muted">
+        <LabelsWords labels={task.labels} />
+        {task.labels.length > 0 && rest.length > 0 ? " · " : null}
+        {rest.join(" · ")}
+      </span>
+    );
+  }
+  const parts = [task.project_name, ...rest].filter((p) => p !== "");
   return (
     <span dir="auto" className="truncate text-left text-meta text-muted">
       {parts.join(" · ")}

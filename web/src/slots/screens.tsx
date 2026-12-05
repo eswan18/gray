@@ -1,3 +1,5 @@
+import { lazy, Suspense, useState } from "react";
+
 import { screenHeadingClass } from "@/features/shell/screen-heading";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
@@ -21,16 +23,28 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
  * again (ScreenHeading), and nothing of one project's screen stays on the
  * next's.
  */
-export const loadTodayScreen = async () =>
-  (await import("@/features/views/today-screen")).TodayScreen;
+const importToday = () => import("@/features/views/today-screen");
+const importUpcoming = () => import("@/features/views/upcoming-screen");
+const importProject = () => import("@/features/project/project-screen");
+const importFilter = () => import("@/features/filter/filter-screen");
+const importManage = () => import("@/features/manage/manage-screen");
+
+/** Each screen's code once it has arrived, so that what shows it next needs no wait. */
+const loaded: {
+  today?: Awaited<ReturnType<typeof importToday>>;
+  upcoming?: Awaited<ReturnType<typeof importUpcoming>>;
+  project?: Awaited<ReturnType<typeof importProject>>;
+  filter?: Awaited<ReturnType<typeof importFilter>>;
+  manage?: Awaited<ReturnType<typeof importManage>>;
+} = {};
+
+export const loadTodayScreen = async () => (loaded.today ??= await importToday()).TodayScreen;
 export const loadUpcomingScreen = async () =>
-  (await import("@/features/views/upcoming-screen")).UpcomingScreen;
+  (loaded.upcoming ??= await importUpcoming()).UpcomingScreen;
 export const loadProjectScreen = async () =>
-  (await import("@/features/project/project-screen")).ProjectScreen;
-export const loadFilterScreen = async () =>
-  (await import("@/features/filter/filter-screen")).FilterScreen;
-export const loadManageScreen = async () =>
-  (await import("@/features/manage/manage-screen")).ManageScreen;
+  (loaded.project ??= await importProject()).ProjectScreen;
+export const loadFilterScreen = async () => (loaded.filter ??= await importFilter()).FilterScreen;
+export const loadManageScreen = async () => (loaded.manage ??= await importManage()).ManageScreen;
 
 /**
  * Every screen's code, for a test file that opens them (test/render.tsx's
@@ -65,5 +79,61 @@ export function ScreenPending({ title }: { title?: string }) {
         <h1 className={screenHeadingClass}>{title}</h1>
       )}
     </div>
+  );
+}
+
+const LazyToday = lazy(async () => ({ default: await loadTodayScreen() }));
+const LazyUpcoming = lazy(async () => ({ default: await loadUpcomingScreen() }));
+const LazyProject = lazy(async () => ({ default: await loadProjectScreen() }));
+const LazyFilter = lazy(async () => ({ default: await loadFilterScreen() }));
+
+/*
+ * Where the list host (features/shell/list-host.tsx) mounts the screens of
+ * phase 2 that can lie behind a task: at their own addresses, whose routes
+ * load their code first, and behind a task opened from them, where after
+ * a reload the code may still be on its way (its placeholder meanwhile,
+ * as ScreenPending's). Which of the two is chosen once, as the slot
+ * mounts, so that the screen is not mounted again when its code arrives.
+ */
+
+export function TodayScreenSlot() {
+  const [code] = useState(() => loaded.today);
+  if (code) return <code.TodayScreen />;
+  return (
+    <Suspense fallback={<ScreenPending title="Today" />}>
+      <LazyToday />
+    </Suspense>
+  );
+}
+
+export function UpcomingScreenSlot() {
+  const [code] = useState(() => loaded.upcoming);
+  if (code) return <code.UpcomingScreen />;
+  return (
+    <Suspense fallback={<ScreenPending title="Upcoming" />}>
+      <LazyUpcoming />
+    </Suspense>
+  );
+}
+
+/** A project's screen, given its id; render it keyed by the id, so that it shows afresh for each. */
+export function ProjectScreenSlot({ projectId }: { projectId: string }) {
+  const [code] = useState(() => loaded.project);
+  if (code) return <code.ProjectScreen key={projectId} projectId={projectId} />;
+  return (
+    <Suspense fallback={<ScreenPending />}>
+      <LazyProject key={projectId} projectId={projectId} />
+    </Suspense>
+  );
+}
+
+/** A saved filter's screen, given its id; render it keyed by the id, so that it shows afresh for each. */
+export function FilterScreenSlot({ filterId }: { filterId: string }) {
+  const [code] = useState(() => loaded.filter);
+  if (code) return <code.FilterScreen key={filterId} filterId={filterId} />;
+  return (
+    <Suspense fallback={<ScreenPending />}>
+      <LazyFilter key={filterId} filterId={filterId} />
+    </Suspense>
   );
 }

@@ -230,6 +230,44 @@ describe("on a phone", () => {
   });
 });
 
+// On a project's screen every row shares the project, so a row shows its
+// labels where the Overview's show its project (phase 2 design 6.5).
+describe("the labels variant, on a project's screen", () => {
+  it("shows the first label and how many more where the project would be, on desktop", () => {
+    const { li } = row(rent({ labels: ["finance", "urgent", "waiting"] }), "desktop", {
+      meta: "labels",
+    });
+    expect(li).not.toHaveTextContent("Finance");
+    const labels = within(li).getByText((_, el) => el?.textContent === "#finance +2");
+    expect(labels).toHaveClass("text-meta", "text-muted", "truncate");
+    // The name takes its own direction, apart from the count after it.
+    expect(labels.querySelector("bdi")).toHaveTextContent("#finance");
+  });
+
+  it("shows the one label alone, and nothing for a task with none", () => {
+    const one = row(rent({ labels: ["finance"] }), "desktop", { meta: "labels" });
+    expect(within(one.li).getByText("#finance")).toBeInTheDocument();
+    expect(one.li).not.toHaveTextContent("+");
+    one.unmount();
+    const none = row(rent({ labels: [] }), "desktop", { meta: "labels" });
+    expect(none.li).not.toHaveTextContent("#");
+    expect(none.li).not.toHaveTextContent("Finance");
+  });
+
+  it("puts the labels first on a phone's second line", () => {
+    const { li } = row(rent({ labels: ["finance", "urgent"] }), "phone", { meta: "labels" });
+    expect(
+      within(li).getByText((_, el) => el?.textContent === "#finance +1 · P1 · repeats"),
+    ).toHaveClass("text-meta", "text-muted", "truncate");
+    expect(li).not.toHaveTextContent("Finance");
+  });
+
+  it("leaves a phone's line without labels to priority and repeat", () => {
+    const { li } = row(rent({ labels: [] }), "phone", { meta: "labels" });
+    expect(within(li).getByText("P1 · repeats")).toBeInTheDocument();
+  });
+});
+
 describe("the due cell of an overdue task", () => {
   // Today's section holds what is due today, late or not; Overdue holds
   // earlier days (web design 5). A row's due cell says which.

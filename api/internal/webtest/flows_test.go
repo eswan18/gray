@@ -127,7 +127,7 @@ func TestSignInAddAndSee(t *testing.T) {
 	h.WaitText("Sign in to see your tasks.")
 	u := h.SignInThroughTheApp("adder")
 	h.WaitURL("/")
-	h.WaitVisible(Heading("Home")) // visually hidden, for screen readers
+	h.WaitVisible(Heading("Overview")) // visually hidden, for screen readers
 	h.WaitText("Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.")
 	assert.Zero(t, h.Count(Section("Ready")), "a new account sees the help line in place of the sections")
 
@@ -667,9 +667,16 @@ func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
 	u := h.SignInThroughTheApp("origins")
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Look around"})
 	// Each page opened anew is a client with a cap of its own: the page
-	// before it is let finish first, so that the most in flight is one
-	// page's.
-	h.WaitAPIIdle()
+	// before it is left first, and its requests let end, so that the most
+	// in flight is one page's. Waiting for a page to fall quiet is not
+	// enough: its reads begin once GET /me has answered, which leaves a gap
+	// with none in flight, and the window's focus can read every list
+	// again at any moment.
+	leave := func() {
+		h.do("leave the page", chromedp.Navigate("about:blank"))
+		h.WaitAPIIdle()
+	}
+	leave()
 	h.Go("/")
 	h.WaitVisible(Row("Look around"))
 	h.Click(Link("Look around"))
@@ -682,7 +689,7 @@ func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
 	h.waitUntil("the server to hold the completion", func(context.Context) (bool, error) {
 		return h.Task(u, task.ID).CompletedAt != nil, nil
 	})
-	h.WaitAPIIdle()
+	leave()
 	h.Go("/search?q=look")
 	h.WaitVisible(Row("Look around"))
 

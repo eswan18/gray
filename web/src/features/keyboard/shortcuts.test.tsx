@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 
 import {
+  namesOf,
+  SEQUENCE_MS,
+  SHORTCUT_NAMES,
   SHORTCUTS,
   shortcutName,
   useShortcuts,
@@ -31,9 +34,10 @@ function Editable({ value, inner = false }: { value: string; inner?: boolean }) 
 
 /** Every key bound, each a spy; and the window's keydown, as useShortcuts listens. */
 function bind(enabled = true) {
-  const spies = Object.fromEntries(
-    SHORTCUTS.flatMap((s) => s.keys).map((k) => [k, vi.fn<Binding>()]),
-  ) as Record<ShortcutKey, ReturnType<typeof vi.fn<Binding>>>;
+  const spies = Object.fromEntries(SHORTCUT_NAMES.map((k) => [k, vi.fn<Binding>()])) as Record<
+    ShortcutKey,
+    ReturnType<typeof vi.fn<Binding>>
+  >;
   const hook = renderHook(({ on }) => useShortcuts(spies, on), { initialProps: { on: enabled } });
   const calls = () =>
     Object.entries(spies)
@@ -402,11 +406,133 @@ describe("useShortcuts", () => {
   });
 });
 
+describe("a sequence", () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it.each(["o", "t", "u", "p", "f"])(
+    "g then %s calls its binding once, and stops both keys' defaults",
+    (second) => {
+      const { calls } = bind();
+      expect(press(document.body, "g")).toBe(true);
+      expect(press(document.body, second)).toBe(true);
+      expect(calls()).toEqual([`g ${second}×1`]);
+    },
+  );
+
+  it("waits 1,500 ms for the second key, and then forgets the g", () => {
+    expect(SEQUENCE_MS).toBe(1_500);
+    const { calls } = bind();
+    press(document.body, "g");
+    vi.advanceTimersByTime(SEQUENCE_MS - 1);
+    press(document.body, "t");
+    expect(calls()).toEqual(["g t×1"]);
+    press(document.body, "g");
+    vi.advanceTimersByTime(SEQUENCE_MS);
+    // Alone, t is no shortcut: nothing acts, and its default is left alone.
+    expect(press(document.body, "t")).toBe(false);
+    expect(calls()).toEqual(["g t×1"]);
+  });
+
+  it("lets a second key that ends no sequence do what it does alone: g then j moves the selection", () => {
+    const { calls } = bind();
+    press(document.body, "g");
+    expect(press(document.body, "j")).toBe(true);
+    press(document.body, "g");
+    press(document.body, "x");
+    expect(calls()).toEqual(["j×1", "x×1"]);
+  });
+
+  it("waits again after a second g", () => {
+    const { calls } = bind();
+    press(document.body, "g");
+    press(document.body, "g");
+    press(document.body, "o");
+    expect(calls()).toEqual(["g o×1"]);
+  });
+
+  it("is ended by one key only: the next o is o alone", () => {
+    const { calls } = bind();
+    press(document.body, "g");
+    press(document.body, "o");
+    expect(press(document.body, "o")).toBe(false);
+    expect(calls()).toEqual(["g o×1"]);
+  });
+
+  it("passes over a key that is only a modifier", () => {
+    const { calls } = bind();
+    press(document.body, "g");
+    press(document.body, "Shift", { shiftKey: true });
+    press(document.body, "u");
+    expect(calls()).toEqual(["g u×1"]);
+  });
+
+  it("forgets the g when either key is refused", () => {
+    const { calls } = bind();
+    render(<input aria-label="Add a task" />);
+    const field = screen.getByRole("textbox");
+    // g typed in a field starts nothing.
+    press(field, "g");
+    press(document.body, "o");
+    // The second key in a field, or with a modifier, or repeating.
+    press(document.body, "g");
+    press(field, "o");
+    press(document.body, "o");
+    press(document.body, "g");
+    press(document.body, "t", { ctrlKey: true });
+    press(document.body, "t");
+    press(document.body, "g");
+    press(document.body, "g", { repeat: true });
+    press(document.body, "u");
+    expect(calls()).toEqual([]);
+  });
+
+  it("binds nothing while a layer is open", () => {
+    const { calls } = bind();
+    const view = render(<div role="dialog" aria-label="Keyboard shortcuts" data-state="open" />);
+    press(document.body, "g");
+    press(document.body, "o");
+    press(document.body, "[");
+    view.unmount();
+    press(document.body, "o");
+    expect(calls()).toEqual([]);
+  });
+
+  it("is forgotten when the keys stop listening", () => {
+    const { calls, hook } = bind();
+    press(document.body, "g");
+    hook.rerender({ on: false });
+    hook.rerender({ on: true });
+    press(document.body, "o");
+    expect(calls()).toEqual([]);
+  });
+
+  it("leaves the default alone when its binding declines", () => {
+    const { spies } = bind();
+    spies["g f"].mockReturnValue(false);
+    press(document.body, "g");
+    expect(press(document.body, "f")).toBe(false);
+    expect(spies["g f"]).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("[", () => {
+  it("is bound by its key", () => {
+    const { calls } = bind();
+    expect(press(document.body, "[")).toBe(true);
+    expect(calls()).toEqual(["[×1"]);
+  });
+
+  it("is refused typed with AltGr, which reports Ctrl and Alt", () => {
+    const { calls } = bind();
+    expect(press(document.body, "[", { ctrlKey: true, altKey: true })).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+});
+
 describe("the one list", () => {
-  it("binds each of its keys once", () => {
-    const keys = SHORTCUTS.flatMap((s) => s.keys);
-    expect(new Set(keys).size).toBe(keys.length);
-    expect([...keys].sort()).toEqual([
+  it("binds each of its names once", () => {
+    expect(new Set(SHORTCUT_NAMES).size).toBe(SHORTCUT_NAMES.length);
+    expect([...SHORTCUT_NAMES].sort()).toEqual([
       ".",
       "/",
       "?",
@@ -414,10 +540,29 @@ describe("the one list", () => {
       "Enter",
       "Escape",
       "Shift+F10",
+      "[",
+      "g f",
+      "g o",
+      "g p",
+      "g t",
+      "g u",
       "j",
       "k",
       "n",
       "x",
     ]);
+  });
+
+  it("names each entry by its keys, a sequence by its keys joined by a space", () => {
+    expect(SHORTCUTS.flatMap((s) => namesOf(s))).toEqual(SHORTCUT_NAMES);
+    expect(namesOf({ sequence: ["g", "o"], does: "" })).toEqual(["g o"]);
+    expect(namesOf({ keys: ["j", "k"], does: "" })).toEqual(["j", "k"]);
+  });
+
+  it("takes no single key a sequence's second key needs, and g alone binds nothing", () => {
+    const singles = new Set<string>(SHORTCUTS.flatMap((s) => ("keys" in s ? [...s.keys] : [])));
+    const seconds = SHORTCUTS.flatMap((s) => ("sequence" in s ? [s.sequence[1]] : []));
+    for (const key of seconds) expect(singles.has(key)).toBe(false);
+    expect(singles.has("g")).toBe(false);
   });
 });

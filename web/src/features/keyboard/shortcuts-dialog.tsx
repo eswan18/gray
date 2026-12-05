@@ -13,8 +13,8 @@ const KEY_NAMES: Readonly<Record<string, string>> = { Escape: "Esc", ContextMenu
 
 /**
  * "Keyboard shortcuts" (the ? key): every shortcut in SHORTCUTS, and F8
- * (OTHER_KEYS), each key
- * in a Kbd beside what it does, a line on where they work, and one on the
+ * (OTHER_KEYS), each key in a Kbd beside what it does (a key's
+ * alternatives joined by "or", a sequence's keys by "then"), a line on where they work, and one on the
  * right-click that opens a task's actions, and Shift that leaves the
  * browser's own menu in reach. A Radix
  * dialog, modal: focus moves into it and stays there, Escape and Close
@@ -61,19 +61,23 @@ export function ShortcutsDialog({
             They work anywhere on the page but in a field, a menu or a dialog.
           </Dialog.Description>
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5">
-            {[...SHORTCUTS, ...OTHER_KEYS].map((s) => (
-              <div key={s.keys.join(" ")} className="contents">
-                <dt className="flex items-center gap-1 whitespace-nowrap">
-                  {s.keys.map((k, i) => (
-                    <span key={k} className="flex items-center gap-1">
-                      {i > 0 ? <span className="text-small text-muted">or</span> : null}
-                      <Kbd>{KEY_NAMES[k] ?? k}</Kbd>
-                    </span>
-                  ))}
-                </dt>
-                <dd>{s.does}</dd>
-              </div>
-            ))}
+            {[...SHORTCUTS, ...OTHER_KEYS].map((s) => {
+              // Alternatives are joined by "or"; a sequence's keys by "then".
+              const [keys, joiner] = "keys" in s ? [s.keys, "or"] : [s.sequence, "then"];
+              return (
+                <div key={keys.join(" ")} className="contents">
+                  <dt className="flex items-center gap-1 whitespace-nowrap">
+                    {keys.map((k, i) => (
+                      <span key={k} className="flex items-center gap-1">
+                        {i > 0 ? <span className="text-small text-muted">{joiner}</span> : null}
+                        <Kbd>{KEY_NAMES[k] ?? k}</Kbd>
+                      </span>
+                    ))}
+                  </dt>
+                  <dd>{s.does}</dd>
+                </div>
+              );
+            })}
           </dl>
           <p className="text-muted">
             Right-click a task for the same actions; hold Shift as you right-click for the browser’s

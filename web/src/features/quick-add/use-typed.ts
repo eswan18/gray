@@ -120,6 +120,7 @@ export function useTyped(
     chosen,
     enterPressed,
     draft,
+    screenProjectId = null,
   }: {
     me: User;
     today: DateString;
@@ -129,12 +130,14 @@ export function useTyped(
     enterPressed: boolean;
     /** The draft the text is kept in (lib/drafts), and the kept texts with it. */
     draft: string;
+    /** The project of the screen quick add is on, which a task goes to unless another is named (phase 2 design 8). */
+    screenProjectId?: string | null;
   },
 ): Typed {
   const [kept, setKept] = useState<readonly string[]>(() => readDraftEntry(draft).kept);
   const scanned = useMemo(() => scan(text, kept), [text, kept]);
   const need = needs(scanned, given);
-  const def = defaultProjectId(me);
+  const def = defaultProjectId(me, screenProjectId);
 
   const projects = useProjects({ enabled: need.projects });
   const projectList = projects.data ? named(projects.data) : null;
@@ -161,7 +164,8 @@ export function useTyped(
 
   const context: Context = {
     today,
-    defaultProject: def,
+    // The words' "your personal project": the default without a screen's.
+    defaultProject: defaultProjectId(me),
     projectName: (id) => projects.data?.find((p) => p.id === id)?.name ?? null,
   };
 

@@ -2,6 +2,7 @@ import { Link } from "react-router";
 
 import { useMe } from "@/api/hooks";
 import { AccountMenu } from "@/features/account/account-menu";
+import { PhoneGoTo } from "@/features/go-to/go-to-sheet";
 import { headerFrame } from "@/features/shell/header-frame";
 import type { Layout } from "@/lib/use-layout";
 import { HeaderSearch } from "@/slots/search";
@@ -12,35 +13,45 @@ import { cn } from "@/ui/cn";
  * (Task 14's, slots/search.tsx); and the account button with its menu.
  * The menu is not portalled and is placed with position: fixed, so
  * nothing here may set a transform, a filter or an overflow clip.
+ *
+ * On desktop it sticks to the top of the window (phase 2 design 5.6),
+ * above the page, the rail open over it and a task's panel lying over the
+ * page, so that the search stays in reach and the rail, which sticks
+ * under it, keeps its foot on screen; index.css's scroll-padding-top
+ * keeps a row brought into view from under it. Sticky makes no containing
+ * block for the menu's position: fixed. On a phone it scrolls away with
+ * the page, as before, and reads Gray / <screen> ⌄: after the wordmark,
+ * the screen's name, the button that opens "Go to" (go-to-sheet.tsx).
  */
-export function Header({ layout, stuck = false }: { layout: Layout; stuck?: boolean }) {
+export function Header({ layout }: { layout: Layout }) {
   const me = useMe().data;
   const phone = layout === "phone";
   return (
-    <header
-      className={cn(
-        headerFrame,
-        "gap-4",
-        // A task's panel lies over the page below it (768 to 1,099 px): the
-        // header is held at the top, above the panel and its shadow, so the
-        // panel's top always meets its rule, scrolled or not. Sticky makes
-        // no containing block for the menu's position: fixed.
-        stuck && "sticky top-0 z-30 bg-bg",
+    <header className={cn(headerFrame, "gap-4", !phone && "sticky top-0 z-30 bg-bg")}>
+      {phone ? (
+        // Gray / <screen> ⌄: the wordmark, a link to the Overview; a
+        // separator; the screen's name, the button that opens "Go to".
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <Link
+            to="/"
+            className="inline-flex min-h-11 shrink-0 items-center px-1 font-semibold tracking-[0.02em]"
+          >
+            Gray
+          </Link>
+          <span aria-hidden="true" className="shrink-0 px-1 text-muted">
+            /
+          </span>
+          <PhoneGoTo />
+        </div>
+      ) : (
+        <Link to="/" className="font-semibold tracking-[0.02em]">
+          Gray
+        </Link>
       )}
-    >
-      <Link
-        to="/"
-        className={cn(
-          "font-semibold tracking-[0.02em]",
-          phone && "inline-flex min-h-11 items-center px-1",
-        )}
-      >
-        Gray
-      </Link>
       <div
         className={cn(
-          "ml-auto flex min-w-0 flex-1 items-center justify-end",
-          phone ? "gap-0" : "gap-4",
+          "ml-auto flex min-w-0 items-center justify-end",
+          phone ? "shrink-0 gap-0" : "flex-1 gap-4",
         )}
       >
         <HeaderSearch layout={layout} />

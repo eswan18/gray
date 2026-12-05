@@ -631,7 +631,8 @@ describe("the address", () => {
     const link = await screen.findByRole("link", { name: target.title });
     await userEvent.setup().click(link);
     await screen.findByRole("complementary", { name: target.title });
-    scrollWindowTo(0); // the home, beside the panel, where the window is now
+    // The search stays beside the panel (phase 2 design 6.9), at its place.
+    expect(tops()).toEqual([0, 39 * 110]);
     scrolls.mockClear();
     await act(() => router.navigate(-1));
     await screen.findByRole("link", { name: target.title });
@@ -747,12 +748,18 @@ describe("accessibility", () => {
   it("is used by keyboard alone, from the field to Run to the rows", async () => {
     answers("post", "/api/v1/filters/validate", ok(VALID));
     answers("get", "/api/v1/tasks", ok([milk, oat]));
+    // The rail's counts, read as Tab opens it (phase 2 design 5.4).
+    answers("get", "/api/internal/home", ok(home()));
     await open("/search?where=");
     const user = userEvent.setup();
+    const rail = screen.getByRole("navigation", { name: "Go to" });
     const expected = [
       screen.getByRole("link", { name: "Skip to tasks" }),
       screen.getByRole("link", { name: "Gray" }),
       screen.getByRole("button", { name: "Account" }),
+      // The rail, after the header and before main.
+      ...within(rail).getAllByRole("link"),
+      within(rail).getByRole("button", { name: "Keep open" }),
       clauseField(),
       sqlToggle(),
       screen.getByRole("button", { name: "Run" }),
