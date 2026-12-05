@@ -635,23 +635,29 @@ Output: `{task, comments: [comment], more_comments, history: [event]}`.
 
 #### `list_projects` — "List projects"
 
-> List the projects: id, name, and is_personal, true for the personal project, where a task goes when none is named and which cannot be deleted. Projects come in the order they were made.
+> List the projects: id, name, and is_personal, true for the personal project, where a task goes when none is named and which cannot be deleted. Projects come in the order they were made, 100 at a time unless limit says fewer; has_more and next_offset page on.
 
-Input: none (`{"type":"object","additionalProperties":false}`).
-Output: `{projects: [project]}`, every page of `ops.ListProjects`.
+Input: `limit` 1–100, default 100; `offset` ≥ 0, default 0. Output:
+`{projects: [project], has_more, next_offset}`, one read of
+`ops.ListProjects`, asking one more than the page so that `has_more`
+needs no count, as `list_tasks` pages. A person may have any number of
+projects, labels and saved filters, so no list answers with all of them
+at once.
 
 #### `list_labels` — "List a project's labels"
 
-> List a project's labels, the project by name or id: id and name, by name. A task can carry only labels of its own project.
+> List a project's labels, the project by name or id: id and name, by name, 100 at a time unless limit says fewer; has_more and next_offset page on. A task can carry only labels of its own project.
 
-Input: `project` name or id, required. Output: `{project: {id, name},
-labels: [label]}`.
+Input: `project` name or id, required; `limit` and `offset` as
+`list_projects`'. Output: `{project: {id, name}, labels: [label],
+has_more, next_offset}`.
 
 #### `list_filters` — "List saved filters"
 
-> List the saved filters: id, name and where, the SQL clause each runs (list_tasks explains clauses). list_tasks runs one given its name or id.
+> List the saved filters: id, name and where, the SQL clause each runs (list_tasks explains clauses), 100 at a time unless limit says fewer; has_more and next_offset page on. list_tasks runs one given its name or id.
 
-Input: none. Output: `{filters: [filter]}`.
+Input: `limit` and `offset` as `list_projects`'. Output: `{filters:
+[filter], has_more, next_offset}`.
 
 #### `add_task` — "Add a task"
 
@@ -897,7 +903,7 @@ that does not check may add the task twice. That is the known limit.
 | Writes | 60 at once, then 1 a second, per person across every MCP client; over it, a tool error "Too many changes in a short time; nothing was done. Try again in a minute" (decision 9) | `mcp`'s write budget |
 | Labels per argument | 50 (`ops.MaxLabelsPerTask`) | schema, `ops` |
 | Text | the field limits (title 500, description and comment 20,000, names 100) | schema, `ops`, database |
-| List page | 25 by default, 100 at most; overview 10 a section, 50 at most | the tools |
+| List page | tasks 25 by default, 100 at most; projects, labels and saved filters 100; overview 10 a section, 50 at most | the tools |
 
 The specification asks servers to "rate limit tool invocations" ([tools,
 "Security Considerations"][tools]). The request cap bounds how much one

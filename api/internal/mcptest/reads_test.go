@@ -281,3 +281,60 @@ func TestAnotherPersonsThingsAreNotFoundToTheReadTools(t *testing.T) {
 // castFails is the server's fixed message for SQLSTATE 22P02, a value that
 // cannot be cast (internal/store's filterErrorMessages).
 const castFails = "a value could not be converted to the type it is cast or compared to"
+
+// pageOut is a page of projects, labels or saved filters.
+type pageOut struct {
+	Projects   []named `json:"projects"`
+	Labels     []named `json:"labels"`
+	Filters    []named `json:"filters"`
+	HasMore    bool    `json:"has_more"`
+	NextOffset *int    `json:"next_offset"`
+}
+
+// The lists of projects, labels and saved filters page against the
+// database: each page in order, has_more until the last.
+func TestTheListsPageEndToEnd(t *testing.T) {
+	h := New(t)
+	s := seed(t, h, "gray:read gray:write")
+	ctx := context.Background()
+	for _, n := range []string{"b", "c", "d"} {
+		_, err := h.Ops.CreateProject(ctx, s.user, wire.ProjectCreate{Name: n})
+		require.NoError(t, err)
+		_, err = h.Ops.CreateLabel(ctx, s.user, s.work.ID, wire.LabelCreate{Name: n})
+		require.NoError(t, err)
+		_, err = h.Ops.CreateFilter(ctx, s.user, wire.FilterCreate{Name: n, Where: "true"})
+		require.NoError(t, err)
+	}
+	session := s.Connect(Modern)
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		of   func(pageOut) []named
+	}{
+		{"list_projects", map[string]any{}, func(p pageOut) []named { return p.Projects }},
+		{"list_labels", map[string]any{"project": s.work.ID.String()}, func(p pageOut) []named { return p.Labels }},
+		{"list_filters", map[string]any{}, func(p pageOut) []named { return p.Filters }},
+	} {
+		all := c.of(Out[pageOut](t, Call(t, session, c.tool, c.args)))
+		require.GreaterOrEqual(t, len(all), 4, c.tool)
+		var paged []named
+		offset := 0
+		for pages := 0; ; pages++ {
+			require.Less(t, pages, len(all), "%s: has_more never ends", c.tool)
+			args := map[string]any{"limit": 3, "offset": offset}
+			for k, v := range c.args {
+				args[k] = v
+			}
+			page := Out[pageOut](t, Call(t, session, c.tool, args))
+			paged = append(paged, c.of(page)...)
+			if !page.HasMore {
+				assert.Nil(t, page.NextOffset)
+				break
+			}
+			require.NotNil(t, page.NextOffset)
+			assert.Equal(t, offset+3, *page.NextOffset)
+			offset = *page.NextOffset
+		}
+		assert.Equal(t, all, paged, c.tool)
+	}
+}

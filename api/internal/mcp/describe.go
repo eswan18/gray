@@ -116,13 +116,15 @@ const (
 		"found here, with is_expired true, though no list shows it."
 
 	describeListFilters = "List the saved filters: id, name and where, the SQL clause each runs (list_tasks explains " +
-		"clauses). list_tasks runs one given its name or id."
+		"clauses), 100 at a time unless limit says fewer; has_more and next_offset page on. list_tasks runs one " +
+		"given its name or id."
 
-	describeListLabels = "List a project's labels, the project by name or id: id and name, by name. A task can carry only " +
-		"labels of its own project."
+	describeListLabels = "List a project's labels, the project by name or id: id and name, by name, 100 at a time unless " +
+		"limit says fewer; has_more and next_offset page on. A task can carry only labels of its own project."
 
 	describeListProjects = "List the projects: id, name, and is_personal, true for the personal project, where a task goes " +
-		"when none is named and which cannot be deleted. Projects come in the order they were made."
+		"when none is named and which cannot be deleted. Projects come in the order they were made, 100 at a time " +
+		"unless limit says fewer; has_more and next_offset page on."
 
 	describeListTasks = "List tasks, 25 at a time unless limit says otherwise (at most 100), as rows with ref (the short " +
 		"id every task tool takes), title, project, priority, due_date, shown_on, due_time, labels and " +

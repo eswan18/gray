@@ -14,27 +14,57 @@ import (
 const (
 	defaultTaskLimit = 25
 	maxTaskLimit     = 100
-	defaultComments  = 10
-	maxComments      = 50
-	historyEvents    = 20
-	// pageSize is the page every-page reads ask ops for: its largest.
-	pageSize = ops.MaxLimit
+	// maxListLimit is the most, and the default, of a page of projects,
+	// labels or saved filters.
+	maxListLimit    = 100
+	defaultComments = 10
+	maxComments     = 50
+	historyEvents   = 20
 )
 
-// everyPage reads every page of a list from ops, pageSize at a time, until
-// a page comes back short.
-func everyPage[T any](list func(ops.ListParams) ([]T, error)) ([]T, error) {
-	var all []T
-	for offset := 0; ; offset += pageSize {
-		page, err := list(ops.ListParams{Limit: pageSize, Offset: offset})
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page...)
-		if len(page) < pageSize {
-			return all, nil
-		}
+// pageIn is the paging of list_projects, list_labels and list_filters.
+type pageIn struct {
+	Limit  *int `json:"limit"`
+	Offset *int `json:"offset"`
+}
+
+// pageInput is pageIn's members, many what a page holds.
+func pageInput(many string) []property {
+	return []property{
+		optional("limit", withDefault(integer("how many "+many+", 1 to 100", 1, maxListLimit), maxListLimit)),
+		optional("offset", withDefault(atLeast("how many "+many+" to skip", 0), 0)),
 	}
+}
+
+// paging is a page's place in its list, as list_tasks gives it.
+type paging struct {
+	HasMore    bool `json:"has_more"`
+	NextOffset *int `json:"next_offset" jsonschema:"the offset of the next page, or null when there is none"`
+}
+
+// pageOf reads the page in names from a list of ops, in one read: one more
+// than the page is asked for, so that whether there are more needs no
+// count. It returns the page, its paging, and the summary line, which
+// counts the page in ones.
+func pageOf[T any](in pageIn, one string, list func(ops.ListParams) ([]T, error)) ([]T, paging, string, error) {
+	limit, offset := maxListLimit, 0
+	if in.Limit != nil {
+		limit = *in.Limit
+	}
+	if in.Offset != nil {
+		offset = *in.Offset
+	}
+	items, err := list(ops.ListParams{Limit: limit + 1, Offset: offset})
+	if err != nil {
+		return nil, paging{}, "", err
+	}
+	page := items[:min(len(items), limit)]
+	if len(items) <= limit {
+		return page, paging{}, plural(len(page), one) + "; no more", nil
+	}
+	next := offset + limit
+	return page, paging{HasMore: true, NextOffset: &next},
+		fmt.Sprintf("%s; more from offset %d", plural(len(page), one), next), nil
 }
 
 // list_tasks
@@ -184,22 +214,25 @@ func getTask() toolDef {
 
 type projectList struct {
 	Projects []project `json:"projects"`
+	paging
 }
 
 func listProjects() toolDef {
 	return define(toolDef{
 		name: "list_projects", title: "List projects", description: describeListProjects, scope: scopeRead,
-		input: noArguments(),
-	}, func(c *call, _ struct{}) (projectList, string, error) {
-		ps, err := everyPage(func(lp ops.ListParams) ([]wire.Project, error) { return c.ops.ListProjects(c.ctx, c.user, lp) })
+		input: object(pageInput("projects")...),
+	}, func(c *call, in pageIn) (projectList, string, error) {
+		ps, pg, summary, err := pageOf(in, "project", func(lp ops.ListParams) ([]wire.Project, error) {
+			return c.ops.ListProjects(c.ctx, c.user, lp)
+		})
 		if err != nil {
 			return projectList{}, "", read("project", err)
 		}
-		out := projectList{Projects: make([]project, 0, len(ps))}
+		out := projectList{Projects: make([]project, 0, len(ps)), paging: pg}
 		for _, p := range ps {
 			out.Projects = append(out.Projects, projectOf(p))
 		}
-		return out, plural(len(out.Projects), "project"), nil
+		return out, summary, nil
 	})
 }
 
@@ -207,33 +240,36 @@ func listProjects() toolDef {
 
 type listLabelsIn struct {
 	Project string `json:"project"`
+	pageIn
 }
 
 type labelList struct {
 	Project label   `json:"project" jsonschema:"the project, its id and name"`
 	Labels  []label `json:"labels"`
+	paging
 }
 
 func listLabels() toolDef {
 	return define(toolDef{
 		name: "list_labels", title: "List a project's labels", description: describeListLabels, scope: scopeRead,
-		input: object(required("project", nameOrID("the project's name or id"))),
+		input: object(append([]property{required("project", nameOrID("the project's name or id"))},
+			pageInput("labels")...)...),
 	}, func(c *call, in listLabelsIn) (labelList, string, error) {
 		p, err := c.ops.ResolveProject(c.ctx, c.user, in.Project)
 		if err != nil {
 			return labelList{}, "", read("project", err)
 		}
-		ls, err := everyPage(func(lp ops.ListParams) ([]wire.Label, error) {
+		ls, pg, summary, err := pageOf(in.pageIn, "label", func(lp ops.ListParams) ([]wire.Label, error) {
 			return c.ops.ListLabels(c.ctx, c.user, p.ID, lp)
 		})
 		if err != nil {
 			return labelList{}, "", read("project", err)
 		}
-		out := labelList{Project: label{ID: p.ID.String(), Name: p.Name}, Labels: make([]label, 0, len(ls))}
+		out := labelList{Project: label{ID: p.ID.String(), Name: p.Name}, Labels: make([]label, 0, len(ls)), paging: pg}
 		for _, l := range ls {
 			out.Labels = append(out.Labels, labelOf(l))
 		}
-		return out, plural(len(out.Labels), "label"), nil
+		return out, summary, nil
 	})
 }
 
@@ -241,23 +277,24 @@ func listLabels() toolDef {
 
 type filterList struct {
 	Filters []savedFilter `json:"filters"`
+	paging
 }
 
 func listFilters() toolDef {
 	return define(toolDef{
 		name: "list_filters", title: "List saved filters", description: describeListFilters, scope: scopeRead,
-		input: noArguments(),
-	}, func(c *call, _ struct{}) (filterList, string, error) {
-		fs, err := everyPage(func(lp ops.ListParams) ([]wire.SavedFilter, error) {
+		input: object(pageInput("saved filters")...),
+	}, func(c *call, in pageIn) (filterList, string, error) {
+		fs, pg, summary, err := pageOf(in, "saved filter", func(lp ops.ListParams) ([]wire.SavedFilter, error) {
 			return c.ops.ListFilters(c.ctx, c.user, lp)
 		})
 		if err != nil {
 			return filterList{}, "", read("saved filter", err)
 		}
-		out := filterList{Filters: make([]savedFilter, 0, len(fs))}
+		out := filterList{Filters: make([]savedFilter, 0, len(fs)), paging: pg}
 		for _, f := range fs {
 			out.Filters = append(out.Filters, filterOf(f))
 		}
-		return out, plural(len(out.Filters), "saved filter"), nil
+		return out, summary, nil
 	})
 }

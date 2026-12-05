@@ -130,26 +130,46 @@ func TestGetTask(t *testing.T) {
 		toolError(t, callTool(t, session, "get_task", map[string]any{"task": "abcd"})))
 }
 
-// The lists read every page.
-func TestListsReadEveryPage(t *testing.T) {
+// The lists of projects, labels and saved filters page as list_tasks does:
+// 100 at a time unless limit says fewer, one read of ops each, with
+// has_more and next_offset, so that no call's answer grows without bound.
+func TestTheListsPage(t *testing.T) {
 	w := newWorld(t)
 	session := w.connect(legacy, "gray:read")
 	w.ops.projects = nil
-	for i := range pageSize + 5 {
+	for i := range maxListLimit + 5 {
 		w.ops.projects = append(w.ops.projects, wire.Project{ID: uuid.New(), Name: fmt.Sprint("p", i)})
 	}
-	out := structured(t, callTool(t, session, "list_projects", nil))
-	assert.Len(t, out["projects"], pageSize+5)
-	assert.Equal(t, []any{ops.ListParams{Limit: pageSize, Offset: pageSize}}, w.ops.argsOf("ListProjects")[1:])
+	res := callTool(t, session, "list_projects", nil)
+	out := structured(t, res)
+	assert.Len(t, out["projects"], maxListLimit)
+	assert.Equal(t, true, out["has_more"])
+	assert.Equal(t, float64(maxListLimit), out["next_offset"])
+	assert.True(t, strings.HasPrefix(res.Content[0].(*mcpsdk.TextContent).Text, "100 projects; more from offset 100\n"))
+	assert.Equal(t, []any{ops.ListParams{Limit: maxListLimit + 1}}, w.ops.argsOf("ListProjects")[1:], "one read")
 
-	out = structured(t, callTool(t, session, "list_labels", map[string]any{"project": "PROJECT-SENTINEL"}))
+	out = structured(t, callTool(t, session, "list_projects", map[string]any{"offset": maxListLimit}))
+	assert.Len(t, out["projects"], 5)
+	assert.Equal(t, false, out["has_more"])
+	assert.Nil(t, out["next_offset"])
+	assert.Equal(t, []any{ops.ListParams{Limit: maxListLimit + 1, Offset: maxListLimit}}, w.ops.argsOf("ListProjects")[1:])
+
+	out = structured(t, callTool(t, session, "list_projects", map[string]any{"limit": 10, "offset": 5}))
+	assert.Equal(t, w.ops.projects[5].ID.String(), out["projects"].([]any)[0].(map[string]any)["id"])
+	assert.Len(t, out["projects"], 10)
+	assert.Equal(t, float64(15), out["next_offset"])
+
+	out = structured(t, callTool(t, session, "list_labels", map[string]any{"project": "PROJECT-SENTINEL", "limit": 3}))
 	assert.Equal(t, map[string]any{"id": w.ops.projects[1].ID.String(), "name": w.ops.projects[1].Name}, out["project"])
-	assert.Equal(t, []any{w.ops.projects[1].ID, ops.ListParams{Limit: pageSize}}, w.ops.argsOf("ListLabels")[1:])
+	assert.Equal(t, []any{w.ops.projects[1].ID, ops.ListParams{Limit: 4}}, w.ops.argsOf("ListLabels")[1:])
 	assert.Len(t, out["labels"], 1)
+	assert.Equal(t, false, out["has_more"])
 
 	out = structured(t, callTool(t, session, "list_filters", nil))
 	assert.Equal(t, []any{map[string]any{"id": "44444444-4444-4444-8444-444444444444", "name": "FILTER-SENTINEL",
 		"where": "WHERE-SENTINEL = 1"}}, out["filters"])
+	assert.Equal(t, false, out["has_more"])
+	assert.Equal(t, []any{ops.ListParams{Limit: maxListLimit + 1}}, w.ops.argsOf("ListFilters")[1:])
 }
 
 // Arguments the schemas refuse are tool errors naming the member, and run
@@ -176,6 +196,9 @@ func TestTheReadToolsRefuseBadArguments(t *testing.T) {
 		{"list_labels", "project", map[string]any{}},
 		{"list_projects", "x", map[string]any{"x": 1}},
 		{"list_filters", "x", map[string]any{"x": 1}},
+		{"list_projects", "limit", map[string]any{"limit": 0}},
+		{"list_labels", "limit", map[string]any{"project": "Work", "limit": 101}},
+		{"list_filters", "offset", map[string]any{"offset": -1}},
 	} {
 		res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: c.tool, Arguments: c.args})
 		require.NoError(t, err)

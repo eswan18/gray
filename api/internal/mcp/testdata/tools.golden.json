@@ -1356,10 +1356,24 @@
       "readOnlyHint": true,
       "title": "List saved filters"
     },
-    "description": "List the saved filters: id, name and where, the SQL clause each runs (list_tasks explains clauses). list_tasks runs one given its name or id.",
+    "description": "List the saved filters: id, name and where, the SQL clause each runs (list_tasks explains clauses), 100 at a time unless limit says fewer; has_more and next_offset page on. list_tasks runs one given its name or id.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "description": "how many saved filters, 1 to 100",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "description": "how many saved filters to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
       "additionalProperties": false
     },
     "name": "list_filters",
@@ -1388,10 +1402,22 @@
             ],
             "additionalProperties": false
           }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "the offset of the next page, or null when there is none"
         }
       },
       "required": [
-        "filters"
+        "filters",
+        "has_more",
+        "next_offset"
       ],
       "additionalProperties": false
     },
@@ -1404,7 +1430,7 @@
       "readOnlyHint": true,
       "title": "List a project's labels"
     },
-    "description": "List a project's labels, the project by name or id: id and name, by name. A task can carry only labels of its own project.",
+    "description": "List a project's labels, the project by name or id: id and name, by name, 100 at a time unless limit says fewer; has_more and next_offset page on. A task can carry only labels of its own project.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1413,6 +1439,19 @@
           "description": "the project's name or id",
           "minLength": 1,
           "maxLength": 100
+        },
+        "limit": {
+          "type": "integer",
+          "description": "how many labels, 1 to 100",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "description": "how many labels to skip",
+          "default": 0,
+          "minimum": 0
         }
       },
       "required": [
@@ -1459,11 +1498,23 @@
             ],
             "additionalProperties": false
           }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "the offset of the next page, or null when there is none"
         }
       },
       "required": [
         "project",
-        "labels"
+        "labels",
+        "has_more",
+        "next_offset"
       ],
       "additionalProperties": false
     },
@@ -1476,10 +1527,24 @@
       "readOnlyHint": true,
       "title": "List projects"
     },
-    "description": "List the projects: id, name, and is_personal, true for the personal project, where a task goes when none is named and which cannot be deleted. Projects come in the order they were made.",
+    "description": "List the projects: id, name, and is_personal, true for the personal project, where a task goes when none is named and which cannot be deleted. Projects come in the order they were made, 100 at a time unless limit says fewer; has_more and next_offset page on.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "description": "how many projects, 1 to 100",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "description": "how many projects to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
       "additionalProperties": false
     },
     "name": "list_projects",
@@ -1509,10 +1574,22 @@
             ],
             "additionalProperties": false
           }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "the offset of the next page, or null when there is none"
         }
       },
       "required": [
-        "projects"
+        "projects",
+        "has_more",
+        "next_offset"
       ],
       "additionalProperties": false
     },
