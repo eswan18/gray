@@ -387,6 +387,26 @@ CREATE TRIGGER always_dirty BEFORE INSERT ON public.schema_migrations
 	assert.Equal(t, []record{{1, true}}, records(t, db))
 }
 
+// The same for a record of another version than the newest: a trigger
+// records each version as the one before it, so golang-migrate applies
+// the migration, answers success, and leaves the record at 0.
+func TestUpFailsOnARecordOfAnotherVersion(t *testing.T) {
+	ctx := context.Background()
+	db := testdb.Unmigrated(t)
+	err := migrate.UpFrom(ctx, db.OwnerURL, fstest.MapFS{"1_behind.up.sql": {Data: []byte(`
+CREATE FUNCTION public.one_behind() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.version := NEW.version - 1;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER one_behind BEFORE INSERT ON public.schema_migrations
+    FOR EACH ROW EXECUTE FUNCTION public.one_behind();
+`)}})
+	assert.EqualError(t, err, "migrate: recorded version is 0, want 1")
+	assert.Equal(t, []record{{0, false}}, records(t, db))
+}
+
 func TestUpRefusesAnOwnerThatCannotBypassRLS(t *testing.T) {
 	db := testdb.Unmigrated(t)
 	err := migrate.Up(context.Background(), weakURL(t, db))

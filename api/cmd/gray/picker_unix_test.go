@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
+	"github.com/eswan18/gray/api/internal/cli"
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/picker/pickertest"
 	"github.com/eswan18/gray/api/internal/cli/prefs"
@@ -344,17 +345,6 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 					fakeapi.Err(http.StatusInternalServerError, "DATABASE_ERROR", "Database error", nil))
 			},
 			act: func(t *testing.T, p *ptyGray) { p.press(t, "j\r") }, code: 1, screen: "error: Database error"},
-		{name: "a y just after the pick", args: []string{"rm"},
-			act: func(t *testing.T, p *ptyGray) {
-				// The pick, and a y once the picker is gone and before the
-				// question: gray waits a moment before it asks, and
-				// discards what came meanwhile.
-				p.press(t, "\x1b[B\r")
-				require.True(t, p.screen.WaitFor(erased, deadline), "the picker did not end: %q", p.screen.String())
-				p.press(t, "y\r")
-				require.True(t, p.screen.WaitFor("[y/N] ", deadline), "no question: %q", p.screen.String())
-				p.press(t, "n\r")
-			}, code: 1, screen: `Delete "Water plants" (7c21)? [y/N]`},
 		{name: "SIGQUIT", args: []string{"done"},
 			act: func(t *testing.T, p *ptyGray) {
 				p.idle(t)
@@ -365,8 +355,9 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 				// The pick and a yes pasted with it, in one burst: the yes
 				// may not answer the question. (A key typed between the
 				// pick and the question is internal/cli's
-				// TestRmPicksThenAsks: on a real terminal, when it lands is
-				// a matter of timing.)
+				// TestRmIgnoresWhatComesJustAfterThePick, with
+				// TestSystemEnvActsOnStdin below: on a real terminal,
+				// whether a key lands in that moment is a matter of timing.)
 				p.press(t, "\x1b[B\ry\n")
 				require.True(t, p.screen.WaitFor("[y/N] ", deadline), "no question: %q", p.screen.String())
 				p.press(t, "n\n")
@@ -382,7 +373,7 @@ func TestThePickerRestoresTheTerminal(t *testing.T) {
 				assert.True(t, p.screen.WaitFor(tt.screen, deadline), "%q", p.screen.String())
 			}
 			assert.Contains(t, p.stdout.String(), tt.stdout)
-			if strings.HasPrefix(tt.name, "a pasted burst") || tt.name == "a y just after the pick" {
+			if strings.HasPrefix(tt.name, "a pasted burst") {
 				assert.True(t, p.screen.WaitFor("Nothing was deleted.", deadline), "%q", p.screen.String())
 			}
 		})
@@ -431,4 +422,50 @@ func TestThePickerIgnoresKeysTypedBeforeIt(t *testing.T) {
 			assert.Contains(t, p.stdout.String(), tt.stdout)
 		})
 	}
+}
+
+// gray's own Env (cli.SystemEnv, which main runs) acts on stdin, the
+// terminal: its MakeRaw puts it in raw mode for the picker and restores it,
+// and its DiscardInput drops what was typed on it and not read
+// (picker.Discard). A delete's question relies on that discard, made after
+// its settle wait, to drop a y typed between the pick and the question:
+// internal/cli's TestRmIgnoresWhatComesJustAfterThePick holds that rule,
+// and the tests of the built gray above type no key in that moment, since
+// on a real terminal whether one lands there is a matter of timing.
+func TestSystemEnvActsOnStdin(t *testing.T) {
+	master, slave, err := pickertest.OpenPTY()
+	if err != nil {
+		t.Skipf("no pseudo-terminal here: %v", err)
+	}
+	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
+	stdin := os.Stdin
+	os.Stdin = slave
+	t.Cleanup(func() { os.Stdin = stdin })
+	t.Setenv("GRAY_CONFIG_DIR", t.TempDir())
+	env, err := cli.SystemEnv("test")
+	require.NoError(t, err)
+	assert.True(t, env.StdinTerminal)
+
+	// A whole line, readable in line mode until it is discarded.
+	require.NoError(t, writeTerminal(master, "y\n"))
+	end := time.Now().Add(deadline)
+	for !unread(t, slave) {
+		require.True(t, time.Now().Before(end), "the line did not arrive within %s", deadline)
+		time.Sleep(time.Millisecond)
+	}
+	require.NoError(t, env.DiscardInput())
+	assert.False(t, unread(t, slave), "DiscardInput drops what stdin holds")
+
+	fd := int(slave.Fd())
+	before, err := term.GetState(fd)
+	require.NoError(t, err)
+	_, restore, err := env.MakeRaw()
+	require.NoError(t, err)
+	raw, err := term.GetState(fd)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, raw, "MakeRaw puts stdin in raw mode")
+	require.NoError(t, restore())
+	after, err := term.GetState(fd)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "and restore puts it back")
 }

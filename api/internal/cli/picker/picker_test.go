@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -528,6 +529,66 @@ func TestPickRestoresOnEveryExit(t *testing.T) {
 	}
 }
 
+// A second stop signal can come at any moment, raw mode being entered
+// among them, before the picker has drawn anything; gray exits as soon as
+// Abandon returns. So Abandon either finds the terminal not yet raw, and
+// Pick then never makes it so, or waits for raw mode to be on (a change of
+// the terminal's settings, which needs no one to read the terminal) and
+// restores it: when Abandon returns, the terminal is never in raw mode.
+func TestAbandonAsRawModeIsEntered(t *testing.T) {
+	t.Run("raw mode on, MakeRaw not yet returned", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			term := pickertest.NewTerminal()
+			defer term.Close() // a test that fails leaves no Pick waiting
+			entered, proceed := make(chan struct{}), make(chan struct{})
+			makeRaw := func() (io.Reader, func() error, error) {
+				keys, restore, err := term.MakeRaw()
+				close(entered)
+				<-proceed
+				return keys, restore, err
+			}
+			out := pickertest.NewBuffer()
+			done := make(chan error, 1)
+			go func() {
+				_, err := Pick(context.Background(), tasks(), Options{Out: out, MakeRaw: makeRaw, After: atOnce})
+				done <- err
+			}()
+			<-entered
+			var rawWhenAbandoned bool
+			abandoned := make(chan struct{})
+			go func() {
+				Abandon()
+				rawWhenAbandoned = term.Counts().Raw
+				close(abandoned)
+			}()
+			// Abandon has returned, or waits and can go no further, before
+			// MakeRaw returns: the moment is held open for as long as
+			// Abandon could use it.
+			synctest.Wait()
+			close(proceed)
+			<-abandoned
+			assert.False(t, rawWhenAbandoned, "Abandon returned with the terminal in raw mode, and gray would exit so")
+			term.Close()
+			require.ErrorIs(t, <-done, ErrCancelled)
+			assert.Equal(t, 1, term.Counts().Restores, "restored once")
+			assert.False(t, term.Counts().Raw)
+			assert.Empty(t, out.String(), "nothing drawn, nor erased")
+		})
+	})
+	t.Run("before raw mode", func(t *testing.T) {
+		term := pickertest.NewTerminal()
+		out := pickertest.NewBuffer()
+		s := newSession(tasks(), Options{Out: out})
+		opened(s)
+		defer closed(s)
+		Abandon()
+		_, err := s.rawMode(term.MakeRaw)
+		require.ErrorIs(t, err, ErrCancelled)
+		assert.Zero(t, term.Counts().MakeRaws, "raw mode is never entered once abandoned")
+		assert.Empty(t, out.String(), "Abandon erases nothing that was never drawn")
+	})
+}
+
 // heldWriter writes to out, and holds its write number at, once written,
 // until release is closed: a draw under way, its lock held.
 type heldWriter struct {
@@ -653,7 +714,7 @@ func TestPickShowsAFooter(t *testing.T) {
 // once however many characters were typed at once, so that a long paste
 // costs no more than a short one.
 func TestPickFilterIsBounded(t *testing.T) {
-	s := newSession(tasks(), Options{Out: io.Discard}, func() error { return nil })
+	s := newSession(tasks(), Options{Out: io.Discard})
 	assert.Equal(t, 1, s.searches)
 	for range 3 * maxFilter {
 		s.handle(event{k: keyRune, r: 'a'})
