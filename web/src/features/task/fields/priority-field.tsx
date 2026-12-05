@@ -61,7 +61,7 @@ export function PriorityField({
             setEditing(false);
             if (priority !== task.priority) send({ priority });
           }}
-          className={cn(controlClass, "py-0.5", layout === "phone" && "min-h-11")}
+          className={cn(controlClass, layout === "phone" && "min-h-11")}
         >
           {PRIORITIES.map((p) => (
             <option key={p.value} value={p.value}>

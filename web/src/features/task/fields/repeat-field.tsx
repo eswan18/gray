@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 
 import { isApiError, messages } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
-import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
+import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import {
   carryNote,
   carryReady,
@@ -151,10 +151,7 @@ function serverErrors(err: unknown): ServerErrors {
   return errors;
 }
 
-const control = cn(
-  "rounded-md border border-control bg-raised px-2 py-1 text-fg",
-  "disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-warn",
-);
+const control = controlClass;
 
 /**
  * The Repeats row of the task panel (web design 6, "Edit"): the task's
@@ -381,7 +378,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
                     })
                   }
                   className={cn(
-                    "inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1",
+                    "inline-flex h-8 items-center justify-center gap-1 rounded-md border px-2",
                     pressed
                       ? "border-inverse bg-inverse text-on-inverse"
                       : "border-control bg-raised text-fg",

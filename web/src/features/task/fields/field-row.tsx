@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react"
 
 import { escapeUsed } from "@/features/task/escape";
 import { cn } from "@/ui/cn";
+import { control, controlHeight } from "@/ui/control";
 
 export type FieldLayout = "desktop" | "phone";
 
@@ -73,11 +74,8 @@ const labelClass: Record<FieldLayout, string> = {
   phone: "w-24 shrink-0 text-muted",
 };
 
-/** A control's look while being edited: a border of the control token, 3:1 on every background. */
-export const controlClass = cn(
-  "rounded-md border border-control bg-raised px-2 py-1 text-fg",
-  "disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-warn",
-);
+/** A one-line control's look while being edited (ui/control.ts): the app's field box, at the height of the buttons beside it. */
+export const controlClass = cn(control, controlHeight);
 
 /**
  * One row of the task panel's fields (web design 6, "Edit"): the label,

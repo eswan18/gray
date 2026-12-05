@@ -13,6 +13,7 @@ import { browserTimeZone } from "@/lib/sign-in";
 import { isIanaZone, timezones } from "@/lib/timezones";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { control, controlHeight } from "@/ui/control";
 import { dialog, dialogTitle, scrim } from "@/ui/surface";
 import { toast } from "@/ui/toast-store";
 
@@ -121,7 +122,6 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
     }
   }
 
-  const control = phone ? "min-h-11" : "min-h-8";
   return (
     <form onSubmit={(e) => void save(e)} className="flex flex-col gap-3">
       <label htmlFor={selectId} className="text-muted">
@@ -136,7 +136,7 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
         }}
         aria-describedby={error ? errorId : undefined}
         aria-invalid={error ? true : undefined}
-        className={cn("w-full rounded-md border border-control bg-raised px-2 text-fg", control)}
+        className={cn(control, "w-full", phone ? "min-h-11" : controlHeight)}
       >
         {choice === "" ? (
           <option value="" disabled>

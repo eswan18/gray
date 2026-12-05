@@ -197,7 +197,7 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
                 }}
                 // Leaving the editor commits and closes it; moving to its Try again does not.
                 staysOpenFor={(next, select) => select.parentElement?.contains(next) ?? false}
-                className={cn(controlClass, "max-w-full py-0.5", phone && "min-h-11")}
+                className={cn(controlClass, "max-w-full", phone && "min-h-11")}
               >
                 {!listed && <option value={task.project_id}>{task.project_name}</option>}
                 {options.map((p) => (
