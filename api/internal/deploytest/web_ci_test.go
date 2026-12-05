@@ -181,11 +181,13 @@ func TestTheImageBuildsTheWebApp(t *testing.T) {
 			t.Errorf("Dockerfile: the Go stage copies %q from another stage", c)
 		}
 	}
+	// Each copied with --link, so that the web app's layer is cached by its
+	// files alone, not remade under every new binary.
 	if got := runtime.args("COPY"); !slices.Equal(got, []string{
-		"--from=build /out/gray-server /app/gray-server",
-		"--from=web /src/web/dist /app/web",
+		"--link --from=build /out/gray-server /app/gray-server",
+		"--link --from=web /src/web/dist /app/web",
 	}) {
-		t.Errorf("Dockerfile: the runtime stage copies %q, want the server's binary and web/dist alone", got)
+		t.Errorf("Dockerfile: the runtime stage copies %q, want the server's binary and web/dist alone, each --link", got)
 	}
 	if got := runtime.args("ENV"); !slices.Equal(got, []string{"WEB_DIST=/app/web"}) {
 		t.Errorf("Dockerfile: the runtime stage's ENV is %q, want WEB_DIST=/app/web", got)
@@ -229,7 +231,8 @@ func TestTheBuildContextIsWhatTheImageReads(t *testing.T) {
 	}
 
 	for _, p := range []string{
-		"api/go.mod", "api/go.sum", "api/cmd/gray-server/main.go", "api/migrations/0001_init.up.sql",
+		"api/go.mod", "api/go.sum", "api/cmd/gray-server/deps.txt", "api/cmd/gray-server/main.go",
+		"api/migrations/0001_init.up.sql",
 		"web/package.json", "web/package-lock.json", "web/index.html", "web/vite.config.ts", "web/tsconfig.json",
 		"web/src/main.tsx", "web/src/index.css", "web/src/features/home/home.tsx", "web/src/api/types.gen.ts",
 		"web/public/theme.js", "web/public/manifest.webmanifest", "web/public/icons/icon-192.png",

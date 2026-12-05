@@ -50,7 +50,11 @@ app's fixture (see `web/CLAUDE.md`, "Web app"); after changing typed
 entry's grammar (`internal/cli/typed`, or the forms of `internal/cli/dates`
 it reads), `make typed-cases`, which rewrites the web app's typed fixture
 and fold table (`make typed-cases-check`, and `go test ./...`, fail while
-either is stale, naming the first line that differs).
+either is stale, naming the first line that differs); after changing
+which packages outside the module the server imports, `make server-deps`,
+which rewrites `api/cmd/gray-server/deps.txt` (see "The image"; `make
+server-deps-check`, and `go test ./...`, fail while it is stale, naming
+what is missing or extra).
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
@@ -112,6 +116,31 @@ root, so their rules are here; the rest of the deployment's are in
   `*.pem`), tests included, because Tailwind reads every file there for
   class names: leave one out and the image's CSS differs from the one the
   `Web` job tested (`TestTheBuildContextIsWhatTheImageReads`).
+- The Go stage compiles every package outside the module that the server
+  links in a layer of its own, before the source arrives, so that the
+  registry cache keeps it and a commit compiles only the module's packages.
+  `api/cmd/gray-server/deps.txt` names them by their roots (the packages the
+  module imports that no other of them reaches), generated from `go list`
+  and held to it by `TestServerDeps`; the layer changes only with it,
+  `go.mod` and `go.sum`. The layer and the server's build share one
+  environment (`CGO_ENABLED=1 GOFLAGS=-trimpath`, no other `ENV`), or Go's
+  cache keys differ and nothing is reused
+  (`TestTheImageCompilesTheServersDependenciesFirst`). The server's build
+  deletes the build cache once the binary is linked: Go touches the cache
+  entries it uses, which copies each into that step's layer, so without the
+  deletion the layer, and the registry cache that exports it every build,
+  would carry the whole dependency cache beside the binary.
+- The runtime stage's two `COPY`s are `--link`, so each layer is cached by
+  what it copies alone: the binary changes with every commit, and without
+  `--link` the web app's layer above it is remade every build, which
+  unpacks the whole web stage first (`TestTheImageBuildsTheWebApp`).
+- The Cloud Build builder, `gcr.io/cloud-builders/docker`, is pinned to the
+  digest Cloud Build's workers were seen to hold already (in the global
+  region; a step that names the bare tag records it in
+  `results.buildStepImages`), since any other digest is pulled first, about
+  310 MB and 13 to 19 seconds. That the us-central1 workers hold it too is
+  unverified; `cloudbuild.yaml`'s comment says how to tell from a build's
+  pull time and which pin to restore if they do not.
 
 ### Repository
 

@@ -39,7 +39,7 @@ CHROME_SHA256_LINUX_ARM64 := 8d7a9a98ef485a4bf084381a46f54feb19636b7c7eb6d30ddac
 CHROME_SHA256_MAC_ARM64 := 24b1a428a745e8ec69b3d299af0f1ec33b2f8e6a34e19bffe723cbbacd718baa
 CHROME_SHA256_MAC_X64 := a15b97a52366001b9c59d74b1265e8e5d12f2dae29cbf8314af491fd0243ff40
 
-.PHONY: types types-check repeat-cases repeat-cases-check typed-cases typed-cases-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e
+.PHONY: types types-check repeat-cases repeat-cases-check typed-cases typed-cases-check server-deps server-deps-check cli install uninstall cli-all cli-check cli-test image smoke-image web-install web-check e2e-browser web-e2e
 
 # types writes TYPES_FILE.
 types:
@@ -72,6 +72,17 @@ typed-cases:
 
 typed-cases-check:
 	cd api && CGO_ENABLED=0 go test -count=1 -run '^TestWebTypedCases$$' ./internal/cli/typed
+
+# server-deps writes api/cmd/gray-server/deps.txt: the roots of the server's
+# dependencies outside the module, which the Dockerfile's build stage
+# compiles before the server's source arrives. server-deps-check fails,
+# naming what is missing or extra, when it is out of date; go test ./...
+# runs the same check (TestServerDeps).
+server-deps:
+	cd api && go test -count=1 -run '^TestServerDeps$$' ./cmd/gray-server -update
+
+server-deps-check:
+	cd api && go test -count=1 -run '^TestServerDeps$$' ./cmd/gray-server
 
 # cli builds the command-line client for this machine, bin/gray. It is pure
 # Go: CGO_ENABLED=0 keeps it so, and the server's cgo never reaches it.
