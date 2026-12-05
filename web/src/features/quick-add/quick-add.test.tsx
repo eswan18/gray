@@ -979,6 +979,20 @@ describe("a new project or label", () => {
     expect(posts).toHaveLength(0);
   });
 
+  it("offers the label the project has in another case, by its own name, rather than making it", async () => {
+    const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, ok(errand));
+    const { user } = await opened();
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
+    await user.type(labelField(), "Urgent{Enter}");
+    expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(
+      "There's already a label “urgent” in this project.",
+    );
+    await user.click(within(labelGroup()).getByRole("button", { name: "Use “urgent”" }));
+    expect(within(labelGroup()).getByRole("checkbox", { name: "urgent" })).toBeChecked();
+    expect(posts).toHaveLength(0);
+  });
+
   it("says when a label's create was not confirmed, checks nothing, and reads the labels again", async () => {
     const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, timeout);
     const { user, labelRequests } = await opened();

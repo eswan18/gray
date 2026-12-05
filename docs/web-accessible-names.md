@@ -179,7 +179,8 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
   the field; Enter adds; Escape cancels the form only (the popover, sheet
   or panel stays open). A name refused, or a create Gray did not confirm,
   is said in a `role="alert"` under the field; a label of that name the
-  project has is offered as the button `Use “<name>”`.
+  project has, ignoring case, is offered as the button `Use “<name>”`,
+  named by that label's own name (`Use “urgent”` for `Urgent` typed).
 - Once closed, focus goes back to "New label…", quick add's "Project"
   select, or the panel's "Project: <name>, change"; a label made says so
   in a `role="status"`: `Created “<name>” and put it on the task.` (the

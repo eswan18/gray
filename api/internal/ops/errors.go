@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -99,13 +100,27 @@ const invalid = "Invalid request"
 // fieldError is a field and what is wrong with it.
 type fieldError struct{ field, message string }
 
+// labelNameTaken is the refusal, on the field name, of a label's name that
+// another live label of its project has already, ignoring case (migration
+// 0014): existing is that label's name, as it is spelled, quoted as Go
+// quotes a string, so that one with a quote or a control character in it
+// still reads as one name. It is the same whether the two are spelled
+// alike or not. The caller can see the project's labels, so naming one
+// reveals nothing.
+func labelNameTaken(existing string) string {
+	return fmt.Sprintf("a label named %q already exists in this project", existing)
+}
+
 // uniqueFields maps a unique index or constraint that a request can break to
 // the field it is about. Only live names are unique, and a name is unique
 // only among rows the caller can see (a project's labels, the caller's own
 // filters), so saying it is in use reveals nothing.
 var uniqueFields = map[string]fieldError{
-	"labels_project_id_name_live_key": {"name", "already in use"},
-	"filters_user_id_name_live_key":   {"name", "already in use"},
+	// A label's name, ignoring case. The store reads the label that has it
+	// first and names it (labelNameTaken); only a name another request
+	// gave a label after that read reaches the index.
+	"labels_project_id_folded_name_live_key": {"name", "a label of this name, ignoring case, already exists in this project"},
+	"filters_user_id_name_live_key":          {"name", "already in use"},
 	// A live link of a task to a label, twice. The operations that link
 	// labels lock the task first, so only a writer that does not could
 	// reach it.
@@ -182,6 +197,10 @@ func (o *Ops) translate(ctx context.Context, op string, err error, writesTimezon
 	var unknownSort *store.UnknownSortError
 	if errors.As(err, &unknownSort) {
 		return Validation("Unknown sort key", map[string][]string{"sort": {sortKeysMessage(unknownSort.Keys)}})
+	}
+	var taken *store.LabelNameTakenError
+	if errors.As(err, &taken) {
+		return fieldFailure(fieldError{"name", labelNameTaken(taken.Existing)})
 	}
 	v, ok := db.AsViolation(err)
 	if ok {

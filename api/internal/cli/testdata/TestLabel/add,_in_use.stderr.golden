@@ -1,2 +1,2 @@
 error: Invalid request
-  NAME: already in use
+  NAME: a label named "errand" already exists in this project

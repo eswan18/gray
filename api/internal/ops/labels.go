@@ -35,7 +35,8 @@ func (o *Ops) ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp Li
 // any other project is NOT_FOUND. The name is trimmed, must be 1 to 100
 // characters, must not look like a date shortcut's body, such as 3d
 // (labelName), and must not be the name of another live label of the
-// project.
+// project, ignoring case (migration 0014): one that is is refused on the
+// field name, naming that label as it is spelled (labelNameTaken).
 func (o *Ops) CreateLabel(ctx context.Context, userID, projectID uuid.UUID, in wire.LabelCreate) (wire.Label, error) {
 	errs := fieldErrors{}
 	name := labelName(errs, in.Name)
@@ -68,8 +69,9 @@ func labelName(errs fieldErrors, s string) string {
 }
 
 // UpdateLabel renames a label, under CreateLabel's rules for the name, which
-// may not be null. A label never changes project. An empty patch changes
-// nothing and returns the label.
+// may not be null; a label may take its own name in another case. A label
+// never changes project. An empty patch changes nothing and returns the
+// label.
 func (o *Ops) UpdateLabel(ctx context.Context, userID, labelID uuid.UUID, patch wire.LabelPatch) (wire.Label, error) {
 	errs := fieldErrors{}
 	var name string

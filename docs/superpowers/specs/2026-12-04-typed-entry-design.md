@@ -1505,6 +1505,15 @@ than the Go. The port follows each:
 - **The shell** removes quotes before gray sees them (7.1, 7.6).
 - **Name matching** differs from `--project`'s for names holding control,
   bidirectional or invisible characters (5.8).
+- **An ambiguous label** (8.25) can no longer arise from the key: since
+  migration 0014 a project's live labels are unique by the database's
+  reading of a name, which is the key computed in SQL and never looser
+  than the Go's (schema design 6.6, which names the 48 groups of Unicode
+  16 characters it folds together and the Go keeps apart). The note
+  stays, for a browser whose Unicode is newer than Postgres's and composes
+  two names into one that the database keeps apart (the Unicode versions
+  limit, below). An ambiguous project (8.24) still arises: projects may
+  share a name.
 - **Other languages' quotation marks** are characters.
 - **Unicode versions.** The Go folds and composes by Unicode 15.0.0, a
   browser by its own version: a name holding a character assigned since

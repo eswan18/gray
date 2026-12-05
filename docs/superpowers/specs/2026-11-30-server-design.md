@@ -1350,8 +1350,8 @@ enabled and forced, policies, column-level grants, isolation tests, the
 safety check still passing). Items 1 to 12 are migration
 `0006_server_schema`, item 13 is `0007_completed_at_check`, items 14 and
 15 are `0008_field_limits`, item 16 is `0009_task_neighbour_index`, item
-17 is `0010_user_username`, item 18 is `0011_membership_array` and item
-19 is `0012_label_names`.
+17 is `0010_user_username`, item 18 is `0011_membership_array`, item
+19 is `0012_label_names` and item 20 is `0014_label_names_ignore_case`.
 
 1. **`gray.filters`:** `user_id`, `name`, `where_clause`, `position`; unique
    live name per user; visible and writable only by its owner.
@@ -1452,6 +1452,21 @@ safety check still passing). Items 1 to 12 are migration
     pre-flight query comes first. It locks `gray.labels` with item 18's
     loop. `TestLabelNameRuleAgrees` holds Go's rule and this one to the
     same verdicts.
+20. **Label names ignore case** (the owner's decision for typed task
+    entry, which matches `+name` ignoring case): the unique index
+    `labels_project_id_folded_name_live_key` on `(project_id, folded
+    name) WHERE deleted_at IS NULL` replaces 0002's exact one. The folded
+    name is typed entry's key in SQL, never looser (schema design 6.6).
+    `store` reads the label that has the name first, by the index's own
+    expression, and `ops` refuses with 400 `VALIDATION_ERROR` on the field
+    `name`, `a label named "urgent" already exists in this project`, the
+    existing label as it is spelled; the index's own refusal, which only a
+    request racing another reaches, is the same field without the name.
+    A label may take its own name in another case; a deleted label's
+    name is free. A database whose live labels already clash fails the
+    migration, which renames nothing, leaving version 14 recorded as
+    dirty, so the runbook's pre-flight query comes first. It locks
+    `gray.labels` with item 18's loop.
 
 ## 11. Configuration
 
