@@ -118,6 +118,55 @@ func TestAddTyped(t *testing.T) {
 			before: both(me, created(titled("Pay rent"), fakeapi.Due("2027-01-31"), fakeapi.Repeating("FREQ=MONTHLY", "schedule"))),
 			calls:  []string{callMe, callCreate}, body: `{"title":"Pay rent","due_date":"2027-01-31","rrule":"FREQ=MONTHLY"}`},
 
+		// # is a label's sigil as + is, where the shell passes it: in quotes.
+		// A label typed both ways is one label; # and digits alone is text,
+		// and asks for nothing.
+		{name: "a label typed with a hash", args: []string{"add", "Buy milk #errand"},
+			before: both(me, labels(fakeapi.Inbox, inbox...), created(titled("Buy milk"), fakeapi.Labels("errand"))),
+			calls:  []string{callMe, callInboxLabel, callCreate}, body: `{"title":"Buy milk","label_ids":["` + id("errand") + `"]}`},
+		{name: "a label typed both ways", args: []string{"add", "x", "+errand", "#Errand", "#home"},
+			before: both(me, labels(fakeapi.Inbox, inbox...), created(titled("x"), fakeapi.Labels("errand", "home"))),
+			calls:  []string{callMe, callInboxLabel, callCreate},
+			body:   `{"title":"x","label_ids":["` + id("errand") + `","` + id("home") + `"]}`},
+		{name: "an issue number", args: []string{"add", "Fix", "issue", "#123,", "#42", "C#", "##"},
+			before: both(me, labels(fakeapi.Inbox, inbox...), created(titled("Fix issue #123, #42 C# ##"))),
+			calls:  []string{callMe, callInboxLabel, callCreate}, body: `{"title":"Fix issue #123, #42 C# ##"}`},
+		{name: "an issue number alone", args: []string{"add", "Fix", "issue", "#123"}, before: created(titled("Fix issue #123")),
+			calls: []string{callCreate}, body: `{"title":"Fix issue #123"}`},
+		{name: "an unknown label typed with a hash", args: []string{"add", "Paint it #fff"},
+			before: both(me, labels(fakeapi.Inbox, inbox...), created(titled("Paint it #fff"))),
+			calls:  []string{callMe, callInboxLabel, callCreate}, body: `{"title":"Paint it #fff"}`},
+		{name: "a hash word that is no date", args: []string{"add", "Plan #3d"},
+			before: both(me, labels(fakeapi.Inbox, inbox...), created(titled("Plan #3d"))),
+			calls:  []string{callMe, callInboxLabel, callCreate}, body: `{"title":"Plan #3d"}`},
+		{name: "literal and a hash", args: []string{"add", "--literal", "Buy", "milk", "#errand"},
+			before: created(titled("Buy milk #errand")),
+			calls:  []string{callCreate}, body: `{"title":"Buy milk #errand"}`},
+
+		// A backslash before a word that would begin a marker keeps the word as
+		// typed, and leaves the title sent; it asks for nothing. Any other
+		// backslash is sent as typed. The title's bound is the title sent's.
+		{name: "an escape", args: []string{"add", `copy color \#fff`}, before: created(titled("copy color #fff")),
+			calls: []string{callCreate}, body: `{"title":"copy color #fff"}`},
+		{name: "an escaped project", args: []string{"add", `call \/Home office`, `\p1`},
+			before: created(titled("call /Home office p1")),
+			calls:  []string{callCreate}, body: `{"title":"call /Home office p1"}`},
+		{name: "an escape beside markers", args: []string{"add", `\#fff`, "#errand", "p1"},
+			before: both(me, labels(fakeapi.Inbox, inbox...), created(titled("#fff"), prio(1), fakeapi.Labels("errand"))),
+			calls:  []string{callMe, callInboxLabel, callCreate},
+			body:   `{"title":"#fff","priority":1,"label_ids":["` + id("errand") + `"]}`},
+		{name: "backslashes that escape nothing", args: []string{"add", `C:\temp`, `\#123`, `\\p1`, `\due`},
+			before: created(titled(`C:\temp \#123 \\p1 \due`)),
+			calls:  []string{callCreate}, body: `{"title":"C:\\temp \\#123 \\\\p1 \\due"}`},
+		{name: "literal and a backslash", args: []string{"add", "--literal", `\p1`, `\#fff`},
+			before: created(titled(`\p1 \#fff`)),
+			calls:  []string{callCreate}, body: `{"title":"\\p1 \\#fff"}`},
+		{name: "a title of 500 characters once its escape is read", args: []string{"add", strings.Repeat("é", 497), `\p1`},
+			before: created(titled(strings.Repeat("é", 497) + " p1")),
+			calls:  []string{callCreate}, body: `{"title":"` + strings.Repeat("é", 497) + ` p1"}`},
+		{name: "a title too long once its escape is read", args: []string{"add", strings.Repeat("é", 498), `\p1`},
+			code: ExitUsage},
+
 		// A plain title makes the requests it always made, and sends the same
 		// body: one POST, the title exactly as joined.
 		{name: "a plain title", args: []string{"add", "Buy", "milk"}, before: created(),
@@ -383,6 +432,45 @@ func TestAddTypedSays(t *testing.T) {
 		require.Equal(t, ExitOK, r.code, r.stderr)
 		assert.Contains(t, r.stderr, `the project "Home Office" has spaces in its name, which need quotes that reach gray: `+
 			`put the title in single quotes, as in gray add '... /"Home Office"'`)
+	})
+
+	t.Run("a label typed with #: read as typed, and the name it matched", func(t *testing.T) {
+		r := run(t, func(s *apiEnv) {
+			s.replyMe()
+			s.fake.Reply(http.MethodGet, labelsPath(fakeapi.Inbox.ID), fakeapi.OK([]wire.Label{label("errand", fakeapi.Inbox)}))
+			s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task(fakeapi.Labels("errand"))))
+		}, "add", "Buy milk #Errand +errand")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, "  + Buy milk   a3f9   (undo: gray rm a3f9)\n"+
+			"    read from the title: #Errand (errand)\n", r.stdout)
+		assert.Empty(t, r.stderr)
+	})
+
+	t.Run("a label word named like a date shortcut: the note says no label can be, and how to type the date", func(t *testing.T) {
+		for _, word := range []string{"#3d", `+"3D"`} {
+			r := run(t, func(s *apiEnv) {
+				s.replyMe()
+				s.fake.Reply(http.MethodGet, labelsPath(fakeapi.Inbox.ID), fakeapi.OK([]wire.Label{label("errand", fakeapi.Inbox)}))
+				s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task()))
+			}, "add", "Plan "+word)
+			require.Equal(t, ExitOK, r.code, r.stderr)
+			name := strings.Trim(word[1:], `"`)
+			assert.Equal(t, "note: the task was added with "+quoteArg(word)+` in its title, since no label may be named "`+name+
+				`", as a date shortcut is; for the date that long after today type +`+name+
+				", and to take a title as typed give --literal\n", r.stderr)
+		}
+	})
+
+	t.Run("a # name the shell split: the note says how to quote it, with +", func(t *testing.T) {
+		r := run(t, func(s *apiEnv) {
+			s.replyMe()
+			s.fake.Reply(http.MethodGet, labelsPath(fakeapi.Inbox.ID), fakeapi.OK([]wire.Label{label("to read", fakeapi.Inbox)}))
+			s.fake.Reply(http.MethodPost, pathTasks, fakeapi.OK(fakeapi.Task()))
+		}, "add", "Book", "#to", "read")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, `note: the task was added with "#to" in its title, since your personal project has no label "to"; `+
+			`the label "to read" has spaces in its name, which need quotes that reach gray: put the title in single quotes, `+
+			`as in gray add '... +"to read"' (or give -l, or --literal to take a title as typed)`+"\n", r.stderr)
 	})
 
 	t.Run("a refusal says which words, and how to keep them", func(t *testing.T) {

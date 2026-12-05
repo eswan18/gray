@@ -44,8 +44,8 @@ says what it read; a name that matches nothing, or a date that names no
 day, stays in the title, and a note says so. A flag and a marker that set
 one field differently are refused, and nothing is added; labels from both
 are added together. So a title that holds a bare p1, due and a date, every
-and a period, or the name of one of your projects or labels after / or +,
-as an older script may pass, is now read: --literal takes the title
+and a period, or the name of one of your projects or labels after /, + or
+#, as an older script may pass, is now read: --literal takes the title
 exactly as given and reads no marker.
 
 Your shell removes the quotes it reads. To quote words for gray, so that it
@@ -53,6 +53,17 @@ keeps them in the title or reads a name with spaces, put the title in
 single quotes: gray add 'Read "due tomorrow" essay', gray add 'Email
 /"Side project"'; or use single quotes inside double ones: gray add "Email
 /'Side project'". Curly quotes reach gray as they are.
+
+#LABEL is a label too, as in the web app, where your shell passes it on:
+inside quotes, as in gray add 'Buy milk #errand'. Unquoted, # starts a
+comment in bash and in many zsh setups, which silently drop it and every
+word after it, so +LABEL is the one to type here. # and digits alone, as
+in #123, stay in the title.
+
+A backslash before a word that would be read as a marker keeps the word in
+the title, without the backslash: gray add 'copy color \#fff'. Unquoted,
+your shell takes the backslash for itself, so quote the title, as there,
+or double the backslash; --literal takes a whole title as typed.
 
 Dates are the account's: due today, and --due today, are today in your Gray
 time zone, whatever this machine's clock says. A repeat from --every or
@@ -79,7 +90,7 @@ gray add prints the task's short id, which other commands take.`,
 	}
 	addTaskFlags(cmd, &f)
 	cmd.Flags().BoolVar(&f.literal, flagLiteral, false,
-		"take the title exactly as given: read no due, every, p1 to p4, /project or +label in it")
+		"take the title exactly as given: read no due, every, p1 to p4, /project, +label or #label in it")
 	return cmd
 }
 
@@ -365,8 +376,10 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 			}
 			return typedRefusal(read, flags)
 		}
-		// With nothing read, the title is the words given, exactly as always.
-		if len(read.Parts) > 0 {
+		// With nothing read and no escape, the title is the words given,
+		// exactly as always; an escape's backslash leaves it (typed entry
+		// design 5.3), and the title's bound is the title sent's.
+		if len(read.Parts) > 0 || len(read.Escapes) > 0 {
 			in.Title = read.Title
 		}
 		if err := checkTitle(in.Title); err != nil {

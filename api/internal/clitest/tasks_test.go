@@ -682,6 +682,23 @@ func TestAddReadsTypedText(t *testing.T) {
 	assert.Nil(t, row.DueDate)
 	assert.Empty(t, read)
 
+	// # is a label's sigil as + is, where the shell passes it on. # and
+	// digits alone stays in the title; so does a word a backslash escapes,
+	// without the backslash; any other backslash is stored as typed.
+	row, r, read = addTyped(t, h, sub, "Fix sink /home #Plumbing")
+	assert.Equal(t, "Fix sink", row.Title)
+	assert.Equal(t, home.ID, row.ProjectID)
+	assert.Equal(t, []string{"plumbing"}, row.Labels)
+	assert.Equal(t, "/home (Home), #Plumbing (plumbing)", read)
+	assert.Empty(t, r.Stderr)
+	row, r, read = addTyped(t, h, sub, "Fix", "issue", "#123", `copy \#fff`, `\p1`, `\/home`, `C:\temp`, `\#42`)
+	assert.Equal(t, `Fix issue #123 copy #fff p1 /home C:\temp \#42`, row.Title)
+	assert.Equal(t, 4, row.Priority)
+	assert.Equal(t, u.PersonalProjectID, row.ProjectID)
+	assert.Empty(t, row.Labels)
+	assert.Empty(t, read)
+	assert.Empty(t, r.Stderr)
+
 	// Refusals, and flags that disagree: a usage error, nothing made.
 	before := h.OwnCount(t, sub, "gray.tasks")
 	for _, args := range [][]string{
