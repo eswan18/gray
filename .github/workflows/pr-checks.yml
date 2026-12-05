@@ -488,9 +488,10 @@ jobs:
     # repeat-cases-check runs), so not again here.
     name: Web checks
     runs-on: ubuntu-latest
-    # About two minutes: the unit tests 56 to 75 seconds, the setup, the
-    # install, the lint, the format check, the type check and the build
-    # under ten each. 10 minutes leave a wide margin and still stop a hang.
+    # About two minutes: the unit tests 44 to 76 seconds over a dozen runs,
+    # the setup, the install, the lint, the format check, the type check and
+    # the build under ten each. 10 minutes leave a wide margin and still
+    # stop a hang.
     timeout-minutes: 10
     defaults:
       run:
@@ -550,12 +551,13 @@ jobs:
     name: Web end to end
     runs-on: ubuntu-latest
     # About two and a half minutes: the install, the build, Go with its
-    # cache, the browser and Postgres in about 40 seconds, and the suite 92
-    # to 100 with its test binary's link. Its build is in the Go jobs'
-    # cache, but for the packages the branch changed; when that cache missed
-    # its key, the runner compiles what changed since, the filter parser's C
-    # at most. The suite's own -timeout is 20 minutes; this leaves ten more
-    # for everything else, and still stops a hang.
+    # cache, the browser and Postgres in about 40 seconds, and the suite 69
+    # to 100 over a dozen runs, with its test binary's link. Its build is in
+    # the Go jobs' cache, but for the packages the branch changed; when that
+    # cache missed its key, the runner compiles what changed since, the
+    # filter parser's C at most (145 after a new Go release). The suite's own
+    # -timeout is 20 minutes; this leaves ten more for everything else, and
+    # still stops a hang.
     timeout-minutes: 30
     defaults:
       run:
