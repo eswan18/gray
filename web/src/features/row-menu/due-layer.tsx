@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Popover from "@radix-ui/react-popover";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
@@ -91,6 +91,10 @@ function Body({
             onClick={() => onQuick(task.due_date === q.date ? null : { due_date: q.date })}
             className={cn("aria-pressed:border-inverse", !phone && "px-2.5 py-1")}
           >
+            {/* The task's date now: marked by more than its border's colour. */}
+            {task.due_date === q.date ? (
+              <Check aria-hidden="true" size={14} className="shrink-0" />
+            ) : null}
             {q.label} <span className="text-meta text-muted">{formatDate(q.date, today)}</span>
           </Button>
         ))}
