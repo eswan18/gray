@@ -702,10 +702,15 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) erro
 // filter or project changed between the steps is no hazard: the filter run
 // is the one read in step 1, which the caller owned, and a project deleted
 // or left since then holds no task the list can show.
+//
+// A title search, p.Q, is a list with no filter at all (searchTasks).
 func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error) {
 	page, err := listPage(ListParams(p.ListParams), store.CheckTaskSort)
 	if err != nil {
 		return nil, err
+	}
+	if p.Q != nil {
+		return o.searchTasks(ctx, userID, p, page)
 	}
 	// A where that is there at all, even blank, beside a filter_id is both.
 	if p.Where != nil && p.FilterID != nil {
@@ -798,6 +803,67 @@ func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListPa
 	})
 	if err != nil {
 		return nil, o.failTask(ctx, "list tasks", err)
+	}
+	return list, nil
+}
+
+// maxSearch is the longest title search a task list takes, in characters.
+const maxSearch = 100
+
+// searchTasks is ListTasks for a title search (p.Q): the tasks whose title
+// contains p.Q, ignoring case, open and completed but not expired, as
+// api.tasks shows them (store.TaskIDsWithTitle). It replaces the default
+// filter, so it cannot be given with where or filter_id, and project_id
+// narrows it as it does a filter. It is checked first, then the caller's
+// tasks roll forward in their own short transaction as for every list,
+// then the match and the page are read in one more. There is no filter, so
+// it takes no filter turn; at most store.MaxFilterMatches tasks may match,
+// as for a filter.
+func (o *Ops) searchTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams, page store.Page) ([]wire.Task, error) {
+	errs := fieldErrors{}
+	if p.Where != nil {
+		errs.add("q", "give q or where, not both")
+		errs.add("where", "give q or where, not both")
+	}
+	if p.FilterID != nil {
+		errs.add("q", "give q or filter_id, not both")
+		errs.add("filter_id", "give q or filter_id, not both")
+	}
+	q := normalizeText(errs, "q", *p.Q, maxSearch)
+	if err := errs.err(); err != nil {
+		return nil, err
+	}
+	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		me, err := store.GetMe(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := o.roll(ctx, tx, me.Today); err != nil {
+			return err
+		}
+		if p.ProjectID != nil {
+			return store.CheckProject(ctx, tx, *p.ProjectID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, o.failTask(ctx, "search tasks", err)
+	}
+	var list []wire.Task
+	err = o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
+		ids, err := store.TaskIDsWithTitle(ctx, tx, q)
+		if errors.Is(err, store.ErrTooManyTitleMatches) {
+			return Validation(invalid, map[string][]string{"q": {
+				fmt.Sprintf("more than %d tasks match; use more of the title", store.MaxFilterMatches)}})
+		}
+		if err != nil {
+			return err
+		}
+		list, err = store.ListTasks(ctx, tx, ids, p.ProjectID, page)
+		return err
+	})
+	if err != nil {
+		return nil, o.failTask(ctx, "search tasks", err)
 	}
 	return list, nil
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/eswan18/gray/api/internal/api"
 	"github.com/eswan18/gray/api/internal/auth"
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/webwire"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -218,6 +219,21 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			require.NotNil(t, me.DisplayName)
 			assert.Equal(t, name, *me.DisplayName)
 			assert.Equal(t, me, u.me(t))
+		},
+		"GET /api/internal/home": func(t *testing.T) {
+			today := u.me(t).Today
+			task := u.newTask(t, map[string]any{"title": unique("Home"), "due_date": today})
+			home := exactly[webwire.Home](t, u.do(http.MethodGet, "/api/internal/home", nil))
+			assert.Equal(t, today, home.Today)
+			require.Len(t, home.Sections, 4)
+			due := home.Sections[1]
+			require.Equal(t, "today", due.Key)
+			var ids []uuid.UUID
+			for _, task := range due.Tasks {
+				ids = append(ids, task.ID)
+			}
+			assert.Contains(t, ids, task.ID, "a task due today is in Today")
+			assert.Equal(t, len(due.Tasks), due.Count)
 		},
 
 		"GET /api/v1/projects": func(t *testing.T) {

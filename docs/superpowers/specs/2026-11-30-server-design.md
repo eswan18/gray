@@ -173,8 +173,9 @@ Under `api/`, mirroring Haruspex. Existing packages are marked.
 | `internal/filter/pgparse` | The only package that imports the Postgres parser (C, through cgo): parse, walk, rebuild, and the guards on the C stack |
 | `internal/store` | SQL, one file per table or view; plain pgx, parameterised; sort keys from an allowlist; the one statement that runs a filter |
 | `internal/ops` | One method per operation, the filter limiter and roll-forward. Everything else is a thin caller of it |
-| `internal/api` | The route table and the HTTP handlers: decode, call one `ops` method, encode |
+| `internal/api` | The route table and the HTTP handlers: decode, call one `ops` method, encode; and the router's fallback that serves the web app (section 7.5) |
 | `wire` | **Not** under `internal/`: the request and response types, so the CLI can import them. It imports only the standard library and `github.com/google/uuid` |
+| `internal/webwire` | The types of the web app's own routes under `/api/internal` (section 7.4), apart from `wire` so that nothing the CLI imports holds them. It imports only `wire` |
 
 Import rules, as the code has them: `rules` imports nothing else from this
 module, and `filter` imports only `filter/pgparse`; `wire`, `config`, `db`
@@ -182,7 +183,8 @@ and `httpx` import nothing from it; `store` imports `filter` (a filter's
 rebuilt SQL is a `filter.Expr`) and `wire`; `ops` imports `db`, `filter`,
 `rules`, `store` and `wire`; `auth` imports `config`, `db` and `httpx`;
 `api` imports `auth`, `config`, `httpx`, `ops` and `wire`; only
-`cmd/gray-server` imports `api`, and `cmd/gentypes` imports only `wire`.
+`cmd/gray-server` imports `api`; `webwire` imports only `wire`, `ops`
+imports it too, and `cmd/gentypes` imports only `wire` and `webwire`.
 Errors are wrapped with context and never discarded; no panics outside
 `main`; `context.Context` comes first in anything that does I/O; logging is
 `log/slog` and never logs tokens, cookies, secrets, email addresses,
@@ -533,7 +535,9 @@ Haruspex's, with the differences noted.
   `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src
   'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` and
   `Cross-Origin-Resource-Policy: same-origin`. Every `/api` and `/oauth`
-  response has `Cache-Control: no-store`.
+  response has `Cache-Control: no-store`. The one exception to that
+  policy is the web app's page, `index.html`, which carries the app's own
+  (section 7.5); the app's other files keep the API's.
 - **Request bodies are strict.** A body is one JSON object of at most
   1 MiB, nested at most 32 deep, in valid UTF-8. A member the request type
   does not have is refused, as are two members of one name and a member
@@ -589,6 +593,7 @@ session has both scopes.
 | POST | `/api/v1/logout` | sign-out | | expire `token` and `refresh_token` | 204 |
 | GET | `/api/v1/me` | user | gray:read | `Me` | 200 `User` |
 | PATCH | `/api/v1/me` | user | gray:write | `UpdateMe` (`UserPatch`) | 200 `User` |
+| GET | `/api/internal/home` | user | gray:read | `Home`; **internal and unstable**: the web app's own (below) | 200 `Home` (`internal/webwire`) |
 | GET | `/api/v1/projects` | user | gray:read | `ListProjects` | 200 `Project[]` |
 | POST | `/api/v1/projects` | user | gray:write | `CreateProject` (`ProjectCreate`) | 200 `Project` |
 | GET | `/api/v1/projects/{id}` | user | gray:read | `GetProject` | 200 `Project` |
@@ -620,7 +625,12 @@ session has both scopes.
 | PATCH | `/api/v1/filters/{id}` | user | gray:write | `UpdateFilter` (`FilterPatch`) | 200 `SavedFilter` |
 | DELETE | `/api/v1/filters/{id}` | user | gray:write | `DeleteFilter` (soft) | 204 |
 
-The types are `wire`'s. `{id}` is a UUID in its 36-character form;
+The types are `wire`'s, but for `GET /api/internal/home`'s, which are
+`internal/webwire`'s. That route is the web app's own home screen (web
+design, sections 5 and 8.2), not part of the public API: it is unstable and
+may change whenever the web app does, and the CLI and every other client
+must not call it. It takes no query string. `{id}` is a UUID in its
+36-character form;
 anything else is 404. `{ref}` is a **task reference**: a full UUID, or a
 prefix of one of 4 to 32 hexadecimal digits, case and hyphens ignored, such
 as the task's `short_id` (CLI design, section 5). It is resolved among
@@ -638,9 +648,9 @@ a terminal wraps it, and pass for another candidate in a client that
 prints the list.
 
 `GET /tasks` takes `limit`, `offset`, `sort`, `order`, `where` (a filter of
-at most 2,000 bytes before URL-escaping), `filter_id` and `project_id`;
-every other list takes the first four; every other route takes no query
-string.
+at most 2,000 bytes before URL-escaping), `filter_id`, `project_id` and
+`q` (a title search, section 7.3); every other list takes the first four;
+every other route takes no query string.
 
 `GET /api/v1/config` answers, to anyone, `environment` (`ENV`),
 `idp_public_url`, `cli_client_id` (null when unset) and `api_resource_url`
@@ -685,6 +695,17 @@ deleted (400).
   last, as missing values do under every key. *(Added after the owner's
   first lists, which ignored the time of day.)* Before listing, the server
   rolls the user's `bump_next` tasks forward (section 8.4).
+- **Searching titles.** `GET /tasks?q=...` lists the tasks whose title
+  contains `q`, ignoring case (web design 8.3): 1 to 100 characters after
+  trimming, matched by the server with a bound parameter, `%`, `_` and
+  backslash escaped, under the database's own collation (Postgres 18's
+  builtin `C.UTF-8` folds case beyond ASCII). It replaces the default
+  filter, so it cannot be given with `where` or `filter_id`
+  (`VALIDATION_ERROR` naming both); `project_id` narrows it. It covers open
+  and completed tasks but not expired ones, as `api.tasks` does; it rolls
+  forward first, as every list does; it takes no filter turn, since there
+  is no filter; and more than 50,000 matches is a `VALIDATION_ERROR` on
+  `q`, as for a filter (`ops.searchTasks`, `store.TaskIDsWithTitle`).
 - **Creating.** Required: `title`. `project_id` defaults to the user's
   personal project. `overdue_mode` and `repeat_mode` default from the user's
   new-task settings; if the default overdue mode is `bump_next` and the task
@@ -718,6 +739,81 @@ deleted (400).
 - **History.** Completing, skipping, reopening and roll-forward write
   events. A move and a change of labels write none yet: the schema's event
   kinds have none for them, and adding one needs a migration.
+
+### 7.4 Internal routes
+
+Routes under `/api/internal/` are the web app's own (web design 8.2, the
+owner's decision 15.2), not the public API: unstable, free to change
+whenever the web app does, and never called by the CLI or any other
+client. There is one, `GET /api/internal/home`. Each is a `GET` `user`
+route, behind the cross-site check and sign-in like the rest, with its
+`gray:read` scope for a bearer caller: keeping the CLI off them is its
+dependency guard (`TestCLIDependencyGraph` refuses `internal/webwire` in
+the gray binary's import graph) and review, not a refusal of bearer
+tokens. Their types live in `internal/webwire` (`webwire.Types()`), which
+`cmd/gentypes` writes into the web app's one types file, each marked as
+not the public API. The app's writes all go through `/api/v1`.
+
+`GET /api/internal/home` answers `Home`: the account's `today` and the
+home screen's four sections in display order (Overdue, Today, Ready,
+Coming up), each with its key, name, the SQL clause the screen shows, its
+total count, its first 50 tasks and, for Coming up, a count for each of
+its seven days (`days`), with `limit`, `hide_when_empty` and
+`group_by_day`. After the roll-forward, in its own short transaction as a
+list's, one statement over `gray.tasks_computed`, as the user, places each
+open task in at most one section by the same four rules the screen shows
+(`store/home.go` writes each rule twice, as the shown clause and as the
+statement's `CASE`, side by side); it reads the view's `today`, never
+`CURRENT_DATE`, and takes no filter turn, no role switch and no match
+limit. `TestHomeSectionsAreTheirSQL` runs each shown clause through the
+real filter path, as a task list's `where`, and requires it to select
+exactly the tasks the endpoint put in that section, for two users, across
+a day boundary and a change of time zone, with timed, bumped, expired,
+rolled and completed tasks.
+
+### 7.5 The web app's files
+
+The server serves the built web app (web design 8.1) from `WEB_DIST`,
+`/app/web` in the image, by a fallback in `internal/api`'s router
+(`webapp.go`), not by entries in the route table: a request no route
+matches comes there. It answers:
+
+- **The app's page,** `index.html`, read once at start-up, for `GET` and
+  `HEAD` of `/` and of any path that is not the server's own (`/api` or
+  `/oauth`, or under either, compared ignoring case, so `/API/v1/me` is the
+  API's JSON 404, never the page) and has no file extension: so `/task/<id>`
+  and `/search` load the app, which routes them. It is sent with
+  `Cache-Control: no-store` and the app's policy instead of the API's:
+  `default-src 'none'; script-src 'self'; style-src 'self'
+  'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self';
+  manifest-src 'self'; frame-ancestors 'none'; base-uri 'none';
+  form-action 'self'` (`api.AppPolicy()`). Inline styles are allowed,
+  since the component primitives insert style elements and a style
+  cannot run code; inline script is not (the theme's first-paint script
+  is the file `/theme.js`).
+- **Files,** from an `os.Root`, so no path, symlink or dot segment leaves
+  the directory, and only with an extension in `fileTypes`, each with an
+  explicit `Content-Type` (the image has no system table): `.js`, `.css`,
+  `.woff2`, `.svg`, `.png`, `.ico`, `.webmanifest`, `.txt`. `.html` and
+  `.map` are never served as files. Files under `/assets/`, whose names
+  Vite hashes, are `public, max-age=31536000, immutable`; the others (the
+  manifest, the icons, `theme.js`) `no-cache`. `/assets` without a slash
+  is the assets directory, never the page. `Range` and the conditional
+  headers that would answer 412 or 416 in plain text are dropped, so
+  every error stays the envelope; `If-Modified-Since` still answers 304.
+- **Everything else** is the JSON `NOT_FOUND`: a method other than `GET`
+  or `HEAD`, a missing asset, a file of another extension, a directory
+  (none is listed), and every path when `WEB_DIST` is missing or has no
+  `index.html`, as in tests and under `go run`; the server logs that at
+  start-up and serves the API as before.
+
+Every response from the fallback passes through the same outer
+middleware (security headers, request id, log), and every one but the
+page keeps the API's policy. `TestServerPathsNeverFallThrough` and
+`TestWhatIsNeverServed` pin the fallback; `TestSmokeTestKnowsTheAppPolicy`
+holds `scripts/smoke-image.sh`'s copy of the policy to the server's, and
+the image's smoke test fetches the page, an asset, a missing asset, a
+client address, the manifest and an API path.
 
 ## 8. Repeats and overdue behaviour
 
@@ -1331,7 +1427,7 @@ reads.
 | `ENV` | Default `local`. Reported by `GET /api/v1/config`; `prod` or `production` makes cookies `Secure` |
 | `LOG_LEVEL` | `debug`, `info` (the default), `warn` or `error` |
 | `PORT`, `HOST` | Default `3000` and every interface |
-| `WEB_DIST` | Default `./web/dist`. Read but not used yet: the web app does not exist |
+| `WEB_DIST` | Default `./web/dist`. The built web app, served by the router's fallback (section 7.5); `/app/web` in the image (`ENV WEB_DIST` in the `Dockerfile`). Missing, or without `index.html`, the server logs it at start-up and answers every app path with the JSON 404 |
 | `SENTRY_DSN` | Optional. Read but not used yet: Sentry is not wired in. Secret |
 | `SHUTDOWN_DELAY` | `serve` only. How long the server keeps serving after SIGTERM, not ready (section 5.3): a Go duration from `0s` to `1m`, default `5s` |
 | `DATABASE_URL_FILE` | `migrate` only. A file holding the owner's connection string, read once with one trailing newline dropped, as a mounted secret provides it; exactly one of it and `DATABASE_URL` may be set |
@@ -1657,3 +1753,14 @@ why, so that the deviations can be reviewed in one place.
   labels, in the database (section 10, item 19). Why: typed task entry is
   to read `+name` as a label, and `+3d` is a date; the owner chose to
   forbid the ambiguous names rather than resolve them in a parser.
+- **2026-12-04, the web app (7.1, 7.2, 7.3, 7.4, 7.5, 11; web design
+  8).** The server serves the built web app from `WEB_DIST` by a fallback
+  in the router, the page with a policy of its own; `GET /tasks` takes
+  `q`, a title search with no filter turn; and `GET
+  /api/internal/home`, the web app's own unstable route, answers the home
+  screen's sections in one statement, its types in `internal/webwire`.
+  Why: the web app is served from the same origin, so the session, the
+  cross-site rule and previews work as they do; a title search built in
+  the browser as a filter would get its escaping wrong; and four filtered
+  lists for the home would hold the user's one filter turn and could pass
+  the request's deadline (web design 4).

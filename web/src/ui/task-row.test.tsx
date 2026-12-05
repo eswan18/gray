@@ -1,0 +1,229 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import type { Task } from "@/api/types.gen";
+import { task } from "@/test/fixtures";
+import { renderWithProviders, type Layout } from "@/test/render";
+import { TaskRow, type TaskRowProps } from "@/ui/task-row";
+
+const TODAY = "2026-12-03";
+
+/** The row's line: what holds the checkbox, the title and the date. */
+const line = (li: HTMLElement) => within(li).getByRole("checkbox").closest("[data-row-line]")!;
+
+function row(t: Task, layout: Layout = "desktop", props: Partial<TaskRowProps> = {}) {
+  const onComplete = vi.fn();
+  const view = renderWithProviders(
+    <ul>
+      <TaskRow task={t} today={TODAY} layout={layout} onComplete={onComplete} {...props} />
+    </ul>,
+    { layout },
+  );
+  const li = view.container.querySelector("li")!;
+  return { ...view, li, onComplete };
+}
+
+const rent = (overrides: Partial<Task> = {}) =>
+  task({
+    title: "Pay rent",
+    project_name: "Finance",
+    priority: 1,
+    is_recurring: true,
+    rrule: "FREQ=MONTHLY",
+    repeat_mode: "schedule",
+    due_date: "2026-12-18",
+    display_due_date: "2026-12-18",
+    ...overrides,
+  });
+
+describe("on desktop", () => {
+  it("is one line: the checkbox, the title as a link to the task, the repeat mark, the badge, the project and the date", () => {
+    const t = rent();
+    const { li } = row(t);
+    expect(li.id).toBe("row-" + t.id);
+
+    const check = within(li).getByRole("checkbox", { name: "Complete “Pay rent”" });
+    expect(check).not.toBeChecked();
+
+    const link = within(li).getByRole("link", { name: "Pay rent" });
+    // The whole id, never the short one, which can grow ambiguous.
+    expect(link).toHaveAttribute("href", "/task/" + t.id);
+    expect(link).toHaveClass("truncate");
+    expect(line(li)).toHaveClass("min-h-[38px]");
+
+    expect(within(li).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
+    expect(within(li).getByText("P1")).toBeInTheDocument();
+    expect(within(li).getByText("Priority 1")).toBeInTheDocument();
+    expect(within(li).getByText("Finance")).toHaveClass("text-meta", "text-muted");
+
+    const due = li.querySelector("time")!;
+    expect(due).toHaveAttribute("datetime", "2026-12-18");
+    expect(due).toHaveTextContent(/^Fri 18 Dec$/);
+    expect(due).toHaveClass("w-[92px]", "text-right", "tabular-nums");
+    expect(due).not.toHaveClass("text-warn");
+
+    // In this order, left to right.
+    const order = [check, link, within(li).getByRole("img", { name: "Repeats" })];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+  });
+
+  it("has no repeat mark for a one-off and no badge for the default priority", () => {
+    const { li } = row(rent({ is_recurring: false, rrule: null, repeat_mode: null, priority: 4 }));
+    expect(within(li).queryByRole("img", { name: "Repeats" })).toBeNull();
+    expect(within(li).queryByText(/^P\d$/)).toBeNull();
+    expect(within(li).queryByText(/Priority/)).toBeNull();
+  });
+
+  it.each([2, 3])("shows priority %i as a badge", (priority) => {
+    const { li } = row(rent({ priority }));
+    expect(within(li).getByText(`P${priority}`)).toBeInTheDocument();
+    expect(within(li).getByText(`Priority ${priority}`)).toBeInTheDocument();
+  });
+
+  it("puts an overdue date in the warning colour, in bold, said as overdue", () => {
+    const { li } = row(
+      rent({ due_date: "2026-11-27", display_due_date: "2026-11-27", is_overdue: true }),
+    );
+    const due = li.querySelector("time")!;
+    expect(due).toHaveClass("text-warn", "font-semibold");
+    expect(due).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
+  });
+
+  it("shows the time of a task due today at a time, and Today for one without", () => {
+    const timed = row(rent({ display_due_date: TODAY, due_date: TODAY, due_time: "09:30" }));
+    expect(timed.li.querySelector("time")).toHaveTextContent(/^09:30$/);
+    timed.unmount();
+    const untimed = row(rent({ display_due_date: TODAY, due_date: TODAY }));
+    expect(untimed.li.querySelector("time")).toHaveTextContent(/^Today$/);
+  });
+
+  it("keeps an empty due column for a task with no date, so the columns line up", () => {
+    const { li } = row(rent({ due_date: null, display_due_date: null, is_recurring: false }));
+    expect(li.querySelector("time")).toBeNull();
+    const cell = line(li).lastElementChild!;
+    expect(cell).toHaveClass("w-[92px]");
+    expect(cell).toHaveTextContent("");
+  });
+
+  it("renders a hostile title as its literal text", () => {
+    const hostile = `<img src=x onerror=alert(1)>`;
+    const { li } = row(rent({ title: hostile, project_name: "<b>bold</b>" }));
+    expect(within(li).getByRole("link")).toHaveTextContent(hostile);
+    expect(within(li).getByRole("checkbox")).toHaveAccessibleName(`Complete “${hostile}”`);
+    expect(li.querySelector("img")).toBeNull();
+    expect(li.querySelector("b")).toBeNull();
+    expect(li).toHaveTextContent("<b>bold</b>");
+  });
+
+  it("keeps a long, right-to-left or emoji title to one cut line beside the rest", () => {
+    for (const title of [
+      "x".repeat(500),
+      "دفع الإيجار قبل نهاية الشهر وإرسال الإيصال إلى المالك",
+      "🎉🎂 Birthday 👩‍👩‍👧‍👦 party, with a title long enough to need cutting off at the end",
+    ]) {
+      const { li, unmount } = row(rent({ title, project_name: "A project name ".repeat(10) }));
+      const link = within(li).getByRole("link");
+      expect(link).toHaveTextContent(title);
+      // One line, cut with an ellipsis, in its own direction, and able to
+      // shrink below its text's width (min-w-0) so the row never widens.
+      expect(link).toHaveClass("truncate", "min-w-0");
+      expect(link).toHaveAttribute("dir", "auto");
+      const project = within(li).getByText(/A project name/);
+      expect(project).toHaveClass("truncate");
+      expect(project).toHaveAttribute("dir", "auto");
+      expect(li.querySelector("time")).toHaveClass("shrink-0");
+      unmount();
+    }
+  });
+
+  it("calls onComplete with the task when its checkbox is pressed, by mouse or keyboard", async () => {
+    const user = userEvent.setup();
+    const t = rent();
+    const { li, onComplete } = row(t);
+    await user.click(within(li).getByRole("checkbox"));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(t);
+    within(li).getByRole("checkbox").focus();
+    await user.keyboard(" ");
+    expect(onComplete).toHaveBeenCalledTimes(2);
+  });
+
+  it("while completing, checks the box and strikes the title through in muted", () => {
+    const { li } = row(rent(), "desktop", { completing: true });
+    expect(within(li).getByRole("checkbox")).toBeChecked();
+    expect(within(li).getByRole("link")).toHaveClass("line-through", "text-muted");
+  });
+
+  it("shows a completed task checked and struck through", () => {
+    const { li } = row(rent({ completed_at: "2026-12-03T10:00:00Z" }));
+    expect(within(li).getByRole("checkbox")).toBeChecked();
+    expect(within(li).getByRole("link")).toHaveClass("line-through");
+  });
+
+  it("marks the keyboard's selection and a just-advanced task with the chip background", () => {
+    const selected = row(rent(), "desktop", { selected: true });
+    expect(selected.li).toHaveClass("bg-chip");
+    selected.unmount();
+    const advanced = row(rent(), "desktop", { advanced: true });
+    expect(advanced.li).toHaveClass("bg-chip");
+    advanced.unmount();
+    expect(row(rent()).li).not.toHaveClass("bg-chip");
+  });
+});
+
+describe("on a phone", () => {
+  it("is two lines: the title over project, priority and repeat, with a 44 px checkbox", () => {
+    const t = rent();
+    const { li } = row(t, "phone");
+    const check = within(li).getByRole("checkbox", { name: "Complete “Pay rent”" });
+    expect(check).toHaveClass("size-11");
+
+    const link = within(li).getByRole("link", { name: "Pay rent" });
+    expect(link).toHaveAttribute("href", "/task/" + t.id);
+
+    const meta = screen.getByText("Finance · P1 · repeats");
+    expect(meta).toHaveClass("text-meta", "text-muted", "truncate");
+    // The title's line, then the meta line, beside the checkbox and the date.
+    expect(link.parentElement).toBe(meta.parentElement);
+    expect(li.querySelector("time")).toHaveTextContent(/^Fri 18 Dec$/);
+    // No badge and no repeat icon: they are words in the meta line.
+    expect(within(li).queryByRole("img", { name: "Repeats" })).toBeNull();
+    expect(line(li)).toHaveClass("min-h-[52px]");
+  });
+
+  it("leaves out of the meta line what the task does not have", () => {
+    const { li } = row(rent({ priority: 4, is_recurring: false }), "phone");
+    expect(within(li).getByText("Finance")).toHaveClass("text-meta");
+    expect(li).not.toHaveTextContent("·");
+  });
+
+  it("completes with the checkbox, and shows completing as on desktop", async () => {
+    const user = userEvent.setup();
+    const t = rent();
+    const open = row(t, "phone");
+    await user.click(within(open.li).getByRole("checkbox"));
+    expect(open.onComplete).toHaveBeenCalledWith(t);
+    open.unmount();
+
+    const { li, onComplete } = row(t, "phone", { completing: true });
+    expect(within(li).getByRole("checkbox")).toBeChecked();
+    expect(within(li).getByRole("link")).toHaveClass("line-through", "text-muted");
+    // Being completed: read only, so a second press asks for nothing.
+    expect(within(li).getByRole("checkbox")).toHaveAttribute("aria-readonly", "true");
+    await user.click(within(li).getByRole("checkbox"));
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("says an overdue date is overdue", () => {
+    const { li } = row(
+      rent({ due_date: "2026-11-27", display_due_date: "2026-11-27", is_overdue: true }),
+      "phone",
+    );
+    expect(li.querySelector("time")).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
+    expect(li.querySelector("time")).toHaveClass("text-warn", "font-semibold");
+  });
+});

@@ -264,8 +264,9 @@ func LimitBody(next http.Handler) http.Handler {
 // securityHeaders are set on every response. The API answers JSON and
 // redirects, never a page, so the policy allows nothing to load, frame or
 // submit; nothing this server sends can be sniffed into a script, framed, or
-// read by another origin's page. They suit an API only: the web app's pages will need their own
-// policy when the server serves them.
+// read by another origin's page. They suit an API only: the web app's page,
+// the one response that is a page, replaces the policy with its own
+// (internal/api's appPolicy).
 var securityHeaders = [][2]string{
 	{"X-Content-Type-Options", "nosniff"},
 	{"X-Frame-Options", "DENY"},

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- icon.svg for a launcher that cuts the icon to its own shape: the square full bleed and unrounded, the ring inside the central circle of 80% of the width that every shape keeps. Also the Apple touch icon's source, since iOS rounds an opaque square itself. -->
+  <rect width="24" height="24" fill="#1C1C1A"/>
+  <circle cx="12" cy="12" r="6.75" fill="none" stroke="#FAFAF8" stroke-width="2"/>
+</svg>

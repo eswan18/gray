@@ -6,13 +6,13 @@ Gray Tasks is an open-source to-do app. Its defining feature is that you
 filter your tasks with a real SQL `WHERE` clause, run against a public view
 of your tasks, instead of learning a bespoke query language.
 
-So far this repository holds the database layer (the Postgres schema, its
-roles and row-level security policies, a migration runner, a schema safety
+This repository holds the database layer (the Postgres schema, its roles
+and row-level security policies, a migration runner, a schema safety
 check, and the tests that prove one user cannot reach another's data), the
-server, with its JSON API, what deploys it: the image, its Cloud Build
-configurations and the Kubernetes manifests (see "Deploying"), and `gray`,
-the command-line client (see "The command-line client"). The web app is not
-built yet.
+server, with its JSON API, the web app it serves (see "The web app"), what
+deploys them: the image, its Cloud Build configurations and the Kubernetes
+manifests (see "Deploying"), and `gray`, the command-line client (see "The
+command-line client").
 
 ## Layout
 
@@ -34,6 +34,12 @@ built yet.
     server's but `wire`, and builds with cgo off.
   - `internal/clitest/` runs gray against the real server, a test database
     and a stub identity service, in-process.
+  - `internal/webwire/` holds the types of the web app's own routes, under
+    `/api/internal` (not the public API), apart from `wire`, which the
+    CLI imports.
+  - `internal/webtest/` is the web app's end-to-end suite: the real server
+    in-process over a test database and the stub identity, serving the
+    built app, driven in a pinned headless Chrome. Test files only.
   - `internal/api/` is the HTTP API: the route table, what each route is
     behind, and one thin handler per operation. `internal/ops/` holds the
     operations, `internal/store/` their SQL, `internal/auth/` sign-in,
@@ -42,7 +48,8 @@ built yet.
     `internal/filter/` the filter's checks and cost model,
     `internal/filter/pgparse/` the Postgres parser (the only package that
     imports it), `internal/rules/` the repeat rules, and `wire/` the request
-    and response types, with the generated `wire/types.gen.ts`.
+    and response types, from which `web/src/api/types.gen.ts` is generated.
+    `internal/api/webapp.go` serves the built web app.
   - `migrations/` holds the SQL migrations, `NNNN_name.up.sql`, which are
     embedded in the binary. There are no down migrations.
   - `internal/migrate/` applies the embedded migrations.
@@ -66,20 +73,38 @@ built yet.
   - `internal/deploytest/` tests the deployment's files: the Cloud Build
     configurations and the Kubernetes manifests, rendered with `kustomize`
     as ArgoCD and bifrost render them. It is test-only.
-- `Dockerfile` builds the server's image; `.dockerignore` is an allow-list
-  that sends only `api/` to the build.
-- `scripts/smoke-image.sh` is the image's smoke test.
+- `web/` is the web app: React and TypeScript, built by Vite. `src/api`
+  holds the one client every request goes through, its retry rules and
+  request cap, the routes and the generated types; `src/features` the
+  screens (home, task panel, search, quick add, account, keyboard, phone);
+  `src/ui` the shared controls; `src/theme` the tokens and themes;
+  `src/lib` dates, drafts, repeat rules and the rest; `public/` the theme
+  script, the manifest and the icons. `web/README.md` holds its
+  dependency rule.
+- `Dockerfile` builds the server's image, with the web app, in three
+  stages; `.dockerignore` is an allow-list that sends only `api/` and
+  `web/` (without installed packages, builds or secret-shaped files) to
+  the build.
+- `scripts/smoke-image.sh` is the image's smoke test, and
+  `scripts/fetch-chrome.sh` fetches and checks the browser the end-to-end
+  suite drives.
 - `cloudbuild.yaml` and `cloudbuild-preview.yaml` are the mainline and the
   preview builds Cloud Build runs.
 - `k8s/` holds the Kubernetes manifests: `base/` (what every environment
   and every preview shares), the `staging/` and `prod/` overlays, and
   `argocd/` (the Applications and staging's Image Updater, applied by hand).
-- `Makefile` has the targets `types`, `types-check`, `image`,
-  `smoke-image`, and, for the command-line client, `cli`, `cli-all`,
-  `cli-check` and `cli-test`.
+- `Makefile` has the targets `types`, `types-check`, `repeat-cases`,
+  `repeat-cases-check`, `image` and `smoke-image`; for the command-line
+  client `cli`, `install`, `uninstall`, `cli-all`, `cli-check` and
+  `cli-test`; and for the web app `web-install`, `web-check`,
+  `e2e-browser` and `web-e2e`.
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
   documents and implementation plans. The server's is
-  `docs/superpowers/specs/2026-11-30-server-design.md`.
+  `docs/superpowers/specs/2026-11-30-server-design.md`, the web app's
+  `docs/superpowers/specs/2026-12-03-web-design.md`.
+  `docs/web-accessible-names.md` lists the roles and names the web app's
+  end-to-end suite finds its elements by; `docs/deploy-runbook.md` is the
+  owner's runbook.
 - `.github/workflows/pr-checks.yml` is continuous integration (see
   "Continuous integration").
 
@@ -102,7 +127,11 @@ Each test binary starts one `postgres:18-alpine` container through
 Testcontainers, and each test creates its own database in it by running the
 real migrations. They run as an owner role that, like Neon's `neondb_owner`,
 can create roles and bypass row-level security but is not a superuser: a
-superuser would hide ownership and grant mistakes.
+superuser would hide ownership and grant mistakes. Where the image has never
+been pulled, the binaries `go test` runs at once each pull it, and one's
+start can race another's pull; `testdb` then pulls it itself and starts
+once more. `docker pull postgres:18-alpine` first avoids the race, as CI
+does.
 
 - Always pass `-count=1`. The test cache cannot see the database, so a cached
   pass proves nothing; and `internal/dbtest/nologin` fails by design when it
@@ -131,6 +160,22 @@ superuser would hide ownership and grant mistakes.
   bash completion test needs bash and the `bash-completion` package, and
   skips without them unless `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the
   `CLI` job, which installs the package.
+- The web app's tests need Node (the version in `web/.nvmrc`; `nvm use`
+  in `web/` picks it). From the root, once, `make web-install` (`npm ci`
+  from the lockfile, install scripts off); then `make web-check` runs the
+  lint, the format check, the type check, the unit tests, the build and
+  the built output's own test, as the `Web` job does. `make web-e2e`
+  builds the app, fetches the pinned headless Chrome into `bin/chrome/`
+  the first time (`make e2e-browser`, which checks its SHA-256), and runs
+  the end-to-end suite, `internal/webtest`, against the real server; it
+  needs Docker and a C compiler too, and takes about 40 seconds. `go test
+  ./...` runs that suite too when the built app and the browser are there,
+  and skips it otherwise, unless `GRAY_REQUIRE_BROWSER=1`.
+- The web app's repeat words are a port of the CLI's, held to the Go's
+  own output case by case: `make repeat-cases` writes
+  `web/src/lib/repeat-cases.gen.json` from the CLI's tests, and `make
+  repeat-cases-check` (which `go test ./...` runs too) fails when it is
+  stale. Run `make repeat-cases` after changing `internal/cli/dates`.
 
 ## Running the server
 
@@ -225,10 +270,11 @@ error quotes a secret. There is no `.env` loading.
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
 | `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving, not ready, after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
-| `WEB_DIST` | no | `./web/dist` | The built web app. Read, but not used until the web app exists |
+| `WEB_DIST` | no | `./web/dist` | The built web app, which the server serves at `/` (`/app/web` in the image). Missing, or without `index.html`, the server logs it at start-up and answers the app's paths with the JSON 404 |
 | `SENTRY_DSN` | no | | Read, but not used yet: Sentry is not wired in. Secret |
 
-`GRAY_REQUIRE_DOCKER` is for the tests only, and `DATABASE_URL_FILE` for
+`GRAY_REQUIRE_DOCKER`, `GRAY_REQUIRE_KUSTOMIZE`, `GRAY_REQUIRE_BROWSER`
+and `GRAY_WEB_DIST` are for the tests only, and `DATABASE_URL_FILE` for
 `migrate` only (below).
 
 ### The API in brief
@@ -269,6 +315,12 @@ section 7 of the server design.
   refused.
 - **Tasks** are named in paths by a reference: the full UUID, or a prefix of
   at least 4 hex digits such as the task's `short_id`.
+- **Title search.** `GET /api/v1/tasks?q=...` lists the tasks whose title
+  holds `q`, ignoring case: no filter, so no filter turn.
+- **The web app's own route.** `GET /api/internal/home` answers the web
+  app's home screen. Everything under `/api/internal` is the web app's
+  alone, unstable and free to change with it: no other client may call
+  it.
 - **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over
   `api.tasks`, which the server checks against an allowlist and a cost
   model, rebuilds, and runs as a role that can read only the caller's tasks.
@@ -277,6 +329,50 @@ section 7 of the server design.
   expressions (`~`, `SIMILAR TO`, the `regexp_` functions) are not
   supported; use `LIKE` or `ILIKE`. A filter that runs out of its time is
   a `VALIDATION_ERROR` saying it took too long.
+
+## The web app
+
+Gray's primary interface, served by the server itself at its own address
+(`/`), so it uses the browser session sign-in already sets: a home screen
+of quick add and four sections (Overdue, Today, Ready, Coming up), each
+with the SQL that defines it; completion with undo; a task panel that
+edits every field, with comments; search by title or by a raw `WHERE`
+clause; light and dark themes; keyboard shortcuts on desktop (`?` lists
+them); and a phone layout that installs to the home screen. The design is
+`docs/superpowers/specs/2026-12-03-web-design.md`; its section 16 says
+what the build changed and what is not yet verified on a real phone.
+
+### Running it locally
+
+The app talks only to its own origin, so in development Vite's server
+stands in for the Go server's address and hands it the server's paths:
+
+1. Install Node's packages once, from the root: `make web-install`.
+2. Run the Go server as "Running the server" says, but with
+   `APP_BASE_URL=http://localhost:5173`, Vite's address, so that the
+   cross-site check and sign-in's return see the one origin the browser
+   uses. Identity's web client needs
+   `http://localhost:5173/oauth/callback` registered as a redirect.
+3. `cd web && npm run dev`, and open `http://localhost:5173`. Vite serves
+   the app and proxies `/api` and `/oauth` to the server on
+   `http://localhost:3000` (`GRAY_API_TARGET` points it elsewhere).
+
+To try the built app as production serves it: `cd web && npm run build`,
+then run the server with `WEB_DIST` naming `web/dist` and `APP_BASE_URL`
+its own address.
+
+### What it will not do
+
+- No credential in the page: the session is the server's HttpOnly cookie,
+  and the app reads no cookie and sends no `Authorization`. No other
+  origin, no inline script, no service worker: the page's own
+  Content-Security-Policy refuses them.
+- Creating projects, labels and saved filters still needs the CLI.
+- No offline use; changes made elsewhere appear on the next read (after
+  every change, and when the app regains focus), not live.
+- A raw `WHERE` search takes the user's one filter turn: a second at the
+  same moment, in another tab or the CLI, waits up to 2 seconds and is
+  then told the server is busy.
 
 ## The command-line client
 
@@ -734,32 +830,34 @@ otherwise.
 
 ## Generated TypeScript types
 
-`api/wire/types.gen.ts` holds the TypeScript types of every request and
+`web/src/api/types.gen.ts` holds the TypeScript types of every request and
 response, and the union of the error codes, generated from the Go types in
-`api/wire` and the constants in `api/internal/httpx`. Never edit it by hand.
+`api/wire`, those in `api/internal/webwire` (the web app's own routes, under
+`/api/internal`, each marked in the file as not the public API) and the
+constants in `api/internal/httpx`. Never edit it by hand.
 After changing a wire type or an error code, run, from the repository root:
 
 ```sh
-make types          # writes api/wire/types.gen.ts
+make types          # writes web/src/api/types.gen.ts
 make types-check    # fails, showing what differs, when it is stale; CI runs it
 ```
 
-A new struct in `api/wire` must be added to `wire.Types()`, and a patch
-member the server refuses as null to `wire.NonNullable()`; tests fail until
-it is. Once the web app exists the file moves to `web/src/api/types.gen.ts`
-(`TYPES_FILE` in the `Makefile`).
+A new struct in `api/wire` must be added to `wire.Types()`, one in
+`api/internal/webwire` to `webwire.Types()`, and a patch member the server
+refuses as null to `wire.NonNullable()`; tests fail until it is.
 
 ## Continuous integration
 
 `.github/workflows/pr-checks.yml` runs on every pull request and every push
-to `main`, as five jobs:
+to `main`, as six jobs:
 
 - **`Go`:** `go mod download`, `gofmt`, `go vet`, `make types-check`, the
   tests, the tests again under the race detector, and 30 seconds each of
   fuzzing the filter parser and the repeat rules, all with cgo and Docker.
   It installs a pinned `kustomize`, checked against its SHA-256, so the
-  manifest tests run here too and cannot skip. The command-line client's
-  tests and its guards (no cgo, no server package in the binary, code that
+  manifest tests run here too and cannot skip, and pulls the tests'
+  `postgres:18-alpine` once before them. The command-line client's tests
+  and its guards (no cgo, no server package in the binary, code that
   differs by operating system kept in its named files) run here, and so are
   required from the start.
 - **`CLI`:** the command-line client with cgo off, through the `Makefile`:
@@ -774,12 +872,22 @@ to `main`, as five jobs:
 - **`Image`:** builds the image from the `Dockerfile`, with no registry
   and no cache, and runs `scripts/smoke-image.sh` against it. It pushes
   nothing.
+- **`Web`:** the web app, through the same commands as `make web-check`:
+  `npm ci` (install scripts off), the lint, the format check, the type
+  check, the unit tests, the build and the built output's test; then the
+  end-to-end suite: Go, the pinned headless Chrome fetched and checked
+  (`make e2e-browser`, with the downloaded archive cached by its pin), the
+  tests' `postgres:18-alpine` pulled, and `internal/webtest` with
+  `GRAY_REQUIRE_DOCKER=1` and
+  `GRAY_REQUIRE_BROWSER=1`, so it cannot skip. A failing flow's
+  screenshots are kept as the job's artifact.
 - **`Secrets`:** a secret scan of the full git history.
 
 The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name.
-`Image` and `CLI` are not required yet: add each to the ruleset once it has
-reported on a pull request, since a rule that names a check that has never
-run waits for it forever. Keep all five names stable, for the same reason.
+`Image`, `CLI` and `Web` are not required yet: add each to the ruleset
+once it has reported on a pull request, since a rule that names a check
+that has never run waits for it forever. Keep all six names stable, for
+the same reason (`TestCIBuildsTheCLI` pins them).
 
 ## Deploying
 
@@ -838,8 +946,10 @@ plain relative references inside `k8s/base`.
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job only, naming the file its own class mounts |
 
-`SHUTDOWN_DELAY`, `LOG_LEVEL`, `HOST`, `WEB_DIST` and `SENTRY_DSN` are not
-set, so they keep their defaults. The pod's 40-second grace period is
+`SHUTDOWN_DELAY`, `LOG_LEVEL`, `HOST` and `SENTRY_DSN` are not set, so
+they keep their defaults. `WEB_DIST` is set by the image itself (`ENV
+WEB_DIST=/app/web` in the `Dockerfile`), not by a manifest, so previews
+serve their branch's web app with nothing more. The pod's 40-second grace period is
 sized for `SHUTDOWN_DELAY`'s default of 5 seconds plus the 20-second
 drain. No ConfigMap may hold a secret or `DATABASE_URL_FILE`.
 
@@ -847,9 +957,14 @@ drain. No ConfigMap may hold a secret or `DATABASE_URL_FILE`.
 
 ```sh
 cd api && GRAY_REQUIRE_KUSTOMIZE=1 go test -count=1 ./internal/deploytest/
-make smoke-image                          # from the root; needs docker, curl and openssl
+make smoke-image                          # from the root; needs docker, curl, openssl and tar
 make smoke-image PLATFORM=linux/amd64     # the cluster's architecture, emulated on an arm64 machine
 ```
+
+The smoke test also checks the web app in the image: `WEB_DIST`, no Node,
+`/app/web` holding only the build's output, and the server answering the
+page (with its own policy and `no-store`), an asset (immutable), a missing
+asset and an API path (the JSON 404), a client address and the manifest.
 
 The manifest tests render every overlay, the base on its own and the base
 as bifrost renders a preview, and check what a careless edit would break:
@@ -857,6 +972,16 @@ the preview constraints above, the sync waves, that the owner's connection
 string reaches only the Job and only as a file, that each environment
 names only its own secrets, and that each environment's and a preview's
 configuration loads through `internal/config`.
+
+### The web app's first release
+
+Before the first release that holds the web app is promoted to
+production, the owner runs the checks in the runbook's "The web app's
+first release": the end-to-end suite on the merge commit, Back after a
+sign-out in real Safari and Chrome, Cloudflare's Rocket Loader and email
+obfuscation off for the zone (the page's policy would block what they
+inject), sign-in from the app installed on an iPhone, and a rolling deploy
+watched on staging with a tab open.
 
 ### Rolling back
 

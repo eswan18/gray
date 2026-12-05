@@ -1,0 +1,502 @@
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+
+import { Toaster } from "@/ui/toast";
+import {
+  DEFAULT_DURATION_MS,
+  MAX_TOASTS,
+  resetToasts,
+  subscribeToPause,
+  toast,
+  toastsPaused,
+  useToast,
+  type ToastInput,
+} from "@/ui/toast-store";
+
+const region = () => screen.getByRole("region", { name: /^Notifications/ });
+/** The list the toasts are in: what is hovered and focused. */
+const viewport = () => region().querySelector("ol")!;
+const items = () => within(region()).queryAllByRole("listitem");
+const show = (t: ToastInput) => {
+  let id = "";
+  act(() => {
+    id = toast.show(t);
+  });
+  return id;
+};
+
+it("shows, updates and dismisses a toast", () => {
+  render(<Toaster />);
+  const id = show({ title: "Added “Buy milk”", description: "To Personal" });
+  expect(within(region()).getByText("Added “Buy milk”")).toBeInTheDocument();
+  expect(within(region()).getByText("To Personal")).toBeInTheDocument();
+
+  act(() => toast.update(id, { title: "Moved “Buy milk”", description: undefined }));
+  expect(within(region()).getByText("Moved “Buy milk”")).toBeInTheDocument();
+  expect(within(region()).queryByText("To Personal")).toBeNull();
+  expect(items()).toHaveLength(1);
+
+  act(() => toast.dismiss(id));
+  expect(items()).toHaveLength(0);
+});
+
+it("does nothing for an id it does not hold", () => {
+  render(<Toaster />);
+  show({ title: "One" });
+  act(() => {
+    toast.update("nope", { title: "Two" });
+    toast.dismiss("nope");
+  });
+  expect(items()).toHaveLength(1);
+  expect(within(region()).getByText("One")).toBeInTheDocument();
+});
+
+it("is a region labelled Notifications that F8 reaches", async () => {
+  const user = userEvent.setup();
+  render(<Toaster />);
+  show({ title: "Saved" });
+  expect(region()).toHaveAccessibleName("Notifications (F8)");
+  await user.keyboard("[F8]");
+  expect(region().contains(document.activeElement)).toBe(true);
+});
+
+it("never takes focus from what the person is doing", () => {
+  render(
+    <>
+      <input aria-label="Add a task" />
+      <Toaster />
+    </>,
+  );
+  const field = screen.getByRole("textbox", { name: "Add a task" });
+  field.focus();
+  show({
+    title: "Completed “Pay rent”",
+    action: { label: "Undo", altText: "Undo completing “Pay rent”", onClick: () => {} },
+  });
+  expect(field).toHaveFocus();
+});
+
+it("renders the server's text as text, never as HTML", () => {
+  render(<Toaster />);
+  show({ title: "<img src=x onerror=alert(1)>", description: "<b>bold</b><script>x()</script>" });
+  expect(within(region()).getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument();
+  expect(within(region()).getByText("<b>bold</b><script>x()</script>")).toBeInTheDocument();
+  expect(document.querySelector("img, b, script")).toBeNull();
+});
+
+describe("how long a toast stays", () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it(`closes itself after ${DEFAULT_DURATION_MS} ms by default`, () => {
+    render(<Toaster />);
+    show({ title: "Saved" });
+    act(() => vi.advanceTimersByTime(DEFAULT_DURATION_MS - 1));
+    expect(items()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(items()).toHaveLength(0);
+  });
+
+  it("stays with a duration of Infinity until it is dismissed", () => {
+    render(<Toaster />);
+    const id = show({ title: "Completed", duration: Infinity });
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(items()).toHaveLength(1);
+    // The caller's window closed: a finite duration now ends it.
+    act(() => toast.update(id, { title: "Reopened", duration: 3_000 }));
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(items()).toHaveLength(0);
+  });
+});
+
+describe("the action", () => {
+  const undo = () => within(region()).getByRole("button", { name: "Undo" });
+
+  it("is a button named by its label that calls onClick and leaves the toast to the caller", async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(<Toaster />);
+    show({
+      title: "Completed “Pay rent”",
+      action: { label: "Undo", altText: "Undo completing “Pay rent”", onClick },
+      duration: Infinity,
+    });
+    await user.click(undo());
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(items()).toHaveLength(1);
+  });
+
+  it("is reached and pressed with the keyboard", async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(<Toaster />);
+    show({ title: "Completed", action: { label: "Undo", altText: "Undo", onClick } });
+    await user.keyboard("[F8]");
+    await user.tab();
+    await user.tab();
+    expect(undo()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps focus in the notifications when the focused action goes away", () => {
+    render(<Toaster />);
+    const id = show({
+      title: "Completed",
+      action: { label: "Undo", altText: "Undo", onClick: () => {} },
+      duration: Infinity,
+    });
+    undo().focus();
+    act(() => toast.update(id, { title: "Reopened", action: undefined }));
+    expect(within(region()).queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(region().contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("dismissing", () => {
+  it("closes on its Dismiss button", async () => {
+    const user = userEvent.setup();
+    render(<Toaster />);
+    show({ title: "Saved", duration: Infinity });
+    await user.click(within(region()).getByRole("button", { name: "Dismiss" }));
+    expect(items()).toHaveLength(0);
+  });
+
+  it("closes on Escape when it has focus, or focus is on its action", async () => {
+    const user = userEvent.setup();
+    render(<Toaster />);
+    show({ title: "Saved", duration: Infinity });
+    items()[0].focus();
+    await user.keyboard("{Escape}");
+    expect(items()).toHaveLength(0);
+    show({
+      title: "Completed",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo it", onClick() {} },
+    });
+    within(region()).getByRole("button", { name: "Undo" }).focus();
+    await user.keyboard("{Escape}");
+    expect(items()).toHaveLength(0);
+  });
+
+  it("stays on an Escape pressed elsewhere on the page, which goes on to do its own job", async () => {
+    const user = userEvent.setup();
+    const onPageEscape = vi.fn((e: KeyboardEvent) => e.defaultPrevented);
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Toaster />
+      </>,
+    );
+    window.addEventListener("keydown", onPageEscape);
+    try {
+      const closed = vi.fn();
+      show({ title: "Older", duration: Infinity });
+      show({ title: "Completed", duration: Infinity, onClose: closed });
+      screen.getByRole("button", { name: "Elsewhere" }).focus();
+      await user.keyboard("{Escape}");
+      await user.keyboard("{Escape}");
+      expect(items()).toHaveLength(2);
+      expect(closed).not.toHaveBeenCalled();
+      // The key reached the page, not handled by the toasts.
+      expect(onPageEscape).toHaveBeenCalledTimes(2);
+      expect(onPageEscape.mock.results.map((r) => r.value)).toEqual([false, false]);
+      // Nor does it leave one closing later: its Dismiss still works, once.
+      await user.click(within(items()[1]).getByRole("button", { name: "Dismiss" }));
+      expect(items()).toHaveLength(1);
+      expect(closed).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", onPageEscape);
+    }
+  });
+});
+
+it(`shows at most ${MAX_TOASTS}, the newest last`, () => {
+  render(<Toaster />);
+  const first = show({ title: "First", duration: Infinity });
+  show({ title: "Second", duration: Infinity });
+  show({ title: "Third", duration: Infinity });
+  show({ title: "Fourth", duration: Infinity });
+  expect(items().map((li) => li.textContent)).toEqual([
+    expect.stringContaining("Second"),
+    expect.stringContaining("Third"),
+    expect.stringContaining("Fourth"),
+  ]);
+  // The one let go is gone for its caller too.
+  act(() => toast.update(first, { title: "First again" }));
+  expect(within(region()).queryByText("First again")).toBeNull();
+});
+
+it("announces a toast, and again when its words change", async () => {
+  render(<Toaster />);
+  const id = show({ title: "Completed “Pay rent”", duration: Infinity });
+  expect(
+    await screen.findByText(/Completed “Pay rent”/, { selector: "[role=status] *, [role=status]" }),
+  ).toBeInTheDocument();
+  act(() => toast.update(id, { title: "Reopened “Pay rent”" }));
+  expect(
+    await screen.findByText(/Reopened “Pay rent”/, { selector: "[role=status] *, [role=status]" }),
+  ).toBeInTheDocument();
+});
+
+describe("the countdown", () => {
+  it("drains a bar over the given time, hidden from assistive technology", () => {
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(10_000);
+      render(<Toaster />);
+      const id = show({ title: "Completed", duration: Infinity });
+      expect(animate).not.toHaveBeenCalled();
+      act(() => toast.update(id, { countdown: 6_000 }));
+      expect(animate).toHaveBeenCalledTimes(1);
+      const [keyframes, options] = animate.mock.calls[0] as unknown as [
+        Keyframe[],
+        KeyframeAnimationOptions,
+      ];
+      expect(keyframes.at(-1)).toEqual({ transform: "scaleX(0)" });
+      expect(options).toMatchObject({ duration: 6_000, fill: "forwards" });
+      const bar = animate.mock.contexts[0] as unknown as HTMLElement;
+      expect(bar.closest('[aria-hidden="true"]')).not.toBeNull();
+      // Scaled by its transform alone: a scale-x utility sets the separate
+      // scale property, which multiplies with it (scale-x-0 hid the bar).
+      expect(bar.className).not.toMatch(/(^|\s)scale-/);
+      expect(bar.style.transform).toBe("scaleX(1)");
+      // An update that changes no words leaves the running bar alone.
+      act(() => toast.update(id, { duration: 60_000 }));
+      expect(animate).toHaveBeenCalledTimes(1);
+      // New words are a new toast to Radix, whose bar goes on from what is left.
+      vi.setSystemTime(12_000);
+      act(() => toast.update(id, { description: "Pay rent" }));
+      expect(animate).toHaveBeenCalledTimes(2);
+      const [again, againOptions] = animate.mock.calls[1] as unknown as [
+        Keyframe[],
+        KeyframeAnimationOptions,
+      ];
+      expect(again[0]).toEqual({ transform: `scaleX(${4_000 / 6_000})` });
+      expect(againOptions).toMatchObject({ duration: 4_000 });
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
+
+  it("steps down once a second, rather than sliding, for a reader who asks for less motion", () => {
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    const real = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) =>
+      query.includes("prefers-reduced-motion")
+        ? ({ ...real(query), matches: true, media: query } as MediaQueryList)
+        : real(query),
+    );
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      render(<Toaster />);
+      show({ title: "Completed", duration: Infinity, countdown: 6_000 });
+      expect(animate).toHaveBeenCalledTimes(1);
+      const [, options] = animate.mock.calls[0] as unknown as [
+        Keyframe[],
+        KeyframeAnimationOptions,
+      ];
+      // Still a countdown the reader can see, in six jumps, none of them a slide.
+      expect(options).toMatchObject({ duration: 6_000, easing: "steps(6, end)" });
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
+
+  it("stops while the notifications are paused, as a still bar at what is left, and goes on from there", () => {
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(10_000);
+      render(<Toaster />);
+      show({ title: "Completed", duration: Infinity, countdown: 6_000 });
+      expect(animate).toHaveBeenCalledTimes(1);
+      const first = animate.mock.results[0].value as { cancel: ReturnType<typeof vi.fn> };
+      const bar = animate.mock.contexts[0] as unknown as HTMLElement;
+
+      vi.setSystemTime(12_000);
+      fireEvent.pointerEnter(viewport());
+      expect(first.cancel).toHaveBeenCalled();
+      const still = /^scaleX\(([\d.]+)\)$/.exec(bar.style.transform);
+      expect(Number(still?.[1])).toBeCloseTo(4_000 / 6_000, 5);
+      vi.setSystemTime(40_000);
+      fireEvent.pointerLeave(viewport());
+      expect(animate).toHaveBeenCalledTimes(2);
+      const [again, options] = animate.mock.calls[1] as unknown as [
+        Keyframe[],
+        KeyframeAnimationOptions,
+      ];
+      expect(again[0]).toEqual({ transform: `scaleX(${4_000 / 6_000})` });
+      expect(options).toMatchObject({ duration: 4_000 });
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
+});
+
+describe("pausing (WCAG 2.2.1)", () => {
+  it("pauses while the pointer is over the notifications, and goes on when it leaves", () => {
+    const heard = vi.fn();
+    const stop = subscribeToPause(heard);
+    render(<Toaster />);
+    show({ title: "Completed", duration: Infinity });
+    expect(toastsPaused()).toBe(false);
+    fireEvent.pointerEnter(viewport());
+    expect(toastsPaused()).toBe(true);
+    fireEvent.pointerLeave(viewport());
+    expect(toastsPaused()).toBe(false);
+    expect(heard.mock.calls).toEqual([[true], [false]]);
+    stop();
+  });
+
+  it("pauses while focus is in the notifications, F8 included, and goes on once it has left them", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Toaster />
+      </>,
+    );
+    show({
+      title: "Completed",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo", onClick: () => {} },
+    });
+    await user.keyboard("[F8]");
+    expect(toastsPaused()).toBe(true);
+    // Moving within them is still in them.
+    within(region()).getByRole("button", { name: "Undo" }).focus();
+    expect(toastsPaused()).toBe(true);
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    expect(toastsPaused()).toBe(false);
+  });
+
+  it("stays paused while either the pointer or focus is still there", () => {
+    render(<Toaster />);
+    show({
+      title: "Completed",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo", onClick: () => {} },
+    });
+    fireEvent.pointerEnter(viewport());
+    within(region()).getByRole("button", { name: "Undo" }).focus();
+    fireEvent.pointerLeave(viewport());
+    expect(toastsPaused()).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    expect(toastsPaused()).toBe(false);
+  });
+
+  it("forgets a hover once no toast is left, so a new toast's time runs", () => {
+    render(<Toaster />);
+    const id = show({ title: "Completed", duration: Infinity });
+    fireEvent.pointerEnter(viewport());
+    act(() => toast.dismiss(id));
+    expect(toastsPaused()).toBe(false);
+  });
+
+  it("goes on when the Toaster goes, so nothing waits on a pause no one can end", () => {
+    const { unmount } = render(<Toaster />);
+    show({ title: "Completed", duration: Infinity });
+    fireEvent.pointerEnter(viewport());
+    expect(toastsPaused()).toBe(true);
+    unmount();
+    expect(toastsPaused()).toBe(false);
+  });
+});
+
+describe("onClose", () => {
+  it("tells the caller once when its toast goes: dismissed by the person, by its time, or by the caller", async () => {
+    vi.useFakeTimers();
+    render(<Toaster />);
+    const byPerson = vi.fn();
+    show({ title: "One", duration: Infinity, onClose: byPerson });
+    const byTime = vi.fn();
+    show({ title: "Two", duration: 3_000, onClose: byTime });
+    const byCaller = vi.fn();
+    const id = show({ title: "Three", duration: Infinity, onClose: byCaller });
+
+    act(() => toast.update(id, { title: "Three again" }));
+    expect(byCaller).not.toHaveBeenCalled();
+
+    fireEvent.click(within(region()).getAllByRole("button", { name: "Dismiss" })[0]);
+    expect(byPerson).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(byTime).toHaveBeenCalledTimes(1);
+    act(() => toast.dismiss(id));
+    act(() => toast.dismiss(id));
+    expect(byCaller).toHaveBeenCalledTimes(1);
+    expect(byPerson).toHaveBeenCalledTimes(1);
+  });
+
+  it(`tells the oldest when it is let go for a newer one, the ${MAX_TOASTS + 1}th`, () => {
+    const oldest = vi.fn();
+    show({ title: "First", duration: Infinity, onClose: oldest });
+    show({ title: "Second", duration: Infinity });
+    show({ title: "Third", duration: Infinity });
+    expect(oldest).not.toHaveBeenCalled();
+    show({ title: "Fourth", duration: Infinity });
+    expect(oldest).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells every one when the toasts are forgotten", () => {
+    const a = vi.fn();
+    const b = vi.fn();
+    show({ title: "First", onClose: a });
+    show({ title: "Second", onClose: b });
+    resetToasts();
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("gives a phone 44 px targets", () => {
+  render(<Toaster />);
+  show({ title: "Completed", action: { label: "Undo", altText: "Undo", onClick: () => {} } });
+  expect(within(region()).getByRole("button", { name: "Undo" })).toHaveClass(
+    "max-md:min-h-11",
+    "max-md:min-w-11",
+  );
+  expect(within(region()).getByRole("button", { name: "Dismiss" })).toHaveClass("max-md:size-11");
+});
+
+it("is the same toast through useToast", () => {
+  const { result } = renderHook(() => useToast());
+  expect(result.current).toBe(toast);
+});
+
+it.each(["light", "dark"] as const)(
+  "has no violations axe can find, with an action and a description (%s)",
+  async (theme) => {
+    document.documentElement.setAttribute("data-theme", theme);
+    render(<Toaster />);
+    show({
+      title: "Couldn't undo",
+      description: "This task was edited after it was completed",
+      action: { label: "Open", altText: "Open the task", onClick: () => {} },
+      countdown: 6_000,
+    });
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(results.violations).toEqual([]);
+  },
+);
+
+it("shows a long title in at most three lines, and the whole of it to assistive technology", async () => {
+  render(<Toaster />);
+  const long = `Completed “${"A very long title ".repeat(30).trim()}”`;
+  show({ title: long, duration: Infinity });
+  const title = within(region()).getByText(long);
+  expect(title).toHaveClass("line-clamp-3");
+  // Clamped by style alone: the text is whole, and announced whole.
+  expect(title.textContent).toBe(long);
+  expect(
+    await screen.findByText(long, { selector: "[role=status] *, [role=status]", exact: false }),
+  ).toBeInTheDocument();
+});

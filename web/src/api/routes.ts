@@ -1,0 +1,176 @@
+import { send } from "@/api/client";
+import type {
+  Comment,
+  FilterValidation,
+  Home,
+  Label,
+  MoveResult,
+  Project,
+  Task,
+  TaskCreate,
+  TaskEvent,
+  TaskListParams,
+  TaskPatch,
+  User,
+  UserPatch,
+} from "@/api/types.gen";
+
+const v1 = "/api/v1";
+
+/**
+ * An id as one path segment. One that would make no segment at all ("",
+ * "." or "..") is refused unsent, as the CLI's refSegment does: the URL
+ * would name another route once its dot segments were resolved.
+ */
+function id(s: string): string {
+  if (s === "" || s === "." || s === "..") {
+    throw new Error("client: a request's id is not an id");
+  }
+  return encodeURIComponent(s);
+}
+
+/** A task list's parameters as a query: each only when it is set. */
+export function listQuery(p: Partial<TaskListParams>): Record<string, string | number> {
+  const q: Record<string, string | number> = {};
+  if (p.limit) q.limit = p.limit;
+  if (p.offset) q.offset = p.offset;
+  if (p.sort) q.sort = p.sort;
+  if (p.order) q.order = p.order;
+  // An empty where or q is left out, as the CLI leaves out an empty where.
+  if (p.where) q.where = p.where;
+  if (p.filter_id) q.filter_id = p.filter_id;
+  if (p.project_id) q.project_id = p.project_id;
+  if (p.q) q.q = p.q;
+  return q;
+}
+
+/**
+ * The body of a complete or skip of t: the occurrence it acts on, the
+ * task's stored due date (not the date shown, which a bumped task moves),
+ * so that a second attempt is refused by the server's occurrence guard and
+ * cannot act twice. An undated one-off names none.
+ */
+function occurrence(t: Task): { occurrence_date?: string } {
+  return t.due_date ? { occurrence_date: t.due_date } : {};
+}
+
+/**
+ * One function per route the app uses, typed with the generated types.
+ * Each is async, so that a refusal before sending is a rejection too.
+ */
+export const api = {
+  me: async (signal?: AbortSignal) =>
+    send<User>({ method: "GET", path: `${v1}/me`, kind: "read", signal }),
+  updateMe: async (patch: UserPatch) =>
+    send<User>({ method: "PATCH", path: `${v1}/me`, body: patch, kind: "repeatable" }),
+  logout: async () =>
+    send<void>({ method: "POST", path: `${v1}/logout`, kind: "once", empty: true }),
+  /**
+   * The home screen's sections (web design 5). The web app's own route, not
+   * the public API: outside /api/v1, unstable, and called by nothing else.
+   */
+  home: async (signal?: AbortSignal) =>
+    send<Home>({ method: "GET", path: "/api/internal/home", kind: "read", signal }),
+  projects: async (signal?: AbortSignal) =>
+    send<Project[]>({
+      method: "GET",
+      path: `${v1}/projects`,
+      query: { limit: 1000 },
+      kind: "read",
+      signal,
+    }),
+  labels: async (projectId: string, signal?: AbortSignal) =>
+    send<Label[]>({
+      method: "GET",
+      path: `${v1}/projects/${id(projectId)}/labels`,
+      query: { limit: 1000 },
+      kind: "read",
+      signal,
+    }),
+  task: async (taskId: string, signal?: AbortSignal) =>
+    send<Task>({ method: "GET", path: `${v1}/tasks/${id(taskId)}`, kind: "read", signal }),
+  listTasks: async (p: Partial<TaskListParams>, signal?: AbortSignal) =>
+    send<Task[]>({ method: "GET", path: `${v1}/tasks`, query: listQuery(p), kind: "read", signal }),
+  createTask: async (body: TaskCreate) =>
+    send<Task>({ method: "POST", path: `${v1}/tasks`, body, kind: "once" }),
+  updateTask: async (taskId: string, patch: TaskPatch) =>
+    send<Task>({
+      method: "PATCH",
+      path: `${v1}/tasks/${id(taskId)}`,
+      body: patch,
+      kind: "repeatable",
+    }),
+  deleteTask: async (taskId: string) =>
+    send<void>({
+      method: "DELETE",
+      path: `${v1}/tasks/${id(taskId)}`,
+      kind: "once",
+      empty: true,
+    }),
+  // Complete and skip name the occurrence they act on, so they are
+  // repeatable; an undated one-off names none, and its completion is sent
+  // once, as the CLI sends it. Use history.ts's actOnOccurrence, which adds
+  // the CLI's check after a retry.
+  completeTask: async (t: Task) =>
+    send<Task>({
+      method: "POST",
+      path: `${v1}/tasks/${id(t.id)}/complete`,
+      body: occurrence(t),
+      kind: t.due_date ? "repeatable" : "once",
+      guarded: Boolean(t.due_date),
+    }),
+  skipTask: async (t: Task) =>
+    send<Task>({
+      method: "POST",
+      path: `${v1}/tasks/${id(t.id)}/skip`,
+      body: occurrence(t),
+      kind: t.due_date ? "repeatable" : "once",
+      guarded: Boolean(t.due_date),
+    }),
+  reopenTask: async (taskId: string) =>
+    send<Task>({ method: "POST", path: `${v1}/tasks/${id(taskId)}/reopen`, kind: "once" }),
+  moveTask: async (taskId: string, projectId: string) =>
+    send<MoveResult>({
+      method: "POST",
+      path: `${v1}/tasks/${id(taskId)}/move`,
+      body: { project_id: projectId },
+      kind: "once",
+    }),
+  setLabels: async (taskId: string, labelIds: string[]) =>
+    send<Task>({
+      method: "PUT",
+      path: `${v1}/tasks/${id(taskId)}/labels`,
+      body: { label_ids: labelIds },
+      kind: "repeatable",
+    }),
+  events: async (taskId: string, limit: number, signal?: AbortSignal) =>
+    send<TaskEvent[]>({
+      method: "GET",
+      path: `${v1}/tasks/${id(taskId)}/events`,
+      query: { limit },
+      kind: "read",
+      signal,
+    }),
+  comments: async (taskId: string, signal?: AbortSignal) =>
+    send<Comment[]>({
+      method: "GET",
+      path: `${v1}/tasks/${id(taskId)}/comments`,
+      query: { limit: 1000 },
+      kind: "read",
+      signal,
+    }),
+  addComment: async (taskId: string, body: string) =>
+    send<Comment>({
+      method: "POST",
+      path: `${v1}/tasks/${id(taskId)}/comments`,
+      body: { body },
+      kind: "once",
+    }),
+  validateFilter: async (where: string) =>
+    send<FilterValidation>({
+      method: "POST",
+      path: `${v1}/filters/validate`,
+      body: { where },
+      kind: "repeatable",
+    }),
+};

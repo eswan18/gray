@@ -1,0 +1,277 @@
+import * as RadixToast from "@radix-ui/react-toast";
+import { X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+
+import { cn } from "@/ui/cn";
+import {
+  DEFAULT_DURATION_MS,
+  setToastsPaused,
+  subscribeToToasts,
+  toast,
+  useToasts,
+  type ShownToast,
+} from "@/ui/toast-store";
+
+/**
+ * The toasts of ui/toast-store.ts, on Radix Toast: a region labelled
+ * "Notifications (F8)" that F8 reaches, each toast announced to a screen
+ * reader when it shows (and again when its words change) without taking
+ * focus. Mounted once, in the shell. Toasts are `inverse` with `on-inverse`
+ * text (never `warn`, which fails contrast there: the plan's tokens);
+ * bottom left on desktop, above the phone's add button on a phone.
+ *
+ * While the pointer is over the toasts or focus is in them, the
+ * notifications are paused (toast-store.ts): a countdown stops, and so
+ * does an undo window that follows it (WCAG 2.2.1). Radix pauses its own
+ * durations then too.
+ */
+export function Toaster() {
+  const toasts = useToasts();
+  const viewport = useRef<HTMLOListElement>(null);
+  // When a change takes away the element that had focus (Undo, once
+  // pressed, gives way to "Reopened"), focus stays in the notifications,
+  // as Radix keeps it when a focused toast closes, rather than falling to
+  // the page's start. Noted at the change, before React removes anything.
+  const hadFocus = useRef(false);
+  useEffect(
+    () =>
+      subscribeToToasts(() => {
+        if (viewport.current?.contains(document.activeElement)) hadFocus.current = true;
+      }),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!hadFocus.current) return;
+    hadFocus.current = false;
+    const v = viewport.current;
+    if (v && !v.contains(document.activeElement)) v.focus();
+  }, [toasts]);
+  const forgetHover = usePause(viewport);
+  // No toast is left to be over: a pointer still resting where one was
+  // must not hold the next toast's window.
+  const none = toasts.length === 0;
+  useEffect(() => {
+    if (none) forgetHover();
+  }, [none, forgetHover]);
+
+  return (
+    <RadixToast.Provider duration={DEFAULT_DURATION_MS} swipeDirection="right">
+      {toasts.map((t) => (
+        // A new key when the words change, so Radix announces them again.
+        <ToastItem key={`${t.id}:${t.version}`} toast={t} />
+      ))}
+      <RadixToast.Viewport
+        ref={viewport}
+        className={cn(
+          "fixed bottom-6 left-6 z-50 m-0 flex w-[360px] list-none flex-col gap-2 p-0",
+          "max-md:inset-x-4 max-md:bottom-[calc(96px+env(safe-area-inset-bottom))] max-md:w-auto",
+        )}
+      />
+    </RadixToast.Provider>
+  );
+}
+
+/**
+ * Pauses the notifications while the pointer is over the list of toasts
+ * or focus is in it, and lets them go on when both have left; returns what
+ * forgets the pointer. They go on when the Toaster goes, so that nothing
+ * waits on a pause no one can end.
+ */
+function usePause(viewport: RefObject<HTMLOListElement | null>): () => void {
+  const state = useRef({ hovered: false, focused: false });
+  const forget = useRef(() => {});
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const s = state.current;
+    const update = () => setToastsPaused(s.hovered || s.focused);
+    const enter = () => {
+      s.hovered = true;
+      update();
+    };
+    const leave = () => {
+      s.hovered = false;
+      update();
+    };
+    const focusIn = () => {
+      s.focused = true;
+      update();
+    };
+    const focusOut = (e: FocusEvent) => {
+      if (e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+      s.focused = false;
+      update();
+    };
+    forget.current = leave;
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("pointerleave", leave);
+    el.addEventListener("focusin", focusIn);
+    el.addEventListener("focusout", focusOut);
+    return () => {
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("focusin", focusIn);
+      el.removeEventListener("focusout", focusOut);
+      forget.current = () => {};
+      s.hovered = false;
+      s.focused = false;
+      setToastsPaused(false);
+    };
+  }, [viewport]);
+  return useCallback(() => forget.current(), []);
+}
+
+// Controls on `inverse` take an `on-inverse` focus ring: the page's focus
+// colour is `inverse` itself.
+const onInverseFocus = "focus-visible:outline-2 focus-visible:outline-on-inverse";
+
+/** The notifications region, as Radix labels it: inside it, a toast's own keys. */
+const NOTIFICATIONS = "[role='region'][aria-label^='Notifications']";
+
+function ToastItem({ toast: t }: { toast: ShownToast }) {
+  const action = t.action;
+  // Radix makes each toast a dismissable layer, and the newest closes on
+  // any Escape, wherever focus is, leaving the key unhandled so that the
+  // page acts on it too: x then Escape (to clear the selection, or close
+  // the panel) would throw away the Undo just offered. An Escape from
+  // outside the notifications is the page's: noted here, before Radix asks
+  // to close, and that request is ignored. Its default is not prevented,
+  // so the page's own Escape still runs. Inside the notifications (focus
+  // on a toast, its Undo or Dismiss), Escape closes the toast, as Radix
+  // does.
+  const pageEscape = useRef(false);
+  return (
+    <RadixToast.Root
+      type={t.polite ? "background" : "foreground"}
+      duration={t.duration ?? DEFAULT_DURATION_MS}
+      // Shown for as long as the store holds it: the store decides.
+      open
+      onEscapeKeyDown={(event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        pageEscape.current = target?.closest(NOTIFICATIONS) == null;
+      }}
+      onOpenChange={(open) => {
+        if (open) return;
+        if (pageEscape.current) {
+          pageEscape.current = false;
+          return;
+        }
+        toast.dismiss(t.id);
+      }}
+      className={cn(
+        "relative flex items-start gap-3 overflow-hidden rounded-lg bg-inverse py-3 pr-2 pl-4 text-on-inverse",
+        "shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
+        "data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[swipe=cancel]:translate-x-0",
+        "data-[swipe=end]:translate-x-[var(--radix-toast-swipe-end-x)]",
+      )}
+    >
+      <div className="min-w-0 flex-1 py-0.5">
+        {/* At most three lines, by style alone: the text, and so what a
+            screen reader is told, is whole. */}
+        <RadixToast.Title className="line-clamp-3 font-medium [overflow-wrap:anywhere]">
+          {t.title}
+        </RadixToast.Title>
+        {t.description ? (
+          <RadixToast.Description className="mt-0.5 text-meta [overflow-wrap:anywhere]">
+            {t.description}
+          </RadixToast.Description>
+        ) : null}
+      </div>
+      {action ? (
+        <RadixToast.Action
+          altText={action.altText}
+          onClick={(event) => {
+            // Radix closes a toast when its action is pressed; this one
+            // stays for its caller to update or dismiss.
+            event.preventDefault();
+            action.onClick();
+          }}
+          className={cn(
+            "shrink-0 rounded-md px-2 py-0.5 font-medium underline underline-offset-2",
+            "max-md:min-h-11 max-md:min-w-11",
+            onInverseFocus,
+          )}
+        >
+          {action.label}
+        </RadixToast.Action>
+      ) : null}
+      <RadixToast.Close
+        aria-label="Dismiss"
+        className={cn(
+          "inline-flex size-7 shrink-0 items-center justify-center rounded-md max-md:size-11",
+          onInverseFocus,
+        )}
+      >
+        <X aria-hidden="true" size={16} />
+      </RadixToast.Close>
+      {t.countdown ? (
+        <Countdown endsAt={t.countdownEndsAt} left={t.countdownLeft} total={t.countdown} />
+      ) : null}
+    </RadixToast.Root>
+  );
+}
+
+function reducedMotion(): boolean {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A bar along the toast's foot that drains until endsAt: decoration,
+ * hidden from assistive technology. While paused (endsAt undefined) it
+ * stands still at what is left. For a reader who asks for less motion it
+ * steps down once a second instead of sliding, so the time left still
+ * shows.
+ */
+function Countdown({
+  endsAt,
+  left,
+  total,
+}: {
+  endsAt: number | undefined;
+  left: number | undefined;
+  total: number;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const scale = (ms: number) =>
+      `scaleX(${total > 0 ? Math.min(Math.max(ms, 0), total) / total : 0})`;
+    if (endsAt === undefined) {
+      el.style.transform = scale(left ?? 0);
+      return;
+    }
+    const remaining = Math.max(0, Math.min(endsAt - Date.now(), total));
+    // Where the bar stands without the animation: a browser without it
+    // shows what was left when the toast was drawn.
+    el.style.transform = scale(remaining);
+    if (typeof el.animate !== "function") return;
+    const animation = el.animate([{ transform: scale(remaining) }, { transform: "scaleX(0)" }], {
+      duration: remaining,
+      easing: reducedMotion()
+        ? `steps(${Math.max(1, Math.ceil(remaining / 1_000))}, end)`
+        : "linear",
+      fill: "forwards",
+    });
+    return () => animation.cancel();
+  }, [endsAt, left, total]);
+  // Inside the toast's padding, on a faint track: at the very edge, the
+  // bar ran into a light page and read as a chipped corner.
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute inset-x-4 bottom-1.5 h-0.5 overflow-hidden rounded-full bg-on-inverse/25"
+    >
+      <div
+        ref={bar}
+        // Scaled by its transform alone: Tailwind's scale-x utilities set the
+        // separate scale property, which would multiply with it.
+        className="h-full origin-left rounded-full bg-on-inverse"
+      />
+    </div>
+  );
+}

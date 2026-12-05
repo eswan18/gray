@@ -1,0 +1,75 @@
+import { useState } from "react";
+
+import type { Task } from "@/api/types.gen";
+import { ChoiceSelect } from "@/features/task/fields/choice-select";
+import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
+import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
+import { cn } from "@/ui/cn";
+
+const NAMES = ["priority"] as const;
+
+/** The server's priorities: 4 is the default, shown as none. */
+const PRIORITIES = [
+  { value: 4, label: "None" },
+  { value: 1, label: "P1" },
+  { value: 2, label: "P2" },
+  { value: 3, label: "P3" },
+] as const;
+
+/** A priority as the row and its select write it. */
+function priorityText(priority: number): string {
+  return PRIORITIES.find((p) => p.value === priority)?.label ?? `P${priority}`;
+}
+
+/**
+ * The Priority row: its value, as every field's, a button named
+ * "Priority: <value>, change" (FieldRow), which opens a native select
+ * labelled by the row, with focus in it (ChoiceSelect). A choice by the
+ * pointer, or from the open list, sends { priority } and closes it; the
+ * arrows on the closed select only move it, and Enter, or leaving it,
+ * sends what it shows; Escape closes it unchanged.
+ */
+export function PriorityField({
+  task,
+  layout,
+  save,
+}: {
+  task: Task;
+  layout: FieldLayout;
+  save: SaveTask;
+}) {
+  const [editing, setEditing] = useState(false);
+  const { error, send } = useFieldSave(save, NAMES);
+  return (
+    <FieldRow
+      label="Priority"
+      layout={layout}
+      value={priorityText(task.priority)}
+      onEdit={() => setEditing(true)}
+      editing={editing}
+      onCancel={() => setEditing(false)}
+      error={error}
+    >
+      {(ids) => (
+        <ChoiceSelect
+          labelledBy={ids.labelId}
+          describedBy={ids.errorId}
+          invalid={ids.errorId !== undefined}
+          value={String(task.priority)}
+          onCommit={(chosen) => {
+            const priority = Number(chosen);
+            setEditing(false);
+            if (priority !== task.priority) send({ priority });
+          }}
+          className={cn(controlClass, "py-0.5", layout === "phone" && "min-h-11")}
+        >
+          {PRIORITIES.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </ChoiceSelect>
+      )}
+    </FieldRow>
+  );
+}
