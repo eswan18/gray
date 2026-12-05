@@ -113,13 +113,22 @@ hostnames the owner chose.
 - One multi-stage `Dockerfile` at the repository root *(my call)*.
   - **Build stage:** a Debian-based Go image pinned by digest; `CGO_ENABLED=1`;
     `go build` of `api/cmd/gray-server` with `-trimpath` and the commit SHA
-    stamped in.
+    stamped in. Before the source arrives, a layer of its own compiles
+    every package outside the module the server links (the roots
+    `api/cmd/gray-server/deps.txt` names, generated from `go list` and
+    held to it by a test), so that the registry cache keeps the
+    dependencies' compiled code, the parser's C above all, and a commit
+    compiles only the module's packages. That layer dates its build cache
+    in the future, so that the server's build, days later, does not copy
+    each entry it reads into its own layer to mark it used; the server's
+    build deletes the cache once linked.
   - **Runtime stage:** a minimal Debian-based image with glibc and CA
     certificates and no shell or package manager, pinned by digest. User id
     1001, non-root, set with `USER 1001` in the image itself (bifrost's
     preview migrate container gets no security context of its own). It
     contains `/app/gray-server` only (and `/app/web` once the web app
-    exists).
+    exists), each copied `--link`, so that the web app's layer is cached
+    apart from the binary, which every commit changes.
 - Whether the runtime image's C library honours the parser's stack setting
   is proven where it matters: the CI smoke test (section 13) starts the
   built image, whose start-up check fails if it does not.
@@ -371,6 +380,13 @@ done.
 - **`cloudbuild.yaml`:** build the image with a registry layer cache and
   push it tagged with the short commit SHA. **`cloudbuild-preview.yaml`:**
   the same, tagged `preview-<sha>`, reading the cache but not writing it.
+  Both run on Cloud Build's default machine (e2-standard-2: 2 vCPUs), on
+  the `gcr.io/cloud-builders/docker` digest its workers already hold, so
+  the step starts without a pull. The cache is written `mode=max`, every
+  stage's layers, since the workers start empty; a build fetches only the
+  layers it unpacks, and most of a warm build's time is unpacking the Go
+  image under the dependencies' layer, which every build needs to link
+  its commit's binary.
 - **Pulumi (infra repository):** a `gray-build` trigger on pushes to `main`;
   `gray` added to the preview-trigger list; the Cloudflare DNS token secret
   (a token with Zone:Read and DNS:Edit on the zone) and certificate solver
