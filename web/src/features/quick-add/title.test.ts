@@ -5,8 +5,24 @@ import {
   titleLength,
   titleProblem,
   TOO_LONG,
+  WHITE_SPACE,
   WITH_NUL,
 } from "@/features/quick-add/title";
+
+describe("WHITE_SPACE", () => {
+  it("is Unicode's White_Space, Go's unicode.IsSpace: 25 code points, NEL in, the byte order mark and the zero-width space out", () => {
+    expect(WHITE_SPACE.size).toBe(25);
+    expect(WHITE_SPACE.has(0x85)).toBe(true);
+    expect(WHITE_SPACE.has(0xfeff)).toBe(false);
+    expect(WHITE_SPACE.has(0x200b)).toBe(false);
+    expect(WHITE_SPACE.has(0x180e)).toBe(false);
+    for (const cp of WHITE_SPACE) {
+      const ws = String.fromCodePoint(cp);
+      expect(normalizeTitle(`${ws}x${ws}y${ws}`), cp.toString(16)).toBe(`x${ws}y`);
+      expect(collapseWhiteSpace(`x${ws}${ws}y`), cp.toString(16)).toBe("x y");
+    }
+  });
+});
 
 describe("normalizeTitle", () => {
   it("trims the white space Go's strings.TrimSpace trims, as the server does", () => {

@@ -161,13 +161,13 @@ function isWeekday(s: string): s is Weekday {
 }
 
 /** A date's parts, from a string as the CLI's wire.ParseDate reads it. */
-type CivilDate = { year: number; month: number; day: number };
+export type CivilDate = { year: number; month: number; day: number };
 
 /**
  * date's year, month and day, or null when it is not a real calendar day
  * written YYYY-MM-DD with a year from 0001 to 9999 (wire.ParseDate).
  */
-function parseDate(date: string): CivilDate | null {
+export function parseDate(date: string): CivilDate | null {
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)) return null;
   const year = Number(date.slice(0, 4));
   const month = Number(date.slice(5, 7));
@@ -184,7 +184,7 @@ function mustParseDate(date: string): CivilDate {
 }
 
 /** d as "YYYY-MM-DD": wire.Date's String. */
-function formatDate(d: CivilDate): DateString {
+export function writeDate(d: CivilDate): DateString {
   const pad = (n: number, width: number) => String(n).padStart(width, "0");
   return `${pad(d.year, 4)}-${pad(d.month, 2)}-${pad(d.day, 2)}`;
 }
@@ -195,7 +195,7 @@ function isLeap(year: number): boolean {
 }
 
 /** The days in month (1 to 12) of year. */
-function daysIn(year: number, month: number): number {
+export function daysIn(year: number, month: number): number {
   if (month === 2) return isLeap(year) ? 29 : 28;
   return [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
 }
@@ -206,7 +206,7 @@ function daysIn(year: number, month: number): number {
  * divided by 86,400. No Date is used, whose Date.UTC reads a year below 100
  * as one in the 1900s.
  */
-function dayNumber(d: CivilDate): number {
+export function dayNumber(d: CivilDate): number {
   const y = d.month <= 2 ? d.year - 1 : d.year;
   const era = Math.floor(y / 400);
   const yearOfEra = y - era * 400;
@@ -218,7 +218,7 @@ function dayNumber(d: CivilDate): number {
 }
 
 /** The date of day number n, as dayNumber counts (civil_from_days). */
-function dateOf(n: number): CivilDate {
+export function dateOf(n: number): CivilDate {
   const z = n + 719468;
   const era = Math.floor(z / 146097);
   const dayOfEra = z - era * 146097;
@@ -295,7 +295,7 @@ function longerThan(s: string, max: number): boolean {
 }
 
 /** s, 1 to max ASCII digits, as a number; null otherwise. The CLI's digits. */
-function digits(s: string, max: number): number | null {
+export function digits(s: string, max: number): number | null {
   if (s === "" || s.length > max) return null;
   let n = 0;
   for (let i = 0; i < s.length; i++) {
@@ -567,7 +567,7 @@ export function readyOn(due: DateString, days: number): DateString | null {
   const n = dayNumber(mustParseDate(due)) - days;
   if (n < dayNumber(mustParseDate(FIRST_DATE))) return null;
   const d = dateOf(n);
-  return d.year > 9999 ? null : formatDate(d);
+  return d.year > 9999 ? null : writeDate(d);
 }
 
 /**
