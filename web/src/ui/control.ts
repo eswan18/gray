@@ -5,8 +5,7 @@ import { cn } from "@/ui/cn";
  * editor's input or select, a dialog's select, the search's field. Its
  * border is the control token, 3:1 on every background; it keeps the
  * global focus ring (index.css), as a field drawn bare inside a frame does
- * not (field-frame.ts). A select keeps the browser's own arrow, which a
- * border and a background turn into the same plain chevron everywhere.
+ * not (field-frame.ts). A select adds selectArrow, below.
  */
 export const control = cn(
   "rounded-md border border-control bg-raised px-2.5 text-fg placeholder:text-muted",
