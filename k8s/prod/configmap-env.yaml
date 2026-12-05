@@ -18,6 +18,11 @@ data:
   # registered with identity for production.
   IDP_AUDIENCE: "https://app.graytasks.com"
   API_RESOURCE_URL: "https://app.graytasks.com/api"
+  # The MCP server's resource, registered with identity for this
+  # environment: APP_BASE_URL followed by /mcp, the audience of the tokens
+  # /mcp accepts. A preview inherits staging's, which is not its own
+  # origin, so a preview serves no MCP.
+  MCP_RESOURCE_URL: "https://app.graytasks.com/mcp"
   # The id of the production command-line client ("Gray CLI"), a public
   # client: GET /api/v1/config gives it to anyone. Not secret.
   CLI_CLIENT_ID: "8nf_2IOLjYIU_PlOTeZpJQdwgrFXV8KgdpINBJOACIc="

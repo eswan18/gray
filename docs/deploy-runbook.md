@@ -780,10 +780,12 @@ promoted.
    - `APP_BASE_URL` is required: without it a preview's sign-in redirects
      to staging. `IDP_BASE_URL` and `IDP_PUBLIC_URL` are optional: unless
      identity is in the same preview they resolve to staging's own values.
-   - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `CLI_CLIENT_ID`,
-     `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or `DATABASE_URL_FILE`.
-     Each of the first six inherits staging's value from
-     `k8s/staging/configmap-env.yaml`, and `DATABASE_URL_FILE` beside the
+   - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`,
+     `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or
+     `DATABASE_URL_FILE`. Each of the first seven inherits staging's value
+     from `k8s/staging/configmap-env.yaml` (a preview's inherited
+     `MCP_RESOURCE_URL` names staging, not the preview, so a preview serves
+     no MCP, as intended), and `DATABASE_URL_FILE` beside the
      `DATABASE_URL` bifrost gives the migrate initContainer would make
      `migrate` refuse to run.
    - No `required:`, `baseDir` or `stagingDir`: the fleet's `base` and
@@ -926,6 +928,149 @@ gray` takes it to production, check what no automated test can:
 
 The web design (`docs/superpowers/specs/2026-12-03-web-design.md`) also
 lists what needs a real phone to verify; none of it blocks the release.
+
+## MCP: register, connect, check
+
+The MCP server (`/mcp`; README's "The MCP server" and the MCP design,
+`docs/superpowers/specs/2026-12-05-mcp-server-design.md`) is served only
+where `MCP_RESOURCE_URL` is `APP_BASE_URL` followed by `/mcp`, which both
+ConfigMaps set. Its tokens are for that resource alone, which identity
+issues only once it is registered: until then an assistant cannot sign
+in, and nothing else changes. Register first, then deploy.
+
+### Register the two resources, in both identity databases
+
+Unlike section 5's resources and clients, register these in **production's
+and staging's** identity databases alike. A resource carries no generated
+secret, so the two registrations are identical, and staging's survives
+the next refresh of staging identity from production because production
+has it too; no reset of staging's branch is needed.
+
+```sh
+cd <identity-checkout> && git switch main && git pull && make build
+for env in prod staging; do
+  ./identity-cli --env "$env" resource create --uri https://app.graytasks.com/mcp \
+    --name "Gray Tasks (assistants)" \
+    --scope "gray:read=Read your tasks, projects, labels and saved filters" \
+    --scope "gray:write=Create, change and delete your tasks, projects, labels and saved filters" \
+    --dynamic-clients
+  ./identity-cli --env "$env" resource create --uri https://staging.graytasks.com/mcp \
+    --name "Gray Tasks (assistants, staging)" \
+    --scope "gray:read=Read your tasks, projects, labels and saved filters" \
+    --scope "gray:write=Create, change and delete your tasks, projects, labels and saved filters" \
+    --dynamic-clients
+done
+```
+
+`--dynamic-clients` lets a client identified by its metadata document, as
+claude.ai and Claude Code are (identity admits those whose `client_id`
+host is on its `CIMD_ALLOWED_HOSTS`), ask for the resource; no client is
+registered. The consent screen names the client's host, the resource's
+name and host, and each scope's text.
+
+**Success:** `./identity-cli --env prod resource list` and `./identity-cli
+--env staging resource list` each show both `/mcp` resources, with their
+two scopes.
+
+### Deploy, and check the endpoint
+
+Merging the pull request that set `MCP_RESOURCE_URL` deploys staging; `bif
+promote gray` deploys production, as for any change. Then, on each:
+
+```sh
+kubectl -n gray-<env> logs deploy/gray | grep 'api: serving MCP'    # resource=https://<host>/mcp
+curl -sS https://app.graytasks.com/.well-known/oauth-protected-resource/mcp
+#   {"resource":"https://app.graytasks.com/mcp","authorization_servers":["https://identity.ethanswan.com"],...}
+curl -sS -o /dev/null -D - -X POST -H 'Content-Type: application/json' -d '{}' https://app.graytasks.com/mcp \
+  | grep -i -e '^HTTP' -e '^www-authenticate'
+#   HTTP/2 401 and Bearer resource_metadata="https://app.graytasks.com/.well-known/oauth-protected-resource/mcp", scope="gray:read gray:write"
+```
+
+(Staging the same, from the tailnet, with its host.) A log line `api: MCP
+is off; /mcp answers 503` says why it is not served: the variable is
+missing, or not on `APP_BASE_URL`'s origin.
+
+**Cloudflare.** Production is behind Cloudflare, and Claude's servers call
+from `160.79.104.0/21`. If connecting claude.ai fails with a 403 that
+carries no `X-Request-Id` header (so not Gray's), a WAF or bot rule is
+blocking them: `graytasks.com` → **Security → WAF → Custom rules → Create
+rule**, name `Gray MCP`, expression `(http.request.uri.path eq "/mcp") or
+(http.request.uri.path eq "/.well-known/oauth-protected-resource/mcp")`,
+action **Skip** the rules that blocked it, and deploy. The sign-in rate
+limit (section 10) covers `/oauth/*` only and does not touch these.
+
+### Staging, with Claude Code on the tailnet
+
+Staging and staging identity are on the tailnet, so claude.ai cannot
+reach them; Claude Code on a tailnet machine can:
+
+```sh
+claude mcp add --transport http gray-staging https://staging.graytasks.com/mcp
+```
+
+then `/mcp` in a Claude Code session, choose `gray-staging`, sign in at
+staging identity and allow. Then ask it to run every tool once, in this
+order, so that each has something to act on, and read each result:
+
+1. `get_overview`, `list_projects`, `list_filters`.
+2. `create_project` "MCP check"; `create_label` "probe" in it;
+   `list_labels` of it.
+3. `add_task` "Check the MCP server" in "MCP check", due today, label
+   "probe"; `list_tasks` with `project` "MCP check"; `get_task` of its ref.
+4. `update_task` (priority 1); `add_comment`; `set_task_labels` to `[]`
+   and back to `["probe"]`.
+5. `complete_task` with today as `occurrence_date`, then `reopen_task`.
+6. `add_task` "Repeat check", due today, `rrule` `FREQ=DAILY`;
+   `skip_task` with today as `occurrence_date`.
+7. `move_task` "Check the MCP server" to the personal project (it says
+   the label came off).
+8. `save_filter` "MCP check" with `where` `priority = 1`; `list_tasks`
+   with `filter` "MCP check"; `update_filter` its `where` to `priority <=
+   2`; `rename_label` "probe" to "probed"; `rename_project` "MCP check" to
+   "MCP checked".
+9. `delete_filter`, `delete_label`, `delete_task` (both tasks, by their
+   ids from `get_task`), `delete_project`. Claude Code asks before each
+   of these four, and before nothing else.
+
+**Success:** every tool answered, the writes show in staging's web app,
+and the four deletes asked first.
+
+### Production, with claude.ai on a computer and a phone
+
+claude.ai → **Settings → Connectors → Add custom connector**, URL
+`https://app.graytasks.com/mcp`, **Connect**, sign in at identity and
+allow. Ask "what's on my plate today?" (`get_overview`), then a change
+and a read-back, on a computer; then the same in the phone app, which
+uses the connectors added on claude.ai. Claude Code, on any machine:
+
+```sh
+claude mcp add --transport http gray https://app.graytasks.com/mcp
+```
+
+**The idle check.** Leave the assistant idle after its last call and
+watch the Neon project's compute: it suspends about five minutes later.
+Listing tools touches no database, so a client that only lists them
+keeps nothing awake; if the compute stays active, `kubectl -n gray-prod
+logs deploy/gray | grep 'mcp: tool call'` shows whether something is
+calling tools.
+
+### Revoking, and turning it off
+
+- **One assistant:** identity's connected apps page
+  (`https://identity.ethanswan.com/oauth/connected-apps`) → disconnect.
+  Gray checks tokens itself and never asks identity about one, so the
+  assistant's access ends when its access token expires, within the hour.
+- **One person:** remove them from `ALLOWED_USER_IDS`; refused at their
+  next request, as everywhere.
+- **New sign-ins:** `./identity-cli --env <env> resource update
+  https://app.graytasks.com/mcp --dynamic-clients=false` (in both
+  databases) stops identity issuing new tokens for it; issued ones work
+  until they expire.
+- **The endpoint:** remove `MCP_RESOURCE_URL` from
+  `k8s/<env>/configmap-env.yaml` and deploy (`TestEnvironmentConfig`
+  expects it, so change `section8` in
+  `api/internal/deploytest/config_test.go` with it): `/mcp` then answers
+  503 and its metadata 404.
 
 ## Rolling back
 

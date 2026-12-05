@@ -1,7 +1,7 @@
 # Gray Tasks: MCP Server — Design
 
 **Date:** 2026-12-05
-**Status:** designed, not built. The plan is
+**Status:** built, by the plan
 `docs/superpowers/plans/2026-12-05-mcp-server.md`. The owner's decisions
 are in section 2, those on the design's own questions included (items 8
 to 11); calls marked *(my call)* were made while writing and were not
@@ -146,7 +146,8 @@ POST /mcp
   │ httpx.LimitBody (1 MiB), SecurityHeaders, Recover, RequestID, Logging   (as every route)
   │ router: POST only; GET, DELETE and the rest are 405 with Allow: POST
   │ httpx.NoStore, httpx.Deadline(10 s)
-  │ httpx.CrossSite: Content-Type application/json
+  │ httpx.JSONOnly: Content-Type application/json (CrossSite's content-type half; its origin
+  │   half would refuse a client's first, unauthenticated request instead of challenging it)
   │ mcp origin rule: an Origin header, if present, is one well-formed http(s) origin   (6.6)
   │ auth.MCPGate: configured? bearer token for MCP_RESOURCE_URL? allowlist? a gray scope?   (no database)
   │ body read into memory (httpx.BodyBuffer, keyed by the token's sub, 2 s)
@@ -182,7 +183,9 @@ is the HTTP chain's: the lookup first, bounded by its own turns
 | `doc.go` | The package comment: the request's path, and that nothing here logs or returns a token |
 | `handler.go` | `Handler`: the origin rule, batch refusal, the `Mcp-Name` scope challenge, the SDK's handler (`Stateless`, `JSONResponse`, `MaxRequestBodyBytes` = `httpx.MaxBodyBytes`, an errors-only logger), a server built per request for its caller |
 | `server.go` | The server: name `gray`, version the build's, `instructions` (7.1), tools capability with no `listChanged`, `SetCacheable` private with a TTL of 0, the `subscriptions/listen` refusal |
-| `tools.go` | The tool table: name, title, description, input and output types, annotations, scope, handler |
+| `tools.go` | The tool table, `define` (a tool's input and output types, annotations, scope and body) and the wrapper every tool runs in (`begin`); `get_overview` |
+| `tools_read.go`, `tools_tasks.go`, `tools_things.go`, `tools_delete.go` | The other tools: the reads, the task writes, the writes of projects, labels and saved filters, and the deletes |
+| `log.go` | The one line a tool call logs, and the SDK's errors-only logger |
 | `describe.go` | The descriptions, as constants: what a model reads |
 | `inputs.go` | Argument decoding: dates, times and ids parsed with `wire`'s parsers, each failure a tool error naming the member |
 | `results.go` | The output types (7.3) and the text block |
@@ -201,8 +204,9 @@ claims (sub, scopes, client id) and the Gray user lookup, and the limiter.
 `api` wires it: `POST /mcp` and `GET /.well-known/oauth-protected-resource/mcp`
 are entries of the route table, so the route-table tests, the body cap,
 the security headers, `no-store`, the request id and the request log apply
-as they do to every route. `cmd/gray-server` is unchanged but for its
-dependency list.
+as they do to every route. `cmd/gray-server` changes only its dependency
+list and the build name it passes (`api.BuildVersion`), which
+`initialize` reports.
 
 The import table in `api/CLAUDE.md` gains one row and one entry:
 
@@ -452,8 +456,10 @@ type: create, update, and delete", [connector review][claude-review]).
 
 Every tool also has `openWorldHint: false` (its world is the person's
 Gray data) and a `title`. `destructiveHint` and `idempotentHint` mean
-something only when `readOnlyHint` is false, and the read tools leave
-them out.
+something only when `readOnlyHint` is false; the read tools leave
+`destructiveHint` out and carry `idempotentHint: true`, since the SDK
+writes `idempotentHint` on every tool, and repeating a read has no
+further effect.
 
 **How the annotations were decided.** The specification defines them as
 hints: `readOnlyHint` "the tool does not modify its environment";
@@ -886,8 +892,10 @@ text is `ops`' message, never Postgres's, then each field's messages as
 | `TIMEOUT`, `DATABASE_ERROR`, `UNKNOWN_ERROR` | A read: "Gray could not answer just now; try again in a moment". A write: "Gray could not confirm the change: it may or may not have been made. Read it back (get_task, list_tasks) before trying again" |
 
 A refusal before any tool runs (the gate, the origin rule, a batch, the
-request slot's `BUSY`) is an HTTP status with Gray's envelope, which a
-client reports as a failed call; nothing ran. A protocol mistake (an
+step-up challenge) is an HTTP status with Gray's envelope, which a client
+reports as a failed call; nothing ran. A refusal inside a tool call before
+its operations run, the scope, the write budget, a user lookup or a
+request slot found `BUSY`, is a tool error that says nothing was done. A protocol mistake (an
 unknown tool, a malformed request) is the SDK's JSON-RPC error.
 
 ## 12. Logging, and what reaches the model
@@ -954,7 +962,12 @@ no change to the web app or the CLI's behaviour, and no new secret.
   scopes kept on the verified claims. `idptest` mints MCP tokens and
   configures `MCPResourceURL`.
 - **`httpx`:** `RequestLimiter.Acquire(ctx, key)`, the slot `Limit` takes,
-  exported so that `mcp` takes it per tool call.
+  exported so that `mcp` takes it per tool call; `JSONOnly`, the
+  content-type half of `CrossSite`, which `/mcp` stands behind; and
+  `IsOrigin`, for the Origin rule.
+- **`db`:** `Pool.Transactions`, how many transactions the pool has
+  begun, which the tests read to show that nothing but a tool call opens
+  one (section 13).
 - **`api`:** the two routes, a new `Access`, `MCP` (the chain of 5.1), the
   metadata route as `Public`; `/mcp` and `/.well-known` as server paths;
   the delete handlers ignore the new results; route-table tests.
@@ -971,7 +984,9 @@ no change to the web app or the CLI's behaviour, and no new secret.
   `TestEveryStatementReadsOnlyTheCallersRows` holds them.
 - **Tests elsewhere:** `internal/clitest`'s `notCalled` lists the two
   routes ("the MCP server's, not the CLI's"); `internal/cli` gains the
-  name-matching agreement test; `deploytest`'s table and checks.
+  name-matching agreement test, in `resolve_server_test.go`, built with
+  cgo, since `ops` reaches the Postgres parser and the CLI's own checks
+  run without cgo; `deploytest`'s table and checks.
 - **Manifests and documents:** section 15.
 
 ## 15. Configuration and deployment
@@ -1053,6 +1068,9 @@ and the deploy design's section 8 table.
   description, schema and annotation, equals `testdata/tools.golden.json`;
   `-update` rewrites it, and the diff is reviewed like code. What a model
   sees changes only deliberately.
+- `TestDescriptionsAreTheDesigns`: every tool's description and title is
+  7.4's, word for word, read from this document, and every tool 7.4
+  describes exists.
 - `TestAnnotations`: each tool's annotations equal section 7.2's table,
   written out again in the test, so the golden file cannot drift them
   unnoticed; every write tool has `destructiveHint` set explicitly.
@@ -1106,9 +1124,11 @@ and the SDK's own client over HTTP with a bearer header, once speaking
 - A refused filter's error is the server's fixed text and position; a
   cast of a description to `numeric` reports the fixed message, never
   the description.
-- Limits: a held filter turn makes `list_tasks` a busy tool error; five
-  concurrent tool calls of one user make the fifth wait and then `BUSY`;
-  `tools/list` takes no slot.
+- Limits: five concurrent requests of one user, tool calls and a CLI
+  request held on a locked row, make a fifth tool call wait and then
+  `BUSY`; `tools/list` takes no slot. A filter turn's `BUSY` is `ops`'
+  (its own tests hold the turn through a test hook no other package
+  has); the unit tests hold the tool error it becomes.
 - `/mcp` and `/.well-known/…` never fall through to the web app.
 - The deadline reaches `ops`: a tool call whose request context ends
   stops its statement.
