@@ -116,8 +116,9 @@ type Input struct {
 	// gives, is not known (design 6).
 	Today wire.Date
 	// Now is the minutes past midnight in the account's zone, 0 to 1440,
-	// where 1440 is a day that has passed whole (design 6). Outside that,
-	// it is held to it.
+	// where 1440 is a day that has passed whole (design 6). Below 0 it acts
+	// as 0 and above 1440 as 1440, since no time is earlier than 0 and every
+	// time is earlier than 1440.
 	Now int
 	// Default is the default project, the personal one.
 	Default uuid.UUID
@@ -236,7 +237,7 @@ func Parse(text string, kept []string, in Input, labelsOf func(uuid.UUID) []Name
 	s := Scan(text, kept)
 	in.Labels = nil
 	if labelsOf != nil {
-		in.Labels = labelsOf(s.projectInEffect(in.Projects, in.Given, in.Default))
+		in.Labels = labelsOf(s.ProjectInEffect(in.Projects, in.Given, in.Default))
 	}
 	return s.Resolve(in)
 }

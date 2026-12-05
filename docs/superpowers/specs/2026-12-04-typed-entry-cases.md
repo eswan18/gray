@@ -277,3 +277,7 @@ lists why.
 | 11.11 | Gym every mon,Mon,MON,monday,Monday,MONDAY,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon,mon | | Gym | weekly on Mon; due 2026-12-07 (a weekday list of any length; 5.6) |
 | 11.12 | Party due feb 30 | kept: due feb 30 | same | nothing; note: "feb 30" is not a date; unused kept: due feb 30 (only a marker that would be taken is put back; 5.14) |
 | 11.13 | Standup due 9am | today 2200-12-31 | Standup | 2201-01-01 09:00 (an implied date is not held to the range; the server refuses it; 5.11) |
+| 11.14 | Fix sink /Home +plumbing | the projects not looked up | same | nothing; notes: "/Home" not looked up (projects); "+plumbing" not looked up (labels), since its project is not known yet (5.8) |
+| 11.15 | Standup every day due 9am | due date none (`--due none`) | — | refused: the title says due 9am ("due 9am"), --due says none (the time alone's text, before the repeat's; 5.12) |
+| 11.16 | Fix /Work p1 p1 | | — | refused: two priorities; the project in effect is still Work (5.8, 5.15) |
+| 11.17 | Fix sink +plumbing /Home | kept: /Home | same | nothing; note: Personal has no label "plumbing" (a project put back leaves the default in effect; 5.8, 5.14) |

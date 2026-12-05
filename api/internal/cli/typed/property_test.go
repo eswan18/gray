@@ -174,6 +174,5 @@ func TestProperties(t *testing.T) {
 			read++
 		}
 	}
-	minRead := map[int]int{1: 150, 2: 450, 3: 900}[builtThrough]
-	require.Greater(t, read, minRead, "the random lines read markers often enough to test them")
+	require.Greater(t, read, 700, "the random lines read markers often enough to test them")
 }

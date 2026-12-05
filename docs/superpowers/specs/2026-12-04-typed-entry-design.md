@@ -567,7 +567,9 @@ project (4.1, 4.2, 4.7); none leaves the word as text with a note (4.5,
 **The project in effect** is the project the task will be in: the typed
 project, if one was taken; else the one the caller gives (the CLI's
 `--project`, quick add's "Project" under "More"); else the default (the
-personal project, `defaultProjectId(me)` on the web).
+personal project, `defaultProjectId(me)` on the web). When two project
+words name projects, which refuses the line (4.9), the first is the project
+in effect, as a refused line still reports it (11.16).
 
 **Labels** are looked up among the labels of the project in effect, by the
 same comparison: one match is that label (4.3, 4.4, 4.8); none leaves the
@@ -583,7 +585,14 @@ project; `+plumbing /Home Fix sink` gives the same task).
 A name word left as text (unknown, ambiguous, or not looked up) is not a
 marker: it does not count as a second project (8.33), and a label word
 cannot be found in a project named by a project word that was not found
-(8.26).
+(8.26). Nor in one named by a project word put back (5.14): its words are
+text, so the default is in effect (11.17).
+
+While the projects are not looked up and a project word was taken, the
+project in effect is not known, since the word may name it: every label
+word is then not looked up too, whatever labels the caller gives (11.14),
+so that no label is noted as missing from a project it was never looked up
+in.
 
 ### 5.9 The title
 
@@ -691,7 +700,10 @@ same field, and the two differ, the line is refused (9.1, 9.4, 9.7, 9.8).
 Equal values are one value (9.2, 9.9). A CLI flag's `none` (`--due none`,
 `--at none`, `--every none`) is a value that differs from any typed one
 (9.10); and since an implied date (5.11) is the text's too, a typed time
-alone, or a typed repeat with no date, conflicts with `--due none`.
+alone, or a typed repeat with no date, conflicts with `--due none`. The
+marker such a conflict names is the time alone's, when there is one, else
+the repeat's (11.15); a due date or time conflict names the due phrase or
+relative date that set it.
 
 **Needs a date.** An implied date is needed (5.11) and the repeat in
 effect is a caller's rule with no landing days gray can work out.
@@ -827,8 +839,9 @@ means every time today has passed.
   is a caller's mistake the server never makes; the parser then takes
   today as not known: a date relative to it is a `not-a-date` note whose
   why is `no-today`, and an implied date cannot be worked out, which
-  refuses `needs-date`. A now outside 0 to 1440 is held to it. The fixture
-  has neither (Go: `TestTodayNotKnown`, `TestNowIsHeld`).
+  refuses `needs-date`. A now below 0 acts as 0 and one above 1440 as
+  1440, since no time is earlier than 0 and every time is earlier than
+  1440. The fixture has neither (Go: `TestTodayNotKnown`, `TestNowIsHeld`).
 - The web parses again each minute while `uses_now` is true, so the chips
   show the date that will be sent.
 
@@ -857,6 +870,13 @@ The parse is split so that `gray add` asks only for what the line needs:
    in effect.
 4. `GET /projects/{id}/labels` of the project in effect if there is a
    label word or a `--label`.
+
+What the split says may be more than the line turns out to need (a phrase
+whose words name nothing still asks for today, and kept texts are not
+read), never less (Go: `TestNeedsAreEnough`). When a project word names no
+project, the default is in effect after all, though the split did not ask
+for it: the Go's `ProjectInEffect`, given no default yet, says so by
+returning the zero id, and `gray add` then reads `GET /me` for it.
 5. Finish the parse. Refuse, as a usage error, any refusal. Check the
    title. One `POST /tasks`, never sent twice (as now).
 
@@ -1282,7 +1302,7 @@ added are the cases' section 11.
   otherwise be read by the grammar and refused by `Every`.
 - **Kept texts and words that name nothing** (5.14, 11.12).
 - **An implied date is not held to the range** (5.11, 11.13).
-- **Today not known; now held** (6): Go only, for totality.
+- **Today not known; now outside 0 to 1440** (6): Go only, for totality.
 - **Notes' text and span** (5.13): the design named what each note holds,
   not which words; and the Go's notes carry the CLI's reason in words
   (`Note.Reason`, Go only), defined once (`typed.ReasonOutOfRange`,
@@ -1293,6 +1313,13 @@ added are the cases' section 11.
   message; `FuzzParse`'s bound on a message's length is now worked out from
   how a message is built, since 40 escaped code points of input with the
   longer list of forms passed 400 bytes.
+- **Projects not looked up** (5.8, 11.14): the design did not say where a
+  label is looked up while the project in effect is not yet known.
+- **The marker a due date conflict names** (5.12, 11.15), and **the
+  project in effect of a line with two projects** (5.8, 11.16).
+- **What the split needs** (7.2): `Needs` may ask for more than the line
+  needs, never less; the default can turn out to be needed after the
+  projects are read.
 - **Keeping every part** (10): keeping every part's text can read a label
   that was not read before: `/Home +errand` reads `/Home` and notes
   `+errand`, which Home lacks; with `/Home` put back, the project in effect

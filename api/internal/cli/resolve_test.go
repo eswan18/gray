@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/render"
+	"github.com/eswan18/gray/api/internal/cli/typed"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -299,4 +301,27 @@ func TestShellWord(t *testing.T) {
 	} {
 		assert.Equal(t, want, shellWord(in), in)
 	}
+}
+
+// TestTypedKeyIsFoldKey: a name typed in a line (/Home, +errand) compares
+// as --project and --label compare it, foldKey, for every name without
+// the control, bidirectional or invisible characters termtext.Clean
+// changes (typed entry design Q13): the names of these tests, each in
+// other cases and spacings, and every member of every case-folding orbit.
+func TestTypedKeyIsFoldKey(t *testing.T) {
+	names := []string{"errand", "Errand", "ERRAND", "  errand", "Home", "home", "hOmE", "HOME", "  Home",
+		"  WORK ", "work", "Home Office", "Home  Office", "Home\U000000A0Office", "Home\U00003000Office",
+		"Caf\U000000E9", "Cafe\U00000301", "CAFE\U00000301", "Caf\U000000E9 Work", "Cafe\U00000301 work",
+		"r\U000000E9sum\U000000E9", "re\U00000301sume\U00000301", "Inbox", "shop", "Shop", "it's", "two words",
+		"x", "-", "urgent", "Urgent", "to read", "Side project", "\U0000017Fun", "\U0000212Aelvin",
+		"\U00002126", "\U000003C3\U000003C2", "stra\U000000DFe", "\U00001E9E", "\U00000130", "\U00000131"}
+	for r := rune(0x80); r <= unicode.MaxRune; r++ {
+		if unicode.SimpleFold(r) != r {
+			names = append(names, "x"+string(r), string(r)+" y")
+		}
+	}
+	for _, name := range names {
+		require.Equal(t, foldKey(name), typed.Key(name), "%q", name)
+	}
+	require.Greater(t, len(names), 2800)
 }
