@@ -239,7 +239,24 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		r = h.Run("label", "add", "errand")
 		assert.Equal(t, cli.ExitFailure, r.Code)
-		assert.Equal(t, "error: Invalid request\n  NAME: already in use\n", r.Stderr, "the server's message")
+		assert.Equal(t, "error: Invalid request\n  NAME: a label named \"errand\" already exists in this project\n", r.Stderr,
+			"the server's message")
+		// A project's label names are unique ignoring case (migration 0014),
+		// and the server names the label that has the name, as it is spelled.
+		r = h.Run("label", "add", "ERRAND")
+		assert.Equal(t, cli.ExitFailure, r.Code)
+		assert.Equal(t, "error: Invalid request\n  NAME: a label named \"errand\" already exists in this project\n", r.Stderr,
+			"the server's message")
+		r = h.Run("label", "rename", "urgent", "Errand", "-P", "Work")
+		assert.Equal(t, cli.ExitFailure, r.Code)
+		assert.Equal(t, "error: Invalid request\n  NAME: a label named \"errand\" already exists in this project\n", r.Stderr,
+			"the server's message")
+		// A label may take its own name in another case.
+		r = h.Run("label", "rename", "urgent", "Urgent", "-P", "Work")
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		assert.Equal(t, "  ✎ Label urgent → Urgent   in Work\n", r.Stdout)
+		r = h.Run("label", "rename", "URGENT", "urgent", "-P", "Work")
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		assert.Equal(t, []string{"errand", "errand", "urgent"}, live(ownRows(t, h, sub, "gray.labels")))
 
 		task := addJSON(t, h, "Buy milk", "-l", "errand")
