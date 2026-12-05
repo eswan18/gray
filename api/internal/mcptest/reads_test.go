@@ -91,7 +91,9 @@ func seed(t *testing.T, h *Harness, scope string) *seeded {
 	me, err := h.Ops.Me(ctx, s.user)
 	require.NoError(t, err)
 	s.today = me.Today
-	s.work, err = h.Ops.CreateProject(ctx, s.user, wire.ProjectCreate{Name: "Work " + p.Sub[:8]})
+	// The person's whole identity subject in the name, so that the name
+	// can occur nowhere but in their own data.
+	s.work, err = h.Ops.CreateProject(ctx, s.user, wire.ProjectCreate{Name: "Work " + p.Sub})
 	require.NoError(t, err)
 	s.label, err = h.Ops.CreateLabel(ctx, s.user, s.work.ID, wire.LabelCreate{Name: "errand"})
 	require.NoError(t, err)
@@ -227,11 +229,15 @@ func TestARefusedClauseIsTheServersMessage(t *testing.T) {
 	text := Fails(t, Call(t, session, "list_tasks", map[string]any{"where": strings.Repeat("x", 2001)}))
 	assert.Contains(t, text, "where")
 
-	// A cast that fails on a row: the fixed message, never the value read.
-	text = Fails(t, Call(t, session, "list_tasks", map[string]any{"where": "description::numeric > 0"}))
-	assert.True(t, strings.HasPrefix(text, "Invalid filter\nwhere: "), text)
+	// A cast the parser accepts and that fails on a row, on the task whose
+	// description is the sentinel: Postgres's own message would quote the
+	// value it read, and the tool error is the server's fixed message,
+	// with no position, since the parser found nothing wrong.
+	text = Fails(t, Call(t, session, "list_tasks", map[string]any{"where": "description::int > 0"}))
+	assert.Equal(t, "Invalid filter\nwhere: "+castFails, text)
 	assert.NotContains(t, text, descriptionSentinel)
 	assert.NotContains(t, text, "invalid input syntax")
+	assert.NotContains(t, text, "(at position", "it reached the database: the parser refused nothing")
 }
 
 // Another person's task, project, label and saved filter are not found to
@@ -271,3 +277,7 @@ func TestAnotherPersonsThingsAreNotFoundToTheReadTools(t *testing.T) {
 		me.user).Scan(&mine))
 	assert.Len(t, list.Tasks, mine-1, "every task of mine but the expired one, and none of the other's")
 }
+
+// castFails is the server's fixed message for SQLSTATE 22P02, a value that
+// cannot be cast (internal/store's filterErrorMessages).
+const castFails = "a value could not be converted to the type it is cast or compared to"

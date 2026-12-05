@@ -221,7 +221,9 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 	for _, opt := range opts {
 		opt(s)
 	}
-	s.mcpHandler = s.newMCP(cfg)
+	if s.mcpHandler == nil { // a test may have put its own in its place
+		s.mcpHandler = s.newMCP(cfg)
+	}
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
 	buffer, limit := s.bodies.Buffer(callerKey), s.requests.Limit(callerKey)
 	mcpBuffer := s.bodies.Buffer(mcpKey)

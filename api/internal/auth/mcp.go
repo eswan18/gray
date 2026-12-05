@@ -78,9 +78,6 @@ type MCPClaims struct {
 	username string
 }
 
-// HasScope reports whether the token grants scope.
-func (c MCPClaims) HasScope(scope string) bool { return slices.Contains(c.Scopes, scope) }
-
 type mcpClaimsKey struct{}
 
 // MCPClaimsFrom returns the claims MCPGate put on the request, and false

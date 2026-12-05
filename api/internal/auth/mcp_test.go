@@ -74,8 +74,6 @@ func TestMCPGateAcceptsAnMCPToken(t *testing.T) {
 		assert.Equal(t, uuid.MustParse(sub), res.claims.Sub)
 		assert.Equal(t, idptest.MCPClientID, res.claims.ClientID)
 		assert.Equal(t, strings.Fields(scope), res.claims.Scopes)
-		assert.Equal(t, strings.Contains(scope, "gray:read"), res.claims.HasScope(MCPScopeRead))
-		assert.Equal(t, strings.Contains(scope, "gray:write"), res.claims.HasScope(MCPScopeWrite))
 	}
 	acquired, _, _ := e.pool.Stats()
 	assert.Zero(t, acquired)

@@ -3,6 +3,7 @@ package mcptest
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,4 +84,17 @@ func TestTheStepUpChallengeEndToEnd(t *testing.T) {
 		_, made := p.UserID()
 		assert.False(t, made, "nothing ran")
 	}
+}
+
+// A body over the 1 MiB cap every route has is refused, 413, and nothing
+// runs.
+func TestABodyOverTheCapIsRefused(t *testing.T) {
+	h := New(t)
+	p := h.NewPerson("gray:read gray:write")
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"title":"` +
+		strings.Repeat("x", 1<<20) + `"}}}`
+	res, _ := h.Post(big, "Authorization", "Bearer "+p.Token, "MCP-Protocol-Version", Legacy)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, res.StatusCode)
+	_, made := p.UserID()
+	assert.False(t, made, "nothing ran")
 }

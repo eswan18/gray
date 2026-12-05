@@ -96,3 +96,21 @@ func TestAHeaderThatDisagreesWithTheBodyRunsNothing(t *testing.T) {
 	assert.NotContains(t, w.calls(), "CreateTask")
 	assert.NotContains(t, w.calls(), "user")
 }
+
+// A scope is matched whole: a token whose scopes merely contain Gray's, or
+// are contained in them, grants nothing, and no tool runs.
+func TestScopesAreMatchedWhole(t *testing.T) {
+	w := newWorld(t)
+	for _, scopes := range []string{"gray:readx xgray:write", "gray:rea gray:writ", "gray:read:all gray:write:all",
+		"GRAY:READ GRAY:WRITE", "gray"} {
+		session := w.connect(legacy, scopes)
+		for _, d := range tools {
+			want := needsRead
+			if d.write() {
+				want = needsWrite
+			}
+			assert.Equal(t, want, toolError(t, callTool(t, session, d.name, nil)), "%s with %q", d.name, scopes)
+		}
+	}
+	assert.Empty(t, w.calls(), "no lookup, no operation")
+}

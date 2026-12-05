@@ -122,8 +122,11 @@ func TestEveryToolForAnotherPersonsThings(t *testing.T) {
 	me := seed(t, h, "gray:read gray:write")
 	session := me.Connect(Modern)
 	before := snapshot(t, h, other)
-	theirs := []string{other.task.ID.String(), other.task.ShortID, other.work.ID.String(), other.label.ID.String(),
-		other.filter.ID.String(), other.work.Name}
+	// What only the other person's data holds: full ids, and a project name
+	// that carries their identity subject. A short id is not one: four
+	// hex digits can occur in any text.
+	theirs := []string{other.task.ID.String(), other.done.ID.String(), other.work.ID.String(),
+		other.label.ID.String(), other.filter.ID.String(), other.work.Name}
 
 	tid, pid, lid, fid := other.task.ID.String(), other.work.ID.String(), other.label.ID.String(), other.filter.ID.String()
 	today := me.today.String()
