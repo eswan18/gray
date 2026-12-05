@@ -10,7 +10,12 @@ export interface WhereErrorProps {
   /** The server's 1-based position in characters (code points), or null when it gave none. */
   position: number | null;
   /** The alert's id, which the clause's field names in aria-describedby. */
-  id: string;
+  id?: string;
+  /**
+   * Whether it is an alert of its own: not when it shows inside one, as on
+   * a saved filter's screen, under the words saying the filter doesn't run.
+   */
+  alert?: boolean;
 }
 
 /**
@@ -26,10 +31,11 @@ export interface WhereErrorProps {
  * The drawn caret is hidden from assistive technology, which hears the
  * line and the character's place in words instead.
  */
-export function WhereError({ clause, message, position, id }: WhereErrorProps) {
+export function WhereError({ clause, message, position, id, alert = true }: WhereErrorProps) {
+  const role = alert ? "alert" : undefined;
   if (position === null || position < 1) {
     return (
-      <div role="alert" id={id}>
+      <div role={role} id={id}>
         <p className="text-warn">{message}</p>
       </div>
     );
@@ -42,7 +48,7 @@ export function WhereError({ clause, message, position, id }: WhereErrorProps) {
   const mono = "font-mono text-[13px] leading-[1.5] whitespace-pre-wrap break-all";
 
   return (
-    <div role="alert" id={id} className="flex flex-col gap-1.5">
+    <div role={role} id={id} className="flex flex-col gap-1.5">
       <pre className={cn(mono, "m-0 rounded-md border border-line bg-raised px-2.5 py-2 text-fg")}>
         <code className={mono}>{clause.slice(start, end)}</code>
         {"\n"}

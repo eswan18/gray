@@ -4,6 +4,7 @@ import {
   useInfiniteQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryKey,
 } from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
@@ -69,45 +70,44 @@ async function page(
  */
 export const MAX_REFETCH_PAGES = 2;
 
+/** What usePagedTasks reads a list by. */
+export type PagedTasks = {
+  /** The list's key: under keys.taskLists, so that the refetch gate holds it. */
+  queryKey: QueryKey;
+  /** One page of the list, from offset: PAGE_SIZE tasks, or fewer for the last. */
+  page(offset: number, signal: AbortSignal): Promise<Task[]>;
+  enabled: boolean;
+  /**
+   * Behind an open task: pages already here are not read again as the list
+   * mounts. No one is looking at them, and a filter would take the
+   * person's filter turn for nothing.
+   */
+  behind: boolean;
+  /** Whether the list read before, under previousKey, stays shown, marked busy, while this one is first read. */
+  keepWhile?(previousKey: QueryKey): boolean;
+};
+
 /**
- * A search's results, page by page, under keys.search: one of the task
- * lists (keys.ts), so it is refetched after every change and when the app
- * regains focus, through the refetch gate, like the home: the pages
- * loaded, up to MAX_REFETCH_PAGES. While a new search is asked for, the
- * last one's results stay shown (marked busy), so the screen does not
- * jump as the person types. Nothing is asked for while input is null.
- * project narrows it to that project (the task list's project_id), or
- * null for every project.
+ * A list of tasks read page by page (the search's results, a saved
+ * filter's tasks): one of the task lists (keys.ts), so it is refetched
+ * after every change and when the app regains focus, through the refetch
+ * gate, like the home: the pages loaded, up to MAX_REFETCH_PAGES, from the
+ * first. The next page follows the last full one.
  */
-export function useSearchResults(
-  input: SearchInput | null,
-  { behind = false, project = null }: { behind?: boolean; project?: string | null } = {},
-) {
-  const mode = input?.mode ?? "q";
-  const text = input === null ? "" : input.mode === "q" ? input.q : input.where;
+export function usePagedTasks({ queryKey, page, enabled, behind, keepWhile }: PagedTasks) {
   const qc = useQueryClient();
-  // Scoped and unscoped results are cached apart.
-  const queryKey = keys.search(mode, text, project);
   const loaded = qc.getQueryData<InfiniteData<Task[], number>>(queryKey)?.pages.length ?? 1;
   const options = infiniteQueryOptions({
     queryKey,
-    queryFn: ({ pageParam, signal }) =>
-      input === null ? Promise.resolve([]) : page(input, project, pageParam, signal),
-    enabled: input !== null,
+    queryFn: ({ pageParam, signal }) => page(pageParam, signal),
+    enabled,
     initialPageParam: 0,
     getNextPageParam: (last: Task[], _all: Task[][], lastOffset: number) =>
       last.length < PAGE_SIZE ? undefined : lastOffset + PAGE_SIZE,
-    // The last results stay while the next search of the same kind and
-    // scope is asked for; a title search's never stand in for a clause's,
-    // nor one project's for another's or for every project's.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[2] === mode && previousQuery.queryKey[4] === project
+      keepWhile && previousQuery && keepWhile(previousQuery.queryKey)
         ? keepPreviousData(previous)
         : undefined,
-    // Behind a task's sheet (search-screen.tsx's SearchBehind), results
-    // already here are not read again as it mounts: no one is looking at
-    // them, and a clause would take the person's filter turn for nothing.
-    // The search itself, shown again by Back, reads them as ever.
     ...(behind ? { refetchOnMount: false } : {}),
   });
   // How many pages a refetch reads, from the first: TanStack's infinite
@@ -118,4 +118,38 @@ export function useSearchResults(
   return useInfiniteQuery(
     Object.assign(options, { pages: Math.min(Math.max(loaded, 1), MAX_REFETCH_PAGES) }),
   );
+}
+
+/**
+ * A search's results, page by page, under keys.search (usePagedTasks).
+ * While a new search is asked for, the last one's results stay shown
+ * (marked busy), so the screen does not jump as the person types. Nothing
+ * is asked for while input is null. project narrows it to that project (the
+ * task list's project_id), or null for every project. Behind a task's
+ * sheet (search-screen.tsx's SearchBehind), results already here are not
+ * read again as it mounts; the search itself, shown again by Back, reads
+ * them as ever.
+ */
+export function useSearchResults(
+  input: SearchInput | null,
+  { behind = false, project = null }: { behind?: boolean; project?: string | null } = {},
+) {
+  const mode = input?.mode ?? "q";
+  const text = input === null ? "" : input.mode === "q" ? input.q : input.where;
+  return usePagedTasks({
+    // Scoped and unscoped results are cached apart.
+    queryKey: keys.search(mode, text, project),
+    page: (offset, signal) =>
+      input === null ? Promise.resolve([]) : page(input, project, offset, signal),
+    enabled: input !== null,
+    behind,
+    // The last results stay while the next search of the same kind and
+    // scope is asked for; a title search's never stand in for a clause's,
+    // nor one project's for another's or for every project's.
+    keepWhile: (previous) =>
+      previous[0] === keys.taskLists[0] &&
+      previous[1] === "search" &&
+      previous[2] === mode &&
+      previous[4] === project,
+  });
 }
