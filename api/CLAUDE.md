@@ -188,6 +188,22 @@ root `CLAUDE.md`, "Commands". Besides them:
 - Saved filters live in `gray.filters` and belong to one user, not to a
   project, so its policies compare `user_id` with `gray.current_user_id()`
   where the other tables test project membership.
+- A project's live labels have names unique ignoring case: the unique
+  index `labels_project_id_folded_name_live_key` (migration 0014) on
+  `(project_id, folded name) WHERE deleted_at IS NULL`, the folded name
+  being typed entry's `Key` in SQL: `normalize(name, NFC)`, each run of
+  the 25 `White_Space` characters one space and none around the name, then
+  `casefold`, which under the builtin `C.UTF-8` locale folds simply, as
+  `Key` does (never `lower()`, which is looser). `store` reads the
+  clashing label first with the same expression (`labelKeyOpen`,
+  `labelKeyClose`), so that the refusal can name it. Keep the store's text
+  the index's, character for character (`TestLabelNameIndex`), and the
+  database's notion never looser than `Key`'s
+  (`TestLabelKeyIsTypedEntrysKey`, `internal/clitest`, which also fails
+  when Go's or Postgres's Unicode version changes, so that the two are
+  compared again); change `Key`, the index and the store's expression
+  together, the index by a new migration. Project names are not unique
+  (schema design 6.6 says why).
 - A task's `ready_lead_days` lies between 0 and 3,660, its `due_date` and
   `ready_date` between 1900-01-01 and 2200-12-31, and its `completed_at` is
   no earlier than 1900-01-01 00:00 UTC (migration 0007,
@@ -956,7 +972,8 @@ change to its output, its storage or its requests as a security change.
   behaviour. Migration 0012 locks its one table, `gray.labels`, with the
   same loop, which the rule does not ask of one table, so that its `ADD
   CONSTRAINT` never queues ahead of every task read
-  (`TestLabelNameMigrationWaitsOutARequest`). A migration that only
+  (`TestLabelNameMigrationWaitsOutARequest`), and migration 0014 so too,
+  for its index (`TestLabelCaseMigrationWaitsOutARequest`). A migration that only
   replaces a view, as 0013 does, locks no table and needs no loop: it
   queues for the view under its own `SET LOCAL lock_timeout = '5s'`, with
   `SET LOCAL statement_timeout` above it so that the wait ends in 55P03,
@@ -969,8 +986,9 @@ change to its output, its storage or its requests as a security change.
   join (migration 0011, step 7). With statistics on `gray.labels`, Postgres
   reads the link's own label by its id, through `labels_pkey`. While
   `gray.labels` has never been analyzed, it reaches the label through
-  `labels_project_id_name_live_key` instead, with the membership array as
-  the index condition and the id as a filter, and so reads all of the
+  `labels_project_id_folded_name_live_key` instead (migration 0014's, led
+  by `project_id` as 0002's index it replaced was), with the membership
+  array as the index condition and the id as a filter, and so reads all of the
   caller's labels for each link: only the caller's rows, as many as the
   caller has labels, for each link it looks up. Written as a join,
   Postgres planned it, in small databases with statistics, as a merge join

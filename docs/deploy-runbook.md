@@ -1312,3 +1312,108 @@ something goes wrong": a long transaction, with 5 seconds in place of
   ```
 
   **Applied:** `13|f` and `t`.
+
+## Migration 14: label names ignore case
+
+Migration 14 (`0014_label_names_ignore_case.up.sql`) makes the names of a
+project's live labels unique ignoring case: the unique index
+`labels_project_id_folded_name_live_key` replaces
+`labels_project_id_name_live_key`, so one project can no longer hold
+`Urgent` and `urgent`, nor `Café` typed two ways (with the accent as its
+own character or as a mark), nor `a b` and `a  b` (schema design, section
+6.6). Deleted labels may keep any name. It checks every live label first,
+so if two of one project's already share a name this way, in a live
+project or a deleted one, it fails: nothing of it is applied, but version
+14 is left recorded as dirty, and until that is repaired the release
+before it serves on but its pod cannot restart. So run the pre-flight
+below on staging before merging, and on production before `bif promote
+gray`. A preview of the branch migrates a copy of staging's database, so
+it fails the same way while staging holds such labels.
+
+Otherwise it is an ordinary migration: merge, glance at staging, promote
+("An ordinary migration"). It locks `gray.labels` with migration 11's
+loop, for at most 30 seconds, so "If something goes wrong" applies to it
+as written, and before it "The version" is `13|f`. The restore point of
+"A migration that changes policies" (`before-0014-<date>`) is optional,
+since nothing of yours changes. Between the Job and the new pod's
+readiness the old release still serves, and answers a new label whose
+name is taken in another case with `DATABASE_ERROR` rather than naming
+the label, since it knows only the old index; nothing is written. The
+`owner_psql` helper is the one under "If something goes wrong".
+
+1. **Pre-flight.** List every live label whose name another live label of
+   its project has, ignoring case, set by set (`folded` is the name they
+   share):
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 <<'SQL'
+   SELECT p.name AS project, p.deleted_at IS NOT NULL AS project_deleted, l.folded, l.id, l.name
+     FROM (SELECT k.*, count(*) OVER (PARTITION BY k.project_id, k.folded) AS alike
+             FROM (SELECT id, project_id, name,
+                          casefold(btrim(regexp_replace(normalize(name, NFC),
+                            '[\t\n\v\f\r \U00000085\U000000a0\U00001680\U00002000\U00002001\U00002002\U00002003\U00002004\U00002005\U00002006\U00002007\U00002008\U00002009\U0000200a\U00002028\U00002029\U0000202f\U0000205f\U00003000]+',
+                            ' ', 'g'), ' ')) AS folded
+                     FROM gray.labels WHERE deleted_at IS NULL) k) l
+     JOIN gray.projects p ON p.id = l.project_id
+     WHERE l.alike > 1
+     ORDER BY p.name, p.id, l.folded, l.name, l.id;
+   SQL
+   ```
+
+   **Success:** `(0 rows)`. Otherwise keep one label of each set, and for
+   each other one:
+
+   - `project_deleted` `f`: rename it to a name no other label of its
+     project has in any case, or delete it, through the release that is
+     running, with either release's gray, and `GRAY_SERVER` set to
+     staging's address on staging. Name it by its id, since gray reads a
+     name in any case and would find the whole set:
+     `gray label rename <id> '<new name>'`, or `gray label rm <id>`.
+     Deleting a label takes it off its tasks; to keep them labelled, put
+     the label you keep on them first: `gray ls --where "'<name>' =
+     ANY(labels)"` lists them (the comparison there is exact), and `gray
+     edit <ref> --add-label <id of the label you keep>` labels each.
+   - `project_deleted` `t`: no request reaches a deleted project's labels,
+     so mark the label deleted, which changes nothing anyone sees, since
+     its project is gone from every view:
+
+     ```sh
+     owner_psql <env> -v ON_ERROR_STOP=1 -c "UPDATE gray.labels SET deleted_at = now() WHERE id = '<id>';"
+     ```
+
+   Then run the query again.
+2. **If it failed anyway.** The Job's log shows `sqlstate=23505
+   constraint=labels_project_id_folded_name_live_key table=labels`, and
+   every retry `Dirty database version 14`. Postgres's message, which the
+   log leaves out, says how many labels clash; the pre-flight query of
+   step 1 says which. This is the repair of "When a migration fails" in
+   `README.md`, for 14: check that nothing of 14 was applied, fix the
+   labels, record 13 again, and let the migration run again. Check:
+
+   ```sh
+   owner_psql <env> -At -c "SELECT version || '|' || dirty
+       || '|' || (to_regclass('gray.labels_project_id_folded_name_live_key') IS NOT NULL)
+       || '|' || (to_regclass('gray.labels_project_id_name_live_key') IS NOT NULL) FROM public.schema_migrations;"
+   ```
+
+   **Expected:** `14|t|false|true` (the file is one transaction). Fix the
+   labels as in step 1, then record version 13 again and sync the
+   Application again in ArgoCD:
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 -c 'UPDATE public.schema_migrations SET version = 13, dirty = false;'
+   ```
+
+   If it shows `14|t|true|false`, 14 is fully applied: record `version =
+   14` instead.
+3. **The migration's check**, on staging and then on production:
+
+   ```sh
+   owner_psql <env> -At -c "SELECT version || '|' || dirty FROM public.schema_migrations;" \
+     -c "SELECT string_agg(indexname, ', ' ORDER BY indexname) FROM pg_indexes WHERE schemaname = 'gray' AND tablename = 'labels';"
+   ```
+
+   **Success:** `14|f` and `labels_pkey,
+   labels_project_id_folded_name_live_key`; and, in a project with a label
+   `urgent`, `gray label add Urgent` answers `NAME: a label named "urgent"
+   already exists in this project`.
