@@ -1096,7 +1096,12 @@ shows its own phrase's date and time instead (a time alone as `14:00`,
 said `Due at 14:00`). A pending chip stands in its kind's place among
 the projects or the labels. Each chip but a pending one ends in a button
 ×, named `Keep “<source text>” in the title`; a label typed more than once
-is one chip, named by its first occurrence. A typed repeat whose rule
+is one chip, named by its first occurrence. A label typed `+health` or
+`#health` has the one face, the hash and `health`, read or being looked
+up; what a screen reader hears of it, the × and a note name the words as
+typed (`Keep “#health” in the title`, `Looking up “+health”`, `Personal
+has no label “plumbing”, so “#plumbing” stays in the title.`), and the ×
+of a label typed both ways keeps each occurrence as it was typed. A typed repeat whose rule
 skips months shows the panel's warning (`skipWarning`, in the web's words)
 under the chips.
 

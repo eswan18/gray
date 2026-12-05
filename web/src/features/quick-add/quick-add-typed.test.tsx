@@ -249,6 +249,21 @@ it("keeps a put-back marker put back as the line is typed on (M42)", async () =>
   expect(bodyOf(posts[0])).toEqual({ title: "Fix p2 sink", project_id: personal.id });
 });
 
+it("sends a title without an escape's backslash, # and digits as typed, and keeps the line as typed in its draft", async () => {
+  const { posts, requests } = setup();
+  typeLine("copy color \\#fff for #123 #errand");
+  await screen.findByText("Label: errand");
+  expect(readDraftEntry("quick-add").text).toBe("copy color \\#fff for #123 #errand");
+  enter();
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(bodyOf(posts[0])).toEqual({
+    title: "copy color #fff for #123",
+    project_id: personal.id,
+    label_ids: [errand.id],
+  });
+  expect(requests).toEqual([`labels:${personal.id}`]);
+});
+
 it("leaves label words in the title, with a note, when the labels cannot be loaded, and sends (M19)", async () => {
   const posts = answers("post", "/api/v1/tasks", ok(task()));
   serveWorld({ labels: "fail" });

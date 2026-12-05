@@ -7,7 +7,7 @@ import { task } from "@/test/fixtures";
 import { answers, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
-import { reversed, sentence, serveWorld, TODAY, typist } from "@/test/typed-world";
+import { personal, reversed, sentence, serveWorld, TODAY, typist } from "@/test/typed-world";
 
 /**
  * Quick add's chips (typed entry design 8.1): what the field's line was
@@ -248,6 +248,34 @@ it("shows a label being looked up as a project's is, with a label's hash", async
   expect(shown(label)).toBe("health");
   expect(markOf(label)).toBe("#");
   expect(faceOf(label)).not.toHaveClass("text-muted");
+});
+
+it("shows a label typed with # as one typed with +: one face, read or being looked up, its words as typed", async () => {
+  const { releaseLabels } = setup("desktop", { labels: "hold" });
+  typeLine("Buy milk #health +health");
+  const list = await screen.findByRole("list", { name: "Read from the title" });
+  const hash = within(list).getByText("Looking up “#health”").closest("li")!;
+  const plus = within(list).getByText("Looking up “+health”").closest("li")!;
+  expect([shown(hash), markOf(hash)]).toEqual(["health …", "#"]);
+  expect([shown(plus), markOf(plus)]).toEqual(["health …", "#"]);
+  releaseLabels();
+  const label = (await within(list).findByText("Label: health")).closest("li")!;
+  expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+  expect([shown(label), markOf(label)]).toEqual(["health", "#"]);
+  expect(within(label).getByRole("button")).toHaveAccessibleName("Keep “#health” in the title");
+});
+
+it("notes a # word that names no label in the words typed, and reads nothing of # and digits or of an escape", async () => {
+  const { requests } = setup();
+  typeLine("Fix issue #123 \\#fff \\p1 #plumbing");
+  expect(
+    await screen.findByText(
+      sentence("Your personal project has no label “plumbing”, so “#plumbing” stays in the title."),
+    ),
+  ).toBeInTheDocument();
+  expect(chipList()).toBeNull();
+  expect(screen.queryAllByText(/#123|#fff|p1/)).toEqual([]);
+  expect(requests).toEqual([`labels:${personal.id}`]);
 });
 
 it("says why words that looked like a marker stay in the title, quietly, and a refusal without interrupting", async () => {
