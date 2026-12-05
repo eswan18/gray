@@ -87,15 +87,27 @@ describe("a mouse or a pen", () => {
     expect(CLOSE_AFTER_MS).toBe(300);
   });
 
-  it("leaving while focus is in it leaves it open until focus goes too", () => {
+  it("leaving while the keyboard's focus is in it leaves it open until focus goes too", () => {
     enter();
     tick(OPEN_AFTER_MS);
-    pressFocus(screen.getByRole("link", { name: "Today" }));
+    keyboardFocus(screen.getByRole("link", { name: "Today" }));
     leave();
     tick(1_000);
     expect(isOpen()).toBe(true);
     keyboardFocus(screen.getByRole("button", { name: "Before" }));
     expect(isOpen()).toBe(false);
+  });
+
+  it("leaving after a press gave focus in it closes it all the same", () => {
+    enter();
+    tick(OPEN_AFTER_MS);
+    pressFocus(screen.getByRole("link", { name: "Today" }));
+    leave();
+    tick(CLOSE_AFTER_MS);
+    expect(isOpen()).toBe(false);
+    // The keyboard then moving focus within it opens it again.
+    keyboardFocus(screen.getByRole("link", { name: "Upcoming" }));
+    expect(isOpen()).toBe(true);
   });
 
   it("a link followed from it leaves it open while the pointer is over it", () => {

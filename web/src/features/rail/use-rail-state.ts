@@ -60,9 +60,10 @@ function focusVisible(el: Element): boolean {
  *   - keyboard focus entering it opens it at once (focus that is
  *     :focus-visible and that no press inside it just gave: a click on a
  *     link does not flash it open on the way to the next screen);
- *   - it closes CLOSE_AFTER_MS after the pointer leaves it, unless focus is
- *     in it; at once when focus leaves it and the pointer is not over it;
- *     and on close() (Escape).
+ *   - it closes CLOSE_AFTER_MS after the pointer leaves it, unless the
+ *     keyboard's focus is in it (focus a press gave holds nothing); at once
+ *     when focus leaves it and the pointer is not over it; and on close()
+ *     (Escape).
  *
  * Pinned, it shows open whatever happens here; what happens is still
  * followed, so that unpinning under the pointer leaves it open until the
@@ -133,10 +134,13 @@ export function useRailState(): RailState {
         pressed.current = false;
       },
       onFocus(e) {
-        focused.current = true;
         const byPress = pressed.current;
         pressed.current = false;
-        if (byPress || !focusVisible(e.target)) return;
+        // Only the keyboard's focus holds the rail open: a link or Keep
+        // open pressed by the pointer keeps focus, and the rail still
+        // closes as the pointer leaves.
+        focused.current = !byPress && focusVisible(e.target);
+        if (!focused.current) return;
         cancel();
         setOpen(true);
       },
