@@ -38,6 +38,13 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Quick add: field "Add a task" (desktop). On a phone, button "Add a
   task", opening dialog "Add a task", which holds its own field "Add a
   task" and a button "Add". Escape in the desktop field leaves it.
+- Quick add's "More" holds the fields "Due date", "Due time" and
+  "Project" (a native select), and the group "Labels" of checkboxes, each
+  named by its label. The select's last option is "New project…", which
+  opens the field "Name of the new project" with buttons "Cancel" and "Add
+  project" under the select; under the labels, the button "New label…"
+  opens the field "Name of the new label" with "Cancel" and "Add label"
+  (see "A new project or label").
 - Each section is a `<section>` labelled by its heading (role `region`):
   "Overdue", "Today", "Ready", "Coming up" (styled in capitals; the
   suite compares ignoring case).
@@ -87,13 +94,42 @@ the one to flick away by the "Undo" it holds.
   on a pointer choice at once, and by keyboard on Enter or on leaving the
   select; the arrows only move it.
 - Labels: the list of chips and a button "Change labels", opening a
-  popover of checkboxes, one named by each of the project's labels.
+  popover, a dialog named "Labels", of checkboxes, one named by each of
+  the project's labels, then the button "New label…" and "Done".
+- Project's select ends in the option "New project…", which puts the
+  field "Name of the new project", "Cancel" and "Add project" in the
+  select's place (see "A new project or label").
 - Dialogs: "Move to <name>?" (for a task with labels) with "Move" and
   "Cancel", and "Delete this task?" with "Delete" and "Cancel"; Cancel is
-  focused in each.
+  focused in each. A project made from the Project select goes through the
+  same "Move to <name>?".
 - Actions: "Skip this one", "Reopen" and "Delete" (desktop's footer).
 - Comments: heading "Comments", field "Add a comment", button "Add
   comment".
+
+## A new project or label
+
+The pickers' way to make one (web design 16), the same wherever it is:
+
+- "New project…" is a select's last option (quick add's Project, the
+  panel's Project), never a project: chosen, by the pointer, the open
+  list, a phone's picker or Enter, it opens the project's form; the arrows
+  pass over it, and leaving the select on it chooses nothing.
+- "New label…" is a button under a picker's labels (the popover
+  "Labels", quick add's group "Labels"); it is disabled, described by "A
+  task has at most 50 labels.", for a task with 50.
+- The form: the field "Name of the new project" or "Name of the new
+  label", then "Cancel" and "Add project" or "Add label". Focus goes into
+  the field; Enter adds; Escape cancels the form only (the popover, sheet
+  or panel stays open). A name refused, or a create Gray did not confirm,
+  is said in a `role="alert"` under the field; a label of that name the
+  project has is offered as the button `Use “<name>”`.
+- Once closed, focus goes back to "New label…", quick add's "Project"
+  select, or the panel's "Project: <name>, change"; a label made says so
+  in a `role="status"`: `Created “<name>” and put it on the task.` (the
+  panel), `Created “<name>” and chose it for this task.` (quick add).
+- Toast: `Created the project “<name>”` with "The task stays in
+  <project>." when the move to a project just made is cancelled.
 
 ## Search
 

@@ -1,13 +1,22 @@
 import { useRef, useState, type FocusEvent, type ReactNode } from "react";
 
+/**
+ * How a value was committed: "chosen" by the pointer, from the open list or
+ * by Enter; "left" when focus left the select showing it, which the arrows
+ * may have reached without the person choosing it.
+ */
+export type CommitBy = "chosen" | "left";
+
 export type ChoiceSelectProps = {
   /** The value saved now: where the select starts, and what Escape keeps. */
   value: string;
   /**
    * The person has chosen value (perhaps the one there already): called
-   * once, after which the select is done and the caller closes it.
+   * once, after which the select is done and the caller closes it or puts
+   * something in its place. by says how: an option that is an action, not
+   * a value (Project's "New project…"), acts only when chosen.
    */
-  onCommit(value: string): void;
+  onCommit(value: string, by: CommitBy): void;
   /** Focus leaving the select for next does not commit, and it stays open (a control beside it: Project's Try again). */
   staysOpenFor?(next: Element | null, select: HTMLSelectElement): boolean;
   labelledBy: string;
@@ -51,10 +60,10 @@ export function ChoiceSelect({
   const [shown, setShown] = useState(value);
   const keyed = useRef(false);
   const done = useRef(false);
-  const commit = (v: string) => {
+  const commit = (v: string, by: CommitBy) => {
     if (done.current) return;
     done.current = true;
-    onCommit(v);
+    onCommit(v, by);
   };
   return (
     <select
@@ -65,7 +74,7 @@ export function ChoiceSelect({
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          commit(shown);
+          commit(shown, "chosen");
           return;
         }
         if (e.key === "Escape") {
@@ -81,11 +90,11 @@ export function ChoiceSelect({
       onChange={(e) => {
         const next = e.target.value;
         setShown(next);
-        if (!keyed.current) commit(next);
+        if (!keyed.current) commit(next, "chosen");
       }}
       onBlur={(e: FocusEvent<HTMLSelectElement>) => {
         if (staysOpenFor?.(e.relatedTarget, e.currentTarget)) return;
-        commit(shown);
+        commit(shown, "left");
       }}
       className={className}
     >

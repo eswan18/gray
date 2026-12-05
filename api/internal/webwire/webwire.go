@@ -36,7 +36,7 @@ type HomeSection struct {
 	SQL string `json:"sql"`
 	// Count is how many tasks the section holds; Tasks are the first Limit
 	// of them, by due date (undated last), then time (untimed last), then
-	// priority, then title.
+	// priority, then creation, then id: a task list's default order.
 	Count int         `json:"count"`
 	Limit int         `json:"limit"`
 	Tasks []wire.Task `json:"tasks"`

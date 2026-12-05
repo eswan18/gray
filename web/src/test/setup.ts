@@ -59,6 +59,13 @@ beforeEach(() => claimDrafts(USER_ID));
 
 afterEach(() => {
   cleanup();
+  // The toasts are a module store (ui/toast-store.ts) that every test in a
+  // file shares: none outlives its test. Reset once the test's tree is
+  // unmounted, here rather than in a hook of its own: Vitest runs afterEach
+  // hooks in the reverse of the order they were registered, so a hook of
+  // its own registered later ran first and updated a Toaster still mounted,
+  // outside act (hundreds of act warnings in CI's log).
+  resetToasts();
   forgetDraftsOwner();
   server.resetHandlers();
   resetMedia();
@@ -70,9 +77,5 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-
-// The toasts are a module store (ui/toast-store.ts) that every test in a
-// file shares: none outlives its test.
-afterEach(() => resetToasts());
 
 afterAll(() => server.close());

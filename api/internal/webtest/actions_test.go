@@ -691,6 +691,41 @@ func (tab *Tab) WaitFocus(e El) {
 	})
 }
 
+// FocusLook says how what has the keyboard's focus shows it, once the
+// page's transitions have ended (WaitStill): "ring", an outline of its own
+// (index.css's :focus-visible, or the element's own ring); "frame", a
+// framed field's look (web/src/ui/field-frame.ts): no outline of its own,
+// and its frame, the nearest element around it with a border (every
+// element has a border style, Tailwind's preflight's, but only a frame a
+// width), bordered on every side and shadowed 1 px outside that in the
+// focus colour; or else what it shows instead.
+func (tab *Tab) FocusLook() string {
+	tab.t.Helper()
+	tab.WaitStill()
+	var look string
+	tab.Eval(`(() => {
+		const el = document.activeElement;
+		if (!el || el === document.body) return "nothing: nothing has focus";
+		const own = getComputedStyle(el);
+		if (!el.hasAttribute("data-framed-field")) return own.outlineStyle !== "none" ? "ring" : "no outline";
+		if (own.outlineStyle !== "none") return "a ring of its own, inside its frame";
+		const probe = document.createElement("i");
+		probe.style.color = "var(--gray-focus)";
+		document.body.append(probe);
+		const focus = getComputedStyle(probe).color;
+		probe.remove();
+		let frame = el.parentElement;
+		while (frame && getComputedStyle(frame).borderTopWidth === "0px") frame = frame.parentElement;
+		if (!frame) return "no frame";
+		const f = getComputedStyle(frame);
+		const sides = [f.borderTopColor, f.borderRightColor, f.borderBottomColor, f.borderLeftColor];
+		if (sides.some((c) => c !== focus)) return "a frame bordered " + sides.join(" / ") + ", not " + focus;
+		if (!f.boxShadow.includes(focus + " 0px 0px 0px 1px")) return "a frame shadowed " + f.boxShadow;
+		return "frame";
+	})()`, &look)
+	return look
+}
+
 // keyNames are the keys Press knows by name; any other string is typed
 // as it is.
 var keyNames = map[string]string{
