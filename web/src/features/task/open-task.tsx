@@ -15,6 +15,8 @@ import { isApiError, messages } from "@/api/errors";
 import { useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
+import { escapeUsed } from "@/features/task/escape";
+import { FIRST_ENTRY } from "@/features/task/task-entry";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { useShownTask } from "@/features/task/use-task-edit";
@@ -26,11 +28,8 @@ import { Button } from "@/ui/button";
 /** What the panel says, as it closes, about a task that is not there (web design 7): the app's words for a 404. */
 export const GONE_MESSAGE = NOT_FOUND_MESSAGE;
 
-/** What a task's address carries when it replaced the address the app was opened at. */
-export type FirstEntry = { firstEntry: true };
-
 /**
- * What the panel and the phone's screen show: the task as shown (with the
+ * What the panel and the phone's sheet show: the task as shown (with the
  * edits not yet answered) and the signed-in user, and how to close for a
  * task that is gone. A task answered 404 (deleted elsewhere, or a stale
  * link) closes the panel once, with the message and a refetch of the
@@ -67,8 +66,10 @@ export function useOpenTask(taskId: string, onClose: () => void) {
     // Where the app started stays where it started: Back from it must not
     // leave the app (useTaskClose).
     const { key, state } = arrival.current;
-    const first: FirstEntry | null = key === "default" ? { firstEntry: true } : null;
-    void navigate(`/task/${read.id}`, { replace: true, state: first ?? state });
+    void navigate(`/task/${read.id}`, {
+      replace: true,
+      state: key === "default" ? FIRST_ENTRY : state,
+    });
   }, [read, taskId, qc, navigate]);
   const closed = useRef(false);
   const gone = useCallback(() => {
@@ -134,14 +135,14 @@ export function usePanelFocus(
 }
 
 /**
- * Escape from anywhere in the panel closes it, unless something inside
- * has already used the key (an editor cancelling its edit, a dialog or a
- * menu closing itself; each prevents its default) or it was pressed with a
- * modifier or while composing text.
+ * Escape from anywhere in the panel or the sheet closes it, unless
+ * something inside has already used the key (an editor cancelling its
+ * edit, a dialog or a menu closing itself: escape.ts) or it was pressed
+ * with a modifier or while composing text.
  */
 export function closeOnEscape(onClose: () => void) {
   return (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+    if (e.key !== "Escape" || escapeUsed(e) || e.nativeEvent.isComposing) return;
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     onClose();

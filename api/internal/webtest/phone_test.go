@@ -22,10 +22,10 @@ const minTarget = 44.0
 
 // TestPhone: on a 390 px touch phone, the round add button opens the add
 // sheet with its field focused; a task added there gets a two-line row;
-// tapping its title opens the task alone, full screen, with Back, which
-// returns home; a swipe right completes a row; every control the phone
-// layout names measures at least 44 × 44 px; and the home and the task
-// screen pass axe in both themes.
+// tapping its title opens the task in a sheet over the home, whose Close
+// returns to it; a swipe right completes a row; every control the phone
+// layout names measures at least 44 × 44 px; and the home and the task's
+// sheet pass axe in both themes. The sheet's own flows are sheet_test.go's.
 func TestPhone(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("phoner")
@@ -55,10 +55,12 @@ func TestPhone(t *testing.T) {
 	id := h.taskID(u, "Call the bank")
 	h.Click(Link("Call the bank"))
 	h.WaitURL("/task/" + id.String())
-	h.WaitVisible(Button("Back"))
-	assert.Zero(t, h.Count(Section("Ready")), "the task is shown alone, not over the home")
-	h.Click(Button("Back"))
+	taskSheet := Dialog("Call the bank")
+	h.WaitVisible(taskSheet)
+	assert.Zero(t, h.Count(Section("Ready")), "the home is in reach behind the task's sheet")
+	h.Click(Button("Close").Within(taskSheet))
 	h.WaitURL("/")
+	h.WaitGone(taskSheet)
 
 	// A short swipe, at a finger's pace, completes nothing: the row slides
 	// back (its band goes), and then nothing has been sent.
@@ -106,12 +108,15 @@ func TestPhone(t *testing.T) {
 
 	h.Click(Link("Feed the cat"))
 	h.WaitURL("/task/" + daily.ID.String())
-	for _, e := range []El{Button("Back"), Button("Skip this one"), Button("Delete task")} {
-		b := h.Box(e)
+	taskSheet = Dialog("Feed the cat")
+	h.WaitVisible(taskSheet)
+	for _, e := range []El{Button("Close"), Button("Skip this one"), Button("Delete task")} {
+		b := h.Box(e.Within(taskSheet))
 		assert.GreaterOrEqual(t, b.Width, minTarget, "%s is %.0f px wide", e, b.Width)
 		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", e, b.Height)
 	}
-	h.Axe("the phone's task screen")
+	h.WaitVisible(Heading("Comments").Within(taskSheet))
+	h.Axe("the phone's task sheet")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

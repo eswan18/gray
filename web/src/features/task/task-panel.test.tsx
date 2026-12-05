@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { HttpResponse, http } from "msw";
 import { Link, useLocation } from "react-router";
@@ -22,15 +22,17 @@ import {
   HomeProbe,
   screenUser,
   settle,
+  settleSteps,
   fakeClockForScreens,
 } from "@/test/task-panel";
 import { setMedia } from "@/test/media";
 
 // The task panel (web design 6, "Open"): at /task/<whole id>, a panel on
-// the right on desktop and the whole screen on a phone. Focus moves into
-// it as it opens and goes back to the task's row as it closes; Close,
-// Escape and Back close it; a task that is gone closes it with a message
-// and a refetch of the lists.
+// the right on desktop and a sheet over the page on a phone. Focus moves
+// into it as it opens and goes back to the task's row as it closes; Close,
+// Escape and Back close it, and on a phone a tap above the sheet and a drag
+// of its header too; a task that is gone closes it with a message and a
+// refetch of the lists.
 
 fakeClockForScreens();
 
@@ -46,26 +48,25 @@ const PLANTS = makeTask({ title: "Water plants" });
 /**
  * What the shell will be (Task 8), as little as the panel needs: the home
  * in main, its rows' links, and the panel beside it at /task/:id on
- * desktop; on a phone the task's screen in place of the home.
+ * desktop; on a phone the task's sheet over the home.
  */
 function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
   const { pathname, search } = useLocation();
   const taskId = /^\/task\/([^/]+)$/.exec(pathname)?.[1];
   return (
     <>
-      {(taskId === undefined || layout === "desktop") && (
-        <main id="main">
-          <h1>Home</h1>
-          <HomeProbe />
-          <ul>
-            {rows.map((t) => (
-              <li key={t.id} id={`row-${t.id}`}>
-                <Link to={`/task/${t.id}`}>{t.title}</Link>
-              </li>
-            ))}
-          </ul>
-        </main>
-      )}
+      {/* On a phone the task's sheet lies over the page, inert behind it. */}
+      <main id="main" inert={layout === "phone" && taskId !== undefined}>
+        <h1>Home</h1>
+        <HomeProbe />
+        <ul>
+          {rows.map((t) => (
+            <li key={t.id} id={`row-${t.id}`}>
+              <Link to={`/task/${t.id}`}>{t.title}</Link>
+            </li>
+          ))}
+        </ul>
+      </main>
       {taskId !== undefined && <TaskRoute taskId={taskId} layout={layout} />}
       <footer>
         <p data-testid="where">{pathname + search}</p>
@@ -305,24 +306,220 @@ describe("on desktop", () => {
 });
 
 describe("on a phone", () => {
-  it("shows the task's screen alone, with Back, which goes to / when the app has no history", async () => {
-    const { user } = await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
+  const sheet = () => screen.getByRole("dialog", { name: "Pay rent" });
+  const header = () => sheet().querySelector<HTMLElement>("[data-sheet-header]")!;
+  const backdrop = () => document.querySelector<HTMLElement>("[data-sheet-backdrop]")!;
+
+  /** A touch on the sheet's header: down at y 40, moves of 4 px 16 ms apart to y 40 + dy, and lifted at rest. */
+  async function dragHeader(dy: number, on: Element = header()) {
+    const p = { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: 195 };
+    fireEvent.pointerDown(on, { ...p, clientY: 40 });
+    for (let y = 4; y <= dy; y += 4) {
+      await act(() => vi.advanceTimersByTimeAsync(16));
+      fireEvent.pointerMove(on, { ...p, button: -1, clientY: 40 + y });
+    }
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    fireEvent.pointerUp(on, { ...p, clientY: 40 + dy });
+  }
+
+  it("lies over the home as a modal dialog named by the task's title, focus on its title", async () => {
+    await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
     await settle(loaded);
-    expect(screen.queryByRole("main")).toBeNull();
+    expect(sheet()).toBeInTheDocument();
     expect(screen.queryByRole("complementary")).toBeNull();
-    expect(screen.getByRole("region", { name: "Pay rent" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    await settle(() => where() === "/");
+    expect(screen.getByRole("heading", { level: 1, name: "Pay rent" })).toHaveFocus();
+    // Not a page: the home is still there, behind it, out of reach.
+    const home = document.getElementById("main")!;
+    expect(home).toHaveAttribute("inert");
+    expect(home.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(screen.queryByRole("link", { name: "Pay rent" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Pay rent", hidden: true })).toBeInTheDocument();
   });
 
-  it("goes back where it came from when it was opened in the app", async () => {
+  it("closes with Close, going to / when the app has no history", async () => {
+    const { user } = await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
+    await settle(loaded);
+    await user.click(within(header()).getByRole("button", { name: "Close" }));
+    await settle(() => where() === "/");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.getElementById("main")).not.toHaveAttribute("inert");
+  });
+
+  it("goes back where it came from when it was opened in the app, focus back on the task's row", async () => {
     const { user } = await renderShell({ layout: "phone", url: "/?from=list" });
     await openFromRow(user, RENT);
-    expect(screen.queryByRole("main")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(sheet()).toBeInTheDocument();
+    await user.click(within(header()).getByRole("button", { name: "Close" }));
     await settle(() => where() === "/?from=list");
     await settle(() => document.activeElement === rowLink(RENT));
+  });
+
+  it("closes on a tap on the page above it", async () => {
+    const { user } = await renderShell({ layout: "phone", url: "/?from=list" });
+    await openFromRow(user, RENT);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await user.click(backdrop());
+    await settle(() => where() === "/?from=list");
+    await settle(() => document.activeElement === rowLink(RENT));
+  });
+
+  it("closes on Escape, but an editor's Escape cancels only its edit", async () => {
+    const { user } = await renderShell({ layout: "phone", url: "/?from=list" });
+    await openFromRow(user, RENT);
+    await user.click(titleButton());
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("textbox", { name: "Title" }) === null);
+    expect(sheet()).toBeInTheDocument();
+    // A field's editor (field-row.tsx) too.
+    await user.click(screen.getByRole("button", { name: /^Due: / }));
+    expect(screen.getByLabelText("Due date")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByLabelText("Due date") === null);
+    expect(sheet()).toBeInTheDocument();
+    expect(where()).toBe(`/task/${RENT.id}`);
+    // Nothing on top: the sheet closes.
+    await user.keyboard("{Escape}");
+    await settle(() => where() === "/?from=list");
+  });
+
+  it("closes once, however many ways are taken before the address changes", async () => {
+    // The browser's history moves after a close, not as it is asked to:
+    // a close given here stands for it, and counts.
+    fakeTaskServer(RENT, ME);
+    const close = vi.fn();
+    renderWithProviders(<TaskRoute taskId={RENT.id} layout="phone" onClose={close} />, {
+      layout: "phone",
+      url: `/task/${RENT.id}`,
+    });
+    await settle(loaded);
+    fireEvent.click(within(header()).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(header()).getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(sheet(), { key: "Escape" });
+    await settleSteps();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes when its header is dragged down past the threshold, and springs back short of it", async () => {
+    await renderShell({ layout: "phone", url: "/?from=list" });
+    await openFromRow(screenUser(), RENT);
+    // jsdom lays nothing out: the sheet is 0 px tall, so the threshold is its least, 96 px.
+    await dragHeader(60);
+    expect(sheet()).toBeInTheDocument();
+    await settleSteps();
+    expect(where()).toBe(`/task/${RENT.id}`);
+    await dragHeader(120);
+    await settle(() => where() === "/?from=list");
+    await settle(() => document.activeElement === rowLink(RENT));
+  });
+
+  it("follows the finger as it is dragged, and only by its header", async () => {
+    await renderShell({ layout: "phone", url: "/?from=list" });
+    await openFromRow(screenUser(), RENT);
+    const p = { pointerId: 1, pointerType: "touch", isPrimary: true, button: 0, clientX: 195 };
+    fireEvent.pointerDown(header(), { ...p, clientY: 40 });
+    await act(() => vi.advanceTimersByTimeAsync(16));
+    fireEvent.pointerMove(header(), { ...p, button: -1, clientY: 110 });
+    expect(sheet().style.translate).toBe("0px 70px");
+    fireEvent.pointerUp(header(), { ...p, clientY: 40 });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(sheet().style.translate).toBe("");
+    // A drag on the task scrolls it, the browser's: the sheet stays put.
+    const heading = screen.getByRole("heading", { level: 1, name: "Pay rent" });
+    fireEvent.pointerDown(heading, { ...p, clientY: 200 });
+    fireEvent.pointerMove(heading, { ...p, button: -1, clientY: 400 });
+    expect(sheet().style.translate).toBe("");
+    fireEvent.pointerUp(heading, { ...p, clientY: 400 });
+    await settleSteps();
+    expect(where()).toBe(`/task/${RENT.id}`);
+  });
+
+  it("is named and busy while the task is read, focus in it and Close in reach", async () => {
+    const { reads } = await renderShell({
+      layout: "phone",
+      url: `/task/${RENT.id}`,
+      holdReads: true,
+    });
+    await settle(() => reads.length === 1);
+    await settle(() => screen.queryByRole("dialog") !== null);
+    const loading = screen.getByRole("dialog", { name: "Loading the task…" });
+    expect(loading.querySelector("[aria-busy='true']")).not.toBeNull();
+    expect(loading).toHaveFocus();
+    expect(within(loading).getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
+  it("says why it could not read the task, its title focused, and Close still closes it", async () => {
+    const { user } = await renderShell({ layout: "phone", url: "/?from=list" });
+    server.use(
+      http.get("/api/v1/tasks/:id", () =>
+        HttpResponse.json({ error: { code: "DATABASE_ERROR", message: "x" } }, { status: 500 }),
+      ),
+    );
+    await settle(() => screen.queryByRole("link", { name: RENT.title }) !== null);
+    await user.click(rowLink(RENT));
+    await settle(() => screen.queryByRole("heading", { name: "Couldn't open the task" }) !== null);
+    const failed = screen.getByRole("dialog", { name: "Couldn't open the task" });
+    expect(screen.getByRole("heading", { level: 1, name: "Couldn't open the task" })).toHaveFocus();
+    await user.click(within(failed).getByRole("button", { name: "Close" }));
+    await settle(() => where() === "/?from=list");
+  });
+
+  it("closes for a task that is not there, saying so", async () => {
+    const { host } = await renderShell({
+      layout: "phone",
+      url: "/task/a9999999-0000-4000-8000-000000000000",
+    });
+    await settle(() => where() === "/");
+    expect(host.notify).toHaveBeenCalledExactlyOnceWith(GONE_MESSAGE);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  describe("with the on-screen keyboard", () => {
+    type FakeViewport = EventTarget & { height: number; offsetTop: number; scale: number };
+    function visualViewport(height: number): FakeViewport {
+      const vv = Object.assign(new EventTarget(), { height, offsetTop: 0, scale: 1, width: 390 });
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+      return vv;
+    }
+    afterEach(() => {
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
+    });
+
+    it("sits on it, shortened to what shows, and keeps the field typed in within sight", async () => {
+      // jsdom's window is 768 px tall.
+      const vv = visualViewport(768);
+      const { user } = await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
+      await settle(loaded);
+      expect(sheet().style.bottom).toBe("0px");
+      await user.click(screen.getByRole("button", { name: "Edit description" }));
+      const field = screen.getByRole("textbox", { name: "Description" });
+      expect(field).toHaveFocus();
+      // jsdom lays nothing out: the field as a browser would draw it, low
+      // in the sheet's body, which the keyboard will shorten from below.
+      const body = sheet().querySelector<HTMLElement>("[data-sheet-body]")!;
+      let top = 0;
+      Object.defineProperty(body, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (v: number) => (top = v),
+      });
+      vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 130, 390, 270));
+      vi.spyOn(field, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 480, 358, 80));
+      // Its editor, Save and Cancel under the field, fits the room: it is shown whole.
+      const editor = field.parentElement!;
+      expect(within(editor).getByRole("button", { name: "Save" })).toBeInTheDocument();
+      vi.spyOn(editor, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 480, 358, 130));
+      expect(body).toHaveClass("pb-[calc(24px+env(safe-area-inset-bottom))]");
+
+      act(() => {
+        vv.height = 400;
+        vv.dispatchEvent(new Event("resize"));
+      });
+      // On the keyboard: raised by its 368 px, the home indicator covered.
+      expect(sheet().style.bottom).toBe("368px");
+      expect(body).toHaveClass("pb-4");
+      // The editor's foot, 610, brought up to 12 px above the body's, 400.
+      expect(top).toBe(610 - (400 - 12));
+    });
   });
 
   it("gives every control a 44 px target, the editors' too", async () => {
@@ -333,11 +530,7 @@ describe("on a phone", () => {
     });
     await settle(loaded);
     const small = () =>
-      [
-        ...screen
-          .getByRole("region", { name: "Pay rent" })
-          .querySelectorAll<HTMLElement>("button, input, select, textarea"),
-      ]
+      [...sheet().querySelectorAll<HTMLElement>("button, input, select, textarea")]
         .filter((el) => !/\b(?:size|min-h)-(?:1[1-9]|[2-9]\d)\b/.test(el.className))
         .map((el) => el.getAttribute("aria-label") ?? el.textContent);
     expect(small()).toEqual([]);

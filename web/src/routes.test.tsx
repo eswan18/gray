@@ -286,15 +286,19 @@ describe("a task's address", () => {
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   });
 
-  it("shows the task alone on a phone, in place of the home and its header", async () => {
-    answers("get", "/api/v1/me", ok(makeUser()));
-    openable();
+  it("shows the task on a phone as a sheet over the home, which stays behind it, out of reach", async () => {
+    signedIn();
     renderApp("/task/" + ID, { layout: "phone" });
-    const screenOfTask = await screen.findByRole("region", { name: "Pay rent" });
-    expect(main()).toContainElement(screenOfTask);
-    expect(within(screenOfTask).getByRole("button", { name: "Back" })).toBeInTheDocument();
+    const sheet = await screen.findByRole("dialog", { name: "Pay rent" });
+    expect(within(sheet).getByRole("button", { name: "Close" })).toBeInTheDocument();
+    // Not a page: the header and the home are there, behind the sheet,
+    // hidden from assistive technology and inert while it is open.
+    const row = await screen.findByRole("link", { name: "Pay rent", hidden: true });
+    const page = row.closest("main")!.parentElement!;
+    expect(page).toHaveAttribute("inert");
+    expect(page.querySelector("header")).not.toBeNull();
+    expect(screen.queryByRole("main")).toBeNull();
     expect(screen.queryByRole("banner")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
   });
 });
 

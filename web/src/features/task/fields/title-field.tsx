@@ -25,7 +25,7 @@ export type TitleFieldProps = {
 
 /**
  * The task's title, the panel's heading (an h2 beside the home on desktop;
- * the h1 of the phone's screen). The heading's button opens a one-line
+ * the h1 of the phone's sheet). The heading's button opens a one-line
  * editor in its place: Enter or leaving it saves the trimmed title when it
  * changed and is 1 to 500 characters (else the message, and nothing sent);
  * Escape cancels. What is typed is kept as a draft until it is sent or

@@ -104,12 +104,19 @@ the one to flick away by the "Undo" it holds.
 `Deleted “<title>”`; "Already deleted"; "Moved to <project>" with
 "Removed labels: <names>"; "Skipped to <date>" (`Skipped to Fri 4 Dec`).
 
-## The task panel (desktop) and the task screen (phone)
+## The task panel (desktop) and the task sheet (phone)
 
 - Desktop: an `<aside>` (role `complementary`) named by the task's title,
   with focus on the title's heading when it opens, and a button "Close".
-  Phone: the task's screen in main, with buttons "Back", "Skip this one"
-  (for an open repeating task) and "Delete task".
+- Phone: a sheet over the page, a `dialog` named by the task's title, with
+  focus on the title's heading (a level-one heading) when it opens. Its
+  header holds the buttons "Skip this one" (for an open repeating task),
+  "Reopen" (where the server would accept it) and "Delete task", and
+  "Close". The page behind it is out of the accessibility tree and inert
+  while it is open (its rows cannot be found); the notifications are not.
+  The suite drags it down by its header (`DragSheet`, `FlickSheet`) and
+  taps the strip of the page above it (`TapAbove`), which have no names of
+  their own.
 - The panel's checkbox: `Complete “<title>”`, as a row's.
 - Every field's value is a button named "<label>: <value>, change":
   "Title: <title>, change", "Due: <due>, change" ("None" when there is
@@ -135,7 +142,8 @@ the one to flick away by the "Undo" it holds.
 - Dialogs: "Move to <name>?" (for a task with labels) with "Move" and
   "Cancel", and "Delete this task?" with "Delete" and "Cancel"; Cancel is
   focused in each. A project made from the Project select goes through the
-  same "Move to <name>?".
+  same "Move to <name>?". On a phone they, and the popover "Labels", lie
+  over the task's sheet, and Escape closes them alone.
 - Actions: "Skip this one", "Reopen" and "Delete" (desktop's footer).
 - Comments: heading "Comments", field "Add a comment", button "Add
   comment".
@@ -182,5 +190,10 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
   change of a style is a 0.01 ms transition, so a computed style read in
   the frame it starts is the old value: read one only after `WaitStill`.
 - `POST /api/v1/tasks` answers 200, not 201.
-- A list whose page is inert (the task panel over the page) is out of the
-  accessibility tree: its rows cannot be found while it is.
+- A list whose page is inert (the task panel over the page, a phone's task
+  sheet over it) is out of the accessibility tree: its rows cannot be found
+  while it is.
+- Radix hides everything outside an open modal (a dialog, the phone's
+  sheets) from the accessibility tree, but never an element with
+  `aria-live`: the toasts' list carries `aria-live="off"` so that a toast's
+  Undo over the task's sheet can still be found and pressed.

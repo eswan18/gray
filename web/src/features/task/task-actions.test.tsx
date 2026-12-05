@@ -18,7 +18,7 @@ import {
 } from "@/test/task-pieces";
 
 // Skip, Reopen and Delete (web design 6; plan Task 13): the desktop panel's
-// footer, the phone screen's header. Skip is for an open repeating task with
+// footer, the phone sheet's header. Skip is for an open repeating task with
 // a due date and names the occurrence it skips; Reopen is offered only where
 // the server would accept it (ops.ReopenTask undoes the most recent
 // completion, and refuses after an edit, a move or a later event); Delete
@@ -366,7 +366,7 @@ describe("Delete", () => {
       await settle(() => document.activeElement === target());
     });
 
-    it("on a phone, once the home is back in place of the task's screen", async () => {
+    it("on a phone, once the task's sheet has gone from over the home", async () => {
       const { user } = await open(ONE_OFF, { rows: [ONE_OFF, WEEKLY], layout: "phone" });
       await user.click(button("Delete task")!);
       await settle(() => !noDialog());
@@ -455,7 +455,10 @@ describe("Delete", () => {
 describe("on a phone", () => {
   it("are in the header, with 44 px targets, and Delete task asks first", async () => {
     const { srv, user } = await open(WEEKLY, { layout: "phone", skipTo: "2026-12-10" });
-    const header = screen.getByRole("button", { name: "Back" }).parentElement!;
+    const header = screen
+      .getByRole("dialog", { name: "Water plants" })
+      .querySelector<HTMLElement>("[data-sheet-header]")!;
+    expect(within(header).getByRole("button", { name: "Close" })).toBeInTheDocument();
     const skip = within(header).getByRole("button", { name: "Skip this one" });
     const del = within(header).getByRole("button", { name: "Delete task" });
     for (const el of [skip, del]) {
@@ -472,6 +475,27 @@ describe("on a phone", () => {
     await settle(() => where() === "/");
     expect(srv.writes()).toEqual(["DELETE"]);
     expect(toastTexts()).toEqual(["Deleted “Water plants”"]);
+  });
+
+  it("asks over the sheet, where Escape closes only the question, and Cancel goes back into the sheet", async () => {
+    const { srv, user } = await open(WEEKLY, { layout: "phone", skipTo: "2026-12-10" });
+    const sheet = screen.getByRole("dialog", { name: "Water plants" });
+    await user.click(within(sheet).getByRole("button", { name: "Delete task" }));
+    await settle(() => !noDialog());
+    expect(within(confirm()).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await settle(noDialog);
+    // The sheet stays, and focus is back on what asked.
+    expect(screen.getByRole("dialog", { name: "Water plants" })).toBeInTheDocument();
+    expect(where()).toBe(`/task/${WEEKLY.id}`);
+    expect(within(sheet).getByRole("button", { name: "Delete task" })).toHaveFocus();
+    await user.click(within(sheet).getByRole("button", { name: "Delete task" }));
+    await settle(() => !noDialog());
+    await user.click(within(confirm()).getByRole("button", { name: "Cancel" }));
+    await settle(noDialog);
+    await settleSteps();
+    expect(srv.writes()).toEqual([]);
+    expect(screen.getByRole("dialog", { name: "Water plants" })).toBeInTheDocument();
   });
 
   it("offers Reopen in the header too", async () => {

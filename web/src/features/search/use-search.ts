@@ -70,7 +70,7 @@ export const MAX_REFETCH_PAGES = 2;
  * last one's results stay shown (marked busy), so the screen does not
  * jump as the person types. Nothing is asked for while input is null.
  */
-export function useSearchResults(input: SearchInput | null) {
+export function useSearchResults(input: SearchInput | null, { behind = false } = {}) {
   const mode = input?.mode ?? "q";
   const text = input === null ? "" : input.mode === "q" ? input.q : input.where;
   const qc = useQueryClient();
@@ -88,6 +88,11 @@ export function useSearchResults(input: SearchInput | null) {
     // asked for; a title search's never stand in for a clause's.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2] === mode ? keepPreviousData(previous) : undefined,
+    // Behind a task's sheet (search-screen.tsx's SearchBehind), results
+    // already here are not read again as it mounts: no one is looking at
+    // them, and a clause would take the person's filter turn for nothing.
+    // The search itself, shown again by Back, reads them as ever.
+    ...(behind ? { refetchOnMount: false } : {}),
   });
   // How many pages a refetch reads, from the first: TanStack's infinite
   // fetch reads its query's pages option (query-core's

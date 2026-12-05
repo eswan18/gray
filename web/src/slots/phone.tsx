@@ -1,9 +1,9 @@
 /**
  * Where the app mounts the phone's add button. The shell
- * renders this once, inside the session gate, after main: on a phone, and
- * not on the task screen, a 56 px round button named "Add a task" that
- * opens quick add in a sheet, with an empty block after main that keeps
- * the last row clear of it. Nothing on desktop.
+ * renders this once, inside the session gate, after main: on a phone, a
+ * 56 px round button named "Add a task" that opens quick add in a sheet,
+ * with an empty block after main that keeps the last row clear of it
+ * (under a task's sheet, out of reach). Nothing on desktop.
  */
 export { PhoneAddButton } from "@/features/phone/add-button";
 

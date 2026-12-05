@@ -10,10 +10,10 @@ import { toast } from "@/ui/toast-store";
 /**
  * Where the app mounts the task panel. The shell
  * renders it whenever the address is /task/:id: on desktop the panel
- * beside main, after the home's column; on a phone the task's screen
- * alone, inside main, in place of the home and the header (it has its own
- * Back). It closes itself (useTaskClose): Close, Escape, Back, a task
- * found gone and a delete all go the same way.
+ * beside main, after the home's column; on a phone the task's sheet, over
+ * the header and main (task-sheet.tsx). It closes itself (useTaskClose):
+ * Close, Escape, Back, the sheet's backdrop and drag, a task found gone
+ * and a delete all go the same way.
  */
 export { TaskRoute as TaskPanelSlot } from "@/features/task/task-route";
 

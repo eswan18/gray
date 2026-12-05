@@ -1,21 +1,22 @@
-import { ChevronLeft, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Component, type ReactNode } from "react";
 
 import type { FieldLayout } from "@/features/task/fields/field-row";
+import { SheetBody, SheetHeader } from "@/features/task/sheet-frame";
 import { Button } from "@/ui/button";
 
 type Props = {
-  /** The id the heading carries: what the panel or screen is labelled by. */
+  /** The id the heading carries: what the panel or sheet is labelled by. */
   titleId: string;
   layout: FieldLayout;
-  /** The task's close (useTaskClose): Close on desktop, Back on a phone. */
+  /** The task's close (useTaskClose): the panel's Close on desktop; on a phone the sheet's Close is its own (sheet-frame.tsx). */
   onClose(): void;
   children: ReactNode;
 };
 
 /**
  * Catches an error thrown while the task panel, or the phone's task
- * screen, renders (a task the server sent in a shape this build does not
+ * sheet, renders (a task the server sent in a shape this build does not
  * expect, or a bug), so that it takes down only the task: the home beside
  * it, the header and the toasts stay. In its place it says so, with the
  * task's own way out. Keyed by the task where it is used, so another task
@@ -51,18 +52,16 @@ function TaskFailed({ titleId, layout, onClose }: Props) {
     </p>
   );
   if (phone) {
+    // The sheet's own header, with its Close and its drag: the sheet stays.
     return (
       <>
-        <div className="flex items-center gap-1 border-b border-line px-2 py-1.5">
-          <Button variant="ghost" size="phone" onClick={onClose} className="gap-0.5 pl-1">
-            <ChevronLeft aria-hidden="true" className="size-5" />
-            Back
-          </Button>
-        </div>
-        <div className="flex flex-col gap-2 px-4 py-[18px]">
-          {heading}
-          {words}
-        </div>
+        <SheetHeader />
+        <SheetBody>
+          <div className="flex flex-col gap-2">
+            {heading}
+            {words}
+          </div>
+        </SheetBody>
       </>
     );
   }

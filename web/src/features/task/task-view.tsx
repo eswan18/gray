@@ -20,7 +20,7 @@ export type TaskViewProps = {
   task: Task;
   me: User;
   layout: FieldLayout;
-  /** The id the title's text carries: what the panel or screen is labelled by. */
+  /** The id the title's text carries: what the panel or sheet is labelled by. */
   titleId: string;
   headingRef: Ref<HTMLHeadingElement>;
   /** The task is gone (an edit was answered 404): the panel closes. */
@@ -30,7 +30,7 @@ export type TaskViewProps = {
 };
 
 /**
- * One task, as the desktop panel and the phone's screen show it (web
+ * One task, as the desktop panel and the phone's sheet show it (web
  * design 6): the round checkbox and the title; the description; the
  * fields (Due, Ready, Priority, Project, Labels, Repeats, When overdue);
  * the comments; and, on desktop, the actions. Project, Labels, the

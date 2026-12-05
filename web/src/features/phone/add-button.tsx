@@ -27,9 +27,9 @@ export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
  * The phone's add button (web design 5: "On a phone the field is opened by
  * a round add button at the bottom right"): a 56 px round button named
  * "Add a task", fixed above the bottom's safe area, that opens quick add in
- * a sheet. Phone only, and not on the task screen, which is the whole
- * screen with its own controls at the bottom. The shell renders it once,
- * inside the session gate, after main.
+ * a sheet. Phone only. The shell renders it once, inside the session gate,
+ * after main. While a task's sheet is open it stays where it is, under the
+ * sheet, inert as the page is, so that nothing behind the sheet moves.
  *
  * It keeps room for itself: an empty block after main as tall as the
  * button's reach, so the last row can scroll clear of it.
@@ -48,13 +48,13 @@ export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
  */
 export function PhoneAddButton({ layout }: { layout: Layout }) {
   const me = useMe().data;
-  const onTaskScreen = useMatch("/task/:id") !== null;
+  const underTask = useMatch("/task/:id") !== null;
   const [open, setOpen] = useState(false);
   const justAdded = useJustAdded();
-  const shown = layout === "phone" && !onTaskScreen && me !== undefined;
-  // Gone (the task screen, a wider window): the sheet closes with it, and
+  const shown = layout === "phone" && me !== undefined;
+  // Gone (a wider window), or a task opened over it: the sheet closes, and
   // does not come back by itself.
-  if (!shown && open) setOpen(false);
+  if ((!shown || underTask) && open) setOpen(false);
   if (!shown) return null;
 
   return (
@@ -67,6 +67,7 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Trigger
           aria-label="Add a task"
+          inert={underTask}
           className={cn(
             "fixed right-[18px] bottom-[calc(26px+env(safe-area-inset-bottom))] z-30",
             "inline-flex size-14 items-center justify-center rounded-full",

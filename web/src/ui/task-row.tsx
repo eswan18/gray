@@ -1,9 +1,10 @@
 import { Repeat } from "lucide-react";
 import { useLayoutEffect, type CSSProperties, type Ref } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
 import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
+import { openedFrom } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
 import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/slots/phone";
@@ -48,7 +49,9 @@ export interface TaskRowProps {
  * 92 px column. On a phone two lines beside a 44 px checkbox: the title
  * over the project, priority and repeat. The title is the link to the
  * task, by its whole id (design 6), and its click area is stretched over
- * the whole line, so a row is opened from anywhere but its checkbox.
+ * the whole line, so a row is opened from anywhere but its checkbox. The
+ * link tells the task where it was opened from (task-entry.ts), which a
+ * phone shows behind the task's sheet.
  *
  * Every string of the task's is a React text child: nothing here can
  * become HTML (design 9). Titles and project names take their own
@@ -67,6 +70,7 @@ export function TaskRow({
   withinDay = false,
 }: TaskRowProps) {
   const phone = layout === "phone";
+  const location = useLocation();
   const done = Boolean(completing) || task.completed_at !== null;
   // The keyboard's j or k moved here: the row takes focus as it shows
   // selected, mounted already or mounted for it (selection.ts).
@@ -76,6 +80,7 @@ export function TaskRow({
   const title = (
     <Link
       to={"/task/" + task.id}
+      state={openedFrom(location)}
       dir="auto"
       // The keyboard's selection, said where focus lands as j and k move it.
       aria-current={selected ? "true" : undefined}

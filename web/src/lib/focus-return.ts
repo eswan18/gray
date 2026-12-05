@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Where focus goes when the task panel, or the phone's task screen, has
+ * Where focus goes when the task panel, or the phone's task sheet, has
  * closed (web design 11: focus is never lost). In order: the link of the
  * task's own row (#row-<id>, TaskRow's), when the screen shows it; else
  * what had focus when the panel opened, when it is still on the page; else

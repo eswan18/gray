@@ -145,7 +145,7 @@ func TestCreateFromThePickers(t *testing.T) {
 // TestCreateFromThePickersOnAPhone: in the phone's add sheet, "New
 // project…" opens its form, whose controls are 44 px targets, and which
 // passes axe in both themes; Escape there closes the form and not the
-// sheet; on the task screen, Cancel in the move's question after a project
+// sheet; in the task's sheet, Cancel in the move's question after a project
 // was made leaves the project made and the task where it was, and says so.
 func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	h := New(t)
@@ -179,10 +179,10 @@ func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	h.Press("Escape")
 	h.WaitGone(sheet)
 
-	// The task screen: a label on the task, then a project made from its
+	// The task's sheet: a label on the task, then a project made from its
 	// Project, and the move's question cancelled.
 	h.Go("/task/" + task.ID.String())
-	h.WaitVisible(Button("Back"))
+	h.WaitVisible(Dialog("Sweep"))
 	h.Click(Button("Change labels"))
 	h.WaitVisible(Dialog("Labels"))
 	h.Click(Checkbox("chore"))
@@ -191,6 +191,7 @@ func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	})
 	h.Press("Escape")
 	h.WaitGone(Dialog("Labels"))
+	h.WaitVisible(Dialog("Sweep")) // the popover's Escape closed it alone
 	h.Click(ValueButton("Project"))
 	h.waitOption(Field("Project"), "New project…")
 	h.Choose(Field("Project"), "New project…")
