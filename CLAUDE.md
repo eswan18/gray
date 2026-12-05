@@ -451,7 +451,16 @@ app's fixture (see "Web app").
   (`internal/dbtest`) fails when the database's limits, the Go limits and
   the cost model's sizes disagree; never raise one without re-deriving the
   filter's bounds (the header of `internal/filter/allowlist.go`) and
-  adding a migration.
+  adding a migration. A label's name, after trimming, also may not look
+  like a date shortcut's body: one or more ASCII digits and then one of
+  `d`, `w`, `m` or `y`, in either case (`3d`, `10W`), so that in typed
+  task entry `+3d` is always a date and any other `+name` a label. Go
+  (`rules.IsDateShortcutName`), gray (`dates.IsShortcutBody`, before
+  sending) and the database, for live labels (migration 0012,
+  `labels_name_not_a_date_shortcut`, matched with literal bracket
+  expressions and `~`, so no collation decides it), refuse it alike;
+  `TestLabelNameRuleAgrees` and `TestIsShortcutBodyIsTheServersRule` fail
+  when they disagree. Change the three together.
 - Filter limits: input at most 2,000 bytes; tree depth at most 50 and at
   most 500 nodes; work per row at most `filter.MaxRowWork`; a 2-second
   statement timeout; at most 50,000 matching ids; one filter at a time per
@@ -1211,7 +1220,10 @@ treat a change to what it renders, stores or sends as a security change.
   `TestMembershipMigrationWaitsOutARequest`,
   `TestMembershipMigrationAndARequestBothComplete` and
   `TestMembershipMigrationGivesUpAndIsRetried` hold 0011's loop to its
-  behaviour.
+  behaviour. Migration 0012 locks its one table, `gray.labels`, with the
+  same loop, which the rule does not ask of one table, so that its `ADD
+  CONSTRAINT` never queues ahead of every task read
+  (`TestLabelNameMigrationWaitsOutARequest`).
 - **A task's labels are looked up one link at a time, never by a join.**
   `gray.tasks_computed`'s `labels` and `label_ids`, and the store's
   `removeTaskLabelsSQL`, find each live link's label in a `LATERAL`

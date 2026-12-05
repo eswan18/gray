@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/eswan18/gray/api/internal/db"
+	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/internal/store"
 )
 
@@ -136,6 +137,10 @@ var checkFields = map[string]fieldError{
 	"tasks_description_length": {"description", "description must be at most 20,000 characters"},
 	"projects_name_length":     {"name", "name must be at most 100 characters"},
 	"labels_name_length":       {"name", "name must be at most 100 characters"},
+
+	// A live label named like a date shortcut's body, such as 3d (migration
+	// 0012), which labelName refuses first.
+	"labels_name_not_a_date_shortcut": {"name", rules.DateShortcutNameMessage},
 
 	"tasks_priority_check":                 {"priority", "priority must be 1, 2, 3 or 4"},
 	"tasks_ready_lead_days_check":          {"ready_lead_days", "ready_lead_days must be from 0 to 3660"},
