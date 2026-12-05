@@ -76,7 +76,7 @@ func TestResolveProject(t *testing.T) {
 	_, err = e.ops.ResolveProject(e.ctx, e.a, "work")
 	f = requireField(t, err, "project")
 	assert.Equal(t, "That name matches more than one project", f.Message)
-	assert.Equal(t, []string{"that name matches 2 projects; give the id:", work.String() + " Work", again.String() + " WORK"},
+	assert.Equal(t, []string{"that name matches 2 projects; give the id:", work.String() + ` "Work"`, again.String() + ` "WORK"`},
 		f.Fields["project"])
 	p, err = e.ops.ResolveProject(e.ctx, e.a, again.String())
 	require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestResolveLabels(t *testing.T) {
 	_, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{"home", "Errand"})
 	f = requireField(t, err, "labels")
 	assert.Equal(t, []string{`the name "Errand" matches 2 labels; give the id:`,
-		errand.ID.String() + " errand", upper.ID.String() + " ERRAND"}, f.Fields["labels"])
+		errand.ID.String() + ` "errand"`, upper.ID.String() + ` "ERRAND"`}, f.Fields["labels"])
 	got, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{upper.ID.String(), errand.ID.String()})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{upper.ID, errand.ID}, labelIDs(got))
@@ -211,7 +211,7 @@ func TestResolveFilter(t *testing.T) {
 	f = requireField(t, err, "filter")
 	assert.Equal(t, "That name matches more than one saved filter", f.Message)
 	assert.Equal(t, []string{"that name matches 2 saved filters; give the id:",
-		urgent.ID.String() + " Urgent", upper.ID.String() + " URGENT"}, f.Fields["filter"])
+		urgent.ID.String() + ` "Urgent"`, upper.ID.String() + ` "URGENT"`}, f.Fields["filter"])
 
 	e.softDelete(e.a, "filters", urgent.ID)
 	got, err = e.ops.ResolveFilter(e.ctx, e.a, "urgent")
@@ -239,7 +239,7 @@ func TestResolveReadsEveryPage(t *testing.T) {
 	assert.Equal(t, last, p.ID)
 	_, err = e.ops.ResolveProject(e.ctx, e.a, "TWIN")
 	f := requireField(t, err, "project")
-	assert.Equal(t, []string{"that name matches 2 projects; give the id:", first.String() + " Twin", second.String() + " twin"},
+	assert.Equal(t, []string{"that name matches 2 projects; give the id:", first.String() + ` "Twin"`, second.String() + ` "twin"`},
 		f.Fields["project"])
 
 	var made []wire.Label

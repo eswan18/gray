@@ -236,3 +236,18 @@ func TestAnEmptyUpdateChangesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
 }
+
+// A name that matches several projects lists them, each name quoted, as
+// the model reads it: a name is what a person wrote.
+func TestCandidatesAreQuoted(t *testing.T) {
+	h := New(t)
+	s := seed(t, h, "gray:read gray:write")
+	ctx := context.Background()
+	one, err := h.Ops.CreateProject(ctx, s.user, wire.ProjectCreate{Name: `Errands`})
+	require.NoError(t, err)
+	two, err := h.Ops.CreateProject(ctx, s.user, wire.ProjectCreate{Name: `ERRANDS`})
+	require.NoError(t, err)
+	text := Fails(t, Call(t, s.Connect(Modern), "add_task", map[string]any{"title": "x", "project": "errands"}))
+	assert.Contains(t, text, one.ID.String()+` "Errands"`)
+	assert.Contains(t, text, two.ID.String()+` "ERRANDS"`)
+}

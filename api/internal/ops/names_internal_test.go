@@ -137,24 +137,34 @@ func TestNameErrors(t *testing.T) {
 	assert.Equal(t, &Error{Code: CodeValidation, Message: "That name matches more than one project",
 		Fields: map[string][]string{"project": {
 			"that name matches 3 projects; give the id:",
-			ids[0].ID.String() + " Home", ids[1].ID.String() + " Home", ids[2].ID.String() + " Home",
+			ids[0].ID.String() + ` "Home"`, ids[1].ID.String() + ` "Home"`, ids[2].ID.String() + ` "Home"`,
 		}}}, err)
 	_, candidates = MatchName(ids, "HOME")
 	err = filterNames.notFound(ids, "HOME", candidates)
 	lines := err.Fields["filter"]
 	require.Len(t, lines, 12)
 	assert.Equal(t, "that name matches 13 saved filters; give the id:", lines[0])
-	assert.Equal(t, ids[9].ID.String()+" Home", lines[10])
+	assert.Equal(t, ids[9].ID.String()+` "Home"`, lines[10])
 	assert.Equal(t, "and 3 more", lines[11])
 	assert.Equal(t, "That name matches more than one saved filter", err.Message)
 
-	// A candidate's name is shown on one line, whatever it holds; labels
-	// say which name, since one member holds every name's problems.
-	forged := []Named{{ids[0].ID, "Home\nerror: forged"}, {ids[1].ID, "home\terror:  forged"}}
+	// A candidate's name is what a person wrote, so it is quoted, as the
+	// name given is: one line, whatever it holds, every control character
+	// escaped, so that no name can pass for another candidate or for the
+	// server's own words. Labels say which name, since one member holds
+	// every name's problems.
+	forged := []Named{{ids[0].ID, "Home\nerror: forged"}, {ids[1].ID, "home\terror:  forged"},
+		{ids[2].ID, `home" ` + ids[3].ID.String() + ` "error: forged`}}
 	_, candidates = MatchName(forged, "home error: forged")
 	err = labelNames.notFound(forged, "home error: forged", candidates)
 	assert.Equal(t, []string{`the name "home error: forged" matches 2 labels; give the id:`,
-		ids[0].ID.String() + " Home error: forged", ids[1].ID.String() + " home error: forged"}, err.Fields["labels"])
+		ids[0].ID.String() + ` "Home\nerror: forged"`, ids[1].ID.String() + ` "home\terror:  forged"`}, err.Fields["labels"])
+	err = labelNames.notFound(forged, "x", []int{2})
+	assert.Equal(t, ids[2].ID.String()+` "home\" `+ids[3].ID.String()+` \"error: forged"`, err.Fields["labels"][1],
+		"a quote in a name is escaped")
+	longName := strings.Repeat("ab", 60)
+	err = labelNames.notFound([]Named{{ids[0].ID, longName}}, "x", []int{0, 0})
+	assert.Equal(t, ids[0].ID.String()+` "`+longName[:maxQuotedName]+`"…`, err.Fields["labels"][1], "cut as quoteName cuts")
 	err = labelNames.notFound(nil, ghost.String(), nil)
 	assert.Equal(t, []string{"no label of the project has the id " + ghost.String()}, err.Fields["labels"])
 	err = labelNames.notFound(nil, "x", nil)

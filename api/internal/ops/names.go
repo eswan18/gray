@@ -158,10 +158,12 @@ var (
 // things, candidates the indexes of those it matched, as lines, each one
 // line of text: for none, one line saying no such name or id; for several,
 // how many matched, then each candidate, in list order, as its id, a space
-// and its name (candidateTitle), the first maxCandidates of them, then, when
-// not every match is listed, how many more, as an ambiguous task reference
-// is answered (ambiguous). Each candidate is an element of its own, so that
-// no name can pass for another candidate.
+// and its name quoted as the name given is (quoteName), since a person
+// wrote it, the first maxCandidates of them, then, when not every match is
+// listed, how many more, as an ambiguous task reference is answered
+// (ambiguous). Each candidate is an element of its own, and its name one
+// quoted line with every control character and quote escaped, so that no
+// name can pass for another candidate or for the server's own words.
 func (k nameKind) problem(things []Named, nameOrID string, candidates []int) []string {
 	if len(candidates) == 0 {
 		if id, ok := fullID(nameOrID); ok {
@@ -177,7 +179,7 @@ func (k nameKind) problem(things []Named, nameOrID string, candidates []int) []s
 	lines := make([]string, 0, len(listed)+2)
 	lines = append(lines, fmt.Sprintf("%s matches %d %s; give the id:", head, len(candidates), k.many))
 	for _, i := range listed {
-		lines = append(lines, things[i].ID.String()+" "+candidateTitle(things[i].Name))
+		lines = append(lines, things[i].ID.String()+" "+quoteName(things[i].Name))
 	}
 	if more := len(candidates) - len(listed); more > 0 {
 		lines = append(lines, fmt.Sprintf("and %d more", more))
