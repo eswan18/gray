@@ -285,6 +285,24 @@ export function narrowed(lists: RailLists, typed: string): RailLists {
   };
 }
 
+/**
+ * Manage's line, at the foot of the rail (above Keep open) and of the
+ * phone's "Go to" (phase 2 design 5.4 and 5.7): never narrowed by what is
+ * typed, and with no count.
+ */
+export function manageLine(current: Screen | null): RailItem {
+  return {
+    key: "manage",
+    to: "/manage",
+    name: "Manage",
+    letter: null,
+    count: null,
+    description: null,
+    warn: false,
+    current: current?.kind === "manage",
+  };
+}
+
 /** Every line of lists in order, the views first. */
 export function linesOf(lists: RailLists): RailItem[] {
   return [...lists.views, ...(lists.projects ?? []), ...(lists.filters ?? [])];

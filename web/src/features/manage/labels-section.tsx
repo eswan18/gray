@@ -8,13 +8,13 @@ import { api } from "@/api/routes";
 import type { Label, Project } from "@/api/types.gen";
 import {
   counted,
-  inRailOrder,
   ManageSection,
   neighbours,
   Status,
   useFocusLater,
   type SectionProps,
 } from "@/features/manage/manage-parts";
+import { inRailOrder } from "@/features/rail/rail-model";
 import { labelQuestion } from "@/features/manage/questions";
 import { deleteLabel, labelNameTaken, renameLabel } from "@/features/manage/writes";
 import { makeLabel } from "@/features/pickers/create";

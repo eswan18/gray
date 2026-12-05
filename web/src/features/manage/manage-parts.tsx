@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 
-import type { Home, Project } from "@/api/types.gen";
+import type { Home } from "@/api/types.gen";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -36,14 +36,6 @@ export type SectionProps = {
   open: FormKey | null;
   onOpen(form: FormKey | null): void;
 };
-
-/**
- * Projects in the rail's order (design 5.4): the personal project first,
- * whatever its date, then as the server lists them, by when they were made.
- */
-export function inRailOrder(projects: readonly Project[]): Project[] {
-  return [...projects].sort((a, b) => Number(b.is_personal) - Number(a.is_personal));
-}
 
 /**
  * A project's open tasks from the Overview's data (keys.home's

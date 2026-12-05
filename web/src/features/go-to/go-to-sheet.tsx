@@ -18,6 +18,7 @@ import {
   countFigure,
   currentScreen,
   linesOf,
+  manageLine,
   narrowed,
   railLists,
   readsTheHome,
@@ -85,6 +86,7 @@ export function PhoneGoTo() {
       <Dialog.Portal>
         <GoToSheet
           lists={lists}
+          manage={manageLine(current)}
           onClose={() => setOpen(false)}
           onChosen={() => {
             chosen.current = true;
@@ -107,7 +109,8 @@ export function PhoneGoTo() {
  * which narrows the lines by name as typed entry folds names, Enter going
  * to the first; then the views, the projects and the saved filters, as
  * the rail lists them, each a 44 px line with its count, the current
- * screen's on the chip ground with aria-current="page".
+ * screen's on the chip ground with aria-current="page"; and at its foot,
+ * whatever is typed, Manage.
  *
  * Focus goes to its title as it opens (not to the field, whose focus
  * would bring up the on-screen keyboard over the list), stays in it, and
@@ -118,11 +121,14 @@ export function PhoneGoTo() {
  */
 function GoToSheet({
   lists,
+  manage,
   onClose,
   onChosen,
   keepFocus,
 }: {
   lists: ReturnType<typeof railLists>;
+  /** Manage's line, at the foot whatever is typed. */
+  manage: RailItem;
   onClose(): void;
   onChosen(): void;
   keepFocus(): boolean;
@@ -260,6 +266,9 @@ function GoToSheet({
               />
             </>
           )}
+          <div className="mt-1 border-t border-line pt-1">
+            <LineLink line={manage} onChoose={choose} />
+          </div>
         </div>
       </Dialog.Content>
     </>
@@ -311,8 +320,20 @@ function Lines({
   );
 }
 
-/** One line: a 44 px link named by the whole name, described by its count in words, its count at the right. */
-function Line({
+/** One line of a list. */
+function Line(props: {
+  line: RailItem;
+  onChoose(line: RailItem, e?: MouseEvent): void;
+}): ReactNode {
+  return (
+    <li>
+      <LineLink {...props} />
+    </li>
+  );
+}
+
+/** A line's link: 44 px, named by the whole name, described by its count in words, its count at the right. */
+function LineLink({
   line,
   onChoose,
 }: {
@@ -321,37 +342,35 @@ function Line({
 }): ReactNode {
   const descriptionId = useId();
   return (
-    <li>
-      <Link
-        to={line.to}
-        onClick={(e) => onChoose(line, e)}
-        aria-current={line.current ? "page" : undefined}
-        aria-describedby={line.description === null ? undefined : descriptionId}
-        className={cn(
-          "flex min-h-11 items-center gap-3 px-4",
-          line.current ? "bg-chip font-medium" : "mouse-hover:bg-chip",
-        )}
-      >
-        <span dir="auto" className="min-w-0 flex-1 truncate">
-          {line.name}
+    <Link
+      to={line.to}
+      onClick={(e) => onChoose(line, e)}
+      aria-current={line.current ? "page" : undefined}
+      aria-describedby={line.description === null ? undefined : descriptionId}
+      className={cn(
+        "flex min-h-11 items-center gap-3 px-4",
+        line.current ? "bg-chip font-medium" : "mouse-hover:bg-chip",
+      )}
+    >
+      <span dir="auto" className="min-w-0 flex-1 truncate">
+        {line.name}
+      </span>
+      {line.count !== null ? (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "shrink-0 tabular-nums",
+            line.warn ? "font-semibold text-warn" : "text-muted",
+          )}
+        >
+          {countFigure(line.count)}
         </span>
-        {line.count !== null ? (
-          <span
-            aria-hidden="true"
-            className={cn(
-              "shrink-0 tabular-nums",
-              line.warn ? "font-semibold text-warn" : "text-muted",
-            )}
-          >
-            {countFigure(line.count)}
-          </span>
-        ) : null}
-        {line.description === null ? null : (
-          <span id={descriptionId} hidden>
-            {line.description}
-          </span>
-        )}
-      </Link>
-    </li>
+      ) : null}
+      {line.description === null ? null : (
+        <span id={descriptionId} hidden>
+          {line.description}
+        </span>
+      )}
+    </Link>
   );
 }

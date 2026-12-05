@@ -43,6 +43,7 @@ export const SHORTCUTS = [
     does: "Go to a project: focus on the current one in the rail, then ↑, ↓ and Enter",
   },
   { sequence: ["g", "f"], does: "Go to a saved filter: focus on the rail's, then ↑, ↓ and Enter" },
+  { sequence: ["g", "m"], does: "Go to Manage" },
   { keys: ["["], does: "Keep the rail open, or stop" },
   { keys: ["Escape"], does: "Close the open task, or clear the selection" },
   { keys: ["?"], does: "Show these shortcuts" },

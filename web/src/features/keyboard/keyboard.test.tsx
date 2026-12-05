@@ -485,6 +485,8 @@ describe("n, / and ?", () => {
       "p",
       "g",
       "f",
+      "g",
+      "m",
       "[",
       "Esc",
       "?",
@@ -631,6 +633,15 @@ describe("the g keys and [ (phase 2 design 9)", () => {
     );
     await view.user.keyboard("go");
     expect(where(view)).toBe("/");
+  });
+
+  it("g m goes to Manage, focus on its heading", async () => {
+    const view = await open();
+    await view.user.keyboard("gm");
+    expect(where(view)).toBe("/manage");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Manage" })).toHaveFocus(),
+    );
   });
 
   it("add no entry going to the screen on show", async () => {

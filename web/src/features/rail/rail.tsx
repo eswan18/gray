@@ -1,4 +1,12 @@
-import { CalendarRange, LayoutList, ListFilter, Pin, Sun, type LucideIcon } from "lucide-react";
+import {
+  CalendarRange,
+  LayoutList,
+  ListFilter,
+  Pin,
+  SlidersHorizontal,
+  Sun,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useEffect,
   useId,
@@ -13,6 +21,7 @@ import { useFilters, useHome, useProjects } from "@/api/hooks";
 import {
   countFigure,
   currentScreen,
+  manageLine,
   railLists,
   readsTheHome,
   type RailItem,
@@ -46,7 +55,7 @@ const STOPS = "a[href], button:not(:disabled)";
  * Top to bottom: the views (the Overview, Today, Upcoming); the projects,
  * the personal one first, then by creation, each its first letter; the
  * saved filters, by name, each the filter icon, the group left out when
- * there are none; and at the foot, Keep open. The groups scroll inside it
+ * there are none; and at the foot, Manage and Keep open. The groups scroll inside it
  * when they are taller than the window; the foot stays.
  *
  * Collapsed it is 56 px wide: each line an icon or a letter, named by its
@@ -225,8 +234,11 @@ export function Rail() {
             mark={() => <ListFilter aria-hidden="true" size={18} strokeWidth={1.75} />}
           />
         </div>
-        {/* A column, so that Keep open spans the rail as every line does. */}
+        {/* A column, so that Manage and Keep open span the rail as every line does. */}
         <div className="flex shrink-0 flex-col border-t border-line py-2">
+          <RailLink line={manageLine(current)} shown={shown}>
+            <SlidersHorizontal aria-hidden="true" size={18} strokeWidth={1.75} />
+          </RailLink>
           <button
             type="button"
             aria-pressed={pinned}
@@ -322,7 +334,16 @@ function Group({
  * the right while the rail is open. No title attribute and no tooltip:
  * hovering or focusing the rail opens it, which shows every name.
  */
-function RailLine({
+function RailLine(props: { line: RailItem; shown: boolean; children: ReactNode }) {
+  return (
+    <li>
+      <RailLink {...props} />
+    </li>
+  );
+}
+
+/** A line's link, in a list (RailLine) or alone at the rail's foot (Manage). */
+function RailLink({
   line,
   shown,
   children,
@@ -333,46 +354,44 @@ function RailLine({
 }) {
   const descriptionId = useId();
   return (
-    <li>
-      <Link
-        to={line.to}
-        data-rail-line={line.key}
-        aria-current={line.current ? "page" : undefined}
-        aria-describedby={line.description === null ? undefined : descriptionId}
+    <Link
+      to={line.to}
+      data-rail-line={line.key}
+      aria-current={line.current ? "page" : undefined}
+      aria-describedby={line.description === null ? undefined : descriptionId}
+      className={cn(
+        "ml-2 mr-[7px] flex h-10 items-center rounded-md whitespace-nowrap text-fg",
+        line.current ? "bg-chip font-medium" : "mouse-hover:bg-chip",
+      )}
+    >
+      <span
+        aria-hidden="true"
         className={cn(
-          "ml-2 mr-[7px] flex h-10 items-center rounded-md whitespace-nowrap text-fg",
-          line.current ? "bg-chip font-medium" : "mouse-hover:bg-chip",
+          "flex size-10 shrink-0 items-center justify-center",
+          line.current ? "text-fg" : "text-muted",
         )}
       >
+        {children}
+      </span>
+      <span dir="auto" className={shown ? "min-w-0 flex-1 truncate" : "sr-only"}>
+        {line.name}
+      </span>
+      {shown && line.count !== null ? (
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-10 shrink-0 items-center justify-center",
-            line.current ? "text-fg" : "text-muted",
+            "mr-3 ml-2 shrink-0 text-small tabular-nums",
+            line.warn ? "font-semibold text-warn" : "text-muted",
           )}
         >
-          {children}
+          {countFigure(line.count)}
         </span>
-        <span dir="auto" className={shown ? "min-w-0 flex-1 truncate" : "sr-only"}>
-          {line.name}
+      ) : null}
+      {line.description === null ? null : (
+        <span id={descriptionId} hidden>
+          {line.description}
         </span>
-        {shown && line.count !== null ? (
-          <span
-            aria-hidden="true"
-            className={cn(
-              "mr-3 ml-2 shrink-0 text-small tabular-nums",
-              line.warn ? "font-semibold text-warn" : "text-muted",
-            )}
-          >
-            {countFigure(line.count)}
-          </span>
-        ) : null}
-        {line.description === null ? null : (
-          <span id={descriptionId} hidden>
-            {line.description}
-          </span>
-        )}
-      </Link>
-    </li>
+      )}
+    </Link>
   );
 }

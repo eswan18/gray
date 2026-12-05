@@ -147,6 +147,7 @@ describe("its lines", () => {
       `/projects/${GARDEN.id}`,
       `/projects/${ARABIC.id}`,
       `/filters/${WAITING.id}`,
+      "/manage",
     ]);
     expect(within(rail()).getByRole("list", { name: "Projects" })).toBeInTheDocument();
     expect(within(rail()).getByRole("list", { name: "Saved filters" })).toBeInTheDocument();
@@ -213,6 +214,7 @@ describe("the current screen", () => {
     ["/upcoming", "Upcoming"],
     [`/projects/${WORK.id}`, "Work"],
     [`/filters/${WAITING.id}`, "Waiting on someone"],
+    ["/manage", "Manage"],
   ])("at %s is %s's line, on the chip ground", async (url, name) => {
     await open(url);
     await waitFor(() => expect(link(name)).toHaveAttribute("aria-current", "page"));
@@ -239,6 +241,29 @@ describe("the current screen", () => {
     expect(link("Work")).toHaveAttribute("aria-current", "page");
     await act(() => view.router.navigate(`/task/${TASK_ID}`, { replace: true }));
     expect(link(HOME_NAME)).toHaveAttribute("aria-current", "page");
+  });
+});
+
+describe("Manage", () => {
+  it("is at the foot, above Keep open, its icon alone while collapsed and its name while open", async () => {
+    await open();
+    const manage = link("Manage");
+    expect(manage).toHaveAttribute("href", "/manage");
+    const foot = keepOpen().parentElement!;
+    expect(foot).toContainElement(manage);
+    expect(
+      manage.compareDocumentPosition(keepOpen()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(rail()).getByRole("list", { name: "Saved filters" })).not.toContainElement(
+      manage,
+    );
+    const [mark, name] = [...manage.children] as HTMLElement[];
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(name).toHaveClass("sr-only");
+    act(() => manage.focus());
+    expect(isOpen()).toBe(true);
+    expect(name).not.toHaveClass("sr-only");
+    expect(manage).not.toHaveAttribute("aria-describedby");
   });
 });
 
@@ -311,6 +336,10 @@ describe("its keys", () => {
     expect(keepOpen()).toHaveFocus();
     await user.keyboard("{ArrowDown}");
     expect(keepOpen()).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(link("Manage")).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(link("Waiting on someone")).toHaveFocus();
     await user.keyboard("{Home}");
     expect(link(HOME_NAME)).toHaveFocus();
     await user.keyboard("{ArrowUp}");

@@ -7,7 +7,6 @@ import { useRefetchGate } from "@/api/refetch-gate";
 import type { Project } from "@/api/types.gen";
 import {
   counted,
-  inRailOrder,
   ManageSection,
   nameLinkClass,
   neighbours,
@@ -19,6 +18,7 @@ import {
   useFocusLater,
   type SectionProps,
 } from "@/features/manage/manage-parts";
+import { inRailOrder } from "@/features/rail/rail-model";
 import { projectQuestion } from "@/features/manage/questions";
 import { deleteProject, renameProject } from "@/features/manage/writes";
 import { makeProject } from "@/features/pickers/create";

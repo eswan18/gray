@@ -207,6 +207,7 @@ describe("the shell", () => {
       within(rail).getByRole("link", { name: "Today" }),
       within(rail).getByRole("link", { name: "Upcoming" }),
       within(rail).getByRole("link", { name: "Finance" }),
+      within(rail).getByRole("link", { name: "Manage" }),
     ]);
     const expected = [
       screen.getByRole("link", { name: "Skip to tasks" }),
@@ -214,7 +215,7 @@ describe("the shell", () => {
       screen.getByRole("textbox", { name: "Search" }),
       screen.getByRole("button", { name: "Account" }),
       // The rail, after the header and before main: its views, its
-      // projects, and Keep open at its foot.
+      // projects, and Manage and Keep open at its foot.
       ...within(screen.getByRole("navigation", { name: "Go to" })).getAllByRole("link"),
       screen.getByRole("button", { name: "Keep open" }),
       screen.getByRole("textbox", { name: "Add a task" }),
