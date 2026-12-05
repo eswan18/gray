@@ -47,6 +47,7 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 	ids := map[string]uuid.UUID{
 		"/api/v1/projects/": project.ID, "/api/v1/labels/": label.ID,
 		"/api/v1/filters/": filter.ID, "/api/v1/comments/": comment.ID,
+		"/api/internal/projects/": project.ID,
 	}
 	bodies := map[string]any{http.MethodPatch: `{}`, http.MethodPost: `{"name":"x"}`}
 	checked := 0
@@ -67,7 +68,7 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 			checked++
 		}
 	}
-	assert.Equal(t, 12*3, checked, "every route with an id, in each other form")
+	assert.Equal(t, 13*3, checked, "every route with an id, in each other form")
 
 	// Each is still there, unchanged, by its usual form.
 	var gotProject wire.Project
@@ -99,41 +100,42 @@ func TestOnlyAnIDsUsualFormNamesIt(t *testing.T) {
 // bodyFor is a body each route accepts, so that a refusal of anything
 // else about the request is not its body's.
 var bodyFor = map[string]string{
-	"PATCH /api/v1/me":                  `{}`,
-	"POST /api/v1/projects":             `{"name":"x"}`,
-	"PATCH /api/v1/projects/{id}":       `{}`,
-	"POST /api/v1/projects/{id}/labels": `{"name":"x"}`,
-	"PATCH /api/v1/labels/{id}":         `{}`,
-	"POST /api/v1/tasks":                `{"title":"x"}`,
-	"PATCH /api/v1/tasks/{ref}":         `{}`,
-	"POST /api/v1/tasks/{ref}/complete": `{}`,
-	"POST /api/v1/tasks/{ref}/skip":     `{}`,
-	"POST /api/v1/tasks/{ref}/move":     `{"project_id":"` + uuid.Nil.String() + `"}`,
-	"PUT /api/v1/tasks/{ref}/labels":    `{"label_ids":[]}`,
-	"POST /api/v1/tasks/{ref}/comments": `{"body":"x"}`,
-	"PATCH /api/v1/comments/{id}":       `{}`,
-	"POST /api/v1/filters":              `{"name":"x","where":"true"}`,
-	"POST /api/v1/filters/validate":     `{"where":"true"}`,
-	"PATCH /api/v1/filters/{id}":        `{}`,
-	"POST /api/v1/logout":               ``,
-	"DELETE /api/v1/projects/{id}":      ``,
-	"DELETE /api/v1/labels/{id}":        ``,
-	"DELETE /api/v1/tasks/{ref}":        ``,
-	"POST /api/v1/tasks/{ref}/reopen":   ``,
-	"DELETE /api/v1/comments/{id}":      ``,
-	"DELETE /api/v1/filters/{id}":       ``,
-	"GET /api/v1/config":                ``,
-	"GET /api/v1/me":                    ``,
-	"GET /api/v1/projects":              ``,
-	"GET /api/v1/projects/{id}":         ``,
-	"GET /api/v1/projects/{id}/labels":  ``,
-	"GET /api/v1/tasks":                 ``,
-	"GET /api/v1/tasks/{ref}":           ``,
-	"GET /api/v1/tasks/{ref}/events":    ``,
-	"GET /api/v1/tasks/{ref}/comments":  ``,
-	"GET /api/v1/filters":               ``,
-	"GET /api/v1/filters/{id}":          ``,
-	"GET /api/internal/home":            ``,
+	"PATCH /api/v1/me":                     `{}`,
+	"POST /api/v1/projects":                `{"name":"x"}`,
+	"PATCH /api/v1/projects/{id}":          `{}`,
+	"POST /api/v1/projects/{id}/labels":    `{"name":"x"}`,
+	"PATCH /api/v1/labels/{id}":            `{}`,
+	"POST /api/v1/tasks":                   `{"title":"x"}`,
+	"PATCH /api/v1/tasks/{ref}":            `{}`,
+	"POST /api/v1/tasks/{ref}/complete":    `{}`,
+	"POST /api/v1/tasks/{ref}/skip":        `{}`,
+	"POST /api/v1/tasks/{ref}/move":        `{"project_id":"` + uuid.Nil.String() + `"}`,
+	"PUT /api/v1/tasks/{ref}/labels":       `{"label_ids":[]}`,
+	"POST /api/v1/tasks/{ref}/comments":    `{"body":"x"}`,
+	"PATCH /api/v1/comments/{id}":          `{}`,
+	"POST /api/v1/filters":                 `{"name":"x","where":"true"}`,
+	"POST /api/v1/filters/validate":        `{"where":"true"}`,
+	"PATCH /api/v1/filters/{id}":           `{}`,
+	"POST /api/v1/logout":                  ``,
+	"DELETE /api/v1/projects/{id}":         ``,
+	"DELETE /api/v1/labels/{id}":           ``,
+	"DELETE /api/v1/tasks/{ref}":           ``,
+	"POST /api/v1/tasks/{ref}/reopen":      ``,
+	"DELETE /api/v1/comments/{id}":         ``,
+	"DELETE /api/v1/filters/{id}":          ``,
+	"GET /api/v1/config":                   ``,
+	"GET /api/v1/me":                       ``,
+	"GET /api/v1/projects":                 ``,
+	"GET /api/v1/projects/{id}":            ``,
+	"GET /api/v1/projects/{id}/labels":     ``,
+	"GET /api/v1/tasks":                    ``,
+	"GET /api/v1/tasks/{ref}":              ``,
+	"GET /api/v1/tasks/{ref}/events":       ``,
+	"GET /api/v1/tasks/{ref}/comments":     ``,
+	"GET /api/v1/filters":                  ``,
+	"GET /api/v1/filters/{id}":             ``,
+	"GET /api/internal/home":               ``,
+	"GET /api/internal/projects/{id}/home": ``,
 }
 
 // Every route refuses a query parameter it does not take, and every route

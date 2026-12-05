@@ -104,7 +104,8 @@ func Routes() []Route {
 
 // routeTable is the API of design section 7.2, with GET /api/v1/config
 // (public, for the CLI), the sign-in routes of section 6.2, and the web
-// app's own GET /api/internal/home (web design 8.2).
+// app's own GET /api/internal/home (web design 8.2) and GET
+// /api/internal/projects/{id}/home (web phase 2 design 10.2).
 var routeTable = []Route{
 	{Method: "GET", Path: "/api/health", Access: Public, Op: "readiness: ping the database", handle: (*server).health, quiet: true},
 	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live, quiet: true},
@@ -116,9 +117,11 @@ var routeTable = []Route{
 
 	{Method: "GET", Path: "/api/v1/me", Access: User, Scope: ScopeRead, Op: "Me", handle: (*server).getMe},
 	{Method: "PATCH", Path: "/api/v1/me", Access: User, Scope: ScopeWrite, Op: "UpdateMe", handle: (*server).updateMe},
-	// The web app's own route, not the public API (web design 8.2): only
-	// the web app calls it, and it changes whenever the web app needs.
+	// The web app's own routes, not the public API (web design 8.2): only
+	// the web app calls them, and they change whenever the web app needs.
 	{Method: "GET", Path: "/api/internal/home", Access: User, Scope: ScopeRead, Op: "Home", handle: (*server).home},
+	{Method: "GET", Path: "/api/internal/projects/{id}/home", Access: User, Scope: ScopeRead, Op: "ProjectHome",
+		handle: (*server).projectHome},
 
 	{Method: "GET", Path: "/api/v1/projects", Access: User, Scope: ScopeRead, Op: "ListProjects", handle: (*server).listProjects},
 	{Method: "POST", Path: "/api/v1/projects", Access: User, Scope: ScopeWrite, Op: "CreateProject", handle: (*server).createProject},

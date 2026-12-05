@@ -317,10 +317,11 @@ section 7 of the server design.
   at least 4 hex digits such as the task's `short_id`.
 - **Title search.** `GET /api/v1/tasks?q=...` lists the tasks whose title
   holds `q`, ignoring case: no filter, so no filter turn.
-- **The web app's own route.** `GET /api/internal/home` answers the web
-  app's home screen. Everything under `/api/internal` is the web app's
-  alone, unstable and free to change with it: no other client may call
-  it.
+- **The web app's own routes.** `GET /api/internal/home` answers the web
+  app's home screen, with each project's count of open tasks, and
+  `GET /api/internal/projects/{id}/home` a project's own. Everything
+  under `/api/internal` is the web app's alone, unstable and free to
+  change with it: no other client may call it.
 - **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over
   `api.tasks`, which the server checks against an allowlist and a cost
   model, rebuilds, and runs as a role that can read only the caller's tasks.

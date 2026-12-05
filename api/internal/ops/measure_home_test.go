@@ -112,7 +112,7 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 					return err
 				}
 			}
-			_, _, err := store.HomeTasks(ctx, tx, 50)
+			_, _, err := store.HomeTasks(ctx, tx, 50, nil)
 			return err
 		})
 	}
@@ -158,7 +158,7 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 	recPool := recordingPoolJITOff(t, tdb, rec)
 	rec.start()
 	require.NoError(t, recPool.WithUser(ctx, d.caller, func(tx pgx.Tx) error {
-		_, _, err := store.HomeTasks(ctx, tx, 50)
+		_, _, err := store.HomeTasks(ctx, tx, 50, nil)
 		return err
 	}))
 	var homeSQL string

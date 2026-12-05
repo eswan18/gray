@@ -3,6 +3,7 @@ package ops_test
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -67,29 +68,41 @@ func zoneOnAnotherDate(t *testing.T, now time.Time, from string) string {
 // before the change of time zone. Dates are days from today (D), times
 // hours from the local time when it is seeded (L).
 type homeSeed struct {
-	name       string
-	due        *int
-	hours      *int // the due time, L plus hours
-	readyIn    *int // a one-off's ready date
-	rrule      string
-	lead       *int
-	overdue    string
-	priority   int
-	completed  bool
-	section    string // the section's key, "" for none; rolled is checked apart
-	inDoomed   bool   // in a project that is then deleted
+	name      string
+	due       *int
+	hours     *int // the due time, L plus hours
+	readyIn   *int // a one-off's ready date
+	rrule     string
+	lead      *int
+	overdue   string
+	priority  int
+	completed bool
+	section   string // the section's key on the Overview, "" for none; rolled is checked apart
+	// later: on its project's home, where the Overview has no section for
+	// it, it is in Later.
+	later bool
+	// project is the project it is in: "" the personal one, else the name of
+	// one seedHome makes. seedHome deletes "doomed"; "side" holds tasks of
+	// each section, and "quiet" only tasks that are not open.
+	project    string
 	thenDelete bool
 }
+
+// seededProjects are the projects seedHome makes, besides the personal one.
+var seededProjects = []string{"side", "quiet", "doomed"}
 
 func days(n int) *int { return &n }
 
 // homeSeeds are design 5's cases: a task in each section, and beside each
 // rule the tasks it must leave out. A task not ready with no due date or one
-// more than seven days away is in no section, by the rules' design. A task
-// due today is in Today whether or not its time has passed, and Overdue
+// more than seven days away is in no section of the Overview, by the rules'
+// design, and in Later on its project's home (web phase 2 design 10.3). A
+// task due today is in Today whether or not its time has passed, and Overdue
 // holds only tasks shown on an earlier day, timed or not, whatever their
 // time of day (the owner's decision, web design 5); a bump_today task is
-// shown on today until it is done, so it is in Today, late or not.
+// shown on today until it is done, so it is in Today, late or not. A second
+// project, side, holds a task of each section, and a third, quiet, only a
+// completed and an expired task, so that it has no open count.
 var homeSeeds = []homeSeed{
 	{name: "overdue", due: days(-2), section: "overdue"},
 	{name: "yesterday", due: days(-1), section: "overdue"},
@@ -106,31 +119,46 @@ var homeSeeds = []homeSeed{
 	{name: "tomorrow", due: days(1), section: "coming_up"},
 	{name: "week", due: days(7), section: "coming_up"},
 	{name: "ready-week-plus", due: days(8), section: "ready"},
-	{name: "not-ready-week-plus", due: days(8), readyIn: days(5)},
+	{name: "not-ready-week-plus", due: days(8), readyIn: days(5), later: true},
 	{name: "ready-undated", section: "ready"},
-	{name: "not-ready-undated", readyIn: days(1)},
+	{name: "not-ready-undated", readyIn: days(1), later: true},
 	{name: "ready-soon", due: days(3), section: "coming_up"},
 	{name: "not-ready-soon", due: days(3), readyIn: days(2), section: "coming_up"},
 	{name: "completed", due: days(0), completed: true},
 	{name: "repeating", due: days(0), rrule: "FREQ=DAILY", priority: 1, section: "today"},
-	{name: "repeating-lead", due: days(10), rrule: "FREQ=WEEKLY", lead: days(3)},
+	{name: "repeating-lead", due: days(10), rrule: "FREQ=WEEKLY", lead: days(3), later: true},
 	{name: "repeating-lead-ready", due: days(9), rrule: "FREQ=MONTHLY", lead: days(10), section: "ready"},
 	{name: "rolled", due: days(-3), rrule: "FREQ=DAILY", overdue: "bump_next"},
 	{name: "deleted", due: days(0), thenDelete: true},
-	{name: "in-deleted-project", due: days(0), inDoomed: true},
+	{name: "in-deleted-project", due: days(0), project: "doomed"},
+	{name: "side-overdue", due: days(-2), section: "overdue", project: "side"},
+	{name: "side-today", due: days(0), section: "today", project: "side"},
+	{name: "side-ready", section: "ready", project: "side"},
+	{name: "side-coming-up", due: days(4), section: "coming_up", project: "side"},
+	{name: "side-later", due: days(9), readyIn: days(3), later: true, project: "side"},
+	{name: "side-completed", due: days(0), completed: true, project: "side"},
+	{name: "side-expired", due: days(-1), overdue: "expire", project: "side"},
+	{name: "side-deleted", readyIn: days(1), thenDelete: true, project: "side"},
+	{name: "quiet-completed", completed: true, project: "quiet"},
+	{name: "quiet-expired", due: days(-2), overdue: "expire", project: "quiet"},
 }
 
-// seedHome makes, as user, through the operations, one task per row of
-// homeSeeds, titled by the row's name, with dates from user's today and
-// times from now's local time in zone, user's zone; then deletes
-// "deleted", and the project "doomed" that holds "in-deleted-project". It
-// returns the tasks' ids by name.
-func (e *env) seedHome(user uuid.UUID, zone string, now time.Time) map[string]uuid.UUID {
+// seedHome makes, as user, through the operations, the projects of
+// seededProjects and one task per row of homeSeeds, titled by the row's
+// name, with dates from user's today and times from now's local time in
+// zone, user's zone; then deletes the rows marked thenDelete, and the
+// project "doomed" that holds "in-deleted-project". It returns the tasks'
+// ids by name, and the projects' by name, the personal one's under "".
+func (e *env) seedHome(user uuid.UUID, zone string, now time.Time) (map[string]uuid.UUID, map[string]uuid.UUID) {
 	e.t.Helper()
 	today := e.today(user)
 	local := localIn(e.t, now, zone)
-	doomed, err := e.ops.CreateProject(e.ctx, user, wire.ProjectCreate{Name: "doomed"})
-	require.NoError(e.t, err)
+	projects := map[string]uuid.UUID{"": e.personal(user)}
+	for _, name := range seededProjects {
+		p, err := e.ops.CreateProject(e.ctx, user, wire.ProjectCreate{Name: name})
+		require.NoError(e.t, err)
+		projects[name] = p.ID
+	}
 	ids := map[string]uuid.UUID{}
 	for _, s := range homeSeeds {
 		in := wire.TaskCreate{Title: s.name}
@@ -161,16 +189,15 @@ func (e *env) seedHome(user uuid.UUID, zone string, now time.Time) map[string]uu
 			done := now.Add(-time.Minute).UTC()
 			in.CompletedAt = &done
 		}
-		if s.inDoomed {
-			in.ProjectID = &doomed.ID
-		}
+		project := projects[s.project]
+		in.ProjectID = &project
 		ids[s.name] = e.mustCreate(user, in).ID
 		if s.thenDelete {
 			require.NoError(e.t, e.ops.DeleteTask(e.ctx, user, ids[s.name].String()))
 		}
 	}
-	require.NoError(e.t, e.ops.DeleteProject(e.ctx, user, doomed.ID))
-	return ids
+	require.NoError(e.t, e.ops.DeleteProject(e.ctx, user, projects["doomed"]))
+	return ids, projects
 }
 
 // homeOrder is a section's order: shown due date, undated last; due time,
@@ -203,11 +230,14 @@ func nullsLast[T fmt.Stringer](x, y *T) int {
 	return cmp.Compare((*x).String(), (*y).String())
 }
 
-// sectionKeys is store.HomeSections' keys, in order.
-func sectionKeys() []string {
+// sectionKeys is store.HomeSections' keys, in order: a project's home's
+// when project, the Overview's, without the ProjectOnly ones, else.
+func sectionKeys(project bool) []string {
 	var keys []string
 	for _, s := range store.HomeSections {
-		keys = append(keys, s.Key)
+		if project || !s.ProjectOnly {
+			keys = append(keys, s.Key)
+		}
 	}
 	return keys
 }
@@ -216,12 +246,10 @@ func sectionKeys() []string {
 // screen shows and not a copy of it, as a task list's where through the
 // real filter path (ListTasks: the filter's parser and allowlist, then the
 // filter run as gray_filter over api.tasks, in the caller's zone), and
-// holds the two to each other: each section holds exactly the tasks its SQL
-// selects, counts them all, and lists the first Limit of them in its order,
-// each task exactly as the list gives it, short id and labels included.
-// No task is in two sections; every open task api.tasks shows that is due
-// within seven days or is ready is in one, and no other; Coming up's days
-// count its tasks by date; no task of others' is shown. If the user's date
+// holds the two to each other (holdSections). Every open task api.tasks
+// shows that is due within seven days or is ready is in a section, and no
+// other; and the open counts are, for each project with an open task and
+// no other, how many open tasks the list shows of it. If the user's date
 // turned over during the check, it runs once more. It returns the home and
 // each of the user's open tasks' section key, "" for none.
 func (e *env) checkHome(user uuid.UUID, others []uuid.UUID) (webwire.Home, map[uuid.UUID]string) {
@@ -231,14 +259,7 @@ func (e *env) checkHome(user uuid.UUID, others []uuid.UUID) (webwire.Home, map[u
 		before := e.today(user)
 		home, err := e.ops.Home(e.ctx, user)
 		require.NoError(t, err)
-		selected := make([][]wire.Task, len(home.Sections))
-		for i, s := range home.Sections {
-			where := s.SQL
-			list, err := e.ops.ListTasks(e.ctx, user,
-				wire.TaskListParams{Where: &where, ListParams: wire.ListParams{Limit: 1000}})
-			require.NoError(t, err, "%s: %s", s.Key, s.SQL)
-			selected[i] = list
-		}
+		selected := e.selectSections(user, home.Sections, nil)
 		open := e.list(user, wire.TaskListParams{Where: strp("completed_at IS NULL"), ListParams: wire.ListParams{Limit: 1000}})
 		after := e.today(user)
 		if (before != after || home.Today != before) && attempt == 1 {
@@ -248,40 +269,8 @@ func (e *env) checkHome(user uuid.UUID, others []uuid.UUID) (webwire.Home, map[u
 		require.Equal(t, before, home.Today, "Today is the user's date")
 		require.Equal(t, before, after, "the user's date turned over twice")
 
-		require.Equal(t, sectionKeys(), keysOf(home), "the sections, in order")
-		listed := map[uuid.UUID]wire.Task{}
-		for _, list := range append(slices.Clone(selected), open) {
-			for _, task := range list {
-				listed[task.ID] = task
-			}
-		}
-		placed := map[uuid.UUID]string{}
-		for i, s := range home.Sections {
-			want := slices.SortedFunc(slices.Values(selected[i]), homeOrder)
-			assert.Equal(t, len(want), s.Count, "%s: Count is not how many tasks %q selects", s.Key, s.SQL)
-			assert.Equal(t, 50, s.Limit, s.Key)
-			assert.Equal(t, taskIDs(want[:min(len(want), s.Limit)]), taskIDs(s.Tasks),
-				"%s: Home's tasks are not the first %d, in order, of what %q selects", s.Key, s.Limit, s.SQL)
-			for _, task := range s.Tasks {
-				assert.Equal(t, listed[task.ID], task, "%s: %s is not as the list gives it", s.Key, task.Title)
-			}
-			for _, task := range selected[i] {
-				require.NotContains(t, placed, task.ID, "%s is in both %s and %s", task.Title, placed[task.ID], s.Key)
-				placed[task.ID] = s.Key
-			}
-			var days []webwire.HomeDay
-			if s.GroupByDay {
-				for _, task := range want {
-					require.NotNil(t, task.DisplayDueDate, "%s: %s has no date", s.Key, task.Title)
-					if n := len(days); n > 0 && days[n-1].Date == *task.DisplayDueDate {
-						days[n-1].Count++
-					} else {
-						days = append(days, webwire.HomeDay{Date: *task.DisplayDueDate, Count: 1})
-					}
-				}
-			}
-			assert.Equal(t, append([]webwire.HomeDay{}, days...), s.Days, "%s: Days", s.Key)
-		}
+		require.Equal(t, sectionKeys(false), keysOf(home.Sections), "the sections, in order")
+		placed := e.holdSections(home.Sections, selected, open, others)
 		week := addDays(t, home.Today, 7)
 		sections := map[uuid.UUID]string{}
 		for _, task := range open {
@@ -295,16 +284,140 @@ func (e *env) checkHome(user uuid.UUID, others []uuid.UUID) (webwire.Home, map[u
 		for id, key := range placed {
 			assert.Contains(t, sections, id, "%s holds a task that is not open", key)
 		}
-		for _, id := range others {
-			assert.NotContains(t, placed, id, "another user's task is on this user's home")
+		assert.Equal(t, openCountsOf(open), home.OpenCounts,
+			"the open counts are not each project's open tasks, in order of project id")
+		return home, sections
+	}
+}
+
+// openCountsOf is what the open counts must be when open is every open
+// task: each project that has one, with how many, in order of project id,
+// byte by byte, as Postgres compares a uuid.
+func openCountsOf(open []wire.Task) []webwire.OpenCount {
+	counts := map[uuid.UUID]int{}
+	for _, task := range open {
+		counts[task.ProjectID]++
+	}
+	out := []webwire.OpenCount{}
+	for id, n := range counts {
+		out = append(out, webwire.OpenCount{ProjectID: id, Count: n})
+	}
+	slices.SortFunc(out, func(a, b webwire.OpenCount) int { return slices.Compare(a.ProjectID[:], b.ProjectID[:]) })
+	return out
+}
+
+// checkProjectHome reads user's home of project and holds each section to
+// its SQL as checkHome does, each run as a task list's where with the
+// project's project_id: what "Show all" asks for there. The five sections
+// hold every open task of the project, each once, and their counts sum to
+// how many there are. If the user's date turned over during the check, it
+// runs once more. It returns the project's home and each of its open
+// tasks' section key.
+func (e *env) checkProjectHome(user, project uuid.UUID, others []uuid.UUID) (webwire.ProjectHome, map[uuid.UUID]string) {
+	t := e.t
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		before := e.today(user)
+		home, err := e.ops.ProjectHome(e.ctx, user, project)
+		require.NoError(t, err)
+		selected := e.selectSections(user, home.Sections, &project)
+		open := e.list(user, wire.TaskListParams{Where: strp("completed_at IS NULL"), ProjectID: &project,
+			ListParams: wire.ListParams{Limit: 1000}})
+		after := e.today(user)
+		if (before != after || home.Today != before) && attempt == 1 {
+			t.Logf("the user's date turned over during the check: once more")
+			continue
+		}
+		require.Equal(t, before, home.Today, "Today is the user's date")
+		require.Equal(t, before, after, "the user's date turned over twice")
+
+		got, err := e.ops.GetProject(e.ctx, user, project)
+		require.NoError(t, err)
+		assert.Equal(t, got, home.Project, "the project is as GET /projects/{id} gives it")
+		require.Equal(t, sectionKeys(true), keysOf(home.Sections), "the sections, in order")
+		placed := e.holdSections(home.Sections, selected, open, others)
+		sum := 0
+		for _, s := range home.Sections {
+			sum += s.Count
+		}
+		assert.Equal(t, len(open), sum, "the sections' counts are not the project's open tasks")
+		assert.ElementsMatch(t, taskIDs(open), slices.Collect(maps.Keys(placed)), "the sections do not hold every open task")
+		sections := map[uuid.UUID]string{}
+		for _, task := range open {
+			assert.Equal(t, project, task.ProjectID)
+			sections[task.ID] = placed[task.ID]
 		}
 		return home, sections
 	}
 }
 
-func keysOf(h webwire.Home) []string {
+// selectSections runs each of sections' SQL as user's task list's where,
+// within project when it is given.
+func (e *env) selectSections(user uuid.UUID, sections []webwire.HomeSection, project *uuid.UUID) [][]wire.Task {
+	e.t.Helper()
+	selected := make([][]wire.Task, len(sections))
+	for i, s := range sections {
+		where := s.SQL
+		list, err := e.ops.ListTasks(e.ctx, user,
+			wire.TaskListParams{Where: &where, ProjectID: project, ListParams: wire.ListParams{Limit: 1000}})
+		require.NoError(e.t, err, "%s: %s", s.Key, s.SQL)
+		selected[i] = list
+	}
+	return selected
+}
+
+// holdSections holds each section to what its SQL selected: it holds
+// exactly those tasks, counts them all, and lists the first Limit of them
+// in its order, each task exactly as the list gives it, short id and labels
+// included; Coming up's days count its tasks by date, and no other section
+// has days. No task is in two sections, and no task of others' in any. It
+// returns each placed task's section key.
+func (e *env) holdSections(sections []webwire.HomeSection, selected [][]wire.Task, open []wire.Task,
+	others []uuid.UUID) map[uuid.UUID]string {
+	t := e.t
+	t.Helper()
+	listed := map[uuid.UUID]wire.Task{}
+	for _, list := range append(slices.Clone(selected), open) {
+		for _, task := range list {
+			listed[task.ID] = task
+		}
+	}
+	placed := map[uuid.UUID]string{}
+	for i, s := range sections {
+		want := slices.SortedFunc(slices.Values(selected[i]), homeOrder)
+		assert.Equal(t, len(want), s.Count, "%s: Count is not how many tasks %q selects", s.Key, s.SQL)
+		assert.Equal(t, 50, s.Limit, s.Key)
+		assert.Equal(t, taskIDs(want[:min(len(want), s.Limit)]), taskIDs(s.Tasks),
+			"%s: the tasks are not the first %d, in order, of what %q selects", s.Key, s.Limit, s.SQL)
+		for _, task := range s.Tasks {
+			assert.Equal(t, listed[task.ID], task, "%s: %s is not as the list gives it", s.Key, task.Title)
+		}
+		for _, task := range selected[i] {
+			require.NotContains(t, placed, task.ID, "%s is in both %s and %s", task.Title, placed[task.ID], s.Key)
+			placed[task.ID] = s.Key
+		}
+		var days []webwire.HomeDay
+		if s.GroupByDay {
+			for _, task := range want {
+				require.NotNil(t, task.DisplayDueDate, "%s: %s has no date", s.Key, task.Title)
+				if n := len(days); n > 0 && days[n-1].Date == *task.DisplayDueDate {
+					days[n-1].Count++
+				} else {
+					days = append(days, webwire.HomeDay{Date: *task.DisplayDueDate, Count: 1})
+				}
+			}
+		}
+		assert.Equal(t, append([]webwire.HomeDay{}, days...), s.Days, "%s: Days", s.Key)
+	}
+	for _, id := range others {
+		assert.NotContains(t, placed, id, "another user's task is in a section of this user's")
+	}
+	return placed
+}
+
+func keysOf(sections []webwire.HomeSection) []string {
 	var keys []string
-	for _, s := range h.Sections {
+	for _, s := range sections {
 		keys = append(keys, s.Key)
 	}
 	return keys
@@ -334,10 +447,13 @@ func sectionOf(sections map[uuid.UUID]string, ids map[string]uuid.UUID, name str
 
 // Each section's SQL, run as a task list's where through the real filter
 // path, selects exactly the tasks Home put in that section (the owner's
-// decision, web design 5): for two users with the same kinds of task,
-// before and after a change of time zone that moves one's date. checkHome
-// holds each home to its SQL; this test seeds design 5's cases and checks
-// where each one lands.
+// decision, web design 5), and, run with a project's project_id, exactly
+// the tasks that project's home put there (web phase 2 design 10.3): for
+// two users with the same kinds of task, before and after a change of time
+// zone that moves one's date. checkHome and checkProjectHome hold each home
+// to its SQL; this test seeds design 5's cases and checks where each one
+// lands, on the Overview and on its project's home, and that each project's
+// sections count what the Overview's open counts give it.
 func TestHomeSectionsAreTheirSQL(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -347,11 +463,13 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 		_, err := e.ops.UpdateMe(e.ctx, u, wire.UserPatch{Timezone: wire.Some(zone)})
 		require.NoError(t, err)
 	}
-	a := e.seedHome(e.a, zone, now)
-	b := e.seedHome(e.b, zone, now)
+	a, aProjects := e.seedHome(e.a, zone, now)
+	b, bProjects := e.seedHome(e.b, zone, now)
 
 	homeA, inA := e.checkHome(e.a, values(b))
 	homeB, inB := e.checkHome(e.b, values(a))
+	projectsA := e.checkProjectHomes(e.a, aProjects, homeA, values(b))
+	e.checkProjectHomes(e.b, bProjects, homeB, values(a))
 	for _, u := range []struct {
 		name     string
 		ids      map[string]uuid.UUID
@@ -367,13 +485,35 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 			assert.Equal(t, s.section, got, "%s: %s", u.name, s.name)
 		}
 	}
+	// On its project's home, each seed is where the Overview put it, or in
+	// Later; a task that is not open, or is in a deleted project, nowhere.
+	for _, s := range homeSeeds {
+		got := sectionOf(projectsA, a, s.name)
+		want := s.section
+		if s.later {
+			want = "later"
+		}
+		if s.name == "rolled" {
+			assert.Contains(t, []string{"today", "coming_up"}, got, "A's project home: rolled")
+			continue
+		}
+		assert.Equal(t, want, got, "A's project home: %s", s.name)
+	}
+	assert.NotContains(t, countedProjects(homeA), aProjects["quiet"], "a project with no open task has no open count")
+	assert.NotContains(t, countedProjects(homeA), aProjects["doomed"], "a deleted project has no open count")
+	assert.Contains(t, countedProjects(homeA), aProjects["side"])
+	for _, id := range bProjects {
+		assert.NotContains(t, countedProjects(homeA), id, "another user's project has an open count")
+	}
+
 	// Time first, untimed after, so that what is late today comes first;
 	// then priority 1; then creation, each seed made in its own request in
 	// homeSeeds' order: today-timed-past before bumped-timed-past, at the
-	// same time, and today, bumped and rolled, all priority 4 and untimed,
-	// as they were made, not by title (bumped, rolled, today).
+	// same time, and today, bumped, rolled and side-today, all priority 4
+	// and untimed, as they were made, not by title (bumped, rolled,
+	// side-today, today).
 	assert.Equal(t, []string{"today-timed-past", "bumped-timed-past", "today-timed-later", "bumped-timed-later",
-		"repeating", "today", "bumped", "rolled"}, titles(homeA.Sections[1].Tasks))
+		"repeating", "today", "bumped", "rolled", "side-today"}, titles(homeA.Sections[1].Tasks))
 	// is_overdue keeps its meaning: what is late today is overdue, and
 	// shown so, though it is in Today; what is due later today is not.
 	overdue := map[string]bool{}
@@ -394,6 +534,7 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 	_, err := e.ops.UpdateMe(e.ctx, e.a, wire.UserPatch{Timezone: wire.Some(moved)})
 	require.NoError(t, err)
 	homeA2, inA2 := e.checkHome(e.a, values(b))
+	projectsA2 := e.checkProjectHomes(e.a, aProjects, homeA2, values(b))
 	t.Logf("A moved from %s, on %v, to %s, on %v", zone, homeA.Today, moved, homeA2.Today)
 	require.NotEqual(t, homeA.Today, homeA2.Today, "the change of zone moved A's date")
 	changed := 0
@@ -406,9 +547,13 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 	if homeA2.Today.Time().After(homeA.Today.Time()) {
 		assert.Equal(t, "overdue", sectionOf(inA2, a, "today"), "a day later, what was due today is overdue")
 		assert.Equal(t, "coming_up", sectionOf(inA2, a, "ready-week-plus"), "a day later, eight days off is seven")
+		assert.Equal(t, "coming_up", sectionOf(projectsA2, a, "not-ready-week-plus"),
+			"a day later, a task not ready and eight days off is seven days off: out of Later, in Coming up")
 	} else {
 		assert.Equal(t, "coming_up", sectionOf(inA2, a, "today"), "a day earlier, what was due today is tomorrow")
 		assert.Equal(t, "today", sectionOf(inA2, a, "expired"), "a day earlier, what expired yesterday is due today")
+		assert.Equal(t, "today", sectionOf(projectsA2, a, "side-expired"),
+			"a day earlier, what expired yesterday is due today, on its project's home too")
 	}
 
 	// B's home is as it was.
@@ -421,12 +566,50 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 	_, err = e.ops.UpdateMe(e.ctx, e.a, wire.UserPatch{Timezone: wire.Some(zone)})
 	require.NoError(t, err)
 	homeA3, inA3 := e.checkHome(e.a, values(b))
+	projectsA3 := e.checkProjectHomes(e.a, aProjects, homeA3, values(b))
 	assert.Equal(t, homeA.Today, homeA3.Today)
 	for name, id := range a {
 		if name != "rolled" {
 			assert.Equal(t, inA[id], inA3[id], "back in %s: %s", zone, name)
+			assert.Equal(t, projectsA[id], projectsA3[id], "back in %s, on its project's home: %s", zone, name)
 		}
 	}
+}
+
+// checkProjectHomes holds the home of each live project of projects, user's,
+// to its SQL (checkProjectHome), and its sections' counts to home's open
+// count of it, 0 when home has none. It returns each open task's section
+// key on its project's home.
+func (e *env) checkProjectHomes(user uuid.UUID, projects map[string]uuid.UUID, home webwire.Home,
+	others []uuid.UUID) map[uuid.UUID]string {
+	e.t.Helper()
+	counts := map[uuid.UUID]int{}
+	for _, c := range home.OpenCounts {
+		counts[c.ProjectID] = c.Count
+	}
+	out := map[uuid.UUID]string{}
+	for name, project := range projects {
+		if name == "doomed" {
+			continue
+		}
+		ph, sections := e.checkProjectHome(user, project, others)
+		sum := 0
+		for _, s := range ph.Sections {
+			sum += s.Count
+		}
+		assert.Equal(e.t, counts[project], sum, "project %q: its sections do not count its open count", name)
+		maps.Copy(out, sections)
+	}
+	return out
+}
+
+// countedProjects are the projects home's open counts name.
+func countedProjects(home webwire.Home) []uuid.UUID {
+	var out []uuid.UUID
+	for _, c := range home.OpenCounts {
+		out = append(out, c.ProjectID)
+	}
+	return out
 }
 
 // Every kind of task the rules tell apart, generated: due eight, seven or
@@ -434,12 +617,13 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 // two hours before or after now; in each overdue mode but bump_next, which
 // roll-forward moves (TestHomeRollsForwardFirst); a one-off ready, a
 // one-off not ready yet, a weekly task ready two days before it is due, and
-// a one-off completed. checkHome holds each section to its shown SQL, run
-// through the real filter path, and no task to two sections; and each open
-// task is in the section its shown due date gives, worked out here apart
-// from the store's rules: an earlier day Overdue, today Today, whatever the
-// time, the next seven days Coming up, and later or never Ready when it is
-// ready, else none. is_overdue keeps its meaning: in Today, a task is
+// a one-off completed. checkHome and checkProjectHome hold each section to
+// its shown SQL, run through the real filter path, and no task to two
+// sections; and each open task is in the section its shown due date gives,
+// worked out here apart from the store's rules: an earlier day Overdue,
+// today Today, whatever the time, the next seven days Coming up, and later
+// or never Ready when it is ready, else none on the Overview and Later on
+// its project's home. is_overdue keeps its meaning: in Today, a task is
 // overdue exactly when it has a time and that time has passed.
 func TestHomeSectionsOverEveryKindOfTask(t *testing.T) {
 	t.Parallel()
@@ -518,6 +702,8 @@ func TestHomeSectionsOverEveryKindOfTask(t *testing.T) {
 
 	home, sections := e.checkHome(e.a, nil)
 	require.Equal(t, today, home.Today, "the date turned over: the test's dates are a day off")
+	projectHome, inProject := e.checkProjectHome(e.a, e.personal(e.a), nil)
+	require.Equal(t, today, projectHome.Today, "the date turned over: the test's dates are a day off")
 	open := e.list(e.a, wire.TaskListParams{Where: strp("completed_at IS NULL"), ListParams: wire.ListParams{Limit: 1000}})
 	require.NotEmpty(t, open)
 	require.Less(t, len(open), made, "the completed, and what expired, are not open")
@@ -536,7 +722,12 @@ func TestHomeSectionsOverEveryKindOfTask(t *testing.T) {
 			want = "ready"
 		}
 		assert.Equal(t, want, sections[task.ID], "%s (shown %v, ready %v)", task.Title, task.DisplayDueDate, task.IsReady)
-		in[sections[task.ID]]++
+		if want == "" {
+			want = "later"
+		}
+		assert.Equal(t, want, inProject[task.ID], "on its project's home: %s (shown %v, ready %v)",
+			task.Title, task.DisplayDueDate, task.IsReady)
+		in[inProject[task.ID]]++
 		if sections[task.ID] == "today" {
 			late := task.DueTime != nil && *task.DueTime == *timeAt(-2)
 			assert.Equal(t, late, task.IsOverdue, "%s: in Today, overdue exactly when its time has passed", task.Title)
@@ -545,10 +736,10 @@ func TestHomeSectionsOverEveryKindOfTask(t *testing.T) {
 			assert.Equal(t, "today", sections[task.ID], "%s: bumped, it is shown on today and is in Today", task.Title)
 		}
 	}
-	for _, key := range sectionKeys() {
+	for _, key := range sectionKeys(true) {
 		assert.Positive(t, in[key], "no task of the grid is in %s", key)
 	}
-	assert.Positive(t, in[""], "no open task of the grid is in no section")
+	assert.Zero(t, in[""], "an open task of the grid is in no section of its project's home")
 }
 
 // A section counts all its tasks and lists the first 50, in its order; Coming
@@ -624,7 +815,9 @@ func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 }
 
 // A new user's home: the four sections, in order, as store.HomeSections
-// gives them, each empty, with no null array.
+// gives them, each empty, with no null array and no open count; and the
+// personal project's home: the five, Later last, hidden when empty and not
+// grouped by day, with the project as GET /projects/{id} gives it.
 func TestHomeShape(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -633,28 +826,51 @@ func TestHomeShape(t *testing.T) {
 	me, err := e.ops.Me(e.ctx, e.a)
 	require.NoError(t, err)
 	assert.Equal(t, me.Today, home.Today)
+	assert.Equal(t, []webwire.OpenCount{}, home.OpenCounts)
 	require.Len(t, home.Sections, 4)
-	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up"}, keysOf(home))
-	for i, s := range home.Sections {
-		def := store.HomeSections[i]
-		assert.Equal(t, def.Name, s.Name)
-		assert.Equal(t, def.SQL, s.SQL)
-		assert.Equal(t, s.Key == "overdue", s.HideWhenEmpty, s.Key)
-		assert.Equal(t, s.Key == "coming_up", s.GroupByDay, s.Key)
-		assert.Zero(t, s.Count, s.Key)
-		assert.Equal(t, 50, s.Limit, s.Key)
-		assert.Equal(t, []wire.Task{}, s.Tasks, s.Key)
-		assert.Equal(t, []webwire.HomeDay{}, s.Days, s.Key)
+	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up"}, keysOf(home.Sections))
+	assert.Equal(t, []string{"Overdue", "Today", "Ready", "Coming up"}, namesOf(home.Sections))
+
+	projectHome, err := e.ops.ProjectHome(e.ctx, e.a, me.PersonalProjectID)
+	require.NoError(t, err)
+	assert.Equal(t, me.Today, projectHome.Today)
+	personal, err := e.ops.GetProject(e.ctx, e.a, me.PersonalProjectID)
+	require.NoError(t, err)
+	assert.Equal(t, personal, projectHome.Project)
+	require.Len(t, projectHome.Sections, 5)
+	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up", "later"}, keysOf(projectHome.Sections))
+	assert.Equal(t, []string{"Overdue", "Today", "Ready", "Coming up", "Later"}, namesOf(projectHome.Sections))
+	assert.Equal(t, "NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
+		projectHome.Sections[4].SQL)
+
+	for _, sections := range [][]webwire.HomeSection{home.Sections, projectHome.Sections} {
+		for i, s := range sections {
+			def := store.HomeSections[i]
+			assert.Equal(t, def.Name, s.Name)
+			assert.Equal(t, def.SQL, s.SQL)
+			assert.Equal(t, s.Key == "overdue" || s.Key == "later", s.HideWhenEmpty, s.Key)
+			assert.Equal(t, s.Key == "coming_up", s.GroupByDay, s.Key)
+			assert.Zero(t, s.Count, s.Key)
+			assert.Equal(t, 50, s.Limit, s.Key)
+			assert.Equal(t, []wire.Task{}, s.Tasks, s.Key)
+			assert.Equal(t, []webwire.HomeDay{}, s.Days, s.Key)
+			// The SQL is shown as it is: one line, no SQL comment, nothing a
+			// filter would refuse (checkHome and checkProjectHome run it).
+			assert.NotContains(t, s.SQL, "\n", s.Key)
+			assert.NotContains(t, s.SQL, "--", s.Key)
+			assert.Equal(t, strings.TrimSpace(s.SQL), s.SQL, s.Key)
+		}
 	}
-	assert.Equal(t, []string{"Overdue", "Today", "Ready", "Coming up"},
-		[]string{home.Sections[0].Name, home.Sections[1].Name, home.Sections[2].Name, home.Sections[3].Name})
-	// The SQL is shown as it is: one line, no SQL comment, nothing a filter
-	// would refuse (checkHome runs it).
-	for _, s := range home.Sections {
-		assert.NotContains(t, s.SQL, "\n", s.Key)
-		assert.NotContains(t, s.SQL, "--", s.Key)
-		assert.Equal(t, strings.TrimSpace(s.SQL), s.SQL, s.Key)
+	// The Overview's sections are a project's but Later, in the same order.
+	assert.Equal(t, projectHome.Sections[:4], home.Sections)
+}
+
+func namesOf(sections []webwire.HomeSection) []string {
+	var names []string
+	for _, s := range sections {
+		names = append(names, s.Name)
 	}
+	return names
 }
 
 // Home rolls the caller's overdue bump_next tasks forward first, as a list
@@ -671,4 +887,60 @@ func TestHomeRollsForwardFirst(t *testing.T) {
 	require.Len(t, home.Sections[1].Tasks, 1)
 	assert.Equal(t, task.ID, home.Sections[1].Tasks[0].ID, "in Today")
 	assert.Zero(t, home.Sections[0].Count, "nothing is overdue")
+}
+
+// A project's home rolls the caller's overdue bump_next tasks forward
+// first, as the Overview's does: all of them, not only the project's.
+func TestProjectHomeRollsForwardFirst(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	task := e.seedBumpNext(e.a, "daily", addDays(t, today, -3), "FREQ=DAILY")
+	other, err := e.ops.CreateProject(e.ctx, e.a, wire.ProjectCreate{Name: "other"})
+	require.NoError(t, err)
+	_, err = e.ops.ProjectHome(e.ctx, e.a, other.ID)
+	require.NoError(t, err)
+	assert.Equal(t, today.String(), e.dueDate(task.ID), "rolled to today by another project's home")
+
+	again := e.seedBumpNext(e.a, "again", addDays(t, today, -2), "FREQ=DAILY")
+	home, err := e.ops.ProjectHome(e.ctx, e.a, e.personal(e.a))
+	require.NoError(t, err)
+	assert.Equal(t, today.String(), e.dueDate(again.ID), "rolled to today")
+	assert.ElementsMatch(t, []uuid.UUID{task.ID, again.ID}, taskIDs(home.Sections[1].Tasks), "both in Today")
+	assert.Zero(t, home.Sections[0].Count, "nothing is overdue")
+}
+
+// A project's home is NOT_FOUND, exactly as GET /projects/{id} is, for a
+// project the caller cannot see: one that never was, another user's, and a
+// deleted one; row-level security decides, not Go. The caller's own tasks
+// are rolled forward first all the same, since the roll comes before the
+// project is read.
+func TestProjectHomeOfNoProjectIsNotFound(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	doomed, err := e.ops.CreateProject(e.ctx, e.a, wire.ProjectCreate{Name: "doomed"})
+	require.NoError(t, err)
+	e.mustCreate(e.a, wire.TaskCreate{Title: "in doomed", ProjectID: &doomed.ID, DueDate: datep(today)})
+	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, doomed.ID))
+	b := e.personal(e.b)
+	e.mustCreate(e.b, wire.TaskCreate{Title: "B's", DueDate: datep(today)})
+
+	for name, project := range map[string]uuid.UUID{
+		"unknown":      uuid.New(),
+		"another's":    b,
+		"deleted":      doomed.ID,
+		"the nil uuid": uuid.Nil,
+	} {
+		task := e.seedBumpNext(e.a, name, addDays(t, today, -3), "FREQ=DAILY")
+		_, err := e.ops.ProjectHome(e.ctx, e.a, project)
+		requireNotFound(t, err)
+		assert.Equal(t, today.String(), e.dueDate(task.ID), "%s: the roll was made first", name)
+		_, err = e.ops.GetProject(e.ctx, e.a, project)
+		requireNotFound(t, err)
+	}
+	// B's own home of it is there.
+	home, err := e.ops.ProjectHome(e.ctx, e.b, b)
+	require.NoError(t, err)
+	assert.Equal(t, 1, home.Sections[1].Count)
 }
