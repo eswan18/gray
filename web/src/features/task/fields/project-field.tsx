@@ -17,6 +17,7 @@ import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange } from "@/features/task/use-task-edit";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { selectArrow } from "@/ui/control";
 
 /** The warning before a move takes labels off (web design 6): labels belong to a project. */
 export function labelsWillGo(names: readonly string[]): string {
@@ -197,7 +198,7 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
                 }}
                 // Leaving the editor commits and closes it; moving to its Try again does not.
                 staysOpenFor={(next, select) => select.parentElement?.contains(next) ?? false}
-                className={cn(controlClass, "max-w-full", phone && "min-h-11")}
+                className={cn(controlClass, selectArrow, "max-w-full", phone && "min-h-11")}
               >
                 {!listed && <option value={task.project_id}>{task.project_name}</option>}
                 {options.map((p) => (

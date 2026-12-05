@@ -26,6 +26,7 @@ import {
 } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { selectArrow } from "@/ui/control";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export type { FieldLayout };
@@ -328,7 +329,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
         )}
         value={draft.choice}
         onChange={(e) => change({ choice: e.target.value as Choice })}
-        className={cn(control, phone && "min-h-11")}
+        className={cn(control, selectArrow, phone && "min-h-11")}
       >
         {task.rrule !== null && fromRule(task.rrule).kind === "custom" && (
           <option value="custom">Keep the current rule</option>
@@ -425,7 +426,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
               id={ids.unit}
               value={draft.unit}
               onChange={(e) => change({ unit: e.target.value as Unit })}
-              className={cn(control, phone && "min-h-11")}
+              className={cn(control, selectArrow, phone && "min-h-11")}
             >
               {UNITS.map((u) => (
                 <option key={u.value} value={u.value}>
@@ -469,7 +470,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
               aria-invalid={refused.mode ? true : undefined}
               aria-describedby={refused.mode ? ids.modeError : undefined}
               onChange={(e) => change({ mode: e.target.value })}
-              className={cn(control, phone && "min-h-11")}
+              className={cn(control, selectArrow, phone && "min-h-11")}
             >
               {modes.map((m) => {
                 const words = modeWords(m);

@@ -5,6 +5,7 @@ import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { cn } from "@/ui/cn";
+import { selectArrow } from "@/ui/control";
 
 const NAMES = ["priority"] as const;
 
@@ -61,7 +62,7 @@ export function PriorityField({
             setEditing(false);
             if (priority !== task.priority) send({ priority });
           }}
-          className={cn(controlClass, layout === "phone" && "min-h-11")}
+          className={cn(controlClass, selectArrow, layout === "phone" && "min-h-11")}
         >
           {PRIORITIES.map((p) => (
             <option key={p.value} value={p.value}>

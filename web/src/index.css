@@ -96,6 +96,28 @@
   --radius-lg: 8px;
 }
 
+/* A select drawn by the app rather than the platform (ui/control.ts's
+   selectArrow). Chrome on macOS draws its own select at a height of its
+   own, which ignores the control's, with its own double arrow; without the
+   platform's look the select is the control's height everywhere, and its
+   arrow two small triangles in the muted colour, like the app's other
+   chevrons. Forced colours get the platform's back. */
+@utility select-arrow {
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--gray-muted) 50%),
+    linear-gradient(135deg, var(--gray-muted) 50%, transparent 50%);
+  background-position:
+    right 15px center,
+    right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  @media (forced-colors: active) {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
 @layer base {
   html {
     background: var(--gray-bg);

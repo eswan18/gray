@@ -13,7 +13,7 @@ import { browserTimeZone } from "@/lib/sign-in";
 import { isIanaZone, timezones } from "@/lib/timezones";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { control, controlHeight } from "@/ui/control";
+import { control, controlHeight, selectArrow } from "@/ui/control";
 import { dialog, dialogTitle, scrim } from "@/ui/surface";
 import { toast } from "@/ui/toast-store";
 
@@ -136,7 +136,7 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
         }}
         aria-describedby={error ? errorId : undefined}
         aria-invalid={error ? true : undefined}
-        className={cn(control, "w-full", phone ? "min-h-11" : controlHeight)}
+        className={cn(control, selectArrow, "w-full", phone ? "min-h-11" : controlHeight)}
       >
         {choice === "" ? (
           <option value="" disabled>

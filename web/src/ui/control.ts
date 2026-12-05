@@ -14,6 +14,13 @@ export const control = cn(
 );
 
 /**
+ * What a select adds to control: the app's own arrow (index.css's
+ * select-arrow) and the room for it, in place of the platform's, which on
+ * macOS keeps a height of its own whatever the control's.
+ */
+export const selectArrow = "select-arrow pr-7";
+
+/**
  * A one-line control's height on desktop, 32 px: a text button's
  * (ui/button.tsx), so that the fields and buttons of one editor or dialog
  * line up. On a phone callers add min-h-11, the 44 px target, which wins.
