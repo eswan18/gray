@@ -883,6 +883,8 @@ pointing device.
 5. A setting for quick add's default project, the personal project in
    version 1.
 
+Items 1 and 2 are designed in `2026-12-05-web-phase2-design.md`.
+
 What version 1 does to keep these cheap: routes behind one shell component;
 sections rendered from data the server sends (name, SQL, tasks), so a
 user-defined screen is the same component with different data; no layout
