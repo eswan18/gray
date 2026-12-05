@@ -46,6 +46,9 @@ treat a change to what it renders, stores or sends as a security change.
   any other write whose outcome is unknown is reported as "may or may not
   have been made", never retried. A new route function goes in
   `routes.ts` with its `kind`.
+- **Nothing is written to the console** (`no-console`, which
+  `src/lint-rules.test.ts` proves fires): what a person types and what the
+  server sends are theirs.
 - **The page's policy.** `index.html` carries its own
   Content-Security-Policy (`appPolicy` in `api/internal/api/webapp.go`):
   scripts, styles, fonts, images, the manifest and requests from this
@@ -81,9 +84,13 @@ treat a change to what it renders, stores or sends as a security change.
   stored with its user's id: the session gate tells the store who is
   signed in as `GET /me` answers (`claimDrafts`), every other account's
   draft goes, and before that nothing is read or written. Sign-out clears
-  them. Nothing of the panel's, or the stores it keeps text in, may name
-  `localStorage` (`features/task/no-local-storage.test.ts`); the theme's
-  choice is the one thing kept there.
+  them. Quick add's put-back texts (typed entry's kept texts) are kept in
+  its text's own entry (`writeDraft(name, text, kept)`,
+  `readDraftEntry`), never a draft of their own, so that eviction and the
+  length bound take both or neither. Nothing of the panel's or quick
+  add's, or the stores they keep text in, may name `localStorage`
+  (`features/task/no-local-storage.test.ts`); the theme's choice is the
+  one thing kept there.
 - **The default project is read in one place:** `defaultProjectId(me)` in
   `lib/defaults.ts` (owner's decision, web design 12); `defaults.test.ts`
   fails if any other code reads `personal_project_id`.
@@ -98,6 +105,19 @@ treat a change to what it renders, stores or sends as a security change.
   more: `web/src/lib/repeat-cases.gen.json`, which `make repeat-cases`
   writes and `TestWebRepeatCases` (`make repeat-cases-check`, and
   `go test ./...`) checks. Change the two together, then regenerate.
+- **Typed entry is a port of the CLI's** (`src/lib/typed`, of
+  `api/internal/cli/typed` and the parts of `internal/cli/dates` it reads
+  with), held to the Go's whole result for every case of its tests and
+  thousands more: `src/lib/typed/typed-cases.gen.json`, its names folded
+  by `src/lib/typed/fold.gen.ts`, both written by `make typed-cases` and
+  checked by `TestWebTypedCases` (`make typed-cases-check`, and
+  `go test ./...`). Neither is edited by hand; Prettier and ESLint leave
+  them out. A change to the grammar is three changes (`api/CLAUDE.md`,
+  "Command-line client").
+- **Quick add's refusals are plain lines while the line is typed,** said
+  by the debounced status, and alerts only once Enter is pressed on them:
+  an alert at each keystroke interrupts typing (`Read p1 p23` passes
+  through two priorities at `p2`).
 - **Colours come only from the tokens** (`src/theme/tokens.ts`, as CSS
   variables in `index.css`); `tokens.test.ts` computes every pair's
   contrast in both themes and fails under 4.5:1 for text and 3:1 for a
@@ -237,6 +257,20 @@ treat a change to what it renders, stores or sends as a security change.
   nothing unless given `initialRect`; `inert` is only an attribute there,
   so code tests `hasAttribute("inert")`, and focus and Tab order under it
   are tested in the browser suite.
+- **JavaScript's defaults read typed text otherwise than Go** (typed
+  entry design 9.1): iterate code points, never UTF-16 units; white space
+  is `WHITE_SPACE` (`features/quick-add/title.ts`), never `\s` or
+  `trim()`; lower A to Z by arithmetic once a word is printable ASCII,
+  never `toLowerCase` (the Kelvin sign is `k` to it); read digits `[0-9]`
+  one by one, never `Number` or `parseInt` on the raw text; dates on
+  integers (`lib/repeat`'s day numbers), never `Date`; tables in a `Map`
+  (a plain object finds `toString`); names folded by `fold.gen.ts`, never
+  `toUpperCase` or `localeCompare`. The fixture holds most of these;
+  `typed.test.ts`'s pitfall rows the rest.
+- **A name or typed word inside a sentence the app shows goes in a
+  `<bdi>`** (quick add's notes and refusals, `typed-words.ts`'s
+  phrases): a right-to-left override in a project's name otherwise
+  reverses the rest of the sentence.
 - **Vite inlines small files as data: URLs** unless `assetsInlineLimit`
   is 0, and the page's policy would block them.
 - **Under reduced motion a style lags a frame.** The end-to-end suite
