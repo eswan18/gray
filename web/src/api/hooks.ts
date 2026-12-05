@@ -14,16 +14,32 @@ export function useMe() {
 }
 
 /**
- * The Overview's sections and each project's open count, under keys.home:
- * one of the task lists (keys.ts). With enabled false nothing is asked
- * for, and what is cached is still given: the rail and the phone's "Go
- * to" read it only while they show counts.
+ * How a screen reads its list. behind: the screen is the list behind an
+ * open task (phase 2 design 6.9; features/shell/screen-heading.tsx's
+ * useBehindTask), so what is cached is not read again as it mounts: no
+ * one is looking at it, and every list is read again after any change,
+ * through the refetch gate.
  */
-export function useHome({ enabled = true }: { enabled?: boolean } = {}) {
+export interface ListOptions {
+  behind?: boolean;
+}
+
+/**
+ * The Overview's sections and each project's open count, under keys.home:
+ * one of the task lists (keys.ts), and the data of the Overview, Today and
+ * Upcoming. With enabled false nothing is asked for, and what is cached is
+ * still given: the rail and the phone's "Go to" read it only while they
+ * show counts.
+ */
+export function useHome({
+  enabled = true,
+  behind = false,
+}: { enabled?: boolean } & ListOptions = {}) {
   return useQuery({
     queryKey: keys.home,
     queryFn: ({ signal }) => api.home(signal),
     enabled,
+    ...(behind ? { refetchOnMount: false } : {}),
   });
 }
 
@@ -32,11 +48,12 @@ export function useHome({ enabled = true }: { enabled?: boolean } = {}) {
  * lists. Nothing is asked for without an id. A project the caller cannot
  * see (unknown, deleted, another account's) is the server's not found.
  */
-export function useProjectHome(projectId: string) {
+export function useProjectHome(projectId: string, { behind = false }: ListOptions = {}) {
   return useQuery({
     queryKey: keys.projectHome(projectId),
     queryFn: ({ signal }) => api.projectHome(projectId, signal),
     enabled: projectId !== "",
+    ...(behind ? { refetchOnMount: false } : {}),
   });
 }
 

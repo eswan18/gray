@@ -1,17 +1,12 @@
 import { useMemo, useState } from "react";
 
+import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString, Home } from "@/api/types.gen";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
-import {
-  sectionRowIds,
-  Sections,
-  toggled,
-  useHomeList,
-  useSectionSelection,
-} from "@/features/home/sections";
+import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { ScreenHeading } from "@/features/shell/screen-heading";
+import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { ShortcutsHint } from "@/slots/keyboard";
@@ -46,7 +41,8 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
  */
 export function HomeScreen() {
   const layout = useLayout();
-  const home = useHomeList();
+  // Behind an open task, what is cached is not read again as it mounts.
+  const home = useHome({ behind: useBehindTask() });
   const completion = useRowCompletion();
   const [openDays, setOpenDays] = useState<ReadonlySet<DateString>>(() => new Set());
   const justAdded = useJustAdded().ids;

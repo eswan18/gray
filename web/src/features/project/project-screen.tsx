@@ -1,10 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { isApiError } from "@/api/errors";
-import { useProjects } from "@/api/hooks";
+import { useProjectHome, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
-import { api } from "@/api/routes";
 import type { DateString } from "@/api/types.gen";
 import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
@@ -20,21 +19,6 @@ import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 /** "8 open", as the heading shows its count; "8 open tasks", as it is said. */
 function openWords(n: number): { shown: string; said: string } {
   return { shown: `${n} open`, said: n === 1 ? "1 open task" : `${n} open tasks` };
-}
-
-/**
- * The project's screen's data (GET /api/internal/projects/{id}/home), as
- * api/hooks.ts's useProjectHome, but behind an open task
- * (useBehindTask) what is cached is not read again as the screen mounts.
- */
-function useProjectHomeList(projectId: string) {
-  const behind = useBehindTask();
-  return useQuery({
-    queryKey: keys.projectHome(projectId),
-    queryFn: ({ signal }) => api.projectHome(projectId, signal),
-    enabled: projectId !== "",
-    ...(behind ? { refetchOnMount: false } : {}),
-  });
 }
 
 /**
@@ -63,7 +47,8 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
   const layout = useLayout();
   const qc = useQueryClient();
   const projects = useProjects();
-  const home = useProjectHomeList(projectId);
+  // Behind an open task, what is cached is not read again as it mounts.
+  const home = useProjectHome(projectId, { behind: useBehindTask() });
   const listKey = useMemo(() => keys.projectHome(projectId), [projectId]);
   const completion = useRowCompletion();
   const [openDays, setOpenDays] = useState<ReadonlySet<DateString>>(() => new Set());

@@ -1,14 +1,15 @@
 import { useMemo } from "react";
 
+import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { UpcomingDays } from "@/features/home/coming-up";
 import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { SectionRule } from "@/features/home/section-rule";
-import { useHomeList, useSectionSelection } from "@/features/home/sections";
+import { useSectionSelection } from "@/features/home/sections";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { ScreenHeading } from "@/features/shell/screen-heading";
+import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
@@ -33,7 +34,8 @@ const NAME = "Upcoming";
 export function UpcomingScreen() {
   const layout = useLayout();
   const phone = layout === "phone";
-  const home = useHomeList();
+  // Behind an open task, what is cached is not read again as it mounts.
+  const home = useHome({ behind: useBehindTask() });
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
   const section = home.data?.sections.find((s) => s.key === "coming_up");

@@ -1,18 +1,14 @@
 import { useMemo } from "react";
 
+import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString, HomeSection } from "@/api/types.gen";
 import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
-import {
-  sectionRowIds,
-  Sections,
-  useHomeList,
-  useSectionSelection,
-} from "@/features/home/sections";
-import { tasksText } from "@/features/home/show-all";
+import { sectionRowIds, Sections, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { ScreenHeading } from "@/features/shell/screen-heading";
+import { todayCountWords } from "@/features/rail/rail-model";
+import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
@@ -25,14 +21,6 @@ const TODAY_SCREEN: QuickAddScreen = { kind: "today" };
 
 /** Neither section has a day to open. */
 const NO_DAYS: ReadonlySet<DateString> = new Set();
-
-/**
- * Today's count in words, as the rail says it too (phase 2 design 5.5):
- * "5 tasks, 2 overdue", or "3 tasks" when none is overdue.
- */
-export function todayCountWords(total: number, overdue: number): string {
-  return overdue > 0 ? `${tasksText(total)}, ${overdue} overdue` : tasksText(total);
-}
 
 /** Today's sections of the Overview's: Overdue and Today. */
 export function todaySections(sections: readonly HomeSection[]): HomeSection[] {
@@ -49,7 +37,8 @@ export function todaySections(sections: readonly HomeSection[]): HomeSection[] {
  */
 export function TodayScreen() {
   const layout = useLayout();
-  const home = useHomeList();
+  // Behind an open task, what is cached is not read again as it mounts.
+  const home = useHome({ behind: useBehindTask() });
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
   const sections = useMemo(() => (home.data ? todaySections(home.data.sections) : []), [home.data]);

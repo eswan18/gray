@@ -1,32 +1,14 @@
-import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback } from "react";
 
 import { keys } from "@/api/keys";
-import { api } from "@/api/routes";
 import type { DateString, HomeSection, Task } from "@/api/types.gen";
 import { Section, type SectionScope } from "@/features/home/section";
-import { useBehindTask } from "@/features/shell/screen-heading";
 import { useRowFocusKept } from "@/lib/focus-return";
 import type { Layout } from "@/lib/use-layout";
 import type { RowCompletion } from "@/slots/complete";
 import { useHomeSelection } from "@/slots/keyboard";
 import { cn } from "@/ui/cn";
-
-/**
- * The Overview's data (GET /api/internal/home) for a screen built from it:
- * the Overview, Today and Upcoming. As useHome, but behind an open task
- * (useBehindTask) what is cached is not read again as the screen mounts:
- * no one is looking at it, and the list is read again with the others
- * after any change, through the refetch gate.
- */
-export function useHomeList() {
-  const behind = useBehindTask();
-  return useQuery({
-    queryKey: keys.home,
-    queryFn: ({ signal }) => api.home(signal),
-    ...(behind ? { refetchOnMount: false } : {}),
-  });
-}
 
 /**
  * The ids of a screen's sections' rows, in the order they are read: each

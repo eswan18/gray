@@ -104,3 +104,33 @@ it("asks for neither the home nor the filters while not enabled, and gives what 
   expect(homes).toEqual([]);
   expect(lists).toEqual([]);
 });
+
+it("behind a task, reads again on mount none of the home and a project's home already cached", async () => {
+  // Cached long ago, so stale: a screen mounting at its own address reads
+  // them again; behind an open task it does not (phase 2 design 6.9).
+  const homes = answers("get", "/api/internal/home", ok(home()));
+  const projectHomes = answers("get", "/api/internal/projects/:id/home", ok(projectHome()));
+  const { queryClient, Wrapper } = wrapper();
+  queryClient.setQueryData(keys.home, home(), { updatedAt: 1 });
+  queryClient.setQueryData(keys.projectHome("p1"), projectHome(), { updatedAt: 1 });
+  const behind = renderHook(
+    () => ({
+      home: useHome({ behind: true }),
+      projectHome: useProjectHome("p1", { behind: true }),
+    }),
+    { wrapper: Wrapper },
+  );
+  expect(behind.result.current.home.fetchStatus).toBe("idle");
+  expect(behind.result.current.projectHome.fetchStatus).toBe("idle");
+  behind.unmount();
+  expect(homes).toEqual([]);
+  expect(projectHomes).toEqual([]);
+
+  const shown = renderHook(() => ({ home: useHome(), projectHome: useProjectHome("p1") }), {
+    wrapper: Wrapper,
+  });
+  await waitFor(() => expect(homes).toHaveLength(1));
+  await waitFor(() => expect(projectHomes).toHaveLength(1));
+  await waitFor(() => expect(shown.result.current.home.fetchStatus).toBe("idle"));
+  await waitFor(() => expect(shown.result.current.projectHome.fetchStatus).toBe("idle"));
+});
