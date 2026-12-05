@@ -77,15 +77,32 @@ describe("Skip this one", () => {
     expect(button("Skip this one")).toBeNull();
   });
 
-  it("sends the occurrence it skips, says where the task moved, and reads the lists again", async () => {
+  it("sends the occurrence it skips, says which it skipped and where the task moved, and reads the lists again", async () => {
     const { srv, user, homes } = await open(WEEKLY, { skipTo: "2026-12-10" });
     await settle(() => homes.length === 1);
     await user.click(button("Skip this one")!);
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
-    expect(toastTexts()).toEqual(["Skipped to Thu 10 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped Thu 3 Dec; next Thu 10 Dec"]);
     await settle(() => screen.queryByRole("button", { name: "Due: Thu 10 Dec, change" }) !== null);
     await settle(() => homes.length === 2 && srv.reads(`/api/v1/tasks/${WEEKLY.id}`) === 2);
+  });
+
+  it("names the occurrence it skipped, not the date a bumped task is shown on", async () => {
+    // Due Tuesday, shown on today, Thursday, until done ("Moves to today"):
+    // the skip is of Tuesday's, and Wednesday's, next, is shown on today too.
+    const bumped = {
+      ...WEEKLY,
+      rrule: "FREQ=DAILY",
+      due_date: "2026-12-01",
+      display_due_date: "2026-12-03",
+      overdue_mode: "bump_today",
+    };
+    const { srv, user } = await open(bumped, { skipTo: "2026-12-02" });
+    await user.click(button("Skip this one")!);
+    await settle(() => toastTexts().length === 1);
+    expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-01"}']);
+    expect(toastTexts()).toEqual(["Skipped Tue 1 Dec; next Wed 2 Dec"]);
   });
 
   it("shows the server's refusal as its message", async () => {
@@ -102,7 +119,7 @@ describe("Skip this one", () => {
     await settle(() => toastTexts().length === 1);
     await settleSteps();
     expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
-    expect(toastTexts()).toEqual(["Skipped to Thu 10 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped Thu 3 Dec; next Thu 10 Dec"]);
   });
 
   it("is sent once while one is on its way", async () => {
@@ -132,7 +149,7 @@ describe("Skip this one", () => {
     srv.release("PATCH");
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()[1]).toBe('POST skip {"occurrence_date":"2026-12-05"}');
-    expect(toastTexts()).toEqual(["Skipped to Sat 12 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped Sat 5 Dec; next Sat 12 Dec"]);
   });
 
   it("says a skip may or may not have been made when neither attempt is answered", async () => {

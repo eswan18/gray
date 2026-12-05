@@ -340,8 +340,9 @@ func newSkipCmd(a *app) *cobra.Command {
 		Use:   "skip [REF]",
 		Short: "Skip a repeating task's current date",
 		Long: `Skip the current date of a repeating task: it moves to its next date on its
-schedule, which gray skip prints, without being completed. Only a repeating
-task can be skipped, and a skip cannot be undone with gray reopen.` + pickerHelp(pickSkip),
+schedule without being completed, and gray skip prints both, the date
+skipped and the next. Only a repeating task can be skipped, and a skip
+cannot be undone with gray reopen.` + pickerHelp(pickSkip),
 		Example: "  gray skip 7c21",
 		Args:    refsOnly("skip", 1),
 		RunE:    func(cmd *cobra.Command, args []string) error { return a.skip(cmd.Context(), args) },
@@ -366,7 +367,12 @@ func (a *app) skip(ctx context.Context, refs []string) error {
 	if err != nil {
 		return a.occurrenceError(ctx, c, err, "skipped", eventSkipped, t)
 	}
+	// It names the occurrence skipped, the due date sent, and then the next:
+	// a skip of today's, taken for an earlier day's, is seen at once.
 	l := render.ActionLine{Mark: render.MarkSkipped, Title: r.Value.Title, After: "skipped"}
+	if t.DueDate != nil {
+		l.After += " " + dayText(*t.DueDate)
+	}
 	if r.Value.DueDate != nil {
 		l.Detail = "next " + dueDetail(r.Value)
 	}

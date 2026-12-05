@@ -491,11 +491,17 @@ func dueDetail(t wire.Task) string {
 	if t.DueDate == nil {
 		return ""
 	}
-	s := "due " + t.DueDate.Time().Weekday().String()[:3] + " " + t.DueDate.String()
+	s := "due " + dayText(*t.DueDate)
 	if t.DueTime != nil {
 		s += " " + t.DueTime.String()
 	}
 	return s
+}
+
+// dayText is a date as an action line says it: the weekday and the date,
+// "Sat 2026-12-05".
+func dayText(d wire.Date) string {
+	return d.Time().Weekday().String()[:3] + " " + d.String()
 }
 
 // warnSkips warns, on stderr, when rule, from --every or --rrule, will skip

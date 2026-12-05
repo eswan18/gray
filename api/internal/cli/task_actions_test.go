@@ -363,7 +363,7 @@ func TestSkip(t *testing.T) {
 		{name: "a repeating task", args: []string{"skip", "7c21"},
 			before: all(taskReply("7c21", waterPlants()), skip(waterID, fakeapi.OK(waterPlants(fakeapi.Due("2026-12-05"))))),
 			calls:  []string{getCall("7c21"), postWater}, bodies: map[string]string{postWater: `{"occurrence_date":"2026-11-28"}`},
-			stdout: "  ↷ Water plants skipped   next due Sat 2026-12-05\n"},
+			stdout: "  ↷ Water plants skipped Sat 2026-11-28   next due Sat 2026-12-05\n"},
 		{name: "a one-off", args: []string{"skip", "a3f9"},
 			before: all(taskReply("a3f9", buyMilk()), skip(milkID, notRepeating)),
 			calls:  []string{getCall("a3f9"), postMilk}, bodies: map[string]string{postMilk: `{"occurrence_date":"2026-12-02"}`},

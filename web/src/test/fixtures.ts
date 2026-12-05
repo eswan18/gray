@@ -87,14 +87,14 @@ const HOME_SECTIONS: readonly HomeSection[] = [
   {
     key: "overdue",
     name: "Overdue",
-    sql: "is_overdue AND completed_at IS NULL",
+    sql: "due_date < CURRENT_DATE AND completed_at IS NULL",
     hide_when_empty: true,
     group_by_day: false,
   },
   {
     key: "today",
     name: "Today",
-    sql: "due_date = CURRENT_DATE AND NOT is_overdue AND completed_at IS NULL",
+    sql: "due_date = CURRENT_DATE AND completed_at IS NULL",
     hide_when_empty: false,
     group_by_day: false,
   },

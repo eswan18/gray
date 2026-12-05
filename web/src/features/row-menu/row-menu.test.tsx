@@ -312,7 +312,7 @@ describe("the items", () => {
     await s.user.click(more("Water the garden"));
     expect(items()).toContain("Skip this one");
     await s.user.click(item("Skip this one"));
-    await screen.findByText("Skipped to Thu 10 Dec");
+    await screen.findByText("Skipped Thu 3 Dec; next Thu 10 Dec");
     expect(writes(s)).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
   });
 

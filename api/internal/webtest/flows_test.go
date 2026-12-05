@@ -29,8 +29,8 @@ import (
 // The four sections' rules as the home shows them (web design 5; Task 2's
 // store.HomeSections).
 var sectionRules = map[string]string{
-	"Overdue":   "is_overdue AND completed_at IS NULL",
-	"Today":     "due_date = CURRENT_DATE AND NOT is_overdue AND completed_at IS NULL",
+	"Overdue":   "due_date < CURRENT_DATE AND completed_at IS NULL",
+	"Today":     "due_date = CURRENT_DATE AND completed_at IS NULL",
 	"Ready":     "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
 	"Coming up": "due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL",
 }
@@ -319,8 +319,165 @@ func TestEditEveryField(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
+// skippedToast is what a skip's toast says (web design 6): the occurrence
+// skipped and the date the task moved to, "Skipped Sat 5 Dec; next Sun 6
+// Dec".
+func skippedToast(skipped, next wire.Date) string {
+	return "Skipped " + dayLabel(skipped) + "; next " + dayLabel(next)
+}
+
+// homeZones are zones whose clocks, at any instant, cover every hour: the
+// suite's own first.
+var homeZones = []string{testZone, "Pacific/Kiritimati", "Pacific/Auckland", "Asia/Kolkata", "Europe/Berlin",
+	"UTC", "America/New_York", "America/Los_Angeles", "Pacific/Honolulu"}
+
+// awayFromMidnight keeps u's clock, by the database's, between 03:00 and
+// 21:00, so that a time two hours either side of now is today's and today
+// lasts out the test: it moves u, through the server's own PATCH /me, to
+// the first of homeZones whose clock reads so, testZone itself unless it is
+// near midnight there (the app shows the account's dates and times, never
+// the browser's). It returns u's today and the time now on u's clock.
+func (h *Harness) awayFromMidnight(u *User) (wire.Date, time.Time) {
+	h.T.Helper()
+	ctx := context.Background()
+	for _, zone := range homeZones {
+		var clock string
+		err := h.DB.Owner.QueryRow(ctx, `SELECT to_char(now() AT TIME ZONE $1, 'YYYY-MM-DD HH24:MI:SS')`, zone).
+			Scan(&clock)
+		require.NoError(h.T, err)
+		now, err := time.Parse(time.DateTime, clock)
+		require.NoError(h.T, err)
+		if now.Hour() < 3 || now.Hour() >= 21 {
+			continue
+		}
+		if zone != testZone {
+			h.T.Logf("it is near midnight in %s: %s moves to %s, where it is %s", testZone, u.Username,
+				zone, now.Format(time.TimeOnly))
+			_, err := h.Ops.UpdateMe(ctx, u.ID, wire.UserPatch{Timezone: wire.Some(zone)})
+			require.NoError(h.T, err)
+		}
+		today := h.Me(u).Today
+		require.Equal(h.T, now.Format(time.DateOnly), today.String(), "u's today is the date on u's clock")
+		return today, now
+	}
+	h.T.Fatalf("webtest: no zone's clock is between 03:00 and 21:00")
+	return wire.Date{}, time.Time{}
+}
+
+// DueCell is the due cell of title's row: its <time>, unnamed, whose text
+// is what the row says of the task's due date.
+func DueCell(title string) El {
+	return El{roles: []string{"time"}, name: "", desc: fmt.Sprintf("the due cell of %q", title)}.Within(Row(title))
+}
+
+// dueText is the text of title's due cell as a screen reader reads it, its
+// visually hidden words included, white space made single spaces.
+func (tab *Tab) dueText(title string) string {
+	tab.t.Helper()
+	return strings.Join(strings.Fields(tab.Text(DueCell(title))), " ")
+}
+
+// TestTodayHoldsWhatIsLate: the home's sections are by day (the owner's
+// decision, web design 5). A task due today at a time passed is under
+// Today, first, its time marked and said overdue ("Overdue, 08:00"); one
+// due later today is under Today too, unmarked; one due yesterday, at a
+// time and without, is under Overdue, saying its date and its time. On a
+// phone the rows say the same, within the page's width. Skipping the late
+// one, a daily task, moves it to tomorrow, and the toast says which was
+// skipped and where it went.
+func TestTodayHoldsWhatIsLate(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("latecomer")
+	today, now := h.awayFromMidnight(u)
+	at := func(hours int) *wire.TimeOfDay {
+		t.Helper()
+		then := now.Add(time.Duration(hours) * time.Hour)
+		require.Equal(t, now.Day(), then.Day(), "the time is today's")
+		tod, err := wire.NewTimeOfDay(then.Hour(), then.Minute())
+		require.NoError(t, err)
+		return &tod
+	}
+	yesterday, tomorrow := addDays(t, today, -1), addDays(t, today, 1)
+	stretch := h.CreateTask(u, wire.TaskCreate{Title: "Stretch", DueDate: &today, DueTime: at(-2),
+		RRule: ptr("FREQ=DAILY"), RepeatMode: ptr("schedule")})
+	h.CreateTask(u, wire.TaskCreate{Title: "Call the bank", DueDate: &today, DueTime: at(2)})
+	h.CreateTask(u, wire.TaskCreate{Title: "Water the plants", DueDate: &today})
+	h.CreateTask(u, wire.TaskCreate{Title: "Send the invoice", DueDate: &yesterday, DueTime: at(-1)})
+	h.CreateTask(u, wire.TaskCreate{Title: "Book the dentist", DueDate: &yesterday})
+	require.True(t, h.Task(u, stretch.ID).IsOverdue, "the late one is overdue, by is_overdue's own meaning")
+
+	h.Go("/")
+	for _, name := range []string{"Overdue", "Today"} {
+		h.WaitVisible(Section(name))
+		assert.Contains(t, h.Text(Section(name)), sectionRules[name], "the %s section shows its rule", name)
+	}
+	for _, title := range []string{"Stretch", "Call the bank", "Water the plants"} {
+		h.WaitVisible(Row(title).Within(Section("Today")))
+	}
+	for _, title := range []string{"Send the invoice", "Book the dentist"} {
+		h.WaitVisible(Row(title).Within(Section("Overdue")))
+	}
+	assert.Zero(t, h.Count(Row("Stretch").Within(Section("Overdue"))), "what is late today is not under Overdue")
+	// What is late comes first: by time, the untimed last.
+	late, later, untimed := h.Box(Row("Stretch")), h.Box(Row("Call the bank")), h.Box(Row("Water the plants"))
+	assert.Less(t, late.Y, later.Y, "the late one first")
+	assert.Less(t, later.Y, untimed.Y, "the untimed one last")
+
+	warn := h.Style(Heading("Overdue"), "color") // the warning colour, as Overdue's heading has it
+	assert.Equal(t, "Overdue, "+at(-2).String(), h.dueText("Stretch"), "late today: its time, said overdue")
+	assert.Equal(t, warn, h.Style(DueCell("Stretch"), "color"), "late today: in the warning colour")
+	assert.Equal(t, "600", h.Style(DueCell("Stretch"), "font-weight"), "late today: in bold")
+	assert.Equal(t, at(2).String(), h.dueText("Call the bank"), "later today: its time, not overdue")
+	assert.NotEqual(t, warn, h.Style(DueCell("Call the bank"), "color"))
+	assert.Equal(t, "Today", h.dueText("Water the plants"))
+	assert.Equal(t, "Overdue, "+dayLabel(yesterday)+", "+at(-1).String(), h.dueText("Send the invoice"),
+		"an earlier day: its date and its time")
+	assert.Equal(t, warn, h.Style(DueCell("Send the invoice"), "color"))
+	assert.Equal(t, "Overdue, "+dayLabel(yesterday), h.dueText("Book the dentist"))
+	// The date and time fit the desktop's column, whole, on one line, and
+	// end where every row's due cell ends.
+	invoice, dentist := h.Box(DueCell("Send the invoice")), h.Box(DueCell("Book the dentist"))
+	assert.Equal(t, dentist.Height, invoice.Height, "one line, as a date alone")
+	assert.Equal(t, dentist.X+dentist.Width, invoice.X+invoice.Width, "the column's edge")
+	assert.Equal(t, dentist.Width, invoice.Width, "one column")
+
+	// Skip this one, from the late one's menu: it moves to tomorrow, out of
+	// Today, and the toast names the day skipped and the next.
+	h.Hover(Link("Stretch"))
+	h.Click(More("Stretch"))
+	h.WaitVisible(RowMenu("Stretch"))
+	h.Click(MenuItem("Skip this one").Within(RowMenu("Stretch")))
+	h.WaitText(skippedToast(today, tomorrow))
+	h.WaitAPIIdle()
+	got := h.Task(u, stretch.ID)
+	require.NotNil(t, got.DueDate)
+	assert.Equal(t, tomorrow, *got.DueDate, "skipped to tomorrow")
+	assert.Nil(t, got.CompletedAt)
+	h.WaitGone(Row("Stretch").Within(Section("Today")))
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+
+	// On a phone, the rows say the same, within the page's width.
+	h.CreateTask(u, wire.TaskCreate{Title: "Stretch again", DueDate: &today, DueTime: at(-2)})
+	h.Phone()
+	h.Go("/")
+	h.WaitVisible(Row("Stretch again").Within(Section("Today")))
+	h.WaitVisible(Row("Send the invoice").Within(Section("Overdue")))
+	assert.Equal(t, "Overdue, "+at(-2).String(), h.dueText("Stretch again"))
+	assert.Equal(t, "Overdue, "+dayLabel(yesterday)+", "+at(-1).String(), h.dueText("Send the invoice"))
+	var overflow bool
+	h.Eval(`document.documentElement.scrollWidth > document.documentElement.clientWidth`, &overflow)
+	assert.False(t, overflow, "the page scrolls sideways on a phone")
+	invoice, row := h.Box(DueCell("Send the invoice")), h.Box(Row("Send the invoice"))
+	assert.LessOrEqual(t, invoice.X+invoice.Width, row.X+row.Width, "the due cell is within its row on a phone")
+	assert.Equal(t, h.Box(DueCell("Book the dentist")).Height, invoice.Height, "one line on a phone too")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
 // TestSkipReopenAndDelete: "Skip this one" moves a daily task to its next
-// date and says so; Reopen reopens a completed one-off; Delete asks first,
+// date and says which it skipped and where it went; Reopen reopens a
+// completed one-off; Delete asks first,
 // with Cancel focused, keeps the task on Cancel, and deletes it on Delete,
 // going home and saying so.
 func TestSkipReopenAndDelete(t *testing.T) {
@@ -333,7 +490,7 @@ func TestSkipReopenAndDelete(t *testing.T) {
 	h.WaitVisible(Panel("Stretch"))
 	h.Click(Button("Skip this one"))
 	next := addDays(t, today, 1)
-	h.WaitText("Skipped to " + dayLabel(next))
+	h.WaitText(skippedToast(today, next))
 	got := h.Task(u, daily.ID)
 	require.NotNil(t, got.DueDate)
 	assert.Equal(t, next, *got.DueDate)

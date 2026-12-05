@@ -6,7 +6,7 @@ import { isApiError } from "@/api/errors";
 import { actOnOccurrence, sameInstant } from "@/api/history";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
-import type { Task, TaskEvent, User } from "@/api/types.gen";
+import type { DateString, Task, TaskEvent, User } from "@/api/types.gen";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { formatDate } from "@/lib/dates";
@@ -63,6 +63,25 @@ export function reopenable(task: Task, newest: TaskEvent | null | undefined): bo
   );
 }
 
+/**
+ * What a skip's toast says: the occurrence skipped, the due date sent (a
+ * bumped task's own, not today's, which it is shown on), and the date the
+ * task moved to, "Skipped Sat 5 Dec; next Sun 6 Dec", in the rows' words
+ * (formatDate). One line on a 390 px phone for nearly every pair of dates:
+ * the widest pair of this year's, "Skipped Wed 20 May; next Wed 27 May",
+ * is 286 px at the phone's 15 px, over the toast's 278 px by 8, and takes
+ * two lines (with "next is", 302 px). Either date missing, which a skip
+ * the server answered never leaves, it says what it has.
+ */
+export function skippedText(
+  skipped: DateString | null,
+  next: DateString | null,
+  today: DateString,
+): string {
+  const was = skipped ? `Skipped ${formatDate(skipped, today)}` : "Skipped";
+  return next ? `${was}; next ${formatDate(next, today)}` : was;
+}
+
 /** Whether task can be skipped (ops.SkipTask): an open repeating task with a due date, the occurrence it skips. */
 export function skippable(task: Task): boolean {
   return task.completed_at === null && task.rrule !== null && task.due_date !== null;
@@ -92,7 +111,7 @@ const afterDelete = (o: ChangeOutcome<void>) => (o.ok || isNotFound(o.error) ? "
  * told in a toast, and each followed by a read of the task and the lists.
  *
  *   - skip: the occurrence shown now (actOnOccurrence names it;
- *     repeatable); "Skipped to Thu 10 Dec".
+ *     repeatable); "Skipped Thu 3 Dec; next Thu 10 Dec" (skippedText).
  *   - reopen: sent once; "Reopened “…”", with the date a repeating task
  *     went back to.
  *   - remove: the DELETE, sent once, asked first by the caller; "Deleted
@@ -147,17 +166,16 @@ export function useTaskActionSends(
     else onNotFound?.();
   };
   const onSkip = () =>
-    skipping(() =>
-      skip
-        // The occurrence shown now, a due date edited a moment ago included.
-        .mutateAsync({ change: "skip", task: shownNow(qc, task) })
+    skipping(() => {
+      // The occurrence shown now, a due date edited a moment ago included.
+      const sent = shownNow(qc, task);
+      return skip
+        .mutateAsync({ change: "skip", task: sent })
         .then((t) => {
-          toast.show({
-            title: t.due_date ? `Skipped to ${formatDate(t.due_date, me.today)}` : "Skipped",
-          });
+          toast.show({ title: skippedText(sent.due_date, t.due_date, me.today) });
         })
-        .catch((err: unknown) => notFound(err, "skipped")),
-    );
+        .catch((err: unknown) => notFound(err, "skipped"));
+    });
   const onReopen = () =>
     reopening(() =>
       reopen
