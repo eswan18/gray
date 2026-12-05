@@ -309,7 +309,7 @@ func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
 		},
 		"a timeout": func(e *testEnv) {
 			e.auth.refreshTimeout = 100 * time.Millisecond
-			e.idp.DelayToken(2 * time.Second)
+			e.idp.HoldToken(e.t)
 		},
 		"identity down": func(e *testEnv) { e.auth.cfg.IDPBaseURL = "http://127.0.0.1:1" },
 	}

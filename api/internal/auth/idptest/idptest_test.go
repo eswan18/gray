@@ -1,6 +1,7 @@
 package idptest_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,7 +162,7 @@ func TestCodeGrantChecksThePKCEVerifier(t *testing.T) {
 	claims := payload(t, a.body["access_token"].(string))
 	assert.Equal(t, sub, claims["sub"])
 	assert.Equal(t, "alice", claims["username"])
-	assert.Equal(t, []any{idp.Audience}, claims["aud"], "no resource parameter: the client's audience")
+	assert.Equal(t, []any{idp.Audience()}, claims["aud"], "no resource parameter: the client's audience")
 	assert.NotEmpty(t, a.body["refresh_token"])
 
 	// A code is single-use.
@@ -323,6 +325,68 @@ func TestFailureKnobs(t *testing.T) {
 	idp.FailToken(0, "")
 	a = postToken(t, idp, refreshForm(idp, g.Refresh))
 	assert.Equal(t, http.StatusOK, a.status, "a failed call spent nothing")
+}
+
+// A held token call is never answered: its client's own timeout ends it,
+// and the stub drops it, having spent nothing. lift returns only once the
+// held call has gone from its handler, and then the endpoint answers again.
+func TestHoldToken(t *testing.T) {
+	idp := idptest.New(t)
+	g := idp.Grant(idptest.GrantOptions{})
+	lift := idp.HoldToken(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, idp.URL()+"/oauth/token",
+			strings.NewReader(refreshForm(idp, g.Refresh).Encode()))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			var resp *http.Response
+			if resp, err = http.DefaultClient.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}
+		ended <- err
+	}()
+	// A call is counted as it joins the hold.
+	require.Eventually(t, func() bool { return idp.RefreshCalls() == 1 }, 10*time.Second, time.Millisecond)
+	assert.Len(t, keySet(t, idp), 1, "the key endpoint is not held")
+	cancel()
+	require.ErrorIs(t, <-ended, context.Canceled)
+	lift()
+
+	a := postToken(t, idp, refreshForm(idp, g.Refresh))
+	assert.Equal(t, http.StatusOK, a.status, "the held call spent nothing")
+	assert.False(t, idp.Revoked(g.Refresh))
+	assert.Equal(t, 2, idp.RefreshCalls())
+}
+
+// SetAudience changes the audience of what the stub issues from then on: a
+// code, the token it is exchanged for, a minted token, a Grant, and what
+// Configure gives the server. A code granted before keeps its audience.
+func TestSetAudience(t *testing.T) {
+	idp := idptest.New(t)
+	assert.Equal(t, idptest.DefaultAudience, idp.Audience())
+	verifier := strings.Repeat("v", 64)
+	earlier := authorize(t, idp, idptest.PKCEChallenge(verifier), nil)
+
+	idp.SetAudience("ethanswan:other")
+	other := []any{"ethanswan:other"}
+	assert.Equal(t, "ethanswan:other", idp.Audience())
+	var cfg config.Config
+	idp.Configure(&cfg)
+	assert.Equal(t, "ethanswan:other", cfg.IDPAudience)
+	assert.Equal(t, other, payload(t, idp.Token(idptest.TokenOptions{}))["aud"])
+	assert.Equal(t, other, payload(t, idp.Grant(idptest.GrantOptions{}).Access)["aud"])
+	a := postToken(t, idp, codeForm(idp, authorize(t, idp, idptest.PKCEChallenge(verifier), nil), verifier))
+	require.Equal(t, http.StatusOK, a.status)
+	assert.Equal(t, other, payload(t, a.body["access_token"].(string))["aud"])
+
+	a = postToken(t, idp, codeForm(idp, earlier, verifier))
+	require.Equal(t, http.StatusOK, a.status)
+	assert.Equal(t, []any{idptest.DefaultAudience}, payload(t, a.body["access_token"].(string))["aud"])
 }
 
 func TestConfigure(t *testing.T) {

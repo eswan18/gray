@@ -159,9 +159,14 @@ func TestSignInLogsNoSecretOrEmail(t *testing.T) {
 		}
 	}
 	add(e.cfg.IDPClientSecret)
-	signIn := func(name string, before, after func()) {
+	// signIn signs a new user in, with before's change made first and
+	// after's once the callback has answered, which must send the browser
+	// to want. A change to the stub goes through its methods, never its
+	// fields: a call of an earlier step may still be in its handler.
+	signIn := func(name, want string, before, after func()) {
 		t.Helper()
 		e.idp.SignInAs(idptest.NewSub(), name)
+		before()
 		login := e.login(url.Values{"returnUrl": {"/tasks"}, "tz": {"Europe/Paris"}})
 		for _, c := range login.Result().Cookies() {
 			add(c.Value)
@@ -169,7 +174,6 @@ func TestSignInLogsNoSecretOrEmail(t *testing.T) {
 		back, err := url.Parse(e.idp.Authorize(t, login.Header().Get("Location")))
 		require.NoError(t, err)
 		add(back.Query().Get("code"), back.Query().Get("state"))
-		before()
 		req := httptest.NewRequest(http.MethodGet, back.String(), nil)
 		for _, c := range browserCookies(login) {
 			req.AddCookie(c)
@@ -177,6 +181,7 @@ func TestSignInLogsNoSecretOrEmail(t *testing.T) {
 		rec := e.route(req)
 		after()
 		require.Equal(t, http.StatusTemporaryRedirect, rec.Code, name)
+		assert.Equal(t, e.cfg.AppBaseURL+want, rec.Header().Get("Location"), name)
 		for _, c := range rec.Result().Cookies() {
 			add(c.Value)
 			if c.Name == e.auth.cookieName(cookieRefreshToken) && c.MaxAge > 0 {
@@ -185,26 +190,32 @@ func TestSignInLogsNoSecretOrEmail(t *testing.T) {
 		}
 	}
 	nothing := func() {}
+	const failed = "/?error=sign_in_failed"
 
-	signIn("ada", nothing, nothing)
-	signIn("bea", func() { e.idp.FailToken(http.StatusInternalServerError, "") }, func() { e.idp.FailToken(0, "") })
-	signIn("cy", func() { e.idp.FailToken(http.StatusBadRequest, "invalid_grant") }, func() { e.idp.FailToken(0, "") })
-	signIn("dee", func() {
+	signIn("ada", "/tasks", nothing, nothing)
+	signIn("bea", failed, func() { e.idp.FailToken(http.StatusInternalServerError, "") }, func() { e.idp.FailToken(0, "") })
+	signIn("cy", failed, func() { e.idp.FailToken(http.StatusBadRequest, "invalid_grant") }, func() { e.idp.FailToken(0, "") })
+	// Identity never answers, and the exchange gives up. lift returns only
+	// once the stub has dropped the call, so no handler of this step is
+	// still running in the next.
+	var lift func()
+	signIn("dee", failed, func() {
 		e.auth.exchangeTimeout = 50 * time.Millisecond
-		e.idp.DelayToken(time.Second)
+		lift = e.idp.HoldToken(t)
 	}, func() {
 		e.auth.exchangeTimeout = exchangeTimeout
-		e.idp.DelayToken(0)
+		lift()
 	})
-	signIn("eve", func() { e.idp.Audience = "ethanswan:other" }, func() { e.idp.Audience = idptest.DefaultAudience })
+	signIn("eve", failed, func() { e.idp.SetAudience("ethanswan:other") }, func() { e.idp.SetAudience(idptest.DefaultAudience) })
 	base := e.auth.cfg.IDPBaseURL
-	signIn("fay", func() {
+	signIn("fay", failed, func() {
 		e.auth.cfg.IDPBaseURL = redirecting(t, http.StatusTemporaryRedirect, other.srv.URL+"/oauth/token")
 	}, func() { e.auth.cfg.IDPBaseURL = base })
 	allowed := e.auth.allowed
-	signIn("gus", func() { e.auth.allowed = newAllowlist([]uuid.UUID{uuid.New()}) }, func() { e.auth.allowed = allowed })
+	signIn("gus", "/?error=not_invited", func() { e.auth.allowed = newAllowlist([]uuid.UUID{uuid.New()}) },
+		func() { e.auth.allowed = allowed })
 	ensure := e.auth.ensure
-	signIn("hal", func() {
+	signIn("hal", failed, func() {
 		e.auth.ensure = func(context.Context, uuid.UUID, string, string) (uuid.UUID, error) {
 			return uuid.Nil, context.DeadlineExceeded
 		}

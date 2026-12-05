@@ -13,7 +13,12 @@
 //
 // Its knobs mint any token a test needs (wrong issuer, audience, type or
 // algorithm, missing claims, expired, not yet valid, unknown key), make the
-// key and token endpoints fail or stall, and count every call.
+// key and token endpoints fail or stall, make the token endpoint never
+// answer, and count every call. A call whose client has gone by the time
+// the stub would answer it, as when it gives up while the call is stalled
+// or held, is dropped: its handler returns at once, having read no setting
+// and spent nothing, so none goes on working after its client has gone,
+// when the test may have moved on to change the stub.
 //
 // The issuer, Issuer, is deliberately not the server's own address: tokens
 // name identity's public address (IDP_PUBLIC_URL) while keys and tokens are
@@ -41,6 +46,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,8 +55,8 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 )
 
-// Defaults for an IDP. Each is a field of IDP that a test may change before
-// using it.
+// Defaults for an IDP. A test may change each before using it, as a field
+// of IDP, or the audience at any time, with SetAudience.
 const (
 	DefaultIssuer       = "https://identity.test"
 	DefaultAudience     = "ethanswan:gray"
@@ -61,16 +67,16 @@ const (
 	DefaultAccessTTL = time.Hour
 )
 
-// IDP is a running stub identity. Its exported fields may be changed before
-// the first request; everything else goes through its methods, which are
-// safe for concurrent use.
+// IDP is a running stub identity. Its exported fields are its
+// configuration: set them before anything reaches it, and never after,
+// since its handlers read them without its lock. Everything else goes
+// through its methods, which are safe for concurrent use: whatever a test
+// changes while the stub may be serving, the audience included
+// (SetAudience), is a method, never a field.
 type IDP struct {
 	// Issuer is the iss of every token it mints, and where browsers are sent
 	// to sign in: IDP_PUBLIC_URL.
 	Issuer string
-	// Audience is the aud of a token issued without a resource parameter,
-	// as the browser's are: IDP_AUDIENCE.
-	Audience string
 	// Resource is the bearer audience: API_RESOURCE_URL.
 	Resource string
 	// ClientID and ClientSecret are the confidential client's credentials.
@@ -85,9 +91,12 @@ type IDP struct {
 
 	srv *httptest.Server
 
-	mu   sync.Mutex
-	now  func() time.Time
-	keys []*signingKey // every key it has had; the last signs
+	mu sync.Mutex
+	// audience is the aud of a token issued without a resource parameter
+	// (Audience, SetAudience).
+	audience string
+	now      func() time.Time
+	keys     []*signingKey // every key it has had; the last signs
 	// keysFail makes the key endpoint answer 500; keysDelay stalls it;
 	// keysStatus and keysBody, when keysBody is non-nil, replace its answer.
 	keysFail   bool
@@ -97,13 +106,15 @@ type IDP struct {
 	// tokenStatus and tokenError, when tokenStatus is non-zero, replace
 	// every token endpoint answer; tokenDelay stalls it. tokenBody, when
 	// not nil, replaces it with exactly tokenRawStatus, tokenType and
-	// tokenBody.
+	// tokenBody. tokenHold, when not nil, holds every call unanswered
+	// instead (HoldToken).
 	tokenStatus    int
 	tokenError     string
 	tokenDelay     time.Duration
 	tokenRawStatus int
 	tokenType      string
 	tokenBody      []byte
+	tokenHold      *hold
 
 	nextUser user
 	clients  map[string]string // further clients: id to secret
@@ -152,7 +163,7 @@ func New(t testing.TB) *IDP {
 	t.Helper()
 	i := &IDP{
 		Issuer:        DefaultIssuer,
-		Audience:      DefaultAudience,
+		audience:      DefaultAudience,
 		Resource:      DefaultResource,
 		ClientID:      DefaultClientID,
 		ClientSecret:  DefaultClientSecret,
@@ -197,10 +208,30 @@ func (i *IDP) URL() string { return i.srv.URL }
 func (i *IDP) Configure(cfg *config.Config) {
 	cfg.IDPBaseURL = i.URL()
 	cfg.IDPPublicURL = i.Issuer
-	cfg.IDPAudience = i.Audience
+	cfg.IDPAudience = i.Audience()
 	cfg.IDPClientID = i.ClientID
 	cfg.IDPClientSecret = i.ClientSecret
 	cfg.APIResourceURL = i.Resource
+}
+
+// Audience is the aud of a token issued without a resource parameter, as
+// the browser's are: IDP_AUDIENCE.
+func (i *IDP) Audience() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.audience
+}
+
+// SetAudience makes aud the audience of every code granted and every token
+// minted from now on without one of its own, as if identity's audience no
+// longer matched the server's IDP_AUDIENCE. A code granted before keeps its
+// audience, as does the token it is exchanged for. A test may call it at
+// any time, while the stub is serving too: the stub reads the audience only
+// under its lock.
+func (i *IDP) SetAudience(aud string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.audience = aud
 }
 
 // AddClient registers another client, with its secret. A code or refresh
@@ -283,7 +314,8 @@ func (i *IDP) FailKeys(fail bool) {
 	i.keysFail = fail
 }
 
-// DelayKeys makes the key endpoint wait d before answering.
+// DelayKeys makes the key endpoint wait d before answering. A call whose
+// client gives up first is dropped.
 func (i *IDP) DelayKeys(d time.Duration) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -340,11 +372,66 @@ func (i *IDP) SetTokenResponse(status int, contentType string, body []byte) {
 	i.tokenRawStatus, i.tokenType, i.tokenBody = status, contentType, body
 }
 
-// DelayToken makes the token endpoint wait d before answering.
+// DelayToken makes the token endpoint wait d before answering: identity
+// answering late. A call whose client gives up first is dropped, having
+// spent nothing; for identity that never answers in time, use HoldToken.
 func (i *IDP) DelayToken(d time.Duration) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.tokenDelay = d
+}
+
+// HoldToken makes the token endpoint answer nothing: every call that
+// reaches it is held until its client gives up, and is then dropped, having
+// spent nothing, so that the client's own timeout ends it with no wait of
+// the stub's. It is identity that never answers. The returned lift ends the
+// hold and returns once every call it held has been dropped, so that no
+// held call outlives the step of the test that made the hold; HoldToken
+// also lifts it when t ends. A held call whose client has not given up
+// within holdLimit is answered 504, and lift fails t.
+func (i *IDP) HoldToken(t testing.TB) (lift func()) {
+	t.Helper()
+	h := &hold{}
+	i.mu.Lock()
+	i.tokenHold = h
+	i.mu.Unlock()
+	var once sync.Once
+	lift = func() {
+		once.Do(func() {
+			i.mu.Lock()
+			if i.tokenHold == h {
+				i.tokenHold = nil
+			}
+			i.mu.Unlock()
+			// No call joins h now, so every Add came before this Wait.
+			h.held.Wait()
+			if n := h.overdue.Load(); n > 0 {
+				t.Errorf("idptest: %d held token calls were still waiting after %s: their client never gave up", n, holdLimit)
+			}
+		})
+	}
+	t.Cleanup(lift)
+	return lift
+}
+
+// holdLimit is the longest HoldToken holds a call: it bounds a test whose
+// client has no timeout, and is never reached by one that passes.
+const holdLimit = time.Minute
+
+// hold is one HoldToken: the calls it holds, and how many of them outlasted
+// holdLimit.
+type hold struct {
+	held    sync.WaitGroup
+	overdue atomic.Int32
+}
+
+// wait holds r unanswered until its client gives up, or for holdLimit, when
+// it answers 504 and counts r as overdue.
+func (h *hold) wait(w http.ResponseWriter, r *http.Request) {
+	if stall(r, holdLimit) {
+		h.overdue.Add(1)
+		http.Error(w, "idptest: the token endpoint held this call for "+holdLimit.String(), http.StatusGatewayTimeout)
+	}
 }
 
 // Call counters, by endpoint and grant.
@@ -444,6 +531,7 @@ func (i *IDP) Token(o TokenOptions) string {
 	now := i.now()
 	signer := i.keys[len(i.keys)-1]
 	ttl := i.AccessTTL
+	aud := i.audience
 	i.mu.Unlock()
 
 	if o.Sub == "" {
@@ -465,7 +553,7 @@ func (i *IDP) Token(o TokenOptions) string {
 	claims := map[string]any{
 		"sub":            o.Sub,
 		"iss":            i.Issuer,
-		"aud":            []string{i.Audience},
+		"aud":            []string{aud},
 		"client_id":      i.ClientID,
 		"username":       o.Username,
 		"email":          o.Username + "@example.test",
@@ -629,15 +717,15 @@ func (i *IDP) Grant(o GrantOptions) Tokens {
 	if o.Scope == "" {
 		o.Scope = "openid profile email"
 	}
-	aud := i.Audience
-	if o.Resource != "" {
-		aud = o.Resource
-	}
 	if o.ClientID == "" {
 		o.ClientID = i.ClientID
 	}
 	u := user{sub: o.Sub, username: o.Username}
 	i.mu.Lock()
+	aud := i.audience
+	if o.Resource != "" {
+		aud = o.Resource
+	}
 	refresh := i.newRefreshLocked(u, o.ClientID, aud, o.Scope, &family{})
 	ttl := i.AccessTTL
 	i.mu.Unlock()
@@ -669,15 +757,20 @@ func (i *IDP) Revoked(refreshToken string) bool {
 	return ok && g.family.revoked
 }
 
-// wait sleeps for d, or until the request goes away.
-func wait(r *http.Request, d time.Duration) {
-	if d <= 0 {
-		return
+// stall waits d, or until r goes away, and reports whether r is still
+// there to answer. A handler drops a call that is not, returning at once
+// without reading a setting or spending a code or token: its client has
+// given up, and the test may since have moved on to change the stub.
+func stall(r *http.Request, d time.Duration) bool {
+	if d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+		}
 	}
-	select {
-	case <-time.After(d):
-	case <-r.Context().Done():
-	}
+	return r.Context().Err() == nil
 }
 
 // JWK is the public JWK of key, as identity publishes it.
@@ -705,7 +798,9 @@ func (i *IDP) serveKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	i.mu.Unlock()
 
-	wait(r, delay)
+	if !stall(r, delay) {
+		return
+	}
 	switch {
 	case fail:
 		http.Error(w, "keys unavailable", http.StatusInternalServerError)
@@ -739,7 +834,7 @@ func (i *IDP) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 	i.mu.Lock()
 	i.calls[callAuthorize]++
 	i.authorizeRequests = append(i.authorizeRequests, q)
-	u := i.nextUser
+	u, aud := i.nextUser, i.audience
 	i.mu.Unlock()
 
 	redirectURI := q.Get("redirect_uri")
@@ -761,7 +856,6 @@ func (i *IDP) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "idptest: bad redirect_uri", http.StatusBadRequest)
 		return
 	}
-	aud := i.Audience
 	if res := q.Get("resource"); res != "" {
 		aud = res
 	}
@@ -820,9 +914,20 @@ func (i *IDP) serveToken(w http.ResponseWriter, r *http.Request) {
 	i.tokenRequests = append(i.tokenRequests, form)
 	delay, status, failCode := i.tokenDelay, i.tokenStatus, i.tokenError
 	rawStatus, rawType, rawBody := i.tokenRawStatus, i.tokenType, i.tokenBody
+	h := i.tokenHold
+	if h != nil {
+		h.held.Add(1)
+	}
 	i.mu.Unlock()
 
-	wait(r, delay)
+	if h != nil {
+		defer h.held.Done()
+		h.wait(w, r)
+		return
+	}
+	if !stall(r, delay) {
+		return
+	}
 	if rawBody != nil {
 		w.Header().Set("Content-Type", rawType)
 		w.WriteHeader(rawStatus)

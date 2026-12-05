@@ -612,6 +612,16 @@ root `CLAUDE.md`, "Commands". Besides them:
   `testEnv`. A test of the limits sets its own (`lookup_test.go`), and
   `TestTheLookupLimitsAreTheProductions` pins `New`'s 2 s and 5 s and
   `MaxUserLookups`' 2: change it with them.
+- A test sets `idptest`'s exported fields before anything reaches the
+  stub, never after: its handlers read them without its lock, so a write
+  while one is still at work is a data race, which the race detector
+  reports only when the timing lines up. What a test changes while the
+  stub may be serving goes through a method, under its lock, the audience
+  through `SetAudience`. A call whose client gives up while the stub
+  stalls or holds it is dropped, its handler reading nothing more, and
+  identity that never answers in time is `HoldToken`, whose `lift`
+  returns only once every call it held has left its handler
+  (`TestHoldToken`), so none outlives the step that made it.
 - `internal/deploytest` is test-only (its one non-test file holds the
   package comment) and may import `internal/config` and nothing else from
   this module.
