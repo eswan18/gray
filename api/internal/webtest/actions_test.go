@@ -1052,6 +1052,30 @@ func (tab *Tab) Phone() {
 		chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3)))
 }
 
+// TouchScreen makes the tab a touch screen at the desktop's size, from now
+// on: a tablet's, or a laptop's used by a finger. Its pointer is coarse and
+// does not hover, as a phone's; its layout is the desktop's, and a click
+// is a tap.
+func (tab *Tab) TouchScreen() {
+	tab.t.Helper()
+	tab.phone = true
+	tab.do("emulate a touch screen", chromedp.EmulateViewport(desktopWidth, desktopHeight, chromedp.EmulateTouch))
+}
+
+// Pointer is what the page's media queries say of its pointing devices:
+// the primary pointer's hover and pointer, and any pointer's, as "hover
+// fine / hover fine" or "none coarse / none coarse".
+func (tab *Tab) Pointer() string {
+	tab.t.Helper()
+	var s string
+	tab.Eval(`(() => {
+		const pick = (f, vs) => vs.find((v) => matchMedia("(" + f + ": " + v + ")").matches) || "?";
+		return pick("hover", ["hover", "none"]) + " " + pick("pointer", ["fine", "coarse", "none"]) + " / " +
+			pick("any-hover", ["hover", "none"]) + " " + pick("any-pointer", ["fine", "coarse", "none"]);
+	})()`, &s)
+	return s
+}
+
 // Viewport makes the page width × height CSS pixels, as a desktop window
 // of that size: a narrower desktop than the tab's own (desktopWidth), such
 // as one where the task panel lies over the page (768 to 1,099 px).

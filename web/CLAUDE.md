@@ -352,6 +352,15 @@ treat a change to what it renders, stores or sends as a security change.
   each submenu from a menu of its own (a pointer moved straight from one
   trigger to the next is taken, for a moment, for one on its way into the
   open submenu).
+- **Headless Chrome's pointer is the machine's, unless the suite says
+  otherwise.** On macOS chrome-headless-shell reports a mouse; on Linux,
+  CI's runner, no pointing device: `(hover: none)`, `(pointer: none)`. A
+  style for a pointer that hovers (a row's ⋮) then passed on a Mac and
+  failed in CI. The suite makes its desktop tabs a mouse's by the
+  browser's `blink-settings` (`browserFlags`), since the protocol's
+  `Emulation.setEmulatedMedia` takes `hover` and `pointer` and ignores
+  them; a phone's or a touch screen's tab is a finger's by touch
+  emulation (`Phone`, `TouchScreen`). A tab's `Pointer()` says which.
 - **A built chunk is at most 500 kB** (`scripts/dist.test.ts`): the
   packages and Radix's primitives are two chunks (`vite.config.ts`),
   since one passed the limit once the row menu's submenus were in it.

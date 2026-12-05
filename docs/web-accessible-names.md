@@ -234,6 +234,11 @@ Every row's, wherever rows are (web design 6, "Quick actions").
 
 ## Notes for the suite
 
+- A desktop tab is a mouse's, `(hover: hover)` and `(pointer: fine)`, on
+  every machine (the browser's `blink-settings`); a tab after `Phone` or
+  `TouchScreen` is a finger's, `(hover: none)` and `(pointer: coarse)`.
+  What is drawn only on hover (a row's ⋮) is found the same on macOS and
+  on Linux, where headless Chrome would otherwise report no pointer.
 - Under `prefers-reduced-motion: reduce`, which the suite emulates, every
   change of a style is a 0.01 ms transition, so a computed style read in
   the frame it starts is the old value: read one only after `WaitStill`.

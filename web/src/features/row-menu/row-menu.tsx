@@ -292,10 +292,14 @@ export function useOpenRowMenuFromKeys(): (selectedId: string | null) => boolean
  * The row's ⋮ (desktop): a 28 px button at the row's end, named "More
  * actions for “<title>”", which opens the row's menu under it. Always
  * there, in the tab order and to assistive technology, taking its room
- * whether shown or not, so that nothing moves when it shows: drawn only
- * while the row is hovered or holds focus, or its menu is open, where a
- * pointer can hover; always where none can (a touch screen at desktop
- * width), so that it is never a control found by hovering alone. Above the
+ * whether shown or not, so that nothing moves when it shows. Drawn only
+ * while the row is hovered or holds focus, or its menu is open, on a
+ * device whose primary pointer hovers and which has no touch screen
+ * ((hover: hover) and not (any-pointer: coarse)): a desktop's mouse or
+ * trackpad. Drawn always anywhere else, so that it is never a control
+ * found by hovering alone: a tablet, and a touch laptop with a mouse or
+ * trackpad too, whose primary pointer hovers (hover: hover, which is also
+ * why the query is not any-hover's) but whose finger cannot. Above the
  * title's stretched link, as the checkbox is.
  */
 export function MoreButton({ title, open, ref, onPointerDown, onClick }: MoreProps) {
@@ -312,7 +316,7 @@ export function MoreButton({ title, open, ref, onPointerDown, onClick }: MorePro
       className={cn(
         "relative z-[1] -ml-2 inline-flex size-7 shrink-0 items-center justify-center rounded-md",
         "text-muted hover:bg-chip hover:text-fg aria-expanded:bg-chip aria-expanded:text-fg",
-        "[@media(hover:hover)]:opacity-0 group-focus-within/row:opacity-100",
+        "[@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 group-focus-within/row:opacity-100",
         "group-hover/row:opacity-100 aria-expanded:opacity-100",
       )}
     >

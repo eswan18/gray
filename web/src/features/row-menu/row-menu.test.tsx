@@ -140,7 +140,7 @@ describe("the ⋮ (desktop)", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
     // Hidden only where a pointer can hover, and shown on hover, focus or open.
     expect(button).toHaveClass(
-      "[@media(hover:hover)]:opacity-0",
+      "[@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0",
       "group-hover/row:opacity-100",
       "group-focus-within/row:opacity-100",
       "aria-expanded:opacity-100",

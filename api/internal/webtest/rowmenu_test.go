@@ -138,6 +138,42 @@ func TestTheRowMenuByItsButton(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
+// TestTheRowMenuButtonOnATouchScreen: on a touch screen at a desktop's
+// width (a tablet; a laptop used by a finger), which cannot hover, a row's
+// ⋮ is drawn all along, and a tap on it opens the row's menu. The suite's
+// desktop tabs are a mouse's on every machine (browserFlags), and a phone's
+// or a touch screen's a finger's.
+func TestTheRowMenuButtonOnATouchScreen(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("tapper")
+	h.CreateTask(u, wire.TaskCreate{Title: "Pay rent"})
+	h.Go("/")
+	h.WaitVisible(Row("Pay rent"))
+	require.Equal(t, "hover fine / hover fine", h.Pointer(), "a desktop tab is a mouse's")
+	h.TouchScreen()
+	h.Go("/")
+	h.WaitVisible(Row("Pay rent"))
+	h.WaitSettled()
+	require.Equal(t, "none coarse / none coarse", h.Pointer(), "a touch screen is a finger's")
+	more := More("Pay rent")
+	assert.Equal(t, "1", h.opacity(more), "on a touch screen the ⋮ is drawn before anything hovers")
+	h.Click(more)
+	h.WaitVisible(RowMenu("Pay rent"))
+	h.Axe("a row's menu, on a touch screen")
+	h.Press("Escape")
+	h.WaitGone(RowMenu("Pay rent"))
+
+	// A phone's tab is a finger's too.
+	phone := h.NewTab()
+	phone.SignIn("tapper-phone")
+	phone.Phone()
+	phone.Go("/")
+	phone.WaitSettled()
+	assert.Equal(t, "none coarse / none coarse", phone.Pointer(), "a phone's tab is a finger's")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
 // TestTheRowMenuByRightClick: a right-click anywhere on a row opens its
 // menu at the pointer, in place of the browser's; with Shift held, or over
 // text selected in the row, the browser's own opens, and no menu of the

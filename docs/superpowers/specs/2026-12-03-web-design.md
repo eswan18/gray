@@ -162,8 +162,11 @@ up, whose heading names the date, a row's due cell says only its time
 ("11:00"), or nothing. On desktop the row ends in a ⋮, its menu of quick
 actions (6, "Quick actions"), a 28 px button that takes its room whether
 it is drawn or not, so that nothing moves when it shows: drawn while the
-row is hovered or holds focus, or its menu is open, where a pointer can
-hover, and always where none can; always in the tab order and to
+row is hovered or holds focus, or its menu is open, on a device whose
+primary pointer hovers and which has no touch screen (`(hover: hover) and
+(not (any-pointer: coarse))`: a desktop's mouse or trackpad), and always
+anywhere else, a tablet's and a touch laptop's included, whose finger
+cannot hover though its trackpad can; always in the tab order and to
 assistive technology. A row whose menu, or something the menu opened,
 is open shows current, as the keyboard's selection does.
 
@@ -816,8 +819,12 @@ pointer in single steps: a trackpad's and a mouse's own feel of a row's
 menu (6, "Quick actions") needs a person: the ⋮ drawn as the pointer
 comes onto a row; a submenu reached diagonally, through Radix's grace
 area; the right-click menu at the pointer, and Ctrl+click on a Mac;
-Shift and a right-click giving the browser's own menu; and a touch screen
-at desktop width, which shows the ⋮ always.
+Shift and a right-click giving the browser's own menu; and a touch laptop
+with a trackpad, which shows the ⋮ always (the suite emulates a touch
+screen, not one with a trackpad beside it). The suite's desktop tabs are
+a mouse's on every machine, and its phones a finger's (webtest's
+`browserFlags`): left to itself, headless Chrome on Linux reports no
+pointing device.
 
 - Enter making a new line in a comment, and the button sending it.
 - Coming back to the app after a while: the lists read again, and a tab
