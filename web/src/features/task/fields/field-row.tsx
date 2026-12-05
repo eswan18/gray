@@ -66,12 +66,12 @@ export function useEditorFocus(
 }
 
 const rowClass: Record<FieldLayout, string> = {
-  desktop: "grid grid-cols-[96px_minmax(0,1fr)] items-baseline gap-x-3",
+  desktop: "grid grid-cols-[104px_minmax(0,1fr)] items-baseline gap-x-3",
   phone: "flex min-h-12 items-center gap-3 border-b border-line py-2",
 };
 const labelClass: Record<FieldLayout, string> = {
   desktop: "text-muted",
-  phone: "w-24 shrink-0 text-muted",
+  phone: "w-28 shrink-0 text-muted",
 };
 
 /** A one-line control's look while being edited (ui/control.ts): the app's field box, at the height of the buttons beside it. */
@@ -83,7 +83,7 @@ export const controlClass = cn(control, controlHeight);
  * the row's editor in its place, labelled by the row's label. A message
  * sits under the row (role="alert"), and the value or the editor's
  * controls are described by it. Escape in the editor cancels the edit
- * without closing the panel. On desktop the rows are a grid with a 96 px
+ * without closing the panel. On desktop the rows are a grid with a 104 px
  * label column; on a phone each is a row of at least 48 px with a rule
  * under it, and its value a 44 px target.
  */
@@ -152,7 +152,9 @@ export function FieldRow({
   }
 
   return (
-    <div className={cn(rowClass[layout], onEdit && editing && "items-start")}>
+    // Editing, the label sits on the first line of the editor, level with
+    // the words in its first control.
+    <div className={cn(rowClass[layout], onEdit && editing && "items-baseline")}>
       <span id={ids.labelId} className={labelClass[layout]}>
         {label}
       </span>

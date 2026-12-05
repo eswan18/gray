@@ -211,7 +211,14 @@ export function TaskActions({
   );
 
   return (
-    <div className={cn("flex flex-wrap items-center", header ? "justify-end gap-1" : "gap-2 pt-1")}>
+    // In the panel's foot, under a rule like the panel's other parts, so that
+    // they do not read as the comments'.
+    <div
+      className={cn(
+        "flex flex-wrap items-center",
+        header ? "justify-end gap-1" : "gap-2 border-t border-line pt-[14px]",
+      )}
+    >
       {skippable(task) && (
         <Button
           variant={header ? "ghost" : "plain"}

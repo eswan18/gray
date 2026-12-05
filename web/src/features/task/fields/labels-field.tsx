@@ -167,7 +167,10 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
     // assistive technology (it is modal), so a refusal is told inside it.
     <FieldRow label="Labels" layout={layout} error={open ? undefined : error}>
       {(ids) => (
-        <div data-labels className="flex min-w-0 flex-wrap items-center gap-1.5">
+        // "Change labels" pulls back by its own padding: after the chips its
+        // words keep the gap, and wrapped to a line of its own they start
+        // where the chips do.
+        <div data-labels className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
           {names.length === 0 ? (
             <span className="text-fg">None</span>
           ) : (
@@ -185,7 +188,10 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 variant="ghost"
                 size={layout}
                 aria-describedby={ids.errorId}
-                className={cn("text-muted", !phone && "-my-1 px-1.5 py-0.5 text-small")}
+                className={cn(
+                  "text-muted",
+                  phone ? "-ml-2" : "-my-1 -ml-1.5 px-1.5 py-0.5 text-small",
+                )}
               >
                 Change labels
               </Button>
