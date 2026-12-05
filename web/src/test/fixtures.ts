@@ -151,6 +151,7 @@ export function home(sections: HomeSection[] = [], overrides: Partial<Home> = {}
     sections: HOME_SECTIONS.map(
       (s) => sections.find((given) => given.key === s.key) ?? homeSection({ key: s.key }),
     ),
+    open_counts: [],
     ...overrides,
   };
 }

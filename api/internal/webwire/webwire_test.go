@@ -109,7 +109,27 @@ func TestArraysAreNeverNull(t *testing.T) {
 	home := members(webwire.Home{Today: today})
 	assert.Equal(t, `"2026-12-03"`, string(home["today"]))
 	assert.Equal(t, `[]`, string(home["sections"]))
-	assert.Len(t, home, 2)
+	assert.Equal(t, `[]`, string(home["open_counts"]))
+	assert.Len(t, home, 3)
+
+	counts := members(webwire.Home{Today: today, OpenCounts: []webwire.OpenCount{{Count: 3}}})
+	assert.JSONEq(t, `[{"project_id":"00000000-0000-0000-0000-000000000000","count":3}]`, string(counts["open_counts"]))
+
+	projectHome := members(webwire.ProjectHome{Today: today})
+	assert.Equal(t, `"2026-12-03"`, string(projectHome["today"]))
+	assert.Equal(t, `[]`, string(projectHome["sections"]))
+	assert.Len(t, projectHome, 3)
+	var project map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(projectHome["project"], &project))
+	for _, m := range []string{"id", "name", "is_personal", "created_at", "updated_at"} {
+		assert.Contains(t, project, m)
+	}
+	assert.Len(t, project, 5)
+
+	// A section inside a project's home is encoded by its own MarshalJSON too.
+	nestedProject := members(webwire.ProjectHome{Today: today, Sections: []webwire.HomeSection{{Key: "later"}}})
+	assert.JSONEq(t, `[{"key":"later","name":"","sql":"","count":0,"limit":0,"tasks":[],"hide_when_empty":false,
+		"group_by_day":false,"days":[]}]`, string(nestedProject["sections"]))
 
 	section := members(webwire.HomeSection{Key: "ready"})
 	assert.Equal(t, `[]`, string(section["tasks"]))

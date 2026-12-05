@@ -64,7 +64,8 @@ func (o *Ops) Home(ctx context.Context, userID uuid.UUID) (webwire.Home, error) 
 // in store.HomeSections' order, an empty one with Count 0, and days on the
 // section grouped by day.
 func buildHome(today wire.Date, rows []store.HomeRow, days []store.HomeDay) webwire.Home {
-	h := webwire.Home{Today: today, Sections: make([]webwire.HomeSection, len(store.HomeSections))}
+	h := webwire.Home{Today: today, Sections: make([]webwire.HomeSection, len(store.HomeSections)),
+		OpenCounts: []webwire.OpenCount{}}
 	for i, s := range store.HomeSections {
 		h.Sections[i] = webwire.HomeSection{Key: s.Key, Name: s.Name, SQL: s.SQL, Limit: homeLimit,
 			HideWhenEmpty: s.HideWhenEmpty, GroupByDay: s.GroupByDay,

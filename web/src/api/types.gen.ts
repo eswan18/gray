@@ -80,6 +80,7 @@ export interface FilterValidation {
 export interface Home {
   today: DateString;
   sections: HomeSection[];
+  open_counts: OpenCount[];
 }
 
 /** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
@@ -133,6 +134,12 @@ export interface MoveResult {
   removed_labels: string[];
 }
 
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface OpenCount {
+  project_id: UUID;
+  count: number;
+}
+
 export interface Project {
   id: UUID;
   name: string;
@@ -143,6 +150,13 @@ export interface Project {
 
 export interface ProjectCreate {
   name: string;
+}
+
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface ProjectHome {
+  today: DateString;
+  project: Project;
+  sections: HomeSection[];
 }
 
 export interface ProjectPatch {

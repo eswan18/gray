@@ -12,22 +12,48 @@ package webwire
 import (
 	"encoding/json"
 
+	"github.com/google/uuid"
+
 	"github.com/eswan18/gray/api/wire"
 )
 
 // Home is GET /api/internal/home: the home screen's sections, in the order
-// the screen shows them (web design 5).
+// the screen shows them (web design 5), and each project's open count
+// (web phase 2 design 10.1).
 type Home struct {
 	// Today is the caller's date, in their time zone, by the database's
 	// clock: the CURRENT_DATE of every section's SQL.
 	Today    wire.Date     `json:"today"`
 	Sections []HomeSection `json:"sections"`
+	// OpenCounts has an entry for each live project of the caller's that
+	// holds an open task (not completed, not expired), in order of project
+	// id; a project with none is absent. Read in the same transaction as
+	// Sections, so both describe the same moment.
+	OpenCounts []OpenCount `json:"open_counts"`
+}
+
+// OpenCount is how many open tasks one project holds: what api.tasks
+// shows of it with completed_at IS NULL.
+type OpenCount struct {
+	ProjectID uuid.UUID `json:"project_id"`
+	Count     int       `json:"count"`
+}
+
+// ProjectHome is GET /api/internal/projects/{id}/home: the home's sections
+// scoped to one project, with a fifth, Later (web phase 2 design 10.2 and
+// 10.3). Within the project the five are disjoint and hold every open
+// task, so their counts sum to the project's open count.
+type ProjectHome struct {
+	// Today is the caller's date, as Home's is.
+	Today    wire.Date     `json:"today"`
+	Project  wire.Project  `json:"project"`
+	Sections []HomeSection `json:"sections"`
 }
 
 // HomeSection is one section of the home screen.
 type HomeSection struct {
-	// Key names the section for the app: overdue, today, ready or
-	// coming_up.
+	// Key names the section for the app: overdue, today, ready,
+	// coming_up or, on a project's home only, later.
 	Key  string `json:"key"`
 	Name string `json:"name"`
 	// SQL is the section's whole rule, exclusions included, as a filter
@@ -60,12 +86,27 @@ type HomeDay struct {
 // Types returns one zero value of every struct type of this package, in
 // order of name, as wire.Types does: what cmd/gentypes writes beside wire's.
 // A test fails when an exported struct of this package is missing.
-func Types() []any { return []any{Home{}, HomeDay{}, HomeSection{}} }
+func Types() []any {
+	return []any{Home{}, HomeDay{}, HomeSection{}, OpenCount{}, ProjectHome{}}
+}
 
-// MarshalJSON encodes h with a nil Sections as [], since no array of a
-// response is ever null.
+// MarshalJSON encodes h with a nil Sections or OpenCounts as [], since no
+// array of a response is ever null.
 func (h Home) MarshalJSON() ([]byte, error) {
 	type plain Home
+	p := plain(h)
+	if p.Sections == nil {
+		p.Sections = []HomeSection{}
+	}
+	if p.OpenCounts == nil {
+		p.OpenCounts = []OpenCount{}
+	}
+	return json.Marshal(p)
+}
+
+// MarshalJSON encodes h with a nil Sections as [].
+func (h ProjectHome) MarshalJSON() ([]byte, error) {
+	type plain ProjectHome
 	p := plain(h)
 	if p.Sections == nil {
 		p.Sections = []HomeSection{}
