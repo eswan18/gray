@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/wire"
 )
@@ -32,11 +33,12 @@ func (o *Ops) ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp Li
 
 // CreateLabel makes a label in a live project the caller is a member of;
 // any other project is NOT_FOUND. The name is trimmed, must be 1 to 100
-// characters, and must not be the name of another live label of the
+// characters, must not look like a date shortcut's body, such as 3d
+// (labelName), and must not be the name of another live label of the
 // project.
 func (o *Ops) CreateLabel(ctx context.Context, userID, projectID uuid.UUID, in wire.LabelCreate) (wire.Label, error) {
 	errs := fieldErrors{}
-	name := normalizeText(errs, "name", in.Name, maxName)
+	name := labelName(errs, in.Name)
 	if err := errs.err(); err != nil {
 		return wire.Label{}, err
 	}
@@ -52,6 +54,19 @@ func (o *Ops) CreateLabel(ctx context.Context, userID, projectID uuid.UUID, in w
 	return l, nil
 }
 
+// labelName is normalizeText for a label's name, which also must not be
+// shaped like the body of a relative date shortcut, such as 3d, 10W or 1m
+// (rules.IsDateShortcutName): in typed task entry, a plus and then such a
+// name is a date. The database refuses a live label so named too
+// (migration 0012, labels_name_not_a_date_shortcut).
+func labelName(errs fieldErrors, s string) string {
+	name := normalizeText(errs, "name", s, maxName)
+	if rules.IsDateShortcutName(name) {
+		errs.add("name", rules.DateShortcutNameMessage)
+	}
+	return name
+}
+
 // UpdateLabel renames a label, under CreateLabel's rules for the name, which
 // may not be null. A label never changes project. An empty patch changes
 // nothing and returns the label.
@@ -61,7 +76,7 @@ func (o *Ops) UpdateLabel(ctx context.Context, userID, labelID uuid.UUID, patch 
 	if patch.Name.Set {
 		notNull(errs, "name", patch.Name.Null)
 		if !patch.Name.Null {
-			name = normalizeText(errs, "name", patch.Name.Value, maxName)
+			name = labelName(errs, patch.Name.Value)
 		}
 	}
 	if err := errs.err(); err != nil {

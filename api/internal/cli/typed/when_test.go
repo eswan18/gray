@@ -127,6 +127,44 @@ func TestPlusDigitsAndAUnitIsAlwaysADate(t *testing.T) {
 	}
 }
 
+// TestRelativeDateIsTheLabelNameRule: a word is read as a relative date
+// exactly when it is a plus and dates.IsShortcutBody, the rule gray and
+// the server hold a label's name to (migration 0012), for every word of up
+// to five characters of digits, units in both cases, sigils, quotes and
+// look-alikes; so a +name word never names a label typed entry would read
+// as a date, and a date is never looked up as a label. A plain label word's
+// name is never such a body either (a quoted one, +"3d", may be: it names
+// the label 3d, which cannot exist, and so is noted as unknown).
+func TestRelativeDateIsTheLabelNameRule(t *testing.T) {
+	alphabet := []string{"+", "/", "0", "7", "9", "d", "D", "w", "W", "m", "M", "y", "Y", "x", `"`, "\U00000663",
+		"\U0000FF44"}
+	var each func(prefix string, depth int)
+	checked := 0
+	each = func(prefix string, depth int) {
+		if prefix != "" {
+			checked++
+			segs := Scan(prefix, nil).segs
+			date := len(segs) == 1 && segs[0].kind == KindDate
+			want := strings.HasPrefix(prefix, "+") && dates.IsShortcutBody(prefix[1:])
+			if date != want {
+				require.Equal(t, want, date, "%q is read as a relative date", prefix)
+			}
+			if len(segs) == 1 && segs[0].kind == KindLabel && !strings.Contains(prefix, `"`) &&
+				dates.IsShortcutBody(segs[0].name) {
+				require.Fail(t, "a label word names a date shortcut", "%q", prefix)
+			}
+		}
+		if depth == 0 {
+			return
+		}
+		for _, s := range alphabet {
+			each(prefix+s, depth-1)
+		}
+	}
+	each("", 5)
+	require.Greater(t, checked, 1_000_000)
+}
+
 // TestTodayNotKnown: a today the server never gives (zero, or outside its
 // range) is not known (design 6): a date relative to it names no day, and
 // an implied date cannot be worked out. A full date needs no today.

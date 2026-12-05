@@ -19,6 +19,35 @@ var dateForms = []string{"today (tod)", "tomorrow (tom)", "yesterday", "a weekda
 // maxShortcutDigits is the most digits of N in +Nd, +Nw, +Nm and +Ny.
 const maxShortcutDigits = 4
 
+// IsShortcutBody reports whether s, exactly as given, is shaped like what
+// follows the plus of +Nd, +Nw, +Nm and +Ny: one or more ASCII digits, of
+// any number, not only up to maxShortcutDigits, and then one of d, w, m or
+// y, in either case. A plus and such a body is always a date, or a date too
+// far to accept, never anything else, so a label may not be named so:
+// gray label add and rename refuse it, as the server does
+// (rules.IsDateShortcutName, which TestIsShortcutBodyIsTheServersRule holds
+// this to).
+func IsShortcutBody(s string) bool {
+	if len(s) < 2 || !shortcutUnit(s[len(s)-1]) {
+		return false
+	}
+	for i := range len(s) - 1 {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// shortcutUnit reports whether c is the unit of a shortcut, in either case.
+func shortcutUnit(c byte) bool {
+	switch c {
+	case 'd', 'D', 'w', 'W', 'm', 'M', 'y', 'Y':
+		return true
+	}
+	return false
+}
+
 // weekdays are the names of the days, three letters and whole.
 var weekdays = map[string]time.Weekday{
 	"sun": time.Sunday, "sunday": time.Sunday, "mon": time.Monday, "monday": time.Monday,
@@ -225,7 +254,9 @@ func oneWord(s string) DateRead {
 	if wd, ok := weekdays[s]; ok {
 		return relative(shortcut{kind: weekday, weekday: wd})
 	}
-	if len(s) >= 3 && s[0] == '+' && strings.ContainsRune("dwmy", rune(s[len(s)-1])) && allDigits(s[1:len(s)-1]) {
+	// A plus and a shortcut's body, by the one rule a label's name is held
+	// to too (IsShortcutBody): always a date, or one too far to accept.
+	if s != "" && s[0] == '+' && IsShortcutBody(s[1:]) {
 		body := s[1 : len(s)-1]
 		if len(body) > maxShortcutDigits {
 			return DateRead{Shape: NoSuchDate, Words: 1, Why: TooFar,
@@ -273,19 +304,6 @@ func oneWord(s string) DateRead {
 		}
 	}
 	return DateRead{}
-}
-
-// allDigits reports whether s is one or more ASCII digits.
-func allDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // dateError is Parse's error for input, with why ("" for not understood).

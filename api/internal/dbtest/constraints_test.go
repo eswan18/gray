@@ -154,6 +154,40 @@ func TestConstraints(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	// A task has at most one live link to a label: the live unique index
+	// (migration 0011) refuses a second. The server's writers never try,
+	// since each locks the task first and adds only the links it lacks, so
+	// the index is what stands behind a writer that did not.
+	t.Run("duplicate live label link", func(t *testing.T) {
+		p := insertProject(t, db, user)
+		task := mustInsertTask(t, db, p)
+		label := insertLabel(t, db, p, "errands")
+		require.NoError(t, attachLabel(ctx, db, task, label, p))
+		err := attachLabel(ctx, db, task, label, p)
+		requirePgError(t, err, uniqueViolation, "task_labels_task_id_project_id_label_id_live_key")
+	})
+
+	// Only live links are unique: retired links are history, any number of
+	// them, and a label taken off a task can be put back.
+	t.Run("label link reuse", func(t *testing.T) {
+		p := insertProject(t, db, user)
+		task := mustInsertTask(t, db, p)
+		label := insertLabel(t, db, p, "errands")
+		for range 3 {
+			require.NoError(t, attachLabel(ctx, db, task, label, p))
+			_, err := db.Owner.Exec(ctx, `UPDATE gray.task_labels SET deleted_at = now()
+				WHERE task_id = $1 AND label_id = $2 AND deleted_at IS NULL`, task, label)
+			require.NoError(t, err)
+		}
+		require.NoError(t, attachLabel(ctx, db, task, label, p))
+		var retired, live int
+		require.NoError(t, db.Owner.QueryRow(ctx, `
+			SELECT count(*) FILTER (WHERE deleted_at IS NOT NULL), count(*) FILTER (WHERE deleted_at IS NULL)
+			FROM gray.task_labels WHERE task_id = $1`, task).Scan(&retired, &live))
+		assert.Equal(t, 3, retired)
+		assert.Equal(t, 1, live)
+	})
+
 	// The composite foreign keys carry a task's move to its comments and
 	// events. A task with a live label cannot move; the next test shows it.
 	t.Run("task moves project", func(t *testing.T) {
@@ -199,6 +233,38 @@ func TestConstraints(t *testing.T) {
 			task).Scan(&advanced))
 		assert.True(t, advanced, "updated_at did not advance past created_at")
 	})
+}
+
+// The time zone rule (check_iana_timezone, migration 0004) refuses the
+// posix/ and right/ copies of the zones that a zone directory may hold
+// beside the real names. The images the tests run on, postgres:18-alpine
+// and the Debian postgres:18, hold neither, so there is nothing to try and
+// the test skips; on a database whose pg_timezone_names lists any, it tries
+// each, and the real zone each copies is accepted. Postgres leaves a zone
+// that counts leap seconds out of pg_timezone_names (pg_tz_acceptable, in
+// its src/timezone/pgtz.c), and every right/ zone does, so that half of the
+// rule is a second line behind Postgres's own.
+func TestZoneDirectoryCopiesAreRefused(t *testing.T) {
+	db := testdb.Fresh(t)
+	ctx := context.Background()
+	rows, err := db.Owner.Query(ctx, `
+		SELECT name FROM pg_timezone_names WHERE name LIKE 'posix/%' OR name LIKE 'right/%' ORDER BY name`)
+	require.NoError(t, err)
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	if len(names) == 0 {
+		t.Skip("this image's zone directory holds no posix/ or right/ zones (postgres:18-alpine holds neither), " +
+			"so the time zone rule's refusal of them cannot be tried here")
+	}
+	for _, name := range names {
+		_, err := insertUserWithTimezone(ctx, db, name)
+		requirePgError(t, err, invalidParameterValue, "")
+		original := name[strings.Index(name, "/")+1:]
+		if strings.Contains(original, "/") || original == "UTC" {
+			_, err := insertUserWithTimezone(ctx, db, original)
+			assert.NoError(t, err, "%s, which %s copies", original, name)
+		}
+	}
 }
 
 // Every table maintains updated_at with gray.set_updated_at and has row-level

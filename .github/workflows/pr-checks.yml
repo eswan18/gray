@@ -139,12 +139,22 @@ jobs:
         # filter in its tests, on top of those seeds as ordinary tests above.
         run: go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 
+      - name: Fuzz the repeat rules
+        # 30 seconds of FuzzRepeatRule, seeded with every accepted and
+        # refused rule in its tests: no input panics, and for each rule the
+        # server accepts, every function that complete, skip and the roll
+        # use answers in bounded time, after its lower bound, inside the
+        # range of dates, and as the naive reference reading of the rule
+        # does within 400 days (internal/rules/reference_test.go). On two
+        # workers of a laptop it ran about a million inputs in 30 seconds.
+        run: go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
+
       - name: Show a failing fuzz input
-        # The fuzzer writes an input that fails to testdata/fuzz/; print it,
-        # so it can be added to the seeds by hand.
+        # A fuzzer writes an input that fails to its package's
+        # testdata/fuzz/; print it, so it can be added to the seeds by hand.
         if: failure()
         run: |
-          git status --porcelain --untracked-files=all -- internal/filter/testdata/fuzz | while read -r _ path; do
+          git status --porcelain --untracked-files=all -- internal/filter/testdata/fuzz internal/rules/testdata/fuzz | while read -r _ path; do
             echo "== $path"
             cat "../$path"
           done

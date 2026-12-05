@@ -295,6 +295,14 @@ func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
 			e.idp.SetTokenResponse(http.StatusOK, "text/html", []byte("<html><body>Service unavailable</body></html>"))
 		},
 		"200 saying invalid_grant": func(e *testEnv) { e.idp.FailToken(http.StatusOK, "invalid_grant") },
+		// Identity answers invalid_grant with 400, as RFC 6749 section 5.2
+		// has it, and its integration guide ends a session on that pair
+		// only: the same code with any other status is something else's
+		// answer, such as a proxy's or a bug's, and no verdict on the grant.
+		"401 saying invalid_grant": func(e *testEnv) { e.idp.FailToken(http.StatusUnauthorized, "invalid_grant") },
+		"403 saying invalid_grant": func(e *testEnv) { e.idp.FailToken(http.StatusForbidden, "invalid_grant") },
+		"500 saying invalid_grant": func(e *testEnv) { e.idp.FailToken(http.StatusInternalServerError, "invalid_grant") },
+		"503 saying invalid_grant": func(e *testEnv) { e.idp.FailToken(http.StatusServiceUnavailable, "invalid_grant") },
 		// Nor is a redirect, which is not followed, whatever its body says.
 		"a redirect saying invalid_grant": func(e *testEnv) {
 			e.idp.SetTokenResponse(http.StatusTemporaryRedirect, "application/json", []byte(`{"error":"invalid_grant"}`))
@@ -592,9 +600,8 @@ func TestOAuthErrorClassification(t *testing.T) {
 // happens.
 func TestNothingSecretIsLogged(t *testing.T) {
 	var buf bytes.Buffer
-	prev := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	e := newEnv(t, withAllowed(idptest.NewSub()))
 	var secrets []string

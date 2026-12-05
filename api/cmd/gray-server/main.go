@@ -33,6 +33,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4/database"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/migrate"
 )
 
@@ -191,7 +195,7 @@ func runMigrate(ctx context.Context, logger *slog.Logger, databaseURL string, ti
 	// up's errors never contain the password or the connection string.
 	attrs := []any{}
 	if finished {
-		attrs = append(attrs, "error", err)
+		attrs = append(attrs, migrateErrorAttrs(err)...)
 	}
 	switch ctxErr := ctx.Err(); {
 	case errors.Is(ctxErr, context.DeadlineExceeded):
@@ -202,4 +206,32 @@ func runMigrate(ctx context.Context, logger *slog.Logger, databaseURL string, ti
 		logger.Error("migration failed", attrs...)
 	}
 	return 1
+}
+
+// migrateErrorAttrs are the log attributes of a failed migration's error:
+// a Postgres error by its identifiers, never its message or detail, which
+// can quote stored values (db.LogAttrs). golang-migrate returns a statement
+// Postgres refused as a database.Error, which does not unwrap to the
+// Postgres error and copies its message and detail into its own text, with
+// the migration's whole SQL; it is logged by the Postgres error's
+// identifiers and the migration's line, with its own text cut out. That
+// line, the version recorded as dirty and the SQLSTATE are what README.md's
+// "When a migration fails" works from.
+func migrateErrorAttrs(err error) []any {
+	var value database.Error
+	var pointer *database.Error
+	var runErr *database.Error
+	switch {
+	case errors.As(err, &value):
+		runErr = &value
+	case errors.As(err, &pointer):
+		runErr = pointer
+	}
+	var pgErr *pgconn.PgError
+	if runErr == nil || !errors.As(runErr.OrigErr, &pgErr) {
+		return db.LogAttrs(err)
+	}
+	text := strings.ReplaceAll(err.Error(), runErr.Error(),
+		fmt.Sprintf("a migration statement failed in line %d (Postgres error %s)", runErr.Line, pgErr.Code))
+	return append(db.PgErrorAttrs(pgErr), "line", runErr.Line, "error", db.Redact(text, pgErr))
 }

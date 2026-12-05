@@ -2,10 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/eswan18/gray/api/internal/httpx"
 )
@@ -57,7 +61,7 @@ func (h *healthCheck) check(ctx context.Context) bool {
 	defer cancel()
 	err := h.db.Ping(ctx)
 	if err != nil {
-		attrs := []any{"error", err}
+		attrs := pingErrorAttrs(err)
 		if p, ok := h.db.(poolStats); ok {
 			acquired, idle, max := p.Stats()
 			attrs = append(attrs, "pool_acquired", acquired, "pool_idle", idle, "pool_max", max)
@@ -67,6 +71,30 @@ func (h *healthCheck) check(ctx context.Context) bool {
 	h.ok = err == nil
 	h.at = h.now()
 	return h.ok
+}
+
+// pingErrorAttrs are the log attributes of a failed ping: a Postgres error
+// by its SQLSTATE, constraint, table, schema, column and routine, never by
+// its message or detail, as every Postgres error the server logs (design
+// 5.1). A ping reads no stored row, so its message could quote nothing of
+// a user's; the rule has no exception all the same, since a rule with none
+// is the one that is kept, and the SQLSTATE names each way a ping fails.
+// The error's own text is logged with the Postgres error's cut out, and is
+// left out if its message or detail would still show. Any other error,
+// pgx's or the network's, is logged as it is. (internal/db's LogAttrs is
+// the same, for the packages that may import it.)
+func pingErrorAttrs(err error) []any {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return []any{"error", err}
+	}
+	text := strings.ReplaceAll(err.Error(), pgErr.Error(), "(Postgres error "+pgErr.Code+")")
+	if pgErr.Message != "" && strings.Contains(text, pgErr.Message) ||
+		pgErr.Detail != "" && strings.Contains(text, pgErr.Detail) {
+		text = "(the error quotes Postgres's message, so is not logged)"
+	}
+	return []any{"sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName, "table", pgErr.TableName,
+		"schema", pgErr.SchemaName, "column", pgErr.ColumnName, "routine", pgErr.Routine, "error", text}
 }
 
 // healthStatus is GET /api/health's answer when the database answers.

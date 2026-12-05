@@ -45,19 +45,13 @@ func keyword(word string) (string, bool) {
 	return string(b), true
 }
 
-// isShortcut reports whether s, a keyword, is a word of design 5.3's row 4:
-// "+", one or more ASCII digits, and one of d, w, m and y. Such a word is a
-// relative date, never a label.
+// isShortcut reports whether s is a word of design 5.3's row 4: "+", one or
+// more ASCII digits, and one of d, w, m and y. Such a word is a relative
+// date, never a label: it is dates.IsShortcutBody after the plus, the rule
+// gray and the server hold a label's name to (migration 0012), so no label
+// can be named by such a word.
 func isShortcut(s string) bool {
-	if len(s) < 3 || s[0] != '+' || !strings.ContainsRune("dwmy", rune(s[len(s)-1])) {
-		return false
-	}
-	for i := 1; i < len(s)-1; i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return s != "" && s[0] == '+' && dates.IsShortcutBody(s[1:])
 }
 
 // readMarkers reads ws left to right (design 5.10, step 2): at each word

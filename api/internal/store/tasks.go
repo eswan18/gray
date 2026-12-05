@@ -115,15 +115,21 @@ const taskIsLive = `t.deleted_at IS NULL
 // aliased t, by the key $3 names, descending when $4. It is constant, and
 // each sort key's terms are NULL, and so change nothing, unless $3 names
 // that key. The empty key is the default order: displayed due date with
-// undated tasks last, then priority, then creation. Due and completion
-// dates sort undated tasks last in either direction. The id is always the
-// last term. The key due_date sorts by the displayed due date,
-// display_due_date, on purpose: it is the date the user sees, and the one
-// api.tasks calls due_date.
+// undated tasks last, then due time with a date's untimed tasks after its
+// timed ones, then priority, then creation. Due and completion dates sort
+// undated tasks last in either direction, and due times sort untimed tasks
+// last in either direction. The id is always the last term. The key
+// due_date sorts by the displayed due date, display_due_date, on purpose:
+// it is the date the user sees, and the one api.tasks calls due_date. Both
+// keys then sort by due_time, which a bumped task keeps on the date it is
+// shown on, so that a task is ordered as it is shown.
 const taskListOrder = `
     CASE WHEN $3::text IN ('', 'due_date') THEN t.display_due_date IS NULL END,
     CASE WHEN $3::text IN ('', 'due_date') AND NOT $4::boolean THEN t.display_due_date END ASC,
     CASE WHEN $3::text IN ('', 'due_date') AND $4::boolean THEN t.display_due_date END DESC,
+    CASE WHEN $3::text IN ('', 'due_date') THEN t.due_time IS NULL END,
+    CASE WHEN $3::text IN ('', 'due_date') AND NOT $4::boolean THEN t.due_time END ASC,
+    CASE WHEN $3::text IN ('', 'due_date') AND $4::boolean THEN t.due_time END DESC,
     CASE WHEN $3::text IN ('', 'priority') AND NOT $4::boolean THEN t.priority END ASC,
     CASE WHEN $3::text IN ('', 'priority') AND $4::boolean THEN t.priority END DESC,
     CASE WHEN $3::text IN ('', 'created_at') AND NOT $4::boolean THEN t.created_at END ASC,
@@ -143,7 +149,7 @@ const taskListOrder = `
 // taskListOrder, paged by $5 and $6. It names no label column of
 // gray.tasks_computed, so the view builds none for it.
 const listPage = `page AS MATERIALIZED (
-    SELECT t.id, t.display_due_date, t.priority, t.created_at, t.updated_at, t.title, t.completed_at
+    SELECT t.id, t.display_due_date, t.due_time, t.priority, t.created_at, t.updated_at, t.title, t.completed_at
     FROM gray.tasks_computed t
     WHERE t.id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR t.project_id = $2::uuid)
     ORDER BY ` + taskListOrder + `
@@ -345,7 +351,7 @@ ORDER BY t.id`
 )
 
 // taskSortKeys are the sort keys of a task list, sorted. "due_date" is the
-// displayed due date.
+// displayed due date, then the due time.
 var taskSortKeys = []string{"completed_at", "created_at", "due_date", "priority", "title", "updated_at"}
 
 // CheckTaskSort returns an *UnknownSortError unless page's sort key is one
