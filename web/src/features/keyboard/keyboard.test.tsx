@@ -111,7 +111,12 @@ describe("j and k", () => {
     await user.keyboard("k");
     expect(selected()).toEqual(["Pay rent"]);
     // The tab order is the page's own: from the selected row's link, Tab
-    // goes to the next row's checkbox, and nothing gained a tabindex.
+    // goes to its ⋮, then the next row's checkbox, and nothing gained a
+    // tabindex.
+    await user.tab();
+    expect(
+      within(rowOf(rent)).getByRole("button", { name: "More actions for “Pay rent”" }),
+    ).toHaveFocus();
     await user.tab();
     expect(within(rowOf(plants)).getByRole("checkbox")).toHaveFocus();
     expect(document.querySelectorAll("li[tabindex], li a[tabindex]")).toHaveLength(0);
@@ -432,7 +437,22 @@ describe("n, / and ?", () => {
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
     for (const s of SHORTCUTS) expect(within(dialog).getByText(s.does)).toBeInTheDocument();
     const listed = [...dialog.querySelectorAll("kbd")].map((k) => k.textContent);
-    expect(listed).toEqual(["j", "k", "x", "Enter", "n", "/", "Esc", "?", "F8"]);
+    expect(listed).toEqual([
+      "j",
+      "k",
+      "x",
+      "Enter",
+      ".",
+      "Shift+F10",
+      "Menu",
+      "n",
+      "/",
+      "Esc",
+      "?",
+      "F8",
+    ]);
+    // The right-click, and Shift for the browser's own menu.
+    expect(within(dialog).getByText(/hold Shift as you right-click/)).toBeInTheDocument();
     // F8 is the notifications', where Undo is: listed, though no shortcut of the app's.
     expect(within(dialog).getByText(/Go to the notifications/)).toBeInTheDocument();
 

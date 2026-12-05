@@ -78,7 +78,7 @@ describe("the built files", () => {
     expect(files.some((f) => /^assets\/jetbrains-mono-latin-.+\.woff2$/.test(f))).toBe(true);
   });
 
-  it("keep the packages in a chunk of their own, which the page asks for, and no chunk over 500 kB", () => {
+  it("keep the packages in chunks of their own, which the page asks for, and no chunk over 500 kB", () => {
     // A deploy that changes only the app's code changes only its chunk; a
     // returning browser keeps the packages' from its cache.
     const vendor = files.filter((f) => /^assets\/vendor-.+\.js$/.test(f));
@@ -87,6 +87,10 @@ describe("the built files", () => {
       l.getAttribute("href"),
     );
     expect(preloads).toContain("/" + vendor[0]);
+    // Radix's primitives beside them, in a chunk of their own (vite.config.ts).
+    const radix = files.filter((f) => /^assets\/radix-.+\.js$/.test(f));
+    expect(radix).toHaveLength(1);
+    expect(preloads).toContain("/" + radix[0]);
     for (const f of files.filter((f) => /^assets\/.+\.js$/.test(f))) {
       expect(readFileSync(path.join(dist, f)).length, f).toBeLessThan(500_000);
     }

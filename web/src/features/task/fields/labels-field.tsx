@@ -28,7 +28,7 @@ export const NO_LABELS = "This project has no labels yet.";
 
 const NAMES = ["label_ids"] as const;
 
-type Named = { id: string; name: string };
+export type Named = { id: string; name: string };
 
 /** The task's labels as pairs: label_ids and labels align index for index (gray.tasks_computed). */
 function taskLabels(task: Task): Named[] {
@@ -55,51 +55,56 @@ export function toggled(task: Task, label: Named, on: boolean): LabelsChange {
 }
 
 /**
- * The Labels row (web design 6, "Edit"): the task's labels as chips, or
- * None, and "Change labels", a popover of checkboxes, one for each of the
- * project's labels (read when it opens). Each toggle sends the whole new
- * set, PUT /tasks/{ref}/labels (repeatable), in its turn with the task's
- * other edits (useTaskChange), so it never crosses a field's edit; the
- * chips change at once and go back if the server refuses. At 50 chosen the
- * others are disabled. A set refused because a label is no longer in the
- * project (one deleted elsewhere meanwhile) shows the server's message, and
- * the labels and the task are read again so that the next toggle is sent
- * against the server's.
+ * The changes of task's labels, as the panel's Labels row and a row's menu
+ * (features/row-menu) make them (web design 6, "Edit"). Each toggle sends
+ * the whole new set, PUT /tasks/{ref}/labels (repeatable), in its turn
+ * with the task's other edits (useTaskChange), so it never crosses a
+ * field's edit; the task shows it at once and goes back if the server
+ * refuses. A set of more than MAX_LABELS is never sent. A set refused
+ * because a label is no longer in the project (one deleted elsewhere
+ * meanwhile) is told by onRefused, with the server's message, and the
+ * labels and the task are read again so that the next toggle is sent
+ * against the server's; onRefused(undefined) clears it as the next is
+ * sent. Any other failure is a toast; not found is left to whoever reads
+ * the task again (the panel closes), or to onNotFound.
  *
- * Under the checkboxes, "New label…" (web design 6, "A new project or label") makes a label in the
- * task's project and puts it on the task: two requests, the create sent
- * once (makeLabel), then the set in its turn, as a toggle's. A name the
+ * addNew is "New label…" (web design 6, "A new project or label"): a
+ * label made in the task's project, then put on the task in its turn, as
+ * a toggle is: two requests, the create sent once (makeLabel). A name the
  * project has a label of already is not sent: that label is offered
  * instead. A create whose outcome is unknown puts nothing on the task. A
- * label made but not put on is listed unchecked, with why. A task with 50
- * labels is offered no new one: it could be made, but not put on.
+ * task with 50 labels is offered no new one: it could be made, but not
+ * put on.
  */
-export function LabelsField({ task, layout }: TaskPieceProps) {
+export function useLabelsChange(
+  task: Task,
+  onRefused: (message: string | undefined) => void,
+  onNotFound?: () => void,
+) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string>();
   const change = useTaskChange(task, {
     send: (c: LabelsChange) => api.setLabels(task.id, [...c.label_ids]),
     saved: (t: Task) => t,
   });
-  const phone = layout === "phone";
 
   const toggle = (label: Named, on: boolean) => {
     // On the set as it is now, a toggle a moment ago included.
     const next = toggled(shownNow(qc, task), label, on);
     if (next.label_ids.length > MAX_LABELS) return;
-    setError(undefined);
+    onRefused(undefined);
     change.mutateAsync(next).catch((err: unknown) => {
       const message = fieldMessage(err, NAMES);
       if (message !== null) {
-        setError(message);
+        onRefused(message);
         // A label deleted elsewhere, or the task moved: read the labels
         // again (the task is read again after every change).
         void qc.invalidateQueries({ queryKey: keys.labels(task.project_id) });
       } else if (!(isApiError(err) && err.kind === "not-found")) {
-        // Not found: the task is gone, and the panel closes as the task is
-        // read again.
         tell(err, "changed", "the labels");
+      } else {
+        // Not found: the task is gone; the panel closes as the task is
+        // read again.
+        onNotFound?.();
       }
     });
   };
@@ -121,7 +126,7 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
       );
     const next = toggled(now, label, true);
     if (next.label_ids.length > MAX_LABELS) return left(AT_MOST);
-    setError(undefined);
+    onRefused(undefined);
     try {
       await change.mutateAsync(next);
       return done(made ? `Created ${it} and put it on the task.` : `Put ${it} on the task.`);
@@ -160,6 +165,25 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
     }
     return putOn(made.label, true);
   };
+
+  return { toggle, addNew, pending: change.isPending };
+}
+
+/**
+ * The Labels row (web design 6, "Edit"): the task's labels as chips, or
+ * None, and "Change labels", a popover of checkboxes, one for each of the
+ * project's labels (read when it opens). Each toggle is useLabelsChange's:
+ * the chips change at once and go back if the server refuses; at 50 chosen
+ * the others are disabled; a refusal for a label no longer in the project
+ * shows the server's message. Under the checkboxes, "New label…" makes a
+ * label in the task's project and puts it on the task; a label made but
+ * not put on is listed unchecked, with why.
+ */
+export function LabelsField({ task, layout }: TaskPieceProps) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string>();
+  const { toggle, addNew } = useLabelsChange(task, setError);
+  const phone = layout === "phone";
 
   const names = task.labels;
   return (
@@ -241,9 +265,9 @@ const done = (text: string, alert = false): Answer => ({ kind: "done", note: { t
 /**
  * The popover's checkboxes, from the project's labels, read as it opens,
  * and under them "New label…", once the labels are there to check a new
- * name against.
+ * name against. The phone's row menu shows them too, in its sheet.
  */
-function Choices({
+export function Choices({
   task,
   layout,
   onToggle,

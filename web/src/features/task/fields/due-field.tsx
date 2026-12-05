@@ -32,13 +32,16 @@ export function DueField({
   today,
   layout,
   save,
+  startEditing = false,
 }: {
   task: Task;
   today: DateString;
   layout: FieldLayout;
   save: SaveTask;
+  /** The editor is open from the start (a row menu's "Due…"), taking no focus of itself: the caller puts it in the date. */
+  startEditing?: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const [problem, setProblem] = useState<string>();
   const { error, send } = useFieldSave(save, NAMES);
   const close = () => {

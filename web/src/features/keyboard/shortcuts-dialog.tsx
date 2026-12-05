@@ -9,12 +9,14 @@ import { Kbd } from "@/ui/kbd";
 import { dialog, dialogTitle, scrim } from "@/ui/surface";
 
 /** How a key is written in the list: Escape as "Esc", the rest as they are. */
-const KEY_NAMES: Readonly<Record<string, string>> = { Escape: "Esc" };
+const KEY_NAMES: Readonly<Record<string, string>> = { Escape: "Esc", ContextMenu: "Menu" };
 
 /**
  * "Keyboard shortcuts" (the ? key): every shortcut in SHORTCUTS, and F8
  * (OTHER_KEYS), each key
- * in a Kbd beside what it does, and a line on where they work. A Radix
+ * in a Kbd beside what it does, a line on where they work, and one on the
+ * right-click that opens a task's actions, and Shift that leaves the
+ * browser's own menu in reach. A Radix
  * dialog, modal: focus moves into it and stays there, Escape and Close
  * close it, and focus goes back to where it was when it opened (a dialog
  * opened by a key has no trigger to go back to, so that place is noted as
@@ -73,6 +75,10 @@ export function ShortcutsDialog({
               </div>
             ))}
           </dl>
+          <p className="text-muted">
+            Right-click a task for the same actions; hold Shift as you right-click for the browser’s
+            own menu.
+          </p>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -6,7 +6,7 @@ import { isApiError } from "@/api/errors";
 import { actOnOccurrence, sameInstant } from "@/api/history";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
-import type { Task, TaskEvent } from "@/api/types.gen";
+import type { Task, TaskEvent, User } from "@/api/types.gen";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { formatDate } from "@/lib/dates";
@@ -69,8 +69,8 @@ export function skippable(task: Task): boolean {
 }
 
 /** The task's newest event, read only for a task that may have a completion to undo. */
-function useNewestEvent(task: Task): TaskEvent | null | undefined {
-  const wanted = task.completed_at !== null || task.rrule !== null;
+export function useNewestEvent(task: Task, enabled = true): TaskEvent | null | undefined {
+  const wanted = enabled && (task.completed_at !== null || task.rrule !== null);
   const newest = useQuery({
     queryKey: newestEventKey(task.id),
     queryFn: async ({ signal }) => (await api.events(task.id, 1, signal))[0] ?? null,
@@ -85,45 +85,44 @@ const isNotFound = (err: unknown) => isApiError(err) && err.kind === "not-found"
 const afterDelete = (o: ChangeOutcome<void>) => (o.ok || isNotFound(o.error) ? "lists" : "task");
 
 /**
- * Skip, Reopen and Delete (web design 6): the desktop panel's footer
- * (place "footer"), the phone sheet's header ("header", 44 px targets,
- * Delete an icon named "Delete task"). Each is sent in its turn with the
- * task's edits (useTaskChange), is shown only once answered, and is
- * followed by a read of the task and the lists.
+ * Skip this one, Reopen and Delete of task, as the panel's actions
+ * (TaskActions, below) and a row's menu (features/row-menu) send them:
+ * each in its turn with the task's edits (useTaskChange), each sent once
+ * at a time (a second press while one is on its way sends nothing), each
+ * told in a toast, and each followed by a read of the task and the lists.
  *
- *   - Skip this one, for an open repeating task with a due date: skips the
- *     occurrence shown (actOnOccurrence names it; repeatable), then says
- *     where the task moved, "Skipped to Thu 10 Dec".
- *   - Reopen, where the server would accept it (reopenable): sent once;
- *     "Reopened “…”", with the date a repeating task went back to.
- *   - Delete asks first (ConfirmDialog: Cancel focused, Escape cancels),
- *     then sends the DELETE once, closes the panel as Close does and says
- *     "Deleted “…”". The server has no undelete, so there is no Undo. A
- *     task not found counts as deleted already. A delete with no answer
- *     says it may or may not have been made, and the task is read again,
- *     which closes the panel if it was.
+ *   - skip: the occurrence shown now (actOnOccurrence names it;
+ *     repeatable); "Skipped to Thu 10 Dec".
+ *   - reopen: sent once; "Reopened “…”", with the date a repeating task
+ *     went back to.
+ *   - remove: the DELETE, sent once, asked first by the caller; "Deleted
+ *     “…”", or, found gone already, "Already deleted"; onDeleted runs in
+ *     either case, before the toast (the panel closes, a row's focus
+ *     moves). The server has no undelete, so there is no Undo.
  *
- * A refusal is told in a toast in the server's words; an unknown outcome
- * says the action may or may not have been made. A task not found closes
- * the panel as it is read again (open-task.tsx), so it is not told twice.
+ * A refusal is told in the server's words; an unknown outcome says the
+ * action may or may not have been made. A task not found (but for a
+ * delete) is told by whoever reads the task again (the panel closes), so
+ * not here. skippable and reopenable say which the task offers now, from
+ * the task as given and its newest event (read only when enabled).
  */
-export function TaskActions({
-  task,
-  me,
-  layout,
-  place,
-}: TaskPieceProps & { place: "footer" | "header" }) {
+export function useTaskActionSends(
+  task: Task,
+  me: User,
+  {
+    onDeleted,
+    readHistory = true,
+    onNotFound,
+  }: {
+    onDeleted(): void;
+    /** Whether the task's newest event is read, for reopenable. */
+    readHistory?: boolean;
+    /** A skip or a reopen answered not found; nothing is told without it (the panel closes as the task is read again). */
+    onNotFound?(): void;
+  },
+) {
   const qc = useQueryClient();
-  const closeTask = useCloseTask();
-  // The task is gone: the panel closes as its Close does, and focus goes
-  // to a row that stays, since the task's own goes when the lists are read.
-  const close = () => {
-    rowLeaving(task.id);
-    forgetJustAdded(qc, task.id);
-    closeTask();
-  };
-  const [asking, setAsking] = useState(false);
-  const newest = useNewestEvent(task);
+  const newest = useNewestEvent(task, readHistory);
   const skip = useTaskChange(task, {
     send: (c: { change: "skip"; task: Task }) => actOnOccurrence(c.task, "skipped"),
     saved: (t: Task) => t,
@@ -143,6 +142,10 @@ export function TaskActions({
   const reopening = useInFlight();
   const deleting = useInFlight();
 
+  const notFound = (err: unknown, verbed: string) => {
+    if (!isNotFound(err)) tell(err, verbed);
+    else onNotFound?.();
+  };
   const onSkip = () =>
     skipping(() =>
       skip
@@ -153,9 +156,7 @@ export function TaskActions({
             title: t.due_date ? `Skipped to ${formatDate(t.due_date, me.today)}` : "Skipped",
           });
         })
-        .catch((err: unknown) => {
-          if (!isNotFound(err)) tell(err, "skipped");
-        }),
+        .catch((err: unknown) => notFound(err, "skipped")),
     );
   const onReopen = () =>
     reopening(() =>
@@ -167,9 +168,7 @@ export function TaskActions({
             ...(t.due_date ? { description: `Due ${formatDate(t.due_date, me.today)}` } : {}),
           });
         })
-        .catch((err: unknown) => {
-          if (!isNotFound(err)) tell(err, "reopened");
-        }),
+        .catch((err: unknown) => notFound(err, "reopened")),
     );
   const onDelete = () => {
     const title = shownNow(qc, task).title;
@@ -177,12 +176,12 @@ export function TaskActions({
       remove
         .mutateAsync({ change: "delete" })
         .then(() => {
-          close();
+          onDeleted();
           toast.show({ title: `Deleted “${title}”` });
         })
         .catch((err: unknown) => {
           if (isNotFound(err)) {
-            close();
+            onDeleted();
             toast.show({ title: ALREADY_DELETED });
           } else {
             tell(err, "deleted");
@@ -190,6 +189,52 @@ export function TaskActions({
         }),
     );
   };
+  return {
+    skippable: skippable(task),
+    reopenable: reopenable(task, newest),
+    onSkip,
+    onReopen,
+    onDelete,
+    skipping: skip.isPending,
+    reopening: reopen.isPending,
+    deleting: remove.isPending,
+  };
+}
+
+/**
+ * Skip, Reopen and Delete (web design 6): the desktop panel's footer
+ * (place "footer"), the phone sheet's header ("header", 44 px targets,
+ * Delete an icon named "Delete task"). Each is sent as useTaskActionSends
+ * says, and is shown only once answered.
+ *
+ *   - Skip this one, for an open repeating task with a due date.
+ *   - Reopen, where the server would accept it (reopenable).
+ *   - Delete asks first (ConfirmDialog: Cancel focused, Escape cancels),
+ *     then closes the panel as Close does. A delete with no answer says it
+ *     may or may not have been made, and the task is read again, which
+ *     closes the panel if it was.
+ *
+ * A task not found closes the panel as it is read again (open-task.tsx),
+ * so it is not told twice.
+ */
+export function TaskActions({
+  task,
+  me,
+  layout,
+  place,
+}: TaskPieceProps & { place: "footer" | "header" }) {
+  const qc = useQueryClient();
+  const closeTask = useCloseTask();
+  const [asking, setAsking] = useState(false);
+  const sends = useTaskActionSends(task, me, {
+    // The task is gone: the panel closes as its Close does, and focus goes
+    // to a row that stays, since the task's own goes when the lists are read.
+    onDeleted: () => {
+      rowLeaving(task.id);
+      forgetJustAdded(qc, task.id);
+      closeTask();
+    },
+  });
 
   const header = place === "header";
   const size = header ? "phone" : "desktop";
@@ -199,13 +244,13 @@ export function TaskActions({
       variant="icon"
       size="phone"
       aria-label="Delete task"
-      {...busy(remove.isPending)}
+      {...busy(sends.deleting)}
       className="text-warn hover:text-warn"
     >
       <Trash2 aria-hidden="true" className="size-5" />
     </Button>
   ) : (
-    <Button variant="danger" size={size} {...busy(remove.isPending)} className="ml-auto">
+    <Button variant="danger" size={size} {...busy(sends.deleting)} className="ml-auto">
       Delete
     </Button>
   );
@@ -219,34 +264,34 @@ export function TaskActions({
         header ? "justify-end gap-1" : "gap-2 border-t border-line pt-[14px]",
       )}
     >
-      {skippable(task) && (
+      {sends.skippable && (
         <Button
           variant={header ? "ghost" : "plain"}
           size={size}
-          onClick={onSkip}
-          {...busy(skip.isPending)}
+          onClick={sends.onSkip}
+          {...busy(sends.skipping)}
         >
           Skip this one
         </Button>
       )}
-      {reopenable(task, newest) && (
+      {sends.reopenable && (
         <Button
           variant={header ? "ghost" : "plain"}
           size={size}
-          onClick={onReopen}
-          {...busy(reopen.isPending)}
+          onClick={sends.onReopen}
+          {...busy(sends.reopening)}
         >
           Reopen
         </Button>
       )}
       <ConfirmDialog
         open={asking}
-        onOpenChange={(open) => setAsking(open && !remove.isPending)}
+        onOpenChange={(open) => setAsking(open && !sends.deleting)}
         title="Delete this task?"
         description={`“${task.title}” will be deleted.`}
         confirmLabel="Delete"
         danger
-        onConfirm={onDelete}
+        onConfirm={sends.onDelete}
         layout={layout}
         trigger={deleteButton}
       />

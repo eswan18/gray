@@ -113,7 +113,7 @@ func TestAFramedFieldShowsItsFocusOnItsFrame(t *testing.T) {
 	u := h.SignIn("framed")
 	h.CreateTask(u, wire.TaskCreate{Title: "Alpha"})
 	quickAdd := Field("Add a task")
-	more := RoleMatching("button", `^More\b`)
+	more := RoleMatching("button", `^More($| ·)`)
 	for _, scheme := range []string{"light", "dark"} {
 		h.SetScheme(scheme)
 		h.Go("/")

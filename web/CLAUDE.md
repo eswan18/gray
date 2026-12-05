@@ -142,10 +142,24 @@ treat a change to what it renders, stores or sends as a security change.
   field that is its own box keeps the global ring. The browser suite's
   `TestAFramedFieldShowsItsFocusOnItsFrame` measures it.
 - **The keyboard's shortcuts** never act in a field, a menu, a dialog or
-  the notifications (`shortcuts.ts`, `whyNot`), and, while a task's panel
-  lies over the page (768 to 1,099 px wide, `usePanelOver`), not on the
-  rows it covers: `main` is inert then, and the header stays in reach.
-  `SHORTCUTS` is the one list the bindings and the `?` dialog share.
+  the notifications (`shortcuts.ts`, `whyNot`), nor while one is open
+  anywhere (a row's menu, its Due editor, its sheet), and, while a task's
+  panel lies over the page (768 to 1,099 px wide, `usePanelOver`), not on
+  the rows it covers: `main` is inert then, and the header stays in
+  reach. `SHORTCUTS` is the one list the bindings and the `?` dialog
+  share; a chord with Shift that names no character (Shift+F10) is bound
+  by its name (`shortcutName`).
+- **A row's menu of quick actions is the app's one** (`features/row-menu`;
+  web design 6, "Quick actions"): the shell's `RowMenuProvider` renders
+  the one open menu, outside every row, and rows reach it through
+  `useRowMenu` (`slots/row-menu`). Nothing of a menu, its sheet or what
+  it opens renders inside a row: React's events follow its tree, not the
+  page's, so a sheet rendered in a row would start the row's swipe. It
+  holds the task's id, shows the cache's newest copy (`freshestTask`),
+  and makes every change through the panel's own hooks
+  (`useTaskActionSends`, `useMoveTask`, `useLabelsChange`, `useTaskEdit`,
+  `useComplete`) and the panel's own Due and Repeats rows, never a copy
+  of them: what an action does is changed once, for both.
 - **Escape in an open task closes only what is on top.** An editor takes
   it for its own edit and stops its propagation; a dialog or popover above
   the task takes it as Radix captures it; what is left closes the task
@@ -327,6 +341,39 @@ treat a change to what it renders, stores or sends as a security change.
   reverses the rest of the sentence.
 - **Vite inlines small files as data: URLs** unless `assetsInlineLimit`
   is 0, and the page's policy would block them.
+- **Radix's dropdown menu has no virtual anchor.** A row's menu hangs from
+  an empty box its trigger places on the document (`position: absolute`
+  in the document's coordinates, so that it scrolls with the page as the
+  row does), with no pointer events, hidden from assistive technology,
+  its trigger's ARIA taken off: the row's ⋮ is the button that says the
+  menu is open. A menu opened by a key starts on its first item by the
+  menu's own hand (`menu-desktop.tsx`): Radix's does so only for a key
+  its root saw, and the menu's root mounts after the key.
+- **A long press's lift can click what rose under it.** The row's swipe
+  swallows the lift's click on the row; a click the lift leaves elsewhere
+  (the sheet now under the finger) is swallowed once, if it comes within
+  500 ms and before any other press (`swallowTheLiftsClick`): a later
+  press is a tap of its own, and acts, however soon.
+- **jsdom has no geometry, so a unit test reaches a Radix submenu by
+  keyboard** (focus its trigger, ArrowRight, Enter on a choice): Radix
+  keeps a submenu open while the pointer travels toward it by the boxes'
+  geometry, all zero in jsdom, so a pointer's click on a submenu's item
+  closes the submenu first. The browser suite takes the pointer's way,
+  each submenu from a menu of its own (a pointer moved straight from one
+  trigger to the next is taken, for a moment, for one on its way into the
+  open submenu).
+- **Headless Chrome's pointer is the machine's, unless the suite says
+  otherwise.** On macOS chrome-headless-shell reports a mouse; on Linux,
+  CI's runner, no pointing device: `(hover: none)`, `(pointer: none)`. A
+  style for a pointer that hovers (a row's ⋮) then passed on a Mac and
+  failed in CI. The suite makes its desktop tabs a mouse's by the
+  browser's `blink-settings` (`browserFlags`), since the protocol's
+  `Emulation.setEmulatedMedia` takes `hover` and `pointer` and ignores
+  them; a phone's or a touch screen's tab is a finger's by touch
+  emulation (`Phone`, `TouchScreen`). A tab's `Pointer()` says which.
+- **A built chunk is at most 500 kB** (`scripts/dist.test.ts`): the
+  packages and Radix's primitives are two chunks (`vite.config.ts`),
+  since one passed the limit once the row menu's submenus were in it.
 - **Under reduced motion a style lags a frame.** The end-to-end suite
   emulates `prefers-reduced-motion: reduce`, under which the app's
   styles give every element `transition-duration: 0.01ms`; with

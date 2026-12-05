@@ -14,6 +14,8 @@ import {
   click,
   firstTouchMove,
   IDLE,
+  LONG_PRESS_MS,
+  longPress,
   moveTo,
   offsetOf,
   otherPress,
@@ -85,6 +87,12 @@ const REST: View = { offset: 0, progress: 0, armed: false, settling: false };
  * stops listening and lets go, and sends nothing. With enabled false (the
  * page is pinch-zoomed) a press starts nothing.
  *
+ * With onLongPress, a touch's press also starts a timer of LONG_PRESS_MS:
+ * a touch still pending when it fires (held within the slop, undecided) is
+ * a long press (swipe.ts's longPress), and onLongPress is called, once.
+ * The timer stops as soon as the touch is decided, released, cancelled or
+ * interrupted, or the row goes.
+ *
  * The row also hears its touches' moves, through a touchmove listener of
  * its own that is not passive (ref, added natively, as React's own touch
  * listeners are passive). The touch's first touchmove may decide it
@@ -104,7 +112,11 @@ const REST: View = { offset: 0, progress: 0, armed: false, settling: false };
  * check of the state; a pointer's moves (the swipe's own work) are heard
  * on the window, as before.
  */
-export function useSwipeToComplete(onComplete: () => void, enabled = true): Swipe {
+export function useSwipeToComplete(
+  onComplete: () => void,
+  enabled = true,
+  onLongPress?: () => void,
+): Swipe {
   const [view, setView] = useState<View>(REST);
   // What the handlers share; never read during render.
   const self = useRef({
@@ -114,12 +126,16 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
     settle: undefined as ReturnType<typeof setTimeout> | undefined,
     // Set while a pointer is followed and its touch has had no touchmove.
     atFirstTouchMove: null as (() => void) | null,
+    // The long press's timer, while a touch is pending.
+    hold: undefined as ReturnType<typeof setTimeout> | undefined,
     onComplete,
+    onLongPress,
   });
 
   useEffect(() => {
     self.current.onComplete = onComplete;
-  }, [onComplete]);
+    self.current.onLongPress = onLongPress;
+  }, [onComplete, onLongPress]);
 
   useEffect(() => {
     const s = self.current;
@@ -128,6 +144,7 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
       s.detach = null;
       letGoOf(s);
       clearTimeout(s.settle);
+      clearTimeout(s.hold);
       s.gesture = IDLE;
     };
   }, []);
@@ -140,6 +157,19 @@ export function useSwipeToComplete(onComplete: () => void, enabled = true): Swip
     if (was.phase === "idle" && next.phase !== "idle") follow();
     if (was.phase !== "idle" && next.phase === "idle") letGo();
     if (was.phase !== "swiping" && next.phase === "swiping") capture(next.id);
+    if (next.phase !== "pending") {
+      clearTimeout(s.hold);
+      s.hold = undefined;
+    } else if (was.phase !== "pending" && next.type === "touch" && s.onLongPress) {
+      const t0 = next.t0;
+      s.hold = setTimeout(() => {
+        s.hold = undefined;
+        const held = longPress(s.gesture, t0);
+        if (held === s.gesture) return;
+        step(held);
+        s.onLongPress?.();
+      }, LONG_PRESS_MS);
+    }
     const before = offsetOf(was);
     const offset = offsetOf(next);
     if (offset === before && armedOf(next) === armedOf(was)) return;

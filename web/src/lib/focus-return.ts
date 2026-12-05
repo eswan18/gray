@@ -109,6 +109,40 @@ function mainLandmark(): HTMLElement | null {
   return main;
 }
 
+/**
+ * The ids of the rows around taskId's on the screen now, those after it
+ * first: what focusBackToRow falls back on once the row has gone. Noted
+ * when something is opened from the row (its menu, features/row-menu),
+ * since the lists may be read again, and the row gone, before it closes.
+ */
+export function rowsAroundTask(taskId: string): string[] {
+  return rowsAround(taskId);
+}
+
+/**
+ * Gives focus back once something opened from a task's row has closed (its
+ * menu, features/row-menu): to preferred, what had focus when it opened
+ * (the row's ⋮, its link), while that is on the page; else the task's
+ * row's link, wherever the row now is; else the first of around still
+ * shown (rowsAroundTask's, noted when it opened); else main.
+ */
+export function focusBackToRow(
+  taskId: string,
+  preferred: Element | null,
+  around: readonly string[],
+): void {
+  rowFocusTarget(taskId, preferred, around)?.focus();
+}
+
+/** Where focusBackToRow would put focus now; null when there is nowhere (no main). */
+export function rowFocusTarget(
+  taskId: string,
+  preferred: Element | null,
+  around: readonly string[],
+): HTMLElement | null {
+  return stillHere(preferred) ?? rowLink(taskId) ?? firstLink(around) ?? mainLandmark();
+}
+
 const isNowhere = (el: Element | null) => el === null || el === document.body;
 
 /**
@@ -117,9 +151,10 @@ const isNowhere = (el: Element | null) => el === null || el === document.body;
  * window closed, goes when the lists are read again, and focus would fall
  * to the page's start. Then it goes to the row that followed it, else the
  * one before it, as they stood when it took focus (a Coming up day's rows
- * and the "Just added" strip's among them), else main. Never when focus
- * has gone somewhere since, or was let go on purpose (a click on the
- * page's background).
+ * and the "Just added" strip's among them), else main. A row the read
+ * moved to another section keeps it: its link there takes it. Never when
+ * focus has gone somewhere since, or was let go on purpose (a click on
+ * the page's background).
  *
  * rowIds are the screen's rows in reading order: the check runs after
  * every change of them. The search's results keep focus their own way,
@@ -152,7 +187,17 @@ export function useRowFocusKept(rowIds: readonly string[]): void {
   }, []);
   useEffect(() => {
     const l = last.current;
-    if (l === null || document.getElementById(l.id)) return;
+    if (l === null) return;
+    const row = document.getElementById(l.id);
+    if (row) {
+      // Still shown, but moved to another section (its due date changed
+      // from its menu, say): mounted anew there, it has not the focus the
+      // old one took with it, which is nowhere now.
+      if (!row.contains(document.activeElement) && isNowhere(document.activeElement)) {
+        linkOf(row)?.focus();
+      }
+      return;
+    }
     last.current = null;
     if (!isNowhere(document.activeElement)) return;
     (firstLink(l.around) ?? mainLandmark())?.focus();

@@ -26,22 +26,46 @@ const RETURN = "motion-safe:duration-200 motion-safe:ease-out";
  * and zooming, and leaves a sideways drag to the row. While the page is
  * pinch-zoomed it is left alone (auto), so a sideways drag pans the page,
  * and nothing swipes.
+ *
+ * A finger held on the row opens its actions (onLongPress: the row menu's
+ * sheet). So the browser's own long press does nothing of its own there:
+ * no text is selected (user-select: none) and iOS shows no callout or
+ * link preview (-webkit-touch-callout: none), on the row alone; Android's
+ * contextmenu the row turns down itself (the row menu's onContextMenu).
  */
-export function RowSwipe(props: { layout: Layout; onComplete(): void; children: ReactNode }) {
+export function RowSwipe(props: {
+  layout: Layout;
+  onComplete(): void;
+  /** A finger held on the row (swipe.ts's long press): the row's actions open. */
+  onLongPress?(): void;
+  children: ReactNode;
+}) {
   if (props.layout !== "phone") return props.children;
-  return <SwipeRow onComplete={props.onComplete}>{props.children}</SwipeRow>;
+  return (
+    <SwipeRow onComplete={props.onComplete} onLongPress={props.onLongPress}>
+      {props.children}
+    </SwipeRow>
+  );
 }
 
-function SwipeRow({ onComplete, children }: { onComplete(): void; children: ReactNode }) {
+function SwipeRow({
+  onComplete,
+  onLongPress,
+  children,
+}: {
+  onComplete(): void;
+  onLongPress?(): void;
+  children: ReactNode;
+}) {
   const zoomed = usePinchZoomed();
-  const swipe = useSwipeToComplete(onComplete, !zoomed);
+  const swipe = useSwipeToComplete(onComplete, !zoomed, onLongPress);
   const moved = swipe.offset > 0 || swipe.settling;
   return (
     <div
       data-swipe-row=""
       {...swipe.bind}
       className={cn(
-        "relative",
+        "relative select-none [-webkit-touch-callout:none]",
         !zoomed && "touch-pan-y touch-pinch-zoom",
         // The line moved right would widen the page: clipped while it is.
         moved && "overflow-hidden",

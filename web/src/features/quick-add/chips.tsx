@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 
+import { UNDER_TEXT } from "@/features/quick-add/gutter";
 import { Message } from "@/features/quick-add/message";
 import {
   moreWords,
@@ -102,7 +103,7 @@ export function Chips({
   return (
     <>
       {shown ? (
-        <div className={cn("flex min-w-0 flex-col gap-1.5", inline && "px-3 pb-2.5")}>
+        <div className={cn("flex min-w-0 flex-col gap-1.5", inline && [UNDER_TEXT, "pb-2.5"])}>
           {chips.length > 0 ? (
             <ul
               ref={list}

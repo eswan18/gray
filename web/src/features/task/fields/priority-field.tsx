@@ -10,7 +10,7 @@ import { selectArrow } from "@/ui/control";
 const NAMES = ["priority"] as const;
 
 /** The server's priorities: 4 is the default, shown as none. */
-const PRIORITIES = [
+export const PRIORITIES = [
   { value: 4, label: "None" },
   { value: 1, label: "P1" },
   { value: 2, label: "P2" },
@@ -18,7 +18,7 @@ const PRIORITIES = [
 ] as const;
 
 /** A priority as the row and its select write it. */
-function priorityText(priority: number): string {
+export function priorityText(priority: number): string {
   return PRIORITIES.find((p) => p.value === priority)?.label ?? `P${priority}`;
 }
 

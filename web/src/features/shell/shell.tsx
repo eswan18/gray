@@ -8,6 +8,7 @@ import { searchBehind } from "@/features/task/task-entry";
 import { useLayout, usePanelOver } from "@/lib/use-layout";
 import { ScreenKeysProvider, ShellShortcuts } from "@/slots/keyboard";
 import { PhoneAddButton } from "@/slots/phone";
+import { RowMenuProvider } from "@/slots/row-menu";
 import { SearchBehindSlot } from "@/slots/search";
 import { TaskPanelHostSlot, TaskPanelSlot } from "@/slots/task-panel";
 import { cn } from "@/ui/cn";
@@ -48,7 +49,8 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
  * inert while it is open. The panel's host (what it needs from the rest of
  * the app: the toaster, the report, completion, Task 13's pieces) and the
  * task's navigation (its one close, shared with the keyboard's Escape) are
- * around it all.
+ * around it all, and inside them the rows' one menu of quick actions
+ * (slots/row-menu), which the keyboard opens too.
  *
  * Behind a phone's sheet, main shows the list the task was opened from: the
  * home (the route's own), or the search, as it was at its address
@@ -85,43 +87,45 @@ export function Shell() {
       <SessionGate>
         <TaskPanelHostSlot>
           <ScreenKeysProvider>
-            {/* The panel sits beside the header and main, not under the
+            <RowMenuProvider>
+              {/* The panel sits beside the header and main, not under the
               header: from 1,100 px it is as tall as the window and sticks to
               its top (task-panel.tsx), so it fits the window whether the
               page is scrolled or not, and adds no height of its own. Below
               1,100 px it lies over main, below the header (over). A phone's
               sheet is portalled over everything. */}
-            <div className="flex flex-1">
-              {/* The sidebar's place: empty in version 1; the switcher of
+              <div className="flex flex-1">
+                {/* The sidebar's place: empty in version 1; the switcher of
                 design 12 (Home, Today, Upcoming, each project, each saved
                 filter) goes here, before the header and main. */}
-              <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
-                <Header layout={layout} stuck={over} />
-                <main
-                  id="main"
-                  tabIndex={-1}
-                  aria-label="Tasks"
-                  inert={over}
-                  className="min-w-0 flex-1 outline-none"
-                >
-                  <div
-                    className={cn(
-                      "flex flex-col",
-                      phone
-                        ? // No padding at the foot: the add button keeps its own room
-                          // after main (PhoneAddButton), so the last row is never under it.
-                          "px-4 pt-4 gap-[22px]"
-                        : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
-                    )}
+                <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
+                  <Header layout={layout} stuck={over} />
+                  <main
+                    id="main"
+                    tabIndex={-1}
+                    aria-label="Tasks"
+                    inert={over}
+                    className="min-w-0 flex-1 outline-none"
                   >
-                    {search ? <SearchBehindSlot location={search} /> : <Outlet />}
-                  </div>
-                </main>
+                    <div
+                      className={cn(
+                        "flex flex-col",
+                        phone
+                          ? // No padding at the foot: the add button keeps its own room
+                            // after main (PhoneAddButton), so the last row is never under it.
+                            "px-4 pt-4 gap-[22px]"
+                          : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
+                      )}
+                    >
+                      {search ? <SearchBehindSlot location={search} /> : <Outlet />}
+                    </div>
+                  </main>
+                </div>
+                {taskId ? <TaskPanelSlot taskId={taskId} layout={layout} /> : null}
               </div>
-              {taskId ? <TaskPanelSlot taskId={taskId} layout={layout} /> : null}
-            </div>
-            <ShellShortcuts layout={layout} />
-            <PhoneAddButton layout={layout} />
+              <ShellShortcuts layout={layout} />
+              <PhoneAddButton layout={layout} />
+            </RowMenuProvider>
           </ScreenKeysProvider>
         </TaskPanelHostSlot>
       </SessionGate>

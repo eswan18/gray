@@ -60,6 +60,7 @@ func Button(name string) El   { return Role("button", name) }
 func Link(name string) El     { return Role("link", name) }
 func Checkbox(name string) El { return Role("checkbox", name) }
 func MenuItem(name string) El { return Role("menuitem", name) }
+func Menu(name string) El     { return Role("menu", name) }
 func Region(name string) El   { return Role("region", name) }
 
 // Heading is the heading named name, ignoring case: Chrome names a heading
@@ -731,7 +732,7 @@ func (tab *Tab) FocusLook() string {
 var keyNames = map[string]string{
 	"Enter": kb.Enter, "Escape": kb.Escape, "Tab": kb.Tab, "Backspace": kb.Backspace, "Delete": kb.Delete,
 	"ArrowDown": kb.ArrowDown, "ArrowUp": kb.ArrowUp, "ArrowLeft": kb.ArrowLeft, "ArrowRight": kb.ArrowRight,
-	"Home": kb.Home, "End": kb.End, "Space": " ",
+	"Home": kb.Home, "End": kb.End, "Space": " ", "F10": kb.F10, "ContextMenu": kb.ContextMenu,
 }
 
 // Press presses key, by name (Enter, Escape, Tab, ArrowDown, Space…) or as
@@ -842,6 +843,40 @@ func (tab *Tab) Choose(e El, label string) {
 	}
 	cancel()
 	tab.SetInputValue(e, value)
+}
+
+// RightClick presses the mouse's right button on e at fx of its width
+// across and halfway down, with modifiers held, and returns that point, in
+// the viewport: the browser sends the page a contextmenu event there. It
+// waits, as Click does, until e is uncovered where it presses.
+func (tab *Tab) RightClick(e El, fx float64, modifiers ...chromedp.Modifier) [2]float64 {
+	tab.t.Helper()
+	at := tab.pressPoint(e, fx, -1)
+	tab.do("right-click "+e.desc, chromedp.MouseClickXY(at[0], at[1], chromedp.ButtonRight,
+		chromedp.ButtonModifiers(modifiers...)))
+	return at
+}
+
+// Hover moves the mouse to the middle of e, as a person's pointer resting
+// on it, waiting as Click does until e is uncovered there.
+func (tab *Tab) Hover(e El) {
+	tab.t.Helper()
+	at := tab.clickable(e)
+	tab.do("hover "+e.desc, chromedp.MouseEvent(chromedp.MouseMoved, at[0], at[1]))
+}
+
+// LongPress holds a finger still on e, at two fifths of its width and
+// halfway down, for hold, and lifts it: a long press, on a phone. The hold
+// is a finger's, not a wait for anything.
+func (tab *Tab) LongPress(e El, hold time.Duration) {
+	tab.t.Helper()
+	at := tab.pressPoint(e, 0.4, -1)
+	point := []*input.TouchPoint{{X: at[0], Y: at[1], ID: new(1.0)}}
+	tab.do("hold a finger on "+e.desc,
+		call(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: input.DispatchTouchEventTypeTouchStart, TouchPoints: point}),
+		chromedp.Sleep(hold),
+		call(input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: input.DispatchTouchEventTypeTouchEnd, TouchPoints: []*input.TouchPoint{}}),
+	)
 }
 
 // Swipe drags a finger across e by dx CSS pixels (right when positive), at
@@ -1015,6 +1050,30 @@ func (tab *Tab) Phone() {
 	tab.phone = true
 	tab.do("emulate a phone", chromedp.EmulateViewport(phoneWidth, phoneHeight,
 		chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3)))
+}
+
+// TouchScreen makes the tab a touch screen at the desktop's size, from now
+// on: a tablet's, or a laptop's used by a finger. Its pointer is coarse and
+// does not hover, as a phone's; its layout is the desktop's, and a click
+// is a tap.
+func (tab *Tab) TouchScreen() {
+	tab.t.Helper()
+	tab.phone = true
+	tab.do("emulate a touch screen", chromedp.EmulateViewport(desktopWidth, desktopHeight, chromedp.EmulateTouch))
+}
+
+// Pointer is what the page's media queries say of its pointing devices:
+// the primary pointer's hover and pointer, and any pointer's, as "hover
+// fine / hover fine" or "none coarse / none coarse".
+func (tab *Tab) Pointer() string {
+	tab.t.Helper()
+	var s string
+	tab.Eval(`(() => {
+		const pick = (f, vs) => vs.find((v) => matchMedia("(" + f + ": " + v + ")").matches) || "?";
+		return pick("hover", ["hover", "none"]) + " " + pick("pointer", ["fine", "coarse", "none"]) + " / " +
+			pick("any-hover", ["hover", "none"]) + " " + pick("any-pointer", ["fine", "coarse", "none"]);
+	})()`, &s)
+	return s
 }
 
 // Viewport makes the page width × height CSS pixels, as a desktop window

@@ -70,7 +70,7 @@ func TestCreateFromThePickers(t *testing.T) {
 	h.WaitVisible(Field("Add a task"))
 
 	// Quick add: a new project, chosen for the task about to be added.
-	h.Click(RoleMatching("button", `^More`))
+	h.Click(RoleMatching("button", `^More($| ·)`))
 	project := Field("Project")
 	h.waitOption(project, "New project…")
 	h.Choose(project, "New project…")
@@ -160,7 +160,7 @@ func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	h.Click(Button("Add a task"))
 	sheet := Dialog("Add a task")
 	h.WaitVisible(sheet)
-	h.Click(RoleMatching("button", `^More`).Within(sheet))
+	h.Click(RoleMatching("button", `^More($| ·)`).Within(sheet))
 	project := Field("Project").Within(sheet)
 	h.waitOption(project, "New project…")
 	h.Choose(project, "New project…")
