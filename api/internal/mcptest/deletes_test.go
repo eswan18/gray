@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -104,4 +105,20 @@ func TestADeleteOfAnotherPersonsThingFindsNothing(t *testing.T) {
 		assert.Equal(t, want.text, Fails(t, Call(t, session, tool, map[string]any{"id": want.id})), tool)
 	}
 	assert.Equal(t, before, snapshot(t, h, other))
+}
+
+// delete_label reports the tasks it was taken off, which a person sees: a
+// task deleted since, whose link is retired too, is not one of them.
+func TestDeleteLabelCountsOnlyLiveTasks(t *testing.T) {
+	h := New(t)
+	s := seed(t, h, "gray:read gray:write")
+	ctx := context.Background()
+	gone, err := h.Ops.CreateTask(ctx, s.user, wire.TaskCreate{Title: "gone", ProjectID: &s.work.ID,
+		LabelIDs: []uuid.UUID{s.label.ID}})
+	require.NoError(t, err)
+	_, err = h.Ops.DeleteTask(ctx, s.user, gone.ID.String())
+	require.NoError(t, err)
+	session := s.Connect(Modern)
+	d := Out[deletedOut](t, Call(t, session, "delete_label", map[string]any{"id": s.label.ID.String()})).Deleted
+	assert.Equal(t, 1, d.Tasks, "the one live task that had it")
 }

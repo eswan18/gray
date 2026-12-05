@@ -104,7 +104,8 @@ type DeletedLabel struct {
 	Name string
 	// Project is the name of the label's project.
 	Project string
-	// Tasks is how many tasks it was taken off: the live links it retired.
+	// Tasks is how many live tasks it was taken off; a deleted task, whose
+	// link is retired too, is not counted.
 	Tasks int
 }
 
