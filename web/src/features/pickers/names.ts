@@ -1,7 +1,7 @@
 import { collapseWhiteSpace, normalizeTitle, titleLength } from "@/features/quick-add/title";
 
 /**
- * A new project's or label's name, by the server's rules (api/internal/ops,
+ * A project's, a label's or a saved filter's name, by the server's rules (api/internal/ops,
  * normalizeText with maxName, for CreateProject and CreateLabel): 1 to 100
  * characters once the white space around it is trimmed, and no NUL. The
  * server trims with Go's strings.TrimSpace and counts runes, so this trims
@@ -28,7 +28,13 @@ import { collapseWhiteSpace, normalizeTitle, titleLength } from "@/features/quic
  * or any other, is shown beside the field as it comes (create.ts).
  */
 
-export type NameOf = "project" | "label";
+/**
+ * What a name is of. A saved filter's name follows a project's rules
+ * (ops.CreateFilter and UpdateFilter: normalizeText with maxName; the CLI's
+ * gray filter add makes it one line too); it must be free among the
+ * person's live filters, which features/manage/writes.ts checks.
+ */
+export type NameOf = "project" | "label" | "filter";
 
 /** The most characters in a name (ops' maxName; the database's projects_name_length and labels_name_length). */
 export const MAX_NAME = 100;
@@ -36,10 +42,12 @@ export const MAX_NAME = 100;
 export const NAME_REQUIRED: Record<NameOf, string> = {
   label: "Give the label a name.",
   project: "Give the project a name.",
+  filter: "Give the filter a name.",
 };
 export const NAME_TOO_LONG: Record<NameOf, string> = {
   label: `A label's name is at most ${MAX_NAME} characters.`,
   project: `A project's name is at most ${MAX_NAME} characters.`,
+  filter: `A filter's name is at most ${MAX_NAME} characters.`,
 };
 export const NAME_NUL = "A name can't contain the NUL character.";
 /** The server's words, exactly (rules.DateShortcutNameMessage). */
