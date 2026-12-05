@@ -22,7 +22,6 @@ import { useRowCompletion } from "@/slots/complete";
 import { useScreenSelection } from "@/slots/keyboard";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { Button } from "@/ui/button";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /** Quick add's screen: the personal project, no date (phase 2 design 8, owner's decision). */
 const FILTER_SCREEN: QuickAddScreen = { kind: "filter" };
@@ -125,10 +124,7 @@ export function FilterScreen({ filterId }: { filterId: string }) {
         />
       </>
     ) : (
-      <div aria-busy="true" className="flex flex-col">
-        <VisuallyHidden>Loading…</VisuallyHidden>
-        <SectionsLoading layout={layout} />
-      </div>
+      <SectionsLoading layout={layout} />
     );
   }
 
