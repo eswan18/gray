@@ -176,6 +176,11 @@ root, so their rules are here; the rest of the deployment's are in
   (`TestCICancelsOnlySupersededPullRequestRuns`).
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
+- `api/go.mod`'s `toolchain` line names the Go patch release everything
+  builds with: CI, a locally built `gray`, and the image, whose `golang`
+  tag must name the same release (`TestOneGoToolchain`). Raise them
+  together; without the line, builds outside the image took the minor
+  version's first release and its unfixed standard-library bugs.
 - No secret, password or connection string is ever committed. Tests generate
   their passwords at run time, even ones for a database that does not
   exist: a literal one trips the `Secrets` check. A finding in history that
