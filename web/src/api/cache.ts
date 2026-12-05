@@ -95,6 +95,41 @@ export function cachedTask(qc: QueryClient, id: string): Task | undefined {
   return undefined;
 }
 
+/** Every copy of task id in value, as replaceIn walks it, added to out. */
+function allIn(value: unknown, id: string, out: Task[]): void {
+  if (Array.isArray(value)) {
+    for (const v of value as unknown[]) allIn(v, id, out);
+    return;
+  }
+  if (typeof value !== "object" || value === null) return;
+  if (isTask(value)) {
+    if (value.id === id) out.push(value);
+    return;
+  }
+  for (const v of Object.values(value)) allIn(v, id, out);
+}
+
+/**
+ * The newest copy of task id the cache holds, for what acts on a task
+ * from its row with no panel open (features/row-menu): of its own key's
+ * copy and every cached list's, the one the server changed last
+ * (updated_at), a list's on a tie, since a list's shows the panel's edits
+ * not yet answered. undefined when the cache holds none: the task has
+ * gone from every list read since. The same object while nothing changes
+ * it, so a store's snapshot can be it.
+ */
+export function freshestTask(qc: QueryClient, id: string): Task | undefined {
+  const copies: Task[] = [];
+  for (const [, data] of qc.getQueriesData({ queryKey: keys.taskLists })) allIn(data, id, copies);
+  const own = qc.getQueryData<Task>(keys.task(id));
+  if (own !== undefined) copies.push(own);
+  let best: Task | undefined;
+  for (const t of copies) {
+    if (best === undefined || Date.parse(t.updated_at) > Date.parse(best.updated_at)) best = t;
+  }
+  return best;
+}
+
 /**
  * Puts task, as given, in place of its copy in every cached list of tasks
  * (the home screen's sections, every search), and nowhere else: not the

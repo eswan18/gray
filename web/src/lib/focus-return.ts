@@ -109,6 +109,40 @@ function mainLandmark(): HTMLElement | null {
   return main;
 }
 
+/**
+ * The ids of the rows around taskId's on the screen now, those after it
+ * first: what focusBackToRow falls back on once the row has gone. Noted
+ * when something is opened from the row (its menu, features/row-menu),
+ * since the lists may be read again, and the row gone, before it closes.
+ */
+export function rowsAroundTask(taskId: string): string[] {
+  return rowsAround(taskId);
+}
+
+/**
+ * Gives focus back once something opened from a task's row has closed (its
+ * menu, features/row-menu): to preferred, what had focus when it opened
+ * (the row's ⋮, its link), while that is on the page; else the task's
+ * row's link, wherever the row now is; else the first of around still
+ * shown (rowsAroundTask's, noted when it opened); else main.
+ */
+export function focusBackToRow(
+  taskId: string,
+  preferred: Element | null,
+  around: readonly string[],
+): void {
+  rowFocusTarget(taskId, preferred, around)?.focus();
+}
+
+/** Where focusBackToRow would put focus now; null when there is nowhere (no main). */
+export function rowFocusTarget(
+  taskId: string,
+  preferred: Element | null,
+  around: readonly string[],
+): HTMLElement | null {
+  return stillHere(preferred) ?? rowLink(taskId) ?? firstLink(around) ?? mainLandmark();
+}
+
 const isNowhere = (el: Element | null) => el === null || el === document.body;
 
 /**

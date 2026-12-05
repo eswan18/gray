@@ -4,6 +4,7 @@ import {
   addLabel,
   addProject,
   cachedTask,
+  freshestTask,
   markCompleting,
   putTaskInLists,
   replaceTask,
@@ -179,6 +180,33 @@ describe("cachedTask", () => {
     qc.setQueryData(keys.task(book.id), { ...book, title: "Own" });
     expect(cachedTask(qc, book.id)?.title).toBe("Own");
     expect(cachedTask(qc, "0f000000-0000-4000-8000-00000000dead")).toBeUndefined();
+  });
+});
+
+describe("freshestTask", () => {
+  it("is the copy the server changed last, of the task's own key and every list's", () => {
+    const { qc } = filled();
+    const later = { ...book, title: "Read two books", updated_at: "2026-12-02T09:00:00Z" };
+    qc.setQueryData(keys.search("q", "rent"), [rent, later]);
+    expect(freshestTask(qc, book.id)).toEqual(later);
+    const own = { ...book, title: "Own", updated_at: "2026-12-02T10:00:00Z" };
+    qc.setQueryData(keys.task(book.id), own);
+    expect(freshestTask(qc, book.id)).toEqual(own);
+  });
+
+  it("is a list's copy on a tie, which shows the panel's edits not yet answered", () => {
+    const { qc } = filled();
+    const edited = { ...rent, title: "Pay the rent" };
+    putTaskInLists(qc, edited);
+    expect(freshestTask(qc, rent.id)?.title).toBe("Pay the rent");
+  });
+
+  it("is the same object while nothing changes it, and nothing once every copy has gone", () => {
+    const { qc } = filled();
+    expect(freshestTask(qc, dentist.id)).toBe(freshestTask(qc, dentist.id));
+    qc.setQueryData(keys.home, home());
+    qc.removeQueries({ queryKey: keys.search("q", "dentist") });
+    expect(freshestTask(qc, dentist.id)).toBeUndefined();
   });
 });
 

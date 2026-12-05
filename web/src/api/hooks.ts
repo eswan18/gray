@@ -27,12 +27,19 @@ export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
   });
 }
 
-/** The labels of projectId; nothing is asked for until there is one. */
-export function useLabels(projectId: string | undefined) {
+/**
+ * The labels of projectId; nothing is asked for until there is one. With
+ * enabled false nothing is asked for, and what is cached is still given:
+ * a row's menu reads them only once its Labels opens.
+ */
+export function useLabels(
+  projectId: string | undefined,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: keys.labels(projectId ?? ""),
     queryFn: ({ signal }) => api.labels(projectId ?? "", signal),
-    enabled: Boolean(projectId),
+    enabled: enabled && Boolean(projectId),
   });
 }
 

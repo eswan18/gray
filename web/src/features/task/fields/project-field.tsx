@@ -1,17 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 
 import { isApiError } from "@/api/errors";
 import { useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
-import type { MoveResult, Project } from "@/api/types.gen";
+import type { MoveResult, Project, Task } from "@/api/types.gen";
 import { makeProject } from "@/features/pickers/create";
 import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { useInFlight } from "@/features/task/in-flight";
-import { controlClass, FieldRow } from "@/features/task/fields/field-row";
+import { controlClass, FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { messageOf, tell, toast } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange } from "@/features/task/use-task-edit";
@@ -52,40 +52,31 @@ export function madeNotMoved(name: string, stays: string): { title: string; desc
 }
 
 /**
- * The Project row (web design 6, "Edit"): its value, as every field's, a
- * button named "Project: <name>, change" (FieldRow), which opens a native
- * select of the caller's projects (GET /projects lists those the caller is
- * a member of), with focus in it (ChoiceSelect: a choice by the pointer or
- * from the open list counts at once; the arrows on the closed select only
- * move it, and Enter, or leaving it, chooses what it shows); Escape closes
- * it unchanged. Choosing
- * another moves the task, POST /tasks/{ref}/move, sent once and in its turn
- * with the task's other edits. The server takes every label off a task it
- * moves (ops.MoveTask), so for a task with labels the panel first asks,
- * naming them; one without moves at once. A move is not shown before it is
- * answered (it is not repeatable, and only the answer says what it did):
- * meanwhile the row says it is moving, and after, a toast says where to and
- * which labels the server removed. The project the task is in already does
- * nothing.
+ * A move of task to another of the caller's projects, as the panel's
+ * Project row and a row's menu (features/row-menu) make it (web design
+ * 6): POST /tasks/{ref}/move, sent once and in its turn with the task's
+ * other edits. The server takes every label off a task it moves
+ * (ops.MoveTask), so for a task with labels the move is first asked,
+ * naming them ("Move to <name>?": confirm, the dialog, which the caller
+ * renders; focus goes back to returnFocus when it closes); one without
+ * moves at once. A move is not shown before it is answered (it is not
+ * repeatable, and only the answer says what it did): meanwhile moving
+ * names where to, and after, a toast says where to and which labels the
+ * server removed. The project the task is in already does nothing.
  *
- * The select's last option, "New project…" (web design 6, "A new project or label"), is never a
- * move: chosen (by the pointer, from the open list or a phone's picker, or
- * Enter on it), it puts the new project's form (NameForm) in the select's
- * place; left showing it after the arrows reached it, it chooses nothing.
- * The form's Add makes the project, a create sent once (makeProject), and
- * then the move goes as a choice of any project does: for a task with
- * labels, through the same question naming the labels it removes. Cancel
- * there leaves the project made and the task where it was, and a toast
- * says so. Escape or Cancel in the form closes the editor, focus back on
- * the value.
+ * choose(to, made) says whether it asked. made: the project was just made
+ * for this move (the panel's "New project…"); a move cancelled at its
+ * question, or not made because one is on its way, then says that the
+ * project is there and the task is not in it.
  */
-export function ProjectField({ task, layout }: TaskPieceProps) {
+export function useMoveTask(
+  task: Task,
+  layout: FieldLayout,
+  returnFocus: RefObject<HTMLElement | null>,
+  /** A move answered not found while the project is still the caller's: the task is gone. Without it nothing is told (the panel closes as the task is read again). */
+  onTaskGone?: () => void,
+) {
   const qc = useQueryClient();
-  const projects = useProjects();
-  const valueRef = useRef<HTMLButtonElement>(null);
-  const [editing, setEditing] = useState(false);
-  // The editor shows the new project's form in the select's place.
-  const [creating, setCreating] = useState(false);
   // The project the question asks about was just made from the select:
   // Cancel then says the project is there and the task is not in it.
   const fresh = useRef(false);
@@ -100,10 +91,6 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
     send: (c: { change: "move"; project_id: string }) => api.moveTask(task.id, c.project_id),
     saved: (r: MoveResult) => r.task,
   });
-
-  const options = projects.data ?? [];
-  const listed = options.some((p) => p.id === task.project_id);
-  const phone = layout === "phone";
 
   const go = (to: Project) =>
     oneMove(() => {
@@ -127,27 +114,87 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
               (ps) => ps.some((p) => p.id === to.id),
               () => undefined,
             );
-          if (listed === true) return;
+          if (listed === true) return onTaskGone?.();
           toast.show(listed === false ? PROJECT_GONE : MOVE_NOT_FOUND);
         })
         .finally(() => setMoving(null));
     });
 
-  const choose = (to: Project, made = false) => {
+  const choose = (to: Project, made = false): boolean => {
     if (move.isPending || to.id === shownNow(qc, task).project_id) {
       // Made, but a move is on its way already: the task is not moved there.
       if (made) toast.show(madeNotMoved(to.name, shownNow(qc, task).project_name));
-      return;
+      return false;
     }
     // The labels as they are now, a label change a moment ago included.
     if (shownNow(qc, task).labels.length > 0) {
       fresh.current = made;
       setTarget(to);
       setAsking(true);
-    } else {
-      go(to);
+      return true;
     }
+    go(to);
+    return false;
   };
+
+  const confirm = (
+    <ConfirmDialog
+      open={asking}
+      onOpenChange={(open) => {
+        setAsking(open);
+        // Cancelled (Move clears fresh first): the project made stays.
+        if (!open && fresh.current && target) {
+          fresh.current = false;
+          toast.show(madeNotMoved(target.name, shownNow(qc, task).project_name));
+        }
+      }}
+      title={`Move to ${target?.name ?? ""}?`}
+      description={labelsWillGo(task.labels)}
+      confirmLabel="Move"
+      onConfirm={() => {
+        fresh.current = false;
+        if (target) go(target);
+      }}
+      layout={layout}
+      returnFocus={returnFocus}
+    />
+  );
+  return { choose, moving, confirm, asking, pending: move.isPending };
+}
+
+/**
+ * The Project row (web design 6, "Edit"): its value, as every field's, a
+ * button named "Project: <name>, change" (FieldRow), which opens a native
+ * select of the caller's projects (GET /projects lists those the caller is
+ * a member of), with focus in it (ChoiceSelect: a choice by the pointer or
+ * from the open list counts at once; the arrows on the closed select only
+ * move it, and Enter, or leaving it, chooses what it shows); Escape closes
+ * it unchanged. Choosing another moves the task (useMoveTask: asked first
+ * for a task with labels); meanwhile the row says it is moving.
+ *
+ * The select's last option, "New project…" (web design 6, "A new project or label"), is never a
+ * move: chosen (by the pointer, from the open list or a phone's picker, or
+ * Enter on it), it puts the new project's form (NameForm) in the select's
+ * place; left showing it after the arrows reached it, it chooses nothing.
+ * The form's Add makes the project, a create sent once (makeProject), and
+ * then the move goes as a choice of any project does: for a task with
+ * labels, through the same question naming the labels it removes. Cancel
+ * there leaves the project made and the task where it was, and a toast
+ * says so. Escape or Cancel in the form closes the editor, focus back on
+ * the value.
+ */
+export function ProjectField({ task, layout }: TaskPieceProps) {
+  const qc = useQueryClient();
+  const projects = useProjects();
+  const valueRef = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
+  // The editor shows the new project's form in the select's place.
+  const [creating, setCreating] = useState(false);
+  const { choose, moving, confirm } = useMoveTask(task, layout, valueRef);
+
+  const options = projects.data ?? [];
+  const listed = options.some((p) => p.id === task.project_id);
+  const phone = layout === "phone";
 
   const close = () => {
     setEditing(false);
@@ -223,26 +270,7 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
       <span role="status" className="sr-only">
         {moving !== null ? `Moving to ${moving}…` : ""}
       </span>
-      <ConfirmDialog
-        open={asking}
-        onOpenChange={(open) => {
-          setAsking(open);
-          // Cancelled (Move clears fresh first): the project made stays.
-          if (!open && fresh.current && target) {
-            fresh.current = false;
-            toast.show(madeNotMoved(target.name, shownNow(qc, task).project_name));
-          }
-        }}
-        title={`Move to ${target?.name ?? ""}?`}
-        description={labelsWillGo(task.labels)}
-        confirmLabel="Move"
-        onConfirm={() => {
-          fresh.current = false;
-          if (target) go(target);
-        }}
-        layout={layout}
-        returnFocus={valueRef}
-      />
+      {confirm}
     </>
   );
 }
