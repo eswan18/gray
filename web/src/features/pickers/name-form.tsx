@@ -55,6 +55,12 @@ export type NameFormProps = {
   onSubmit(name: string): Promise<Problem | null>;
   /** Cancel or Escape: the caller closes the form and puts focus back where it came from. */
   onCancel(): void;
+  /**
+   * The field's label and the action's words in place of a new one's
+   * ("Name of the new filter", "Add filter"): "Save as filter…"'s form,
+   * "Name of the filter" and "Save filter" (phase 2 design 6.7).
+   */
+  words?: { field: string; action: string };
 };
 
 /**
@@ -84,7 +90,15 @@ export type NameFormProps = {
  *     few words, typed and sent at once, and is lost when the form closes.
  *   - What the caller answers is shown as text, beside the field.
  */
-export function NameForm({ what, layout, current, hint, onSubmit, onCancel }: NameFormProps) {
+export function NameForm({
+  what,
+  layout,
+  current,
+  hint,
+  onSubmit,
+  onCancel,
+  words,
+}: NameFormProps) {
   const phone = layout === "phone";
   const renaming = current !== undefined;
   const [text, setText] = useState(current ?? "");
@@ -187,7 +201,7 @@ export function NameForm({ what, layout, current, hint, onSubmit, onCancel }: Na
   return (
     <div ref={root} data-name-form="" className="flex w-full min-w-0 flex-col gap-1.5">
       <label htmlFor={fieldId} className="text-small text-muted">
-        {renaming ? `${CAPITALIZED[what]} name` : `Name of the new ${what}`}
+        {renaming ? `${CAPITALIZED[what]} name` : (words?.field ?? `Name of the new ${what}`)}
       </label>
       <input
         ref={input}
@@ -236,7 +250,7 @@ export function NameForm({ what, layout, current, hint, onSubmit, onCancel }: Na
       {/* The panel's editors' order: the action, then Cancel, under the field. */}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="plain" size={layout} aria-disabled={busy || undefined} onClick={submit}>
-          {renaming ? "Save" : `Add ${what}`}
+          {renaming ? "Save" : (words?.action ?? `Add ${what}`)}
         </Button>
         <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
           Cancel

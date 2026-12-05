@@ -26,6 +26,7 @@ import {
   type SearchInput,
 } from "@/features/search/parse-input";
 import { Results, ROW_HEIGHT } from "@/features/search/results";
+import { SaveAsFilter } from "@/features/search/save-as-filter";
 import { commandKey, SearchHelp } from "@/features/search/search-help";
 import { isClauseRefused, useSearchResults } from "@/features/search/use-search";
 import type { ListAddress } from "@/features/task/task-entry";
@@ -425,6 +426,18 @@ function SearchPage({
     body = <Loading layout={layout} />;
   }
 
+  // The clause that ran and was accepted (its results shown, or none
+  // matching): what "Save as filter…" saves, never the field's newer text.
+  const ran =
+    sameMode &&
+    address.input?.mode === "where" &&
+    address.input.where.trim() !== "" &&
+    results.data !== undefined &&
+    !results.isPlaceholderData &&
+    !results.isError
+      ? address.input.where
+      : null;
+
   // The screen's own field, taller than an editor's: the header's search
   // field's 36 px, and the SQL toggle beside it the same.
   const fieldClass = cn(control, "min-w-0 flex-1", phone ? "min-h-11 py-2.5" : "min-h-9 py-[7px]");
@@ -499,7 +512,7 @@ function SearchPage({
           </Button>
         </div>
         {draft.mode === "where" ? (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button type="submit" variant="plain" size={layout}>
               Run
             </Button>
@@ -508,6 +521,7 @@ function SearchPage({
                 <Kbd>{commandKey()}</Kbd> <Kbd>Enter</Kbd>
               </span>
             )}
+            {ran !== null ? <SaveAsFilter where={ran} scope={scope} layout={layout} /> : null}
           </div>
         ) : null}
       </form>
