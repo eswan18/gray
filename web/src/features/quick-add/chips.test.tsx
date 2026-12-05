@@ -35,9 +35,29 @@ const description = () =>
     .map((id) => document.getElementById(id)?.textContent ?? "")
     .join(" ");
 
-/** What a chip shows: its aria-hidden text. */
-function shown(li: HTMLElement): string {
-  return [...li.querySelectorAll('[aria-hidden="true"]')].map((el) => el.textContent).join("");
+/** A chip's face: the part of it hidden from a screen reader, before its words and its ×. */
+const faceOf = (li: HTMLElement) => li.querySelector<HTMLElement>(':scope > [aria-hidden="true"]')!;
+
+/** A chip's text: its face less its mark, the one element of the face taking its own direction. */
+function textOf(li: HTMLElement): HTMLElement {
+  const texts = faceOf(li).querySelectorAll<HTMLElement>('[dir="auto"]');
+  expect(texts).toHaveLength(1);
+  return texts[0];
+}
+
+/** What a chip shows: the text of its face, less its mark. */
+const shown = (li: HTMLElement) => textOf(li).textContent;
+
+/**
+ * The mark a chip's face leads with: an icon by lucide's name ("calendar"),
+ * a mark of text as its text ("#"), or null for none.
+ */
+function markOf(li: HTMLElement): string | null {
+  const first = faceOf(li).firstElementChild;
+  if (first === null || first === textOf(li)) return null;
+  if (first.tagName.toLowerCase() !== "svg") return first.textContent;
+  const name = [...first.classList].find((c) => c.startsWith("lucide-"));
+  return name === undefined ? "?" : name.slice("lucide-".length);
 }
 
 function setup(layout: Layout = "desktop", world: Parameters<typeof serveWorld>[0] = {}) {
@@ -63,7 +83,7 @@ it("shows what “Call dentist due tom 2pm p2 +health” reads: due, priority, l
   await within(list).findByText("Label: health");
   const items = within(list).getAllByRole("listitem");
   expect(items.map(spoken)).toEqual(["Due tomorrow at 14:00", "Priority 2", "Label: health"]);
-  expect(items.map(shown)).toEqual(["Due tomorrow, 14:00", "P2", "health"]);
+  expect(items.map(shown)).toEqual(["Tomorrow, 14:00", "P2", "health"]);
   expect(
     within(list)
       .getAllByRole("button")
@@ -107,6 +127,85 @@ it("names a project, a repeat in words, and a date of another year", async () =>
   expect(read()).toEqual(["Due today"]);
 });
 
+it("leads each chip with its kind's mark, and shows the words a screen reader hears less the kind", async () => {
+  setup();
+  typeLine("Call the dentist due tom 2pm every weekday p2 /Home +plumbing");
+  const list = await screen.findByRole("list", { name: "Read from the title" });
+  await within(list).findByText("Label: plumbing");
+  const items = within(list).getAllByRole("listitem");
+  expect(items.map(shown)).toEqual(["Tomorrow, 14:00", "Every weekday", "P2", "Home", "plumbing"]);
+  expect(items.map(markOf)).toEqual(["calendar", "repeat", null, "folder", "#"]);
+  // What a screen reader hears, and the field's description, are as they were.
+  expect(items.map(spoken)).toEqual([
+    "Due tomorrow at 14:00",
+    "Repeats every weekday",
+    "Priority 2",
+    "Project: Home",
+    "Label: plumbing",
+  ]);
+  expect(description()).toBe(
+    "Read from the title: due tomorrow at 14:00, repeats every weekday, priority 2, project Home, label plumbing.",
+  );
+  for (const li of items) {
+    const mark = faceOf(li).firstElementChild!;
+    if (mark === textOf(li)) continue;
+    // Each mark is muted and never gives way to the text, which is what
+    // is cut short; the face hides both from a screen reader.
+    expect(mark).toHaveClass("shrink-0", "text-muted");
+    expect(textOf(li)).toHaveClass("min-w-0", "truncate");
+    expect(mark.nextElementSibling).toBe(textOf(li));
+    if (mark.tagName.toLowerCase() === "svg") {
+      // An icon is 13 px, and hidden itself too.
+      expect(mark).toHaveAttribute("aria-hidden", "true");
+      expect(mark).toHaveAttribute("width", "13");
+    } else {
+      // The label's hash is text, never selected or copied with the name.
+      expect(mark).toHaveClass("select-none");
+    }
+  }
+});
+
+it("says every form of a due chip without “Due”, and a repeat without “Repeats”", async () => {
+  setup();
+  const read = () => within(chipList()!).getAllByRole("listitem");
+  typeLine("Pay bills due today");
+  expect(read().map(shown)).toEqual(["Today"]);
+  expect(read().map(spoken)).toEqual(["Due today"]);
+  typeLine("Pay bills due today 10am");
+  expect(read().map(shown)).toEqual(["Today, 10:00"]);
+  expect(read().map(spoken)).toEqual(["Due today at 10:00"]);
+  typeLine("Call mom due fri");
+  expect(read().map(shown)).toEqual(["Fri 11 Dec"]);
+  typeLine("File taxes due apr 15 9am");
+  expect(read().map(shown)).toEqual(["15 Apr 2027, 09:00"]);
+  expect(read().map(spoken)).toEqual(["Due 15 Apr 2027 at 09:00"]);
+  // A refused line shows each due phrase's own date and time: a time alone
+  // is just the time, beside the calendar.
+  typeLine("Fix p1 p2 due 2pm");
+  expect(read().map(shown)).toEqual(["14:00", "P1", "P2"]);
+  expect(read().map(spoken)).toEqual(["Due at 14:00", "Priority 1", "Priority 2"]);
+  expect(markOf(read()[0])).toBe("calendar");
+  typeLine("Water plants every 2 weeks");
+  expect(read().map(shown)).toEqual(["Every 2 weeks"]);
+  expect(read().map(spoken)).toEqual(["Repeats every 2 weeks"]);
+});
+
+it("draws the priority in the row's badge's bold, on a chip's ground and without the badge's border", async () => {
+  setup();
+  typeLine("Fix sink p2 due fri");
+  const list = await screen.findByRole("list", { name: "Read from the title" });
+  const [due, priority] = within(list).getAllByRole("listitem").map(faceOf);
+  const p2 = within(priority).getByText("P2");
+  // The badge's size and weight (ui/priority-badge.tsx)...
+  expect(p2).toHaveClass("text-badge", "font-semibold");
+  // ...on the same ground as every other chip, and no border.
+  expect(priority).toHaveClass("bg-chip");
+  expect(priority.className).toBe(due.className);
+  for (const el of [priority, ...priority.querySelectorAll("*")]) {
+    expect(el.className).not.toMatch(/(^|\s)border/);
+  }
+});
+
 it("shows nothing for a plain title, and asks for nothing", async () => {
   const { requests } = setup();
   typeLine("Buy milk");
@@ -122,12 +221,33 @@ it("shows a name being looked up as pending, without ×, until its list comes", 
   typeLine("Fix sink /Home p2");
   const list = await screen.findByRole("list", { name: "Read from the title" });
   const pending = within(list).getByText("Looking up “/Home”").closest("li")!;
-  expect(shown(pending)).toBe("/Home …");
+  // The name with a project's folder, muted: not yet read.
+  expect(shown(pending)).toBe("Home …");
+  expect(markOf(pending)).toBe("folder");
+  expect(faceOf(pending)).toHaveClass("text-muted");
   expect(within(pending).queryByRole("button")).toBeNull();
   expect(within(list).getAllByRole("button")).toHaveLength(1); // p2's
   releaseProjects();
   expect(await within(list).findByText("Project: Home")).toBeInTheDocument();
   expect(within(list).queryByText("Looking up “/Home”")).toBeNull();
+  const project = within(list).getByText("Project: Home").closest("li")!;
+  expect(shown(project)).toBe("Home");
+  expect(faceOf(project)).not.toHaveClass("text-muted");
+});
+
+it("shows a label being looked up as a project's is, with a label's hash", async () => {
+  const { releaseLabels } = setup("desktop", { labels: "hold" });
+  typeLine("Buy milk +health");
+  const list = await screen.findByRole("list", { name: "Read from the title" });
+  const pending = within(list).getByText("Looking up “+health”").closest("li")!;
+  expect(shown(pending)).toBe("health …");
+  expect(markOf(pending)).toBe("#");
+  expect(faceOf(pending)).toHaveClass("text-muted");
+  releaseLabels();
+  const label = (await within(list).findByText("Label: health")).closest("li")!;
+  expect(shown(label)).toBe("health");
+  expect(markOf(label)).toBe("#");
+  expect(faceOf(label)).not.toHaveClass("text-muted");
 });
 
 it("says why words that looked like a marker stay in the title, quietly, and a refusal without interrupting", async () => {
@@ -207,9 +327,19 @@ it("isolates names and typed words from the sentence around them, so a right-to-
     "nope",
     "+nope",
   ]);
-  // A chip's face takes its own direction, as a task row's title does.
+  // A chip's text takes its own direction, as a task row's title does, kept
+  // apart from its icon, which stays before it whatever the text's.
   const chip = within(chipList()!).getByText(`Project: ${reversed.name}`).closest("li")!;
-  expect(chip.querySelector('[aria-hidden="true"]')).toHaveAttribute("dir", "auto");
+  const face = faceOf(chip);
+  expect(textOf(chip)).toHaveTextContent(reversed.name);
+  expect(textOf(chip).children).toHaveLength(0);
+  expect(markOf(chip)).toBe("folder");
+  expect(face).not.toHaveAttribute("dir");
+  // A label's name likewise, apart from its hash.
+  typeLine("Buy milk +health");
+  const label = (await within(chipList()!).findByText("Label: health")).closest("li")!;
+  expect(textOf(label)).toHaveTextContent(/^health$/);
+  expect(markOf(label)).toBe("#");
   // A refusal's typed words are isolated too.
   typeLine(`Fix ${"p1"} p2`);
   const refusal = screen.getByText(

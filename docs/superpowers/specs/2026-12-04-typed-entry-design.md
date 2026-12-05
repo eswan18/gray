@@ -972,17 +972,29 @@ Nothing is shown when nothing was read.
 
 | Chip | Shows | Its text for a screen reader |
 |---|---|---|
-| due | `Due tomorrow, 14:00`; `Due Fri 11 Dec`; `Due 15 Apr 2027` ("today" and "tomorrow" by the account's today; otherwise `formatDate`) | `Due tomorrow at 14:00` |
-| repeat | `Repeats every weekday` (`describe`'s words; the rule as it is when it gives none) | the same |
-| priority | `P2` | `Priority 2` |
-| project | `Home` | `Project: Home` |
-| label | `health` (as `LabelChip`) | `Label: health` |
-| pending | `/Home …` (a name being looked up, 8.3) | `Looking up “/Home”` |
+| due | a calendar, then `Tomorrow, 14:00`; `Fri 11 Dec`; `15 Apr 2027` ("Today" and "Tomorrow" by the account's today; otherwise `formatDate`) | `Due tomorrow at 14:00` |
+| repeat | the repeat icon a task row shows, then `Every weekday` (`describe`'s words, begun with a capital; the rule as it is when it gives none) | `Repeats every weekday` |
+| priority | `P2`, in the row's badge's size and bold, on the chip's ground and with no border | `Priority 2` |
+| project | a folder, then `Home` | `Project: Home` |
+| label | a hash, then `health` | `Label: health` |
+| pending | its kind's mark, then the name and an ellipsis, muted: a folder and `Home …`, a hash and `health …` (a name being looked up, 8.3) | `Looking up “/Home”` |
+
+A chip's face is its mark and its value, on the ground of a task's label
+chips (`LabelChip`); the kind is the mark's to say, and a screen reader
+hears it in words. The
+marks are in the muted colour, which holds 5.4:1 on the chip's ground in
+the light theme and 6.1:1 in the dark (`tokens.test.ts`'s pair `muted` on
+`chip`): the icons are lucide's (`Calendar`, `Repeat`, `Folder`) at 13 px,
+and the label's hash is a text character at the chip text's own size and
+weight, which weighs no more than the icons' outlines. A mark stays at the
+chip's start and keeps its size when the text is cut short; the hash is
+never selected, copied or cut with the name. A priority has no mark: the
+badge's bold says it.
 
 The due chip shows the date and time that will be sent, merged with
 "More"; while the line is refused, which sends nothing, each due chip
-shows its own phrase's date and time instead (a time alone as `Due
-14:00`, `Due at 14:00`). A pending chip stands in its kind's place among
+shows its own phrase's date and time instead (a time alone as `14:00`,
+said `Due at 14:00`). A pending chip stands in its kind's place among
 the projects or the labels. Each chip but a pending one ends in a button
 ×, named `Keep “<source text>” in the title`; a label typed more than once
 is one chip, named by its first occurrence. A typed repeat whose rule
@@ -990,11 +1002,12 @@ skips months shows the panel's warning (`skipWarning`, in the web's words)
 under the chips.
 
 The list is a `<ul>` named "Read from the title". Notes (5.13) are muted
-lines under the list; a refusal is a line under them (8.5). A chip's face
-takes its own direction (`dir="auto"`, as a task row's title does), and in
-a note or a refusal each name and each typed word is isolated (`<bdi>`),
-so right-to-left text or a direction override in a project's name cannot
-reorder the sentence around it. The list shows at most 60 chips and the
+lines under the list; a refusal is a line under them (8.5). A chip's text
+takes its own direction (`dir="auto"`, as a task row's title does), in an
+element apart from its mark, and in a note or a refusal each name and
+each typed word is isolated (`<bdi>`), so right-to-left text or a
+direction override in a project's name cannot move the mark or reorder
+the sentence around it. The list shows at most 60 chips and the
 notes at most 10 lines, each then saying how many more ("and 12 more"): a
 line that can be sent has at most about 55 chips (50 labels), so only a
 paste of thousands of words meets the bound, and it is still parsed, and

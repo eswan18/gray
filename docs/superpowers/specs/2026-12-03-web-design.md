@@ -111,7 +111,10 @@ button at the bottom right. The field reads typed entry
 (`2026-12-04-typed-entry-design.md`, section 8): markers such as `due tom
 2pm`, `p2`, `/Home` and `+health` set those fields, shown as chips under
 the field, each with a × that keeps its words in the title instead; what
-Enter sends is what the chips show.
+Enter sends is what the chips show. A chip shows a value, its kind said by
+a muted mark before it: a calendar (`Tomorrow, 14:00`), the rows' repeat
+icon (`Every weekday`), a folder (`Home`) and a hash (`health`); a
+priority has none, and is `P2` in the badge's bold on the chip's ground.
 
 The expander, "More", lays its fields out as the task panel does, a row
 a field, each led by its quiet label: "Due" (a date and a time side by

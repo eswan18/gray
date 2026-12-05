@@ -19,11 +19,15 @@ export type Context = {
   projectName(id: string): string | null;
 };
 
-/** A chip of the list "Read from the title". */
+/**
+ * A chip of the list "Read from the title". Its face is its kind's mark
+ * (chips.tsx: a calendar, the repeat icon, a folder, a hash; none for a
+ * priority) and what it shows, which leaves the kind to the mark; a screen
+ * reader hears the kind in words instead.
+ */
 export type ChipModel = {
   key: string;
-  kind: "due" | "repeat" | "priority" | "project" | "label" | "pending";
-  /** What it shows. */
+  /** What its face says beside its mark: "Tomorrow, 14:00", "Every weekday", "P2", "Home", "health", "Home …". */
   shown: string;
   /** What a screen reader reads for it: "Due tomorrow at 14:00". */
   spoken: string;
@@ -33,9 +37,15 @@ export type ChipModel = {
   source: string;
   /** Every text its × puts back: a label's every occurrence. */
   keep: readonly string[];
-};
+} & (
+  | { kind: "due" | "repeat" | "priority" | "project" | "label" }
+  /** A name whose list is on its way (design 8.3): a project's or a label's. */
+  | { kind: "pending"; of: "project" | "label" }
+);
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** The app's own words begun as a chip's face begins: "today" as "Today", "every weekday" as "Every weekday". */
+const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A date as a chip says it: "today", "tomorrow", else as a row writes it ("Fri 11 Dec", "15 Apr 2027"). */
 function dayWords(date: DateString, today: DateString): string {
@@ -44,29 +54,26 @@ function dayWords(date: DateString, today: DateString): string {
   return formatDate(date, today);
 }
 
-/** The due chip: the date and time that will be sent (the result's, merged with More), or, refused, the part's own. */
+/**
+ * The due chip: the date and time that will be sent (the result's, merged
+ * with More), or, refused, the part's own. Its face is the date, then the
+ * time ("Tomorrow, 14:00", "Fri 11 Dec", a time alone "14:00"), beside a
+ * calendar; a screen reader hears "Due tomorrow at 14:00", "Due at 14:00".
+ */
 function dueChip(part: WhenPart, result: Result, ctx: Context): ChipModel {
   const refused = result.refusal !== null;
   const date = refused ? part.date : result.due_date;
   const time = refused ? part.time : result.due_time;
   const day = date === null ? null : dayWords(date, ctx.today);
-  let shown: string;
-  let spoken: string;
-  if (day !== null && time !== null) {
-    shown = `Due ${day}, ${time}`;
-    spoken = `Due ${day} at ${time}`;
-  } else if (day !== null) {
-    shown = spoken = `Due ${day}`;
-  } else {
-    shown = `Due ${time ?? ""}`;
-    spoken = `Due at ${time ?? ""}`;
-  }
+  const shown = [day === null ? null : upperFirst(day), time].filter((w) => w !== null).join(", ");
+  const spoken =
+    day === null ? `Due at ${time ?? ""}` : time === null ? `Due ${day}` : `Due ${day} at ${time}`;
   return chip(`due:${part.start}`, "due", shown, spoken, part.text);
 }
 
 function chip(
   key: string,
-  kind: ChipModel["kind"],
+  kind: Exclude<ChipModel["kind"], "pending">,
   shown: string,
   spoken: string,
   source: string,
@@ -75,12 +82,17 @@ function chip(
   return { key, kind, shown, spoken, said: lowerFirst(spoken), source, keep };
 }
 
-/** A pending chip: a name whose list is on its way (design 8.3), without ×. */
+/**
+ * A pending chip: a name whose list is on its way (design 8.3), without ×.
+ * Its face is the name and an ellipsis ("Home …"), its kind's mark before
+ * it standing for the marker typed; a screen reader hears what was typed.
+ */
 function pendingChip(note: Note): ChipModel {
   return {
     key: `pending:${note.start}`,
     kind: "pending",
-    shown: `${note.text} …`,
+    of: note.why === "projects" ? "project" : "label",
+    shown: `${note.name} …`,
     spoken: `Looking up “${note.text}”`,
     said: `looking up “${note.text}”`,
     source: "",
@@ -111,7 +123,7 @@ export function chipsOf(result: Result, pending: readonly Note[], ctx: Context):
       case "repeat": {
         const words = describe(p.rule, result.due_date) ?? p.rule;
         repeats.push(
-          chip(`repeat:${p.start}`, "repeat", `Repeats ${words}`, `Repeats ${words}`, p.text),
+          chip(`repeat:${p.start}`, "repeat", upperFirst(words), `Repeats ${words}`, p.text),
         );
         break;
       }
