@@ -151,9 +151,10 @@ const isNowhere = (el: Element | null) => el === null || el === document.body;
  * window closed, goes when the lists are read again, and focus would fall
  * to the page's start. Then it goes to the row that followed it, else the
  * one before it, as they stood when it took focus (a Coming up day's rows
- * and the "Just added" strip's among them), else main. Never when focus
- * has gone somewhere since, or was let go on purpose (a click on the
- * page's background).
+ * and the "Just added" strip's among them), else main. A row the read
+ * moved to another section keeps it: its link there takes it. Never when
+ * focus has gone somewhere since, or was let go on purpose (a click on
+ * the page's background).
  *
  * rowIds are the screen's rows in reading order: the check runs after
  * every change of them. The search's results keep focus their own way,
@@ -186,7 +187,17 @@ export function useRowFocusKept(rowIds: readonly string[]): void {
   }, []);
   useEffect(() => {
     const l = last.current;
-    if (l === null || document.getElementById(l.id)) return;
+    if (l === null) return;
+    const row = document.getElementById(l.id);
+    if (row) {
+      // Still shown, but moved to another section (its due date changed
+      // from its menu, say): mounted anew there, it has not the focus the
+      // old one took with it, which is nowhere now.
+      if (!row.contains(document.activeElement) && isNowhere(document.activeElement)) {
+        linkOf(row)?.focus();
+      }
+      return;
+    }
     last.current = null;
     if (!isNowhere(document.activeElement)) return;
     (firstLink(l.around) ?? mainLandmark())?.focus();

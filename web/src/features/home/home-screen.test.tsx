@@ -449,6 +449,33 @@ describe("focus, when the focused row leaves the home", () => {
     await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
   });
 
+  it("stays on the row when a read of the home moves it to another section", async () => {
+    // As after a row menu's change of its due date: the row is mounted
+    // anew in its new section, and focus, left on the old one, would be
+    // nowhere.
+    const user = userEvent.setup();
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers(
+      "get",
+      "/api/internal/home",
+      ok(
+        home([
+          homeSection({ key: "today", tasks: [A] }),
+          homeSection({ key: "ready", tasks: [B] }),
+        ]),
+      ),
+      ok(home([homeSection({ key: "ready", tasks: [A, B] })])),
+    );
+    const { gate } = renderApp("/");
+    await screen.findByRole("link", { name: "Alpha task" });
+    await user.keyboard("j");
+    const before = screen.getByRole("link", { name: "Alpha task" });
+    expect(before).toHaveFocus();
+    act(() => gate.invalidateLists());
+    await waitFor(() => expect(screen.getByRole("link", { name: "Alpha task" })).not.toBe(before));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Alpha task" })).toHaveFocus());
+  });
+
   it("stays where the person moved it meanwhile", async () => {
     await completeFocused([A, B], "Alpha task", [B], () =>
       act(() => screen.getByRole("textbox", { name: "Add a task" }).focus()),
