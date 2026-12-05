@@ -426,6 +426,40 @@ describe("the due date", () => {
     expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, change`);
   });
 
+  it.each(["desktop", "phone"] as const)(
+    "marks an overdue date as a row does, in the warning colour and weight and in words, on %s",
+    async (layout) => {
+      await openTask(
+        makeTask({
+          due_date: "2026-12-01",
+          display_due_date: "2026-12-01",
+          due_time: "09:00",
+          is_overdue: true,
+        }),
+        { layout },
+      );
+      expect(valueOf("Due")).toHaveAccessibleName("Due: Overdue, Tue 1 Dec, 09:00, change");
+      expect(within(valueOf("Due")).getByText("Tue 1 Dec, 09:00")).toHaveClass(
+        "font-semibold",
+        "text-warn",
+      );
+    },
+  );
+
+  it.each([
+    ["a date not overdue", { due_date: "2026-12-18", is_overdue: false }, "Fri 18 Dec"],
+    [
+      "a completed task's",
+      { due_date: "2026-12-01", is_overdue: false, completed_at: "2026-12-02T10:00:00Z" },
+      "Tue 1 Dec",
+    ],
+    ["no date", { due_date: null, is_overdue: false }, "None"],
+  ])("leaves %s as it was", async (_, due, text) => {
+    await openTask(makeTask({ ...due, display_due_date: due.due_date }));
+    expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, change`);
+    expect(within(valueOf("Due")).getByText(text)).not.toHaveClass("text-warn");
+  });
+
   it("sends a date alone, and its time disabled until there is a date", async () => {
     const { srv, user } = await openTask(makeTask());
     srv.pause();

@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from "react";
 import type { FieldLayout } from "@/features/task/fields/field-row";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { dialog, dialogTitle, scrim } from "@/ui/surface";
 
 export type ConfirmDialogProps = {
   open: boolean;
@@ -49,22 +50,16 @@ export function ConfirmDialog({
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger !== undefined && <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>}
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-40 bg-[rgba(0,0,0,0.4)]" />
+        <AlertDialog.Overlay className={scrim} />
         <AlertDialog.Content
           onCloseAutoFocus={(e) => {
             if (trigger !== undefined || !returnFocus) return;
             e.preventDefault();
             returnFocus.current?.focus();
           }}
-          className={cn(
-            "fixed top-1/2 left-1/2 z-50 flex w-[min(400px,calc(100vw-32px))] -translate-x-1/2",
-            "-translate-y-1/2 flex-col gap-3 rounded-lg border border-line bg-raised p-5 text-fg",
-            "shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
-          )}
+          className={cn(dialog, "w-[min(400px,calc(100vw-32px))] gap-3")}
         >
-          <AlertDialog.Title className="text-[15px] font-semibold [overflow-wrap:anywhere]">
-            {title}
-          </AlertDialog.Title>
+          <AlertDialog.Title className={dialogTitle}>{title}</AlertDialog.Title>
           <AlertDialog.Description className="text-body [overflow-wrap:anywhere]">
             {description}
           </AlertDialog.Description>

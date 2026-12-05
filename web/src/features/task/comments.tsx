@@ -16,6 +16,7 @@ import type { TaskPieceProps } from "@/features/task/task-host";
 import { Linkified } from "@/lib/linkify";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { control } from "@/ui/control";
 
 /** The server's bound on a comment's body, after trimming, in characters (api/CLAUDE.md, "Field limits"). */
 export const MAX_COMMENT = 20_000;
@@ -188,9 +189,10 @@ function AddComment({ task, layout }: { task: Task; layout: TaskPieceProps["layo
         }}
         onKeyDown={onKeyDown}
         className={cn(
-          "w-full resize-y border border-control bg-raised text-fg placeholder:text-muted",
-          "[field-sizing:content] aria-[invalid=true]:border-warn",
-          phone ? "min-h-11 rounded-lg p-3" : "min-h-9 rounded-md px-2.5 py-2",
+          control,
+          "w-full resize-y [field-sizing:content]",
+          // One line high until more is typed: a one-line control's height.
+          phone ? "min-h-11 rounded-lg p-3" : "min-h-8 py-[5px]",
         )}
       />
       {problem && (

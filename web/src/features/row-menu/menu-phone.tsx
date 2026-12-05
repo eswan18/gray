@@ -11,6 +11,7 @@ import { messageOf } from "@/features/task/notices";
 import { dueText } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { scrim } from "@/ui/surface";
 
 /** The least room the sheet leaves above itself, so the page behind still shows (the add sheet's). */
 const SHEET_TOP_GAP = 24;
@@ -140,7 +141,7 @@ export function PhoneSheet({ open, onClose, actions, onCloseAutoFocus }: PhoneSh
       <Dialog.Portal>
         <Dialog.Overlay
           className={cn(
-            "fixed inset-0 z-40 bg-inverse/40",
+            scrim,
             "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
           )}
         />

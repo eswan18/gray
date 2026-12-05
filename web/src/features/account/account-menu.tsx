@@ -7,6 +7,7 @@ import { TimezoneDialog } from "@/features/account/timezone-dialog";
 import { useSignOut } from "@/features/session/sign-out";
 import { useTheme, type ThemeChoice } from "@/theme/theme";
 import { cn } from "@/ui/cn";
+import { popover } from "@/ui/surface";
 
 type Layout = "desktop" | "phone";
 
@@ -93,7 +94,7 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
             event.preventDefault();
             setZoneOpen(true);
           }}
-          className="z-50 w-[260px] max-w-[calc(100vw-16px)] rounded-lg border border-line bg-raised p-1 text-fg shadow-[0_4px_14px_rgba(0,0,0,0.12)]"
+          className={cn(popover, "z-50 w-[260px] max-w-[calc(100vw-16px)] p-1")}
         >
           <DropdownMenu.Label className="px-3 pt-2 pb-1.5">
             <span className="block text-small text-muted">Signed in as</span>

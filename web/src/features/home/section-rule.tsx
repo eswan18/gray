@@ -5,6 +5,7 @@ import { useId, useRef } from "react";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { popover } from "@/ui/surface";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /** Selects the whole of el's text, ready to copy. */
@@ -74,10 +75,7 @@ export function SectionRule({ name, sql, layout }: { name: string; sql: string; 
           align="start"
           sideOffset={6}
           collisionPadding={16}
-          className={cn(
-            "z-50 flex w-[min(520px,calc(100vw-32px))] flex-col gap-2 rounded-lg border border-line",
-            "bg-raised p-4 text-fg shadow-[0_4px_14px_rgba(0,0,0,0.12)]",
-          )}
+          className={cn(popover, "z-50 flex w-[min(520px,calc(100vw-32px))] flex-col gap-2 p-4")}
         >
           <div className="flex items-start justify-between gap-3">
             {/* Not in capitals, as the heading is: a screen reader names it as shown. */}

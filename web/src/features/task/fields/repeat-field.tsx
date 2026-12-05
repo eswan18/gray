@@ -26,6 +26,8 @@ import {
 } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { controlClass } from "@/ui/control";
+import { Select } from "@/ui/select";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export type { FieldLayout };
@@ -151,10 +153,7 @@ function serverErrors(err: unknown): ServerErrors {
   return errors;
 }
 
-const control = cn(
-  "rounded-md border border-control bg-raised px-2 py-1 text-fg",
-  "disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-warn",
-);
+const control = controlClass;
 
 /**
  * The Repeats row of the task panel (web design 6, "Edit"): the task's
@@ -316,7 +315,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
       onKeyDown={onKeyDown}
       className="flex min-w-0 flex-col items-start gap-2.5"
     >
-      <select
+      <Select
         ref={presetRef}
         id={ids.preset}
         aria-labelledby={labelId}
@@ -341,7 +340,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
             {c.label}
           </option>
         ))}
-      </select>
+      </Select>
       {refused.rrule && (
         <p id={ids.ruleError} role="alert" className="text-small text-warn">
           {refused.rrule}
@@ -381,7 +380,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
                     })
                   }
                   className={cn(
-                    "inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1",
+                    "inline-flex h-8 items-center justify-center gap-1 rounded-md border px-2",
                     pressed
                       ? "border-inverse bg-inverse text-on-inverse"
                       : "border-control bg-raised text-fg",
@@ -424,7 +423,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
             <VisuallyHidden asChild>
               <label htmlFor={ids.unit}>Unit</label>
             </VisuallyHidden>
-            <select
+            <Select
               id={ids.unit}
               value={draft.unit}
               onChange={(e) => change({ unit: e.target.value as Unit })}
@@ -435,7 +434,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
                   {u.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           {draft.unit === "month" && (
             <label
@@ -466,7 +465,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
             <label htmlFor={ids.mode} className="text-muted">
               Next date
             </label>
-            <select
+            <Select
               id={ids.mode}
               value={draft.mode}
               aria-invalid={refused.mode ? true : undefined}
@@ -482,7 +481,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
                   </option>
                 );
               })}
-            </select>
+            </Select>
           </div>
           {refused.mode && (
             <p id={ids.modeError} role="alert" className="text-small text-warn">

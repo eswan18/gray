@@ -10,9 +10,9 @@ import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/slots/phone";
 import { MoreButton, useRowMenu } from "@/slots/row-menu";
 import { cn } from "@/ui/cn";
+import { OverdueWords, overdueDate } from "@/ui/overdue";
 import { PriorityBadge } from "@/ui/priority-badge";
 import { RoundCheck } from "@/ui/round-check";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export interface TaskRowProps {
   task: Task;
@@ -199,7 +199,8 @@ function PhoneMeta({ task }: { task: Task }) {
 
 /**
  * The due cell, right-aligned in tabular figures: dueLabel's text in a
- * <time>, overdue in warn and bold with a hidden "Overdue, " before it so
+ * <time>, overdue as ui/overdue.tsx draws one (warn and bold, with a hidden
+ * "Overdue, " before it) so
  * the meaning does not rest on colour; empty, but keeping its width on
  * desktop, when the task has no date.
  */
@@ -224,11 +225,11 @@ function Due({
       dateTime={task.display_due_date}
       className={cn(
         "shrink-0 text-right text-meta whitespace-nowrap tabular-nums",
-        overdue ? "font-semibold text-warn" : "text-muted",
+        overdue ? overdueDate : "text-muted",
         className,
       )}
     >
-      {overdue ? <VisuallyHidden>Overdue, </VisuallyHidden> : null}
+      {overdue ? <OverdueWords /> : null}
       {label}
     </time>
   );
