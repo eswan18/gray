@@ -27,10 +27,11 @@ const (
 	maxTaskLabels       = 50
 )
 
-// taskFlags are the flags' values as given.
+// taskFlags are the flags' values as given. literal is add's alone.
 type taskFlags struct {
 	due, at, every, rrule, repeatMode, overdue, ready, note, priority, project string
 	labels                                                                     []string
+	literal                                                                    bool
 }
 
 // The flags' names.
@@ -46,6 +47,7 @@ const (
 	flagProject    = "project"
 	flagLabel      = "label"
 	flagNote       = "note"
+	flagLiteral    = "literal"
 )
 
 // addTaskFlags registers the flags of design 6.1 on cmd.

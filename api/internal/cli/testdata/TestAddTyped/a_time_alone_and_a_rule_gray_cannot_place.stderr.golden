@@ -1,0 +1,2 @@
+error: gray cannot tell when --rrule's rule first falls, which "due 9am" needs: give the date with --due, or type it after due
+Run 'gray add --help' for usage.

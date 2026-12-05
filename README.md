@@ -407,7 +407,7 @@ Every command has `--help`, with examples. The commands:
 
 | Command | What it does |
 |---|---|
-| `gray add TITLE...` | Adds a task; prints its short id and how to undo it |
+| `gray add TITLE...` | Adds a task; prints its short id and how to undo it. Reads markers such as `due tom 2pm`, `p1`, `/Home` and `+errand` in the title (below); `--literal` takes the title as given |
 | `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date and time (a day's untimed tasks after its timed ones); `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
 | `gray show [REF]` | Shows one task in full |
 | `gray edit [REF]` | Changes a task: `-t`/`--title`, the dates, the repeat, `-p`, `-n`, `-P` (moves it), `--label`, `--add-label`, `--rm-label` |
@@ -437,6 +437,77 @@ invisible or control characters, and a label's may not look like a date
 shortcut: digits and then `d`, `w`, `m` or `y`, in either case, such as
 `3d` or `10W`, since `+3d` is a date. The server refuses such a label
 name too.
+
+### Typing a task's details
+
+`gray add` reads markers among its words, and the words left are the
+title, so a task can be added the way it is said:
+
+```sh
+gray add Call dentist due tom 2pm p2 +home
+gray add Fix the sink due fri /Home
+gray add Standup every weekday due 9am
+gray add Renew passport +3w
+```
+
+| Marker | Sets |
+|---|---|
+| `due DATE`, `due DATE TIME`, `due TIME` | The due date and time: a date as `--due` takes it, a time as `--at` takes it (below), `at` before the time if you like (`due fri at 9:30`). A time alone is today, or tomorrow once it has passed |
+| `+3d`, `+2w`, `+1m`, `+1y` | A due date that long after today, with a time after it if you like (`+3w 9am`) |
+| `every PERIOD` | A repeat: `every day`, `every 2 weeks`, `every 3d`, `every weekday`, `every mon,wed,fri`, `every month-end`. With no date, it starts on its first day from today |
+| `p1` to `p4` | The priority |
+| `/PROJECT` | The project, by name in any case |
+| `+LABEL` | A label of the task's project, by name in any case; as many as you like |
+
+The markers' words compare without case, and a marker may stand anywhere
+in the line. Under the action line, gray says what it read, and what each
+marker meant:
+
+```
+  + Call dentist   b7e2   due Sat 2026-12-05 14:00   (undo: gray rm b7e2)
+    read from the title: due tom 2pm (Sat 2026-12-05 14:00), p2, +home
+```
+
+A `/name` or `+name` that matches none of your projects or labels, or
+several, and a date, time or repeat that names nothing (`due feb 30`,
+`due tom 25:00`), stay in the title: the task is made with them there, and
+a note on stderr says so and how to say what you meant (`-P`, `-l`, or
+`--literal`). Two of one marker (two priorities, two due dates), a flag
+that disagrees with a marker (`p1` and `-p 2`; `due fri` and `--due mon`)
+and a line that leaves nothing for a title are refused, and nothing is
+sent; a flag that agrees with a marker is no conflict, and labels from
+markers and from `-l` are added together.
+
+This is on by default, so a title that holds a bare `p1`, `due` and a date,
+`every` and a period, or `/` or `+` and the name of one of your projects or
+labels is now read, also when a script that predates it passes the title.
+`gray add --literal` takes the title exactly as given and reads no marker,
+as a script that passes arbitrary titles should:
+
+```sh
+gray add --literal Read p1 of the report
+gray add 'Read "due tomorrow" essay'
+gray add "Order a desk /'Home'"
+```
+
+Your shell removes the quotes it reads before gray sees them, so quotes
+meant for gray (to keep words in the title, or to name a project or label
+whose name has spaces) must be inside quotes of the other kind. bash and
+zsh both give gray:
+
+| Typed | gray receives | Read as |
+|---|---|---|
+| `gray add Email /"Side project"` | `Email`, `/Side project` | `/Side`, which names no project: it stays in the title, and the note says how to quote the name |
+| `gray add 'Email /"Side project"'` | `Email /"Side project"` | the project Side project |
+| `gray add "Email /'Side project'"` | `Email /'Side project'` | the project Side project |
+| `gray add Read "due tomorrow" essay` | `Read`, `due tomorrow`, `essay` | due tomorrow, and the title `Read essay` |
+| `gray add 'Read "due tomorrow" essay'` | `Read "due tomorrow" essay` | the title as typed |
+| `gray add Email /“Side project”` | `Email`, `/“Side`, `project”` | the project Side project: curly quotes are not the shell's |
+
+gray joins its arguments with single spaces and reads the result as one
+line. A quote opens only at the start of a word (or after the `/` or `+`
+of a name) and closes only before white space or the end, so `Anna's` is a
+word like any other.
 
 ### References and short ids
 
@@ -490,16 +561,19 @@ whatever it is waiting on.
 Dates are your account's: `today` is today in your Gray time zone (`gray
 settings get timezone`), whatever this machine's clock says.
 
-| `--due`, and `--ready` on a one-off task | Means |
+| `--due`, `--ready` on a one-off task, and typed `due` | Means |
 |---|---|
-| `today`, `tomorrow`, `yesterday` | As named |
+| `today` or `tod`, `tomorrow` or `tom`, `yesterday` | As named |
 | `mon` … `sun`, or `monday` … `sunday` | The next such day, strictly after today |
+| `apr 15` or `15 apr` (`april` too), `4/15` | The next 15 April that is not past |
+| `apr 15 2027`, `15 apr 2027`, `4/15/2027` | That date |
 | `+3d`, `+2w`, `+1m`, `+1y` | That long after today; months and years keep the day of the month, held to the month's last day |
 | `2026-12-05` | That date |
 | `12-05` | The next 5 December that is not past |
-| `none` | No date (on `edit`, clears it) |
+| `none` | No date (on `edit`, clears it); flags only |
 
-`--at HH:MM` (or `H:MM`, 24-hour) is the time of day it is due. On a
+`--at` (and a time after typed `due`) is the time of day it is due:
+`14:30` or `9:30` (24-hour), `2pm`, `2:30pm`, `12am`, `noon`. On a
 repeating task `--ready` is a lead, such as `2d` or `1w`, before each due
 date.
 

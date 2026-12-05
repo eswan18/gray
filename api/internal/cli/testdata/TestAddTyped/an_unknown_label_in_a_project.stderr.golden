@@ -1,0 +1,1 @@
+note: the task was added with "+errand" in its title, since project Work has no label "errand" (gray label list --project Work shows its labels); to label a task give -l, and to take a title as typed give --literal

@@ -1,0 +1,1 @@
+warning: this task repeats on the 31st, so it skips the months that have no 31st (the first is February 2027); --every month-end repeats on the last day of every month instead

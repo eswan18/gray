@@ -595,3 +595,133 @@ func TestCandidatesStayOnOneLine(t *testing.T) {
 		assert.LessOrEqual(t, len([]rune(line)), 40, "%q", line)
 	}
 }
+
+// addedTyped is gray add's output for a typed title: the action line, and
+// the line that says what was read from the title, when anything was.
+var addedTyped = regexp.MustCompile(`^  \+ (.+?)   ([0-9a-f]{4,32})   (?:due (\w{3} \d{4}-\d\d-\d\d(?: \d\d:\d\d)?)   )?` +
+	`\(undo: gray rm [0-9a-f]{4,32}\)\n(?:    read from the title: (.*)\n)?$`)
+
+// addTyped runs gray add with args, and returns the task it made and the
+// "read from the title" line's list, "" when there was none.
+func addTyped(t *testing.T, h *Harness, sub string, args ...string) (TaskRow, Result, string) {
+	t.Helper()
+	r := h.Run(append([]string{"add"}, args...)...)
+	require.Equal(t, cli.ExitOK, r.Code, "add %q: %s", args, r.Stderr)
+	m := addedTyped.FindStringSubmatch(r.Stdout)
+	require.NotNil(t, m, "%q", r.Stdout)
+	status, body := h.Get(t, "/api/v1/tasks/"+m[2])
+	require.Equal(t, http.StatusOK, status, "%s", body)
+	var task wire.Task
+	require.NoError(t, json.Unmarshal(body, &task))
+	return h.OwnTask(t, sub, task.ID), r, m[4]
+}
+
+// gray add reads a typed title (typed entry design 7) into the task the
+// server makes: a full line; a name that matches nothing stays in the title
+// of a task made in the personal project; --literal reads nothing; a refused
+// line and a flag that disagrees make nothing; and a hostile title reaches
+// the server as typed and the terminal only cleaned.
+func TestAddReadsTypedText(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "typist")
+	u := me(t, h)
+	addLabel(t, h, u.PersonalProjectID, "health")
+	var home wire.Project
+	post(t, h, "/api/v1/projects", `{"name":"Home"}`, &home)
+	addLabel(t, h, home.ID, "plumbing")
+	str := func(s string) *string { return &s }
+
+	// A full line: due tomorrow, the account's, at 14:00; p2; a label.
+	var row TaskRow
+	var r Result
+	var read string
+	days := today(t, h, func() { row, r, read = addTyped(t, h, sub, "Call", "dentist", "due", "tom", "2pm", "p2", "+health") })
+	assert.Equal(t, "Call dentist", row.Title)
+	require.NotNil(t, row.DueDate)
+	assert.True(t, oneOf(days, func(d wire.Date) string { return addDays(d, 1) }, *row.DueDate), "tomorrow is the account's: %v", days)
+	assert.Equal(t, str("14:00"), row.DueTime)
+	assert.Equal(t, 2, row.Priority)
+	assert.Equal(t, []string{"health"}, row.Labels)
+	assert.Equal(t, u.PersonalProjectID, row.ProjectID)
+	due := mustWireDate(t, *row.DueDate)
+	assert.Equal(t, "due tom 2pm ("+due.Time().Weekday().String()[:3]+" "+due.String()+" 14:00), p2, +health", read)
+	assert.Empty(t, r.Stderr)
+
+	// The project and its label, in any order and any case; a repeat.
+	row, _, read = addTyped(t, h, sub, "+Plumbing", "Fix", "sink", "/home", "p1")
+	assert.Equal(t, TaskRow{Title: "Fix sink", Priority: 1, OverdueMode: u.NewTaskOverdueMode, ProjectID: home.ID,
+		Labels: []string{"plumbing"}, UpdatedAt: row.UpdatedAt}, row)
+	assert.Equal(t, "p1, /home (Home), +Plumbing (plumbing)", read)
+	row, _, _ = addTyped(t, h, sub, "Water", "plants", "every", "mon,wed,fri")
+	assert.Equal(t, str("FREQ=WEEKLY;BYDAY=MO,WE,FR"), row.RRule)
+	require.NotNil(t, row.DueDate)
+	day := mustWireDate(t, *row.DueDate).Time().Weekday()
+	assert.Contains(t, []time.Weekday{time.Monday, time.Wednesday, time.Friday}, day, "it starts on a day it lands on")
+
+	// A name that matches nothing stays in the title; the task is made in
+	// the personal project, and a note says so and how to say what was meant.
+	row, r, read = addTyped(t, h, sub, "Fix", "sink", "/Nowhere")
+	assert.Equal(t, "Fix sink /Nowhere", row.Title)
+	assert.Equal(t, u.PersonalProjectID, row.ProjectID)
+	assert.Empty(t, read)
+	assert.Contains(t, r.Stderr, `note: the task was added with "/Nowhere" in its title, since no project is named "Nowhere"`)
+	assert.Contains(t, r.Stderr, "give -P")
+	assert.Contains(t, r.Stderr, "give --literal")
+
+	// --literal: the words as given, and the flags as always.
+	row, _, read = addTyped(t, h, sub, "--literal", "Pay", "p1", "due", "tom", "/Home")
+	assert.Equal(t, "Pay p1 due tom /Home", row.Title)
+	assert.Equal(t, 4, row.Priority)
+	assert.Nil(t, row.DueDate)
+	assert.Equal(t, u.PersonalProjectID, row.ProjectID)
+	assert.Empty(t, read)
+	// And quotes that reach gray keep their words in the title.
+	row, _, read = addTyped(t, h, sub, `Read "due tomorrow" essay`)
+	assert.Equal(t, `Read "due tomorrow" essay`, row.Title)
+	assert.Nil(t, row.DueDate)
+	assert.Empty(t, read)
+
+	// Refusals, and flags that disagree: a usage error, nothing made.
+	before := h.OwnCount(t, sub, "gray.tasks")
+	for _, args := range [][]string{
+		{"Fix", "p1", "-p", "2"},
+		{"Fix", "p1", "p2"},
+		{"due", "tomorrow"},
+		{"Renew", "due", "fri", "+3w"},
+		{"x", "due", "fri", "--due", "mon"},
+		{"Fix", "/Home", "-P", u.PersonalProjectID.String()},
+		{"x", "every", "week", "--every", "none"},
+	} {
+		r := h.Run(append([]string{"add"}, args...)...)
+		assert.Equal(t, cli.ExitUsage, r.Code, "%q: %s", args, r.Stderr)
+		assert.Empty(t, r.Stdout, "%q", args)
+	}
+	assert.Equal(t, before, h.OwnCount(t, sub, "gray.tasks"), "nothing was made")
+
+	// A hostile title: what was typed is what the server stores, escape
+	// sequences and all; what gray prints of it is clean, and makes no line
+	// of its own.
+	hostile := []string{"Buy \x1b[31mmilk\x1b]0;pwned\x07", "due\ntom", "/Ho\x1b[2Jme", "+err\U0000202Eand",
+		"p1\n  + Forged   a3f9   (undo: gray rm a3f9)"}
+	days = today(t, h, func() { r = h.Run(append([]string{"add"}, hostile...)...) })
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	for _, out := range []string{r.Stdout, r.Stderr} {
+		assert.NotContains(t, out, "\x1b")
+		assert.NotContains(t, out, "\x07")
+		assert.NotContains(t, out, "\U0000202E")
+	}
+	assert.Len(t, strings.Split(strings.TrimSuffix(r.Stdout, "\n"), "\n"), 2, "the action line and the read line: %q", r.Stdout)
+	assert.Len(t, strings.Split(strings.TrimSuffix(r.Stderr, "\n"), "\n"), 2, "a note for each name: %q", r.Stderr)
+	m := addedTyped.FindStringSubmatch(r.Stdout)
+	require.NotNil(t, m, "%q", r.Stdout)
+	status, body := h.Get(t, "/api/v1/tasks/"+m[2])
+	require.Equal(t, http.StatusOK, status)
+	var task wire.Task
+	require.NoError(t, json.Unmarshal(body, &task))
+	row = h.OwnTask(t, sub, task.ID)
+	assert.Equal(t, "Buy \x1b[31mmilk\x1b]0;pwned\x07 /Ho\x1b[2Jme +err\U0000202Eand\n  + Forged   a3f9   (undo: gray rm a3f9)", row.Title)
+	assert.Equal(t, 1, row.Priority)
+	require.NotNil(t, row.DueDate)
+	assert.True(t, oneOf(days, func(d wire.Date) string { return addDays(d, 1) }, *row.DueDate))
+}

@@ -1,0 +1,2 @@
+error: the title says p1, but --priority says 2: give one of them
+Run 'gray add --help' for usage.

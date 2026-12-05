@@ -898,8 +898,19 @@ Each flag is the caller's value of its field (5.12):
 
 `--ready`, `--repeat-mode`, `--overdue` and `--note` have no marker. A
 typed repeat makes the task repeating for `--ready`'s reading (a lead, not
-a date), and `dates.EveryRecurs` and the skip warning apply to the rule in
-effect whichever side gave it.
+a date), so unless `--every` or `--rrule` settles it, `--ready` is read
+once the title is (a value that is neither a lead nor a date is refused at
+once); `dates.EveryRecurs` and the skip warning apply to the rule in
+effect whichever side gave it, and a typed repeat that would never repeat
+is refused naming its words (`"every week" in the title: a task due
+2200-12-31 would next be due 2201-01-07, …`). A field the title set and no
+flag did is the one a server's refusal of it is shown against, as `TITLE`.
+
+With nothing read, the title sent is the arguments joined, exactly as
+before typed entry, and the requests are the same; a line refused for
+anything that needs no lookup (two priorities, `p1` with `-p 2`, nothing
+left for a title) is refused before the client is made, so no sign-in is
+renewed for it.
 
 Refusals (exit status 2, nothing sent), each worded with the CLI's
 `quoteArg` for the quoted texts:
@@ -908,12 +919,15 @@ Refusals (exit status 2, nothing sent), each worded with the CLI's
   or give --literal to take the title as typed` (`two repeats`, `two
   priorities`, `two projects`).
 - conflict: `the title says due Fri 2026-12-11 ("due fri"), but --due says
-  Mon 2026-12-07: give one of them`; `the title says 14:00 ("due tom
-  2pm"), but --at says 09:30: give one of them`; `the title says p1, but
-  --priority says 2: give one of them`; `the title says /Home, but
-  --project says Work: give one of them`; `the title says every week
-  ("every week"), but --every says month: give one of them` (`--rrule says
-  FREQ=…`; `--due says none`).
+  Mon 2026-12-07: give one of them` (or `--due says none`); a time alone or
+  a repeat implies a date rather than naming one, so its conflict with
+  `--due none` names none: `"due 9am" in the title needs a due date, but
+  --due says none: give one of them`; `the title says 14:00 ("due tom
+  2pm"), but --at says 09:30: give one of them` (or `none`); `the title
+  says p1, but --priority says 2: give one of them`; `the title says
+  "/Home", but --project says "Work": give one of them`; `the title says
+  "every week", but --every says "month": give one of them` (`--rrule says
+  "FREQ=…"`; `--every says none`).
 - needs a date: `gray cannot tell when --rrule's rule first falls, which
   "due 9am" needs: give the date with --due, or type it after due`.
 - no title: `nothing is left for the title once "due tomorrow" is read:
@@ -925,12 +939,16 @@ Refusals (exit status 2, nothing sent), each worded with the CLI's
 
 When the text gave anything, a second line follows the action line on
 stdout, indented four spaces: `read from the title:` and each part's source
-text, in text order, separated by `, `. A due phrase or relative date is
-followed by the date and time it gave, in parentheses, in the action line's
-format (`Sat 2026-12-05 14:00`; a time alone by its time and the date it
-was given); a repeat by `dates.Describe`'s words (or the rule where it gives
-none), and a project or label by the name it matched, each only when that
-is not what was typed.
+text, separated by `, `, in the order quick add shows its chips (8.1),
+whatever the order typed: due, repeat, priority, project, labels (each
+label once, in the order first typed). A due phrase or relative date is
+followed by the date and time the task is due, merged with the flags', in
+parentheses, in the action line's format (`Sat 2026-12-05 14:00`; a time
+alone by its time and the date it was given); a repeat by
+`dates.Describe`'s words (or the rule where it gives none; words that end
+in a parenthesis of their own have it as a clause after `; `), and a
+project or label by the name it matched, each only when that is not what
+was typed (a quoted name's quotes aside).
 
 ```
 $ gray add Call dentist due tom 2pm p2 +health
@@ -938,37 +956,58 @@ $ gray add Call dentist due tom 2pm p2 +health
     read from the title: due tom 2pm (Sat 2026-12-05 14:00), p2, +health
 $ gray add Standup every 2w due 9am /work
   + Standup   c41d   due Sat 2026-12-05 09:00   (undo: gray rm c41d)
-    read from the title: every 2w (every 2 weeks), due 9am (Sat 2026-12-05 09:00), /work (Work)
+    read from the title: due 9am (Sat 2026-12-05 09:00), every 2w (every 2 weeks), /work (Work)
 ```
 
-The line goes through `render` like every line gray prints (cleaned, cut
-to the terminal's width). With `--json`, stdout is the server's JSON only,
-as now.
+The line goes through `render` like every line gray prints (`render.Read`:
+each item cleaned, the line cut to the terminal's width). With `--json`,
+stdout is the server's JSON only, as now; the notes are still written.
 
 ### 7.5 Notes
 
-On stderr, through the same notice as gray's other notes, after the action
-line, one to a note:
+On stderr, through the same notice as gray's other notes (cleaned, one
+line each), after the task is made, with `--json` too, one to a note; each
+quotes the person's words with `quoteArg`, so that a control character in
+them is shown escaped. Each says that the task was made with the words in
+its title, and why; a name's note says how to say what was meant:
 
-- `note: no project is named "Hoem", so "/Hoem" stays in the title (gray
-  project list shows yours; a name with spaces needs quotes gray can see,
-  as in gray add 'Email /"Side project"')`
-- `note: 2 projects are named "garden", in any case, so "/garden" stays in
-  the title`
-- `note: your personal project has no label "plumbing", so "+plumbing"
-  stays in the title (gray label list shows its labels)`; for another
-  project, `project Home has no label …` and `gray label list --project
-  Home`.
-- `note: 2 labels of project Work are named "urgent", in any case, so
-  "+urgent" stays in the title`
-- `note: "feb 30" is not a date (there is no 30 February), so "due feb 30"
-  stays in the title`; the reasons `a task's dates run from 1900-01-01 to
-  2200-12-31` and `a shortcut has at most 4 digits`.
-- `note: "25:00" is not a time, so "due tom 25:00" stays in the title`
-- `note: "every 0 days" is not a repeat (the interval must be from 1 to
-  1000), so it stays in the title`
-- `note: this machine does not know the time zone America/Chicago, so the
-  time was taken as not yet passed today` (only when `uses_now`).
+- `note: the task was added with "/Hoem" in its title, since no project is
+  named "Hoem" (gray project list shows yours); to put a task in a project
+  give -P, and to take a title as typed give --literal`
+- when the word is followed by more words and a project's name begins
+  with it (the shell split a name with spaces): `note: the task was added
+  with "/Home" in its title, since no project is named "Home"; the project
+  "Home Office" has spaces in its name, which need quotes that reach gray:
+  put the title in single quotes, as in gray add '... /"Home Office"' (or
+  give -P, or --literal to take a title as typed)` (the example is left
+  out for a name holding a quote, a backslash or a control character);
+  likewise for a label of the project in effect, with `+` and `-l`.
+- `note: the task was added with "/garden" in its title, since 2 projects
+  are named "garden", in any case; to put a task in one give -P with its
+  id (gray project list shows them), and to take a title as typed give
+  --literal`
+- `note: the task was added with "+plumbing" in its title, since your
+  personal project has no label "plumbing" (gray label list shows its
+  labels); to label a task give -l, and to take a title as typed give
+  --literal`; for a named project, `project Home has no label …` and
+  `gray label list --project Home`.
+- `note: the task was added with "+urgent" in its title, since 2 labels of
+  project Work are named "urgent", in any case; to label a task with one
+  give -l with its id (gray label list --project Work shows them), and to
+  take a title as typed give --literal`
+- a date: `note: the task was added with "due feb 30" in its title, since
+  "feb 30" names no day: there is no 30 February` (the reason is `dates`'
+  own, after a colon, so that its own parentheses never nest: `"feb 29
+  2027" names no day: 2027-02-29 is not a date (February 2027 has 28
+  days)`); `since "1899-12-31" is not a date a task may have: a task's
+  dates run from 1900-01-01 to 2200-12-31`; `since "+12345d" is too far: a
+  shortcut has at most 4 digits`.
+- `note: the task was added with "due tom 25:00" in its title, since
+  "25:00" is not a time`
+- `note: the task was added with "every 0 days" in its title, since "0
+  days" is not a repeat gray can make: the interval must be from 1 to 1000`
+- `note: this machine does not know the time zone "America/Chicago", so
+  the time was taken as not yet passed today` (only when `uses_now`).
 
 ### 7.6 Help and the shell
 
@@ -980,6 +1019,27 @@ tomorrow" essay', gray add 'Email /"Side project"'; or use single quotes
 inside double ones. --literal takes the title exactly as given." `--due`'s
 and `--at`'s help list the new forms. `--literal`'s: "take the title
 exactly as given: read no due, every, p1 to p4, /project or +label in it".
+The help and the README also say that typed entry is on by default, so a
+title an older script passes is read when it holds a bare `p1`, `due` and
+a date, `every` and a period, or `/` or `+` and an existing name, and that
+such a script should give `--literal`.
+
+What gray receives, measured in bash 3.2 and zsh 5.9 (both alike), and so
+what the README's table says:
+
+| Typed | Arguments gray receives | Read |
+|---|---|---|
+| `gray add Email /"Side project"` | `Email`, `/Side project` | `/Side` names no project: kept, with a note that hints at quoting |
+| `gray add Email /Side project` | `Email`, `/Side`, `project` | the same |
+| `gray add 'Email /"Side project"'` | `Email /"Side project"` | the project Side project |
+| `gray add "Email /"Side project""` | `Email /Side`, `project` | as the first row: the inner quotes close the outer |
+| `gray add "Email /'Side project'"` | `Email /'Side project'` | the project Side project |
+| `gray add "Email /\"Side project\""` | `Email /"Side project"` | the project Side project |
+| `gray add Read "due tomorrow" essay` | `Read`, `due tomorrow`, `essay` | due tomorrow; the title `Read essay` |
+| `gray add 'Read "due tomorrow" essay'` | `Read "due tomorrow" essay` | kept as typed |
+| `gray add Book +"to read"` | `Book`, `+to read` | `+to` names no label: kept, with a note |
+| `gray add Email /“Side project”` | `Email`, `/“Side`, `project”` | the project: a shell leaves curly quotes alone, and the joined text holds the quoted name |
+| `gray add Fix Anna's bike` | (the shell waits for a closing `'`) | such a title needs double quotes around it |
 
 ### 7.7 `--due` and `--at`
 

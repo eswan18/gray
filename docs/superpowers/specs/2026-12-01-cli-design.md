@@ -143,7 +143,7 @@ is typed all day.
 | Flag | Meaning |
 |---|---|
 | `--due DATE` | Due date (section 6.2). `--due none` clears it on `edit` |
-| `--at HH:MM` | Due time |
+| `--at HH:MM` | Due time: `14:30` or `9:30`, `2pm`, `2:30pm`, `12am`, `noon`; `none` |
 | `--every PRESET` / `--rrule RULE` | Repeat (section 6.3). `--every none` stops repeating |
 | `--repeat-mode` | `schedule`, `after-today` or `from-completion` |
 | `--overdue` | `stay`, `bump-today`, `bump-next` or `expire` |
@@ -166,6 +166,17 @@ Labels given to `add` are sent with the task and created atomically with it.
 two edits at once from different terminals could overwrite each other, which
 is accepted for a single user.
 
+`add` also reads markers in its title (typed task entry, designed in
+`2026-12-04-typed-entry-design.md`, section 7): `due tom 2pm`, `+3w`,
+`every weekday`, `p1` to `p4`, `/project` and `+label` set the fields the
+flags above set, and the words left are the title. A field a flag and a
+marker both set differently is refused before anything is sent; labels
+from both are added together. It is on by default, so a title that holds a
+bare `p1`, `due` and a date, `every` and a period, or `/` or `+` and the
+name of an existing project or label is read, also when an older script
+passes it; `--literal` takes the title exactly as given and reads nothing.
+`edit -t` always takes a title as given.
+
 ### 6.2 Date shortcuts
 
 Evaluated against the **account's** today, not the machine's, so "today"
@@ -175,8 +186,9 @@ uses a relative shortcut asks for it first, and nothing is cached.
 
 | Input | Meaning |
 |---|---|
-| `today`, `tomorrow`, `yesterday` | As named |
+| `today` or `tod`, `tomorrow` or `tom`, `yesterday` | As named |
 | `mon` … `sun`, or full names | The next such day strictly after today |
+| `apr 15`, `15 apr`, `4/15`, months three letters or whole | The next such date that is not in the past; with a year (`apr 15 2027`, `4/15/2027`), that date |
 | `+3d`, `+2w`, `+1m`, `+1y` | That long after today. Months and years keep the day of the month, clamped to the month's last day (31 January `+1m` is 28 or 29 February) |
 | `2026-12-05` | That date. A date that does not exist is an error |
 | `12-05` | The next 5 December that is not in the past. `02-29` means the next 29 February that exists |
