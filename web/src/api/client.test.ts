@@ -92,6 +92,18 @@ describe("what every request carries", () => {
     ["comments", () => api.comments(TASK_ID), "GET", true],
     ["addComment", () => api.addComment(TASK_ID, "hi"), "POST", false],
     ["validateFilter", () => api.validateFilter("priority = 1"), "POST", false],
+    ["updateProject", () => api.updateProject(TASK_ID, { name: "Garden" }), "PATCH", false],
+    ["deleteProject", () => api.deleteProject(TASK_ID), "DELETE", true],
+    ["updateLabel", () => api.updateLabel(TASK_ID, { name: "waiting" }), "PATCH", false],
+    ["deleteLabel", () => api.deleteLabel(TASK_ID), "DELETE", true],
+    [
+      "createFilter",
+      () => api.createFilter({ name: "Urgent", where: "priority = 1" }),
+      "POST",
+      false,
+    ],
+    ["updateFilter", () => api.updateFilter(TASK_ID, { name: "Soon" }), "PATCH", false],
+    ["deleteFilter", () => api.deleteFilter(TASK_ID), "DELETE", true],
   ];
 
   it("names every route function", () => {
@@ -418,6 +430,10 @@ describe("the retry rules", () => {
       ["post", "/api/v1/tasks/:id/move", () => api.moveTask(TASK_ID, "p")],
       ["delete", "/api/v1/tasks/:id", () => api.deleteTask(TASK_ID)],
       ["post", "/api/v1/logout", () => api.logout()],
+      ["delete", "/api/v1/projects/:id", () => api.deleteProject(TASK_ID)],
+      ["delete", "/api/v1/labels/:id", () => api.deleteLabel(TASK_ID)],
+      ["post", "/api/v1/filters", () => api.createFilter({ name: "x", where: "priority = 1" })],
+      ["delete", "/api/v1/filters/:id", () => api.deleteFilter(TASK_ID)],
     ] as const) {
       const seen = answers(method, path, timeout, ok({ id: TASK_ID }));
       const e = apiError(await failure(call()));
