@@ -577,8 +577,10 @@ export function QuickAdd({
       className={
         inline
           ? cn("flex items-end gap-4 border-t border-line py-3", UNDER_TEXT)
-          : // In the sheet, a line of its own between More and Add.
-            "basis-full border-t border-line"
+          : // In the sheet, a line of its own between More and Add, no wider
+            // than the sheet: a select is as wide as its longest option, and
+            // a long project's name took the fields past the sheet's edge.
+            "basis-full min-w-0 border-t border-line"
       }
     >
       {opened ? (
