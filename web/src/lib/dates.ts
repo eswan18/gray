@@ -109,9 +109,12 @@ export function dueText(task: Pick<Task, "due_date" | "due_time">, today: DateSt
  * The due text of a row (the plan's row anatomy), from the date the task
  * is shown on, display_due_date, which a bumped task moves: "" for none;
  * "09:30" for one due today at a time; "Today" for one due today without;
- * formatDate for any other date, without its time. withinDay: the row is
- * in a list under its date already (an open Coming up day, whose heading
- * says it), so it says only its time, or nothing.
+ * formatDate for an earlier date, with its time when it has one ("Wed 2
+ * Dec, 09:00", as the panel writes it: Overdue's rows, which are all of
+ * earlier days, say since when); formatDate for a later date, without its
+ * time. withinDay: the row is in a list under its date already (an open
+ * Coming up day, whose heading says it), so it says only its time, or
+ * nothing. Dates "YYYY-MM-DD" compare as their text.
  */
 export function dueLabel(
   task: Task,
@@ -122,6 +125,7 @@ export function dueLabel(
   if (date === null) return "";
   if (withinDay) return task.due_time ?? "";
   if (date === today) return task.due_time ?? "Today";
+  if (date < today && task.due_time !== null) return `${formatDate(date, today)}, ${task.due_time}`;
   return formatDate(date, today);
 }
 

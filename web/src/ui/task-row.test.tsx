@@ -60,7 +60,7 @@ describe("on desktop", () => {
     const due = li.querySelector("time")!;
     expect(due).toHaveAttribute("datetime", "2026-12-18");
     expect(due).toHaveTextContent(/^Fri 18 Dec$/);
-    expect(due).toHaveClass("w-[92px]", "text-right", "tabular-nums");
+    expect(due).toHaveClass("w-[124px]", "text-right", "tabular-nums");
     expect(due).not.toHaveClass("text-warn");
 
     // In this order, left to right.
@@ -97,6 +97,7 @@ describe("on desktop", () => {
   it("shows the time of a task due today at a time, and Today for one without", () => {
     const timed = row(rent({ display_due_date: TODAY, due_date: TODAY, due_time: "09:30" }));
     expect(timed.li.querySelector("time")).toHaveTextContent(/^09:30$/);
+    expect(timed.li.querySelector("time")).not.toHaveClass("text-warn");
     timed.unmount();
     const untimed = row(rent({ display_due_date: TODAY, due_date: TODAY }));
     expect(untimed.li.querySelector("time")).toHaveTextContent(/^Today$/);
@@ -106,7 +107,7 @@ describe("on desktop", () => {
     const { li } = row(rent({ due_date: null, display_due_date: null, is_recurring: false }));
     expect(li.querySelector("time")).toBeNull();
     const cell = line(li).lastElementChild!;
-    expect(cell).toHaveClass("w-[92px]");
+    expect(cell).toHaveClass("w-[124px]");
     expect(cell).toHaveTextContent("");
   });
 
@@ -227,6 +228,45 @@ describe("on a phone", () => {
     expect(li.querySelector("time")).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
     expect(li.querySelector("time")).toHaveClass("text-warn", "font-semibold");
   });
+});
+
+describe("the due cell of an overdue task", () => {
+  // Today's section holds what is due today, late or not; Overdue holds
+  // earlier days (web design 5). A row's due cell says which.
+  const lateToday = () =>
+    rent({ display_due_date: TODAY, due_date: TODAY, due_time: "09:00", is_overdue: true });
+  const earlierDay = (due_time: string | null) =>
+    rent({ due_date: "2026-12-02", display_due_date: "2026-12-02", due_time, is_overdue: true });
+
+  it.each(["desktop", "phone"] as const)(
+    "%s: due today at a time passed, it is the time, marked and said overdue",
+    (layout) => {
+      const { li } = row(lateToday(), layout);
+      const due = li.querySelector("time")!;
+      expect(due).toHaveAttribute("datetime", TODAY);
+      expect(due).toHaveClass("text-warn", "font-semibold");
+      // "Overdue, " is for assistive technology only (Radix's VisuallyHidden,
+      // clipped to nothing); on screen, the time.
+      expect(due).toHaveTextContent(/^Overdue, 09:00$/);
+      expect(within(due).getByText("Overdue,", { exact: false }).style.clip).toBe(
+        "rect(0px, 0px, 0px, 0px)",
+      );
+    },
+  );
+
+  it.each(["desktop", "phone"] as const)(
+    "%s: due on an earlier day, it is the date and its time, marked and said overdue",
+    (layout) => {
+      const timed = row(earlierDay("09:00"), layout);
+      const due = timed.li.querySelector("time")!;
+      expect(due).toHaveAttribute("datetime", "2026-12-02");
+      expect(due).toHaveClass("text-warn", "font-semibold", "whitespace-nowrap", "shrink-0");
+      expect(due).toHaveTextContent(/^Overdue, Wed 2 Dec, 09:00$/);
+      timed.unmount();
+      const untimed = row(earlierDay(null), layout);
+      expect(untimed.li.querySelector("time")).toHaveTextContent(/^Overdue, Wed 2 Dec$/);
+    },
+  );
 });
 
 describe("its menu of quick actions (slots/row-menu)", () => {

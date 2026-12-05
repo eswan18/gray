@@ -65,6 +65,13 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Coming up's days are buttons whose names start with the day as the app
   writes it, then the count: "Fri 4 Dec, 2 tasks". Inside an open day a
   row's due cell shows its time ("11:00") or nothing, never the date.
+- A row's due cell is a `time` element, unnamed, whose text is what the
+  row says of the due date: "09:00" or "Today" for today, an earlier
+  day's date with its time when it has one ("Fri 4 Dec, 09:00"), a later
+  day's date alone. Overdue, it begins with the visually hidden
+  "Overdue, ": "Overdue, 09:00" under Today once 09:00 has passed,
+  "Overdue, Fri 4 Dec, 09:00" under Overdue. The suite reads it as
+  `DueCell(<title>)`.
 - On desktop, the foot's button "? for keyboard shortcuts" opens the
   dialog "Keyboard shortcuts", as the `?` key does.
 
@@ -106,7 +113,9 @@ the one to flick away by the "Undo" it holds.
 
 `Completed “<title>”` with a button "Undo"; `Reopened “<title>”`;
 `Deleted “<title>”`; "Already deleted"; "Moved to <project>" with
-"Removed labels: <names>"; "Skipped to <date>" (`Skipped to Fri 4 Dec`).
+"Removed labels: <names>"; "Skipped <the date skipped>; next <the next
+date>" (`Skipped Sat 5 Dec; next Sun 6 Dec`), the date skipped being the
+task's own due date, a bumped task's too.
 
 ## The task panel (desktop) and the task sheet (phone)
 

@@ -103,16 +103,21 @@ describe("a section", () => {
     expect(screen.queryByRole("heading", { name: "Overdue" })).toBeNull();
   });
 
-  it("links to all of its tasks when it holds fewer than its count", () => {
+  it.each([
+    ["overdue", "Overdue"],
+    ["today", "Today"],
+    ["ready", "Ready"],
+  ])("%s links to all of its tasks when it holds fewer than its count", (key, name) => {
     const tasks = Array.from({ length: 50 }, (_, i) => task({ title: `Task ${i + 1}` }));
-    const section = homeSection({ key: "ready", tasks, count: 51 });
+    const section = homeSection({ key, tasks, count: 51 });
     show(section);
-    const ready = region("Ready");
-    expect(within(ready).getAllByRole("listitem")).toHaveLength(50);
-    expect(within(ready).getByText("51 tasks")).toBeInTheDocument();
-    const all = within(ready).getByRole("link", { name: "Show all 51" });
+    const listed = region(name);
+    expect(within(listed).getAllByRole("listitem")).toHaveLength(50);
+    expect(within(listed).getByText("51 tasks")).toBeInTheDocument();
+    const all = within(listed).getByRole("link", { name: "Show all 51" });
     expect(all).toHaveAttribute("href", "/search?where=" + encodeURIComponent(section.sql));
-    // The clause survives the trip: the search screen reads it back exactly.
+    // The clause survives the trip, its "<" and "=" too: the search screen
+    // reads it back exactly.
     const where = new URL(all.getAttribute("href")!, "http://x").searchParams.get("where");
     expect(where).toBe(section.sql);
   });

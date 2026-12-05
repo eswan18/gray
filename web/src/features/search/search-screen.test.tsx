@@ -323,10 +323,10 @@ describe("a WHERE clause", () => {
   });
 
   it("is checked and run once on arriving from a section's Show all, and keeps focus where it was", async () => {
-    const clause = "is_overdue AND completed_at IS NULL";
+    const clause = "due_date < CURRENT_DATE AND completed_at IS NULL";
     const validated = answers("post", "/api/v1/filters/validate", ok(VALID));
     const listed = answers("get", "/api/v1/tasks", ok([milk, oat]));
-    await open("/search?where=is_overdue%20AND%20completed_at%20IS%20NULL");
+    await open("/search?where=due_date%20%3C%20CURRENT_DATE%20AND%20completed_at%20IS%20NULL");
     await screen.findByRole("link", { name: "Buy milk" });
     expect(clauseField()).toHaveValue(clause);
     expect(clauseField()).not.toHaveFocus();

@@ -142,25 +142,33 @@ Escape or Close closes it and focus returns to the line.
 
 | Section | Shown | Definition (over `api.tasks`) |
 |---|---|---|
-| Overdue | only when not empty | `is_overdue AND completed_at IS NULL` |
-| Today | always | `due_date = CURRENT_DATE AND NOT is_overdue AND completed_at IS NULL` |
+| Overdue | only when not empty | `due_date < CURRENT_DATE AND completed_at IS NULL` |
+| Today | always | `due_date = CURRENT_DATE AND completed_at IS NULL` |
 | Coming up | always; days collapsed | `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL` |
 | Ready | always | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
 
 The sections are disjoint (owner's decision): a task appears once, and the
 SQL shown under each heading is exactly that section's rule, exclusions
 included, so pasting it into search returns the same tasks. A test holds
-the two together (section 8). A timed task due
-today whose time has passed is in Overdue, not Today; a ready task due in
-the next seven days is in Coming up, not Ready. The screen still lists them
+the two together (section 8). The sections are by day, the shown due
+date alone deciding (owner's decision): a task due today is in Today
+whether or not its time has passed, and Overdue holds only tasks due on
+an earlier day, so that a row under Overdue is never today's. At 10:00 a
+task due at 09:00 today is in Today, its time in the overdue style (a
+row, below); `is_overdue` keeps its meaning, true for it, and a filter on
+it finds what is in Overdue and what is late in Today. A task that moves
+to today when overdue (`bump_today`) shows today's date until it is done,
+so it is in Today, late or not, never in Overdue. A ready task due in the
+next seven days is in Coming up, not Ready. The screen still lists them
 in the order Overdue, Today, Ready, Coming up. All four clauses were checked
 against the filter's parser and allowlist and the view's columns.
 `CURRENT_DATE` is the account's date, as everywhere in Gray. The date shown
 and grouped by is the one `api.tasks` calls `due_date` (the display date).
-Within a section, rows sort by due date, then time, then priority, then
-creation, then id, as a task list's default order does (`gray ls`), so
-that a task renamed keeps its place, tasks come in the order they were
-added, and the home and the CLI agree. Coming up's limit of 50 is for the
+Within a section, rows sort by due date, then time (untimed last), then
+priority, then creation, then id, as a task list's default order does
+(`gray ls`), so that a task renamed keeps its place, tasks come in the
+order they were added, and the home and the CLI agree; in Today what is
+late comes first, since its time is earlier than any still to come. Coming up's limit of 50 is for the
 section, not per day. A task that is not ready and is due in more than
 seven days, or never, is in no section, as the SQL shown says; search
 finds it.
@@ -174,8 +182,15 @@ section.
 
 **A row.** A round checkbox; the title on one line, cut with an ellipsis; a
 repeat mark; a priority badge (P1–P3; none for the default); the project;
-the due date or time, right-aligned. An overdue date is in the warning
-colour and bold, with "Overdue, " before it for a screen reader; the
+the due date or time, right-aligned: today's time ("09:00") or "Today";
+an earlier day's date with its time when it has one ("Fri 4 Dec,
+09:00"), so that a row under Overdue says since when; a later day's date
+alone ("Fri 18 Dec"). On desktop the due column is as wide as its widest
+text, an earlier day of another year with its time ("10 May 2025,
+23:59", 124 px), so that every row's project ends at one edge; on a
+phone the due text takes what it needs from the title, which is cut. An
+overdue date or time is in the warning colour and bold, with "Overdue, "
+before it for a screen reader, whichever section it is in; the
 task's Due, in the panel, the sheet and the row menu's Due popover, shows
 one the same way (`ui/overdue.tsx`). On a phone the row has two lines (title; then project,
 priority and repeat) and the checkbox's touch area is at least 44 px; on
@@ -301,7 +316,11 @@ empty sections.
   once; the arrows on a closed select (which Chrome on Windows and Linux
   turns into changes) only move it, and Enter, or leaving it, chooses what
   it shows; Escape keeps the value.
-- **Skip** an occurrence, **reopen**, and **delete** (asks first). Reopen
+- **Skip** an occurrence, **reopen**, and **delete** (asks first). A
+  skip's toast names the occurrence skipped, the task's own due date (a
+  bumped task's, not today's), and the next, in the rows' date words, on
+  one line: "Skipped Sat 5 Dec; next Sun 6 Dec", so that a skip of
+  today's taken for an earlier day's is seen at once. Reopen
   does not undo a skip, and a skip or a roll-forward since a completion
   leaves nothing to undo, as the server decides (`ops.ReopenTask`); delete
   has no undo, since the server has no undelete, which is why it asks.
@@ -357,7 +376,7 @@ empty sections.
     the row's checkbox's completion with its toast and Undo; **Reopen**,
     where the panel offers it (the newest event is read while the menu
     is open); **Skip this one**, for an open repeating task with a due
-    date, as the panel's ("Skipped to …"; the server has no un-skip, so
+    date, as the panel's ("Skipped …; next …"; the server has no un-skip, so
     there is no Undo, as in the panel); **Due…**; then **Priority**,
     **Project** and **Labels**, each with its value beside it (said as
     its description) and a submenu on desktop, a section on a phone; and

@@ -47,8 +47,9 @@ export interface TaskRowProps {
  * One task in a list (the plan's row anatomy). On desktop one line: the
  * round checkbox, the title (one line, cut with an ellipsis), the repeat
  * mark, the priority badge, the project and the due date or time in a
- * 92 px column. On a phone two lines beside a 44 px checkbox: the title
- * over the project, priority and repeat. The title is the link to the
+ * 124 px column (DUE_COLUMN). On a phone two lines beside a 44 px
+ * checkbox: the title over the project, priority and repeat, the due date
+ * or time beside them. The title is the link to the
  * task, by its whole id (design 6), and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
@@ -174,7 +175,7 @@ export function TaskRow({
             task={task}
             today={today}
             withinDay={withinDay}
-            className={phone ? "pl-2" : "w-[92px]"}
+            className={phone ? "pl-2" : DUE_COLUMN}
           />
           {menu.more ? <MoreButton {...menu.more} /> : null}
         </div>
@@ -196,6 +197,16 @@ function PhoneMeta({ task }: { task: Task }) {
     </span>
   );
 }
+
+/**
+ * The desktop's due column, as wide as the widest text dueLabel gives: an
+ * earlier day's date of another year with its time, overdue and so bold,
+ * "10 May 2025, 23:59", 123.5 px in the app's Inter at 12.5 px (this
+ * year's widest, "Wed 13 May, 23:59", is 118.5), so that every row's
+ * project ends at one edge. On a phone the cell takes what it needs from
+ * the title, which is cut.
+ */
+const DUE_COLUMN = "w-[124px]";
 
 /**
  * The due cell, right-aligned in tabular figures: dueLabel's text in a

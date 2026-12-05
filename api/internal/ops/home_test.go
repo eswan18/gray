@@ -85,14 +85,22 @@ func days(n int) *int { return &n }
 
 // homeSeeds are design 5's cases: a task in each section, and beside each
 // rule the tasks it must leave out. A task not ready with no due date or one
-// more than seven days away is in no section, by the rules' design.
+// more than seven days away is in no section, by the rules' design. A task
+// due today is in Today whether or not its time has passed, and Overdue
+// holds only tasks shown on an earlier day, timed or not, whatever their
+// time of day (the owner's decision, web design 5); a bump_today task is
+// shown on today until it is done, so it is in Today, late or not.
 var homeSeeds = []homeSeed{
 	{name: "overdue", due: days(-2), section: "overdue"},
+	{name: "yesterday", due: days(-1), section: "overdue"},
+	{name: "yesterday-timed-earlier", due: days(-1), hours: days(-2), section: "overdue"},
+	{name: "yesterday-timed-later", due: days(-1), hours: days(2), section: "overdue"},
 	{name: "today", due: days(0), section: "today"},
-	{name: "today-timed-past", due: days(0), hours: days(-2), section: "overdue"},
+	{name: "today-timed-past", due: days(0), hours: days(-2), section: "today"},
 	{name: "today-timed-later", due: days(0), hours: days(2), section: "today"},
 	{name: "bumped", due: days(-3), overdue: "bump_today", section: "today"},
-	{name: "bumped-timed-past", due: days(-3), hours: days(-2), overdue: "bump_today", section: "overdue"},
+	{name: "bumped-timed-past", due: days(-3), hours: days(-2), overdue: "bump_today", section: "today"},
+	{name: "bumped-timed-later", due: days(-3), hours: days(2), overdue: "bump_today", section: "today"},
 	{name: "expired", due: days(-1), overdue: "expire"},
 	{name: "expiring-later", due: days(1), overdue: "expire", section: "coming_up"},
 	{name: "tomorrow", due: days(1), section: "coming_up"},
@@ -359,11 +367,27 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 			assert.Equal(t, s.section, got, "%s: %s", u.name, s.name)
 		}
 	}
-	// Time first, untimed after; then priority 1; then creation, each seed
-	// made in its own request in homeSeeds' order: today, bumped and rolled,
-	// all priority 4 and untimed, as they were made, not by title (bumped,
-	// rolled, today).
-	assert.Equal(t, []string{"today-timed-later", "repeating", "today", "bumped", "rolled"}, titles(homeA.Sections[1].Tasks))
+	// Time first, untimed after, so that what is late today comes first;
+	// then priority 1; then creation, each seed made in its own request in
+	// homeSeeds' order: today-timed-past before bumped-timed-past, at the
+	// same time, and today, bumped and rolled, all priority 4 and untimed,
+	// as they were made, not by title (bumped, rolled, today).
+	assert.Equal(t, []string{"today-timed-past", "bumped-timed-past", "today-timed-later", "bumped-timed-later",
+		"repeating", "today", "bumped", "rolled"}, titles(homeA.Sections[1].Tasks))
+	// is_overdue keeps its meaning: what is late today is overdue, and
+	// shown so, though it is in Today; what is due later today is not.
+	overdue := map[string]bool{}
+	for _, task := range homeA.Sections[1].Tasks {
+		overdue[task.Title] = task.IsOverdue
+	}
+	assert.True(t, overdue["today-timed-past"], "a task due today at a time passed is overdue")
+	assert.True(t, overdue["bumped-timed-past"], "a bumped task due today at a time passed is overdue")
+	assert.False(t, overdue["today-timed-later"], "a task due later today is not overdue")
+	assert.False(t, overdue["bumped-timed-later"], "a bumped task due later today is not overdue")
+	for _, task := range homeA.Sections[0].Tasks {
+		assert.True(t, task.IsOverdue, "%s: in Overdue, and overdue", task.Title)
+		assert.Less(t, task.DisplayDueDate.String(), homeA.Today.String(), "%s: in Overdue, shown on an earlier day", task.Title)
+	}
 
 	// A moves to a zone on another date.
 	moved := zoneOnAnotherDate(t, time.Now(), zone)
@@ -403,6 +427,128 @@ func TestHomeSectionsAreTheirSQL(t *testing.T) {
 			assert.Equal(t, inA[id], inA3[id], "back in %s: %s", zone, name)
 		}
 	}
+}
+
+// Every kind of task the rules tell apart, generated: due eight, seven or
+// one day ago, today, in one, seven or eight days, or never; untimed, or
+// two hours before or after now; in each overdue mode but bump_next, which
+// roll-forward moves (TestHomeRollsForwardFirst); a one-off ready, a
+// one-off not ready yet, a weekly task ready two days before it is due, and
+// a one-off completed. checkHome holds each section to its shown SQL, run
+// through the real filter path, and no task to two sections; and each open
+// task is in the section its shown due date gives, worked out here apart
+// from the store's rules: an earlier day Overdue, today Today, whatever the
+// time, the next seven days Coming up, and later or never Ready when it is
+// ready, else none. is_overdue keeps its meaning: in Today, a task is
+// overdue exactly when it has a time and that time has passed.
+func TestHomeSectionsOverEveryKindOfTask(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	now := time.Now()
+	zone := zoneAwayFromMidnight(t, now)
+	_, err := e.ops.UpdateMe(e.ctx, e.a, wire.UserPatch{Timezone: wire.Some(zone)})
+	require.NoError(t, err)
+	today := e.today(e.a)
+	local := localIn(t, now, zone)
+	timeAt := func(hours int) *wire.TimeOfDay {
+		at := local.Add(time.Duration(hours) * time.Hour)
+		require.Equal(t, local.Day(), at.Day(), "the time is on another day")
+		tod, err := wire.NewTimeOfDay(at.Hour(), at.Minute())
+		require.NoError(t, err)
+		return &tod
+	}
+
+	type kind struct {
+		name string
+		set  func(*wire.TaskCreate)
+	}
+	kinds := []kind{
+		{"ready", func(*wire.TaskCreate) {}},
+		{"not-ready", func(in *wire.TaskCreate) { in.ReadyDate = datep(addDays(t, today, 3)) }},
+		{"weekly-lead-2", func(in *wire.TaskCreate) {
+			in.RRule, in.RepeatMode, in.ReadyLeadDays = strp("FREQ=WEEKLY"), strp("schedule"), intp(2)
+		}},
+		{"completed", func(in *wire.TaskCreate) {
+			done := now.Add(-time.Minute).UTC()
+			in.CompletedAt = &done
+		}},
+	}
+	// The weekly kind needs a due date; it is left out of the undated.
+	type when struct {
+		name  string
+		due   *int
+		hours *int
+	}
+	var whens []when
+	for _, d := range []*int{nil, days(-8), days(-7), days(-1), days(0), days(1), days(7), days(8)} {
+		for _, h := range []*int{nil, days(-2), days(2)} {
+			if d == nil && h != nil {
+				continue
+			}
+			name := "undated"
+			if d != nil {
+				name = fmt.Sprintf("D%+d", *d)
+			}
+			if h != nil {
+				name += fmt.Sprintf("-L%+dh", *h)
+			}
+			whens = append(whens, when{name, d, h})
+		}
+	}
+	made := 0
+	for _, w := range whens {
+		for _, mode := range []string{"stay", "bump_today", "expire"} {
+			for _, k := range kinds {
+				if w.due == nil && k.name == "weekly-lead-2" {
+					continue
+				}
+				in := wire.TaskCreate{Title: w.name + " " + mode + " " + k.name, OverdueMode: strp(mode)}
+				if w.due != nil {
+					in.DueDate = datep(addDays(t, today, *w.due))
+				}
+				if w.hours != nil {
+					in.DueTime = timeAt(*w.hours)
+				}
+				k.set(&in)
+				e.mustCreate(e.a, in)
+				made++
+			}
+		}
+	}
+
+	home, sections := e.checkHome(e.a, nil)
+	require.Equal(t, today, home.Today, "the date turned over: the test's dates are a day off")
+	open := e.list(e.a, wire.TaskListParams{Where: strp("completed_at IS NULL"), ListParams: wire.ListParams{Limit: 1000}})
+	require.NotEmpty(t, open)
+	require.Less(t, len(open), made, "the completed, and what expired, are not open")
+	week := addDays(t, today, 7).String()
+	in := map[string]int{}
+	for _, task := range open {
+		want := ""
+		switch d := task.DisplayDueDate; {
+		case d != nil && d.String() < today.String():
+			want = "overdue"
+		case d != nil && *d == today:
+			want = "today"
+		case d != nil && d.String() <= week:
+			want = "coming_up"
+		case task.IsReady:
+			want = "ready"
+		}
+		assert.Equal(t, want, sections[task.ID], "%s (shown %v, ready %v)", task.Title, task.DisplayDueDate, task.IsReady)
+		in[sections[task.ID]]++
+		if sections[task.ID] == "today" {
+			late := task.DueTime != nil && *task.DueTime == *timeAt(-2)
+			assert.Equal(t, late, task.IsOverdue, "%s: in Today, overdue exactly when its time has passed", task.Title)
+		}
+		if task.OverdueMode == "bump_today" && task.DueDate != nil && task.DueDate.String() < today.String() {
+			assert.Equal(t, "today", sections[task.ID], "%s: bumped, it is shown on today and is in Today", task.Title)
+		}
+	}
+	for _, key := range sectionKeys() {
+		assert.Positive(t, in[key], "no task of the grid is in %s", key)
+	}
+	assert.Positive(t, in[""], "no open task of the grid is in no section")
 }
 
 // A section counts all its tasks and lists the first 50, in its order; Coming

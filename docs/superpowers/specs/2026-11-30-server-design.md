@@ -790,13 +790,20 @@ open task in at most one section by the same four rules the screen shows
 statement's `CASE`, side by side); it reads the view's `today`, never
 `CURRENT_DATE`, and takes no filter turn, no role switch and no match
 limit (four filtered lists would hold the user's one filter turn and
-could pass the request's deadline; web design 4).
+could pass the request's deadline; web design 4). The rules are by the
+displayed due date alone: Overdue is an earlier day, Today today,
+whether or not a timed task's time has passed, Coming up the next seven
+days, and Ready a ready task due later or never (web design 5); none
+reads `is_overdue`, which keeps its meaning for a filter and marks a row
+that is late, in Today too.
 `TestHomeSectionsAreTheirSQL` runs each shown clause through the real
 filter path, as a task list's `where`, and requires it to select
 exactly the tasks the endpoint put in that section, and to list the first
 50 of them in that order, for two users, across a day boundary and a
 change of time zone, with timed, bumped, expired, rolled and completed
-tasks.
+tasks; `TestHomeSectionsOverEveryKindOfTask` does the same over a grid
+of due dates, times either side of now, overdue modes and readiness, and
+places each task by the rule written out in the test.
 
 ### 7.5 The web app's files
 

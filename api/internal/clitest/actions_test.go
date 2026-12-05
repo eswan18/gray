@@ -201,7 +201,10 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	skipped := due.AddDate(0, 0, 1).Format(time.DateOnly)
 	assert.Equal(t, skipped, *h.OwnTask(t, sub, water.ID).DueDate)
-	assert.Contains(t, r.Stdout, "  ↷ Water plants skipped   next due ")
+	next, err := time.Parse(time.DateOnly, skipped)
+	require.NoError(t, err)
+	assert.Equal(t, "  ↷ Water plants skipped "+due.Weekday().String()[:3]+" "+*row.DueDate+"   next due "+
+		next.Weekday().String()[:3]+" "+skipped+"\n", r.Stdout, "it names the date it skipped, and the next")
 	assert.Equal(t, []event{{"completed", water.DueDate.String()}, {"skipped", *row.DueDate}}, events(t, h, sub, water.ID))
 	assert.False(t, completed(t, h, sub, water.ID))
 

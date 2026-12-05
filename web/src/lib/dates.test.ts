@@ -23,9 +23,9 @@ describe("dueLabel", () => {
     expect(dueLabel(task({ ...today, due_time: "09:30" }), TODAY)).toBe("09:30");
   });
 
-  it("gives another date of this year as its weekday, day and month, without the time", () => {
-    expect(dueLabel(task({ due_date: "2026-11-27", display_due_date: "2026-11-27" }), TODAY)).toBe(
-      "Fri 27 Nov",
+  it("gives a later date of this year as its weekday, day and month, without the time", () => {
+    expect(dueLabel(task({ due_date: "2026-12-18", display_due_date: "2026-12-18" }), TODAY)).toBe(
+      "Fri 18 Dec",
     );
     expect(
       dueLabel(
@@ -33,6 +33,24 @@ describe("dueLabel", () => {
         TODAY,
       ),
     ).toBe("Fri 18 Dec");
+  });
+
+  it("gives an earlier date with its time, when it has one: an overdue row says since when", () => {
+    expect(dueLabel(task({ due_date: "2026-11-27", display_due_date: "2026-11-27" }), TODAY)).toBe(
+      "Fri 27 Nov",
+    );
+    expect(
+      dueLabel(
+        task({ due_date: "2026-12-02", display_due_date: "2026-12-02", due_time: "09:00" }),
+        TODAY,
+      ),
+    ).toBe("Wed 2 Dec, 09:00");
+    expect(
+      dueLabel(
+        task({ due_date: "2025-01-02", display_due_date: "2025-01-02", due_time: "23:59" }),
+        TODAY,
+      ),
+    ).toBe("2 Jan 2025, 23:59");
   });
 
   it("gives a date of another year with its year and no weekday", () => {
@@ -83,6 +101,12 @@ describe("dueLabel", () => {
     expect(dueLabel(task({ due_date: "2027-11-27", display_due_date: "2027-11-27" }), TODAY)).toBe(
       "27 Nov 2027",
     );
+    expect(
+      dueLabel(
+        task({ due_date: "2026-11-27", display_due_date: "2026-11-27", due_time: "09:00" }),
+        TODAY,
+      ),
+    ).toBe("Fri 27 Nov, 09:00");
     expect(formatDay("2026-12-04")).toBe("Fri 4 Dec");
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
   });
