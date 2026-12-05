@@ -97,9 +97,7 @@ function runRow(row: Row): Result {
   if (row.not_looked_up === "labels") labelsOf = () => null;
   const input: Omit<Input, "labels"> = {
     today: row.today ?? world.today,
-    // As the Go's worldInput: a now below 0 is the world's. (One row, "x due
-    // 12am" at the minute before 00:00, says now -1 and was parsed at 600.)
-    now: row.now !== undefined && row.now >= 0 ? row.now : world.now,
+    now: row.now ?? world.now,
     defaultProject: world.default,
     projects: names,
     given,

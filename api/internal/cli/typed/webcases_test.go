@@ -444,6 +444,9 @@ func timesGroup() group {
 		at   int
 	}{{"12am", 0}, {"12:01am", 1}, {"9:59", 599}, {"10am", 600}, {"10:01", 601}, {"11:58pm", 1438}, {"11:59pm", 1439}} {
 		for _, now := range []int{tt.at - 1, tt.at, tt.at + 1} {
+			if now < 0 {
+				continue // no minute comes before 00:00, and a now below 0 means the world's
+			}
 			g.add(genRow{text: "x due " + tt.time, now: nowAt(now)})
 		}
 	}
