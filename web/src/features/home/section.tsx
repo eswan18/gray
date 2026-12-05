@@ -9,6 +9,13 @@ import { cn } from "@/ui/cn";
 import { TaskRow } from "@/ui/task-row";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
+/**
+ * The project a screen's sections are narrowed to (a project's screen,
+ * phase 2 design 6.5): each section is then the Overview's rule within the
+ * project, which the screen says in words, never as SQL.
+ */
+export type SectionScope = { projectId: string; projectName: string };
+
 export interface SectionProps {
   section: HomeSection;
   today: DateString;
@@ -20,6 +27,8 @@ export interface SectionProps {
   /** The days of Coming up that are open, by date: the home screen holds them, so the keyboard's order can follow them. */
   openDays: ReadonlySet<DateString>;
   onToggleDay(date: DateString): void;
+  /** The project the section is narrowed to, on a project's screen. */
+  scope?: SectionScope;
 }
 
 /** What an empty section says, by key; any other says nothing. */
@@ -34,10 +43,12 @@ const EMPTY: Readonly<Record<string, string>> = {
  * truth of what it shows (one line, pressed for the whole: SectionRule),
  * and its rows. Rendered from the server's data
  * alone, so a screen of the user's own sections later is this component
- * with other data (design 12).
+ * with other data (design 12). Narrowed to a project (scope), its rule's
+ * popover says so, its "Show all" keeps the project, and its rows show
+ * their labels, the project being every row's.
  */
 export function Section(props: SectionProps) {
-  const { section, today, layout, selectedId, completing, advanced, onComplete } = props;
+  const { section, today, layout, selectedId, completing, advanced, onComplete, scope } = props;
   const headingId = useId();
   if (section.hide_when_empty && section.count === 0) return null;
 
@@ -60,6 +71,7 @@ export function Section(props: SectionProps) {
             completing={completing.has(t.id)}
             advanced={advanced.has(t.id)}
             onComplete={onComplete}
+            meta={scope ? "labels" : "project"}
           />
         ))}
       </ul>
@@ -87,10 +99,15 @@ export function Section(props: SectionProps) {
           <VisuallyHidden>{tasksText(section.count)}</VisuallyHidden>
         </span>
       </div>
-      <SectionRule name={section.name} sql={section.sql} layout={layout} />
+      <SectionRule
+        name={section.name}
+        sql={section.sql}
+        layout={layout}
+        scope={scope?.projectName}
+      />
       {body}
       {!section.group_by_day && section.count > section.tasks.length ? (
-        <ShowAll section={section} layout={layout} />
+        <ShowAll section={section} layout={layout} projectId={scope?.projectId} />
       ) : null}
     </section>
   );

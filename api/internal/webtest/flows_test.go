@@ -127,7 +127,7 @@ func TestSignInAddAndSee(t *testing.T) {
 	h.WaitText("Sign in to see your tasks.")
 	u := h.SignInThroughTheApp("adder")
 	h.WaitURL("/")
-	h.WaitVisible(Heading("Home")) // visually hidden, for screen readers
+	h.WaitVisible(Heading("Overview")) // visually hidden, for screen readers
 	h.WaitText("Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.")
 	assert.Zero(t, h.Count(Section("Ready")), "a new account sees the help line in place of the sections")
 

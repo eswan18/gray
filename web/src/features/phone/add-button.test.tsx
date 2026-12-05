@@ -4,6 +4,7 @@ import axe from "axe-core";
 import { useEffect } from "react";
 import { useLocation, useNavigate, type NavigateFunction } from "react-router";
 
+import { keys } from "@/api/keys";
 import { ADD_BUTTON_SPACE, PhoneAddButton } from "@/features/phone/add-button";
 import { readDraft } from "@/lib/drafts";
 import { useLayout } from "@/lib/use-layout";
@@ -287,6 +288,62 @@ describe("the sheet", () => {
     expect(await addButton()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+});
+
+// The sheet takes the defaults of the screen it opens over, read from the
+// address (phase 2 design 8).
+describe("the sheet on each screen", () => {
+  const WORK = project({ name: "Work" });
+
+  function onScreen(url: string) {
+    answers(
+      "get",
+      "/api/v1/projects",
+      ok([project({ id: PERSONAL_PROJECT_ID, name: "Personal", is_personal: true }), WORK]),
+    );
+    const posts = answers("post", "/api/v1/tasks", ok(task({ title: "Buy milk" })));
+    const view = setup("phone", url);
+    return { posts, ...view };
+  }
+
+  it("adds to the project on a project's screen, which its placeholder names", async () => {
+    const { posts, user, queryClient } = onScreen(`/projects/${WORK.id}`);
+    // The projects as the screen beneath has read them.
+    queryClient.setQueryData(keys.projects, [WORK]);
+    await open(user);
+    expect(field()).toHaveAttribute("placeholder", "Add a task to \u2068Work\u2069");
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(JSON.parse(posts[0].body)).toEqual({ title: "Buy milk", project_id: WORK.id });
+  });
+
+  it("dates the task today on Today's screen", async () => {
+    const { posts, user } = onScreen("/today");
+    await open(user);
+    expect(field()).toHaveAttribute("placeholder", "Add a task for today");
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(JSON.parse(posts[0].body)).toEqual({
+      title: "Buy milk",
+      project_id: PERSONAL_PROJECT_ID,
+      due_date: "2026-12-03",
+    });
+  });
+
+  it.each(["/", "/upcoming", "/filters/0a0b0c0d-0000-4000-8000-000000000003"])(
+    "adds to the personal project with no date at %s",
+    async (url) => {
+      const { posts, user } = onScreen(url);
+      await open(user);
+      expect(field()).toHaveAttribute("placeholder", "Add a task");
+      await user.type(field(), "Buy milk{Enter}");
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(JSON.parse(posts[0].body)).toEqual({
+        title: "Buy milk",
+        project_id: PERSONAL_PROJECT_ID,
+      });
+    },
+  );
 });
 
 describe("the on-screen keyboard", () => {

@@ -74,13 +74,14 @@ describe("the home screen", () => {
     expect(h2s()).toEqual(["Coming up", "Ready", "Today", "Overdue"]);
   });
 
-  it("has one h1, Home, seen only by assistive technology, above the sections", async () => {
+  it("has one h1, Overview, seen only by assistive technology, above the sections, and names the page by it", async () => {
     answers("get", "/api/internal/home", ok(full()));
     show();
     await screen.findByRole("heading", { level: 2, name: "Overdue" });
     const h1 = screen.getAllByRole("heading", { level: 1 });
     expect(h1).toHaveLength(1);
-    expect(h1[0]).toHaveTextContent("Home");
+    expect(h1[0]).toHaveTextContent("Overview");
+    await waitFor(() => expect(document.title).toBe("Overview · Gray"));
     // Radix's VisuallyHidden: clipped to a 1 px box, still read.
     expect(h1[0].style.position).toBe("absolute");
     const first = screen.getAllByRole("heading", { level: 2 })[0];
@@ -123,7 +124,7 @@ describe("the home screen", () => {
     expect(await screen.findByText(HELP)).toBeInTheDocument();
     expect(h2s()).toEqual([]);
     expect(document.querySelector("section")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
     const field = await screen.findByRole("textbox", { name: "Add a task" });
     expect(
       field.compareDocumentPosition(screen.getByText(HELP)) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -141,7 +142,7 @@ describe("the home screen", () => {
     answers("get", "/api/internal/home", ok(full()));
     show();
     const field = await screen.findByRole("textbox", { name: "Add a task" });
-    const h1 = screen.getByRole("heading", { level: 1, name: "Home" });
+    const h1 = screen.getByRole("heading", { level: 1, name: "Overview" });
     const first = await screen.findByRole("heading", { level: 2, name: "Overdue" });
     expect(h1.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(field.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -168,7 +169,7 @@ describe("the home screen", () => {
     expect(busy).toHaveAttribute("aria-busy", "true");
     expect(busy.querySelectorAll("[data-placeholder]")).toHaveLength(3);
     expect(within(busy).getByText("Loading your tasks…")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
     answer.resolve(full());
     await screen.findByRole("heading", { level: 2, name: "Overdue" });
     expect(screen.queryByTestId("home-loading")).toBeNull();

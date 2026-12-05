@@ -28,10 +28,18 @@ export function startsClause(text: string): boolean {
   return /^\s*where\s/i.test(text);
 }
 
-/** The search screen's address for input: /search?q=…, /search?where=… (clause mode, even when empty), or /search. */
-export function searchHref(input: SearchInput): string {
-  if (input.mode === "where") return "/search?" + new URLSearchParams({ where: input.where });
-  return input.q === "" ? "/search" : "/search?" + new URLSearchParams({ q: input.q });
+/**
+ * The search screen's address for input: /search?q=…, /search?where=…
+ * (clause mode, even when empty), or /search; then, narrowed to a project,
+ * &project=<its id> (phase 2 design 6.7), never its name.
+ */
+export function searchHref(input: SearchInput, project: string | null = null): string {
+  const params = new URLSearchParams();
+  if (input.mode === "where") params.set("where", input.where);
+  else if (input.q !== "") params.set("q", input.q);
+  if (project !== null) params.set("project", project);
+  const search = params.toString();
+  return search === "" ? "/search" : "/search?" + search;
 }
 
 /** A clause's length as the server counts it: UTF-8 bytes. */

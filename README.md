@@ -334,9 +334,9 @@ section 7 of the server design.
 ## The web app
 
 Gray's primary interface, served by the server itself at its own address
-(`/`), so it uses the browser session sign-in already sets: a home screen
-of quick add and four sections (Overdue, Today, Ready, Coming up), each
-with the SQL that defines it; completion with undo; a task panel that
+(`/`), so it uses the browser session sign-in already sets: the Overview,
+quick add and four sections (Overdue, Today, Ready, Coming up), each with
+the SQL that defines it; completion with undo; a task panel that
 edits every field, with comments; a menu of quick actions on every task
 row (complete, skip, the due date and its repeat, priority, project,
 labels, delete), from the row's ⋮, a right-click, the `.` key, or a

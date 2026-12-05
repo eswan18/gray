@@ -58,6 +58,17 @@ describe("searchHref", () => {
     expect(searchHref({ mode: "q", q: "" })).toBe("/search");
     expect(searchHref({ mode: "where", where: "" })).toBe("/search?where=");
   });
+
+  it("keeps a project's scope after the search, by its id (phase 2 design 6.7)", () => {
+    const id = "0a0b0c0d-0000-4000-8000-000000000001";
+    const where = new URL(searchHref({ mode: "where", where: "is_ready" }, id), "http://x");
+    expect([...where.searchParams]).toEqual([
+      ["where", "is_ready"],
+      ["project", id],
+    ]);
+    expect(searchHref({ mode: "q", q: "" }, id)).toBe(`/search?project=${id}`);
+    expect(searchHref({ mode: "q", q: "milk" }, null)).toBe("/search?q=milk");
+  });
 });
 
 describe("a clause's length", () => {

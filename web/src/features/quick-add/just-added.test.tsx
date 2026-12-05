@@ -5,7 +5,7 @@ import axe from "axe-core";
 import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { HomeScreen } from "@/features/home/home-screen";
-import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
+import { home, homeSection, projectHome, task, user as makeUser } from "@/test/fixtures";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { http, HttpResponse } from "msw";
 
@@ -13,6 +13,7 @@ import { answers, deferred, ok, until, type Reply } from "@/test/http";
 import { server } from "@/test/server";
 import { setMedia } from "@/test/media";
 import { renderApp, renderWithProviders } from "@/test/render";
+import { QuickAddSlot } from "@/slots/quick-add";
 import { Toaster } from "@/ui/toast";
 
 // While an undo window is open (Task 10) no list is read again, so a task
@@ -222,6 +223,70 @@ it("shows a task added from the phone's add sheet in the window too, at once, at
   expect(homes).toHaveLength(1);
   act(() => release());
   await waitFor(() => expect(homes).toHaveLength(2));
+});
+
+// "Just added" is per screen (phase 2 design 8): a task added while an undo
+// window holds the lists back shows under quick add until the screen's own
+// list is read again, not only the Overview's.
+describe("on a screen of its own list", () => {
+  const WORK = "0a0b0c0d-0000-4000-8000-000000000001";
+
+  it("shows the task until the screen's list is read again, whatever other lists do", async () => {
+    answers("get", "/api/v1/me", ok(makeUser()));
+    const milk = task({ title: "Buy milk", project_id: WORK, project_name: "Work" });
+    answers("post", "/api/v1/tasks", ok(milk));
+    const listKey = keys.projectHome(WORK);
+    const user = userEvent.setup();
+    const { queryClient, gate } = renderWithProviders(
+      <main aria-label="Tasks">
+        <QuickAddSlot
+          layout="desktop"
+          screen={{ kind: "project", projectId: WORK, projectName: "Work" }}
+          listKey={listKey}
+        />
+      </main>,
+    );
+    queryClient.setQueryData(listKey, projectHome());
+    queryClient.setQueryData(keys.home, before());
+    const release = gate.hold();
+    await add(user, "Buy milk");
+    const region = await screen.findByRole("region", { name: "Just added" });
+    expect(within(region).getByRole("link", { name: "Buy milk" })).toBeInTheDocument();
+
+    // The Overview read again: not this screen's list.
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+    act(() => queryClient.setQueryData(keys.home, before()));
+    expect(strip()).not.toBeNull();
+
+    // The project's home read again: it places the task.
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+    act(() => queryClient.setQueryData(listKey, projectHome()));
+    await waitFor(() => expect(strip()).toBeNull());
+    release();
+  });
+
+  it("shows it on the Overview until the Overview's data is read again, as before", async () => {
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers("post", "/api/v1/tasks", ok(task({ title: "Buy milk" })));
+    const user = userEvent.setup();
+    const { queryClient, gate } = renderWithProviders(
+      <main aria-label="Tasks">
+        <QuickAddSlot layout="desktop" />
+      </main>,
+    );
+    queryClient.setQueryData(keys.home, before());
+    queryClient.setQueryData(keys.projectHome(WORK), projectHome());
+    const release = gate.hold();
+    await add(user, "Buy milk");
+    await screen.findByRole("region", { name: "Just added" });
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+    act(() => queryClient.setQueryData(keys.projectHome(WORK), projectHome()));
+    expect(strip()).not.toBeNull();
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+    act(() => queryClient.setQueryData(keys.home, before()));
+    await waitFor(() => expect(strip()).toBeNull());
+    release();
+  });
 });
 
 describe("a task deleted while it is just added (the review's scenario C)", () => {
