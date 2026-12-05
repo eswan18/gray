@@ -181,7 +181,9 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
               <NameForm what="project" layout={layout} onSubmit={create} onCancel={close} />
             </div>
           ) : (
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            // At most the row's width: a select is as wide as its longest
+            // option, and a long project's name took it past the panel.
+            <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
               <ChoiceSelect
                 labelledBy={ids.labelId}
                 value={task.project_id}
