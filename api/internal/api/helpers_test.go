@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -319,8 +320,28 @@ func (b *syncBuffer) String() string {
 func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 	buf := &syncBuffer{}
-	old := slog.Default()
+	keepLoggers(t)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(old) })
 	return buf
+}
+
+// keepLoggers puts back, when the test ends, slog's default logger and the
+// log package's output, flags and prefix as they are now. Putting back
+// slog's default alone is not enough: slog.SetDefault, given a logger with
+// a handler of its own, also sends the log package's output to that
+// handler, and setting the original default back does not undo it, since
+// that default writes through the log package. Every later log line in the
+// test binary, slog's included, would then go to this test's handler,
+// where nobody reads it, and a later test's failure would lose its log:
+// TestTwentyConcurrentRefreshesMakeOneCall (internal/auth) once failed
+// under load with no line saying why.
+func keepLoggers(t testing.TB) {
+	t.Helper()
+	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+		log.SetPrefix(prefix)
+	})
 }

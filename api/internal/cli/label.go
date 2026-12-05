@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eswan18/gray/api/internal/cli/client"
+	"github.com/eswan18/gray/api/internal/cli/dates"
 	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/internal/cli/termtext"
 	"github.com/eswan18/gray/api/wire"
@@ -27,6 +28,26 @@ import (
 
 // labelFieldNames are a label's fields, against label's arguments.
 var labelFieldNames = render.FieldNames{{Field: "name", Shown: "NAME"}}
+
+// msgLabelLikeADate refuses a new label name shaped like a date shortcut's
+// body (dates.IsShortcutBody), in the server's words
+// (rules.DateShortcutNameMessage, TestLabelNameRuleIsTheServers): in typed
+// task entry, +3d is a date, so no label may be named 3d.
+const msgLabelLikeADate = "a label cannot be named like a date shortcut, such as 3d or 2w " +
+	"(digits and then d, w, m or y)"
+
+// newLabelName is newName for a label, which also refuses, before any
+// request, a name shaped like a date shortcut's body, as the server would.
+func newLabelName(words []string) (string, error) {
+	name, err := newName("label", words)
+	if err != nil {
+		return "", err
+	}
+	if dates.IsShortcutBody(name) {
+		return "", &UsageError{Msg: msgLabelLikeADate}
+	}
+	return name, nil
+}
 
 func newLabelCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
@@ -160,7 +181,9 @@ func newLabelAddCmd(a *app) *cobra.Command {
 		Short: "Add a label to a project",
 		Long: `Add a label to a project: --project's, or your personal project's. Its name
 is the words given, joined by single spaces; runs of spaces in it are made
-one. A project's labels have different names, of at most 100 characters.`,
+one. A project's labels have different names, of at most 100 characters.
+A name cannot look like a date shortcut, digits and then d, w, m or y, such
+as 3d or 2w, since +3d is a date.`,
 		Example: "  gray label add errand\n  gray label add urgent --project Work",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -178,7 +201,7 @@ one. A project's labels have different names, of at most 100 characters.`,
 // given by full id), then one POST, never sent twice.
 func (a *app) labelAdd(cmd *cobra.Command, words []string, project string) error {
 	ctx := cmd.Context()
-	name, err := newName("label", words)
+	name, err := newLabelName(words)
 	if err != nil {
 		return err
 	}
@@ -263,7 +286,8 @@ func newLabelRenameCmd(a *app) *cobra.Command {
 		Short: "Rename a label",
 		Long: `Rename a label, named by its name, in any case, or its full id: looked for in
 --project's labels, or in every project's. The new name is the words after
-it, joined by single spaces.`,
+it, joined by single spaces, and cannot look like a date shortcut, digits
+and then d, w, m or y, such as 3d or 2w.`,
 		Example: "  gray label rename errand chores\n  gray label rename errand chores --project Work",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) < 2 {
@@ -281,7 +305,7 @@ it, joined by single spaces.`,
 // full id.
 func (a *app) labelRename(cmd *cobra.Command, label string, words []string, project string) error {
 	ctx := cmd.Context()
-	name, err := newName("label", words)
+	name, err := newLabelName(words)
 	if err != nil {
 		return err
 	}

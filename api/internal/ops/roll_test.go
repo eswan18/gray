@@ -254,3 +254,53 @@ func TestRollIsCapped(t *testing.T) {
 	assert.Equal(t, 1000, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'ended' AND due_date = $1::date - 100`, today.String()))
 	assert.Equal(t, 0, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'live' AND due_date <> $1::date`, today.String()))
 }
+
+// The cap holds partway through a page too. Above, every page the roll
+// reads is all movable or all not, so the cap is only ever met at a page's
+// end. Here 50 tasks whose stored rule cannot be read, which the roll reads
+// and skips, are due most recently, so they come first: the first page
+// moves 150, and the second must stop at the 50th move of its 55, not the
+// 51st.
+func TestRollIsCappedPartwayThroughAPage(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ops.UnlimitedRollTime(e.ops)
+	project := e.personal(e.a)
+	today := e.today(e.a)
+	_, err := e.tdb.Owner.Exec(e.ctx, `
+		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by, due_date, rrule, repeat_mode)
+		SELECT $1, 'unreadable', 'bump_next', $2, $3::date - 5, 'FREQ=DAILY;COUNT=3', 'schedule'
+		FROM generate_series(1, 50)`, project, e.a, today.String())
+	require.NoError(t, err)
+	_, err = e.tdb.Owner.Exec(e.ctx, `
+		INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by, due_date, rrule, repeat_mode)
+		SELECT $1, 'live', 'bump_next', $2, $3::date - 10, 'FREQ=DAILY', 'schedule'
+		FROM generate_series(1, 205)`, project, e.a, today.String())
+	require.NoError(t, err)
+
+	for _, want := range []int{200, 5, 0} {
+		n, err := e.ops.RollOverdue(e.ctx, e.a)
+		require.NoError(t, err)
+		assert.Equal(t, want, n)
+	}
+	assert.Equal(t, 205, e.ownerCount(`SELECT count(*) FROM gray.task_events`))
+	assert.Equal(t, 50, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'unreadable' AND due_date = $1::date - 5`, today.String()))
+	assert.Equal(t, 0, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'live' AND due_date <> $1::date`, today.String()))
+}
+
+// UNTIL is inclusive (design 8.1), so a rule whose UNTIL is today still
+// has today as an occurrence, and an overdue task on it rolls there. The
+// roll's choice of candidates, which leaves out a rule that has ended,
+// must agree with the search on that last day.
+func TestRollToAnUntilOfToday(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	due := addDays(t, today, -3)
+	task := e.seedBumpNext(e.a, "ends today", due, "FREQ=DAILY;UNTIL="+until(today))
+	n, err := e.ops.RollOverdue(e.ctx, e.a)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, today.String(), e.dueDate(task.ID))
+	assert.Equal(t, []event{{"skipped", due.String(), e.a}}, e.events(task.ID))
+}

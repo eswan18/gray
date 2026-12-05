@@ -189,6 +189,71 @@ func TestCompleteFromCompletionTwiceInADay(t *testing.T) {
 	assert.Equal(t, []event{{"completed", tomorrow.String(), e.a}}, e.events(early.ID))
 }
 
+// The refusal above holds only while the task's last completion stands as
+// it left it (design 8.2: "the task's last completion, with no edit
+// since"). A from_completion task edited after today's completion, or whose
+// latest event is a skip rather than a completion, is completed again,
+// though the completion leaves its due date where it is, and the completion
+// is logged.
+func TestCompleteFromCompletionAgainAfterAnEditOrASkip(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	tomorrow := addDays(t, today, 1)
+	rule, mode := "FREQ=DAILY", "from_completion"
+
+	// Completed, then edited: the edit is a change since the completion.
+	edited := e.mustCreate(e.a, wire.TaskCreate{Title: "edited", DueDate: &today, RRule: &rule, RepeatMode: &mode})
+	got, err := e.complete(e.a, edited.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	_, err = e.ops.UpdateTask(e.ctx, e.a, edited.ShortID, wire.TaskPatch{Title: wire.Some("renamed")})
+	require.NoError(t, err)
+	got, err = e.complete(e.a, edited.ShortID, nil)
+	require.NoError(t, err, "the task was edited since its completion, so this completion counts")
+	assert.Equal(t, tomorrow, *got.DueDate)
+	assert.Equal(t, []event{{"completed", today.String(), e.a}, {"completed", tomorrow.String(), e.a}}, e.events(edited.ID))
+	// With no edit since that completion, the next one is refused again.
+	_, err = e.complete(e.a, edited.ShortID, nil)
+	requireRefused(t, err, changed)
+	assert.Len(t, e.events(edited.ID), 2)
+
+	// Skipped, then completed: the latest event is a skip, not a completion.
+	skipped := e.mustCreate(e.a, wire.TaskCreate{Title: "skipped", DueDate: &today, RRule: &rule, RepeatMode: &mode})
+	got, err = e.skip(e.a, skipped.ShortID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *got.DueDate)
+	got, err = e.complete(e.a, skipped.ShortID, nil)
+	require.NoError(t, err, "the latest event is a skip, so this completion counts")
+	assert.Equal(t, tomorrow, *got.DueDate)
+	assert.Equal(t, []event{{"skipped", today.String(), e.a}, {"completed", tomorrow.String(), e.a}}, e.events(skipped.ID))
+}
+
+// A stored rule the rules package cannot read, as one written by other
+// means could be, is the caller's to change: complete and skip refuse it
+// with a VALIDATION_ERROR on rrule, never a server error, and change
+// nothing.
+func TestActionsRefuseAnUnreadableStoredRule(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	task := e.mustCreate(e.a, wire.TaskCreate{Title: "daily", DueDate: &today, RRule: strp("FREQ=DAILY"), OverdueMode: strp("stay")})
+	// COUNT is a part the server refuses and the database does not.
+	_, err := e.tdb.Owner.Exec(e.ctx, `UPDATE gray.tasks SET rrule = 'FREQ=DAILY;COUNT=3' WHERE id = $1`, task.ID)
+	require.NoError(t, err)
+	before := e.get(e.a, task.ShortID)
+
+	const unusable = "this task's repeat rule cannot be used; change it first"
+	_, err = e.complete(e.a, task.ShortID, nil)
+	requireField(t, err, "rrule", unusable)
+	_, err = e.complete(e.a, task.ShortID, &today)
+	requireField(t, err, "rrule", unusable)
+	_, err = e.skip(e.a, task.ShortID, nil)
+	requireField(t, err, "rrule", unusable)
+	assert.Empty(t, e.events(task.ID))
+	assert.Equal(t, before, e.get(e.a, task.ShortID))
+}
+
 // A rule with no occurrence after the one completed ends the task: it is
 // completed, its due date stays, and it can be neither completed nor
 // skipped again.
@@ -767,6 +832,65 @@ func TestSetTaskLabelsCap(t *testing.T) {
 	_, err = e.ops.SetTaskLabels(e.ctx, e.b, task.ShortID, ids)
 	requireField(t, err, "label_ids")
 	assert.Equal(t, ops.MaxLabelsPerTask, e.liveLinks(task.ID))
+}
+
+// A retired label link is history: its deleted_at records when the label
+// came off the task, and no later write moves it. Each operation that
+// retires links, setting a task's labels, deleting a label and moving a
+// task, retires only the live ones, leaving every earlier link of the same
+// label as it was.
+func TestRetiredLabelLinksKeepTheirDeletedAt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	project, other := e.newProject(e.a, "p"), e.newProject(e.a, "q")
+	one, two := e.label(e.a, project, "one"), e.label(e.a, project, "two")
+	task := e.mustCreate(e.a, wire.TaskCreate{Title: "t", ProjectID: &project, LabelIDs: []uuid.UUID{one.ID}})
+	// links is the task's links to label, oldest first: each one's
+	// deleted_at as text, "" while it is live.
+	links := func(label uuid.UUID) []string {
+		t.Helper()
+		rows, err := e.tdb.Owner.Query(e.ctx, `SELECT coalesce(deleted_at::text, '') FROM gray.task_labels
+			WHERE task_id = $1 AND label_id = $2 ORDER BY created_at, id`, task.ID, label)
+		require.NoError(t, err)
+		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return out
+	}
+	set := func(ids ...uuid.UUID) {
+		t.Helper()
+		_, err := e.ops.SetTaskLabels(e.ctx, e.a, task.ShortID, ids)
+		require.NoError(t, err)
+	}
+
+	// Taken off: one's first link is retired.
+	set()
+	first := links(one.ID)
+	require.Len(t, first, 1)
+	require.NotEmpty(t, first[0])
+
+	// Setting the labels retires the links to labels not listed: one's
+	// retired link is not one of them.
+	set(two.ID)
+	assert.Equal(t, first, links(one.ID), "setting the labels moved a retired link's deleted_at")
+
+	// Put back on, then deleted: deleting the label retires its live link,
+	// not the one retired before.
+	set(one.ID, two.ID)
+	require.Len(t, links(one.ID), 2)
+	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, one.ID))
+	afterDelete := links(one.ID)
+	require.Len(t, afterDelete, 2)
+	assert.Equal(t, first[0], afterDelete[0], "deleting the label moved a retired link's deleted_at")
+	assert.NotEmpty(t, afterDelete[1], "deleting the label left its link live")
+
+	// Moved: two's live link is retired; one's links, both retired, stay as
+	// they were.
+	moved, err := e.ops.MoveTask(e.ctx, e.a, task.ShortID, wire.MoveRequest{ProjectID: other})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"two"}, moved.RemovedLabels)
+	assert.Equal(t, afterDelete, links(one.ID), "moving the task moved a retired link's deleted_at")
+	assert.Len(t, links(two.ID), 1)
+	assert.NotEmpty(t, links(two.ID)[0])
 }
 
 // A label deleted while it is being put on a task is either deleted first,

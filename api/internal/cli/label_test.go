@@ -11,6 +11,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/internal/golden"
+	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -107,6 +108,29 @@ func TestLabel(t *testing.T) {
 			calls:  []string{listProjects, inboxLabels}, code: ExitFailure,
 			stderr: "the label may or may not have been added.\nRequest id: fake-2\nCheck with: gray label list\n"},
 		{name: "add, empty", args: []string{"label", "add", ""}, code: ExitUsage, stderr: "the label's name is empty"},
+		// A name shaped like a date shortcut's body is refused before any
+		// request, in the server's words; one that is not, sent.
+		{name: "add, a date shortcut", args: []string{"label", "add", "3d"}, code: ExitUsage,
+			stderr: "error: " + msgLabelLikeADate + "\n"},
+		{name: "add, a date shortcut in capitals", args: []string{"label", "add", "10W", "--project", "work"}, code: ExitUsage,
+			stderr: msgLabelLikeADate},
+		{name: "add, a date shortcut with spaces around", args: []string{"label", "add", " 2y "}, code: ExitUsage,
+			stderr: msgLabelLikeADate},
+		{name: "add, a date shortcut of many digits", args: []string{"label", "add", "12345m"}, code: ExitUsage,
+			stderr: msgLabelLikeADate},
+		{name: "add, a plus and a shortcut", args: []string{"label", "add", "+3d"},
+			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Inbox.ID), fakeapi.OK(label("+3d", fakeapi.Inbox))),
+				labelsReply(fakeapi.Inbox, label("+3d", fakeapi.Inbox))),
+			calls: []string{listProjects, inboxLabels, labelsCall(fakeapi.Inbox)}, bodies: map[string]string{inboxLabels: `{"name":"+3d"}`}},
+		{name: "add, digits and a word", args: []string{"label", "add", "3", "days"},
+			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Inbox.ID), fakeapi.OK(label("3 days", fakeapi.Inbox))),
+				labelsReply(fakeapi.Inbox, label("3 days", fakeapi.Inbox))),
+			calls: []string{listProjects, inboxLabels, labelsCall(fakeapi.Inbox)}, bodies: map[string]string{inboxLabels: `{"name":"3 days"}`}},
+		{name: "add, the server refuses a date shortcut", args: []string{"label", "add", "3", "d"},
+			before: all(projects, writeTo(http.MethodPost, labelsPath(fakeapi.Inbox.ID),
+				invalid("Invalid request", map[string][]string{"name": {msgLabelLikeADate}}))),
+			calls: []string{listProjects, inboxLabels}, code: ExitFailure,
+			stderr: "error: Invalid request\n  NAME: " + msgLabelLikeADate + "\n"},
 		{name: "add, no name", args: []string{"label", "add"}, code: ExitUsage},
 
 		{name: "rename", args: []string{"label", "rename", "errand", "chores"},
@@ -181,6 +205,17 @@ func TestLabel(t *testing.T) {
 		{name: "rm, gone meanwhile", args: []string{"label", "rm", "--yes", "errand"},
 			before: all(everyLabel, writeTo(http.MethodDelete, errandPath, notFound)), calls: append(searched, "DELETE "+errandPath),
 			code: ExitFailure, stderr: "error: the label \"errand\" in project \"Inbox\" was not found: it was deleted meanwhile (see gray label list)\n"},
+		{name: "rename, to a date shortcut", args: []string{"label", "rename", "errand", "1m"}, code: ExitUsage,
+			stderr: "error: " + msgLabelLikeADate + "\n"},
+		{name: "rename, to a date shortcut in capitals", args: []string{"label", "rename", "errand", "2Y", "-P", "work"},
+			code: ExitUsage, stderr: msgLabelLikeADate},
+		// A label already so named, as one made before the rule, is still
+		// found by its name, and may be renamed away from it.
+		{name: "rename, from a date shortcut", args: []string{"label", "rename", "3d", "three", "days"},
+			before: all(projects, labelsReply(fakeapi.Inbox, label("3d", fakeapi.Inbox)), labelsReply(fakeapi.Work, urgentWork),
+				writeTo(http.MethodPatch, labelPath(label("3d", fakeapi.Inbox).ID), fakeapi.OK(label("three days", fakeapi.Inbox)))),
+			calls:  append(searched, "PATCH "+labelPath(label("3d", fakeapi.Inbox).ID)),
+			bodies: map[string]string{"PATCH " + labelPath(label("3d", fakeapi.Inbox).ID): `{"name":"three days"}`}},
 		{name: "rename, gone meanwhile", args: []string{"label", "rename", "errand", "x"},
 			before: all(everyLabel, writeTo(http.MethodPatch, errandPath, notFound)), calls: append(searched, "PATCH "+errandPath),
 			code: ExitFailure, stderr: "was not found: it was deleted meanwhile"},
@@ -282,4 +317,11 @@ func TestLabelListGolden(t *testing.T) {
 			golden.Check(t, goldenName("TestLabelListGolden", tt.name, "stdout"), []byte(r.stdout))
 		})
 	}
+}
+
+// gray refuses a label name shaped like a date shortcut's body in the
+// server's own words, so that the refusal reads the same whichever of the
+// two makes it.
+func TestLabelNameRuleIsTheServers(t *testing.T) {
+	assert.Equal(t, rules.DateShortcutNameMessage, msgLabelLikeADate)
 }

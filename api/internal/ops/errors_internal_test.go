@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
@@ -60,6 +61,8 @@ func TestErrorTranslation(t *testing.T) {
 			map[string][]string{"label_ids": {"a label must belong to the task's project"}}, false},
 		{"priority check", pgErr("23514", "tasks_priority_check"), false, CodeValidation,
 			map[string][]string{"priority": {"priority must be 1, 2, 3 or 4"}}, false},
+		{"label named like a date", pgErr("23514", "labels_name_not_a_date_shortcut"), false, CodeValidation,
+			map[string][]string{"name": {rules.DateShortcutNameMessage}}, false},
 		{"unknown check", pgErr("23514", "project_members_role_check"), false, CodeDatabase, nil, true},
 		{"a unique name under check", pgErr("23514", "labels_project_id_name_live_key"), false, CodeDatabase, nil, true},
 		{"rls refusal", &pgconn.PgError{Code: "42501", Routine: "ExecWithCheckOptions",
@@ -192,4 +195,85 @@ func TestMappedConstraintsExist(t *testing.T) {
 	normalizeText(errs, "name", strings.Repeat("x", maxName+1), maxName)
 	assert.Equal(t, errs["name"], []string{checkFields["projects_name_length"].message})
 	assert.Equal(t, errs["name"], []string{checkFields["labels_name_length"].message})
+	errs = fieldErrors{}
+	labelName(errs, " 3d ")
+	assert.Equal(t, errs["name"], []string{checkFields["labels_name_not_a_date_shortcut"].message})
+}
+
+// Each constraint a refusal can name is mapped to a field about that
+// constraint: one of the columns it constrains, by its name on the wire,
+// so that a broken limit on the title is never reported on the
+// description. A constraint on several columns, such as "a repeating task
+// needs a due date" on rrule and due_date, is mapped to the column the
+// caller must change, as subjectOf says; a new one must be added there.
+// The label trigger's names are about task_labels.label_id, label_ids on
+// the wire.
+func TestEachMappedConstraintNamesItsOwnField(t *testing.T) {
+	tdb := testdb.Fresh(t)
+	ctx := context.Background()
+	wireName := func(column string) string {
+		if column == "label_id" {
+			return "label_ids"
+		}
+		return column
+	}
+	subjectOf := map[string]string{
+		"tasks_repeating_needs_due_date":       "due_date",
+		"tasks_repeating_needs_repeat_mode":    "repeat_mode",
+		"tasks_repeat_mode_repeating_only":     "repeat_mode",
+		"tasks_bump_next_repeating_only":       "overdue_mode",
+		"tasks_ready_date_one_off_only":        "ready_date",
+		"tasks_ready_lead_days_repeating_only": "ready_lead_days",
+		"tasks_due_time_needs_due_date":        "due_time",
+		// On live labels only, so it names deleted_at too; the name is what
+		// the caller must change.
+		"labels_name_not_a_date_shortcut": "name",
+	}
+	triggerFields := map[string]string{
+		"task_labels_label_in_project": "label_ids",
+		"task_labels_max_per_task":     "label_ids",
+	}
+	columnsOf := func(sql, name string) []string {
+		t.Helper()
+		var cols []string
+		require.NoError(t, tdb.Owner.QueryRow(ctx, sql, name).Scan(&cols))
+		return cols
+	}
+	for name, f := range checkFields {
+		if want, ok := triggerFields[name]; ok {
+			assert.Equal(t, want, f.field, name)
+			continue
+		}
+		cols := columnsOf(`
+			SELECT coalesce(array_agg(a.attname::text ORDER BY a.attnum), '{}')
+			FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+			JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+			WHERE n.nspname = 'gray' AND c.contype = 'c' AND c.conname = $1`, name)
+		require.NotEmpty(t, cols, "%s is neither a CHECK on gray's tables nor the label trigger's", name)
+		if len(cols) > 1 {
+			want, ok := subjectOf[name]
+			if assert.True(t, ok, "%s constrains %v: say in subjectOf which one the caller must change", name, cols) {
+				assert.Contains(t, cols, want, name)
+				assert.Equal(t, want, f.field, "%s constrains %v", name, cols)
+			}
+			continue
+		}
+		assert.Equal(t, wireName(cols[0]), f.field, "%s constrains %s", name, cols[0])
+	}
+	for name := range subjectOf {
+		assert.Contains(t, checkFields, name, "subjectOf names %s, which checkFields does not map", name)
+	}
+	for name, f := range uniqueFields {
+		cols := columnsOf(`
+			SELECT coalesce(array_agg(a.attname::text ORDER BY a.attnum), '{}')
+			FROM pg_class i JOIN pg_namespace n ON n.oid = i.relnamespace JOIN pg_index x ON x.indexrelid = i.oid
+			JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = ANY (x.indkey)
+			WHERE n.nspname = 'gray' AND i.relname = $1`, name)
+		require.NotEmpty(t, cols, name)
+		var onWire []string
+		for _, c := range cols {
+			onWire = append(onWire, wireName(c))
+		}
+		assert.Contains(t, onWire, f.field, "%s is on %v", name, cols)
+	}
 }

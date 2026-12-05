@@ -120,6 +120,7 @@ go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./...
 go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
+go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
 ```
 
 Each test binary starts one `postgres:18-alpine` container through
@@ -148,9 +149,10 @@ does.
   superuser only to create the owner role and the test databases. Migrations
   and seeding run as the owner, which cannot create a foreign data wrapper,
   and the behaviour under test runs as `gray_app`, the role the server uses.
-- The fuzzer writes any input that fails to
-  `api/internal/filter/testdata/fuzz/FuzzParse/`; commit it, once fixed, as a
-  seed.
+- A fuzzer writes any input that fails to its package's `testdata/fuzz/`
+  (`api/internal/filter/testdata/fuzz/FuzzParse/`,
+  `api/internal/rules/testdata/fuzz/FuzzRepeatRule/`); commit it, once
+  fixed, as a seed.
 - The command-line client's own tests need neither Docker nor a C compiler:
   from the repository root, `make cli-test` runs them with cgo off, and
   `make cli-check` vets the client for every platform. Its end-to-end tests,
@@ -504,7 +506,7 @@ Every command has `--help`, with examples. The commands:
 | Command | What it does |
 |---|---|
 | `gray add TITLE...` | Adds a task; prints its short id and how to undo it |
-| `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date; `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
+| `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date and time (a day's untimed tasks after its timed ones); `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
 | `gray show [REF]` | Shows one task in full |
 | `gray edit [REF]` | Changes a task: `-t`/`--title`, the dates, the repeat, `-p`, `-n`, `-P` (moves it), `--label`, `--add-label`, `--rm-label` |
 | `gray done [REF...]` | Completes tasks; a repeating one moves to its next date |
@@ -529,7 +531,10 @@ differ only in case are two of that name: a command that changes anything
 then asks for the id; one that only reads takes the one spelled exactly as
 you typed it and says so. A label must already exist in the task's project:
 gray never creates one for you, and says how. New names may not hold
-invisible or control characters.
+invisible or control characters, and a label's may not look like a date
+shortcut: digits and then `d`, `w`, `m` or `y`, in either case, such as
+`3d` or `10W`, since `+3d` is a date. The server refuses such a label
+name too.
 
 ### References and short ids
 
@@ -775,14 +780,14 @@ refuses as null to `wire.NonNullable()`; tests fail until it is.
 to `main`, as six jobs:
 
 - **`Go`:** `go mod download`, `gofmt`, `go vet`, `make types-check`, the
-  tests, the tests again under the race detector, and 30 seconds of fuzzing
-  the filter parser, all with cgo and Docker. It installs a pinned
-  `kustomize`, checked against its SHA-256, so the manifest tests run here
-  too and cannot skip, and pulls the tests' `postgres:18-alpine` once
-  before them. The command-line client's tests and its guards (no
-  cgo, no server package in the binary, code that differs by operating
-  system kept in its named files) run here, and so are required from the
-  start.
+  tests, the tests again under the race detector, and 30 seconds each of
+  fuzzing the filter parser and the repeat rules, all with cgo and Docker.
+  It installs a pinned `kustomize`, checked against its SHA-256, so the
+  manifest tests run here too and cannot skip, and pulls the tests'
+  `postgres:18-alpine` once before them. The command-line client's tests
+  and its guards (no cgo, no server package in the binary, code that
+  differs by operating system kept in its named files) run here, and so are
+  required from the start.
 - **`CLI`:** the command-line client with cgo off, through the `Makefile`:
   `make cli-all` builds it for the four platforms, `make cli-check` vets it
   for each and for Windows and compiles it for Windows, and `make cli-test`
@@ -976,10 +981,14 @@ migration's file name, so `0004_access_hardening.up.sql` is version 4.
 
 So when a migration fails, the database is left recorded at the failing
 version and marked dirty. `gray-server migrate` exits 1 and logs Postgres's
-error together with the text of the failing migration. Every later run
-refuses to go on: it exits 1 and logs, for version 4,
-`Dirty database version 4. Fix and force version.` The schema safety check
-reports the same state as a `migration:` problem.
+error by its SQLSTATE, constraint, table, schema, column and routine, with
+the `line` of the migration that the error's position falls on (1 when
+Postgres gives no position), never by Postgres's message or detail or the
+migration's text, since a message can quote stored values. To read the
+message, run the file by hand in `psql`, as the owner, between `BEGIN;`
+and `ROLLBACK;`. Every later run refuses to go on: it exits 1 and logs,
+for version 4, `Dirty database version 4. Fix and force version.` The
+schema safety check reports the same state as a `migration:` problem.
 
 One failure the command undoes itself: a migration that fails only because
 a request held a table it needed, on a lock timeout, a lock it would not
@@ -993,10 +1002,13 @@ Postgres runs outside a transaction block, so that part of it may have
 committed, or when the file ends its transaction itself, and says that too
 ("stays recorded as dirty, for a person to repair"). No migration after 11
 may be either (`TestMigrationsAreOneTransaction`).
-Migration 11 is the one that can fail so: it tries for 30 seconds to lock
-its tables at a moment no request holds them, and then gives up; and the
-two views it replaces, which it cannot lock first, can deadlock it with a
-request reading one, until Postgres ends one of the two after a second.
+Migrations 11 and 12 are the ones that can fail so: each tries for 30
+seconds to lock its tables at a moment no request holds them, and then
+gives up; and the two views 11 replaces, which it cannot lock first, can
+deadlock it with a request reading one, until Postgres ends one of the two
+after a second. Migration 12 also fails, recorded as dirty, while any
+live label is named like a date shortcut; run its pre-flight query first
+(`docs/deploy-runbook.md`, "Migration 12: label names").
 
 There are no down migrations, so recovery is by hand:
 
