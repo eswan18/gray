@@ -6,6 +6,7 @@ import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Label, Project } from "@/api/types.gen";
 import { messageOf } from "@/lib/report";
+import { nameKey } from "@/lib/typed/typed";
 
 /**
  * Making a project or a label from a picker (web design 6, "A new project or label"): one create,
@@ -19,12 +20,16 @@ import { messageOf } from "@/lib/report";
  * shortcut, such as 3d (all checked here first, names.ts; whatever the
  * server refuses in the name anyway is shown in its words, nameMessage);
  * projects may share a name; a label's must not be another live label's
- * of its project, as the database compares names (exactly: the builtin
- * C.UTF-8 collation is deterministic), and one that is answers 400
- * VALIDATION_ERROR naming the field name, "already in use" (ops'
- * uniqueFields, labels_project_id_name_live_key). Any member of a project
- * may make its labels (the labels_insert policy); a project the caller is
- * not in, or one deleted, answers 404.
+ * of its project ignoring case, as typed entry compares names (nameKey:
+ * NFC, each run of white space one space and none around it, then Unicode's
+ * simple case folding), so that urgent, Urgent and URGENT are one name and
+ * Straße and STRASSE two. One that is answers 400 VALIDATION_ERROR naming
+ * the field name, with the label it clashes with as it is spelled, as in
+ * a label named "urgent" already exists in this project (ops'
+ * labelNameTaken; the index labels_project_id_folded_name_live_key is the
+ * guarantee). Any member of a project may make its labels (the
+ * labels_insert policy); a project the caller is not in, or one deleted,
+ * answers 404.
  */
 
 export const LABEL_UNKNOWN =
@@ -35,9 +40,13 @@ export const LABEL_OFFLINE = "You're offline, so the label wasn't created.";
 export const PROJECT_OFFLINE = "You're offline, so the project wasn't created.";
 export const LABEL_PROJECT_GONE = "This project was deleted, or you're no longer in it.";
 
-/** A label of that name the project has already: the one to offer instead. */
-export function labelExists(name: string): string {
-  return `There's already a label “${name}” in this project.`;
+/**
+ * A label of that name the project has already, ignoring case: the one to
+ * offer instead, named as it is spelled (existing), which may differ from
+ * what was typed (Urgent typed, urgent the project's).
+ */
+export function labelExists(existing: string): string {
+  return `There's already a label “${existing}” in this project.`;
 }
 
 export type LabelMade =
@@ -61,8 +70,15 @@ async function labelsOf(qc: QueryClient, projectId: string, fresh: boolean) {
   }
 }
 
-const named = (labels: readonly Label[] | undefined, name: string) =>
-  labels?.find((l) => l.name === name);
+/**
+ * The label of labels whose name is name's ignoring case, as the server
+ * compares them (nameKey); a project's live labels hold at most one.
+ */
+function named(labels: readonly Label[] | undefined, name: string): Label | undefined {
+  if (labels === undefined) return undefined;
+  const key = nameKey(name);
+  return labels.find((l) => nameKey(l.name) === key);
+}
 
 /** The server's words for the name, from a refusal; null when it names some other field or none. */
 function nameMessage(err: unknown): string | null {
@@ -73,11 +89,14 @@ function nameMessage(err: unknown): string | null {
 
 /**
  * Makes a label named name (normalized and checked: names.ts) in
- * projectId. A name one of the project's labels already has, as the cache
- * holds them, sends nothing and offers that label. When the server refuses
- * the name, or does not say whether it made the label, the labels are read
- * again, and a live label of the name is offered; a label whose making is
- * unknown is never treated as made.
+ * projectId. A name one of the project's labels already has, ignoring case
+ * (named), as the cache holds them, sends nothing and offers that label,
+ * by its own name. When the server refuses the name, or does not say
+ * whether it made the label, the labels are read again, and a live label
+ * of the name, ignoring case, is offered; a label whose making is unknown
+ * is never treated as made. A refusal of the name with no such label in
+ * the list read again (one deleted meanwhile, the labels unreadable, or a
+ * refusal for another reason) is said in the server's words.
  */
 export async function makeLabel(
   qc: QueryClient,
@@ -85,7 +104,7 @@ export async function makeLabel(
   name: string,
 ): Promise<LabelMade> {
   const known = named(await labelsOf(qc, projectId, false), name);
-  if (known) return { ok: false, message: labelExists(name), existing: known };
+  if (known) return { ok: false, message: labelExists(known.name), existing: known };
   if (navigator.onLine === false) return { ok: false, message: LABEL_OFFLINE };
   let label: Label;
   try {
@@ -93,10 +112,11 @@ export async function makeLabel(
   } catch (err) {
     const refused = nameMessage(err);
     if (refused !== null) {
-      // Most likely a label of that name made elsewhere since the list was read.
+      // Most likely a label of that name, in some case, made elsewhere
+      // since the list was read.
       const now = named(await labelsOf(qc, projectId, true), name);
       return now
-        ? { ok: false, message: labelExists(name), existing: now }
+        ? { ok: false, message: labelExists(now.name), existing: now }
         : { ok: false, message: refused };
     }
     if (isApiError(err) && err.kind === "outcome-unknown") {

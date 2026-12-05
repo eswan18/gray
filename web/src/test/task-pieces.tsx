@@ -21,6 +21,7 @@ import { taskPieces } from "@/features/task/task-pieces";
 import { TaskPanelHostProvider, type TaskPanelHost } from "@/features/task/task-host";
 import { TaskRoute } from "@/features/task/task-route";
 import { applyPatch } from "@/features/task/use-task-edit";
+import { nameKey } from "@/lib/typed/typed";
 import { answers, deferred, gray, ok, type Deferred, type Reply, type Seen } from "@/test/http";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
@@ -114,7 +115,11 @@ export const SERVER = {
   editedAfter: "This task was edited after it was completed; reopen is no longer possible",
   labelNotInProject: "a label must belong to the task's project",
   tooManyLabels: "a task may have at most 50 labels",
-  nameInUse: "already in use",
+  // ops' labelNameTaken: the label the name clashes with, ignoring case, as
+  // it is spelled, quoted as Go's %q quotes it (JSON.stringify quotes the
+  // tests' plain names alike).
+  labelNameTaken: (existing: string) =>
+    `a label named ${JSON.stringify(existing)} already exists in this project`,
   // api/internal/rules, DateShortcutNameMessage.
   dateShortcutName:
     "a label cannot be named like a date shortcut, such as 3d or 2w (digits and then d, w, m or y)",
@@ -212,7 +217,9 @@ export function fakePanelServer(initial: Task, me: User, options: PanelServerOpt
       return HttpResponse.json(p);
     }),
     // ops.CreateLabel: in a project of the caller's, its name free among
-    // the project's live labels (labels_project_id_name_live_key).
+    // the project's live labels ignoring case, as typed entry compares
+    // names (nameKey; labels_project_id_folded_name_live_key), and a
+    // refusal names the label that has it.
     http.post("/api/v1/projects/:id/labels", async ({ request, params }) => {
       const seen = await record(request);
       const refusal = await turn("POST project labels");
@@ -220,9 +227,12 @@ export function fakePanelServer(initial: Task, me: User, options: PanelServerOpt
       const project = projects.find((p) => p.id === params.id);
       if (project === undefined) return notFound();
       const name = (JSON.parse(seen.body) as { name: string }).name.trim();
-      if (labels.some((l) => l.project_id === project.id && l.name === name)) {
+      const taken = labels.find(
+        (l) => l.project_id === project.id && nameKey(l.name) === nameKey(name),
+      );
+      if (taken !== undefined) {
         return gray(400, "VALIDATION_ERROR", "Invalid request", {
-          fields: { name: [SERVER.nameInUse] },
+          fields: { name: [SERVER.labelNameTaken(taken.name)] },
         })();
       }
       const made = label(name, project);
