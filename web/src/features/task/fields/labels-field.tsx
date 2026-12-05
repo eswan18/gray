@@ -20,7 +20,7 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { LabelChip } from "@/ui/label-chip";
 
-/** The most labels a task may have: ops.MaxLabelsPerTask (CLAUDE.md, "Field limits"). */
+/** The most labels a task may have: ops.MaxLabelsPerTask (api/CLAUDE.md, "Field limits"). */
 export const MAX_LABELS = 50;
 export const AT_MOST = "A task has at most 50 labels.";
 export const NO_LABELS = "This project has no labels yet.";

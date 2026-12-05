@@ -155,7 +155,7 @@ Three more facts frame the rest:
   they hold now.
 - A change to `api.tasks`' columns, their names, types or order.
 - Anything scheduled or idle that touches the database, such as a periodic
-  `ANALYZE` (CLAUDE.md, Deployment).
+  `ANALYZE` (k8s/CLAUDE.md).
 - Any setting that outlives its transaction.
 
 ## 3. Decisions
@@ -442,7 +442,7 @@ does. Its steps, in order:
    index too. The tables are small in every database this runs on, so the
    index is built without `CONCURRENTLY`, which a transaction does not
    allow anyway, as 0009 did.
-6. **Fence `api.tasks`** (D5), by CLAUDE.md's procedure for replacing a view
+6. **Fence `api.tasks`** (D5), by api/CLAUDE.md's procedure for replacing a view
    owned by `gray_views`: `GRANT CREATE ON SCHEMA api TO gray_views`; `SET
    ROLE gray_views`; `CREATE OR REPLACE VIEW api.tasks WITH
    (security_barrier = true) AS ...`; `RESET ROLE`; `REVOKE CREATE ON SCHEMA
@@ -554,9 +554,9 @@ SELECT set_config('app.current_user_id', $1, true), set_config('role', 'none', t
        set_config('jit', 'off', true), set_config('enable_seqscan', 'off', true)
 ```
 
-Both last for the transaction only, as CLAUDE.md requires of every setting,
+Both last for the transaction only, as api/CLAUDE.md requires of every setting,
 so they cannot reach the next user of a pooled connection. The filter keeps
-its own `SET LOCAL jit = off` first in its savepoint, because CLAUDE.md
+its own `SET LOCAL jit = off` first in its savepoint, because api/CLAUDE.md
 forbids removing it, and because a test may turn JIT back on inside a
 transaction (`TestFilterNeverCompilesWithJIT` does).
 
@@ -658,7 +658,7 @@ against the migrated schema.
 
 ### 5.7 The rules this keeps
 
-| Rule (CLAUDE.md) | How |
+| Rule (api/CLAUDE.md) | How |
 |---|---|
 | Never edit an applied migration | New 0011; 0003, 0005 and 0006 are untouched |
 | Replacing a view owned by `gray_views`; restate `security_barrier` | Step 6 follows the procedure; `TestViewOptions` is unchanged and passes (the check) |
@@ -977,7 +977,7 @@ Section 12's measurements are test files tagged `//go:build measure`
 `internal/store/measure_list_test.go`), which no other build compiles, so
 never CI's `go test`; each file's comment gives its command.
 
-The commands are CLAUDE.md's, with `GRAY_REQUIRE_DOCKER=1`. Also run `make
+The commands are the root CLAUDE.md's, with `GRAY_REQUIRE_DOCKER=1`. Also run `make
 smoke-image`: the server's start-up safety check changes with
 `allowedDefiners`, and the smoke test migrates a database with the image
 and starts it.

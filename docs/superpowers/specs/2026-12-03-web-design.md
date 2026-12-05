@@ -556,7 +556,7 @@ query is written against the schema as that leaves it.
   with its tag and resolving command in a comment; `npm ci` from the
   lockfile) that produces `web/dist`, copied to `/app/web`. The runtime
   image gains no Node. `.dockerignore` admits `web` without `node_modules`
-  or `dist`. CLAUDE.md's "the Dockerfile's two stages" becomes three.
+  or `dist`.
 - CI: a `Web` job (type-check, lint, unit tests, build, and the end-to-end
   suite), not a required check until the owner adds it; the image smoke test
   also fetches `/` and expects the app's HTML with its security headers.

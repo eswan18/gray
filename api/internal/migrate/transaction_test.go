@@ -236,7 +236,7 @@ func TestLockProblems(t *testing.T) {
 // Every migration from 0011 on that changes a policy, or locks two or more
 // existing tables of gray in a mode that conflicts with a request's, begins
 // with 0011's lock loop, which locks every one of those tables first, all
-// at once or none, and never queues (lockProblems; CLAUDE.md, "A migration
+// at once or none, and never queues (lockProblems; api/CLAUDE.md, "A migration
 // that changes policies ..."). 0011 is checked too, as the model.
 func TestMigrationsLockTheirTablesFirst(t *testing.T) {
 	files := migrationFiles(t)

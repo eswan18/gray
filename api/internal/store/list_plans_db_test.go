@@ -18,7 +18,7 @@ import (
 // Not under the race detector (the build line above): it checks the plans
 // Postgres chooses and the rows they read, not Go's concurrency, and under
 // -race it added minutes to CI's store package for nothing the detector
-// could find. The plain run holds it (CLAUDE.md, "Commands").
+// could find. The plain run holds it (api/CLAUDE.md, "Commands").
 
 // The list's plans: TestListMatchesTheOldList, in list_db_test.go, holds what
 // it answers, under the race detector too.

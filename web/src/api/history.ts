@@ -92,7 +92,7 @@ function instant(s: string): bigint | null {
  * Whether two RFC 3339 timestamps are the same instant, to the nanosecond,
  * whatever their offsets: false when either is not one. A task's
  * updated_at and its event's occurred_at are the same transaction's time
- * when nothing has changed the task since the event (CLAUDE.md, "Traps").
+ * when nothing has changed the task since the event (api/CLAUDE.md, "Traps").
  */
 export function sameInstant(a: string, b: string): boolean {
   const x = instant(a);

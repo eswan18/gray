@@ -15,8 +15,8 @@ import (
 )
 
 // Not under the race detector (the build line above): it checks the plans
-// Postgres chooses and the rows they read, not Go's concurrency (CLAUDE.md,
-// "Commands").
+// Postgres chooses and the rows they read, not Go's concurrency
+// (api/CLAUDE.md, "Commands").
 
 // The home screen reads gray.tasks only through the caller's projects, in
 // the shape that tempts the list's short-id window to scan the whole table

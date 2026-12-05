@@ -235,7 +235,7 @@ func TestTheBuildContextIsWhatTheImageReads(t *testing.T) {
 		"web/public/theme.js", "web/public/manifest.webmanifest", "web/public/icons/icon-192.png",
 		// What Tailwind reads beside the app's own source.
 		"web/src/lib/repeat.test.ts", "web/src/app.test.tsx", "web/src/test/setup.ts",
-		"web/src/lib/repeat-cases.gen.json", "web/scripts/dist.test.ts", "web/README.md",
+		"web/src/lib/repeat-cases.gen.json", "web/scripts/dist.test.ts", "web/README.md", "web/CLAUDE.md",
 	} {
 		if !sent(p) {
 			t.Errorf(".dockerignore leaves out %s, which the image's build reads", p)
@@ -252,7 +252,9 @@ func TestTheBuildContextIsWhatTheImageReads(t *testing.T) {
 		"api/.env", "web/src/.DS_Store",
 		// The rest of the repository.
 		".git/config", ".env", ".npmrc", "README.md", "CLAUDE.md", "k8s/base/deployment.yaml", "docs/x.md",
-		"scripts/smoke-image.sh", ".github/workflows/pr-checks.yml",
+		"scripts/smoke-image.sh", ".github/workflows/pr-checks.yml", "k8s/CLAUDE.md",
+		// The Go module's rules, which nothing in the build reads.
+		"api/CLAUDE.md",
 	} {
 		if sent(p) {
 			t.Errorf(".dockerignore sends %s, which the image's build does not read", p)

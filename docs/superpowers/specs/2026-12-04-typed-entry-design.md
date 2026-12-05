@@ -1078,7 +1078,7 @@ without `-update` checks, two files, as `TestWebRepeatCases` does:
   ASCII whose least differs from it.
 
 `make typed-cases` writes them; `make typed-cases-check` and `go test ./...`
-check them, failing with the first line that differs. CLAUDE.md gains the
+check them, failing with the first line that differs. web/CLAUDE.md gains the
 rule: change the Go and the TypeScript together, then regenerate.
 
 The JSON, one row to a line:
@@ -1263,10 +1263,10 @@ than the Go. The port follows each:
 - `README.md`: the CLI's adding of tasks (the markers, quoting for the
   shell, `--literal`, the new `--due` and `--at` forms), with examples that
   run; the web app's quick add (the chips).
-- `CLAUDE.md`: in Commands, `make typed-cases` after changing the typed
-  grammar; in "Command-line client", that the grammar lives in
-  `internal/cli/typed`, is pure, and is held with the web's port to the
-  fixture; in "Web app", the port, `fold.gen.ts` and the fixture are never
+- The `CLAUDE.md` files: in the root's Commands, `make typed-cases` after
+  changing the typed grammar; in `api/CLAUDE.md`'s "Command-line client",
+  that the grammar lives in `internal/cli/typed`, is pure, and is held with
+  the web's port to the fixture; in `web/CLAUDE.md`'s "Web app", the port, `fold.gen.ts` and the fixture are never
   edited by hand; a trap: a new marker or form changes the Go, the
   TypeScript and the cases together.
 - `docs/web-accessible-names.md`: quick add's list "Read from the title",

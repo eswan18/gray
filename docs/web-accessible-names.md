@@ -2,8 +2,8 @@
 
 The browser suite, `api/internal/webtest`, finds every element of the web
 app by its ARIA role and its accessible name, as Chrome computes them,
-never by a CSS class, a test id or the shape of the DOM (`CLAUDE.md`, "Web
-app"). These names are therefore a contract: the screens keep them, and a
+never by a CSS class, a test id or the shape of the DOM (`web/CLAUDE.md`, "The
+end-to-end suite"). These names are therefore a contract: the screens keep them, and a
 change to one is a change to the suite in the same commit. A name is what
 a person using a screen reader hears, so it is also the app's own promise
 to them.

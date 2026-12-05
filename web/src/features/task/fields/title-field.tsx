@@ -6,7 +6,7 @@ import { useEditorFocus, type FieldLayout } from "@/features/task/fields/field-r
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { cn } from "@/ui/cn";
 
-/** The server's bound on a title, after trimming, in characters (CLAUDE.md, "Field limits"). */
+/** The server's bound on a title, after trimming, in characters (api/CLAUDE.md, "Field limits"). */
 export const MAX_TITLE = 500;
 export const BLANK_TITLE = "A title can't be empty.";
 export const LONG_TITLE = "A title is at most 500 characters.";
