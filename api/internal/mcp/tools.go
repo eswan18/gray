@@ -43,8 +43,10 @@ func (d *toolDef) sdkTool() *mcpsdk.Tool {
 		a.DestructiveHint = &destructive
 		a.IdempotentHint = d.idempotent
 	} else {
-		// The SDK always writes idempotentHint, and a read changes
-		// nothing, so repeating one has no further effect.
+		// The SDK always writes idempotentHint. A read changes nothing
+		// anyone chose (its roll-forward of overdue bump_next tasks is the
+		// same whoever reads, and when: design 7.2), so repeating one has
+		// no further effect.
 		a.ReadOnlyHint, a.IdempotentHint = true, true
 	}
 	return &mcpsdk.Tool{Name: d.name, Title: d.title, Description: d.description,

@@ -498,7 +498,14 @@ Gray data) and a `title`. `destructiveHint` and `idempotentHint` mean
 something only when `readOnlyHint` is false; the read tools leave
 `destructiveHint` out and carry `idempotentHint: true`, since the SDK
 writes `idempotentHint` on every tool, and repeating a read has no
-further effect.
+further effect. `get_overview`, `list_tasks` and `get_task` first roll
+the person's overdue `bump_next` tasks forward, as every read of the
+list does on every front door (server design 8.4), so a `gray:read`
+token's read can move a due date and record a skip; they stay
+`readOnlyHint: true` and in `gray:read`, and their descriptions do not
+claim to change nothing, because that catch-up is what the task's own
+setting asks for, comes out the same whoever reads and when, and
+changes nothing the person or the assistant chose.
 
 **How the annotations were decided.** The specification defines them as
 hints: `readOnlyHint` "the tool does not modify its environment";
