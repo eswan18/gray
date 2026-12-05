@@ -2,6 +2,8 @@ import {
   FIRST_ENTRY,
   inPlaceOf,
   isFirstEntry,
+  listBehind,
+  listScreenOf,
   openedFrom,
   searchBehind,
   taskLink,
@@ -74,5 +76,60 @@ describe("opening a task", () => {
     // The task the app was opened at: the next stays where the app started.
     const first = { pathname: "/task/t1", search: "", key: "default", state: null };
     expect(taskLink(first, "t2")).toEqual({ to: "/task/t2", state: FIRST_ENTRY, replace: true });
+  });
+});
+
+describe("the list behind a task", () => {
+  const from = (pathname: string, search = "") => openedFrom({ pathname, search, key: "k" });
+
+  it.each([
+    ["/", { kind: "overview" }],
+    ["/today", { kind: "today" }],
+    ["/today/", { kind: "today" }],
+    ["/upcoming", { kind: "upcoming" }],
+    ["/search", { kind: "search" }],
+    ["/projects/0a0b", { kind: "project", id: "0a0b" }],
+    ["/projects/a%20b", { kind: "project", id: "a b" }],
+    ["/projects/%E0%A4%A", { kind: "project", id: "%E0%A4%A" }],
+    ["/filters/0c0d", { kind: "filter", id: "0c0d" }],
+  ])("reads %s as a list screen", (pathname, screen) => {
+    expect(listScreenOf(pathname)).toEqual(screen);
+    expect(listBehind(from(pathname, "?q=a"))).toEqual({ pathname, search: "?q=a", key: "k" });
+  });
+
+  it.each([
+    "/task/t1",
+    "/manage",
+    "/nope",
+    "/projects",
+    "/projects/",
+    "/projects/a/b",
+    "/filters",
+    "/today/x",
+    "",
+  ])("reads %s as no list, and puts none behind a task opened from it", (pathname) => {
+    expect(listScreenOf(pathname)).toBeNull();
+    expect(listBehind(from(pathname))).toBeNull();
+  });
+
+  it("reads what history kept warily: an older build's, or anything else, is no list", () => {
+    for (const state of [
+      null,
+      undefined,
+      "x",
+      FIRST_ENTRY,
+      { from: "/today" },
+      { from: { pathname: "/today", search: 1, key: "k" } },
+      { from: { pathname: "/today", search: "" } },
+      { from: { pathname: 7, search: "", key: "k" } },
+    ]) {
+      expect(listBehind(state)).toBeNull();
+    }
+  });
+
+  it("keeps the list when another task takes the open one's place", () => {
+    const project = { pathname: "/projects/0a0b", search: "", key: "k1" };
+    const opened = { pathname: "/task/t1", search: "", key: "k2", state: openedFrom(project) };
+    expect(listBehind(taskLink(opened, "t2").state)).toEqual(project);
   });
 });

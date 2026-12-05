@@ -2,6 +2,19 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* Hovered by a pointer that hovers, on a device with no touch screen: a
+   desktop's mouse or trackpad, as the row's ⋮ is drawn (row-menu.tsx).
+   Tailwind's own hover: asks only (hover: hover), which a touch laptop's
+   trackpad answers, and a finger's tap there leaves :hover on what it
+   tapped until the pointer next moves elsewhere: an underline left behind. */
+@custom-variant mouse-hover {
+  @media (hover: hover) and (not (any-pointer: coarse)) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
 /* The palette. src/theme/tokens.ts holds the same values; tokens.test.ts
    checks that they agree and that every pair the app uses meets its
    contrast ratio. */

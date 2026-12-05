@@ -198,11 +198,23 @@ describe("the shell", () => {
     const user = userEvent.setup();
     renderApp("/");
     await screen.findByRole("link", { name: "Pay rent" });
+    await screen.findByRole("link", { name: "Finance" });
+    const rail = screen.getByRole("navigation", { name: "Go to" });
+    expect(within(rail).getAllByRole("link")).toEqual([
+      within(rail).getByRole("link", { name: HOME_NAME }),
+      within(rail).getByRole("link", { name: "Today" }),
+      within(rail).getByRole("link", { name: "Upcoming" }),
+      within(rail).getByRole("link", { name: "Finance" }),
+    ]);
     const expected = [
       screen.getByRole("link", { name: "Skip to tasks" }),
       screen.getByRole("link", { name: "Gray" }),
       screen.getByRole("textbox", { name: "Search" }),
       screen.getByRole("button", { name: "Account" }),
+      // The rail, after the header and before main: its views, its
+      // projects, and Keep open at its foot.
+      ...within(screen.getByRole("navigation", { name: "Go to" })).getAllByRole("link"),
+      screen.getByRole("button", { name: "Keep open" }),
       screen.getByRole("textbox", { name: "Add a task" }),
       screen.getByRole("button", { name: "More" }),
       // Each section's rule, under its heading, before its rows.
@@ -385,8 +397,8 @@ describe("a task's address", () => {
     // Not a page: the header and the home are there, behind the sheet,
     // hidden from assistive technology and inert while it is open.
     const row = await screen.findByRole("link", { name: "Pay rent", hidden: true });
-    const page = row.closest("main")!.parentElement!;
-    expect(page).toHaveAttribute("inert");
+    const page = row.closest("[inert]")!;
+    expect(page).toContainElement(row.closest("main"));
     expect(page.querySelector("header")).not.toBeNull();
     expect(screen.queryByRole("main")).toBeNull();
     expect(screen.queryByRole("banner")).toBeNull();

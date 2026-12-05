@@ -2,6 +2,9 @@ import type { MouseEvent } from "react";
 import { Outlet, useLocation, useMatch } from "react-router";
 
 import { SessionGate } from "@/features/session/session-gate";
+import { Rail } from "@/features/rail/rail";
+import { RailProvider } from "@/features/rail/rail-host";
+import { focusMain } from "@/features/shell/focus-main";
 import { Header } from "@/features/shell/header";
 import { OfflineBanner } from "@/features/shell/offline-banner";
 import { searchBehind } from "@/features/task/task-entry";
@@ -14,45 +17,38 @@ import { TaskPanelHostSlot, TaskPanelSlot } from "@/slots/task-panel";
 import { cn } from "@/ui/cn";
 import { Toaster } from "@/ui/toast";
 
-/**
- * Moves focus to main, which the skip link names, without putting #main
- * in the address: the router owns the address. While a task's panel lies
- * over main, which is then inert, past the header is the panel: focus
- * goes to its title, where it goes when the panel opens.
- */
+/** The skip link moves focus to main (focusMain), without putting #main in the address: the router owns the address. */
 function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
-  const main = document.getElementById("main");
-  if (!main) return;
+  if (!document.getElementById("main")) return;
   event.preventDefault();
-  if (main.hasAttribute("inert")) {
-    // The panel's title, or its "Couldn't open the task": the heading it
-    // gives focus to (open-task.tsx's usePanelFocus).
-    document.querySelector<HTMLElement>("aside h2[tabindex='-1']")?.focus();
-    return;
-  }
-  if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
-  main.focus();
+  focusMain();
 }
 
 /**
- * Every screen's frame (design 9 and 12): routes render into it, so a
- * later screen is a route and a later sidebar a slot here.
+ * Every screen's frame (design 9 and 12; phase 2 design 5): routes render
+ * into it.
  *
  * In order: a skip link to the tasks, first in the tab order and visible
- * on focus; the offline banner, above the session gate so that it shows on
- * the sign-in screen too; the session gate around the header and main (the
+ * on focus, which passes over the header and the rail; the offline
+ * banner, above the session gate so that it shows on the sign-in screen
+ * too; the session gate around the header, the rail and main (the
  * sign-in, refusal and problem screens in their place); and the toasts,
- * once. At /task/:id the task's panel (Tasks 11 and 13) sits beside the
- * header and main on desktop where the column keeps 552 px of content
- * beside it, and over main, below the header, where it would not
- * (usePanelOver, by the width and the rail's pin), main then inert while
- * it is open; on a phone the
- * task is a sheet over the header and main (task-sheet.tsx), which are
- * inert while it is open. The panel's host (what it needs from the rest of
- * the app: the toaster, the report, completion, Task 13's pieces) and the
- * task's navigation (its one close, shared with the keyboard's Escape) are
- * around it all, and inside them the rows' one menu of quick actions
- * (slots/row-menu), which the keyboard opens too.
+ * once. The header sticks to the top of the window on desktop; under it,
+ * the rail (features/rail), desktop only, then main, whose column is
+ * centred in the room beside the rail.
+ *
+ * At /task/:id the task's panel (Tasks 11 and 13) sits beside the header
+ * and main on desktop where the column keeps 552 px of content beside it,
+ * and over main, below the header, where it would not (usePanelOver, by
+ * the width and the rail's pin), main then inert while it is open, the
+ * header and the rail still in reach; on a phone the task is a sheet over
+ * the header and main (task-sheet.tsx), which are inert while it is open.
+ * The panel's host (what it needs from the rest of the app: the toaster,
+ * the report, completion, Task 13's pieces) and the task's navigation
+ * (its one close, shared with the keyboard's Escape) are around it all,
+ * and inside them the rows' one menu of quick actions (slots/row-menu),
+ * which the keyboard opens too, and the rail's host, through which the g
+ * keys reach the rail.
  *
  * Behind a phone's sheet, main shows the list the task was opened from: the
  * home (the route's own), or the search, as it was at its address
@@ -88,47 +84,52 @@ export function Shell() {
       <OfflineBanner />
       <SessionGate>
         <TaskPanelHostSlot>
-          <ScreenKeysProvider>
-            <RowMenuProvider>
-              {/* The panel sits beside the header and main, not under the
+          <RailProvider>
+            <ScreenKeysProvider>
+              <RowMenuProvider>
+                {/* The panel sits beside the header and main, not under the
               header: beside the column it is as tall as the window and sticks
               to its top (task-panel.tsx), so it fits the window whether the
               page is scrolled or not, and adds no height of its own.
               Narrower, it lies over main, below the header (over). A phone's
               sheet is portalled over everything. */}
-              <div className="flex flex-1">
-                {/* The sidebar's place: empty in version 1; the switcher of
-                design 12 (Home, Today, Upcoming, each project, each saved
-                filter) goes here, before the header and main. */}
-                <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
-                  <Header layout={layout} />
-                  <main
-                    id="main"
-                    tabIndex={-1}
-                    aria-label="Tasks"
-                    inert={over}
-                    className="min-w-0 flex-1 outline-none"
-                  >
-                    <div
-                      className={cn(
-                        "flex flex-col",
-                        phone
-                          ? // No padding at the foot: the add button keeps its own room
-                            // after main (PhoneAddButton), so the last row is never under it.
-                            "px-4 pt-4 gap-[22px]"
-                          : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
-                      )}
-                    >
-                      {search ? <SearchBehindSlot location={search} /> : <Outlet />}
+                <div className="flex flex-1">
+                  <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
+                    <Header layout={layout} />
+                    {/* On desktop the rail, under the header and before main
+                  (phase 2 design 5): in the page's flow 56 px wide, or 240
+                  pinned, and the column centred in the room beside it. */}
+                    <div className="flex min-w-0 flex-1">
+                      {phone ? null : <Rail />}
+                      <main
+                        id="main"
+                        tabIndex={-1}
+                        aria-label="Tasks"
+                        inert={over}
+                        className="min-w-0 flex-1 outline-none"
+                      >
+                        <div
+                          className={cn(
+                            "flex flex-col",
+                            phone
+                              ? // No padding at the foot: the add button keeps its own room
+                                // after main (PhoneAddButton), so the last row is never under it.
+                                "px-4 pt-4 gap-[22px]"
+                              : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
+                          )}
+                        >
+                          {search ? <SearchBehindSlot location={search} /> : <Outlet />}
+                        </div>
+                      </main>
                     </div>
-                  </main>
+                  </div>
+                  {taskId ? <TaskPanelSlot taskId={taskId} layout={layout} /> : null}
                 </div>
-                {taskId ? <TaskPanelSlot taskId={taskId} layout={layout} /> : null}
-              </div>
-              <ShellShortcuts layout={layout} />
-              <PhoneAddButton layout={layout} />
-            </RowMenuProvider>
-          </ScreenKeysProvider>
+                <ShellShortcuts layout={layout} />
+                <PhoneAddButton layout={layout} />
+              </RowMenuProvider>
+            </ScreenKeysProvider>
+          </RailProvider>
         </TaskPanelHostSlot>
       </SessionGate>
       <Toaster />
