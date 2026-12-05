@@ -101,6 +101,7 @@ func (r *resolver) finish() Result {
 		Parts:        nonNil(parts),
 		Notes:        nonNil(r.notes),
 		UnusedKept:   nonNil(r.kept),
+		Escapes:      r.s.escapeOffsets(),
 	}
 	refuse := func(ref Refusal) Result {
 		res.Refusal = &ref

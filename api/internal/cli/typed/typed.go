@@ -211,15 +211,20 @@ type Result struct {
 	UsesNow bool
 	// UnusedKept are the kept texts no marker used, in the order given.
 	UnusedKept []string
+	// Escapes are the code point offsets of the backslashes that escapes
+	// removed from the title, in text order (design 5.3): each before a word
+	// that would otherwise have begun a marker. Set when refused too.
+	Escapes []int
 }
 
 // Scanned is a text split into words and markers (design 5.10, steps 1 and
 // 2), before anything is looked up.
 type Scanned struct {
-	text  string
-	words []word
-	segs  []segment
-	kept  []string
+	text    string
+	words   []word
+	segs    []segment
+	escaped []bool // by word: an escape (design 5.3)
+	kept    []string
 }
 
 // Scan splits text into words and finds its markers, needing nothing
@@ -227,7 +232,12 @@ type Scanned struct {
 // person put back into the title (design 5.14).
 func Scan(text string, kept []string) *Scanned {
 	ws := split(text)
-	return &Scanned{text: text, words: ws, segs: readMarkers(ws), kept: slices.Clone(kept)}
+	segs, escapes := readMarkers(ws)
+	escaped := make([]bool, len(ws))
+	for _, i := range escapes {
+		escaped[i] = true
+	}
+	return &Scanned{text: text, words: ws, segs: segs, escaped: escaped, kept: slices.Clone(kept)}
 }
 
 // Parse is Scan and Resolve, with labelsOf giving a project's labels (nil

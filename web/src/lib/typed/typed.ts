@@ -151,6 +151,8 @@ export type Result = {
   uses_now: boolean;
   /** The kept texts no marker used, in the order given. */
   unused_kept: string[];
+  /** The code point offsets of the backslashes escapes removed from the title, in text order (design 5.3); set when refused too. */
+  escapes: number[];
 };
 
 /** What a scanned line needs before resolve (design 7.2): Go's Needs. */
@@ -179,6 +181,12 @@ const NAMED_DAYS_START_TODAY = true;
 const SLASH = 0x2f;
 const PLUS = 0x2b;
 const HASH = 0x23;
+/**
+ * BACKSLASH: the one code point that escapes (design 5.3), compared as a
+ * number: not the full-width backslash, the yen or won sign a font may draw
+ * for it, or the set minus.
+ */
+const BACKSLASH = 0x5c;
 
 /** isSpace: design 5.1's white space, Go's unicode.IsSpace. */
 function isSpace(cp: number): boolean {
@@ -212,14 +220,22 @@ type Word = {
   text: string; // as typed
   before: string; // the white space before it; "" for the first word
   quoted: boolean; // it begins with a quoted span: title text, never read
-  named: boolean; // it is a sigil (/, + or #) and a quoted span
+  named: boolean; // it is a sigil (/, + or #) and a quoted span, after a backslash or not
   name: string; // that span's content
+  /** Its first code point is a backslash and more follow: an escape when the rest would begin a marker (design 5.3). */
+  backslashed: boolean;
 };
+
+/** unescaped: w without its first code point, a backslash, standing in its place: what the escape test reads. */
+function unescaped(w: Word): Word {
+  return { ...w, start: w.start + 1, text: w.text.slice(1), backslashed: false };
+}
 
 /**
  * split: the text's words (design 5.2). White space between words is
  * skipped; a quote character that is a word's first code point, or its
- * second after a sigil (/, + or #), opens a quoted span when a later code point of its
+ * second after a sigil (/, + or #), or its third after a backslash and a
+ * sigil, opens a quoted span when a later code point of its
  * family is followed by white space or the end, which closes it and ends
  * the word; otherwise a word runs to the next white space. Each opening
  * quote's closing one is found at once (closer), so that a text of quotes
@@ -244,8 +260,10 @@ function split(points: readonly string[], cps: readonly number[]): Word[] {
     while (j < n && isSpace(cps[j])) j++;
     if (j === n) break;
     const before = ws.length > 0 ? points.slice(i, j).join("") : "";
-    // Where an opening quote may be: first, or after a sigil.
-    const q = isSigil(cps[j]) && j + 1 < n ? j + 1 : j;
+    // Where an opening quote may be: first, after a sigil, or after a backslash and a sigil.
+    let q = j;
+    if (cps[j] === BACKSLASH && j + 2 < n && isSigil(cps[j + 1])) q = j + 2;
+    else if (isSigil(cps[j]) && j + 1 < n) q = j + 1;
     let end = -1;
     const f = family(cps[q]);
     if (f !== 0) {
@@ -265,7 +283,17 @@ function split(points: readonly string[], cps: readonly number[]): Word[] {
       end = j;
       while (end < n && !isSpace(cps[end])) end++;
     }
-    ws.push({ start: j, end, text: points.slice(j, end).join(""), before, quoted, named, name });
+    const backslashed = cps[j] === BACKSLASH && end - j > 1;
+    ws.push({
+      start: j,
+      end,
+      text: points.slice(j, end).join(""),
+      before,
+      quoted,
+      named,
+      name,
+      backslashed,
+    });
     i = end;
   }
   return ws;
@@ -698,11 +726,26 @@ function hashName(name: string): boolean {
   return false;
 }
 
-/** readMarkers: the words left to right (design 5.10, step 2), each marker's words never read again. */
-function readMarkers(ws: readonly Word[]): Segment[] {
+/**
+ * readMarkers: the words left to right (design 5.10, step 2), each
+ * marker's words never read again; and the escapes' words: a word that
+ * begins with a backslash, whose rest, standing in its place, would begin
+ * a marker. An escape covers its own word only, and is never read.
+ */
+function readMarkers(ws: readonly Word[]): { segs: Segment[]; escapes: number[] } {
   const segs: Segment[] = [];
+  const escapes: number[] = [];
+  const at = [...ws]; // ws, with an escape's word put in its place while it is tested
   let i = 0;
   while (i < ws.length) {
+    const w = ws[i];
+    if (w.backslashed) {
+      at[i] = unescaped(w);
+      if (markerAt(at, i) !== null) escapes.push(i);
+      at[i] = w;
+      i++;
+      continue;
+    }
     const seg = markerAt(ws, i);
     if (seg !== null) {
       segs.push(seg);
@@ -711,13 +754,13 @@ function readMarkers(ws: readonly Word[]): Segment[] {
       i++;
     }
   }
-  return segs;
+  return { segs, escapes };
 }
 
 /** markerAt: the marker ws[i] begins (design 5.3), or null when it is text. */
 function markerAt(ws: readonly Word[], i: number): Segment | null {
   const w = ws[i];
-  if (w.quoted) return null;
+  if (w.quoted || w.backslashed) return null;
   if (w.named) {
     // Rows 5 and 6: a sigil and a quoted span with content, whatever the content: #"123" names the label 123.
     if (w.name === "") return null;
@@ -1059,6 +1102,8 @@ export type Scanned = {
   readonly points: readonly string[];
   readonly words: readonly Word[];
   readonly segs: readonly Segment[];
+  /** By word: an escape (design 5.3). */
+  readonly escaped: readonly boolean[];
   readonly kept: readonly string[];
 };
 
@@ -1071,7 +1116,10 @@ export function scan(text: string, kept: readonly string[]): Scanned {
   const points = Array.from(text);
   const cps = points.map((p) => p.codePointAt(0) ?? 0);
   const words = split(points, cps);
-  return { points, words, segs: readMarkers(words), kept: [...kept] };
+  const { segs, escapes } = readMarkers(words);
+  const escaped = words.map(() => false);
+  for (const i of escapes) escaped[i] = true;
+  return { points, words, segs, escaped, kept: [...kept] };
 }
 
 /** between: the text from word first's first code point to word last's last, as typed. */
@@ -1404,6 +1452,7 @@ class Resolver {
       refusal: null,
       uses_now: false,
       unused_kept: [...this.kept],
+      escapes: this.s.words.filter((_, i) => this.s.escaped[i]).map((w) => w.start),
     };
     const refuse = (refusal: Refusal): Result => ({ ...res, refusal });
 
@@ -1494,7 +1543,7 @@ class Resolver {
       const seg = this.s.segs[c.seg];
       for (let w = seg.first; w <= seg.last; w++) taken[w] = true;
     }
-    const title = titleOf(this.s.words, taken);
+    const title = titleOf(this.s, taken);
     if (title === "") return refuse({ kind: "no-title" });
     return {
       ...res,
@@ -1509,13 +1558,16 @@ class Resolver {
   }
 }
 
-/** title: the words not taken, each after the first with the white space that came before it (design 5.9). */
-function titleOf(words: readonly Word[], taken: readonly boolean[]): string {
+/**
+ * title: the words not taken, each after the first with the white space
+ * that came before it, an escape without its backslash (design 5.9).
+ */
+function titleOf(s: Scanned, taken: readonly boolean[]): string {
   const out: string[] = [];
-  for (const [i, w] of words.entries()) {
+  for (const [i, w] of s.words.entries()) {
     if (taken[i]) continue;
     if (out.length > 0) out.push(w.before);
-    out.push(w.text);
+    out.push(s.escaped[i] ? w.text.slice(1) : w.text);
   }
   return out.join("");
 }

@@ -32,16 +32,33 @@ type word struct {
 	text         string // as typed
 	before       string // the white space before it; "" for the first word
 	quoted       bool   // it begins with a quoted span: title text, never read
-	named        bool   // it is a sigil (/, + or #) and a quoted span
+	named        bool   // it is a sigil (/, + or #) and a quoted span, after a backslash or not
 	name         string // that span's content
+	// backslashed is true when its first code point is a backslash, U+005C,
+	// and more follow: it is an escape when the rest would begin a marker
+	// (design 5.3), and text either way.
+	backslashed bool
+}
+
+// backslash is the one code point that escapes (design 5.3): not the
+// full-width backslash, the yen or won sign a font may draw for it, or the
+// set minus.
+const backslash = '\\'
+
+// unescaped is w without its first code point, a backslash, standing in its
+// place: what the escape test reads (design 5.3).
+func (w word) unescaped() word {
+	u := w
+	u.start, u.bstart, u.text, u.backslashed = w.start+1, w.bstart+1, w.text[1:], false
+	return u
 }
 
 // split splits text into words (design 5.2): white space between words is
 // skipped; a quote character that is a word's first code point, or its
-// second after a sigil (/, + or #), opens a quoted span when a later code
-// point of its family is followed by white space or the end of the text,
-// which closes it and ends the word; otherwise a word runs to the next
-// white space.
+// second after a sigil (/, + or #), or its third after a backslash and a
+// sigil, opens a quoted span when a later code point of its family is
+// followed by white space or the end of the text, which closes it and ends
+// the word; otherwise a word runs to the next white space.
 func split(text string) []word {
 	// Each code point and the byte it starts at. A byte that begins no
 	// character is a code point of its own, as range over a string reads
@@ -86,8 +103,11 @@ func split(text string) []word {
 		if len(ws) > 0 {
 			w.before = text[at[i]:at[j]]
 		}
-		q := j // where an opening quote may be: first, or after a sigil
-		if isSigil(rs[j]) && j+1 < n {
+		q := j // where an opening quote may be: first, after a sigil, or after a backslash and a sigil
+		switch {
+		case rs[j] == backslash && j+2 < n && isSigil(rs[j+1]):
+			q = j + 2
+		case isSigil(rs[j]) && j+1 < n:
 			q = j + 1
 		}
 		end := -1
@@ -107,6 +127,7 @@ func split(text string) []word {
 		}
 		w.end, w.bstart, w.bend = end, at[j], at[end]
 		w.text = text[w.bstart:w.bend]
+		w.backslashed = rs[j] == backslash && end-j > 1
 		ws = append(ws, w)
 		i = end
 	}

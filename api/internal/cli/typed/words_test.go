@@ -19,6 +19,9 @@ func wordString(w word) string {
 	case w.named:
 		kind = "named:" + w.name
 	}
+	if w.backslashed {
+		kind += " backslashed"
+	}
 	return fmt.Sprintf("[%d,%d) %s %s", w.start, w.end, w.text, kind)
 }
 
@@ -73,6 +76,17 @@ func TestSplit(t *testing.T) {
 		{`@"a b"`, []string{`[0,3) @"a plain`, `[4,6) b" plain`}},
 		{"\U0000FF03\"a b\"", []string{"[0,3) \U0000FF03\"a plain", "[4,6) b\" plain"}},
 		{`+"to read"`, []string{`[0,10) +"to read" named:to read`}},
+		// A backslash before a word: a quote opens after it and a sigil, and
+		// after it alone does not; a backslash alone is no escape's.
+		{`\/"a b"`, []string{`[0,7) \/"a b" named:a b backslashed`}},
+		{`\#"a b" x`, []string{`[0,7) \#"a b" named:a b backslashed`, "[8,9) x plain"}},
+		{`\/""`, []string{`[0,4) \/"" named: backslashed`}},
+		{`\"a b"`, []string{`[0,3) \"a plain backslashed`, `[4,6) b" plain`}},
+		{`\ x`, []string{`[0,1) \ plain`, "[2,3) x plain"}},
+		{`x \`, []string{"[0,1) x plain", `[2,3) \ plain`}},
+		{`\\p1`, []string{`[0,4) \\p1 plain backslashed`}},
+		{`a\p1`, []string{`[0,4) a\p1 plain`}},
+		{"\U0000FF3Cp1", []string{"[0,3) \U0000FF3Cp1 plain"}},
 		// A closing quote followed by a letter does not close.
 		{`"a"b c"`, []string{`[0,7) "a"b c" quoted`}},
 		// Other quotation marks are characters (design 5.1).

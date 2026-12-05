@@ -191,6 +191,10 @@ var caseSpans = map[string][]string{
 	"12.25": {"unknown-label 9-17"},
 	"12.26": {"unknown-label 11-16"},
 	"12.29": {"unknown-label 2-10"},
+	"13.11": {"date 5-8"},
+	"13.12": {"label 6-13", "priority 14-16"},
+	"13.13": {"priority 0-2"},
+	"13.31": {"priority 13-15"},
 }
 
 func TestCaseSpans(t *testing.T) {

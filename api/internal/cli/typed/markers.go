@@ -79,11 +79,24 @@ func hashName(name string) bool {
 }
 
 // readMarkers reads ws left to right (design 5.10, step 2): at each word
-// not yet in a marker, the marker it begins, if any. A marker's words are
-// never read again, whether Resolve takes it or not.
-func readMarkers(ws []word) []segment {
-	var segs []segment
+// not yet in a marker, the marker it begins, if any, or whether it is an
+// escape: a backslash, then what would begin a marker in its place. A
+// marker's words are never read again, whether Resolve takes it or not. An
+// escape covers its own word only, and is never read: reading goes on at
+// the next word. A word that begins with a backslash is never a marker's,
+// so it is always met here. escapes are the escapes' words.
+func readMarkers(ws []word) (segs []segment, escapes []int) {
 	for i := 0; i < len(ws); {
+		if w := ws[i]; w.backslashed {
+			ws[i] = w.unescaped()
+			_, ok := markerAt(ws, i)
+			ws[i] = w
+			if ok {
+				escapes = append(escapes, i)
+			}
+			i++
+			continue
+		}
 		if seg, ok := markerAt(ws, i); ok {
 			segs = append(segs, seg)
 			i = seg.last + 1
@@ -91,15 +104,15 @@ func readMarkers(ws []word) []segment {
 		}
 		i++
 	}
-	return segs
+	return segs, escapes
 }
 
 // markerAt is the marker ws[i] begins (design 5.3), or false when it is
-// text.
+// text. A word that begins with a backslash begins none.
 func markerAt(ws []word, i int) (segment, bool) {
 	w := ws[i]
 	switch {
-	case w.quoted:
+	case w.quoted, w.backslashed:
 		return segment{}, false
 	case w.named:
 		// Rows 5 and 6: a sigil and a quoted span with content, whatever
@@ -146,7 +159,8 @@ func (s *Scanned) span(seg segment) Span {
 }
 
 // title is the words not taken, each after the first with the white space
-// that came before it in the text, and nothing around them (design 5.9).
+// that came before it in the text, an escape without its backslash, and
+// nothing around them (design 5.9).
 func (s *Scanned) title(taken []bool) string {
 	var b strings.Builder
 	first := true
@@ -157,8 +171,24 @@ func (s *Scanned) title(taken []bool) string {
 		if !first {
 			b.WriteString(w.before)
 		}
-		b.WriteString(w.text)
+		if s.escaped[i] {
+			b.WriteString(w.text[1:])
+		} else {
+			b.WriteString(w.text)
+		}
 		first = false
 	}
 	return b.String()
+}
+
+// escapeOffsets are the code point offsets of the escapes' backslashes, in
+// text order (design 5.15).
+func (s *Scanned) escapeOffsets() []int {
+	out := []int{}
+	for i, w := range s.words {
+		if s.escaped[i] {
+			out = append(out, w.start)
+		}
+	}
+	return out
 }

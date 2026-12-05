@@ -37,6 +37,9 @@ disagree, one of them is wrong.
   digits is text (`Fix issue #123`). The CLI keeps `+` as the form to
   type, since a shell drops an unquoted `#` and what follows it (section
   12).
+- A backslash before a word that would be read as a marker keeps that word
+  as plain text, and leaves the title: `copy color \#fff` is the title
+  `copy color #fff`. Every other backslash stays as typed (section 13).
 
 ### The rules the rows cite by letter
 
@@ -323,3 +326,48 @@ quotes.
 | 12.27 | Buy milk (#errand) | | same | nothing (a word that begins with a bracket begins with no sigil) |
 | 12.28 | Buy "#errand" milk | | same | nothing (quoted; 7.4) |
 | 12.29 | x ##errand | | same | nothing; note: no label "#errand" in Personal (a name may begin with a sigil, as in `++3d`; design 5.3) |
+
+## 13. A backslash keeps a word as typed
+
+A backslash, `\` (U+005C) and no other character, that is a word's first
+character escapes the word when the word without it would begin a marker
+(design 5.3): the word is then plain text, never read, and the title has
+it without the backslash. The test is by shape alone, so an escaped name
+is looked up nowhere and noted nowhere. Every other backslash stays
+exactly as typed: a backslash disappears only when it changed what was
+read. "Escapes" lists where the backslashes removed were, in code points.
+
+| # | Typed | Kept or given | Title | Parsed |
+|---|---|---|---|---|
+| 13.1 | copy color \#fff | | copy color #fff | nothing; escapes: 11 |
+| 13.2 | finish \p1 draft | | finish p1 draft | nothing; escapes: 7 |
+| 13.3 | call \/Home office | | call /Home office | nothing, and no projects looked up; escapes: 5 |
+| 13.4 | Buy \+errand | | Buy +errand | nothing; escapes: 4 |
+| 13.5 | \due tomorrow | | due tomorrow | nothing: the escape covers `due`, so no phrase begins, and `tomorrow` is a word on its own, as without `due`; escapes: 0 |
+| 13.6 | Water plants \every week | | Water plants every week | nothing; escapes: 13 |
+| 13.7 | Read \+3d notes | | Read +3d notes | nothing; escapes: 5 |
+| 13.8 | Email \/"Side project" | | Email /"Side project" | nothing: the escaped word is the whole quoted name; escapes: 6 |
+| 13.9 | Book \#"to read" | | Book #"to read" | nothing; escapes: 5 |
+| 13.10 | \p1 | | p1 | nothing, and not refused: the escaped word is a title; escapes: 0 |
+| 13.11 | \due +3d | | due | due 2026-12-07: the escape covers `due` alone, and `+3d` stands on its own; escapes: 0 |
+| 13.12 | \#fff #errand p1 | | #fff | label errand; priority 1; escapes: 0 |
+| 13.13 | p1 \p1 | | p1 | priority 1 (an escaped word is no second priority); escapes: 3 |
+| 13.14 | Party \due feb 30 | | Party due feb 30 | nothing, and no note: an escaped phrase is not read; escapes: 6 |
+| 13.15 | Call \/Hoem | | Call /Hoem | nothing, and no note; escapes: 5 |
+| 13.16 | Copy C:\temp to \\server\share | | same | nothing: a backslash inside a word, or before a word that begins no marker, stays |
+| 13.17 | Draw \o/ and a\b | | same | nothing |
+| 13.18 | Print \n and \hello | | same | nothing |
+| 13.19 | Fix \ and trailing \ | | same | nothing: a backslash alone is a word of its own |
+| 13.20 | Fix issue \#123 | | same | nothing: `#123` is text already, so the backslash escapes nothing and stays |
+| 13.21 | Pay \due | | same | nothing: `due` with no date after it begins no marker |
+| 13.22 | Call mom \every now and then | | same | nothing |
+| 13.23 | Fix \p5 | | same | nothing |
+| 13.24 | x \\#fff | | same | nothing: what follows the first backslash begins with a second, which begins no marker, so both stay, by the rule above and no other |
+| 13.25 | x \/ \+ \# \/"" | | same | nothing: a sigil alone, or with no name, begins no marker |
+| 13.26 | due \tomorrow | | same | nothing: `\tomorrow` is no date, so `due` is text; and `tomorrow` begins no marker, so its backslash stays |
+| 13.27 | x (\p1) "\p1" '\p1 | | same | nothing: a backslash after a bracket or a quote is not a word's first character, and quoted text is never read |
+| 13.28 | x ＼p1 ¥p1 ₩p1 ∖p1 | | same | nothing: only U+005C escapes, not the full-width backslash, the yen or won sign some fonts draw for it, or the set minus |
+| 13.29 | \p1 p1 | kept: p1 | p1 p1 | nothing; no unused kept text: the kept text puts back the marker, and the escaped word, no marker, uses none; escapes: 0 |
+| 13.30 | \due tomorrow | kept: due tomorrow | due tomorrow | nothing; unused kept: due tomorrow; escapes: 0 |
+| 13.31 | 🥛 \#fff שלום p2 | | 🥛 #fff שלום | priority 2; escapes: 2 (in code points, the glass of milk being one) |
+| 13.32 | x \/Home \+errand | the projects not looked up | x /Home +errand | nothing, and no note: an escaped name is looked up nowhere; escapes: 2, 9 |

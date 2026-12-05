@@ -121,6 +121,10 @@ func TestNeeds(t *testing.T) {
 		{"Fix issue #123", Given{}, Needs{}},
 		{"x # ## ### #1#2 C# a#b", Given{}, Needs{}},
 		{`x #""`, Given{}, Needs{}},
+		// An escape is never read: it asks for nothing.
+		{`x \/Home \+errand \#fff`, Given{}, Needs{}},
+		{`x \due fri \due 9am \every day \+3d`, Given{}, Needs{}},
+		{`x \/Home /Work`, Given{}, Needs{Projects: true}},
 	} {
 		require.Equal(t, tt.want, Scan(tt.text, nil).Needs(tt.given), "%q", tt.text)
 	}
