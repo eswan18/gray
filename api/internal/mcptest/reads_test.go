@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -337,4 +338,33 @@ func TestTheListsPageEndToEnd(t *testing.T) {
 		}
 		assert.Equal(t, all, paged, c.tool)
 	}
+}
+
+// A read with gray:read alone rolls an overdue bump_next task forward, as
+// every read of the list does (MCP design 7.2): the task's due date moves
+// to today and one skip is recorded. The design keeps this, and says so.
+func TestAReadOnlyReadRollsForward(t *testing.T) {
+	h := New(t)
+	s := seed(t, h, "gray:read")
+	ctx := context.Background()
+	weekAgo, err := wire.NewDate(s.today.Time().AddDate(0, 0, -7).Date())
+	require.NoError(t, err)
+	bump, rule := "bump_next", "FREQ=DAILY"
+	task, err := h.Ops.CreateTask(ctx, s.user, wire.TaskCreate{Title: "daily", DueDate: &weekAgo, RRule: &rule,
+		OverdueMode: &bump})
+	require.NoError(t, err)
+	Out[map[string]any](t, Call(t, s.Connect(Legacy), "get_overview", nil))
+	got, err := h.Ops.GetTask(ctx, s.user, task.ID.String())
+	require.NoError(t, err)
+	require.NotNil(t, got.DueDate)
+	assert.Equal(t, s.today, *got.DueDate)
+	events, err := h.Ops.ListTaskEvents(ctx, s.user, task.ID.String(), ops.ListParams{})
+	require.NoError(t, err)
+	var skips int
+	for _, e := range events {
+		if e.Kind == "skipped" {
+			skips++
+		}
+	}
+	assert.Equal(t, 1, skips)
 }
