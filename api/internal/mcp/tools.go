@@ -156,6 +156,7 @@ func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *
 var tools = sortedTools(
 	getOverview(), listTasks(), getTask(), listProjects(), listLabels(), listFilters(),
 	addTask(), updateTask(), completeTask(), skipTask(), reopenTask(), moveTask(), setTaskLabels(), addComment(),
+	createProject(), renameProject(), createLabel(), renameLabel(), saveFilter(), updateFilter(),
 )
 
 func sortedTools(defs ...toolDef) []toolDef {

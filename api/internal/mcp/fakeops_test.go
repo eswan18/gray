@@ -241,3 +241,27 @@ func (f *fakeOps) SetTaskLabels(_ context.Context, userID uuid.UUID, ref string,
 func (f *fakeOps) CreateComment(_ context.Context, userID uuid.UUID, ref string, in wire.CommentCreate) (wire.Comment, error) {
 	return f.comments[0], f.record("CreateComment", userID, ref, in)
 }
+
+func (f *fakeOps) CreateProject(_ context.Context, userID uuid.UUID, in wire.ProjectCreate) (wire.Project, error) {
+	return f.projects[1], f.record("CreateProject", userID, in)
+}
+
+func (f *fakeOps) UpdateProject(_ context.Context, userID, projectID uuid.UUID, patch wire.ProjectPatch) (wire.Project, error) {
+	return f.projects[1], f.record("UpdateProject", userID, projectID, patch)
+}
+
+func (f *fakeOps) CreateLabel(_ context.Context, userID, projectID uuid.UUID, in wire.LabelCreate) (wire.Label, error) {
+	return f.labels[0], f.record("CreateLabel", userID, projectID, in)
+}
+
+func (f *fakeOps) UpdateLabel(_ context.Context, userID, labelID uuid.UUID, patch wire.LabelPatch) (wire.Label, error) {
+	return f.labels[0], f.record("UpdateLabel", userID, labelID, patch)
+}
+
+func (f *fakeOps) CreateFilter(_ context.Context, userID uuid.UUID, in wire.FilterCreate) (wire.SavedFilter, error) {
+	return f.filters[0], f.record("CreateFilter", userID, in)
+}
+
+func (f *fakeOps) UpdateFilter(_ context.Context, userID, filterID uuid.UUID, patch wire.FilterPatch) (wire.SavedFilter, error) {
+	return f.filters[0], f.record("UpdateFilter", userID, filterID, patch)
+}

@@ -37,6 +37,13 @@ type Operations interface {
 	MoveTask(ctx context.Context, userID uuid.UUID, ref string, in wire.MoveRequest) (wire.MoveResult, error)
 	SetTaskLabels(ctx context.Context, userID uuid.UUID, ref string, labelIDs []uuid.UUID) (wire.Task, error)
 	CreateComment(ctx context.Context, userID uuid.UUID, ref string, in wire.CommentCreate) (wire.Comment, error)
+
+	CreateProject(ctx context.Context, userID uuid.UUID, in wire.ProjectCreate) (wire.Project, error)
+	UpdateProject(ctx context.Context, userID, projectID uuid.UUID, patch wire.ProjectPatch) (wire.Project, error)
+	CreateLabel(ctx context.Context, userID, projectID uuid.UUID, in wire.LabelCreate) (wire.Label, error)
+	UpdateLabel(ctx context.Context, userID, labelID uuid.UUID, patch wire.LabelPatch) (wire.Label, error)
+	CreateFilter(ctx context.Context, userID uuid.UUID, in wire.FilterCreate) (wire.SavedFilter, error)
+	UpdateFilter(ctx context.Context, userID, filterID uuid.UUID, patch wire.FilterPatch) (wire.SavedFilter, error)
 }
 
 var _ Operations = (*ops.Ops)(nil)
