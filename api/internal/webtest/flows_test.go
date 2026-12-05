@@ -667,14 +667,16 @@ func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
 	u := h.SignInThroughTheApp("origins")
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Look around"})
 	// Each page opened anew is a client with a cap of its own: the page
-	// before it is let finish first, so that the most in flight is one
-	// page's. Its reads begin once GET /me has answered, which leaves a gap
-	// with none in flight: so first the Overview's sections and the rail's
-	// projects, whose reads begin with the saved filters', and then none
-	// in flight.
-	h.WaitVisible(Section("Today"))
-	h.WaitVisible(Role("list", "Projects").Within(Role("navigation", "Go to")))
-	h.WaitAPIIdle()
+	// before it is left first, and its requests let end, so that the most
+	// in flight is one page's. Waiting for a page to fall quiet is not
+	// enough: its reads begin once GET /me has answered, which leaves a gap
+	// with none in flight, and the window's focus can read every list
+	// again at any moment.
+	leave := func() {
+		h.do("leave the page", chromedp.Navigate("about:blank"))
+		h.WaitAPIIdle()
+	}
+	leave()
 	h.Go("/")
 	h.WaitVisible(Row("Look around"))
 	h.Click(Link("Look around"))
@@ -687,7 +689,7 @@ func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
 	h.waitUntil("the server to hold the completion", func(context.Context) (bool, error) {
 		return h.Task(u, task.ID).CompletedAt != nil, nil
 	})
-	h.WaitAPIIdle()
+	leave()
 	h.Go("/search?q=look")
 	h.WaitVisible(Row("Look around"))
 
