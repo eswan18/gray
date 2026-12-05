@@ -12,22 +12,20 @@ import { cn } from "@/ui/cn";
  * (Task 14's, slots/search.tsx); and the account button with its menu.
  * The menu is not portalled and is placed with position: fixed, so
  * nothing here may set a transform, a filter or an overflow clip.
+ *
+ * On desktop it sticks to the top of the window (phase 2 design 5.6),
+ * above the page, the rail open over it and a task's panel lying over the
+ * page, so that the search stays in reach and the rail, which sticks
+ * under it, keeps its foot on screen; index.css's scroll-padding-top
+ * keeps a row brought into view from under it. Sticky makes no containing
+ * block for the menu's position: fixed. On a phone it scrolls away with
+ * the page, as before.
  */
-export function Header({ layout, stuck = false }: { layout: Layout; stuck?: boolean }) {
+export function Header({ layout }: { layout: Layout }) {
   const me = useMe().data;
   const phone = layout === "phone";
   return (
-    <header
-      className={cn(
-        headerFrame,
-        "gap-4",
-        // A task's panel lies over the page below it (768 to 1,099 px): the
-        // header is held at the top, above the panel and its shadow, so the
-        // panel's top always meets its rule, scrolled or not. Sticky makes
-        // no containing block for the menu's position: fixed.
-        stuck && "sticky top-0 z-30 bg-bg",
-      )}
-    >
+    <header className={cn(headerFrame, "gap-4", !phone && "sticky top-0 z-30 bg-bg")}>
       <Link
         to="/"
         className={cn(

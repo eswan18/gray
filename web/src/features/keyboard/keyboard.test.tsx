@@ -7,6 +7,7 @@ import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { SHORTCUTS } from "@/features/keyboard/shortcuts";
+import { setRailPinned } from "@/lib/rail-pin";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, ok, until } from "@/test/http";
 import { setMedia } from "@/test/media";
@@ -315,7 +316,7 @@ describe("Enter and Escape", () => {
   });
 });
 
-describe("where the panel lies over the page (768 to 1,099 px)", () => {
+describe("where the panel lies over the page (768 to 1,099 px; 1,279 px with the rail pinned)", () => {
   /** A task's panel open over the home, at a width under 1,100 px, with focus on its title. */
   async function overThePage() {
     setMedia({ narrow: true });
@@ -395,6 +396,24 @@ describe("where the panel lies over the page (768 to 1,099 px)", () => {
     await waitFor(() => expect(screen.getByRole("main")).not.toHaveAttribute("inert"));
     await view.user.keyboard("j");
     expect(selected()).toEqual(["Pay rent"]);
+  });
+
+  it("lies over the page up to 1,279 px with the rail pinned, where the rows' keys do nothing", async () => {
+    setMedia({ width: 1200 });
+    const view = await open();
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    act(() => setRailPinned(true));
+    await act(() => view.router.navigate(`/task/${book.id}`));
+    await screen.findByRole("heading", { name: "Comments" });
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
+    await view.user.keyboard("jj");
+    expect(selected()).toEqual(["Pay rent"]);
+    act(() => setMedia({ width: 1280 }));
+    await waitFor(() => expect(screen.getByRole("main")).not.toHaveAttribute("inert"));
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Water plants"]);
+    act(() => setRailPinned(false));
   });
 });
 

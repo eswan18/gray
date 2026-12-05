@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -6,6 +10,8 @@ import type { RouteObject } from "react-router";
 
 import type { Home } from "@/api/types.gen";
 import { HOME_NAME } from "@/features/home/home-screen";
+import { headerFrame } from "@/features/shell/header-frame";
+import { setRailPinned } from "@/lib/rail-pin";
 import { routes } from "@/routes";
 import {
   home,
@@ -23,6 +29,7 @@ import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
 beforeAll(loadLazyRoutes);
+afterEach(() => setRailPinned(false));
 
 const ID = "0123abcd-0000-4000-8000-000000000000";
 
@@ -133,6 +140,29 @@ describe("the shell", () => {
     expect(within(header()).queryByRole("textbox")).toBeNull();
     expect(within(header()).getByRole("button", { name: "Search" })).toHaveClass("size-11");
     expect(within(header()).getByRole("button", { name: "Account" })).toHaveClass("size-11");
+  });
+
+  it("keeps the header at the top of the window on desktop, above the page, and not on a phone", async () => {
+    signedIn();
+    const desktop = renderApp("/");
+    await screen.findByRole("link", { name: "Pay rent" });
+    expect(header()).toHaveClass("sticky", "top-0", "z-30", "bg-bg");
+    desktop.unmount();
+    signedIn();
+    renderApp("/", { layout: "phone" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    expect(header()).not.toHaveClass("sticky");
+  });
+
+  it("stops a row brought into view below the desktop's sticky header, 65 px tall", () => {
+    const css = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "index.css"),
+      "utf8",
+    );
+    expect(css.replace(/\s+/g, " ")).toContain(
+      "@media (min-width: 768px) { html { scroll-padding-top: 65px; } }",
+    );
+    expect(headerFrame.split(" ")).toContain("min-h-[65px]");
   });
 
   it("keeps the header the height of the session's own frame, so nothing jumps when it signs in", async () => {
@@ -278,15 +308,62 @@ describe("a task's address", () => {
     expect(within(main()).getByRole("link", { name: "Pay rent" })).toBeInTheDocument();
     expect(main()).not.toContainElement(panel);
     // Beside the header too, not under it: as tall as the window and stuck
-    // to its top from 1,100 px, it then fits the window, scrolled or not,
-    // and adds no height to the page (measured in a browser by webtest).
+    // to its top (1,440 px wide here), it then fits the window, scrolled or
+    // not, and adds no height to the page (measured in a browser by webtest).
     expect(panel.parentElement).toContainElement(header());
-    expect(panel).toHaveClass("min-[1100px]:h-dvh", "min-[1100px]:sticky", "min-[1100px]:top-0");
+    expect(panel).toHaveClass("h-dvh", "sticky", "top-0");
+    expect(panel).not.toHaveClass("fixed");
+    expect(main()).not.toHaveAttribute("inert");
 
     await act(() => router.navigate(-1));
     expect(router.state.location.pathname).toBe("/");
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(screen.getByRole("link", { name: "Pay rent" })).toBeInTheDocument();
+  });
+
+  it.each([
+    // width, pinned, over
+    [1099, false, true],
+    [1100, false, false],
+    [1200, false, false],
+    [1200, true, true],
+    [1279, true, true],
+    [1280, true, false],
+  ])(
+    "at %i px with the rail pinned %s, lays the panel over the page: %s",
+    async (width, pinned, over) => {
+      signedIn();
+      setRailPinned(pinned);
+      renderApp("/task/" + ID);
+      act(() => setMedia({ width }));
+      const panel = await screen.findByRole("complementary", { name: "Pay rent" });
+      if (over) {
+        // Over the right of the page, below the header, which stays in
+        // reach; main beneath it is out of reach.
+        expect(panel).toHaveClass("fixed", "top-[65px]", "right-0", "bottom-0", "z-20");
+        expect(panel).not.toHaveClass("sticky");
+        expect(main()).toHaveAttribute("inert");
+      } else {
+        expect(panel).toHaveClass("sticky", "top-0", "h-dvh");
+        expect(panel).not.toHaveClass("fixed");
+        expect(main()).not.toHaveAttribute("inert");
+      }
+      expect(header()).not.toHaveAttribute("inert");
+    },
+  );
+
+  it("moves the open panel over the page as the rail is pinned, and back beside it as it is unpinned", async () => {
+    signedIn();
+    renderApp("/task/" + ID);
+    act(() => setMedia({ width: 1200 }));
+    const panel = await screen.findByRole("complementary", { name: "Pay rent" });
+    expect(main()).not.toHaveAttribute("inert");
+    act(() => setRailPinned(true));
+    expect(panel).toHaveClass("fixed");
+    expect(main()).toHaveAttribute("inert");
+    act(() => setRailPinned(false));
+    expect(panel).toHaveClass("sticky");
+    expect(main()).not.toHaveAttribute("inert");
   });
 
   it("opens straight from the address, and the panel's Close goes home", async () => {

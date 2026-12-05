@@ -163,8 +163,9 @@ export function useScreenSelection(
  *           context menu, do too, in place of the browser's
  *   ?       opens "Keyboard shortcuts"
  *
- * While a task's panel lies over the page (768 to 1,099 px wide, where
- * main is inert: shell.tsx), the keys that act on what it covers, n, j,
+ * While a task's panel lies over the page (usePanelOver: 768 to 1,099 px
+ * wide, or to 1,279 px with the rail pinned, where main is inert:
+ * shell.tsx), the keys that act on what it covers, n, j,
  * k, x, Enter and the menu's keys, do nothing and leave the key to the
  * browser: the rows and quick add are beneath it. /, Escape and ? act as
  * ever.

@@ -43,8 +43,10 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
  * the sign-in screen too; the session gate around the header and main (the
  * sign-in, refusal and problem screens in their place); and the toasts,
  * once. At /task/:id the task's panel (Tasks 11 and 13) sits beside the
- * header and main on desktop from 1,100 px wide, and over main, below the
- * header, under that, where main is inert while it is open; on a phone the
+ * header and main on desktop where the column keeps 552 px of content
+ * beside it, and over main, below the header, where it would not
+ * (usePanelOver, by the width and the rail's pin), main then inert while
+ * it is open; on a phone the
  * task is a sheet over the header and main (task-sheet.tsx), which are
  * inert while it is open. The panel's host (what it needs from the rest of
  * the app: the toaster, the report, completion, Task 13's pieces) and the
@@ -62,7 +64,7 @@ export function Shell() {
   const phone = layout === "phone";
   const taskId = useMatch("/task/:id")?.params.id;
   const { state } = useLocation();
-  // 768 to 1,099 px with a task open: the panel lies over the page, below
+  // A task open where its panel lies over the page (usePanelOver), below
   // the header. The header stays in reach, held at the top; the page
   // beneath the panel is out of reach, as under a dialog, so that neither
   // Tab nor the keys land on a row the panel covers.
@@ -89,17 +91,17 @@ export function Shell() {
           <ScreenKeysProvider>
             <RowMenuProvider>
               {/* The panel sits beside the header and main, not under the
-              header: from 1,100 px it is as tall as the window and sticks to
-              its top (task-panel.tsx), so it fits the window whether the
-              page is scrolled or not, and adds no height of its own. Below
-              1,100 px it lies over main, below the header (over). A phone's
+              header: beside the column it is as tall as the window and sticks
+              to its top (task-panel.tsx), so it fits the window whether the
+              page is scrolled or not, and adds no height of its own.
+              Narrower, it lies over main, below the header (over). A phone's
               sheet is portalled over everything. */}
               <div className="flex flex-1">
                 {/* The sidebar's place: empty in version 1; the switcher of
                 design 12 (Home, Today, Upcoming, each project, each saved
                 filter) goes here, before the header and main. */}
                 <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
-                  <Header layout={layout} stuck={over} />
+                  <Header layout={layout} />
                   <main
                     id="main"
                     tabIndex={-1}

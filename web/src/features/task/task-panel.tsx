@@ -10,6 +10,7 @@ import {
 } from "@/features/task/open-task";
 import { TaskBoundary } from "@/features/task/task-boundary";
 import { TaskView } from "@/features/task/task-view";
+import { usePanelOver } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 
@@ -22,14 +23,18 @@ export type TaskPanelProps = {
 
 /**
  * The task panel on desktop (web design 6, "Open"): an aside on the right,
- * named by the task's title, beside the home screen from 1,100 px wide and
- * over the right of it, with a shadow, below that, starting below the
- * header, which stays in reach while the page beneath is not (shell.tsx).
+ * named by the task's title, beside the list it was opened from where the
+ * column keeps 552 px of content beside it, and over the right of the
+ * page, with a shadow, where it would not (usePanelOver: below 1,100 px
+ * wide, or 1,280 px with the rail pinned; phase 2 design 5.2), starting
+ * below the header, which stays in reach while the page beneath is not
+ * (shell.tsx).
  * Focus moves to the title when the panel opens and goes back to the
  * task's row when it closes; Close and Escape close it, and so does the
  * browser's Back, which takes the address back to the list.
  */
 export function TaskPanel({ taskId, onClose }: TaskPanelProps) {
+  const over = usePanelOver();
   const titleId = useId();
   const ref = useRef<HTMLElement>(null);
   return (
@@ -43,14 +48,15 @@ export function TaskPanel({ taskId, onClose }: TaskPanelProps) {
       className={cn(
         "w-[440px] max-w-full shrink-0 overflow-y-auto border-l border-line bg-raised",
         "px-6 pt-[22px] pb-10",
-        // 768 to 1,099 px: over the right of the page, from the header's
-        // rule (its 65 px, header-frame.ts) to the window's foot. The
-        // header stays in reach above it, held at the top (header.tsx);
-        // main, beneath it, is inert while it is open (shell.tsx).
-        "fixed top-[65px] right-0 bottom-0 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.18)]",
-        // From 1,100 px: beside the column, the window's height.
-        "min-[1100px]:sticky min-[1100px]:top-0 min-[1100px]:bottom-auto min-[1100px]:h-dvh",
-        "min-[1100px]:z-auto min-[1100px]:shadow-none",
+        over
+          ? // Over the right of the page (usePanelOver), from the header's
+            // rule (its 65 px, header-frame.ts) to the window's foot. The
+            // header stays in reach above it, held at the top
+            // (header.tsx), and the rail beside the page; main, beneath
+            // it, is inert while it is open (shell.tsx).
+            "fixed top-[65px] right-0 bottom-0 z-20 shadow-[0_4px_24px_rgba(0,0,0,0.18)]"
+          : // Beside the column, the window's height, beside the header too.
+            "sticky top-0 h-dvh",
       )}
     >
       {/* Keyed by the task: another task opened in the panel starts afresh. */}
