@@ -443,7 +443,8 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
 - **Where:** "New project…", the last option of quick add's Project select
   and of the panel's; "New label…", under the labels of the panel's
   popover and of quick add's expander. Each opens a small form in place: a
-  labelled field, Cancel, and Add. One form is open at a time in quick
+  labelled field, then Add and Cancel, in the order and place of the
+  panel's editors' Save and Cancel. One form is open at a time in quick
   add. Escape cancels the form alone: it is heard on the window, before a
   Radix popover or dialog (which listen on the document as it captures)
   and before any shortcut, so the popover, the phone's sheet or the panel

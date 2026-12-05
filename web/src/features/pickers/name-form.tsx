@@ -176,12 +176,13 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
           Use “{use.name}”
         </Button>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
-          Cancel
-        </Button>
+      {/* The panel's editors' order: the action, then Cancel, under the field. */}
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="plain" size={layout} aria-disabled={busy || undefined} onClick={submit}>
           Add {what}
+        </Button>
+        <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
+          Cancel
         </Button>
       </div>
     </div>
