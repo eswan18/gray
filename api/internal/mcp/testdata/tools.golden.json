@@ -193,5 +193,619 @@
       "additionalProperties": false
     },
     "title": "Today's overview"
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get a task"
+    },
+    "description": "One task in full, by its ref or id: everything list_tasks shows plus its id (which delete_task takes), description, project id, labels with their ids, ready date or lead, repeat rule and modes, and when it was made and last changed. Also its most recent comments (comments, default 10, newest first; more_comments says whether there are older ones; by_you is false for a comment someone else wrote) and, with history: true, its last 20 events: each completion, skip and reopen, with the occurrence acted on. An expired task (overdue_mode expire, past its day) is found here, with is_expired true, though no list shows it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "comments": {
+          "type": "integer",
+          "description": "how many of its most recent comments, 0 to 50",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 50
+        },
+        "history": {
+          "type": "boolean",
+          "description": "whether to give its last 20 events",
+          "default": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "name": "get_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "by_you": {
+                "type": "boolean",
+                "description": "false for a comment someone else wrote"
+              },
+              "body": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "by_you",
+              "body",
+              "created_at"
+            ],
+            "additionalProperties": false
+          },
+          "description": "its most recent comments, newest first"
+        },
+        "more_comments": {
+          "type": "boolean",
+          "description": "whether it has older comments than these"
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "completed, skipped or reopened"
+              },
+              "occurrence_date": {
+                "type": [
+                  "null",
+                  "string"
+                ],
+                "description": "the occurrence acted on; for a reopen, the due date restored"
+              },
+              "occurred_at": {
+                "type": "string"
+              },
+              "by_you": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "occurrence_date",
+              "occurred_at",
+              "by_you"
+            ],
+            "additionalProperties": false
+          },
+          "description": "its last 20 events, newest first, when history was asked for"
+        }
+      },
+      "required": [
+        "task",
+        "comments",
+        "more_comments",
+        "history"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Get a task"
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List saved filters"
+    },
+    "description": "List the saved filters: id, name and where, the SQL clause each runs (list_tasks explains clauses). list_tasks runs one given its name or id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "name": "list_filters",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "filters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "where": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "where"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "filters"
+      ],
+      "additionalProperties": false
+    },
+    "title": "List saved filters"
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List a project's labels"
+    },
+    "description": "List a project's labels, the project by name or id: id and name, by name. A task can carry only labels of its own project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "the project's name or id",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "name": "list_labels",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "description": "the project, its id and name",
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "project",
+        "labels"
+      ],
+      "additionalProperties": false
+    },
+    "title": "List a project's labels"
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List projects"
+    },
+    "description": "List the projects: id, name, and is_personal, true for the personal project, where a task goes when none is named and which cannot be deleted. Projects come in the order they were made.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "name": "list_projects",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "is_personal": {
+                "type": "boolean",
+                "description": "the personal project, where a task goes when none is named; it cannot be deleted"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "is_personal"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "additionalProperties": false
+    },
+    "title": "List projects"
+  },
+  {
+    "annotations": {
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List tasks"
+    },
+    "description": "List tasks, 25 at a time unless limit says otherwise (at most 100), as rows with ref (the short id every task tool takes), title, project, priority, due_date, shown_on, due_time, labels and state; get_task gives the rest. has_more and next_offset page on. Which tasks: at most one of where, a SQL clause (below); filter, a saved filter's name or id (list_filters); or q, text the titles contain, ignoring case, among open and done tasks. With none of them the list is the open tasks that are ready (is_ready AND completed_at IS NULL), so a task whose ready date has not come is left out. project, a name or id, keeps one project's tasks. The default order is by shown_on, due_time, priority and age; sort and order change it.\n\nwhere is a boolean SQL expression over the view api.tasks, whose columns are: id uuid; title text; description text; project text (the project's name); labels text[] (label names); priority integer (1 highest to 4, none); due_date date (the date the task is shown on, which rows call shown_on); due_time time; is_overdue, is_ready, is_recurring boolean; completed_at timestamptz (null while open; a repeating task stays open); created_at, updated_at timestamptz. CURRENT_DATE is the account's today and now() the current instant; CURRENT_DATE + 7 is a week ahead. A clause sees done tasks unless it says completed_at IS NULL; expired tasks are never listed. Text compares by code point ('B' < 'a'), so compare lower(title) or use ILIKE to ignore case. Comparisons, AND, OR, NOT, IS NULL, IN, BETWEEN, LIKE, ILIKE, CASE, COALESCE, casts, = ANY(labels), labels @> ARRAY['a','b'], cardinality(labels), and common date, text and number functions are allowed; subqueries, other tables and regular expressions are not. A clause is at most 2,000 bytes, may match at most 50,000 tasks and must finish in 2 seconds; one clause runs at a time for an account, and another at the same moment waits up to 2 seconds and is then refused as busy. A refused clause is an error saying what is wrong and where.\n\nExamples: due_date <= CURRENT_DATE AND completed_at IS NULL (open, due today or before); completed_at IS NULL AND project = 'Work' AND priority = 1; 'errand' = ANY(labels) AND completed_at IS NULL; completed_at >= CURRENT_DATE - 7 (done in the last week); due_date IS NULL AND completed_at IS NULL (open and undated).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "where": {
+          "type": "string",
+          "description": "a SQL where clause over api.tasks (see the description)",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "filter": {
+          "type": "string",
+          "description": "a saved filter's name or id, to run it",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "q": {
+          "type": "string",
+          "description": "text the titles contain, ignoring case",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "project": {
+          "type": "string",
+          "description": "a project's name or id: keeps only its tasks",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "sort": {
+          "type": "string",
+          "description": "the sort key",
+          "enum": [
+            "due_date",
+            "priority",
+            "created_at",
+            "updated_at",
+            "title",
+            "completed_at"
+          ]
+        },
+        "order": {
+          "type": "string",
+          "description": "asc or desc",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "description": "how many tasks, 1 to 100",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "type": "integer",
+          "description": "how many tasks to skip",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "name": "list_tasks",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string",
+                "description": "the task's short id, which every task tool takes; it may grow as tasks are added"
+              },
+              "title": {
+                "type": "string"
+              },
+              "project": {
+                "type": "string",
+                "description": "the project's name"
+              },
+              "priority": {
+                "type": "integer",
+                "description": "1 (highest) to 4 (none)"
+              },
+              "due_date": {
+                "type": [
+                  "null",
+                  "string"
+                ],
+                "description": "the stored due date, YYYY-MM-DD: what add_task and update_task set and complete_task names"
+              },
+              "shown_on": {
+                "type": [
+                  "null",
+                  "string"
+                ],
+                "description": "the date Gray shows the task on, and a filter's due_date: today for an overdue bump_today task, else due_date"
+              },
+              "due_time": {
+                "type": [
+                  "null",
+                  "string"
+                ],
+                "description": "HH:MM"
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "label names"
+              },
+              "is_recurring": {
+                "type": "boolean"
+              },
+              "is_ready": {
+                "type": "boolean"
+              },
+              "is_overdue": {
+                "type": "boolean"
+              },
+              "completed_at": {
+                "type": [
+                  "null",
+                  "string"
+                ],
+                "description": "null while open; a repeating task stays open"
+              }
+            },
+            "required": [
+              "ref",
+              "title",
+              "project",
+              "priority",
+              "due_date",
+              "shown_on",
+              "due_time",
+              "labels",
+              "is_recurring",
+              "is_ready",
+              "is_overdue",
+              "completed_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "the offset of the next page, or null when there is none"
+        }
+      },
+      "required": [
+        "tasks",
+        "has_more",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    },
+    "title": "List tasks"
   }
 ]

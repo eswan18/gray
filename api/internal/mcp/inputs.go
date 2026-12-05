@@ -86,6 +86,11 @@ func integer(description string, lo, hi int) *jsonschema.Schema {
 		Minimum: ptr(float64(lo)), Maximum: ptr(float64(hi))}
 }
 
+// atLeast is an integer of lo or more.
+func atLeast(description string, lo int) *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "integer", Description: description, Minimum: ptr(float64(lo))}
+}
+
 func boolean(description string) *jsonschema.Schema {
 	return &jsonschema.Schema{Type: "boolean", Description: description}
 }

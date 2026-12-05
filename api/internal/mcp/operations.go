@@ -17,6 +17,16 @@ import (
 type Operations interface {
 	Me(ctx context.Context, userID uuid.UUID) (wire.User, error)
 	Home(ctx context.Context, userID uuid.UUID) (webwire.Home, error)
+
+	ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error)
+	GetTask(ctx context.Context, userID uuid.UUID, ref string) (wire.Task, error)
+	ListComments(ctx context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.Comment, error)
+	ListTaskEvents(ctx context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.TaskEvent, error)
+	ListProjects(ctx context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.Project, error)
+	ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp ops.ListParams) ([]wire.Label, error)
+	ListFilters(ctx context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.SavedFilter, error)
+	ResolveProject(ctx context.Context, userID uuid.UUID, nameOrID string) (wire.Project, error)
+	ResolveFilter(ctx context.Context, userID uuid.UUID, nameOrID string) (wire.SavedFilter, error)
 }
 
 var _ Operations = (*ops.Ops)(nil)

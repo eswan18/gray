@@ -22,8 +22,16 @@ type fakeOps struct {
 	args map[string][]any // each method's last call's arguments, after ctx
 	errs map[string]error
 
-	me   wire.User
-	home webwire.Home
+	me       wire.User
+	home     webwire.Home
+	tasks    []wire.Task // what ListTasks pages through
+	task     wire.Task   // what every task read and write returns
+	comments []wire.Comment
+	events   []wire.TaskEvent
+	projects []wire.Project
+	labels   []wire.Label
+	filters  []wire.SavedFilter
+	removed  []string // MoveTask's removed labels
 }
 
 func newFakeOps(w *world) *fakeOps {
@@ -36,8 +44,82 @@ func newFakeOps(w *world) *fakeOps {
 		me: wire.User{ID: testUser, Username: "sam", DisplayName: &name, Timezone: "Europe/Paris",
 			PersonalProjectID: uuid.MustParse("11111111-1111-4111-8111-111111111111"),
 			NewTaskRepeatMode: "schedule", NewTaskOverdueMode: "stay", Today: today},
-		home: sampleHome(today),
+		home:     sampleHome(today),
+		tasks:    []wire.Task{sampleTask(0), sampleTask(1), sampleTask(2)},
+		task:     sampleTask(7),
+		comments: []wire.Comment{sampleComment(1, testUser), sampleComment(2, otherUser)},
+		events: []wire.TaskEvent{{ID: uuid.New(), Kind: "completed", OccurrenceDate: &today,
+			OccurredAt: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC), ActorID: testUser}},
+		projects: []wire.Project{
+			{ID: uuid.MustParse("11111111-1111-4111-8111-111111111111"), Name: "PERSONAL-SENTINEL", IsPersonal: true},
+			{ID: uuid.MustParse("22222222-2222-4222-8222-222222222222"), Name: "PROJECT-SENTINEL"},
+		},
+		labels: []wire.Label{{ID: uuid.MustParse("33333333-3333-4333-8333-333333333333"),
+			ProjectID: uuid.MustParse("22222222-2222-4222-8222-222222222222"), Name: "LABEL-SENTINEL"}},
+		filters: []wire.SavedFilter{{ID: uuid.MustParse("44444444-4444-4444-8444-444444444444"),
+			Name: "FILTER-SENTINEL", Where: "WHERE-SENTINEL = 1"}},
 	}
+}
+
+// otherUser is another member of a project, whose comments by_you is
+// false for.
+var otherUser = uuid.MustParse("55555555-5555-4555-8555-555555555555")
+
+func sampleComment(n int, author uuid.UUID) wire.Comment {
+	at := time.Date(2026, 12, 1, n, 0, 0, 0, time.UTC)
+	return wire.Comment{ID: uuid.New(), AuthorID: author, Body: "COMMENT-SENTINEL", CreatedAt: at, UpdatedAt: at}
+}
+
+// window is a page of all, as ops pages a list.
+func window[T any](all []T, lp ops.ListParams) []T {
+	limit := lp.Limit
+	if limit == 0 {
+		limit = ops.DefaultLimit
+	}
+	start := min(lp.Offset, len(all))
+	return all[start:min(start+limit, len(all))]
+}
+
+func (f *fakeOps) ListTasks(_ context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error) {
+	err := f.record("ListTasks", userID, p)
+	return window(f.tasks, ops.ListParams(p.ListParams)), err
+}
+
+func (f *fakeOps) GetTask(_ context.Context, userID uuid.UUID, ref string) (wire.Task, error) {
+	return f.task, f.record("GetTask", userID, ref)
+}
+
+func (f *fakeOps) ListComments(_ context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.Comment, error) {
+	err := f.record("ListComments", userID, ref, lp)
+	return window(f.comments, lp), err
+}
+
+func (f *fakeOps) ListTaskEvents(_ context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.TaskEvent, error) {
+	err := f.record("ListTaskEvents", userID, ref, lp)
+	return window(f.events, lp), err
+}
+
+func (f *fakeOps) ListProjects(_ context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.Project, error) {
+	err := f.record("ListProjects", userID, lp)
+	return window(f.projects, lp), err
+}
+
+func (f *fakeOps) ListLabels(_ context.Context, userID, projectID uuid.UUID, lp ops.ListParams) ([]wire.Label, error) {
+	err := f.record("ListLabels", userID, projectID, lp)
+	return window(f.labels, lp), err
+}
+
+func (f *fakeOps) ListFilters(_ context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.SavedFilter, error) {
+	err := f.record("ListFilters", userID, lp)
+	return window(f.filters, lp), err
+}
+
+func (f *fakeOps) ResolveProject(_ context.Context, userID uuid.UUID, nameOrID string) (wire.Project, error) {
+	return f.projects[1], f.record("ResolveProject", userID, nameOrID)
+}
+
+func (f *fakeOps) ResolveFilter(_ context.Context, userID uuid.UUID, nameOrID string) (wire.SavedFilter, error) {
+	return f.filters[0], f.record("ResolveFilter", userID, nameOrID)
 }
 
 // record notes a call of method, and returns the error the test set for
