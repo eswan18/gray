@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -133,6 +134,25 @@ func TestLabelNames(t *testing.T) {
 	got, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: strings.Repeat("ü", 100)})
 	require.NoError(t, err)
 	assert.Equal(t, strings.Repeat("ü", 100), got.Name)
+
+	// A name shaped like a date shortcut's body, such as the 3d of +3d, in
+	// either case and with any number of digits, trimmed first (the shared
+	// table is internal/dbtest's TestLabelNameRuleAgrees).
+	for _, bad := range []string{"3d", "10W", " 1m ", "2Y", "0d", "12345d"} {
+		_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: bad})
+		ve := requireField(t, err, "name")
+		assert.Equal(t, map[string][]string{"name": {rules.DateShortcutNameMessage}}, ve.Fields, "%q", bad)
+		_, err = e.ops.UpdateLabel(e.ctx, e.a, l.ID, wire.LabelPatch{Name: wire.Some(bad)})
+		ve = requireField(t, err, "name")
+		assert.Equal(t, map[string][]string{"name": {rules.DateShortcutNameMessage}}, ve.Fields, "%q", bad)
+	}
+	for _, good := range []string{"+3d", "3 d", "3days", "3h", "d3"} {
+		_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: good})
+		require.NoError(t, err, "%q", good)
+	}
+	renamed, err := e.ops.UpdateLabel(e.ctx, e.a, l.ID, wire.LabelPatch{Name: wire.Some("y2k")})
+	require.NoError(t, err)
+	assert.Equal(t, "y2k", renamed.Name)
 }
 
 func TestLabelNameInUse(t *testing.T) {

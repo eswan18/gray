@@ -276,7 +276,8 @@ func (s *shape) liveWhere(match func(callerTask) bool) []uuid.UUID {
 
 // firstInDefaultOrder is the live task the default order puts first:
 // undated tasks last, then by due date, priority and creation, which is n
-// order.
+// order. The default order's due time, between the date and the priority,
+// orders nothing here: no task of the shape has one.
 func (s *shape) firstInDefaultOrder() uuid.UUID {
 	live := slices.DeleteFunc(slices.Clone(s.tasks), func(c callerTask) bool { return c.deleted })
 	slices.SortFunc(live, func(a, b callerTask) int {

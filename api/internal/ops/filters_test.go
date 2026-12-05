@@ -125,8 +125,9 @@ func TestListSortAndPaging(t *testing.T) {
 	}
 	all := wire.TaskListParams{Where: strp("true")}
 
-	// The default order: displayed due date, undated last, then priority,
-	// then creation.
+	// The default order: displayed due date, undated last, then due time
+	// (none here has one; internal/store's TestListOrdersADayByItsDueTimes
+	// orders by it), then priority, then creation.
 	got := e.list(e.a, all)
 	titles := func(list []wire.Task) string {
 		var s []string

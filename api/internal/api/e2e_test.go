@@ -254,6 +254,95 @@ func TestEndToEnd(t *testing.T) {
 	assert.True(t, expired[names.RefreshToken])
 }
 
+// GET /tasks lists a day's tasks in the order of their due times, the
+// untimed ones after the timed, and only then by priority and creation: the
+// owner's day, added in this order, came by priority and creation alone,
+// whatever the times. With order=desc the dates, the times and the later
+// terms reverse, and untimed and undated tasks stay last. sort=due_date
+// orders by the date and the time alone, ties by id. Each of two users with
+// tasks on the same day lists only their own.
+func TestTheTaskListOrdersADayByItsDueTimes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ada, bob := e.user(), e.sessionClient()
+	var me wire.User
+	ada.mustDo(t, http.MethodGet, path("me"), nil, &me)
+	day, after := addDays(t, me.Today, 1).String(), addDays(t, me.Today, 2).String()
+	create := func(c *client, title string, priority int, due, at string) {
+		t.Helper()
+		body := map[string]any{"title": title, "priority": priority}
+		if due != "" {
+			body["due_date"] = due
+		}
+		if at != "" {
+			body["due_time"] = at
+		}
+		var task wire.Task
+		c.mustDo(t, http.MethodPost, path("tasks"), body, &task)
+		require.Equal(t, title, task.Title)
+	}
+	for _, task := range []struct {
+		title    string
+		priority int
+		at       string
+	}{
+		{"untimed p2", 2, ""}, {"20:00 p3", 3, "20:00"}, {"09:00 p3", 3, "09:00"}, {"07:00", 4, "07:00"},
+		{"10:00", 4, "10:00"}, {"09:00 a", 4, "09:00"}, {"untimed a", 4, ""}, {"untimed b", 4, ""},
+		{"09:00 b", 4, "09:00"}, {"untimed c", 4, ""}, {"09:00 c", 4, "09:00"},
+	} {
+		create(ada, task.title, task.priority, day, task.at)
+	}
+	create(ada, "the day after, untimed p1", 1, after, "")
+	create(ada, "undated p1", 1, "", "")
+	create(bob, "Bob's untimed p1", 1, day, "")
+	create(bob, "Bob's 08:00", 4, day, "08:00")
+
+	list := func(c *client, query string) []wire.Task {
+		t.Helper()
+		var tasks []wire.Task
+		c.mustDo(t, http.MethodGet, path("tasks")+query, nil, &tasks)
+		return tasks
+	}
+	assert.Equal(t, []string{
+		"07:00", "09:00 p3", "09:00 a", "09:00 b", "09:00 c", "10:00", "20:00 p3",
+		"untimed p2", "untimed a", "untimed b", "untimed c",
+		"the day after, untimed p1", "undated p1",
+	}, titles(list(ada, "")), "the default order")
+	assert.Equal(t, []string{
+		"the day after, untimed p1",
+		"20:00 p3", "10:00", "09:00 c", "09:00 b", "09:00 a", "09:00 p3", "07:00",
+		"untimed c", "untimed b", "untimed a", "untimed p2",
+		"undated p1",
+	}, titles(list(ada, "?order=desc")), "the default order, descending")
+	assert.Equal(t, []string{"Bob's 08:00", "Bob's untimed p1"}, titles(list(bob, "")), "Bob's list")
+
+	// Ties under sort=due_date go by id, which is random here, so only each
+	// task's date and time are compared.
+	when := func(tasks []wire.Task) []string {
+		out := []string{}
+		for _, task := range tasks {
+			switch {
+			case task.DisplayDueDate == nil:
+				out = append(out, "undated")
+			case task.DueTime == nil:
+				out = append(out, task.DisplayDueDate.String()+" untimed")
+			default:
+				out = append(out, task.DisplayDueDate.String()+" "+task.DueTime.String())
+			}
+		}
+		return out
+	}
+	at := func(clock string) string { return day + " " + clock }
+	assert.Equal(t, []string{
+		at("07:00"), at("09:00"), at("09:00"), at("09:00"), at("09:00"), at("10:00"), at("20:00"),
+		at("untimed"), at("untimed"), at("untimed"), at("untimed"), after + " untimed", "undated",
+	}, when(list(ada, "?sort=due_date")), "sort=due_date")
+	assert.Equal(t, []string{
+		after + " untimed", at("20:00"), at("10:00"), at("09:00"), at("09:00"), at("09:00"), at("09:00"), at("07:00"),
+		at("untimed"), at("untimed"), at("untimed"), at("untimed"), "undated",
+	}, when(list(ada, "?sort=due_date&order=desc")), "sort=due_date&order=desc")
+}
+
 // goldenPlaceholders replace what differs from run to run.
 var goldenPlaceholders = []struct {
 	re   *regexp.Regexp
