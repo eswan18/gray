@@ -339,8 +339,8 @@ with the SQL that defines it; completion with undo; a task panel that
 edits every field, with comments; search by title or by a raw `WHERE`
 clause; light and dark themes; keyboard shortcuts on desktop (`?` lists
 them); and a phone layout that installs to the home screen. The design is
-`docs/superpowers/specs/2026-12-03-web-design.md`; its section 16 says
-what the build changed and what is not yet verified on a real phone.
+`docs/superpowers/specs/2026-12-03-web-design.md`, which also lists what
+is not yet verified on a real phone.
 
 Quick add reads a typed line as the CLI's add does ("Typing a task's
 details", below): typing `Call dentist due tom 2pm p2 +health` shows
@@ -584,7 +584,7 @@ markers and from `-l` are added together.
 
 This is on by default, so a title that holds a bare `p1`, `due` and a date,
 `every` and a period, or `/` or `+` and the name of one of your projects or
-labels is now read, also when a script that predates it passes the title.
+labels is read, also when a script passes the title.
 `gray add --literal` takes the title exactly as given and reads no marker,
 as a script that passes arbitrary titles should:
 

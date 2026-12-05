@@ -146,7 +146,7 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
 /**
  * Quick add (web design 5, "Quick add"): one field, first on the home
  * screen. Enter adds the task to the default project (defaultProjectId:
- * the personal project in version 1, owner's decision 15.4) with no dates.
+ * the personal project in version 1, web design 5 and 12) with no dates.
  * "More" reveals typed controls for the due date and time, the project
  * and the project's labels.
  *
@@ -667,7 +667,7 @@ type MoreFieldsProps = {
  * Labels belong to one project, so choosing another project clears every
  * chosen label, and says which.
  *
- * A new project or label (web design 16): the Project select's last
+ * A new project or label (web design 6, "A new project or label"): the Project select's last
  * option, "New project…", opens a field for the new project's name under
  * the select, when chosen by the pointer, from the open list or a phone's
  * picker, or by Enter once the arrows reach it (the arrows alone, and

@@ -16,7 +16,7 @@
  * is a convenience, never something the app depends on.
  *
  * Both bounds keep one tab's drafts small: no field takes more than
- * MAX_DRAFT_LENGTH characters (a description or a comment, CLAUDE.md
+ * MAX_DRAFT_LENGTH characters (a description or a comment, api/CLAUDE.md
  * "Field limits"), and a person has at most a few fields open at once.
  *
  * A draft is the account's that typed it: each is stored with its user's

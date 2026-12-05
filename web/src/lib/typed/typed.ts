@@ -166,8 +166,8 @@ export type Needs = {
 export { FIRST_DATE, LAST_DATE, MAX_INTERVAL };
 
 /**
- * Design Q1's answer, the one place it lives, as namedDaysStartToday in the
- * Go's when.go: a typed repeat with no date starts on the first day on or
+ * The owner's rule of design 5.11, the one place it lives, as
+ * namedDaysStartToday in the Go's when.go: a typed repeat with no date starts on the first day on or
  * after today that it lands on, so "every mon,wed,fri" typed on a Friday
  * starts that Friday. Reversing it is this line and the Go's, then make
  * typed-cases.
@@ -792,7 +792,7 @@ function dueAt(ws: readonly Word[], i: number): Segment | null {
   return seg;
 }
 
-/** relativeAt: a relative date at ws[i], a word of design 5.3's row 4, and the at-time after it (design 5.4, Q6). */
+/** relativeAt: a relative date at ws[i], a word of design 5.3's row 4, and the at-time after it (design 5.4). */
 function relativeAt(ws: readonly Word[], i: number): Segment {
   const seg = segment("date", i, i);
   dateAt(ws, i, seg);
@@ -976,7 +976,7 @@ function implied(l: Landing, today: CivilDate, at: string | null, now: number): 
 // --------------------------------------------------- names (names.go)
 
 /**
- * Key: a name as typed names compare (design 5.8, Q13): in Unicode NFC,
+ * Key: a name as typed names compare (design 5.8): in Unicode NFC,
  * each run of white space one space, the white space around it removed,
  * then each code point the least of its simple case-folding orbit, as Go's
  * unicode.SimpleFold walks it: a to z to A to Z here, and outside ASCII by

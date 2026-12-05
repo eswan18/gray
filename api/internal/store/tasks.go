@@ -209,10 +209,10 @@ WHERE t.id = $1`
 	// firstStatement) keeps Postgres reading each project through
 	// (project_id, id) rather than scanning the whole table, which it did
 	// for a caller with one project beside one user with many tasks in
-	// another (W1). TestListReadsOnlyTheCallersTasks holds it in that shape,
-	// with a control that scans without the setting, and
-	// TestListMatchesTheOldList holds the rows to the list's earlier
-	// statement.
+	// another (membership design, 5.2). TestListReadsOnlyTheCallersTasks
+	// holds it in that shape, with a control that scans without the
+	// setting, and TestListMatchesTheOldList holds the rows to the list's
+	// earlier statement.
 	listTasksSQL = `WITH ` + myProjects + `,
 ` + listPage + `,
 ` + pageShortIDs + `

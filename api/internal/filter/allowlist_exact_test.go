@@ -17,7 +17,7 @@ import (
 // kind of node added to it, or a rule loosened, passes every test that
 // checks only what is refused today. These tests pin it exactly. When one
 // fails, the allowlist changed: update the want lists only once the change
-// has been reviewed as a security change (CLAUDE.md, "Never add a function
+// has been reviewed as a security change (api/CLAUDE.md, "Never add a function
 // or operator to the filter allowlist without a measured cost factor and a
 // size bound").
 //

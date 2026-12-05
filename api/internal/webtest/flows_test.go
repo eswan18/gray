@@ -139,7 +139,7 @@ func TestSignInAddAndSee(t *testing.T) {
 
 	id := h.taskID(u, "Buy milk")
 	task := h.Task(u, id)
-	assert.Equal(t, h.Me(u).PersonalProjectID, task.ProjectID, "quick add's project is the personal one (15.4)")
+	assert.Equal(t, h.Me(u).PersonalProjectID, task.ProjectID, "quick add's project is the personal one (web design 5)")
 	assert.Nil(t, task.DueDate)
 	assert.Equal(t, "/task/"+id.String(), h.Attr(Link("Buy milk"), "href"), "the title links to the task's full id")
 

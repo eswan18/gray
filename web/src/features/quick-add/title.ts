@@ -1,6 +1,6 @@
 /**
  * A new task's title, by the server's rules (api/internal/rules,
- * ValidateTaskFields; CLAUDE.md "Field limits"): 1 to 500 characters once
+ * ValidateTaskFields; api/CLAUDE.md "Field limits"): 1 to 500 characters once
  * the white space around it is trimmed, and no NUL. The server trims with
  * Go's strings.TrimSpace and counts runes, so this trims the same white
  * space (Unicode's White_Space, which is not quite JavaScript's: NEL is in

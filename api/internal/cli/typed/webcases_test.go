@@ -24,7 +24,7 @@ import (
 // it writes every case of this package's tests, and thousands generated
 // here, with the Go's whole result for each, to webTypedCases, which the
 // web app's tests hold its port to row by row; and the case folding names
-// compare by (design 5.8, Q13) to webFoldTable, from unicode.SimpleFold,
+// compare by (design 5.8) to webFoldTable, from unicode.SimpleFold,
 // which the port folds by. Without -update it fails when either file is
 // not exactly what it would write, so that a change to the grammar fails
 // here until the port has been run against it. "make typed-cases" from the
@@ -536,7 +536,7 @@ func wordsGroup() group {
 }
 
 // namesGroup is the world's names in other cases, spacings and quotes; and
-// every case-folding orbit with a member outside ASCII (design 5.8, Q13),
+// every case-folding orbit with a member outside ASCII (design 5.8),
 // five orbits a row: in a world of the row's own, the personal project
 // has a label named with each orbit's least member, typed with its
 // greatest.
@@ -690,8 +690,8 @@ func randomGroup() group {
 }
 
 // foldTS is fold.gen.ts: for every code point outside ASCII whose simple
-// case-folding orbit's least member is another, that member (design 5.8,
-// Q13). ASCII folds in the TypeScript itself, a to z to A to Z, as least
+// case-folding orbit's least member is another, that member (design
+// 5.8). ASCII folds in the TypeScript itself, a to z to A to Z, as least
 // does.
 func foldTS() []byte {
 	var b bytes.Buffer
