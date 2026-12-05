@@ -394,20 +394,23 @@ describe("a task opened by a short reference, as the CLI prints it", () => {
     ).toBeInTheDocument();
   });
 
-  it("on a phone, closes to the home in the address's place when the short address was where it started", async () => {
-    const s = serve([ok(homeOf(all))], "phone");
-    resolveRefs(s);
-    const view = renderApp(`/task/${rent.id.slice(0, 8)}`, { layout: "phone" });
-    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
-    await screen.findByRole("button", { name: "Title: Pay rent, change" });
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
-    // In the app, and in the task's place: Back has no task to bring back.
-    expect(view.router.state.historyAction).toBe("REPLACE");
-    await act(() => view.router.navigate(-1));
-    expect(view.router.state.location.pathname).toBe("/");
-  });
+  it.each(["desktop", "phone"] as const)(
+    "closes to the home in the address's place when the short address was where it started (%s)",
+    async (layout) => {
+      const s = serve([ok(homeOf(all))], layout);
+      resolveRefs(s);
+      const view = renderApp(`/task/${rent.id.slice(0, 8)}`, { layout });
+      await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`));
+      await screen.findByRole("button", { name: "Title: Pay rent, change" });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+      // In the app, and in the task's place: Back has no task to bring back.
+      expect(view.router.state.historyAction).toBe("REPLACE");
+      await act(() => view.router.navigate(-1));
+      expect(view.router.state.location.pathname).toBe("/");
+    },
+  );
 });
 
 const panel2 = (title: string) => screen.getByRole("complementary", { name: title });
@@ -448,13 +451,17 @@ describe("a delete from the panel, in the shell", () => {
   it("leaves focus on the next row, which keeps it once the lists are read again without the task", async () => {
     const s = serve([ok(homeOf(all)), ok(homeOf([plants, stamps]))]);
     const user = userEvent.setup();
-    renderApp("/");
+    const view = renderApp("/");
     await user.click(await screen.findByRole("link", { name: "Pay rent" }));
     await waitFor(() => expect(panelLoaded()).toBe(true));
     await user.click(within(panel()).getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete this task?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    // Closed as Close closes it: back to the list, no entry left for the
+    // deleted task.
+    expect(view.router.state.location.pathname).toBe("/");
+    expect(view.router.state.historyAction).toBe("POP");
     const next = screen.getByRole("link", { name: "Water plants" });
     await waitFor(() => expect(document.activeElement?.outerHTML).toBe(next.outerHTML));
     // The lists, read again, no longer hold the task: focus stays put.
@@ -568,7 +575,7 @@ describe("on a phone, the task's sheet in the shell", () => {
     screen.queryByRole("dialog", { name: title }) !== null &&
     screen.queryByRole("heading", { name: "Comments" }) !== null;
 
-  it("opens over the home from a row and closes back to it, leaving no entry for Back to open it again", async () => {
+  it("opens over the home from a row, which is behind it and out of reach, and closes back to it", async () => {
     serve([ok(homeOf(all))], "phone");
     const view = renderApp("/", { layout: "phone" });
     const user = userEvent.setup();
@@ -583,16 +590,8 @@ describe("on a phone, the task's sheet in the shell", () => {
 
     await user.click(within(sheetOf("Pay rent")).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
-    // Gone back, not on to a new "/": Back from here leaves the home.
-    expect(view.router.state.historyAction).toBe("POP");
-    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+    expect(screen.getByRole("link", { name: "Water plants" })).toBeInTheDocument();
     expect(document.title).toBe("Home · Gray");
-    // Forward opens it again, and Back closes it.
-    await act(() => view.router.navigate(1));
-    await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
-    await act(() => view.router.navigate(-1));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(view.router.state.location.pathname).toBe("/");
   });
 
   it("opens from the search over the search, as it was, and Back brings back the search with focus on the row", async () => {
@@ -656,5 +655,99 @@ describe("on a phone, the task's sheet in the shell", () => {
     expect(sheetOf("Pay rent")).toBeInTheDocument();
     expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`);
     await step(UNDO_WINDOW_MS);
+  });
+});
+
+// One close for both layouts (task-route.tsx): the desktop's panel as the
+// phone's sheet goes back to the list it was opened from, leaving history
+// as it was before the task opened.
+describe.each(["desktop", "phone"] as const)("closing a task in the shell (%s)", (layout) => {
+  /** The panel, or the sheet, named by the task's title. */
+  const role = layout === "phone" ? "dialog" : "complementary";
+  const theTask = (title: string) => screen.getByRole(role, { name: title });
+  const loaded = (title: string) =>
+    screen.queryByRole(role, { name: title }) !== null &&
+    screen.queryByRole("heading", { name: "Comments" }) !== null;
+
+  it("goes back to the list from a row, leaving no entry for Back to open it again; Forward opens it, Back closes it", async () => {
+    serve([ok(homeOf(all))], layout);
+    const view = renderApp("/", { layout });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Pay rent" }));
+    await waitFor(() => expect(loaded("Pay rent")).toBe(true));
+    await user.click(within(theTask("Pay rent")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+    // Gone back, not on to a new "/": Back from here leaves the home.
+    expect(view.router.state.historyAction).toBe("POP");
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+    // Forward opens it again, and Back closes it.
+    await act(() => view.router.navigate(1));
+    expect(view.router.state.location.pathname).toBe(`/task/${rent.id}`);
+    await waitFor(() => expect(loaded("Pay rent")).toBe(true));
+    await act(() => view.router.navigate(-1));
+    await waitFor(() => expect(screen.queryByRole(role)).toBeNull());
+    expect(view.router.state.location.pathname).toBe("/");
+  });
+
+  it("goes back to the search it was opened from, as it was, with focus on the task's row", async () => {
+    serve([ok(homeOf(all))], layout);
+    answers("get", "/api/v1/tasks", ok([rent, plants]));
+    const view = renderApp("/search?q=a", { layout });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Pay rent" }));
+    await waitFor(() => expect(loaded("Pay rent")).toBe(true));
+    await user.click(within(theTask("Pay rent")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(view.router.state.location.search).toBe("?q=a"));
+    expect(view.router.state.location.pathname).toBe("/search");
+    expect(view.router.state.historyAction).toBe("POP");
+    expect(screen.getByRole("textbox", { name: "Search titles" })).toHaveValue("a");
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+    expect(document.title).toBe("Search · Gray");
+  });
+});
+
+// On desktop the rows stay in reach beside the panel (from 1,100 px): a
+// row opens its task in the open one's place, so that one Close, or one
+// Back, returns to the list, never to the task opened before it.
+describe("on desktop, a task opened while another is open", () => {
+  const loadedIn = (title: string) =>
+    screen.queryByRole("complementary", { name: title }) !== null &&
+    screen.queryByRole("heading", { name: "Comments" }) !== null;
+
+  it("takes the open one's place in history: Close returns to the list, and Forward to the task last open", async () => {
+    serve();
+    const view = renderApp("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Pay rent" }));
+    await waitFor(() => expect(loadedIn("Pay rent")).toBe(true));
+    await user.click(within(main()).getByRole("link", { name: "Water plants" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${plants.id}`));
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await waitFor(() => expect(loadedIn("Water plants")).toBe(true));
+
+    await user.click(within(panel2("Water plants")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+    expect(view.router.state.historyAction).toBe("POP");
+    await waitFor(() =>
+      expect(within(main()).getByRole("link", { name: "Water plants" })).toHaveFocus(),
+    );
+    await act(() => view.router.navigate(1));
+    expect(view.router.state.location.pathname).toBe(`/task/${plants.id}`);
+    await waitFor(() => expect(loadedIn("Water plants")).toBe(true));
+  });
+
+  it("keeps where the app started: one opened over the task the app was opened at closes to the home in its place", async () => {
+    serve();
+    const view = renderApp(`/task/${rent.id}`);
+    await waitFor(() => expect(loadedIn("Pay rent")).toBe(true));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Water plants" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe(`/task/${plants.id}`));
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await waitFor(() => expect(loadedIn("Water plants")).toBe(true));
+    await user.click(within(panel2("Water plants")).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
+    // Not back out of the app: the home took the task's place.
+    expect(view.router.state.historyAction).toBe("REPLACE");
   });
 });

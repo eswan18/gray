@@ -1050,6 +1050,13 @@ func (tab *Tab) Back() {
 	tab.do("go back", chromedp.NavigateBack())
 }
 
+// Forward goes forward in the tab's history, as the browser's Forward
+// button.
+func (tab *Tab) Forward() {
+	tab.t.Helper()
+	tab.do("go forward", chromedp.NavigateForward())
+}
+
 // Location is the page's path and query.
 func (tab *Tab) Location() string {
 	tab.t.Helper()

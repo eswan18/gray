@@ -4,7 +4,7 @@ import { Link, useLocation } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
 import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
-import { openedFrom } from "@/features/task/task-entry";
+import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
 import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/slots/phone";
@@ -51,7 +51,8 @@ export interface TaskRowProps {
  * task, by its whole id (design 6), and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
- * phone shows behind the task's sheet.
+ * phone shows behind the task's sheet; beside another task's panel, it
+ * opens its task in that one's place in history (taskLink).
  *
  * Every string of the task's is a React text child: nothing here can
  * become HTML (design 9). Titles and project names take their own
@@ -77,10 +78,12 @@ export function TaskRow({
   useLayoutEffect(() => {
     if (selected && takeRowFocus(task.id)) focusRow(task.id);
   }, [selected, task.id]);
+  const opens = taskLink(location, task.id);
   const title = (
     <Link
-      to={"/task/" + task.id}
-      state={openedFrom(location)}
+      to={opens.to}
+      state={opens.state}
+      replace={opens.replace}
       dir="auto"
       // The keyboard's selection, said where focus lands as j and k move it.
       aria-current={selected ? "true" : undefined}

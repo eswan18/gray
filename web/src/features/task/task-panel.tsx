@@ -16,7 +16,7 @@ import { cn } from "@/ui/cn";
 export type TaskPanelProps = {
   /** The task's whole id, from the address (/task/<id>). */
   taskId: string;
-  /** Closes the panel: Close, Escape, or a task that is gone. The shell navigates to "/". */
+  /** Closes the panel: Close, Escape, or a task that is gone. It goes back in history to the list it was opened from, as the phone's sheet does, or home in the task's place where the app started (useTaskClose). */
   onClose(): void;
 };
 
@@ -26,7 +26,8 @@ export type TaskPanelProps = {
  * over the right of it, with a shadow, below that, starting below the
  * header, which stays in reach while the page beneath is not (shell.tsx).
  * Focus moves to the title when the panel opens and goes back to the
- * task's row when it closes; Close and Escape close it.
+ * task's row when it closes; Close and Escape close it, and so does the
+ * browser's Back, which takes the address back to the list.
  */
 export function TaskPanel({ taskId, onClose }: TaskPanelProps) {
   const titleId = useId();

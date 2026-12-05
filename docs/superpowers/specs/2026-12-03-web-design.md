@@ -192,8 +192,23 @@ empty sections.
   can become ambiguous. A task opened by a short id (as the CLI prints it,
   or pasted) is read by it once, and the address is then replaced by the
   task's whole id, the one key every write to the task uses; closing it,
-  where the app started, still stays in the app. Between 768 and 1,099 px
-  wide the panel lies over the right of the page, below the header, which
+  where the app started, still stays in the app. On either layout the task
+  closes by one rule, whichever way it is closed (Close, Escape, Back, a
+  delete, a task found gone, and the sheet's own ways below): opened from
+  the app, it goes back in history to the list it was opened from, as it
+  was (a search's words and place, focus on the task's row), so that no
+  entry is left for Back to open it again (Forward does); where the app
+  started (a shared link, a short id replaced by the whole), the home's
+  address takes the task's place, so that closing never leaves the app and
+  Back does not bring the task back; and one way at most acts, however many
+  are taken before the address changes. Another task opened while one is
+  open (its row beside the panel, `j` or `k` and Enter, quick add's Open)
+  takes the open one's place in history, so that one Close, or one Back,
+  returns to the list, never to the task opened before it *(my call: a
+  stack would make Close show the earlier task rather than close)*. On
+  desktop the home is beside the panel whatever list the task came from;
+  the list comes back as it closes. Between 768 and 1,099 px wide the
+  panel lies over the right of the page, below the header, which
   stays in reach (search, the account menu); the page beneath it is inert
   while it is open, and the keys that act on rows do nothing there, so
   neither Tab nor a key reaches a row it covers. From 1,100 px it sits
@@ -222,16 +237,13 @@ empty sections.
   header down: the sheet follows the finger and closes past a quarter of
   its height (96 px at least) or on a flick down (a row's flick: 0.5 px/ms
   over the last 100 ms, 40 px at least), and springs back otherwise; a
-  drag on the task below scrolls it, never moves the sheet. Every way goes
-  back in history when the task was opened from the app, so that no entry
-  is left for Back to open it again (Forward does), and, where the app
-  started, replaces the task's address with the home's; one way at most
-  acts, however many are taken before the address changes. Its foot sits
+  drag on the task below scrolls it, never moves the sheet. Every way
+  closes it by the one rule of "Open", above, as the desktop's panel
+  closes. Its foot sits
   on the visual viewport's, as the add sheet's: with the on-screen keyboard
   up it sits on the keyboard, shortened to what shows, and the field being
   typed in, with its Save or Add comment, is scrolled into sight. Toasts lie
-  above it, in reach, a press on one never closing it. On desktop, Close
-  and Escape go to "/", a new entry.
+  above it, in reach, a press on one never closing it.
 - **Edit** in the panel: title, description, due date and time, when it
   becomes ready (a date for a one-off task; a number of days before the due
   date for a repeating one, since the server refuses a ready date on a

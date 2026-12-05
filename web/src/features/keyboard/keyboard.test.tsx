@@ -233,9 +233,15 @@ describe("Enter and Escape", () => {
     // Escape on the home: the selection goes.
     await view.user.keyboard("{Escape}");
     expect(selected()).toEqual([]);
-    // Back goes to the task, not to a second "/" left by a second close.
-    await act(() => view.router.navigate(-1));
+    // Gone back, not on to a second "/": Forward opens the task again, and
+    // Escape closes it again.
+    expect(view.router.state.historyAction).toBe("POP");
+    await act(() => view.router.navigate(1));
     expect(where(view)).toBe(`/task/${rent.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(where(view)).toBe("/");
   });
 
   it("open the selected task from anywhere Enter presses nothing itself", async () => {
@@ -259,6 +265,48 @@ describe("Enter and Escape", () => {
     await waitFor(() => expect(panel()).toBeNull());
     expect(where(view)).toBe("/");
     expect(selected()).toEqual(["Pay rent"]);
+  });
+
+  it("open another task in the open one's place, by its row's link or from anywhere", async () => {
+    const view = await open(`/task/${book.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    // j selects the home's first row, focus on its link, whose Enter it is.
+    await view.user.keyboard("j");
+    await view.user.keyboard("{Enter}");
+    expect(where(view)).toBe(`/task/${rent.id}`);
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await screen.findByRole("complementary", { name: "Pay rent" });
+    // The binding's own Enter, focus on nothing.
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Water plants"]);
+    act(() => (document.activeElement as HTMLElement).blur());
+    await view.user.keyboard("{Enter}");
+    expect(where(view)).toBe(`/task/${plants.id}`);
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await screen.findByRole("complementary", { name: "Water plants" });
+    // The app started at a task: closing the last puts the home in its place.
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(where(view)).toBe("/");
+    expect(view.router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("close the task once when the page's Escape and the panel's Close come at once", async () => {
+    const view = await open();
+    // An entry before the home's, where a second close would go back to.
+    await act(() => view.router.navigate("/?before"));
+    await view.user.click(linkOf(rent));
+    await screen.findByRole("heading", { name: "Comments" });
+    act(() => (document.activeElement as HTMLElement).blur());
+    // Both before the address changes, as a browser's history moves later.
+    act(() => {
+      fireEvent.click(within(panel()!).getByRole("button", { name: "Close" }));
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    });
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(where(view)).toBe("/");
+    expect(view.router.state.location.search).toBe("?before");
   });
 });
 

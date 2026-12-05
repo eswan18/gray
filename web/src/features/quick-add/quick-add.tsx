@@ -12,7 +12,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useNavigate } from "react-router";
 
 import { isApiError } from "@/api/errors";
 import { useLabels, useProjects } from "@/api/hooks";
@@ -27,6 +26,7 @@ import { Chips } from "@/features/quick-add/chips";
 import { Message } from "@/features/quick-add/message";
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
 import { useTyped } from "@/features/quick-add/use-typed";
+import { useGoToTask } from "@/features/task/task-navigation";
 import { defaultProjectId } from "@/lib/defaults";
 import { clearDraft, readDraft } from "@/lib/drafts";
 import { report } from "@/lib/report";
@@ -182,7 +182,7 @@ export function QuickAdd({
 }: QuickAddProps) {
   const qc = useQueryClient();
   const gate = useRefetchGate();
-  const navigate = useNavigate();
+  const goToTask = useGoToTask();
   const phone = layout === "phone";
   const inline = variant === "inline";
 
@@ -363,7 +363,8 @@ export function QuickAdd({
         altText: `Open “${task.title}”`,
         onClick: () => {
           toast.dismiss(id);
-          void navigate(`/task/${task.id}`);
+          // As a row's link opens it: over an open task, in its place.
+          goToTask(task.id);
         },
       },
     });
