@@ -857,8 +857,8 @@ func (tab *Tab) Choose(e El, label string) {
 // it makes, so the page sees none of it; and a tap that lands while a fling
 // runs is the tap that stops it, which Chrome on Linux swallows (on macOS
 // it does not): its touch events reach the page, its click never comes. A
-// tap at once after such a swipe was lost in most runs on the Web job's
-// Linux runner: the fling of a lift at this pace lasts under 100 ms, a fast
+// tap at once after such a swipe was lost in most runs on CI's Linux
+// runner: the fling of a lift at this pace lasts under 100 ms, a fast
 // one's half a second. Neither the page nor the protocol shows when a
 // fling ends, so nothing could wait for it; a finger lifted still starts
 // none. A swipe that lifts while moving, as people's do, is Flick.

@@ -164,7 +164,7 @@ does.
   in `web/` picks it). From the root, once, `make web-install` (`npm ci`
   from the lockfile, install scripts off); then `make web-check` runs the
   lint, the format check, the type check, the unit tests, the build and
-  the built output's own test, as the `Web` job does. `make web-e2e`
+  the built output's own test, as the `Web checks` job does. `make web-e2e`
   builds the app, fetches the pinned headless Chrome into `bin/chrome/`
   the first time (`make e2e-browser`, which checks its SHA-256), and runs
   the end-to-end suite, `internal/webtest`, against the real server; it
@@ -875,9 +875,9 @@ a run on `main` is never cancelled. Its jobs:
 - **`Go checks`:** `go mod download`, `gofmt`, `go vet`, `make
   types-check`, and 30 seconds each of fuzzing the filter parser and the
   repeat rules, with cgo. It alone saves the Go jobs' cache of modules and
-  builds, which the shards restore: when the cache missed its key, it
-  builds every package's tests, plain and under the race detector, so
-  that the cache holds what every shard builds.
+  builds, which the shards and `Web end to end` restore: when the cache
+  missed its key, it builds every package's tests, plain and under the
+  race detector, so that the cache holds what every one of them builds.
 - **`Go`:** runs once the Go checks and every shard have finished, and
   passes only when every one of them passed. It is the check the ruleset
   requires for all of them.
@@ -893,24 +893,29 @@ a run on `main` is never cancelled. Its jobs:
 - **`Image`:** builds the image from the `Dockerfile`, with no registry
   and no cache, and runs `scripts/smoke-image.sh` against it. It pushes
   nothing.
-- **`Web`:** the web app, through the same commands as `make web-check`:
-  `npm ci` (install scripts off), the lint, the format check, the type
-  check, the unit tests, the build and the built output's test; then the
-  end-to-end suite: Go, the pinned headless Chrome fetched and checked
-  (`make e2e-browser`, with the downloaded archive cached by its pin), the
-  tests' `postgres:18-alpine` pulled, and `internal/webtest` with
-  `GRAY_REQUIRE_DOCKER=1` and
-  `GRAY_REQUIRE_BROWSER=1`, so it cannot skip. A failing flow's
-  screenshots are kept as the job's artifact.
+- **`Web checks`:** the web app, through the same commands as `make
+  web-check`: `npm ci` (install scripts off), the lint, the format check,
+  the type check, the unit tests, the build and the built output's test.
+- **`Web end to end`:** at the same time, the end-to-end suite: `npm ci`
+  and the build again, which take seconds, rather than wait for the web
+  checks'; Go, with the Go jobs' cache restored (it holds the suite's
+  build); the pinned headless Chrome fetched and checked (`make
+  e2e-browser`, with the downloaded archive cached by its pin); the tests'
+  `postgres:18-alpine` pulled; and `internal/webtest` with
+  `GRAY_REQUIRE_DOCKER=1` and `GRAY_REQUIRE_BROWSER=1`, so it cannot skip.
+  A failing flow's screenshots are kept as the job's artifact.
+- **`Web`:** runs once both web jobs have finished, and passes only when
+  both passed, by the same script as `Go`. It is the check that stands
+  for them.
 - **`Secrets`:** a secret scan of the full git history.
 
 The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name.
 `Image`, `CLI` and `Web` are not required yet: add each to the ruleset
 once it has reported on a pull request, since a rule that names a check
-that has never run waits for it forever. `Go checks` and the shards are
-never required: `Go` stands for them, and the shards' names follow the
-shards. Keep the other six names stable, for
-the same reason (`TestCIBuildsTheCLI` pins them).
+that has never run waits for it forever. `Go checks`, the shards, `Web
+checks` and `Web end to end` are never required: `Go` and `Web` stand
+for them, and the shards' names follow the shards. Keep the other six
+names stable, for the same reason (`TestCIBuildsTheCLI` pins them).
 
 ## Deploying
 

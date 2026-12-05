@@ -43,10 +43,11 @@ go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rul
 and, from the repository root, `make types-check`; after changing the
 command-line client, also `make cli-check` and `make cli-test`, which the
 `CLI` job runs; after changing the web app, `make web-check` and `make
-web-e2e`, which the `Web` job runs (Node from `web/.nvmrc`: `nvm use` in
-`web/`, and `make web-install` once); after changing the CLI's repeat
-words (`internal/cli/dates`), `make repeat-cases`, which rewrites the web
-app's fixture (see `web/CLAUDE.md`, "Web app"); after changing typed
+web-e2e`, which the `Web checks` and `Web end to end` jobs run (Node
+from `web/.nvmrc`: `nvm use` in `web/`, and `make web-install` once);
+after changing the CLI's repeat words (`internal/cli/dates`), `make
+repeat-cases`, which rewrites the web app's fixture (see
+`web/CLAUDE.md`, "Web app"); after changing typed
 entry's grammar (`internal/cli/typed`, or the forms of `internal/cli/dates`
 it reads), `make typed-cases`, which rewrites the web app's typed fixture
 and fold table (`make typed-cases-check`, and `go test ./...`, fail while
@@ -68,17 +69,17 @@ what is missing or extra).
   `web/`, or `GRAY_WEB_DIST` naming a build) and the pinned browser (`make
   e2e-browser`, which downloads it once into `bin/chrome/`). Without either
   it skips, saying which and how to get it; with `GRAY_REQUIRE_BROWSER=1`,
-  as `make web-e2e` and the `Web` job set, it fails instead. It never
-  builds or downloads anything itself, so `go test ./...` stays as fast
-  and offline as before. After changing the web app, the server's
+  as `make web-e2e` and the `Web end to end` job set, it fails instead.
+  It never builds or downloads anything itself, so `go test ./...` stays
+  as fast and offline as before. After changing the web app, the server's
   handling of `/`, `/oauth` or cookies, or anything the suite drives, run
   `make web-e2e` from the root: it builds the app, fetches the browser if
   missing, and runs the suite (about 40 seconds once Docker's image is
   pulled). A `web/dist` older than the app's sources is refused, so the
   suite never passes against a stale build. A failing step's message has
   the page's address, text and last console lines; with
-  `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (the `Web`
-  job keeps them).
+  `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (the `Web
+  end to end` job keeps them).
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
   the version the `Go tests` jobs pin (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
@@ -107,15 +108,16 @@ root, so their rules are here; the rest of the deployment's are in
   (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s). The Go tests'
   containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
   the tag the smoke test pins, and Testcontainers its reaper by the tag its
-  release names. Every shard of the `Go tests` and the `Web` job pull that
-  Postgres tag once before their tests (`TestCIPullsTheImageFirst`).
+  release names. Every shard of the `Go tests` and the `Web end to end`
+  job pull that Postgres tag once before their tests
+  (`TestCIPullsTheImageFirst`).
 - The image holds the web app's build output alone, `/app/web`
   (`ENV WEB_DIST`), never Node or a package; its Node stage runs
   `npm ci --ignore-scripts`. `.dockerignore` sends all of `web/` but its
   installed packages, builds and secret-shaped files (`.npmrc`, `.env*`,
   `*.pem`), tests included, because Tailwind reads every file there for
   class names: leave one out and the image's CSS differs from the one the
-  `Web` job tested (`TestTheBuildContextIsWhatTheImageReads`).
+  web jobs tested (`TestTheBuildContextIsWhatTheImageReads`).
 - The Go stage compiles every package outside the module that the server
   links in a layer of its own, before the source arrives, so that the
   registry cache keeps it and a commit compiles only the module's packages.
@@ -146,15 +148,19 @@ root, so their rules are here; the rest of the deployment's are in
 
 - Work on a branch; `main` changes only by pull request. The `PR Checks`
   workflow reports six checks by stable names, `Go`, `Go (musl)`,
-  `Image`, `Secrets`, `CLI` and `Web`, besides `Go checks` and one `Go
-  tests (…)` for each shard of the Go tests, which no rule requires: `Go`
-  runs after them and passes only when every one of them passed. The
-  `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name; add
+  `Image`, `Secrets`, `CLI` and `Web`, besides checks that no rule
+  requires, or ever should: `Go checks` and one `Go tests (…)` for each
+  shard of the Go tests, for which `Go` stands, and `Web checks` and `Web
+  end to end`, for which `Web` stands. A gate runs after the jobs it
+  stands for and passes only when every one of them passed; both gates
+  run one script, and every job is a gate, a job one gate stands for, or
+  a check alone (`TestCIGates`, `api/internal/deploytest/go_ci_test.go`).
+  The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name; add
   `Image`, `CLI` and `Web` once each has reported on a pull request, and
-  never a shard, whose name follows the shards. Keep all six names
-  stable: a renamed check would no longer satisfy the rule, and the rule
-  would wait for a check that never reports. `TestCIBuildsTheCLI`
-  (`api/cmd/gray/ci_test.go`) pins the names.
+  never a job a gate stands for. Keep all six names stable: a renamed
+  check would no longer satisfy the rule, and the rule would wait for a
+  check that never reports. `TestCIBuildsTheCLI`
+  (`api/cmd/gray/ci_test.go`) pins every job's name.
 - CI runs the Go module's tests in shards, a job each (the `go-test`
   matrix of `.github/workflows/pr-checks.yml`), the plain run's and the
   race detector's apart, so that the run takes about as long as its
@@ -165,12 +171,21 @@ root, so their rules are here; the rest of the deployment's are in
   or one beside packages it fits with, from the times the runs report.
   `TestCIRunsEveryPackageOnce` (`api/internal/deploytest/go_ci_test.go`)
   fails unless each package runs in exactly one shard of each run, and
-  `TestCIGoJobs` holds the shards' commands, their timeouts and the `Go`
-  gate. What runs once (`gofmt`, `go vet`, `make types-check`, the
-  fuzzers) runs in `Go checks`, which alone saves the Go jobs' cache, and
-  only when its key missed: it then builds every package's tests, plain
-  and under the race detector, so that the cache holds what every shard
-  builds. The shards only restore it (`.github/actions/go-setup`).
+  `TestCIGoJobs` holds the shards' commands and their timeouts. What runs
+  once (`gofmt`, `go vet`, `make types-check`, the fuzzers) runs in `Go
+  checks`, which alone saves the Go jobs' cache, and only when its key
+  missed: it then builds every package's tests, plain and under the race
+  detector, so that the cache holds what every shard builds, and what the
+  web app's end-to-end suite builds, which then compiles nothing and only
+  links its test binary. The shards and `Web end to end` only restore it
+  (`.github/actions/go-setup`).
+- CI checks the web app in two jobs at once: `Web checks` runs `npm ci
+  --ignore-scripts` and then what `make web-check` runs, in its order,
+  and nothing else; `Web end to end` runs the same install and the build
+  itself, which take seconds, rather than wait for the other's, and then
+  the suite as `make web-e2e` runs it. No other command runs in both
+  (`TestCIChecksTheWebApp`, `api/internal/deploytest/web_ci_test.go`).
+  Each job's limit is sized in the workflow from a measurement.
 - A push to a pull request cancels the run of the one before it; a run on
   `main` is never cancelled or queued
   (`TestCICancelsOnlySupersededPullRequestRuns`).

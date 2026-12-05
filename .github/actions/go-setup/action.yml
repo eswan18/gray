@@ -2,8 +2,9 @@ name: Go, with the Go jobs' cache
 description: >-
   Installs Go as api/go.mod says and restores the module and build caches
   that the Go checks job saves. It never saves them itself, so the Go tests'
-  shards, which each build only their own packages, never race to save a
-  key or save one that lacks what the others build.
+  shards and the web end-to-end job, which each build only their own
+  packages, never race to save a key or save one that lacks what the
+  others build.
 outputs:
   cache-hit:
     description: '"true" when the cache was restored by its exact key.'

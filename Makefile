@@ -144,7 +144,7 @@ smoke-image: image
 web-install:
 	cd web && npm ci
 
-# web-check runs what the Web job runs before its end-to-end suite. The
+# web-check runs what CI's Web checks job runs after its install. The
 # build's own test (test:dist) reads web/dist, so it comes after the build.
 web-check:
 	cd web && npm run lint && npm run format:check && npm run typecheck && npm test && npm run build && npm run test:dist

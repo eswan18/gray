@@ -11,7 +11,6 @@ import (
 
 	"github.com/moby/patternmatcher"
 	"github.com/moby/patternmatcher/ignorefile"
-	"go.yaml.in/yaml/v3"
 )
 
 // The web app reaches the image and CI (web design 10): the Dockerfile
@@ -265,22 +264,6 @@ func TestTheBuildContextIsWhatTheImageReads(t *testing.T) {
 	}
 }
 
-// ciJob is the part of a workflow's job these tests read.
-type ciJob struct {
-	Name    string `yaml:"name"`
-	Timeout int    `yaml:"timeout-minutes"`
-	Steps   []struct {
-		Name             string            `yaml:"name"`
-		ID               string            `yaml:"id"`
-		If               string            `yaml:"if"`
-		Uses             string            `yaml:"uses"`
-		With             map[string]any    `yaml:"with"`
-		Run              string            `yaml:"run"`
-		WorkingDirectory string            `yaml:"working-directory"`
-		Env              map[string]string `yaml:"env"`
-	} `yaml:"steps"`
-}
-
 // webCheck is the Makefile's web-check recipe, its commands in order,
 // without the cd web they run after.
 func webCheck(t *testing.T) []string {
@@ -300,143 +283,184 @@ func webCheck(t *testing.T) []string {
 	return cmds[1:]
 }
 
+// goSetup is the repository's action that installs Go and restores the Go
+// jobs' cache, saving nothing.
+const goSetup = "./.github/actions/go-setup"
+
+// TestCIChecksTheWebApp: two jobs, at once. The web checks install the
+// lockfile's packages and run what make web-check runs, in its order, and
+// nothing else; the end-to-end job installs and builds the app as they do,
+// runs none of their other commands, and then runs the suite as make
+// web-e2e does. The Web job, the check that stands for both, is
+// TestCIGates'.
 func TestCIChecksTheWebApp(t *testing.T) {
-	path := filepath.Join(repoRoot(t), ".github", "workflows", "pr-checks.yml")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("deploytest: %v", err)
+	wf := readWorkflow(t)
+	checks, ok := wf.Jobs["web-checks"]
+	if !ok || checks.Name != "Web checks" {
+		t.Fatal("pr-checks.yml has no job web-checks named Web checks")
 	}
-	var wf struct {
-		Jobs map[string]ciJob `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(raw, &wf); err != nil {
-		t.Fatalf("deploytest: %s: %v", path, err)
-	}
-	job, ok := wf.Jobs["web"]
-	if !ok || job.Name != "Web" {
-		t.Fatalf("pr-checks.yml has no job web named Web")
-	}
-	if job.Timeout <= 0 {
-		t.Errorf("the Web job has no timeout-minutes")
+	e2e, ok := wf.Jobs["web-e2e"]
+	if !ok || e2e.Name != "Web end to end" {
+		t.Fatal("pr-checks.yml has no job web-e2e named Web end to end")
 	}
 
-	// Checked out without keeping the token, then Node as web/.nvmrc says,
-	// each action pinned to a commit.
-	pinnedAction := regexp.MustCompile(`^[\w.-]+/[\w.-]+@[0-9a-f]{40}$`)
-	var actions []string
-	for _, s := range job.Steps {
-		if s.Uses == "" {
-			continue
+	// Each checked out without keeping the token, then Node as web/.nvmrc
+	// says, each action pinned to a commit, or the repository's own; and
+	// each bounded by a timeout.
+	pinnedAction := regexp.MustCompile(`^[\w.-]+/[\w./-]+@[0-9a-f]{40}$`)
+	actionsOf := map[string][]string{}
+	for _, job := range []ciJob{checks, e2e} {
+		if job.Timeout <= 0 {
+			t.Errorf("the %s job has no timeout-minutes", job.Name)
 		}
-		if !pinnedAction.MatchString(s.Uses) {
-			t.Errorf("the Web job uses %s, not pinned to a full commit SHA", s.Uses)
-		}
-		action, _, _ := strings.Cut(s.Uses, "@")
-		actions = append(actions, action)
-		switch action {
-		case "actions/checkout":
-			if s.With["persist-credentials"] != false {
-				t.Errorf("the Web job's checkout keeps the token (persist-credentials is %v)", s.With["persist-credentials"])
+		for _, s := range job.Steps {
+			if s.Uses == "" {
+				continue
 			}
-		case "actions/setup-node":
-			if s.With["node-version-file"] != "web/.nvmrc" {
-				t.Errorf("the Web job's Node is %v, want node-version-file: web/.nvmrc", s.With["node-version-file"])
+			if s.Uses != goSetup && !pinnedAction.MatchString(s.Uses) {
+				t.Errorf("the %s job uses %s, not pinned to a full commit SHA", job.Name, s.Uses)
+			}
+			action, _, _ := strings.Cut(s.Uses, "@")
+			actionsOf[job.Name] = append(actionsOf[job.Name], action)
+			switch action {
+			case "actions/checkout":
+				if s.With["persist-credentials"] != false {
+					t.Errorf("the %s job's checkout keeps the token (persist-credentials is %v)", job.Name, s.With["persist-credentials"])
+				}
+			case "actions/setup-node":
+				if s.With["node-version-file"] != "web/.nvmrc" {
+					t.Errorf("the %s job's Node is %v, want node-version-file: web/.nvmrc", job.Name, s.With["node-version-file"])
+				}
 			}
 		}
-	}
-	if len(actions) < 2 || actions[0] != "actions/checkout" || actions[1] != "actions/setup-node" {
-		t.Errorf("the Web job's actions are %q, want actions/checkout then actions/setup-node first", actions)
-	}
-
-	// Then, in web/: the lockfile's packages with no install script, and
-	// what make web-check runs, in its order. The end-to-end suite's steps
-	// come after these.
-	want := append([]string{"npm ci --ignore-scripts"}, webCheck(t)...)
-	var runs []string
-	for _, s := range job.Steps {
-		if s.Run == "" {
-			continue
-		}
-		runs = append(runs, strings.TrimSpace(s.Run))
-		if len(runs) <= len(want) && s.WorkingDirectory != "web" {
-			t.Errorf("the Web job runs %q in %q, not web", s.Run, s.WorkingDirectory)
+		if a := actionsOf[job.Name]; len(a) < 2 || a[0] != "actions/checkout" || a[1] != "actions/setup-node" {
+			t.Errorf("the %s job's actions are %q, want actions/checkout then actions/setup-node first", job.Name, a)
 		}
 	}
-	if len(runs) < len(want) || !slices.Equal(runs[:len(want)], want) {
-		t.Errorf("the Web job runs %q, want it to start with %q", runs, want)
+
+	// The web checks, in web/: the lockfile's packages with no install
+	// script, then what make web-check runs, in its order, and nothing else.
+	const install, build = "npm ci --ignore-scripts", "npm run build"
+	check := webCheck(t)
+	if !slices.Contains(check, build) {
+		t.Fatalf("deploytest: make web-check runs no %s: %q", build, check)
+	}
+	if got, want := checks.runs(), append([]string{install}, check...); !slices.Equal(got, want) {
+		t.Errorf("the Web checks job runs %q, want exactly %q", got, want)
+	}
+	for _, s := range checks.Steps {
+		if s.Run != "" && s.WorkingDirectory != "web" {
+			t.Errorf("the Web checks job runs %q in %q, not web", s.Run, s.WorkingDirectory)
+		}
+	}
+	if got := actionsOf[checks.Name]; len(got) != 2 {
+		t.Errorf("the Web checks job uses %q, want actions/checkout and actions/setup-node alone", got)
 	}
 
-	// Then the end-to-end suite, after the build it serves: Go as
-	// api/go.mod says; the pinned browser, fetched and checked by make
-	// e2e-browser, its archive cached (the script checks a cached one
-	// against the pin again); the suite, which may not skip; and, when
-	// something failed, its screenshots kept.
-	var goStep, cacheStep, uploadStep, browserAt, suiteAt int = -1, -1, -1, -1, -1
-	for i, s := range job.Steps {
+	// The end-to-end job: the same install, and the build, first, in web/,
+	// and none of make web-check's other commands, which are the web
+	// checks'.
+	runs := e2e.runs()
+	if len(runs) < 2 || runs[0] != install || runs[1] != build {
+		t.Errorf("the Web end to end job runs %q, want it to start with %q and %q", runs, install, build)
+	}
+	for _, c := range check {
+		if c != build && slices.Contains(runs, c) {
+			t.Errorf("the Web end to end job runs %q, which is the Web checks job's", c)
+		}
+	}
+
+	// Then the suite: Go with the Go jobs' cache, restored and never saved
+	// (go-setup saves nothing), and every module, before the suite's
+	// dependency guard lists them with GOPROXY=off; the pinned browser,
+	// fetched and checked by make e2e-browser, its archive cached (the
+	// script checks a cached one against the pin again); the suite, which
+	// may not skip; and, when something failed, its screenshots kept.
+	at := map[string]int{}
+	found := func(what string, i int) {
+		if _, twice := at[what]; twice {
+			t.Errorf("the Web end to end job has two steps for %s", what)
+		}
+		at[what] = i
+	}
+	for i, s := range e2e.Steps {
 		action, _, _ := strings.Cut(s.Uses, "@")
+		run := strings.TrimSpace(s.Run)
 		switch {
-		case action == "actions/setup-go":
-			goStep = i
-			if s.With["go-version-file"] != "api/go.mod" {
-				t.Errorf("the Web job's Go is %v, want go-version-file: api/go.mod", s.With["go-version-file"])
+		case run == install || run == build:
+			found(run, i)
+			if s.WorkingDirectory != "web" {
+				t.Errorf("the Web end to end job runs %q in %q, not web", run, s.WorkingDirectory)
 			}
+		case s.Uses == goSetup:
+			found("Go", i)
+		case action == "actions/setup-go" || action == "actions/cache/save":
+			t.Errorf("the Web end to end job uses %s: its Go and the Go jobs' cache come from %s, which saves nothing", action, goSetup)
 		case action == "actions/cache":
-			cacheStep = i
+			found("the browser's cache", i)
 			if s.With["path"] != "bin/chrome-archives" {
-				t.Errorf("the Web job caches %v, want bin/chrome-archives", s.With["path"])
+				t.Errorf("the Web end to end job caches %v, want bin/chrome-archives", s.With["path"])
 			}
-		case action == "actions/upload-artifact":
-			uploadStep = i
-			if s.If != "failure()" {
-				t.Errorf("the Web job uploads its screenshots if %q, want failure()", s.If)
-			}
-		case strings.TrimSpace(s.Run) == "make e2e-browser":
-			browserAt = i
-		case strings.Contains(s.Run, "./internal/webtest/"):
-			suiteAt = i
+		case run == "make e2e-browser":
+			found("make e2e-browser", i)
+		case run == "go mod download":
+			found("go mod download", i)
 			if s.WorkingDirectory != "api" {
-				t.Errorf("the Web job runs the suite in %q, not api", s.WorkingDirectory)
+				t.Errorf("the Web end to end job downloads modules in %q, not api", s.WorkingDirectory)
+			}
+		case strings.Contains(s.Run, "./internal/webtest/"):
+			found("the suite", i)
+			if s.WorkingDirectory != "api" {
+				t.Errorf("the Web end to end job runs the suite in %q, not api", s.WorkingDirectory)
 			}
 			if !strings.Contains(s.Run, "go test -count=1 ") {
-				t.Errorf("the Web job's suite is not go test -count=1: %q", s.Run)
+				t.Errorf("the Web end to end job's suite is not go test -count=1: %q", s.Run)
 			}
 			for _, v := range []string{"GRAY_REQUIRE_DOCKER", "GRAY_REQUIRE_BROWSER"} {
 				if s.Env[v] != "1" {
-					t.Errorf("the Web job's suite runs with %s=%q, want 1, so that it cannot skip", v, s.Env[v])
+					t.Errorf("the Web end to end job's suite runs with %s=%q, want 1, so that it cannot skip", v, s.Env[v])
 				}
 			}
 			if s.Env["GRAY_WEB_DIST"] == "" || s.Env["GRAY_WEBTEST_ARTIFACTS"] == "" {
-				t.Errorf("the Web job's suite names no GRAY_WEB_DIST or GRAY_WEBTEST_ARTIFACTS: %v", s.Env)
+				t.Errorf("the Web end to end job's suite names no GRAY_WEB_DIST or GRAY_WEBTEST_ARTIFACTS: %v", s.Env)
 			}
 			m := regexp.MustCompile(`-timeout (\d+)m`).FindStringSubmatch(s.Run)
 			if m == nil {
-				t.Errorf("the Web job's suite has no -timeout in minutes: %q", s.Run)
-			} else if n, _ := strconv.Atoi(m[1]); job.Timeout <= n {
-				t.Errorf("the Web job's %d minutes leave nothing beyond the suite's own %d", job.Timeout, n)
+				t.Errorf("the Web end to end job's suite has no -timeout in minutes: %q", s.Run)
+			} else if n, _ := strconv.Atoi(m[1]); e2e.Timeout <= n {
+				t.Errorf("the Web end to end job's %d minutes leave nothing beyond the suite's own %d", e2e.Timeout, n)
+			}
+		case action == "actions/upload-artifact":
+			found("the screenshots' upload", i)
+			if s.If != "failure()" {
+				t.Errorf("the Web end to end job uploads its screenshots if %q, want failure()", s.If)
 			}
 		}
 	}
-	buildAt := -1
-	for i, s := range job.Steps {
-		if strings.TrimSpace(s.Run) == "npm run build" {
-			buildAt = i
-		}
-	}
-	steps := []struct {
-		what string
-		at   int
-	}{{"the build", buildAt}, {"setup-go", goStep}, {"the browser's cache", cacheStep},
-		{"make e2e-browser", browserAt}, {"the suite", suiteAt}, {"the screenshots' upload", uploadStep}}
-	for i, st := range steps {
-		if st.at < 0 {
-			t.Errorf("the Web job has no step for %s", st.what)
-		} else if i > 0 && steps[i-1].at >= 0 && st.at <= steps[i-1].at {
-			t.Errorf("the Web job runs %s before %s", st.what, steps[i-1].what)
+	for _, pair := range [][2]string{
+		{install, build}, {build, "the suite"},
+		{"Go", "go mod download"}, {"go mod download", "the suite"},
+		{"the browser's cache", "make e2e-browser"}, {"make e2e-browser", "the suite"},
+		{"the suite", "the screenshots' upload"},
+	} {
+		first, ok1 := at[pair[0]]
+		then, ok2 := at[pair[1]]
+		switch {
+		case !ok1:
+			t.Errorf("the Web end to end job has no step for %s", pair[0])
+		case !ok2:
+			t.Errorf("the Web end to end job has no step for %s", pair[1])
+		case then <= first:
+			t.Errorf("the Web end to end job runs %s before %s", pair[1], pair[0])
 		}
 	}
 
 	// Every action's pin says which release it is, as the repository's
 	// rule asks.
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "pr-checks.yml"))
+	if err != nil {
+		t.Fatalf("deploytest: %v", err)
+	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		if strings.Contains(line, "uses:") && strings.Contains(line, "@") && !regexp.MustCompile(`@[0-9a-f]{40} # v\d`).MatchString(line) {
 			t.Errorf("pr-checks.yml: %q has no \"# v<version>\" after its SHA", strings.TrimSpace(line))
