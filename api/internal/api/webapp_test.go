@@ -98,6 +98,7 @@ func TestServerPathsNeverFallThrough(t *testing.T) {
 	}
 	require.Len(t, serverPaths, len(unknownPaths)-2)
 	paths := slices.Concat(serverPaths, malformedIDPaths(), []string{
+		// No route's /.well-known paths: a dot segment is never the app's.
 		"/mcp/", "/MCP", "/Mcp", "/mcp/x", "/mcp.js", "/.well-known", "/.well-known/", "/.well-known/x",
 		"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server",
 		"/.well-known/oauth-protected-resource/mcp/x", "/.WELL-KNOWN/oauth-protected-resource/mcp",

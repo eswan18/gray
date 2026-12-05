@@ -280,11 +280,13 @@ database work:
 normalises the issuer as tokens' `iss` is compared, without a trailing
 slash). With MCP off (6.7) it is the JSON 404.
 
-`/mcp` and `/.well-known` become server paths for the web app's fallback
-(`isServerPath`): today `/.well-known/oauth-protected-resource`, having no
-extension, would be answered with the app's page and status 200, which a
-client probing the root metadata URL would try to read as JSON. Every
-path under either that is not a route is the JSON 404.
+`/mcp` becomes a server path for the web app's fallback
+(`isServerPath`), so that a path under it that is not a route, in any
+case, is the JSON 404 and never the app's page. `/.well-known` needs no
+such entry: the fallback never serves a path with a segment that begins
+with a dot (`safeName`), so `/.well-known/oauth-protected-resource`, which
+a client may probe, is already the JSON 404, as every other path under
+it that is not a route.
 
 ### 6.3 The gate's answers
 
@@ -1010,7 +1012,7 @@ no change to the web app or the CLI's behaviour, and no new secret.
   begun, which the tests read to show that nothing but a tool call opens
   one (section 13).
 - **`api`:** the two routes, a new `Access`, `MCP` (the chain of 5.1), the
-  metadata route as `Public`; `/mcp` and `/.well-known` as server paths;
+  metadata route as `Public`; `/mcp` as a server path;
   the delete handlers ignore the new results; route-table tests.
 - **`ops`:** `ResolveProject`, `ResolveLabels` and `ResolveFilter` (7.1);
   the `NamedOccurrence` option of `CompleteTask` and `SkipTask` (section

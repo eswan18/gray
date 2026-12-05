@@ -400,8 +400,9 @@ root `CLAUDE.md`, "Commands". Besides them:
 - The web app is served by `internal/api`'s router fallback from
   `WEB_DIST` (`webapp.go`; server design 7.5), not by the route table:
   `index.html`, read once at start-up, only for `GET` and `HEAD` of a path
-  that is not the server's (`/api`, `/oauth`, `/mcp` or `/.well-known`, or
-  under one of them, compared ignoring case) and has no extension, with `no-store` and the app's own
+  that is not the server's (`/api`, `/oauth` or `/mcp`, or under one of
+  them, compared ignoring case), has no segment that begins with a dot
+  (`/.well-known` among them) and has no extension, with `no-store` and the app's own
   policy; files only from an `os.Root`, only with an extension in
   `fileTypes`, each with its explicit `Content-Type`, never `.html` or
   `.map`; anything else, a missing asset included, the JSON 404. Every
