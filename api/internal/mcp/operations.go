@@ -27,6 +27,16 @@ type Operations interface {
 	ListFilters(ctx context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.SavedFilter, error)
 	ResolveProject(ctx context.Context, userID uuid.UUID, nameOrID string) (wire.Project, error)
 	ResolveFilter(ctx context.Context, userID uuid.UUID, nameOrID string) (wire.SavedFilter, error)
+
+	ResolveLabels(ctx context.Context, userID, projectID uuid.UUID, namesOrIDs []string) ([]wire.Label, error)
+	CreateTask(ctx context.Context, userID uuid.UUID, in wire.TaskCreate) (wire.Task, error)
+	UpdateTask(ctx context.Context, userID uuid.UUID, ref string, patch wire.TaskPatch) (wire.Task, error)
+	CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest, opts ...ops.ActionOption) (wire.Task, error)
+	SkipTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest, opts ...ops.ActionOption) (wire.Task, error)
+	ReopenTask(ctx context.Context, userID uuid.UUID, ref string) (wire.Task, error)
+	MoveTask(ctx context.Context, userID uuid.UUID, ref string, in wire.MoveRequest) (wire.MoveResult, error)
+	SetTaskLabels(ctx context.Context, userID uuid.UUID, ref string, labelIDs []uuid.UUID) (wire.Task, error)
+	CreateComment(ctx context.Context, userID uuid.UUID, ref string, in wire.CommentCreate) (wire.Comment, error)
 }
 
 var _ Operations = (*ops.Ops)(nil)

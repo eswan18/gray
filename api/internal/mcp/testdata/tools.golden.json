@@ -1,6 +1,539 @@
 [
   {
     "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Comment on a task"
+    },
+    "description": "Add a comment to a task, by its ref or id, as the signed-in person: 1 to 20,000 characters. Each call adds a comment, so a call whose outcome is unknown is checked with get_task before it is made again. Returns the comment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "body": {
+          "type": "string",
+          "description": "the comment, 1 to 20,000 characters",
+          "minLength": 1,
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "task",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "name": "add_comment",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "comment": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "by_you": {
+              "type": "boolean",
+              "description": "false for a comment someone else wrote"
+            },
+            "body": {
+              "type": "string"
+            },
+            "created_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "by_you",
+            "body",
+            "created_at"
+          ],
+          "additionalProperties": false
+        },
+        "task_ref": {
+          "type": "string",
+          "description": "the task commented on, as it was named"
+        }
+      },
+      "required": [
+        "comment",
+        "task_ref"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Comment on a task"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Add a task"
+    },
+    "description": "Add a task. Only title is required (1 to 500 characters). project is a project's name or id; without it the task goes to the personal project. Dates are on the account's calendar, YYYY-MM-DD, and due_time is HH:MM on its clock; get_overview gives today. priority is 1 (highest), 2, 3 or 4 (none, the default). labels are names or ids of labels of the task's project (at most 50); a name that is not one is an error, and create_label makes it. To make the task repeat, give rrule, an iCalendar RRULE without an \"RRULE:\" prefix, such as FREQ=WEEKLY;BYDAY=MO,WE or FREQ=MONTHLY;BYMONTHDAY=-1: FREQ is DAILY, WEEKLY, MONTHLY or YEARLY, with INTERVAL, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS, UNTIL or WKST, never COUNT; a repeating task needs due_date, its first occurrence. A task is ready, and shows in default lists, from its ready_date (a one-off task) or ready_lead_days before each due date (a repeating task); with neither it is always ready. repeat_mode says where completing moves a repeating task: schedule, to the next occurrence after its due date; after_today, to the next one after today or its due date, whichever is later; from_completion, for a plain interval rule, that interval from the day it is completed. overdue_mode says what an overdue task does: stay, it stays overdue; bump_today, it is shown on today until done; bump_next (repeating only), it moves to its next occurrence on or after today; expire, it disappears once its day has passed. Both modes default to the account's settings (get_overview). Each call adds a task, so a call whose outcome is unknown is checked with list_tasks q before it is made again. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "the title, 1 to 500 characters",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "project": {
+          "type": "string",
+          "description": "the project's name or id; without it, the personal project",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "description": "the description, at most 20,000 characters",
+          "minLength": 0,
+          "maxLength": 20000
+        },
+        "priority": {
+          "type": "integer",
+          "description": "1 (highest), 2, 3 or 4 (none)",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "due_date": {
+          "type": "string",
+          "description": "the due date, YYYY-MM-DD on the account's calendar; a repeating task's first occurrence",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "due_time": {
+          "type": "string",
+          "description": "the due time, HH:MM on the account's clock; needs a due_date",
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "ready_date": {
+          "type": "string",
+          "description": "a one-off task's ready date: from it the task is ready",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "ready_lead_days": {
+          "type": "integer",
+          "description": "a repeating task's ready lead: ready that many days before each due date",
+          "minimum": 0,
+          "maximum": 3660
+        },
+        "rrule": {
+          "type": "string",
+          "description": "an iCalendar RRULE without the RRULE: prefix, such as FREQ=WEEKLY;BYDAY=MO",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "repeat_mode": {
+          "type": "string",
+          "description": "where completing moves a repeating task",
+          "enum": [
+            "schedule",
+            "after_today",
+            "from_completion"
+          ]
+        },
+        "overdue_mode": {
+          "type": "string",
+          "description": "what an overdue task does",
+          "enum": [
+            "stay",
+            "bump_today",
+            "bump_next",
+            "expire"
+          ]
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "a label's name or id",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": "names or ids of labels of the task's project, at most 50",
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "name": "add_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Add a task"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Complete a task"
+    },
+    "description": "Complete a task's current occurrence, the task by its ref or id. A one-off task is then done. A repeating task stays open and its due_date moves to its next occurrence, by its repeat_mode; when its rule has no next one, it is done. occurrence_date is required: the due_date the task has now, as get_task or list_tasks returned it, or null for a task with no due date. A call that names another date, or a task already done, changes nothing and says so, so a repeated call cannot complete two occurrences. The completion is recorded in the task's history, and reopen_task undoes it. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "occurrence_date": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "the due_date the task has now, or null for a task with none",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      },
+      "required": [
+        "task",
+        "occurrence_date"
+      ],
+      "additionalProperties": false
+    },
+    "name": "complete_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Complete a task"
+  },
+  {
+    "annotations": {
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,
@@ -807,5 +1340,1067 @@
       "additionalProperties": false
     },
     "title": "List tasks"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Move a task to another project"
+    },
+    "description": "Move a task, by its ref or id, to another project, by name or id. A task can carry only its own project's labels, so the move takes every label off it, and the result lists the names removed (set_task_labels gives it labels of the new project). Its comments and history move with it. Moving a task to the project it is in changes nothing. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "project": {
+          "type": "string",
+          "description": "the project to move it to, by name or id",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "required": [
+        "task",
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "name": "move_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        },
+        "removed_labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the names of the labels the move took off the task"
+        }
+      },
+      "required": [
+        "task",
+        "removed_labels"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Move a task to another project"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Reopen a task"
+    },
+    "description": "Undo a task's most recent completion, the task by its ref or id. A done task becomes open again; a repeating task returns to the occurrence it was completed on. Only a completion can be undone, one at a time: it is refused when the task's most recent change was a skip, a roll forward or an earlier reopen, and when the task was edited or moved after it was completed. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "name": "reopen_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Reopen a task"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Set a task's labels"
+    },
+    "description": "Make a task's labels exactly the given list, the task by its ref or id: names or ids of labels of the task's project, at most 50. The list replaces the labels the task had: a label not in it comes off, and [] removes them all; nothing keeps the old list. To add a label, pass the labels the task has and the new one. A name that is not a label of the project is an error, and create_label makes one. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "a label's name or id",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": "the task's labels, exactly: names or ids of labels of its project; [] for none",
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "task",
+        "labels"
+      ],
+      "additionalProperties": false
+    },
+    "name": "set_task_labels",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Set a task's labels"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Skip an occurrence"
+    },
+    "description": "Skip the current occurrence of a repeating task without completing it, the task by its ref or id: its due_date moves to the next occurrence on its schedule, whatever its repeat_mode, and the skip is recorded in its history. A one-off task cannot be skipped, nor can a task whose rule has no later occurrence. occurrence_date is required, as for complete_task: the task's due_date now, so a repeated call changes nothing more. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "occurrence_date": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "the due_date the task has now, or null for a task with none",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      },
+      "required": [
+        "task",
+        "occurrence_date"
+      ],
+      "additionalProperties": false
+    },
+    "name": "skip_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Skip an occurrence"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Change a task"
+    },
+    "description": "Change a task's fields, the task by its ref or id: give only what changes. null clears description, due_date, due_time, ready_date, ready_lead_days, rrule or repeat_mode; title, priority and overdue_mode cannot be cleared. Values and rules are add_task's, and the task as changed is checked as a new one is: a due_time needs a due_date; giving a one-off task an rrule makes it repeat (it then needs a due_date, and ready_lead_days instead of a ready_date); clearing rrule makes it a one-off (clear repeat_mode and ready_lead_days with it, and change an overdue_mode of bump_next). An error names each field that is wrong, and then nothing changes. The values replaced are not kept anywhere. The project, labels and completion are changed by move_task, set_task_labels, complete_task and reopen_task. Returns the task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "the task's ref or id",
+          "minLength": 4,
+          "maxLength": 36
+        },
+        "title": {
+          "type": "string",
+          "description": "the title, 1 to 500 characters",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "priority": {
+          "type": "integer",
+          "description": "1 (highest), 2, 3 or 4 (none)",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "overdue_mode": {
+          "type": "string",
+          "description": "what an overdue task does",
+          "enum": [
+            "stay",
+            "bump_today",
+            "bump_next",
+            "expire"
+          ]
+        },
+        "description": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "the description, at most 20,000 characters",
+          "minLength": 0,
+          "maxLength": 20000
+        },
+        "due_date": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "the due date, YYYY-MM-DD on the account's calendar; a repeating task's first occurrence",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "due_time": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "the due time, HH:MM on the account's clock; needs a due_date",
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "ready_date": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "a one-off task's ready date: from it the task is ready",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "ready_lead_days": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "a repeating task's ready lead: ready that many days before each due date",
+          "minimum": 0,
+          "maximum": 3660
+        },
+        "rrule": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "an iCalendar RRULE without the RRULE: prefix, such as FREQ=WEEKLY;BYDAY=MO",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "repeat_mode": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "where completing moves a repeating task",
+          "enum": [
+            "schedule",
+            "after_today",
+            "from_completion",
+            null
+          ]
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "name": "update_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "the task's short id, which every task tool takes"
+            },
+            "id": {
+              "type": "string",
+              "description": "the task's full id, which delete_task takes"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "project": {
+              "type": "string",
+              "description": "the project's name"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer",
+              "description": "1 (highest) to 4 (none)"
+            },
+            "due_date": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the stored due date, YYYY-MM-DD"
+            },
+            "shown_on": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "the date Gray shows the task on"
+            },
+            "due_time": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "HH:MM"
+            },
+            "ready_date": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "ready_lead_days": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "rrule": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "repeat_mode": {
+              "type": [
+                "null",
+                "string"
+              ]
+            },
+            "overdue_mode": {
+              "type": "string"
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "is_recurring": {
+              "type": "boolean"
+            },
+            "is_ready": {
+              "type": "boolean"
+            },
+            "is_overdue": {
+              "type": "boolean"
+            },
+            "is_expired": {
+              "type": "boolean",
+              "description": "an expire task past its day: no list shows it"
+            },
+            "completed_at": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "null while open; a repeating task stays open"
+            },
+            "created_at": {
+              "type": "string"
+            },
+            "updated_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ref",
+            "id",
+            "title",
+            "description",
+            "project",
+            "project_id",
+            "priority",
+            "due_date",
+            "shown_on",
+            "due_time",
+            "ready_date",
+            "ready_lead_days",
+            "rrule",
+            "repeat_mode",
+            "overdue_mode",
+            "labels",
+            "is_recurring",
+            "is_ready",
+            "is_overdue",
+            "is_expired",
+            "completed_at",
+            "created_at",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Change a task"
   }
 ]

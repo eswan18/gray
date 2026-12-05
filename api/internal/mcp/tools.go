@@ -155,6 +155,7 @@ func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *
 // its schemas, so that the SDK's schema cache resolves each schema once.
 var tools = sortedTools(
 	getOverview(), listTasks(), getTask(), listProjects(), listLabels(), listFilters(),
+	addTask(), updateTask(), completeTask(), skipTask(), reopenTask(), moveTask(), setTaskLabels(), addComment(),
 )
 
 func sortedTools(defs ...toolDef) []toolDef {

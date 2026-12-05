@@ -203,3 +203,41 @@ func sampleHome(today wire.Date) webwire.Home {
 
 // opsErr is an *ops.Error with code and message.
 func opsErr(code, message string) error { return &ops.Error{Code: code, Message: message} }
+
+func (f *fakeOps) ResolveLabels(_ context.Context, userID, projectID uuid.UUID, namesOrIDs []string) ([]wire.Label, error) {
+	return f.labels, f.record("ResolveLabels", userID, projectID, namesOrIDs)
+}
+
+func (f *fakeOps) CreateTask(_ context.Context, userID uuid.UUID, in wire.TaskCreate) (wire.Task, error) {
+	return f.task, f.record("CreateTask", userID, in)
+}
+
+func (f *fakeOps) UpdateTask(_ context.Context, userID uuid.UUID, ref string, patch wire.TaskPatch) (wire.Task, error) {
+	return f.task, f.record("UpdateTask", userID, ref, patch)
+}
+
+func (f *fakeOps) CompleteTask(_ context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest,
+	opts ...ops.ActionOption) (wire.Task, error) {
+	return f.task, f.record("CompleteTask", userID, ref, in, opts)
+}
+
+func (f *fakeOps) SkipTask(_ context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest,
+	opts ...ops.ActionOption) (wire.Task, error) {
+	return f.task, f.record("SkipTask", userID, ref, in, opts)
+}
+
+func (f *fakeOps) ReopenTask(_ context.Context, userID uuid.UUID, ref string) (wire.Task, error) {
+	return f.task, f.record("ReopenTask", userID, ref)
+}
+
+func (f *fakeOps) MoveTask(_ context.Context, userID uuid.UUID, ref string, in wire.MoveRequest) (wire.MoveResult, error) {
+	return wire.MoveResult{Task: f.task, RemovedLabels: f.removed}, f.record("MoveTask", userID, ref, in)
+}
+
+func (f *fakeOps) SetTaskLabels(_ context.Context, userID uuid.UUID, ref string, labelIDs []uuid.UUID) (wire.Task, error) {
+	return f.task, f.record("SetTaskLabels", userID, ref, labelIDs)
+}
+
+func (f *fakeOps) CreateComment(_ context.Context, userID uuid.UUID, ref string, in wire.CommentCreate) (wire.Comment, error) {
+	return f.comments[0], f.record("CreateComment", userID, ref, in)
+}

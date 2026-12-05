@@ -76,8 +76,9 @@ func change(kind string, err error) error {
 
 // failure is err as the model reads it and as the log line records it.
 // Anything but an argument's refusal, an *ops.Error or an *httpx.Error is
-// the server's own failure, before or outside ops' work, after which
-// nothing was done.
+// the server's own failure: during a write's change, after which the
+// change may or may not have been made, or else before it, after which
+// nothing was.
 func failure(err error) (text, outcome string) {
 	var arg *argError
 	if errors.As(err, &arg) {
@@ -102,6 +103,9 @@ func failure(err error) (text, outcome string) {
 			return he.Message, he.Code
 		}
 		return msgCouldNotAnswer, he.Code
+	}
+	if isChange {
+		return msgMayOrMayNot, httpx.CodeUnknown
 	}
 	return msgCouldNotAnswer, httpx.CodeUnknown
 }
