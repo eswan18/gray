@@ -22,11 +22,12 @@ substitutions:
 
 steps:
   # The builder and BuildKit images are cloudbuild.yaml's, pinned the same
-  # way: gcr.io/cloud-builders/docker:latest (Docker 20.10.24, buildx 0.23.0)
-  # by the digest Cloud Build's workers already hold, as
-  # `gcloud builds describe <build id> --format='value(results.buildStepImages)'`
-  # prints it for a build whose step names the bare tag, and
-  # moby/buildkit:v0.35.1 by the digest
+  # way, and its comment says why and what is unverified:
+  # gcr.io/cloud-builders/docker:latest (Docker 20.10.24, buildx 0.23.0) by
+  # the digest of its 5 November 2026 build, which Cloud Build's workers in
+  # the global region were seen to hold, as
+  # `gcloud builds list --filter='substitutions.TRIGGER_NAME=haruspex-build' --limit=1 --format='value(results.buildStepImages)'`
+  # prints it, and moby/buildkit:v0.35.1 by the digest
   # `docker buildx imagetools inspect moby/buildkit:v0.35.1` prints.
   #
   # A build with no commit gets an empty SHORT_SHA, which would push the

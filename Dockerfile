@@ -69,19 +69,17 @@ COPY api/cmd/gray-server/deps.txt cmd/gray-server/
 # own packages. The environment above must stay the same for both, or Go's
 # cache keys differ and nothing is reused. The downloaded archives are
 # deleted once unpacked, since nothing reads them again.
-#
-# Every build cache entry is then dated far in the future. Go marks an entry
-# it uses by setting its time when that is more than an hour old, and this
-# layer is days old when a build uses it: each mark would copy the whole
-# entry, the compiled parser among them, into the build's own layer.
 RUN go build $(sed -e '/^#/d' cmd/gray-server/deps.txt) \
-    && find /go/pkg/mod/cache/download -name '*.zip' -delete \
-    && find "$(go env GOCACHE)" -type f -exec touch -d '2100-01-01 00:00:00' {} +
+    && find /go/pkg/mod/cache/download -name '*.zip' -delete
 
 COPY api/ ./
 
-# The build cache is deleted once the binary is linked: nothing reads it
-# again, and the layer the registry cache keeps is then the binary alone.
+# The build cache is deleted once the binary is linked. Go touches each cache
+# entry it uses (it updates the entry's time), and every touched file of the
+# layer above is copied whole into this step's layer: without the deletion
+# this layer, and the registry cache that exports it, would carry a copy of
+# the whole dependency cache (some 200 MB) beside the binary. Nothing reads
+# the cache after the link, so the layer is the binary alone.
 ARG GIT_SHA=unknown
 RUN go build -ldflags "-s -w -X main.version=${GIT_SHA}" -o /out/gray-server ./cmd/gray-server \
     && rm -rf "$(go env GOCACHE)"

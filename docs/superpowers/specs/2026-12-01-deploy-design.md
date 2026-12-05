@@ -118,10 +118,10 @@ hostnames the owner chose.
     `api/cmd/gray-server/deps.txt` names, generated from `go list` and
     held to it by a test), so that the registry cache keeps the
     dependencies' compiled code, the parser's C above all, and a commit
-    compiles only the module's packages. That layer dates its build cache
-    in the future, so that the server's build, days later, does not copy
-    each entry it reads into its own layer to mark it used; the server's
-    build deletes the cache once linked.
+    compiles only the module's packages. The server's build deletes the
+    build cache once linked: Go touches the entries it uses, which copies
+    them into that step's layer, and the registry cache would export them
+    with the binary every build.
   - **Runtime stage:** a minimal Debian-based image with glibc and CA
     certificates and no shell or package manager, pinned by digest. User id
     1001, non-root, set with `USER 1001` in the image itself (bifrost's
@@ -381,12 +381,14 @@ done.
   push it tagged with the short commit SHA. **`cloudbuild-preview.yaml`:**
   the same, tagged `preview-<sha>`, reading the cache but not writing it.
   Both run on Cloud Build's default machine (e2-standard-2: 2 vCPUs), on
-  the `gcr.io/cloud-builders/docker` digest its workers already hold, so
-  the step starts without a pull. The cache is written `mode=max`, every
-  stage's layers, since the workers start empty; a build fetches only the
-  layers it unpacks, and most of a warm build's time is unpacking the Go
-  image under the dependencies' layer, which every build needs to link
-  its commit's binary.
+  the `gcr.io/cloud-builders/docker` digest its workers in the global
+  region were seen to hold, so that the step need not pull it first; that
+  the us-central1 workers hold it too is unverified (`cloudbuild.yaml`
+  says how to tell and what to restore). The cache is written `mode=max`,
+  every stage's layers, since the workers start empty; a build fetches
+  only the layers it unpacks, and most of a warm build's time is unpacking
+  the Go image under the dependencies' layer, which every build needs to
+  link its commit's binary.
 - **Pulumi (infra repository):** a `gray-build` trigger on pushes to `main`;
   `gray` added to the preview-trigger list; the Cloudflare DNS token secret
   (a token with Zone:Read and DNS:Edit on the zone) and certificate solver

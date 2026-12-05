@@ -125,21 +125,22 @@ root, so their rules are here; the rest of the deployment's are in
   `go.mod` and `go.sum`. The layer and the server's build share one
   environment (`CGO_ENABLED=1 GOFLAGS=-trimpath`, no other `ENV`), or Go's
   cache keys differ and nothing is reused
-  (`TestTheImageCompilesTheServersDependenciesFirst`). The layer dates its
-  build cache entries in 2100, since Go rewrites the time of each entry it
-  uses that is over an hour old, which would copy every entry the server's
-  build reads into that build's layer; and the server's build deletes the
-  cache once the binary is linked, so the layer the cache keeps for it is
-  the binary alone.
+  (`TestTheImageCompilesTheServersDependenciesFirst`). The server's build
+  deletes the build cache once the binary is linked: Go touches the cache
+  entries it uses, which copies each into that step's layer, so without the
+  deletion the layer, and the registry cache that exports it every build,
+  would carry the whole dependency cache beside the binary.
 - The runtime stage's two `COPY`s are `--link`, so each layer is cached by
   what it copies alone: the binary changes with every commit, and without
   `--link` the web app's layer above it is remade every build, which
   unpacks the whole web stage first (`TestTheImageBuildsTheWebApp`).
 - The Cloud Build builder, `gcr.io/cloud-builders/docker`, is pinned to the
-  digest Cloud Build's workers already hold, which a step that names the
-  bare tag records in `results.buildStepImages`; any other digest is pulled
-  first, about 310 MB and 13 to 19 seconds. Resolve it again from a recent
-  such build when the workers move on.
+  digest Cloud Build's workers were seen to hold already (in the global
+  region; a step that names the bare tag records it in
+  `results.buildStepImages`), since any other digest is pulled first, about
+  310 MB and 13 to 19 seconds. That the us-central1 workers hold it too is
+  unverified; `cloudbuild.yaml`'s comment says how to tell from a build's
+  pull time and which pin to restore if they do not.
 
 ### Repository
 
