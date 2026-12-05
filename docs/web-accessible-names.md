@@ -45,6 +45,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   project" under the select; under the labels, the button "New label…"
   opens the field "Name of the new label" with "Cancel" and "Add label"
   (see "A new project or label").
+- Quick add's chips (typed entry, see "Quick add's chips" below), under
+  the field.
 - Each section is a `<section>` labelled by its heading (role `region`):
   "Overdue", "Today", "Ready", "Coming up" (styled in capitals; the
   suite compares ignoring case).
@@ -61,6 +63,37 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   row's due cell shows its time ("11:00") or nothing, never the date.
 - On desktop, the foot's button "? for keyboard shortcuts" opens the
   dialog "Keyboard shortcuts", as the `?` key does.
+
+## Quick add's chips
+
+What quick add reads from its line (typed entry design, section 8), under
+the field: on desktop under the field's row, in the phone's sheet under
+its field.
+
+- The list "Read from the title", shown only when something was read. Its
+  items, in this order whatever the order typed, read as: "Due tomorrow
+  at 14:00" ("Due today", "Due Fri 11 Dec", "Due 15 Apr 2027 at 09:00"),
+  "Repeats every weekday", "Priority 2", "Project: Home", "Label: health",
+  and, for a name whose list is on its way, "Looking up “/Home”". It
+  shows at most 60, then an item "and <N> more".
+- Each item but a "Looking up" one ends in a button `Keep “<the words
+  typed>” in the title`, such as `Keep “due tom 2pm” in the title`; a
+  label typed twice is one item, its button named by the first. A button
+  is at least 24 px each way (44 px on a phone). Pressed, focus moves to
+  the next such button, else the one before, else the field.
+- Notes, plain lines under the list: `No project is called “Hoem”, so
+  “/Hoem” stays in the title.` and the others of the design's 8.5; at
+  most 10, then a line "and <N> more".
+- A refusal, under them: `The title has two priorities, “p1” and “p2”.
+  Keep one.` It is a plain line while the line is typed, and a
+  `role="alert"` once Enter is pressed on it; `Add a title too: every
+  word was read as a detail of the task.` shows only then.
+- A visually hidden `role="status"`, said once typing pauses: `Read from
+  the title: due tomorrow at 14:00, priority 2, label health.`, then the
+  notes and a refusal; on Enter while a name is being looked up, `Still
+  looking up your projects and labels. Press Enter again in a moment.`
+- The field "Add a task" is described by a hidden node holding the same
+  words as the status, kept up to date as typed (not each button's name).
 
 ## Toasts
 

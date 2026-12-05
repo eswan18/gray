@@ -425,6 +425,12 @@ func TestPickerSaysWhenTheListIsOnlyAPage(t *testing.T) {
 // gray rm waits a moment (picker.Settle) after the pick before it asks,
 // and discards what came meanwhile: a y on its way just after the pick,
 // typed before the question showed, does not answer it.
+//
+// This test holds that rule. The tests of the built gray on a
+// pseudo-terminal (cmd/gray) type no key in that moment, since on a real
+// terminal whether one lands there is a matter of timing; cmd/gray's
+// TestSystemEnvActsOnStdin holds that the built gray's DiscardInput is the
+// real discard of stdin.
 func TestRmIgnoresWhatComesJustAfterThePick(t *testing.T) {
 	s := newAPIEnv(t)
 	listReply(pickerList()...)(s)

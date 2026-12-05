@@ -107,7 +107,11 @@ zone).
 **Quick add.** A single field, always first. Enter adds the task to the
 personal project with no dates. An expander reveals due date, project and
 labels, each a typed control. On a phone the field is opened by a round add
-button at the bottom right.
+button at the bottom right. The field reads typed entry
+(`2026-12-04-typed-entry-design.md`, section 8): markers such as `due tom
+2pm`, `p2`, `/Home` and `+health` set those fields, shown as chips under
+the field, each with a × that keeps its words in the title instead; what
+Enter sends is what the chips show.
 
 **Sections**, in this order. Each has a small-caps heading, a count, the
 SQL that defines it in monospace, and its rows. The SQL is one line, cut

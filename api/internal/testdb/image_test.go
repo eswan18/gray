@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
@@ -215,4 +216,67 @@ func TestCIPullsTheImageFirst(t *testing.T) {
 	// The jobs that run them: the Go job's tests and the Web job's
 	// end-to-end suite. CLI's are the command-line client's alone.
 	assert.ElementsMatch(t, []string{"Go", "Web"}, withDB)
+}
+
+// The container's start is tried twice at most: once more when the first
+// try fails, whatever it failed with (a timeout under load, most often),
+// each try under a context of its own, ended when the try ends, and what
+// a failed try left is removed. Each failure is said, with how long the
+// try took.
+func TestStartIsTriedOnceMoreWhenItFails(t *testing.T) {
+	errSlow := fmt.Errorf("run postgres: wait until ready: %w", context.DeadlineExceeded)
+	errReaper := errors.New("reaper: context deadline exceeded")
+	for _, c := range []struct {
+		name        string
+		tries       []error // what each try returns, in turn: nil for a start
+		wantRemoved []string
+		wantErr     []error
+		wantLog     []string
+	}{
+		{name: "a start that works", tries: []error{nil}},
+		{name: "a failure, then a start that works", tries: []error{errSlow, nil}, wantRemoved: []string{"try 1"},
+			wantLog: []string{"try 1 of 2 at starting " + image + " failed after", errSlow.Error(), "started on the second try"}},
+		{name: "two failures", tries: []error{errReaper, errSlow}, wantRemoved: []string{"try 1", "try 2"},
+			wantErr: []error{errReaper, errSlow},
+			wantLog: []string{"try 1 of 2", errReaper.Error(), "try 2 of 2", errSlow.Error()}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var ctxs []context.Context
+			var removed []string
+			var log strings.Builder
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctr, err := startTwice(parent, &log, time.Hour,
+				func(ctx context.Context) (string, error) {
+					for i, earlier := range ctxs {
+						assert.Error(t, earlier.Err(), "try %d's context did not end with it", i+1)
+					}
+					require.NoError(t, ctx.Err(), "a try began with its context ended")
+					deadline, ok := ctx.Deadline()
+					assert.True(t, ok && time.Until(deadline) > 59*time.Minute, "a try has the whole of its time")
+					ctxs = append(ctxs, ctx)
+					require.LessOrEqual(t, len(ctxs), len(c.tries), "a try more than the case has")
+					return fmt.Sprintf("try %d", len(ctxs)), c.tries[len(ctxs)-1]
+				},
+				func(ctr string) { removed = append(removed, ctr) })
+			assert.Len(t, ctxs, len(c.tries), "tries")
+			assert.Equal(t, c.wantRemoved, removed, "removed")
+			for _, want := range c.wantLog {
+				assert.Contains(t, log.String(), want)
+			}
+			if c.wantErr == nil {
+				require.NoError(t, err)
+				assert.Equal(t, fmt.Sprintf("try %d", len(c.tries)), ctr)
+				if len(c.tries) == 1 {
+					assert.Empty(t, log.String(), "a start that works says nothing")
+				}
+				return
+			}
+			for _, want := range c.wantErr {
+				assert.ErrorIs(t, err, want)
+			}
+			assert.Empty(t, ctr, "no container is returned for two failures")
+		})
+	}
+	removeContainer(nil) // a try that created no container leaves nothing to remove
 }

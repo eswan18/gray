@@ -244,9 +244,22 @@ func TestConstraints(t *testing.T) {
 // that counts leap seconds out of pg_timezone_names (pg_tz_acceptable, in
 // its src/timezone/pgtz.c), and every right/ zone does, so that half of the
 // rule is a second line behind Postgres's own.
+//
+// So that the rule is held to both copies where they cannot be tried, as
+// in CI, the test first reads the rule's own text, as TestAPITasksIsFenced
+// reads the fence's. (On postgres:18-alpine with Debian bookworm's
+// zoneinfo/posix and zoneinfo/right copied in, pg_timezone_names lists 598
+// posix/ zones and no right/ one; there the test runs whole, and fails
+// without the posix/ clause.)
 func TestZoneDirectoryCopiesAreRefused(t *testing.T) {
 	db := testdb.Fresh(t)
 	ctx := context.Background()
+	var rule string
+	require.NoError(t, db.Owner.QueryRow(ctx,
+		`SELECT pg_get_functiondef('gray.check_iana_timezone()'::regprocedure)`).Scan(&rule))
+	for _, copies := range []string{"posix", "right"} {
+		assert.Contains(t, rule, "AND name NOT LIKE '"+copies+"/%'", "the time zone rule no longer refuses %s/ zones", copies)
+	}
 	rows, err := db.Owner.Query(ctx, `
 		SELECT name FROM pg_timezone_names WHERE name LIKE 'posix/%' OR name LIKE 'right/%' ORDER BY name`)
 	require.NoError(t, err)

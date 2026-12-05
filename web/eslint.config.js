@@ -66,6 +66,10 @@ export default defineConfig(
       "no-eval": "error",
       "no-implied-eval": "error",
       "no-new-func": "error",
+      // What a person types and what the server sends are theirs: nothing
+      // of it is written to the console, where it outlives the page in a
+      // developer's tools and in any log that collects them.
+      "no-console": "error",
       "no-restricted-syntax": [
         "error",
         {

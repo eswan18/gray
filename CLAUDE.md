@@ -46,7 +46,11 @@ command-line client, also `make cli-check` and `make cli-test`, which the
 web-e2e`, which the `Web` job runs (Node from `web/.nvmrc`: `nvm use` in
 `web/`, and `make web-install` once); after changing the CLI's repeat
 words (`internal/cli/dates`), `make repeat-cases`, which rewrites the web
-app's fixture (see `web/CLAUDE.md`, "Web app").
+app's fixture (see `web/CLAUDE.md`, "Web app"); after changing typed
+entry's grammar (`internal/cli/typed`, or the forms of `internal/cli/dates`
+it reads), `make typed-cases`, which rewrites the web app's typed fixture
+and fold table (`make typed-cases-check`, and `go test ./...`, fail while
+either is stale, naming the first line that differs).
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run

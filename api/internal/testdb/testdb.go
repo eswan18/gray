@@ -6,9 +6,11 @@
 // Testcontainers' reaper removes it when the binary exits. When Docker
 // answers that the image does not exist, which a create racing another
 // binary's pull of it can be told, the start pulls it and tries once more
-// (startPostgres). Every call then creates a new database in that
-// container. Roles are cluster-wide, so all databases in one binary share
-// gray_owner, gray_app and the rest.
+// (startPostgres); and a start that still fails, whatever with (a timeout
+// under load, most often), is tried once more as a whole (startTwice).
+// Every call then creates a new database in that container. Roles are
+// cluster-wide, so all databases in one binary share gray_owner, gray_app
+// and the rest.
 //
 // Every database is created from template0 with the builtin provider's
 // C.UTF-8 as its default collation, as README tells a local database to be
@@ -28,6 +30,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -164,8 +167,12 @@ func getCluster(t testing.TB) *cluster {
 	return shared
 }
 
+// startTry is how long one try at starting the container may take.
+const startTry = 3 * time.Minute
+
 func startCluster() (*cluster, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	// Two tries at the start and a minute for the rest.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*startTry+time.Minute)
 	defer cancel()
 
 	if err := dockerHealth(ctx); err != nil {
@@ -176,14 +183,16 @@ func startCluster() (*cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctr, err := startPostgres(ctx, func(ctx context.Context) (*postgres.PostgresContainer, error) {
-		return postgres.Run(ctx, image,
-			postgres.WithDatabase("postgres"),
-			postgres.WithUsername("postgres"),
-			postgres.WithPassword(superPassword),
-			postgres.BasicWaitStrategies(),
-		)
-	}, pullWithDocker)
+	ctr, err := startTwice(ctx, os.Stderr, startTry, func(ctx context.Context) (*postgres.PostgresContainer, error) {
+		return startPostgres(ctx, func(ctx context.Context) (*postgres.PostgresContainer, error) {
+			return postgres.Run(ctx, image,
+				postgres.WithDatabase("postgres"),
+				postgres.WithUsername("postgres"),
+				postgres.WithPassword(superPassword),
+				postgres.BasicWaitStrategies(),
+			)
+		}, pullWithDocker)
+	}, removeContainer)
 	if err != nil {
 		return nil, fmt.Errorf("start %s container: %w", image, err)
 	}
@@ -213,6 +222,50 @@ func startCluster() (*cluster, error) {
 		return nil, fmt.Errorf("create %s: %w", ownerRole, err)
 	}
 	return c, nil
+}
+
+// startTwice runs start, and runs it once more when it fails, each try
+// under a context of its own that ends after try, and returns the first
+// container that starts. It removes what a failed try left (remove, given
+// the try's container, which may be the zero value), and says on log how
+// long each failed try took, and the one after it.
+//
+// Under load, a start has failed though nothing was wrong but time: the
+// reaper's start timed out, and the wait for the server to be ready, and a
+// creation has taken 53 seconds. Every test in the binary fails with its
+// start, so one try more is worth its wait.
+func startTwice[C any](ctx context.Context, log io.Writer, try time.Duration,
+	start func(context.Context) (C, error), remove func(C)) (C, error) {
+	var first error
+	for n := 1; ; n++ {
+		began := time.Now()
+		tryCtx, cancel := context.WithTimeout(ctx, try)
+		ctr, err := start(tryCtx)
+		cancel()
+		took := time.Since(began).Round(time.Millisecond)
+		switch {
+		case err == nil && n == 1:
+			return ctr, nil
+		case err == nil:
+			fmt.Fprintf(log, "testdb: %s started on the second try, in %s\n", image, took)
+			return ctr, nil
+		}
+		fmt.Fprintf(log, "testdb: try %d of 2 at starting %s failed after %s: %v\n", n, image, took, err)
+		remove(ctr)
+		if n == 2 {
+			var none C
+			return none, fmt.Errorf("%w; and once more: %w", first, err)
+		}
+		first = err
+	}
+}
+
+// removeContainer removes a container that failed to start, if one was
+// created; the reaper would remove it when the binary exits.
+func removeContainer(ctr *postgres.PostgresContainer) {
+	if ctr != nil {
+		_ = testcontainers.TerminateContainer(ctr)
+	}
 }
 
 // dockerHealth reports whether a Docker daemon is reachable.

@@ -13,7 +13,7 @@
 // The terminal is in raw mode only while Pick runs, and Pick restores it
 // on every way out: a choice, a cancel, an interrupt, a read error, a
 // panic; and Abandon restores it for a process that exits while a picker
-// is open.
+// is open, which it is from before raw mode is entered.
 package picker
 
 import (
@@ -46,9 +46,11 @@ type Options struct {
 	Width  int       // the terminal's columns; 0 means 80
 	Prompt string    // the question on the first line, such as "Complete which task?"
 	// MakeRaw puts the terminal into raw mode and returns its keys, and how
-	// to restore it. Pick calls it once, after checking that there is
-	// something to pick, and calls restore exactly once before it returns,
-	// whatever ends it.
+	// to restore it. Pick calls it at most once, after checking that there
+	// is something to pick and preparing every item, and restore is called
+	// exactly once before Pick returns, whatever ends it: by Pick, or by
+	// Abandon, which may call it from another goroutine. Abandon waits for
+	// a MakeRaw under way, so MakeRaw must not wait on anything else.
 	//
 	// keys gives the terminal's bytes in chunks, as they come. A Read that
 	// returns no byte and no error means a moment passed with no key: Pick
@@ -133,10 +135,6 @@ func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
 	if o.MakeRaw == nil {
 		return -1, errors.New("the picker has no terminal")
 	}
-	keys, restore, err := o.MakeRaw()
-	if err != nil {
-		return -1, fmt.Errorf("the terminal cannot be used for the picker: %w; give a task reference instead", err)
-	}
 	discard := o.Discard
 	if discard == nil {
 		discard = func() error { return nil }
@@ -145,9 +143,16 @@ func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
 	if after == nil {
 		after = time.After
 	}
-	s := newSession(items, o, restore)
+	// Every item is prepared, and the picker made known to Abandon, before
+	// the terminal is put in raw mode: from the moment raw mode is on,
+	// Abandon can restore it (rawMode).
+	s := newSession(items, o)
 	opened(s)
 	defer closed(s)
+	keys, err := s.rawMode(o.MakeRaw)
+	if err != nil {
+		return -1, err
+	}
 	defer func() {
 		// Every way out, a panic included, ends here: the drawing erased,
 		// the cursor shown, the terminal restored, once.
@@ -155,6 +160,10 @@ func Pick(ctx context.Context, items []Item, o Options) (index int, err error) {
 			index, err = -1, fmt.Errorf("the terminal could not be restored (run reset): %w", rerr)
 		}
 	}()
+	if s.abandoned() {
+		// Abandoned as raw mode was entered: Abandon has restored it.
+		return -1, ErrCancelled
+	}
 	// What was typed before the first frame: while gray fetched the list,
 	// say, which it does before it opens the picker.
 	_ = discard()
@@ -240,16 +249,23 @@ type session struct {
 	searches int    // how often matches were found, for tests
 	footer   string // a line below the status line, or ""
 
-	mu          sync.Mutex  // serialises the writes to out
-	ended       atomic.Bool // the drawing is over: Pick ended, or Abandon
-	restore     func() error
-	restoreOnce sync.Once
-	restoreErr  error
+	mu    sync.Mutex  // serialises the writes to out
+	drawn bool        // something was written to out; under mu
+	ended atomic.Bool // the drawing is over: Pick ended, or Abandon
+
+	// terminal is the lock of the terminal's mode: held while raw mode is
+	// entered and while it is restored, and over restore, restored and
+	// restoreErr. It is a channel of one rather than a sync.Mutex so that
+	// a test (testing/synctest) can see Abandon wait on it.
+	terminal   chan struct{}
+	restore    func() error // nil until raw mode is on
+	restored   bool
+	restoreErr error
 }
 
-func newSession(items []Item, o Options, restore func() error) *session {
+func newSession(items []Item, o Options) *session {
 	s := &session{out: o.Out, prompt: termtext.Squeeze(termtext.Clean(o.Prompt)), width: o.Width, height: o.Height,
-		restore: restore, footer: termtext.Squeeze(termtext.Clean(o.Footer))}
+		terminal: make(chan struct{}, 1), footer: termtext.Squeeze(termtext.Clean(o.Footer))}
 	if s.width <= 0 {
 		s.width = defaultWidth
 	}
@@ -450,14 +466,46 @@ func (s *session) draw() error {
 	if s.ended.Load() {
 		return nil
 	}
+	s.drawn = true
 	_, err := io.WriteString(s.out, paint(s.view()))
 	return err
 }
 
-// restoreTerminal restores the terminal, once, and returns restore's
-// error.
+// lockTerminal and unlockTerminal take and give back s.terminal.
+func (s *session) lockTerminal()   { s.terminal <- struct{}{} }
+func (s *session) unlockTerminal() { <-s.terminal }
+
+// rawMode puts the terminal in raw mode with makeRaw and keeps how to
+// restore it, unless s has ended already (Abandon), when it returns
+// ErrCancelled having called nothing. It holds the terminal's lock
+// throughout, which restoreTerminal takes too: whatever the moment of a
+// second stop signal, Abandon either finds the terminal not yet raw, and
+// then it never becomes so, or waits for raw mode to be on (a change of
+// the terminal's settings, which needs no one to read the terminal) and
+// restores it.
+func (s *session) rawMode(makeRaw func() (io.Reader, func() error, error)) (io.Reader, error) {
+	s.lockTerminal()
+	defer s.unlockTerminal()
+	if s.ended.Load() {
+		return nil, ErrCancelled
+	}
+	keys, restore, err := makeRaw()
+	if err != nil {
+		return nil, fmt.Errorf("the terminal cannot be used for the picker: %w; give a task reference instead", err)
+	}
+	s.restore = restore
+	return keys, nil
+}
+
+// restoreTerminal restores the terminal, once, if raw mode was entered,
+// and returns restore's error.
 func (s *session) restoreTerminal() error {
-	s.restoreOnce.Do(func() { s.restoreErr = s.restore() })
+	s.lockTerminal()
+	defer s.unlockTerminal()
+	if s.restore != nil && !s.restored {
+		s.restored = true // as sync.Once: once, even if restore panics
+		s.restoreErr = s.restore()
+	}
 	return s.restoreErr
 }
 
@@ -500,13 +548,17 @@ func closed(s *session) {
 
 // Abandon ends the picker that is open, if any, for a process about to
 // exit without letting Pick return, as gray does at a second stop signal,
-// so that it never leaves the terminal in raw mode. It waits for nothing:
-// it restores the terminal's settings first, which needs no one to read
-// the terminal, and then erases the drawing and shows the cursor only when
-// no draw is in progress (a write to a terminal nobody reads can wait for
-// ever; gray's main bounds that with a hard exit). Pick, if it is still
-// reading, then draws nothing more, and returns ErrCancelled at its next
-// read.
+// so that it never leaves the terminal in raw mode. A picker is open from
+// before its terminal is put in raw mode until after it is restored, so
+// that whenever Abandon returns, the terminal is not in raw mode.
+//
+// It waits for no one to read the terminal: it restores the terminal's
+// settings first, which waits at most for a change of them already under
+// way (raw mode being entered, or restored), and then erases the drawing
+// and shows the cursor only when something was drawn and no draw is in
+// progress (a write to a terminal nobody reads can wait for ever; gray's
+// main bounds that with a hard exit). Pick, if it is still running, then
+// enters no raw mode and draws nothing more, and returns ErrCancelled.
 func Abandon() {
 	open.Lock()
 	s := open.s
@@ -517,7 +569,9 @@ func Abandon() {
 	first := s.ended.CompareAndSwap(false, true)
 	_ = s.restoreTerminal()
 	if first && s.mu.TryLock() {
-		_, _ = io.WriteString(s.out, erase())
+		if s.drawn {
+			_, _ = io.WriteString(s.out, erase())
+		}
 		s.mu.Unlock()
 	}
 }
