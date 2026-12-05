@@ -2,6 +2,7 @@ package deploytest
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -19,8 +20,8 @@ import (
 // plain or under the race detector, beside the others. A package left out
 // of every shard would never run, silently, and one in two would run twice;
 // and the Go check, the one the main ruleset requires, must pass only when
-// every Go job passed. These read files and run go list and the gate's
-// script; they need no kustomize.
+// every Go job passed, as the Web check must when both web jobs did. These
+// read files and run go list and the gates' script; they need no kustomize.
 
 // goShard is one entry of the go-test job's matrix.
 type goShard struct {
@@ -30,8 +31,8 @@ type goShard struct {
 	Except   string `yaml:"except"`
 }
 
-// goJob is the part of a workflow's job these tests read.
-type goJob struct {
+// ciJob is the part of a workflow's job these tests read.
+type ciJob struct {
 	Name     string   `yaml:"name"`
 	Needs    []string `yaml:"needs"`
 	If       string   `yaml:"if"`
@@ -44,33 +45,46 @@ type goJob struct {
 	} `yaml:"strategy"`
 	Env   map[string]string `yaml:"env"`
 	Steps []struct {
-		Name  string            `yaml:"name"`
-		ID    string            `yaml:"id"`
-		If    string            `yaml:"if"`
-		Uses  string            `yaml:"uses"`
-		Shell string            `yaml:"shell"`
-		Run   string            `yaml:"run"`
-		Env   map[string]string `yaml:"env"`
+		Name             string            `yaml:"name"`
+		ID               string            `yaml:"id"`
+		If               string            `yaml:"if"`
+		Uses             string            `yaml:"uses"`
+		With             map[string]any    `yaml:"with"`
+		Shell            string            `yaml:"shell"`
+		Run              string            `yaml:"run"`
+		WorkingDirectory string            `yaml:"working-directory"`
+		Env              map[string]string `yaml:"env"`
 	} `yaml:"steps"`
 }
 
-// goWorkflow is the part of pr-checks.yml these tests read.
-type goWorkflow struct {
+// runs is each of job's run steps' script, trimmed, in order.
+func (job ciJob) runs() []string {
+	var out []string
+	for _, s := range job.Steps {
+		if s.Run != "" {
+			out = append(out, strings.TrimSpace(s.Run))
+		}
+	}
+	return out
+}
+
+// ciWorkflow is the part of pr-checks.yml these tests read.
+type ciWorkflow struct {
 	Concurrency struct {
 		Group            string `yaml:"group"`
 		CancelInProgress string `yaml:"cancel-in-progress"`
 	} `yaml:"concurrency"`
-	Jobs map[string]goJob `yaml:"jobs"`
+	Jobs map[string]ciJob `yaml:"jobs"`
 }
 
-func readGoWorkflow(t *testing.T) goWorkflow {
+func readWorkflow(t *testing.T) ciWorkflow {
 	t.Helper()
 	path := filepath.Join(repoRoot(t), ".github", "workflows", "pr-checks.yml")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("deploytest: %v", err)
 	}
-	var wf goWorkflow
+	var wf ciWorkflow
 	if err := yaml.Unmarshal(raw, &wf); err != nil {
 		t.Fatalf("deploytest: %s: %v", path, err)
 	}
@@ -99,7 +113,7 @@ func goList(t *testing.T, args ...string) []string {
 // module's root, or, as its run's one rest, the packages it leaves to the
 // run's other shards, and runs every other.
 func TestCIRunsEveryPackageOnce(t *testing.T) {
-	wf := readGoWorkflow(t)
+	wf := readWorkflow(t)
 	job, ok := wf.Jobs["go-test"]
 	if !ok {
 		t.Fatal("pr-checks.yml has no go-test job")
@@ -189,24 +203,14 @@ func TestCIRunsEveryPackageOnce(t *testing.T) {
 	}
 }
 
-// TestCIGoJobs: the Go checks run once, the shards run go test as the
+// TestCIGoJobs: the Go checks run once, and the shards run go test as the
 // rulebook says, with the per-package timeouts api/CLAUDE.md describes
-// ("Commands"), and the Go job, the required check, passes only when every
-// Go job passed.
+// ("Commands"). TestCIGates holds the Go job, the required check.
 func TestCIGoJobs(t *testing.T) {
-	wf := readGoWorkflow(t)
-	runs := func(job goJob) []string {
-		var out []string
-		for _, s := range job.Steps {
-			if s.Run != "" {
-				out = append(out, strings.TrimSpace(s.Run))
-			}
-		}
-		return out
-	}
-	containing := func(job goJob, part string) int {
+	wf := readWorkflow(t)
+	containing := func(job ciJob, part string) int {
 		n := 0
-		for _, r := range runs(job) {
+		for _, r := range job.runs() {
 			if strings.Contains(r, part) {
 				n++
 			}
@@ -279,51 +283,106 @@ func TestCIGoJobs(t *testing.T) {
 	if test.Timeout <= 15 {
 		t.Errorf("a shard of the Go tests has %d minutes, which leave nothing beyond the plain run's -timeout of 15", test.Timeout)
 	}
+}
 
-	// The required check: every Go job passed, and it runs whatever they
-	// did, since a job skipped for a failed dependency would report no
-	// failure.
-	gate, ok := wf.Jobs["go"]
-	if !ok || gate.Name != "Go" {
-		t.Fatal("pr-checks.yml has no job go named Go")
+// ciGates are the workflow's gates: each the job of a check the main
+// ruleset requires, or will, by its name, which stands for the jobs it
+// needs; those report as checks of their own, which no rule requires.
+var ciGates = []struct {
+	key, name string
+	needs     []string
+}{
+	{"go", "Go", []string{"go-checks", "go-test"}},
+	{"web", "Web", []string{"web-checks", "web-e2e"}},
+}
+
+// ciAlone are the jobs that report a stable check of their own, which no
+// gate stands for.
+var ciAlone = []string{"go-musl", "image", "cli", "secrets"}
+
+// TestCIGates: every job of the workflow is a gate, a job exactly one gate
+// needs, or a check alone, so that no job's failure can pass unseen; and
+// each gate runs the Go job's script, which passes only when every job it
+// needs passed, and runs whatever they did, since a job skipped for a
+// failed dependency would report no failure.
+func TestCIGates(t *testing.T) {
+	wf := readWorkflow(t)
+	want := slices.Clone(ciAlone)
+	for _, g := range ciGates {
+		want = append(want, g.key)
+		want = append(want, g.needs...)
 	}
-	if !slices.Equal(gate.Needs, []string{"go-checks", "go-test"}) {
-		t.Errorf("the Go job needs %q, want the Go checks and the Go tests, [go-checks go-test]", gate.Needs)
+	slices.Sort(want)
+	if got := slices.Sorted(maps.Keys(wf.Jobs)); !slices.Equal(got, want) {
+		t.Errorf("pr-checks.yml's jobs are %q, want %q: each a gate, a job exactly one gate needs, or a check alone", got, want)
 	}
-	if gate.If != "${{ always() }}" {
-		t.Errorf("the Go job runs if %q, want ${{ always() }}, so that a failed or skipped dependency fails it", gate.If)
+
+	goGate := wf.Jobs[ciGates[0].key]
+	if len(goGate.Steps) != 1 {
+		t.Fatalf("the Go job has %d steps, want one", len(goGate.Steps))
 	}
-	if len(gate.Steps) != 1 || gate.Steps[0].Env["NEEDS"] != "${{ toJSON(needs) }}" || gate.Steps[0].Shell != "bash" {
-		t.Fatalf("the Go job is not one bash step reading NEEDS from ${{ toJSON(needs) }}")
-	}
-	script := gate.Steps[0].Run
+	script := goGate.Steps[0].Run
 	if !strings.Contains(script, `all(.[]; .result == "success")`) {
 		t.Errorf("the Go job's script does not require every dependency's result to be success: %q", script)
 	}
-	jq, err := exec.LookPath("jq")
-	if err != nil {
-		t.Skipf("jq is not on PATH, so the Go job's script cannot run here (GitHub's runners have it): %v", err)
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatalf("deploytest: the Go job's script runs with bash: %v", err)
-	}
-	for _, c := range []struct {
-		needs string
-		pass  bool
-	}{
-		{`{"go-checks":{"result":"success","outputs":{}},"go-test":{"result":"success","outputs":{}}}`, true},
-		{`{"go-checks":{"result":"success","outputs":{}},"go-test":{"result":"failure","outputs":{}}}`, false},
-		{`{"go-checks":{"result":"cancelled","outputs":{}},"go-test":{"result":"success","outputs":{}}}`, false},
-		{`{"go-checks":{"result":"success","outputs":{}},"go-test":{"result":"skipped","outputs":{}}}`, false},
-		{`{}`, false},
-	} {
-		cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", script)
-		cmd.Env = []string{"PATH=" + filepath.Dir(jq) + string(os.PathListSeparator) + filepath.Dir(bash), "NEEDS=" + c.needs}
-		out, err := cmd.CombinedOutput()
-		if (err == nil) != c.pass {
-			t.Errorf("the Go job's script with needs %s: %v, want pass %v\n%s", c.needs, err, c.pass, out)
-		}
+	for _, g := range ciGates {
+		t.Run(g.name, func(t *testing.T) {
+			gate, ok := wf.Jobs[g.key]
+			if !ok || gate.Name != g.name {
+				t.Fatalf("pr-checks.yml has no job %s named %s", g.key, g.name)
+			}
+			if !slices.Equal(gate.Needs, g.needs) {
+				t.Errorf("the %s job needs %q, want %q", g.name, gate.Needs, g.needs)
+			}
+			if gate.If != "${{ always() }}" {
+				t.Errorf("the %s job runs if %q, want ${{ always() }}, so that a failed or skipped dependency fails it", g.name, gate.If)
+			}
+			if gate.Timeout <= 0 {
+				t.Errorf("the %s job has no timeout-minutes", g.name)
+			}
+			if len(gate.Steps) != 1 || gate.Steps[0].Env["NEEDS"] != "${{ toJSON(needs) }}" || gate.Steps[0].Shell != "bash" {
+				t.Fatalf("the %s job is not one bash step reading NEEDS from ${{ toJSON(needs) }}", g.name)
+			}
+			if gate.Steps[0].Run != script {
+				t.Errorf("the %s job's script is %q, want the Go job's, %q", g.name, gate.Steps[0].Run, script)
+			}
+
+			jq, err := exec.LookPath("jq")
+			if err != nil {
+				t.Skipf("jq is not on PATH, so the %s job's script cannot run here (GitHub's runners have it): %v", g.name, err)
+			}
+			bash, err := exec.LookPath("bash")
+			if err != nil {
+				t.Fatalf("deploytest: the %s job's script runs with bash: %v", g.name, err)
+			}
+			// needs as toJSON(needs) gives it, every job's result success
+			// but the one named, whose result is result.
+			needs := func(job, result string) string {
+				var parts []string
+				for _, n := range g.needs {
+					r := "success"
+					if n == job {
+						r = result
+					}
+					parts = append(parts, fmt.Sprintf(`%q:{"result":%q,"outputs":{}}`, n, r))
+				}
+				return "{" + strings.Join(parts, ",") + "}"
+			}
+			cases := map[string]bool{needs("", ""): true, `{}`: false}
+			for _, n := range g.needs {
+				for _, r := range []string{"failure", "cancelled", "skipped"} {
+					cases[needs(n, r)] = false
+				}
+			}
+			for in, pass := range cases {
+				cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", gate.Steps[0].Run)
+				cmd.Env = []string{"PATH=" + filepath.Dir(jq) + string(os.PathListSeparator) + filepath.Dir(bash), "NEEDS=" + in}
+				out, err := cmd.CombinedOutput()
+				if (err == nil) != pass {
+					t.Errorf("the %s job's script with needs %s: %v, want pass %v\n%s", g.name, in, err, pass, out)
+				}
+			}
+		})
 	}
 }
 
@@ -331,7 +390,7 @@ func TestCIGoJobs(t *testing.T) {
 // cancels its earlier run; a push to main has a group of its own, so that
 // no run there is cancelled or queued.
 func TestCICancelsOnlySupersededPullRequestRuns(t *testing.T) {
-	wf := readGoWorkflow(t)
+	wf := readWorkflow(t)
 	if got, want := wf.Concurrency.CancelInProgress, "${{ github.event_name == 'pull_request' }}"; got != want {
 		t.Errorf("pr-checks.yml's concurrency has cancel-in-progress %q, want %q", got, want)
 	}

@@ -67,14 +67,15 @@ func TestCIBuildsTheCLI(t *testing.T) {
 
 	// The required checks' names, and the others', never change: the
 	// ruleset matches checks by name. Go stands for the Go checks and every
-	// shard of the Go tests, which report as checks of their own that no
-	// rule requires (internal/deploytest's TestCIGoJobs).
+	// shard of the Go tests, and Web for the web checks and the end-to-end
+	// suite, which report as checks of their own that no rule requires
+	// (internal/deploytest's TestCIGates).
 	var names []string
 	for _, job := range wf.Jobs {
 		names = append(names, job.Name)
 	}
 	assert.ElementsMatch(t, []string{"Go", "Go (musl)", "Image", "Secrets", "CLI", "Web",
-		"Go checks", "Go tests (${{ matrix.name }})"}, names)
+		"Go checks", "Go tests (${{ matrix.name }})", "Web checks", "Web end to end"}, names)
 
 	// The CLI job: cgo off, no services, the bash-completion package and
 	// every target's modules first, then the make targets.

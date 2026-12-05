@@ -106,11 +106,13 @@ jobs:
 
       - name: Build every test, for the cache
         # This job alone saves the Go jobs' cache, once for each key, and
-        # only from a run whose every step passed: the shards restore it and
-        # save nothing, since each builds only its own packages. So that it
-        # holds what they build, every package's tests are built here, plain
-        # and under the race detector, as go test builds them, vet included;
-        # -exec true then runs each binary as true, which runs nothing. The
+        # only from a run whose every step passed: the shards and the web
+        # end-to-end job restore it and save nothing, since each builds only
+        # its own packages. So that it holds what they build, every
+        # package's tests are built here, plain and under the race detector,
+        # as go test builds them, vet included; -exec true then runs each
+        # binary as true, which runs nothing. With it the end-to-end suite's
+        # build compiles nothing and only links its test binary. The
         # fuzzers' builds and vet's are already in it.
         if: steps.go.outputs.cache-hit != 'true'
         run: |
@@ -445,13 +447,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: api/go.mod
-          # A cache of its own: this job never builds the parser's C. The
-          # Makefile in the key keeps it apart from the Web job's, and
-          # setup-go's prefix from the Go jobs' (.github/actions/go-setup).
+          # A cache of its own: this job never builds the parser's C.
+          # setup-go's prefix keeps it apart from the Go jobs'
+          # (.github/actions/go-setup), and no other job uses setup-go's.
           cache: true
-          cache-dependency-path: |
-            api/go.sum
-            Makefile
+          cache-dependency-path: api/go.sum
 
       - name: Install bash-completion
         # For the bash completion test. Pinned only as far as the runner's
@@ -476,26 +476,23 @@ jobs:
       - name: The CLI's tests, with cgo off
         run: make cli-test
 
-  web:
-    # Keep this name stable: branch rules match required checks by name.
-    # It is not yet a required check of the main ruleset; add it once it
-    # has reported on a pull request (README.md, "Continuous integration").
-    # The web app's lint, format, types, unit tests and build, then the
-    # built output against the page's policy. After the install, each step
-    # is one command of make web-check, in its order, so a person runs
-    # exactly what CI does; then the end-to-end suite against that build,
-    # as make web-e2e runs it. api/internal/deploytest's
-    # TestCIChecksTheWebApp holds the job to both. The web app's repeat
-    # cases are checked by the Go tests (TestWebRepeatCases, which make
+  web-checks:
+    # Not a required check: the Web job below is, and it passes only when
+    # this job and the end-to-end suite's passed. The web app's lint,
+    # format, types, unit tests and build, then the built output against
+    # the page's policy. After the install, each step is one command of
+    # make web-check, in its order, so a person runs exactly what CI does.
+    # api/internal/deploytest's TestCIChecksTheWebApp holds the web jobs to
+    # make web-check and make web-e2e. The web app's repeat cases are
+    # checked by the Go tests (TestWebRepeatCases, which make
     # repeat-cases-check runs), so not again here.
-    name: Web
+    name: Web checks
     runs-on: ubuntu-latest
-    # On a 10-core laptop: under a minute for the install, the unit tests
-    # and the build, and about 40 seconds for the suite once its test
-    # binary is built; a runner without Go's cache also compiles the
-    # filter parser's C. The suite's own -timeout is 20 minutes; this
-    # leaves ten more for everything else, and still stops a hang.
-    timeout-minutes: 30
+    # About two minutes: the unit tests 44 to 76 seconds over a dozen runs,
+    # the setup, the install, the lint, the format check, the type check and
+    # the build under ten each. 10 minutes leave a wide margin and still
+    # stop a hang.
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -507,7 +504,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: web/.nvmrc
-          # npm's download cache, keyed by the lockfile. npm ci still checks
+          # npm's download cache, keyed by the lockfile, shared with the
+          # end-to-end job; when the key misses, whichever saves it first
+          # keeps it, and the other's save only warns. npm ci still checks
           # every package it installs against the lockfile's integrity hash.
           cache: npm
           cache-dependency-path: web/package-lock.json
@@ -544,15 +543,53 @@ jobs:
         working-directory: web
         run: npm run test:dist
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+  web-e2e:
+    # Not a required check: the Web job below is. The end-to-end suite, as
+    # make web-e2e runs it, beside the web checks rather than after them: it
+    # installs and builds the app itself, which takes seconds, rather than
+    # wait for the web checks' build.
+    name: Web end to end
+    runs-on: ubuntu-latest
+    # About two and a half minutes: the install, the build, Go with its
+    # cache, the browser and Postgres in about 40 seconds, and the suite 69
+    # to 100 over a dozen runs, with its test binary's link. Its build is in
+    # the Go jobs' cache, but for the packages the branch changed; when that
+    # cache missed its key, the runner compiles what changed since, the
+    # filter parser's C at most (145 after a new Go release). The suite's own
+    # -timeout is 20 minutes; this leaves ten more for everything else, and
+    # still stops a hang.
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: api/go.mod
-          # A cache of its own: the lockfile in the key keeps it apart from
-          # the CLI job's, and setup-go's prefix from the Go jobs'.
-          cache: true
-          cache-dependency-path: |
-            api/go.sum
-            web/package-lock.json
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          # The web checks' npm cache (see there).
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        # As in the web checks; the suite also reads axe-core from
+        # web/node_modules.
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        # The app the suite serves, built here as the web checks build it.
+        working-directory: web
+        run: npm run build
+
+      - name: Go
+        # Go and the Go checks job's cache, restored; never saved here. The
+        # Go checks build every package's tests for it, this suite's
+        # included.
+        uses: ./.github/actions/go-setup
 
       - name: The pinned browser's cache key
         # The Makefile's pin lines, hashed: the cache follows the pin, not
@@ -612,6 +649,28 @@ jobs:
           path: ${{ runner.temp }}/webtest
           if-no-files-found: ignore
           retention-days: 7
+
+  web:
+    # Keep this name stable: branch rules match required checks by name.
+    # It is not yet a required check of the main ruleset; add it once it
+    # has reported on a pull request (README.md, "Continuous integration").
+    # It stands for both web jobs above, as the Go job does for the Go jobs,
+    # by the same script: it passes only when the web checks and the
+    # end-to-end suite passed, and runs whatever they did (always()), since
+    # a job skipped for a failed dependency reports no failure.
+    name: Web
+    needs: [web-checks, web-e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every web job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        shell: bash
+        run: |
+          echo "$NEEDS" | jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq --exit-status 'length > 0 and all(.[]; .result == "success")' > /dev/null
 
   secrets:
     # Keep this name stable: branch rules match required checks by name.

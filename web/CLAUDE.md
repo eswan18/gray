@@ -258,7 +258,7 @@ treat a change to what it renders, stores or sends as a security change.
   uncancellable if that first one is not prevented. The rows do it
   (`use-swipe.ts`, the machine's `ownsMoves` and `firstTouchMove`), the
   toasts too (`ui/toast.tsx`); `TestPhoneFlickThenUndo` holds it on
-  Linux, the Web job's, and passes on macOS either way, and
+  Linux, the `Web end to end` job's, and passes on macOS either way, and
   `TestPhoneScrollFromARow` that a vertical drag from a row still
   scrolls. The task sheet's header does it for every touch on it, as
   nothing in it scrolls (`use-sheet-drag.ts`; `TestPhoneTaskSheet`). Such

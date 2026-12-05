@@ -15,8 +15,8 @@
 // Its tests need Docker (testdb), cgo (the filter parser), the built app
 // (make web-install, then npm run build in web/) and the pinned browser
 // (make e2e-browser). Without the app or the browser they skip, saying what
-// is missing; with GRAY_REQUIRE_BROWSER=1, as in the Web job and make
-// web-e2e, they fail instead. Without Docker they skip, or fail with
+// is missing; with GRAY_REQUIRE_BROWSER=1, as in the Web end to end job and
+// make web-e2e, they fail instead. Without Docker they skip, or fail with
 // GRAY_REQUIRE_DOCKER=1. Nothing here downloads or builds anything.
 //
 //	make web-install && make web-e2e     # builds the app, fetches the browser, runs the suite

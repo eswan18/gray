@@ -576,6 +576,12 @@ Haruspex's, with the differences noted.
   that it exists.
 - Lists take `limit` (absent or 0 is the default of 200; maximum 1000) and
   `offset` *(my call)*, and `sort`/`order` with keys from an allowlist.
+  Rows with equal sort keys are ordered by id, so that a page neither
+  repeats nor skips a row, and the id follows `order` as the key does:
+  ascending under `order=asc`, descending under `order=desc`, as a task
+  list reverses every term (section 7.3, "Listing"). `internal/ops`'
+  `TestListPagingIsStable` holds the lists of projects, labels, saved
+  filters, comments and task events to it.
 
 ### 7.2 Endpoints
 

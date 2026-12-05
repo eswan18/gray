@@ -134,7 +134,8 @@ func TestPhone(t *testing.T) {
 // prevent the default of the touch's moves: use-swipe.ts once the gesture
 // is decided sideways, ui/toast.tsx always), such taps were lost on Linux.
 // Chrome on macOS never swallows such a tap, so there this flow passes
-// with or without the fix: the Web job, on Linux, is what it guards.
+// with or without the fix: CI's Web end to end job, on Linux, is what it
+// guards.
 func TestPhoneFlickThenUndo(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("flicker")
