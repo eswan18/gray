@@ -15,9 +15,9 @@ user's rows from another. Treat every change to them as a security change.
 ## Where the rules are
 
 This file holds what applies to the whole repository: the commands CI
-runs, the image, and the repository's own rules. Each area's rules and
-traps are in the `CLAUDE.md` beside its files; read it before you change
-anything there:
+runs, the image, the repository's own rules, and how changes and
+documents are kept. Each area's rules and traps are in the `CLAUDE.md`
+beside its files; read it before you change anything there:
 
 - `api/CLAUDE.md`: the Go module: the database and its migrations, the
   server, their tests, the command-line client and the schema safety
@@ -129,3 +129,22 @@ root, so their rules are here; the rest of the deployment's are in
 - **gitleaks over this worktree** must be given the real git directory
   (`GIT_DIR`): mounted at the same path, it can scan 0 commits and report
   no leaks.
+
+### Changes and documents
+
+- No change logs in any document: no dated "what changed" lists, no
+  "changes during the build" sections, no record of a review's rounds.
+  Git history and the pull request description are the record. A
+  document says what is and why; a reason or a measurement a rule rests
+  on stays, in the present tense, where the behaviour is described.
+- A change updates the document that describes the behaviour it changes
+  and the `CLAUDE.md` for its area, and nothing else. A design document
+  records one piece of work.
+- A rule lives in one `CLAUDE.md` only, the one beside the files it
+  governs; a reference to a rule in another file names that file.
+- Bundle related work into one pull request per stream. Stack a pull
+  request on another only when it truly builds on it: the owner
+  squash-merges, so a stacked branch must have `main` merged into it once
+  its base lands.
+- After any merge, bring `main` into every other open pull request at
+  once, by merging: never rebase or force-push.
