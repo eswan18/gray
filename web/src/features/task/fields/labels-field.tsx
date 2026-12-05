@@ -19,6 +19,7 @@ import { byNameThenId } from "@/lib/order";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { LabelChip } from "@/ui/label-chip";
+import { popover } from "@/ui/surface";
 
 /** The most labels a task may have: ops.MaxLabelsPerTask (api/CLAUDE.md, "Field limits"). */
 export const MAX_LABELS = 50;
@@ -190,7 +191,10 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
     // assistive technology (it is modal), so a refusal is told inside it.
     <FieldRow label="Labels" layout={layout} error={open ? undefined : error}>
       {(ids) => (
-        <div data-labels className="flex min-w-0 flex-wrap items-center gap-1.5">
+        // "Change labels" pulls back by its own padding: after the chips its
+        // words keep the gap, and wrapped to a line of its own they start
+        // where the chips do.
+        <div data-labels className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
           {names.length === 0 ? (
             <span className="text-fg">None</span>
           ) : (
@@ -208,7 +212,10 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 variant="ghost"
                 size={layout}
                 aria-describedby={ids.errorId}
-                className={cn("text-muted", !phone && "-my-1 px-1.5 py-0.5 text-small")}
+                className={cn(
+                  "text-muted",
+                  phone ? "-ml-2" : "-my-1 -ml-1.5 px-1.5 py-0.5 text-small",
+                )}
               >
                 Change labels
               </Button>
@@ -223,7 +230,8 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 className={cn(
                   "z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
                   "w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto rounded-lg",
-                  "border border-line bg-raised p-3 text-fg shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
+                  popover,
+                  "p-3",
                 )}
               >
                 {error && (

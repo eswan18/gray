@@ -11,11 +11,12 @@ import { AT_MOST, MAX_LABELS, NO_LABELS, offered } from "@/features/task/fields/
 import { messageOf } from "@/features/task/notices";
 import { dueText } from "@/lib/dates";
 import { cn } from "@/ui/cn";
+import { popover } from "@/ui/surface";
 
-/** The menu's and its submenus' box: the account menu's. */
+/** The menu's and its submenus' box: the account menu's, a popover (ui/surface.ts). */
 const menuClass = cn(
-  "z-50 min-w-[200px] max-w-[min(320px,calc(100vw-16px))] rounded-lg border border-line bg-raised p-1",
-  "text-fg shadow-[0_4px_14px_rgba(0,0,0,0.12)]",
+  popover,
+  "z-50 min-w-[200px] max-w-[min(320px,calc(100vw-16px))] p-1",
   "max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto",
 );
 

@@ -13,6 +13,7 @@ import { OverdueField, RepeatField } from "@/features/task/fields/repeat-field";
 import { addDays, formatDate } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { popover, scrim } from "@/ui/surface";
 
 /** The least room the sheet leaves above itself (the add sheet's). */
 const SHEET_TOP_GAP = 24;
@@ -179,9 +180,9 @@ function DuePopover({
           }}
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
+            popover,
             "z-50 flex max-h-[min(560px,var(--radix-popover-content-available-height))]",
-            "w-[min(400px,calc(100vw-32px))] flex-col gap-3 overflow-y-auto rounded-lg",
-            "border border-line bg-raised p-4 text-fg shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
+            "w-[min(400px,calc(100vw-32px))] flex-col gap-3 overflow-y-auto p-4",
           )}
         >
           <Body task={task} me={me} today={today} layout={layout} save={save} onQuick={quick} />
@@ -223,7 +224,7 @@ function DueSheet({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-inverse/40" />
+        <Dialog.Overlay className={scrim} />
         <Dialog.Content
           aria-label={`Due date of “${task.title}”`}
           aria-labelledby={undefined}

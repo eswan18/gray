@@ -123,6 +123,16 @@ treat a change to what it renders, stores or sends as a security change.
   contrast in both themes and fails under 4.5:1 for text and 3:1 for a
   control's border and the focus ring. Meaning never rests on colour
   alone.
+- **Like things look alike.** A dialog, a popover or menu, and the scrim
+  under a modal come from `ui/surface.ts`; a field that is its own box,
+  and its height, from `ui/control.ts` (`controlClass`); every select from
+  `ui/select.tsx`, never a bare `<select>`; a button from `ui/button.tsx`.
+  On desktop a one-line field and a bordered button are both 32 px tall,
+  so an editor's or a dialog's controls line up; on a phone each is a
+  44 px target. A select with its native look keeps the platform's own
+  height (Safari; Chrome on macOS), which the pinned headless browser does
+  not show. The scrim is its own token: `inverse`, light in the dark
+  theme, washes the page out instead of dimming it.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,

@@ -37,6 +37,7 @@ import { searchFieldRef } from "@/slots/search";
 import { Button } from "@/ui/button";
 import { useDocumentTitle } from "@/lib/document-title";
 import { cn } from "@/ui/cn";
+import { control } from "@/ui/control";
 import { Kbd } from "@/ui/kbd";
 import { toast } from "@/ui/toast-store";
 
@@ -364,10 +365,9 @@ function SearchPage({
     body = <Loading layout={layout} />;
   }
 
-  const fieldClass = cn(
-    "min-w-0 flex-1 rounded-md border border-control bg-raised px-2.5 text-fg placeholder:text-muted",
-    phone ? "min-h-11 py-2.5" : "py-[7px]",
-  );
+  // The screen's own field, taller than an editor's: the header's search
+  // field's 36 px, and the SQL toggle beside it the same.
+  const fieldClass = cn(control, "min-w-0 flex-1", phone ? "min-h-11 py-2.5" : "min-h-9 py-[7px]");
   const setField = (el: HTMLInputElement | HTMLTextAreaElement | null) => {
     fieldRef.current = el;
     return searchFieldRef(el);
@@ -432,7 +432,7 @@ function SearchPage({
             size={layout}
             aria-pressed={draft.mode === "where"}
             onClick={toggle}
-            className="aria-pressed:bg-chip aria-pressed:font-semibold"
+            className={cn("aria-pressed:bg-chip aria-pressed:font-semibold", !phone && "min-h-9")}
           >
             SQL
           </Button>

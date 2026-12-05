@@ -64,7 +64,8 @@ it("both themes have the same tokens, each a #RRGGBB colour", () => {
 
 it("checks every token that is text or a control's mark on something", () => {
   const used = new Set<Token>([...textPairs, ...controlPairs].flat());
-  const decorative: Token[] = ["line", "lineStrong"]; // rules only, never a control's only sign
+  // Rules, and the scrim under a modal: never text, never a control's only sign.
+  const decorative: Token[] = ["line", "lineStrong", "scrim"];
   for (const token of Object.keys(palette.light) as Token[]) {
     if (decorative.includes(token)) continue;
     expect(used.has(token), token).toBe(true);

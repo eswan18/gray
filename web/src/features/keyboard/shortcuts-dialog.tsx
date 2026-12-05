@@ -6,6 +6,7 @@ import { OTHER_KEYS, SHORTCUTS } from "@/features/keyboard/shortcuts";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { Kbd } from "@/ui/kbd";
+import { dialog, dialogTitle, scrim } from "@/ui/surface";
 
 /** How a key is written in the list: Escape as "Esc", the rest as they are. */
 const KEY_NAMES: Readonly<Record<string, string>> = { Escape: "Esc", ContextMenu: "Menu" };
@@ -32,7 +33,7 @@ export function ShortcutsDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-[rgba(0,0,0,0.4)]" />
+        <Dialog.Overlay className={scrim} />
         <Dialog.Content
           onOpenAutoFocus={() => {
             const active = document.activeElement;
@@ -46,14 +47,10 @@ export function ShortcutsDialog({
             if (back?.isConnected) back.focus();
             else document.getElementById("main")?.focus();
           }}
-          className={cn(
-            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))]",
-            "-translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-lg border border-line",
-            "bg-raised p-5 text-fg shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
-          )}
+          className={cn(dialog, "w-[min(440px,calc(100vw-32px))] gap-4")}
         >
           <div className="flex items-start justify-between gap-3">
-            <Dialog.Title className="text-[15px] font-semibold">Keyboard shortcuts</Dialog.Title>
+            <Dialog.Title className={dialogTitle}>Keyboard shortcuts</Dialog.Title>
             <Dialog.Close asChild>
               <Button variant="icon" aria-label="Close" className="-mt-1 -mr-1">
                 <X aria-hidden="true" className="size-4" />

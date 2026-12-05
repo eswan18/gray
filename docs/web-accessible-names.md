@@ -42,9 +42,9 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   group "Due") and "Project" (a native select), and the group "Labels" of
   checkboxes, each named by its label. The select's last option is "New
   project…", which opens the field "Name of the new project" with buttons
-  "Cancel" and "Add project" under the select; under the labels, the
+  "Add project" and "Cancel" under the select; under the labels, the
   button "New label…" opens the field "Name of the new label" with
-  "Cancel" and "Add label" (see "A new project or label").
+  "Add label" and "Cancel" (see "A new project or label").
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
 - Each section is a `<section>` labelled by its heading (role `region`):
@@ -124,7 +124,8 @@ the one to flick away by the "Undo" it holds.
 - The panel's checkbox: `Complete “<title>”`, as a row's.
 - Every field's value is a button named "<label>: <value>, change":
   "Title: <title>, change", "Due: <due>, change" ("None" when there is
-  none), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
+  none; an overdue date said as a row says it, "Due: Overdue, Fri 4 Dec,
+  09:00, change"), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
   <name>, change" ("Moving to <name>…" while a move is on its way),
   "Repeats: …, change". "When overdue" is shown, not edited.
 - The editors, each labelled: "Title" (a text field); "Description" (a
@@ -141,7 +142,7 @@ the one to flick away by the "Undo" it holds.
   popover, a dialog named "Labels", of checkboxes, one named by each of
   the project's labels, then the button "New label…" and "Done".
 - Project's select ends in the option "New project…", which puts the
-  field "Name of the new project", "Cancel" and "Add project" in the
+  field "Name of the new project", "Add project" and "Cancel" in the
   select's place (see "A new project or label").
 - Dialogs: "Move to <name>?" (for a task with labels) with "Move" and
   "Cancel", and "Delete this task?" with "Delete" and "Cancel"; Cancel is
@@ -164,7 +165,8 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
   "Labels", quick add's group "Labels"); it is disabled, described by "A
   task has at most 50 labels.", for a task with 50.
 - The form: the field "Name of the new project" or "Name of the new
-  label", then "Cancel" and "Add project" or "Add label". Focus goes into
+  label", then "Add project" or "Add label" and "Cancel", as an editor's
+  Save and Cancel, in that order. Focus goes into
   the field; Enter adds; Escape cancels the form only (the popover, sheet
   or panel stays open). A name refused, or a create Gray did not confirm,
   is said in a `role="alert"` under the field; a label of that name the

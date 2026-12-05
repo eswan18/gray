@@ -42,6 +42,16 @@ describe("the form", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("type", "button");
   });
 
+  it("puts Add first and Cancel after it, as the panel's editors put Save and Cancel, and Tab follows them", async () => {
+    const { user } = setup();
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(buttons).toEqual(["Add label", "Cancel"]);
+    await user.tab();
+    expect(add()).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
   it("brings itself whole into view as it opens, its buttons too, not the field alone", () => {
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
     const focus = vi.spyOn(HTMLElement.prototype, "focus");

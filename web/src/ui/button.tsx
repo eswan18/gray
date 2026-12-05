@@ -10,7 +10,11 @@ type Common = Omit<ComponentProps<"button">, "aria-label"> & {
 /** An icon button has no text, so it must be named. */
 type IconButtonProps = Common & { variant: "icon"; "aria-label": string };
 
-/** plain and danger are the panel's buttons; ghost is a borderless one. */
+/**
+ * plain and danger are bordered, 32 px tall on desktop, a one-line
+ * control's height (ui/control.ts), and taller only when their words wrap;
+ * ghost is a borderless one.
+ */
 type TextButtonProps = Common & {
   variant: "plain" | "danger" | "ghost";
   "aria-label"?: string;
@@ -19,8 +23,9 @@ type TextButtonProps = Common & {
 export type ButtonProps = IconButtonProps | TextButtonProps;
 
 const variants = {
-  plain: "rounded-md border border-line-strong bg-raised px-3 py-[7px] text-fg hover:bg-chip",
-  danger: "rounded-md border border-line-strong bg-raised px-3 py-[7px] text-warn hover:bg-chip",
+  plain: "min-h-8 rounded-md border border-line-strong bg-raised px-3 py-1 text-fg hover:bg-chip",
+  danger:
+    "min-h-8 rounded-md border border-line-strong bg-raised px-3 py-1 text-warn hover:bg-chip",
   ghost: "rounded-md px-2 py-1 text-fg hover:bg-chip",
   icon: "rounded-md text-muted hover:bg-chip hover:text-fg",
 } as const;

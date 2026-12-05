@@ -24,6 +24,7 @@ import { TaskBoundary } from "@/features/task/task-boundary";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { TaskView } from "@/features/task/task-view";
 import { cn } from "@/ui/cn";
+import { scrim } from "@/ui/surface";
 
 /**
  * The strip of the page left above the sheet, past the top's safe area
@@ -110,7 +111,7 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
                 : undefined
           }
           className={cn(
-            "fixed inset-0 z-40 bg-inverse/40",
+            scrim,
             "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
             dragging && "transition-none",
           )}

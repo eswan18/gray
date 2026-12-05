@@ -27,7 +27,6 @@ import { UNDER_TEXT } from "@/features/quick-add/gutter";
 import { Message } from "@/features/quick-add/message";
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
 import { useTyped } from "@/features/quick-add/use-typed";
-import { controlClass } from "@/features/task/fields/field-row";
 import { useGoToTask } from "@/features/task/task-navigation";
 import { defaultProjectId } from "@/lib/defaults";
 import { clearDraft, readDraft } from "@/lib/drafts";
@@ -38,6 +37,7 @@ import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import type { Given } from "@/lib/typed/typed";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { controlClass } from "@/ui/control";
 import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
 import { Select } from "@/ui/select";
@@ -577,8 +577,10 @@ export function QuickAdd({
       className={
         inline
           ? cn("flex items-end gap-4 border-t border-line py-3", UNDER_TEXT)
-          : // In the sheet, a line of its own between More and Add.
-            "basis-full border-t border-line"
+          : // In the sheet, a line of its own between More and Add, no wider
+            // than the sheet: a select is as wide as its longest option, and
+            // a long project's name took the fields past the sheet's edge.
+            "basis-full min-w-0 border-t border-line"
       }
     >
       {opened ? (

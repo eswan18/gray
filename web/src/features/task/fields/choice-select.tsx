@@ -1,5 +1,7 @@
 import { useRef, useState, type FocusEvent, type ReactNode } from "react";
 
+import { Select } from "@/ui/select";
+
 /**
  * How a value was committed: "chosen" by the pointer, from the open list or
  * by Enter; "left" when focus left the select showing it, which the arrows
@@ -27,7 +29,7 @@ export type ChoiceSelectProps = {
 };
 
 /**
- * A field's native select that commits a choice as the person makes it,
+ * A field's native select (ui/select.tsx) that commits a choice as the person makes it,
  * by pointer or by keyboard (the Priority and Project rows):
  *
  *   - A change from the pointer, or from the open list (a click on an
@@ -66,7 +68,7 @@ export function ChoiceSelect({
     onCommit(v, by);
   };
   return (
-    <select
+    <Select
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       aria-invalid={invalid ? true : undefined}
@@ -99,6 +101,6 @@ export function ChoiceSelect({
       className={className}
     >
       {children}
-    </select>
+    </Select>
   );
 }

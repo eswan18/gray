@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { nameProblem, normalizeName, type NameOf } from "@/features/pickers/names";
-import { controlClass } from "@/features/task/fields/field-row";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { controlClass } from "@/ui/control";
 
 /** What the caller says beside the field after a name was sent: why it was not made, and perhaps another way. */
 export type Problem = {
@@ -176,12 +176,13 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
           Use “{use.name}”
         </Button>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
-          Cancel
-        </Button>
+      {/* The panel's editors' order: the action, then Cancel, under the field. */}
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="plain" size={layout} aria-disabled={busy || undefined} onClick={submit}>
           Add {what}
+        </Button>
+        <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
+          Cancel
         </Button>
       </div>
     </div>
