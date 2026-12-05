@@ -1,0 +1,314 @@
+import { http } from "msw";
+
+import type { Kind } from "@/api/retry";
+import { api, listQuery } from "@/api/routes";
+import { task } from "@/test/fixtures";
+import { outcome, timeout } from "@/test/http";
+import { server } from "@/test/server";
+
+// Every route the app uses, with what it must send. The kind is read back
+// from the wire: the server answers every attempt TIMEOUT, and a read or a
+// repeatable write is sent twice, a write that is not repeatable once.
+
+const ID = "a3f9c2e0-0000-4000-8000-000000000001";
+const DUE = "2026-11-30";
+// A bumped task: shown today, stored with its own due date. Complete and
+// skip name the stored one, the occurrence the server's guard holds to.
+const dated = task({ id: ID, due_date: DUE, display_due_date: "2026-12-03", is_recurring: true });
+const undated = task({ id: ID });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+type Sent = { method: string; path: string; query: [string, string][]; body: unknown };
+
+/** Answers every request TIMEOUT and records it. */
+function timeouts(): Sent[] {
+  const sent: Sent[] = [];
+  server.use(
+    http.all("/api/*", async ({ request }) => {
+      const url = new URL(request.url);
+      const text = await request.text();
+      sent.push({
+        method: request.method,
+        path: url.pathname,
+        query: [...url.searchParams],
+        body: text === "" ? undefined : JSON.parse(text),
+      });
+      return timeout();
+    }),
+  );
+  return sent;
+}
+
+type Row = {
+  name: string;
+  call: () => Promise<unknown>;
+  method: string;
+  path: string;
+  query?: [string, string][];
+  body?: unknown;
+  kind: Kind;
+};
+
+const rows: Row[] = [
+  { name: "me", call: () => api.me(), method: "GET", path: "/api/v1/me", kind: "read" },
+  {
+    name: "updateMe",
+    call: () => api.updateMe({ timezone: "Europe/London" }),
+    method: "PATCH",
+    path: "/api/v1/me",
+    body: { timezone: "Europe/London" },
+    kind: "repeatable",
+  },
+  {
+    name: "logout",
+    call: () => api.logout(),
+    method: "POST",
+    path: "/api/v1/logout",
+    kind: "once",
+  },
+  {
+    name: "projects",
+    call: () => api.projects(),
+    method: "GET",
+    path: "/api/v1/projects",
+    query: [["limit", "1000"]],
+    kind: "read",
+  },
+  {
+    name: "home",
+    call: () => api.home(),
+    method: "GET",
+    path: "/api/internal/home",
+    kind: "read",
+  },
+  {
+    name: "labels",
+    call: () => api.labels("p1"),
+    method: "GET",
+    path: "/api/v1/projects/p1/labels",
+    query: [["limit", "1000"]],
+    kind: "read",
+  },
+  {
+    name: "task",
+    call: () => api.task(ID),
+    method: "GET",
+    path: `/api/v1/tasks/${ID}`,
+    kind: "read",
+  },
+  {
+    name: "listTasks",
+    call: () => api.listTasks({ where: "priority = 1", limit: 1000 }),
+    method: "GET",
+    path: "/api/v1/tasks",
+    query: [
+      ["limit", "1000"],
+      ["where", "priority = 1"],
+    ],
+    kind: "read",
+  },
+  {
+    name: "createTask",
+    call: () => api.createTask({ title: "Pay rent", project_id: "p1" }),
+    method: "POST",
+    path: "/api/v1/tasks",
+    body: { title: "Pay rent", project_id: "p1" },
+    kind: "once",
+  },
+  {
+    name: "updateTask",
+    call: () => api.updateTask(ID, { due_date: null, priority: 2 }),
+    method: "PATCH",
+    path: `/api/v1/tasks/${ID}`,
+    body: { due_date: null, priority: 2 },
+    kind: "repeatable",
+  },
+  {
+    name: "deleteTask",
+    call: () => api.deleteTask(ID),
+    method: "DELETE",
+    path: `/api/v1/tasks/${ID}`,
+    kind: "once",
+  },
+  {
+    name: "completeTask, dated",
+    call: () => api.completeTask(dated),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/complete`,
+    body: { occurrence_date: DUE },
+    kind: "repeatable",
+  },
+  {
+    name: "completeTask, undated",
+    call: () => api.completeTask(undated),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/complete`,
+    body: {},
+    kind: "once",
+  },
+  {
+    name: "skipTask, dated",
+    call: () => api.skipTask(dated),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/skip`,
+    body: { occurrence_date: DUE },
+    kind: "repeatable",
+  },
+  {
+    name: "skipTask, undated",
+    call: () => api.skipTask(undated),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/skip`,
+    body: {},
+    kind: "once",
+  },
+  {
+    name: "reopenTask",
+    call: () => api.reopenTask(ID),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/reopen`,
+    kind: "once",
+  },
+  {
+    name: "moveTask",
+    call: () => api.moveTask(ID, "p2"),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/move`,
+    body: { project_id: "p2" },
+    kind: "once",
+  },
+  {
+    name: "setLabels",
+    call: () => api.setLabels(ID, ["l1", "l2"]),
+    method: "PUT",
+    path: `/api/v1/tasks/${ID}/labels`,
+    body: { label_ids: ["l1", "l2"] },
+    kind: "repeatable",
+  },
+  {
+    name: "setLabels, none",
+    call: () => api.setLabels(ID, []),
+    method: "PUT",
+    path: `/api/v1/tasks/${ID}/labels`,
+    body: { label_ids: [] },
+    kind: "repeatable",
+  },
+  {
+    name: "events",
+    call: () => api.events(ID, 1),
+    method: "GET",
+    path: `/api/v1/tasks/${ID}/events`,
+    query: [["limit", "1"]],
+    kind: "read",
+  },
+  {
+    name: "comments",
+    call: () => api.comments(ID),
+    method: "GET",
+    path: `/api/v1/tasks/${ID}/comments`,
+    query: [["limit", "1000"]],
+    kind: "read",
+  },
+  {
+    name: "addComment",
+    call: () => api.addComment(ID, "Called the landlord"),
+    method: "POST",
+    path: `/api/v1/tasks/${ID}/comments`,
+    body: { body: "Called the landlord" },
+    kind: "once",
+  },
+  {
+    name: "validateFilter",
+    call: () => api.validateFilter("due_date < CURRENT_DATE"),
+    method: "POST",
+    path: "/api/v1/filters/validate",
+    body: { where: "due_date < CURRENT_DATE" },
+    kind: "repeatable",
+  },
+];
+
+it("covers every route function", () => {
+  const named = new Set(rows.map((r) => r.name.split(",")[0]));
+  expect([...named].sort()).toEqual(Object.keys(api).sort());
+});
+
+it.each(rows)("$name sends what it must, as a $kind request", async (row) => {
+  const sent = timeouts();
+  expect((await outcome(row.call())).ok).toBe(false);
+  expect(sent).toHaveLength(row.kind === "once" ? 1 : 2);
+  for (const s of sent) {
+    expect(s).toEqual({
+      method: row.method,
+      path: row.path,
+      query: row.query ?? [],
+      body: row.body,
+    });
+  }
+});
+
+it("encodes ids as one path segment", async () => {
+  const sent = timeouts();
+  await outcome(api.task("a/b?c#d"));
+  await outcome(api.labels("p/1"));
+  expect(sent.map((s) => s.path)).toEqual([
+    "/api/v1/tasks/a%2Fb%3Fc%23d",
+    "/api/v1/tasks/a%2Fb%3Fc%23d",
+    "/api/v1/projects/p%2F1/labels",
+    "/api/v1/projects/p%2F1/labels",
+  ]);
+});
+
+it("refuses, unsent, an id that would name another route", async () => {
+  timeouts();
+  for (const bad of ["", ".", ".."]) {
+    await expect(api.task(bad)).rejects.toThrow(/not an id/);
+    await expect(api.deleteTask(bad)).rejects.toThrow(/not an id/);
+    await expect(api.completeTask(task({ id: bad }))).rejects.toThrow(/not an id/);
+  }
+});
+
+describe("listQuery", () => {
+  it("leaves out what is not set", () => {
+    expect(listQuery({})).toEqual({});
+    expect(
+      listQuery({
+        limit: 0,
+        offset: 0,
+        sort: "",
+        order: "",
+        where: null,
+        filter_id: null,
+        project_id: null,
+        q: null,
+      }),
+    ).toEqual({});
+    expect(listQuery({ where: "", q: "" })).toEqual({});
+  });
+
+  it("puts in what is", () => {
+    expect(
+      listQuery({
+        limit: 50,
+        offset: 100,
+        sort: "due_date",
+        order: "desc",
+        where: "priority = 1",
+        filter_id: "f1",
+        project_id: "p1",
+        q: "rent",
+      }),
+    ).toEqual({
+      limit: 50,
+      offset: 100,
+      sort: "due_date",
+      order: "desc",
+      where: "priority = 1",
+      filter_id: "f1",
+      project_id: "p1",
+      q: "rent",
+    });
+  });
+});

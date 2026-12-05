@@ -77,7 +77,7 @@ func TestRequestsRoundTrip(t *testing.T) {
 		{wire.TaskCreate{Title: "t", LabelIDs: []uuid.UUID{}}, &wire.TaskCreate{}, 2},
 		{wire.FilterCreate{Name: "n", Where: "true", Position: &pos}, &wire.FilterCreate{}, 3},
 		{wire.CompleteRequest{OccurrenceDate: &due}, &wire.CompleteRequest{}, 1},
-		{wire.TaskListParams{Where: str("true"), FilterID: &id1, ProjectID: &id2}, &wire.TaskListParams{}, 7},
+		{wire.TaskListParams{Where: str("true"), FilterID: &id1, ProjectID: &id2, Q: str("50%")}, &wire.TaskListParams{}, 8},
 	} {
 		b, err := json.Marshal(tc.v)
 		require.NoError(t, err)

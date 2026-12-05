@@ -339,6 +339,27 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			_, err = ListTasks(ctx, tx, ids, nil, Page{Limit: 200})
 			return err
 		}},
+		// A title search (GET /api/v1/tasks?q=) as internal/ops' searchTasks
+		// composes its second transaction; its first, the roll and the
+		// project's check, is "list a project's tasks"'s.
+		{"search tasks by title", func(ctx context.Context, tx pgx.Tx) error {
+			ids, err := TaskIDsWithTitle(ctx, tx, "A1")
+			if err != nil {
+				return err
+			}
+			_, err = ListTasks(ctx, tx, ids, nil, Page{Limit: 200})
+			return err
+		}},
+		// The web app's home screen (GET /api/internal/home), as internal/ops'
+		// Home composes its second transaction; its first, the roll, is
+		// "list a project's tasks"'s.
+		{"read the home screen", func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := GetMe(ctx, tx); err != nil {
+				return err
+			}
+			_, _, err := HomeTasks(ctx, tx, 50)
+			return err
+		}},
 		{"roll forward", func(ctx context.Context, tx pgx.Tx) error {
 			overdue, err := OverdueToRoll(ctx, tx, today, nil, 200)
 			if err != nil || len(overdue) == 0 {

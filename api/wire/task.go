@@ -112,6 +112,12 @@ type TaskListParams struct {
 	Where     *string    `json:"where,omitzero"`
 	FilterID  *uuid.UUID `json:"filter_id,omitzero"`
 	ProjectID *uuid.UUID `json:"project_id,omitzero"`
+	// Q, when given, lists the tasks whose title contains it, ignoring
+	// case: 1 to 100 characters after trimming, never with Where or
+	// FilterID. It replaces the default filter, takes no filter turn, and
+	// covers open and completed tasks but not expired ones, as api.tasks
+	// does.
+	Q *string `json:"q,omitzero"`
 }
 
 // CompleteRequest is POST /tasks/{id}/complete and /skip. OccurrenceDate,

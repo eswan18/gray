@@ -1,0 +1,951 @@
+import { useQuery } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+import { http, HttpResponse } from "msw";
+import { useLocation } from "react-router";
+
+import { keys } from "@/api/keys";
+import { api } from "@/api/routes";
+import type { Label, Task } from "@/api/types.gen";
+import {
+  LABELS_MAX,
+  OFFLINE,
+  OUTCOME_UNKNOWN,
+  PROJECT_GONE,
+  QuickAdd,
+  quickAddRef,
+  TIME_NEEDS_DATE,
+  type QuickAddProps,
+} from "@/features/quick-add/quick-add";
+import { TOO_LONG } from "@/features/quick-add/title";
+import { DRAFT_PREFIX, readDraft, writeDraft } from "@/lib/drafts";
+import {
+  home,
+  nextId,
+  PERSONAL_PROJECT_ID,
+  project,
+  task,
+  user as makeUser,
+} from "@/test/fixtures";
+import {
+  answers,
+  busy,
+  deferred,
+  gray,
+  noAnswer,
+  ok,
+  timeout,
+  until,
+  type Reply,
+} from "@/test/http";
+import { setMedia } from "@/test/media";
+import { renderWithProviders, type Layout } from "@/test/render";
+import { server } from "@/test/server";
+import { Toaster } from "@/ui/toast";
+
+const DRAFT = "quick-add";
+
+const personal = project({ id: PERSONAL_PROJECT_ID, name: "Personal", is_personal: true });
+const errands = project({ name: "Errands" });
+const work = project({ name: "Work" });
+
+function label(projectId: string, name: string): Label {
+  return {
+    id: nextId(),
+    project_id: projectId,
+    name,
+    created_at: "2026-12-01T12:00:00Z",
+    updated_at: "2026-12-01T12:00:00Z",
+  };
+}
+
+const urgent = label(errands.id, "urgent");
+const shop = label(errands.id, "shop");
+const deep = label(work.id, "deep");
+const labelsOf: Record<string, Label[]> = {
+  [personal.id]: [],
+  [errands.id]: [urgent, shop],
+  [work.id]: [deep],
+};
+
+/** The home's query, as the home screen holds it, so that a refetch of the lists is seen. */
+function HomeQuery() {
+  useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.home(signal) });
+  return null;
+}
+
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
+/**
+ * Quick add where the app puts it: the inline field in the home's main;
+ * the sheet's in the phone's dialog "Add a task" (Task 17's, stood in for
+ * here by a plain one, since the sheet itself is not quick add's).
+ */
+function Harness(props: QuickAddProps) {
+  const quickAdd =
+    props.variant === "sheet" ? (
+      <div role="dialog" aria-modal="true" aria-label="Add a task">
+        <QuickAdd {...props} />
+      </div>
+    ) : (
+      <QuickAdd {...props} />
+    );
+  return (
+    <>
+      <main>
+        <HomeQuery />
+        {quickAdd}
+        <Where />
+      </main>
+      <Toaster />
+    </>
+  );
+}
+
+type Options = Partial<Omit<QuickAddProps, "layout">> & {
+  layout?: Layout;
+  labels?: Record<string, Label[]>;
+};
+
+function setup(options: Options = {}) {
+  const { layout = "desktop", labels = labelsOf, ...props } = options;
+  const homes = answers("get", "/api/internal/home", ok(home()));
+  const projects = answers("get", "/api/v1/projects", ok([personal, errands, work]));
+  const labelRequests: string[] = [];
+  server.use(
+    http.get("/api/v1/projects/:id/labels", ({ params }) => {
+      labelRequests.push(String(params.id));
+      return HttpResponse.json(labels[String(params.id)] ?? []);
+    }),
+  );
+  const onAdded = vi.fn();
+  const user = userEvent.setup();
+  const view = renderWithProviders(
+    <Harness
+      me={makeUser()}
+      layout={layout}
+      variant={layout === "phone" ? "sheet" : "inline"}
+      onAdded={onAdded}
+      {...props}
+    />,
+    { layout },
+  );
+  return { user, homes, projects, labelRequests, onAdded, ...view };
+}
+
+/** Sets up, and waits for the home's first request, so the counts that follow are the test's own. */
+async function ready(options: Options = {}) {
+  const s = setup(options);
+  await waitFor(() => expect(s.homes).toHaveLength(1));
+  await waitFor(() => expect(s.queryClient.isFetching()).toBe(0));
+  return s;
+}
+
+const created = (overrides: Partial<Task> = {}) => task({ title: "Buy milk", ...overrides });
+const tasksPosted = (...replies: Reply[]) =>
+  answers("post", "/api/v1/tasks", ...(replies.length ? replies : [ok(created())]));
+const bodyOf = (seen: { body: string }) => JSON.parse(seen.body) as Record<string, unknown>;
+
+const field = () => screen.getByRole("textbox", { name: "Add a task" });
+const more = () => screen.getByRole("button", { name: /^More/ });
+const add = () => screen.getByRole("button", { name: "Add" });
+const dueDate = () => screen.getByLabelText("Due date");
+const dueTime = () => screen.getByLabelText("Due time");
+const projectSelect = () => screen.getByRole("combobox", { name: "Project" });
+const labelGroup = () => screen.getByRole("group", { name: "Labels" });
+const notifications = () => screen.getByRole("region", { name: /^Notifications/ });
+const where = () => screen.getByTestId("where").textContent;
+const enter = (el: HTMLElement, init: KeyboardEventInit = {}) =>
+  fireEvent.keyDown(el, { key: "Enter", code: "Enter", ...init });
+/** The element's description: the text of every element its aria-describedby names. */
+const describedBy = (el: HTMLElement) =>
+  (el.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+
+describe("adding", () => {
+  it("sends the title to the default project on Enter, and nothing else", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toBe(`{"title":"Buy milk","project_id":"${PERSONAL_PROJECT_ID}"}`);
+    expect(posts[0].headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("sends the title trimmed", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "   Buy milk  {Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).title).toBe("Buy milk");
+  });
+
+  it("sends nothing for a title that is blank", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "   {Enter}");
+    // The next request is the one after: the blank one never left.
+    await user.type(field(), "x{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).title).toBe("x");
+  });
+
+  it("says a title is at most 500 characters, beside the field, and sends nothing; 500 is sent", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.click(field());
+    await user.paste("a".repeat(501));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(TOO_LONG);
+    expect(field()).toHaveAttribute("aria-invalid", "true");
+    expect(describedBy(field())).toContain(TOO_LONG);
+    enter(field());
+    await user.keyboard("{Backspace}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).title).toBe("a".repeat(500));
+  });
+
+  it("refuses a title holding the NUL character, as the server would", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.click(field());
+    await user.paste("Buy\u0000milk");
+    enter(field());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A title can't contain the NUL character.",
+    );
+    await user.clear(field());
+    await user.type(field(), "x{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).title).toBe("x");
+  });
+});
+
+describe("the expander", () => {
+  it("is a disclosure button that shows typed, labelled controls", async () => {
+    const { user } = await ready();
+    expect(more()).toHaveAttribute("aria-expanded", "false");
+    const panel = document.getElementById(more().getAttribute("aria-controls") ?? "");
+    expect(panel).not.toBeNull();
+    expect(panel).not.toBeVisible();
+
+    await user.click(more());
+    expect(more()).toHaveAttribute("aria-expanded", "true");
+    expect(panel).toBeVisible();
+    expect(dueDate()).toHaveAttribute("type", "date");
+    expect(dueDate()).toHaveAttribute("min", "1900-01-01");
+    expect(dueDate()).toHaveAttribute("max", "2200-12-31");
+    expect(dueTime()).toHaveAttribute("type", "time");
+    expect(await within(projectSelect()).findByRole("option", { name: "Errands" })).toBeVisible();
+    expect(projectSelect()).toHaveValue(PERSONAL_PROJECT_ID);
+    expect(await within(labelGroup()).findByText("This project has no labels.")).toBeVisible();
+
+    await user.click(more());
+    expect(more()).toHaveAttribute("aria-expanded", "false");
+    expect(panel).not.toBeVisible();
+  });
+
+  it("asks for projects and labels only once it is opened", async () => {
+    const { user, projects, labelRequests } = await ready();
+    expect(projects).toHaveLength(0);
+    expect(labelRequests).toHaveLength(0);
+    await user.click(more());
+    await waitFor(() => expect(projects).toHaveLength(1));
+    await waitFor(() => expect(labelRequests).toEqual([PERSONAL_PROJECT_ID]));
+  });
+
+  it("sends the due date and time, another project and one of its labels", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    fireEvent.change(dueDate(), { target: { value: "2026-12-04" } });
+    fireEvent.change(dueTime(), { target: { value: "09:30" } });
+    await within(projectSelect()).findByRole("option", { name: "Errands" });
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("checkbox", { name: "urgent" }));
+    await user.click(add());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toBe(
+      JSON.stringify({
+        title: "Buy milk",
+        project_id: errands.id,
+        due_date: "2026-12-04",
+        due_time: "09:30",
+        label_ids: [urgent.id],
+      }),
+    );
+  });
+
+  it("clears the chosen labels when the project changes, says so, and lists the new project's", async () => {
+    const posts = tasksPosted();
+    const { user, labelRequests } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    await within(projectSelect()).findByRole("option", { name: "Errands" });
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("checkbox", { name: "urgent" }));
+    await user.click(within(labelGroup()).getByRole("checkbox", { name: "shop" }));
+
+    await user.selectOptions(projectSelect(), "Work");
+    expect(within(labelGroup()).getByRole("status")).toHaveTextContent(
+      "Cleared the labels of Errands: urgent, shop.",
+    );
+    const deepBox = await within(labelGroup()).findByRole("checkbox", { name: "deep" });
+    expect(deepBox).not.toBeChecked();
+    expect(within(labelGroup()).queryByRole("checkbox", { name: "urgent" })).toBeNull();
+    expect(labelRequests).toEqual([PERSONAL_PROJECT_ID, errands.id, work.id]);
+
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0])).toEqual({ title: "Buy milk", project_id: work.id });
+  });
+
+  it("keeps its choices while closed, and says how many there are", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    fireEvent.change(dueDate(), { target: { value: "2026-12-04" } });
+    await user.click(more());
+    expect(more()).toHaveAccessibleName("More · 1 set");
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).due_date).toBe("2026-12-04");
+  });
+
+  it("refuses a due time without a due date, beside the time", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    fireEvent.change(dueTime(), { target: { value: "09:30" } });
+    enter(field());
+    expect(await screen.findByRole("alert")).toHaveTextContent(TIME_NEEDS_DATE);
+    expect(dueTime()).toHaveAttribute("aria-invalid", "true");
+    expect(describedBy(dueTime())).toBe(TIME_NEEDS_DATE);
+
+    fireEvent.change(dueDate(), { target: { value: "2026-12-04" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+  });
+
+  it.each([
+    ["1899-12-31", "before 1900"],
+    ["2201-01-01", "after 2200"],
+  ])("refuses a due date of %s (%s), beside the date", async (date) => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    fireEvent.change(dueDate(), { target: { value: date } });
+    enter(field());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose a due date from 1 Jan 1900 to 31 Dec 2200.",
+    );
+    expect(describedBy(dueDate())).toBe("Choose a due date from 1 Jan 1900 to 31 Dec 2200.");
+    fireEvent.change(dueDate(), { target: { value: "" } });
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0])).not.toHaveProperty("due_date");
+  });
+
+  it("refuses a date typed only in part, rather than adding the task with none", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    // A browser's date control holds "" while what is typed is not yet a date.
+    Object.defineProperty(dueDate(), "validity", { value: { badInput: true, valid: false } });
+    enter(field());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole date, or clear it.");
+    await user.type(field(), "!");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("refuses more than 50 labels, beside the labels", async () => {
+    const posts = tasksPosted();
+    const many = Array.from({ length: 51 }, (_, i) => label(errands.id, `l${i}`));
+    const { user } = await ready({ labels: { ...labelsOf, [errands.id]: many } });
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    await within(projectSelect()).findByRole("option", { name: "Errands" });
+    await user.selectOptions(projectSelect(), "Errands");
+    await within(labelGroup()).findByRole("checkbox", { name: "l0" });
+    for (const box of within(labelGroup()).getAllByRole("checkbox")) await user.click(box);
+    enter(field());
+    expect(await screen.findByRole("alert")).toHaveTextContent(LABELS_MAX);
+    expect(describedBy(labelGroup())).toContain(LABELS_MAX);
+    await user.click(within(labelGroup()).getByRole("checkbox", { name: "l50" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).label_ids).toHaveLength(50);
+  });
+});
+
+describe("once added", () => {
+  it("clears the field, its draft and the choices, says so, and refetches the lists", async () => {
+    const added = created();
+    tasksPosted(ok(added));
+    const { user, homes, onAdded } = await ready();
+    await user.type(field(), "Buy milk");
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+    await user.click(more());
+    fireEvent.change(dueDate(), { target: { value: "2026-12-04" } });
+    await user.click(field());
+    enter(field());
+
+    await waitFor(() => expect(field()).toHaveValue(""));
+    expect(readDraft(DRAFT)).toBe("");
+    expect(dueDate()).toHaveValue("");
+    expect(onAdded).toHaveBeenCalledExactlyOnceWith(added);
+    expect(field()).toHaveFocus();
+    await waitFor(() => expect(homes).toHaveLength(2));
+    expect(within(notifications()).getByText("Added “Buy milk”")).toBeVisible();
+  });
+
+  it("is announced politely, once", async () => {
+    tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll('[aria-live="polite"]')].map((e) => e.textContent).join(),
+      ).toContain("Added “Buy milk”"),
+    );
+    const assertive = [...document.querySelectorAll('[aria-live="assertive"], [role="alert"]')];
+    expect(assertive.map((e) => e.textContent).join()).not.toContain("Added");
+  });
+
+  it("offers to open the task", async () => {
+    const added = created();
+    tasksPosted(ok(added));
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    await user.click(await within(notifications()).findByRole("button", { name: "Open" }));
+    expect(where()).toBe(`/task/${added.id}`);
+    expect(within(notifications()).queryByText("Added “Buy milk”")).toBeNull();
+  });
+
+  it("shows the task when an open undo window closes, not before (the plan's open question 6)", async () => {
+    tasksPosted();
+    const { user, homes, gate } = await ready();
+    const release = gate.hold();
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() => expect(field()).toHaveValue(""));
+    expect(homes).toHaveLength(1);
+    act(() => release());
+    await waitFor(() => expect(homes).toHaveLength(2));
+  });
+
+  it("clears the draft even when the field went away while it was sent", async () => {
+    const answer = deferred();
+    tasksPosted(async () => {
+      await answer.promise;
+      return Response.json(created());
+    });
+    const { user, unmount } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    unmount();
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+    answer.resolve();
+    await waitFor(() => expect(readDraft(DRAFT)).toBe(""));
+  });
+});
+
+describe("when it fails", () => {
+  it("shows the server's message for the title beside the field, and keeps the text", async () => {
+    tasksPosted(
+      gray(400, "VALIDATION_ERROR", "Invalid request", {
+        fields: { title: ["title must be at most 500 characters"] },
+      }),
+    );
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("title must be at most 500 characters");
+    expect(field().getAttribute("aria-describedby")).toContain(alert.id);
+    expect(field()).toHaveAttribute("aria-invalid", "true");
+    expect(field()).toHaveValue("Buy milk");
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+    expect(within(notifications()).queryAllByRole("status")).toHaveLength(0);
+
+    await user.type(field(), "!");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("opens the expander to show a message about its field", async () => {
+    tasksPosted(
+      gray(400, "VALIDATION_ERROR", "Invalid request", {
+        fields: { label_ids: ["a label must belong to the task's project"] },
+      }),
+    );
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "a label must belong to the task's project",
+    );
+    expect(more()).toHaveAttribute("aria-expanded", "true");
+    expect(describedBy(labelGroup())).toContain("a label must belong to the task's project");
+  });
+
+  it("shows a refusal about no field it has as a toast", async () => {
+    tasksPosted(gray(400, "VALIDATION_ERROR", "Unknown member: colour"));
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    expect(await within(notifications()).findByText("Unknown member: colour")).toBeVisible();
+    expect(field()).toHaveValue("Buy milk");
+  });
+
+  it.each<[string, Reply]>([
+    ["a TIMEOUT", timeout],
+    ["no answer", noAnswer],
+  ])(
+    "after %s, says the task may or may not have been added, keeps the text, and refetches",
+    async (_, reply) => {
+      const posts = tasksPosted(reply);
+      const { user, homes } = await ready();
+      await user.type(field(), "Buy milk{Enter}");
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(OUTCOME_UNKNOWN);
+      expect(OUTCOME_UNKNOWN).toBe(
+        "Gray didn't confirm the task was added; it may or may not have been. Check the list before adding it again.",
+      );
+      expect(field().getAttribute("aria-describedby")).toContain(alert.id);
+      // Sent once: a create is never repeated (its retry would come before this answer).
+      expect(posts).toHaveLength(1);
+      expect(field()).toHaveValue("Buy milk");
+      expect(readDraft(DRAFT)).toBe("Buy milk");
+      await waitFor(() => expect(homes).toHaveLength(2));
+
+      await user.type(field(), "!");
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it.each<[string, Reply, string, number]>([
+    [
+      "not allowed",
+      gray(403, "UNAUTHORIZED", "Not allowed for this user"),
+      "Not allowed for this user",
+      1,
+    ],
+    [
+      "a server error",
+      gray(500, "DATABASE_ERROR", "pq: secret"),
+      "Something went wrong on Gray's side.",
+      2,
+    ],
+    ["a conflict", gray(409, "CONFLICT", "Try again"), "Try again", 1],
+  ])("shows %s as a toast and keeps the text", async (_, reply, message, homeRequests) => {
+    tasksPosted(reply);
+    const { user, homes } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    expect(await within(notifications()).findByText(message)).toBeVisible();
+    expect(document.body).not.toHaveTextContent("secret");
+    expect(field()).toHaveValue("Buy milk");
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+    await waitFor(() => expect(homes).toHaveLength(homeRequests));
+  });
+
+  it("keeps the text for after sign-in when the session has ended, and shows no toast", async () => {
+    tasksPosted(gray(401, "UNAUTHORIZED", "Sign in"));
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() => expect(field()).not.toHaveAttribute("readonly"));
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+    expect(within(notifications()).queryAllByRole("status")).toHaveLength(0);
+  });
+
+  it("says when the chosen project is gone, beside it, and reads the projects again", async () => {
+    tasksPosted(gray(404, "NOT_FOUND", "Not found"));
+    const { user, projects } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(more());
+    await within(projectSelect()).findByRole("option", { name: "Errands" });
+    await user.selectOptions(projectSelect(), "Errands");
+    enter(field());
+    expect(await screen.findByRole("alert")).toHaveTextContent(PROJECT_GONE);
+    expect(describedBy(projectSelect())).toBe(PROJECT_GONE);
+    await waitFor(() => expect(projects).toHaveLength(2));
+  });
+
+  it("sends nothing while the browser is offline, and says the task was not added", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await user.type(field(), "Buy milk{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(OFFLINE);
+    expect(field()).toHaveValue("Buy milk");
+    expect(readDraft(DRAFT)).toBe("Buy milk");
+    vi.restoreAllMocks(); // online again
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+  });
+
+  describe("when Gray is busy (the client sends it again once, after Retry-After)", () => {
+    async function sendUnderFakeTime(posts: unknown[], count: number) {
+      vi.useFakeTimers();
+      enter(field());
+      await act(async () => {
+        await until(() => posts.length === count);
+      });
+      vi.useRealTimers();
+    }
+
+    it("adds the task when the second attempt is taken", async () => {
+      const posts = tasksPosted(busy("1"), ok(created()));
+      const { user } = await ready();
+      await user.type(field(), "Buy milk");
+      await sendUnderFakeTime(posts, 2);
+      await waitFor(() => expect(field()).toHaveValue(""));
+      expect(posts[1].body).toBe(posts[0].body);
+    });
+
+    it("says so when it is busy twice, and keeps the text", async () => {
+      const posts = tasksPosted(busy("1"));
+      const { user } = await ready();
+      await user.type(field(), "Buy milk");
+      await sendUnderFakeTime(posts, 2);
+      expect(
+        await within(notifications()).findByText("Gray is busy; try again in a moment."),
+      ).toBeVisible();
+      expect(posts).toHaveLength(2);
+      expect(field()).toHaveValue("Buy milk");
+    });
+  });
+});
+
+describe("one request at a time", () => {
+  it("sends one request for two Enters in one moment, and for presses while it is sent", async () => {
+    const answer = deferred();
+    const posts = tasksPosted(async () => {
+      await answer.promise;
+      return Response.json(created());
+    });
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    // Both before React renders again: only the guard, not the rendered state, can stop the second.
+    act(() => {
+      const press = () =>
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      field().dispatchEvent(press());
+      field().dispatchEvent(press());
+    });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(field()).toHaveAttribute("readonly");
+    expect(field()).toHaveValue("Buy milk");
+
+    await user.click(more());
+    expect(add()).toHaveAttribute("aria-disabled", "true");
+    expect(field().closest("form")).toHaveAttribute("aria-busy", "true");
+    await user.click(add());
+    enter(field());
+
+    answer.resolve();
+    await waitFor(() => expect(field()).toHaveValue(""));
+    expect(posts).toHaveLength(1);
+  });
+
+  it("sends nothing for a held Enter's repeats", async () => {
+    const posts = tasksPosted(gray(409, "CONFLICT", "No"));
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    await within(notifications()).findByText("No");
+    // The text is still there: a held Enter must not send it again and again.
+    enter(field(), { repeat: true });
+    enter(field(), { repeat: true });
+    await user.type(field(), "!{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(bodyOf(posts[1]).title).toBe("Buy milk!");
+  });
+
+  it.each<[string, KeyboardEventInit]>([
+    ["while composing", { isComposing: true }],
+    // Safari's: after compositionend, isComposing false but keyCode 229.
+    ["just after, as Safari sends it", { keyCode: 229 }],
+  ])(
+    "sends nothing for the Enter that ends an input method's composition (%s)",
+    async (_, init) => {
+      const posts = tasksPosted();
+      const { user } = await ready();
+      await user.type(field(), "かい");
+      enter(field(), init);
+      // Had that Enter sent "かい", the first request would hold it alone.
+      await user.type(field(), "x{Enter}");
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(bodyOf(posts[0]).title).toBe("かいx");
+    },
+  );
+});
+
+describe("pasting", () => {
+  it("makes pasted lines one title, each run of white space one space", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.click(field());
+    await user.paste("Buy milk\nand eggs\r\n\r\n\tnow\n");
+    expect(field()).toHaveValue("Buy milk and eggs now ");
+    expect(readDraft(DRAFT)).toBe("Buy milk and eggs now ");
+    enter(field());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).title).toBe("Buy milk and eggs now");
+  });
+
+  it("puts what is pasted where the caret is, and the caret after it", async () => {
+    const { user } = await ready();
+    await user.type(field(), "Buy eggs");
+    (field() as HTMLInputElement).setSelectionRange(4, 4);
+    await user.paste("milk\nand\n");
+    expect(field()).toHaveValue("Buy milk and eggs");
+    expect((field() as HTMLInputElement).selectionStart).toBe(13);
+  });
+});
+
+describe("the draft", () => {
+  it("is what was typed, written as it is typed", async () => {
+    const { user } = await ready();
+    await user.type(field(), "half");
+    expect(readDraft(DRAFT)).toBe("half");
+    expect(window.sessionStorage.getItem(DRAFT_PREFIX + DRAFT)).not.toBeNull();
+    await user.clear(field());
+    expect(window.sessionStorage.getItem(DRAFT_PREFIX + DRAFT)).toBeNull();
+  });
+
+  it("is in the field again after it was unmounted (a reload, a sign-in redirect)", async () => {
+    const first = await ready();
+    await first.user.type(field(), "half typed");
+    first.unmount();
+    setup();
+    expect(field()).toHaveValue("half typed");
+  });
+
+  it("is the same in the phone's sheet", () => {
+    writeDraft(DRAFT, "from the desktop");
+    setup({ layout: "phone", variant: "sheet" });
+    expect(field()).toHaveValue("from the desktop");
+  });
+});
+
+describe("focus", () => {
+  it("is put in the inline field by quickAddRef, which the n key calls", async () => {
+    expect(quickAddRef.focus()).toBe(false);
+    const { unmount } = await ready();
+    expect(field()).not.toHaveFocus();
+    act(() => {
+      expect(quickAddRef.focus()).toBe(true);
+    });
+    expect(field()).toHaveFocus();
+    unmount();
+    expect(quickAddRef.focus()).toBe(false);
+  });
+
+  it("is not the sheet's to take from quickAddRef: the phone has no n key", () => {
+    setup({ layout: "phone", variant: "sheet" });
+    expect(quickAddRef.focus()).toBe(false);
+    expect(field()).not.toHaveFocus();
+  });
+
+  it("starts in the field when asked to, as the phone's sheet does", () => {
+    setup({ layout: "phone", variant: "sheet", autoFocus: true });
+    expect(field()).toHaveFocus();
+  });
+
+  it("can be used from the keyboard alone, end to end", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.tab();
+    expect(field()).toHaveFocus();
+    await user.keyboard("Buy milk");
+    await user.tab();
+    expect(more()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(more()).toHaveAttribute("aria-expanded", "true");
+    await user.tab();
+    expect(dueDate()).toHaveFocus();
+    await user.keyboard("2026-12-04");
+    await user.tab();
+    expect(dueTime()).toHaveFocus();
+    await user.tab();
+    expect(projectSelect()).toHaveFocus();
+    await within(projectSelect()).findByRole("option", { name: "Errands" });
+    await user.selectOptions(projectSelect(), "Errands");
+    const box = await within(labelGroup()).findByRole("checkbox", { name: "urgent" });
+    await user.tab();
+    expect(box).toHaveFocus();
+    await user.keyboard(" ");
+    expect(box).toBeChecked();
+    await user.tab();
+    await user.tab();
+    expect(add()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0])).toEqual({
+      title: "Buy milk",
+      project_id: errands.id,
+      due_date: "2026-12-04",
+      label_ids: [urgent.id],
+    });
+    await waitFor(() => expect(field()).toHaveFocus());
+  });
+});
+
+// The browser suite (api/internal/webtest) finds these by role and name
+// (.superpowers/sdd/web-selectors.md): a change here breaks it.
+describe("the names the end-to-end suite finds", () => {
+  it("names the field “Add a task”, and the expander's dates “Due date” and “Due time”", async () => {
+    const { user } = setup();
+    expect(screen.getByRole("textbox", { name: "Add a task" })).toBe(field());
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("textbox", { name: "Add a task" })).toBeVisible();
+    expect(screen.getByLabelText("Due date")).toHaveAttribute("type", "date");
+    expect(screen.getByLabelText("Due time")).toHaveAttribute("type", "time");
+    expect(screen.getByRole("button", { name: "Add" })).toHaveAttribute("type", "submit");
+  });
+
+  it("gives the phone's sheet its own “Add a task” field and an “Add” button that submits", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready({ layout: "phone", variant: "sheet" });
+    await user.type(screen.getByRole("textbox", { name: "Add a task" }), "Buy milk");
+    const button = screen.getByRole("button", { name: "Add" });
+    expect(button).toHaveAttribute("type", "submit");
+    await user.click(button);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).title).toBe("Buy milk");
+  });
+
+  it("keeps the “Add” name while sending: its state is aria-disabled, not new words", async () => {
+    const answer = deferred();
+    tasksPosted(async () => {
+      await answer.promise;
+      return Response.json(created());
+    });
+    const { user } = await ready({ layout: "phone", variant: "sheet" });
+    await user.type(field(), "Buy milk{Enter}");
+    await waitFor(() => expect(add()).toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByRole("button", { name: "Add" })).toBe(add());
+    answer.resolve();
+    await waitFor(() => expect(add()).not.toHaveAttribute("aria-disabled"));
+  });
+
+  it("leaves the inline field on Escape", async () => {
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.keyboard("{Escape}");
+    expect(field()).not.toHaveFocus();
+    expect(field()).toHaveValue("Buy milk");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("leaves Escape to the phone's sheet, whose dialog closes on it, so focus stays inside", async () => {
+    const { user } = setup({ layout: "phone", variant: "sheet", autoFocus: true });
+    const seen: boolean[] = [];
+    const listener = (e: KeyboardEvent) => seen.push(e.defaultPrevented);
+    window.addEventListener("keydown", listener);
+    try {
+      await user.keyboard("{Escape}");
+    } finally {
+      window.removeEventListener("keydown", listener);
+    }
+    expect(seen).toEqual([false]);
+    expect(field()).toHaveFocus();
+  });
+});
+
+describe("layout", () => {
+  it("shows the n key on desktop, and names it as the field's shortcut", () => {
+    setup();
+    expect(screen.getByText("n", { selector: "kbd" })).toBeVisible();
+    expect(field()).toHaveAttribute("aria-keyshortcuts", "n");
+  });
+
+  it("has no key hint on a phone, a visible Add, and 44 px targets", async () => {
+    const { user } = setup({ layout: "phone", variant: "sheet" });
+    expect(screen.queryByText("n", { selector: "kbd" })).toBeNull();
+    expect(field()).not.toHaveAttribute("aria-keyshortcuts");
+    expect(add()).toBeVisible();
+    await user.click(more());
+    await within(labelGroup()).findByText("This project has no labels.");
+    await user.selectOptions(
+      projectSelect(),
+      await within(projectSelect()).findByRole("option", { name: "Errands" }),
+    );
+    await within(labelGroup()).findByRole("checkbox", { name: "urgent" });
+    for (const el of [field(), more(), add(), dueDate(), dueTime(), projectSelect()]) {
+      expect(el).toHaveClass("min-h-11");
+    }
+    for (const box of within(labelGroup()).getAllByRole("checkbox")) {
+      expect(box.closest("label")).toHaveClass("min-h-11");
+    }
+  });
+
+  it("shows Add on desktop only once the expander is open", async () => {
+    const { user } = setup();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    await user.click(more());
+    expect(add()).toBeVisible();
+  });
+});
+
+for (const theme of ["light", "dark"] as const) {
+  for (const layout of ["desktop", "phone"] as const) {
+    it(`has no violations axe can find in any state (${theme}, ${layout})`, async () => {
+      setMedia({ dark: theme === "dark" });
+      const check = async (state: string) => {
+        const { violations } = await axe.run(document.body, {
+          rules: { "color-contrast": { enabled: false } },
+        });
+        expect(violations, state).toEqual([]);
+      };
+      tasksPosted(
+        gray(400, "VALIDATION_ERROR", "Invalid request", { fields: { title: ["title is bad"] } }),
+        timeout,
+        ok(created()),
+      );
+      const { user } = await ready({ layout });
+      expect(document.documentElement).toHaveAttribute("data-theme", theme);
+      await check("empty");
+
+      await user.type(field(), "Buy milk");
+      await user.click(more());
+      await within(projectSelect()).findByRole("option", { name: "Errands" });
+      await user.selectOptions(projectSelect(), "Errands");
+      await user.click(await within(labelGroup()).findByRole("checkbox", { name: "urgent" }));
+      await user.selectOptions(projectSelect(), "Work");
+      await within(labelGroup()).findByRole("checkbox", { name: "deep" });
+      await check("open, with labels cleared");
+
+      fireEvent.change(dueTime(), { target: { value: "09:30" } });
+      enter(field());
+      await screen.findByText(TIME_NEEDS_DATE);
+      await check("a field's error");
+      fireEvent.change(dueTime(), { target: { value: "" } });
+
+      await user.click(more());
+      expect(more()).toHaveAttribute("aria-expanded", "false");
+      await check("closed, with choices");
+
+      enter(field());
+      await screen.findByText("title is bad");
+      await check("the server's message");
+
+      enter(field());
+      await screen.findByText(OUTCOME_UNKNOWN);
+      await check("outcome unknown");
+
+      enter(field());
+      await within(notifications()).findByText("Added “Buy milk”");
+      await check("added");
+    });
+  }
+}

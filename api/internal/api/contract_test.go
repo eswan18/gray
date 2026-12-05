@@ -133,6 +133,7 @@ var bodyFor = map[string]string{
 	"GET /api/v1/tasks/{ref}/comments":  ``,
 	"GET /api/v1/filters":               ``,
 	"GET /api/v1/filters/{id}":          ``,
+	"GET /api/internal/home":            ``,
 }
 
 // Every route refuses a query parameter it does not take, and every route

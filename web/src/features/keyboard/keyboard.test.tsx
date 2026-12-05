@@ -1,0 +1,515 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
+import { http, HttpResponse } from "msw";
+
+import { keys } from "@/api/keys";
+import type { Home, Task } from "@/api/types.gen";
+import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { SHORTCUTS } from "@/features/keyboard/shortcuts";
+import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
+import { answers, ok, until } from "@/test/http";
+import { setMedia } from "@/test/media";
+import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
+import { server } from "@/test/server";
+
+// The keyboard in the app as it is put together (plan Task 16): the
+// shell's bindings over the home's rows, the search's results and the
+// task panel, through the one guard (shortcuts.ts) and the one selection
+// (selection.ts). Desktop only.
+
+// The search screen's code, loaded before the tests that open it.
+beforeAll(loadLazyRoutes);
+
+const TODAY = "2026-12-03";
+const FINANCE = project({ name: "Finance" });
+const due = (title: string, date: string) =>
+  task({ title, project_id: FINANCE.id, due_date: date, display_due_date: date });
+const rent = due("Pay rent", TODAY);
+const plants = due("Water plants", TODAY);
+const book = task({ title: "Read a book", project_id: FINANCE.id });
+const dentist = due("Dentist", "2026-12-04");
+const haircut = due("Haircut", "2026-12-05");
+const milk = task({ title: "Buy milk", project_id: FINANCE.id });
+const all = [rent, plants, book, dentist, haircut, milk];
+
+const theHome = (): Home =>
+  home([
+    homeSection({ key: "today", tasks: [rent, plants] }),
+    homeSection({ key: "ready", tasks: [book] }),
+    homeSection({ key: "coming_up", tasks: [dentist, haircut] }),
+  ]);
+
+/** The server for the app: the account, the home, each task and what its panel reads, completion, and the task list. */
+function serve() {
+  const sent: string[] = [];
+  answers("get", "/api/v1/me", ok(makeUser({ today: TODAY })));
+  server.use(
+    http.get("/api/internal/home", () => {
+      sent.push("GET home");
+      return HttpResponse.json(theHome());
+    }),
+    http.get("/api/v1/tasks/:id", ({ params }) =>
+      HttpResponse.json(all.find((t) => t.id === params.id)),
+    ),
+    http.get("/api/v1/tasks/:id/comments", () => HttpResponse.json([])),
+    http.get("/api/v1/tasks/:id/events", () => HttpResponse.json([])),
+    http.get("/api/v1/projects", () => HttpResponse.json([FINANCE])),
+    http.get("/api/v1/projects/:id/labels", () => HttpResponse.json([])),
+    http.get("/api/v1/tasks", () => HttpResponse.json([milk, book])),
+    http.post("/api/v1/tasks/:id/complete", ({ params }) => {
+      sent.push(`complete ${String(params.id)}`);
+      const t = all.find((x) => x.id === params.id)!;
+      return HttpResponse.json({ ...t, completed_at: "2026-12-03T10:00:00Z" });
+    }),
+    http.post("/api/v1/tasks", () => HttpResponse.json(milk)),
+  );
+  return { sent, completions: () => sent.filter((s) => s.startsWith("complete")) };
+}
+
+async function open(url = "/", layout: Layout = "desktop") {
+  const s = serve();
+  const view = renderApp(url, { layout });
+  if (url === "/") await screen.findByRole("link", { name: "Pay rent" });
+  return { ...s, ...view, user: userEvent.setup() };
+}
+
+const rowOf = (t: Task) => document.getElementById(`row-${t.id}`)!;
+const linkOf = (t: Task) => within(rowOf(t)).getByRole("link");
+/** The selected rows' titles: what has the selection's chip and says it is current. */
+const selected = () =>
+  [...document.querySelectorAll("li[id^='row-']")]
+    .filter((li) => li.classList.contains("bg-chip"))
+    .map((li) => {
+      const link = li.querySelector("a")!;
+      expect(link).toHaveAttribute("aria-current", "true");
+      return link.textContent;
+    });
+const where = (view: { router: { state: { location: { pathname: string } } } }) =>
+  view.router.state.location.pathname;
+const panel = () => screen.queryByRole("complementary");
+
+beforeEach(() => {
+  // jsdom has no layout, nor scrollIntoView: the call is what is checked.
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});
+
+describe("j and k", () => {
+  it("select the rows in order, each marked, current, focused and scrolled into view; Tab goes on as before", async () => {
+    const { user } = await open();
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    expect(linkOf(rent)).toHaveFocus();
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1)).toBe(rowOf(rent));
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Water plants"]);
+    expect(linkOf(plants)).toHaveFocus();
+    await user.keyboard("k");
+    expect(selected()).toEqual(["Pay rent"]);
+    // The tab order is the page's own: from the selected row's link, Tab
+    // goes to the next row's checkbox, and nothing gained a tabindex.
+    await user.tab();
+    expect(within(rowOf(plants)).getByRole("checkbox")).toHaveFocus();
+    expect(document.querySelectorAll("li[tabindex], li a[tabindex]")).toHaveLength(0);
+  });
+
+  it("read the Just added rows first, above the sections", async () => {
+    const { user, gate } = await open();
+    const release = gate.hold(); // an undo window, as it were: the strip shows
+    await user.type(screen.getByRole("textbox", { name: "Add a task" }), "Buy milk{Enter}");
+    await screen.findByRole("region", { name: "Just added" });
+    await user.keyboard("{Escape}"); // quick add's own: leaves the field
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Buy milk"]);
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    act(() => release());
+  });
+
+  it("count a Coming up day's rows only while it is open, and follow the row's place when it closes", async () => {
+    const { user } = await open();
+    await user.keyboard("jjjjj");
+    expect(selected()).toEqual(["Read a book"]); // the days are closed
+    const friday = screen.getByRole("button", { name: /^Fri 4 Dec/ });
+    await user.click(friday);
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Dentist"]);
+    expect(linkOf(dentist)).toHaveFocus();
+    await user.keyboard("j"); // Saturday is closed: Dentist is the last row
+    expect(selected()).toEqual(["Dentist"]);
+    await user.click(screen.getByRole("button", { name: /^Sat 5 Dec/ }));
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Haircut"]);
+    // Friday closes: the selection stays on Haircut, now the fourth row.
+    await user.click(friday);
+    expect(selected()).toEqual(["Haircut"]);
+    await user.keyboard("k");
+    expect(selected()).toEqual(["Read a book"]);
+  });
+});
+
+describe("x", () => {
+  it("completes the selected task as its checkbox does, at once and with Undo; pressed again, nothing more", async () => {
+    const s = await open();
+    await s.user.keyboard("jj");
+    vi.useFakeTimers();
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(within(rowOf(plants)).getByRole("checkbox")).toBeChecked();
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
+    fireEvent.keyDown(document.activeElement!, { key: "x", repeat: true });
+    await act(() => until(() => s.completions().length > 0));
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    await act(() =>
+      until(() => within(notifications).queryByRole("button", { name: "Undo" }) !== null),
+    );
+    expect(within(notifications).getByRole("listitem")).toHaveTextContent(
+      "Completed “Water plants”",
+    );
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(s.completions()).toEqual([`complete ${plants.id}`]);
+    expect(s.gate.held).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS));
+    await act(() => until(() => !s.gate.held));
+  });
+
+  it("leaves Undo offered when Escape then clears the selection, and the reopen can be sent", async () => {
+    const s = await open();
+    const reopens: string[] = [];
+    server.use(
+      http.post("/api/v1/tasks/:id/reopen", ({ params }) => {
+        reopens.push(String(params.id));
+        return HttpResponse.json(all.find((t) => t.id === params.id));
+      }),
+    );
+    await s.user.keyboard("j");
+    vi.useFakeTimers();
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    await act(() =>
+      until(() => within(notifications).queryByRole("button", { name: "Undo" }) !== null),
+    );
+    // Escape on the page: the selection goes, as ever, and the toast stays.
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(selected()).toEqual([]);
+    expect(within(notifications).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(s.gate.held).toBe(true);
+    fireEvent.click(within(notifications).getByRole("button", { name: "Undo" }));
+    await act(() => until(() => reopens.length === 1));
+    expect(reopens).toEqual([rent.id]);
+    await act(() => until(() => !s.gate.held));
+  });
+
+  it("completes nothing when nothing is selected", async () => {
+    const s = await open();
+    await s.user.keyboard("x");
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    expect(s.completions()).toEqual([]);
+  });
+});
+
+describe("Enter and Escape", () => {
+  it("open the selected task, close it with focus back on its row, then clear the selection", async () => {
+    const view = await open();
+    await view.user.keyboard("j");
+    // Focus is on the row's link, whose own Enter opens it; the binding
+    // leaves it be, so it opens once.
+    await view.user.keyboard("{Enter}");
+    expect(where(view)).toBe(`/task/${rent.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    expect(panel()).toContainElement(document.activeElement as HTMLElement);
+    // Escape in the panel: the panel's own, which closes it once.
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(where(view)).toBe("/");
+    await waitFor(() => expect(linkOf(rent)).toHaveFocus());
+    expect(selected()).toEqual(["Pay rent"]);
+    // Escape on the home: the selection goes.
+    await view.user.keyboard("{Escape}");
+    expect(selected()).toEqual([]);
+    // Back goes to the task, not to a second "/" left by a second close.
+    await act(() => view.router.navigate(-1));
+    expect(where(view)).toBe(`/task/${rent.id}`);
+  });
+
+  it("open the selected task from anywhere Enter presses nothing itself", async () => {
+    const view = await open();
+    await view.user.keyboard("jj");
+    act(() => (document.activeElement as HTMLElement).blur());
+    await view.user.keyboard("{Enter}");
+    expect(where(view)).toBe(`/task/${plants.id}`);
+  });
+
+  it("close the panel from the home's side too, and act on the home's rows while it is open", async () => {
+    const view = await open(`/task/${book.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    // Focus is on the panel's title: j moves the home's selection, and focus with it.
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    expect(linkOf(rent)).toHaveFocus();
+    expect(where(view)).toBe(`/task/${book.id}`);
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(where(view)).toBe("/");
+    expect(selected()).toEqual(["Pay rent"]);
+  });
+});
+
+describe("where the panel lies over the page (768 to 1,099 px)", () => {
+  /** A task's panel open over the home, at a width under 1,100 px, with focus on its title. */
+  async function overThePage() {
+    setMedia({ narrow: true });
+    const view = await open(`/task/${book.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    await waitFor(() => expect(panel()).toContainElement(document.activeElement as HTMLElement));
+    return view;
+  }
+
+  it("leaves the rows beneath it out of reach: main is inert, the header and the panel are not", async () => {
+    await overThePage();
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
+    expect(screen.getByRole("banner")).not.toHaveAttribute("inert");
+    expect(panel()).not.toHaveAttribute("inert");
+    expect(screen.getByRole("banner").closest("[inert]")).toBeNull();
+    expect(panel()!.closest("[inert]")).toBeNull();
+    // Past the header is the panel: the skip link goes to its title.
+    act(() => screen.getByRole("button", { name: "Account" }).focus());
+    fireEvent.click(screen.getByRole("link", { name: "Skip to tasks" }));
+    expect(screen.getByRole("heading", { name: "Read a book" })).toHaveFocus();
+  });
+
+  it("gives j, k, x, Enter and n nothing to do beneath it; Escape closes it, and they act again", async () => {
+    // At this width with no panel the rows' keys act: j selects a row.
+    setMedia({ narrow: true });
+    const view = await open();
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+    await act(() => view.router.navigate(`/task/${book.id}`));
+    await screen.findByRole("heading", { name: "Comments" });
+    await waitFor(() => expect(panel()).toContainElement(document.activeElement as HTMLElement));
+
+    // Over the page: the selection beneath stays where it was, and nothing acts on it.
+    await view.user.keyboard("jkj");
+    expect(selected()).toEqual(["Pay rent"]);
+    expect(panel()).toContainElement(document.activeElement as HTMLElement);
+    await view.user.keyboard("x");
+    act(() => screen.getByRole("heading", { name: "Read a book" }).focus());
+    await view.user.keyboard("{Enter}");
+    await view.user.keyboard("n");
+    expect(screen.getByRole("textbox", { name: "Add a task", hidden: true })).not.toHaveFocus();
+    expect(where(view)).toBe(`/task/${book.id}`);
+    expect(view.completions()).toEqual([]);
+
+    // Escape closes it; the rows are in reach again.
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Water plants"]);
+    expect(linkOf(plants)).toHaveFocus();
+  });
+
+  it("leaves / and ? to the header and the page: the search takes focus, the list of shortcuts opens", async () => {
+    const view = await overThePage();
+    await view.user.keyboard("?");
+    const list = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(list).not.toBeInTheDocument());
+    await view.user.keyboard("/");
+    const search = within(screen.getByRole("banner")).getByRole("textbox", { name: "Search" });
+    expect(search).toHaveFocus();
+    expect(where(view)).toBe(`/task/${book.id}`);
+  });
+
+  it("is beside the page from 1,100 px: main is not inert, and the rows' keys act", async () => {
+    const view = await open(`/task/${book.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Pay rent" });
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    act(() => setMedia({ narrow: true }));
+    await waitFor(() =>
+      expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert"),
+    );
+    act(() => setMedia({ narrow: false }));
+    await waitFor(() => expect(screen.getByRole("main")).not.toHaveAttribute("inert"));
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Pay rent"]);
+  });
+});
+
+describe("n, / and ?", () => {
+  it("n focuses quick add, where every key is text and nothing moves", async () => {
+    const view = await open();
+    await view.user.keyboard("n");
+    const field = screen.getByRole("textbox", { name: "Add a task" });
+    expect(field).toHaveFocus();
+    await view.user.keyboard("jkxn/?{Escape}");
+    expect(field).toHaveValue("jkxn/?");
+    expect(selected()).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(where(view)).toBe("/");
+  });
+
+  it("n from a screen without quick add goes home to it", async () => {
+    const view = await open("/search");
+    await screen.findByRole("textbox", { name: "Search titles" });
+    act(() => (document.activeElement as HTMLElement).blur());
+    await view.user.keyboard("n");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Add a task" })).toHaveFocus());
+    expect(where(view)).toBe("/");
+  });
+
+  it("/ focuses the header's search, where it is a character", async () => {
+    const view = await open();
+    await view.user.keyboard("/");
+    const search = within(screen.getByRole("banner")).getByRole("textbox", { name: "Search" });
+    expect(search).toHaveFocus();
+    await view.user.keyboard("j/");
+    expect(search).toHaveValue("j/");
+    expect(selected()).toEqual([]);
+  });
+
+  it("? lists every shortcut from the one list, holds focus, and gives it back on Escape", async () => {
+    const view = await open();
+    await view.user.keyboard("j?");
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    for (const s of SHORTCUTS) expect(within(dialog).getByText(s.does)).toBeInTheDocument();
+    const listed = [...dialog.querySelectorAll("kbd")].map((k) => k.textContent);
+    expect(listed).toEqual(["j", "k", "x", "Enter", "n", "/", "Esc", "?", "F8"]);
+    // F8 is the notifications', where Undo is: listed, though no shortcut of the app's.
+    expect(within(dialog).getByText(/Go to the notifications/)).toBeInTheDocument();
+
+    // Focus stays inside; no key reaches the page.
+    await view.user.tab();
+    await view.user.tab();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await view.user.keyboard("jx");
+    expect(selected()).toEqual(["Pay rent"]);
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(linkOf(rent)).toHaveFocus();
+    expect(selected()).toEqual(["Pay rent"]); // Escape was the dialog's alone
+  });
+
+  it("the home's foot offers only ?, which opens the same list, and focus comes back to it", async () => {
+    const view = await open();
+    const foot = screen.getByRole("button", { name: "? for keyboard shortcuts" });
+    expect(foot).toHaveAttribute("aria-haspopup", "dialog");
+    expect(foot).toHaveAttribute("aria-keyshortcuts", "?");
+    // After the sections, and nothing else of the keys there.
+    const last = [...document.querySelectorAll("section")].at(-1)!;
+    expect(last.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/j \/ k move/)).toBeNull();
+    await view.user.click(foot);
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    for (const s of SHORTCUTS) expect(within(dialog).getByText(s.does)).toBeInTheDocument();
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(foot).toHaveFocus();
+  });
+
+  it("the home's foot has no ? on a phone, which has no keys", async () => {
+    await open("/", "phone");
+    expect(screen.queryByRole("button", { name: "? for keyboard shortcuts" })).toBeNull();
+  });
+
+  it.each(["light", "dark"] as const)(
+    "? opens a dialog axe finds nothing wrong with (%s)",
+    async (theme) => {
+      setMedia({ dark: theme === "dark" });
+      const view = await open();
+      await view.user.keyboard("?");
+      await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+      const results = await axe.run(document.body, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(results.violations).toEqual([]);
+    },
+  );
+});
+
+describe("never while something else has the keyboard", () => {
+  it("not while the account menu is open", async () => {
+    const view = await open();
+    await view.user.click(screen.getByRole("button", { name: "Account" }));
+    await screen.findByRole("menu");
+    await view.user.keyboard("j?");
+    expect(selected()).toEqual([]);
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+  });
+
+  it("not while the panel's delete or labels ask, nor in its editors", async () => {
+    const view = await open(`/task/${rent.id}`);
+    await screen.findByRole("heading", { name: "Comments" });
+    await screen.findByRole("link", { name: "Water plants" });
+    await view.user.click(within(panel()!).getByRole("button", { name: "Delete" }));
+    await screen.findByRole("alertdialog", { name: "Delete this task?" });
+    await view.user.keyboard("jx");
+    expect(selected()).toEqual([]);
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(where(view)).toBe(`/task/${rent.id}`); // the dialog's Escape, not the panel's
+
+    await view.user.click(within(panel()!).getByRole("button", { name: "Change labels" }));
+    await screen.findByRole("dialog");
+    await view.user.keyboard("j");
+    expect(selected()).toEqual([]);
+    await view.user.keyboard("{Escape}");
+
+    await view.user.click(within(panel()!).getByRole("button", { name: /^Title: / }));
+    const title = within(panel()!).getByRole("textbox", { name: "Title" });
+    await view.user.keyboard("jx");
+    expect(title).toHaveValue("Pay rentjx");
+    expect(selected()).toEqual([]);
+  });
+
+  it("not on the notifications' Undo, whose keys are its own", async () => {
+    const view = await open();
+    await view.user.click(within(rowOf(book)).getByRole("checkbox"));
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    const undo = await within(notifications).findByRole("button", { name: "Undo" });
+    act(() => undo.focus());
+    await view.user.keyboard("jk?");
+    expect(selected()).toEqual([]);
+    expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
+    expect(undo).toHaveFocus();
+  });
+});
+
+describe("on the search screen", () => {
+  it("j, k and Enter move over the results and open one", async () => {
+    const view = await open("/search?q=milk");
+    await screen.findByRole("link", { name: "Buy milk" });
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    await view.user.keyboard("jjk");
+    expect(selected()).toEqual(["Buy milk"]);
+    expect(linkOf(milk)).toHaveFocus();
+    await view.user.keyboard("j");
+    expect(selected()).toEqual(["Read a book"]);
+    act(() => (document.activeElement as HTMLElement).blur());
+    await view.user.keyboard("{Enter}");
+    expect(where(view)).toBe(`/task/${book.id}`);
+  });
+});
+
+describe("on a phone", () => {
+  it("there are none", async () => {
+    const view = await open("/", "phone");
+    const before = document.activeElement;
+    for (const key of ["j", "x", "n", "/", "?", "{Enter}"]) await view.user.keyboard(key);
+    expect(selected()).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(before);
+    expect(where(view)).toBe("/");
+    expect(view.queryClient.getQueryData(keys.home)).toBeDefined();
+  });
+});

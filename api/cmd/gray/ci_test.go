@@ -68,7 +68,7 @@ func TestCIBuildsTheCLI(t *testing.T) {
 	for _, job := range wf.Jobs {
 		names = append(names, job.Name)
 	}
-	assert.ElementsMatch(t, []string{"Go", "Go (musl)", "Image", "Secrets", "CLI"}, names)
+	assert.ElementsMatch(t, []string{"Go", "Go (musl)", "Image", "Secrets", "CLI", "Web"}, names)
 
 	// The CLI job: cgo off, no services, the bash-completion package and
 	// every target's modules first, then the make targets.

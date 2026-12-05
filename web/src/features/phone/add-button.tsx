@@ -1,0 +1,142 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { Plus, X } from "lucide-react";
+import { useState, type CSSProperties } from "react";
+import { useMatch } from "react-router";
+
+import { useMe } from "@/api/hooks";
+import type { Task, User } from "@/api/types.gen";
+import { useJustAdded } from "@/features/quick-add/just-added";
+import { QuickAdd } from "@/features/quick-add/quick-add";
+import { useVisibleArea } from "@/features/phone/viewport";
+import type { Layout } from "@/lib/use-layout";
+import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+
+/** The least room the sheet leaves above itself, so the page behind still shows. */
+const SHEET_TOP_GAP = 24;
+
+/**
+ * The room kept below the page's last row, so the add button (26 px up,
+ * 56 px tall, above the safe area) never covers it: the button's top and
+ * 14 px more, where the phone's toasts start too.
+ */
+export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
+
+/**
+ * The phone's add button (web design 5: "On a phone the field is opened by
+ * a round add button at the bottom right"): a 56 px round button named
+ * "Add a task", fixed above the bottom's safe area, that opens quick add in
+ * a sheet. Phone only, and not on the task screen, which is the whole
+ * screen with its own controls at the bottom. The shell renders it once,
+ * inside the session gate, after main.
+ *
+ * It keeps room for itself: an empty block after main as tall as the
+ * button's reach, so the last row can scroll clear of it.
+ *
+ * The sheet is a Radix dialog named "Add a task" holding QuickAdd's sheet
+ * variant, whose draft is the inline field's. It rises from the bottom
+ * (not with reduced motion), puts focus in the field, and closes on
+ * Escape, on a tap outside, on Close, and once a task is added; focus then
+ * returns to the button, which is hidden while the sheet is open. What was
+ * typed is kept when it closes unsent. A task added while an undo window
+ * holds the lists back is shown at once in the home's "Just added" strip,
+ * as one added from the desktop's field is (just-added.tsx). The page behind cannot scroll
+ * (Radix's scroll lock; a phone's scroll bars take no room, so nothing
+ * shifts). The sheet sits on the bottom of the visual viewport, so the
+ * on-screen keyboard never covers the field.
+ */
+export function PhoneAddButton({ layout }: { layout: Layout }) {
+  const me = useMe().data;
+  const onTaskScreen = useMatch("/task/:id") !== null;
+  const [open, setOpen] = useState(false);
+  const justAdded = useJustAdded();
+  const shown = layout === "phone" && !onTaskScreen && me !== undefined;
+  // Gone (the task screen, a wider window): the sheet closes with it, and
+  // does not come back by itself.
+  if (!shown && open) setOpen(false);
+  if (!shown) return null;
+
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        data-add-button-space=""
+        className={cn("shrink-0", ADD_BUTTON_SPACE)}
+      />
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Trigger
+          aria-label="Add a task"
+          className={cn(
+            "fixed right-[18px] bottom-[calc(26px+env(safe-area-inset-bottom))] z-30",
+            "inline-flex size-14 items-center justify-center rounded-full",
+            "bg-inverse text-on-inverse shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
+            open && "invisible",
+          )}
+        >
+          <Plus aria-hidden="true" size={24} />
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Overlay
+            className={cn(
+              "fixed inset-0 z-40 bg-inverse/40",
+              "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
+            )}
+          />
+          <AddSheet
+            me={me}
+            onAdded={(task) => {
+              justAdded.onAdded(task);
+              setOpen(false);
+            }}
+          />
+        </Dialog.Portal>
+      </Dialog.Root>
+    </>
+  );
+}
+
+/**
+ * The sheet itself, mounted while open. Its bottom follows the visual
+ * viewport's: with the on-screen keyboard up, the visual viewport is
+ * shorter than the layout viewport fixed elements sit in, so the sheet is
+ * raised by the difference and kept within the height that shows. Where
+ * there is no visualViewport, it sits on the bottom, at most 100dvh tall.
+ */
+function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
+  const visible = useVisibleArea();
+  const style: CSSProperties | undefined = visible
+    ? {
+        bottom: visible.bottom,
+        maxHeight: Math.max(0, visible.height - SHEET_TOP_GAP),
+        // Above the keyboard, the home indicator's safe area is covered.
+        paddingBottom: visible.bottom > 0 ? 16 : undefined,
+      }
+    : undefined;
+  return (
+    <Dialog.Content
+      aria-describedby={undefined}
+      style={style}
+      className={cn(
+        "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-24px)] flex-col gap-3",
+        "overflow-y-auto overscroll-contain rounded-t-lg border-t border-line bg-raised",
+        "px-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))] text-fg",
+        "shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
+        "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
+        "motion-safe:starting:translate-y-full",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <Dialog.Title className="font-semibold">Add a task</Dialog.Title>
+        <Dialog.Close asChild>
+          <Button variant="icon" size="phone" aria-label="Close" className="-mr-3">
+            <X aria-hidden="true" size={20} />
+          </Button>
+        </Dialog.Close>
+      </div>
+      {/* The person opened this dialog to type in it: focus belongs in its
+          field (the dialog pattern), not on Close, the first in order. */}
+      {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
+      <QuickAdd me={me} layout="phone" variant="sheet" autoFocus onAdded={onAdded} />
+    </Dialog.Content>
+  );
+}

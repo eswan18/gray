@@ -1,0 +1,43 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { keys } from "@/api/keys";
+import { api } from "@/api/routes";
+
+// Each a useQuery over its key and route function, passing the query's
+// signal, so that a query TanStack cancels is aborted, queued or in flight.
+
+export function useMe() {
+  return useQuery({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal) });
+}
+
+/** The home screen, under keys.home: one of the task lists (keys.ts). */
+export function useHome() {
+  return useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.home(signal) });
+}
+
+export function useProjects() {
+  return useQuery({ queryKey: keys.projects, queryFn: ({ signal }) => api.projects(signal) });
+}
+
+/** The labels of projectId; nothing is asked for until there is one. */
+export function useLabels(projectId: string | undefined) {
+  return useQuery({
+    queryKey: keys.labels(projectId ?? ""),
+    queryFn: ({ signal }) => api.labels(projectId ?? "", signal),
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useTask(taskId: string) {
+  return useQuery({
+    queryKey: keys.task(taskId),
+    queryFn: ({ signal }) => api.task(taskId, signal),
+  });
+}
+
+export function useComments(taskId: string) {
+  return useQuery({
+    queryKey: keys.comments(taskId),
+    queryFn: ({ signal }) => api.comments(taskId, signal),
+  });
+}

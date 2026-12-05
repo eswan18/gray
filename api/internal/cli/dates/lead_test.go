@@ -52,24 +52,28 @@ func TestLeadRefuses(t *testing.T) {
 	}
 }
 
+// leadOfRows are TestLeadOfAndReadyOn's: a due date, a ready date, and the
+// lead LeadOf gives, ok false when none does.
+var leadOfRows = []struct {
+	due, ready string
+	days       int
+	ok         bool
+}{
+	{"2027-01-10", "2027-01-08", 2, true},
+	{"2027-01-10", "2027-01-10", 0, true},
+	{"2027-03-01", "2027-02-28", 1, true},    // across a month's end
+	{"2028-03-01", "2028-02-28", 2, true},    // across 29 February
+	{"2037-01-08", "2027-01-08", 3653, true}, // ten years and three leap days
+	{"2037-01-15", "2027-01-08", 3660, true},
+	{"2037-01-16", "2027-01-08", 0, false}, // more than the longest lead
+	{"2027-01-10", "2027-01-11", 0, false}, // ready after due
+	{"2200-12-31", "1900-01-01", 0, false}, // more than 292 years, beyond a time.Duration
+}
+
 // LeadOf and ReadyOn turn a ready date into a lead and back, counted from a
 // due date, so that the task is ready on the same day (gray edit).
 func TestLeadOfAndReadyOn(t *testing.T) {
-	for _, tt := range []struct {
-		due, ready string
-		days       int
-		ok         bool
-	}{
-		{"2027-01-10", "2027-01-08", 2, true},
-		{"2027-01-10", "2027-01-10", 0, true},
-		{"2027-03-01", "2027-02-28", 1, true},    // across a month's end
-		{"2028-03-01", "2028-02-28", 2, true},    // across 29 February
-		{"2037-01-08", "2027-01-08", 3653, true}, // ten years and three leap days
-		{"2037-01-15", "2027-01-08", 3660, true},
-		{"2037-01-16", "2027-01-08", 0, false}, // more than the longest lead
-		{"2027-01-10", "2027-01-11", 0, false}, // ready after due
-		{"2200-12-31", "1900-01-01", 0, false}, // more than 292 years, beyond a time.Duration
-	} {
+	for _, tt := range leadOfRows {
 		days, ok := LeadOf(mustDate(tt.due), mustDate(tt.ready))
 		assert.Equal(t, tt.ok, ok, "due %s ready %s", tt.due, tt.ready)
 		assert.Equal(t, tt.days, days, "due %s ready %s", tt.due, tt.ready)

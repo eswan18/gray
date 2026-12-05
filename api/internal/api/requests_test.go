@@ -205,8 +205,8 @@ func TestAPanicInAHandlerIsTheFixed500(t *testing.T) {
 	assert.Contains(t, logs.String(), resp.Header.Get("X-Request-Id"))
 }
 
-// What a request carries in its query string, a filter's text above all,
-// is never logged, nor are tokens.
+// What a request carries in its query string, a filter's text or a title
+// search above all, is never logged, nor are tokens.
 func TestRequestsLogNoFilterTextOrToken(t *testing.T) {
 	e := newEnv(t)
 	logs := captureLogs(t)
@@ -214,6 +214,8 @@ func TestRequestsLogNoFilterTextOrToken(t *testing.T) {
 	const marker = "zq-secret-marker"
 	for _, where := range []string{"title = '" + marker + "'", "title = '" + marker, "pg_sleep(1) = '" + marker + "'"} {
 		u.do(http.MethodGet, path("tasks")+"?"+url.Values{"where": {where}}.Encode(), nil)
+		u.do(http.MethodGet, path("tasks")+"?"+url.Values{"q": {where}}.Encode(), nil)
+		u.do(http.MethodGet, path("tasks")+"?"+url.Values{"q": {where}, "where": {where}}.Encode(), nil)
 		u.do(http.MethodPost, path("filters", "validate"), map[string]string{"where": where})
 		u.do(http.MethodPost, path("filters"), map[string]string{"name": "n", "where": where})
 	}
