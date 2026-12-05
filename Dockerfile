@@ -52,7 +52,8 @@ RUN node_modules/.bin/vite build \
 
 # golang:1.26.11-trixie, pinned by the digest of its multi-platform index, as
 # `docker buildx imagetools inspect golang:1.26.11-trixie` prints it. 1.26.11
-# is the newest 1.26 patch release; api/go.mod asks for 1.26.
+# is the newest 1.26 patch release, and the one api/go.mod's toolchain line
+# names, which CI and the CLI's builds take (TestOneGoToolchain).
 FROM golang:1.26.11-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d AS build
 WORKDIR /src/api
 ENV CGO_ENABLED=1 GOFLAGS=-trimpath
