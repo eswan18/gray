@@ -19,17 +19,22 @@ import { useLabels, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
-import type { Label, Project, Task, TaskCreate, User } from "@/api/types.gen";
+import type { DateString, Label, Project, Task, TaskCreate, User } from "@/api/types.gen";
 import { makeLabel, makeProject } from "@/features/pickers/create";
 import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
-import { collapseWhiteSpace, normalizeTitle, titleProblem } from "@/features/quick-add/title";
+import { Chips } from "@/features/quick-add/chips";
+import { Message } from "@/features/quick-add/message";
+import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
+import { labelsElsewhere } from "@/features/quick-add/typed-words";
+import { useTyped } from "@/features/quick-add/use-typed";
 import { defaultProjectId } from "@/lib/defaults";
 import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
 import { report } from "@/lib/report";
 // The range of dates the database takes (tasks_due_date_range), as the
 // panel's date fields use it.
 import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
+import type { Given } from "@/lib/typed/typed";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { fieldFrame, framedField } from "@/ui/field-frame";
@@ -54,8 +59,16 @@ export const LABELS_MAX = `A task can have at most ${MAX_LABELS} labels.`;
 export const NEW_PROJECT = "new-project";
 
 /** The fields of a new task quick add sets, by their names on the wire. */
-type Field = "title" | "due_date" | "due_time" | "project_id" | "label_ids";
-const FIELDS: readonly Field[] = ["title", "due_date", "due_time", "project_id", "label_ids"];
+type Field = "title" | "due_date" | "due_time" | "project_id" | "label_ids" | "priority" | "rrule";
+const FIELDS: readonly Field[] = [
+  "title",
+  "due_date",
+  "due_time",
+  "project_id",
+  "label_ids",
+  "priority",
+  "rrule",
+];
 /** Those the expander holds: a message about one opens it, so the message is on screen. */
 const EXPANDER_FIELDS: ReadonlySet<Field> = new Set([
   "due_date",
@@ -79,6 +92,12 @@ type Layout = "desktop" | "phone";
 export interface QuickAddProps {
   /** The signed-in user: the default project is read from it, through defaultProjectId alone. */
   me: User;
+  /**
+   * The account's today, which typed dates are read against: the newest the
+   * app has read, the home's, else me.today (typed entry design 6). me.today
+   * when left out.
+   */
+  today?: DateString;
   /** A phone's controls are 44 px targets, and it shows no key hint. */
   layout: Layout;
   /**
@@ -146,9 +165,17 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  *   - The new task shows in its section once the lists are read again,
  *     through the refetch gate: while an undo window is open, when it
  *     closes (the plan's open question 6).
+ *   - The line is typed entry (useTyped, typed entry design 8): what it
+ *     reads is shown as chips under the field, each with a × that keeps
+ *     its words in the title; what is sent is the parse the chips showed
+ *     when Enter was pressed, and nothing while a list is on its way or a
+ *     refusal holds. More's due date, time and project are the given
+ *     values, which a typed one must agree with; typed labels are added to
+ *     More's, which must be the project's the title puts the task in.
  */
 export function QuickAdd({
   me,
+  today = me.today,
   layout,
   variant = "inline",
   autoFocus = false,
@@ -167,12 +194,18 @@ export function QuickAdd({
   const [opened, setOpened] = useState(false);
   const [choice, setChoice] = useState<Choice>(NO_CHOICE);
   const [errors, setErrors] = useState<Errors>({});
+  // The server's refusals of fields only the text set: under the chips.
+  const [textErrors, setTextErrors] = useState<Errors>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [cleared, setCleared] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Enter was pressed on this text: "no title" and "still looking up" show.
+  const [enterPressed, setEnterPressed] = useState(false);
   // The guard itself: set before the first await, so a second Enter in
   // the same moment, before React renders again, finds it.
   const inFlight = useRef(false);
+  // The fields of the request on its way that only the text set.
+  const sentFromText = useRef<ReadonlySet<Field>>(new Set());
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
@@ -180,6 +213,8 @@ export function QuickAdd({
   const panelId = useId();
   const titleErrorId = useId();
   const noticeId = useId();
+  const chipsId = useId();
+  const notesId = useId();
 
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -195,7 +230,21 @@ export function QuickAdd({
   }, [inline]);
 
   const projectId = choice.projectId ?? defaultProjectId(me);
-  const titleError = errors.title ?? titleProblem(text);
+  // More's values, the given ones typed values must agree with (design 8.4).
+  const given: Given = {};
+  if (choice.dueDate !== "") given.due_date = choice.dueDate;
+  if (choice.dueTime !== "") given.due_time = choice.dueTime;
+  if (choice.projectId !== null) given.project = choice.projectId;
+  const typed = useTyped(text, { me, today, given, enterPressed });
+  const result = typed.result;
+  // Labels chosen under More are its project's: the title may not put the task elsewhere.
+  const refusal =
+    typed.refusal ??
+    (choice.labelIds.length > 0 && result.project !== projectId
+      ? labelsElsewhere(projectId, result.project, typed.context)
+      : null);
+  // The title's own problems are the parse's title's, not the line's.
+  const titleError = errors.title ?? titleProblem(result.title);
   const labelsError =
     errors.label_ids ?? (choice.labelIds.length > MAX_LABELS ? LABELS_MAX : undefined);
 
@@ -220,25 +269,40 @@ export function QuickAdd({
   function change(value: string) {
     setText(value);
     writeDraft(DRAFT_NAME, value);
+    typed.textChanged(value);
     clearErrors("title");
+    setTextErrors({});
     setNotice(null);
+    setEnterPressed(false);
   }
 
   async function submit() {
     if (inFlight.current) return;
-    const title = normalizeTitle(text);
-    if (title === "" || titleProblem(text)) return; // a problem is already shown beside the field
+    setEnterPressed(true);
+    // What is sent is what the chips show: nothing while a name is being
+    // looked up (the status says so) or a refusal holds (it is shown).
+    if (typed.pending || result.refusal !== null || refusal !== null) return;
+    const title = result.title;
+    if (titleProblem(title)) return; // a problem is already shown beside the field
 
+    const labelIds = [
+      ...result.labels,
+      ...choice.labelIds.filter((id) => !result.labels.includes(id)),
+    ];
     const found: Errors = {};
     if (dateRef.current?.validity.badInput) found.due_date = DATE_PARTIAL;
     else if (choice.dueDate !== "" && !inRange(choice.dueDate)) found.due_date = DATE_RANGE;
     if (timeRef.current?.validity.badInput) found.due_time = TIME_PARTIAL;
-    else if (choice.dueTime !== "" && choice.dueDate === "" && !found.due_date) {
+    else if (choice.dueTime !== "" && result.due_date === null && !found.due_date) {
       found.due_time = TIME_NEEDS_DATE;
     }
     if (choice.labelIds.length > MAX_LABELS) found.label_ids = LABELS_MAX;
     if (Object.keys(found).length > 0) {
       show(found);
+      return;
+    }
+    if (labelIds.length > MAX_LABELS) {
+      setTextErrors({ label_ids: LABELS_MAX });
       return;
     }
     // Offline, the request could not reach Gray: say for certain it was
@@ -248,14 +312,27 @@ export function QuickAdd({
       return;
     }
 
-    const body: TaskCreate = { title, project_id: projectId };
-    if (choice.dueDate !== "") body.due_date = choice.dueDate;
-    if (choice.dueTime !== "") body.due_time = choice.dueTime;
-    if (choice.labelIds.length > 0) body.label_ids = [...choice.labelIds];
+    // The parse (typed entry design 5.16): the text's values, else More's.
+    const body: TaskCreate = { title, project_id: result.project };
+    if (result.due_date !== null) body.due_date = result.due_date;
+    if (result.due_time !== null) body.due_time = result.due_time;
+    if (result.priority !== null) body.priority = result.priority;
+    if (result.rrule !== null) body.rrule = result.rrule;
+    if (labelIds.length > 0) body.label_ids = labelIds;
+    // The server's refusal of a field only the text set is shown under the chips.
+    const fromText = new Set<Field>(["priority", "rrule"]);
+    if (result.due_date !== null && choice.dueDate === "") fromText.add("due_date");
+    if (result.due_time !== null && choice.dueTime === "") fromText.add("due_time");
+    if (result.parts.some((p) => p.kind === "project") && choice.projectId === null) {
+      fromText.add("project_id");
+    }
+    if (result.labels.length > 0 && choice.labelIds.length === 0) fromText.add("label_ids");
+    sentFromText.current = fromText;
 
     inFlight.current = true;
     setSending(true);
     setErrors({});
+    setTextErrors({});
     setNotice(null);
     try {
       added(await api.createTask(body));
@@ -271,7 +348,9 @@ export function QuickAdd({
     // Cleared even when the field has gone meanwhile (the sheet closed):
     // a draft left behind would offer to add the task a second time.
     clearDraft(DRAFT_NAME);
+    typed.clear();
     setText("");
+    setEnterPressed(false);
     setChoice(NO_CHOICE);
     setCleared(null);
     const id = toast.show({
@@ -291,13 +370,27 @@ export function QuickAdd({
     gate.invalidateLists();
   }
 
+  /** The server's refusals: of a field only the text set under the chips, of any other beside it. */
+  function showRefused(found: Errors) {
+    const fromText: Errors = {};
+    const rest: Errors = {};
+    for (const f of FIELDS) {
+      const msg = found[f];
+      if (msg === undefined) continue;
+      if (sentFromText.current.has(f)) fromText[f] = msg;
+      else rest[f] = msg;
+    }
+    setTextErrors(fromText);
+    show(rest);
+  }
+
   function failed(err: unknown) {
     if (isApiError(err)) {
       switch (err.kind) {
         case "validation": {
           const found = placed(err.fields);
           if (found) {
-            show(found);
+            showRefused(found);
             return;
           }
           break; // a refusal about no field here: report's toast
@@ -308,7 +401,7 @@ export function QuickAdd({
           return;
         case "not-found":
           // Nothing quick add sends names a task: the project is what is gone.
-          show({ project_id: PROJECT_GONE });
+          showRefused({ project_id: PROJECT_GONE });
           void qc.invalidateQueries({ queryKey: keys.projects });
           return;
       }
@@ -354,7 +447,13 @@ export function QuickAdd({
     void submit();
   }
 
-  const described = [titleError ? titleErrorId : null, notice ? noticeId : null]
+  // Focusing the field reads what was read from it, and why words stay.
+  const described = [
+    titleError ? titleErrorId : null,
+    notice ? noticeId : null,
+    typed.chips.length > 0 ? chipsId : null,
+    typed.notes.length > 0 ? notesId : null,
+  ]
     .filter(Boolean)
     .join(" ");
   const setCount =
@@ -423,6 +522,23 @@ export function QuickAdd({
     >
       Add
     </Button>
+  );
+
+  const chips = (
+    <Chips
+      chips={typed.chips}
+      notes={typed.notes}
+      refusal={refusal}
+      warning={typed.warning}
+      status={typed.status}
+      errors={FIELDS.flatMap((f) => textErrors[f] ?? [])}
+      phone={phone}
+      inline={inline}
+      listId={chipsId}
+      notesId={notesId}
+      onKeep={(texts) => typed.keep(texts)}
+      focusField={() => input.current?.focus()}
+    />
   );
 
   const messages = (
@@ -509,12 +625,14 @@ export function QuickAdd({
               </span>
             )}
           </div>
+          {chips}
           {messages}
           {panel}
         </>
       ) : (
         <>
           {field}
+          {chips}
           {messages}
           {more}
           {panel}
@@ -522,19 +640,6 @@ export function QuickAdd({
         </>
       )}
     </form>
-  );
-}
-
-/** A message beside the field it is about, announced when it appears. */
-function Message({ id, inline, children }: { id: string; inline?: boolean; children: ReactNode }) {
-  return (
-    <p
-      id={id}
-      role="alert"
-      className={cn("text-meta text-warn [overflow-wrap:anywhere]", inline && "px-3 pb-2.5")}
-    >
-      {children}
-    </p>
   );
 }
 

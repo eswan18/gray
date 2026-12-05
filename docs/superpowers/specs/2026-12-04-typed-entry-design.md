@@ -871,8 +871,11 @@ means every time today has passed.
   refuses `needs-date`. A now below 0 acts as 0 and one above 1440 as
   1440, since no time is earlier than 0 and every time is earlier than
   1440. The fixture has neither (Go: `TestTodayNotKnown`, `TestNowIsHeld`).
-- The web parses again each minute while `uses_now` is true, so the chips
-  show the date that will be sent.
+- The web parses again at the start of each minute while the line could
+  use now (Go's `Needs.Now`, which holds whenever `uses_now` can), so the
+  chips show the date that will be sent. It reads the clock in the
+  account's zone through `Intl`, never a `Date` method that reads the
+  browser's own zone.
 
 ## 7. The CLI: `gray add`
 
@@ -1106,10 +1109,14 @@ Nothing is shown when nothing was read.
 | pending | `/Home …` (a name being looked up, Q15) | `Looking up “/Home”` |
 
 The due chip shows the date and time that will be sent, merged with
-"More". Each chip but a pending one ends in a button ×, named `Keep
-“<source text>” in the title`. A typed repeat whose rule skips months
-shows the panel's warning (`skipWarning`, in the web's words) under the
-chips.
+"More"; while the line is refused, which sends nothing, each due chip
+shows its own phrase's date and time instead (a time alone as `Due
+14:00`, `Due at 14:00`). A pending chip stands in its kind's place among
+the projects or the labels. Each chip but a pending one ends in a button
+×, named `Keep “<source text>” in the title`; a label typed more than once
+is one chip, named by its first occurrence. A typed repeat whose rule
+skips months shows the panel's warning (`skipWarning`, in the web's words)
+under the chips.
 
 The list is a `<ul>` named "Read from the title". Notes (5.13) are muted
 lines under the list; a refusal is an alert under them (8.5).
@@ -1128,12 +1135,15 @@ previous one's, else the field.
 
 Quick add reads the projects (`useProjects`) as soon as the text holds a
 project word, and the labels of the project in effect (`useLabels`) as soon
-as it holds a label word; both are cached and shared with "More". While one
-is on its way, its words are passed as not looked up and shown as pending
-chips, and Enter adds nothing: the status says "Still looking up your
-projects and labels. Press Enter again in a moment." If one fails, its
-words stay in the title with the note "Your projects couldn't be loaded,
-so “/Home” stays in the title." (`labels` likewise).
+as it holds a label word and that project is known (with a project word,
+once the projects have come); both are cached and shared with "More", and
+a line with neither costs no request. While one is on its way, its words
+are passed as not looked up and shown as pending chips, and Enter adds
+nothing: the status says "Still looking up your projects and labels.
+Press Enter again in a moment." If one fails, its words stay in the title
+with the note "Your projects couldn't be loaded, so “/Home” stays in the
+title." (`labels` likewise; a label word whose project could not be found
+because the projects failed says the projects).
 
 ### 8.4 "More"
 
@@ -1171,22 +1181,39 @@ stays in the title.`; `“feb 30” isn't a date, so it stays in the title.`;
 repeat Gray can make, so it stays in the title.`; and, when `uses_now`
 and the browser does not know the zone, `This browser doesn't know the
 time zone America/Chicago, so the time is taken as not yet passed today.`
+A label note names its project by its name, and, while the projects have
+not been read (a label word alone needs only the labels), says `Your
+personal project` for the default.
+
+The refusals "More" cannot cause (a priority or repeat conflict, or
+needs a date: it has neither, nor a flag's none) are said plainly: `The
+title says “p1”, but More says otherwise. Change one.`; `Gray can't tell
+when this repeat first falls: add a due date too.`
+
+A refusal the server gives (5.16) of a field only the text set (a typed
+date, time, project or labels with nothing chosen for that field under
+"More", and always a priority or a repeat) is an alert under the chips,
+and "More" stays as it is; of any other field, beside it, as before.
 
 The title's own problems (`titleProblem`) are of the parse's title, not the
 field's text.
 
 ### 8.6 Accessibility, keyboard and drafts
 
-- The field's `aria-describedby` includes the chip list, so focusing the
-  field reads what has been read.
+- The field's `aria-describedby` includes the chip list and the notes, so
+  focusing the field reads what has been read and why words stay.
 - A visually hidden `role="status"` says what was read, once the person
-  pauses: its text is set 1 second after the last change to the chips, and
-  only when the summary differs from the last one said ("Read from the
-  title: due tomorrow at 14:00, priority 2, label health."; empty when
-  nothing is read). So typing `due tom` does not announce `due t` or
-  `due to`.
-- The × buttons are in the tab order after "More", each at least 24 px
-  (44 px on a phone), with the app's focus ring.
+  pauses: its text is set 1 second after the last change to the chips or
+  the notes, and only when the summary differs from the last one said
+  ("Read from the title: due tomorrow at 14:00, priority 2, label health.",
+  then each note; empty when nothing is read). So typing `due tom` does
+  not announce `due t` or `due to`, and a note is said once, not at each
+  keystroke. Enter while a lookup is on its way sets it at once to the
+  status of 8.3.
+- The × buttons are in the tab order after "More" (inline, where the chips
+  are under the field's row; in the phone's sheet, where they are under
+  the field, before it), each at least 24 px (44 px on a phone), with the
+  app's focus ring.
 - Enter in the field adds the task as now. Escape leaves the field as now.
 - The kept texts are the draft `quick-add-kept`, a JSON array, written on
   every × and cleared with the text's draft; restored with the text (Q16).

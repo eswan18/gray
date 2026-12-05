@@ -15,8 +15,16 @@ export function useHome() {
   return useQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.home(signal) });
 }
 
-export function useProjects() {
-  return useQuery({ queryKey: keys.projects, queryFn: ({ signal }) => api.projects(signal) });
+/**
+ * The caller's projects. With enabled false nothing is asked for, and what
+ * is cached is still given: typed entry reads them only for a project word.
+ */
+export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: keys.projects,
+    queryFn: ({ signal }) => api.projects(signal),
+    enabled,
+  });
 }
 
 /** The labels of projectId; nothing is asked for until there is one. */

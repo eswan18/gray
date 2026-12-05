@@ -1,11 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 import { useMatch } from "react-router";
 
 import { useMe } from "@/api/hooks";
 import type { Task, User } from "@/api/types.gen";
-import { useJustAdded } from "@/features/quick-add/just-added";
+import { useHomeShown, useJustAdded } from "@/features/quick-add/just-added";
 import { QuickAdd } from "@/features/quick-add/quick-add";
 import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
@@ -104,6 +105,8 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
  */
 function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
   const visible = useVisibleArea();
+  // The home's today, which is the account's, as the inline field reads it.
+  const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
   const style: CSSProperties | undefined = visible
     ? {
         bottom: visible.bottom,
@@ -135,8 +138,15 @@ function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
       </div>
       {/* The person opened this dialog to type in it: focus belongs in its
           field (the dialog pattern), not on Close, the first in order. */}
-      {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
-      <QuickAdd me={me} layout="phone" variant="sheet" autoFocus onAdded={onAdded} />
+      <QuickAdd
+        me={me}
+        today={today}
+        layout="phone"
+        variant="sheet"
+        // eslint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus
+        onAdded={onAdded}
+      />
     </Dialog.Content>
   );
 }
