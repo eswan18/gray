@@ -4,10 +4,10 @@ import { Plus, X } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 import { useMatch } from "react-router";
 
-import { useMe } from "@/api/hooks";
+import { useMe, useProjects } from "@/api/hooks";
 import type { Task, User } from "@/api/types.gen";
 import { useHomeShown, useJustAdded } from "@/features/quick-add/just-added";
-import { QuickAdd } from "@/features/quick-add/quick-add";
+import { QuickAdd, type QuickAddScreen } from "@/features/quick-add/quick-add";
 import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
@@ -46,6 +46,11 @@ export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
  * (Radix's scroll lock; a phone's scroll bars take no room, so nothing
  * shifts). The sheet sits on the bottom of the visual viewport, so the
  * on-screen keyboard never covers the field.
+ *
+ * The sheet takes the defaults of the screen it opens over, read from the
+ * address (phase 2 design 8): on a project's screen (/projects/<id>) the
+ * task goes to that project, on Today's (/today) it is dated today, and
+ * anywhere else neither. Behind a task's sheet nothing opens it.
  */
 export function PhoneAddButton({ layout }: { layout: Layout }) {
   const me = useMe().data;
@@ -105,8 +110,26 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
  * raised by the difference and kept within the height that shows. Where
  * there is no visualViewport, it sits on the bottom, at most 100dvh tall.
  */
+/**
+ * The screen at the address, as quick add's defaults read it: a project's,
+ * named by the cached projects (which a rename writes at once), Today's, or
+ * any other.
+ */
+function useScreenAtAddress(): QuickAddScreen {
+  const projectId = useMatch("/projects/:id")?.params.id ?? null;
+  const today = useMatch("/today") !== null;
+  // Read only as cached: the screen beneath has read them.
+  const projects = useProjects({ enabled: false });
+  if (projectId !== null) {
+    const name = projects.data?.find((p) => p.id === projectId)?.name ?? null;
+    return { kind: "project", projectId, projectName: name };
+  }
+  return today ? { kind: "today" } : { kind: "overview" };
+}
+
 function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
   const visible = useVisibleArea();
+  const screen = useScreenAtAddress();
   // The home's today, which is the account's, as the inline field reads it.
   const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
   const style: CSSProperties | undefined = visible
@@ -145,6 +168,7 @@ function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
         today={today}
         layout="phone"
         variant="sheet"
+        screen={screen}
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus
         onAdded={onAdded}

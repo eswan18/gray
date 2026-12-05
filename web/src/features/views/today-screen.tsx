@@ -15,10 +15,13 @@ import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading } from "@/features/shell/screen-heading";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { QuickAddSlot } from "@/slots/quick-add";
+import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 
 /** The Overview's sections Today shows, by key, in the server's order. */
 const TODAY_SECTIONS: ReadonlySet<string> = new Set(["overdue", "today"]);
+
+/** Quick add's screen: a task added here is dated today (phase 2 design 8). */
+const TODAY_SCREEN: QuickAddScreen = { kind: "today" };
 
 /** Neither section has a day to open. */
 const NO_DAYS: ReadonlySet<DateString> = new Set();
@@ -98,7 +101,7 @@ export function TodayScreen() {
           <HeadingCount shown={String(total)} said={todayCountWords(total, overdue)} />
         ) : null}
       </ScreenHeading>
-      <QuickAddSlot layout={layout} selectedId={selectedId} />
+      <QuickAddSlot layout={layout} selectedId={selectedId} screen={TODAY_SCREEN} />
       {content}
     </>
   );

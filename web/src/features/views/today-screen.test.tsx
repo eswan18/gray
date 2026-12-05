@@ -122,6 +122,8 @@ describe("Today", () => {
     answers("get", "/api/internal/home", ok(full()));
     show();
     const field = await screen.findByRole("textbox", { name: "Add a task" });
+    // Today's quick add dates a task today (quick-add-screen.test.tsx).
+    expect(field).toHaveAttribute("placeholder", "Add a task for today");
     const h1 = screen.getByRole("heading", { level: 1, name: "Today" });
     const first = await screen.findByRole("heading", { level: 2, name: "Overdue" });
     expect(h1.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

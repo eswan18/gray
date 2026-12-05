@@ -1,4 +1,10 @@
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { useCallback, useId, useSyncExternalStore } from "react";
 
 import { keys } from "@/api/keys";
@@ -9,8 +15,25 @@ import type { Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { TaskRow } from "@/ui/task-row";
 
-/** A task added while the lists could not be read again, and the home it is newer than. */
-type Entry = { id: string; after: number };
+/**
+ * A task added while the lists could not be read again, and the lists it
+ * is newer than: when each task list in the cache was last read as it was
+ * added (dataUpdatedAt, by the query's hash).
+ */
+type Entry = { id: string; after: ReadonlyMap<string, number> };
+
+/** When each task list in the cache was last read, by the query's hash. */
+function listsReadAt(qc: QueryClient): Map<string, number> {
+  return new Map(
+    qc
+      .getQueryCache()
+      .findAll({ queryKey: keys.taskLists })
+      .map((q) => [q.queryHash, q.state.dataUpdatedAt]),
+  );
+}
+
+/** Whether the list with hash, last read at readAt, was read before the entry's task was added. */
+const olderThan = (e: Entry, hash: string, readAt: number) => readAt <= (e.after.get(hash) ?? 0);
 
 /**
  * The tasks just added, one store per query client (as completions.ts
@@ -24,6 +47,8 @@ class JustAddedStore {
   private entries: readonly Entry[] = [];
   private readonly listeners = new Set<() => void>();
 
+  constructor(private readonly qc: QueryClient) {}
+
   readonly get = (): readonly Entry[] => this.entries;
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -33,9 +58,15 @@ class JustAddedStore {
     };
   };
 
-  /** Keeps id as newer than the home updated at after; those a newer home has placed already go now. */
-  add(id: string, after: number): void {
-    this.entries = [...this.entries.filter((e) => e.after >= after && e.id !== id), { id, after }];
+  /**
+   * Keeps id as newer than every task list as the cache holds them now;
+   * those that every list in the cache has been read again since go now,
+   * since no screen shows them any more.
+   */
+  add(id: string): void {
+    const now = listsReadAt(this.qc);
+    const shown = (e: Entry) => [...now].some(([hash, readAt]) => olderThan(e, hash, readAt));
+    this.entries = [...this.entries.filter((e) => e.id !== id && shown(e)), { id, after: now }];
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -61,7 +92,7 @@ export function forgetJustAdded(qc: QueryClient, id: string): void {
 function justAddedOf(qc: QueryClient): JustAddedStore {
   let store = stores.get(qc);
   if (!store) {
-    store = new JustAddedStore();
+    store = new JustAddedStore(qc);
     stores.set(qc, store);
   }
   return store;
@@ -76,32 +107,41 @@ function justAddedOf(qc: QueryClient): JustAddedStore {
  * onAdded is quick add's, wherever it is (the inline field, the phone's
  * sheet): it keeps the task only when the refetch gate is held, since
  * otherwise the lists are read again at once and the task appears in its
- * section. ids are the tasks to show, until a newer home arrives: from
- * that moment the task is in its section, or in none, as the server placed
- * it. Nothing here decides where a task belongs.
+ * section. ids are the tasks to show on the screen whose own list is
+ * listKey (the Overview's data, a project's home, a filter's tasks: phase
+ * 2 design 8), until that list is read again: from that moment the task is
+ * in it, or not, as the server placed it. Nothing here decides where a
+ * task belongs.
  *
  * The task is kept under its own key (keys.task), the server's reply, so
  * that completing it from the strip shows as completing it from a section
  * does (Task 10's cache writes go there too).
  */
-export function useJustAdded(): { ids: string[]; onAdded(task: Task): void } {
+export function useJustAdded(listKey: QueryKey = keys.home): {
+  ids: string[];
+  onAdded(task: Task): void;
+} {
   const qc = useQueryClient();
   const gate = useRefetchGate();
   const store = justAddedOf(qc);
-  const dataUpdatedAt = useHomeShown(qc, (h) => h.dataUpdatedAt, 0);
+  const hash = hashKey(listKey);
+  const readAt = useSyncExternalStore(
+    (onChange) => qc.getQueryCache().subscribe(onChange),
+    () => qc.getQueryCache().get(hash)?.state.dataUpdatedAt ?? 0,
+  );
   const entries = useSyncExternalStore(store.subscribe, store.get, store.get);
 
   const onAdded = useCallback(
     (task: Task) => {
       if (!gate.held) return;
       qc.setQueryData(keys.task(task.id), task);
-      store.add(task.id, qc.getQueryState(keys.home)?.dataUpdatedAt ?? 0);
+      store.add(task.id);
     },
     [qc, gate, store],
   );
 
-  // Kept until the next add; shown only while no newer home has come.
-  const ids = entries.filter((e) => e.after >= dataUpdatedAt).map((e) => e.id);
+  // Shown only while the screen's list has not been read since.
+  const ids = entries.filter((e) => olderThan(e, hash, readAt)).map((e) => e.id);
   return { ids, onAdded };
 }
 

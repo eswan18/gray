@@ -11,8 +11,11 @@ import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading } from "@/features/shell/screen-heading";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { QuickAddSlot } from "@/slots/quick-add";
+import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { cn } from "@/ui/cn";
+
+/** Quick add's screen: the personal project, no date (phase 2 design 8). */
+const UPCOMING_SCREEN: QuickAddScreen = { kind: "upcoming" };
 
 /** The screen's name, which its rule's button and popover name too. */
 const NAME = "Upcoming";
@@ -97,7 +100,7 @@ export function UpcomingScreen() {
         </ScreenHeading>
         {section ? <SectionRule name={NAME} sql={section.sql} layout={layout} /> : null}
       </div>
-      <QuickAddSlot layout={layout} selectedId={selectedId} />
+      <QuickAddSlot layout={layout} selectedId={selectedId} screen={UPCOMING_SCREEN} />
       {content}
     </>
   );

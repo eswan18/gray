@@ -28,7 +28,7 @@ import { Message } from "@/features/quick-add/message";
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
 import { useTyped } from "@/features/quick-add/use-typed";
 import { useGoToTask } from "@/features/task/task-navigation";
-import { defaultProjectId } from "@/lib/defaults";
+import { defaultDueDate, defaultProjectId, type ScreenKind } from "@/lib/defaults";
 import { clearDraft, readDraft } from "@/lib/drafts";
 import { report } from "@/lib/report";
 // The range of dates the database takes (tasks_due_date_range), as the
@@ -81,14 +81,43 @@ const EXPANDER_FIELDS: ReadonlySet<Field> = new Set([
 ]);
 type Errors = Partial<Record<Field, string>>;
 
-/** What the expander has chosen. A null project is the default, read when the task is sent. */
+/**
+ * What the expander has chosen. A null project is the default, read when
+ * the task is sent; a null due date is the screen's default (today on
+ * Today's screen, none elsewhere), and "" none, chosen by clearing it.
+ */
 type Choice = {
-  dueDate: string;
+  dueDate: string | null;
   dueTime: string;
   projectId: string | null;
   labelIds: readonly string[];
 };
-const NO_CHOICE: Choice = { dueDate: "", dueTime: "", projectId: null, labelIds: [] };
+const NO_CHOICE: Choice = { dueDate: null, dueTime: "", projectId: null, labelIds: [] };
+
+/**
+ * The screen quick add is on (phase 2 design 8), whose defaults it takes:
+ * a project's screen adds to that project (projectName, when known, in the
+ * placeholder), Today's dates the task today, and every other screen adds
+ * to the personal project with no date.
+ */
+export type QuickAddScreen =
+  | { kind: Exclude<ScreenKind, "project"> }
+  | { kind: "project"; projectId: string; projectName: string | null };
+
+const OVERVIEW: QuickAddScreen = { kind: "overview" };
+
+/**
+ * The field's placeholder on screen: the project it adds to, the name
+ * between Unicode isolates (U+2068, U+2069), since a placeholder cannot
+ * hold a <bdi>; Today's; or the field's name. The name stays "Add a task".
+ */
+export function placeholderOf(screen: QuickAddScreen): string {
+  if (screen.kind === "today") return "Add a task for today";
+  if (screen.kind === "project" && screen.projectName !== null) {
+    return `Add a task to \u2068${screen.projectName}\u2069`;
+  }
+  return "Add a task";
+}
 
 type Layout = "desktop" | "phone";
 
@@ -113,6 +142,8 @@ export interface QuickAddProps {
   autoFocus?: boolean;
   /** Called with the task once the server has made it: the sheet closes itself. */
   onAdded?(task: Task): void;
+  /** The screen it is on, whose defaults it takes (phase 2 design 8): the Overview's when left out. */
+  screen?: QuickAddScreen;
 }
 
 // The inline field on screen now, for quickAddRef. One at a time: the home
@@ -148,9 +179,12 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
 }
 
 /**
- * Quick add (web design 5, "Quick add"): one field, first on the home
- * screen. Enter adds the task to the default project (defaultProjectId:
- * the personal project in version 1, web design 5 and 12) with no dates.
+ * Quick add (web design 5, "Quick add"): one field, first on each screen
+ * of tasks. Enter adds the task to the default project (defaultProjectId:
+ * the screen's project on a project's screen, else the personal project;
+ * phase 2 design 8), with no dates but on Today's screen, which dates it
+ * today (defaultDueDate). Both defaults show under More as chosen, and a
+ * project or date the text names, or More chooses, wins over them.
  * "More" reveals typed controls for the due date and time, the project
  * and the project's labels.
  *
@@ -183,6 +217,7 @@ export function QuickAdd({
   variant = "inline",
   autoFocus = false,
   onAdded,
+  screen = OVERVIEW,
 }: QuickAddProps) {
   const qc = useQueryClient();
   const gate = useRefetchGate();
@@ -231,10 +266,17 @@ export function QuickAdd({
     };
   }, [inline]);
 
-  const projectId = choice.projectId ?? defaultProjectId(me);
+  const screenProjectId = screen.kind === "project" ? screen.projectId : null;
+  const defaultProject = defaultProjectId(me, screenProjectId);
+  const projectId = choice.projectId ?? defaultProject;
+  // The screen's date (Today's), which More shows until another is chosen
+  // or it is cleared; a date the text gives wins over it.
+  const defaultDue = defaultDueDate(screen.kind, today);
+  const shownDueDate = choice.dueDate ?? defaultDue ?? "";
   // More's values, the given ones typed values must agree with (design 8.4).
+  // The screen's defaults are not given: what the text says wins over them.
   const given: Given = {};
-  if (choice.dueDate !== "") given.due_date = choice.dueDate;
+  if (choice.dueDate !== null && choice.dueDate !== "") given.due_date = choice.dueDate;
   if (choice.dueTime !== "") given.due_time = choice.dueTime;
   if (choice.projectId !== null) given.project = choice.projectId;
   // Labels chosen under More are its project's: the title may not put the
@@ -246,6 +288,7 @@ export function QuickAdd({
     chosen: { project: projectId, labels: choice.labelIds.length },
     enterPressed,
     draft: DRAFT_NAME,
+    screenProjectId,
   });
   const result = typed.result;
   const refusal = typed.refusal;
@@ -295,11 +338,14 @@ export function QuickAdd({
       ...result.labels,
       ...choice.labelIds.filter((id) => !result.labels.includes(id)),
     ];
+    // The text's date, else More's, else the screen's (Today's), unless
+    // More's was cleared.
+    const dueDate = result.due_date ?? (choice.dueDate === null ? defaultDue : null);
     const found: Errors = {};
     if (dateRef.current?.validity.badInput) found.due_date = DATE_PARTIAL;
-    else if (choice.dueDate !== "" && !inRange(choice.dueDate)) found.due_date = DATE_RANGE;
+    else if (shownDueDate !== "" && !inRange(shownDueDate)) found.due_date = DATE_RANGE;
     if (timeRef.current?.validity.badInput) found.due_time = TIME_PARTIAL;
-    else if (choice.dueTime !== "" && result.due_date === null && !found.due_date) {
+    else if (choice.dueTime !== "" && dueDate === null && !found.due_date) {
       found.due_time = TIME_NEEDS_DATE;
     }
     if (choice.labelIds.length > MAX_LABELS) found.label_ids = LABELS_MAX;
@@ -320,14 +366,14 @@ export function QuickAdd({
 
     // The parse (typed entry design 5.16): the text's values, else More's.
     const body: TaskCreate = { title, project_id: result.project };
-    if (result.due_date !== null) body.due_date = result.due_date;
+    if (dueDate !== null) body.due_date = dueDate;
     if (result.due_time !== null) body.due_time = result.due_time;
     if (result.priority !== null) body.priority = result.priority;
     if (result.rrule !== null) body.rrule = result.rrule;
     if (labelIds.length > 0) body.label_ids = labelIds;
     // The server's refusal of a field only the text set is shown under the chips.
     const fromText = new Set<Field>(["priority", "rrule"]);
-    if (result.due_date !== null && choice.dueDate === "") fromText.add("due_date");
+    if (result.due_date !== null && !given.due_date) fromText.add("due_date");
     if (result.due_time !== null && choice.dueTime === "") fromText.add("due_time");
     if (result.parts.some((p) => p.kind === "project") && choice.projectId === null) {
       fromText.add("project_id");
@@ -462,10 +508,11 @@ export function QuickAdd({
   ]
     .filter(Boolean)
     .join(" ");
+  // The person's own choices: the screen's defaults are none.
   const setCount =
-    (choice.dueDate !== "" ? 1 : 0) +
+    (choice.dueDate !== null && choice.dueDate !== (defaultDue ?? "") ? 1 : 0) +
     (choice.dueTime !== "" ? 1 : 0) +
-    (choice.projectId !== null && choice.projectId !== defaultProjectId(me) ? 1 : 0) +
+    (choice.projectId !== null && choice.projectId !== defaultProject ? 1 : 0) +
     (choice.labelIds.length > 0 ? 1 : 0);
 
   const field = (
@@ -473,7 +520,7 @@ export function QuickAdd({
       ref={input}
       type="text"
       aria-label="Add a task"
-      placeholder="Add a task"
+      placeholder={placeholderOf(screen)}
       value={text}
       onChange={(e) => change(e.target.value)}
       onKeyDown={onKeyDown}
@@ -587,6 +634,7 @@ export function QuickAdd({
         <MoreFields
           phone={phone}
           choice={choice}
+          dueDate={shownDueDate}
           projectId={projectId}
           errors={errors}
           labelsError={labelsError}
@@ -672,6 +720,8 @@ export function QuickAdd({
 type MoreFieldsProps = {
   phone: boolean;
   choice: Choice;
+  /** The due date shown: More's, else the screen's, else "". */
+  dueDate: string;
   projectId: string;
   errors: Errors;
   labelsError: string | undefined;
@@ -713,6 +763,7 @@ type MoreFieldsProps = {
 function MoreFields({
   phone,
   choice,
+  dueDate,
   projectId,
   errors,
   labelsError,
@@ -851,11 +902,11 @@ function MoreFields({
             type="date"
             min={FIRST_DATE}
             max={LAST_DATE}
-            value={choice.dueDate}
+            value={dueDate}
             onChange={(e) => onDate(e.target.value)}
             aria-invalid={errors.due_date ? true : undefined}
             aria-describedby={errors.due_date ? ids.dateError : undefined}
-            className={cn(control, !phone && "min-w-36", choice.dueDate === "" && "text-muted")}
+            className={cn(control, !phone && "min-w-36", dueDate === "" && "text-muted")}
           />
           <VisuallyHidden asChild>
             <label htmlFor={ids.time}>Due time</label>
