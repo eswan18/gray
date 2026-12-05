@@ -3,6 +3,7 @@ package webtest
 import (
 	"context"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -153,6 +154,92 @@ func TestThePhase2ScreensAreAccessible(t *testing.T) {
 	h.Type(Field("Find a view, project or filter"), "zz")
 	h.WaitText("Nothing matches “zz”.")
 	h.Axe("the phone's Go to, nothing matching")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// TestManagingIsAccessible: axe-core finds nothing, in either theme, on
+// Manage with a project's menu open, a rename open, and each question; a
+// project's ⋮ on its own screen and its rename; a saved filter's editor
+// with a refused clause; the search's "Save as filter…" form; and, on a
+// phone, Manage and a project's actions sheet.
+func TestManagingIsAccessible(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("a11ymanage")
+	work := h.CreateProject(u, "Work")
+	h.CreateLabel(u, work.ID, "finance")
+	h.CreateTask(u, wire.TaskCreate{Title: "Draft the plan", ProjectID: &work.ID})
+	f, err := h.Ops.CreateFilter(context.Background(), u.ID, wire.FilterCreate{Name: "Urgent", Where: "priority = 1"})
+	require.NoError(t, err)
+
+	h.Go("/manage")
+	h.WaitVisible(Link("Urgent").Within(Section("Saved filters")))
+	h.WaitVisible(Button("finance").Within(Role("group", "Work")))
+	h.Axe("Manage")
+	h.Click(Button("Actions for the project “Work”"))
+	h.WaitVisible(Menu("Actions for the project “Work”"))
+	h.Axe("Manage, a project's menu")
+	h.Click(MenuItem("Rename…"))
+	h.WaitVisible(Field("Project name"))
+	h.Axe("Manage, a project's rename")
+	h.Press("Escape")
+	h.WaitGone(Field("Project name"))
+	for _, q := range []struct{ menu, item, question string }{
+		{"Actions for the project “Work”", "Delete project…", "Delete the project “Work”?"},
+		{"Actions for the label “finance”", "Delete label…", "Delete the label “finance” in Work?"},
+		{"Actions for the filter “Urgent”", "Delete filter…", "Delete the filter “Urgent”?"},
+	} {
+		if strings.Contains(q.menu, "label") {
+			h.Click(Button("finance").Within(Role("group", "Work")))
+		} else {
+			h.Click(Button(q.menu))
+		}
+		h.Click(MenuItem(q.item))
+		h.WaitVisible(Dialog(q.question))
+		h.Axe("Manage, " + q.question)
+		h.Click(Button("Cancel").Within(Dialog(q.question)))
+		h.WaitGone(Dialog(q.question))
+	}
+	h.Click(Button("New filter"))
+	h.Type(Field("Name of the new filter"), "Broken")
+	h.Type(Field("WHERE clause"), "priority =")
+	h.WaitVisible(Role("alert", ""))
+	h.waitUntil("the caret under the mistake", func(ctx context.Context) (bool, error) { return h.pageHas(ctx, "^") })
+	h.Axe("Manage, a new filter's refused clause")
+	h.Press("Escape")
+
+	h.Go("/projects/" + work.ID.String())
+	h.WaitVisible(Section("Ready"))
+	h.Click(Button("Actions for the project “Work”"))
+	h.WaitVisible(Menu("Actions for the project “Work”"))
+	h.Axe("a project's ⋮ on its screen")
+	h.Click(MenuItem("Rename…"))
+	h.WaitVisible(Field("Project name"))
+	h.Axe("a project's rename on its screen")
+	h.Press("Escape")
+
+	h.Go("/filters/" + f.ID.String())
+	h.WaitVisible(Button("Edit filter"))
+	h.Click(Button("Edit filter"))
+	h.SetInputValue(Field("WHERE clause"), "priority =")
+	h.WaitVisible(Role("alert", ""))
+	h.waitUntil("the caret under the mistake", func(ctx context.Context) (bool, error) { return h.pageHas(ctx, "^") })
+	h.Axe("a saved filter's editor with a refused clause")
+	h.Click(Button("Cancel"))
+
+	h.Go("/search?where=priority%20%3D%201")
+	h.WaitVisible(Button("Save as filter…"))
+	h.Click(Button("Save as filter…"))
+	h.WaitVisible(Field("Name of the filter"))
+	h.Axe("the search's Save as filter… form")
+
+	h.Phone()
+	h.Go("/manage")
+	h.WaitVisible(Link("Urgent").Within(Section("Saved filters")))
+	h.Axe("Manage on a phone")
+	h.Click(Button("Actions for the project “Work”"))
+	h.WaitVisible(Dialog("Actions for the project “Work”"))
+	h.Axe("a project's actions sheet on a phone")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

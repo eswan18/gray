@@ -5,8 +5,7 @@
 `docs/superpowers/plans/2026-12-05-web-phase2.md`: the server (section
 10); the rail, the "Go to" sheet and the screens (sections 5, 6.1 to 6.7,
 6.9, 6.10, 8 and 9); and managing (6.8, section 7, the ⋮ of 6.5, the
-editor of 6.6, "Save as filter…" of 6.7, and `g m`). The Manage screen's
-address, `/manage`, comes with the third. Calls marked *(my call)* were
+editor of 6.6, "Save as filter…" of 6.7, and `g m`). Calls marked *(my call)* were
 made while writing and were not agreed with the owner; where the build
 settled what this design left open, the passage says so in the present
 tense. The questions still open are in section 16.
@@ -492,8 +491,8 @@ far".
 - The saved text no longer passes the server's checks (a
   `VALIDATION_ERROR` on `filter_id`), or runs too long, or matches more
   than 50,000 tasks (the same, with the server's fixed words): "This
-  filter doesn't run: <the server's words>." and the button "Edit filter"
-  (with the Manage pull request; until then, the words alone). For a
+  filter doesn't run: <the server's words>." and the button "Edit filter",
+  which stands in for the rule's Edit while it shows. For a
   refusal of the text, the screen also asks `POST /filters/validate`,
   which takes no turn, for the position, and shows the clause with a
   caret there, as the search's `WhereError` does.
@@ -562,10 +561,13 @@ caps with its count:
   with the fields "Name of the new filter" and "WHERE clause" and the
   buttons "Save filter" and "Cancel".
 
-A rename happens in place: the name, or the chip, becomes the field
-("Project name" or "Label name", holding the name, selected), "Save" and
-"Cancel" (`manage2-rename.png`). One form is open at a time on the
-screen; opening another cancels the first, which has sent nothing.
+A rename happens in place: the name, or the chip, becomes the pickers'
+form, its label above the field and its buttons under it ("Project name"
+or "Label name", holding the name, selected; "Save" and "Cancel";
+`manage2-rename.png` draws them in a row). One form is open at a time on
+the screen; opening another cancels the first, which has sent nothing. A
+new filter's clause kept as a draft from before a reload or a sign-in's
+round trip opens its editor again as Manage opens, without taking focus.
 
 **Menus** are the app's: on desktop Radix's dropdown on the popover
 surface, the ⋮ drawn always (a ⋮ here is the row's one action, not a
@@ -579,7 +581,9 @@ filter".
 **Focus.** After a rename, focus goes back to the row's ⋮ (or the chip);
 after a create, to "New …", the new row then on screen and announced by
 a `role="status"` line ("Created the project “Garden”."); after a delete,
-to the next row's ⋮, else the previous one's, else "New …".
+to the next row's ⋮, else the previous one's, else "New …", the same
+line saying it ("Deleted the project “Garden”."): on Manage a delete has
+no toast, since the section that changed is the one on screen.
 
 **Requests.** Manage reads the projects, the filters, each project's
 labels (one request each, queued three at a time by the client: there is
@@ -654,7 +658,9 @@ the client's rules say.
   dialog with Cancel focused:
 
   - title: `Delete the project “Side project”?`
-  - description, with its open count from the Overview's data: "Its 3
+  - description, with its open count (on Manage, the Overview's data's;
+    on the project's own screen, the sum of its sections, the same
+    number, 10.3): "Its 3
     open tasks go with it, with any completed ones, its labels and every
     comment on them. Nothing deleted can be brought back." For 1: "Its
     open task goes with it, …". For none: "It has no open tasks. Any
@@ -664,9 +670,14 @@ the client's rules say.
     asks when it could not count.
   - buttons "Cancel" and "Delete project" (in the warning colour).
 
+  The question is text: its title and description name the project as
+  typed, since an alert dialog's title takes no markup.
+
   Deleted from its own screen, or with one of its tasks open, the app goes
   to the Overview, replacing the address, and a toast says `Deleted the
-  project “Side project”`.
+  project “Side project”`. The screen leaves before the caches forget the
+  project (the navigation flushed at once), so that nothing on screen
+  reads the project again and finds it gone.
 
 ### 7.2 Labels
 
@@ -716,7 +727,8 @@ the person's live filters) and a clause, stored exactly as given (at most
   `filter:<id>` or `filter:new`), so it survives a sign-in's round trip
   and a reload in the tab, as quick add's text does; the name is a name,
   not a draft, as the pickers' are. Opening the filter's screen with a
-  draft of it opens the editor with the draft.
+  draft of it opens the editor with the draft, without taking focus;
+  Manage's "Edit…" opens it with focus in the name.
 - On the filter's screen, the heading reads "Edit filter" while it is
   open, "Delete filter…" sits at its right (`filter-edit.png`), and the
   list below stays the saved filter's until Save; then the list is read
@@ -727,7 +739,8 @@ the person's live filters) and a clause, stored exactly as given (at most
 `Delete the filter “Waiting on someone”?`, "Your tasks are not changed.
 Nothing deleted can be brought back.", "Cancel" and "Delete filter". From
 the filter's screen, the app then goes to the Overview, replacing the
-address, and a toast says `Deleted the filter “Waiting on someone”`.
+address, before the caches forget the filter (as a project's, 7.1), and
+a toast says `Deleted the filter “Waiting on someone”`.
 
 ### 7.4 No Undo
 
@@ -748,7 +761,7 @@ change of a task list must (`web/CLAUDE.md`, "The refetch gate").
 | Project deleted | taken out of `keys.projects`; its `keys.labels` and its home's key removed | `invalidateLists`: its tasks left every list |
 | Label created | added to its project's `keys.labels` (as the pickers do) | not read again |
 | Label renamed or deleted | its project's `keys.labels` | `invalidateLists`: tasks' labels changed |
-| Filter created or edited | `keys.filters`, kept in the server's order | `invalidateLists` (edited): its list runs again |
+| Filter created or edited | `keys.filters`, kept in the server's order | `invalidateLists` when its clause changed: its list runs again; a new name alone reads none |
 | Filter deleted | taken out of `keys.filters`; its list's key removed | not read again |
 
 A read of the list already on its way is stopped first, when it would

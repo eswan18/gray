@@ -36,9 +36,9 @@ uses the browser session that already works.
 **Non-goals (version 1)**
 
 - Renaming or deleting projects and labels, and creating or managing
-  saved filters (the CLI does these for now; a project or a label can be
-  made from the pickers, section 6). A new account gets no starter
-  filters.
+  saved filters, beyond making a project or a label from the pickers
+  (section 6): phase 2 does these (`2026-12-05-web-phase2-design.md`, 6.8
+  and 7). A new account gets no starter filters.
 - Task history; settings other than the time zone.
 - Editable definitions for the home screen's sections.
 - Offline use; live updates pushed from the server.
@@ -450,7 +450,8 @@ before the server answers and roll back with a message if it refuses.
 
 **A new project or label.** The app makes a project or a label only from
 the places a person is already choosing one, since the need shows within
-minutes of first use; renaming and deleting stay the CLI's (2, 12.2). The
+minutes of first use; renaming and deleting are phase 2's Manage screen
+and a project's ⋮ (phase 2 design 6.8 and 7), which reuse this form. The
 names are in `docs/web-accessible-names.md`, "A new project or label".
 
 - **The server's rules** (`api/internal/ops`): a name is 1 to 100
@@ -903,10 +904,12 @@ pointing device.
 5. A setting for quick add's default project, the personal project in
    version 1.
 
-Items 1 and 2 are designed in `2026-12-05-web-phase2-design.md`. Item 1
-is built as it describes, an icon rail on desktop and a "Go to" sheet on
-a phone rather than a sidebar and a drawer, with a screen of the home's
-sections for each project and one for each saved filter.
+Items 1 and 2 are designed in `2026-12-05-web-phase2-design.md` and built
+as it describes: item 1 an icon rail on desktop and a "Go to" sheet on a
+phone rather than a sidebar and a drawer, with a screen of the home's
+sections for each project and one for each saved filter; item 2 a Manage
+screen, a project's ⋮ and a saved filter's Edit on their own screens, and
+"Save as filter…" on the search.
 
 What version 1 does to keep these cheap: routes behind one shell component;
 sections rendered from data the server sends (name, SQL, tasks), so a
@@ -916,8 +919,6 @@ one place (`web/src/lib/defaults.ts`).
 
 ## 13. Known limits of version 1
 
-- Renaming and deleting projects and labels need the CLI; a new one can
-  be made from the pickers (6, "A new project or label").
 - No offline use.
 - Changes made elsewhere appear on the next refetch, not live.
 - A raw `WHERE` search takes the user's one filter turn; a second one at

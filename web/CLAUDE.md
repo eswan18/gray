@@ -87,7 +87,10 @@ treat a change to what it renders, stores or sends as a security change.
   them. Quick add's put-back texts (typed entry's kept texts) are kept in
   its text's own entry (`writeDraft(name, text, kept)`,
   `readDraftEntry`), never a draft of their own, so that eviction and the
-  length bound take both or neither. Nothing of the panel's or quick
+  length bound take both or neither. A saved filter's editor keeps its
+  clause as a draft (`filter:<id>`, or `filter:new` in Manage), a saved
+  filter's only while it differs from the saved clause; a name is never a
+  draft. Nothing of the panel's or quick
   add's, or the stores they keep text in, may name `localStorage`
   (`features/task/no-local-storage.test.ts`).
 - **`localStorage` holds two things: the theme's choice and the rail's
@@ -234,6 +237,21 @@ treat a change to what it renders, stores or sends as a security change.
   page's elements. The phone's sheet, choosing a line, keeps Radix from
   putting focus back on its trigger (`onCloseAutoFocus`): the new
   screen's heading takes it.
+- **Projects, labels and saved filters change through
+  `features/manage/writes.ts`,** which writes the caches phase 2 design
+  7.5 lists and sends every change of a task list through the gate. A
+  create or a delete is sent once; every delete asks first
+  (`ConfirmDialog`, the words of `features/manage/questions.ts`), and
+  there is no Undo, since the server has no undelete.
+- **A thing's own screen leaves before its caches forget it.** Deleted
+  from its own screen, a project or a saved filter is gone from the
+  caches (`keys.projects`, its screen's key) only after the screen has
+  left for the Overview: `deleteProject` and `deleteFilter` take a
+  `leave`, which navigates with `flushSync`, run once the server says it
+  is gone. The router is `react-router/dom`'s (`app.tsx`) so that a
+  navigation can be flushed. Forgotten while the screen is still mounted,
+  its query is made again and read, answers not found, and the screen
+  shows "Project not found" on its way out.
 - **A pointer opens the rail by its own type, never the window's
   media queries:** a `pointerenter` from a mouse or a pen starts the
   150 ms intent; a finger's never does (a touch laptop's trackpad

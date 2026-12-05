@@ -52,8 +52,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   have none. The suite reads it as `Description`.
 - The screen on show's link (the list behind an open task, while one is
   open) has `aria-current="page"`; a not-found screen marks none.
-- At its foot the toggle button "Keep open" (`aria-pressed`,
-  `aria-keyshortcuts="["`).
+- At its foot the link "Manage", then the toggle button "Keep open"
+  (`aria-pressed`, `aria-keyshortcuts="["`).
 - A list that could not be read says so, open: "Couldn’t load your
   projects." or "Couldn’t load your saved filters.", with the button
   "Try again".
@@ -66,7 +66,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - The sheet: dialog "Go to", whose heading "Go to" takes focus as it
   opens; the field "Find a view, project or filter"; the rail's links,
   lists, descriptions and `aria-current`; "Nothing matches “<text>”." when
-  nothing does; and the button "Close". Focus goes back to the header's
+  nothing does; at its foot, whatever is typed, the link "Manage"; and the
+  button "Close". Focus goes back to the header's
   button when it closes, or to the new screen's heading when a line was
   chosen. The suite drags it down by its header (`DragSheet`).
 
@@ -148,6 +149,14 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   (`#finance +1`).
 - Quick add's placeholder "Add a task to <name>"; "No open tasks in this
   project." when it has none.
+- Beside the heading, the button `Actions for the project “<name>”`
+  (`aria-haspopup="menu"`), opening the menu of the same name with
+  menuitems "Rename…" and "Delete project…" ("Rename…" alone for the
+  personal project); on a phone a dialog of that name with those buttons
+  and "Close". Rename… puts the field "Project name" (the name selected),
+  "Save" and "Cancel" in the heading's place; Delete project… asks (see
+  "Managing"), and then the Overview shows, with the toast `Deleted the
+  project “<name>”`.
 - Not found: heading "Project not found", the line "This project was
   deleted, or you're no longer in it.", and the link "Go to the
   Overview".
@@ -161,8 +170,17 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   does.
 - A run the server refuses: a `role="alert"` saying "This filter doesn't
   run: <the server's words>.", with the clause and a caret at the mistake
-  when the server finds one; busy and other failures say so, with "Try
-  again".
+  when the server finds one, and the button "Edit filter"; busy and other
+  failures say so, with "Try again".
+- Beside the rule, the button "Edit filter" (its visible word "Edit"),
+  left out while the refusal's own shows. It opens the filter's editor in
+  the rule's place: the heading "Edit filter", the button "Delete
+  filter…" beside it, the fields "Name" and "WHERE clause", a
+  `role="status"` ("The clause is valid. Save runs it; the list below is
+  still the saved one.") or a `role="alert"` with the caret under the
+  clause, and "Save" and "Cancel". Delete filter… asks (see "Managing"),
+  and then the Overview shows, with the toast `Deleted the filter
+  “<name>”`.
 - Not found: heading "Saved filter not found", the line "This saved
   filter was deleted.", and the link "Go to the Overview".
 
@@ -331,14 +349,57 @@ Every row's, wherever rows are (web design 6, "Quick actions").
   field as the text "In <name>" with the button "Search all projects".
   A scope naming a project the person cannot see says "This project was
   deleted, or you're no longer in it.", with "Search all projects".
+- In the `WHERE` mode, once a clause has run and been accepted, the
+  button "Save as filter…" beside Run, opening in its place the field
+  "Name of the filter", "Save filter" and "Cancel"; saved, the toast
+  `Saved the filter “<name>”` with the button "Open". On a search
+  narrowed to a project it is `aria-disabled`, described by "A saved
+  filter is a clause alone, so it can't keep “In <name>”.".
+
+## Managing
+
+- Manage: heading "Manage"; the regions "Projects", "Labels" and "Saved
+  filters" (styled in capitals). Each section's `role="status"` line
+  says what was just done there: "Created the project “Garden”.",
+  "Renamed the project “Garden” to “Allotment”.", "Deleted the project
+  “Garden”.", "Created the label “urgent” in Work.", "Deleted the label
+  “money” in Work.", "Created the filter “Urgent”.", "Deleted the filter
+  “Old”." and the like; Manage's deletes have no toast.
+- Projects: a link per project, then the button `Actions for the project
+  “<name>”` (as on the project's screen, above); "New project", opening
+  the field "Name of the new project" with "Add project" and "Cancel";
+  the rename field "Project name" with "Save" and "Cancel".
+- Labels: a group per project, named by it, holding a button per label
+  named by its name (`aria-haspopup="menu"`), whose menu `Actions for the
+  label “<name>”` has "Rename…" and "Delete label…"; the rename field
+  "Label name"; "New label…" and its form. A name the project has is said
+  in a `role="alert"` beside the field: "Work already has a label named
+  “finance”."
+- Saved filters: a link per filter, the button `Actions for the filter
+  “<name>”` with menuitems "Edit…" (to the filter's screen, its editor
+  open) and "Delete filter…"; "New filter", whose editor has the fields
+  "Name of the new filter" and "WHERE clause", the status "The clause is
+  valid." or the caret's alert, and "Save filter" and "Cancel"; with none,
+  "No saved filters yet. Save one from a search's WHERE clause, or make
+  one here."
+- On a phone each menu is a dialog of the same name, with buttons in
+  place of menuitems and "Close".
+- The questions, each an `alertdialog` with "Cancel" focused, described
+  by what goes: `Delete the project “<name>”?` ("Its 3 open tasks go with
+  it, …"; "Its open task goes with it, …"; "It has no open tasks. …";
+  "All its tasks go with it, …" when the count is unknown) with "Delete
+  project"; `Delete the label “<name>” in <project>?` ("It comes off
+  every task that has it. The tasks stay. …") with "Delete label";
+  `Delete the filter “<name>”?` ("Your tasks are not changed. …") with
+  "Delete filter".
 
 ## The keyboard
 
 - Dialog "Keyboard shortcuts". Its keys are each in a `kbd`: the row
   menu's `.`, "Shift+F10" and "Menu" among them, and a line under them
   on the right-click and Shift. A sequence's keys are joined by "then":
-  `g` then `o`, `t` or `u` go to the Overview, Today or Upcoming; `g`
-  then `p` or `f` put focus on the rail's current project or saved filter
+  `g` then `o`, `t`, `u` or `m` go to the Overview, Today, Upcoming or
+  Manage; `g` then `p` or `f` put focus on the rail's current project or saved filter
   (else its first), opening it; `[` is Keep open.
 - In the rail, ↑ and ↓ move between its links and Keep open, Home and
   End to the first and last, and Escape puts focus back where it was
