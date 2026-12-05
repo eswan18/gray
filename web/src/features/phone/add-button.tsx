@@ -12,6 +12,7 @@ import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { scrim } from "@/ui/surface";
 
 /** The least room the sheet leaves above itself, so the page behind still shows. */
 const SHEET_TOP_GAP = 24;
@@ -80,7 +81,7 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
         <Dialog.Portal>
           <Dialog.Overlay
             className={cn(
-              "fixed inset-0 z-40 bg-inverse/40",
+              scrim,
               "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
             )}
           />

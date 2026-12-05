@@ -13,6 +13,7 @@ import { browserTimeZone } from "@/lib/sign-in";
 import { isIanaZone, timezones } from "@/lib/timezones";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { dialog, dialogTitle, scrim } from "@/ui/surface";
 import { toast } from "@/ui/toast-store";
 
 export const ZONE_WARNING = "Dates, “today” and what is overdue will be read in the new time zone.";
@@ -57,7 +58,7 @@ export function TimezoneDialog(props: {
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-inverse/40" />
+        <Dialog.Overlay className={scrim} />
         <Dialog.Content
           onCloseAutoFocus={(event) => {
             const target = props.returnFocusTo?.current;
@@ -65,13 +66,9 @@ export function TimezoneDialog(props: {
             event.preventDefault();
             target.focus();
           }}
-          className={cn(
-            "fixed top-1/2 left-1/2 z-50 flex w-[440px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3",
-            "rounded-lg border border-line bg-raised p-6 text-fg shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
-            phone && "px-4 py-5",
-          )}
+          className={cn(dialog, "w-[min(440px,calc(100vw-32px))] gap-3")}
         >
-          <Dialog.Title className="text-[19px] leading-[1.3] font-semibold">Time zone</Dialog.Title>
+          <Dialog.Title className={dialogTitle}>Time zone</Dialog.Title>
           <Dialog.Description className="text-muted">{ZONE_WARNING}</Dialog.Description>
           <ZoneForm me={props.me} phone={phone} onDone={() => props.onOpenChange(false)} />
         </Dialog.Content>

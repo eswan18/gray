@@ -5,7 +5,9 @@ export type Token = keyof (typeof palette)["light"];
  * The palette ("Design tokens" in the web plan). index.css declares the
  * same values; tokens.test.ts holds them equal and computes every pair's
  * contrast. line and lineStrong are decorative rules, never the only sign of
- * a control, so they are in no pair.
+ * a control, so they are in no pair; nor is scrim, which lies at 40% over
+ * the page under a modal (ui/surface.ts) and dims it in either theme, as
+ * inverse, light in the dark theme, would not.
  */
 export const palette = {
   light: {
@@ -22,6 +24,7 @@ export const palette = {
     inverse: "#1C1C1A",
     onInverse: "#FAFAF8",
     focus: "#1C1C1A",
+    scrim: "#1C1C1A",
   },
   dark: {
     bg: "#161615",
@@ -37,6 +40,7 @@ export const palette = {
     inverse: "#EDEDEA",
     onInverse: "#161615",
     focus: "#EDEDEA",
+    scrim: "#000000",
   },
 } as const;
 

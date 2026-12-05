@@ -19,6 +19,7 @@ import { byNameThenId } from "@/lib/order";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { LabelChip } from "@/ui/label-chip";
+import { popover } from "@/ui/surface";
 
 /** The most labels a task may have: ops.MaxLabelsPerTask (api/CLAUDE.md, "Field limits"). */
 export const MAX_LABELS = 50;
@@ -199,7 +200,8 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 className={cn(
                   "z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
                   "w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto rounded-lg",
-                  "border border-line bg-raised p-3 text-fg shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
+                  popover,
+                  "p-3",
                 )}
               >
                 {error && (
