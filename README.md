@@ -269,7 +269,7 @@ error quotes a secret. There is no `.env` loading.
 | `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | no | | The web app's client at identity. Browser sign-in fails without them; the server still starts. The secret also keys the seals on the refresh and sign-in cookies, so changing it signs everyone out once. The secret is secret |
 | `APP_BASE_URL` | yes | | This app's public origin, with no path: the OAuth redirect, and what the cross-site check compares `Origin` with. `https` makes cookies `Secure` and `__Host-` prefixed |
 | `API_RESOURCE_URL` | no | | The audience of bearer tokens (the CLI's). Without it bearer requests answer 503 |
-| `MCP_RESOURCE_URL` | no | | The MCP server's resource, `APP_BASE_URL` followed by `/mcp`, and the audience of the tokens `/mcp` accepts. Without it, or on another origin, `/mcp` answers 503 |
+| `MCP_RESOURCE_URL` | no | | The MCP server's resource, `APP_BASE_URL` followed by `/mcp`, and the audience of the tokens `/mcp` accepts. Without it, malformed, or on another origin, `/mcp` answers 503 and the rest of the server runs |
 | `CLI_CLIENT_ID` | no | | The CLI's client id at identity, which `GET /api/v1/config` gives to anyone so the CLI can start a sign-in. Not secret |
 | `ALLOWED_USER_IDS` | no | | Comma-separated identity user ids (`sub`) that may sign in; empty means anyone with an identity account |
 | `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
@@ -960,9 +960,11 @@ one a second per person, so a runaway loop is stopped within a minute;
 
 The server serves MCP only when `MCP_RESOURCE_URL` is set and is
 `APP_BASE_URL` followed by `/mcp`; otherwise `/mcp` answers 503, its
-metadata 404, and the server says why at start-up. A bifrost preview
-inherits staging's value, which is not its own origin, so a preview
-serves no MCP.
+metadata 404, and the start-up line `api: MCP is off; /mcp answers 503`
+says why: unset, malformed (naming what is wrong, never quoting the
+value), or on another origin. The rest of the server runs either way. A
+bifrost preview inherits staging's value, which is not its own origin,
+so a preview serves no MCP.
 
 ### Known limits
 

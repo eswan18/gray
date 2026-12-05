@@ -988,7 +988,8 @@ curl -sS -o /dev/null -D - -X POST -H 'Content-Type: application/json' -d '{}' h
 
 (Staging the same, from the tailnet, with its host.) A log line `api: MCP
 is off; /mcp answers 503` says why it is not served: the variable is
-missing, or not on `APP_BASE_URL`'s origin.
+missing, malformed (the line says how, without quoting it), or not on
+`APP_BASE_URL`'s origin.
 
 **Cloudflare.** Production is behind Cloudflare, and Claude's servers call
 from `160.79.104.0/21`. If connecting claude.ai fails with a 403 that

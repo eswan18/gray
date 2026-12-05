@@ -244,4 +244,25 @@ func TestMCPIsLoggedAtStartUp(t *testing.T) {
 		assert.Equal(t, c.msg, lines[0]["msg"])
 		assert.Equal(t, c.want, lines[0][c.attr])
 	}
+
+	// A malformed value, as config.Load reads it, turns MCP off and the
+	// server still starts; the line says what is wrong, never the value.
+	for value, reason := range map[string]string{
+		"https://gray.test/mcp/": "MCP_RESOURCE_URL must be an http or https URL whose path is exactly /mcp, " +
+			"with no query or fragment",
+		"https://u:SENTINEL@gray.test/mcp": "MCP_RESOURCE_URL must not contain a user name or password",
+	} {
+		vars := map[string]string{"DATABASE_URL": "postgres://localhost/gray", "IDP_BASE_URL": "https://identity.test",
+			"IDP_PUBLIC_URL": "https://identity.test", "IDP_AUDIENCE": "gray", "APP_BASE_URL": appBase,
+			"MCP_RESOURCE_URL": value}
+		cfg, err := config.Load(func(k string) string { return vars[k] })
+		require.NoError(t, err, value)
+		logs := captureStartUp(t, func(e *env) { e.cfg = cfg })
+		lines := logLines(t, logs)
+		require.NotEmpty(t, lines)
+		assert.Equal(t, "api: MCP is off; /mcp answers 503", lines[0]["msg"], value)
+		assert.Equal(t, reason, lines[0]["reason"], value)
+		assert.NotContains(t, logs.String(), "SENTINEL")
+		assert.NotContains(t, logs.String(), "gray.test/mcp/")
+	}
 }

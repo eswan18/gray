@@ -62,8 +62,13 @@ type Config struct {
 	// resource, the audience of the tokens /mcp accepts: an http or https
 	// URL whose path is exactly /mcp, normalised as AppBaseURL is. /mcp is
 	// served only when it is AppBaseURL followed by /mcp (MCPResource);
-	// unset, or on another origin, as a preview's is, /mcp answers 503.
+	// unset, malformed, or on another origin, as a preview's is, /mcp
+	// answers 503. A malformed value is not kept: it is "", and
+	// MCPOffReason says what was wrong with it.
 	MCPResourceURL string
+	// mcpProblem is what was wrong with a malformed MCP_RESOURCE_URL, naming
+	// the variable and never quoting the value.
+	mcpProblem string
 	// CLIClientID (CLI_CLIENT_ID, optional) is the client id the
 	// command-line client signs in with, a public client registered with
 	// identity. It is not secret: GET /api/v1/config gives it to anyone, so
@@ -171,7 +176,17 @@ func Load(getenv func(string) string) (Config, error) {
 	c.IDPPublicURL = checkURL("IDP_PUBLIC_URL", c.IDPPublicURL, issuer)
 	c.AppBaseURL = checkURL("APP_BASE_URL", c.AppBaseURL, origin)
 	c.APIResourceURL = checkURL("API_RESOURCE_URL", c.APIResourceURL, nil)
-	c.MCPResourceURL = checkURL("MCP_RESOURCE_URL", c.MCPResourceURL, mcpResource)
+	// A malformed MCP_RESOURCE_URL turns MCP off rather than stopping the
+	// server (design 6.7): MCP is the one part of it that needs the value.
+	if c.MCPResourceURL != "" {
+		u, problem := parseHTTPURL("MCP_RESOURCE_URL", c.MCPResourceURL)
+		if problem == "" {
+			c.MCPResourceURL, problem = mcpResource("MCP_RESOURCE_URL", c.MCPResourceURL, u)
+		}
+		if problem != "" {
+			c.MCPResourceURL, c.mcpProblem = "", problem
+		}
+	}
 
 	ids, idProblems := allowedUserIDs(get("ALLOWED_USER_IDS"))
 	c.AllowedUserIDs = ids
@@ -323,11 +338,13 @@ func (c Config) MCPResource() (string, bool) {
 }
 
 // MCPOffReason says why /mcp is not served, for the start-up log line, or
-// "" when it is.
+// "" when it is. It never quotes MCP_RESOURCE_URL.
 func (c Config) MCPOffReason() string {
 	switch _, on := c.MCPResource(); {
 	case on:
 		return ""
+	case c.mcpProblem != "":
+		return c.mcpProblem
 	case c.MCPResourceURL == "":
 		return "MCP_RESOURCE_URL is not set"
 	default:

@@ -381,13 +381,21 @@ deployment path sends.
 ### 6.7 When MCP is on
 
 MCP is served when `MCP_RESOURCE_URL` is set and is `APP_BASE_URL`
-followed by exactly `/mcp` *(my call)*. Set but of another path is a
-configuration error (`config.Load` refuses it); set with another origin
-turns MCP off, and the server says so at start-up. This is what a
-preview gets: bifrost copies staging's ConfigMap and sets `APP_BASE_URL`
-to the preview's address, so a preview's inherited `MCP_RESOURCE_URL`
-names staging, its `/mcp` answers 503 and its metadata 404, and no
-registry change is needed. Unset, MCP is off.
+followed by exactly `/mcp` *(my call)*. Anything else turns MCP off and
+leaves the rest of the server running, and the start-up line `api: MCP
+is off; /mcp answers 503` gives the reason: unset; malformed (not an
+absolute http or https URL, a user name or password in it, a bad port,
+or a path other than exactly `/mcp`), when the reason names what is
+wrong and never quotes the value, which is not kept; or on another
+origin. MCP is the one part of the server that needs the value, so a
+mistake in it should not take down the web app and the CLI's API; the
+manifest tests (`TestEachEnvironmentConfigLoads`) still require each
+environment's value to turn MCP on, so a typo in a ConfigMap fails CI
+before it deploys. Another origin is what a preview gets: bifrost
+copies staging's ConfigMap and sets `APP_BASE_URL` to the preview's
+address, so a preview's inherited `MCP_RESOURCE_URL` names staging, its
+`/mcp` answers 503 and its metadata 404, and no registry change is
+needed.
 
 ### 6.8 Lifetime and revocation
 
@@ -995,9 +1003,10 @@ No migration, no change to `wire` (so `make types-check` is unaffected),
 no change to the web app or the CLI's behaviour, and no new secret.
 
 - **`config`:** `MCP_RESOURCE_URL` (optional; an absolute http(s) URL
-  whose path is exactly `/mcp`), and `Config.MCPResource()`, the URL when
-  it is `APP_BASE_URL` + `/mcp`, else off (6.7); in `String`, `LogValue`
-  and `MarshalJSON`.
+  whose path is exactly `/mcp`, any other value turning MCP off), and
+  `Config.MCPResource()`, the URL when it is `APP_BASE_URL` + `/mcp`,
+  else off, with `MCPOffReason()` (6.7); in `String`, `LogValue` and
+  `MarshalJSON`.
 - **`auth`:** a third token path whose audience is `MCP_RESOURCE_URL`;
   the session path refuses that audience too; `MCPGate`, the middleware of
   6.3, which does no database work; `MCPUser`, the cached, single-flight

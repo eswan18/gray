@@ -284,7 +284,10 @@ func TestSignInOpen(t *testing.T) {
 	assert.False(t, cfg.SignInOpen())
 }
 
-var urlVariables = []string{"IDP_BASE_URL", "IDP_PUBLIC_URL", "APP_BASE_URL", "API_RESOURCE_URL", "MCP_RESOURCE_URL"}
+// urlVariables are the URL variables a malformed value of which stops the
+// server starting. MCP_RESOURCE_URL's turns MCP off instead
+// (TestAMalformedMCPResourceURLTurnsMCPOff).
+var urlVariables = []string{"IDP_BASE_URL", "IDP_PUBLIC_URL", "APP_BASE_URL", "API_RESOURCE_URL"}
 
 // No URL may carry a user name or password, and the error never quotes it.
 func TestLoadRefusesUserInfoInURLs(t *testing.T) {
@@ -486,7 +489,7 @@ func TestLoadErrorsQuoteNoOtherValue(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), marker)
 	for _, name := range []string{"DATABASE_URL", "IDP_BASE_URL", "IDP_PUBLIC_URL", "IDP_AUDIENCE",
-		"APP_BASE_URL", "API_RESOURCE_URL", "MCP_RESOURCE_URL", "ALLOWED_USER_IDS", "PORT", "LOG_LEVEL"} {
+		"APP_BASE_URL", "API_RESOURCE_URL", "ALLOWED_USER_IDS", "PORT", "LOG_LEVEL"} {
 		assert.Contains(t, err.Error(), name)
 	}
 
@@ -555,9 +558,8 @@ func TestConfigFormattingShowsUnsetSecretsAsEmpty(t *testing.T) {
 // MCP_RESOURCE_URL is the MCP server's resource (design 6.7): an http or
 // https URL whose path is exactly /mcp, normalised as APP_BASE_URL is, so
 // that it can be compared with APP_BASE_URL followed by /mcp, and with a
-// token's aud, exactly. A path, query or fragment of any other shape is a
-// mistake the server refuses to start with, naming the variable and never
-// quoting its value.
+// token's aud, exactly. A value of any other shape turns MCP off, and the
+// reason names the variable and never quotes its value.
 func TestLoadMCPResourceURL(t *testing.T) {
 	for _, c := range []struct{ value, want string }{
 		{"https://gray.example.com/mcp", "https://gray.example.com/mcp"},
@@ -586,17 +588,44 @@ func TestLoadMCPResourceURL(t *testing.T) {
 		"https://gray.example.com/mcp#",
 	} {
 		t.Run(value, func(t *testing.T) {
-			_, err := config.Load(getenv(with(complete(), "MCP_RESOURCE_URL", value)))
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "MCP_RESOURCE_URL must be an http or https URL whose path is exactly /mcp")
-			assert.NotContains(t, err.Error(), "gray.example.com")
+			mcpIsOff(t, value, "MCP_RESOURCE_URL must be an http or https URL whose path is exactly /mcp, "+
+				"with no query or fragment")
 		})
 	}
-	for _, value := range []string{"ftp://gray.example.com/mcp", "https://user:pw@gray.example.com/mcp", "/mcp"} {
-		_, err := config.Load(getenv(with(complete(), "MCP_RESOURCE_URL", value)))
-		require.Error(t, err, value)
-		assert.Contains(t, err.Error(), "MCP_RESOURCE_URL must")
-		assert.NotContains(t, err.Error(), "gray.example.com")
+}
+
+// A malformed MCP_RESOURCE_URL, of any kind, turns MCP off rather than
+// stopping the server, which then says why at start-up: the reason names
+// the variable and what is wrong, never the value, which could hold a
+// password; nor does the configuration, printed or logged, hold it.
+func TestAMalformedMCPResourceURLTurnsMCPOff(t *testing.T) {
+	for value, reason := range map[string]string{
+		"ftp://LEAKED.example/mcp": "MCP_RESOURCE_URL must be an absolute http or https URL with a host",
+		"/mcp":                     "MCP_RESOURCE_URL must be an absolute http or https URL with a host",
+		"https://user:LEAKED@gray.example.com/mcp": "MCP_RESOURCE_URL must not contain a user name or password",
+		"https://LEAKED@gray.example.com/mcp":      "MCP_RESOURCE_URL must not contain a user name or password",
+		"https://LEAKED.example:99999/mcp":         "MCP_RESOURCE_URL must have a port from 1 to 65535, or none",
+		"https://LEAKED.example/elsewhere": "MCP_RESOURCE_URL must be an http or https URL whose path is exactly /mcp, " +
+			"with no query or fragment",
+	} {
+		t.Run(value, func(t *testing.T) { mcpIsOff(t, value, reason) })
+	}
+}
+
+func mcpIsOff(t *testing.T, value, reason string) {
+	t.Helper()
+	cfg, err := config.Load(getenv(with(complete(), "MCP_RESOURCE_URL", value)))
+	require.NoError(t, err, "the server starts")
+	resource, on := cfg.MCPResource()
+	assert.False(t, on)
+	assert.Empty(t, resource)
+	assert.Empty(t, cfg.MCPResourceURL, "the value is not kept")
+	assert.Equal(t, reason, cfg.MCPOffReason())
+	var logged bytes.Buffer
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("config", "config", cfg)
+	for _, out := range []string{cfg.MCPOffReason(), fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, cfg), logged.String()} {
+		assert.NotContains(t, out, "LEAKED")
+		assert.NotContains(t, out, "gray.example.com/mcp/")
 	}
 }
 
