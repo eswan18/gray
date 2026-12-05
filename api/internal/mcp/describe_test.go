@@ -59,4 +59,5 @@ func TestDescriptionsAreTheDesigns(t *testing.T) {
 	for _, d := range tools {
 		assert.True(t, described[d.name], "%s is a tool the design does not describe", d.name)
 	}
+	assert.Len(t, tools, len(descriptions), "every tool the design describes, and no other")
 }

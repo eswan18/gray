@@ -44,6 +44,11 @@ type Operations interface {
 	UpdateLabel(ctx context.Context, userID, labelID uuid.UUID, patch wire.LabelPatch) (wire.Label, error)
 	CreateFilter(ctx context.Context, userID uuid.UUID, in wire.FilterCreate) (wire.SavedFilter, error)
 	UpdateFilter(ctx context.Context, userID, filterID uuid.UUID, patch wire.FilterPatch) (wire.SavedFilter, error)
+
+	DeleteTask(ctx context.Context, userID uuid.UUID, ref string) (ops.DeletedTask, error)
+	DeleteProject(ctx context.Context, userID, projectID uuid.UUID) (ops.DeletedProject, error)
+	DeleteLabel(ctx context.Context, userID, labelID uuid.UUID) (ops.DeletedLabel, error)
+	DeleteFilter(ctx context.Context, userID, filterID uuid.UUID) (ops.DeletedFilter, error)
 }
 
 var _ Operations = (*ops.Ops)(nil)

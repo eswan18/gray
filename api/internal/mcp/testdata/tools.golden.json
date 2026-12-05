@@ -650,6 +650,244 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Delete a saved filter"
+    },
+    "description": "Delete one saved filter, given by its id. Only the filter goes; no task changes. It is a soft delete, but no tool, command or page brings it back. Returns its name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "the saved filter's id",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "name": "delete_filter",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Delete a saved filter"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Delete a label"
+    },
+    "description": "Delete one label, given by its id. It comes off every task that has it; the tasks stay. It is a soft delete, but no tool, command or page brings it back. Returns its name, its project and how many tasks it was taken off.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "the label's id",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "name": "delete_label",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string",
+              "description": "its project's name"
+            },
+            "tasks": {
+              "type": "integer",
+              "description": "how many tasks it was taken off"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "project",
+            "tasks"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Delete a label"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Delete a project and everything in it"
+    },
+    "description": "Delete one project, given by its id, and everything in it: its tasks, open and done, their comments and history, and its labels disappear from every list, search and page of Gray. It is a soft delete, but no tool, command or page brings any of it back. The personal project cannot be deleted. Returns the project's name and how many open tasks, done tasks and labels went with it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "the project's id",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "name": "delete_project",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "open_tasks": {
+              "type": "integer",
+              "description": "how many open tasks went with it"
+            },
+            "done_tasks": {
+              "type": "integer",
+              "description": "how many done tasks went with it"
+            },
+            "labels": {
+              "type": "integer",
+              "description": "how many labels went with it"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "open_tasks",
+            "done_tasks",
+            "labels"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Delete a project and everything in it"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Delete a task"
+    },
+    "description": "Delete one task, given by its full id (get_task's id; a ref is not accepted). It is a soft delete: the task, with its comments and history, disappears from every list, search and page of Gray, and no tool, command or page brings it back. Nothing else is deleted. Returns the id, title and project of the task deleted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "the task's full id, as get_task gives it; a ref is not accepted",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "name": "delete_task",
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string",
+              "description": "its project's name"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "additionalProperties": false
+    },
+    "title": "Delete a task"
+  },
+  {
+    "annotations": {
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": true,

@@ -265,3 +265,22 @@ func (f *fakeOps) CreateFilter(_ context.Context, userID uuid.UUID, in wire.Filt
 func (f *fakeOps) UpdateFilter(_ context.Context, userID, filterID uuid.UUID, patch wire.FilterPatch) (wire.SavedFilter, error) {
 	return f.filters[0], f.record("UpdateFilter", userID, filterID, patch)
 }
+
+func (f *fakeOps) DeleteTask(_ context.Context, userID uuid.UUID, ref string) (ops.DeletedTask, error) {
+	return ops.DeletedTask{ID: f.task.ID, Title: f.task.Title, Project: f.task.ProjectName},
+		f.record("DeleteTask", userID, ref)
+}
+
+func (f *fakeOps) DeleteProject(_ context.Context, userID, projectID uuid.UUID) (ops.DeletedProject, error) {
+	return ops.DeletedProject{ID: projectID, Name: "PROJECT-SENTINEL", OpenTasks: 3, DoneTasks: 2, Labels: 1},
+		f.record("DeleteProject", userID, projectID)
+}
+
+func (f *fakeOps) DeleteLabel(_ context.Context, userID, labelID uuid.UUID) (ops.DeletedLabel, error) {
+	return ops.DeletedLabel{ID: labelID, Name: "LABEL-SENTINEL", Project: "PROJECT-SENTINEL", Tasks: 4},
+		f.record("DeleteLabel", userID, labelID)
+}
+
+func (f *fakeOps) DeleteFilter(_ context.Context, userID, filterID uuid.UUID) (ops.DeletedFilter, error) {
+	return ops.DeletedFilter{ID: filterID, Name: "FILTER-SENTINEL"}, f.record("DeleteFilter", userID, filterID)
+}

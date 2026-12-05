@@ -166,7 +166,7 @@ func TestAReadOnlyTokenChangesNothing(t *testing.T) {
 		text := Fails(t, Call(t, session, tool.Name, args))
 		assert.Equal(t, "This needs the gray:write scope: reconnect Gray in your assistant and allow changes", text, tool.Name)
 	}
-	assert.GreaterOrEqual(t, writes, 8)
+	assert.Equal(t, 18, writes, "every write tool")
 	assert.Equal(t, before, snapshot(t, h, s))
 }
 

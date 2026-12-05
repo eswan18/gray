@@ -157,6 +157,7 @@ var tools = sortedTools(
 	getOverview(), listTasks(), getTask(), listProjects(), listLabels(), listFilters(),
 	addTask(), updateTask(), completeTask(), skipTask(), reopenTask(), moveTask(), setTaskLabels(), addComment(),
 	createProject(), renameProject(), createLabel(), renameLabel(), saveFilter(), updateFilter(),
+	deleteTask(), deleteProject(), deleteLabel(), deleteFilter(),
 )
 
 func sortedTools(defs ...toolDef) []toolDef {
