@@ -35,9 +35,16 @@ export const isClauseRefused = (e: unknown): e is ClauseRefused => e instanceof 
  * POST /filters/validate, which costs no filter turn and says where a
  * mistake is: a clause it refuses is never run.
  */
-async function page(input: SearchInput, offset: number, signal: AbortSignal): Promise<Task[]> {
+async function page(
+  input: SearchInput,
+  project: string | null,
+  offset: number,
+  signal: AbortSignal,
+): Promise<Task[]> {
+  // Narrowed to a project, by its id (phase 2 design 6.7); none when null.
+  const project_id = project ?? undefined;
   if (input.mode === "q") {
-    return api.listTasks({ q: input.q, limit: PAGE_SIZE, offset }, signal);
+    return api.listTasks({ q: input.q, project_id, limit: PAGE_SIZE, offset }, signal);
   }
   if (offset === 0) {
     const check = await api.validateFilter(input.where);
@@ -47,7 +54,7 @@ async function page(input: SearchInput, offset: number, signal: AbortSignal): Pr
       );
     }
   }
-  return api.listTasks({ where: input.where, limit: PAGE_SIZE, offset }, signal);
+  return api.listTasks({ where: input.where, project_id, limit: PAGE_SIZE, offset }, signal);
 }
 
 /**
@@ -69,26 +76,34 @@ export const MAX_REFETCH_PAGES = 2;
  * loaded, up to MAX_REFETCH_PAGES. While a new search is asked for, the
  * last one's results stay shown (marked busy), so the screen does not
  * jump as the person types. Nothing is asked for while input is null.
+ * project narrows it to that project (the task list's project_id), or
+ * null for every project.
  */
-export function useSearchResults(input: SearchInput | null, { behind = false } = {}) {
+export function useSearchResults(
+  input: SearchInput | null,
+  { behind = false, project = null }: { behind?: boolean; project?: string | null } = {},
+) {
   const mode = input?.mode ?? "q";
   const text = input === null ? "" : input.mode === "q" ? input.q : input.where;
   const qc = useQueryClient();
-  // No search is narrowed to a project yet: its scope is null.
-  const queryKey = keys.search(mode, text, null);
+  // Scoped and unscoped results are cached apart.
+  const queryKey = keys.search(mode, text, project);
   const loaded = qc.getQueryData<InfiniteData<Task[], number>>(queryKey)?.pages.length ?? 1;
   const options = infiniteQueryOptions({
     queryKey,
     queryFn: ({ pageParam, signal }) =>
-      input === null ? Promise.resolve([]) : page(input, pageParam, signal),
+      input === null ? Promise.resolve([]) : page(input, project, pageParam, signal),
     enabled: input !== null,
     initialPageParam: 0,
     getNextPageParam: (last: Task[], _all: Task[][], lastOffset: number) =>
       last.length < PAGE_SIZE ? undefined : lastOffset + PAGE_SIZE,
-    // The last results stay while the next search of the same kind is
-    // asked for; a title search's never stand in for a clause's.
+    // The last results stay while the next search of the same kind and
+    // scope is asked for; a title search's never stand in for a clause's,
+    // nor one project's for another's or for every project's.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[2] === mode ? keepPreviousData(previous) : undefined,
+      previousQuery?.queryKey[2] === mode && previousQuery.queryKey[4] === project
+        ? keepPreviousData(previous)
+        : undefined,
     // Behind a task's sheet (search-screen.tsx's SearchBehind), results
     // already here are not read again as it mounts: no one is looking at
     // them, and a clause would take the person's filter turn for nothing.

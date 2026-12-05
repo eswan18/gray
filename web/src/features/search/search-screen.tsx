@@ -10,8 +10,10 @@ import {
 } from "react";
 import { useLocation, useNavigate, useNavigationType, type Location } from "react-router";
 
+import { X } from "lucide-react";
+
 import { isApiError, messages } from "@/api/errors";
-import { useMe } from "@/api/hooks";
+import { useMe, useProjects } from "@/api/hooks";
 import type { Task } from "@/api/types.gen";
 import {
   clauseTooLong,
@@ -50,12 +52,32 @@ export const CLAUSE_TOO_LONG = `The clause is longer than ${MAX_WHERE_BYTES.toLo
 export const TITLE_TOO_LONG = `A title search is at most ${MAX_TITLE_CHARS} characters.`;
 /** BUSY for a clause: the person's one filter turn was taken (design 13). */
 export const FILTER_BUSY = "Gray is busy running another filter; try again in a moment.";
+/** A scope naming a project the person cannot see (phase 2 design 6.7). */
+export const SCOPE_GONE = "This project was deleted, or you're no longer in it.";
 
-/** What the address says: the mode, the field's text, and the search to run (null for none), or the app's own refusal of it. */
-type Address = { mode: Mode; text: string; input: SearchInput | null; refusal: string | null };
+/**
+ * What the address says: the mode, the field's text, and the search to run
+ * (null for none), or the app's own refusal of it; and the project it is
+ * narrowed to, by id, or null for every project.
+ */
+type Address = {
+  mode: Mode;
+  text: string;
+  input: SearchInput | null;
+  refusal: string | null;
+  project: string | null;
+};
 
-/** The search screen's state, from its address: ?where=… is a clause (?where= alone, clause mode with none); otherwise ?q=…, a title search. A clause is never combined with q. */
+/**
+ * The search screen's state, from its address: ?where=… is a clause
+ * (?where= alone, clause mode with none); otherwise ?q=…, a title search. A
+ * clause is never combined with q. Either may be narrowed by &project=<id>.
+ */
 function readAddress(params: URLSearchParams): Address {
+  return { ...readSearch(params), project: params.get("project") || null };
+}
+
+function readSearch(params: URLSearchParams): Omit<Address, "project"> {
   const where = params.get("where");
   if (where !== null) {
     const none = { mode: "where" as const, text: where, input: null, refusal: null };
@@ -71,9 +93,15 @@ function readAddress(params: URLSearchParams): Address {
   return { ...none, input: { mode: "q", q } };
 }
 
-/** The address's search part for input: "?q=…", "?where=…", "?where=" or "". */
-function searchOf(input: SearchInput): string {
-  return searchHref(input).slice("/search".length);
+/** The address's search part for input within project: "?q=…", "?where=…", "?where=" or "", then "&project=…". */
+function searchOf(input: SearchInput, project: string | null): string {
+  return searchHref(input, project).slice("/search".length);
+}
+
+/** Whether err is the server's refusal of the search's project: not found, or not an id at all. */
+function scopeRefused(err: unknown): boolean {
+  if (!isApiError(err)) return false;
+  return err.kind === "not-found" || (err.kind === "validation" && "project_id" in err.fields);
 }
 
 /** "1 task", "1,000 tasks". */
@@ -144,6 +172,7 @@ function SearchPage({
   const navigate = useNavigate();
   const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const address = readAddress(params);
+  const scope = address.project;
   const me = useMe().data;
   const completion = useRowCompletion();
 
@@ -172,7 +201,7 @@ function SearchPage({
   );
 
   const sameMode = draft.mode === address.mode;
-  const results = useSearchResults(sameMode ? address.input : null, { behind });
+  const results = useSearchResults(sameMode ? address.input : null, { behind, project: scope });
   useRefreshFailure(results);
   const startAt = useScrollKept(location.key, pop);
 
@@ -185,11 +214,11 @@ function SearchPage({
   // Title mode: the address follows the field 250 ms after the last key.
   useEffect(() => {
     if (draft.mode !== "q") return;
-    const search = searchOf({ mode: "q", q: draft.text.trim() });
+    const search = searchOf({ mode: "q", q: draft.text.trim() }, scope);
     if (search === location.search) return;
     const timer = setTimeout(() => go(search, true), TITLE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [draft, location.search, go]);
+  }, [draft, location.search, go, scope]);
 
   // Where focus goes when the screen opens: into the field when the search
   // began in the header (or by /); onto the heading when the person came
@@ -222,8 +251,29 @@ function SearchPage({
   const switchTo = (mode: Mode, text: string) => {
     focusAfterSwitch.current = true;
     setDraft({ mode, text });
-    go(mode === "where" ? "?where=" : searchOf({ mode: "q", q: text.trim() }), true);
+    go(
+      mode === "where"
+        ? searchOf({ mode: "where", where: "" }, scope)
+        : searchOf({ mode: "q", q: text.trim() }, scope),
+      true,
+    );
   };
+
+  // "Search all projects": the same search, its scope taken away in place,
+  // as the screen's own changes are; focus to the field, the chip gone.
+  const focusAfterUnscope = useRef(false);
+  const unscope = () => {
+    const next = new URLSearchParams(location.search);
+    next.delete("project");
+    const search = next.toString();
+    focusAfterUnscope.current = true;
+    go(search === "" ? "" : "?" + search, true);
+  };
+  useEffect(() => {
+    if (scope !== null || !focusAfterUnscope.current) return;
+    focusAfterUnscope.current = false;
+    fieldRef.current?.focus();
+  }, [scope]);
   const toggle = () =>
     draft.mode === "q"
       ? switchTo("where", draft.text)
@@ -242,7 +292,7 @@ function SearchPage({
   const selectRefusal = useRef(false);
   const run = () => {
     const where = draft.text;
-    const search = searchOf({ mode: "where", where: where.trim() === "" ? "" : where });
+    const search = searchOf({ mode: "where", where: where.trim() === "" ? "" : where }, scope);
     selectRefusal.current = true;
     if (search === location.search) {
       if (address.input) void results.refetch();
@@ -263,7 +313,7 @@ function SearchPage({
       return;
     }
     // Enter in the title field: the search at once, without waiting.
-    const search = searchOf({ mode: "q", q: draft.text.trim() });
+    const search = searchOf({ mode: "q", q: draft.text.trim() }, scope);
     if (search !== location.search) go(search, true);
   };
 
@@ -346,6 +396,16 @@ function SearchPage({
           id={errorId}
         />
       );
+    } else if (scope !== null && scopeRefused(err)) {
+      described = true;
+      body = (
+        <div role="alert" id={errorId} className="flex flex-col items-start gap-3">
+          <p className="text-warn">{SCOPE_GONE}</p>
+          <Button variant="plain" size={layout} onClick={unscope}>
+            Search all projects
+          </Button>
+        </div>
+      );
     } else if (!(isApiError(err) && err.kind === "signed-out")) {
       invalid = isApiError(err) && err.kind === "validation";
       described = true;
@@ -393,6 +453,7 @@ function SearchPage({
       >
         Search
       </h1>
+      {scope !== null ? <Scope projectId={scope} layout={layout} onRemove={unscope} /> : null}
       <form
         role="search"
         aria-labelledby={headingId}
@@ -456,6 +517,42 @@ function SearchPage({
         </p>
         {body}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The search's project scope, above the field (phase 2 design 6.7): a chip
+ * "In <name>", the name from the cached projects (a project they do not
+ * hold is "a project"), and its button "Search all projects", which takes
+ * the scope away.
+ */
+function Scope({
+  projectId,
+  layout,
+  onRemove,
+}: {
+  projectId: string;
+  layout: Layout;
+  onRemove(): void;
+}) {
+  const projects = useProjects();
+  const name = projects.data?.find((p) => p.id === projectId)?.name;
+  const phone = layout === "phone";
+  return (
+    <div className="-mb-1 flex max-w-full min-w-0 items-center gap-0.5 self-start rounded-md bg-chip pl-2.5 text-meta">
+      <p className="min-w-0 truncate py-1">
+        In {name === undefined ? projects.data ? "a project" : "…" : <bdi>{name}</bdi>}
+      </p>
+      <Button
+        variant="icon"
+        size={layout}
+        aria-label="Search all projects"
+        onClick={onRemove}
+        className={phone ? undefined : "size-7"}
+      >
+        <X aria-hidden="true" size={14} />
+      </Button>
     </div>
   );
 }
