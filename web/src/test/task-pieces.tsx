@@ -16,6 +16,7 @@ import type {
   User,
 } from "@/api/types.gen";
 import { report, toast, useToasts } from "@/features/task/notices";
+import { taskLink } from "@/features/task/task-entry";
 import { taskPieces } from "@/features/task/task-pieces";
 import { TaskPanelHostProvider, type TaskPanelHost } from "@/features/task/task-host";
 import { TaskRoute } from "@/features/task/task-route";
@@ -472,7 +473,8 @@ function Host({ children, complete }: { children: ReactNode; complete?: (t: Task
 
 /** The shell as the panel needs it: the home and its rows in main, the panel at /task/:id, and the toasts. */
 function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
   const taskId = /^\/task\/([^/]+)$/.exec(pathname)?.[1];
   return (
     <>
@@ -483,7 +485,7 @@ function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
         <ul>
           {rows.map((t) => (
             <li key={t.id} id={`row-${t.id}`}>
-              <Link to={`/task/${t.id}`}>{t.title}</Link>
+              <Link {...taskLink(location, t.id)}>{t.title}</Link>
             </li>
           ))}
         </ul>

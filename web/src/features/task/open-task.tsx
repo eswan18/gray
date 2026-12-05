@@ -16,7 +16,7 @@ import { useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { escapeUsed } from "@/features/task/escape";
-import { FIRST_ENTRY } from "@/features/task/task-entry";
+import { inPlaceOf } from "@/features/task/task-entry";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { useShownTask } from "@/features/task/use-task-edit";
@@ -63,13 +63,10 @@ export function useOpenTask(taskId: string, onClose: () => void) {
     if (qc.getQueryData(keys.task(read.id)) === undefined) {
       qc.setQueryData(keys.task(read.id), read);
     }
-    // Where the app started stays where it started: Back from it must not
-    // leave the app (useTaskClose).
-    const { key, state } = arrival.current;
-    void navigate(`/task/${read.id}`, {
-      replace: true,
-      state: key === "default" ? FIRST_ENTRY : state,
-    });
+    // In the arrival's place, where it stood: where the app started stays
+    // where it started, so that closing it does not leave the app
+    // (useTaskClose).
+    void navigate(`/task/${read.id}`, { replace: true, state: inPlaceOf(arrival.current) });
   }, [read, taskId, qc, navigate]);
   const closed = useRef(false);
   const gone = useCallback(() => {

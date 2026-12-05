@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { HttpResponse, http } from "msw";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useNavigationType } from "react-router";
 
 import { messages } from "@/api/errors";
 import type { Task, User } from "@/api/types.gen";
 import { GONE_MESSAGE } from "@/features/task/open-task";
+import { taskLink } from "@/features/task/task-entry";
 import {
   TaskPanelHostProvider,
   type TaskPanelHost,
@@ -51,7 +52,9 @@ const PLANTS = makeTask({ title: "Water plants" });
  * desktop; on a phone the task's sheet over the home.
  */
 function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
+  const how = useNavigationType();
   const taskId = /^\/task\/([^/]+)$/.exec(pathname)?.[1];
   return (
     <>
@@ -62,7 +65,7 @@ function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
         <ul>
           {rows.map((t) => (
             <li key={t.id} id={`row-${t.id}`}>
-              <Link to={`/task/${t.id}`}>{t.title}</Link>
+              <Link {...taskLink(location, t.id)}>{t.title}</Link>
             </li>
           ))}
         </ul>
@@ -70,6 +73,8 @@ function Shell({ layout, rows }: { layout: Layout; rows: Task[] }) {
       {taskId !== undefined && <TaskRoute taskId={taskId} layout={layout} />}
       <footer>
         <p data-testid="where">{pathname + search}</p>
+        {/* How the address got here: PUSH, POP (Back or Forward), REPLACE. */}
+        <p data-testid="how">{how}</p>
       </footer>
     </>
   );
@@ -107,6 +112,7 @@ async function renderShell(
 }
 
 const where = () => screen.getByTestId("where").textContent;
+const how = () => screen.getByTestId("how").textContent;
 const rowLink = (t: Task) => screen.getByRole("link", { name: t.title });
 const loaded = () => screen.queryByText("When overdue") !== null;
 const titleButton = () => screen.getByRole("button", { name: /^Title: .*, change$/ });
@@ -129,15 +135,6 @@ describe("on desktop", () => {
     // the change button inside it.
     expect(screen.getByRole("heading", { level: 2, name: "Pay rent" })).toHaveFocus();
     expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("Pay rent");
-  });
-
-  it("closes with Close, going to / with focus back on the task's row", async () => {
-    const { user } = await renderShell();
-    await openFromRow(user, RENT);
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    await settle(() => document.activeElement === rowLink(RENT));
-    expect(where()).toBe("/");
-    expect(screen.queryByRole("complementary")).toBeNull();
   });
 
   it("closes with Escape from any control that is not editing", async () => {
@@ -179,6 +176,8 @@ describe("on desktop", () => {
       url: "/task/a9999999-0000-4000-8000-000000000000",
     });
     await settle(() => where() === "/");
+    // A stale link, where the app started: the home in its place.
+    expect(how()).toBe("REPLACE");
     expect(host.notify).toHaveBeenCalledExactlyOnceWith(GONE_MESSAGE);
     await settle(() => homes.length === 2);
     expect(screen.queryByRole("complementary")).toBeNull();
@@ -192,6 +191,8 @@ describe("on desktop", () => {
     await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
     await settle(() => where() === "/");
+    // Opened from the list: back to it, as Close goes.
+    expect(how()).toBe("POP");
     expect(host.notify).toHaveBeenCalledExactlyOnceWith(GONE_MESSAGE);
     expect(host.report).not.toHaveBeenCalled();
     await settle(() => homes.length >= 2);
@@ -336,24 +337,6 @@ describe("on a phone", () => {
     expect(screen.getByRole("link", { name: "Pay rent", hidden: true })).toBeInTheDocument();
   });
 
-  it("closes with Close, going to / when the app has no history", async () => {
-    const { user } = await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
-    await settle(loaded);
-    await user.click(within(header()).getByRole("button", { name: "Close" }));
-    await settle(() => where() === "/");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.getElementById("main")).not.toHaveAttribute("inert");
-  });
-
-  it("goes back where it came from when it was opened in the app, focus back on the task's row", async () => {
-    const { user } = await renderShell({ layout: "phone", url: "/?from=list" });
-    await openFromRow(user, RENT);
-    expect(sheet()).toBeInTheDocument();
-    await user.click(within(header()).getByRole("button", { name: "Close" }));
-    await settle(() => where() === "/?from=list");
-    await settle(() => document.activeElement === rowLink(RENT));
-  });
-
   it("closes on a tap on the page above it", async () => {
     const { user } = await renderShell({ layout: "phone", url: "/?from=list" });
     await openFromRow(user, RENT);
@@ -380,23 +363,6 @@ describe("on a phone", () => {
     // Nothing on top: the sheet closes.
     await user.keyboard("{Escape}");
     await settle(() => where() === "/?from=list");
-  });
-
-  it("closes once, however many ways are taken before the address changes", async () => {
-    // The browser's history moves after a close, not as it is asked to:
-    // a close given here stands for it, and counts.
-    fakeTaskServer(RENT, ME);
-    const close = vi.fn();
-    renderWithProviders(<TaskRoute taskId={RENT.id} layout="phone" onClose={close} />, {
-      layout: "phone",
-      url: `/task/${RENT.id}`,
-    });
-    await settle(loaded);
-    fireEvent.click(within(header()).getByRole("button", { name: "Close" }));
-    fireEvent.click(within(header()).getByRole("button", { name: "Close" }));
-    fireEvent.keyDown(sheet(), { key: "Escape" });
-    await settleSteps();
-    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("closes when its header is dragged down past the threshold, and springs back short of it", async () => {
@@ -545,6 +511,51 @@ describe("on a phone", () => {
       expect(small()).toEqual([]);
       await user.click(screen.getByRole("button", { name: "Cancel" }));
     }
+  });
+});
+
+// One close for both (task-route.tsx): the desktop's panel and the phone's
+// sheet leave history as it was before the task opened.
+describe.each(["desktop", "phone"] as const)("closing the task (%s)", (layout) => {
+  /** The panel, or the sheet. */
+  const theTask = () => screen.getByRole(layout === "phone" ? "dialog" : "complementary");
+  const close = () => within(theTask()).getByRole("button", { name: "Close" });
+
+  it("puts the home in the address's place when the app started at the task, so Back cannot bring it back", async () => {
+    const { user } = await renderShell({ layout, url: `/task/${RENT.id}` });
+    await settle(loaded);
+    await user.click(close());
+    await settle(() => where() === "/");
+    expect(how()).toBe("REPLACE");
+    expect(screen.queryByRole(layout === "phone" ? "dialog" : "complementary")).toBeNull();
+    expect(document.getElementById("main")).not.toHaveAttribute("inert");
+  });
+
+  it("goes back where it came from when it was opened in the app, focus back on the task's row", async () => {
+    const { user } = await renderShell({ layout, url: "/?from=list" });
+    await openFromRow(user, RENT);
+    await user.click(close());
+    await settle(() => where() === "/?from=list");
+    // Back, not on to a new entry, from which Back would open the task again.
+    expect(how()).toBe("POP");
+    await settle(() => document.activeElement === rowLink(RENT));
+  });
+
+  it("closes once, however many ways are taken before the address changes", async () => {
+    // The browser's history moves after a close, not as it is asked to:
+    // a close given here stands for it, and counts.
+    fakeTaskServer(RENT, ME);
+    const onClose = vi.fn();
+    renderWithProviders(<TaskRoute taskId={RENT.id} layout={layout} onClose={onClose} />, {
+      layout,
+      url: `/task/${RENT.id}`,
+    });
+    await settle(loaded);
+    fireEvent.click(close());
+    fireEvent.click(close());
+    fireEvent.keyDown(theTask(), { key: "Escape" });
+    await settleSteps();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

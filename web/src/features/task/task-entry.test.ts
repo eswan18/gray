@@ -1,4 +1,11 @@
-import { FIRST_ENTRY, isFirstEntry, openedFrom, searchBehind } from "@/features/task/task-entry";
+import {
+  FIRST_ENTRY,
+  inPlaceOf,
+  isFirstEntry,
+  openedFrom,
+  searchBehind,
+  taskLink,
+} from "@/features/task/task-entry";
 
 describe("a task's history entry", () => {
   it("says where a row's link opened it from, without the list's own state", () => {
@@ -30,5 +37,42 @@ describe("a task's history entry", () => {
     expect(isFirstEntry({ firstEntry: "yes" })).toBe(false);
     expect(isFirstEntry(openedFrom({ pathname: "/", search: "", key: "k" }))).toBe(false);
     expect(isFirstEntry(undefined)).toBe(false);
+  });
+
+  it("keeps where an entry stands when another address takes its place", () => {
+    const search = { pathname: "/search", search: "?q=milk", key: "k1" };
+    // Where the app started: its first entry's key, or an entry already in its place.
+    expect(inPlaceOf({ key: "default", state: null })).toEqual(FIRST_ENTRY);
+    expect(inPlaceOf({ key: "k2", state: FIRST_ENTRY })).toEqual(FIRST_ENTRY);
+    // Opened from a list: the list stays behind it.
+    expect(inPlaceOf({ key: "k2", state: openedFrom(search) })).toEqual({ from: search });
+    expect(searchBehind(inPlaceOf({ key: "k2", state: openedFrom(search) }))).toEqual(search);
+    // Anything else history kept is left behind.
+    expect(inPlaceOf({ key: "k2", state: { focusField: true } })).toEqual({});
+    expect(inPlaceOf({ key: "k2", state: "x" })).toEqual({});
+  });
+});
+
+describe("opening a task", () => {
+  it("from a list adds an entry that says which list", () => {
+    const home = { pathname: "/", search: "", key: "k1", state: null };
+    expect(taskLink(home, "t1")).toEqual({
+      to: "/task/t1",
+      state: { from: { pathname: "/", search: "", key: "k1" } },
+      replace: false,
+    });
+  });
+
+  it("from another task takes that task's place, where it stood", () => {
+    const search = { pathname: "/search", search: "?q=milk", key: "k1" };
+    const opened = { pathname: "/task/t1", search: "", key: "k2", state: openedFrom(search) };
+    expect(taskLink(opened, "t2")).toEqual({
+      to: "/task/t2",
+      state: { from: search },
+      replace: true,
+    });
+    // The task the app was opened at: the next stays where the app started.
+    const first = { pathname: "/task/t1", search: "", key: "default", state: null };
+    expect(taskLink(first, "t2")).toEqual({ to: "/task/t2", state: FIRST_ENTRY, replace: true });
   });
 });

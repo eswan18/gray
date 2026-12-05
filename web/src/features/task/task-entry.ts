@@ -6,9 +6,10 @@ import type { Location } from "react-router";
  * build may have written it:
  *
  *   - firstEntry: the address replaced the one the app was opened at (a
- *     short reference traded for the whole id, open-task.tsx): it is where
- *     the app started, and closing the task must not leave the app
- *     (task-route.tsx's useTaskClose).
+ *     short reference traded for the whole id, open-task.tsx; another task
+ *     opened over that one, taskLink): it is where the app started, and
+ *     closing the task must not leave the app (task-navigation.tsx's
+ *     useTaskClose).
  *   - from: the list the task was opened from (a row's link, ui/task-row.tsx),
  *     which a phone shows behind the task's sheet (the shell): the search,
  *     with its words, or the home. A task opened from outside the app has
@@ -29,6 +30,47 @@ export const FIRST_ENTRY: TaskEntry = { firstEntry: true };
 
 function entryOf(state: unknown): Record<string, unknown> | null {
   return typeof state === "object" && state !== null ? (state as Record<string, unknown>) : null;
+}
+
+/**
+ * The state of an address that takes a task's history entry's place (a
+ * replace), keeping where that entry stands, so that the task closes from
+ * it as it would have from the entry replaced: the app's first entry (its
+ * key "default", the router's for the address the app was opened at)
+ * stays its first, and the list it was opened from stays behind it.
+ */
+export function inPlaceOf(location: Pick<Location, "key" | "state">): TaskEntry {
+  const entry = entryOf(location.state);
+  const first = location.key === "default" || entry?.firstEntry === true;
+  const from = entryOf(entry?.from);
+  return {
+    ...(first ? FIRST_ENTRY : {}),
+    ...(from ? { from: from as ListAddress } : {}),
+  };
+}
+
+/** Where a task is open: /task/<ref>. */
+const TASK_ADDRESS = /^\/task\/[^/]+$/;
+
+/** How to go to a task: its address, its entry's state, and whether that entry replaces the one at hand. */
+export type TaskLink = { to: string; state: TaskEntry; replace: boolean };
+
+/**
+ * How the task taskId opens from location (web design 6, "Open"): a row's
+ * link, the keyboard's Enter, quick add's Open. From a list, a new entry
+ * that says which list (openedFrom). From another task, open beside the
+ * home on desktop, in that task's place (inPlaceOf), so that one Close, or
+ * one Back, returns to the list both were opened over, never to the task
+ * opened first.
+ */
+export function taskLink(
+  location: Pick<Location, "pathname" | "search" | "key" | "state">,
+  taskId: string,
+): TaskLink {
+  const to = `/task/${taskId}`;
+  return TASK_ADDRESS.test(location.pathname)
+    ? { to, state: inPlaceOf(location), replace: true }
+    : { to, state: openedFrom(location), replace: false };
 }
 
 /** Whether the task's address is where the app started (FIRST_ENTRY). */

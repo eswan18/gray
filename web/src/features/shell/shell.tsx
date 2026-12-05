@@ -46,7 +46,8 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
  * header, under that, where main is inert while it is open; on a phone the
  * task is a sheet over the header and main (task-sheet.tsx), which are
  * inert while it is open. The panel's host (what it needs from the rest of
- * the app: the toaster, the report, completion, Task 13's pieces) is
+ * the app: the toaster, the report, completion, Task 13's pieces) and the
+ * task's navigation (its one close, shared with the keyboard's Escape) are
  * around it all.
  *
  * Behind a phone's sheet, main shows the list the task was opened from: the

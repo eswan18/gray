@@ -16,7 +16,7 @@ import { useSelection, type Selection } from "@/features/keyboard/selection";
 import { useShortcuts, type Binding, type ShortcutKey } from "@/features/keyboard/shortcuts";
 import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
-import { useTaskClose } from "@/features/task/task-route";
+import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
 import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
 import { useFocusSearch } from "@/slots/search";
 import { Kbd } from "@/ui/kbd";
@@ -151,9 +151,11 @@ export function useScreenSelection(
  *   j, k    move the screen's selection (the home's rows, the results)
  *   x       completes the selected task, as its checkbox does (with Undo)
  *   Enter   opens the selected task, unless focus is on something Enter
- *           presses already (a link, a button), which then does
- *   Escape  closes the open task; else clears the selection. Inside the
- *           panel the panel closes itself and the key goes no further.
+ *           presses already (a link, a button), which then does; over
+ *           an open task, in its place, as a row's link does (taskLink)
+ *   Escape  closes the open task, by its one close (useTaskClose); else
+ *           clears the selection. Inside the panel the panel closes
+ *           itself and the key goes no further.
  *   ?       opens "Keyboard shortcuts"
  *
  * While a task's panel lies over the page (768 to 1,099 px wide, where
@@ -167,7 +169,8 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   const screen = keys?.host ?? null;
   const taskOpen = useMatch("/task/:id") !== null;
   const covered = usePanelOver() && taskOpen;
-  const closeTask = useTaskClose("desktop");
+  const closeTask = useTaskClose();
+  const goToTask = useGoToTask();
   const focusSearch = useFocusSearch();
   const complete = useComplete();
   const [ownHelp, setOwnHelp] = useState(false);
@@ -194,7 +197,7 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
       if (covered || document.activeElement?.closest(OPENS_ITSELF)) return false;
       const task = screen?.current?.selected();
       if (!task) return false;
-      void navigate(`/task/${task.id}`);
+      goToTask(task.id);
     },
     Escape: () => {
       if (taskOpen) closeTask();

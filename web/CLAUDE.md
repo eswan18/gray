@@ -150,9 +150,20 @@ treat a change to what it renders, stores or sends as a security change.
   address's state (`features/task/task-entry.ts`), which the shell reads to
   show the search behind the sheet (`SearchBehind`, which names no page,
   takes no focus and reads nothing again as it mounts); anything else has
-  the home behind it. Every way the sheet closes goes through the task's
-  one close, at most once, which goes back in history, or replaces the
-  address where the app started (`useTaskClose`).
+  the home behind it. It closes as the desktop's panel does (below).
+- **A task closes one way on both layouts** (web design 6, "Open"):
+  through its one close, `useTaskClose` (`features/task/task-navigation.tsx`),
+  which goes back one entry when the task was opened in the app, and puts
+  the home in its place where the app started (the router's `default`
+  key, or `isFirstEntry`); nothing pushes `/` to close a task. Every way
+  out takes it: the panel's and the sheet's Close and Escape, the sheet's
+  backdrop and drag, the keyboard's Escape on the page, a delete, a task
+  found gone. It acts once at an address, shared through the shell's
+  `TaskNavigationProvider`, since the browser's history moves after it is
+  asked to. A task is opened only through `taskLink` (a row's link) or
+  `useGoToTask` (Enter, quick add's Open): over an open task it replaces
+  that task's entry, keeping where it stood (`inPlaceOf`), so that one
+  Close or Back returns to the list.
 - **Dependencies** (`web/README.md`): every version exact
   (`save-exact`), the lockfile committed, install scripts off
   (`web/.npmrc`, and `npm ci --ignore-scripts` in CI and the image); a
