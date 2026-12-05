@@ -19,7 +19,17 @@
  *     is declined for the rest of the gesture, however it moves later, so
  *     a vertical scroll is never taken over. The row's touch-action is
  *     pan-y, so the browser scrolls such a move itself and then cancels
- *     the pointer.
+ *     the pointer. A touch may be decided sooner, by the same rule, when
+ *     the browser says it has left the browser's own slop (firstTouchMove).
+ *   - A touch decided sideways, a swipe or a drag to the left, owns its
+ *     moves from the decision on (ownsMoves): the row prevents their
+ *     default, so that Chrome starts no fling when the finger lifts
+ *     moving. Under pan-y such a fling scrolls nothing, and the page never
+ *     hears of it, but a tap while it runs is swallowed as the one that
+ *     stops it (Chrome on Android, ChromeOS and Linux): an Undo tapped
+ *     just after a brisk swipe did nothing. Never before the decision,
+ *     never once the touch is declined as vertical or interrupted, and
+ *     never for a pen.
  *   - While swiping, the row follows the finger: its offset is the
  *     distance moved right, never negative.
  *   - Released at least thresholdOf(width) to the right (SWIPE_SHARE of the
@@ -107,6 +117,15 @@ export type Tracking = {
   dx: number;
   /** Recent positions, for a flick's speed. */
   samples: readonly Sample[];
+  /** Where the pointer is now, and how many moves brought it there, until the decision. */
+  x: number;
+  y: number;
+  moves: number;
+  /**
+   * Decided sideways, either way (a swipe, or a drag to the left that was
+   * declined), and not interrupted since: what ownsMoves reads.
+   */
+  across: boolean;
 };
 
 export type Gesture = Idle | Tracking;
@@ -133,17 +152,37 @@ export function armedOf(g: Gesture): boolean {
   return g.phase === "swiping" && offsetOf(g) >= thresholdOf(g.width);
 }
 
-/** A swipe that is not to complete, and whose pointer is still down. */
-function declined(g: Tracking): Tracking {
-  return { ...g, phase: "declined", dx: 0 };
+/**
+ * A swipe that is not to complete, and whose pointer is still down;
+ * across when the decision found it sideways (a drag to the left).
+ */
+function declined(g: Tracking, across = false): Tracking {
+  return { ...g, phase: "declined", dx: 0, across };
 }
 
 /**
  * Something other than the browser interrupted the gesture: the row
- * returns, and the pointer's release completes nothing.
+ * returns, and the pointer's release completes nothing. Its moves are no
+ * longer the row's (ownsMoves): a second finger's pinch is the browser's.
  */
 export function abort(g: Gesture): Gesture {
-  return g.phase === "pending" || g.phase === "swiping" ? declined(g) : g;
+  if (g.phase === "pending" || g.phase === "swiping") return declined(g);
+  return g.phase === "declined" && g.across ? declined(g) : g;
+}
+
+/**
+ * Whether the tracked pointer's moves are the row's now, their default to
+ * be prevented: a touch decided sideways (a swipe, or a drag to the left),
+ * from the decision until it ends or is interrupted. A sideways move under
+ * the row's touch-action (pan-y) scrolls nothing, yet when the finger lifts
+ * still moving Chrome starts a fling, which the page never hears of, and
+ * a tap while it runs is swallowed as the one that stops it (Chrome on
+ * Android, ChromeOS and Linux). A touch whose moves were prevented starts
+ * none. Never before the decision; never for a touch declined as vertical,
+ * whose scroll is the browser's; never for a pen or a mouse.
+ */
+export function ownsMoves(g: Gesture): boolean {
+  return (g.phase === "swiping" || g.phase === "declined") && g.across && g.type === "touch";
 }
 
 /**
@@ -180,12 +219,26 @@ export function press(g: Gesture, p: Press): Gesture {
     width: p.width,
     dx: 0,
     samples: [{ x: p.x, t: p.t }],
+    x: p.x,
+    y: p.y,
+    moves: 0,
+    across: false,
   };
 }
 
 /** The positions within FLICK_WINDOW_MS of the newest. */
 function recent(samples: readonly Sample[], newest: Sample): Sample[] {
   return [...samples, newest].filter((s) => s.t >= newest.t - FLICK_WINDOW_MS);
+}
+
+/**
+ * The decision, made once: right and more across than down, a swipe;
+ * anything else not ours, though a drag to the left, more across than
+ * down, is declined but sideways.
+ */
+function decide(g: Tracking, dx: number, dy: number): Tracking {
+  if (dx > Math.abs(dy)) return { ...g, phase: "swiping", dx, across: true };
+  return declined(g, -dx > Math.abs(dy));
 }
 
 /** The tracked pointer moved. */
@@ -195,10 +248,33 @@ export function moveTo(g: Gesture, p: Point): Gesture {
   const dx = p.x - g.x0;
   if (g.phase === "swiping") return { ...g, dx, samples };
   const dy = p.y - g.y0;
-  if (Math.abs(dx) <= SLOP_PX && Math.abs(dy) <= SLOP_PX) return { ...g, samples };
-  // Decided once, here: right and more across than down, or not ours.
-  if (dx > Math.abs(dy)) return { ...g, phase: "swiping", dx, samples };
-  return declined(g);
+  const moved = { ...g, samples, x: p.x, y: p.y, moves: g.moves + 1 };
+  if (Math.abs(dx) <= SLOP_PX && Math.abs(dy) <= SLOP_PX) return moved;
+  return decide(moved, dx, dy);
+}
+
+/**
+ * The browser sent the touch's first touchmove: decides a touch still
+ * pending, by moveTo's rule, when the browser has shown that it held its
+ * touchmoves back until the touch left a slop of its own, smaller than
+ * SLOP_PX. Chrome does so (pointermoves come from the first pixel, a
+ * touchmove only once the touch leaves its slop), and starts its own
+ * scroll gesture on that very move; a touch whose first touchmove the row
+ * does not prevent sends the rest uncancellable, and its fling stands.
+ * Android's slop is 8 dp, under SLOP_PX, and less in CSS pixels when the
+ * page is zoomed. Shown: the pointer had moved before without a
+ * touchmove (moves 2 or more) and is now at least 2 px away, or it is
+ * already SLOP_PX / 2 away. A browser that sends a touchmove with every
+ * pointermove shows nothing, and its touch is decided by the slop alone,
+ * as before. Touch only.
+ */
+export function firstTouchMove(g: Gesture): Gesture {
+  if (g.phase !== "pending" || g.type !== "touch") return g;
+  const dx = g.x - g.x0;
+  const dy = g.y - g.y0;
+  const far = Math.max(Math.abs(dx), Math.abs(dy));
+  if (far >= SLOP_PX / 2 || (g.moves >= 2 && far >= 2)) return decide(g, dx, dy);
+  return g;
 }
 
 /** Moving right at the end, in px per ms, over the last FLICK_WINDOW_MS; 0 when it cannot be told. */

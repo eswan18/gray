@@ -128,8 +128,34 @@ const onInverseFocus = "focus-visible:outline-2 focus-visible:outline-on-inverse
 /** The notifications region, as Radix labels it: inside it, a toast's own keys. */
 const NOTIFICATIONS = "[role='region'][aria-label^='Notifications']";
 
+/**
+ * Radix gives a toast touch-action: none, for its swipe to dismiss, so no
+ * touch on a toast ever scrolls. Yet a finger lifted from one still moving
+ * leaves Chrome a fling, which scrolls nothing and swallows the next tap
+ * as the one that stops it (Chrome on Android, ChromeOS and Linux; see
+ * features/complete/swipe.ts): a tap at once after a toast was flicked
+ * away was lost. So every move of a touch on a toast has its default
+ * prevented, by a listener of the toast's own that is not passive (React's
+ * touch listeners are), from the toast's mount: a touch on it was already
+ * sent blocking, for its touch-action, so this costs nothing more. A move
+ * the browser has made uncancellable is left alone.
+ */
+function useNoFling(toast: RefObject<HTMLLIElement | null>) {
+  useEffect(() => {
+    const el = toast.current;
+    if (!el) return;
+    const stop = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchmove", stop, { passive: false });
+    return () => el.removeEventListener("touchmove", stop);
+  }, [toast]);
+}
+
 function ToastItem({ toast: t }: { toast: ShownToast }) {
   const action = t.action;
+  const root = useRef<HTMLLIElement>(null);
+  useNoFling(root);
   // Radix makes each toast a dismissable layer, and the newest closes on
   // any Escape, wherever focus is, leaving the key unhandled so that the
   // page acts on it too: x then Escape (to clear the selection, or close
@@ -142,6 +168,7 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
   const pageEscape = useRef(false);
   return (
     <RadixToast.Root
+      ref={root}
       type={t.polite ? "background" : "foreground"}
       duration={t.duration ?? DEFAULT_DURATION_MS}
       // Shown for as long as the store holds it: the store decides.
