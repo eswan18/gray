@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/eswan18/gray/api/wire"
 )
@@ -312,17 +313,21 @@ func dateError(input, why string) *Error {
 }
 
 // readInput reads input, a flag's value, as a date's words: case and white
-// space around and between them do not matter. isNone is true for none.
-// The words must be one date, whole.
+// space around and between them do not matter, white space being typed
+// entry's (its design 5.1: Unicode's White_Space, as unicode.IsSpace gives
+// it), so that --due takes a date as typed due does (its design 7.7). Each
+// word must be printable ASCII. isNone is true for none. The words must be
+// one date, whole.
 func readInput(input string) (dr DateRead, isNone bool, err *Error) {
-	s, ok := normalize(input)
-	if !ok {
+	if len(input) > maxInput {
 		return DateRead{}, false, dateError(input, "")
 	}
-	if s == "none" {
-		return DateRead{}, true, nil
+	words := strings.FieldsFunc(input, unicode.IsSpace)
+	if len(words) == 1 {
+		if s, ok := lowerWord(words[0]); ok && s == "none" {
+			return DateRead{}, true, nil
+		}
 	}
-	words := strings.Fields(s)
 	dr = DateWords(words)
 	switch {
 	case dr.Shape == NoSuchDate && dr.Why == TooFar:

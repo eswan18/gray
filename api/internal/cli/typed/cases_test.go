@@ -388,6 +388,58 @@ var caseRows = []caseRow{
 	{id: "w.30", text: "p1 due fri", given: givenRow{priority: 2}, want: want{refusal: "conflict:priority:p1",
 		parts: []string{"priority:p1=1", "due:due fri=2026-12-11"}}},
 
+	// The rules a caller may give that gray places, beyond what dates.Every
+	// writes, and two it does not (design 5.11's expression; review I1).
+	{id: "w.31", text: "Standup due 9am", given: givenRow{rrule: "FREQ=WEEKLY;BYDAY=FR,MO"}, want: want{title: "Standup",
+		rule: "FREQ=WEEKLY;BYDAY=FR,MO", due: "2026-12-07", at: "09:00", usesNow: true, parts: []string{"due:due 9am=-@09:00"}}},
+	{id: "w.32", text: "Standup due 9am", given: givenRow{rrule: "FREQ=DAILY;INTERVAL=1"}, want: want{title: "Standup",
+		rule: "FREQ=DAILY;INTERVAL=1", due: "2026-12-05", at: "09:00", usesNow: true, parts: []string{"due:due 9am=-@09:00"}}},
+	{id: "w.33", text: "Standup due 9am", given: givenRow{rrule: "FREQ=DAILY;INTERVAL=5000"}, want: want{title: "Standup",
+		rule: "FREQ=DAILY;INTERVAL=5000", due: "2026-12-05", at: "09:00", usesNow: true, parts: []string{"due:due 9am=-@09:00"}}},
+	{id: "w.34", text: "Standup due 9am", given: givenRow{rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU"}, want: want{
+		title: "Standup", rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", due: "2026-12-05", at: "09:00", usesNow: true,
+		parts: []string{"due:due 9am=-@09:00"}}},
+	{id: "w.35", text: "Standup due 9am", given: givenRow{rrule: "freq=daily"}, want: want{refusal: "needs-date",
+		parts: []string{"due:due 9am=-@09:00"}}},
+	{id: "w.36", text: "Standup due 9am", given: givenRow{rrule: "FREQ=DAILY;INTERVAL=01"}, want: want{refusal: "needs-date",
+		parts: []string{"due:due 9am=-@09:00"}}},
+
+	// The order of conflicts and duplicates, agreement, the caller's time
+	// and a period's digits, each pinned (review I4).
+	{id: "w.37", text: "x due 9am p1", given: givenRow{at: "08:00", priority: 2}, want: want{
+		refusal: "conflict:due_time:due 9am", parts: []string{"due:due 9am=-@09:00", "priority:p1=1"}}},
+	{id: "w.38", text: "x p1 p2 p3", want: want{refusal: "duplicate:priority:p1|p2",
+		parts: []string{"priority:p1=1", "priority:p2=2", "priority:p3=3"}}},
+	{id: "w.39", text: "x every day", given: givenRow{at: "09:00"}, want: want{title: "x", rule: "FREQ=DAILY",
+		due: "2026-12-05", at: "09:00", usesNow: true, parts: []string{"repeat:every day=FREQ=DAILY"}}},
+	{id: "w.40", text: "x due fri", given: givenRow{due: "2026-12-11"}, want: want{title: "x", due: "2026-12-11",
+		parts: []string{"due:due fri=2026-12-11"}}},
+	{id: "w.41", text: "x due tom 2pm", given: givenRow{at: "14:00"}, want: want{title: "x", due: "2026-12-05",
+		at: "14:00", parts: []string{"due:due tom 2pm=2026-12-05@14:00"}}},
+	{id: "w.42", text: "x every week", given: givenRow{rrule: "FREQ=WEEKLY"}, want: want{title: "x", rule: "FREQ=WEEKLY",
+		due: "2026-12-04", parts: []string{"repeat:every week=FREQ=WEEKLY"}}},
+	{id: "w.43", text: "x every 18446744073709551623 days", want: want{title: "x every 18446744073709551623 days",
+		notes: []string{"not-a-period:every 18446744073709551623 days;text=18446744073709551623 days;why=too-large"}}},
+	{id: "w.44", text: "x p\U0000007F1", want: want{title: "x p\U0000007F1"}},
+	{id: "w.45", text: "x every day every week p1 p2", want: want{refusal: "duplicate:repeat:every day|every week",
+		parts: []string{"repeat:every day=FREQ=DAILY", "repeat:every week=FREQ=WEEKLY", "priority:p1=1", "priority:p2=2"}}},
+	{id: "w.46", text: "due 9am", given: givenRow{rrule: "FREQ=MONTHLY;BYDAY=-1FR"}, want: want{refusal: "needs-date",
+		parts: []string{"due:due 9am=-@09:00"}}},
+
+	// Words a port's plain object would find among its months, weekdays and
+	// units: text (design 9.1).
+	{id: "w.47", text: "due toString 5", want: want{title: "due toString 5"}},
+	{id: "w.48", text: "every 3 constructor", want: want{title: "every 3 constructor"}},
+	{id: "w.49", text: "x due __proto__ 5", want: want{title: "x due __proto__ 5"}},
+	{id: "w.50", text: "x every 2 hasOwnProperty", want: want{title: "x every 2 hasOwnProperty"}},
+
+	// A name word put back is compared before it is looked up: no note,
+	// whatever its name would have named (design 5.14; review I2).
+	{id: "11.18", text: "Plant /garden", kept: []string{"/garden"}, want: want{title: "Plant /garden"}},
+	{id: "w.51", text: "x /Hoem", kept: []string{"/Hoem"}, want: want{title: "x /Hoem"}},
+	{id: "w.52", text: "Buy milk +plumbing", kept: []string{"+plumbing"}, want: want{title: "Buy milk +plumbing"}},
+	{id: "w.53", text: "Fix sink /Home", kept: []string{"/Home"}, notLookedUp: "projects", want: want{title: "Fix sink /Home"}},
+
 	// Rows the mutation check found missing (m.N).
 	{id: "m.1", text: "Call +1 555 0100", want: want{title: "Call +1 555 0100",
 		notes: []string{"unknown-label:+1;name=1;project=Personal"}}},

@@ -176,13 +176,16 @@ func everyAt(ws []word, i int) (segment, bool) {
 	}
 	// A weekday list: the first word, and while what is taken ends with a
 	// comma and another word follows, that word too, joined without the
-	// white space between.
-	k, list := j, ws[j].text
-	for strings.HasSuffix(list, ",") && k+1 < len(ws) {
+	// white space between: built once, so that a long list is read in time
+	// proportional to its length (TestWeekdayListIsLinear).
+	k := j
+	var list strings.Builder
+	list.WriteString(ws[j].text)
+	for strings.HasSuffix(ws[k].text, ",") && k+1 < len(ws) {
 		k++
-		list += ws[k].text
+		list.WriteString(ws[k].text)
 	}
-	preset, ok := weekdayList(list)
+	preset, ok := weekdayList(list.String())
 	if !ok {
 		return segment{}, false
 	}
@@ -309,9 +312,14 @@ type landing struct {
 // anyDay is every day: the landing days with no repeat.
 var anyDay = landing{on: func(wire.Date) bool { return true }}
 
-// plainRule is a rule as dates.Every writes one, INTERVAL allowed beside
-// BYDAY and BYMONTHDAY=-1 (design 5.11). Groups: 1 FREQ, 2 INTERVAL, 3
-// BYDAY, 4 BYMONTHDAY. The TypeScript port uses the same expression.
+// plainRule is the shape of a rule whose landing days typed entry works
+// out (design 5.11, which states this expression verbatim for the
+// TypeScript port to hold too): wider than what dates.Every writes, since
+// INTERVAL may stand beside BYDAY and BYMONTHDAY=-1, be 1 or any size, and
+// BYDAY name any days in any order. It compares with case. landsOn adds
+// the two constraints it does not hold: BYDAY only with WEEKLY, and
+// BYMONTHDAY=-1 only with MONTHLY. Groups: 1 FREQ, 2 INTERVAL, 3 BYDAY, 4
+// BYMONTHDAY.
 var plainRule = regexp.MustCompile(`^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;INTERVAL=[1-9][0-9]*)?` +
 	`(;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*)?(;BYMONTHDAY=-1)?$`)
 

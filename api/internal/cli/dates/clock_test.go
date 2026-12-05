@@ -325,7 +325,7 @@ func TestDatesReadsNoClock(t *testing.T) {
 	banned := map[string]bool{"time.Now": true, "time.Local": true, "time.Since": true, "time.Until": true,
 		"time.LoadLocation": true, "time.Sleep": true}
 	allowed := map[string]bool{"errors": true, "fmt": true, "strconv": true, "strings": true, "time": true,
-		"github.com/eswan18/gray/api/wire": true}
+		"unicode": true, "github.com/eswan18/gray/api/wire": true}
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	fset := token.NewFileSet()

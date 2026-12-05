@@ -281,3 +281,4 @@ lists why.
 | 11.15 | Standup every day due 9am | due date none (`--due none`) | — | refused: the title says due 9am ("due 9am"), --due says none (the time alone's text, before the repeat's; 5.12) |
 | 11.16 | Fix /Work p1 p1 | | — | refused: two priorities; the project in effect is still Work (5.8, 5.15) |
 | 11.17 | Fix sink +plumbing /Home | kept: /Home | same | nothing; note: Personal has no label "plumbing" (a project put back leaves the default in effect; 5.8, 5.14) |
+| 11.18 | Plant /garden | kept: /garden | same | nothing; no note, and no unused kept text (a name word is compared with the kept texts before it is looked up, so one put back gets no note, whether or not its name is found; 5.14) |

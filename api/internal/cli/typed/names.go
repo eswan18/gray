@@ -45,15 +45,18 @@ func least(r rune) rune {
 	return l
 }
 
-// matches are the names among names whose key is key.
-func matches(key string, names []Name) []Name {
-	var found []Name
+// keyed is names by their keys, each in the order given: each name is
+// keyed once a parse, however many words look it up
+// (TestNamesAreKeyedOnce).
+type keyed map[string][]Name
+
+func keyedOf(names []Name) keyed {
+	k := make(keyed, len(names))
 	for _, n := range names {
-		if Key(n.Name) == key {
-			found = append(found, n)
-		}
+		key := Key(n.Name)
+		k[key] = append(k[key], n)
 	}
-	return found
+	return k
 }
 
 // Needs is what a scanned line needs before Resolve (design 7.2), so that
@@ -112,6 +115,7 @@ func (s *Scanned) Needs(g Given) Needs {
 // def uuid.Nil, and reads it when the result is uuid.Nil.
 func (s *Scanned) ProjectInEffect(projects []Name, g Given, def uuid.UUID) uuid.UUID {
 	kept := slices.Clone(s.kept)
+	var keys keyed
 	for _, seg := range s.segs {
 		if seg.kind != KindProject {
 			continue
@@ -123,7 +127,10 @@ func (s *Scanned) ProjectInEffect(projects []Name, g Given, def uuid.UUID) uuid.
 		if projects == nil {
 			continue
 		}
-		if found := matches(Key(seg.name), projects); len(found) == 1 {
+		if keys == nil {
+			keys = keyedOf(projects)
+		}
+		if found := keys[Key(seg.name)]; len(found) == 1 {
 			return found[0].ID
 		}
 	}
@@ -141,6 +148,13 @@ func (s *Scanned) ProjectInEffect(projects []Name, g Given, def uuid.UUID) uuid.
 // so every label word is not looked up either.
 func (r *resolver) names() {
 	projectsPending := false
+	var projectKeys, labelKeys keyed
+	if r.in.Projects != nil {
+		projectKeys = keyedOf(r.in.Projects)
+	}
+	if r.in.Labels != nil {
+		labelKeys = keyedOf(r.in.Labels)
+	}
 	for i := range r.cands {
 		c := &r.cands[i]
 		if c.part.Kind != KindProject {
@@ -153,7 +167,7 @@ func (r *resolver) names() {
 				Why: ListProjects})
 			continue
 		}
-		found := matches(Key(name), r.in.Projects)
+		found := projectKeys[Key(name)]
 		switch len(found) {
 		case 1:
 			c.part.ID, c.part.Name = found[0].ID, found[0].Name
@@ -183,7 +197,7 @@ func (r *resolver) names() {
 				Why: ListLabels})
 			continue
 		}
-		found := matches(Key(name), r.in.Labels)
+		found := labelKeys[Key(name)]
 		switch len(found) {
 		case 1:
 			c.part.ID, c.part.Name = found[0].ID, found[0].Name

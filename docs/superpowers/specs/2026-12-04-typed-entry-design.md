@@ -329,7 +329,10 @@ Nothing else separates words: U+200B and U+FEFF are characters of a word.
 Text that is not valid UTF-8 can reach only the Go, from the command line:
 each byte that begins no character is one code point (as Go's `range`
 over a string reads it), and is kept as it was in the title and in every
-source text. The fixture holds no such text, since JSON cannot.
+source text. A name's key (5.8) reads each such byte as U+FFFD, as NFC and
+`range` do, so `/\xff` matches a project named with U+FFFD; gray refuses
+to create such a name, so only a name from elsewhere can be matched so.
+The fixture holds no such text, since JSON cannot.
 
 **Quote characters** come in two families, each of three:
 
@@ -635,7 +638,12 @@ split of the text into markers is unique, and each marker's value depends
 only on its own words, except a label's (on the project in effect, fixed
 before any label is looked up) and an implied date (on every marker and
 the caller's values, worked out once at the end). Moving a marker within
-the line changes only the title's word order.
+the line changes the title's word order, and may change what the marker
+takes: a marker takes, after its own words, a word it lands just before
+that can end it, so a time after a due phrase or a relative date (`Meet
+due fri 3pm` reads 15:00; `Meet 3pm due fri` leaves `3pm` in the title; so
+for `+3w 9am` and `9am +3w`) and a year after a month and day (`due apr 15
+2028`; `2028 due apr 15` leaves `2028`) leave the title with it.
 
 ### 5.11 Dates the text implies
 
@@ -658,10 +666,25 @@ A rule's landing days:
 | `FREQ=WEEKLY[;INTERVAL=N];BYDAY=…` | the days named |
 | `FREQ=MONTHLY[;INTERVAL=N];BYMONTHDAY=-1` | the last day of a month |
 
-Rules are matched exactly as `dates.Every` writes them, parts in that
-order. A rule of any other shape (only a CLI's `--rrule` can give one) has
-no landing days gray can work out: an implied date with it is refused
-(5.12).
+A rule is placed when, compared as a string and with case, it matches
+this regular expression, which both implementations hold verbatim (Go:
+`plainRule` in `when.go`):
+
+```
+^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;INTERVAL=[1-9][0-9]*)?(;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*)?(;BYMONTHDAY=-1)?$
+```
+
+and two constraints beside it: `BYDAY` only with `FREQ=WEEKLY`, and
+`BYMONTHDAY=-1` only with `FREQ=MONTHLY`. So the parts come in that order;
+`INTERVAL` has no leading zero (`INTERVAL=01` is not placed) and any size
+(`INTERVAL=5000` is, though the server refuses the rule), and `INTERVAL=1`
+is placed though `dates.Every` never writes it; `BYDAY` names any days, in
+any order, a day more than once included (`BYDAY=FR,MO`, all seven); and
+`freq=daily` is not placed. This is wider than what `dates.Every` writes,
+which every typed repeat is: a rule a person gives `--rrule` in this shape
+has landing days gray can work out, and is placed (w.31 to w.36). A rule
+of any other shape (only a CLI's `--rrule` can give one) has no landing
+days gray can work out: an implied date with it is refused (5.12).
 
 So: 5.1, 5.2 and 5.11 start today; 5.4 today, a Friday (Q1); 5.5 Tuesday
 8 December; 5.7 the 31st; 5.3, with 9:00 already past and today a weekday,
@@ -760,9 +783,15 @@ can drop them: once the words of a put-back marker change, it is read
 again (10.3). A label's chip puts back every occurrence of it, one kept
 text each (10.4). Putting back one of two duplicates ends the refusal
 (10.5). The unused kept texts are the kept list in the order given, less
-one occurrence of each text for each marker it covered (11.1). Only a
-marker that would be taken is compared with the kept texts: one whose
-words name nothing keeps its note, and the kept text stays unused (11.12).
+one occurrence of each text for each marker it covered (11.1).
+
+A name word (`/name`, `+name`) is compared with the kept texts before it is
+looked up: one put back is not looked up, gets no note whether or not its
+name would be found (unknown, ambiguous, or its list not looked up), and
+uses its kept text (11.18). A due phrase, relative date or repeat is read
+before it is compared, since what its words name needs no list: one whose
+words name nothing is no marker that would be taken, keeps its note, and
+the kept text stays unused (11.12).
 
 ### 5.15 The result
 
@@ -1044,7 +1073,8 @@ what the README's table says:
 ### 7.7 `--due` and `--at`
 
 `--due` takes every date of 5.4 (one to three words in one value, as
-`--due "apr 15"`, any white space around and between them), and `none`;
+`--due "apr 15"`, any white space of 5.1 around and between them, so a
+tab or a no-break space too), and `none`;
 the value must be one date whole (`apr 15 15` is not understood), and a
 `+N` of more than 4 digits is not understood, as before; its error lists
 the forms: `today (tod),
@@ -1225,6 +1255,45 @@ are fixed UUIDs of the world. Groups:
 The TypeScript's test (`web/src/lib/typed/typed.test.ts`) parses every row
 and requires every member of `want` to be equal.
 
+### 9.1 Porting it: what JavaScript gets wrong by default
+
+The review of the Go parser listed where a straightforward port in
+TypeScript would read a line otherwise than the Go. The port follows each:
+
+- **Code points.** Iterate by code point (`for…of`, `Array.from`), never by
+  index into the string; spans are code points (5.1), so convert from
+  UTF-16 offsets where the field needs them; a lone surrogate counts as one
+  code point, as the Go's U+FFFD does.
+- **White space** is the 25 code points of 5.1 exactly, as a set, never
+  `\s` or `trim()`, which add U+FEFF and leave out U+0085.
+- **Keywords and forms.** Check that every code point of a word is U+0021
+  to U+007E first; lower A to Z by arithmetic, never `toLowerCase` or
+  `toLocaleLowerCase` (the Turkish and Lithuanian rules, and `İ`).
+- **Digits.** Test `[0-9]` explicitly; never `Number`, `parseInt` or
+  `parseFloat` on the raw text (they take signs, white space, `0x`,
+  `Infinity`); cap N while accumulating, as the Go does at 1001, so that
+  `every 18446744073709551623 days` is too large, not 7 days; count the
+  digits of `+N`, leading zeros included, before converting.
+- **Dates** on integers, or `Date.UTC` with `setUTCFullYear` (`Date.UTC`
+  maps years 0 to 99 to 1900 to 1999), never local time; year 0 is a leap
+  year; a month and day searches today's year and the 8 after it.
+- **Name keys.** Case folding only from `fold.gen.ts`, ASCII folding to the
+  least member of its orbit, which is upper case; never `toUpperCase`,
+  `localeCompare` or `Intl.Collator`. `normalize("NFC")` follows the
+  browser's Unicode version, the Go's 15.0.0: a name holding a character
+  assigned later can compare otherwise (section 12).
+- **Tables.** Months, weekdays, units and periods in a `Map` or an object
+  with a null prototype: a plain object finds `toString`, `constructor` and
+  `__proto__`, so `due toString 5` or `every 3 constructor` would be read.
+  Fixture rows w.47 to w.50 hold them as text.
+- **Quotes** by their six exact code points (5.1), never a Unicode class.
+- **Rules.** `plainRule` exactly as 5.11 states it, with its two
+  constraints; the writer of a repeat's rule from its preset as
+  `dates.Every` writes it, all seven days being `FREQ=DAILY`.
+- **Weekday lists** joined with an array's `join`, not by adding strings in
+  a loop: a long list is read in time proportional to its length (the Go's
+  `TestWeekdayListIsLinear`).
+
 ## 10. Tests
 
 **Go (`internal/cli/typed`, `internal/cli/dates`):**
@@ -1241,8 +1310,19 @@ and requires every member of `want` to be equal.
   and the trimmed text as the title; the
   title is the text with the parts' spans and the white space before each
   removed (5.9).
-- `FuzzTyped`: the properties above on arbitrary text, with seeds from the
-  cases.
+- The properties hold under each of several todays (leap days, month and
+  year ends, the range's bounds), nows (0, 1, 599 to 601, 1439, 1440) and
+  sets of the caller's values, a flag's none among them; the title is
+  worked out for them from the parts' spans alone, apart from the code's
+  own splitting into words, so that a fault there cannot hide in both.
+- The cases' exact spans, in code points (`TestCaseSpans`); and each rule
+  of 5.12's order, of agreement and of `uses_now` pinned by a row that a
+  change to it fails (w.37 to w.46).
+- Work proportional to the input (`TestWeekdayListIsLinear`,
+  `TestNamesAreKeyedOnce`): a long weekday list, and many name words
+  against many names, measured in bytes allocated at two sizes.
+- `FuzzTyped`: the properties above on arbitrary text, any today and any
+  now, with seeds from the cases.
 - `TestTypedReadsNoClock`, as `dates`' test.
 - `dates`: `TestParse`, `TestAt` and `TestNeedsToday` gain the new forms;
   `--due`'s and `--at`'s errors list them.
@@ -1321,6 +1401,9 @@ and requires every member of `want` to be equal.
 - **Name matching** differs from `--project`'s for names holding control,
   bidirectional or invisible characters (Q13).
 - **Other languages' quotation marks** are characters.
+- **Unicode versions.** The Go folds and composes by Unicode 15.0.0, a
+  browser by its own version: a name holding a character assigned since
+  can match in one client and not the other (9.1).
 - **The clock.** "Has the time passed" reads the device's clock in the
   account's zone (section 6): a wrong clock moves a time alone by a day.
 - **`--every` alone** still needs `--due`; only a typed repeat finds its

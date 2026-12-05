@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -77,36 +78,90 @@ func propertyTexts(t testing.TB) []string {
 	return append(texts, randomTexts(1, 2000)...)
 }
 
-// rebuilt is design 5.9 as the test reads it, from split: the words not
-// inside any part's span, each after the first with the white space before
-// it.
-func rebuilt(text string, parts []Part) string {
-	var b strings.Builder
-	first := true
-	for _, w := range split(text) {
-		inside := false
-		for _, p := range parts {
-			if p.Span.Start <= w.start && w.end <= p.Span.End {
-				inside = true
-			}
-		}
-		if inside {
-			continue
-		}
-		if !first {
-			b.WriteString(w.before)
-		}
-		b.WriteString(w.text)
-		first = false
+// titleFromSpans is design 5.9 worked out from the text and the parts'
+// spans alone, apart from split, so that a fault in split cannot hide in
+// both: the text, a code point at a time (a byte that begins no character
+// one code point, kept as it was), less each part's span and the run of
+// white space just before it, without the white space around what is
+// left.
+func titleFromSpans(text string, parts []Part) string {
+	var points []string
+	var runes []rune
+	for i := 0; i < len(text); {
+		r, n := utf8.DecodeRuneInString(text[i:])
+		points, runes = append(points, text[i:i+n]), append(runes, r)
+		i += n
 	}
-	return b.String()
+	drop := make([]bool, len(points))
+	for _, p := range parts {
+		for k := p.Span.Start; k < p.Span.End && k < len(drop); k++ {
+			drop[k] = true
+		}
+		for k := p.Span.Start - 1; k >= 0 && k < len(drop) && isWhiteSpace(runes[k]); k-- {
+			drop[k] = true
+		}
+	}
+	var b strings.Builder
+	for k, s := range points {
+		if !drop[k] {
+			b.WriteString(s)
+		}
+	}
+	return strings.TrimFunc(b.String(), isWhiteSpace)
 }
 
-// checkProperties holds the result of text to the properties of design 10,
-// and returns it.
+// isWhiteSpace is design 5.1's white space, listed: the test's own, apart
+// from the code's unicode.IsSpace (TestTitleFromSpansIsSplitsTitle holds
+// the two together).
+func isWhiteSpace(r rune) bool {
+	switch r {
+	case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+		0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000:
+		return true
+	}
+	return false
+}
+
+// variant is what a property's parse is given beside the text: today ("",
+// the world's), now (-1, the world's) and the caller's values.
+type variant struct {
+	today string
+	now   int
+	given givenRow
+}
+
+// variants are the inputs the properties are held to, each text under one
+// of them in turn: todays at leap days, month and year ends and the
+// range's bounds; nows at the day's bounds and either side of the world's
+// 10:00; and each field given, as a value and as a flag's none.
+var variants = []variant{
+	{"", -1, givenRow{}},
+	{"2028-02-29", 0, givenRow{}},
+	{"2027-02-28", 1440, givenRow{}},
+	{"2026-12-31", 599, givenRow{due: "2027-01-01"}},
+	{"1900-01-01", 1, givenRow{due: "none"}},
+	{"2200-12-31", 1439, givenRow{at: "09:00"}},
+	{"2027-01-31", 601, givenRow{at: "none", priority: 2}},
+	{"", 600, givenRow{project: "Home"}},
+	{"2026-12-07", 0, givenRow{rrule: "FREQ=WEEKLY"}},
+	{"2026-12-06", 720, givenRow{rrule: "none"}},
+	{"", 0, givenRow{rrule: "FREQ=MONTHLY;BYDAY=-1FR"}},
+	{"2026-02-28", 30, givenRow{due: "2026-02-28", at: "23:59", priority: 1, project: "Work", rrule: "FREQ=DAILY"}},
+}
+
+// checkProperties holds the result of text in the world to the properties
+// of design 10, and returns it.
 func checkProperties(t testing.TB, text string) Result {
 	t.Helper()
-	r1, r2 := parseWorld(t, text), parseWorld(t, text)
+	return checkPropertiesIn(t, text, worldInput(t, "", -1, givenRow{}))
+}
+
+// checkPropertiesIn holds the result of text, given in, to the properties
+// of design 10, and returns it.
+func checkPropertiesIn(t testing.TB, text string, in Input) Result {
+	t.Helper()
+	parse := func(kept []string) Result { return Parse(text, kept, in, worldLabels) }
+	r1, r2 := parse(nil), parse(nil)
 	require.Equal(t, r1, r2, "deterministic: %q", text)
 	requireSpansIn(t, text, r1)
 	if len(r1.Parts) == 0 && r1.Refusal == nil {
@@ -126,7 +181,7 @@ func checkProperties(t testing.TB, text string) Result {
 			}
 		}
 	}
-	title := rebuilt(text, r1.Parts)
+	title := titleFromSpans(text, r1.Parts)
 	if r1.Refusal == nil {
 		require.Equal(t, title, r1.Title, "the title is the text less its parts: %q", text)
 	} else {
@@ -142,19 +197,20 @@ func checkProperties(t testing.TB, text string) Result {
 		}
 	}
 	// Keeping every part reads nothing, once a label that putting its
-	// project back has made a label of the default project is kept too: a
-	// second round, of labels only (design 5.8's two passes).
+	// project back has made a label of the project the caller gives, or
+	// the default, is kept too: a second round, of labels only (design
+	// 5.8's two passes).
 	var kept []string
 	parts := r1.Parts
 	for round := 1; ; round++ {
 		for _, p := range parts {
 			kept = append(kept, p.Text)
 		}
-		all := parseWorldKept(t, text, kept)
+		all := parse(kept)
 		require.Empty(t, all.UnusedKept, "keeping every part uses every kept text: %q", text)
 		if len(all.Parts) == 0 {
 			if all.Refusal == nil {
-				require.Equal(t, rebuilt(text, nil), all.Title, "keeping every part gives the text: %q", text)
+				require.Equal(t, titleFromSpans(text, nil), all.Title, "keeping every part gives the text: %q", text)
 			}
 			break
 		}
@@ -169,10 +225,29 @@ func checkProperties(t testing.TB, text string) Result {
 
 func TestProperties(t *testing.T) {
 	read := 0
-	for _, text := range propertyTexts(t) {
-		if len(checkProperties(t, text).Parts) > 0 {
+	for i, text := range propertyTexts(t) {
+		v := variants[i%len(variants)]
+		if len(checkPropertiesIn(t, text, worldInput(t, v.today, v.now, v.given)).Parts) > 0 {
 			read++
 		}
 	}
 	require.Greater(t, read, 700, "the random lines read markers often enough to test them")
+}
+
+// TestTitleFromSpansIsSplitsTitle holds the test's own reading of design
+// 5.9 to the code's on the cases, so that the property above tests the
+// code and not a mistake of its own.
+func TestTitleFromSpansIsSplitsTitle(t *testing.T) {
+	for _, row := range caseRows {
+		r := parseRow(t, row)
+		if r.Refusal == nil {
+			require.Equal(t, r.Title, titleFromSpans(row.text, r.Parts), "%s: %q", row.id, row.text)
+		}
+	}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		require.Equal(t, unicode.IsSpace(r), isWhiteSpace(r), "%U", r)
+	}
+	require.Equal(t, "Pay   rent", titleFromSpans("Pay   rent  due fri", []Part{{Span: Span{12, 19}}}))
+	require.Equal(t, "Fix sink", titleFromSpans("  p2\tFix sink\U00003000", []Part{{Span: Span{2, 4}}}))
+	require.Equal(t, "a\xff b", titleFromSpans("a\xff b p1", []Part{{Span: Span{5, 7}}}))
 }

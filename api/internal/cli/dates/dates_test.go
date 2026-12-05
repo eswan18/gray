@@ -129,6 +129,14 @@ var parseRows = []parseRow{
 	{"sep 9", "", "2027-09-09"},
 	{"september 9", "", "2027-09-09"},
 	{"  apr   15  ", "", "2027-04-15"},
+	// Any white space of typed entry's (design 5.1, 7.7) around and between
+	// the words, not only ASCII's.
+	{"apr\t15", "", "2027-04-15"},
+	{"apr\U000000A015", "", "2027-04-15"},
+	{"\U00003000apr\U0000200315\U00000085", "", "2027-04-15"},
+	{"apr\U0000202815\U00002029\U0000205F2028", "", "2028-04-15"},
+	{"\U00001680tom\U0000202F", "", "2026-12-02"},
+	{"\U000000A0none\U000000A0", "", "none"},
 }
 
 func TestParse(t *testing.T) {
@@ -228,7 +236,8 @@ var dateErrors = []struct{ input, why string }{
 	{"100/200", ""},
 	{"sept 1", ""},
 	{"15th apr", ""},
-	{"apr\t15", ""},
+	{"apr\U0000200B15", ""}, // a zero-width space is no white space
+	{"\U0000FEFFtom", ""},
 	{"apr 15,", ""},
 	{"+12345d", ""},
 }
