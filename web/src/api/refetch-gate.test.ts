@@ -17,32 +17,62 @@ const everything: QueryKey[] = [
   keys.me,
   keys.projects,
   keys.labels("p1"),
+  keys.filters,
   keys.home,
-  keys.search("q", "rent"),
-  keys.search("where", "priority = 1"),
+  keys.projectHome("p1"),
+  keys.filterTasks("f1"),
+  keys.search("q", "rent", null),
+  keys.search("where", "priority = 1", null),
+  keys.search("where", "priority = 1", "p1"),
   keys.task(A),
   keys.task(B),
   keys.comments(A),
   keys.comments(B),
 ];
 
+/** A key as the tests below name it: its parts, a search's missing scope "null". */
+const name = (key: QueryKey) => key.map(String).join(" ");
+
 function setUp() {
   const qc = new QueryClient();
   for (const key of everything) qc.setQueryData(key, { key });
   const gate = new RefetchGate(qc);
   const invalidated = () =>
-    everything.filter((key) => qc.getQueryState(key)?.isInvalidated).map((key) => key.join(" "));
+    everything.filter((key) => qc.getQueryState(key)?.isInvalidated).map(name);
   return { qc, gate, invalidated };
 }
 
-const lists = ["tasks home", "tasks search q rent", "tasks search where priority = 1"];
+// The task lists: the Overview's, a project's screen's, a saved filter's
+// and every search's, scoped to a project or not.
+const lists = [
+  "tasks home",
+  "tasks project p1",
+  "tasks filter f1",
+  "tasks search q rent null",
+  "tasks search where priority = 1 null",
+  "tasks search where priority = 1 p1",
+];
 
 it("shapes the keys so that every task list starts with the lists' key, and nothing else does", () => {
-  const listKeys = [keys.home, keys.search("q", "rent"), keys.search("where", "priority = 1")];
+  const listKeys = [
+    keys.home,
+    keys.projectHome("p1"),
+    keys.filterTasks("f1"),
+    keys.search("q", "rent", null),
+    keys.search("where", "priority = 1", null),
+    keys.search("where", "priority = 1", "p1"),
+  ];
+  expect(listKeys.map(name)).toEqual(lists);
   for (const key of listKeys) expect(key.slice(0, 1)).toEqual(keys.taskLists);
-  for (const key of everything.filter((k) => !lists.includes(k.join(" ")))) {
-    expect(key[0], key.join(" ")).not.toBe(keys.taskLists[0]);
+  for (const key of everything.filter((k) => !lists.includes(name(k)))) {
+    expect(key[0], name(key)).not.toBe(keys.taskLists[0]);
   }
+  // A search's scope is part of its key, so a scoped search and the same
+  // words unscoped are cached apart.
+  expect(name(keys.search("q", "rent", "p1"))).not.toBe(name(keys.search("q", "rent", null)));
+  // A saved filter's list and a project's screen are lists of their own,
+  // whatever their ids.
+  expect(name(keys.filterTasks("p1"))).not.toBe(name(keys.projectHome("p1")));
   // A task's own key is not a list's: "task", not "tasks".
   expect(keys.task(A)[0]).not.toBe(keys.taskLists[0]);
 });

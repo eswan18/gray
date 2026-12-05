@@ -74,7 +74,8 @@ export function useSearchResults(input: SearchInput | null, { behind = false } =
   const mode = input?.mode ?? "q";
   const text = input === null ? "" : input.mode === "q" ? input.q : input.where;
   const qc = useQueryClient();
-  const queryKey = keys.search(mode, text);
+  // No search is narrowed to a project yet: its scope is null.
+  const queryKey = keys.search(mode, text, null);
   const loaded = qc.getQueryData<InfiniteData<Task[], number>>(queryKey)?.pages.length ?? 1;
   const options = infiniteQueryOptions({
     queryKey,

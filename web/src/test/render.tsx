@@ -8,6 +8,7 @@ import { createApiClients } from "@/api/query-client";
 import { RefetchGateProvider } from "@/api/refetch-gate";
 import { App } from "@/app";
 import { createTestRouter, routes } from "@/routes";
+import { loadScreens } from "@/slots/screens";
 import { setMedia } from "@/test/media";
 import { server } from "@/test/server";
 import { ThemeProvider } from "@/theme/theme";
@@ -87,12 +88,13 @@ function lazyLoads(rs: RouteObject[]): (() => Promise<unknown>)[] {
 }
 
 /**
- * Loads the code of every screen that routes.tsx loads only when it is
- * first needed (its lazy routes: the search screen), for a file whose tests
- * open one: run it in beforeAll. A test then waits on the screen alone, not
- * also on importing its code, which Vitest transforms on first import in
- * each file's worker, as slowly as a busy machine makes it.
+ * Loads the code of every screen the app loads only when it is first
+ * needed (routes.tsx's lazy routes, and the screens of slots/screens.tsx
+ * however they are mounted), for a file whose tests open one: run it in
+ * beforeAll. A test then waits on the screen alone, not also on importing
+ * its code, which Vitest transforms on first import in each file's worker,
+ * as slowly as a busy machine makes it.
  */
 export async function loadLazyRoutes(): Promise<void> {
-  await Promise.all(lazyLoads(routes).map((load) => load()));
+  await Promise.all([...lazyLoads(routes).map((load) => load()), loadScreens()]);
 }

@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
+import { HOME_NAME } from "@/features/home/home-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, ok } from "@/test/http";
 import { renderApp } from "@/test/render";
@@ -30,7 +31,7 @@ it("names the page by its screen: the home, a task, the search, then Gray", asyn
   const user = userEvent.setup();
   const view = renderApp("/");
   await screen.findByRole("link", { name: "Pay rent" });
-  await waitFor(() => expect(document.title).toBe("Home · Gray"));
+  await waitFor(() => expect(document.title).toBe(`${HOME_NAME} · Gray`));
 
   await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Pay rent" }));
   await screen.findByRole("complementary", { name: "Pay rent" });
@@ -38,7 +39,7 @@ it("names the page by its screen: the home, a task, the search, then Gray", asyn
 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
-  await waitFor(() => expect(document.title).toBe("Home · Gray"));
+  await waitFor(() => expect(document.title).toBe(`${HOME_NAME} · Gray`));
 
   await act(() => view.router.navigate("/search?q=rent"));
   await screen.findByRole("heading", { name: "Search" });

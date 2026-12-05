@@ -1,14 +1,26 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
+import { http } from "msw";
 import type { RouteObject } from "react-router";
 
 import type { Home } from "@/api/types.gen";
+import { HOME_NAME } from "@/features/home/home-screen";
 import { routes } from "@/routes";
-import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
+import {
+  home,
+  homeSection,
+  PERSONAL_PROJECT_ID,
+  project,
+  projectHome,
+  savedFilter,
+  task,
+  user as makeUser,
+} from "@/test/fixtures";
 import { answers, gray, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp } from "@/test/render";
+import { server } from "@/test/server";
 
 beforeAll(loadLazyRoutes);
 
@@ -50,13 +62,13 @@ function openable() {
 const header = () => screen.getByRole("banner");
 const main = () => screen.getByRole("main");
 
-/** routes.tsx's routes, but the search screen's code arrives only when arrive is called. */
-function holdingTheSearchScreen() {
+/** routes.tsx's routes, but the code of the screen at path arrives only when arrive is called. */
+function holdingTheScreen(path: string) {
   let arrive!: () => void;
   const arrived = new Promise<void>((resolve) => (arrive = resolve));
   const hold = (r: RouteObject): RouteObject => {
     if (r.index) return r;
-    if (r.path === "search" && typeof r.lazy === "function") {
+    if (r.path === path && typeof r.lazy === "function") {
       const load = r.lazy;
       return {
         ...r,
@@ -76,7 +88,7 @@ describe("the shell", () => {
   it("renders the home at /, inside the header and the labelled main", async () => {
     signedIn();
     renderApp("/");
-    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: HOME_NAME })).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Pay rent" })).toBeInTheDocument();
     expect(within(header()).getByRole("link", { name: "Gray" })).toHaveAttribute("href", "/");
     expect(within(header()).getByRole("textbox", { name: "Search" })).toBeInTheDocument();
@@ -91,7 +103,7 @@ describe("the shell", () => {
     signedIn();
     renderApp("/");
     await screen.findByRole("link", { name: "Pay rent" });
-    const column = screen.getByRole("heading", { level: 1, name: "Home" }).parentElement!;
+    const column = screen.getByRole("heading", { level: 1, name: HOME_NAME }).parentElement!;
     expect(column).toHaveClass(
       "mx-auto",
       "max-w-[760px]",
@@ -107,7 +119,7 @@ describe("the shell", () => {
     signedIn();
     renderApp("/", { layout: "phone" });
     await screen.findByRole("link", { name: "Pay rent" });
-    const column = screen.getByRole("heading", { level: 1, name: "Home" }).parentElement!;
+    const column = screen.getByRole("heading", { level: 1, name: HOME_NAME }).parentElement!;
     expect(column).toHaveClass("px-4", "pt-4", "gap-[22px]");
     // The room at the foot for the add button (56 px, 26 px above the safe
     // area) is kept once, by the button's own block after main
@@ -191,7 +203,7 @@ describe("the shell", () => {
     expect(main()).toContainElement(screen.getByRole("heading", { level: 1 }));
     await user.click(screen.getByRole("link", { name: "Go to your tasks" }));
     expect(router.state.location.pathname).toBe("/");
-    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: HOME_NAME })).toBeInTheDocument();
   });
 
   it("shows the search screen at /search, inside the shell, whose header then has no search field", async () => {
@@ -212,7 +224,7 @@ describe("the shell", () => {
 
   it("shows the search's heading in the shell, busy, until the screen's code arrives, then the screen in its place", async () => {
     signedIn();
-    const held = holdingTheSearchScreen();
+    const held = holdingTheScreen("search");
     renderApp("/search", { routes: held.routes });
     const pending = await screen.findByRole("heading", { level: 1, name: "Search" });
     expect(main()).toContainElement(pending);
@@ -240,7 +252,7 @@ describe("the shell", () => {
     const signIn = await screen.findByRole("button", { name: "Sign in" });
     const status = screen.getByRole("status");
     expect(status.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: HOME_NAME })).toBeNull();
     // The skip link still leads to the screen's main.
     expect(screen.getByRole("link", { name: "Skip to tasks" })).toHaveAttribute("href", "#main");
     expect(screen.getByRole("main")).toHaveAttribute("id", "main");
@@ -304,6 +316,154 @@ describe("a task's address", () => {
   });
 });
 
+// The screens of phase 2 (phase 2 design 6.1): each at its address inside
+// the shell, its heading the page's name, focus on it when a link brought
+// the person there. Each screen's code arrives when first needed, its
+// placeholder in its place until then (slots/screens.tsx), so a test waits
+// for the page's name, which only the screen gives, before it reads.
+describe("the screens of phase 2", () => {
+  const WORK_ID = "0a0b0c0d-0000-4000-8000-000000000001";
+  const GARDEN_ID = "0a0b0c0d-0000-4000-8000-000000000002";
+  const URGENT_ID = "0a0b0c0d-0000-4000-8000-000000000003";
+  const UNKNOWN_ID = "0a0b0c0d-0000-4000-8000-0000000000ff";
+  const personal = project({ id: PERSONAL_PROJECT_ID, name: "Personal", is_personal: true });
+  const work = project({ id: WORK_ID, name: "Work" });
+  const garden = project({ id: GARDEN_ID, name: "Garden" });
+  const urgent = savedFilter({ id: URGENT_ID, name: "Urgent" });
+
+  /**
+   * Everything a screen of phase 2 reads, answered as the server would:
+   * the Overview's data, the projects and their screens and labels, the
+   * saved filters and a filter's tasks. An unknown project's or filter's
+   * reads are the server's not found.
+   */
+  function serveTheScreens() {
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers("get", "/api/internal/home", ok(home([], { open_counts: [] })));
+    answers("get", "/api/v1/projects", ok([personal, work, garden]));
+    answers("get", "/api/v1/projects/:id/labels", ok([]));
+    answers("get", "/api/v1/filters", ok([urgent]));
+    answers("post", "/api/v1/filters/validate", ok({ valid: true, error: null }));
+    const notFound = gray(404, "NOT_FOUND", "Not found");
+    server.use(
+      http.get("/api/internal/projects/:id/home", ({ params }) => {
+        const p = [personal, work, garden].find((x) => x.id === params.id);
+        return p ? ok(projectHome([], { project: p }))() : notFound();
+      }),
+      http.get("/api/v1/tasks", ({ request }) => {
+        const filterId = new URL(request.url).searchParams.get("filter_id");
+        return filterId === null || filterId === URGENT_ID ? ok([])() : notFound();
+      }),
+    );
+  }
+
+  const header = () => screen.getByRole("banner");
+  const main = () => screen.getByRole("main");
+
+  /** Waits for the screen at the address to name the page, then gives its heading. */
+  async function arrived(name: string) {
+    await waitFor(() => expect(document.title).toBe(`${name} · Gray`));
+    return within(main()).getByRole("heading", { level: 1, name });
+  }
+
+  it.each([
+    ["/today", "Today"],
+    ["/upcoming", "Upcoming"],
+    [`/projects/${WORK_ID}`, "Work"],
+    [`/filters/${URGENT_ID}`, "Urgent"],
+    ["/manage", "Manage"],
+  ])("shows %s inside the header and the labelled main, its heading %s", async (url, name) => {
+    serveTheScreens();
+    renderApp(url);
+    const h1 = await arrived(name);
+    expect(main()).toContainElement(h1);
+    expect(main()).toHaveAccessibleName("Tasks");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(within(header()).getByRole("link", { name: "Gray" })).toHaveAttribute("href", "/");
+    expect(screen.queryByRole("heading", { level: 1, name: "Not found" })).toBeNull();
+  });
+
+  it.each([
+    [`/projects/${UNKNOWN_ID}`, "Project not found"],
+    [`/filters/${UNKNOWN_ID}`, "Saved filter not found"],
+  ])(
+    "says so in the screen's place when %s names nothing the person can see",
+    async (url, name) => {
+      serveTheScreens();
+      renderApp(url);
+      const h1 = await arrived(name);
+      expect(main()).toContainElement(h1);
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["/today", "today", "Today"],
+    ["/upcoming", "upcoming", "Upcoming"],
+    ["/manage", "manage", "Manage"],
+  ])(
+    "shows %s's heading in the shell, busy, until the screen's code arrives",
+    async (url, path, name) => {
+      serveTheScreens();
+      const held = holdingTheScreen(path);
+      renderApp(url, { routes: held.routes });
+      const pending = await screen.findByRole("heading", { level: 1, name });
+      expect(main()).toContainElement(pending);
+      expect(pending.parentElement).toHaveAttribute("aria-busy", "true");
+      // The placeholder names no page; the screen does.
+      expect(document.title).not.toBe(`${name} · Gray`);
+      held.arrive();
+      expect(await arrived(name)).not.toBe(pending);
+      expect(pending).not.toBeInTheDocument();
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    [`/projects/${WORK_ID}`, "projects/:id", "Work"],
+    [`/filters/${URGENT_ID}`, "filters/:id", "Urgent"],
+  ])("shows %s busy, with no heading, until the screen's code arrives", async (url, path, name) => {
+    serveTheScreens();
+    const held = holdingTheScreen(path);
+    renderApp(url, { routes: held.routes });
+    // The shell, signed in: its header's wordmark is a link (the session
+    // gate's own loading frame has one of its own, and its own "Loading…").
+    await screen.findByRole("link", { name: "Gray" });
+    const busy = within(main()).getByText("Loading…").closest("[aria-busy]");
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(main()).not.toBe(busy);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    held.arrive();
+    await arrived(name);
+    expect(busy).not.toBeInTheDocument();
+  });
+
+  it("leaves an address with more or less than an id to the version 1 not-found screen", async () => {
+    serveTheScreens();
+    const { router } = renderApp("/projects");
+    expect(await screen.findByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    for (const url of [`/projects/${WORK_ID}/more`, "/filters", "/today/x", "/manage/x"]) {
+      await act(() => router.navigate(url));
+      expect(screen.getByRole("heading", { level: 1, name: "Not found" })).toBeInTheDocument();
+    }
+  });
+
+  it("moves focus to the heading when a link brings the person there, afresh for each project, and not on Back", async () => {
+    serveTheScreens();
+    const { router } = renderApp("/");
+    await screen.findByRole("heading", { level: 1, name: HOME_NAME });
+    await act(() => router.navigate("/today"));
+    expect(await arrived("Today")).toHaveFocus();
+    await act(() => router.navigate(`/projects/${WORK_ID}`));
+    expect(await arrived("Work")).toHaveFocus();
+    // The same screen, another project: shown afresh, so it takes focus again.
+    await act(() => router.navigate(`/projects/${GARDEN_ID}`));
+    expect(await arrived("Garden")).toHaveFocus();
+    await act(() => router.navigate(-1));
+    expect(await arrived("Work")).not.toHaveFocus();
+  });
+});
+
 // The end-to-end suite (api/internal/webtest) finds every element by its
 // role and accessible name, never a test id. These are the names it uses
 // for the shell and the home; a change to one breaks that suite, so it
@@ -340,8 +500,8 @@ describe("the names the end-to-end suite finds", () => {
     expect(within(header()).getByRole("textbox", { name: "Search" })).toBeInTheDocument();
     expect(within(header()).getByRole("button", { name: "Account" })).toBeInTheDocument();
 
-    // Home: a visually hidden h1 "Home"; field "Add a task".
-    const h1 = screen.getByRole("heading", { level: 1, name: "Home" });
+    // Home: a visually hidden h1, the screen's name; field "Add a task".
+    const h1 = screen.getByRole("heading", { level: 1, name: HOME_NAME });
     expect(h1.style.clip).toBe("rect(0px, 0px, 0px, 0px)");
     expect(within(main()).getByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
 

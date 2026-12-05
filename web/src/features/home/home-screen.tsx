@@ -19,6 +19,12 @@ import { cn } from "@/ui/cn";
 import { toast } from "@/ui/toast-store";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
+/**
+ * The home screen's name as a person meets it: its visually hidden
+ * heading, and the page's title. Tests elsewhere find the screen by it.
+ */
+export const HOME_NAME = "Home";
+
 /** A new account's one line of help (design 5), by layout: on desktop quick add is above it; on a phone the add button opens it. */
 export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
   desktop:
@@ -82,7 +88,7 @@ export function HomeScreen() {
   );
   const { selectedId } = useHomeSelection(ids, taskOf);
   useRowFocusKept(ids);
-  useDocumentTitle("Home");
+  useDocumentTitle(HOME_NAME);
   useRefreshFailure(home);
 
   const toggleDay = (date: DateString) =>
@@ -140,7 +146,7 @@ export function HomeScreen() {
   return (
     <>
       <VisuallyHidden asChild>
-        <h1>Home</h1>
+        <h1>{HOME_NAME}</h1>
       </VisuallyHidden>
       <QuickAddSlot layout={layout} selectedId={selectedId} />
       {content}

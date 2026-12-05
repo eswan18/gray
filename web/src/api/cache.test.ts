@@ -11,8 +11,15 @@ import {
 } from "@/api/cache";
 import { keys } from "@/api/keys";
 import { rollsForward } from "@/api/query-client";
-import type { Home, Label, Task } from "@/api/types.gen";
-import { home, homeSection, project, task } from "@/test/fixtures";
+import type { Home, Label, ProjectHome, Task } from "@/api/types.gen";
+import {
+  home,
+  homeSection,
+  PERSONAL_PROJECT_ID,
+  project,
+  projectHome,
+  task,
+} from "@/test/fixtures";
 
 const TODAY = "2026-12-03";
 const rent = task({ title: "Pay rent", due_date: TODAY, display_due_date: TODAY });
@@ -27,11 +34,18 @@ function filled() {
     homeSection({ key: "coming_up", tasks: [dentist] }),
   ]);
   qc.setQueryData(keys.home, h);
-  qc.setQueryData(keys.search("q", "rent"), [rent, book]);
-  qc.setQueryData(keys.search("where", "priority = 4"), [book, rent]);
-  qc.setQueryData(keys.search("q", "dentist"), [dentist]);
+  qc.setQueryData(keys.search("q", "rent", null), [rent, book]);
+  qc.setQueryData(keys.search("where", "priority = 4", null), [book, rent]);
+  qc.setQueryData(keys.search("q", "dentist", null), [dentist]);
   // A list of pages, as an infinite query keeps one.
   qc.setQueryData(["tasks", "paged"], { pages: [[book], [rent]], pageParams: [0, 1] });
+  // A project's screen, and a saved filter's tasks in pages: task lists too.
+  const personal = projectHome(
+    [homeSection({ key: "today", tasks: [rent] }), homeSection({ key: "later", tasks: [book] })],
+    { project: project({ id: PERSONAL_PROJECT_ID, name: "Personal", is_personal: true }) },
+  );
+  qc.setQueryData(keys.projectHome(PERSONAL_PROJECT_ID), personal);
+  qc.setQueryData(keys.filterTasks("f1"), { pages: [[rent, book]], pageParams: [0] });
   qc.setQueryData(keys.task(rent.id), rent);
   const others = {
     me: { id: "me" },
@@ -41,15 +55,17 @@ function filled() {
   qc.setQueryData(keys.me, others.me);
   qc.setQueryData(keys.projects, others.projects);
   qc.setQueryData(keys.comments(rent.id), others.comments);
-  return { qc, h, others };
+  return { qc, h, personal, others };
 }
 
 const homeOf = (qc: QueryClient) => qc.getQueryData<Home>(keys.home)!;
+const personalOf = (qc: QueryClient) =>
+  qc.getQueryData<ProjectHome>(keys.projectHome(PERSONAL_PROJECT_ID))!;
 const tasksIn = (qc: QueryClient, key: readonly unknown[]) => qc.getQueryData<Task[]>(key)!;
 
 describe("replaceTask", () => {
   it("puts the task wherever it is shown, and its own key, and nothing else moves", () => {
-    const { qc, h, others } = filled();
+    const { qc, h, personal, others } = filled();
     const paid = { ...rent, title: "Pay rent (December)", due_date: "2027-01-03" };
     replaceTask(qc, paid);
 
@@ -61,11 +77,19 @@ describe("replaceTask", () => {
       h.sections.map((s) => s.tasks.map((t) => t.id)),
     );
     expect(after.sections[2].tasks[0]).toBe(book);
-    expect(tasksIn(qc, keys.search("q", "rent"))).toEqual([paid, book]);
-    expect(tasksIn(qc, keys.search("where", "priority = 4"))).toEqual([book, paid]);
+    expect(tasksIn(qc, keys.search("q", "rent", null))).toEqual([paid, book]);
+    expect(tasksIn(qc, keys.search("where", "priority = 4", null))).toEqual([book, paid]);
     expect(qc.getQueryData(["tasks", "paged"])).toEqual({
       pages: [[book], [paid]],
       pageParams: [0, 1],
+    });
+    // A project's screen: the task in its section, the project itself untouched.
+    expect(personalOf(qc).sections.map((s) => s.tasks)).toEqual([[], [paid], [], [], [book]]);
+    expect(personalOf(qc).project).toBe(personal.project);
+    expect(personalOf(qc).sections[4].tasks[0]).toBe(book);
+    expect(qc.getQueryData(keys.filterTasks("f1"))).toEqual({
+      pages: [[paid, book]],
+      pageParams: [0],
     });
     expect(qc.getQueryData(keys.task(rent.id))).toEqual(paid);
     expect(qc.getQueryData(keys.me)).toBe(others.me);
@@ -75,9 +99,9 @@ describe("replaceTask", () => {
 
   it("leaves a list that does not hold the task the same value, so nothing showing it renders again", () => {
     const { qc } = filled();
-    const dentistList = tasksIn(qc, keys.search("q", "dentist"));
+    const dentistList = tasksIn(qc, keys.search("q", "dentist", null));
     replaceTask(qc, { ...rent, title: "Changed" });
-    expect(tasksIn(qc, keys.search("q", "dentist"))).toBe(dentistList);
+    expect(tasksIn(qc, keys.search("q", "dentist", null))).toBe(dentistList);
   });
 
   it("writes the task's own key from the server's answer even when it was not kept", () => {
@@ -95,7 +119,7 @@ describe("putTaskInLists", () => {
     putTaskInLists(qc, edited);
     expect(homeOf(qc).sections[1].tasks).toEqual([edited]);
     expect(homeOf(qc).sections.map((s) => s.count)).toEqual(h.sections.map((s) => s.count));
-    expect(tasksIn(qc, keys.search("q", "rent"))).toEqual([edited, book]);
+    expect(tasksIn(qc, keys.search("q", "rent", null))).toEqual([edited, book]);
     expect(qc.getQueryData(["tasks", "paged"])).toEqual({
       pages: [[book], [edited]],
       pageParams: [0, 1],
@@ -119,7 +143,12 @@ describe("markCompleting", () => {
     const done = { ...rent, completed_at: "2026-12-03T10:15:00.000Z" };
     expect(homeOf(qc).sections[1].tasks).toEqual([done]);
     expect(homeOf(qc).sections.map((s) => s.count)).toEqual(h.sections.map((s) => s.count));
-    expect(tasksIn(qc, keys.search("q", "rent"))).toEqual([done, book]);
+    expect(tasksIn(qc, keys.search("q", "rent", null))).toEqual([done, book]);
+    expect(personalOf(qc).sections[1].tasks).toEqual([done]);
+    expect(qc.getQueryData(keys.filterTasks("f1"))).toEqual({
+      pages: [[done, book]],
+      pageParams: [0],
+    });
     expect(qc.getQueryData(keys.task(rent.id))).toEqual(done);
   });
 
@@ -134,13 +163,13 @@ describe("markCompleting", () => {
     const { qc } = filled();
     const before = {
       home: structuredClone(homeOf(qc)),
-      rentSearch: structuredClone(tasksIn(qc, keys.search("q", "rent"))),
+      rentSearch: structuredClone(tasksIn(qc, keys.search("q", "rent", null))),
       own: structuredClone(qc.getQueryData(keys.task(rent.id))),
     };
     const restore = markCompleting(qc, rent);
     restore();
     expect(homeOf(qc)).toEqual(before.home);
-    expect(tasksIn(qc, keys.search("q", "rent"))).toEqual(before.rentSearch);
+    expect(tasksIn(qc, keys.search("q", "rent", null))).toEqual(before.rentSearch);
     expect(qc.getQueryData(keys.task(rent.id))).toEqual(before.own);
   });
 
@@ -187,7 +216,7 @@ describe("freshestTask", () => {
   it("is the copy the server changed last, of the task's own key and every list's", () => {
     const { qc } = filled();
     const later = { ...book, title: "Read two books", updated_at: "2026-12-02T09:00:00Z" };
-    qc.setQueryData(keys.search("q", "rent"), [rent, later]);
+    qc.setQueryData(keys.search("q", "rent", null), [rent, later]);
     expect(freshestTask(qc, book.id)).toEqual(later);
     const own = { ...book, title: "Own", updated_at: "2026-12-02T10:00:00Z" };
     qc.setQueryData(keys.task(book.id), own);
@@ -205,7 +234,7 @@ describe("freshestTask", () => {
     const { qc } = filled();
     expect(freshestTask(qc, dentist.id)).toBe(freshestTask(qc, dentist.id));
     qc.setQueryData(keys.home, home());
-    qc.removeQueries({ queryKey: keys.search("q", "dentist") });
+    qc.removeQueries({ queryKey: keys.search("q", "dentist", null) });
     expect(freshestTask(qc, dentist.id)).toBeUndefined();
   });
 });
@@ -297,5 +326,15 @@ describe("addProject and addLabel", () => {
     expect(homeOf(qc)).toBe(h);
     expect(rollsForward(keys.projects)).toBe(false);
     expect(rollsForward(keys.labels("p1"))).toBe(false);
+    expect(rollsForward(keys.filters)).toBe(false);
+    // The lists that do run it: every one under keys.taskLists.
+    for (const key of [
+      keys.home,
+      keys.projectHome("p1"),
+      keys.filterTasks("f1"),
+      keys.search("q", "rent", "p1"),
+    ]) {
+      expect(rollsForward(key)).toBe(true);
+    }
   });
 });
