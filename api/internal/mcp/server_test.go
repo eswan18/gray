@@ -258,3 +258,18 @@ func TestTheSchemaRefusesBadArguments(t *testing.T) {
 	}
 	assert.Empty(t, w.calls())
 }
+
+// A body over the cap every route has is 413, read no further; a
+// notification is 202 with no body; neither runs anything.
+func TestABodyOverTheCapAndANotification(t *testing.T) {
+	w := newWorld(t)
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_task","arguments":{"title":"` +
+		strings.Repeat("x", httpx.MaxBodyBytes) + `"}}}`
+	res := w.post(legacy, bothScopes, big)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, res.StatusCode)
+
+	res = w.post(legacy, bothScopes, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	assert.Equal(t, http.StatusAccepted, res.StatusCode)
+	assert.Empty(t, readAll(t, res))
+	assert.Empty(t, w.calls())
+}

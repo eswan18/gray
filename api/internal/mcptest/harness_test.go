@@ -240,6 +240,11 @@ func (p *Person) Connect(version string) *mcpsdk.ClientSession {
 	return session
 }
 
+// callParams is a call of the tool name with args.
+func callParams(name string, args map[string]any) *mcpsdk.CallToolParams {
+	return &mcpsdk.CallToolParams{Name: name, Arguments: args}
+}
+
 // Call calls the tool name with args through session.
 func Call(t *testing.T, session *mcpsdk.ClientSession, name string, args map[string]any) *mcpsdk.CallToolResult {
 	t.Helper()

@@ -3,10 +3,12 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -117,8 +119,89 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.Validation(msgBatch, nil))
 		return
 	}
+	if scope, refuse := h.stepUp(r, claims); refuse {
+		w.Header().Set("WWW-Authenticate", h.o.InsufficientScope(scope))
+		httpx.WriteError(w, r, &httpx.Error{Status: http.StatusForbidden, Code: httpx.CodeUnauthorized,
+			Message: "This token does not grant " + scope})
+		return
+	}
 	st := &requestState{ctx: r.Context(), claims: claims}
 	h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
+}
+
+// The headers a 2026-07-28 request carries beside its body, which the SDK
+// holds to the body (a mismatch is its HeaderMismatch, 400).
+const (
+	headerVersion = "MCP-Protocol-Version"
+	headerMethod  = "Mcp-Method"
+	headerName    = "Mcp-Name"
+	modernVersion = "2026-07-28"
+)
+
+// stepUp is the scope challenge (design 6.3; the specification's
+// authorization, "Scope Challenge Handling"): a 2026-07-28 tools/call whose
+// Mcp-Name names a tool that needs a scope the token lacks is answered 403
+// insufficient_scope, naming that scope, before the SDK sees it: the
+// answer that makes a client ask the person for more. It reads the
+// headers only, one of each, as the SDK reads them, and the SDK then holds
+// them to the body, so a header that names another tool than the body does
+// is refused there. It is a courtesy, not the authority: whatever it lets
+// through, the tool the SDK dispatches checks its own scope where it runs
+// (server.go's receive, tools.go's begin), and an older request, which
+// carries no such headers, meets only that check. tools/list is never
+// challenged.
+func (h *Handler) stepUp(r *http.Request, c Claims) (scope string, refuse bool) {
+	one := func(name string) (string, bool) {
+		v := r.Header.Values(name)
+		return firstOf(v), len(v) == 1
+	}
+	version, ok := one(headerVersion)
+	if !ok || version < modernVersion {
+		return "", false
+	}
+	if method, ok := one(headerMethod); !ok || method != "tools/call" {
+		return "", false
+	}
+	name, ok := one(headerName)
+	if !ok {
+		return "", false
+	}
+	if decoded, ok := decodeHeader(name); ok {
+		name = decoded
+	} else {
+		return "", false
+	}
+	d := toolNamed(name)
+	if d == nil || c.has(d.scope) {
+		return "", false
+	}
+	return d.scope, true
+}
+
+func firstOf(v []string) string {
+	if len(v) == 0 {
+		return ""
+	}
+	return v[0]
+}
+
+// decodeHeader reads a header value as the specification writes one that
+// is not safe in a header: =?base64?...?=, as the SDK decodes it; any
+// other value is itself.
+func decodeHeader(v string) (string, bool) {
+	inner, ok := strings.CutPrefix(v, "=?base64?")
+	if !ok {
+		return v, true
+	}
+	inner, ok = strings.CutSuffix(inner, "?=")
+	if !ok {
+		return v, true
+	}
+	b, err := base64.StdEncoding.DecodeString(inner)
+	if err != nil {
+		return "", false
+	}
+	return string(b), true
 }
 
 // readBody reads r's body, at most httpx.MaxBodyBytes of it, and puts back
