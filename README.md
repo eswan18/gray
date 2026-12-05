@@ -336,7 +336,10 @@ Gray's primary interface, served by the server itself at its own address
 (`/`), so it uses the browser session sign-in already sets: a home screen
 of quick add and four sections (Overdue, Today, Ready, Coming up), each
 with the SQL that defines it; completion with undo; a task panel that
-edits every field, with comments; search by title or by a raw `WHERE`
+edits every field, with comments; a menu of quick actions on every task
+row (complete, skip, the due date and its repeat, priority, project,
+labels, delete), from the row's ⋮, a right-click, the `.` key, or a
+finger held on the row on a phone; search by title or by a raw `WHERE`
 clause; light and dark themes; keyboard shortcuts on desktop (`?` lists
 them); and a phone layout that installs to the home screen. The design is
 `docs/superpowers/specs/2026-12-03-web-design.md`, which also lists what
