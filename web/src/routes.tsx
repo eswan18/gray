@@ -1,6 +1,6 @@
-import { createBrowserRouter, createMemoryRouter, useParams, type RouteObject } from "react-router";
+import { createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router";
 
-import { HomeScreen } from "@/features/home/home-screen";
+import { ListHost } from "@/features/shell/list-host";
 import { NotFound } from "@/features/shell/not-found";
 import { RouteError } from "@/features/shell/route-error";
 import { Shell } from "@/features/shell/shell";
@@ -14,22 +14,21 @@ import {
 } from "@/slots/screens";
 import { loadSearchScreen, SearchPending } from "@/slots/search";
 
-type ProjectScreen = Awaited<ReturnType<typeof loadProjectScreen>>;
-type FilterScreen = Awaited<ReturnType<typeof loadFilterScreen>>;
-
-/** /projects/:id's component: the project's screen, given its id and shown afresh for each. */
-function projectRoute(Screen: ProjectScreen) {
-  return function ProjectRoute() {
-    const { id = "" } = useParams();
-    return <Screen key={id} projectId={id} />;
-  };
-}
-
-/** /filters/:id's component: the saved filter's screen, given its id and shown afresh for each. */
-function filterRoute(Screen: FilterScreen) {
-  return function FilterRoute() {
-    const { id = "" } = useParams();
-    return <Screen key={id} filterId={id} />;
+/**
+ * A list screen's route of its own code (phase 2 design 6.9): its code is
+ * loaded first, its placeholder meanwhile on a first load at its address,
+ * and then the list host shows it, the same element as every list route's
+ * and a task's, so that the list keeps its state while a task opens and
+ * closes over it. The function form of lazy, as the search's below.
+ */
+function listRoute(path: string, load: () => Promise<unknown>, title?: string): RouteObject {
+  return {
+    path,
+    lazy: async () => {
+      await load();
+      return { Component: ListHost };
+    },
+    hydrateFallbackElement: <ScreenPending title={title} />,
   };
 }
 
@@ -42,36 +41,20 @@ export const routes: RouteObject[] = [
     element: <Shell />,
     errorElement: <RouteError />,
     children: [
-      { index: true, element: <HomeScreen /> },
-      // Home with the task's panel on desktop; on a phone the task's sheet
-      // over the home, or over the search it was opened from, which the
-      // shell puts in the home's place. The shell renders the panel and the
-      // sheet (slots/task-panel.tsx, Task 11).
-      { path: "task/:id", element: <HomeScreen /> },
+      // The lists (the Overview, Today, Upcoming, a project's screen, a
+      // saved filter's) and a task's address all render the list host,
+      // which shows the list at its own address, or the one the task was
+      // opened from. The shell renders the task's panel and sheet
+      // (slots/task-panel.tsx, Task 11).
+      { index: true, element: <ListHost /> },
+      { path: "task/:id", element: <ListHost /> },
       // The screens of phase 2, each a chunk of its own loaded when first
       // needed (slots/screens.tsx); on a first load at its address, its
-      // placeholder meanwhile, as the search's. The function form of lazy,
-      // as the search's below.
-      {
-        path: "today",
-        lazy: async () => ({ Component: await loadTodayScreen() }),
-        hydrateFallbackElement: <ScreenPending title="Today" />,
-      },
-      {
-        path: "upcoming",
-        lazy: async () => ({ Component: await loadUpcomingScreen() }),
-        hydrateFallbackElement: <ScreenPending title="Upcoming" />,
-      },
-      {
-        path: "projects/:id",
-        lazy: async () => ({ Component: projectRoute(await loadProjectScreen()) }),
-        hydrateFallbackElement: <ScreenPending />,
-      },
-      {
-        path: "filters/:id",
-        lazy: async () => ({ Component: filterRoute(await loadFilterScreen()) }),
-        hydrateFallbackElement: <ScreenPending />,
-      },
+      // placeholder meanwhile, as the search's.
+      listRoute("today", loadTodayScreen, "Today"),
+      listRoute("upcoming", loadUpcomingScreen, "Upcoming"),
+      listRoute("projects/:id", loadProjectScreen),
+      listRoute("filters/:id", loadFilterScreen),
       {
         path: "manage",
         lazy: async () => ({ Component: await loadManageScreen() }),

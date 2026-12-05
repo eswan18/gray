@@ -10,6 +10,7 @@ import type { RouteObject } from "react-router";
 
 import type { Home } from "@/api/types.gen";
 import { HOME_NAME } from "@/features/home/home-screen";
+import { openedFrom } from "@/features/task/task-entry";
 import { headerFrame } from "@/features/shell/header-frame";
 import { setRailPinned } from "@/lib/rail-pin";
 import { routes } from "@/routes";
@@ -68,6 +69,7 @@ function openable() {
 
 const header = () => screen.getByRole("banner");
 const main = () => screen.getByRole("main");
+const user = () => userEvent.setup();
 
 /** routes.tsx's routes, but the code of the screen at path arrives only when arrive is called. */
 function holdingTheScreen(path: string) {
@@ -550,6 +552,170 @@ describe("the screens of phase 2", () => {
     expect(await arrived("Garden")).toHaveFocus();
     await act(() => router.navigate(-1));
     expect(await arrived("Work")).not.toHaveFocus();
+  });
+});
+
+// The list behind an open task (phase 2 design 6.9): every list route and
+// a task's render one element, which shows the list the task was opened
+// from, on both layouts, and keeps its state while the task opens and
+// closes over it.
+describe("the list behind a task", () => {
+  const WORK_ID = "0a0b0c0d-0000-4000-8000-000000000001";
+  const URGENT_ID = "0a0b0c0d-0000-4000-8000-000000000003";
+  const work = project({ id: WORK_ID, name: "Work" });
+  const urgent = savedFilter({ id: URGENT_ID, name: "Urgent" });
+  const dentist = task({
+    title: "Dentist",
+    due_date: "2026-12-05",
+    display_due_date: "2026-12-05",
+  });
+
+  function serve() {
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers(
+      "get",
+      "/api/internal/home",
+      ok(
+        home([
+          homeSection({ key: "today", tasks: [rent] }),
+          homeSection({ key: "ready", tasks: [book] }),
+          homeSection({ key: "coming_up", tasks: [dentist] }),
+        ]),
+      ),
+    );
+    answers("get", `/api/v1/tasks/${ID}`, ok(rent));
+    answers("get", `/api/v1/tasks/${ID}/comments`, ok([]));
+    answers(
+      "get",
+      "/api/v1/projects",
+      ok([project({ id: rent.project_id, name: "Finance" }), work]),
+    );
+    answers("get", "/api/v1/projects/:id/labels", ok([]));
+    answers("get", "/api/v1/filters", ok([urgent]));
+    answers(
+      "get",
+      `/api/internal/projects/${WORK_ID}/home`,
+      ok(projectHome([], { project: work })),
+    );
+    answers("get", "/api/v1/tasks", ok([]));
+  }
+
+  /** Opens the task as a row's link would from the list at pathname. */
+  async function openTaskFrom(router: ReturnType<typeof renderApp>["router"], pathname: string) {
+    const location = router.state.location;
+    expect(location.pathname).toBe(pathname);
+    await act(() => router.navigate(`/task/${ID}`, { state: openedFrom(location) }));
+  }
+
+  const heading = (name: string) => within(main()).getByRole("heading", { level: 1, name });
+
+  it.each([
+    ["/today", "Today"],
+    ["/upcoming", "Upcoming"],
+    [`/projects/${WORK_ID}`, "Work"],
+    [`/filters/${URGENT_ID}`, "Urgent"],
+  ])(
+    "shows %s beside the panel on desktop, the same element, until the task closes back to it",
+    async (url, name) => {
+      serve();
+      const { router } = renderApp(url);
+      await waitFor(() => expect(document.title).toBe(`${name} · Gray`));
+      const before = heading(name);
+      await openTaskFrom(router, url);
+      const panel = await screen.findByRole("complementary", { name: "Pay rent" });
+      // The list stays, in main, the very element: nothing was mounted again.
+      expect(heading(name)).toBe(before);
+      expect(main()).not.toContainElement(panel);
+      await user().click(within(panel).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(router.state.location.pathname).toBe(url));
+      expect(screen.queryByRole("complementary")).toBeNull();
+      expect(heading(name)).toBe(before);
+      expect(document.title).toBe(`${name} · Gray`);
+    },
+  );
+
+  it("shows a project's screen under the task's sheet on a phone, and Close goes back to it", async () => {
+    serve();
+    const { router } = renderApp(`/projects/${WORK_ID}`, { layout: "phone" });
+    await waitFor(() => expect(document.title).toBe("Work · Gray"));
+    await openTaskFrom(router, `/projects/${WORK_ID}`);
+    const sheet = await screen.findByRole("dialog", { name: "Pay rent" });
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Work", hidden: true }),
+    ).toBeInTheDocument();
+    await user().click(within(sheet).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/projects/${WORK_ID}`));
+    expect(heading("Work")).toBeInTheDocument();
+  });
+
+  it("reads a project's id from the address the task was opened from, not the task's", async () => {
+    serve();
+    const { router } = renderApp("/");
+    await screen.findByRole("link", { name: "Pay rent" });
+    await act(() =>
+      router.navigate(`/task/${ID}`, {
+        state: openedFrom({ pathname: `/projects/${WORK_ID}`, search: "", key: "k" }),
+      }),
+    );
+    await screen.findByRole("complementary", { name: "Pay rent" });
+    expect(
+      await within(main()).findByRole("heading", { level: 1, name: "Work" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Coming up's open days and the selection while a task opens and closes over the Overview", async () => {
+    serve();
+    const u = user();
+    const { router } = renderApp("/");
+    await screen.findByRole("link", { name: "Pay rent" });
+    await u.click(screen.getByRole("button", { name: /^Sat 5 Dec/ }));
+    expect(screen.getByRole("button", { name: /^Sat 5 Dec/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await u.keyboard("j");
+    const selected = () => document.querySelector("[aria-current='true']")?.id ?? null;
+    const before = selected();
+    expect(before).not.toBeNull();
+    await u.click(screen.getByRole("link", { name: "Pay rent" }));
+    await screen.findByRole("complementary", { name: "Pay rent" });
+    expect(screen.getByRole("button", { name: /^Sat 5 Dec/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await u.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(screen.getByRole("button", { name: /^Sat 5 Dec/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(selected()).toBe(before);
+    // Focus back on the task's row.
+    await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+  });
+
+  it("puts the Overview behind a task opened from outside the app, or from no list", async () => {
+    serve();
+    const { router } = renderApp(`/task/${ID}`);
+    await screen.findByRole("complementary", { name: "Pay rent" });
+    expect(await within(main()).findByRole("link", { name: "Pay rent" })).toBeInTheDocument();
+    for (const state of [
+      { from: "/today" },
+      openedFrom({ pathname: "/manage", search: "", key: "k" }),
+    ]) {
+      await act(() => router.navigate(`/task/${ID}`, { state, replace: true }));
+      expect(within(main()).getByRole("link", { name: "Pay rent" })).toBeInTheDocument();
+    }
+  });
+
+  it("names no page and takes no focus behind the task: the task does both", async () => {
+    serve();
+    const { router } = renderApp("/today");
+    await waitFor(() => expect(document.title).toBe("Today · Gray"));
+    await openTaskFrom(router, "/today");
+    await screen.findByRole("heading", { name: "Comments" });
+    await waitFor(() => expect(document.title).toBe("Pay rent · Gray"));
+    expect(heading("Today")).not.toHaveFocus();
   });
 });
 

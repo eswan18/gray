@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Outlet, useLocation, useMatch } from "react-router";
+import { Outlet, useMatch } from "react-router";
 
 import { SessionGate } from "@/features/session/session-gate";
 import { Rail } from "@/features/rail/rail";
@@ -7,12 +7,10 @@ import { RailProvider } from "@/features/rail/rail-host";
 import { focusMain } from "@/features/shell/focus-main";
 import { Header } from "@/features/shell/header";
 import { OfflineBanner } from "@/features/shell/offline-banner";
-import { searchBehind } from "@/features/task/task-entry";
 import { useLayout, usePanelOver } from "@/lib/use-layout";
 import { ScreenKeysProvider, ShellShortcuts } from "@/slots/keyboard";
 import { PhoneAddButton } from "@/slots/phone";
 import { RowMenuProvider } from "@/slots/row-menu";
-import { SearchBehindSlot } from "@/slots/search";
 import { TaskPanelHostSlot, TaskPanelSlot } from "@/slots/task-panel";
 import { cn } from "@/ui/cn";
 import { Toaster } from "@/ui/toast";
@@ -50,16 +48,15 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
  * which the keyboard opens too, and the rail's host, through which the g
  * keys reach the rail.
  *
- * Behind a phone's sheet, main shows the list the task was opened from: the
- * home (the route's own), or the search, as it was at its address
- * (task-entry.ts's from, which a row's link gives). A task opened from
- * outside the app has the home behind it.
+ * At a task's address main shows the list the task was opened from, on
+ * both layouts, as it was at its own address (the routes' list host,
+ * list-host.tsx); a task opened from outside the app has the Overview
+ * behind it.
  */
 export function Shell() {
   const layout = useLayout();
   const phone = layout === "phone";
   const taskId = useMatch("/task/:id")?.params.id;
-  const { state } = useLocation();
   // A task open where its panel lies over the page (usePanelOver), below
   // the header. The header stays in reach, held at the top; the page
   // beneath the panel is out of reach, as under a dialog, so that neither
@@ -67,7 +64,6 @@ export function Shell() {
   const over = usePanelOver() && !phone && taskId !== undefined;
   // A phone with a task open: its sheet lies over the whole page.
   const sheet = phone && taskId !== undefined;
-  const search = sheet ? searchBehind(state) : null;
 
   return (
     <div className="flex min-h-dvh flex-col bg-bg text-fg">
@@ -118,7 +114,7 @@ export function Shell() {
                               : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
                           )}
                         >
-                          {search ? <SearchBehindSlot location={search} /> : <Outlet />}
+                          <Outlet />
                         </div>
                       </main>
                     </div>

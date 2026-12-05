@@ -81,20 +81,6 @@ export function isFirstEntry(state: unknown): boolean {
 }
 
 /**
- * The search a task was opened from, as a location to show behind the
- * phone's sheet; null for any other list, or none. Its state is left
- * behind: it may hold what the search did as it first opened (its field
- * focused), which it must not do again behind the sheet.
- */
-export function searchBehind(state: unknown): ListAddress | null {
-  const from = entryOf(entryOf(state)?.from);
-  if (!from) return null;
-  const { pathname, search, key } = from;
-  if (pathname !== "/search" || typeof search !== "string" || typeof key !== "string") return null;
-  return { pathname, search, key };
-}
-
-/**
  * A list screen, which a task can be opened over (phase 2 design 6.9):
  * the Overview (/), Today, Upcoming, a project's screen and a saved
  * filter's (by id), and the search.
