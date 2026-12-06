@@ -375,6 +375,12 @@ chips under the field for the due date, the priority and the label, each
 with a × that keeps its words in the title instead, and Enter adds what
 the chips show. A label may be typed `#health` as well as `+health`.
 
+An account that has never had a task is welcomed on the Overview
+("Welcome to Gray Tasks!") with an example of typing tasks that plays
+under it, and lines to try in its own field, until its first task is
+added. Anyone can see it again from the account menu, "Show the
+introduction".
+
 ### Running it locally
 
 The app talks only to its own origin, so in development Vite's server
