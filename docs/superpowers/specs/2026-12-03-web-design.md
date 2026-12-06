@@ -477,7 +477,8 @@ These are the decisions, each with its reason.
   on the visual viewport's, as the add sheet's: with the on-screen keyboard
   up it sits on the keyboard, shortened to what shows, and the field being
   typed in, with its Save or Add comment, is scrolled into sight. Toasts lie
-  above it, in reach, a press on one never closing it.
+  above it, under its header, in reach, a press on one never closing it (9,
+  "Toasts").
 - **Edit** in the panel: title, description, due date and time, when it
   becomes ready (a date for a one-off task; a number of days before the due
   date for a repeating one, since the server refuses a ready date on a
@@ -923,6 +924,29 @@ query is written against the schema as that leaves it.
   screen. No service worker. The sheet's header, which a finger drags,
   stops the fling of a lift still moving as a row does (below), for every
   touch on it, since nothing in it scrolls.
+- **Toasts.** On desktop they lie at the bottom left, 360 px wide, beside
+  the column rather than over it. On a phone they lie at the top, as wide
+  as the page's 16 px gutters leave: the bottom right holds the add
+  button, and a toast at the bottom had to lie above it, near the middle
+  of the screen, over the rows being read. A toast's top is 8 px under the
+  header's foot, and the toasts follow the header as the page scrolls, up
+  to the top gutter (inside the safe area) once it has gone, so that they
+  never cover the search, the account button or "Go to"; the add button
+  never moves. With a sheet open (the add sheet, the task's, "Go to", a
+  row's actions, Due…, a menu's) they lie under the highest a sheet's
+  header reaches, the task's sheet's 44 px gap and 65 px header, drawn
+  above the sheet and its scrim, so that Undo is in reach over the sheet
+  and the sheet's own header and Close are never covered. The top is also
+  the one place the on-screen keyboard leaves in sight: with the add sheet
+  open and the keyboard up, the bottom of the screen lies behind the
+  keyboard, and the toasts follow the visual viewport's top. Several stack
+  downward, the newest last, at most three. For its few seconds a toast
+  lies over the first rows under the header, as any toast at the top
+  does; a swipe up or Dismiss takes it away. A toast comes down from the
+  top as it shows and is swiped up to dismiss (to the right on desktop);
+  for a reader who asks for less motion it appears at once, and its place
+  never transitions. Undo and Dismiss are 44 px targets, and the countdown
+  and what a screen reader hears are the same on both layouts.
 - **The tap after a swipe.** Chrome on Android, ChromeOS and Linux starts
   a fling whenever a finger lifts still moving, even from a row whose
   touch-action (pan-y) leaves it nothing to scroll, and swallows a tap
@@ -1044,13 +1068,15 @@ them (10):
 - The tap after a swipe (9, "The tap after a swipe"). On Android's
   Chrome: swipe a row away fast and tap Undo at once, and again a moment
   later, both for a swipe that starts slowly and for one whose finger
-  lands already moving; flick a row to the left, and a toast away to the
-  right, and tap something at once; every tap must act. On an iPhone's
+  lands already moving; flick a row to the left, and a toast away upward,
+  and tap something at once; every tap must act. On an iPhone's
   Safari: the same; a vertical scroll that starts on a row must start as
   smoothly as one that starts between rows, the page busy too (just after
   an Undo); and a pinch on a row must still zoom.
 - The add sheet staying above the on-screen keyboard, and the add button
-  above the home indicator (the safe-area inset).
+  above the home indicator (the safe-area inset); a toast shown with the
+  add sheet open and the keyboard up lying in sight at the top (9,
+  "Toasts"), on iOS's Safari too, which scrolls the visual viewport.
 - The task's sheet (6, "On a phone"): dragging its header down with a
   finger (that it follows, the quarter of its height that closes it, a
   flick that closes it short of that, and the spring back), and a tap at

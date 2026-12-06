@@ -328,6 +328,8 @@ describe("on a phone", () => {
     await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
     await settle(loaded);
     expect(sheet()).toBeInTheDocument();
+    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+    expect(sheet()).toHaveAttribute("data-phone-sheet");
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Pay rent" })).toHaveFocus();
     // Not a page: the home is still there, behind it, out of reach.

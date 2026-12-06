@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { prefersReducedMotion } from "@/lib/motion";
+import { useLayout, type Layout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
 import {
   DEFAULT_DURATION_MS,
@@ -20,7 +21,8 @@ import {
  * reader when it shows (and again when its words change) without taking
  * focus. Mounted once, in the shell. Toasts are `inverse` with `on-inverse`
  * text (never `warn`, which fails contrast there: the plan's tokens);
- * bottom left on desktop, above the phone's add button on a phone.
+ * bottom left on desktop, at the top on a phone (TOASTS_AT), swiped away
+ * to the right on desktop and upward on a phone.
  *
  * While the pointer is over the toasts or focus is in them, the
  * notifications are paused (toast-store.ts): a countdown stops, and so
@@ -29,6 +31,7 @@ import {
  */
 export function Toaster() {
   const toasts = useToasts();
+  const layout = useLayout();
   const viewport = useRef<HTMLOListElement>(null);
   // When a change takes away the element that had focus (Undo, once
   // pressed, gives way to "Reopened"), focus stays in the notifications,
@@ -55,12 +58,16 @@ export function Toaster() {
   useEffect(() => {
     if (none) forgetHover();
   }, [none, forgetHover]);
+  useFollowTheTop(viewport, layout === "phone" && !none);
 
   return (
-    <RadixToast.Provider duration={DEFAULT_DURATION_MS} swipeDirection="right">
+    <RadixToast.Provider
+      duration={DEFAULT_DURATION_MS}
+      swipeDirection={layout === "phone" ? "up" : "right"}
+    >
       {toasts.map((t) => (
         // A new key when the words change, so Radix announces them again.
-        <ToastItem key={`${t.id}:${t.version}`} toast={t} />
+        <ToastItem key={`${t.id}:${t.version}`} toast={t} layout={layout} />
       ))}
       <RadixToast.Viewport
         ref={viewport}
@@ -71,14 +78,75 @@ export function Toaster() {
         // element with aria-live, and Undo must stay reachable over the
         // task's sheet, where completing it offers one.
         aria-live="off"
-        className={cn(
-          "fixed bottom-6 left-6 z-50 m-0 flex w-[360px] list-none flex-col gap-2 p-0",
-          "max-md:inset-x-4 max-md:bottom-[calc(96px+env(safe-area-inset-bottom))] max-md:w-auto",
-        )}
+        className={cn("fixed m-0 flex list-none flex-col gap-2 p-0", TOASTS_AT[layout])}
       />
       <SaidAlone />
     </RadixToast.Provider>
   );
+}
+
+/**
+ * Where the toasts lie, by layout (web design 9, "Toasts"). On desktop at
+ * the bottom left, 360 px wide. On a phone at the top, as wide as the
+ * page's 16 px gutters leave, since the bottom right holds the add button
+ * and a toast there had to lie above it, mid-screen: 8 px under the header's
+ * foot, which useFollowTheTop follows as the page scrolls (--header-bottom),
+ * or under the top of what shows, inside the safe area, once the header has
+ * gone (--visual-top: the on-screen keyboard can scroll the visual
+ * viewport, and the top is then the one place it leaves in sight). With a
+ * phone's sheet open (data-phone-sheet: the add sheet, the task's, "Go
+ * to", a row's actions, Due…, a menu's) 8 px under the highest a sheet's
+ * header reaches, the task sheet's 44 px gap and 65 px header, so that no
+ * sheet's header or Close is covered. A phone's toasts are drawn above
+ * every sheet and its scrim (z-50, and the task sheet's 40), so that Undo
+ * is in reach over them; desktop's stay where they always were. Their
+ * place never transitions: for a reader who asks for less motion every
+ * change of a property is a 0.01 ms transition (index.css), whose first
+ * frame would show a toast where the place was before it was worked out,
+ * and a tap aimed at its Undo would miss.
+ */
+export const TOASTS_AT: Readonly<Record<Layout, string>> = {
+  desktop: "bottom-6 left-6 z-50 w-[360px]",
+  phone: [
+    "inset-x-4 z-[60] transition-none",
+    "top-[max(calc(var(--visual-top,0px)+env(safe-area-inset-top)+8px),calc(var(--header-bottom,0px)+8px))]",
+    "[body:has([data-phone-sheet])_&]:top-[calc(var(--visual-top,0px)+env(safe-area-inset-top)+117px)]",
+  ].join(" "),
+};
+
+/**
+ * On a phone, while a toast shows (active), where the page's header ends
+ * (data-page-header: its foot as the page scrolls, 0 once it has gone) and
+ * where what shows begins (the visual viewport's offset, which the
+ * on-screen keyboard can move), written on the notifications as
+ * --header-bottom and --visual-top for TOASTS_AT.phone to read. Followed on
+ * every scroll and resize while a toast shows, and nothing listened to
+ * otherwise; written to the element's style, so that a scroll renders
+ * nothing.
+ */
+function useFollowTheTop(viewport: RefObject<HTMLOListElement | null>, active: boolean) {
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el || !active) return;
+    const visual = window.visualViewport;
+    const follow = () => {
+      const header = document.querySelector("[data-page-header]");
+      const foot = header ? Math.max(0, Math.round(header.getBoundingClientRect().bottom)) : 0;
+      el.style.setProperty("--header-bottom", `${foot}px`);
+      el.style.setProperty("--visual-top", `${Math.max(0, Math.round(visual?.offsetTop ?? 0))}px`);
+    };
+    follow();
+    window.addEventListener("scroll", follow, { passive: true });
+    window.addEventListener("resize", follow);
+    visual?.addEventListener("scroll", follow);
+    visual?.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("scroll", follow);
+      window.removeEventListener("resize", follow);
+      visual?.removeEventListener("scroll", follow);
+      visual?.removeEventListener("resize", follow);
+    };
+  }, [viewport, active]);
 }
 
 /** How long words said alone stay in the live region: as long as Radix keeps its own announcement. */
@@ -192,7 +260,7 @@ function useNoFling(toast: RefObject<HTMLLIElement | null>) {
   }, [toast]);
 }
 
-function ToastItem({ toast: t }: { toast: ShownToast }) {
+function ToastItem({ toast: t, layout }: { toast: ShownToast; layout: Layout }) {
   const action = t.action;
   const root = useRef<HTMLLIElement>(null);
   useNoFling(root);
@@ -235,8 +303,19 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
         // branch of its layers), so a press there closes none.
         "pointer-events-auto!",
         "shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
+        // Swiped: to the right on desktop, upward on a phone (the other
+        // axis's distance is 0).
         "data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[swipe=cancel]:translate-x-0",
         "data-[swipe=end]:translate-x-[var(--radix-toast-swipe-end-x)]",
+        "data-[swipe=move]:translate-y-[var(--radix-toast-swipe-move-y)] data-[swipe=cancel]:translate-y-0",
+        "data-[swipe=end]:translate-y-[var(--radix-toast-swipe-end-y)]",
+        // On a phone it comes down from the top, unless the reader asks for
+        // less motion; a finger's drag moves it at once.
+        layout === "phone" && [
+          "motion-safe:transition-[translate,opacity] motion-safe:duration-200 motion-safe:ease-out",
+          "motion-safe:starting:-translate-y-3 motion-safe:starting:opacity-0",
+          "data-[swipe=move]:transition-none",
+        ],
       )}
     >
       <div className="min-w-0 flex-1 py-0.5">

@@ -125,6 +125,8 @@ describe("the sheet", () => {
     const { user } = setup();
     await open(user);
     expect(within(sheet()).getByRole("button", { name: "Add" })).toBeInTheDocument();
+    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+    expect(sheet()).toHaveAttribute("data-phone-sheet");
     // Hidden by the dialog itself (aria-hidden), so nameless to a query.
     const button = screen
       .getAllByRole("button", { hidden: true })

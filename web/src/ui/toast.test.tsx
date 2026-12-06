@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 
+import { setMedia } from "@/test/media";
 import { Toaster } from "@/ui/toast";
 import {
   DEFAULT_DURATION_MS,
@@ -576,6 +577,115 @@ describe("onClose", () => {
     resetToasts();
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Where the toasts lie, by layout (web design 9, "Toasts"): on desktop at
+// the bottom left; on a phone at the top, where the add button in the
+// bottom corner leaves them, under the header and the open sheet's header.
+describe("where the toasts lie", () => {
+  const undo = { label: "Undo", altText: "Undo completing “Pay rent”", onClick: () => {} };
+
+  it("lie at the bottom left on desktop, 360 px wide, swiped away to the right", () => {
+    render(<Toaster />);
+    show({ title: "Completed “Pay rent”", action: undo });
+    expect(viewport()).toHaveClass("fixed", "bottom-6", "left-6", "w-[360px]", "z-50");
+    expect(viewport().className).not.toMatch(/(^|\s)top-/);
+    expect(items()[0]).toHaveAttribute("data-swipe-direction", "right");
+    // Nothing of the phone's: no header followed.
+    expect(viewport().style.getPropertyValue("--header-bottom")).toBe("");
+  });
+
+  it("lie at the top on a phone, the width inside the gutters, above every sheet, swiped away upward", () => {
+    setMedia({ phone: true });
+    render(<Toaster />);
+    show({ title: "Completed “Pay rent”", action: undo });
+    const ol = viewport();
+    expect(ol).toHaveClass("fixed", "inset-x-4", "z-[60]");
+    // Its place moves at once, never by a transition (under reduced motion
+    // a 0.01 ms one, whose first frame shows the place before).
+    expect(ol).toHaveClass("transition-none");
+    expect(ol.className).not.toMatch(/(^|\s)(bottom|left)-/);
+    expect(ol.className).not.toContain("w-[360px]");
+    // Under the header, or at the top gutter once it has scrolled away,
+    // inside the safe area; under the highest a sheet's header reaches
+    // while a phone's sheet is open.
+    expect(ol.className).toContain(
+      "top-[max(calc(var(--visual-top,0px)+env(safe-area-inset-top)+8px),calc(var(--header-bottom,0px)+8px))]",
+    );
+    expect(ol.className).toContain(
+      "[body:has([data-phone-sheet])_&]:top-[calc(var(--visual-top,0px)+env(safe-area-inset-top)+117px)]",
+    );
+    expect(items()[0]).toHaveAttribute("data-swipe-direction", "up");
+  });
+
+  it("follows the header's foot on a phone while a toast shows, as the page scrolls", () => {
+    setMedia({ phone: true });
+    render(
+      <>
+        <header data-page-header="" />
+        <Toaster />
+      </>,
+    );
+    const header = document.querySelector("header")!;
+    let bottom = 65;
+    header.getBoundingClientRect = () =>
+      DOMRect.fromRect({ x: 0, y: bottom - 65, width: 390, height: 65 });
+    const id = show({ title: "Completed “Pay rent”", action: undo });
+    expect(viewport().style.getPropertyValue("--header-bottom")).toBe("65px");
+    // Scrolled: the header goes up, and the toasts with it, to the gutter.
+    bottom = 20;
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(viewport().style.getPropertyValue("--header-bottom")).toBe("20px");
+    bottom = -300;
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(viewport().style.getPropertyValue("--header-bottom")).toBe("0px");
+    // No toast: nothing followed.
+    act(() => toast.dismiss(id));
+    bottom = 65;
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(viewport().style.getPropertyValue("--header-bottom")).toBe("0px");
+    // A toast again: read afresh.
+    show({ title: "Saved" });
+    expect(viewport().style.getPropertyValue("--header-bottom")).toBe("65px");
+  });
+
+  it("stack downward from the top on a phone, the newest last, at most three", () => {
+    setMedia({ phone: true });
+    render(<Toaster />);
+    for (const title of ["One", "Two", "Three", "Four"]) show({ title });
+    expect(items().map((li) => li.textContent)).toEqual(["Two", "Three", "Four"]);
+    expect(viewport()).toHaveClass("flex-col");
+  });
+
+  it("enter on a phone from the top, unless the reader asks for less motion, and follow a finger", () => {
+    setMedia({ phone: true });
+    render(<Toaster />);
+    show({ title: "Saved" });
+    const li = items()[0];
+    expect(li).toHaveClass(
+      "motion-safe:starting:-translate-y-3",
+      "motion-safe:starting:opacity-0",
+      "motion-safe:transition-[translate,opacity]",
+      "data-[swipe=move]:transition-none",
+      "data-[swipe=move]:translate-y-[var(--radix-toast-swipe-move-y)]",
+      "data-[swipe=end]:translate-y-[var(--radix-toast-swipe-end-y)]",
+    );
+  });
+
+  it("change place when the window changes layout", () => {
+    render(<Toaster />);
+    show({ title: "Saved" });
+    expect(viewport()).toHaveClass("bottom-6");
+    act(() => setMedia({ phone: true }));
+    expect(viewport()).toHaveClass("inset-x-4");
+    expect(viewport()).not.toHaveClass("bottom-6");
   });
 });
 

@@ -134,6 +134,8 @@ function PhoneActions({ name, title, actions, children }: ActionsMenuProps) {
           )}
         />
         <Dialog.Content
+          // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+          data-phone-sheet=""
           aria-label={name}
           aria-labelledby={undefined}
           aria-describedby={undefined}

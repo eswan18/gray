@@ -628,6 +628,8 @@ describe("on a phone", () => {
     expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
     await hold("Pay rent");
     expect(sheet()).toHaveAccessibleName("Actions for “Pay rent”");
+    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+    expect(sheet()).toHaveAttribute("data-phone-sheet");
     await waitFor(() =>
       expect(within(sheet()).getByRole("button", { name: "Open" })).toHaveFocus(),
     );

@@ -20,7 +20,8 @@ const SHEET_TOP_GAP = 24;
 /**
  * The room kept below the page's last row, so the add button (26 px up,
  * 56 px tall, above the safe area) never covers it: the button's top and
- * 14 px more, where the phone's toasts start too.
+ * 14 px more. The toasts lie at the top on a phone (ui/toast.tsx), clear of
+ * the button, which never moves for them.
  */
 export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
 
@@ -168,6 +169,8 @@ function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
     : undefined;
   return (
     <Dialog.Content
+      // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+      data-phone-sheet=""
       aria-describedby={undefined}
       style={style}
       className={cn(

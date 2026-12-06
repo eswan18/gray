@@ -132,6 +132,8 @@ describe("on a phone", () => {
     expect(more()).toHaveClass("size-11");
     await user.click(more());
     const sheet = screen.getByRole("dialog", { name: NAME });
+    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+    expect(sheet).toHaveAttribute("data-phone-sheet");
     expect(within(sheet).getByRole("heading", { name: "Work" })).toBeInTheDocument();
     const buttons = within(sheet).getAllByRole("button");
     // Close in its header, as a row's sheet has it, then a line for each action.

@@ -177,6 +177,14 @@ treat a change to what it renders, stores or sends as a security change.
   is what is cut; one added to a toast already shown is said alone
   (`toast-store.ts`'s `update`), so that a screen reader hears the title
   once.
+- **On a phone the toasts lie at the top** (`ui/toast.tsx`'s `TOASTS_AT`;
+  web design 9, "Toasts"), clear of the add button, which never moves for
+  them: under the page's header (`data-page-header`), whose foot they
+  follow as the page scrolls, and, while a phone's sheet is open, under
+  the band the highest sheet's header reaches, drawn above every sheet.
+  Every sheet a phone shows carries `data-phone-sheet` on its dialog's
+  content, which is what moves the toasts down: a new one carries it too,
+  or a toast lies over its header and Close.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,
