@@ -5,6 +5,7 @@ import { isApiError } from "@/api/errors";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Label, Project } from "@/api/types.gen";
+import { phrase, type Phrase, type Said } from "@/lib/phrase";
 import { messageOf } from "@/lib/report";
 import { nameKey } from "@/lib/typed/typed";
 
@@ -41,18 +42,29 @@ export const PROJECT_OFFLINE = "You're offline, so the project wasn't created.";
 export const LABEL_PROJECT_GONE = "This project was deleted, or you're no longer in it.";
 
 /**
- * A label of that name the project has already, ignoring case: the one to
- * offer instead, named as it is spelled (existing), which may differ from
- * what was typed (Urgent typed, urgent the project's).
+ * A label's name the project has already, ignoring case, said in one
+ * sentence wherever a label is made or renamed (a picker's "New label…",
+ * a project's screen, Manage): "Work already has a label named “urgent”.",
+ * the project by its name (on its own screen its heading's; in Manage,
+ * which lists every project, the one meant) and the label as it is
+ * spelled (label), which may differ from what was typed (Urgent typed,
+ * urgent the project's); each name isolated. A project whose name is not
+ * at hand is "This project". Where a task is being labelled, the label is
+ * offered too ("Use “urgent”"); elsewhere it is only said.
  */
-export function labelExists(existing: string): string {
-  return `There's already a label “${existing}” in this project.`;
+export function labelNameTaken(project: string | null, label: string): Phrase {
+  return project === null
+    ? phrase`This project already has a label named “${label}”.`
+    : phrase`${project} already has a label named “${label}”.`;
 }
+
+/** The project a label is made in: its id, and its name for the words, or null when it is not at hand. */
+export type LabelsProject = { id: string; name: string | null };
 
 export type LabelMade =
   | { ok: true; label: Label }
   /** Not made, or perhaps made: why, and a live label of the name to offer, if the project has one. */
-  | { ok: false; message: string; existing?: Label };
+  | { ok: false; message: Said; existing?: Label };
 
 export type ProjectMade = { ok: true; project: Project } | { ok: false; message: string };
 
@@ -89,9 +101,9 @@ function nameMessage(err: unknown): string | null {
 
 /**
  * Makes a label named name (normalized and checked: names.ts) in
- * projectId. A name one of the project's labels already has, ignoring case
+ * project. A name one of the project's labels already has, ignoring case
  * (named), as the cache holds them, sends nothing and offers that label,
- * by its own name. When the server refuses the name, or does not say
+ * said by labelNameTaken. When the server refuses the name, or does not say
  * whether it made the label, the labels are read again, and a live label
  * of the name, ignoring case, is offered; a label whose making is unknown
  * is never treated as made. A refusal of the name with no such label in
@@ -100,11 +112,17 @@ function nameMessage(err: unknown): string | null {
  */
 export async function makeLabel(
   qc: QueryClient,
-  projectId: string,
+  project: LabelsProject,
   name: string,
 ): Promise<LabelMade> {
+  const projectId = project.id;
+  const taken = (l: Label): LabelMade => ({
+    ok: false,
+    message: labelNameTaken(project.name, l.name),
+    existing: l,
+  });
   const known = named(await labelsOf(qc, projectId, false), name);
-  if (known) return { ok: false, message: labelExists(known.name), existing: known };
+  if (known) return taken(known);
   if (navigator.onLine === false) return { ok: false, message: LABEL_OFFLINE };
   let label: Label;
   try {
@@ -115,9 +133,7 @@ export async function makeLabel(
       // Most likely a label of that name, in some case, made elsewhere
       // since the list was read.
       const now = named(await labelsOf(qc, projectId, true), name);
-      return now
-        ? { ok: false, message: labelExists(now.name), existing: now }
-        : { ok: false, message: refused };
+      return now ? taken(now) : { ok: false, message: refused };
     }
     if (isApiError(err) && err.kind === "outcome-unknown") {
       const now = named(await labelsOf(qc, projectId, true), name);

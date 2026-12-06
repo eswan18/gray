@@ -684,9 +684,13 @@ the client's rules say.
 ### 7.2 Labels
 
 - **Create:** the pickers' `makeLabel`, unchanged: a name the project
-  already has is offered, not refused, where a task is being labelled; in
-  Manage and on a project's screen, where there is no task to put it on,
-  it is said instead: "Work already has a label named “waiting”."
+  already has is said in one sentence wherever a label is made, "Work
+  already has a label named “waiting”." (the project's name and the
+  label's as it is spelled, each isolated: on a project's own screen the
+  name is the heading's, and in Manage, which lists every project, it
+  says which); where a task is being labelled, the label is offered too
+  (`Use “waiting”`); in Manage and on a project's screen, where there is
+  no task to put it on, it is only said.
 - **Rename:** `PATCH /labels/{id}`. A label's name follows the server's
   rules (1 to 100 characters, not shaped like a date shortcut such as
   `3d`, free among the project's live labels), checked first by

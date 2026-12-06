@@ -147,7 +147,7 @@ describe("the action", () => {
       action: { label: "Undo", altText: "Undo", onClick: () => {} },
       duration: Infinity,
     });
-    undo().focus();
+    act(() => undo().focus());
     act(() => toast.update(id, { title: "Reopened", action: undefined }));
     expect(within(region()).queryByRole("button", { name: "Undo" })).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
@@ -213,7 +213,7 @@ describe("dismissing", () => {
     const user = userEvent.setup();
     render(<Toaster />);
     show({ title: "Saved", duration: Infinity });
-    items()[0].focus();
+    act(() => items()[0].focus());
     await user.keyboard("{Escape}");
     expect(items()).toHaveLength(0);
     show({
@@ -221,7 +221,7 @@ describe("dismissing", () => {
       duration: Infinity,
       action: { label: "Undo", altText: "Undo it", onClick() {} },
     });
-    within(region()).getByRole("button", { name: "Undo" }).focus();
+    act(() => within(region()).getByRole("button", { name: "Undo" }).focus());
     await user.keyboard("{Escape}");
     expect(items()).toHaveLength(0);
   });
@@ -416,9 +416,9 @@ describe("pausing (WCAG 2.2.1)", () => {
     await user.keyboard("[F8]");
     expect(toastsPaused()).toBe(true);
     // Moving within them is still in them.
-    within(region()).getByRole("button", { name: "Undo" }).focus();
+    act(() => within(region()).getByRole("button", { name: "Undo" }).focus());
     expect(toastsPaused()).toBe(true);
-    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
     expect(toastsPaused()).toBe(false);
   });
 
@@ -430,10 +430,10 @@ describe("pausing (WCAG 2.2.1)", () => {
       action: { label: "Undo", altText: "Undo", onClick: () => {} },
     });
     fireEvent.pointerEnter(viewport());
-    within(region()).getByRole("button", { name: "Undo" }).focus();
+    act(() => within(region()).getByRole("button", { name: "Undo" }).focus());
     fireEvent.pointerLeave(viewport());
     expect(toastsPaused()).toBe(true);
-    (document.activeElement as HTMLElement).blur();
+    act(() => (document.activeElement as HTMLElement).blur());
     expect(toastsPaused()).toBe(false);
   });
 

@@ -25,7 +25,16 @@ import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import { Chips } from "@/features/quick-add/chips";
 import { UNDER_TEXT } from "@/features/quick-add/gutter";
 import { Message } from "@/features/quick-add/message";
+import {
+  chosenElsewhere,
+  moreShown,
+  NO_CHOICE,
+  type Choice,
+  type MoreShown,
+  type Shown,
+} from "@/features/quick-add/more-shown";
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
+import { fromTitleWords, labelsOfWords, type Context } from "@/features/quick-add/typed-words";
 import { useTyped } from "@/features/quick-add/use-typed";
 import { useGoToTask } from "@/features/task/task-navigation";
 import { defaultDueDate, defaultProjectId, type ScreenKind } from "@/lib/defaults";
@@ -43,6 +52,7 @@ import { Kbd } from "@/ui/kbd";
 import { Select } from "@/ui/select";
 import { toast } from "@/ui/toast-store";
 import { VisuallyHidden } from "@/ui/visually-hidden";
+import { Words } from "@/ui/words";
 
 /** The draft quick add keeps its text in (lib/drafts.ts): the inline field's and the phone sheet's alike. */
 export const DRAFT_NAME = "quick-add";
@@ -80,19 +90,6 @@ const EXPANDER_FIELDS: ReadonlySet<Field> = new Set([
   "label_ids",
 ]);
 type Errors = Partial<Record<Field, string>>;
-
-/**
- * What the expander has chosen. A null project is the default, read when
- * the task is sent; a null due date is the screen's default (today on
- * Today's screen, none elsewhere), and "" none, chosen by clearing it.
- */
-type Choice = {
-  dueDate: string | null;
-  dueTime: string;
-  projectId: string | null;
-  labelIds: readonly string[];
-};
-const NO_CHOICE: Choice = { dueDate: null, dueTime: "", projectId: null, labelIds: [] };
 
 /**
  * The screen quick add is on (phase 2 design 8), whose defaults it takes:
@@ -208,7 +205,13 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  *     when Enter was pressed, and nothing while a list is on its way or a
  *     refusal holds. More's due date, time and project are the given
  *     values, which a typed one must agree with; typed labels are added to
- *     More's, which must be the project's the title puts the task in.
+ *     More's, which must be of the project the task goes to.
+ *   - More shows the values in effect, wherever they came from (moreShown,
+ *     typed entry design 8.4): its own, else the title's, else the
+ *     screen's; a value the title sets is read-only there, said to be
+ *     from the title, and changed in the field. What it shows when Enter
+ *     is pressed is the request's body, or nothing is sent and why is
+ *     shown.
  */
 export function QuickAdd({
   me,
@@ -268,30 +271,32 @@ export function QuickAdd({
 
   const screenProjectId = screen.kind === "project" ? screen.projectId : null;
   const defaultProject = defaultProjectId(me, screenProjectId);
-  const projectId = choice.projectId ?? defaultProject;
   // The screen's date (Today's), which More shows until another is chosen
   // or it is cleared; a date the text gives wins over it.
   const defaultDue = defaultDueDate(screen.kind, today);
-  const shownDueDate = choice.dueDate ?? defaultDue ?? "";
+  // More's own date, which its checks are of: chosen, else the screen's.
+  const ownDueDate = choice.dueDate ?? defaultDue ?? "";
   // More's values, the given ones typed values must agree with (design 8.4).
   // The screen's defaults are not given: what the text says wins over them.
   const given: Given = {};
   if (choice.dueDate !== null && choice.dueDate !== "") given.due_date = choice.dueDate;
   if (choice.dueTime !== "") given.due_time = choice.dueTime;
   if (choice.projectId !== null) given.project = choice.projectId;
-  // Labels chosen under More are its project's: the title may not put the
-  // task elsewhere (useTyped refuses it).
+  // Labels chosen under More are the project's they were chosen in: the
+  // task may not go elsewhere (useTyped refuses it).
   const typed = useTyped(text, {
     me,
     today,
     given,
-    chosen: { project: projectId, labels: choice.labelIds.length },
+    chosen: choice,
     enterPressed,
     draft: DRAFT_NAME,
     screenProjectId,
   });
   const result = typed.result;
   const refusal = typed.refusal;
+  // What More shows: the values in effect, the title's read-only (design 8.4).
+  const shown = moreShown(result, choice, defaultDue);
   // The title's own problems are the parse's title's, not the line's.
   const titleError = errors.title ?? titleProblem(result.title);
   const labelsError =
@@ -343,7 +348,7 @@ export function QuickAdd({
     const dueDate = result.due_date ?? (choice.dueDate === null ? defaultDue : null);
     const found: Errors = {};
     if (dateRef.current?.validity.badInput) found.due_date = DATE_PARTIAL;
-    else if (shownDueDate !== "" && !inRange(shownDueDate)) found.due_date = DATE_RANGE;
+    else if (ownDueDate !== "" && !inRange(ownDueDate)) found.due_date = DATE_RANGE;
     if (timeRef.current?.validity.badInput) found.due_time = TIME_PARTIAL;
     else if (choice.dueTime !== "" && dueDate === null && !found.due_date) {
       found.due_time = TIME_NEEDS_DATE;
@@ -634,8 +639,9 @@ export function QuickAdd({
         <MoreFields
           phone={phone}
           choice={choice}
-          dueDate={shownDueDate}
-          projectId={projectId}
+          shown={shown}
+          elsewhere={chosenElsewhere(choice, result)}
+          context={typed.context}
           errors={errors}
           labelsError={labelsError}
           cleared={cleared}
@@ -650,15 +656,20 @@ export function QuickAdd({
             clearErrors("due_time");
           }}
           onProject={(id, note) => {
-            setChoice((c) => ({ ...c, projectId: id, labelIds: [] }));
+            setChoice((c) => ({ ...c, projectId: id, labelIds: [], labelsAt: null }));
             setCleared(note);
             clearErrors("project_id", "label_ids");
           }}
-          onLabel={(id, on) => {
-            setChoice((c) => ({
-              ...c,
-              labelIds: on ? [...c.labelIds, id] : c.labelIds.filter((x) => x !== id),
-            }));
+          onLabel={(id, on, at) => {
+            setChoice((c) => {
+              const labelIds = on ? [...c.labelIds, id] : c.labelIds.filter((x) => x !== id);
+              // The labels are the project's they were chosen in.
+              return {
+                ...c,
+                labelIds,
+                labelsAt: labelIds.length === 0 ? null : (c.labelsAt ?? at),
+              };
+            });
             setCleared(null);
             clearErrors("label_ids");
           }}
@@ -720,9 +731,12 @@ export function QuickAdd({
 type MoreFieldsProps = {
   phone: boolean;
   choice: Choice;
-  /** The due date shown: More's, else the screen's, else "". */
-  dueDate: string;
-  projectId: string;
+  /** What each field shows, the title's values among them (design 8.4). */
+  shown: MoreShown;
+  /** The labels chosen are of a project the task no longer goes to: listed under their project's name. */
+  elsewhere: boolean;
+  /** The words' context, for the projects' names. */
+  context: Context;
   errors: Errors;
   labelsError: string | undefined;
   cleared: string | null;
@@ -732,14 +746,49 @@ type MoreFieldsProps = {
   onTime(time: string): void;
   /** A new project; note says which chosen labels were cleared, or is null. */
   onProject(id: string, note: string | null): void;
-  onLabel(id: string, on: boolean): void;
+  /** A label of at (the project whose labels are listed) checked or not. */
+  onLabel(id: string, on: boolean, at: string): void;
 };
+
+/**
+ * A control showing a value the title sets (design 8.4): not More's to
+ * change, its border dashed and its value in the text's own colour (a
+ * disabled control's dimming would take that colour below the contrast a
+ * value needs), the pointer an arrow.
+ */
+const fromTitleLook = "border-dashed cursor-default disabled:cursor-default disabled:opacity-100";
+
+/** Each marker's words that set one of a row's fields, once, in the order given. */
+const wordsOf = (...fields: Shown[]) => [...new Set(fields.flatMap((f) => f.fromTitle))];
+
+/** The line under a row of More whose value the title sets, describing its controls. */
+function FromTitle({ id, texts }: { id: string; texts: readonly string[] }) {
+  return (
+    <p id={id} className="text-meta text-muted [overflow-wrap:anywhere]">
+      <Words said={fromTitleWords(texts)} />
+    </p>
+  );
+}
+
+/** The ids that describe a control: its error's, and the title's line when the title sets it. */
+const describedBy = (...ids: (string | false | undefined)[]) =>
+  ids.filter((id): id is string => typeof id === "string").join(" ") || undefined;
 
 /**
  * The expander's controls, each native and labelled (the plan's call 10):
  * the due date and time, the project, and the chosen project's labels.
  * Labels belong to one project, so choosing another project clears every
  * chosen label, and says which.
+ *
+ * They show the values in effect (design 8.4): More's own, else the
+ * title's, else the screen's. A value the title sets is not More's to
+ * change: the date and the time are read-only, the project's select and
+ * a typed label's checkbox disabled, each drawn as not More's own
+ * (fromTitleLook) and described by its row's line, "From the title:
+ * “due tom 2pm”". The labels listed are those of the project the labels
+ * chosen were chosen in, while any are, else the project shown; when that
+ * is not the project the task goes to (elsewhere), a line over them names
+ * it.
  *
  * They are laid out as the task panel's fields are (web design 5, "Quick
  * add"): a row a field, its quiet label first, "Due", "Project" and
@@ -763,8 +812,9 @@ type MoreFieldsProps = {
 function MoreFields({
   phone,
   choice,
-  dueDate,
-  projectId,
+  shown,
+  elsewhere,
+  context,
   errors,
   labelsError,
   cleared,
@@ -777,7 +827,7 @@ function MoreFields({
 }: MoreFieldsProps) {
   const qc = useQueryClient();
   const projects = useProjects();
-  const labels = useLabels(projectId);
+  const labels = useLabels(shown.labelsOf);
   // The one form open, if any: the new project's or the new label's.
   const [creating, setCreating] = useState<"project" | "label" | null>(null);
   // The select shows "New project…", reached by the arrows, not yet chosen.
@@ -787,9 +837,9 @@ function MoreFields({
   const keyed = useRef(false);
   const select = useRef<HTMLSelectElement>(null);
   // What is chosen when a create is answered, which may be after a change.
-  const latest = useRef({ choice, projectId });
+  const latest = useRef({ choice, shown });
   useLayoutEffect(() => {
-    latest.current = { choice, projectId };
+    latest.current = { choice, shown };
   });
   // The project's form closed: focus back on the select, unless the person
   // put it somewhere meanwhile (the other form, a control). In the commit
@@ -807,11 +857,14 @@ function MoreFields({
     due: useId(),
     date: useId(),
     dateError: useId(),
+    dueFromTitle: useId(),
     time: useId(),
     timeError: useId(),
     project: useId(),
     projectError: useId(),
+    projectFromTitle: useId(),
     labels: useId(),
+    labelsFromTitle: useId(),
     labelsError: useId(),
   };
   // The panel's control, one height for every control here. On desktop the
@@ -821,7 +874,12 @@ function MoreFields({
   const control = cn(controlClass, "py-0", phone ? "min-h-11" : "min-h-8");
   // A line of the labels, as tall as a control, so its words sit level with the row's label.
   const line = phone ? "min-h-11" : "min-h-8";
+  const projectId = shown.project.value;
   const missing = projects.data && !projects.data.some((p) => p.id === projectId);
+  const dateFromTitle = shown.dueDate.fromTitle.length > 0;
+  const timeFromTitle = shown.dueTime.fromTitle.length > 0;
+  const projectFromTitle = shown.project.fromTitle.length > 0;
+  const dueWords = wordsOf(shown.dueDate, shown.dueTime);
 
   async function addProject(name: string): Promise<Problem | null> {
     const made = await makeProject(qc, name);
@@ -833,12 +891,14 @@ function MoreFields({
 
   /** "New label…": a label of name made in the chosen project, and checked. */
   async function addLabel(name: string): Promise<Answer> {
-    // A label can be made, but not added with a task that has 50: make none.
-    if (latest.current.choice.labelIds.length >= MAX_LABELS) {
+    // A label can be made, but not added with a task that has 50, the
+    // title's counted: make none.
+    if (latest.current.shown.checked.size >= MAX_LABELS) {
       return { kind: "problem", message: LABELS_MAX };
     }
-    const at = latest.current.projectId;
-    const made = await makeLabel(qc, at, name);
+    const at = latest.current.shown.labelsOf;
+    const atName = qc.getQueryData<Project[]>(keys.projects)?.find((p) => p.id === at)?.name;
+    const made = await makeLabel(qc, { id: at, name: atName ?? null }, name);
     if (!made.ok) {
       const { existing } = made;
       return {
@@ -848,27 +908,30 @@ function MoreFields({
       };
     }
     // Another project was chosen meanwhile: the label is the other's.
-    if (latest.current.projectId !== at) {
+    if (latest.current.shown.labelsOf !== at) {
       return done(`Created “${made.label.name}” in the project chosen before.`);
     }
-    onLabel(made.label.id, true);
+    onLabel(made.label.id, true, at);
     return done(`Created “${made.label.name}” and chose it for this task.`);
   }
 
   /** A label the project has already, offered for a name typed again: checked. */
   function takeLabel(l: Label): Answer {
-    const { choice: now, projectId: at } = latest.current;
+    const { labelsOf: at, checked } = latest.current.shown;
     if (l.project_id !== at) return done(`“${l.name}” is a label of the project chosen before.`);
-    if (!now.labelIds.includes(l.id)) {
-      if (now.labelIds.length >= MAX_LABELS) return { kind: "problem", message: LABELS_MAX };
-      onLabel(l.id, true);
+    if (!checked.has(l.id)) {
+      if (checked.size >= MAX_LABELS) return { kind: "problem", message: LABELS_MAX };
+      onLabel(l.id, true, at);
     }
     return done(`Chose “${l.name}” for this task.`);
   }
 
   function chooseProject(id: string) {
     // As chosen now: a project made is chosen once its create is answered.
-    const { choice: now, projectId: from } = latest.current;
+    const {
+      choice: now,
+      shown: { labelsOf: from },
+    } = latest.current;
     const was = qc.getQueryData<Project[]>(keys.projects)?.find((p) => p.id === from)?.name;
     const names = (qc.getQueryData<Label[]>(keys.labels(from)) ?? [])
       .filter((l) => now.labelIds.includes(l.id))
@@ -902,11 +965,22 @@ function MoreFields({
             type="date"
             min={FIRST_DATE}
             max={LAST_DATE}
-            value={dueDate}
-            onChange={(e) => onDate(e.target.value)}
+            value={shown.dueDate.value}
+            readOnly={dateFromTitle}
+            aria-readonly={dateFromTitle || undefined}
+            onChange={(e) => {
+              if (!dateFromTitle) onDate(e.target.value);
+            }}
             aria-invalid={errors.due_date ? true : undefined}
-            aria-describedby={errors.due_date ? ids.dateError : undefined}
-            className={cn(control, !phone && "min-w-36", dueDate === "" && "text-muted")}
+            aria-describedby={describedBy(
+              errors.due_date && ids.dateError,
+              dateFromTitle && ids.dueFromTitle,
+            )}
+            className={cn(
+              control,
+              !phone && "min-w-36",
+              dateFromTitle ? fromTitleLook : shown.dueDate.value === "" && "text-muted",
+            )}
           />
           <VisuallyHidden asChild>
             <label htmlFor={ids.time}>Due time</label>
@@ -915,15 +989,26 @@ function MoreFields({
             id={ids.time}
             ref={timeRef}
             type="time"
-            value={choice.dueTime}
-            onChange={(e) => onTime(e.target.value)}
+            value={shown.dueTime.value}
+            readOnly={timeFromTitle}
+            aria-readonly={timeFromTitle || undefined}
+            onChange={(e) => {
+              if (!timeFromTitle) onTime(e.target.value);
+            }}
             aria-invalid={errors.due_time ? true : undefined}
-            aria-describedby={errors.due_time ? ids.timeError : undefined}
-            className={cn(control, choice.dueTime === "" && "text-muted")}
+            aria-describedby={describedBy(
+              errors.due_time && ids.timeError,
+              timeFromTitle && ids.dueFromTitle,
+            )}
+            className={cn(
+              control,
+              timeFromTitle ? fromTitleLook : shown.dueTime.value === "" && "text-muted",
+            )}
           />
         </div>
         {errors.due_date ? <Message id={ids.dateError}>{errors.due_date}</Message> : null}
         {errors.due_time ? <Message id={ids.timeError}>{errors.due_time}</Message> : null}
+        {dueWords.length > 0 ? <FromTitle id={ids.dueFromTitle} texts={dueWords} /> : null}
       </Row>
       <Row phone={phone} label={<label htmlFor={ids.project}>Project</label>}>
         <Select
@@ -960,9 +1045,13 @@ function MoreFields({
           }}
           // Left showing "New project…": nothing chosen, the project kept.
           onBlur={() => setOnNew(false)}
+          disabled={projectFromTitle}
           aria-invalid={errors.project_id ? true : undefined}
-          aria-describedby={errors.project_id ? ids.projectError : undefined}
-          className={cn(control, !phone && "min-w-36")}
+          aria-describedby={describedBy(
+            errors.project_id && ids.projectError,
+            projectFromTitle && ids.projectFromTitle,
+          )}
+          className={cn(control, !phone && "min-w-36", projectFromTitle && fromTitleLook)}
         >
           {projects.data ? (
             <>
@@ -981,6 +1070,9 @@ function MoreFields({
           )}
         </Select>
         {errors.project_id ? <Message id={ids.projectError}>{errors.project_id}</Message> : null}
+        {projectFromTitle ? (
+          <FromTitle id={ids.projectFromTitle} texts={shown.project.fromTitle} />
+        ) : null}
         {creating === "project" ? (
           <div className={cn("mt-1 w-full", !phone && "max-w-[360px]")}>
             <NameForm
@@ -999,6 +1091,12 @@ function MoreFields({
           aria-describedby={labelsError ? ids.labelsError : undefined}
           className="flex w-full min-w-0 flex-col"
         >
+          {elsewhere ? (
+            // Not the project the task goes to: whose they are.
+            <p className="text-meta text-muted [overflow-wrap:anywhere]">
+              <Words said={labelsOfWords(shown.labelsOf, context)} />
+            </p>
+          ) : null}
           {/* The labels, then "New label…" after them on the same line,
               or after the words saying there are none: one line for an
               empty project, not two. Its form, open, takes a line. */}
@@ -1010,28 +1108,38 @@ function MoreFields({
                 // Each label's hover reaches past its box, which stays level
                 // with the controls above.
                 <ul className="-ml-1.5 flex min-w-0 flex-wrap">
-                  {labels.data.map((l) => (
-                    <li key={l.id} className="min-w-0">
-                      <label
-                        className={cn(
-                          "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5",
-                          "hover:bg-chip",
-                          line,
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={choice.labelIds.includes(l.id)}
-                          onChange={(e) => {
-                            setLabelNote(null);
-                            onLabel(l.id, e.target.checked);
-                          }}
-                          className={cn("shrink-0 accent-fg", phone ? "size-5" : "size-4")}
-                        />
-                        <span className="truncate">{l.name}</span>
-                      </label>
-                    </li>
-                  ))}
+                  {labels.data.map((l) => {
+                    // The title's: checked, and × on its chip takes it back.
+                    const typed = shown.typedLabels.has(l.id);
+                    return (
+                      <li key={l.id} className="min-w-0">
+                        <label
+                          className={cn(
+                            "inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5",
+                            typed ? "cursor-default" : "cursor-pointer hover:bg-chip",
+                            line,
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={shown.checked.has(l.id)}
+                            disabled={typed}
+                            onChange={(e) => {
+                              if (typed) return;
+                              setLabelNote(null);
+                              onLabel(l.id, e.target.checked, shown.labelsOf);
+                            }}
+                            aria-describedby={typed ? ids.labelsFromTitle : undefined}
+                            className={cn(
+                              "shrink-0 accent-fg disabled:opacity-100",
+                              phone ? "size-5" : "size-4",
+                            )}
+                          />
+                          <span className="truncate">{l.name}</span>
+                        </label>
+                      </li>
+                    );
+                  })}
                 </ul>
               )
             ) : (
@@ -1050,6 +1158,9 @@ function MoreFields({
               />
             ) : null}
           </div>
+          {shown.labelsFromTitle.length > 0 ? (
+            <FromTitle id={ids.labelsFromTitle} texts={shown.labelsFromTitle} />
+          ) : null}
           {/* Always there, so that what it comes to say is announced. */}
           <p role="status" className="text-meta text-muted [overflow-wrap:anywhere] not-empty:mt-1">
             {cleared ?? labelNote}

@@ -2,7 +2,8 @@ import { act, screen, within } from "@testing-library/react";
 import { http } from "msw";
 
 import { choose, labelNameTakenOnServer, renderManage } from "@/features/manage/test-server";
-import { labelNameTaken } from "@/features/manage/writes";
+import { labelNameTaken } from "@/features/pickers/create";
+import { phraseText } from "@/lib/phrase";
 import { LABEL_DATE_SHORTCUT } from "@/features/pickers/names";
 import { project } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
@@ -106,7 +107,10 @@ describe("a new label", () => {
   it("says a name the project has already, unsent, in the app's words, offering nothing", async () => {
     const { user, srv } = await renderManage(world());
     await user.click(within(group("Work")).getByRole("button", { name: "New label…" }));
-    await user.type(within(group("Work")).getByRole("textbox"), "waiting{Enter}");
+    await user.type(within(group("Work")).getByRole("textbox"), "waiting");
+    // In act: the form's answer, sending nothing, comes with no timer,
+    // while the key's own promise goes on.
+    await act(() => user.keyboard("{Enter}"));
     await settle(() => screen.queryByRole("alert") !== null);
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Work already has a label named “waiting”.",
@@ -125,9 +129,10 @@ describe("a new label", () => {
     // again. The label is named in the app's words once the pickers compare
     // names ignoring case (the label-case branch), in the server's until.
     expect(srv.writes()).toEqual([`POST /projects/${work.id}/labels {"name":"urgent"}`]);
-    expect([labelNameTaken("Work", "Urgent"), labelNameTakenOnServer("Urgent")]).toContain(
-      screen.getByRole("alert").textContent,
-    );
+    expect([
+      phraseText(labelNameTaken("Work", "Urgent")),
+      labelNameTakenOnServer("Urgent"),
+    ]).toContain(screen.getByRole("alert").textContent);
     expect(screen.getByRole("textbox", { name: "Name of the new label" })).toHaveValue("urgent");
     expect(srv.reads(`/api/v1/projects/${work.id}/labels`)).toBe(2);
   });

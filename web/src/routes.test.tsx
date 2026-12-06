@@ -30,7 +30,9 @@ import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
 beforeAll(loadLazyRoutes);
-afterEach(() => setRailPinned(false));
+// In act: this hook runs before setup.ts's cleanup, with the app still
+// mounted, and a test that ends pinned re-renders it.
+afterEach(() => act(() => setRailPinned(false)));
 
 const ID = "0123abcd-0000-4000-8000-000000000000";
 

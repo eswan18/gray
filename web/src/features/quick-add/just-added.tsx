@@ -1,9 +1,11 @@
 import {
   hashKey,
+  notifyManager,
   useQuery,
   useQueryClient,
   type QueryClient,
   type QueryKey,
+  type QueryState,
 } from "@tanstack/react-query";
 import { useCallback, useId, useSyncExternalStore } from "react";
 
@@ -125,10 +127,7 @@ export function useJustAdded(listKey: QueryKey = keys.home): {
   const gate = useRefetchGate();
   const store = justAddedOf(qc);
   const hash = hashKey(listKey);
-  const readAt = useSyncExternalStore(
-    (onChange) => qc.getQueryCache().subscribe(onChange),
-    () => qc.getQueryCache().get(hash)?.state.dataUpdatedAt ?? 0,
-  );
+  const readAt = useCachedState(qc, hash, (s) => s?.dataUpdatedAt ?? 0);
   const entries = useSyncExternalStore(store.subscribe, store.get, store.get);
 
   const onAdded = useCallback(
@@ -154,13 +153,42 @@ export function useHomeShown<T extends number | string>(
   read: (h: { dataUpdatedAt: number; data: Home | undefined }) => T,
   fallback: T,
 ): T {
-  return useSyncExternalStore(
-    (onChange) => qc.getQueryCache().subscribe(onChange),
-    () => {
-      const state = qc.getQueryState<Home>(keys.home);
-      return state ? read(state) : fallback;
+  return useCachedState<Home, T>(qc, HOME_HASH, (state) => (state ? read(state) : fallback));
+}
+
+const HOME_HASH = hashKey(keys.home);
+
+/**
+ * What read makes of the cached state of the query whose hash is hash (a
+ * number or a string, so that an unchanged value is the same value), kept
+ * up to date as that query changes, without becoming one of its observers.
+ *
+ * Told of the query's own events only, and on TanStack's next tick, as its
+ * own observers are (notifyManager.batchCalls; useIsFetching subscribes so
+ * too), never at once: the cache tells its listeners synchronously when a
+ * component's useQuery, as it first renders, builds a query or an observer
+ * ("added", "observerOptionsUpdated"). Told at once, of every query, a
+ * screen whose own list had just arrived, and which was rendering again for
+ * it, was updated in the middle of quick add's render (its first
+ * useProjects built the projects' query), the value it would read being
+ * newer than the one it had last shown: React's "Cannot update a component
+ * while rendering a different component".
+ */
+function useCachedState<D, T extends number | string>(
+  qc: QueryClient,
+  hash: string,
+  read: (state: QueryState<D> | undefined) => T,
+): T {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const later = notifyManager.batchCalls(onChange);
+      return qc.getQueryCache().subscribe((event) => {
+        if (event.query.queryHash === hash) later();
+      });
     },
+    [qc, hash],
   );
+  return useSyncExternalStore(subscribe, () => read(qc.getQueryCache().get<D>(hash)?.state));
 }
 
 /**

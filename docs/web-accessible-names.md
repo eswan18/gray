@@ -86,6 +86,15 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   "Add project" and "Cancel" under the select; under the labels, the
   button "New label…" opens the field "Name of the new label" with
   "Add label" and "Cancel" (see "A new project or label").
+- More shows the values in effect, the title's among them (typed entry
+  design 8.4). A value a marker in the title sets keeps its control's
+  name, and the control is described by its row's line `From the title:
+  “<the words typed>”` (`From the title: “due tom 2pm”`; `From the
+  title: “+health”, “#errands”` for the labels): "Due date" and "Due
+  time" are then read only, still in the tab order; "Project" and a typed
+  label's checkbox are disabled. Labels chosen under More for a project
+  the task no longer goes to are listed under the line `<project>’s
+  labels`.
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
 - Each section is a `<section>` labelled by its heading (role `region`):
@@ -287,9 +296,13 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
   Save and Cancel, in that order. Focus goes into
   the field; Enter adds; Escape cancels the form only (the popover, sheet
   or panel stays open). A name refused, or a create Gray did not confirm,
-  is said in a `role="alert"` under the field; a label of that name the
-  project has, ignoring case, is offered as the button `Use “<name>”`,
-  named by that label's own name (`Use “urgent”` for `Urgent` typed).
+  is said in a `role="alert"` under the field. A label of that name the
+  project has, ignoring case, is said in one sentence wherever a label is
+  made (the panel's popover, quick add's More, a project's screen,
+  Manage): `<project> already has a label named “<name>”.`, the label's
+  own name (`Home already has a label named “urgent”.` for `Urgent`
+  typed); where a task is being labelled it is also offered as the button
+  `Use “<name>”`, named by that label's own name (`Use “urgent”`).
 - Once closed, focus goes back to "New label…", quick add's "Project"
   select, or the panel's "Project: <name>, change"; a label made says so
   in a `role="status"`: `Created “<name>” and put it on the task.` (the

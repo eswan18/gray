@@ -113,14 +113,16 @@ type User = ReturnType<typeof userEvent.setup>;
  * none of (the browser suite takes the pointer's way).
  */
 async function sub(user: User, name: string, group = name) {
-  item(name).focus();
+  // In act: an item's focus is state of Radix's (the item's, the menu's
+  // roving focus).
+  act(() => item(name).focus());
   await user.keyboard("{ArrowRight}");
   return screen.findByRole("group", { name: group });
 }
 
 /** Chooses el, an item of a submenu, from the keyboard. */
 async function choose(user: User, el: HTMLElement) {
-  el.focus();
+  act(() => el.focus());
   await user.keyboard("{Enter}");
 }
 
@@ -400,7 +402,7 @@ describe("the items", () => {
   it("Labels says so when the project has none", async () => {
     const s = await open();
     await s.user.click(more("Pay rent"));
-    item("Labels").focus();
+    act(() => item("Labels").focus());
     await s.user.keyboard("{ArrowRight}");
     await screen.findByText("This project has no labels yet.");
   });
