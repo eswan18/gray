@@ -75,7 +75,9 @@ func realisticSession(t *testing.T, version string) {
 		"overdue_mode": "bump_next"})
 	reviewRef, reviewID := str(review, "task", "ref"), str(review, "task", "id")
 	call("list_tasks", map[string]any{"project": "Home renovation"})
-	call("get_task", map[string]any{"task": paintRef})
+	// Buy paint's reference again, as the answer gives it: Weekly review,
+	// added since, may share its first digits and lengthen it.
+	paintRef = str(call("get_task", map[string]any{"task": paintID}), "task", "ref")
 	call("update_task", map[string]any{"task": paintRef, "due_time": "09:00", "description": "Two litres, matt white"})
 	call("add_comment", map[string]any{"task": paintRef, "body": "The hardware shop opens at nine."})
 	call("set_task_labels", map[string]any{"task": paintRef, "labels": []any{}})

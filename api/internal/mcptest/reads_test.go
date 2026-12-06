@@ -119,7 +119,34 @@ func seed(t *testing.T, h *Harness, scope string) *seeded {
 	desc := descriptionSentinel
 	s.described, err = h.Ops.CreateTask(ctx, s.user, wire.TaskCreate{Title: "Described", Description: &desc})
 	require.NoError(t, err)
+	// Each task as it is now, all made: a short id read as its task was
+	// made can be shared by a task made after it, which lengthens it, and
+	// the one read before then names both. A test that makes another task
+	// names these by id, or reads them again.
+	for _, task := range []*wire.Task{&s.task, &s.notReady, &s.done, &s.expired, &s.described} {
+		*task, err = h.Ops.GetTask(ctx, s.user, task.ID.String())
+		require.NoError(t, err)
+	}
 	return s
+}
+
+// refNow is the short id of s's task id as it is now.
+func refNow(t *testing.T, h *Harness, s *seeded, id uuid.UUID) string {
+	t.Helper()
+	task, err := h.Ops.GetTask(context.Background(), s.user, id.String())
+	require.NoError(t, err)
+	return task.ShortID
+}
+
+// sharedByOneOf reports whether one of s's tasks has an id that ref, a
+// short id, is a prefix of.
+func sharedByOneOf(s *seeded, ref string) bool {
+	for _, task := range []wire.Task{s.task, s.notReady, s.done, s.expired, s.described} {
+		if strings.HasPrefix(strings.ReplaceAll(task.ID.String(), "-", ""), ref) {
+			return true
+		}
+	}
+	return false
 }
 
 func addDays(t *testing.T, d wire.Date, n int) wire.Date {
@@ -250,7 +277,13 @@ func TestAnotherPersonsThingsAreNotFoundToTheReadTools(t *testing.T) {
 	me := seed(t, h, "gray:read")
 	session := me.Connect(Modern)
 
-	for _, ref := range []string{other.task.ID.String(), other.task.ShortID, strings.ReplaceAll(other.task.ID.String(), "-", "")} {
+	refs := []string{other.task.ID.String(), strings.ReplaceAll(other.task.ID.String(), "-", "")}
+	// The other's short id too, unless a task of mine shares its digits (one
+	// time in 65,536 for each of my tasks), when it is a reference to mine.
+	if !sharedByOneOf(me, other.task.ShortID) {
+		refs = append(refs, other.task.ShortID)
+	}
+	for _, ref := range refs {
 		text := Fails(t, Call(t, session, "get_task", map[string]any{"task": ref}))
 		assert.Equal(t, "No such task (or not one you can see)", text, ref)
 	}
@@ -269,7 +302,9 @@ func TestAnotherPersonsThingsAreNotFoundToTheReadTools(t *testing.T) {
 	// No clause reaches another's tasks.
 	list = Out[taskList](t, Call(t, session, "list_tasks", map[string]any{"where": "true", "limit": 100}))
 	for _, r := range list.Tasks {
-		assert.NotEqual(t, other.task.ShortID, r.Ref)
+		if !sharedByOneOf(me, other.task.ShortID) {
+			assert.NotEqual(t, other.task.ShortID, r.Ref)
+		}
 		assert.NotContains(t, r.Title, "Described"+other.Sub)
 	}
 	var mine int

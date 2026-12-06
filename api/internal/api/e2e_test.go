@@ -118,6 +118,12 @@ func TestEndToEnd(t *testing.T) {
 		"rrule": "FREQ=DAILY", "repeat_mode": "schedule"}, &water)
 	ada.mustDo(t, http.MethodPost, path("tasks"), map[string]any{"title": "Someday", "description": "d"}, &someday)
 	assert.Equal(t, personal, water.ProjectID.String())
+	// Each as it is now, all three made: a short id read as its task was
+	// made can be shared by a task made after it, which lengthens it, and
+	// the one read before then names both.
+	for _, task := range []*wire.Task{&report, &water, &someday} {
+		ada.mustDo(t, http.MethodGet, path("tasks", task.ID.String()), nil, task)
+	}
 	assert.Regexp(t, `^[0-9a-f]{4,32}$`, water.ShortID)
 
 	// Lists: by where, by where and project, by a saved filter.

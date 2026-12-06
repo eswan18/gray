@@ -635,6 +635,23 @@ data through it, so treat a change to it as a change to who can do what.
   which the `collation:` rule requires, so text in a test database sorts by
   code point (`'B' < 'a'`), as in production. No test may expect a
   locale's order.
+- A task's short id names it only until another task of the user's is
+  made: it is the shortest prefix of the id that no other of their tasks
+  shares, deleted ones included, so a task made later can share it and
+  lengthen it, and the one read before then names both and is refused as
+  ambiguous. With random ids that is one time in 65,536 for each task made
+  after, so a test that keeps a short id (from a create, a list, a
+  printed line) across making another task fails now and then. A test
+  names a task by its id, or reads its reference again once the last task
+  is made (clitest's `refOf`; mcptest's `seed` reads its tasks again);
+  `TestARefPrintedBeforeAnotherTaskSharesIt` (`internal/clitest`) holds
+  what a reference printed before does. Before a pull request that adds or
+  changes a test that makes tasks through the server, run its package with
+  `GRAY_TASK_IDS_COLLIDE=1` (testdb's `CollideTaskIDs`), under which each
+  new task's id begins with the short id every earlier task had as it was
+  made, so that every such test fails, every time: `GRAY_TASK_IDS_COLLIDE=1
+  GRAY_REQUIRE_DOCKER=1 go test -count=1 ./internal/clitest/
+  ./internal/mcptest/ ./internal/api/ ./internal/ops/`.
 - A test that checks a plan, or the rows a statement reads, runs its
   statements through `internal/db`'s `WithUser` (a `db.Pool` opened on the
   test database's `AppURL`), so that they run under the first statement's

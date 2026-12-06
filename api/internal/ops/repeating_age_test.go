@@ -43,18 +43,18 @@ func TestRepeatingTasksRollForwardCanMove(t *testing.T) {
 	stay := e.mustCreate(e.a, wire.TaskCreate{Title: "stay", DueDate: &past, RRule: &ended})
 
 	// On update.
-	_, err = e.ops.UpdateTask(e.ctx, e.a, ok.ShortID, wire.TaskPatch{DueDate: wire.Some(tooOld)})
+	_, err = e.ops.UpdateTask(e.ctx, e.a, ok.ID.String(), wire.TaskPatch{DueDate: wire.Some(tooOld)})
 	requireField(t, err, "due_date", "50 years")
-	_, err = e.ops.UpdateTask(e.ctx, e.a, stay.ShortID, wire.TaskPatch{OverdueMode: wire.Some("bump_next")})
+	_, err = e.ops.UpdateTask(e.ctx, e.a, stay.ID.String(), wire.TaskPatch{OverdueMode: wire.Some("bump_next")})
 	requireField(t, err, "rrule", "on or after today")
-	_, err = e.ops.UpdateTask(e.ctx, e.a, ok.ShortID, wire.TaskPatch{RRule: wire.Some(ended)})
+	_, err = e.ops.UpdateTask(e.ctx, e.a, ok.ID.String(), wire.TaskPatch{RRule: wire.Some(ended)})
 	requireField(t, err, "rrule")
 
 	// The old bump_next task, unchanged, rolls to today.
 	n, err := e.ops.RollOverdue(e.ctx, e.a)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	got := e.get(e.a, ok.ShortID)
+	got := e.get(e.a, ok.ID.String())
 	assert.Equal(t, "FREQ=DAILY", *got.RRule)
 	assert.Equal(t, today, *got.DueDate)
 }

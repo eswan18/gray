@@ -42,11 +42,32 @@ func shortOf(t *testing.T, h *Harness, args ...string) (string, uuid.UUID) {
 	require.Equal(t, cli.ExitOK, r.Code, "add %v: %s", args, r.Stderr)
 	m := added.FindStringSubmatch(r.Stdout)
 	require.NotNil(t, m, "%q", r.Stdout)
-	status, body := h.Get(t, "/api/v1/tasks/"+m[2])
+	return m[2], idOf(t, h, m[2])
+}
+
+// idOf is the id of the live task ref names.
+func idOf(t *testing.T, h *Harness, ref string) uuid.UUID {
+	t.Helper()
+	status, body := h.Get(t, "/api/v1/tasks/"+ref)
 	require.Equal(t, http.StatusOK, status, "%s", body)
 	var task wire.Task
 	require.NoError(t, json.Unmarshal(body, &task))
-	return m[2], task.ID
+	return task.ID
+}
+
+// refOf is the short id of the task id, which must be live, as the server
+// gives it now: the reference gray prints for it. A short id is the
+// shortest prefix of the id that no other of the user's tasks shares, so a
+// task made later can share it and lengthen it, and the old one then
+// matches both: a test that makes another task reads a reference again
+// before it uses it, or names the task by its id.
+func refOf(t *testing.T, h *Harness, id uuid.UUID) string {
+	t.Helper()
+	status, body := h.Get(t, "/api/v1/tasks/"+id.String())
+	require.Equal(t, http.StatusOK, status, "%s", body)
+	var task wire.Task
+	require.NoError(t, json.Unmarshal(body, &task))
+	return task.ShortID
 }
 
 // event is one of a task's history events, as a test asserts on it.
@@ -208,7 +229,9 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 	assert.Equal(t, []event{{"completed", water.DueDate.String()}, {"skipped", *row.DueDate}}, events(t, h, sub, water.ID))
 	assert.False(t, completed(t, h, sub, water.ID))
 
-	// Skip of a one-off is the server's refusal, shown as it is.
+	// Skip of a one-off is the server's refusal, shown as it is. Water
+	// plants was made since short was printed: read it again.
+	short = refOf(t, h, id)
 	r = h.Run("skip", short)
 	assert.Equal(t, cli.ExitFailure, r.Code)
 	assert.Equal(t, "error: Only a repeating task can be skipped\n", r.Stderr)
@@ -245,6 +268,7 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 	assert.True(t, h.OwnTask(t, sub, otherID).Deleted)
 
 	// comment and comment list.
+	short = refOf(t, h, id)
 	r = h.Run("comment", short, "Need", "the", "oat", "kind")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	assert.Equal(t, "  + Comment on Oat milk\n", r.Stdout)
@@ -281,7 +305,7 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 			t.Errorf("%v --json: %s", args, p)
 		}
 	}
-	r = h.Run("skip", water.ShortID, "--json")
+	r = h.Run("skip", refOf(t, h, water.ID), "--json")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	for _, p := range memberProblems(t, []byte(r.Stdout), wire.Task{}) {
 		t.Errorf("skip --json: %s", p)
@@ -480,9 +504,11 @@ func TestDoneOfFiveWithOneRefused(t *testing.T) {
 	}
 	// Three is completed already, so its completion is refused.
 	send(t, h, http.MethodPost, "/api/v1/tasks/"+tasks[2].ID.String()+"/complete", `{}`, http.StatusOK)
+	// The references gray prints now, with all five made: an earlier one
+	// can be shared by a task made after it.
 	refs := make([]string, len(tasks))
 	for i, task := range tasks {
-		refs[i] = task.ShortID
+		refs[i] = refOf(t, h, task.ID)
 	}
 	r := h.Run(append([]string{"done"}, refs...)...)
 	assert.Equal(t, cli.ExitFailure, r.Code)

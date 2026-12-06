@@ -440,6 +440,8 @@ func TestDeleteTask(t *testing.T) {
 	e := newEnv(t)
 	task := e.mustCreate(e.a, wire.TaskCreate{Title: "t"})
 	keep := e.mustCreate(e.a, wire.TaskCreate{Title: "keep"})
+	// Its short id with keep made, which may share its first digits.
+	task = e.get(e.a, task.ID.String())
 	deleted, err := e.ops.DeleteTask(e.ctx, e.a, task.ShortID)
 	require.NoError(t, err)
 	assert.Equal(t, ops.DeletedTask{ID: task.ID, Title: "t", Project: "Personal"}, deleted)

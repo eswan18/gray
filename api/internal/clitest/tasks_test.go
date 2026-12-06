@@ -1,6 +1,7 @@
 package clitest
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -431,13 +432,18 @@ func TestOneCommandStaysUnderTheServersCap(t *testing.T) {
 
 	// gray done of five: each resolved, then each completed, one request
 	// at a time, so never more in flight than the first part allows.
-	var refs []string
+	var ids []uuid.UUID
 	for range 5 {
 		r := h.Run("add", "x", "--json")
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		var task wire.Task
 		require.NoError(t, json.Unmarshal([]byte(r.Stdout), &task))
-		refs = append(refs, task.ShortID)
+		ids = append(ids, task.ID)
+	}
+	// Each one's reference as gray prints it once all are made.
+	var refs []string
+	for _, id := range ids {
+		refs = append(refs, refOf(t, h, id))
 	}
 	before := len(h.Requests())
 	r = h.Run(append([]string{"done"}, refs...)...)
@@ -574,6 +580,65 @@ func TestRawRulesAreNotWarnedOfFalsely(t *testing.T) {
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		assert.Equal(t, tt.next, *h.OwnTask(t, sub, task.ID).DueDate, "%s due %s", tt.rule, tt.due)
 	}
+}
+
+// A reference gray printed names its task until a task made later shares
+// its digits: then it names both and is refused, listing both, deleted or
+// not, and the references gray prints from then on name each, deleted with
+// their project too. A test that keeps a reference across making another
+// task meets this one time in 65,536 for each task made, with ids chosen
+// at random: these are chosen.
+func TestARefPrintedBeforeAnotherTaskSharesIt(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "shared-prefix")
+	user := h.UserID(t, sub)
+	r := h.Run("project", "add", "Office", "--json")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	var office wire.Project
+	require.NoError(t, json.Unmarshal([]byte(r.Stdout), &office))
+	one := uuid.MustParse("d00d1000-0000-4000-8000-000000000001")
+	two := uuid.MustParse("d00d2000-0000-4000-8000-000000000002")
+	seed := func(id uuid.UUID, title string) {
+		_, err := h.DB.Owner.Exec(context.Background(), `INSERT INTO gray.tasks (id, project_id, title, overdue_mode, created_by)
+			VALUES ($1, $2, $3, 'stay', $4)`, id, office.ID, title, user)
+		require.NoError(t, err)
+	}
+
+	seed(one, "one")
+	r = h.Run("ls")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "  d00d  one\n", "alone, its first four digits")
+
+	seed(two, "two")
+	ambiguous := func(one, two string) string {
+		return "error: That reference matches more than one task\n" +
+			"  REF: that reference matches 2 tasks; use more of the id:\n" +
+			"       d00d1 " + one + "\n" +
+			"       d00d2 " + two + "\n"
+	}
+	r = h.Run("show", "d00d")
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, ambiguous("one", "two"), r.Stderr, "the reference printed before two names both")
+	r = h.Run("ls")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "  d00d1  one\n")
+	assert.Contains(t, r.Stdout, "  d00d2  two\n")
+	r = h.Run("done", "d00d2")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.True(t, completed(t, h, sub, two))
+	assert.False(t, completed(t, h, sub, one))
+
+	r = h.Run("project", "rm", "--yes", office.ID.String())
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	for _, ref := range []string{"d00d1", "d00d2"} {
+		r = h.Run("show", ref)
+		assert.Equal(t, cli.ExitFailure, r.Code, ref)
+		assert.Equal(t, "error: That task was deleted\n", r.Stderr, "a reference ls printed, after the delete: %s", ref)
+	}
+	r = h.Run("show", "d00d")
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, ambiguous("(deleted)", "(deleted)"), r.Stderr, "deleted, they still share it")
 }
 
 // Runs of spaces in a title cannot push part of it to a line of its own

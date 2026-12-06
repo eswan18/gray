@@ -104,10 +104,13 @@ func (w exampleWorld) make(t *testing.T, m *Harness) map[string]string {
 	if !w.noWeekly {
 		post(t, m, "/api/v1/filters", `{"name":"weekly","where":"due_date < CURRENT_DATE + 7"}`, nil)
 	}
+	// Each task's reference as gray prints it now: water, made after milk,
+	// may share milk's first digits and lengthen its reference.
 	if w.milkDone {
-		require.Equal(t, cli.ExitOK, m.Run("done", milk.ShortID).Code)
+		require.Equal(t, cli.ExitOK, m.Run("done", refOf(t, m, milk.ID)).Code)
 	}
-	return map[string]string{exampleTask: milk.ShortID, exampleRepeating: water.ShortID, exampleWorkProjID: work.ID.String()}
+	return map[string]string{exampleTask: refOf(t, m, milk.ID), exampleRepeating: refOf(t, m, water.ID),
+		exampleWorkProjID: work.ID.String()}
 }
 
 // asks reports whether args delete without --yes, and so ask first.

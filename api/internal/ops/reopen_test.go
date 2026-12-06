@@ -110,9 +110,9 @@ func TestCompleteThenReopenAlwaysWorks(t *testing.T) {
 	once := e.mustCreate(e.a, wire.TaskCreate{Title: "once", DueDate: &due})
 	for i := range 200 {
 		for _, task := range []wire.Task{daily, once} {
-			_, err := e.complete(e.a, task.ShortID, &due)
+			_, err := e.complete(e.a, task.ID.String(), &due)
 			require.NoError(t, err, "round %d, %s", i, task.Title)
-			got, err := e.ops.ReopenTask(e.ctx, e.a, task.ShortID)
+			got, err := e.ops.ReopenTask(e.ctx, e.a, task.ID.String())
 			require.NoError(t, err, "round %d, %s", i, task.Title)
 			require.Equal(t, due, *got.DueDate)
 			require.Nil(t, got.CompletedAt)

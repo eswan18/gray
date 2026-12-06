@@ -97,7 +97,7 @@ func TestReopenPickerFilterIsAccepted(t *testing.T) {
 	repeating := addJSON(t, h, "Water plants", "--every", "week", "--due", "2027-01-02")
 	open := addJSON(t, h, "Still open")
 	for _, task := range []wire.Task{oneOff, repeating} {
-		r := h.Run("done", task.ShortID)
+		r := h.Run("done", refOf(t, h, task.ID))
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	}
 	q := url.Values{"where": {"completed_at IS NOT NULL OR is_recurring"}, "sort": {"updated_at"}, "order": {"desc"},
