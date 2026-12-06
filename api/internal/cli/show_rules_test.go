@@ -55,6 +55,7 @@ func TestShowDescribesWhatTheServerDoes(t *testing.T) {
 			server := serverNext(t, rule, due, 3)
 			task := fakeapi.Task(fakeapi.Due(d), fakeapi.Repeating(rule, "schedule"))
 			s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", fakeapi.OK(task))
+			s.fake.Reply(http.MethodGet, pathTasks+"/a3f9c2e0000040008000000000000001/record", fakeapi.OK(fakeapi.Record()))
 			s.replyMe()
 			r := s.run("show", "a3f9")
 			require.Equal(t, ExitOK, r.code, r.stderr)

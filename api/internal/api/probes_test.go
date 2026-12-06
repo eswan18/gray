@@ -232,6 +232,7 @@ func TestOthersObjectsAreIndistinguishableFromMissingOnes(t *testing.T) {
 		"POST /api/v1/tasks/{ref}/move":        map[string]string{"project_id": bobsProject},
 		"PUT /api/v1/tasks/{ref}/labels":       map[string]any{"label_ids": []string{}},
 		"GET /api/v1/tasks/{ref}/events":       nil,
+		"GET /api/v1/tasks/{ref}/record":       nil,
 		"GET /api/v1/tasks/{ref}/comments":     nil,
 		"POST /api/v1/tasks/{ref}/comments":    map[string]string{"body": "x"},
 		"PATCH /api/v1/comments/{id}":          map[string]string{"body": "x"},

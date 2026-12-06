@@ -194,6 +194,16 @@ func (c *Client) ListTaskEvents(ctx context.Context, ref string, lp wire.ListPar
 	return do[[]wire.TaskEvent](ctx, c, call{method: http.MethodGet, path: path, query: listQuery(lp), kind: read})
 }
 
+// TaskRecord is GET /api/v1/tasks/{ref}/record: a repeating task's track
+// record.
+func (c *Client) TaskRecord(ctx context.Context, ref string) (Result[wire.TrackRecord], error) {
+	path, err := taskPath(ref, "/record")
+	if err != nil {
+		return Result[wire.TrackRecord]{}, err
+	}
+	return do[wire.TrackRecord](ctx, c, call{method: http.MethodGet, path: path, kind: read})
+}
+
 // ListFilters is GET /api/v1/filters.
 func (c *Client) ListFilters(ctx context.Context, lp wire.ListParams) (Result[[]wire.SavedFilter], error) {
 	return do[[]wire.SavedFilter](ctx, c, call{method: http.MethodGet, path: api + "/filters", query: listQuery(lp), kind: read})

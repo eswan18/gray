@@ -430,6 +430,22 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			assert.Equal(t, task.ID, events[0].TaskID)
 			assert.Equal(t, "completed", events[0].Kind)
 		},
+		"GET /api/v1/tasks/{ref}/record": func(t *testing.T) {
+			today := u.me(t).Today
+			task := u.newTask(t, map[string]any{"title": unique("Counted"), "due_date": today, "rrule": "FREQ=DAILY",
+				"repeat_mode": "schedule"})
+			exactly[wire.Task](t, u.do(http.MethodPost, path("tasks", task.ShortID, "complete"), ""))
+			exactly[wire.Task](t, u.do(http.MethodPost, path("tasks", task.ShortID, "skip"), ""))
+			got := exactly[wire.TrackRecord](t, u.do(http.MethodGet, path("tasks", task.ShortID, "record"), nil))
+			window := wire.RecordWindow{From: today, Done: 1, Skipped: 1}
+			assert.Equal(t, wire.TrackRecord{TaskID: task.ID, Today: today, Since: today, SinceReason: wire.SinceCreated,
+				Last30: window, Last365: window, LastDone: &today, Recent: []wire.RecordMark{
+					{Date: today, Outcome: wire.OutcomeDone}, {Date: addDays(t, today, 1), Outcome: wire.OutcomeSkipped}}}, got)
+
+			oneOff := u.newTask(t, map[string]any{"title": unique("Once")})
+			u.do(http.MethodGet, path("tasks", oneOff.ShortID, "record"), nil).requireError(t, http.StatusBadRequest,
+				"VALIDATION_ERROR", "Only a repeating task has a track record")
+		},
 
 		"GET /api/v1/tasks/{ref}/comments": func(t *testing.T) {
 			task := u.newTask(t, map[string]any{"title": unique("Discussed")})

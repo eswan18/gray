@@ -334,8 +334,8 @@ func TestNonNullableMatchesTheOperations(t *testing.T) {
 // Each interface has exactly the members encoding/json writes for the Go
 // type: a required member always, an optional one only sometimes. This
 // holds the generator to the encoder, MarshalJSON methods included. A type
-// with a wire.Date member is encoded with a date in it, since the zero Date
-// cannot be encoded.
+// with a wire.Date member, its own or a member struct's, is encoded with a
+// date in it, since the zero Date cannot be encoded.
 func TestMembersMatchTheEncoder(t *testing.T) {
 	g, err := newGenerator(allTypes(), wire.NonNullable())
 	require.NoError(t, err)
@@ -364,15 +364,22 @@ func TestMembersMatchTheEncoder(t *testing.T) {
 
 	day, err := wire.NewDate(2026, 12, 3)
 	require.NoError(t, err)
+	var dated func(value reflect.Value)
+	dated = func(value reflect.Value) {
+		for i := range value.NumField() {
+			switch f := value.Field(i); {
+			case f.Type() == reflect.TypeFor[wire.Date]():
+				f.Set(reflect.ValueOf(day))
+			case f.Kind() == reflect.Struct && f.CanSet() && g.types[f.Type().Name()] == f.Type():
+				dated(f)
+			}
+		}
+	}
 	checked := 0
 	for _, v := range allTypes() {
 		rt := reflect.TypeOf(v)
 		value := reflect.New(rt).Elem()
-		for i := range rt.NumField() {
-			if rt.Field(i).Type == reflect.TypeFor[wire.Date]() {
-				value.Field(i).Set(reflect.ValueOf(day))
-			}
-		}
+		dated(value)
 		data, err := json.Marshal(value.Interface())
 		if err != nil {
 			t.Logf("%s: not encodable: %v", rt.Name(), err)

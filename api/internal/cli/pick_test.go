@@ -123,8 +123,11 @@ func pickerRows() []pickerRow {
 	next := waterPlants(fakeapi.Due("2026-12-05"))
 	return []pickerRow{
 		{name: "show", args: []string{"show"}, list: callListTasks,
-			before: all(listReply(pickerList()...), taskReply(waterFullRef, water), func(s *apiEnv) { s.replyMe() }),
-			calls:  []string{getCall(waterFullRef)}, stdout: "Water plants"},
+			before: all(listReply(pickerList()...), taskReply(waterFullRef, water), func(s *apiEnv) { s.replyMe() },
+				func(s *apiEnv) {
+					s.fake.Reply(http.MethodGet, actionPath(waterFullRef, "/record"), fakeapi.OK(fakeapi.Record()))
+				}),
+			calls: []string{getCall(waterFullRef), "GET " + actionPath(waterFullRef, "/record")}, stdout: "Water plants"},
 		{name: "edit --due fri", args: []string{"edit", "--due", "fri"}, list: callListTasks,
 			before: all(listReply(pickerList()...), func(s *apiEnv) { s.replyMe() },
 				writeReply(http.MethodPatch, waterID, "", fakeapi.OK(waterPlants(fakeapi.Due("2026-12-04"))))),

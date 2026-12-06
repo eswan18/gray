@@ -1570,6 +1570,67 @@ the label, since it knows only the old index; nothing is written. The
    `urgent`, `gray label add Urgent` answers `NAME: a label named "urgent"
    already exists in this project`.
 
+## Migration 15: track record
+
+Migration 15 (`0015_track_record.up.sql`) adds what a repeating task's
+track record needs (track record design, section 4): the column
+`gray.tasks.repeat_changed_at`, when how a task repeats last changed (its
+repeat mode, or its rule other than an end date), kept by the trigger
+`set_repeat_changed_at`, which `gray_app` cannot write around; and the
+column `gray.task_events.rolled_forward`, whether "Moves to the next
+occurrence" wrote a skipped event, with its one `INSERT` grant to
+`gray_app`. Neither column has a default, so no row is rewritten; every
+existing task's `repeat_changed_at` and every existing event's
+`rolled_forward` is null, and a task's record counts from when it was made.
+It checks no data, so there is no pre-flight, and nothing in it can fail
+but a lock.
+
+It is an ordinary migration: merge, glance at staging, promote ("An
+ordinary migration"). It locks `gray.tasks` and `gray.task_events` together
+with migration 11's loop, for at most 30 seconds, so "If something goes
+wrong" applies to it as written, and before it "The version" is `14|f`. If
+a session holds either table throughout, it gives up with 55P03, version
+14 is recorded again, not dirty, and the Job's retries run it again. It
+adds one column grant and changes no policy or view, so the restore point
+of "A migration that changes policies" (`before-0015-<date>`) is optional,
+as for 12 and 14: no row of yours changes.
+
+Between the Job and the new pod's readiness the release before still
+serves, and works as it did: it reads no new column; its edits of a rule
+or a repeat mode move `repeat_changed_at` through the trigger; and its
+completions, skips and rolls name the columns they set, so their events'
+`rolled_forward` is null, unknown, which the record reads from the
+event's shape as it reads every event from before the migration
+(`TestTrackRecordMigrationKeepsWhatIsThere`). Release a `gray` that shows
+the record only once the new server serves: against the old one, `gray
+show` of a repeating task prints the task, then says the record could not
+be read, and exits 1. The `owner_psql` helper is the one under "If
+something goes wrong".
+
+- **Its check** (optional), on staging and then on production:
+
+  ```sh
+  owner_psql <env> -At -c "SELECT version || '|' || dirty FROM public.schema_migrations;" \
+    -c "SELECT (to_regprocedure('gray.set_repeat_changed_at()') IS NOT NULL)
+        || '|' || (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'gray.tasks'::regclass AND tgname = 'set_repeat_changed_at')
+        || '|' || has_column_privilege('gray_app', 'gray.task_events', 'rolled_forward', 'INSERT')
+        || '|' || has_column_privilege('gray_app', 'gray.tasks', 'repeat_changed_at', 'UPDATE');"
+  ```
+
+  **Applied:** `15|f` and `true|1|true|false`: the trigger's function and
+  the trigger are there, `gray_app` may write `rolled_forward` on insert,
+  and may not write `repeat_changed_at`. Before it, the second query fails,
+  since the column it names is not there yet.
+- **After a release has served for a while** (optional): an event written
+  since has `rolled_forward` set, `t` for a roll and `f` for anything a
+  person did; `null` only for those from before, or from the release
+  before during the deploy:
+
+  ```sh
+  owner_psql <env> -c "SELECT kind, rolled_forward, count(*) FROM gray.task_events
+    WHERE occurred_at > now() - interval '1 day' GROUP BY 1, 2 ORDER BY 1, 2;"
+  ```
+
 ## Backups: where they are, and proving one restores
 
 Production is backed up every night, at 06:00 UTC, by the CronJob

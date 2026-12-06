@@ -322,6 +322,24 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			_, err := ListTaskEvents(ctx, tx, task.id, Page{Limit: 200})
 			return err
 		}},
+		// A repeating task's track record (GET /api/v1/tasks/{ref}/record),
+		// as internal/ops' TaskRecord composes it; its roll is "roll
+		// forward"'s.
+		{"read a task's track record", func(ctx context.Context, tx pgx.Tx) error {
+			id, err := ResolveTask(ctx, tx, hexOf(repeating.id)[:8])
+			if err != nil {
+				return err
+			}
+			if _, err := GetMe(ctx, tx); err != nil {
+				return err
+			}
+			rt, err := GetRecordTask(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			_, err = ListRecordEvents(ctx, tx, id, rt.SinceAt)
+			return err
+		}},
 		{"list saved filters", func(ctx context.Context, tx pgx.Tx) error {
 			_, err := ListFilters(ctx, tx, Page{Limit: 200})
 			return err

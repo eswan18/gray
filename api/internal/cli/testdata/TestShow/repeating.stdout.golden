@@ -10,3 +10,12 @@
   Created   2026-11-30 09:04
   Updated   2026-11-30 09:04
   Id        7c210000-0000-4000-8000-000000000002
+
+  Track record
+    Counts since Jun 26, when this task was created.
+                  Done  Skipped  Missed
+    Last 30 days     3        1       1
+    Since Jun 26    19        3       2
+    ✓ ✓ ✓ ↷ ✓ ✓ ✓ ◦ ✓ ✓ ✓ ✓ ✓ ✓
+    ✓ done  ↷ skipped  ◦ missed, oldest first
+    Last done Nov 28

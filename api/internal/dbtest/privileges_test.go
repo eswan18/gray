@@ -95,7 +95,7 @@ var appInsertableColumns = map[string][]string{
 	"tasks": {"project_id", "title", "description", "priority", "due_date", "due_time",
 		"ready_date", "ready_lead_days", "rrule", "repeat_mode", "overdue_mode",
 		"completed_at", "created_by", "parent_task_id", "position", "assignee_id"},
-	"task_events": {"task_id", "project_id", "kind", "occurrence_date", "actor_id"},
+	"task_events": {"task_id", "project_id", "kind", "occurrence_date", "actor_id", "rolled_forward"},
 	"labels":      {"project_id", "name"},
 	"task_labels": {"task_id", "label_id", "project_id"},
 	"comments":    {"task_id", "project_id", "author_id", "body"},
@@ -369,6 +369,7 @@ func TestFunctionGrants(t *testing.T) {
 		"gray.check_task_label_in_project()": {false, false, false, false},
 		"gray.check_task_label_count()":      {false, false, false, false},
 		"gray.set_updated_at()":              {false, false, false, false},
+		"gray.set_repeat_changed_at()":       {false, false, false, false},
 	}
 	for fn, canExecute := range want {
 		for i, role := range roles {

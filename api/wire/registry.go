@@ -26,6 +26,8 @@ func Types() []any {
 		ProjectCreate{},
 		ProjectPatch{},
 		PublicConfig{},
+		RecordMark{},
+		RecordWindow{},
 		SavedFilter{},
 		Task{},
 		TaskCreate{},
@@ -33,6 +35,7 @@ func Types() []any {
 		TaskLabelsRequest{},
 		TaskListParams{},
 		TaskPatch{},
+		TrackRecord{},
 		User{},
 		UserPatch{},
 	}

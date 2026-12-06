@@ -233,6 +233,22 @@ root `CLAUDE.md`, "Commands". Besides them:
 - `gray_app` cannot write `project_members`, which only the `SECURITY
   DEFINER` functions write, and can only read and insert `task_events`, which
   is append-only.
+- `gray.tasks.repeat_changed_at` (migration 0015) is a trigger's, as
+  `updated_at` is: `set_repeat_changed_at` sets it to `now()` when an
+  update changes the repeat mode, or the rule other than its `UNTIL`
+  (compared as text with `UNTIL=…` taken out, so reordered parts count as
+  a change), and `gray_app` holds no grant on it, so no write path can
+  forget or forge it (`TestRepeatChangedAt`,
+  `TestAppRoleCannotWriteRepeatChangedAt`). A repeating task's track
+  record counts from it, or from `created_at` while it is null. Change
+  what starts a new count in the trigger, by a migration, never in Go.
+- Every insert into `gray.task_events` names `rolled_forward`: `true` in
+  roll-forward's (`rollForwardSQL`), `false` in an action's
+  (`addEventSQL`); a new insert sets it too. The column has no default, so
+  that a release that does not know it, still serving during a deploy,
+  writes null, unknown, which the track record reads from the event's
+  shape (track record design, 3.2), never `false`, a person's skip
+  (`TestTrackRecordMigrationKeepsWhatIsThere`).
 - The current user is the transaction-local setting `app.current_user_id`,
   set by the first statement of each request's transaction, `SELECT
   set_config('app.current_user_id', $1, true), set_config('role', 'none',
@@ -358,7 +374,10 @@ root `CLAUDE.md`, "Commands". Besides them:
   `store` reads `gray.tasks` only for what the view cannot give: a write's
   locking read and its checks, roll-forward's candidates, a project's
   counts of open and done tasks for its delete's report
-  (`ProjectContents`), and, since they must include deleted tasks, the
+  (`ProjectContents`), a track record's `repeat_changed_at`, which the
+  view does not carry, by the task's key in a sub-query that cannot be
+  flattened (`recordTaskSQL`; `TestViewColumns` names it as the one column
+  the view leaves out), and, since they must include deleted tasks, the
   short ids, task references, and the tasks of a deleted label's
   project, through which its links are found (`unlinkLabelSQL`).
 - Errors are wrapped with context and never discarded. No panics outside
@@ -726,7 +745,15 @@ data through it, so treat a change to it as a change to who can do what.
   package, and changes only where that section does, or the two readings
   agree by construction. A shape `ValidateRule` newly accepts, a part, a
   value or a combination, goes in `refShapes` and `refRuleOf` and is read
-  by `refEval`, or no comparison ever sees it. `wire`'s `FuzzParseDate`
+  by `refEval`, or no comparison ever sees it. A track record
+  (`rules.Record`) is checked the same way against `refRecord`
+  (`record_reference_test.go`), which finds the dates an action passed
+  over by asking `refEval` of each day: over random histories of every
+  shape (`TestRecordAgainstTheReference`), and for the dates a late
+  completion and a roll pass over in `FuzzRepeatRule`. `Record` walks a
+  rule once for each run of actions anchored on one series
+  (`passedOver`); the reference never does, so that the walk's reuse is
+  what is checked. `wire`'s `FuzzParseDate`
   and `FuzzParseTimeOfDay`, which hold the parsers to `time.Parse`, run as
   seed tests only: CI fuzzes neither.
 - `FuzzParse` refuses an accepted filter whose rough work (`roughWork` in
@@ -907,6 +934,13 @@ change to its output, its storage or its requests as a security change.
 - Request bodies are `wire` types, and the server refuses a member it does
   not know: a new request member reaches users as soon as a CLI built with
   it ships, so deploy the server first.
+- `--json` prints the server's bytes. Its one join is `gray show`'s: a
+  repeating task's track record, asked for after the task and only for a
+  repeating task, as the member `track_record`, `null` for a one-off
+  (`withTrackRecord`), every member of the task's as it was. A record
+  that cannot be read leaves the task shown in text and exits 1; with
+  `--json` nothing is printed, so that a script never reads a repeating
+  task without its record as a one-off.
 - Every command that deletes goes through `confirm`, and refuses before
   any request when it would have to ask and cannot (`mayAsk`). Nothing
   asks or reads stdin unless stdin and stderr are both terminals
@@ -1165,7 +1199,9 @@ change to its output, its storage or its requests as a security change.
   same loop, which the rule does not ask of one table, so that its `ADD
   CONSTRAINT` never queues ahead of every task read
   (`TestLabelNameMigrationWaitsOutARequest`), and migration 0014 so too,
-  for its index (`TestLabelCaseMigrationWaitsOutARequest`). A migration that only
+  for its index (`TestLabelCaseMigrationWaitsOutARequest`). Migration 0015
+  locks `gray.tasks` and `gray.task_events` together, as the rule asks of
+  two tables (`TestTrackRecordMigrationWaitsOutARequest`). A migration that only
   replaces a view, as 0013 does, locks no table and needs no loop: it
   queues for the view under its own `SET LOCAL lock_timeout = '5s'`, with
   `SET LOCAL statement_timeout` above it so that the wait ends in 55P03,

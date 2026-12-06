@@ -1,0 +1,16 @@
+  a3f9  Buy milk
+
+  Due       tomorrow (2026-12-02)
+  Repeats   every weekday (after-today)
+  Overdue   stay
+  Priority  p4
+  Project   Inbox
+  Status    open
+  Created   2026-11-30 09:04
+  Updated   2026-11-30 09:04
+  Id        a3f9c2e0-0000-4000-8000-000000000001
+
+  Track record
+    Counts since today, when this task was changed to repeat every weekday (after-today).
+    Nothing yet. First due tomorrow.
+    Last done Nov 28
