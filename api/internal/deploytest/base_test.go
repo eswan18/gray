@@ -37,10 +37,14 @@ func grayDeployment(t *testing.T, objs []obj) obj {
 	return one(t, objs, "Deployment", "gray")
 }
 
-// podSpec is a Deployment's or a Job's pod spec.
+// podSpec is a Deployment's, a Job's or a CronJob's pod spec.
 func podSpec(t *testing.T, o obj) map[string]any {
 	t.Helper()
-	spec, ok := get(o, "spec", "template", "spec").(map[string]any)
+	path := []any{"spec", "template", "spec"}
+	if o["kind"] == "CronJob" {
+		path = []any{"spec", "jobTemplate", "spec", "template", "spec"}
+	}
+	spec, ok := get(o, path...).(map[string]any)
 	require.True(t, ok, "%v %v has no pod spec", o["kind"], get(o, "metadata", "name"))
 	return spec
 }
@@ -358,11 +362,13 @@ func TestBaseContainerUsesOnlyEnvFrom(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"configMapRef": map[string]any{"name": "gray-config"}}}, c["envFrom"])
 }
 
-// Migrations belong to the overlays' Job; previews, which render only the
-// base, migrate in an initContainer bifrost adds.
+// Migrations belong to the overlays' Job, and the backup to production's
+// CronJob; previews, which render only the base, migrate in an initContainer
+// bifrost adds, and bifrost's permissions allow no Job.
 func TestBaseHasNothingAboutMigrations(t *testing.T) {
 	objs := baseObjs(t)
 	assert.Empty(t, all(objs, "Job"))
+	assert.Empty(t, all(objs, "CronJob"))
 	assert.Empty(t, all(objs, "ServiceAccount"))
 	spec := podSpec(t, grayDeployment(t, objs))
 	assert.NotContains(t, spec, "serviceAccountName")

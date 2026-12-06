@@ -1,9 +1,10 @@
 # Production: the base, plus what this environment adds; the same as
-# staging's overlay but for its names and values, and no Ingress (production
-# is reached through the Cloudflare tunnel). ArgoCD's Application gray-prod
-# (k8s/argocd/applications.yaml) syncs it. Sync waves order a sync: the
-# namespace, service accounts, secret classes and ConfigMaps (wave -1); then
-# the migrate Job, a Sync hook (wave 0); then the Deployment (wave 1).
+# staging's overlay but for its names and values, no Ingress (production is
+# reached through the Cloudflare tunnel), and the nightly backup, which only
+# production has. ArgoCD's Application gray-prod (k8s/argocd/applications.yaml)
+# syncs it. Sync waves order a sync: the namespace, service accounts, secret
+# classes and ConfigMaps (wave -1); then the migrate Job, a Sync hook (wave
+# 0); then the Deployment and the backup CronJob (wave 1).
 # ArgoCD starts a wave only once the one before is healthy, so the
 # Deployment changes only after the Job has succeeded, and a failed
 # migration leaves the running pod serving.
@@ -18,5 +19,6 @@ resources:
   - secret-provider-class.yaml
   - secret-provider-class-migrate.yaml
   - migrate-job.yaml
+  - backup-cronjob.yaml
 patches:
   - path: deployment-patch.yaml

@@ -213,6 +213,7 @@ Each overlay adds:
 - **The migrate Job** (6.3).
 - A Deployment patch setting the service account and the secret wiring.
 - Staging only: an Ingress (section 7).
+- Production only: the nightly backup, a CronJob (section 15).
 
 ### 6.3 The migrate Job
 
@@ -484,7 +485,8 @@ order:
   migration that rewrites a large table.
 - Neon's free tier suspends a compute after 5 minutes of inactivity, and
   nothing in the deployment keeps it awake: no probe and no uptime check
-  touches the database, and the server's pool sends nothing on an idle
+  touches the database, the nightly backup only once a day (section 15),
+  and the server's pool sends nothing on an idle
   connection and closes one after 4 minutes unused (4 to 5, as it checks
   once a minute), keeping no minimum open, in case Neon counts an open idle
   connection as activity. So the first request after an idle period waits
@@ -496,3 +498,84 @@ order:
   slower than 5 seconds would fail it with `500 DATABASE_ERROR` ("Database
   error"), or one past the request's deadline with `503 TIMEOUT` and
   `Retry-After`; the next request finds the compute awake.
+
+## 15. Backups
+
+Neon's free plan keeps 6 hours of production's history, restorable to any
+moment in it, and one manual snapshot; nothing on it keeps yesterday's
+database. So production is also dumped every night, off Neon, and kept
+for 90 days. Staging and previews are not: staging's data is a copy, and
+previews render only the base, which holds no Job.
+
+- **What runs:** a CronJob, `gray-backup`, in `k8s/prod` alone, at 06:00
+  UTC (`timeZone: Etc/UTC`): midnight in Chicago, once the owner's day is
+  over, and clear of GKE's maintenance window, 08:00 to 12:00 UTC, even
+  starting as late as its starting deadline (an hour) allows and running
+  as long as its deadline (15 minutes) does. `concurrencyPolicy: Forbid`,
+  three attempts at most (`backoffLimit: 2`), each a fresh dump under a
+  name of its own, three finished Jobs of each outcome kept with their
+  logs. Sync wave 1, beside the Deployment, so a sync changes it only
+  after the migration has succeeded.
+- **As whom:** the migrate Job's account, `gray-prod-migrate-ksa`, and its
+  credential, the owner's connection string to Neon's direct host, as a
+  file from the class `gray-prod-migrate`, mounted on the dump container
+  alone and named in `DATABASE_URL_FILE`; no new secret. Only the owner
+  can dump: every table forces row-level security, and `pg_dump` refuses
+  to run where a policy would hide a row. So the owner credential has two
+  consumers, both under the one account, both reading it as a file.
+- **The dump:** `pg_dump --format=custom --create --lock-wait-timeout=30s`
+  of the whole database, from the smoke test's `postgres:18-alpine`
+  (client and server both 18), into an in-memory volume of 128 MiB. Owners
+  and grants are kept, since they are the security model; `--create` adds
+  the database's own definition and privileges, which a restore into a
+  database made by hand leaves out. A table a migration holds for 30
+  seconds fails the attempt rather than wait. The container checks the
+  archive reads back (`pg_restore --list`) and takes the migration version
+  from the dump's own copy of `public.schema_migrations`, so the name it
+  gives, `gray-prod-<UTC time>-v<version>.dump`, is the snapshot's.
+- **The upload:** a second container, `curlimages/curl`, asks GKE's
+  metadata server for a token as the migrate account's Google account and
+  sends one `PUT` to Cloud Storage's XML API, with
+  `x-goog-if-generation-match: 0`, so that it only ever creates, and the
+  dump's MD5, which Cloud Storage checks. The account holds
+  `roles/storage.objectCreator` on the bucket and nothing else there: it
+  can add a dump and cannot list, read, replace or delete one, so a
+  compromised pod cannot destroy earlier dumps. `gcloud storage cp` needs
+  `storage.objects.get` and `.list` besides, which is why the upload is two
+  requests by hand. The token reaches curl on its standard input. The
+  container deletes the dump however it ends.
+- **The bucket** is infra's: `gray-backups-prod` in `us-central1`, private,
+  a lifecycle rule deleting each object after 90 days, a 30-day retention
+  policy (unlocked) and 7 days of soft delete. It is named once, in the
+  CronJob's `BUCKET`. The owner reads the dumps as the project's owner.
+- **Failure is loud:** each container ends with one line in `gray-server
+  migrate`'s text form, `level=INFO` with the object and its size, or,
+  from its exit trap, on any failure, one `level=ERROR`; infra's log alert
+  on `gray-prod` matches that text in the two containers, by name, and
+  emails the owner. A failed Job also shows in bifrost. Neither container
+  prints the connection string, the token or any data; libpq quotes a
+  malformed connection string's parts in its errors, so the password is
+  struck from everything `pg_dump` prints.
+- **Cost:** a dump takes seconds, and the compute suspends 5 minutes
+  after it, about 0.025 CU-hours a night at 0.25 CU, 0.8 of the free
+  plan's 100 a month; a few MB of storage. It is the one periodic job that
+  touches the database (`k8s/CLAUDE.md`).
+- **Restoring:** `pg_restore --no-owner --exit-on-error
+  --single-transaction` into an empty database of the same cluster (a
+  branch of production has the roles, which a dump never holds), then
+  `after-restore.sql`: the views go back to `gray_views`, which only a
+  superuser could restore during `pg_restore` itself (a role may give a
+  view to `gray_views` only while `gray_views` may create in its schema),
+  and `PUBLIC` loses `TEMPORARY` on the database. The runbook's "Backups"
+  has the whole procedure, including the quarterly proof that a dump
+  restores to a copy that `check.sql` finds the same as production and
+  that the server's schema safety check passes.
+- **Tests:** `internal/deploytest` holds the manifest (production alone;
+  at most once a day; the credential's path; the pod's hardening; pinned
+  images; the bucket named once; the scripts unchanged by Kubernetes's
+  expansion and free of tracing); `internal/dbtest` runs both scripts as
+  the manifest has them in the test container, the dump against a migrated
+  database with rows in every table, restores it as the runbook does and
+  compares, and drives every failure path with stand-ins for `pg_dump` and
+  `curl`. What no test reaches is Cloud Storage itself: the first real run
+  is the test of the upload (runbook, "Before it first runs").

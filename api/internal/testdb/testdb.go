@@ -60,6 +60,8 @@ const (
 type DB struct {
 	OwnerURL, AppURL string
 	Owner, App       *pgxpool.Pool
+
+	name string // the database's name
 }
 
 // builtinLocale is how every database is created but FreshLibc's: from
@@ -113,6 +115,9 @@ type cluster struct {
 	// database. It is used only to create gray_owner and test databases.
 	superURL      *url.URL
 	ownerPassword string
+	// ctr is the container, in which tests run Postgres's own client
+	// programs (container.go).
+	ctr *postgres.PostgresContainer
 	// appPassword is generated once per binary and never rotated: roles are
 	// cluster-wide, so changing it would break earlier databases' AppURL.
 	appPassword string
@@ -205,7 +210,7 @@ func startCluster() (*cluster, error) {
 		return nil, fmt.Errorf("parse container connection string: %w", err)
 	}
 
-	c := &cluster{superURL: superURL}
+	c := &cluster{superURL: superURL, ctr: ctr}
 	if c.ownerPassword, err = randomHex(16); err != nil {
 		return nil, err
 	}
@@ -297,7 +302,7 @@ func newDB(t testing.TB, apply func(ctx context.Context, databaseURL string) err
 		t.Fatalf("testdb: create database %s: %v", name, err)
 	}
 
-	db := &DB{OwnerURL: c.url(ownerRole, c.ownerPassword, name)}
+	db := &DB{OwnerURL: c.url(ownerRole, c.ownerPassword, name), name: name}
 	if apply != nil {
 		roleMu.Lock()
 		err := apply(ctx, db.OwnerURL)

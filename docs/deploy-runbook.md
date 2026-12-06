@@ -1563,3 +1563,409 @@ the label, since it knows only the old index; nothing is written. The
    labels_project_id_folded_name_live_key`; and, in a project with a label
    `urgent`, `gray label add Urgent` answers `NAME: a label named "urgent"
    already exists in this project`.
+
+## Backups: where they are, and proving one restores
+
+Production is backed up every night, at 06:00 UTC, by the CronJob
+`gray-backup` in `gray-prod` (`k8s/prod/backup-cronjob.yaml`): a `pg_dump`
+of the whole database as the owner, in pg_dump's custom format, put in a
+private Cloud Storage bucket. The bucket is named once, in the CronJob's
+`BUCKET`; the commands below read it from there. Each dump is named for
+the moment it was taken and the migration the database was at, such as
+`gray-prod-20261206T060002Z-v14.dump` (`-dirty` before `.dump` if that
+migration was recorded dirty). The bucket keeps a dump for 90 days, when
+its lifecycle rule deletes it; for its first 30 days its retention policy
+keeps anyone, you included, from deleting it, and a deleted dump can be
+recovered for 7 more days. The job's account may add a dump and nothing
+else: it cannot list, read, replace or delete one. You read them as
+yourself, the project's owner.
+
+The backup is the second resort. Neon's own history keeps the last 6
+hours of production, restorable to any moment in them; a dump is for a
+mistake found later than that, or for the loss of the Neon project
+itself. Neither covers what was written after it was taken.
+
+The `owner_psql` helper is the one under "If something goes wrong", and
+`secret_value` and `url_host` are under "Before you start". One more:
+
+```sh
+# The backup bucket's name, as the CronJob names it.
+backup_bucket() {
+  kubectl -n gray-prod get cronjob gray-backup \
+    -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[?(@.name=="backup-upload")].env[?(@.name=="BUCKET")].value}'
+}
+```
+
+### Before it first runs
+
+The bucket, its rules and the job's permission to add to it are infra's
+(`eswan18/ethans-services-infra` pull request 90). Merge it and run
+`pulumi up` **before** the Gray pull request that adds the CronJob is
+merged; otherwise every night's upload fails. That merge is what
+deploys it: ArgoCD syncs `k8s/prod` from `main` as soon as it changes,
+and `bif promote gray` moves only the server's image, which the backup
+does not run. Then, once `kubectl -n gray-prod get cronjob gray-backup`
+finds it, run the first backup by hand rather than wait for the night: it
+is the first test of the upload, which nothing before production can
+exercise (no other account and bucket are set up this way).
+
+```sh
+kubectl -n gray-prod create job --from=cronjob/gray-backup gray-backup-first
+kubectl -n gray-prod wait --for=condition=complete job/gray-backup-first --timeout=10m
+kubectl -n gray-prod logs job/gray-backup-first -c backup-dump
+kubectl -n gray-prod logs job/gray-backup-first -c backup-upload
+```
+
+**Success:** the job completes, and the two logs end
+`level=INFO msg="backup: dumped" object=gray-prod-<time>-v<version>.dump bytes=<n>`
+and `level=INFO msg="backup: uploaded" object=gs://<bucket>/<object> bytes=<n>`.
+Then `gcloud storage ls -l "gs://$(backup_bucket)/"` lists the dump, at
+that size. Delete the job when you have read it:
+`kubectl -n gray-prod delete job gray-backup-first`.
+
+**If it fails,** the failing container's log ends
+`level=ERROR msg="backup: dump failed"` or `msg="backup: upload failed"`,
+with what came before it saying why. The job tries three times, so it
+says it three times. The upload asks GKE's metadata server for a token as
+the migrate account, then creates the object with one `PUT` to Cloud
+Storage's XML API, only if no object of that name exists
+(`x-goog-if-generation-match: 0`), with the dump's MD5; Cloud Storage's
+answer is printed as it came:
+
+- `403` with `AccessDenied` from `storage.googleapis.com`: the account
+  may not create objects in the bucket. Infra's binding is not applied,
+  or names another account or bucket.
+- `404` with `NoSuchBucket`: no bucket of that name. Infra is not
+  applied, or `BUCKET` in `k8s/prod/backup-cronjob.yaml` is not its name;
+  correct it there, the one place it is named.
+- An error from `169.254.169.254`, or "the metadata server gave no access
+  token": Workload Identity does not map `gray-prod-migrate-ksa` to its
+  Google account; infra's binding `[gray-prod/gray-prod-migrate-ksa]`,
+  which the migrate Job also needs to read its secret.
+- `412` with `PreconditionFailed`: an object of that name exists, which
+  only happens when an upload that succeeded was sent again; the dump is
+  there.
+- `400` with `BadDigest`: the bytes that arrived were not the dump's;
+  run it again.
+- From the dump: "password authentication failed" or "could not
+  translate host name" means the owner's address
+  (`gray_prod_migrate_database_url`, step 4b), which the migrate Job uses
+  too; "lock timeout" means a migration held a table for 30 seconds, and
+  the next attempt runs it again.
+
+Then delete the failed job, fix the cause, and run it again as above.
+
+### Every night
+
+bifrost shows the CronJob and its last runs on Gray's production card.
+By hand:
+
+```sh
+kubectl -n gray-prod get cronjob gray-backup        # LAST SCHEDULE: about 06:00 UTC today
+kubectl -n gray-prod get jobs --sort-by=.metadata.creationTimestamp
+```
+
+A failure prints one `level=ERROR` line from the failing container, which
+infra's log alert on `gray-prod` sends you by email; a failed job shows on
+bifrost too. The three most recent successful and failed jobs are kept,
+with their logs (`kubectl -n gray-prod logs job/<name> -c backup-dump`,
+and `-c backup-upload`). Read them as above, fix the cause, and run one by
+hand:
+
+```sh
+kubectl -n gray-prod create job --from=cronjob/gray-backup "gray-backup-$(date -u +%Y%m%d%H%M)"
+```
+
+One missed night is no emergency: yesterday's dump is there, and Neon's
+history covers the last 6 hours. The backup is the one periodic job that
+touches the database (`k8s/CLAUDE.md`): it wakes production's compute
+once a day, about 0.8 of the 100 CU-hours a month the free plan allows.
+Never make it more frequent.
+
+### The dumps
+
+```sh
+gcloud storage ls -l "gs://$(backup_bucket)/" | sort -k2 | tail -n 3   # the newest three
+gcloud storage cp "gs://$(backup_bucket)/<object>" "$TMPDIR/gray.dump"
+chmod 600 "$TMPDIR/gray.dump"
+pg_restore --list "$TMPDIR/gray.dump" | grep -c 'TABLE DATA'
+```
+
+A dump holds every user's data: keep the copy in `$TMPDIR`, nowhere that
+syncs, and delete it when you are done. The count is the number of tables:
+10 today, the nine of `gray` and `public.schema_migrations`.
+
+### Proving a dump restores
+
+Do this once after the first backup, and then once a quarter: a backup
+never restored is not a backup. It takes about 20 minutes and changes
+nothing in production. Do not use Gray from step 1 until step 5 is done:
+step 5 compares the restored copy with production as it is then.
+
+You need two SQL files from this section; save each block below as the
+file its first line names, in a directory of your own:
+
+```sql
+-- after-restore.sql: as the owner, on a database pg_restore --no-owner has just filled.
+-- The views go back to gray_views, which the restore cannot do: a role that is not a
+-- superuser may give a view to gray_views only while gray_views may create in the view's
+-- schema, which the migrations allow only for that moment. And PUBLIC loses TEMPORARY,
+-- a privilege of the database itself, which is not among its contents.
+BEGIN;
+GRANT CREATE ON SCHEMA gray, api TO gray_views;
+DO $$
+DECLARE
+    v regclass;
+BEGIN
+    FOR v IN SELECT c.oid::regclass FROM pg_class c
+             WHERE c.relkind = 'v' AND c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace)
+    LOOP
+        EXECUTE format('ALTER VIEW %s OWNER TO gray_views', v);
+    END LOOP;
+END
+$$;
+REVOKE CREATE ON SCHEMA gray, api FROM gray_views;
+DO $$
+BEGIN
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+END
+$$;
+COMMIT;
+```
+
+```sql
+-- check.sql: run on the restored database and on production; the two must print the same.
+SELECT 'settings', set_config('search_path', 'pg_catalog', false) || ' ' || set_config('TimeZone', 'UTC', false)
+       || ' ' || set_config('DateStyle', 'ISO, MDY', false);
+SELECT 'migration', version || ' dirty=' || dirty FROM public.schema_migrations;
+SELECT 'PUBLIC may create temporary objects', has_database_privilege('public', current_database(), 'TEMPORARY')::text;
+SELECT 'rows ' || c.oid::regclass,
+       (xpath('/row/r/text()', query_to_xml(format(
+           'SELECT count(*) || '' '' || md5(coalesce(string_agg(t::text, chr(10) ORDER BY t::text), '''')) AS r FROM %s t',
+           c.oid::regclass), false, true, '')))[1]::text
+  FROM pg_class c
+ WHERE c.relkind IN ('r', 'p') AND c.relnamespace IN ('gray'::regnamespace, 'public'::regnamespace)
+ ORDER BY 1;
+SELECT 'schema ' || n.nspname, pg_get_userbyid(n.nspowner) || ' ' || coalesce(n.nspacl::text, '')
+  FROM pg_namespace n WHERE n.nspname IN ('gray', 'api') ORDER BY 1;
+SELECT 'relation ' || c.oid::regclass || ' ' || c.relkind::text,
+       pg_get_userbyid(c.relowner) || ' ' || coalesce(c.relacl::text, '') || ' '
+       || coalesce(array_to_string(c.reloptions, ','), '') || ' rls=' || c.relrowsecurity || ' forced=' || c.relforcerowsecurity
+  FROM pg_class c WHERE c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'column ' || a.attrelid::regclass || '.' || a.attname, a.attacl::text
+  FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+ WHERE c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace) AND a.attacl IS NOT NULL ORDER BY 1;
+SELECT 'policy ' || p.polrelid::regclass || ' ' || p.polname,
+       p.polcmd::text || ' ' || p.polpermissive || ' ' || p.polroles::regrole[]::text || ' '
+       || md5(coalesce(pg_get_expr(p.polqual, p.polrelid), '') || '|' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''))
+  FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+ WHERE c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'view ' || c.oid::regclass, md5(pg_get_viewdef(c.oid))
+  FROM pg_class c WHERE c.relkind = 'v' AND c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'function ' || p.oid::regprocedure,
+       pg_get_userbyid(p.proowner) || ' definer=' || p.prosecdef || ' ' || coalesce(p.proconfig::text, '') || ' '
+       || coalesce(p.proacl::text, '') || ' ' || md5(pg_get_functiondef(p.oid))
+  FROM pg_proc p WHERE p.pronamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'trigger ' || t.tgrelid::regclass || ' ' || t.tgname, t.tgenabled::text || ' ' || md5(pg_get_triggerdef(t.oid))
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+ WHERE NOT t.tgisinternal AND c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'constraint ' || r.conrelid::regclass || ' ' || r.conname, md5(pg_get_constraintdef(r.oid))
+  FROM pg_constraint r WHERE r.connamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'index ' || i.indexrelid::regclass, md5(pg_get_indexdef(i.indexrelid))
+  FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relnamespace IN ('gray'::regnamespace, 'api'::regnamespace) ORDER BY 1;
+SELECT 'default privileges ' || pg_get_userbyid(d.defaclrole) || ' ' || d.defaclnamespace::regnamespace::text
+       || ' ' || d.defaclobjtype::text, d.defaclacl::text
+  FROM pg_default_acl d ORDER BY 1;
+SELECT 'extension ' || extname, extversion FROM pg_extension ORDER BY 1;
+```
+
+`check.sql` prints, for every table of `gray` and `public`, its count of
+rows and a checksum of all of them; and the migration version; whether
+`PUBLIC` may create temporary objects; and the owner, grants, options and
+row security (`rls=true forced=true` on every table) of everything in
+`gray` and `api`, the views' owner `gray_views` and `security_barrier`
+among them, with every policy, column grant, function, trigger,
+constraint and index.
+
+1. **A fresh dump.**
+
+   ```sh
+   job="gray-backup-check-$(date -u +%Y%m%d)"
+   kubectl -n gray-prod create job --from=cronjob/gray-backup "$job"
+   kubectl -n gray-prod wait --for=condition=complete "job/$job" --timeout=10m
+   kubectl -n gray-prod logs "job/$job" -c backup-upload    # level=INFO msg="backup: uploaded" object=gs://…
+   ```
+
+   Fetch the object it names, as under "The dumps", to `$TMPDIR/gray.dump`.
+2. **An empty database to restore into.** A scratch branch of
+   production: Neon's free plan allows 10 branches in the project,
+   `production` included, and `staging`, each open preview, each
+   `before-…` restore point and each `_old_` branch count too, so count
+   them first (**Branches**). It costs nothing within that. **Branches →
+   New branch**, name `restore-check-<date>`, parent `production`, current
+   data. A branch copies production's roles (`gray_app`, `gray_views`,
+   `gray_filter`, and the owner's right to `SET ROLE gray_views`), which
+   the dump names but does not hold. Then **Connect** → branch
+   `restore-check-<date>`, database `<gray-db>`, role `neondb_owner`,
+   pooling off → copy:
+
+   ```sh
+   IFS= read -rs BRANCH_URL; pbcopy < /dev/null
+   psql "$BRANCH_URL" -X -v ON_ERROR_STOP=1 -c \
+     "CREATE DATABASE restore_check LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' TEMPLATE template0;"
+   ```
+
+   **Connect** again, database `restore_check`, the rest the same → copy:
+   `IFS= read -rs RESTORE_URL; pbcopy < /dev/null`.
+
+   *Or, without a branch,* a local Postgres 18, with the roles made as the
+   migrations make them, by migrating a throwaway database as a role named
+   `neondb_owner` (the dump names it as the owner). Build `gray-server` as
+   step 4d does, but from the commit production runs (its image's tag,
+   `kubectl -n gray-prod get deploy gray -o
+   jsonpath='{.spec.template.spec.containers[0].image}'`), since step 5's
+   check expects that commit's migration:
+
+   ```sh
+   pw=$(openssl rand -hex 16); app_pw=$(openssl rand -hex 16)
+   docker run -d --rm --name gray-restore -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+     postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+   until docker exec gray-restore pg_isready -q -h 127.0.0.1; do sleep 1; done
+   docker exec -i gray-restore psql -U postgres -X -q -v ON_ERROR_STOP=1 -v pw="$pw" <<'SQL'
+   CREATE ROLE neondb_owner LOGIN CREATEROLE BYPASSRLS PASSWORD :'pw';
+   CREATE DATABASE roles OWNER neondb_owner LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' TEMPLATE template0;
+   CREATE DATABASE restore_check OWNER neondb_owner LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' TEMPLATE template0;
+   SQL
+   DATABASE_URL_FILE=<(printf 'postgresql://neondb_owner:%s@127.0.0.1:55432/roles?sslmode=disable' "$pw") \
+     "$TMPDIR/gray-server" migrate
+   docker exec -i gray-restore psql -U postgres -X -q -v ON_ERROR_STOP=1 -v pw="$app_pw" <<'SQL'
+   ALTER ROLE gray_app LOGIN PASSWORD :'pw';
+   SQL
+   RESTORE_URL="postgresql://neondb_owner:$pw@127.0.0.1:55432/restore_check?sslmode=disable"
+   ```
+
+   If the restore in step 3 stops at a role or an extension only Neon
+   has, use a branch instead.
+3. **Restore**, everything but owners, then `after-restore.sql`:
+
+   ```sh
+   pg_restore --no-owner --exit-on-error --single-transaction --dbname="$RESTORE_URL" "$TMPDIR/gray.dump"
+   psql "$RESTORE_URL" -X -q -v ON_ERROR_STOP=1 -f after-restore.sql
+   ```
+
+   Both print nothing. Without `--no-owner` the restore stops at
+   `ALTER VIEW gray.tasks_computed OWNER TO gray_views` with "permission
+   denied for schema gray": only a superuser could restore the views'
+   owner that way. Everything else is the owner's, which restores it.
+   Leave out `--create`: the dump holds the database's own definition and
+   privileges too, for a restore that makes the database itself, but this
+   one restores into the database you made.
+4. **The same as production:**
+
+   ```sh
+   diff <(owner_psql prod -At -v ON_ERROR_STOP=1 -f check.sql) \
+        <(psql "$RESTORE_URL" -X -At -v ON_ERROR_STOP=1 -f check.sql) && echo IDENTICAL
+   ```
+
+   **Success:** `IDENTICAL`. `owner_psql prod` only reads, and wakes
+   production for a few minutes. A difference only in some `rows` lines
+   means production changed after step 1: start again from step 1. Any
+   other difference is a fault in the backup or this procedure; keep the
+   branch and look.
+5. **The server's own check.** The server refuses to start against a
+   database its schema safety check finds unsafe, and lists every
+   problem; started against the restored copy as `gray_app`, it must
+   start. Use a `gray-server` built from the commit production runs, as
+   the local alternative in step 2 says. On a branch, `gray_app`'s
+   password is production's, which production's application address
+   holds:
+
+   ```sh
+   restore_host=$(printf '%s' "$RESTORE_URL" | url_host)
+   DATABASE_URL="$(secret_value gray_prod_database_url | sed -E "s#@[^/]+/[^?]*#@${restore_host}/restore_check#")" \
+     HOST=127.0.0.1 PORT=3999 APP_BASE_URL=http://127.0.0.1:3999 \
+     IDP_BASE_URL=http://127.0.0.1:9 IDP_PUBLIC_URL=http://127.0.0.1:9 IDP_AUDIENCE=http://127.0.0.1:3999 \
+     "$TMPDIR/gray-server" serve
+   ```
+
+   (Locally, `DATABASE_URL="postgresql://gray_app:$app_pw@127.0.0.1:55432/restore_check?sslmode=disable"`.)
+   **Success:** a line `"msg":"listening"`; press Ctrl-C twice. A refusal
+   (`refusing to start: schemacheck: …`) names each problem by its rule:
+   `view:` for a view that is not `gray_views`'s (`after-restore.sql`
+   did not run), `migration:` for a version other than the binary's
+   (a `gray-server` from another commit), and so on.
+6. **Clean up.** **Branches → `restore-check-<date>` → Delete** (or
+   `docker rm -f gray-restore`), then
+   `unset BRANCH_URL RESTORE_URL pw app_pw`, `rm "$TMPDIR/gray.dump"` and
+   `kubectl -n gray-prod delete job "$job"`. The branch's compute ran for
+   a few minutes: a few hundredths of a CU-hour.
+
+### Restoring for real
+
+First choose the resort:
+
+1. **Within the last 6 hours:** Neon's instant restore of `production`
+   to a moment before the mistake (**Branches → production → Restore**).
+   It is exact to the millisecond, but whole: everything written after
+   that moment is lost, so first note what was. It keeps the state it
+   replaced as a branch `production_old_<time>`, which needs one of the
+   10 branch slots; delete it once you are sure.
+2. **Older than that, or the Neon project lost:** the newest dump from
+   before the mistake. Everything written after it was taken is lost.
+
+Restoring a dump to production, by hand:
+
+1. **Stop the server writing.** Turn off ArgoCD's automated sync for
+   `gray-prod`, which would otherwise undo the next command, then stop the
+   server:
+
+   ```sh
+   kubectl -n argocd patch application gray-prod --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+   kubectl -n gray-prod scale deploy/gray --replicas=0
+   ```
+
+2. **Restore into a new database beside the broken one,** on
+   production's branch, exactly as steps 2 and 3 of "Proving a dump
+   restores", with `production` in place of the scratch branch and
+   `gray_restored` in place of `restore_check`; then check it with
+   `check.sql`, whose `rows` lines are what the dump held. Its `migration`
+   line must be no later than the version production's image expects; the
+   migrate Job brings an earlier one forward in step 4.
+3. **Swap the names,** as the owner, each from the other database, since
+   a session cannot rename the database it is connected to, with nothing
+   else connected to either (`<owner address of X>` is the owner's
+   address, pooling off, with database `X`):
+
+   ```sh
+   psql "<owner address of gray_restored>" -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE <gray-db> RENAME TO <gray-db>_broken;'
+   psql "<owner address of <gray-db>_broken>" -X -v ON_ERROR_STOP=1 -c 'ALTER DATABASE gray_restored RENAME TO <gray-db>;'
+   ```
+
+   Production's addresses name `<gray-db>`, which is now the restored
+   copy.
+4. **Start again.** Put the automated sync back (a patch, never `kubectl
+   apply` of `k8s/argocd/applications.yaml`, whose seed image would
+   replace production's):
+
+   ```sh
+   kubectl -n argocd patch application gray-prod --type merge \
+     -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
+   ```
+
+   ArgoCD then syncs `gray-prod`: the migrate Job brings the database to
+   the image's migration, the Deployment returns to one replica, and the
+   server starts only if its schema safety check passes. Keep
+   `<gray-db>_broken` until you are sure, then drop it.
+
+If the Neon project itself is gone, no branch has the roles. Make a new
+project as step 4a does, store its owner's address (4b), and check its
+collation (4c). Make the three roles by migrating a throwaway database
+in it (4d, with that database in the address), then give `gray_app` its
+login and password and store the application's address (4e). Restore
+into the empty `<gray-db>` as step 3 of "Proving a dump restores" does,
+check it, then make staging again and check previews (4f, 4g), and start
+again as in step 4.
+
+None of this has been done for real. The quarterly proof rehearses the
+restore and its checks; the swap and a new project are not rehearsed.

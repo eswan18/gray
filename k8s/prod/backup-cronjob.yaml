@@ -1,0 +1,292 @@
+# Production's nightly backup: a pg_dump of the whole database, as the
+# owner, written to a private Cloud Storage bucket whose lifecycle rule
+# deletes each dump after 90 days (infra's bucket, rules and binding, which
+# must exist before this runs). Production only: the base, which previews
+# render, holds no Job, and staging's data is a copy.
+#
+# It runs under the migrate Job's identity, gray-prod-migrate-ksa, and reads
+# the owner's connection string the way that Job does: as a file from the
+# class gray-prod-migrate, which syncs nothing to a Kubernetes Secret,
+# mounted read-only on the dump container alone and named in
+# DATABASE_URL_FILE. Only the owner can dump: every table forces row-level
+# security, and pg_dump refuses to run where a policy would hide a row.
+#
+# Two containers, each doing one thing. The dump container, Postgres's own
+# image, dumps into an in-memory volume, checks that the archive reads back,
+# and names it by the time and the migration version it holds; the upload
+# container then puts it in the bucket with two plain requests: an access
+# token from GKE's metadata server (Workload Identity, as the migrate
+# account's Google account), and Cloud Storage's XML API PUT, create-only
+# (x-goog-if-generation-match: 0) and checked against the dump's MD5. The
+# account holds roles/storage.objectCreator on the bucket and nothing else
+# there, so it can add a dump but cannot read, list, overwrite or delete
+# one; gcloud storage cp would need storage.objects.get and .list besides.
+#
+# The one periodic job that touches the database (k8s/CLAUDE.md): once a
+# day, it wakes Neon's compute for the seconds the dump takes, and the
+# compute suspends 5 minutes later, about 0.8 of the free plan's 100
+# CU-hours a month. pg_dump's connection, to Neon's direct host, closes when
+# it exits; the upload never connects.
+#
+# Each container ends by printing one line in gray-server migrate's text
+# form: level=INFO, "backup: dumped" or "backup: uploaded" with the object's
+# name and size; or, from its exit trap, on any failure, level=ERROR,
+# "backup: dump failed" or "backup: upload failed" with the exit status,
+# which infra's log alert on gray-prod matches by the containers' names and
+# the text level=ERROR. Neither prints the connection string, the token or
+# any data. A failure fails the pod, and after three attempts the Job.
+#
+# Never `set -x` in either script, and never `$$`: Kubernetes reads `$$` in
+# a command as an escaped `$` (TestBackupScriptsSurviveKubernetesExpansion).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gray-backup
+  annotations:
+    # Beside the Deployment, after the migrate Job: a sync changes it only
+    # once the migration has succeeded. It runs nothing at sync time.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # 06:00 UTC, midnight in Chicago (01:00 in summer), once the owner's day
+  # is over, and two hours before GKE's maintenance window (08:00 to 12:00
+  # UTC), when the cluster's one node may be upgraded: a run that starts as
+  # late as the starting deadline allows ends by 07:15.
+  schedule: "0 6 * * *"
+  timeZone: Etc/UTC
+  # A late start up to an hour after the schedule, when the controller or
+  # the node was down at 06:00; past it the night is skipped and the next
+  # run is tomorrow's.
+  startingDeadlineSeconds: 3600
+  concurrencyPolicy: Forbid
+  suspend: false
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Three attempts at most, each a new dump under a new name: retrying
+      # never overwrites anything. The deadline covers them all, and ends a
+      # pod stuck waiting to mount a missing secret, which waits rather than
+      # fails.
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            # Not app: gray, so the Service never sends it requests.
+            app: gray-backup
+        spec:
+          serviceAccountName: gray-prod-migrate-ksa
+          restartPolicy: Never
+          # No service account token: neither step calls the Kubernetes API.
+          # The CSI driver's GCP provider mints its own token for the
+          # account, and GKE's metadata server needs none.
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: backup-dump
+              # postgres:18-alpine (18.7-alpine3.24 when pinned), the tag the
+              # Go tests' internal/testdb runs, at the digest the image's
+              # smoke test pins: the digest of its multi-platform index, as
+              # `docker buildx imagetools inspect postgres:18-alpine` prints
+              # it. pg_dump 18, the server's major version, as a dump needs.
+              image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+              command:
+                - bash
+                - -c
+                - |
+                  set -euo pipefail
+                  umask 077
+                  now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+                  on_exit() {
+                    local status=$?
+                    if [ "$status" -ne 0 ]; then
+                      printf 'time=%s level=ERROR msg="backup: dump failed" exit_status=%d\n' "$(now)" "$status" >&2
+                    fi
+                  }
+                  trap on_exit EXIT
+
+                  # The owner's connection string goes from its file to
+                  # pg_dump's argument and nowhere else. libpq quotes a
+                  # malformed part of one in its errors, and that part can be
+                  # the password, so only a string of this form is used, and
+                  # its password, as written, is struck from all pg_dump
+                  # prints.
+                  url=$(<"$DATABASE_URL_FILE")
+                  url=${url%$'\r'}
+                  form='^postgres(ql)?://[^:/@]+:([^@/]+)@[^/@]+/[^/?]+(\?.*)?$'
+                  if ! [[ $url =~ $form ]]; then
+                    echo 'the connection string is not postgresql://user:password@host/database[?options]; it is not printed' >&2
+                    exit 1
+                  fi
+                  password=${BASH_REMATCH[2]}
+
+                  dump=$BACKUP_DIR/gray.dump
+                  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+                  status=0
+                  # The whole database, owners, grants, policies and its own
+                  # definition included, in the custom format (compressed,
+                  # read by pg_restore). A table held by a migration for
+                  # longer than 30 s fails the attempt rather than wait.
+                  pg_dump --dbname="$url" --format=custom --create --lock-wait-timeout=30s \
+                    --file="$dump" 2>"$BACKUP_DIR/pg_dump.err" || status=$?
+                  unset url
+                  while IFS= read -r line || [ -n "$line" ]; do
+                    printf '%s\n' "${line//"$password"/[redacted]}" >&2
+                  done <"$BACKUP_DIR/pg_dump.err"
+                  rm -f "$BACKUP_DIR/pg_dump.err"
+                  unset password
+                  if [ "$status" -ne 0 ]; then
+                    exit "$status"
+                  fi
+
+                  # The archive must read back, and say which migration the
+                  # database was at, from the dump's own snapshot. (awk reads
+                  # to the end, so that pg_restore never writes to a closed
+                  # pipe, which pipefail would make a failure.)
+                  if ! [ -s "$dump" ]; then
+                    echo 'pg_dump wrote nothing' >&2
+                    exit 1
+                  fi
+                  pg_restore --list "$dump" >/dev/null
+                  row=$(pg_restore --data-only --schema=public --table=schema_migrations --file=- "$dump" |
+                    awk 'copy == 1 { print; copy = 2 } /^COPY public\.schema_migrations \(version, dirty\) FROM stdin;$/ { copy = 1 }')
+                  IFS=$'\t' read -r version dirty <<<"$row" || true
+                  if ! [[ ${version:-} =~ ^[0-9]+$ && ${dirty:-} =~ ^[tf]$ ]]; then
+                    echo 'the dump holds no migration version' >&2
+                    exit 1
+                  fi
+                  object=gray-prod-$stamp-v$version
+                  if [ "$dirty" = t ]; then
+                    object=$object-dirty
+                  fi
+                  object=$object.dump
+                  md5sum "$dump" | cut -c1-32 | xxd -r -p | base64 >"$dump.md5"
+                  printf '%s\n' "$object" >"$BACKUP_DIR/object"
+                  printf 'time=%s level=INFO msg="backup: dumped" object=%s bytes=%d\n' \
+                    "$(now)" "$object" "$(stat -c %s "$dump")"
+              env:
+                # The owner's connection string, as a file from the class below.
+                - name: DATABASE_URL_FILE
+                  value: /mnt/migrate/DATABASE_URL
+                - name: BACKUP_DIR
+                  value: /backup
+                # Names the connection in pg_stat_activity.
+                - name: PGAPPNAME
+                  value: gray-backup
+                # Neon resumes a suspended compute in well under this.
+                - name: PGCONNECT_TIMEOUT
+                  value: "30"
+              resources:
+                requests:
+                  memory: 64Mi
+                  cpu: 5m
+                limits:
+                  memory: 256Mi
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: migrate-secrets
+                  mountPath: /mnt/migrate
+                  readOnly: true
+                - name: backup
+                  mountPath: /backup
+          containers:
+            - name: backup-upload
+              # curlimages/curl:8.23.0, the curl project's own image, pinned
+              # by the digest of its multi-platform index, as `docker buildx
+              # imagetools inspect curlimages/curl:8.23.0` prints it.
+              image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+              command:
+                - sh
+                - -c
+                - |
+                  set -euo pipefail
+                  now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+                  on_exit() {
+                    status=$?
+                    if [ -s "$BACKUP_DIR/response" ]; then
+                      cat "$BACKUP_DIR/response" >&2
+                      echo >&2
+                    fi
+                    rm -f "$BACKUP_DIR/gray.dump" "$BACKUP_DIR/response"
+                    if [ "$status" -ne 0 ]; then
+                      printf 'time=%s level=ERROR msg="backup: upload failed" exit_status=%d\n' "$(now)" "$status" >&2
+                    fi
+                  }
+                  trap on_exit EXIT
+
+                  object=$(cat "$BACKUP_DIR/object")
+                  md5=$(cat "$BACKUP_DIR/gray.dump.md5")
+                  bytes=$(stat -c %s "$BACKUP_DIR/gray.dump")
+                  # GKE's metadata server can take a few seconds to answer a
+                  # new pod.
+                  token=$(curl --fail --silent --show-error --max-time 10 \
+                    --retry 5 --retry-all-errors --retry-delay 2 \
+                    --header 'Metadata-Flavor: Google' \
+                    http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token |
+                    sed -n 's/^.*"access_token" *: *"\([^"]*\)".*$/\1/p')
+                  if [ -z "$token" ]; then
+                    echo 'the metadata server gave no access token' >&2
+                    exit 1
+                  fi
+                  # The token reaches curl through its standard input, never
+                  # an argument (printf is the shell's own). Create-only: a
+                  # name that exists already is refused (412), never
+                  # replaced; and Cloud Storage refuses bytes whose MD5 is not
+                  # the dump's (400).
+                  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+                    curl --config - --fail-with-body --silent --show-error --max-time 300 --retry 3 \
+                      --output "$BACKUP_DIR/response" \
+                      --upload-file "$BACKUP_DIR/gray.dump" \
+                      --header 'Content-Type: application/octet-stream' \
+                      --header "Content-MD5: $md5" \
+                      --header 'x-goog-if-generation-match: 0' \
+                      "https://storage.googleapis.com/$BUCKET/$object"
+                  unset token
+                  printf 'time=%s level=INFO msg="backup: uploaded" object=gs://%s/%s bytes=%d\n' \
+                    "$(now)" "$BUCKET" "$object" "$bytes"
+              env:
+                - name: BACKUP_DIR
+                  value: /backup
+                # The bucket, infra's, named here and nowhere else.
+                - name: BUCKET
+                  value: gray-backups-prod
+              resources:
+                requests:
+                  memory: 64Mi
+                  cpu: 5m
+                limits:
+                  memory: 256Mi
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+          volumes:
+            - name: migrate-secrets
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  secretProviderClass: gray-prod-migrate
+            # The dump, in memory for the minutes the pod lives; the upload
+            # deletes it whatever happens. Today's is well under a few MB; a
+            # dump past the limit fails the attempt, loudly.
+            - name: backup
+              emptyDir:
+                medium: Memory
+                sizeLimit: 128Mi
