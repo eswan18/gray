@@ -100,7 +100,7 @@ func newEnv(t *testing.T, opts ...envOption) *testEnv {
 }
 
 // generousConnect is appURL with a connect_timeout of generousTime, which
-// db.Open keeps, in place of the 5 s it gives a connection string that sets
+// db.Open keeps, in place of the 8 s it gives a connection string that sets
 // none.
 func generousConnect(t *testing.T, appURL string) string {
 	t.Helper()
@@ -153,10 +153,10 @@ func (e *testEnv) another(cfg config.Config) *Auth {
 // generousTime bounds, in a test's Auth (testAuth) and its connections to
 // the database (generousConnect), each wait that the server bounds with a
 // page load in mind: a user lookup's wait for its turn and the whole lookup
-// (lookupWait's 2 s and lookupTimeout's 5 s), a refresh and a code exchange
+// (lookupWait's 2 s and LookupTimeout's 8 s), a refresh and a code exchange
 // at identity's token endpoint (refreshTimeout's 3 s and exchangeTimeout's
 // 15 s), the key fetch (jwksTimeout's 5 s), and opening a database
-// connection (internal/db's connectTimeout, 5 s). On a loaded machine any
+// connection (internal/db's connectTimeout, 8 s). On a loaded machine any
 // of them can run out with nothing wrong, and the request then goes on with
 // no caller: a lookup's statements have taken over 5 s, and
 // TestTwoUsersRefreshingConcurrentlyGetTheirOwnTokens failed so after

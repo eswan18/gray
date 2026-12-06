@@ -24,6 +24,11 @@ const (
 		"Read it back (get_task, list_tasks) before trying again"
 	msgNothingDone = "Nothing was done; try again in a moment"
 	msgBudget      = "Too many changes in a short time; nothing was done. Try again in a minute"
+	// msgNotAnswered is a call whose user lookup ran out of time before
+	// the database answered, as when it wakes after a quiet spell: the
+	// call ran nothing, so it may simply be made again, a write too.
+	msgNotAnswered = "Gray's database did not answer in time; it may have been starting up after a quiet spell. " +
+		"Nothing was done; make the same call again"
 )
 
 // needsScope is a tool's refusal of a token without its scope.
@@ -76,6 +81,9 @@ func change(kind string, err error) error {
 }
 
 // failure is err as the model reads it and as the log line records it.
+// An *httpx.Error comes only from before the tool runs, from the user
+// lookup or the request slot (begin), so its BUSY and its TIMEOUT (a lookup
+// the database did not answer in time) say that nothing was done.
 // Anything but an argument's refusal, an *ops.Error or an *httpx.Error is
 // the server's own failure: during a write's change, after which the
 // change may or may not have been made, or else before it, after which
@@ -100,6 +108,8 @@ func failure(err error) (text, outcome string) {
 		switch he.Code {
 		case httpx.CodeBusy:
 			return he.Message + "\n" + msgNothingDone, he.Code
+		case httpx.CodeTimeout:
+			return msgNotAnswered, he.Code
 		case httpx.CodeUnauthorized:
 			return he.Message, he.Code
 		}

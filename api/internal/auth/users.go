@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/eswan18/gray/api/internal/db"
+	"github.com/eswan18/gray/api/internal/httpx"
 )
 
 const (
@@ -48,7 +50,7 @@ const (
 // A sub not in the cache is looked up in the database once, however many
 // requests ask at the same moment: the first starts the lookup, the others
 // wait for its answer (single flight, per sub). The lookup is no one
-// request's: it runs on its own, bounded by lookupTimeout, so a request
+// request's: it runs on its own, bounded by LookupTimeout, so a request
 // that is cancelled or runs out of time stops waiting, with its context's
 // error, without failing the others. Lookups also take turns, at most
 // MaxUserLookups at once for the whole process, each waiting at most
@@ -114,12 +116,22 @@ func (a *Auth) lookUp(ctx context.Context, sub uuid.UUID, username, timezone str
 		id, err = a.ensure(ctx, sub, username, fallbackTimezone)
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			// The lookup's own time ran out, whatever the error says: a
+			// statement it cut short comes back cancelled by Postgres
+			// (57014), one it found already past its deadline as pgx's.
+			err = fmt.Errorf("%w: %w", errLookupOutOfTime, err)
+		}
 		c.err = fmt.Errorf("auth: find or create the Gray user: %w", err)
 		return
 	}
 	a.users.put(sub, id)
 	c.id = id
 }
+
+// errLookupOutOfTime marks a lookup whose own time, LookupTimeout, ran out
+// before it ended.
+var errLookupOutOfTime = errors.New("auth: the user lookup ran out of time")
 
 // lookupErrorAttrs are the log attributes of a failed lookup's error. A
 // Postgres error is logged by its SQLSTATE, constraint, table, schema,
@@ -142,17 +154,65 @@ func lookupErrorAttrs(err error) []any {
 // out, besides those it keeps for the probes.
 const MaxUserLookups = 2
 
-const (
-	// lookupWait is the longest a lookup waits for its turn.
-	lookupWait = 2 * time.Second
-	// lookupTimeout bounds a whole lookup, its wait for a turn included,
-	// from when the first request asked.
-	lookupTimeout = 5 * time.Second
-)
+// lookupWait is the longest a lookup waits for its turn.
+const lookupWait = 2 * time.Second
+
+// LookupTimeout bounds a whole lookup, its wait for a turn included, from
+// when the first request asked; internal/api keeps it inside a request's
+// own deadline. The 60-second cache lapses long before the database
+// platform (Neon) suspends an idle compute, after 5 minutes, so the first
+// request after a quiet spell always looks its user up, and the lookup
+// opens the connection that waits while the compute wakes: production has
+// seen that take from 1 to over 5 seconds (server design 5.3, "Waking the
+// database"). 8 seconds covers the slowest seen with half again to spare,
+// and leaves the request 2 of its 10 for its own work, on the connection
+// the lookup made.
+const LookupTimeout = 8 * time.Second
 
 // errLookupBusy is a lookup that found no turn within lookupWait. The
 // request is answered BUSY, and the next one tries again.
 var errLookupBusy = errors.New("auth: too many sign-in lookups at once")
+
+// msgLookupTimeout is the TIMEOUT of a request whose user lookup ran out of
+// time before the database answered (lookupError).
+const msgLookupTimeout = "The database did not answer in time; try again in a moment"
+
+// lookupError is the *httpx.Error of a request whose caller mapUser could
+// not map, logged as its cause deserves; msg and sub are for a failure that
+// is the server's:
+//
+//   - BUSY when the lookup found no turn, logged at most once a second.
+//   - DATABASE_ERROR, logged at debug level only, when the request itself
+//     ended while it waited: its writer then sends nothing, or TIMEOUT.
+//   - TIMEOUT when the lookup ran out of time before the database answered:
+//     its own time ran out (errLookupOutOfTime), as while the database
+//     wakes from suspension, or a connection was not made within its
+//     connect timeout (db.TimedOut), or Postgres ended a statement at its
+//     statement or lock timeout, as ops answers one. It is logged as a
+//     warning at most once a second: the request did nothing, and may be
+//     sent again in a moment.
+//   - DATABASE_ERROR otherwise, logged as msg with the error's attributes
+//     (lookupErrorAttrs) and sub.
+func (a *Auth) lookupError(ctx context.Context, err error, msg string, sub uuid.UUID) *httpx.Error {
+	v, fromPostgres := db.AsViolation(err)
+	switch {
+	case errors.Is(err, errLookupBusy):
+		a.logs.log(ctx, slog.LevelWarn, "auth: a user lookup found no turn")
+		return httpx.Busy(msgLookupBusy)
+	case ctx.Err() != nil:
+		slog.DebugContext(ctx, "auth: the request ended while its user was looked up", lookupErrorAttrs(err)...)
+		return httpx.Database()
+	case errors.Is(err, errLookupOutOfTime) || db.TimedOut(err) || fromPostgres && v.Kind == db.Timeout:
+		a.logs.log(ctx, slog.LevelWarn, "auth: a user lookup ran out of time before the database answered",
+			lookupErrorAttrs(err)...)
+		e := httpx.Timeout()
+		e.Message = msgLookupTimeout
+		return e
+	default:
+		slog.ErrorContext(ctx, msg, append(lookupErrorAttrs(err), "sub", sub)...)
+		return httpx.Database()
+	}
+}
 
 // lookups is the single flight of user lookups, by sub, and their turns.
 type lookups struct {

@@ -82,6 +82,13 @@ func TestErrorTranslation(t *testing.T) {
 		{"deadlock", pgErr("40P01", ""), false, CodeDatabase, nil, true},
 		{"other", pgErr("22P02", ""), false, CodeDatabase, nil, true},
 		{"not from postgres", errors.New("conn closed"), false, CodeDatabase, nil, true},
+		// A connection the database did not answer within its connect
+		// timeout, as while it wakes from suspension (db.TimedOut), with the
+		// request's own context still live.
+		{"a connection not made in time", fmt.Errorf("db: begin transaction: failed to connect: %w",
+			context.DeadlineExceeded), false, CodeTimeout, nil, false},
+		{"a connection refused", errors.New("db: begin transaction: failed to connect: connection refused"),
+			false, CodeDatabase, nil, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
