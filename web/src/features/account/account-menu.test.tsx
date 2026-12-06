@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLocation } from "react-router";
 
 import { keys } from "@/api/keys";
 import type { User } from "@/api/types.gen";
 import { AccountMenu, initialOf } from "@/features/account/account-menu";
+import { welcomeOf } from "@/features/welcome/welcome-state";
 import { browser } from "@/lib/browser";
 import { writeDraft } from "@/lib/drafts";
 import { runAxe } from "@/test/axe";
@@ -23,9 +25,15 @@ function Cached() {
   return null;
 }
 
+/** Where the router is. */
+function Where() {
+  return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
 function setup(
   me: User = makeUser({ username: EMAIL, display_name: "Ethan" }),
   layout: Layout = "desktop",
+  url = "/",
 ) {
   const user = userEvent.setup();
   const assign = vi.spyOn(browser, "assign").mockImplementation(() => {});
@@ -37,10 +45,11 @@ function setup(
       </header>
       <main>
         <Cached />
+        <Where />
       </main>
       <Toaster />
     </>,
-    { layout },
+    { layout, url },
   );
   return { user, assign, ...view };
 }
@@ -76,7 +85,7 @@ describe("the button", () => {
 });
 
 describe("the menu", () => {
-  it("says who is signed in, the time zone, the theme and Sign out", async () => {
+  it("says who is signed in, the time zone, the theme, the introduction and Sign out", async () => {
     const { user } = setup(
       makeUser({ username: EMAIL, display_name: "Ethan", timezone: "Europe/London" }),
     );
@@ -92,6 +101,7 @@ describe("the menu", () => {
         .map((r) => r.textContent),
     ).toEqual(["System", "Light", "Dark"]);
     expect(radio("System")).toHaveAttribute("aria-checked", "true");
+    expect(item("Show the introduction")).toBeVisible();
     expect(item("Sign out")).toBeVisible();
   });
 
@@ -121,6 +131,32 @@ describe("the menu", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(account()).toHaveFocus();
+  });
+});
+
+describe("the introduction", () => {
+  it("is shown on the Overview, going there from another screen, its heading to take focus, not the button", async () => {
+    const { user, queryClient } = setup(undefined, "desktop", "/today");
+    expect(welcomeOf(queryClient).get()).toEqual({ hidden: false, asked: false, focus: false });
+    await user.click(account());
+    await user.click(item("Show the introduction"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/));
+    expect(welcomeOf(queryClient).get()).toEqual({ hidden: false, asked: true, focus: true });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(account()).not.toHaveFocus();
+  });
+
+  it("is shown where it is, on the Overview, from the keyboard", async () => {
+    const { user, queryClient } = setup(undefined, "phone");
+    await user.tab();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(item(/^Time zone/)).toHaveFocus());
+    // Past the theme's three choices.
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(item("Show the introduction")).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(welcomeOf(queryClient).get().asked).toBe(true);
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
   });
 });
 

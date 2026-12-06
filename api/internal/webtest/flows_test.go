@@ -118,9 +118,9 @@ func (h *Harness) comments(u *User, id uuid.UUID) []string {
 
 // TestSignInAddAndSee: the sign-in screen; its button signs in through the
 // server and identity and comes back to the home, which for a new account
-// is the quick add and one line of help; a task added there appears under
-// Ready, its title a link to its full id; the rules are shown under each
-// heading.
+// is the quick add and the welcome (welcome_test.go); a task added there
+// appears under Ready, its title a link to its full id; the rules are
+// shown under each heading.
 func TestSignInAddAndSee(t *testing.T) {
 	h := New(t)
 	h.Go("/")
@@ -128,8 +128,8 @@ func TestSignInAddAndSee(t *testing.T) {
 	u := h.SignInThroughTheApp("adder")
 	h.WaitURL("/")
 	h.WaitVisible(Heading("Overview")) // visually hidden, for screen readers
-	h.WaitText("Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.")
-	assert.Zero(t, h.Count(Section("Ready")), "a new account sees the help line in place of the sections")
+	h.WaitVisible(Heading("Welcome to Gray Tasks!"))
+	assert.Zero(t, h.Count(Section("Ready")), "a new account sees the welcome in place of the sections")
 
 	h.Type(Field("Add a task"), "Buy milk")
 	h.Press("Enter")
