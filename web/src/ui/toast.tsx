@@ -318,7 +318,9 @@ function ToastItem({ toast: t, layout }: { toast: ShownToast; layout: Layout }) 
         ],
       )}
     >
-      <div className="min-w-0 flex-1 py-0.5">
+      {/* On a phone the controls beside it are 44 px targets: a title of
+          one line is centred against them, not left at their top. */}
+      <div className="min-w-0 flex-1 py-0.5 max-md:flex max-md:min-h-11 max-md:flex-col max-md:justify-center">
         {/* At most three lines, or one over a description that must not be
             the part cut, by style alone: the text, and so what a screen
             reader is told, is whole. */}

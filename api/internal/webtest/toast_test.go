@@ -218,6 +218,21 @@ func TestToastsLieAtTheTopOfAPhone(t *testing.T) {
 		assert.False(t, at.overlaps(h.Box(e)), "the toast covers %s", e)
 	}
 	assert.Equal(t, addAt, h.Box(add), "the add button moved for the toast")
+	// A title of one line is level with Undo beside it, whose target is
+	// taller: measured by the text's own box, not its block's.
+	var mid struct{ Title, Undo float64 }
+	h.Eval(`(() => {
+		const li = [...document.querySelectorAll("li")].find((e) => e.textContent.includes("Completed “Pay rent”"));
+		const range = document.createRange();
+		const walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
+		let title = null;
+		for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.includes("Completed")) title = n;
+		range.selectNodeContents(title);
+		const t = range.getBoundingClientRect();
+		const u = [...li.querySelectorAll("button")].find((b) => b.textContent.trim() === "Undo").getBoundingClientRect();
+		return { Title: t.top + t.height / 2, Undo: u.top + u.height / 2 };
+	})()`, &mid)
+	assert.InDelta(t, mid.Undo, mid.Title, 1.5, "the title is level with Undo")
 
 	// The add sheet opened from the button, the toast still showing: above
 	// the sheet and clear of its header, its Undo in reach.
