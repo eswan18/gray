@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { NameForm, type Problem } from "@/features/pickers/name-form";
+import type { Said } from "@/lib/phrase";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 
@@ -11,7 +12,7 @@ export type Note = { text: string; alert?: boolean };
 /** How a new label's name, or a label offered instead, came out. */
 export type Answer =
   /** Nothing was done that the person must know of beyond this: the form stays open, saying it. */
-  | { kind: "problem"; message: string; use?: { name: string; onUse(): Promise<Answer> } }
+  | { kind: "problem"; message: Said; use?: { name: string; onUse(): Promise<Answer> } }
   /** Done, or done in part: the form closes, and the note says how it went. */
   | { kind: "done"; note: Note };
 

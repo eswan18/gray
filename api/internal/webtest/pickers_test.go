@@ -153,7 +153,7 @@ func TestALabelsNameIgnoresCase(t *testing.T) {
 	h.WaitFocus(field)
 	h.Type(field, "Urgent")
 	h.Press("Enter")
-	taken := "There's already a label “urgent” in this project."
+	taken := "Home already has a label named “urgent”."
 	h.WaitText(taken)
 	assert.Equal(t, taken, h.Text(alert), "the refusal names the label as it is spelled")
 	h.waitDescribed(field, taken)
@@ -185,7 +185,7 @@ func TestALabelsNameIgnoresCase(t *testing.T) {
 	h.Type(field, "urgent")
 	require.Zero(t, h.Count(Checkbox("Urgent").Within(labels)), "the page has not read the label made elsewhere")
 	h.Press("Enter")
-	taken = "There's already a label “Urgent” in this project."
+	taken = "Work already has a label named “Urgent”."
 	h.WaitText(taken)
 	assert.Equal(t, taken, h.Text(alert), "the refusal names the label as it is spelled")
 	h.waitDescribed(field, taken)

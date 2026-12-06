@@ -6,7 +6,9 @@ import { keys } from "@/api/keys";
 import type { RefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { FilterPatch, Label, Project, SavedFilter } from "@/api/types.gen";
+import { labelNameTaken } from "@/features/pickers/create";
 import { byCodePoint, byNameThenId } from "@/lib/order";
+import type { Said } from "@/lib/phrase";
 import { describeFailure, messageOf } from "@/lib/report";
 import { nameKey } from "@/lib/typed/typed";
 import { toast } from "@/ui/toast-store";
@@ -50,7 +52,7 @@ export type Thing = "project" | "label" | "filter";
  */
 export type Changed<T> =
   | { ok: true; value: T }
-  | { ok: false; gone: false; message: string; field?: "name" | "where" }
+  | { ok: false; gone: false; message: Said; field?: "name" | "where" }
   | { ok: false; gone: true };
 
 /** A delete's answer: done (or already done elsewhere), or not, a toast having said why. */
@@ -80,11 +82,6 @@ export const FILTER_CHANGE_UNKNOWN =
 /** A rename or a delete of what someone else (another tab, the CLI) deleted first. */
 export function alreadyDeleted(thing: Thing, name: string): string {
   return `The ${thing} “${name}” was already deleted.`;
-}
-
-/** A label's name another label of the project has, ignoring case: that label, as it is spelled. */
-export function labelNameTaken(projectName: string, labelName: string): string {
-  return `${projectName} already has a label named “${labelName}”.`;
 }
 
 /** A filter's name another of the person's filters has (the server's "already in use"). */
@@ -148,7 +145,7 @@ function whereRefusal(err: unknown): string | null {
   return msgs.length > 0 ? msgs.join(" ") : null;
 }
 
-const said = (message: string, field?: "name" | "where"): Changed<never> =>
+const said = (message: Said, field?: "name" | "where"): Changed<never> =>
   field === undefined
     ? { ok: false, gone: false, message }
     : { ok: false, gone: false, message, field };

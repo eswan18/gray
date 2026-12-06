@@ -302,9 +302,13 @@ describe("its labels", () => {
     await user.click(screen.getByRole("button", { name: "New label…" }));
     await user.type(screen.getByRole("textbox", { name: "Name of the new label" }), "waiting");
     await user.click(screen.getByRole("button", { name: "Add label" }));
-    expect(
-      await screen.findByText("⁨Work⁩ already has a label named “⁨waiting⁩”."),
-    ).toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Work already has a label named “waiting”.");
+    // Each name isolated, so that neither can reorder the sentence.
+    expect([...alert.querySelectorAll("bdi")].map((b) => b.textContent)).toEqual([
+      "Work",
+      "waiting",
+    ]);
     expect(posts).toHaveLength(0);
     // Nothing to take: there is no task here to put it on.
     expect(screen.queryByRole("button", { name: /^Use/ })).toBeNull();

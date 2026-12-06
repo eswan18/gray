@@ -973,7 +973,7 @@ describe("a new project or label", () => {
     await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
     await user.type(labelField(), "urgent{Enter}");
     expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(
-      "There's already a label “urgent” in this project.",
+      "Errands already has a label named “urgent”.",
     );
     await user.click(within(labelGroup()).getByRole("button", { name: "Use “urgent”" }));
     expect(within(labelGroup()).getByRole("checkbox", { name: "urgent" })).toBeChecked();
@@ -987,7 +987,7 @@ describe("a new project or label", () => {
     await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
     await user.type(labelField(), "Urgent{Enter}");
     expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(
-      "There's already a label “urgent” in this project.",
+      "Errands already has a label named “urgent”.",
     );
     await user.click(within(labelGroup()).getByRole("button", { name: "Use “urgent”" }));
     expect(within(labelGroup()).getByRole("checkbox", { name: "urgent" })).toBeChecked();

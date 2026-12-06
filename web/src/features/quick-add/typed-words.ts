@@ -1,6 +1,7 @@
 import type { DateString } from "@/api/types.gen";
 import { addDays, formatDate } from "@/lib/dates";
 import { describe } from "@/lib/repeat";
+import { phrase, phraseText, type Phrase } from "@/lib/phrase";
 import type { Given, Note, Refusal, Result, WhenPart } from "@/lib/typed/typed";
 
 /**
@@ -161,34 +162,6 @@ export function chipsOf(result: Result, pending: readonly Note[], ctx: Context):
   }
   const inOrder = (xs: [number, ChipModel][]) => xs.sort((a, b) => a[0] - b[0]).map(([, c]) => c);
   return [...due, ...repeats, ...priorities, ...inOrder(projects), ...inOrder(labelChips)];
-}
-
-/**
- * A sentence with the person's words in it: each name or typed fragment
- * inserted is kept apart from the sentence around it ({ bdi }), so that
- * right-to-left text, or a direction override, in a name cannot reorder
- * the rest of the sentence. Chips render each such piece in a <bdi>.
- */
-export type Phrase = readonly (string | { bdi: string })[];
-
-/**
- * phrase`No project is called “${name}”…`: the sentence, each string
- * inserted one of the person's (isolated), each Phrase inserted the app's
- * own words (as they are).
- */
-function phrase(strings: TemplateStringsArray, ...values: (string | Phrase)[]): Phrase {
-  const out: (string | { bdi: string })[] = [strings[0]];
-  values.forEach((v, i) => {
-    if (typeof v === "string") out.push({ bdi: v });
-    else out.push(...v);
-    out.push(strings[i + 1]);
-  });
-  return out.filter((piece) => piece !== "");
-}
-
-/** A phrase as plain text: for the status and the field's description. */
-export function phraseText(p: Phrase): string {
-  return p.map((piece) => (typeof piece === "string" ? piece : piece.bdi)).join("");
 }
 
 /**

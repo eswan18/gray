@@ -16,6 +16,7 @@ import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange, type LabelsChange } from "@/features/task/use-task-edit";
 // The server's order of labels: by name under C.UTF-8 (by code point), then id.
 import { byNameThenId } from "@/lib/order";
+import type { Said } from "@/lib/phrase";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { LabelChip } from "@/ui/label-chip";
@@ -151,7 +152,7 @@ export function useLabelsChange(
     // A label can be made, but not put on a task that has 50: make none.
     if (shownNow(qc, task).label_ids.length >= MAX_LABELS) return problem(AT_MOST);
     const projectId = task.project_id;
-    const made = await makeLabel(qc, projectId, name);
+    const made = await makeLabel(qc, { id: projectId, name: task.project_name }, name);
     if (!made.ok) {
       const { existing } = made;
       return problem(
@@ -257,7 +258,7 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
 }
 
 /** What a new label's form shows, and what closes it, saying note. */
-const problem = (message: string, use?: { name: string; onUse(): Promise<Answer> }): Answer => ({
+const problem = (message: Said, use?: { name: string; onUse(): Promise<Answer> }): Answer => ({
   kind: "problem",
   message,
   use,

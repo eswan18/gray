@@ -529,8 +529,9 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
   compares names (`nameKey`), in the cached list, sends nothing; one the
   server refuses (made elsewhere meanwhile) has the labels read again and
   looked up the same way. Either way the form says so, naming the label
-  as it is spelled (`Urgent` typed, the project's `urgent`: `There's
-  already a label “urgent” in this project.`), and offers the button
+  as it is spelled (`Urgent` typed, the project's `urgent`: `Home
+  already has a label named “urgent”.`, the sentence every place that
+  makes a label says, the names isolated), and offers the button
   `Use “<name>”` with that label's name, which puts that label on
   (chosen, not made): the person wanted a label of that name on the task,
   and that one is it; offering rather than doing it at once keeps Add

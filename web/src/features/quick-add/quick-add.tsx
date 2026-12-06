@@ -838,7 +838,8 @@ function MoreFields({
       return { kind: "problem", message: LABELS_MAX };
     }
     const at = latest.current.projectId;
-    const made = await makeLabel(qc, at, name);
+    const atName = qc.getQueryData<Project[]>(keys.projects)?.find((p) => p.id === at)?.name;
+    const made = await makeLabel(qc, { id: at, name: atName ?? null }, name);
     if (!made.ok) {
       const { existing } = made;
       return {

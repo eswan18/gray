@@ -14,13 +14,14 @@ import {
   FILTER_CHANGE_UNKNOWN,
   FILTER_CREATE_UNKNOWN,
   filterNameTaken,
-  labelNameTaken,
   offline,
   renameLabel,
   renameProject,
   renameUnknown,
   updateFilter,
 } from "@/features/manage/writes";
+import { labelNameTaken } from "@/features/pickers/create";
+import { phraseText } from "@/lib/phrase";
 import { home, project, projectHome, savedFilter } from "@/test/fixtures";
 import {
   answers,
@@ -343,9 +344,11 @@ describe("renaming a label", () => {
       ok: false,
       gone: false,
       field: "name",
-      message: "Work already has a label named “Urgent”.",
+      message: labelNameTaken("Work", "Urgent"),
     });
-    expect(labelNameTaken("Work", "Urgent")).toBe("Work already has a label named “Urgent”.");
+    expect(phraseText(labelNameTaken("Work", "Urgent"))).toBe(
+      "Work already has a label named “Urgent”.",
+    );
     expect(reads).toHaveLength(1);
     expect(qc.getQueryData(keys.labels(work.id))).toEqual([finance, elsewhere, waiting]);
     expect(lists).not.toHaveBeenCalled();
@@ -365,7 +368,7 @@ describe("renaming a label", () => {
       ok: false,
       gone: false,
       field: "name",
-      message: "Work already has a label named “finance”.",
+      message: labelNameTaken("Work", "finance"),
     });
   });
 

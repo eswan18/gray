@@ -16,7 +16,7 @@ import {
 } from "@/features/manage/manage-parts";
 import { inRailOrder } from "@/features/rail/rail-model";
 import { labelQuestion } from "@/features/manage/questions";
-import { deleteLabel, labelNameTaken, renameLabel } from "@/features/manage/writes";
+import { deleteLabel, renameLabel } from "@/features/manage/writes";
 import { makeLabel } from "@/features/pickers/create";
 import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
@@ -47,8 +47,9 @@ type Asking = { label: Label; project: Project };
  * the client queues three at a time.
  *
  * A name the project has already, ignoring case, is said rather than
- * offered (there is no task here to put it on): "Work already has a label
- * named “waiting”." Deleting a label takes it off every task that has it;
+ * offered (there is no task here to put it on), in the sentence every
+ * place that makes a label says (labelNameTaken): "Work already has a
+ * label named “waiting”." Deleting a label takes it off every task that has it;
  * the tasks stay, and the question says so.
  */
 export function LabelsSection({ layout, open, onOpen }: SectionProps) {
@@ -79,7 +80,7 @@ export function LabelsSection({ layout, open, onOpen }: SectionProps) {
   };
 
   async function add(project: Project, name: string): Promise<Answer> {
-    const made = await makeLabel(qc, project.id, name);
+    const made = await makeLabel(qc, project, name);
     if (made.ok) {
       setStatus(
         <>
@@ -88,10 +89,8 @@ export function LabelsSection({ layout, open, onOpen }: SectionProps) {
       );
       return { kind: "done", note: { text: "" } };
     }
-    return {
-      kind: "problem",
-      message: made.existing ? labelNameTaken(project.name, made.existing.name) : made.message,
-    };
+    // A name the project has is said, not offered: no task here to put it on.
+    return { kind: "problem", message: made.message };
   }
 
   async function rename(label: Label, project: Project, name: string): Promise<Problem | null> {

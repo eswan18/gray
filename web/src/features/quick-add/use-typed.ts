@@ -13,9 +13,9 @@ import {
   zoneNote,
   type ChipModel,
   type Context,
-  type Phrase,
 } from "@/features/quick-add/typed-words";
 import { defaultProjectId } from "@/lib/defaults";
+import type { Phrase } from "@/lib/phrase";
 import { readDraftEntry, writeDraft } from "@/lib/drafts";
 import { skipWarning } from "@/lib/repeat";
 import { nowFor } from "@/lib/typed/reference";

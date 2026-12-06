@@ -2,7 +2,8 @@ import { act, screen, within } from "@testing-library/react";
 import { http } from "msw";
 
 import { choose, labelNameTakenOnServer, renderManage } from "@/features/manage/test-server";
-import { labelNameTaken } from "@/features/manage/writes";
+import { labelNameTaken } from "@/features/pickers/create";
+import { phraseText } from "@/lib/phrase";
 import { LABEL_DATE_SHORTCUT } from "@/features/pickers/names";
 import { project } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
@@ -128,9 +129,10 @@ describe("a new label", () => {
     // again. The label is named in the app's words once the pickers compare
     // names ignoring case (the label-case branch), in the server's until.
     expect(srv.writes()).toEqual([`POST /projects/${work.id}/labels {"name":"urgent"}`]);
-    expect([labelNameTaken("Work", "Urgent"), labelNameTakenOnServer("Urgent")]).toContain(
-      screen.getByRole("alert").textContent,
-    );
+    expect([
+      phraseText(labelNameTaken("Work", "Urgent")),
+      labelNameTakenOnServer("Urgent"),
+    ]).toContain(screen.getByRole("alert").textContent);
     expect(screen.getByRole("textbox", { name: "Name of the new label" })).toHaveValue("urgent");
     expect(srv.reads(`/api/v1/projects/${work.id}/labels`)).toBe(2);
   });
