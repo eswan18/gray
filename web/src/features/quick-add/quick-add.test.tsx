@@ -878,7 +878,8 @@ describe("a new project or label", () => {
     const tasks = tasksPosted();
     const { user } = await opened();
     await user.type(field(), "Buy milk");
-    projectSelect().focus();
+    // Leaving the field finishes the word typed last, a change of state.
+    act(() => projectSelect().focus());
     arrowOnClosedSelect(projectSelect() as HTMLSelectElement, "ArrowUp"); // stays on Personal
     for (let i = 0; i < 3; i++)
       arrowOnClosedSelect(projectSelect() as HTMLSelectElement, "ArrowDown");
