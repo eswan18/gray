@@ -355,6 +355,56 @@ is tested against the server's rule engine.
   `!~*`, `SIMILAR TO`, `SUBSTRING` with a pattern): the server refuses
   them, and `LIKE` and `ILIKE` do the same jobs.
 
+### 6.5 Showing a task
+
+`gray show` prints the task's details and its description. For a
+repeating task it then asks for the task's track record (`GET
+/tasks/{id}/record`, by the task's whole id, after the task's own answer
+and only for a repeating task, so that a one-off costs no more than
+before) and prints it under a heading of its own (track record design,
+section 8):
+
+```
+  Track record
+    Counts since 2024-11-30, when this task was created.
+                   Done  Skipped  Missed
+    Last 30 days     26        2       2
+    Last 365 days   318       25      22
+    ✓ ✓ ✓ ↷ ✓ ✓ ✓ ◦ ✓ ✓ ✓ ✓ ✓ ✓
+    ✓ done  ↷ skipped  ◦ missed, oldest first
+    Last done yesterday
+```
+
+- The first line says when the count began and why: "when this task was
+  created", or "when this task was changed to repeat every weekday
+  (after-today)", the Repeats line's words, or, for a rule gray does not
+  put into words, "when how this task repeats was changed". Dates are
+  `DueLabel`'s, beside the record's own today.
+- A window that starts where the count does is called "Since <date>", and
+  the 365-day row is left out when it starts where the 30-day row does.
+  The numbers are right-aligned under their headers.
+- The strip is the last 14 settled occurrences, oldest first, as marks one
+  column wide on every terminal: ✓ done, ↷ skipped, ◦ missed. ◦ (U+25E6)
+  rather than ○, which is of East Asian ambiguous width. With colour ✓ is
+  green, as the listing's is, ◦ dim and ↷ plain; without colour the
+  shapes tell them apart. The legend under it is always there and dim.
+- With nothing settled yet: "Nothing yet. First due <date>.", and when
+  the task was last done if it was, under an earlier repeat.
+- On a terminal of known width the sentences are wrapped, the strip keeps
+  the newest marks that fit, and a table wider than the terminal is
+  written a line a window instead ("Last 30 days: done 26, skipped 2,
+  missed 2"), wrapped. Piped, nothing is cut or wrapped.
+- A record that cannot be read (a server older than this gray answers
+  `NOT_FOUND`; a timeout) leaves the task shown, and gray then says so in
+  one line on standard error and exits 1: the command did not show all it
+  was asked for.
+- `gray show --json` prints the task as the server sent it with one more
+  member, `track_record`: the record as the server sent it, or `null` for
+  a one-off. It is the one place `--json` joins two of the server's
+  answers; every member the task has is where it was. When the record
+  cannot be read it prints nothing, so that a script never reads a
+  repeating task without its record as a one-off.
+
 ## 7. Output
 
 For a person:
@@ -450,7 +500,8 @@ $ gray done a3f9
   that row's own slack: a row may be misaligned there, never wrapped.
 - `--json` on any command prints the server's JSON for that result and
   nothing else, for scripts. It keeps the server's values exactly but
-  escapes, inside strings, the characters a terminal would act on.
+  escapes, inside strings, the characters a terminal would act on. `gray
+  show` adds one member, `track_record` (6.5).
 - Errors go to standard error. Exit status: 0 success, 1 failure, 2 usage.
 - An action prints what it acted on, by title, and how to undo it where an
   undo exists, so a mistaken reference is noticed immediately. A failure

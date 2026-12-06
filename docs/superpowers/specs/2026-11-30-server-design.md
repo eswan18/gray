@@ -699,6 +699,7 @@ session has both scopes.
 | POST | `/api/v1/tasks/{ref}/move` | user | gray:write | `MoveTask` (`MoveRequest`) | 200 `MoveResult` |
 | PUT | `/api/v1/tasks/{ref}/labels` | user | gray:write | `SetTaskLabels` (`TaskLabelsRequest`; `label_ids` required, `[]` clears) | 200 `Task` |
 | GET | `/api/v1/tasks/{ref}/events` | user | gray:read | `ListTaskEvents` | 200 `TaskEvent[]` |
+| GET | `/api/v1/tasks/{ref}/record` | user | gray:read | `TaskRecord` (a repeating task's track record; a one-off is `VALIDATION_ERROR`) | 200 `TrackRecord` |
 | GET | `/api/v1/tasks/{ref}/comments` | user | gray:read | `ListComments` | 200 `Comment[]` |
 | POST | `/api/v1/tasks/{ref}/comments` | user | gray:write | `CreateComment` (`CommentCreate`) | 200 `Comment` |
 | PATCH | `/api/v1/comments/{id}` | user | gray:write | `UpdateComment` (`CommentPatch`) | 200 `Comment` |
@@ -827,6 +828,15 @@ deleted (400).
 - **History.** Completing, skipping, reopening and roll-forward write
   events. A move and a change of labels write none yet: the schema's event
   kinds have none for them, and adding one needs a migration.
+- **Track record.** `GET /tasks/{ref}/record` counts a repeating task's
+  occurrences done, skipped and missed since its current repeat began
+  (when it was made, or when its rule other than an end date, or its
+  repeat mode, last changed), over the last 30 and 365 days, with its
+  last 14 settled occurrences and the day it was last done. It is
+  composed as a task read is, in one transaction: the reference resolved,
+  the caller's `bump_next` tasks rolled, then the task and every one of
+  its events read and counted by `rules.Record` (track record design,
+  sections 3 and 6). The web app does not call it yet; `gray show` does.
 
 ### 7.4 Internal routes
 
@@ -1084,7 +1094,9 @@ disagree about the date.
 `ops.RollOverdue(user)` finds the user's incomplete `bump_next` tasks whose
 due date is before today, sets each due date to the first occurrence on its
 schedule that is **today or later**, and logs one `skipped` event per task
-(not one per missed occurrence). If the rule has no such occurrence, the
+(not one per missed occurrence), marked `rolled_forward` (migration 0015),
+so that a task's track record counts it missed, never skipped by the
+person. If the rule has no such occurrence, the
 task is left as it is. It locks only the rows it moves (`FOR UPDATE SKIP
 LOCKED`, re-checking each task's old due date) and is safe to run
 concurrently and repeatedly. The list and single-task read operations call

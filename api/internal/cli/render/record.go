@@ -9,7 +9,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The marks of a track record's strip (track record design, 8.2): one an
+// The marks of a track record's strip (track record design, 8.1): one an
 // occurrence, oldest first. Each is one column wide on every terminal,
 // its Width and its MaxWidth both 1 (TestRecordMarksAreOneColumn): ○, the
 // plain hollow circle, is of East Asian ambiguous width, two columns on a

@@ -22,18 +22,19 @@
 --    UNTIL: an end date cuts a rule short and moves none of its dates
 --    before the end.
 --
---    Rules are compared without their UNTIL part: the text between
---    semicolons, with UNTIL=... taken out wherever it stands. The server
---    stores a rule in capitals with each part once (internal/rules,
---    ValidateRule), so for every rule it accepts this is exact; a rule
---    written by other means compares as text. The trigger's function holds
---    no EXECUTE grant, since Postgres does not check that privilege when a
---    trigger fires, and pins its search_path.
+--    Rules are compared as text without their UNTIL part: the text
+--    between semicolons, with UNTIL=... taken out wherever it stands. The
+--    server stores a rule in capitals with each part once (internal/rules,
+--    ValidateRule), so a change of any part is seen; a rule whose parts
+--    are only reordered compares as changed, which no client of Gray's
+--    does by itself. The trigger's function holds no EXECUTE grant, since
+--    Postgres does not check that privilege when a trigger fires, and pins
+--    its search_path.
 --
 -- 2. gray.task_events.rolled_forward is true for a skipped event
 --    roll-forward wrote, false for an event a person's action wrote, and
 --    null for an event written before this migration, which the record
---    reads from its shape (design section 3.2). It has no default, so an
+--    reads from its shape (track record design, section 3.2). It has no default, so an
 --    event the release before this one writes, during the deploy between
 --    the migrate Job and the new server, is null too, unknown rather than
 --    a person's: that release's inserts name the columns they set and

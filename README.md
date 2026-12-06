@@ -324,6 +324,17 @@ section 7 of the server design.
   at least 4 hex digits such as the task's `short_id`.
 - **Title search.** `GET /api/v1/tasks?q=...` lists the tasks whose title
   holds `q`, ignoring case: no filter, so no filter turn.
+- **Track record.** `GET /api/v1/tasks/{ref}/record` answers how a
+  repeating task's occurrences went since its current repeat began (when
+  it was made, or when its rule other than an end date, or its repeat
+  mode, last changed): `since` and `since_reason` (`created` or
+  `repeat_changed`), `last_30_days` and `last_365_days`, each `from` a day
+  with `done`, `skipped` and `missed` counts, `recent`, the last 14
+  settled occurrences, oldest first, each a `date` and an `outcome`, and
+  `last_done`. Skipped is the person's own skip; missed is an occurrence
+  that passed with neither a completion nor a skip: moved on by "Moves to
+  the next occurrence", expired, or jumped when the task was done late
+  under `after_today`. A one-off is a `VALIDATION_ERROR`.
 - **The web app's own routes.** `GET /api/internal/home` answers the web
   app's home screen, with each project's count of open tasks and whether
   the account has ever had a task, and
@@ -548,13 +559,40 @@ last. Piped, nothing is cut. `gray ls --json` gives the server's tasks as
 they are, each note in its `description` and each done task's time in
 its `completed_at`.
 
+`gray show` on a repeating task ends with its track record: how many of
+its occurrences were done, skipped and missed in the last 30 and 365 days,
+counted since the task was made or since how it repeats last changed
+(its rule other than an end date, or its repeat mode), and its last 14
+occurrences, oldest first:
+
+```
+  Track record
+    Counts since 2024-11-30, when this task was created.
+                   Done  Skipped  Missed
+    Last 30 days     26        2       2
+    Last 365 days   318       25      22
+    ✓ ✓ ✓ ↷ ✓ ✓ ✓ ◦ ✓ ✓ ✓ ✓ ✓ ✓
+    ✓ done  ↷ skipped  ◦ missed, oldest first
+    Last done yesterday
+```
+
+Skipped is your own `gray skip`; missed is a date that passed with
+neither: the task moved on by itself (`--overdue bump-next`), expired, or
+was done late under `--repeat-mode after-today`, which jumps the dates
+between. A task that stays overdue on schedule never misses a date: each
+stays owed until it is done or skipped. Moving a due date by hand counts
+as nothing. A count younger than a window is shown "Since" the day it
+began. `gray show --json` adds `track_record`, the server's record, or
+`null` for a task that does not repeat. If the record cannot be read the
+task is still shown, and gray says so on standard error and exits 1.
+
 Every command has `--help`, with examples. The commands:
 
 | Command | What it does |
 |---|---|
 | `gray add TITLE...` | Adds a task; prints its short id and how to undo it. Reads markers such as `due tom 2pm`, `p1`, `/Home` and `+errand` in the title (below); `--literal` takes the title as given |
 | `gray list` (or `gray ls`) | Lists tasks: by default the ones ready and not completed, by due date and time (a day's untimed tasks after its timed ones); `--where`, `--filter`, `--project`, `--all`, `--sort`, `--desc`, `--limit` |
-| `gray show [REF]` | Shows one task in full |
+| `gray show [REF]` | Shows one task in full; for a repeating task, its track record too (below) |
 | `gray edit [REF]` | Changes a task: `-t`/`--title`, the dates, the repeat, `-p`, `-n`, `-P` (moves it), `--label`, `--add-label`, `--rm-label` |
 | `gray done [REF...]` | Completes tasks; a repeating one moves to its next date |
 | `gray skip [REF]` | Moves a repeating task to its next date without completing it |

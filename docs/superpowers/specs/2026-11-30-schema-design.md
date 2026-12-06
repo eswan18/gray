@@ -299,6 +299,18 @@ Constraints:
 Migration 0009 indexes `(project_id, id)`, so that short ids and task
 references read one project's rows at a time.
 
+*Migration 0015:* `repeat_changed_at timestamptz`, when how the task
+repeats last changed: its `repeat_mode`, or its `rrule` other than the
+rule's `UNTIL`, compared as text with `UNTIL=…` taken out wherever it
+stands (a rule whose parts are only reordered counts as changed). Null
+until then. The `BEFORE UPDATE` trigger `set_repeat_changed_at` keeps it,
+as `set_updated_at` keeps `updated_at`, at the transaction's start, so it
+equals the changing update's `updated_at`; `gray_app` holds no grant on
+it, so no write path of the server can forget it or forge it. A repeating
+task's track record counts from it, or from `created_at` while it is null
+(track record design, section 4). `gray.tasks_computed` does not carry it:
+the record reads it from `gray.tasks` by the task's key.
+
 ### 6.4 Overdue behaviour
 
 "Today" is the current date in the current user's timezone. Views compute it
@@ -325,6 +337,16 @@ Append-only log: `task_id`, `kind` (`completed`, `skipped`, or
 `occurred_at timestamptz`, `actor_id uuid`. `gray_app` gets `SELECT` and
 `INSERT` only. The owner needs completions tracked but does not need rich
 querying of them, so this table is not in the public view set yet.
+
+*Migration 0015:* `rolled_forward boolean`, whether roll-forward
+(`bump_next`, 6.4) wrote a `skipped` event: `true` for its, `false` for an
+event a person's action wrote, and null for an event written before the
+migration, or by a server that does not know the column. It has no
+default, so that the release before it, still serving between the migrate
+Job and the new server, writes null (unknown) rather than claim a person
+skipped; the server sets it in every insert, through its column's `INSERT`
+grant. A repeating task's track record counts a roll's date as missed and
+a person's skip as skipped (track record design, section 3).
 
 ### 6.6 `labels`, `task_labels`, `comments`
 
