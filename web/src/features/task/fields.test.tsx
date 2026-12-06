@@ -73,6 +73,14 @@ const press = (label: string, button: string) =>
     ? screen.getByRole("button", { name: button })
     : within(form(label)).getByRole("button", { name: button });
 
+it("underlines a value's button while a mouse rests on it or the keyboard's focus is on it, never after a tap", async () => {
+  await openTask(makeTask({ title: "Pay rent" }));
+  for (const button of [titleButton(), valueOf("Due"), valueOf("Repeats")]) {
+    expect(button).toHaveClass("mouse-hover:underline", "focus-visible:underline");
+    expect(button).not.toHaveClass("hover:underline");
+  }
+});
+
 describe("the title", () => {
   it("saves on Enter, showing the new title before the server answers, with only the title sent", async () => {
     const t = makeTask({ title: "Pay rent" });
@@ -156,6 +164,33 @@ describe("the title", () => {
     await user.keyboard("{Enter}");
     await settle(() => srv.patches.length === 1);
     expect(srv.bodies()).toEqual([JSON.stringify({ title: "😀".repeat(500) })]);
+  });
+
+  it("edits in a field that wraps as the heading does, one line to assistive technology", async () => {
+    const { user } = await openTask(makeTask({ title: "Pay rent" }));
+    await user.click(titleButton());
+    // A textarea, so that a title the heading wraps wraps the same way in
+    // its editor, which takes the heading's place without moving anything;
+    // a title has no line breaks, so it is no multi-line field.
+    expect(titleInput().tagName).toBe("TEXTAREA");
+    expect(titleInput()).toHaveAttribute("aria-multiline", "false");
+    expect(titleInput()).toHaveAttribute("rows", "1");
+    // The caret after the title, as a one-line field puts it.
+    expect(titleInput()).toHaveFocus();
+    const field = titleInput() as HTMLTextAreaElement;
+    expect([field.selectionStart, field.selectionEnd]).toEqual([8, 8]);
+  });
+
+  it("takes a line break put into it as a space, as a one-line field does", async () => {
+    const { srv, user } = await openTask(makeTask({ title: "Pay rent" }));
+    await user.click(titleButton());
+    await user.clear(titleInput());
+    await user.click(titleInput());
+    await user.paste("Pay\nthe\r\nrent");
+    expect(titleInput()).toHaveValue("Pay the rent");
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await settle(() => srv.patches.length === 1);
+    expect(srv.bodies()).toEqual(['{"title":"Pay the rent"}']);
   });
 
   it("cancels on Escape: nothing is sent, the panel stays open, and focus is back on the title", async () => {

@@ -178,7 +178,7 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
           type="submit"
           variant="plain"
           aria-disabled={saving || undefined}
-          className={cn("font-medium", phone && "min-h-11")}
+          className={cn(phone && "min-h-11")}
         >
           {saving ? "Saving…" : "Save"}
         </Button>

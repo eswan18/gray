@@ -68,6 +68,28 @@ it("gives a text button a 44 px height on a phone", () => {
   expect(screen.getByRole("button", { name: "Back" })).toHaveClass("min-h-11");
 });
 
+it("gives a borderless button a bordered one's 32 px box, so a pair of them lines up", () => {
+  render(
+    <>
+      <Button variant="plain">Save</Button>
+      <Button variant="ghost">Cancel</Button>
+    </>,
+  );
+  expect(screen.getByRole("button", { name: "Save" })).toHaveClass("min-h-8");
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("min-h-8");
+});
+
+it("gives a borderless button a 44 px height on a phone", () => {
+  render(
+    <Button variant="ghost" size="phone">
+      Cancel
+    </Button>,
+  );
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(cancel).toHaveClass("min-h-11");
+  expect(cancel).not.toHaveClass("min-h-8");
+});
+
 it("refuses an icon button without an aria-label, at compile time", () => {
   // @ts-expect-error: an icon button has no text, so it must be named.
   const unnamed = <Button variant="icon" />;

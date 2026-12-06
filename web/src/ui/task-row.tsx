@@ -47,9 +47,10 @@ export interface TaskRowProps {
  * One task in a list (the plan's row anatomy). On desktop one line: the
  * round checkbox, the title (one line, cut with an ellipsis), the repeat
  * mark, the priority badge, the project and the due date or time in a
- * 124 px column (DUE_COLUMN). On a phone two lines beside a 44 px
- * checkbox: the title over the project, priority and repeat, the due date
- * or time beside them. The title is the link to the
+ * 124 px column (DUE_COLUMN); the title and the project share what the
+ * line leaves them, the title first (ProjectCell). On a phone two lines
+ * beside a 44 px checkbox: the title and the due date or time, then the
+ * project, priority and repeat under both. The title is the link to the
  * task, by its whole id (design 6), and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
@@ -107,10 +108,16 @@ export function TaskRow({
       // The keyboard's selection, said where focus lands as j and k move it.
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "min-w-0 truncate text-left hover:underline",
+        "min-w-0 truncate text-left",
+        // Under a mouse or the keyboard's focus; a tap leaves none (index.css).
+        "mouse-hover:underline focus-visible:underline",
         // The link's click area covers the line; the checkbox sits above it.
         "after:absolute after:inset-0 after:content-['']",
-        phone ? "block" : "flex-1",
+        // On desktop as wide as its words, and cut only when the line has
+        // no room for them beside the project's least (ProjectCell); the
+        // room left over lies after it. On a phone it shares its line with
+        // the date, which takes what it needs from it.
+        phone ? "flex-1" : "mr-auto",
         done && "text-muted line-through",
       )}
     >
@@ -156,7 +163,10 @@ export function TaskRow({
           {check}
           {phone ? (
             <div className="flex min-w-0 flex-1 flex-col py-1.5">
-              {title}
+              <div className="flex min-w-0 items-baseline">
+                {title}
+                <Due task={task} today={today} withinDay={withinDay} className="pl-2" />
+              </div>
               <PhoneMeta task={task} />
             </div>
           ) : (
@@ -166,21 +176,54 @@ export function TaskRow({
                 <Repeat role="img" aria-label="Repeats" size={13} className="shrink-0 text-muted" />
               ) : null}
               <PriorityBadge priority={task.priority} />
-              <span dir="auto" className="max-w-[160px] shrink-0 truncate text-meta text-muted">
-                {task.project_name}
-              </span>
+              <ProjectCell name={task.project_name} />
+              <Due task={task} today={today} withinDay={withinDay} className={DUE_COLUMN} />
             </>
           )}
-          <Due
-            task={task}
-            today={today}
-            withinDay={withinDay}
-            className={phone ? "pl-2" : DUE_COLUMN}
-          />
           {menu.more ? <MoreButton {...menu.more} /> : null}
         </div>
       </RowSwipe>
     </li>
+  );
+}
+
+/**
+ * The desktop's project, which ends where the due column begins, as every
+ * row's does. The title takes what it needs first; the project takes the
+ * room left, up to its own width and at most 320 px, and is cut only
+ * there, but never below 160 px of it (all of it, when shorter), beside
+ * however long a title: a long title leaves it as wide as it always was,
+ * a short one lets it show more. The row's line is a flexbox: the title
+ * keeps its own width and shrinks first (flex 0 1 auto, then mr-auto for
+ * what is left over); the project grows from nothing (flex-1) into what
+ * the title leaves, up to its widest (max-w-max), and never shrinks below
+ * its least (a flex item's automatic minimum, its min-content).
+ *
+ * Its least and widest are set by invisible copies of the name, CSS's
+ * attr() in its ::before and ::after, each no taller than nothing: the
+ * ::before does not wrap and stops at 160 px, so its min-content is the
+ * least; the ::after may wrap anywhere, so it adds nothing to the least,
+ * and stops at 320 px, so its max-content is the widest. The name shown
+ * adds nothing to either (w-0), fills the cell (min-w-full), and is cut in
+ * it. A copy in a pseudo-element is no text of the page: not read out,
+ * found, selected or copied, and drawn as text, never markup.
+ */
+function ProjectCell({ name }: { name: string }) {
+  return (
+    <span
+      data-project={name}
+      className={cn(
+        "max-w-max flex-1 text-meta",
+        "before:invisible before:block before:h-0 before:max-w-[160px] before:overflow-hidden",
+        "before:whitespace-nowrap before:content-[attr(data-project)]",
+        "after:invisible after:block after:h-0 after:max-w-[320px] after:overflow-hidden",
+        "after:[overflow-wrap:anywhere] after:content-[attr(data-project)]",
+      )}
+    >
+      <span dir="auto" className="block w-0 min-w-full truncate text-meta text-muted">
+        {name}
+      </span>
+    </span>
   );
 }
 
