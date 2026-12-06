@@ -60,28 +60,22 @@ export const DEMO_LABELS: ReadonlyMap<string, readonly Label[]> = new Map([
  * one due tomorrow would, whenever tomorrow is a 29th to 31st, read "Every
  * 6 months on the 31st (months without a 31st are skipped)" and warn.
  * The second reads nothing ("Friday" alone is a word, not a date). The
- * third types its date after its label, and the date's chip still comes
- * first. The fourth quotes a project's name with a space in it.
+ * third quotes a project's name with a space in it.
  */
 export const LINES: readonly { text: string; lesson: string; hold?: number }[] = [
   {
     text: "Water the plants due tom 9am every 3 days p2 /Home #garden",
-    lesson: "Each marker becomes a chip the moment it is read. The words left over are the title.",
+    lesson:
+      "Gray extracts relevant details from your task as you type: due date, repeat, priority, project, and labels.",
   },
   {
     text: "Watch Friday Night Lights",
-    lesson:
-      "“Friday” on its own is a word, not a date: nothing is read, so the whole line is the title.",
+    lesson: "Due dates are detected by the presence of “due …”. Other day words aren’t parsed.",
     hold: 1700,
   },
   {
-    text: "Return the library books #errands +3d",
-    lesson:
-      "“+3d” is three days from today. The chips keep one order, the date first, whatever order you type in.",
-  },
-  {
     text: 'Sketch the logo /"Side project" p3',
-    lesson: "Quotes keep a project’s name together when it has a space in it.",
+    lesson: "Use quotes to name projects or labels that have a space.",
   },
 ];
 
@@ -191,7 +185,7 @@ export type Step = { at: number; frame: Frame };
 
 /**
  * The example's whole run: every moment in order, from an empty field to
- * the four lines added; the stills, the moments each line is typed whole,
+ * the three lines added; the stills, the moments each line is typed whole,
  * and the end; and when each line is added.
  */
 export type Timeline = {

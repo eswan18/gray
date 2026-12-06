@@ -29,7 +29,7 @@ const noop = () => {};
  * read by the app's own parser against a made-up account and the person's
  * today (script.ts); each line, once typed, is added, the field empties
  * and its row, the app's own, appears in the list under it. It plays once,
- * from an empty field to the four lines added, and stops there.
+ * from an empty field to the three lines added, and stops there.
  *
  * It is a picture: hidden from assistive technology and inert, so nothing
  * in it can be focused or pressed, and the person's own quick add is never
