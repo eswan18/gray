@@ -132,6 +132,14 @@ treat a change to what it renders, stores or sends as a security change.
   by the debounced status, and alerts only once Enter is pressed on them:
   an alert at each keystroke interrupts typing (`Read p1 p23` passes
   through two priorities at `p2`).
+- **Quick add's notes wait for their word** (typed entry design 8.7):
+  typing `/Home` passes through `/H`, `/Ho` and `/Hom`, so a note about
+  the words being typed is not shown, described or said until the word is
+  finished (white space, the caret out of it, blur, a pause, Enter). Only
+  a key typed in the field starts a word (`word-in-progress.ts`, by the
+  input event's `inputType`, the caret in code points): text the page puts
+  in the field itself, a draft restored or an example, goes in as a fill,
+  never as typing, so that its notes show at once. Chips never wait.
 - **Colours come only from the tokens** (`src/theme/tokens.ts`, as CSS
   variables in `index.css`); `tokens.test.ts` computes every pair's
   contrast in both themes and fails under 4.5:1 for text and 3:1 for a

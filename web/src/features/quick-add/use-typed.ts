@@ -15,6 +15,7 @@ import {
   type Context,
 } from "@/features/quick-add/typed-words";
 import { chosenElsewhere, type Choice } from "@/features/quick-add/more-shown";
+import { waitsAt, wordAt } from "@/features/quick-add/word-in-progress";
 import { defaultProjectId } from "@/lib/defaults";
 import type { Phrase } from "@/lib/phrase";
 import { readDraftEntry, writeDraft } from "@/lib/drafts";
@@ -42,7 +43,11 @@ export interface Typed {
   chips: ChipModel[];
   /** A /name or +name whose list is on its way: Enter adds nothing. */
   pending: boolean;
-  /** The notes in the web's words (design 8.5), and the zone's when the parse used now and Intl refused it. */
+  /**
+   * The notes shown, in the web's words (design 8.5), and the zone's when
+   * the parse used now and Intl refused it: those of the word being typed
+   * wait until it is finished (8.7).
+   */
   notes: Phrase[];
   /**
    * The refusal in the web's words, or null: the parse's, else that of
@@ -52,7 +57,7 @@ export interface Typed {
   refusal: Phrase | null;
   /** The skip warning of a typed repeat (design 8.1), or "": none on a refused line. */
   warning: string;
-  /** What was read, the notes and a refusal in words, now: the field's description. */
+  /** What was read, the notes shown and a refusal in words, now: the field's description. */
   summary: string;
   /** What the status says: the summary, once the chips have been still for STATUS_PAUSE ms. */
   status: string;
@@ -62,9 +67,24 @@ export interface Typed {
   keep(texts: readonly string[]): void;
   /**
    * The field's text changed: kept with the kept texts in the draft, those
-   * no marker has any more dropped.
+   * no marker has any more dropped. typedAt is the caret, in code points,
+   * when the change was the person typing there (word-in-progress.ts,
+   * typedAt), and null (or left out) for any other: a paste, a fill.
    */
-  textChanged(next: string): void;
+  textChanged(next: string, typedAt?: number | null): void;
+  /**
+   * The field's selection changed (React's onSelect): the caret, in code
+   * points, or null for a range. The word being typed stays so while the
+   * caret moves within it, and is finished once it leaves it.
+   */
+  caretMoved(caret: number | null): void;
+  /** The word being typed is finished: the field lost focus, or Enter was pressed. */
+  finish(): void;
+  /**
+   * The line is being added: the status says the summary at once, rather
+   * than after the pause, when the line holds a note (design 8.6, 8.7).
+   */
+  sayNow(): void;
   /** The task was added: the kept texts go with the text (whose draft the caller clears). */
   clear(): void;
 }
@@ -107,10 +127,19 @@ const named = (list: readonly { id: string; name: string }[]): Name[] =>
  *   - The texts put back with × are kept, in the text's own draft (draft),
  *     so that the two are kept and let go together; those no marker has
  *     any more are dropped as the text changes.
- *   - The status says what was read, the notes and a refusal once the
- *     chips have been still for STATUS_PAUSE ms, and only when that differs
- *     from what it said last; a refusal is an alert only once Enter is
- *     pressed on it (the caller's), so typing is never interrupted.
+ *   - A note waits for its word (design 8.7): while the person types the
+ *     words a note is about, it is not shown, nor in the summary, so that
+ *     typing /Home passes through no note about /H, /Ho and /Hom. It shows
+ *     once the word is finished: the caret leaves it (white space typed
+ *     after it among the ways), the field loses focus, typing pauses for
+ *     STATUS_PAUSE ms, or Enter is pressed. Only typing starts a word: a
+ *     paste or a fill shows its notes at once. Chips never wait.
+ *   - The status says what was read, the notes shown and a refusal once
+ *     the chips have been still for STATUS_PAUSE ms, and only when that
+ *     differs from what it said last; a refusal is an alert only once
+ *     Enter is pressed on it (the caller's), so typing is never
+ *     interrupted. A line with a note being added is said at once
+ *     (sayNow).
  */
 export function useTyped(
   text: string,
@@ -136,6 +165,10 @@ export function useTyped(
   },
 ): Typed {
   const [kept, setKept] = useState<readonly string[]>(() => readDraftEntry(draft).kept);
+  // The word being typed: the caret, in code points, after the person's
+  // last key or a move within that word; null when none is (design 8.7).
+  // A new object for each key, so that the pause starts again.
+  const [typing, setTyping] = useState<{ caret: number } | null>(null);
   const scanned = useMemo(() => scan(text, kept), [text, kept]);
   const need = needs(scanned, given);
   const def = defaultProjectId(me, screenProjectId);
@@ -180,17 +213,22 @@ export function useTyped(
   const pendingNotes = result.notes.filter(
     (n) => n.kind === "not-looked-up" && failedList(n) === null,
   );
-  const notes: Phrase[] = [];
+  // Every note, each marked whether it waits for the word being typed; the
+  // zone's is of no word, and never waits.
+  const all: { words: Phrase; waits: boolean }[] = [];
   for (const n of result.notes) {
+    const waits = typing !== null && waitsAt(n, typing.caret);
     if (n.kind !== "not-looked-up") {
       const words = noteWords(n, scanned.points, context);
-      if (words !== null) notes.push(words);
+      if (words !== null) all.push({ words, waits });
       continue;
     }
     const failed = failedList(n);
-    if (failed !== null) notes.push(failedNote(n, failed));
+    if (failed !== null) all.push({ words: failedNote(n, failed), waits });
   }
-  if (result.uses_now && !known) notes.push(zoneNote(me.timezone));
+  if (result.uses_now && !known) all.push({ words: zoneNote(me.timezone), waits: false });
+  const notes = all.filter((n) => !n.waits).map((n) => n.words);
+  const waiting = notes.length < all.length;
 
   const chips = chipsOf(result, pendingNotes, context);
   const pending = pendingNotes.length > 0;
@@ -211,10 +249,21 @@ export function useTyped(
   const warning =
     repeat?.kind === "repeat" && refusal === null ? skipWarning(repeat.rule, result.due_date) : "";
 
+  // A pause finishes the word being typed, while a note waits for it: the
+  // person who stops mid-word, or at the end of the line before Enter,
+  // sees why its words stay (design 8.7).
+  useEffect(() => {
+    if (typing === null || !waiting) return;
+    const timer = setTimeout(() => setTyping(null), STATUS_PAUSE);
+    return () => clearTimeout(timer);
+  }, [typing, waiting]);
+
   // The status: set once the chips have been still for the pause, and only
   // when it differs from what it said last (design 8.6). "No title" is not
-  // in it: it arises only on Enter, whose alert says it.
-  const summary = summaryOf(chips, notes, noTitle ? null : refusal);
+  // in it: it arises only on Enter, whose alert says it. A note waiting for
+  // its word is in neither it nor the field's description.
+  const forSummary = noTitle ? null : refusal;
+  const summary = summaryOf(chips, notes, forSummary);
   const [said, setSaid] = useState("");
   const lastSaid = useRef("");
   useEffect(() => {
@@ -240,8 +289,12 @@ export function useTyped(
       const next = [...kept, ...texts];
       setKept(next);
       writeDraft(draft, text, next);
+      // A chip's × is no key typed: the word typed last is finished, as the
+      // field's blur finishes it where a tap gives the × no focus (Safari).
+      setTyping(null);
     },
-    textChanged(next) {
+    textChanged(next, typedAt = null) {
+      setTyping(typedAt === null ? null : { caret: typedAt });
       // Which kept texts a marker of next has needs no list (design 5.14:
       // a name word is compared before it is looked up), only today.
       const unused =
@@ -260,8 +313,34 @@ export function useTyped(
       if (unused.length > 0) setKept(left);
       writeDraft(draft, next, left);
     },
+    caretMoved(caret) {
+      setTyping((t) => {
+        if (t === null || caret === t.caret) return t;
+        const word = wordAt(scanned.words, t.caret);
+        return caret !== null && word >= 0 && wordAt(scanned.words, caret) === word
+          ? { caret }
+          : null;
+      });
+    },
+    finish() {
+      setTyping(null);
+    },
+    sayNow() {
+      // The task is about to be made with the words a note is about: what
+      // the line holds is said before it goes, every note shown (design 8.7).
+      if (all.length === 0) return;
+      const whole = summaryOf(
+        chips,
+        all.map((n) => n.words),
+        forSummary,
+      );
+      if (whole === lastSaid.current) return;
+      lastSaid.current = whole;
+      setSaid(whole);
+    },
     clear() {
       setKept([]);
+      setTyping(null);
     },
   };
 }

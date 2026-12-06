@@ -1,8 +1,11 @@
 package webtest
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -75,8 +78,9 @@ func TestTypedEntry(t *testing.T) {
 	assert.Empty(t, h.Value(field))
 	assert.Zero(t, h.Count(chips), "the chips go with the text")
 
-	// A project nobody has: its word stays in the title, and a note says why.
-	h.Type(field, "Fix sink /Hoem")
+	// A project nobody has: its word stays in the title, and a note says why
+	// once a space has finished the word (TestTypedNamesWaitForTheirWord).
+	h.Type(field, "Fix sink /Hoem ")
 	h.WaitText("No project is called “Hoem”, so “/Hoem” stays in the title.")
 	assert.Zero(t, h.Count(chips))
 	h.Axe("quick add with a note")
@@ -114,6 +118,139 @@ func TestTypedEntry(t *testing.T) {
 		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", e, b.Height)
 	}
 	h.Axe("the phone's sheet with chips")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// statusPause is quick add's STATUS_PAUSE (web/src/features/quick-add/
+// use-typed.ts): typing still for this long finishes the word being typed.
+const statusPause = 1000.0
+
+// recordNotes starts recording, in the page, each state quick add's notes
+// pass through: after each key's input event, once the app has drawn it,
+// and at every change of the page between, whether a note is shown (a
+// line on screen whose words end "stays in the title"; the status, which
+// keeps what it last said, is not one) and how long after the last key.
+// The suite cannot hold a browser's clock: a note shown at least a pause
+// after the last key is the pause's, which the design asks for (typed
+// entry design 8.7), never a note at a key.
+func (tab *Tab) recordNotes() {
+	tab.t.Helper()
+	tab.Eval(`(() => {
+		if (window.__notes) window.__notes.stop();
+		const w = (window.__notes = { keys: 0, drawn: 0, last: performance.now(), seen: [] });
+		const shown = () => {
+			const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+			for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) {
+				const el = n.parentElement;
+				if (n.data.includes("stays in the title") && el.checkVisibility() &&
+					el.closest('[role="status"]') === null) return true;
+			}
+			return false;
+		};
+		const look = (afterKey) => {
+			if (afterKey) w.drawn++;
+			w.seen.push({ afterKey, since: performance.now() - w.last, note: shown() });
+		};
+		const onInput = () => {
+			w.keys++;
+			w.last = performance.now();
+			setTimeout(() => look(true), 0);
+		};
+		document.addEventListener("input", onInput, true);
+		const seen = new MutationObserver(() => look(false));
+		seen.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+		w.stop = () => {
+			document.removeEventListener("input", onInput, true);
+			seen.disconnect();
+		};
+		return true;
+	})()`, nil)
+}
+
+// noteStep is one state recordNotes saw.
+type noteStep struct {
+	AfterKey bool    `json:"afterKey"`
+	Since    float64 `json:"since"`
+	Note     bool    `json:"note"`
+}
+
+// noNoteWhileTyping waits until recordNotes has seen each key of typed
+// drawn, stops it, and fails on any state that showed a note sooner than
+// a pause after a key.
+func (tab *Tab) noNoteWhileTyping(typed string) {
+	tab.t.Helper()
+	keys := len([]rune(typed))
+	tab.waitUntil(fmt.Sprintf("the page to draw the %d keys of %q", keys, typed), func(ctx context.Context) (bool, error) {
+		return chromedp.Run(ctx, chromedp.Evaluate[bool](fmt.Sprintf(`window.__notes.drawn >= %d`, keys)))
+	})
+	var seen []noteStep
+	tab.Eval(`(() => { window.__notes.stop(); return window.__notes.seen; })()`, &seen)
+	drawn := 0
+	for i, s := range seen {
+		if s.AfterKey {
+			drawn++
+		}
+		if s.Note {
+			assert.GreaterOrEqual(tab.t, s.Since, statusPause,
+				"state %d of %d: a note shown %.0f ms after a key, while %q was typed", i+1, len(seen), s.Since, typed)
+		}
+	}
+	assert.Equal(tab.t, keys, drawn, "each key of %q was typed and drawn", typed)
+}
+
+// TestTypedNamesWaitForTheirWord: a note waits for its word (typed entry
+// design 8.7). A real project's name typed letter by letter, the projects
+// already read, passes through /H, /Ho and /Hom, none a project, and shows
+// no note at any state on the way; an unknown name shows none either until
+// a space is typed after it, and then its note, which describes the field.
+// Enter adds the task with the unknown name in its title.
+func TestTypedNamesWaitForTheirWord(t *testing.T) {
+	h := New(t)
+	h.Go("/")
+	u := h.SignInThroughTheApp("noteswait")
+	home := h.CreateProject(u, "Home")
+	h.Go("/") // read the projects afresh
+	field := Field("Add a task")
+	h.WaitVisible(field)
+	keepHome := Button("Keep “/Home” in the title")
+
+	// The projects read first, so that each name on the way to Home is
+	// looked up as it is typed.
+	h.Type(field, "x /Home")
+	h.WaitVisible(keepHome)
+	h.SetInputValue(field, "")
+	h.WaitGone(keepHome)
+
+	h.recordNotes()
+	h.Type(field, "Fix sink /Home")
+	h.noNoteWhileTyping("Fix sink /Home")
+	h.WaitVisible(keepHome)
+
+	const hoem = "No project is called “Hoem”, so “/Hoem” stays in the title."
+	h.recordNotes()
+	h.Type(field, " /Hoem")
+	h.noNoteWhileTyping(" /Hoem")
+	h.Type(field, " ")
+	h.WaitText(hoem)
+	assert.Contains(t, h.Description(field), hoem, "the note describes the field once shown")
+
+	h.Press("Enter")
+	h.WaitText("Added “Fix sink /Hoem”")
+	task := h.Task(u, h.taskID(u, "Fix sink /Hoem"))
+	assert.Equal(t, home.ID, task.ProjectID)
+	assert.Empty(t, h.Value(field))
+
+	// The caret moved out of the word by the arrows finishes it too: the
+	// browser's own selection, not a test's.
+	h.recordNotes()
+	h.Type(field, "Call /Wrok")
+	h.noNoteWhileTyping("Call /Wrok")
+	for range len("/Wrok") {
+		h.Press("ArrowLeft")
+	}
+	h.WaitText("No project is called “Wrok”, so “/Wrok” stays in the title.")
+	h.SetInputValue(field, "")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

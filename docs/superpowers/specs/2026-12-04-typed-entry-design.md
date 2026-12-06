@@ -1109,9 +1109,10 @@ repeat whose rule skips months shows the panel's warning (`skipWarning`,
 in the web's words) under the chips.
 
 The list is a `<ul>` named "Read from the title". Notes (5.13) are muted
-lines under the list; a refusal is a line under them (8.5). A chip's text
-takes its own direction (`dir="auto"`, as a task row's title does), in an
-element apart from its mark, and in a note or a refusal each name and
+lines under the list, each once its words are finished (8.7); a refusal is
+a line under them (8.5). A chip's text takes its own direction
+(`dir="auto"`, as a task row's title does), in an element apart from its
+mark, and in a note or a refusal each name and
 each typed word is isolated (`<bdi>`), so right-to-left text or a
 direction override in a project's name cannot move the mark or reorder
 the sentence around it. The list shows at most 60 chips and the
@@ -1266,7 +1267,8 @@ and the browser does not know the zone, `This browser doesn't know the
 time zone America/Chicago, so the time is taken as not yet passed today.`
 A label note names its project by its name, and, while the projects have
 not been read (a label word alone needs only the labels), says `Your
-personal project` for the default.
+personal project` for the default. A note shows once the words it is
+about are finished, never while they are typed (8.7).
 
 The refusals "More" cannot cause (a priority or repeat conflict, or
 needs a date: it has neither, nor a flag's none) are said plainly: `The
@@ -1286,7 +1288,9 @@ field's text.
 - The field's `aria-describedby` names a hidden node holding the
   summary below, kept up to date as the line is typed, so focusing the
   field reads what has been read, why words stay and what is refused (and
-  not each ×'s name, which describing it by the list would add).
+  not each ×'s name, which describing it by the list would add). It holds
+  the notes shown: one waiting for its word (8.7) is in neither it nor
+  the status.
 - A visually hidden `role="status"` says the summary once the person
   pauses: its text is set 1 second after the last change to the chips,
   the notes or the refusal, and only when the summary differs from the
@@ -1295,7 +1299,8 @@ field's text.
   read; `no-title`, which only Enter shows, is said by its alert alone).
   So typing `due tom` does not announce `due t` or `due to`, and a note or
   a refusal is said once, not at each keystroke. Enter while a lookup is
-  on its way sets it at once to the status of 8.3.
+  on its way sets it at once to the status of 8.3; Enter that sends a line
+  holding a note sets it at once to the summary, every note in it (8.7).
 - In "More", a control showing a value the title sets is described by its
   row's line `From the title: “<the words typed>”` (8.4): a date or a time
   is read only and still in the tab order; a select or a checkbox is
@@ -1312,6 +1317,74 @@ field's text.
   together, and a draft holding text alone has none.
 - Once a task is added, the chips, the kept texts and their draft go with
   the text.
+
+### 8.7 A note waits for its word
+
+A note is about words the person may still be typing: on the way to
+`/Home` the line reads `/H`, `/Ho` and `/Hom`, each a project nobody has,
+and a note at each key reads as an error mid-word. So a note waits while
+its words are being typed, and shows once they are finished. Nothing else
+waits: a marker that reads shows its chip at once, a name being looked up
+its pending chip (8.3), and a refusal keeps its own rule (8.5). What is
+read and sent does not depend on it: the parse is the same wherever the
+caret is, and only when a note is shown, described and said does.
+
+**A word is being typed** from a key typed in the field (a character, an
+input method's composition, a key's deletion: the input event's
+`inputType`) until it is finished. Where it is typed is the caret, in code
+points as the parser's spans are; the field's selection is in UTF-16
+units, and is converted (9.1). A paste, a drop, a cut, an undo, a spelling
+suggestion taken, and every change the page makes itself (a draft
+restored, a line filled in) start none: nobody is mid-word, and their
+notes show at once.
+
+**A note waits** while a word is being typed and the caret is in the
+note's span, after its first code point and up to its end, the end
+included. Every kind of note alike: a name's (unknown, ambiguous, its list
+not loaded) by its word, and a date's, a time's or a repeat's by its whole
+phrase, so with the caret in any of its words. Typing a date, a time or a
+repeat rarely passes through a note (`every 0 days` reads nothing until
+`days`), but a number being typed is as unfinished as a name, and one rule
+is one thing to explain and to test. A name word whose quote is still open
+(`/"Side Pro`, 5.2) waits wherever the caret is after it, since the name
+may yet hold a space; once the quote closes it waits as any word does.
+
+**A word is finished**, and its notes show, when:
+
+- the caret leaves it: white space typed after it, or the caret moved by a
+  key, a click or a tap into another word or between words. A move within
+  the word being typed (to mend a letter) keeps it being typed; a range
+  selected finishes it;
+- the field loses focus: Tab, Escape on the inline field, a click
+  elsewhere, "More", a chip's ×;
+- typing pauses: no key for the status's pause (1 second, 8.6) while a
+  note waits. The person who stops mid-word, or at the end of the line to
+  look before Enter, then sees why the words stay. A line's last word is
+  where a mistyped name most often is, and without the pause its note
+  would show only as Enter adds the task with it. The cost is that a
+  pause in the middle of a name shows its note until the next key in the
+  word: one change for a pause, never one for each key;
+- Enter is pressed, or Add: every note shows, whether the line is then
+  sent or refused.
+
+Coming back to a word whose note shows does not hide the note: only a key
+typed in the word makes it a word being typed again, whose note then waits
+until it is finished again. So moving through the line never makes a note
+flicker.
+
+**What is said agrees with what is shown.** A note that waits is in
+neither the field's description nor the status (8.6). Once shown, it is in
+the description at once and said by the status a pause later, as any
+change is. Enter that sends a line holding a note sets the status at once
+to the summary, every note in it, rather than a pause later: the task is
+about to be made with those words in its title, and the line, cleared once
+it is added, would end the pause before anything was said. A line that
+Enter does not send is said a pause later, beside its refusal's alert, and
+a line with no note is said as before.
+
+"More" is unaffected: a name being typed names nothing until it does, so
+"More" shows its own project or the default, editable (8.4), and then the
+title's.
 
 ## 9. The fixture
 
@@ -1524,6 +1597,21 @@ than the Go. The port follows each:
   texts and their draft; the status said once after a pause, under fake
   timers; refusals and notes; pending lookups block Enter; "More"'s
   conflicts and its labels; the request sent for 6.1.
+- A note waiting for its word (8.7): `word-in-progress.test.ts`, which
+  changes are typing, the caret in code points, which notes wait; and
+  `notes-wait.test.tsx`, under fake timers, with the caret where each
+  case leaves it: names typed letter by letter show no note at any step,
+  on desktop and in the phone's sheet; a space, the caret leaving the
+  word (not moving within it), the field's blur, the pause and Enter each
+  show it, with the description and the status agreeing; a caret come
+  back keeps it, a key in the word hides it; a paste and a restored draft
+  show at once; a seeded property over generated lines and caret
+  positions: Enter sends exactly what the same line filled in sends.
+- Browser flow `TestTypedNamesWaitForTheirWord`: a project's name typed
+  letter by letter, every state shown on the way recorded in the page,
+  shows no note; an unknown one shows its note once a space is typed after
+  it, and Enter adds the task with the word in its title; another shows
+  its note once the arrows take the caret out of it.
 - What "More" shows (8.4): `more-shown.test.ts`, each field in each state
   (its own, the title's, implied, the screen's, refused, not looked up);
   `more-typed.test.tsx`, the controls on desktop and in the phone's sheet,
@@ -1582,6 +1670,9 @@ than the Go. The port follows each:
   title (5.2).
 - **Paths and phone numbers** (`/etc/hosts`, `+1`) get an unknown-name note
   (5.13).
+- **A pause mid-word** shows the word's note until the next key in it
+  (8.7); a quote left open after a sigil (`/"x`) holds its note while the
+  person types on after it, until they pause or leave the field.
 - **`#` in a title.** `#` and digits alone is text (5.3), but a colour
   (`#fff`), a hashtag, or an issue number with punctuation stuck to it
   (`#123,`, `#42.`) is a label word: it stays in the title with a note

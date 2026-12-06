@@ -212,17 +212,22 @@ its field.
   the next such button, else the one before, else the field.
 - Notes, plain lines under the list: `No project is called “Hoem”, so
   “/Hoem” stays in the title.` and the others of the design's 8.5; at
-  most 10, then a line "and <N> more".
+  most 10, then a line "and <N> more". A note shows once its words are
+  finished (the design's 8.7): never while `/Hoem` is being typed, but
+  once a space follows it, the caret leaves it, the field loses focus,
+  typing pauses for a second, or Enter is pressed.
 - A refusal, under them: `The title has two priorities, “p1” and “p2”.
   Keep one.` It is a plain line while the line is typed, and a
   `role="alert"` once Enter is pressed on it; `Add a title too: every
   word was read as a detail of the task.` shows only then.
 - A visually hidden `role="status"`, said once typing pauses: `Read from
   the title: due tomorrow at 14:00, priority 2, label health.`, then the
-  notes and a refusal; on Enter while a name is being looked up, `Still
-  looking up your projects and labels. Press Enter again in a moment.`
+  notes shown and a refusal; on Enter while a name is being looked up,
+  `Still looking up your projects and labels. Press Enter again in a
+  moment.`; on Enter that sends a line holding a note, at once.
 - The field "Add a task" is described by a hidden node holding the same
-  words as the status, kept up to date as typed (not each button's name).
+  words as the status, kept up to date as typed (not each button's name):
+  a note waiting for its word is in neither.
 
 ## Toasts
 
