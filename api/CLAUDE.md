@@ -836,7 +836,19 @@ change to its output, its storage or its requests as a security change.
 - Every byte of text from outside gray (the server, identity, a keychain,
   the environment, the disk) passes through `termtext.Clean`, directly or
   through `render`, before it reaches a terminal, and whatever is cut or
-  wrapped to fit is measured by `termtext.MaxWidth`, an upper bound. Only
+  wrapped to fit is measured by `termtext.MaxWidth`, an upper bound.
+  Columns are padded by `termtext.Width`, what an ordinary terminal draws,
+  never by `MaxWidth`, which put a row's later columns one to the left for
+  each character of East Asian ambiguous width (’, “, …, —) its text held.
+  A padded cell takes its column's width plus its own `termtext.Slack` at
+  its widest, so a padded column that is cut to fit is cut by
+  `render.fitColumn` (`termtext.WidestColumn`, `termtext.CutColumn`),
+  never by `Width` alone, and the last cell of a line by `MaxWidth` to the
+  room its own line leaves it at its widest; a column that is never cut
+  keeps room for its cells' largest slack (`render.column`). No line is
+  wider than the terminal at its widest, on any terminal: shifted there,
+  never wrapped (CLI design, section 7; `TestEveryRowFitsAndLinesUp`,
+  `FuzzFitsTheWidth`). Only
   `render` and `picker` write control sequences; the picker's are the five
   fixed strings of `picker/draw.go`, never built from data
   (`TestOnlyRenderWritesEscapes`, `TestThePickerWritesOnlyItsOwnSequences`).

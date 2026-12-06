@@ -369,9 +369,30 @@ $ gray done a3f9
 ```
 
 - Columns: short id, title, a mark (✎) for a task that has a note,
-  priority when not 4, due date, a mark (↻) for repeating tasks, labels.
-  A column is there only when some task in the list has something in it.
-  Overdue dates are highlighted.
+  priority when not 4, due date, a mark (↻) for repeating tasks, a mark
+  (✓) for a done task, labels. A column is there only when some task in
+  the list has something in it. Overdue dates are highlighted.
+- A done task is one completed for good: its `completed_at` set. The
+  default list holds none, but a `--where` or a saved filter that does
+  not say `completed_at IS NULL` (the owner's `due_date = CURRENT_DATE`)
+  lists done and open tasks alike, and a done one looked like any other
+  until it had a mark. ✓ (U+2713) is the check of a completion's action
+  line, one column by every measure gray uses (not ✔, which is of
+  ambiguous width). It is the last of gray's mark columns, after ↻ and
+  before the labels, which are cut first and are of any length: so it is
+  at the right edge of a list with no labels, and in one column whether
+  labels follow or not. With colour it is green and the done task's
+  title dim, so that the eye passes over it; a done task's title is never
+  bold, its `p1` plain and its due date never yellow or red, since a
+  finished task's priority and date no longer ask for attention. Without
+  colour the mark alone says it. A task that expired (`overdue_mode`
+  expire, past its day) lapsed rather than was done and has no mark; no
+  list holds one anyway, as `api.tasks` leaves them out, and `gray show`
+  says `expired`. Completing a repeating task moves it to its next date,
+  open, so only one whose series has ended carries the mark. `gray
+  show`'s and `gray comment list`'s first line, the task's short id and
+  title, end in ✓ for a done task, and the picker's rows, which are
+  `gray ls`'s, carry it where `reopen` offers done tasks.
 - A note is a description with something visible in it
   (`termtext.Visible`), which is exactly when `gray show` prints one; what
   a note says never reaches a list, only whether there is one. ✎ (U+270E)
@@ -383,8 +404,10 @@ $ gray done a3f9
   on a task. The picker shows it too, since its rows are the list's. On a
   terminal too narrow for the title's ten columns it is the first of
   gray's columns dropped, before ↻ (*my call*: a note changes nothing a
-  command does to the task; a repeat changes what `done` does). `--json`
-  carries `description` as it is.
+  command does to the task; a repeat changes what `done` does), then the
+  priority, the due date, and ✓ last: whether a task is done changes what
+  every other column of its line means. `--json` carries `description`
+  as it is.
 - Due dates are relative when near (`today`, `tomorrow`, a weekday within a
   week) and a date otherwise.
 - Colour only when attached to a terminal, `NO_COLOR` is unset and `TERM`
@@ -402,6 +425,29 @@ $ gray done a3f9
   upper bound of its width, and long bodies are wrapped with their
   continuation lines indented, so that no text can wrap onto a line that
   passes for one of gray's.
+- Terminals differ on how wide some characters are: one of East Asian
+  ambiguous width (the typographic quotes and apostrophe, the ellipsis, the
+  dashes, `×`, `°`, Greek and Cyrillic letters) is one column on an
+  ordinary terminal and two on one set for East Asian text, and an emoji
+  sequence joined by zero-width joiners is one character to some terminals
+  and its parts side by side to others. So two measures: a text's width
+  (`termtext.Width`), what an ordinary terminal draws, and its upper bound
+  (`termtext.MaxWidth`), the widest any terminal draws it; the difference
+  is its slack (`termtext.Slack`). Columns are padded by the width, so
+  that they line up on an ordinary terminal whatever a title holds. A
+  padded cell takes, at its widest, its column's width plus its own slack,
+  and a line at its widest is never wider than the terminal: the room a
+  line leaves a padded column (a title, a name) is counted at its widest,
+  the column is the widest at which every cell, cut to it by width, fits
+  that room with its slack (`render.fitColumn`), and the last cell of a
+  line (the labels, an expression, a value) is cut by the upper bound to
+  the room its own line leaves it. A text that draws wider somewhere so
+  takes the room it needs from every row alike, keeping them aligned; but
+  the column never narrows below half its room for one row's sake: a text
+  that would need it (only an emoji sequence of three or more parts draws
+  more than twice its width) is cut shorter on its own row. On a terminal
+  that draws wider than the width, a row's later columns shift right by
+  that row's own slack: a row may be misaligned there, never wrapped.
 - `--json` on any command prints the server's JSON for that result and
   nothing else, for scripts. It keeps the server's values exactly but
   escapes, inside strings, the characters a terminal would act on.
@@ -700,7 +746,8 @@ API's resource allowed. That is a manual step for the owner at deploy time.
   SSH) is found only after the browser; completion may show a keychain
   unlock dialog, bounded by its 2 s.
 - Terminals differ on the width of emoji sequences and East Asian
-  ambiguous characters: columns may shift, never wrap.
+  ambiguous characters: columns line up on an ordinary terminal, and on
+  one that draws those wider they may shift, never wrap (section 7).
 - Resizing the terminal while the picker is open can leave stray lines.
 - Windows is compiled, not supported: no lock, no file store, no picker.
 - Creates cannot be retried after a timeout (no idempotency key), and

@@ -533,13 +533,19 @@ gray rm a3f9
 
 `gray ls` shows a task to a line: its short id, its title, ✎ when it has
 a note (`-n` on `gray add` or `gray edit`; `gray show` prints it), its
-priority when not 4 (`p1` to `p3`), its due date, ↻ when it repeats, and
-its labels. A column is there only when some task in the list has
-something in it. On a narrow terminal the titles are cut first, then the
+priority when not 4 (`p1` to `p3`), its due date, ↻ when it repeats, ✓
+when it is done, and its labels. A column is there only when some task in
+the list has something in it. The default list holds only tasks not yet
+done; a `--where` or a saved filter that does not say `completed_at IS
+NULL` (such as `due_date = CURRENT_DATE`) lists done tasks too, each with
+its ✓ (and, in colour, its title dim). A repeating task stays open when
+done, its due date moving to the next; it has a ✓ only once its series
+has ended. On a narrow terminal the titles are cut first, then the
 labels, and where a title would still have fewer than 10 columns gray's
-own columns go too: ✎ first, then ↻, the priority and the due date.
-Piped, nothing is cut. `gray ls --json` gives the server's tasks as they
-are, each note in its `description`.
+own columns go too: ✎ first, then ↻, the priority, the due date and ✓
+last. Piped, nothing is cut. `gray ls --json` gives the server's tasks as
+they are, each note in its `description` and each done task's time in
+its `completed_at`.
 
 Every command has `--help`, with examples. The commands:
 

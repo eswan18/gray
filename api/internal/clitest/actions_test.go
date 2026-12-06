@@ -18,6 +18,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli"
+	"github.com/eswan18/gray/api/internal/cli/render"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -252,7 +253,9 @@ func TestTaskActionsAgainstTheServer(t *testing.T) {
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	r = h.Run("comment", "list", short)
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
-	assert.Regexp(t, `(?s)^  `+short+`  Oat milk\n\n  you · \d{4}-\d\d-\d\d \d\d:\d\d\n    Need the oat kind\n\n`+
+	// The task is done (gray done, above), so its first line ends in the
+	// done mark, as its line of a list does.
+	assert.Regexp(t, `(?s)^  `+short+`  Oat milk  `+render.DoneMark+`\n\n  you · \d{4}-\d\d-\d\d \d\d:\d\d\n    Need the oat kind\n\n`+
 		`  you · \d{4}-\d\d-\d\d \d\d:\d\d\n    Second shelf\n    left side\n$`, r.Stdout)
 	assert.Equal(t, 2, h.OwnCount(t, sub, "gray.comments"))
 	r = h.Run("comment", "list", short, "--json")
