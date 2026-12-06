@@ -79,7 +79,8 @@ func argoAnnotations(o obj) map[string]any {
 
 // Each overlay is exactly the base, its namespace, two service accounts, its
 // ConfigMap, two SecretProviderClasses and the migrate Job; staging adds its
-// Ingress.
+// Ingress, and production its nightly backup, a CronJob no other environment
+// has.
 func TestOverlayObjects(t *testing.T) {
 	forEachEnv(t, func(t *testing.T, env string, objs []obj) {
 		want := []string{
@@ -90,6 +91,9 @@ func TestOverlayObjects(t *testing.T) {
 		}
 		if env == "staging" {
 			want = append(want, "Ingress/gray-staging-ingress")
+		}
+		if env == "prod" {
+			want = append(want, "CronJob/gray-backup")
 		}
 		assert.ElementsMatch(t, want, kindsAndNames(objs))
 	})
@@ -210,9 +214,9 @@ func TestEachEnvironmentUsesOnlyItsOwnSecrets(t *testing.T) {
 
 // The sync waves order a sync: the namespace, service accounts, classes and
 // ConfigMaps (-1); then the migrate Job, a Sync hook, beside the Service
-// (0); then the Deployment and staging's Ingress (1). ArgoCD starts a wave
-// only when the one before is healthy, so the Deployment changes only after
-// the Job has succeeded.
+// (0); then the Deployment, staging's Ingress and production's backup
+// CronJob (1). ArgoCD starts a wave only when the one before is healthy, so
+// the Deployment and the CronJob change only after the Job has succeeded.
 func TestSyncWaves(t *testing.T) {
 	forEachEnv(t, func(t *testing.T, env string, objs []obj) {
 		early := map[string]any{"argocd.argoproj.io/sync-wave": "-1"}
@@ -235,6 +239,9 @@ func TestSyncWaves(t *testing.T) {
 		}
 		if env == "staging" {
 			want["Ingress/gray-staging-ingress"] = late
+		}
+		if env == "prod" {
+			want["CronJob/gray-backup"] = late
 		}
 		for _, o := range objs {
 			id := fmt.Sprintf("%v/%v", o["kind"], get(o, "metadata", "name"))

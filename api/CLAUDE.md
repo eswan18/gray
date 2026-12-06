@@ -754,6 +754,14 @@ data through it, so treat a change to it as a change to who can do what.
   identity that never answers in time is `HoldToken`, whose `lift`
   returns only once every call it held has left its handler
   (`TestHoldToken`), so none outlives the step that made it.
+- `internal/dbtest`'s `backup_test.go` runs the nightly backup's two
+  scripts, read from `k8s/prod/backup-cronjob.yaml`, and the runbook's
+  restore, in the binary's own Postgres container, through `testdb`'s
+  `InContainer`, `CopyIn` and `ReadFile`: as user 1001, in a directory of
+  its own, reaching a database at `OwnerURLInContainer`, the container's
+  own address, where Postgres asks for the password (its image trusts the
+  loopback address, which would let a wrong one in). The backup's rules
+  are `k8s/CLAUDE.md`'s.
 - `internal/deploytest` is test-only (its one non-test file holds the
   package comment) and may import `internal/config` and nothing else from
   this module.

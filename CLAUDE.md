@@ -101,11 +101,14 @@ root, so their rules are here; the rest of the deployment's are in
 
 - The image runs as user 1001 with a read-only root file system, so the
   server must never write to disk.
-- Every image the build or CI pulls is pinned by digest, with its tag and
-  the command that resolved it in a comment: the `Dockerfile`'s three
-  stages (the web app's Node, Go, and the runtime), the Cloud Build
-  builder and BuildKit, and the smoke test's Postgres
-  (`TestTheImageBuildsTheWebApp` checks the `Dockerfile`'s). The Go tests'
+- Every image the build, CI or the cluster pulls is pinned by digest, with
+  its tag and the command that resolved it in a comment: the
+  `Dockerfile`'s three stages (the web app's Node, Go, and the runtime),
+  the Cloud Build builder and BuildKit, the smoke test's Postgres, and the
+  backup CronJob's two, the smoke test's Postgres again and
+  `curlimages/curl` (`TestTheImageBuildsTheWebApp` checks the
+  `Dockerfile`'s, and `TestEveryImageIsPinned` every manifest's, all but
+  the server's own, whose tag ArgoCD sets). The Go tests'
   containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
   the tag the smoke test pins, and Testcontainers its reaper by the tag its
   release names. Every shard of the `Go tests` and the `Web end to end`
