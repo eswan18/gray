@@ -9,9 +9,11 @@ import {
 } from "react";
 
 import { nameProblem, normalizeName, type NameOf } from "@/features/pickers/names";
+import type { Said } from "@/lib/phrase";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
+import { Words } from "@/ui/words";
 
 const CAPITALIZED: Record<NameOf, string> = {
   project: "Project",
@@ -21,8 +23,8 @@ const CAPITALIZED: Record<NameOf, string> = {
 
 /** What the caller says beside the field after a name was sent: why it was not made, and perhaps another way. */
 export type Problem = {
-  /** Plain text, shown as text: it may hold the server's words. */
-  message: string;
+  /** Shown as text, each name it holds isolated (lib/phrase.ts): it may hold the server's words. */
+  message: Said;
   /**
    * Another way out, offered as a button "Use “<name>”": a label of that
    * name the project already has. onUse's answer is shown as onSubmit's.
@@ -184,7 +186,7 @@ export function NameForm({
     submit();
   }
 
-  const shown = nameProblem(text, what, { adding: tried }) ?? problem?.message ?? null;
+  const shown: Said | null = nameProblem(text, what, { adding: tried }) ?? problem?.message ?? null;
   const use = shown !== null && shown === problem?.message ? problem.use : undefined;
   const typed = normalizeName(text);
   const quiet = hint && typed !== "" ? (hint(typed) ?? null) : null;
@@ -223,7 +225,7 @@ export function NameForm({
       />
       {shown !== null && (
         <p id={messageId} role="alert" className="text-small text-warn [overflow-wrap:anywhere]">
-          {shown}
+          <Words said={shown} />
         </p>
       )}
       {hint && (

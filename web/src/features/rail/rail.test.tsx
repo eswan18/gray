@@ -28,7 +28,9 @@ import { server } from "@/test/server";
 // When it opens and closes, under the clock, is use-rail-state.test.tsx's.
 
 beforeAll(loadLazyRoutes);
-afterEach(() => setRailPinned(false));
+// In act: this hook runs before setup.ts's cleanup, with the app still
+// mounted, and a test that ends pinned re-renders it.
+afterEach(() => act(() => setRailPinned(false)));
 
 const PERSONAL = project({ id: PERSONAL_PROJECT_ID, name: "Personal", is_personal: true });
 const WORK = project({ name: "Work" });

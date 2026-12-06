@@ -462,7 +462,7 @@ describe("a new label", () => {
     await act(() => user.keyboard("{Enter}"));
     await settle(() => within(popover()).queryByRole("alert") !== null);
     expect(within(popover()).getByRole("alert")).toHaveTextContent(
-      "There's already a label “phone” in this project.",
+      "Home already has a label named “phone”.",
     );
     expect(srv.writes()).toEqual([]);
     await act(() => user.click(within(popover()).getByRole("button", { name: "Use “phone”" })));
@@ -493,7 +493,7 @@ describe("a new label", () => {
     await user.type(nameField(), "errand{Enter}");
     await settle(() => within(popover()).queryByRole("button", { name: "Use “errand”" }) !== null);
     expect(within(popover()).getByRole("alert")).toHaveTextContent(
-      "There's already a label “errand” in this project.",
+      "Home already has a label named “errand”.",
     );
     // The labels were read again, and it is listed.
     expect(srv.reads(`/api/v1/projects/${HOME.id}/labels`)).toBe(2);
@@ -514,11 +514,9 @@ describe("a new label", () => {
     await act(() => user.keyboard("{Enter}"));
     await settle(() => within(popover()).queryByRole("alert") !== null);
     expect(within(popover()).getByRole("alert")).toHaveTextContent(
-      "There's already a label “phone” in this project.",
+      "Home already has a label named “phone”.",
     );
-    expect(nameField()).toHaveAccessibleDescription(
-      "There's already a label “phone” in this project.",
-    );
+    expect(nameField()).toHaveAccessibleDescription("Home already has a label named “phone”.");
     expect(within(popover()).queryByRole("button", { name: "Use “PHONE”" })).toBeNull();
     expect(srv.writes()).toEqual([]);
     await act(() => user.click(within(popover()).getByRole("button", { name: "Use “phone”" })));
@@ -535,7 +533,7 @@ describe("a new label", () => {
     await user.type(nameField(), "errand{Enter}");
     await settle(() => within(popover()).queryByRole("button", { name: "Use “Errand”" }) !== null);
     expect(within(popover()).getByRole("alert")).toHaveTextContent(
-      "There's already a label “Errand” in this project.",
+      "Home already has a label named “Errand”.",
     );
     // Sent, refused, and the labels read again, which list it.
     expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);

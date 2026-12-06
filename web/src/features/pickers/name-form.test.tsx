@@ -172,7 +172,7 @@ describe("the form", () => {
     const onUse = vi.fn(async (): Promise<Problem | null> => ({ message: "Couldn't" }));
     const { user } = setup({
       onSubmit: async () => ({
-        message: "There's already a label “errand” in this project.",
+        message: "Personal already has a label named “errand”.",
         use: { name: "errand", onUse },
       }),
     });

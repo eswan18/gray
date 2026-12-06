@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
+import type axe from "axe-core";
 import { http, HttpResponse } from "msw";
 
 import type { Home } from "@/api/types.gen";
 import { HOME_NAME } from "@/features/home/home-screen";
 import { openedFrom } from "@/features/task/task-entry";
+import { runAxe } from "@/test/axe";
 import {
   home,
   homeSection,
@@ -308,11 +309,11 @@ describe("accessibility", () => {
       setMedia({ dark: theme === "dark" });
       const { user } = await open(`/projects/${WORK.id}`);
       await waitFor(() => expect(goTo()).toHaveAccessibleName("Go to: Work"));
-      expect((await axe.run(document.body, options)).violations).toEqual([]);
+      expect((await runAxe(document.body, options)).violations).toEqual([]);
       await openSheet(user);
-      expect((await axe.run(document.body, options)).violations).toEqual([]);
+      expect((await runAxe(document.body, options)).violations).toEqual([]);
       await user.type(field(), "zz");
-      expect((await axe.run(document.body, options)).violations).toEqual([]);
+      expect((await runAxe(document.body, options)).violations).toEqual([]);
     });
   }
 });

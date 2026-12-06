@@ -122,6 +122,8 @@ describe("Upcoming", () => {
     );
     show();
     const h1 = await screen.findByRole("heading", { level: 1, name: "Upcoming" });
+    // The heading is there at once; its count comes beside it with the Overview's data.
+    await waitFor(() => expect(h1.nextElementSibling).not.toBeNull());
     const count = h1.nextElementSibling as HTMLElement;
     expect(within(count).getByText("1,200")).toHaveAttribute("aria-hidden", "true");
     expect(within(count).getByText(upcomingCountWords(1200))).toBeInTheDocument();

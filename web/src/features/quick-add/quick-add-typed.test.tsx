@@ -164,7 +164,7 @@ it("refuses a typed date that differs from More's, and joins a typed time to Mor
   });
 });
 
-it("refuses labels chosen under More when the title puts the task in another project", async () => {
+it("refuses labels chosen under More once the task goes to another project", async () => {
   const { posts } = setup();
   const user = userEvent.setup();
   await user.click(more());
@@ -173,7 +173,7 @@ it("refuses labels chosen under More when the title puts the task in another pro
   await screen.findByText("Project: Home");
   enter();
   expect(screen.getByRole("alert")).toHaveTextContent(
-    "The labels chosen under More are Personal’s, but the title puts the task in Home. Clear them, or change the title.",
+    "The labels chosen under More are Personal’s, but the task goes to Home. Clear them, or change the title.",
   );
   // Typed labels are added to More's.
   typeLine("Buy milk +health");
@@ -366,7 +366,7 @@ it("warns of a repeat that skips months only on a line that will be sent (M38)",
   typeLine("Pay rent every month due jan 31 /Home");
   await screen.findByText(
     sentence(
-      "The labels chosen under More are Personal’s, but the title puts the task in Home. Clear them, or change the title.",
+      "The labels chosen under More are Personal’s, but the task goes to Home. Clear them, or change the title.",
     ),
   );
   expect(screen.queryByText(warning)).toBeNull();

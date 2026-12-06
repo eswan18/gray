@@ -1,11 +1,12 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
+import type axe from "axe-core";
 import { HttpResponse } from "msw";
 
 import { messages } from "@/api/errors";
 import type { Home, Task } from "@/api/types.gen";
 import { HomeScreen } from "@/features/home/home-screen";
+import { runAxe } from "@/test/axe";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, ok, spyOnSends, until, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
@@ -384,7 +385,7 @@ describe("accessibility", () => {
             expect(screen.getByRole("link", { name: "Dentist" })).toBeInTheDocument();
           }
           expect(document.documentElement).toHaveAttribute("data-theme", theme);
-          expect((await axe.run(document.body, options)).violations).toEqual([]);
+          expect((await runAxe(document.body, options)).violations).toEqual([]);
           never.resolve(home());
         });
       }

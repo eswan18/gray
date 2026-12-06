@@ -2,7 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
 import type { Label } from "@/api/types.gen";
-import { labelExists, makeLabel } from "@/features/pickers/create";
+import { labelNameTaken, makeLabel } from "@/features/pickers/create";
+import { phraseText } from "@/lib/phrase";
 import { answers, gray, ok, outcome, type Reply } from "@/test/http";
 
 // makeLabel's names (create.ts): a project's live labels never share a name
@@ -12,6 +13,7 @@ import { answers, gray, ok, outcome, type Reply } from "@/test/http";
 // is the label it has, offered by its own name.
 
 const PROJECT = "9e000000-0000-4000-8000-000000000001";
+const PROJECT_NAME = "Errands";
 const LABELS = `/api/v1/projects/${PROJECT}/labels`;
 let serial = 0;
 
@@ -54,13 +56,32 @@ function cached(labels: Label[]): QueryClient {
 }
 
 async function made(qc: QueryClient, name: string) {
-  const r = await outcome(makeLabel(qc, PROJECT, name));
+  const r = await outcome(makeLabel(qc, { id: PROJECT, name: PROJECT_NAME }, name));
   if (!r.ok) throw r.error;
   return r.value;
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
+});
+
+describe("the sentence for a name taken", () => {
+  it("names the project and the label, each isolated, wherever a label is made", () => {
+    const said = labelNameTaken("Work", "urgent");
+    expect(phraseText(said)).toBe("Work already has a label named “urgent”.");
+    expect(said).toEqual([
+      { bdi: "Work" },
+      " already has a label named “",
+      { bdi: "urgent" },
+      "”.",
+    ]);
+  });
+
+  it("says this project when its name is not at hand", () => {
+    expect(phraseText(labelNameTaken(null, "urgent"))).toBe(
+      "This project already has a label named “urgent”.",
+    );
+  });
 });
 
 describe("a name the cache holds a label of", () => {
@@ -76,7 +97,7 @@ describe("a name the cache holds a label of", () => {
     const got = await made(cached([label("other"), existing]), typed);
     expect(got).toEqual({
       ok: false,
-      message: `There's already a label “${has}” in this project.`,
+      message: labelNameTaken(PROJECT_NAME, has),
       existing,
     });
     expect(posts).toEqual([]);
@@ -99,7 +120,11 @@ describe("a name the server refuses as taken", () => {
     // The cache was read before the label was made elsewhere.
     const qc = cached([label("other")]);
     const got = await made(qc, "urgent");
-    expect(got).toEqual({ ok: false, message: labelExists("Urgent"), existing: elsewhere });
+    expect(got).toEqual({
+      ok: false,
+      message: labelNameTaken(PROJECT_NAME, "Urgent"),
+      existing: elsewhere,
+    });
     expect(posts.map((s) => s.body)).toEqual([`{"name":"urgent"}`]);
     expect(reads).toHaveLength(1);
     expect(qc.getQueryData(keys.labels(PROJECT))).toEqual([elsewhere]);

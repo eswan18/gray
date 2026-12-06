@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { useLabels } from "@/api/hooks";
-import { LABEL_UNKNOWN, makeLabel } from "@/features/pickers/create";
+import { makeLabel } from "@/features/pickers/create";
 import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import type { Layout } from "@/lib/use-layout";
 import { byNameThenId } from "@/lib/order";
@@ -10,11 +10,6 @@ import { cn } from "@/ui/cn";
 
 /** A name inside a sentence held as a string, between Unicode isolates (U+2068, U+2069), as a <bdi> would hold it. */
 const isolated = (name: string) => `⁨${name}⁩`;
-
-/** What New label… says when the project has a label of the name already: nothing to take here, no task being labelled. */
-export function labelTaken(project: string, label: string): string {
-  return `${isolated(project)} already has a label named “${isolated(label)}”.`;
-}
 
 /**
  * A project's labels on its screen (phase 2 design 6.5): each a chip,
@@ -41,16 +36,12 @@ export function ProjectLabels({
   const sorted = labels.data ? [...labels.data].sort(byNameThenId) : [];
 
   async function addLabel(name: string): Promise<Answer> {
-    const made = await makeLabel(qc, projectId, name);
+    const made = await makeLabel(qc, { id: projectId, name: projectName }, name);
     if (made.ok) {
       return { kind: "done", note: { text: `Created the label “${isolated(made.label.name)}”.` } };
     }
-    // A label made elsewhere meanwhile is said as the project's; one whose
-    // making Gray did not confirm keeps the client's words, and is listed
-    // now if it was made.
-    if (made.existing && made.message !== LABEL_UNKNOWN) {
-      return { kind: "problem", message: labelTaken(projectName, made.existing.name) };
-    }
+    // A name the project has is said, not offered: no task here to put it
+    // on. One whose making Gray did not confirm is listed now if it was made.
     return { kind: "problem", message: made.message };
   }
 

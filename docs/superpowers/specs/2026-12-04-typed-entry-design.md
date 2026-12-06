@@ -90,6 +90,7 @@ create request the client builds from it.
 | `--at` | Takes the typed time forms | 7.7 |
 | Quote characters | `"` `“` `”` and `'` `‘` `’` | 5.1 |
 | Typed and "More" | Conflicts refused, as with flags | 8.4 |
+| What "More" shows | The values in effect, the title's among them; a value the title sets is read-only there, changed in the text | Owner, 8.4 |
 | Trailing punctuation | Not stripped | 5.3 |
 | `#label` | A second sigil for a label, equal to `+`; `#` with only digits or `#` after it is text, with no note (`#123`, `##`) | Owner, 5.3 |
 | `#` in the CLI | Read as on the web, but `+` stays the form the help and README teach: a shell drops an unquoted `#` | Owner, 7.6 |
@@ -1147,12 +1148,89 @@ because the projects failed says the projects).
 
 "More" is the caller's side of 5.12, as the CLI's flags are, so that both
 clients have one rule: its due date, due time and project are the given
-values; it has no priority or repeat. A field set in
+values; it has no priority or repeat, which are typed only. A field set in
 both, differently, is refused; a field set in one is taken from it. Typed
-labels are added to the labels chosen under "More", which are the labels of
-"More"'s project (or the default's); if the project in effect is another
-(the text names one), and labels are chosen under "More", the line is
-refused. "More" shows only its own choices; the chips show the text's.
+labels are added to the labels chosen under "More".
+
+**"More" shows the values in effect,** wherever they came from, so that
+the chips, "More" and the request agree on screen as they agree in what is
+sent: what "More" shows when Enter is pressed is the request's body, or
+nothing is sent and why is shown.
+
+| Field | Shows, the first that applies |
+|---|---|
+| Due date | "More"'s own date; the date a due phrase or a relative date in the title gives; the date the title implies (a time alone's, a repeat's: 5.11); the screen's (Today's today), unless cleared under "More"; none |
+| Due time | "More"'s own time; the title's; none |
+| Project | "More"'s own project; the one the title names; the screen's default (`defaultProjectId`) |
+| Labels | the project in effect's labels: the title's checked, and those chosen under "More" checked |
+
+**A value the title sets is read-only in "More".** The text is the
+person's, and is the source of truth for what it sets. "More" shows the
+value, marks the control as not its own (a dashed border, the value in the
+text's own colour), and says where it came from in a line under the row,
+`From the title: “due tom 2pm”` (each marker's words as typed, isolated),
+which describes the control; the date and the time are read-only (still
+reached by Tab; `aria-readonly` too, since Chrome otherwise offers a
+read-only date's or time's value as one to set), and the project's select
+and a typed label's checkbox are disabled, since neither has a read-only
+state.
+To change the value, the person changes the words in the field, or keeps
+them in the title with the chip's ×; once no marker sets the field,
+"More"'s control is its own again, showing its own value or the default.
+The rules considered:
+
+- *Editing under "More" changes "More"'s value and leaves the marker:*
+  a conflict at once, which the person did not mean to make. Rejected.
+- *Editing under "More" rewrites or removes the marker in the text:* a
+  silent change to what the person typed. Rejected.
+- *Editing under "More" puts the marker back in the title, as × does, and
+  sets "More"'s value:* the words become title text, and the person who
+  changes `due tom` to Monday under "More" does not mean the title "Call
+  dentist due tom", nor sees it until the toast. Rejected.
+- *Read-only, the words in the field the way to change it:* no state the
+  person did not make, nothing typed changed, nothing hidden. Chosen.
+
+A date the title only implies is shown as the one in effect, but stays
+"More"'s to choose: a date chosen there is the caller's, which a time
+alone or a repeat joins (5.11), as before.
+
+**"More"'s own values win the display.** A field chosen under "More"
+shows "More"'s value, editable, whatever the title says. A marker typed
+afterwards that differs is the conflict refusal (8.5), which the person
+made, and resolves by changing either; equal values are one value. Typing
+never changes "More"'s values.
+
+**Labels** are a set. The title's are checked and disabled (× on the chip
+takes one back); those chosen under "More" are checked and can be
+unchecked; checking another adds it under "More". A task has at most 50
+labels, the title's and "More"'s together: "New label…" makes none, and
+Enter sends nothing, beyond that. The labels listed are the project in
+effect's, and those chosen under "More" belong to the project they were
+chosen in. If the project in effect then becomes another (the title names
+one, or a project the title named is taken back), they stay chosen, listed
+among their own project's labels under a line naming it, and the line is
+refused (8.5) until they are cleared or the project is theirs again.
+
+**"More · N set"**, on the closed button, counts "More"'s own choices (a
+date other than the screen's, a time, a project other than the default,
+any labels), never what the title sets, which the chips show.
+
+**Only values actually read are shown:**
+
+- A name whose list is on its way names nothing yet: "More"'s select says
+  "Loading projects…" and its labels "Loading labels…" while the chip is
+  pending (8.3).
+- A name that names nothing (unknown, ambiguous) stays in the title with
+  its note; "More" shows its own value or the default, editable.
+- A refused line sends nothing and has no field values (5.15). "More"
+  shows its own values; for a field the title sets with one marker, that
+  marker's value, read-only; for a field two markers set (the duplicate),
+  nothing, read-only, its line naming both; and no implied date, which a
+  refused line does not work out. The project is the one in effect (the
+  first the title names, 5.15).
+
+**The draft** keeps the text and its kept texts, never "More"'s values
+(8.6), so that after a reload "More" shows what the restored text says.
 
 ### 8.5 Messages
 
@@ -1172,7 +1250,9 @@ holds.
   one.`; `The title says 14:00, but More says 09:30. Change one.`; `The
   title says Home, but More says Work. Change one.`
 - labels of another project: `The labels chosen under More are Personal’s,
-  but the title puts the task in Home. Clear them, or change the title.`
+  but the task goes to Home. Clear them, or change the title.` (the
+  project in effect may be the default, once a project the title named is
+  taken back, so the sentence names where the task goes, not who named it)
 - no title: `Add a title too: every word was read as a detail of the task.`
 
 Notes, under the chips: `No project is called “Hoem”, so “/Hoem” stays in
@@ -1216,6 +1296,10 @@ field's text.
   So typing `due tom` does not announce `due t` or `due to`, and a note or
   a refusal is said once, not at each keystroke. Enter while a lookup is
   on its way sets it at once to the status of 8.3.
+- In "More", a control showing a value the title sets is described by its
+  row's line `From the title: “<the words typed>”` (8.4): a date or a time
+  is read only and still in the tab order; a select or a checkbox is
+  disabled, out of it, and read with its line when browsed.
 - The × buttons are in the tab order after "More" (inline, where the chips
   are under the field's row; in the phone's sheet, where they are under
   the field, before it), each at least 24 px (44 px on a phone), with the
@@ -1440,6 +1524,20 @@ than the Go. The port follows each:
   texts and their draft; the status said once after a pause, under fake
   timers; refusals and notes; pending lookups block Enter; "More"'s
   conflicts and its labels; the request sent for 6.1.
+- What "More" shows (8.4): `more-shown.test.ts`, each field in each state
+  (its own, the title's, implied, the screen's, refused, not looked up);
+  `more-typed.test.tsx`, the controls on desktop and in the phone's sheet,
+  read-only or disabled, described, given back by ×, and axe with "More"
+  open on the title's values and on a refused line; and
+  `more-agrees.test.tsx`, a seeded property over hundreds of generated
+  lines, "More"'s choices made before or after the line, and the screens'
+  defaults: what "More" shows when Enter is pressed is the request's body,
+  or nothing is sent and an alert says why.
+- Browser flow `TestQuickAddMoreShowsTheTitle`: markers typed, "More"
+  opened on their values, read-only and described; × on the due chip and
+  another date chosen under "More", a label checked beside the typed one;
+  the task made as "More" showed it; a refused line, "More" open; the
+  phone's sheet.
 - Browser flow (`internal/webtest`): sign in; with Home and its label
   plumbing seeded, type `Fix sink due tom 2pm p2 /Home +plumbing`; the chips
   appear by role and name; × on `p2` keeps it in the title; Enter; the

@@ -15,6 +15,7 @@ import { api } from "@/api/routes";
 import type { FilterError, SavedFilter } from "@/api/types.gen";
 import { createFilter, updateFilter } from "@/features/manage/writes";
 import { nameProblem, normalizeName } from "@/features/pickers/names";
+import { phraseText } from "@/lib/phrase";
 import { clauseTooLong, MAX_WHERE_BYTES } from "@/features/search/parse-input";
 import { commandKey } from "@/features/search/search-help";
 import { WhereError } from "@/features/search/where-error";
@@ -248,7 +249,8 @@ export function FilterEditor({
         return;
       }
       if (!mounted.current) return;
-      setProblem({ message: result.message, field: result.field });
+      // A filter's refusals are the app's words or the server's, never a name of the person's.
+      setProblem({ message: phraseText(result.message), field: result.field });
       if (result.field === "name") nameRef.current?.focus();
       else if (result.field === "where") clauseRef.current?.focus();
     } finally {

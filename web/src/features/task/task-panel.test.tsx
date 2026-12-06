@@ -14,7 +14,7 @@ import {
 } from "@/features/task/task-host";
 import { TaskRoute } from "@/features/task/task-route";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
-import { answers, gray, ok, outcome } from "@/test/http";
+import { answers, gray, ok } from "@/test/http";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 import {
@@ -23,6 +23,7 @@ import {
   HomeProbe,
   screenUser,
   settle,
+  settled,
   settleSteps,
   fakeClockForScreens,
 } from "@/test/task-panel";
@@ -634,7 +635,9 @@ describe("accessibility", () => {
     rules: { "color-contrast": { enabled: false } },
   };
   async function violations(): Promise<axe.Result[]> {
-    const r = await outcome(axe.run(document.body, axeOptions));
+    // In act: what lands as the clock runs axe's timers (an answer, a
+    // query's observers told) is applied once axe is done.
+    const r = await settled(axe.run(document.body, axeOptions));
     if (!r.ok) throw r.error;
     return r.value.violations;
   }

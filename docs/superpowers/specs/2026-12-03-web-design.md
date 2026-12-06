@@ -137,12 +137,15 @@ every browser, its list and a phone's picker still the system's (Safari
 otherwise draws it in its own type and height, beside a date of
 another). An empty date or time shows its fields muted, as a
 placeholder. A project with no labels says so on the line of "New
-label…". On desktop the chips and the expander's rows hang from the
-title's own edge, past the field's + icon, and Add, with the Enter key's
-sign beside its word, closes the last row at its right. On a phone each
-field is a ruled line of the add sheet, its label at the left, as the
-task's sheet draws its fields, and More and Add share a line while More
-is shut.
+label…". More shows the values in effect, the title's among them: a
+value a marker sets is shown read-only, its control's border dashed, with
+the line `From the title: “due tom 2pm”` under its row, and is changed in
+the field (typed entry design 8.4). On desktop the chips and the
+expander's rows hang from the title's own edge, past the field's + icon,
+and Add, with the Enter key's sign beside its word, closes the last row
+at its right. On a phone each field is a ruled line of the add sheet, its
+label at the left, as the task's sheet draws its fields, and More and Add
+share a line while More is shut.
 
 **Sections**, in this order. Each has a small-caps heading, a count, the
 SQL that defines it in monospace, and its rows. The SQL is one line, cut
@@ -529,8 +532,9 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
   compares names (`nameKey`), in the cached list, sends nothing; one the
   server refuses (made elsewhere meanwhile) has the labels read again and
   looked up the same way. Either way the form says so, naming the label
-  as it is spelled (`Urgent` typed, the project's `urgent`: `There's
-  already a label “urgent” in this project.`), and offers the button
+  as it is spelled (`Urgent` typed, the project's `urgent`: `Home
+  already has a label named “urgent”.`, the sentence every place that
+  makes a label says, the names isolated), and offers the button
   `Use “<name>”` with that label's name, which puts that label on
   (chosen, not made): the person wanted a label of that name on the task,
   and that one is it; offering rather than doing it at once keeps Add

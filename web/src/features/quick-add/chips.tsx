@@ -8,11 +8,12 @@ import {
   SHOWN_CHIPS,
   SHOWN_NOTES,
   type ChipModel,
-  type Phrase,
 } from "@/features/quick-add/typed-words";
+import type { Phrase } from "@/lib/phrase";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { VisuallyHidden } from "@/ui/visually-hidden";
+import { Words } from "@/ui/words";
 
 export interface ChipsProps {
   chips: readonly ChipModel[];
@@ -94,13 +95,6 @@ function Face({ chip, phone }: { chip: ChipModel; phone: boolean }) {
         )}
       </span>
     </span>
-  );
-}
-
-/** A phrase, each name or typed fragment in it isolated in a <bdi>. */
-function Words({ phrase }: { phrase: Phrase }) {
-  return phrase.map((piece, i) =>
-    typeof piece === "string" ? piece : <bdi key={i}>{piece.bdi}</bdi>,
   );
 }
 
@@ -198,7 +192,7 @@ export function Chips({
             <div className="flex flex-col gap-0.5">
               {notes.slice(0, SHOWN_NOTES).map((n, i) => (
                 <p key={i} className="text-meta text-muted [overflow-wrap:anywhere]">
-                  <Words phrase={n} />
+                  <Words said={n} />
                 </p>
               ))}
               {notes.length > SHOWN_NOTES ? (
@@ -209,11 +203,11 @@ export function Chips({
           {refusal === null ? null : refusalAlert ? (
             // A new element, so that it is announced as it appears.
             <Message key="alert">
-              <Words phrase={refusal} />
+              <Words said={refusal} />
             </Message>
           ) : (
             <p key="quiet" className={refusalClass}>
-              <Words phrase={refusal} />
+              <Words said={refusal} />
             </p>
           )}
           {errors.map((e, i) => (
