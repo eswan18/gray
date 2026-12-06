@@ -18,6 +18,7 @@ import { answers, deferred, gray, ok, timeout, until, type Reply } from "@/test/
 import { renderApp, renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { Toaster } from "@/ui/toast";
+import { DEFAULT_DURATION_MS } from "@/ui/toast-store";
 import { RoundCheck } from "@/ui/round-check";
 
 // Completion from a row, with undo (web design 6; the plan's Task 10). The
@@ -277,6 +278,161 @@ describe("completing from a row", () => {
     expect(toasts()).toHaveLength(1);
     expect(counts.holds).toBe(1);
     await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+});
+
+describe("what the toast says of the answer", () => {
+  const vitamin = task({
+    title: "Take vitamin",
+    due_date: TODAY,
+    display_due_date: TODAY,
+    due_time: "09:00",
+    is_recurring: true,
+    rrule: "FREQ=DAILY",
+    repeat_mode: "schedule",
+  });
+  const vitaminNext: Task = { ...vitamin, due_date: TOMORROW, display_due_date: TOMORROW };
+  const withVitamin = (): Home =>
+    home([homeSection({ key: "today", tasks: [plants, vitamin, rent] })]);
+  const toastOf = (title: string) =>
+    toasts().find((li) => li.textContent?.includes(`Completed “${title}”`)) ?? null;
+  /** The words the Toaster says alone, and Radix's announcements, now. */
+  const saidAlone = () =>
+    [...document.querySelectorAll('[aria-live="polite"]:not([role])')]
+      .map((e) => e.textContent ?? "")
+      .join("|");
+  const radixSays = () =>
+    [...document.querySelectorAll("[role=status]")].map((e) => e.textContent ?? "").join("|");
+
+  it("says when a repeating task is due next, the date the row then shows, and says it once", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(vitamin), answer.reply);
+    const { queryClient } = await open(s, [ok(withVitamin()), ok(withVitamin())]);
+    await press(s, vitamin);
+    await step(50); // Radix writes its announcement a frame later
+    expect(radixSays()).toContain("Completed “Take vitamin”");
+    // Before the answer, nothing is said of a next date: it is the server's.
+    expect(toastOf("Take vitamin")?.textContent).not.toContain("Next");
+    await step(1_000); // Radix's announcement has gone
+
+    answer.resolve(vitaminNext);
+    await settle(() => cached(queryClient, vitamin.id)?.due_date === TOMORROW);
+    await step(0);
+    const shown = within(toastOf("Take vitamin")!);
+    expect(shown.getByText("Completed “Take vitamin”")).toHaveClass("line-clamp-1");
+    expect(shown.getByText("Next due Fri 4 Dec, 09:00")).toBeVisible();
+    // The row shows the same date (a later day's, without its time).
+    const row = link("Take vitamin")!.closest("li")!;
+    expect(within(row).getByText("Fri 4 Dec")).toBeInTheDocument();
+    // Said alone, politely; the title is not announced a second time.
+    expect(saidAlone()).toBe("Next due Fri 4 Dec, 09:00");
+    expect(radixSays()).not.toContain("Take vitamin");
+    expect(undoButton()).toBeVisible();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("says a repeating task whose rule has no more dates repeats no more", async () => {
+    const s = serve();
+    const ended: Task = { ...rent, rrule: "FREQ=DAILY;UNTIL=20261203", completed_at: ANSWERED_AT };
+    s.route("post", completeOf(rent), ok(ended));
+    const { queryClient } = await open(s, [ok(before()), ok(without(rent))]);
+    await press(s, rent);
+    await settle(() => cached(queryClient, rent.id)?.completed_at === ANSWERED_AT);
+    await step(0);
+    const shown = within(toastOf("Pay rent")!);
+    expect(shown.getByText("Repeats no more")).toBeVisible();
+    expect(saidAlone()).toBe("Repeats no more");
+    expect(box("Pay rent")).toBeChecked();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("says nothing more of a one-off, whose title keeps its three lines", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient } = await open(s, [ok(before()), ok(without(plants))]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(0);
+    const li = toastOf("Water plants")!;
+    expect(within(li).getByText("Completed “Water plants”")).toHaveClass("line-clamp-3");
+    expect(li.textContent).toBe("Completed “Water plants”Undo");
+    expect(saidAlone()).toBe("");
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("cuts a long title to one line, never the next date, which is said whole", async () => {
+    const s = serve();
+    const long = {
+      ...vitamin,
+      title: "Take the vitamin D with breakfast, and the iron with lunch, as the doctor said",
+    };
+    s.route(
+      "post",
+      completeOf(long),
+      ok({ ...long, due_date: TOMORROW, display_due_date: TOMORROW }),
+    );
+    const { queryClient } = await open(s, [
+      ok(home([homeSection({ key: "today", tasks: [plants, long] })])),
+      ok(home([homeSection({ key: "today", tasks: [plants, long] })])),
+    ]);
+    await press(s, long);
+    await settle(() => cached(queryClient, long.id)?.due_date === TOMORROW);
+    await step(0);
+    const li = toastOf(long.title)!;
+    const title = within(li).getByText(`Completed “${long.title}”`);
+    expect(title).toHaveClass("line-clamp-1");
+    expect(title.textContent).toBe(`Completed “${long.title}”`);
+    expect(within(li).getByText("Next due Fri 4 Dec, 09:00").className).not.toMatch(
+      /line-clamp|truncate/,
+    );
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("says, on Undo, the date a repeating task is due on again", async () => {
+    const s = serve();
+    s.route("post", completeOf(vitamin), ok(vitaminNext));
+    s.route("post", reopenOf(vitamin), ok(vitamin));
+    const { queryClient, counts } = await open(s, [ok(withVitamin()), ok(withVitamin())]);
+    await press(s, vitamin);
+    await settle(() => cached(queryClient, vitamin.id)?.due_date === TOMORROW);
+    fireEvent.click(undoButton());
+    await settle(() => toastText().some((t) => t.includes("Reopened “Take vitamin”")));
+    const shownAt = Date.now();
+    const li = toasts().find((x) => x.textContent?.includes("Reopened “Take vitamin”"))!;
+    expect(within(li).getByText("Due today, 09:00")).toBeVisible();
+    expect(within(li).getByText("Reopened “Take vitamin”")).toHaveClass("line-clamp-1");
+    expect(within(li).queryByText(/Next due/)).toBeNull();
+    // A new title: announced whole, once, the date with it.
+    await step(50);
+    expect(radixSays()).toMatch(/Reopened “Take vitamin”\s*Due today, 09:00/);
+    await settle(() => s.homes() === 2);
+    // As long as the panel's Reopen's toast, the same words.
+    await step(shownAt + DEFAULT_DURATION_MS - 100 - Date.now());
+    expect(toastText()).toEqual([expect.stringContaining("Reopened “Take vitamin”")]);
+    await step(100);
+    expect(toastText()).toEqual([]);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("says no next date when Undo was pressed before the answer: the toast says it is reopening", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(vitamin), answer.reply);
+    s.route("post", reopenOf(vitamin), ok(vitamin));
+    await open(s, [ok(withVitamin()), ok(withVitamin())]);
+    await press(s, vitamin);
+    fireEvent.click(undoButton());
+    answer.resolve(vitaminNext);
+    await settle(() => s.count("POST", reopenOf(vitamin)) === 1);
+    await settle(() => toastText().some((t) => t.includes("Reopened “Take vitamin”")));
+    expect(toastText().join()).not.toContain("Next due");
+    expect(saidAlone()).toBe("");
     await settle(() => s.homes() === 2);
   });
 });
