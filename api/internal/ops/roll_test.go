@@ -121,7 +121,7 @@ func TestRollOverdue(t *testing.T) {
 	assert.Len(t, e.events(weekly.ID), 1)
 
 	// The rolled task reads as due today and not overdue.
-	got, err := e.ops.GetTask(e.ctx, e.a, weekly.ShortID)
+	got, err := e.ops.GetTask(e.ctx, e.a, weekly.ID.String())
 	require.NoError(t, err)
 	assert.Equal(t, today, *got.DueDate)
 	assert.False(t, got.IsOverdue)

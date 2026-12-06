@@ -2,6 +2,7 @@ package testdb_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -63,6 +64,35 @@ func TestStatisticsStates(t *testing.T) {
 	require.NoError(t, db.Owner.QueryRow(ctx,
 		`SELECT count(*) FROM pg_stats WHERE schemaname = 'gray' AND tablename = 'tasks'`).Scan(&n))
 	assert.Positive(t, n)
+}
+
+// CollideTaskIDs gives each task gray_app makes an id that begins with the
+// short id each earlier task had as it was made: the first "d00d1…", the
+// next "d00d01…", then "d00d001…"; the owner's are random still.
+func TestCollideTaskIDs(t *testing.T) {
+	db := testdb.Fresh(t)
+	testdb.CollideTaskIDs(t, db)
+	ctx := context.Background()
+	user := db.NewUser(t, "UTC")
+	project := db.PersonalProject(t, user)
+	var hexes []string
+	for _, title := range []string{"one", "two", "three"} {
+		require.NoError(t, db.AsUser(t, user, func(tx pgx.Tx) error {
+			var hex string
+			err := tx.QueryRow(ctx, `INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+				VALUES ($1, $2, 'stay', $3) RETURNING replace(id::text, '-', '')`, project, title, user).Scan(&hex)
+			hexes = append(hexes, hex)
+			return err
+		}))
+	}
+	require.Len(t, hexes, 3)
+	for i, prefix := range []string{"d00d1", "d00d01", "d00d001"} {
+		assert.True(t, strings.HasPrefix(hexes[i], prefix), "%s starts %s", hexes[i], prefix)
+	}
+	var owners string
+	require.NoError(t, db.Owner.QueryRow(ctx, `INSERT INTO gray.tasks (project_id, title, overdue_mode, created_by)
+		VALUES ($1, 'owner''s', 'stay', $2) RETURNING replace(id::text, '-', '')`, project, user).Scan(&owners))
+	assert.False(t, strings.HasPrefix(owners, "d00d0001"), owners)
 }
 
 // A transaction body that panics (or calls t.FailNow) must still return its

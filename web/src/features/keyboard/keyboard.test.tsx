@@ -2,12 +2,17 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { http, HttpResponse } from "msw";
+import { lazy } from "react";
+import type { RouteObject } from "react-router";
 
 import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { HOME_NAME } from "@/features/home/home-screen";
 import { SHORTCUTS } from "@/features/keyboard/shortcuts";
+import { ListHost } from "@/features/shell/list-host";
 import { railPinned, setRailPinned } from "@/lib/rail-pin";
+import { routes } from "@/routes";
 import {
   home,
   homeSection,
@@ -98,6 +103,24 @@ const selected = () =>
 const where = (view: { router: { state: { location: { pathname: string } } } }) =>
   view.router.state.location.pathname;
 const panel = () => screen.queryByRole("complementary");
+
+/** A list screen whose render waits until land is called, as a busy machine's can. */
+function onItsWay() {
+  let land!: () => void;
+  const landed = new Promise<void>((resolve) => (land = resolve));
+  const Screen = lazy(async () => {
+    await landed;
+    return { default: ListHost };
+  });
+  return { Screen, land };
+}
+
+/** routes.tsx's routes, with route in the place of the one that matches. */
+function replacing(matches: (r: RouteObject) => boolean, route: RouteObject): RouteObject[] {
+  const swap = (r: RouteObject): RouteObject =>
+    matches(r) ? route : r.index ? r : { ...r, children: r.children?.map(swap) };
+  return routes.map(swap);
+}
 
 beforeEach(() => {
   // jsdom has no layout, nor scrollIntoView: the call is what is checked.
@@ -655,6 +678,49 @@ describe("the g keys and [ (phase 2 design 9)", () => {
     // One Back returns to where g t was first pressed.
     await act(() => view.router.navigate(-1));
     expect(where(view)).toBe("/");
+  });
+
+  it("add no entry going to the screen the address is at, before it is on show", async () => {
+    // The router moves to /today at once; the screen shows it once React has
+    // rendered it, a transition, which a busy machine can finish after the
+    // next key (web/CLAUDE.md, "The rendered address lags the router's").
+    // Here Today's render waits until the test lets it land, so the second
+    // g t comes between.
+    const { Screen, land } = onItsWay();
+    const held = replacing((r) => r.path === "today", { path: "today", Component: Screen });
+    serve();
+    const view = { ...renderApp("/", { routes: held }), user: userEvent.setup() };
+    await screen.findByRole("link", { name: "Pay rent" });
+    await view.user.keyboard("gt");
+    expect(where(view)).toBe("/today");
+    expect(view.router.state.historyAction).toBe("PUSH");
+    expect(screen.getByRole("heading", { level: 1, name: HOME_NAME })).toBeInTheDocument();
+    await view.user.keyboard("gt");
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await act(async () => land());
+    expect(await screen.findByRole("heading", { level: 1, name: "Today" })).toBeInTheDocument();
+    await act(() => view.router.navigate(-1));
+    expect(where(view)).toBe("/");
+  });
+
+  it("n adds no entry going home to quick add, before home is on show", async () => {
+    // As above, from a screen without quick add: pressed again before the
+    // home is on show, n finds no quick add to focus, and the address home.
+    const { Screen, land } = onItsWay();
+    const held = replacing((r) => r.index === true, { index: true, Component: Screen });
+    serve();
+    const view = { ...renderApp("/search", { routes: held }), user: userEvent.setup() };
+    await screen.findByRole("textbox", { name: "Search titles" });
+    act(() => (document.activeElement as HTMLElement).blur());
+    await view.user.keyboard("n");
+    expect(where(view)).toBe("/");
+    expect(view.router.state.historyAction).toBe("PUSH");
+    await view.user.keyboard("n");
+    expect(view.router.state.historyAction).toBe("REPLACE");
+    await act(async () => land());
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Add a task" })).toHaveFocus());
+    await act(() => view.router.navigate(-1));
+    expect(where(view)).toBe("/search");
   });
 
   it("g then j still moves the selection", async () => {

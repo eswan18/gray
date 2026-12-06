@@ -65,9 +65,12 @@ func TestTheTaskWrites(t *testing.T) {
 	assert.Empty(t, got.Labels)
 
 	// set_task_labels: the list, exactly, by name in the task's project.
+	// The task's reference as it is now: Water plants, added above, may
+	// share its first digits and lengthen it.
+	ref := refNow(t, h, s, s.task.ID)
 	other, err := h.Ops.CreateLabel(ctx, s.user, s.work.ID, wire.LabelCreate{Name: "phone"})
 	require.NoError(t, err)
-	set := Out[taskOut](t, Call(t, session, "set_task_labels", map[string]any{"task": s.task.ShortID,
+	set := Out[taskOut](t, Call(t, session, "set_task_labels", map[string]any{"task": ref,
 		"labels": []any{"phone", s.label.ID.String()}})).Task
 	assert.Len(t, set.Labels, 2)
 	got, err = h.Ops.GetTask(ctx, s.user, s.task.ID.String())
@@ -80,7 +83,7 @@ func TestTheTaskWrites(t *testing.T) {
 	personalLabel, err := h.Ops.CreateLabel(ctx, s.user, mustMe(t, h, s).PersonalProjectID, wire.LabelCreate{Name: "home"})
 	require.NoError(t, err)
 	for _, l := range []string{"home", personalLabel.ID.String()} {
-		text := Fails(t, Call(t, session, "set_task_labels", map[string]any{"task": s.task.ShortID, "labels": []any{l}}))
+		text := Fails(t, Call(t, session, "set_task_labels", map[string]any{"task": ref, "labels": []any{l}}))
 		assert.True(t, strings.HasPrefix(text, "Invalid request\nlabels: no label of the project"), text)
 	}
 	got, err = h.Ops.GetTask(ctx, s.user, s.task.ID.String())
@@ -88,10 +91,10 @@ func TestTheTaskWrites(t *testing.T) {
 	assert.ElementsMatch(t, []string{"errand", "phone"}, got.Labels, "unchanged")
 
 	// complete_task, then reopen_task undoes it.
-	done := Out[taskOut](t, Call(t, session, "complete_task", map[string]any{"task": s.task.ShortID,
+	done := Out[taskOut](t, Call(t, session, "complete_task", map[string]any{"task": ref,
 		"occurrence_date": s.today.String()})).Task
 	assert.NotNil(t, done.CompletedAt)
-	reopened := Out[taskOut](t, Call(t, session, "reopen_task", map[string]any{"task": s.task.ShortID})).Task
+	reopened := Out[taskOut](t, Call(t, session, "reopen_task", map[string]any{"task": ref})).Task
 	assert.Nil(t, reopened.CompletedAt)
 	events, err := h.Ops.ListTaskEvents(ctx, s.user, s.task.ID.String(), ops.ListParams{})
 	require.NoError(t, err)

@@ -155,11 +155,17 @@ func TestProjectsLabelsFiltersSettingsAgainstTheServer(t *testing.T) {
 		assert.Zero(t, sent(h, from, http.MethodDelete, "/api/v1/projects/"+personal.ID.String()))
 		assert.False(t, namedRow(t, ownRows(t, h, sub, "gray.projects"), "Personal").Deleted)
 
-		// Three open tasks and a completed one in Office.
-		var refs []string
+		// Three open tasks and a completed one in Office, each named by the
+		// reference gray prints once all four are made: one printed as its
+		// task was added can be shared by a task added after it, and then
+		// names both (TestARefPrintedBeforeAnotherTaskSharesIt).
+		var ids []uuid.UUID
 		for _, title := range []string{"one", "two", "three", "done already"} {
-			task := addJSON(t, h, title, "-P", "office")
-			refs = append(refs, task.ShortID)
+			ids = append(ids, addJSON(t, h, title, "-P", "office").ID)
+		}
+		var refs []string
+		for _, id := range ids {
+			refs = append(refs, refOf(t, h, id))
 		}
 		r = h.Run("done", refs[3])
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
@@ -472,6 +478,8 @@ func TestCompletionAgainstTheServer(t *testing.T) {
 	h.Login(t, sub, "completion")
 	milk := addJSON(t, h, "Buy\tmilk")
 	water := addJSON(t, h, "Water plants")
+	// The references as gray prints them now: water may lengthen milk's.
+	milkRef, waterRef := refOf(t, h, milk.ID), refOf(t, h, water.ID)
 	r := h.Run("project", "add", "Home Office", "--json")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	var office wire.Project
@@ -483,7 +491,7 @@ func TestCompletionAgainstTheServer(t *testing.T) {
 	tokens := h.IDP.TokenCalls()
 	r = h.Run("__complete", "done", "")
 	require.Equal(t, cli.ExitOK, r.Code)
-	assert.Equal(t, milk.ShortID+"\tBuy milk\n"+water.ShortID+"\tWater plants\n:4\n", r.Stdout)
+	assert.Equal(t, milkRef+"\tBuy milk\n"+waterRef+"\tWater plants\n:4\n", r.Stdout)
 	assert.Equal(t, ended, r.Stderr)
 	r = h.Run("__complete", "ls", "--project", "")
 	// A name that is not one shell word is offered by its id (Task 10

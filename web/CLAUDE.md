@@ -403,6 +403,18 @@ treat a change to what it renders, stores or sends as a security change.
 
 ## Traps
 
+- **The rendered address lags the router's.** A navigation lands in the
+  router at once (`router.state.location`) and on the page once React has
+  rendered it, a transition, which a busy machine finishes after the next
+  key: a second `g t` read `useLocation()`, found the Overview still on
+  show, and pushed Today again, an entry more for Back. What decides a
+  navigation by where the app is (push or replace) reads `useAddressNow()`
+  (`lib/address-now.tsx`), the router's own address; what renders reads
+  `useLocation()`. `keyboard.test.tsx` presses between the two by holding
+  a screen's render back: a route whose component is `lazy`, waiting for
+  the test. Never `use()` of a held promise there: a render that suspends
+  on it inside a synchronous `act` (user-event's, `fireEvent`'s) is dropped
+  with the act's queue and never retried.
 - **A list refetch runs roll-forward,** which can make the server refuse
   an Undo: hold the refetch gate for as long as an Undo is offered, and
   route every invalidation of a list or a task through it (see "Web
