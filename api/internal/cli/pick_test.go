@@ -16,6 +16,8 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/internal/golden"
 	"github.com/eswan18/gray/api/internal/cli/picker"
 	"github.com/eswan18/gray/api/internal/cli/picker/pickertest"
+	"github.com/eswan18/gray/api/internal/cli/render"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -482,4 +484,36 @@ func TestRmIgnoresWhatComesJustAfterThePick(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []time.Duration{picker.Settle, picker.Settle}, asked)
+}
+
+// TestTheReopenPickerMarksDoneTasks: reopen offers the tasks completed for
+// good and the repeating ones (reopenWhere), and its rows are gray ls's: a
+// task completed for good has the done mark, in one column, and a
+// repeating task, which a completion moved on, has none.
+func TestTheReopenPickerMarksDoneTasks(t *testing.T) {
+	done := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	tasks := []wire.Task{
+		fakeapi.Task(withID("a3f90000-0000-4000-8000-000000000001", "Buy Anna’s gift"), func(t *wire.Task) { t.CompletedAt = &done }),
+		fakeapi.Task(withID(waterID, "Water plants"), fakeapi.Due("2026-12-05"), fakeapi.Repeating("FREQ=WEEKLY;BYDAY=SA", "schedule")),
+		fakeapi.Task(withID("e80b0000-0000-4000-8000-000000000003", "File taxes"), fakeapi.Due("2026-11-28"),
+			func(t *wire.Task) { t.CompletedAt = &done }),
+	}
+	for _, width := range []int{30, 40, 80} {
+		items, err := pickerItems(tasks, render.Options{Width: width}, width)
+		require.NoError(t, err)
+		col := -1
+		for i, item := range items {
+			at := strings.LastIndex(item.Line, "  "+render.DoneMark)
+			if tasks[i].CompletedAt == nil {
+				assert.Equal(t, -1, at, "width %d: %q", width, item.Line)
+				continue
+			}
+			require.GreaterOrEqual(t, at, 0, "width %d: %q", width, item.Line)
+			if c := termtext.Width(item.Line[:at]); col < 0 {
+				col = c
+			} else {
+				assert.Equal(t, col, c, "width %d: %q", width, item.Line)
+			}
+		}
+	}
 }

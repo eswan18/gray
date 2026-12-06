@@ -124,17 +124,16 @@ func Filters(w io.Writer, fs []wire.SavedFilter, o Options) error {
 }
 
 // Comments writes a task's comments, oldest first as given: the task's
-// short id and title, then for each comment its author ("you" for me, else
-// the first 8 hex digits of the author's id) and time in the account's
-// zone, indented by two, and its body below, every line indented by four,
-// so that no line of a body can pass for a comment's heading. On a terminal
-// of known width the title is cut to fit and each line of a body wrapped,
-// every line of it still indented by four (Options.wrap).
+// short id and title, and its done mark when it is done (header), then for
+// each comment its author ("you" for me, else the first 8 hex digits of
+// the author's id) and time in the account's zone, indented by two, and
+// its body below, every line indented by four, so that no line of a body
+// can pass for a comment's heading. On a terminal of known width the title
+// is cut to fit and each line of a body wrapped, every line of it still
+// indented by four (Options.wrap).
 func Comments(w io.Writer, t wire.Task, cs []wire.Comment, me uuid.UUID, o Options) error {
 	var b strings.Builder
-	id := termtext.CleanCut(t.ShortID, maxIDWidth)
-	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-termtext.MaxWidth(id)-2, minTitleWidth))
-	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+title, " ") + "\n")
+	b.WriteString(header(t, "", o))
 	if len(cs) == 0 {
 		b.WriteString("\n  No comments.\n")
 	}

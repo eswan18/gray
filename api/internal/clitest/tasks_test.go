@@ -190,6 +190,69 @@ func TestATypographicApostropheKeepsItsRowInLine(t *testing.T) {
 	assert.Contains(t, lines[titles[2]], "2030-04-15  "+render.RepeatMark, "%s", r.Stdout)
 }
 
+// TestAFilterOfDoneAndOpenTasksMarksTheDone: the owner's case. A saved
+// filter whose clause does not say completed_at IS NULL lists the tasks it
+// matches done or not; the done ones carry the done mark, in one column,
+// and the open ones none, on a terminal and piped. The default list, open
+// tasks only, has no such column. (The clause names a date far off, not
+// CURRENT_DATE, so that no run crosses its midnight.)
+func TestAFilterOfDoneAndOpenTasksMarksTheDone(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "done")
+	gift := addJSON(t, h, "Decided on a gift for Anna’s parents", "--due", "2030-04-15", "-p", "3")
+	addJSON(t, h, "Call the plumber", "--due", "2030-04-15")
+	vitamin := addJSON(t, h, "Take vitamin", "--due", "2030-04-15")
+	for _, ref := range []string{gift.ShortID, vitamin.ShortID} {
+		r := h.Run("done", ref)
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	}
+	r := h.Run("filter", "save", "trip", "due_date = '2030-04-15'")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+
+	done := map[string]bool{"Decided on a gift for Anna’s parents": true, "Call the plumber": false, "Take vitamin": true}
+	for _, terminal := range []bool{true, false} {
+		r = h.RunEnv(func(e *cli.Env) {
+			if terminal {
+				e.StdoutTerminal, e.Width = true, 80
+			}
+		}, "ls", "--filter", "trip", "--color", "never")
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		lines := strings.Split(strings.TrimSuffix(r.Stdout, "\n"), "\n")
+		require.Len(t, lines, 3, "%s", r.Stdout)
+		col := -1
+		for _, line := range lines {
+			title := ""
+			for name := range done {
+				if strings.Contains(line, "  "+name+"  ") {
+					title = name
+				}
+			}
+			require.NotEmpty(t, title, "%q", line)
+			at := strings.LastIndex(line, "  "+render.DoneMark)
+			if !done[title] {
+				assert.Equal(t, -1, at, "%q is open", line)
+				continue
+			}
+			require.GreaterOrEqual(t, at, 0, "%q is done", line)
+			if c := termtext.Width(line[:at]); col < 0 {
+				col = c
+			} else {
+				assert.Equal(t, col, c, "%s", r.Stdout)
+			}
+		}
+	}
+
+	r = h.RunEnv(func(e *cli.Env) { e.StdoutTerminal, e.Width = true, 80 }, "ls", "--color", "never")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "Call the plumber")
+	assert.NotContains(t, r.Stdout, render.DoneMark, "the default list is open tasks only")
+
+	r = h.Run("show", gift.ShortID)
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.True(t, strings.HasPrefix(r.Stdout, "  "+gift.ShortID+"  Decided on a gift for Anna’s parents  "+render.DoneMark+"\n"), "%s", r.Stdout)
+}
+
 // Every flag of add reaches the server as the member it maps to, which the
 // database holds.
 func TestAddFlagsReachTheServer(t *testing.T) {

@@ -259,8 +259,8 @@ func genTasks(rng *rand.Rand) []wire.Task {
 
 // rowCells are the cells of gray's own a task's line shows after its
 // title, by kind, as the line shows them without colour: the note mark,
-// the priority, the due label, the repeat mark. A kind the task has not is
-// left out.
+// the priority, the due label, the repeat mark, the done mark. A kind the
+// task has not is left out.
 func rowCells(t wire.Task) [][2]string {
 	var out [][2]string
 	if hasNote(t) {
@@ -282,15 +282,18 @@ func rowCells(t wire.Task) [][2]string {
 	if t.IsRecurring {
 		out = append(out, [2]string{"repeat", RepeatMark})
 	}
+	if t.CompletedAt != nil {
+		out = append(out, [2]string{"done", DoneMark})
+	}
 	return out
 }
 
 // checkRows holds lines, a list of tasks at width w, to the rule: no line
 // wider than w at its widest (or than the floor a list keeps where w is
-// too narrow for its titles' ten columns); and each kind of cell after the title (each
-// of gray's own, and the labels) begins, by Width, in one column on every
-// line that shows it, and is shown on every line whose task has it or on
-// none (a column a narrow terminal drops).
+// too narrow for its titles' ten columns); and each kind of cell after the
+// title (each of gray's own, and the labels) begins, by Width, in one
+// column on every line that shows it, and is shown on every line whose
+// task has it or on none (a column a narrow terminal drops).
 func checkRows(tasks []wire.Task, lines []string, w int) error {
 	if len(lines) != len(tasks) {
 		return fmt.Errorf("%d lines for %d tasks", len(lines), len(tasks))
@@ -374,7 +377,7 @@ func TestEveryRowFitsAndLinesUp(t *testing.T) {
 	if testing.Short() {
 		cases = 300
 	}
-	rng := rand.New(rand.NewPCG(2026, 12))
+	rng := newRand(2026, 12)
 	for n := range cases {
 		tasks := genTasks(rng)
 		for _, w := range []int{20 + rng.IntN(10), 30 + rng.IntN(30), 60 + rng.IntN(40), 100 + rng.IntN(120)} {
@@ -386,6 +389,10 @@ func TestEveryRowFitsAndLinesUp(t *testing.T) {
 		}
 	}
 }
+
+// newRand is a source of random numbers seeded with a and b, so that a
+// failing case is the same case again.
+func newRand(a, b uint64) *rand.Rand { return rand.New(rand.NewPCG(a, b)) }
 
 // titlesOf is the titles of tasks, for a failure's message.
 func titlesOf(tasks []wire.Task) []string {

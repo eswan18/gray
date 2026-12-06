@@ -369,9 +369,30 @@ $ gray done a3f9
 ```
 
 - Columns: short id, title, a mark (✎) for a task that has a note,
-  priority when not 4, due date, a mark (↻) for repeating tasks, labels.
-  A column is there only when some task in the list has something in it.
-  Overdue dates are highlighted.
+  priority when not 4, due date, a mark (↻) for repeating tasks, a mark
+  (✓) for a done task, labels. A column is there only when some task in
+  the list has something in it. Overdue dates are highlighted.
+- A done task is one completed for good: its `completed_at` set. The
+  default list holds none, but a `--where` or a saved filter that does
+  not say `completed_at IS NULL` (the owner's `due_date = CURRENT_DATE`)
+  lists done and open tasks alike, and a done one looked like any other
+  until it had a mark. ✓ (U+2713) is the check of a completion's action
+  line, one column by every measure gray uses (not ✔, which is of
+  ambiguous width). It is the last of gray's mark columns, after ↻ and
+  before the labels, which are cut first and are of any length: so it is
+  at the right edge of a list with no labels, and in one column whether
+  labels follow or not. With colour it is green and the done task's
+  title dim, so that the eye passes over it; a done task's title is never
+  bold, its `p1` plain and its due date never yellow or red, since a
+  finished task's priority and date no longer ask for attention. Without
+  colour the mark alone says it. A task that expired (`overdue_mode`
+  expire, past its day) lapsed rather than was done and has no mark; no
+  list holds one anyway, as `api.tasks` leaves them out, and `gray show`
+  says `expired`. Completing a repeating task moves it to its next date,
+  open, so only one whose series has ended carries the mark. `gray
+  show`'s and `gray comment list`'s first line, the task's short id and
+  title, end in ✓ for a done task, and the picker's rows, which are
+  `gray ls`'s, carry it where `reopen` offers done tasks.
 - A note is a description with something visible in it
   (`termtext.Visible`), which is exactly when `gray show` prints one; what
   a note says never reaches a list, only whether there is one. ✎ (U+270E)
@@ -383,8 +404,10 @@ $ gray done a3f9
   on a task. The picker shows it too, since its rows are the list's. On a
   terminal too narrow for the title's ten columns it is the first of
   gray's columns dropped, before ↻ (*my call*: a note changes nothing a
-  command does to the task; a repeat changes what `done` does). `--json`
-  carries `description` as it is.
+  command does to the task; a repeat changes what `done` does), then the
+  priority, the due date, and ✓ last: whether a task is done changes what
+  every other column of its line means. `--json` carries `description`
+  as it is.
 - Due dates are relative when near (`today`, `tomorrow`, a weekday within a
   week) and a date otherwise.
 - Colour only when attached to a terminal, `NO_COLOR` is unset and `TERM`

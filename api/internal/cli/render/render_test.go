@@ -342,12 +342,13 @@ func TestANoteIsNeverShownInAList(t *testing.T) {
 }
 
 // TestTheMarksAreOneColumnEverywhere: each mark of a list takes one column
-// by gray's measure and by its upper bound: neither is of East Asian
-// ambiguous width, which a terminal set for East Asian text draws as two,
-// nor an emoji, which some terminals draw as two. Cleaning leaves each as it
-// is, and the two differ.
+// by gray's measure and by its upper bound: none is of East Asian
+// ambiguous width, which a terminal set for East Asian text draws as two
+// (as ✔ is), nor an emoji, which some terminals draw as two. Cleaning
+// leaves each as it is, and they differ. The done mark is the action
+// line's.
 func TestTheMarksAreOneColumnEverywhere(t *testing.T) {
-	for _, m := range []string{NoteMark, RepeatMark} {
+	for _, m := range []string{NoteMark, RepeatMark, DoneMark} {
 		assert.Equal(t, 1, utf8.RuneCountInString(m), "%s", m)
 		assert.Equal(t, 1, termtext.Width(m), "%s", m)
 		assert.Equal(t, 1, termtext.MaxWidth(m), "%s", m)
@@ -355,6 +356,9 @@ func TestTheMarksAreOneColumnEverywhere(t *testing.T) {
 		assert.True(t, termtext.Visible(m), "%s", m)
 	}
 	assert.NotEqual(t, RepeatMark, NoteMark)
+	assert.NotEqual(t, DoneMark, NoteMark)
+	assert.NotEqual(t, DoneMark, RepeatMark)
+	assert.Equal(t, MarkDone, DoneMark)
 }
 
 func TestTaskColumns(t *testing.T) {

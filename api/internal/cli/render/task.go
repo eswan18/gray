@@ -32,21 +32,20 @@ func writeKeyValues(b *strings.Builder, indent string, rows []kv, o Options) {
 	}
 }
 
-// Task writes one task's details: its short id and title, then each of its
-// fields that has a value, timestamps in the account's zone, and its
-// description, every line of which is indented under its heading so that
-// none can pass for one of gray's own. On a terminal of known width the
-// title and each value are cut to fit, and each line of the description is
-// wrapped, every line of it still indented (Options.wrap).
+// Task writes one task's details: its short id and title, and its done
+// mark when it is done (header), then each of its fields that has a value,
+// timestamps in the account's zone, and its description, every line of
+// which is indented under its heading so that none can pass for one of
+// gray's own. On a terminal of known width the title and each value are
+// cut to fit, and each line of the description is wrapped, every line of
+// it still indented (Options.wrap).
 func Task(w io.Writer, t wire.Task, o Options) error {
 	var b strings.Builder
 	titleColor := ""
 	if t.Priority == 1 {
 		titleColor = bold
 	}
-	id := termtext.CleanCut(t.ShortID, maxIDWidth)
-	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-termtext.MaxWidth(id)-2, minTitleWidth))
-	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+paint(title, o.Color, titleColor), " ") + "\n\n")
+	b.WriteString(header(t, titleColor, o) + "\n")
 	writeKeyValues(&b, "  ", detailRows(t, o), o)
 	if t.Description != nil && termtext.Visible(*t.Description) {
 		b.WriteString("\n  Description\n")
@@ -62,6 +61,26 @@ func Task(w io.Writer, t wire.Task, o Options) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// header is a task's first line in gray show and gray comment list: its
+// short id and its title, and the done mark when it is completed, as its
+// line of a list shows it. On a terminal of known width the title is cut
+// to the room the line leaves it at its widest, to no fewer than 10
+// columns. With colour the id is dim, and the title titleColor, or dim
+// when the task is completed, whose mark is green.
+func header(t wire.Task, titleColor string, o Options) string {
+	id := termtext.CleanCut(t.ShortID, maxIDWidth)
+	mark := ""
+	if t.CompletedAt != nil {
+		titleColor, mark = dim, "  "+paint(DoneMark, o.Color, green)
+	}
+	room := o.Width - 2 - termtext.MaxWidth(id) - 2
+	if mark != "" {
+		room -= 2 + termtext.MaxWidth(DoneMark)
+	}
+	title := o.fitLine(termtext.Clean(t.Title), max(room, minTitleWidth))
+	return strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+paint(title, o.Color, titleColor), " ") + mark + "\n"
 }
 
 // detailRows are the fields Task shows, in order.

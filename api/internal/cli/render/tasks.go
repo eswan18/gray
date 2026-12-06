@@ -20,10 +20,11 @@ const (
 )
 
 // The marks of a task list, each in a column of its own. Each is one
-// column wide by every measure, MaxWidth's included: neither is of East
+// column wide by every measure, MaxWidth's included: none is of East
 // Asian ambiguous width nor an emoji, which some terminals draw two
-// columns wide. Neither is ever painted, so each looks the same with
-// colour, without it, and piped.
+// columns wide. The note and repeat marks are never painted, so each
+// looks the same with colour, without it, and piped; the done mark is
+// green with colour, and is the same mark without.
 const (
 	// NoteMark marks a task that has a note (its description), which gray
 	// show prints. It is the pencil of an edit's action line (MarkEdited):
@@ -31,12 +32,19 @@ const (
 	NoteMark = "✎"
 	// RepeatMark marks a repeating task.
 	RepeatMark = "↻"
+	// DoneMark marks a task that is done: completed for good, its
+	// completed_at set, as a list whose filter does not say completed_at
+	// IS NULL shows it. It is the check of a completion's action line
+	// (MarkDone). A task that expired, lapsing rather than being done,
+	// never has it (no list holds one: api.tasks leaves them out), nor
+	// does a repeating task that a completion moved to its next date.
+	DoneMark = MarkDone
 )
 
 // cells are one task's columns in a list, clean.
 type cells struct {
-	id, title, note, priority, due, repeat, labels string
-	p1, overdue, today                             bool
+	id, title, note, priority, due, repeat, done, labels string
+	p1, overdue, today, completed                        bool
 }
 
 // taskCells are t's columns: its short id; its title; the note mark when
@@ -45,12 +53,16 @@ type cells struct {
 // to p3 when its priority is not 4; its due label, from display_due_date
 // when set, else due_date, with " HH:MM" when it has a due time, ending in
 // "!" when it is overdue and there is no colour to show it; the repeat
-// mark; its labels.
+// mark; the done mark when it is completed; its labels.
 func taskCells(t wire.Task, o Options) cells {
 	c := cells{
-		id:    termtext.CleanCut(t.ShortID, maxIDWidth),
-		title: termtext.Squeeze(termtext.Clean(t.Title)),
-		p1:    t.Priority == 1,
+		id:        termtext.CleanCut(t.ShortID, maxIDWidth),
+		title:     termtext.Squeeze(termtext.Clean(t.Title)),
+		p1:        t.Priority == 1,
+		completed: t.CompletedAt != nil,
+	}
+	if c.completed {
+		c.done = DoneMark
 	}
 	if t.Description != nil && termtext.Visible(*t.Description) {
 		c.note = NoteMark
@@ -99,9 +111,10 @@ func labelList(names []string) string {
 // columns separated by two spaces (design 7): the short id, the title, the
 // note mark (when any task has a note), the priority (when any task has one
 // other than 4), the due label (when any task has a due date), the repeat
-// mark (when any task repeats) and the labels (when any task has one). A
-// column of a mark is one column wide, blank on the lines of tasks without
-// it, so that the marks line up. No tasks is "No tasks.".
+// mark (when any task repeats), the done mark (when any task is completed)
+// and the labels (when any task has one). A column of a mark is one column
+// wide, blank on the lines of tasks without it, so that the marks line up.
+// No tasks is "No tasks.".
 //
 // When o.Width is above 0 and a line would be wider, the titles are cut,
 // to no fewer than 20 columns; then the labels, down to dropping the
@@ -109,9 +122,11 @@ func labelList(names []string) string {
 // cut ends in "…". If gray's own columns still do not leave the titles 10
 // columns, they are dropped, the least needed first: the note mark (a note
 // changes nothing a command does to the task), then the repeat mark, then
-// the priority, then the due date. The short id and the title are never
-// dropped, so a line is at least 2 + the id + 2 + 10 columns wide (18 for a
-// four-digit id). Widths are terminal columns.
+// the priority, then the due date, and the done mark last, since whether a
+// task is done changes what every other column of its line means. The
+// short id and the title are never dropped, so a line is at least 2 + the
+// id + 2 + 10 columns wide (18 for a four-digit id). Widths are terminal
+// columns.
 //
 // Every column is padded by Width, so that the columns line up on an
 // ordinary terminal whatever the titles hold, and no line is wider than
@@ -123,14 +138,17 @@ func labelList(names []string) string {
 // id can have.
 //
 // With colour, an overdue due label is red, "today" yellow, priority 1 and
-// its title bold, short ids dim and labels cyan.
+// its title bold, short ids dim and labels cyan; a completed task's title
+// is dim, so that the eye passes over it, and its done mark green, and
+// nothing else on its line asks for attention: its priority is plain, its
+// title never bold, and its due label never yellow or red.
 func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 	if len(tasks) == 0 {
 		_, err := io.WriteString(w, "No tasks.\n")
 		return err
 	}
 	rows := make([]cells, len(tasks))
-	var id, note, prio, due, repeat column
+	var id, note, prio, due, repeat, done column
 	// The titles' and the labels' widest, by Width and at their widest.
 	var titleW, titleMax, labelsW, labelsMax int
 	for i, t := range tasks {
@@ -141,6 +159,7 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		prio.add(c.priority)
 		due.add(c.due)
 		repeat.add(c.repeat)
+		done.add(c.done)
 		titleW = max(titleW, termtext.Width(c.title))
 		titleMax = max(titleMax, termtext.MaxWidth(c.title))
 		labelsW = max(labelsW, termtext.Width(c.labels))
@@ -159,16 +178,16 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		// gray's own columns give way, least needed first, when they leave
 		// the titles too little room even with no labels.
 		base := 2 + id.widest() + 2 + min(titleMax, minTitleWidth)
-		for _, c := range []*column{&note, &repeat, &prio, &due} {
-			if base+note.cost()+prio.cost()+due.cost()+repeat.cost() <= o.Width {
+		for _, c := range []*column{&note, &repeat, &prio, &due, &done} {
+			if base+note.cost()+prio.cost()+due.cost()+repeat.cost()+done.cost() <= o.Width {
 				break
 			}
 			*c = column{}
 		}
-		others := 2 + id.widest() + 2 + note.cost() + prio.cost() + due.cost() + repeat.cost()
+		others := 2 + id.widest() + 2 + note.cost() + prio.cost() + due.cost() + repeat.cost() + done.cost()
 		titleRoom, labelsRoom := fitColumns(o.Width, others, titleMax, labelsMax)
 		labelsShown = labelsRoom > 0
-		if !labelsShown && note.width+prio.width+due.width+repeat.width == 0 {
+		if !labelsShown && note.width+prio.width+due.width+repeat.width+done.width == 0 {
 			// The title ends the line, unpadded: each is cut to the room its
 			// own line leaves it.
 			padW = 0
@@ -182,11 +201,15 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 
 	var b strings.Builder
 	for i, c := range rows {
-		titleColor, dueColor := "", ""
-		if c.p1 {
-			titleColor = bold
+		titleColor, dueColor, prioColor := "", "", ""
+		switch {
+		case c.completed:
+			titleColor = dim
+		case c.p1:
+			titleColor, prioColor = bold, bold
 		}
 		switch {
+		case c.completed:
 		case c.overdue:
 			dueColor = red
 		case c.today:
@@ -204,14 +227,11 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 				widest += col.width + termtext.Slack(text) + 2
 			}
 		}
-		prioColor := ""
-		if c.p1 {
-			prioColor = bold
-		}
 		add(c.note, note, "")
 		add(c.priority, prio, prioColor)
 		add(c.due, due, dueColor)
 		add(c.repeat, repeat, "")
+		add(c.done, done, green)
 		if labelsShown {
 			labels := c.labels
 			if o.Width > 0 {
