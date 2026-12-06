@@ -229,8 +229,8 @@ treat a change to what it renders, stores or sends as a security change.
   else; anything else, a task opened from outside the app included, has
   the Overview behind it. The list routes and the task's render one
   element, `ListHost` (`features/shell/list-host.tsx`), so that a list
-  keeps its state (open days, the selection, the window's place) while a
-  task opens and closes over it; keep it so, and never give a list route
+  keeps its state (open days and Beyond, the selection, the window's
+  place) while a task opens and closes over it; keep it so, and never give a list route
   an element of its own. `ListHost` works a project's or a filter's id
   out of the list's address, never the router's params, which at
   `/task/:id` are the task's. Behind a task a screen names no page, takes

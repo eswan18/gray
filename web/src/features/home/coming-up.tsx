@@ -1,11 +1,16 @@
 import { ChevronRight } from "lucide-react";
 import { useId } from "react";
 
+import { BEYOND, type Beyond } from "@/features/home/beyond";
 import type { SectionProps } from "@/features/home/section";
+import { SectionRule } from "@/features/home/section-rule";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import { formatDay } from "@/lib/dates";
 import { cn } from "@/ui/cn";
 import { TaskRow } from "@/ui/task-row";
+
+/** What the Overview's Coming up says when none of its seven days has a task: Upcoming's words too. */
+const NOTHING_THIS_WEEK = "Nothing due in the next seven days.";
 
 /**
  * Coming up's rows, by day (design 3 and 5): one disclosure per entry of
@@ -18,8 +23,34 @@ import { TaskRow } from "@/ui/task-row";
  *
  * Each day is a heading holding its button, as an accordion's are, so the
  * page's headings stay in order: h2 the section, h3 its days.
+ *
+ * On the Overview (beyond given) the days are followed by Beyond, the
+ * server's ready section, a toggle like a day's (BeyondGroup), and a week
+ * with no task says so in a line of its own, since Beyond may follow it.
+ * Elsewhere (a project's screen) an empty Coming up shows nothing here.
  */
-export function ComingUp({
+export function ComingUp(props: SectionProps) {
+  const { beyond, layout } = props;
+  const days = props.section.days.length > 0 ? <Days {...props} /> : null;
+  if (!beyond) return days;
+  return (
+    <>
+      {days ?? (
+        <p
+          className={cn(
+            "border-t border-line text-muted",
+            layout === "phone" ? "py-3" : "py-[9px]",
+          )}
+        >
+          {NOTHING_THIS_WEEK}
+        </p>
+      )}
+      {beyond.section.count > 0 ? <BeyondGroup {...props} beyond={beyond} /> : null}
+    </>
+  );
+}
+
+function Days({
   section,
   today,
   layout,
@@ -33,7 +64,6 @@ export function ComingUp({
 }: SectionProps) {
   const base = useId();
   const phone = layout === "phone";
-  if (section.days.length === 0) return null;
   return (
     <ul aria-label={`${section.name}, by day`}>
       {section.days.map((day) => {
@@ -100,6 +130,87 @@ export function ComingUp({
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * Beyond (beyond.ts), at the end of the Overview's Coming up: a toggle as a
+ * day's is, a heading holding a button named by its name and its count
+ * ("Beyond, 12 tasks"), closed until opened (the owner's decision: it can
+ * hold tens of tasks, every undated one among them). Open, it shows the
+ * server's rule for it, as every list in the app shows the query that
+ * made it, and then its rows, each saying its date (no heading says it),
+ * then "Show all" when the section holds more than the answer carries.
+ * Its count is its own: Coming up's heading counts the days alone, as its
+ * rule says.
+ */
+function BeyondGroup({
+  beyond,
+  today,
+  layout,
+  selectedId,
+  completing,
+  advanced,
+  onComplete,
+}: SectionProps & { beyond: Beyond }) {
+  const panelId = useId();
+  const phone = layout === "phone";
+  const { section, open, onToggle } = beyond;
+  return (
+    <div className="border-t border-line">
+      <h3>
+        <button
+          type="button"
+          // As a day's: "Beyond, 12 tasks", holding the words it shows.
+          aria-label={`${BEYOND.name}, ${tasksText(section.count)}`}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={onToggle}
+          className={cn(
+            "flex w-full items-center gap-2 text-left",
+            phone ? "min-h-[52px]" : "min-h-[38px]",
+          )}
+        >
+          <ChevronRight
+            aria-hidden="true"
+            size={12}
+            strokeWidth={2.5}
+            className={cn(
+              "shrink-0 text-muted transition-transform duration-150",
+              open && "rotate-90",
+            )}
+          />
+          <span>{BEYOND.name}</span>{" "}
+          <span className="text-meta text-muted">{tasksText(section.count)}</span>
+        </button>
+      </h3>
+      <div id={panelId} hidden={!open}>
+        {open ? (
+          <>
+            <SectionRule name={BEYOND.name} sql={section.sql} layout={layout} belowControl />
+            <ul>
+              {section.tasks.map((t) => (
+                <TaskRow
+                  key={t.id}
+                  task={t}
+                  today={today}
+                  layout={layout}
+                  selected={t.id === selectedId}
+                  completing={completing.has(t.id)}
+                  advanced={advanced.has(t.id)}
+                  onComplete={onComplete}
+                />
+              ))}
+            </ul>
+            {section.count > section.tasks.length ? (
+              <div className={cn("flex", phone ? "pb-1" : "pb-2")}>
+                <ShowAll section={section} layout={layout} />
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

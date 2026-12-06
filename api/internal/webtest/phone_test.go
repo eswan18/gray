@@ -45,6 +45,8 @@ func TestPhone(t *testing.T) {
 	h.Type(field, "Call the bank")
 	h.Click(Button("Add").Within(sheet))
 	h.WaitGone(sheet)
+	// Undated, it is in Beyond, closed until opened.
+	h.OpenBeyond()
 	row := Row("Call the bank")
 	h.WaitVisible(row)
 	lines := strings.Split(strings.TrimSpace(h.Text(row)), "\n")
@@ -57,7 +59,7 @@ func TestPhone(t *testing.T) {
 	h.WaitURL("/task/" + id.String())
 	taskSheet := Dialog("Call the bank")
 	h.WaitVisible(taskSheet)
-	assert.Zero(t, h.Count(Section("Ready")), "the home is in reach behind the task's sheet")
+	assert.Zero(t, h.Count(Section("Coming up")), "the home is in reach behind the task's sheet")
 	h.Click(Button("Close").Within(taskSheet))
 	h.WaitURL("/")
 	h.WaitGone(taskSheet)

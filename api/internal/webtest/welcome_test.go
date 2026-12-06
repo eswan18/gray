@@ -79,7 +79,7 @@ func TestANewAccountIsWelcomed(t *testing.T) {
 	h.WaitVisible(ScreenHeading("Overview"))
 	h.WaitText("Gray lets you add tasks in natural language.")
 	h.WaitText("Try it: type a task above and press Enter.")
-	assert.Zero(t, h.Count(Section("Ready")), "the welcome is in place of the sections")
+	assert.Zero(t, h.Count(Section("Coming up")), "the welcome is in place of the sections")
 	h.Axe("the welcome")
 
 	// The example stands still: the first line typed whole, read.
@@ -124,9 +124,16 @@ func TestANewAccountIsWelcomed(t *testing.T) {
 	h.Press("Enter")
 	h.WaitText("Added “Renew the passport”")
 	h.WaitGone(Heading(welcome))
-	h.WaitVisible(Row("Renew the passport").Within(Section("Ready")))
+	// Undated, it is in Beyond, closed, which says it holds one: the
+	// Overview is not left looking empty.
+	h.WaitVisible(Button("Beyond, 1 task").Within(Section("Coming up")))
+	h.WaitText("Nothing due today.")
+	h.WaitText("Nothing due in the next seven days.")
+	h.OpenBeyond()
+	h.WaitVisible(Row("Renew the passport").Within(Section("Coming up")))
 	assert.Equal(t, 1, h.Task(u, h.taskID(u, "Renew the passport")).Priority)
 	h.Reload()
+	h.OpenBeyond()
 	h.WaitVisible(Row("Renew the passport"))
 	assert.Zero(t, h.Count(Heading(welcome)), "an account with a task is not welcomed again")
 	h.RequireNoCSPViolations()
@@ -181,7 +188,7 @@ func TestAnAccountThatHasHadTasksIsNotWelcomed(t *testing.T) {
 	_, err := h.Ops.CompleteTask(context.Background(), u.ID, done.ID.String(), wire.CompleteRequest{})
 	require.NoError(t, err)
 	h.Go("/")
-	h.WaitText("Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.")
+	h.WaitText("Nothing yet. Add a task above: tasks due this week appear under Today and Coming up, the rest under Beyond, at the end.")
 	assert.Zero(t, h.Count(Heading(welcome)), "an account whose tasks are done is not new")
 
 	h.CreateTask(u, wire.TaskCreate{Title: "Still to do"})
@@ -192,10 +199,11 @@ func TestAnAccountThatHasHadTasksIsNotWelcomed(t *testing.T) {
 	h.WaitURL("/")
 	h.WaitVisible(Heading(welcome))
 	h.WaitFocus(Heading(welcome))
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.WaitVisible(example)
 	h.Click(Button("Hide the introduction"))
 	h.WaitGone(Heading(welcome))
+	h.OpenBeyond()
 	h.WaitVisible(Row("Still to do"))
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()

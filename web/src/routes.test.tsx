@@ -227,15 +227,25 @@ describe("the shell", () => {
       screen.getByRole("checkbox", { name: "Complete “Pay rent”" }),
       screen.getByRole("link", { name: "Pay rent" }),
       screen.getByRole("button", { name: "More actions for “Pay rent”" }),
-      screen.getByRole("button", { name: /^Show the SQL for Ready: / }),
-      screen.getByRole("checkbox", { name: "Complete “Read a book”" }),
-      screen.getByRole("link", { name: "Read a book" }),
-      screen.getByRole("button", { name: "More actions for “Read a book”" }),
       screen.getByRole("button", { name: /^Show the SQL for Coming up: / }),
       screen.getByRole("button", { name: /^Sat 5 Dec/ }),
+      // Beyond, the last of Coming up, closed.
+      screen.getByRole("button", { name: "Beyond, 1 task" }),
       screen.getByRole("button", { name: "? for keyboard shortcuts" }),
     ];
     for (const el of expected) {
+      await user.tab();
+      expect(el).toHaveFocus();
+    }
+    // Opened: its rule, then its rows.
+    await user.click(screen.getByRole("button", { name: "Beyond, 1 task" }));
+    for (const el of [
+      screen.getByRole("button", { name: /^Show the SQL for Beyond: / }),
+      screen.getByRole("checkbox", { name: "Complete “Read a book”" }),
+      screen.getByRole("link", { name: "Read a book" }),
+      screen.getByRole("button", { name: "More actions for “Read a book”" }),
+      screen.getByRole("button", { name: "? for keyboard shortcuts" }),
+    ]) {
       await user.tab();
       expect(el).toHaveFocus();
     }
@@ -737,7 +747,8 @@ describe("the names the end-to-end suite finds", () => {
       "/api/internal/home",
       ok(
         home([
-          homeSection({ key: "ready", tasks, count: 51 }),
+          homeSection({ key: "today", tasks, count: 51 }),
+          homeSection({ key: "ready", tasks: [book] }),
           homeSection({
             key: "coming_up",
             tasks: [
@@ -763,8 +774,10 @@ describe("the names the end-to-end suite finds", () => {
     expect(h1.style.clip).toBe("rect(0px, 0px, 0px, 0px)");
     expect(within(main()).getByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
 
-    // Each section a <section aria-labelledby> named by its heading.
-    for (const name of ["Today", "Ready", "Coming up"]) {
+    // Each section a <section aria-labelledby> named by its heading; Ready
+    // is none, but Beyond, the last of Coming up.
+    expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
+    for (const name of ["Today", "Coming up"]) {
       const section = screen.getByRole("region", { name });
       expect(section.tagName).toBe("SECTION");
       const heading = within(section).getByRole("heading", { level: 2, name });
@@ -789,6 +802,19 @@ describe("the names the end-to-end suite finds", () => {
       "aria-expanded",
       "false",
     );
+    // Beyond, after the days: "Beyond, <N> tasks", closed; open, its rule's
+    // button "Show the SQL for Beyond: <clause>".
+    const beyond = within(screen.getByRole("region", { name: "Coming up" })).getByRole("button", {
+      name: "Beyond, 1 task",
+    });
+    expect(beyond).toHaveAttribute("aria-expanded", "false");
+    await user.click(beyond);
+    expect(
+      screen.getByRole("button", {
+        name: `Show the SQL for Beyond: ${homeSection({ key: "ready" }).sql}`,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Read a book" })).toBeInTheDocument();
   });
 });
 

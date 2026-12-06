@@ -114,7 +114,7 @@ describe("who is welcomed", () => {
 
   it("does not welcome an account with open tasks: its sections", async () => {
     show(busy());
-    expect(await screen.findByRole("region", { name: "Ready" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Coming up" })).toBeInTheDocument();
     expect(welcomeHeading()).toBeNull();
   });
 
@@ -151,17 +151,17 @@ describe("who is welcomed", () => {
 
   it("is shown to anyone who asks, above the sections, its heading taking focus, until hidden", async () => {
     const { user, queryClient } = show(busy());
-    await screen.findByRole("region", { name: "Ready" });
+    await screen.findByRole("region", { name: "Coming up" });
     act(() => welcomeOf(queryClient).ask());
     const heading = await screen.findByRole("heading", { level: 2, name: WELCOME });
     await waitFor(() => expect(heading).toHaveFocus());
     expect(
-      heading.compareDocumentPosition(screen.getByRole("region", { name: "Ready" })) &
+      heading.compareDocumentPosition(screen.getByRole("region", { name: "Coming up" })) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Hide the introduction" }));
     expect(welcomeHeading()).toBeNull();
-    expect(screen.getByRole("region", { name: "Ready" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Coming up" })).toBeInTheDocument();
   });
 
   it("gives way to the Overview once the first task is added", async () => {
@@ -171,7 +171,12 @@ describe("who is welcomed", () => {
     await screen.findByRole("heading", { level: 2, name: WELCOME });
     await user.type(field(), "Buy milk{Enter}");
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(await screen.findByRole("link", { name: "Buy milk" })).toBeInTheDocument();
+    // Undated, it is in Beyond, closed, at the end of Coming up: its count
+    // says it is there, under the week's empty line, and the toast names it.
+    const comingUp = await screen.findByRole("region", { name: "Coming up" });
+    expect(within(comingUp).getByRole("button", { name: "Beyond, 1 task" })).toBeInTheDocument();
+    expect(within(comingUp).getByText("Nothing due in the next seven days.")).toBeInTheDocument();
+    expect(screen.getByText("Added “Buy milk”")).toBeInTheDocument();
     expect(welcomeHeading()).toBeNull();
     expect(screen.queryByText(EMPTY_HELP.desktop)).toBeNull();
     expect(homes).toHaveLength(2);

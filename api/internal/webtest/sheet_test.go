@@ -172,14 +172,16 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 	// At its address: over the home.
 	h.Go("/task/" + milk.ID.String())
 	h.WaitVisible(sheet)
+	// Undated, both are in Beyond, at the end of Coming up, closed.
 	h.waitUntil("the home behind the sheet", func(context.Context) (bool, error) {
-		return strings.Contains(h.mainText(), "Buy bread"), nil
+		return strings.Contains(h.mainText(), "Beyond"), nil
 	})
 	n := h.historyLength()
 	h.Click(Button("Close").Within(sheet))
 	h.WaitURL("/")
 	h.WaitGone(sheet)
 	assert.Equal(t, n, h.historyLength(), "the close took the task's place in history rather than adding an entry")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Buy oat milk"))
 	h.Go("/task/" + milk.ID.String())
 	h.WaitVisible(sheet)
@@ -212,6 +214,7 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 	h.WaitFocus(Link("Buy oat milk"))
 	h.Back()
 	h.WaitURL("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Buy bread"))
 	assert.Zero(t, h.Count(Role("dialog", "")), "Back after closing the sheet opened it again")
 
@@ -220,7 +223,8 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Errand %02d", i)})
 	}
 	h.Go("/")
-	showAll := RoleMatching("link", `^Show all \d+$`).Within(Section("Ready"))
+	h.OpenBeyond()
+	showAll := RoleMatching("link", `^Show all \d+$`).Within(Section("Coming up"))
 	h.Click(showAll)
 	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
 	h.Click(Link("Buy oat milk"))
@@ -245,6 +249,7 @@ func TestPhoneTaskSheetEditing(t *testing.T) {
 	trip := h.CreateTask(u, wire.TaskCreate{Title: "Plan the trip"})
 	h.Phone()
 	h.Go("/")
+	h.OpenBeyond()
 	h.Click(Link("Plan the trip"))
 	sheet := Dialog("Plan the trip")
 	h.WaitVisible(sheet)

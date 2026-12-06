@@ -61,7 +61,7 @@ function serve(
       reads.home += 1;
       const now = srv.task;
       const tasks = now !== null && now.completed_at === null && shown ? [now, plants] : [plants];
-      return HttpResponse.json(home([homeSection({ key: "ready", tasks })], { today }));
+      return HttpResponse.json(home([homeSection({ key: "today", tasks })], { today }));
     }),
     http.post("/api/v1/tasks/:id/complete", async ({ request, params }) => {
       await request.text();

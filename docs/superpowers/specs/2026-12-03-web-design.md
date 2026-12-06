@@ -60,7 +60,7 @@ uses the browser session that already works.
 | Role | The primary interface, on desktop and phone |
 | Opening view | A single home screen with sections; phased: version 1 is the home screen and search |
 | Later | A switcher (sidebar on desktop, drawer on phone), always available; built-in views; a per-user setting for the landing screen (the home screen, or a screen or filter the user built) |
-| Sections | Quick add; Overdue (only when there are any); Today; Ready; Coming up (next seven days by day, collapsed) |
+| Sections | Quick add; Overdue (only when there are any); Today; Coming up (next seven days by day, collapsed, then Beyond, what is ready beyond them, collapsed) |
 | Section SQL | Shown under each heading, read-only for now |
 | Actions | Section 6 |
 | Stack | The same as Haruspex's web app, with optimistic updates and virtualised lists |
@@ -158,8 +158,8 @@ Escape or Close closes it and focus returns to the line.
 |---|---|---|
 | Overdue | only when not empty | `due_date < CURRENT_DATE AND completed_at IS NULL` |
 | Today | always | `due_date = CURRENT_DATE AND completed_at IS NULL` |
-| Coming up | always; days collapsed | `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL` |
-| Ready | always | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
+| Coming up | always; days collapsed, then Beyond | `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL` |
+| Beyond, the server's Ready | the last group of Coming up, when not empty; collapsed | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
 
 The sections are disjoint (owner's decision): a task appears once, and the
 SQL shown under each heading is exactly that section's rule, exclusions
@@ -173,8 +173,8 @@ row, below); `is_overdue` keeps its meaning, true for it, and a filter on
 it finds what is in Overdue and what is late in Today. A task that moves
 to today when overdue (`bump_today`) shows today's date until it is done,
 so it is in Today, late or not, never in Overdue. A ready task due in the
-next seven days is in Coming up, not Ready. The screen still lists them
-in the order Overdue, Today, Ready, Coming up. All four clauses were checked
+next seven days is in Coming up, not Beyond. The screen reads as time
+does: Overdue, Today, Coming up, and Beyond at Coming up's end. All four clauses were checked
 against the filter's parser and allowlist and the view's columns.
 `CURRENT_DATE` is the account's date, as everywhere in Gray. The date shown
 and grouped by is the one `api.tasks` calls `due_date` (the display date).
@@ -186,6 +186,48 @@ late comes first, since its time is earlier than any still to come. Coming up's 
 section, not per day. A task that is not ready and is due in more than
 seven days, or never, is in no section, as the SQL shown says; search
 finds it.
+
+**Beyond.** The server's fourth section, `ready` (server design 7.4),
+is no section of its own on the Overview: it is the last group of Coming
+up, after its days, named Beyond (the owner's word), since what it holds
+is what lies beyond the next seven days, every undated ready task among
+it. These are the decisions, each with its reason.
+
+- *A toggle like a day, closed.* A level-three heading holding a button
+  named by its name and its count, "Beyond, 12 tasks", its chevron and
+  its height a day's, closed whenever the Overview is shown (the owner's
+  decision: it holds tens of tasks, which need not show until asked for),
+  opened by a click, Enter or Space, and kept open or
+  closed for as long as the screen is, as the open days are (a task
+  opened over it keeps both).
+- *Its own query, shown.* Open, it shows under its toggle the server's
+  rule for it, a line as every section's, the button "Show the SQL for
+  Beyond: <the clause>" and its popover "Beyond", since every list in the
+  app shows the query that made it; then its rows, each with its date, as
+  no heading says it; then "Show all <N>" past its 50.
+- *Its own count.* Its count is beside its name, and Coming up's heading
+  keeps counting the next seven days alone, as Coming up's rule says, so
+  that every number on the screen is the count of the clause it stands
+  by; the rail's Upcoming counts Coming up's days, as before. A section's
+  count that took Beyond in would need a clause of both, longer than the
+  line can show and one the server does not send.
+- *The keyboard.* `j` and `k` go from the open days' rows on to Beyond's
+  while it is open, and pass it by while it is closed, as a closed day.
+- *Empty.* Beyond is left out when it holds nothing, as a day with no
+  task is. A Coming up whose seven days are empty says so, "Nothing due in
+  the next seven days." (Upcoming's words), above Beyond when it has
+  tasks, so that they are not read as the week's.
+- *Only on the Overview.* The server's key and name stay `ready` and
+  "Ready", as the MCP server's overview and a project's screen show them:
+  there Ready stays a section beside Later (phase 2 design 6.5), and
+  "Beyond" beside "Later" would read as two words for one thing.
+- *What a person just added.* A task added with no date, or ready and due
+  further ahead, lands in Beyond, closed. The "Added" toast names it and
+  offers Open, and Beyond's count rises, as a task added for later in the
+  week lands in its closed day; the "Just added" strip (below) shows it at
+  once only while an undo window holds the lists back. So a new account
+  whose first task is undated sees, as the welcome goes, the toast, Today's
+  and the week's empty lines, and "Beyond, 1 task".
 
 **Just added.** No list is read again while an undo window is open (6),
 so a task added then would reach its section only when the window
@@ -228,10 +270,13 @@ cannot hover though its trackpad can; always in the tab order and to
 assistive technology. A row whose menu, or something the menu opened,
 is open shows current, as the keyboard's selection does.
 
-**Empty states.** Today and Ready say so in one quiet line. An account
-whose every section is empty sees the quick add and one line of help in
-place of the four empty sections ("Nothing yet. Add a task above: …"),
-unless it has never had a task: then it is welcomed (below).
+**Empty states.** Today says so in one quiet line, and so does Coming up
+when none of its seven days has a task; an empty Beyond is left out. An
+account whose every section is empty sees the quick add and one line of
+help in place of the empty sections ("Nothing yet. Add a task above:
+tasks due this week appear under Today and Coming up, the rest under
+Beyond, at the end."), unless it has never had a task: then it is
+welcomed (below).
 
 **A first visit.** An account that has never had a task sees, in the
 Overview's column under quick add, where the empty sections and the line

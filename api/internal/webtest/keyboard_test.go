@@ -14,9 +14,10 @@ import (
 )
 
 // TestKeyboardOnly: from the top of the home, Tab reaches the skip link,
-// the search, the account button, quick add, then each row's checkbox and
-// title in order, each showing its focus (its own ring, or, for the search
-// and quick add, their frame's: FocusLook); n focuses quick add, where
+// the search, the account button, quick add, then Beyond's toggle, which
+// Enter opens, then each of its rows' checkbox and title in order, each
+// showing its focus (its own ring, or, for the search and quick add, their
+// frame's: FocusLook); n focuses quick add, where
 // j, x, n and / are typed, not obeyed; Escape leaves it; j j selects the
 // second row; Enter opens its panel and Escape closes it, focus going back
 // to the row; x completes it; ? opens the list of shortcuts, and Escape
@@ -27,20 +28,14 @@ func TestKeyboardOnly(t *testing.T) {
 	h.CreateTask(u, wire.TaskCreate{Title: "Alpha"})
 	beta := h.CreateTask(u, wire.TaskCreate{Title: "Beta"})
 	h.Go("/")
-	h.WaitVisible(Row("Beta"))
+	// Undated, both are in Beyond, closed.
+	h.WaitVisible(Beyond)
 
-	// A row's checkbox: a target of at least 24 px (WCAG 2.5.8), its circle
-	// drawn at 18.
-	box := h.Box(Checkbox("Complete “Alpha”"))
-	assert.GreaterOrEqual(t, box.Width, 24.0, "the checkbox's target width")
-	assert.GreaterOrEqual(t, box.Height, 24.0, "the checkbox's target height")
-	var circle float64
-	h.Eval(`document.querySelector('[role="checkbox"] > span').getBoundingClientRect().width`, &circle)
-	assert.InDelta(t, 18, circle, 0.5, "the circle as drawn")
-
-	// Tab, from the top, in order, each showing its focus.
+	// Tab, from the top, in order, each showing its focus; Enter on
+	// Beyond's toggle opens it.
+	const beyondAt = 4
 	want := []El{Link("Skip to tasks"), Field("Search"), Button("Account"), Field("Add a task"),
-		Checkbox("Complete “Alpha”"), Link("Alpha"), Checkbox("Complete “Beta”"), Link("Beta")}
+		Beyond, Checkbox("Complete “Alpha”"), Link("Alpha"), Checkbox("Complete “Beta”"), Link("Beta")}
 	var reached []string
 	next := 0
 	for range 40 {
@@ -55,10 +50,23 @@ func TestKeyboardOnly(t *testing.T) {
 		look := h.FocusLook()
 		assert.Contains(t, []string{"ring", "frame"}, look, "%s has focus but shows %s", focused, look)
 		if h.HasFocus(want[next]) {
+			if next == beyondAt {
+				h.Press("Enter")
+				h.WaitState(Beyond, "expanded", "true")
+			}
 			next++
 		}
 	}
 	require.Equal(t, len(want), next, "Tab never reached %s in order; it reached %v", want[min(next, len(want)-1)], reached)
+
+	// A row's checkbox: a target of at least 24 px (WCAG 2.5.8), its circle
+	// drawn at 18.
+	box := h.Box(Checkbox("Complete “Alpha”"))
+	assert.GreaterOrEqual(t, box.Width, 24.0, "the checkbox's target width")
+	assert.GreaterOrEqual(t, box.Height, 24.0, "the checkbox's target height")
+	var circle float64
+	h.Eval(`document.querySelector('[role="checkbox"] > span').getBoundingClientRect().width`, &circle)
+	assert.InDelta(t, 18, circle, 0.5, "the circle as drawn")
 
 	// n, from the row's link: quick add, where the shortcuts' keys are
 	// only text; Escape leaves the field (proposed).
@@ -117,7 +125,7 @@ func TestAFramedFieldShowsItsFocusOnItsFrame(t *testing.T) {
 	for _, scheme := range []string{"light", "dark"} {
 		h.SetScheme(scheme)
 		h.Go("/")
-		h.WaitVisible(Row("Alpha"))
+		h.WaitVisible(Beyond)
 		h.WaitAttr("html", "data-theme", scheme)
 		h.WaitSettled()
 		var focus string
@@ -208,6 +216,7 @@ func TestThePanelOverThePage(t *testing.T) {
 	}
 	h.Viewport(960, 700)
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Alpha"))
 	h.Click(Link("Alpha"))
 	h.WaitURL("/task/" + alpha.ID.String())

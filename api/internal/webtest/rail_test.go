@@ -120,7 +120,7 @@ func TestTheRailOpensOnHoverAndMovesNothing(t *testing.T) {
 	u := h.SignIn("hover")
 	seedScreens(t, h, u)
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.waitRailWidth(railCollapsed)
 	for _, name := range []string{"Overview", "Today", "Upcoming", "Personal", "Work", "Side project", "This week"} {
 		b := h.Box(RailLink(name))
@@ -151,7 +151,7 @@ func TestKeepOpenPinsTheRailAndIsRemembered(t *testing.T) {
 	u := h.SignIn("pinner")
 	seedScreens(t, h, u)
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.waitRailWidth(railCollapsed)
 	collapsed := h.Box(Field("Add a task"))
 
@@ -166,7 +166,7 @@ func TestKeepOpenPinsTheRailAndIsRemembered(t *testing.T) {
 	assert.Equal(t, collapsed.Width, pinned.Width, "the column keeps its width where it fits")
 
 	h.Reload()
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.WaitState(keepOpen, "pressed", "true")
 	h.waitRailWidth(railOpen)
 	assert.Equal(t, pinned, h.Box(Field("Add a task")), "pinned after a reload")
@@ -177,7 +177,7 @@ func TestKeepOpenPinsTheRailAndIsRemembered(t *testing.T) {
 	h.waitRailWidth(railCollapsed)
 	assert.Equal(t, collapsed, h.Box(Field("Add a task")))
 	h.Reload()
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.waitRailWidth(railCollapsed)
 	assert.Equal(t, "false", h.State(keepOpen)["pressed"], "unpinned after a reload")
 	h.RequireNoCSPViolations()
@@ -196,7 +196,7 @@ func TestTheRailByKeyboard(t *testing.T) {
 	u := h.SignIn("railkeys")
 	seedScreens(t, h, u)
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	column := h.Box(Field("Add a task"))
 
 	h.Focus(Button("Account"))
@@ -267,7 +267,7 @@ func TestTheRailMarksTheScreenOnShow(t *testing.T) {
 		}
 	}
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.Click(keepOpen)
 	h.WaitState(keepOpen, "pressed", "true")
 	for _, s := range []struct{ path, heading, line string }{
@@ -336,7 +336,7 @@ func TestTheRailOnATouchScreen(t *testing.T) {
 	w := seedScreens(t, h, u)
 	h.TouchScreen()
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.waitRailWidth(railCollapsed)
 	h.Click(RailLink("Work"))
 	h.WaitURL("/projects/" + w.work.ID.String())
@@ -366,17 +366,17 @@ func TestThePanelsPlaceFollowsThePin(t *testing.T) {
 	seedScreens(t, h, u)
 	h.Viewport(1200, 900)
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.OpenBeyond()
 	h.Click(Link("Read a book"))
 	h.WaitVisible(Panel("Read a book"))
 	h.WaitVisible(Row("Call the bank"))
-	panel, column := h.Box(Panel("Read a book")), h.Box(Section("Ready"))
+	panel, column := h.Box(Panel("Read a book")), h.Box(Section("Coming up"))
 	assert.GreaterOrEqual(t, panel.X, column.X+column.Width, "collapsed: the panel lies beside the column")
 
 	h.Click(keepOpen)
 	h.WaitState(keepOpen, "pressed", "true")
 	h.WaitGone(Row("Call the bank"))
-	assert.Zero(t, h.Count(Section("Ready")), "pinned: the page beneath the panel is inert")
+	assert.Zero(t, h.Count(Section("Coming up")), "pinned: the page beneath the panel is inert")
 	h.WaitVisible(Panel("Read a book"))
 	h.waitRailWidth(railOpen)
 

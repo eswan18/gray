@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import type { HomeSection, Task } from "@/api/types.gen";
 import { ComingUp } from "@/features/home/coming-up";
+import { sectionRowIds } from "@/features/home/sections";
 import { homeSection, task } from "@/test/fixtures";
 import { renderWithProviders, type Layout } from "@/test/render";
 
@@ -12,11 +13,28 @@ const TODAY = "2026-12-03";
 const due = (date: string, title: string, overrides: Partial<Task> = {}) =>
   task({ title, due_date: date, display_due_date: date, ...overrides });
 
-/** Coming up with its open days held as the home screen holds them. */
-function Harness({ section, layout }: { section: HomeSection; layout: Layout }) {
+/**
+ * Coming up with its open days held as the home screen holds them, and,
+ * on the Overview (beyond given), Beyond's open state too.
+ */
+function Harness({
+  section,
+  layout,
+  beyond,
+}: {
+  section: HomeSection;
+  layout: Layout;
+  beyond?: HomeSection;
+}) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [beyondOpen, setBeyondOpen] = useState(false);
   return (
     <ComingUp
+      beyond={
+        beyond
+          ? { section: beyond, open: beyondOpen, onToggle: () => setBeyondOpen((o) => !o) }
+          : undefined
+      }
       section={section}
       today={TODAY}
       layout={layout}
@@ -36,9 +54,11 @@ function Harness({ section, layout }: { section: HomeSection; layout: Layout }) 
   );
 }
 
-function show(section: HomeSection, layout: Layout = "desktop") {
+function show(section: HomeSection, layout: Layout = "desktop", beyond?: HomeSection) {
   const user = userEvent.setup();
-  const view = renderWithProviders(<Harness section={section} layout={layout} />, { layout });
+  const view = renderWithProviders(<Harness section={section} layout={layout} beyond={beyond} />, {
+    layout,
+  });
   return { user, ...view };
 }
 
@@ -205,5 +225,159 @@ describe("Coming up", () => {
     expect(chevron).not.toHaveClass("rotate-90");
     await user.click(fri);
     expect(fri.querySelector("svg")).toHaveClass("rotate-90");
+  });
+});
+
+describe("Beyond, at the end of Coming up on the Overview", () => {
+  const someday = () =>
+    homeSection({
+      key: "ready",
+      tasks: [
+        task({ title: "Read a book" }),
+        task({ title: "Paint the fence" }),
+        due("2026-12-20", "Book the flights"),
+      ],
+    });
+  const beyondButton = () => screen.getByRole("button", { name: /^Beyond\b/ });
+
+  it("is one more toggle after the days, closed, saying its name and its count", () => {
+    show(threeDays(), "desktop", someday());
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Fri 4 Dec, 2 tasks",
+      "Sat 5 Dec, 1 task",
+      "Tue 8 Dec, 3 tasks",
+      "Beyond, 3 tasks",
+    ]);
+    expect(beyondButton()).toHaveTextContent(/^Beyond 3 tasks$/);
+    expect(beyondButton()).toHaveAttribute("aria-expanded", "false");
+    // A heading under the section's, as each day is, but not a day.
+    expect(beyondButton().closest("h3")).not.toBeNull();
+    expect(
+      within(screen.getByRole("list", { name: "Coming up, by day" })).queryByRole("button", {
+        name: /^Beyond/,
+      }),
+    ).toBeNull();
+    // Closed: no rows, and no rule.
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show the SQL for Beyond/ })).toBeNull();
+    const panel = document.getElementById(beyondButton().getAttribute("aria-controls")!);
+    expect(panel).not.toBeVisible();
+    expect(panel).toBeEmptyDOMElement();
+  });
+
+  it("opens to show its rule, the server's clause for the section, and its rows, and closes again", async () => {
+    const beyond = someday();
+    const { user } = show(threeDays(), "desktop", beyond);
+    await user.click(beyondButton());
+    expect(beyondButton()).toHaveAttribute("aria-expanded", "true");
+    const panel = document.getElementById(beyondButton().getAttribute("aria-controls")!)!;
+    expect(panel).toBeVisible();
+    const rule = within(panel).getByRole("button", {
+      name: `Show the SQL for Beyond: ${beyond.sql}`,
+    });
+    expect(rule.querySelector("code")!.textContent).toBe(beyond.sql);
+    expect(
+      within(panel)
+        .getAllByRole("link")
+        .map((a) => a.textContent),
+    ).toEqual(["Read a book", "Paint the fence", "Book the flights"]);
+    // A row beyond the week says its date: no day's heading says it.
+    const flights = screen.getByRole("link", { name: "Book the flights" }).closest("li")!;
+    expect(flights.querySelector("time")).toHaveTextContent("Sun 20 Dec");
+    // The days stay as they were.
+    expect(screen.getByRole("button", { name: /^Fri 4 Dec/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    await user.click(beyondButton());
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("opens its rule's popover, named Beyond", async () => {
+    const beyond = someday();
+    const { user } = show(threeDays(), "desktop", beyond);
+    await user.click(beyondButton());
+    await user.click(screen.getByRole("button", { name: /^Show the SQL for Beyond: / }));
+    const popover = await screen.findByRole("dialog", { name: "Beyond" });
+    expect(within(popover).getByText(beyond.sql)).toBeInTheDocument();
+  });
+
+  it("opens with the keyboard", async () => {
+    const { user } = show(threeDays(), "desktop", someday());
+    beyondButton().focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    await user.keyboard(" ");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("links to all of its tasks when it holds fewer than its count", async () => {
+    const tasks = Array.from({ length: 50 }, (_, i) => task({ title: `Task ${i + 1}` }));
+    const beyond = homeSection({ key: "ready", tasks, count: 51 });
+    const { user } = show(threeDays(), "desktop", beyond);
+    expect(beyondButton()).toHaveAccessibleName("Beyond, 51 tasks");
+    expect(screen.queryByRole("link", { name: /Show all/ })).toBeNull();
+    await user.click(beyondButton());
+    expect(screen.getAllByRole("checkbox")).toHaveLength(50);
+    expect(screen.getByRole("link", { name: "Show all 51" })).toHaveAttribute(
+      "href",
+      "/search?where=" + encodeURIComponent(beyond.sql),
+    );
+  });
+
+  it("is not there when it is empty", () => {
+    show(threeDays(), "desktop", homeSection({ key: "ready" }));
+    expect(screen.queryByRole("button", { name: /^Beyond/ })).toBeNull();
+  });
+
+  it("follows a line saying the week is empty, when no day has a task", () => {
+    show(homeSection({ key: "coming_up" }), "desktop", someday());
+    const line = screen.getByText("Nothing due in the next seven days.");
+    expect(line).toHaveClass("text-muted");
+    expect(
+      line.compareDocumentPosition(beyondButton()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Coming up, by day" })).toBeNull();
+  });
+
+  it("leaves the line alone when nothing is beyond the week either", () => {
+    show(homeSection({ key: "coming_up" }), "desktop", homeSection({ key: "ready" }));
+    expect(screen.getByText("Nothing due in the next seven days.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("is the Overview's alone: elsewhere an empty Coming up says nothing, as before", () => {
+    const { container } = show(homeSection({ key: "coming_up" }));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("gives a phone's Beyond a 52 px toggle, as a day's, and its rule a 44 px target of its own", async () => {
+    const { user } = show(threeDays(), "phone", someday());
+    expect(beyondButton()).toHaveClass("min-h-[52px]");
+    await user.click(beyondButton());
+    const rule = screen.getByRole("button", { name: /^Show the SQL for Beyond: / });
+    // Under a control, not a heading's line: its target is its own height,
+    // never an ::after over the toggle above it.
+    expect(rule).toHaveClass("min-h-11");
+    expect(rule.className).not.toMatch(/after:-top/);
+  });
+});
+
+describe("the keyboard's order over Coming up and Beyond", () => {
+  const soon = due("2026-12-04", "Buy stamps");
+  const later = task({ title: "Read a book" });
+  const sections = [homeSection({ key: "coming_up", tasks: [soon] })];
+  const beyond = homeSection({ key: "ready", tasks: [later] });
+
+  it("reads Beyond's rows after the open days', and only while it is open", () => {
+    const open = new Set(["2026-12-04"]);
+    expect(sectionRowIds(sections, open, { section: beyond, open: false })).toEqual([soon.id]);
+    expect(sectionRowIds(sections, open, { section: beyond, open: true })).toEqual([
+      soon.id,
+      later.id,
+    ]);
+    expect(sectionRowIds(sections, new Set(), { section: beyond, open: true })).toEqual([later.id]);
   });
 });

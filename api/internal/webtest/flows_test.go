@@ -27,7 +27,8 @@ import (
 // which the screens use.
 
 // The four sections' rules as the home shows them (web design 5; Task 2's
-// store.HomeSections).
+// store.HomeSections): the server's Ready is the Overview's Beyond, and a
+// project's screen's Ready.
 var sectionRules = map[string]string{
 	"Overdue":   "due_date < CURRENT_DATE AND completed_at IS NULL",
 	"Today":     "due_date = CURRENT_DATE AND completed_at IS NULL",
@@ -40,6 +41,22 @@ var sectionRules = map[string]string{
 func Section(name string) El {
 	return El{roles: []string{"region"}, re: regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(name) + `$`),
 		desc: fmt.Sprintf("the section %q", name)}
+}
+
+// Beyond is the Overview's Beyond (web design 5, "Beyond"): the server's
+// Ready, the last group of Coming up, a toggle named by its name and its
+// count ("Beyond, 3 tasks"), closed until opened.
+var Beyond = RoleMatching("button", `^Beyond, \d+ tasks?$`).Within(Section("Coming up"))
+
+// OpenBeyond opens the Overview's Beyond, unless it is open, so that its
+// rows can be found; they are then within Coming up.
+func (tab *Tab) OpenBeyond() {
+	tab.t.Helper()
+	tab.WaitVisible(Beyond)
+	if tab.State(Beyond)["expanded"] != "true" {
+		tab.Click(Beyond)
+		tab.WaitState(Beyond, "expanded", "true")
+	}
 }
 
 // ValueButton is a panel field's value, a button named "<label>: <value>,
@@ -118,9 +135,10 @@ func (h *Harness) comments(u *User, id uuid.UUID) []string {
 
 // TestSignInAddAndSee: the sign-in screen; its button signs in through the
 // server and identity and comes back to the home, which for a new account
-// is the quick add and the welcome (welcome_test.go); a task added there
-// appears under Ready, its title a link to its full id; the rules are
-// shown under each heading.
+// is the quick add and the welcome (welcome_test.go); a task added there,
+// undated, is counted in Beyond, closed at the end of Coming up, and opened
+// shows it, its title a link to its full id; the rules are shown under
+// each heading, and Beyond's under its toggle.
 func TestSignInAddAndSee(t *testing.T) {
 	h := New(t)
 	h.Go("/")
@@ -129,12 +147,18 @@ func TestSignInAddAndSee(t *testing.T) {
 	h.WaitURL("/")
 	h.WaitVisible(Heading("Overview")) // visually hidden, for screen readers
 	h.WaitVisible(Heading("Welcome to Gray Tasks!"))
-	assert.Zero(t, h.Count(Section("Ready")), "a new account sees the welcome in place of the sections")
+	assert.Zero(t, h.Count(Section("Coming up")), "a new account sees the welcome in place of the sections")
 
 	h.Type(Field("Add a task"), "Buy milk")
 	h.Press("Enter")
 	h.WaitText("Added “Buy milk”")
-	h.WaitVisible(Row("Buy milk").Within(Section("Ready")))
+	// Not empty: Today's line, the week's, and Beyond's count.
+	h.WaitVisible(Button("Beyond, 1 task").Within(Section("Coming up")))
+	assert.Equal(t, "false", h.State(Beyond)["expanded"], "Beyond is closed until opened")
+	assert.Contains(t, h.Text(Section("Coming up")), "Nothing due in the next seven days.")
+	assert.Zero(t, h.Count(Row("Buy milk")), "a closed Beyond shows no row")
+	h.OpenBeyond()
+	h.WaitVisible(Row("Buy milk").Within(Section("Coming up")))
 	assert.Empty(t, h.Value(Field("Add a task")), "the field clears once the task is added")
 
 	id := h.taskID(u, "Buy milk")
@@ -143,10 +167,12 @@ func TestSignInAddAndSee(t *testing.T) {
 	assert.Nil(t, task.DueDate)
 	assert.Equal(t, "/task/"+id.String(), h.Attr(Link("Buy milk"), "href"), "the title links to the task's full id")
 
-	for _, name := range []string{"Today", "Ready", "Coming up"} {
+	for _, name := range []string{"Today", "Coming up"} {
 		h.WaitVisible(Section(name))
 		assert.Contains(t, h.Text(Section(name)), sectionRules[name], "the %s section shows its rule", name)
 	}
+	assert.Zero(t, h.Count(Section("Ready")), "the Overview has no section Ready: it is Beyond")
+	h.WaitVisible(Button("Show the SQL for Beyond: " + sectionRules["Ready"]).Within(Section("Coming up")))
 	assert.Zero(t, h.Count(Section("Overdue")), "an empty Overdue is not shown")
 	h.WaitText("Nothing due today.")
 	h.RequireNoCSPViolations()
@@ -594,7 +620,8 @@ func TestSearchBothWays(t *testing.T) {
 		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Ready %02d", i)})
 	}
 	h.Go("/")
-	h.Click(Link("Show all 53").Within(Section("Ready")))
+	h.OpenBeyond()
+	h.Click(Link("Show all 53").Within(Section("Coming up")))
 	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
 	assert.Equal(t, sectionRules["Ready"], h.Value(Field("WHERE clause")))
 	h.WaitText("53 tasks")
@@ -678,6 +705,7 @@ func TestTheScreensTalkOnlyToTheirServer(t *testing.T) {
 	}
 	leave()
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Look around"))
 	h.Click(Link("Look around"))
 	h.WaitVisible(Panel("Look around"))

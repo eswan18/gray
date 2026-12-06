@@ -425,7 +425,7 @@ describe("in the app", () => {
     answers(
       "get",
       "/api/internal/home",
-      ok(home([homeSection({ key: "ready", tasks: [task({ title: "Read a book" })] })])),
+      ok(home([homeSection({ key: "today", tasks: [task({ title: "Read a book" })] })])),
     );
   }
 

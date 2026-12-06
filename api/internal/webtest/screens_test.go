@@ -214,7 +214,7 @@ type listScreen struct {
 
 func listScreens(w screensWorld) []listScreen {
 	return []listScreen{
-		{"the Overview", "/", "Read a book", Section("Ready")},
+		{"the Overview", "/", "Read a book", Section("Coming up")},
 		{"Today", "/today", "Call the bank", ScreenHeading("Today")},
 		{"Upcoming", "/upcoming", "Dentist", ScreenHeading("Upcoming")},
 		{"a project's", "/projects/" + w.work.ID.String(), "Draft the plan", ScreenHeading("Work")},
@@ -235,6 +235,10 @@ func TestATaskClosesBackToItsList(t *testing.T) {
 	for _, l := range listScreens(w) {
 		for _, by := range []string{"Close", "Escape", "Back"} {
 			h.Go(l.path)
+			if l.path == "/" {
+				// Undated, Read a book is in Beyond, closed until opened.
+				h.OpenBeyond()
+			}
 			h.WaitVisible(Row(l.title))
 			h.Click(Link(l.title))
 			h.WaitVisible(Panel(l.title))
@@ -270,6 +274,10 @@ func TestATaskClosesBackToItsListOnAPhone(t *testing.T) {
 	for _, l := range listScreens(w) {
 		for _, by := range []string{"Close", "drag", "Back"} {
 			h.Go(l.path)
+			if l.path == "/" {
+				// Undated, Read a book is in Beyond, closed until opened.
+				h.OpenBeyond()
+			}
 			h.WaitVisible(Row(l.title))
 			h.Click(Link(l.title))
 			sheet := Dialog(l.title)
@@ -372,7 +380,7 @@ func TestTheGKeys(t *testing.T) {
 	u := h.SignIn("gkeys")
 	w := seedScreens(t, h, u)
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.WaitVisible(RailLink("This week"))
 	h.Focus(Heading("Overview"))
 
@@ -449,7 +457,7 @@ func TestThePhonesGoTo(t *testing.T) {
 	w := seedScreens(t, h, u)
 	h.Phone()
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	sheet := Dialog("Go to")
 	find := Field("Find a view, project or filter").Within(sheet)
 

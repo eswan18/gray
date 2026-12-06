@@ -35,12 +35,14 @@ func TestEveryScreenIsAccessible(t *testing.T) {
 	ready := h.CreateTask(u, wire.TaskCreate{Title: "Whenever", Description: ptr("See https://example.com/x")})
 	h.CreateTask(u, wire.TaskCreate{Title: "Soon", DueDate: &soon, RRule: ptr("FREQ=WEEKLY"), RepeatMode: ptr("schedule")})
 	h.Go("/")
-	for _, s := range []string{"Overdue", "Today", "Ready", "Coming up"} {
+	for _, s := range []string{"Overdue", "Today", "Coming up"} {
 		h.WaitVisible(Section(s))
 	}
 	h.Click(RoleMatching("button", `^`+regexp.QuoteMeta(dayLabel(soon))+`\b`).Within(Section("Coming up")))
 	h.WaitVisible(Row("Soon"))
-	h.Axe("the home")
+	h.OpenBeyond()
+	h.WaitVisible(Row("Whenever").Within(Section("Coming up")))
+	h.Axe("the home, a day and Beyond open")
 	// A section's rule, opened whole.
 	h.Click(RoleMatching("button", `^Show the SQL for Today: `))
 	h.WaitVisible(Dialog("Today"))
@@ -99,7 +101,7 @@ func TestThePhase2ScreensAreAccessible(t *testing.T) {
 	require.NoError(t, err)
 
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.Hover(RailLink("Today"))
 	h.waitRailWidth(railOpen)
 	h.WaitVisible(RailLink("This week"))

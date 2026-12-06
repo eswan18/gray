@@ -99,8 +99,9 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
 - Each section is a `<section>` labelled by its heading (role `region`):
-  "Overdue", "Today", "Ready", "Coming up" (styled in capitals; the
-  suite compares ignoring case).
+  "Overdue", "Today", "Coming up" (styled in capitals; the suite compares
+  ignoring case). There is no region "Ready": the server's Ready is
+  Beyond, inside Coming up (below).
 - Each section's rule is one line and a button named "Show the SQL for
   <Section>: <the clause, whole>"; it opens a popover, a dialog named
   "<Section>", holding the whole clause, with a "Close" button. Escape
@@ -116,6 +117,14 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Coming up's days are buttons whose names start with the day as the app
   writes it, then the count: "Fri 4 Dec, 2 tasks". Inside an open day a
   row's due cell shows its time ("11:00") or nothing, never the date.
+- After the days, Beyond, Coming up's last group (left out when empty):
+  a level-three heading holding the button "Beyond, <N> tasks" (`Beyond,
+  1 task`), `aria-expanded`, closed when the Overview is shown. Open, it
+  shows the rule's button "Show the SQL for Beyond: <the clause>", whose
+  popover is the dialog "Beyond", then its rows, each with its due cell's
+  date, then "Show all <N>" past its 50. A Coming up with no task in its
+  seven days says "Nothing due in the next seven days.", above Beyond
+  when Beyond has tasks.
 - A row's due cell is a `time` element, unnamed, whose text is what the
   row says of the due date: "09:00" or "Today" for today, an earlier
   day's date with its time when it has one ("Fri 4 Dec, 09:00"), a later
