@@ -83,6 +83,17 @@ func TestAProjectsScreen(t *testing.T) {
 	assert.Contains(t, h.Text(Role("list", "Labels of Work")), "finance")
 	assert.Contains(t, h.Text(Row("Draft the plan")), "#finance +1", "a row shows its labels, not its project")
 
+	// "New label…": a name the project has, in any case, is said, not
+	// made, and no "Use" is offered (no task here to put it on).
+	h.Click(Button("New label…"))
+	h.Type(Field("Name of the new label"), "FINANCE")
+	h.Press("Enter")
+	h.WaitText("already has a label named")
+	assert.Zero(t, h.Count(RoleMatching("button", `^Use `)), "nothing to put a label on here")
+	h.Press("Escape")
+	h.WaitGone(Field("Name of the new label"))
+	assert.Zero(t, h.deletesOrCreates("/api/v1/projects/"+w.work.ID.String()+"/labels"), "nothing was made")
+
 	h.Click(RoleMatching("button", `^Show the SQL for Ready: `))
 	h.WaitVisible(Dialog("Ready"))
 	assert.Contains(t, h.Text(Dialog("Ready")), "Only the tasks of the project “Work”.")
@@ -181,6 +192,17 @@ func TestTheNotFoundScreens(t *testing.T) {
 	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
+}
+
+// deletesOrCreates is how many POST or DELETE requests the server got at path.
+func (h *Harness) deletesOrCreates(path string) int {
+	n := 0
+	for _, s := range h.Served() {
+		if (s.Method == "POST" || s.Method == "DELETE") && s.Path == path {
+			n++
+		}
+	}
+	return n
 }
 
 // listScreen is a list a task is opened from, the address it is at, and
