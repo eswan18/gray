@@ -42,6 +42,10 @@ export interface ChipsProps {
 const ground =
   "inline-flex max-w-full min-w-0 items-center gap-1 rounded-sm bg-chip px-[7px] py-px align-middle text-fg";
 
+/** The list of chips, and each chip's line: a face, then its ×. */
+const LIST = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
+const ITEM = "inline-flex max-w-full min-w-0 items-center";
+
 /** An icon before a chip's text: muted, 13 px, never giving way to the text. */
 const icon = { size: 13, "aria-hidden": true, className: "shrink-0 text-muted" } as const;
 
@@ -98,6 +102,10 @@ function Face({ chip, phone }: { chip: ChipModel; phone: boolean }) {
   );
 }
 
+/** What lies under the field: the chips and the lines after them; inline, past the + icon. */
+const UNDER = "flex min-w-0 flex-col gap-1.5";
+const UNDER_INLINE = [UNDER_TEXT, "pb-2.5"];
+
 /**
  * What quick add read from its line (typed entry design 8.1, 8.5): the list
  * "Read from the title" of chips in their fixed order, each saying what it
@@ -152,17 +160,13 @@ export function Chips({
   return (
     <>
       {shown ? (
-        <div className={cn("flex min-w-0 flex-col gap-1.5", inline && [UNDER_TEXT, "pb-2.5"])}>
+        <div className={cn(UNDER, inline && UNDER_INLINE)}>
           {chips.length > 0 ? (
-            <ul
-              ref={list}
-              aria-label="Read from the title"
-              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
-            >
+            <ul ref={list} aria-label="Read from the title" className={LIST}>
               {shownChips.map((c) => {
                 const at = places.get(c.key) ?? -1;
                 return (
-                  <li key={c.key} className="inline-flex max-w-full min-w-0 items-center">
+                  <li key={c.key} className={ITEM}>
                     <Face chip={c} phone={phone} />
                     <VisuallyHidden>{c.spoken}</VisuallyHidden>
                     {at >= 0 ? (
@@ -223,5 +227,51 @@ export function Chips({
         {status}
       </span>
     </>
+  );
+}
+
+/**
+ * A picture of the chips (the introduction's example, features/welcome):
+ * the faces Chips draws, in its list's order and layout, each with its ×
+ * drawn where Chips puts the button, but no button, since a picture is
+ * not used: so the × is the desktop's 24 px on a phone too, where there is
+ * no finger's 44 px target to keep, and a line's chips take two lines of
+ * a phone's sheet, not five. With motion, a chip arrives as it is read: it
+ * fades in and rises 4 px, in 200 ms. It shows no notes, refusal or
+ * status, and is meant for a place hidden from assistive technology, which
+ * hears the example described instead.
+ */
+export function ChipsPicture({
+  chips,
+  phone,
+  inline,
+}: {
+  chips: readonly ChipModel[];
+  phone: boolean;
+  inline: boolean;
+}) {
+  if (chips.length === 0) return null;
+  return (
+    <div className={cn(UNDER, inline && UNDER_INLINE)}>
+      <ul className={LIST}>
+        {chips.slice(0, SHOWN_CHIPS).map((c) => (
+          <li
+            key={c.key}
+            className={cn(
+              ITEM,
+              "motion-safe:transition-[opacity,translate] motion-safe:duration-200",
+              "motion-safe:starting:translate-y-1 motion-safe:starting:opacity-0",
+            )}
+          >
+            <Face chip={c} phone={phone} />
+            {c.kind === "pending" ? null : (
+              <span className="inline-flex size-6 shrink-0 items-center justify-center text-muted">
+                <X aria-hidden="true" size={14} />
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

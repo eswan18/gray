@@ -1,21 +1,23 @@
 /**
  * A controllable window.matchMedia, which jsdom lacks. It answers the
- * system's dark mode, and any query made of min-width and max-width
- * conditions joined by "and" (the phone layout, and the widths where the
- * task panel lies over the page, phase 2 design 5.2), against a window
- * width it keeps: 1,440 px unless a test says otherwise. Every other
- * query matches nothing. setup.ts installs it and resets it after each
- * test.
+ * system's dark mode, a request for reduced motion, and any query made of
+ * min-width and max-width conditions joined by "and" (the phone layout,
+ * and the widths where the task panel lies over the page, phase 2 design
+ * 5.2), against a window width it keeps: 1,440 px unless a test says
+ * otherwise. Every other query matches nothing. setup.ts installs it and
+ * resets it after each test.
  *
- *   setMedia({ dark: true });    // the system turns dark: listeners hear it
- *   setMedia({ phone: true });   // 390 px wide
- *   setMedia({ narrow: true });  // 1,000 px wide: 768 to 1,099 px
- *   setMedia({ width: 1200 });   // any width
+ *   setMedia({ dark: true });          // the system turns dark: listeners hear it
+ *   setMedia({ phone: true });         // 390 px wide
+ *   setMedia({ narrow: true });        // 1,000 px wide: 768 to 1,099 px
+ *   setMedia({ width: 1200 });         // any width
+ *   setMedia({ reducedMotion: true }); // the reader asks for less motion
  */
 
 export const DARK_QUERY = "(prefers-color-scheme: dark)";
 export const PHONE_QUERY = "(max-width: 767px)";
 export const PANEL_OVER_QUERY = "(min-width: 768px) and (max-width: 1099px)";
+export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /** The widths the shorthands stand for. */
 const WIDE = 1440;
@@ -30,9 +32,11 @@ type Media = {
   narrow: boolean;
   /** The window's width in px. */
   width: number;
+  /** prefers-reduced-motion: reduce. */
+  reducedMotion: boolean;
 };
 
-const state = { dark: false, width: WIDE };
+const state = { dark: false, width: WIDE, reducedMotion: false };
 const lists = new Set<StubMediaQueryList>();
 
 /** Whether the window's width meets one condition, "(min-width: 768px)"; undefined when it is not one. */
@@ -47,6 +51,8 @@ function evaluate(query: string): boolean {
   const q = query.replace(/\s+/g, " ").trim();
   if (q === DARK_QUERY) return state.dark;
   if (q === "(prefers-color-scheme: light)") return !state.dark;
+  if (q === REDUCED_MOTION_QUERY) return state.reducedMotion;
+  if (q === "(prefers-reduced-motion: no-preference)") return !state.reducedMotion;
   const answers = q.split(" and ").map(widthCondition);
   if (answers.every((a) => a !== undefined)) return answers.every(Boolean);
   return false;
@@ -105,12 +111,13 @@ export function installMediaStub() {
 }
 
 /**
- * Sets the system's dark mode and the window's width (phone, narrow and
- * width, applied in that order), and dispatches change to every list
- * whose answer changed.
+ * Sets the system's dark mode, reduced motion and the window's width
+ * (phone, narrow and width, applied in that order), and dispatches change
+ * to every list whose answer changed.
  */
 export function setMedia(media: Partial<Media>) {
   if (media.dark !== undefined) state.dark = media.dark;
+  if (media.reducedMotion !== undefined) state.reducedMotion = media.reducedMotion;
   if (media.phone === true) state.width = PHONE;
   if (media.phone === false && state.width < 768) state.width = WIDE;
   if (media.narrow === true) state.width = NARROW;
@@ -119,9 +126,10 @@ export function setMedia(media: Partial<Media>) {
   for (const list of lists) list.notify();
 }
 
-/** Back to a light desktop 1,440 px wide, forgetting every list handed out. */
+/** Back to a light desktop 1,440 px wide with motion, forgetting every list handed out. */
 export function resetMedia() {
   state.dark = false;
+  state.reducedMotion = false;
   state.width = WIDE;
   lists.clear();
 }

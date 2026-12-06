@@ -143,23 +143,42 @@ export interface QuickAddProps {
   screen?: QuickAddScreen;
 }
 
-// The inline field on screen now, for quickAddRef. One at a time: the home
-// has one, and the phone's sheet never registers (a phone has no n key).
+// The inline field on screen now, and what puts a line into it, for
+// quickAddRef. One at a time: the home has one, and the phone's sheet
+// never registers (a phone has no n key).
 let inlineField: HTMLInputElement | null = null;
+let inlineFill: ((text: string) => boolean) | null = null;
 
-/**
- * What the keyboard's n (Task 16) calls: focuses the home's inline field
- * and says whether there was one to focus. False on a phone or on a screen
- * without quick add, where a caller may open the phone's sheet instead.
- */
 export const quickAddRef = {
+  /**
+   * What the keyboard's n (Task 16) calls: focuses the home's inline field
+   * and says whether there was one to focus. False on a phone or on a
+   * screen without quick add, where a caller may open the phone's sheet
+   * instead.
+   */
   focus(): boolean {
     const el = inlineField;
     if (!el || !el.isConnected) return false;
     el.focus();
     return true;
   },
+  /**
+   * What an example the introduction offers calls (features/welcome): puts
+   * text into the inline field in place of what it held, as its draft,
+   * focuses it with the caret at the end, and sends nothing. False where
+   * there is no inline field, or while it is sending, when it takes no text.
+   */
+  fill(text: string): boolean {
+    return inlineFill?.(text) ?? false;
+  },
 };
+
+/** Focuses the field with the caret after what it holds. */
+function focusAtEnd(el: HTMLInputElement | null) {
+  if (!el) return;
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+}
 
 function inRange(date: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= FIRST_DATE && date <= LAST_DATE;
@@ -256,16 +275,30 @@ export function QuickAdd({
   const noticeId = useId();
   const summaryId = useId();
 
+  // The caret goes to the end of what the field holds as it takes focus by
+  // itself: the sheet opened with a draft, or an example put in.
   useEffect(() => {
-    if (autoFocus) input.current?.focus();
+    if (autoFocus) focusAtEnd(input.current);
   }, [autoFocus]);
 
+  // A line put in whole (fill): the caret at its end once it is shown.
+  const caretToEnd = useRef(false);
+  useLayoutEffect(() => {
+    if (!caretToEnd.current) return;
+    caretToEnd.current = false;
+    focusAtEnd(input.current);
+  });
+
+  const fill = useRef<(text: string) => boolean>(() => false);
   useEffect(() => {
     if (!inline) return;
     const el = input.current;
+    const own = (text: string) => fill.current(text);
     inlineField = el;
+    inlineFill = own;
     return () => {
       if (inlineField === el) inlineField = null;
+      if (inlineFill === own) inlineFill = null;
     };
   }, [inline]);
 
@@ -329,6 +362,23 @@ export function QuickAdd({
     setNotice(null);
     setEnterPressed(false);
   }
+
+  // quickAddRef.fill: the line in place of the field's text, nothing kept
+  // back, the caret at its end, nothing sent.
+  useLayoutEffect(() => {
+    fill.current = (value) => {
+      if (inFlight.current) return false;
+      setText(value);
+      typed.replace(value);
+      clearErrors("title");
+      setTextErrors({});
+      setNotice(null);
+      setEnterPressed(false);
+      caretToEnd.current = true;
+      input.current?.focus();
+      return true;
+    };
+  });
 
   async function submit() {
     if (inFlight.current) return;
