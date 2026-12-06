@@ -135,7 +135,7 @@ func TestShowsATrackRecord(t *testing.T) {
 	assert.Equal(t, wire.TrackRecord{TaskID: daily.ID, Today: today, Since: today, SinceReason: wire.SinceRepeatChanged,
 		Last30: empty, Last365: empty, Recent: []wire.RecordMark{}, LastDone: &today}, *rec)
 	assert.Equal(t, []string{
-		"Counts since today, when this task was changed to repeat every weekday (after-today).",
+		"Counts since today, when this task was changed to repeat every weekday.",
 		"Nothing yet. First due " + render.DueLabel(dueDate, today) + ".",
 		"Last done today",
 	}, text)
