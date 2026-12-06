@@ -39,6 +39,13 @@ commands that check these manifests in its "Commands";
   under `env`. Every key a manifest sets must be one
   `config.Load` reads; `TestEnvironmentVariablesAreOnesTheServerReads`
   fails otherwise.
+- `MCP_RESOURCE_URL` is the environment's `APP_BASE_URL` followed by
+  `/mcp`, and its resource is registered in both identity databases
+  (`docs/deploy-runbook.md`, "MCP: register, connect, check");
+  `TestEnvironmentConfig` holds the first. The server serves MCP only
+  when it is so, so a preview, which inherits staging's value beside its
+  own `APP_BASE_URL`, serves none by construction
+  (`TestPreviewConfigLoads`): never set it in bifrost's registry entry.
 - Every probe, and every uptime or other periodic check, asks
   `GET /api/live`, never `GET /api/health`: `/api/health` pings the
   database, and a call every few seconds or every minute keeps Neon's

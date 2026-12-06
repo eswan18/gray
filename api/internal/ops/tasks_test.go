@@ -19,6 +19,10 @@ import (
 func strp(s string) *string { return &s }
 func intp(i int) *int       { return &i }
 
+// errOf is the error of a call whose other result a test does not need,
+// such as a delete's report of what it deleted.
+func errOf[T any](_ T, err error) error { return err }
+
 // today is user's today, as the database gives it. Every test that asserts
 // dates reads today here first, so here it is kept away from midnight
 // (ops.AwayFromMidnight): the server reads its own today at every action.
@@ -263,7 +267,7 @@ func TestCreateTaskProject(t *testing.T) {
 	// B's project, a random id and a deleted project are not found.
 	pb := e.personal(e.b)
 	gone := e.newProject(e.a, "Gone")
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, gone))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, gone)))
 	random := uuid.New()
 	for _, p := range []*uuid.UUID{&pb, &random, &gone} {
 		_, err := e.ops.CreateTask(e.ctx, e.a, wire.TaskCreate{Title: "t", ProjectID: p})
@@ -294,7 +298,7 @@ func TestCreateTaskWithLabels(t *testing.T) {
 	require.NoError(t, err)
 	deleted, err := e.ops.CreateLabel(e.ctx, e.a, pa, wire.LabelCreate{Name: "deleted"})
 	require.NoError(t, err)
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, deleted.ID))
+	require.NoError(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, deleted.ID)))
 	lb, err := e.ops.CreateLabel(e.ctx, e.b, e.personal(e.b), wire.LabelCreate{Name: "B's"})
 	require.NoError(t, err)
 	before := e.ownerCount(`SELECT count(*) FROM gray.tasks`)
@@ -323,7 +327,7 @@ func TestTaskIsolation(t *testing.T) {
 		requireNotFound(t, err)
 		_, err = e.ops.UpdateTask(e.ctx, e.b, ref, wire.TaskPatch{})
 		requireNotFound(t, err)
-		requireNotFound(t, e.ops.DeleteTask(e.ctx, e.b, ref))
+		requireNotFound(t, errOf(e.ops.DeleteTask(e.ctx, e.b, ref)))
 	}
 	list, err := e.ops.ListTasks(e.ctx, e.b, wire.TaskListParams{Where: strp("true")})
 	require.NoError(t, err)
@@ -436,7 +440,9 @@ func TestDeleteTask(t *testing.T) {
 	e := newEnv(t)
 	task := e.mustCreate(e.a, wire.TaskCreate{Title: "t"})
 	keep := e.mustCreate(e.a, wire.TaskCreate{Title: "keep"})
-	require.NoError(t, e.ops.DeleteTask(e.ctx, e.a, task.ShortID))
+	deleted, err := e.ops.DeleteTask(e.ctx, e.a, task.ShortID)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedTask{ID: task.ID, Title: "t", Project: "Personal"}, deleted)
 
 	for _, ref := range []string{task.ID.String(), task.ShortID} {
 		_, err := e.ops.GetTask(e.ctx, e.a, ref)
@@ -444,7 +450,11 @@ func TestDeleteTask(t *testing.T) {
 		assert.Equal(t, "That task was deleted", ve.Message)
 		_, err = e.ops.UpdateTask(e.ctx, e.a, ref, wire.TaskPatch{Title: wire.Some("x")})
 		requireCode(t, err, ops.CodeNotFound)
-		requireCode(t, e.ops.DeleteTask(e.ctx, e.a, ref), ops.CodeNotFound)
+		// A second delete finds the task deleted, and reports nothing.
+		again, err := e.ops.DeleteTask(e.ctx, e.a, ref)
+		ve = requireCode(t, err, ops.CodeNotFound)
+		assert.Equal(t, "That task was deleted", ve.Message)
+		assert.Zero(t, again)
 	}
 	list, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{Where: strp("true")})
 	require.NoError(t, err)
@@ -455,10 +465,32 @@ func TestDeleteTask(t *testing.T) {
 	// A task in a deleted project is not found either.
 	work := e.newProject(e.a, "Work")
 	wt := e.mustCreate(e.a, wire.TaskCreate{Title: "w", ProjectID: &work})
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, work))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, work)))
 	_, err = e.ops.GetTask(e.ctx, e.a, wt.ID.String())
 	requireCode(t, err, ops.CodeNotFound)
-	requireCode(t, e.ops.DeleteTask(e.ctx, e.a, wt.ID.String()), ops.CodeNotFound)
+	requireCode(t, errOf(e.ops.DeleteTask(e.ctx, e.a, wt.ID.String())), ops.CodeNotFound)
+}
+
+// A delete reports the task as it was, its title and its project's name,
+// read in the delete's own transaction; another user's task is not found,
+// and nothing of it changes.
+func TestDeleteTaskReportsWhatItDeleted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	work := e.newProject(e.a, "Work")
+	task := e.mustCreate(e.a, wire.TaskCreate{Title: "  Ship\tit ", ProjectID: &work})
+	deleted, err := e.ops.DeleteTask(e.ctx, e.a, hex(task.ID))
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedTask{ID: task.ID, Title: task.Title, Project: "Work"}, deleted)
+
+	theirs := e.mustCreate(e.b, wire.TaskCreate{Title: "B's"})
+	for _, ref := range []string{theirs.ID.String(), theirs.ShortID} {
+		got, err := e.ops.DeleteTask(e.ctx, e.a, ref)
+		requireNotFound(t, err)
+		assert.Zero(t, got)
+	}
+	assert.Equal(t, theirs, e.get(e.b, theirs.ShortID))
+	assert.Zero(t, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE id = $1 AND deleted_at IS NOT NULL`, theirs.ID))
 }
 
 // seedTaskWithID inserts a task with a chosen id as the owner, which may set
@@ -605,7 +637,7 @@ func TestTaskReferences(t *testing.T) {
 		"99990001 sixth",
 	}, ve.Fields["task"])
 	assert.NotContains(t, strings.Join(ve.Fields["task"], "\n"), "secret")
-	requireField(t, e.ops.DeleteTask(e.ctx, e.a, "9999"), "task")
+	requireField(t, errOf(e.ops.DeleteTask(e.ctx, e.a, "9999")), "task")
 
 	// At most ten candidates are listed, then how many more.
 	for i := range 12 {
@@ -691,7 +723,7 @@ func TestCreateTaskLabelsAndLabelDelete(t *testing.T) {
 	l, err := e.ops.CreateLabel(e.ctx, e.a, pa, wire.LabelCreate{Name: "l"})
 	require.NoError(t, err)
 	task := e.mustCreate(e.a, wire.TaskCreate{Title: "t", LabelIDs: []uuid.UUID{l.ID}})
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, l.ID))
+	require.NoError(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, l.ID)))
 	names, _ := e.taskLabels(e.a, task.ID)
 	assert.Empty(t, names)
 	assert.Equal(t, 0, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE deleted_at IS NULL`))

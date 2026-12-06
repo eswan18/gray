@@ -45,6 +45,21 @@ RETURNING ` + projectColumns
 	deleteProjectSQL = `UPDATE gray.projects AS p SET deleted_at = now()
 WHERE p.id = $1 AND p.deleted_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM gray.users u WHERE u.personal_project_id = p.id)`
+
+	// What a project's delete takes with it: its live open tasks, its live
+	// done tasks and its live labels, each a scalar sub-select bounded by
+	// equality on project_id, the leading column of tasks_project_id_id_idx
+	// and of labels_project_id_name_live_key, so that each reads the one
+	// project's rows and no other's. It reads gray.tasks, not
+	// gray.tasks_computed, since it counts rows rather than returning
+	// tasks: an expired task, whose completed_at is null, is open.
+	projectContentsSQL = `SELECT
+    (SELECT count(*) FROM gray.tasks t
+     WHERE t.project_id = $1 AND t.deleted_at IS NULL AND t.completed_at IS NULL),
+    (SELECT count(*) FROM gray.tasks t
+     WHERE t.project_id = $1 AND t.deleted_at IS NULL AND t.completed_at IS NOT NULL),
+    (SELECT count(*) FROM gray.labels l
+     WHERE l.project_id = $1 AND l.deleted_at IS NULL)`
 )
 
 var projectList = listQuery{
@@ -109,6 +124,17 @@ func RenameProject(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string) (w
 	var p wire.Project
 	err := noRow(scanProject(tx.QueryRow(ctx, renameProjectSQL, id, name), &p))
 	return p, wrap("rename a project", err)
+}
+
+// ProjectContents counts what a project holds: its live tasks that are open
+// (completed_at null, expired ones included) and done, and its live labels.
+// It counts only what the caller can see, which for a project the caller
+// is a member of is all of it; the caller reads the project first.
+func ProjectContents(ctx context.Context, tx pgx.Tx, projectID uuid.UUID) (open, done, labels int, err error) {
+	if err := tx.QueryRow(ctx, projectContentsSQL, projectID).Scan(&open, &done, &labels); err != nil {
+		return 0, 0, 0, wrap("count a project's contents", err)
+	}
+	return open, done, labels, nil
 }
 
 // DeleteProject soft-deletes a live project that is not the caller's

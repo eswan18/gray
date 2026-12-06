@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,6 +46,8 @@ import (
 // WithNobody, Ping, Stats and Close.
 type Pool struct {
 	pool *pgxpool.Pool
+	// begun counts the transactions begin has begun (Transactions).
+	begun atomic.Int64
 }
 
 const (
@@ -194,6 +197,13 @@ func (p *Pool) Stats() (acquired, idle, max int32) {
 	return s.AcquiredConns(), s.IdleConns(), s.MaxConns()
 }
 
+// Transactions is how many transactions WithUser and WithNobody have set
+// out to begin on the pool since it opened, each counted before it asks
+// for a connection: what a test reads to show that a path, such as the MCP
+// server's listing of its tools, opens none, and so cannot keep the
+// database awake.
+func (p *Pool) Transactions() int64 { return p.begun.Load() }
+
 // Close closes every connection. Call it once, at shutdown.
 func (p *Pool) Close() { p.pool.Close() }
 
@@ -254,6 +264,7 @@ func (p *Pool) WithNobody(ctx context.Context, fn func(tx pgx.Tx) error) error {
 // begin is WithUser and WithNobody. It is the one place the pgx pool starts
 // a transaction; TestOnlyBeginTouchesThePool keeps it so.
 func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx) error) (err error) {
+	p.begun.Add(1)
 	// READ COMMITTED is named rather than assumed, so a different
 	// default_transaction_isolation on the role or database changes
 	// nothing.

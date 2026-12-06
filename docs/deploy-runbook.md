@@ -780,10 +780,12 @@ promoted.
    - `APP_BASE_URL` is required: without it a preview's sign-in redirects
      to staging. `IDP_BASE_URL` and `IDP_PUBLIC_URL` are optional: unless
      identity is in the same preview they resolve to staging's own values.
-   - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `CLI_CLIENT_ID`,
-     `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or `DATABASE_URL_FILE`.
-     Each of the first six inherits staging's value from
-     `k8s/staging/configmap-env.yaml`, and `DATABASE_URL_FILE` beside the
+   - It must not set `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`,
+     `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS`, `ENV` or
+     `DATABASE_URL_FILE`. Each of the first seven inherits staging's value
+     from `k8s/staging/configmap-env.yaml` (a preview's inherited
+     `MCP_RESOURCE_URL` names staging, not the preview, so a preview serves
+     no MCP, as intended), and `DATABASE_URL_FILE` beside the
      `DATABASE_URL` bifrost gives the migrate initContainer would make
      `migrate` refuse to run.
    - No `required:`, `baseDir` or `stagingDir`: the fleet's `base` and
@@ -926,6 +928,150 @@ gray` takes it to production, check what no automated test can:
 
 The web design (`docs/superpowers/specs/2026-12-03-web-design.md`) also
 lists what needs a real phone to verify; none of it blocks the release.
+
+## MCP: register, connect, check
+
+The MCP server (`/mcp`; README's "The MCP server" and the MCP design,
+`docs/superpowers/specs/2026-12-05-mcp-server-design.md`) is served only
+where `MCP_RESOURCE_URL` is `APP_BASE_URL` followed by `/mcp`, which both
+ConfigMaps set. Its tokens are for that resource alone, which identity
+issues only once it is registered: until then an assistant cannot sign
+in, and nothing else changes. Register first, then deploy.
+
+### Register the two resources, in both identity databases
+
+Unlike section 5's resources and clients, register these in **production's
+and staging's** identity databases alike. A resource carries no generated
+secret, so the two registrations are identical, and staging's survives
+the next refresh of staging identity from production because production
+has it too; no reset of staging's branch is needed.
+
+```sh
+cd <identity-checkout> && git switch main && git pull && make build
+for env in prod staging; do
+  ./identity-cli --env "$env" resource create --uri https://app.graytasks.com/mcp \
+    --name "Gray Tasks (assistants)" \
+    --scope "gray:read=Read your tasks, projects, labels and saved filters" \
+    --scope "gray:write=Create, change and delete your tasks, projects, labels and saved filters" \
+    --dynamic-clients
+  ./identity-cli --env "$env" resource create --uri https://staging.graytasks.com/mcp \
+    --name "Gray Tasks (assistants, staging)" \
+    --scope "gray:read=Read your tasks, projects, labels and saved filters" \
+    --scope "gray:write=Create, change and delete your tasks, projects, labels and saved filters" \
+    --dynamic-clients
+done
+```
+
+`--dynamic-clients` lets a client identified by its metadata document, as
+claude.ai and Claude Code are (identity admits those whose `client_id`
+host is on its `CIMD_ALLOWED_HOSTS`), ask for the resource; no client is
+registered. The consent screen names the client's host, the resource's
+name and host, and each scope's text.
+
+**Success:** `./identity-cli --env prod resource list` and `./identity-cli
+--env staging resource list` each show both `/mcp` resources, with their
+two scopes.
+
+### Deploy, and check the endpoint
+
+Merging the pull request that set `MCP_RESOURCE_URL` deploys staging; `bif
+promote gray` deploys production, as for any change. Then, on each:
+
+```sh
+kubectl -n gray-<env> logs deploy/gray | grep 'api: serving MCP'    # resource=https://<host>/mcp
+curl -sS https://app.graytasks.com/.well-known/oauth-protected-resource/mcp
+#   {"resource":"https://app.graytasks.com/mcp","authorization_servers":["https://identity.ethanswan.com"],...}
+curl -sS -o /dev/null -D - -X POST -H 'Content-Type: application/json' -d '{}' https://app.graytasks.com/mcp \
+  | grep -i -e '^HTTP' -e '^www-authenticate'
+#   HTTP/2 401 and Bearer resource_metadata="https://app.graytasks.com/.well-known/oauth-protected-resource/mcp", scope="gray:read gray:write"
+```
+
+(Staging the same, from the tailnet, with its host.) A log line `api: MCP
+is off; /mcp answers 503` says why it is not served: the variable is
+missing, malformed (the line says how, without quoting it), or not on
+`APP_BASE_URL`'s origin.
+
+**Cloudflare.** Production is behind Cloudflare, and Claude's servers call
+from `160.79.104.0/21`. If connecting claude.ai fails with a 403 that
+carries no `X-Request-Id` header (so not Gray's), a WAF or bot rule is
+blocking them: `graytasks.com` → **Security → WAF → Custom rules → Create
+rule**, name `Gray MCP`, expression `(http.request.uri.path eq "/mcp") or
+(http.request.uri.path eq "/.well-known/oauth-protected-resource/mcp")`,
+action **Skip** the rules that blocked it, and deploy. The sign-in rate
+limit (section 10) covers `/oauth/*` only and does not touch these.
+
+### Staging, with Claude Code on the tailnet
+
+Staging and staging identity are on the tailnet, so claude.ai cannot
+reach them; Claude Code on a tailnet machine can:
+
+```sh
+claude mcp add --transport http gray-staging https://staging.graytasks.com/mcp
+```
+
+then `/mcp` in a Claude Code session, choose `gray-staging`, sign in at
+staging identity and allow. Then ask it to run every tool once, in this
+order, so that each has something to act on, and read each result:
+
+1. `get_overview`, `list_projects`, `list_filters`.
+2. `create_project` "MCP check"; `create_label` "probe" in it;
+   `list_labels` of it.
+3. `add_task` "Check the MCP server" in "MCP check", due today, label
+   "probe"; `list_tasks` with `project` "MCP check"; `get_task` of its ref.
+4. `update_task` (priority 1); `add_comment`; `set_task_labels` to `[]`
+   and back to `["probe"]`.
+5. `complete_task` with today as `occurrence_date`, then `reopen_task`.
+6. `add_task` "Repeat check", due today, `rrule` `FREQ=DAILY`;
+   `skip_task` with today as `occurrence_date`.
+7. `move_task` "Check the MCP server" to the personal project (it says
+   the label came off).
+8. `save_filter` "MCP check" with `where` `priority = 1`; `list_tasks`
+   with `filter` "MCP check"; `update_filter` its `where` to `priority <=
+   2`; `rename_label` "probe" to "probed"; `rename_project` "MCP check" to
+   "MCP checked".
+9. `delete_filter`, `delete_label`, `delete_task` (both tasks, by their
+   ids from `get_task`), `delete_project`. Claude Code asks before each
+   of these four, and before nothing else.
+
+**Success:** every tool answered, the writes show in staging's web app,
+and the four deletes asked first.
+
+### Production, with claude.ai on a computer and a phone
+
+claude.ai → **Settings → Connectors → Add custom connector**, URL
+`https://app.graytasks.com/mcp`, **Connect**, sign in at identity and
+allow. Ask "what's on my plate today?" (`get_overview`), then a change
+and a read-back, on a computer; then the same in the phone app, which
+uses the connectors added on claude.ai. Claude Code, on any machine:
+
+```sh
+claude mcp add --transport http gray https://app.graytasks.com/mcp
+```
+
+**The idle check.** Leave the assistant idle after its last call and
+watch the Neon project's compute: it suspends about five minutes later.
+Listing tools touches no database, so a client that only lists them
+keeps nothing awake; if the compute stays active, `kubectl -n gray-prod
+logs deploy/gray | grep 'mcp: tool call'` shows whether something is
+calling tools.
+
+### Revoking, and turning it off
+
+- **One assistant:** identity's connected apps page
+  (`https://identity.ethanswan.com/oauth/connected-apps`) → disconnect.
+  Gray checks tokens itself and never asks identity about one, so the
+  assistant's access ends when its access token expires, within the hour.
+- **One person:** remove them from `ALLOWED_USER_IDS`; refused at their
+  next request, as everywhere.
+- **New sign-ins:** `./identity-cli --env <env> resource update
+  https://app.graytasks.com/mcp --dynamic-clients=false` (in both
+  databases) stops identity issuing new tokens for it; issued ones work
+  until they expire.
+- **The endpoint:** remove `MCP_RESOURCE_URL` from
+  `k8s/<env>/configmap-env.yaml` and deploy (`TestEnvironmentConfig`
+  expects it, so change `section8` in
+  `api/internal/deploytest/config_test.go` with it): `/mcp` then answers
+  503 and its metadata 404.
 
 ## Rolling back
 
@@ -1312,3 +1458,108 @@ something goes wrong": a long transaction, with 5 seconds in place of
   ```
 
   **Applied:** `13|f` and `t`.
+
+## Migration 14: label names ignore case
+
+Migration 14 (`0014_label_names_ignore_case.up.sql`) makes the names of a
+project's live labels unique ignoring case: the unique index
+`labels_project_id_folded_name_live_key` replaces
+`labels_project_id_name_live_key`, so one project can no longer hold
+`Urgent` and `urgent`, nor `Café` typed two ways (with the accent as its
+own character or as a mark), nor `a b` and `a  b` (schema design, section
+6.6). Deleted labels may keep any name. It checks every live label first,
+so if two of one project's already share a name this way, in a live
+project or a deleted one, it fails: nothing of it is applied, but version
+14 is left recorded as dirty, and until that is repaired the release
+before it serves on but its pod cannot restart. So run the pre-flight
+below on staging before merging, and on production before `bif promote
+gray`. A preview of the branch migrates a copy of staging's database, so
+it fails the same way while staging holds such labels.
+
+Otherwise it is an ordinary migration: merge, glance at staging, promote
+("An ordinary migration"). It locks `gray.labels` with migration 11's
+loop, for at most 30 seconds, so "If something goes wrong" applies to it
+as written, and before it "The version" is `13|f`. The restore point of
+"A migration that changes policies" (`before-0014-<date>`) is optional,
+since nothing of yours changes. Between the Job and the new pod's
+readiness the old release still serves, and answers a new label whose
+name is taken in another case with `DATABASE_ERROR` rather than naming
+the label, since it knows only the old index; nothing is written. The
+`owner_psql` helper is the one under "If something goes wrong".
+
+1. **Pre-flight.** List every live label whose name another live label of
+   its project has, ignoring case, set by set (`folded` is the name they
+   share):
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 <<'SQL'
+   SELECT p.name AS project, p.deleted_at IS NOT NULL AS project_deleted, l.folded, l.id, l.name
+     FROM (SELECT k.*, count(*) OVER (PARTITION BY k.project_id, k.folded) AS alike
+             FROM (SELECT id, project_id, name,
+                          casefold(btrim(regexp_replace(normalize(name, NFC),
+                            '[\t\n\v\f\r \U00000085\U000000a0\U00001680\U00002000\U00002001\U00002002\U00002003\U00002004\U00002005\U00002006\U00002007\U00002008\U00002009\U0000200a\U00002028\U00002029\U0000202f\U0000205f\U00003000]+',
+                            ' ', 'g'), ' ')) AS folded
+                     FROM gray.labels WHERE deleted_at IS NULL) k) l
+     JOIN gray.projects p ON p.id = l.project_id
+     WHERE l.alike > 1
+     ORDER BY p.name, p.id, l.folded, l.name, l.id;
+   SQL
+   ```
+
+   **Success:** `(0 rows)`. Otherwise keep one label of each set, and for
+   each other one:
+
+   - `project_deleted` `f`: rename it to a name no other label of its
+     project has in any case, or delete it, through the release that is
+     running, with either release's gray, and `GRAY_SERVER` set to
+     staging's address on staging. Name it by its id, since gray reads a
+     name in any case and would find the whole set:
+     `gray label rename <id> '<new name>'`, or `gray label rm <id>`.
+     Deleting a label takes it off its tasks; to keep them labelled, put
+     the label you keep on them first: `gray ls --where "'<name>' =
+     ANY(labels)"` lists them (the comparison there is exact), and `gray
+     edit <ref> --add-label <id of the label you keep>` labels each.
+   - `project_deleted` `t`: no request reaches a deleted project's labels,
+     so mark the label deleted, which changes nothing anyone sees, since
+     its project is gone from every view:
+
+     ```sh
+     owner_psql <env> -v ON_ERROR_STOP=1 -c "UPDATE gray.labels SET deleted_at = now() WHERE id = '<id>';"
+     ```
+
+   Then run the query again.
+2. **If it failed anyway.** The Job's log shows `sqlstate=23505
+   constraint=labels_project_id_folded_name_live_key table=labels`, and
+   every retry `Dirty database version 14`. Postgres's message, which the
+   log leaves out, says how many labels clash; the pre-flight query of
+   step 1 says which. This is the repair of "When a migration fails" in
+   `README.md`, for 14: check that nothing of 14 was applied, fix the
+   labels, record 13 again, and let the migration run again. Check:
+
+   ```sh
+   owner_psql <env> -At -c "SELECT version || '|' || dirty
+       || '|' || (to_regclass('gray.labels_project_id_folded_name_live_key') IS NOT NULL)
+       || '|' || (to_regclass('gray.labels_project_id_name_live_key') IS NOT NULL) FROM public.schema_migrations;"
+   ```
+
+   **Expected:** `14|t|false|true` (the file is one transaction). Fix the
+   labels as in step 1, then record version 13 again and sync the
+   Application again in ArgoCD:
+
+   ```sh
+   owner_psql <env> -v ON_ERROR_STOP=1 -c 'UPDATE public.schema_migrations SET version = 13, dirty = false;'
+   ```
+
+   If it shows `14|t|true|false`, 14 is fully applied: record `version =
+   14` instead.
+3. **The migration's check**, on staging and then on production:
+
+   ```sh
+   owner_psql <env> -At -c "SELECT version || '|' || dirty FROM public.schema_migrations;" \
+     -c "SELECT string_agg(indexname, ', ' ORDER BY indexname) FROM pg_indexes WHERE schemaname = 'gray' AND tablename = 'labels';"
+   ```
+
+   **Success:** `14|f` and `labels_pkey,
+   labels_project_id_folded_name_live_key`; and, in a project with a label
+   `urgent`, `gray label add Urgent` answers `NAME: a label named "urgent"
+   already exists in this project`.

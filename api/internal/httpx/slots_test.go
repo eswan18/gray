@@ -2,6 +2,7 @@ package httpx_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -168,5 +169,108 @@ func TestBodyBufferRefusesABodyBrokenOff(t *testing.T) {
 		assert.Contains(t, rec.Body.String(), `"code":"VALIDATION_ERROR"`)
 		assert.Contains(t, rec.Body.String(), "Invalid request body")
 		assert.Zero(t, b.Reading())
+	}
+}
+
+// Acquire takes the very slots Limit takes: a slot held by Acquire is one a
+// request through Limit cannot have, and the other way round; it waits at
+// most the limiter's wait and is then BUSY, an *httpx.Error, which nothing
+// else returns; a context that ends while it waits is that context's
+// error; and its release, given back more than once, gives back once.
+func TestAcquireSharesLimitsSlots(t *testing.T) {
+	l := httpx.NewRequestLimiter(2, 3, 50*time.Millisecond)
+	g := newGate()
+	h := l.Limit(keyOf)(g)
+	s := &served{}
+
+	release, err := l.Acquire(context.Background(), "alice")
+	require.NoError(t, err)
+	assert.Equal(t, 1, l.InUse())
+	s.run(h, requestFor(context.Background(), "alice"))
+	g.waitIn(t, 1)
+	assert.Equal(t, 2, l.HeldBy("alice"))
+
+	// alice has no slot left: Acquire waits its 50 ms and is BUSY, and so is
+	// a third request through Limit.
+	start := time.Now()
+	_, err = l.Acquire(context.Background(), "alice")
+	var busy *httpx.Error
+	require.ErrorAs(t, err, &busy)
+	assert.Equal(t, httpx.CodeBusy, busy.Code)
+	assert.Equal(t, http.StatusTooManyRequests, busy.Status)
+	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond)
+	s.run(h, requestFor(context.Background(), "alice"))
+	s.waitFinished(t, 1)
+	s.mu.Lock()
+	assert.Equal(t, http.StatusTooManyRequests, s.recs[0].Code)
+	s.mu.Unlock()
+
+	// Given back, twice, it is one slot back.
+	release()
+	release()
+	assert.Equal(t, 1, l.HeldBy("alice"))
+	again, err := l.Acquire(context.Background(), "alice")
+	require.NoError(t, err)
+	assert.Equal(t, 2, l.HeldBy("alice"))
+
+	// A context that ends while Acquire waits is its error, not BUSY.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = l.Acquire(ctx, "alice")
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.False(t, errors.As(err, &busy))
+
+	again()
+	close(g.open)
+	assert.Equal(t, map[int]int{http.StatusTooManyRequests: 1, http.StatusNoContent: 1}, s.statuses())
+	require.Eventually(t, func() bool { return l.InUse() == 0 }, 5*time.Second, time.Millisecond)
+	assert.Equal(t, 0, l.Users())
+}
+
+// JSONOnly refuses what CrossSite refuses for its content type, and lets
+// through what CrossSite would refuse only for having no Origin.
+func TestJSONOnly(t *testing.T) {
+	h := httpx.JSONOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, c := range []struct {
+		method string
+		types  []string
+		want   int
+	}{
+		{http.MethodPost, []string{"application/json"}, http.StatusNoContent},
+		{http.MethodPost, []string{"Application/JSON; charset=utf-8"}, http.StatusNoContent},
+		{http.MethodGet, nil, http.StatusNoContent},
+		{http.MethodHead, nil, http.StatusNoContent},
+		{http.MethodPost, nil, http.StatusForbidden},
+		{http.MethodPost, []string{"text/plain"}, http.StatusForbidden},
+		{http.MethodPost, []string{"application/x-www-form-urlencoded"}, http.StatusForbidden},
+		{http.MethodPost, []string{"multipart/form-data; boundary=x"}, http.StatusForbidden},
+		{http.MethodPost, []string{"application/json", "application/json"}, http.StatusForbidden},
+		{http.MethodPost, []string{"application/jsonx"}, http.StatusForbidden},
+		{http.MethodDelete, []string{"text/plain"}, http.StatusForbidden},
+		{http.MethodOptions, nil, http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(c.method, "/mcp", nil)
+		for _, v := range c.types {
+			req.Header.Add("Content-Type", v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, c.want, rec.Code, "%s %v", c.method, c.types)
+		if rec.Code == http.StatusForbidden {
+			assert.JSONEq(t, `{"error":{"code":"UNAUTHORIZED","message":"Cross-site request refused"}}`, rec.Body.String())
+		}
+	}
+}
+
+func TestIsOrigin(t *testing.T) {
+	for _, s := range []string{"https://claude.ai", "http://localhost:3000", "https://[::1]:8443", "HTTPS://Claude.AI"} {
+		assert.True(t, httpx.IsOrigin(s), s)
+	}
+	for _, s := range []string{"", "null", "claude.ai", "https://", "https://claude.ai/", "https://claude.ai/x",
+		"https://claude.ai?x", "https://claude.ai#x", "ftp://claude.ai", "https://u@claude.ai", "chrome-extension://abc",
+		"https://claude.ai, https://evil.test"} {
+		assert.False(t, httpx.IsOrigin(s), s)
 	}
 }

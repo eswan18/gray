@@ -54,7 +54,7 @@ func TestFilterRunErrorsQuoteNothing(t *testing.T) {
 			assert.Less(t, len(s), 300, where)
 			assert.NotContains(t, s, fragment, where)
 		}
-		require.NoError(t, e.ops.DeleteTask(e.ctx, e.a, task.ID.String()))
+		require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.a, task.ID.String())))
 	}
 }
 
