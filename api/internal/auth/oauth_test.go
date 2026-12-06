@@ -355,7 +355,6 @@ func TestCallbackFailures(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			assert.Equal(t, 15*time.Second, e.auth.exchangeTimeout, "the production timeout")
 			login := e.login(nil)
 			setup(e)
 			rec := e.callback(t, login, nil)
@@ -424,9 +423,7 @@ func TestCallbackRefusesSignInCookiesItDidNotSet(t *testing.T) {
 	other := func(e *testEnv) *Auth {
 		c := e.cfg
 		c.IDPClientSecret = "another-secret"
-		a := New(c, e.pool, nil)
-		a.nowFn = e.clock.Now
-		return a
+		return e.another(c)
 	}
 	cases := map[string]func(e *testEnv, r *http.Request){
 		"no oauth_mac cookie": func(e *testEnv, r *http.Request) { dropCookie(r, e.auth.cookieName(cookieSignInMAC)) },

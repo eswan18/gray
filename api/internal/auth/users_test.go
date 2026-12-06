@@ -68,10 +68,8 @@ func TestAReturningUsersTimezoneIsNotChanged(t *testing.T) {
 	require.NotNil(t, e.serve(bearerWithZone(e.idp.BearerToken(sub, "gray:read"), "Europe/Paris")).caller)
 
 	// A second Auth has an empty cache, so the request reaches the database.
-	other := New(e.cfg, e.pool, nil)
-	other.nowFn = e.clock.Now
 	e2 := *e
-	e2.auth = other
+	e2.auth = e.another(e.cfg)
 	for _, zone := range []string{"Asia/Tokyo", "EST", ""} {
 		res := e2.serve(bearerWithZone(e.idp.BearerToken(sub, "gray:read"), zone))
 		require.NotNil(t, res.caller)
@@ -143,8 +141,7 @@ func TestConcurrentFirstRequestsMakeOneUser(t *testing.T) {
 	ids := make([]uuid.UUID, 10)
 	for i := range ids {
 		// Separate Auths, so no cache hides the race in the database.
-		a := New(e.cfg, e.pool, nil)
-		a.nowFn = e.clock.Now
+		a := e.another(e.cfg)
 		wg.Go(func() {
 			id, err := a.mapUser(context.Background(), uuid.MustParse(sub), "u", "UTC")
 			assert.NoError(t, err)
