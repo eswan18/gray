@@ -87,6 +87,26 @@ func TestOpenDropsIdleConnectionsBeforeTheDatabaseSuspends(t *testing.T) {
 	}
 }
 
+// A connection may take 8 s to open when the connection string sets no
+// connect_timeout, long enough for the database platform to wake a
+// suspended compute, which production has seen take over 5 s, and as long
+// as auth's lookup of a Gray user, which opens the first connection after a
+// quiet spell (server design 5.3, "Waking the database"). A connect_timeout
+// in the connection string is kept: the tests use it.
+func TestOpenGivesAConnectionTimeForTheDatabaseToWake(t *testing.T) {
+	const url = "postgres://gray_app:pw@127.0.0.1:1/gray?sslmode=disable"
+	p, err := Open(context.Background(), url)
+	require.NoError(t, err)
+	defer p.Close()
+	assert.Equal(t, 8*time.Second, p.pool.Config().ConnConfig.ConnectTimeout)
+	assert.Equal(t, connectTimeout, p.pool.Config().ConnConfig.ConnectTimeout)
+
+	p2, err := Open(context.Background(), url+"&connect_timeout=2")
+	require.NoError(t, err)
+	defer p2.Close()
+	assert.Equal(t, 2*time.Second, p2.pool.Config().ConnConfig.ConnectTimeout)
+}
+
 // A cancelled or expired context makes the pool ask Postgres to cancel the
 // statement, instead of only giving up on the socket and leaving the backend
 // to run the statement to its end; and the socket is given up too, a little

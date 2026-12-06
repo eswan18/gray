@@ -181,11 +181,13 @@ var errNoMCPCaller = errors.New("auth: no MCP caller on the request")
 // seen here is in UTC (MCP design 6.5). The allowlist is checked again
 // here, as every path checks it before any lookup.
 //
-// Its errors are *httpx.Error: BUSY when the lookup found no turn, logged
-// at most once a second; UNAUTHORIZED for a caller off the allowlist; and
-// DATABASE_ERROR otherwise, logged by the error's identifiers, never its
-// message, unless the request itself ended first. A request that did not
-// pass MCPGate is errNoMCPCaller.
+// Its errors are *httpx.Error: UNAUTHORIZED for a caller off the
+// allowlist, and otherwise lookupError's: BUSY when the lookup found no
+// turn; TIMEOUT when it ran out of time before the database answered, as
+// while the database wakes from suspension; and DATABASE_ERROR otherwise,
+// logged by the error's identifiers, never its message, unless the request
+// itself ended first. A request that did not pass MCPGate is
+// errNoMCPCaller.
 func (a *Auth) MCPUser(ctx context.Context) (uuid.UUID, error) {
 	c, ok := MCPClaimsFrom(ctx)
 	if !ok {
@@ -195,17 +197,8 @@ func (a *Auth) MCPUser(ctx context.Context) (uuid.UUID, error) {
 		return uuid.Nil, notInvited()
 	}
 	id, err := a.mapUser(ctx, c.Sub, c.username, "")
-	switch {
-	case err == nil:
-		return id, nil
-	case errors.Is(err, errLookupBusy):
-		a.logs.log(ctx, slog.LevelWarn, "auth: a user lookup found no turn")
-		return uuid.Nil, httpx.Busy(msgLookupBusy)
-	case ctx.Err() != nil:
-		slog.DebugContext(ctx, "auth: the request ended while its user was looked up", lookupErrorAttrs(err)...)
-		return uuid.Nil, httpx.Database()
-	default:
-		slog.ErrorContext(ctx, "auth: could not map an MCP caller to a Gray user", append(lookupErrorAttrs(err), "sub", c.Sub)...)
-		return uuid.Nil, httpx.Database()
+	if err != nil {
+		return uuid.Nil, a.lookupError(ctx, err, "auth: could not map an MCP caller to a Gray user", c.Sub)
 	}
+	return id, nil
 }

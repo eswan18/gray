@@ -321,10 +321,71 @@ whose largest real one is under 100 KB.
 Sign-in's lookup of the Gray user (section 6.1) comes before the request
 has a caller, so before any slot, and holds a connection. A cache miss for
 a subject is looked up once however many requests ask at the same moment
-(a single flight per subject), in a lookup of its own bounded at 5 seconds,
-so that a waiting request that is cancelled stops waiting without failing
-the others; and at most 2 lookups run at once in the process, each waiting
-at most 2 seconds for its turn before `BUSY`.
+(a single flight per subject), in a lookup of its own bounded at 8 seconds
+(`auth.LookupTimeout`), so that a waiting request that is cancelled stops
+waiting without failing the others; and at most 2 lookups run at once in
+the process, each waiting at most 2 seconds for its turn before `BUSY`. A
+lookup the database does not answer in time is `TIMEOUT` (below).
+
+**Waking the database.** Neon's free plan suspends a compute after 5
+minutes with no activity, a setting the plan fixes, and wakes it on the
+next connection: its proxy holds the connection until the compute is up,
+and PgBouncer runs on the compute itself, so a pooled connection waits
+the same (Neon's documentation gives "a few hundred milliseconds", and
+connect timeouts of 10 to 15 seconds in its examples). The pool keeps no
+connection past 4 minutes idle and the user cache none past 60 seconds,
+so the first request after 5 quiet minutes always looks its user up, and
+that lookup opens the connection that waits for the wake. Production's
+first requests after more than 5 quiet minutes, over its first three
+days, took 1.1 to 2.9 seconds through the lookup (14 that completed; a
+warm `GET /api/v1/me` takes about 0.1 s, and a lookup on a warm
+connection about 0.3 s), and one, an MCP tool call, failed after 5.4
+seconds: its connection was made within the 5-second connect timeout then
+in force, but the transaction's first answer came after the lookup's own
+5 seconds had run out. So:
+
+- a lookup has 8 seconds (half again the slowest wake seen), and a
+  connection 8 seconds to open (`internal/db`'s `connectTimeout`, used when
+  the connection string sets no `connect_timeout`), which leave a request
+  whose lookup succeeds late 2 of its 10 seconds for its own work, on the
+  connection the lookup made;
+- the time running out before the database answered is `TIMEOUT`, 503
+  with `Retry-After: 1`, logged as a warning, not `DATABASE_ERROR`: a
+  lookup's own 8 seconds running out, whatever its error then (a
+  statement the deadline cut short comes back as Postgres's 57014), or
+  `db.TimedOut` (a deadline that passed while a transaction waited for a
+  connection or an answer, or a connection not made within its connect
+  timeout; never an error Postgres sent, nor a refused connection). From
+  a lookup, before the request has a caller, it is certain that nothing
+  of the request was done; from an operation's own transaction, which a
+  request whose user is cached opens, it is as any other `TIMEOUT`. The
+  command-line client and the web app send a read or a repeatable write
+  again once after it; an MCP tool call whose lookup it ended is told that
+  nothing was done and the same call may be made again (MCP design,
+  section 11);
+- nothing retries a connection inside the server. The failure production
+  saw was a slow first answer on a connection made in time, which no
+  second connection would have helped, and pgxpool already replaces an
+  idle connection that fails its ping on being acquired. A connection
+  whose caller stopped waiting goes on to its own connect timeout in
+  pgxpool's own goroutine, and, made in time, is kept: the next request
+  finds it.
+
+A database that does not answer at all fails each first request at the
+lookup's 8 seconds, inside its 10-second deadline, holding one connection
+attempt for each of the at most 2 lookups at a time, and leaving nothing
+behind once each attempt's 8 seconds end. Measured with the server's own
+limits against a proxy that holds every new connection for a wake of a
+given length (`internal/api`'s `TestMeasureFirstRequestAfterIdle`, by
+hand), the first request through each front door (an MCP tool call, the
+web app's `GET /api/v1/me` by cookie, the CLI's by bearer token):
+
+| Wake | Before (5 s lookup and connect) | Now (8 s) |
+|---|---|---|
+| 2 s, 4 s | succeeds in 2 s, 4 s | the same |
+| 6 s | 500 `DATABASE_ERROR` (MCP: "Gray could not answer just now"), at 5.0 s; the same request again at once succeeds 1 s later | succeeds in 6.0 s |
+| 8 s | the same, at 5.0 s; again at once, 3 s later | 503 `TIMEOUT`, `Retry-After: 1` (MCP: nothing was done, call again), at 8.0 s; again at once, succeeds at once, the connection made meanwhile |
+| never (30 s) | 500 at 5.0 s, every time | 503 `TIMEOUT` at 8.0 s, every time |
 
 On SIGTERM or SIGINT the server first goes on serving for `SHUTDOWN_DELAY`
 (default 5 s), with `GET /api/health` answering 503 and `GET /api/live`
@@ -531,7 +592,7 @@ Haruspex's, with the differences noted.
   | `NOT_FOUND` | 404 | No such thing, or one the caller may not see |
   | `CONFLICT` | 409 | The resource's present state forbids it, and sending it again will not help (a reopen after an edit, section 8.3) |
   | `BUSY` | 429, `Retry-After: 1` | No room just now: the caller has too many requests or request bodies in flight, or too many new sign-ins are being looked up (section 5.3), or a task list's filter has no turn (section 9.3); try again in a moment |
-  | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3), or a statement ran past its statement or lock timeout (section 5.2); try again in a moment |
+  | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3), or a statement ran past its statement or lock timeout (section 5.2), or the database did not answer in time, as while it wakes from suspension (section 5.3, "Waking the database"); try again in a moment |
   | `DATABASE_ERROR` | 500; 503 | A database failure; 503 from `GET /api/health` when the database does not answer |
   | `UNKNOWN_ERROR` | 500; 503 | Anything else; 503 from sign-in when identity's keys are unreachable, and from `GET /api/health` while the server shuts down |
 

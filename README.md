@@ -304,8 +304,9 @@ section 7 of the server design.
   flight (each user may have 4 at once), too many sign-ins are being
   looked up at once, or a task list found no turn for its filter (one
   filter at a time per user); `TIMEOUT` that the request, or one of its
-  statements, ran out of time. A row the caller may not see is 404,
-  exactly as if it did not exist.
+  statements, ran out of time, or that the database did not answer in
+  time, as while it wakes from suspension. A row the caller may not see is
+  404, exactly as if it did not exist.
 - **Strict input.** A body is one JSON object of at most 1 MiB; a member the
   route does not know, a repeated member, or one that matches only ignoring
   case is refused. A query parameter the route does not take, or one given
@@ -1138,7 +1139,7 @@ plain relative references inside `k8s/base`.
 | `PORT` | `gray-config` (`k8s/base/configmap.yaml`) |
 | `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
-| `DATABASE_URL_FILE` | the `gray-migrate` Job only, naming the file its own class mounts |
+| `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
 
 `SHUTDOWN_DELAY`, `LOG_LEVEL`, `HOST` and `SENTRY_DSN` are not set, so
 they keep their defaults. `WEB_DIST` is set by the image itself (`ENV
@@ -1163,9 +1164,26 @@ asset and an API path (the JSON 404), a client address and the manifest.
 The manifest tests render every overlay, the base on its own and the base
 as bifrost renders a preview, and check what a careless edit would break:
 the preview constraints above, the sync waves, that the owner's connection
-string reaches only the Job and only as a file, that each environment
-names only its own secrets, and that each environment's and a preview's
-configuration loads through `internal/config`.
+string reaches only the migrate Job and production's backup and only as a
+file, that the backup runs in production alone and at most once a day,
+that every image is pinned, that each environment names only its own
+secrets, and that each environment's and a preview's configuration loads
+through `internal/config`.
+
+### Backups
+
+Production's database is dumped every night at 06:00 UTC by the CronJob
+`gray-backup` (`k8s/prod/backup-cronjob.yaml`): `pg_dump` of the whole
+database as the owner, under the migrate Job's account and from the same
+file-mounted credential, put by a create-only upload in a private Cloud
+Storage bucket that deletes each dump after 90 days. It is the one
+periodic job that touches the database, about 0.8 of Neon's 100 free
+CU-hours a month; staging and previews have none. Neon's own 6-hour
+history is the first resort for undoing a mistake, the dumps the second.
+The runbook's "Backups" says where they are, what to do when a night
+fails, how to prove once a quarter that a dump restores, and how to
+restore one for real; `internal/dbtest` runs the job's scripts and that
+restore on every change.
 
 ### The web app's first release
 
@@ -1204,9 +1222,13 @@ forward. The runbook's "Rolling back" says how.
   revisit both before a migration that rewrites a large table.
 - Neon's free tier suspends a compute after 5 minutes without activity, and
   nothing in the deployment keeps it awake, so the first request after a
-  pause waits for the database to resume (a few hundred milliseconds, by
-  Neon's account). A resume slower than the server's 5-second connect
-  timeout would fail that one request with `500 DATABASE_ERROR`.
+  pause waits for the database to resume: a few hundred milliseconds by
+  Neon's account, 1 to 3 seconds through sign-in's lookup as production
+  has seen it, and once over 5. The lookup and a new connection wait up to
+  8 seconds; a resume slower than that fails that one request with `503
+  TIMEOUT` and `Retry-After: 1`, which the CLI and the web app send again
+  once for a read or a repeatable write, and an MCP tool call is told that
+  nothing was done (server design 5.3, "Waking the database").
 
 ## Applying migrations
 

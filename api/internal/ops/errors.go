@@ -31,9 +31,11 @@ const (
 	CodeConflict = "CONFLICT"
 	// CodeTimeout is a request that ran out of time: a statement that ran
 	// past the transaction's statement timeout, or waited past its lock
-	// timeout (internal/db's firstStatement). The HTTP layer also answers it
-	// when a request's deadline passes during an operation, which then
-	// returns DATABASE_ERROR. The client may send it again in a moment.
+	// timeout (internal/db's firstStatement), or a connection the database
+	// did not answer within its connect timeout (db.TimedOut). The HTTP
+	// layer also answers it when a request's deadline passes during an
+	// operation, which then returns DATABASE_ERROR. The client may send it
+	// again in a moment.
 	CodeTimeout = "TIMEOUT"
 )
 
@@ -231,6 +233,14 @@ func (o *Ops) translate(ctx context.Context, op string, err error, writesTimezon
 	if ctx.Err() != nil {
 		o.logger().DebugContext(ctx, "ops: request ended during a database call", "op", op, "cause", ctx.Err())
 		return DatabaseError()
+	}
+	// The database did not answer in time: a connection not opened within
+	// its connect timeout, as while the database wakes from suspension
+	// (server design 5.3, "Waking the database"), or one that has stopped
+	// answering. The request may be sent again in a moment.
+	if db.TimedOut(err) {
+		o.logger().WarnContext(ctx, "ops: the database did not answer in time", "op", op, "error", err)
+		return Timeout()
 	}
 	// The statement or lock timeout every transaction sets ended a
 	// statement: the database was slow or another request held a lock for

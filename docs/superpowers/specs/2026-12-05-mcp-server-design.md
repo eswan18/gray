@@ -917,6 +917,7 @@ that does not check may add the task twice. That is the known limit.
 | Requests in flight | 4 per Gray user across every front door, `DATABASE_MAX_CONNS` less 4 in all, 2 s wait, then `BUSY`; taken per tool call | `httpx.RequestLimiter` |
 | Filters | 1 at a time per user, 4 per process, 2 s wait; 2 s run; 2,000 bytes; 50,000 matches | `ops.ListTasks` |
 | Deadline | 10 s per request (`apiTimeout`); 9 s statement and 5 s lock timeouts per transaction | `httpx.Deadline`, `db` |
+| User lookup | 8 s, the database's wake from suspension included; 2 at once in the process, 2 s wait for a turn, then `BUSY` | `auth.MCPUser` (server design 5.3) |
 | Writes | 60 at once, then 1 a second, per person across every MCP client; over it, a tool error "Too many changes in a short time; nothing was done. Try again in a minute" (decision 9) | `mcp`'s write budget |
 | Labels per argument | 50 (`ops.MaxLabelsPerTask`) | schema, `ops` |
 | Text | the field limits (title 500, description and comment 20,000, names 100) | schema, `ops`, database |
@@ -953,8 +954,18 @@ A refusal before any tool runs (the gate, the origin rule, a batch, the
 step-up challenge) is an HTTP status with Gray's envelope, which a client
 reports as a failed call; nothing ran. A refusal inside a tool call before
 its operations run, the scope, the write budget, a user lookup or a
-request slot found `BUSY`, is a tool error that says nothing was done. A protocol mistake (an
-unknown tool, a malformed request) is the SDK's JSON-RPC error.
+request slot found `BUSY`, is a tool error that says nothing was done. A
+user lookup the database did not answer in time (`auth`'s `TIMEOUT`, as
+when the first call after a quiet spell finds the database waking: server
+design 5.3, "Waking the database") ran nothing either, a write's change
+included, so its tool error says so, for a read and a write alike: "Gray's
+database did not answer in time; it may have been starting up after a
+quiet spell. Nothing was done; make the same call again". An MCP client
+repeats nothing by itself, so the model reads it and may call again; an
+operation's own `TIMEOUT`, after the lookup, keeps the table's texts,
+since an operation's later transaction can follow one that wrote. A
+protocol mistake (an unknown tool, a malformed request) is the SDK's
+JSON-RPC error.
 
 ## 12. Logging, and what reaches the model
 

@@ -228,6 +228,29 @@ func TestAToolCallTakesTheUserThenASlot(t *testing.T) {
 	assert.Equal(t, msgCouldNotAnswer, toolError(t, callTool(t, session, "get_overview", nil)))
 }
 
+// A lookup the database did not answer in time (auth's TIMEOUT, as while
+// the database wakes after a quiet spell) ran nothing, a write's change
+// included, so the tool error says so and that the same call may be made
+// again; it never says the change may have been made.
+func TestALookupTheDatabaseDidNotAnswerRanNothing(t *testing.T) {
+	w := newWorld(t)
+	session := w.connect(legacy, bothScopes)
+	w.mu.Lock()
+	w.userErr = httpx.Timeout()
+	w.mu.Unlock()
+	for name, args := range map[string]map[string]any{
+		"get_overview": nil,
+		"add_task":     {"title": "after a quiet spell"},
+	} {
+		before := len(w.calls())
+		text := toolError(t, callTool(t, session, name, args))
+		assert.Equal(t, msgNotAnswered, text, name)
+		assert.Contains(t, text, "Nothing was done", name)
+		assert.NotContains(t, text, "may or may not", name)
+		assert.Equal(t, []string{"user"}, w.calls()[before:], "%s: no operation ran", name)
+	}
+}
+
 // A read tool's failure in ops is design 11's text for a read.
 func TestAReadsFailures(t *testing.T) {
 	w := newWorld(t)

@@ -36,6 +36,7 @@ import {
 import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
 import { fromTitleWords, labelsOfWords, type Context } from "@/features/quick-add/typed-words";
 import { useTyped } from "@/features/quick-add/use-typed";
+import { caretOf, typedAt } from "@/features/quick-add/word-in-progress";
 import { useGoToTask } from "@/features/task/task-navigation";
 import { defaultDueDate, defaultProjectId, type ScreenKind } from "@/lib/defaults";
 import { clearDraft, readDraft } from "@/lib/drafts";
@@ -353,10 +354,11 @@ export function QuickAdd({
     });
   }
 
-  function change(value: string) {
+  /** The text changed: caret is where the person typed it, or null for a paste or a fill. */
+  function change(value: string, caret: number | null = null) {
     setText(value);
     // Kept as the draft, with the texts put back (useTyped).
-    typed.textChanged(value);
+    typed.textChanged(value, caret);
     clearErrors("title");
     setTextErrors({});
     setNotice(null);
@@ -381,6 +383,8 @@ export function QuickAdd({
   });
 
   async function submit() {
+    // Enter finishes the word being typed: a note it waited for shows.
+    typed.finish();
     if (inFlight.current) return;
     setEnterPressed(true);
     // What is sent is what the chips show: nothing while a name is being
@@ -435,6 +439,8 @@ export function QuickAdd({
     }
     if (result.labels.length > 0 && choice.labelIds.length === 0) fromText.add("label_ids");
     sentFromText.current = fromText;
+    // A note is said now: the task is about to be made with its words.
+    typed.sayNow();
 
     inFlight.current = true;
     setSending(true);
@@ -577,7 +583,10 @@ export function QuickAdd({
       aria-label="Add a task"
       placeholder={placeholderOf(screen)}
       value={text}
-      onChange={(e) => change(e.target.value)}
+      onChange={(e) => change(e.target.value, typedAt(e.target, e.nativeEvent))}
+      // The caret's moves and the field's blur finish the word being typed (useTyped).
+      onSelect={(e) => typed.caretMoved(caretOf(e.currentTarget))}
+      onBlur={() => typed.finish()}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
       readOnly={sending}
