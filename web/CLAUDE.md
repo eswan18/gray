@@ -461,6 +461,19 @@ treat a change to what it renders, stores or sends as a security change.
   that stopped: a flick in the suite closes or completes only past the
   distance threshold, and the flick rule itself is the machines' unit
   tests' (`swipe.test.ts`, `sheet-drag.test.ts`).
+- **An undo window runs unless the flow holds it.** It is 6 s from the
+  server's answer (`UNDO_WINDOW_MS`), and a flow's steps (axe in both
+  themes, a scroll and its wait) take longer on CI's runner than on a
+  laptop: a flow that acts on a toast after more than a press or two holds
+  the notifications first (`holdToasts`: F8, then a wait for focus in
+  them), and checks the hold lasted (`HasFocusWithin(notifications)`)
+  before it acts. Held, every toast stays, one with a duration of its own
+  ("Reopened …") too, and a newer one lies under it: a toast whose place
+  is measured is the only one shown. `Press` takes a key by its name in
+  `keyNames`, or one character, and fails on anything else: a name it did
+  not know was typed letter by letter ("F8" as F, then 8), so the flow
+  believed its toast held while the window ran, and passed on a Mac with
+  half a second to spare and failed in CI.
 - **Radix Toast closes the newest toast on any Escape,** wherever focus
   is, and leaves the key to the page. `ui/toast.tsx` ignores an Escape
   from outside the notifications, without preventing its default, so the

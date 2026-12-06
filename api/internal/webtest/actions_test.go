@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/accessibility"
 	"github.com/chromedp/cdproto/cdp"
@@ -716,6 +717,41 @@ func (tab *Tab) WaitFocus(e El) {
 	})
 }
 
+// HasFocusWithin reports whether the keyboard's focus is on e or inside
+// it, without waiting; e names one element, shown or not (a region whose
+// own box is empty).
+func (tab *Tab) HasFocusWithin(e El) bool {
+	tab.t.Helper()
+	ctx, cancel := tab.step()
+	defer cancel()
+	in, err := tab.focusWithin(ctx, e)
+	if err != nil {
+		tab.fail("%v", err)
+	}
+	return in
+}
+
+// WaitFocusWithin waits until the keyboard's focus is on e or inside it.
+func (tab *Tab) WaitFocusWithin(e El) {
+	tab.t.Helper()
+	tab.waitUntil("focus in "+e.desc, func(ctx context.Context) (bool, error) {
+		return tab.focusWithin(ctx, e)
+	})
+}
+
+func (tab *Tab) focusWithin(ctx context.Context, e El) (bool, error) {
+	all, err := tab.query(ctx, e)
+	if err != nil {
+		return false, err
+	}
+	if len(all) != 1 {
+		return false, fmt.Errorf("%d elements match %s", len(all), e.desc)
+	}
+	var in bool
+	err = tab.callOn(ctx, all[0].backend, `function () { return this.contains(document.activeElement); }`, &in)
+	return in, err
+}
+
 // FocusLook says how what has the keyboard's focus shows it, once the
 // page's transitions have ended (WaitStill): "ring", an outline of its own
 // (index.css's :focus-visible, or the element's own ring); "frame", a
@@ -751,21 +787,26 @@ func (tab *Tab) FocusLook() string {
 	return look
 }
 
-// keyNames are the keys Press knows by name; any other string is typed
-// as it is.
+// keyNames are the keys Press knows by name.
 var keyNames = map[string]string{
 	"Enter": kb.Enter, "Escape": kb.Escape, "Tab": kb.Tab, "Backspace": kb.Backspace, "Delete": kb.Delete,
 	"ArrowDown": kb.ArrowDown, "ArrowUp": kb.ArrowUp, "ArrowLeft": kb.ArrowLeft, "ArrowRight": kb.ArrowRight,
-	"Home": kb.Home, "End": kb.End, "Space": " ", "F10": kb.F10, "ContextMenu": kb.ContextMenu,
+	"Home": kb.Home, "End": kb.End, "Space": " ", "F8": kb.F8, "F10": kb.F10, "ContextMenu": kb.ContextMenu,
 }
 
-// Press presses key, by name (Enter, Escape, Tab, ArrowDown, Space…) or as
-// the characters it types ("j", "?", "/"), on whatever has focus, with
-// modifiers held (chromedp.ModifierShift and the rest).
+// Press presses key, by name (Enter, Escape, Tab, ArrowDown, Space, F8…)
+// or as the one character it types ("j", "?", "/"), on whatever has focus,
+// with modifiers held (chromedp.ModifierShift and the rest). Any other
+// string fails the test: typed letter by letter, a name it does not know
+// ("F8" as F, then 8) presses nothing it names, and the flow goes on as if
+// it had.
 func (tab *Tab) Press(key string, modifiers ...chromedp.Modifier) {
 	tab.t.Helper()
 	k, ok := keyNames[key]
 	if !ok {
+		if utf8.RuneCountInString(key) != 1 {
+			tab.t.Fatalf("webtest: Press knows no key named %q: add it to keyNames, or Type the text", key)
+		}
 		k = key
 	}
 	var mods kb.Modifier

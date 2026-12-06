@@ -35,6 +35,20 @@ func undoToast() El {
 	return El{roles: []string{"listitem"}, has: &undo, innermost: true, desc: "the toast offering Undo"}
 }
 
+// notifications is the toasts' region, Radix's, which F8 reaches.
+var notifications = Region("Notifications (F8)")
+
+// holdToasts presses F8, as a keyboard user does to reach Undo, and waits
+// until focus is in the notifications. While it stays there every toast is
+// held (ui/toast.tsx's usePause, and Radix's own pause): no undo window
+// runs, and no toast's own duration either, however slow the steps after
+// it.
+func (tab *Tab) holdToasts() {
+	tab.t.Helper()
+	tab.Press("F8")
+	tab.WaitFocusWithin(notifications)
+}
+
 // toastShape is what a toast's words measure: its title's and its
 // description's height in lines, whether either is cut, and the toast's
 // box.
@@ -105,7 +119,7 @@ func TestCompletingARepeatingTaskSaysWhenItIsDueNext(t *testing.T) {
 	assert.False(t, desktop.DescriptionCut, "the next date is cut")
 
 	// Axe with the toast showing: focus in the notifications holds its window.
-	h.Press("F8")
+	h.holdToasts()
 	h.Axe("a completion's toast")
 
 	h.Click(Button("Undo"))
@@ -154,7 +168,7 @@ func TestCompletingARepeatingTaskSaysWhenItIsDueNext(t *testing.T) {
 		assert.GreaterOrEqual(t, b.Width, minTarget, "%s is %.0f px wide", e, b.Width)
 		assert.GreaterOrEqual(t, b.Height, minTarget, "%s is %.0f px high", e, b.Height)
 	}
-	h.Press("F8")
+	h.holdToasts()
 	h.Axe("a completion's toast, on a phone")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
@@ -259,10 +273,13 @@ func TestToastsLieAtTheTopOfAPhone(t *testing.T) {
 
 	// Another, held (the notifications focused): axe; then the page
 	// scrolled, the toast goes up with the header to the top gutter, and
-	// comes back down under it.
+	// comes back down under it, held all the while. The reopen's toast goes
+	// first, on its own: the hold would keep it too, and the new toast would
+	// lie under it.
+	h.WaitNoText("Reopened “Pay rent”")
 	h.Click(Checkbox("Complete “Errand 01”"))
 	h.WaitText("Completed “Errand 01”")
-	h.Press("F8")
+	h.holdToasts()
 	h.Axe("a toast at the top of a phone")
 	h.Eval(`window.scrollTo(0, 600), window.scrollY`, new(float64))
 	h.waitUntil("the toast at the top gutter, the header scrolled away", func(context.Context) (bool, error) {
@@ -275,6 +292,7 @@ func TestToastsLieAtTheTopOfAPhone(t *testing.T) {
 		b, hd := h.Box(toast), h.Box(Role("banner", ""))
 		return b.Y > hd.Y+hd.Height+gap-1 && b.Y < hd.Y+hd.Height+gap+1, nil
 	})
+	assert.True(t, h.HasFocusWithin(notifications), "focus left the notifications, and the toast's hold, as the page scrolled")
 	h.Click(Button("Dismiss").Within(toast))
 	h.WaitGone(toast)
 	assert.Equal(t, addAt, h.Box(add), "the add button moved once the toast went")
