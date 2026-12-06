@@ -723,16 +723,27 @@ data through it, so treat a change to it as a change to who can do what.
   cannot be moved, and gets a weaker guarantee: within a minute of that
   zone's midnight the call waits for midnight to pass, enough for a test
   that takes seconds and not for a longer one.
-- Tests built on `auth`'s `testEnv` give the user lookup a minute, for its
-  turn and in all (`generousLookupTime`), not the server's 2 s and 5 s
-  (`lookupWait`, `lookupTimeout`). Many sign a new user in, in a database
-  just made, and under load `gray.ensure_user` and the username's update
-  took longer than 5 s: the lookup's context cancelled the statement
-  (57014), and the request was answered 500 with no caller. So no test may
-  rely on the production limits being generous: in `auth`, build it on
-  `testEnv`. A test of the limits sets its own (`lookup_test.go`), and
-  `TestTheLookupLimitsAreTheProductions` pins `New`'s 2 s and 5 s and
-  `MaxUserLookups`' 2: change it with them.
+- Tests in `auth` give every wait the server bounds tightly a minute
+  (`generousTime`): a user lookup, for its turn and in all, not the
+  server's 2 s and 5 s (`lookupWait`, `lookupTimeout`); a refresh and a
+  code exchange at identity's token endpoint, not 3 s and 15 s
+  (`refreshTimeout`, `exchangeTimeout`); the key fetch, not 5 s
+  (`jwksTimeout`); and opening a database connection, not `internal/db`'s
+  5 s (`connectTimeout`), through the pool's `connect_timeout`
+  (`generousConnect`). Under load each can run out with nothing wrong, and
+  the request then goes on with no caller: `gray.ensure_user` and the
+  username's update have taken longer than 5 s, and
+  `TestTwoUsersRefreshingConcurrentlyGetTheirOwnTokens` failed so after
+  8.55 s, as the refresh, the key fetch or the connection running out
+  makes it. So no test may rely on the production limits being generous:
+  in `auth`, build it on `testEnv`, and a second `Auth` with
+  `testEnv.another`, never `New` alone. A test of a limit sets its own
+  (`lookup_test.go`, `TestKeyFetchTimesOut`, the "a timeout" cases), and
+  `TestTheTimeLimitsAreTheProductions` pins `New`'s and
+  `MaxUserLookups`' 2: change it with them. A test whose lookups must still
+  be running at some step holds them until then
+  (`slowEnsure.installGate`), never for a time they are merely likely to
+  outlast.
 - A test sets `idptest`'s exported fields before anything reaches the
   stub, never after: its handlers read them without its lock, so a write
   while one is still at work is a data race, which the race detector
