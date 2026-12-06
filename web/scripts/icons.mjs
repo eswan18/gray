@@ -19,7 +19,7 @@ const icons = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "
 // from. The manifest names 192, 512 and the maskable 512; index.html names
 // 32, the browser tab's, and 180, the Apple touch icon. iOS rounds the
 // touch icon's corners itself and shows anything transparent as black, so
-// it is drawn from the full-bleed maskable square, whose ring is the same.
+// it is drawn from the full-bleed maskable square, whose bands are the same.
 const renders = [
   { png: "icon-32.png", size: 32, svg: "icon.svg" },
   { png: "icon-180.png", size: 180, svg: "icon-maskable.svg" },
