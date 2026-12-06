@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useMatch } from "react-router";
 
 import { useMe, useProjects } from "@/api/hooks";
@@ -23,6 +23,23 @@ const SHEET_TOP_GAP = 24;
  * 14 px more, where the phone's toasts start too.
  */
 export const ADD_BUTTON_SPACE = "h-[calc(96px+env(safe-area-inset-bottom))]";
+
+// What opens the sheet while the button is shown, for phoneAddRef.
+let openSheet: (() => void) | null = null;
+
+/**
+ * What an example the introduction offers calls on a phone (features/welcome),
+ * once it has put its line in quick add's draft: opens the add sheet, whose
+ * field reads the draft and takes focus with the caret at its end. False
+ * where the button is not shown (a wider window, a task's sheet open).
+ */
+export const phoneAddRef = {
+  open(): boolean {
+    if (!openSheet) return false;
+    openSheet();
+    return true;
+  },
+};
 
 /**
  * The phone's add button (web design 5: "On a phone the field is opened by
@@ -61,6 +78,15 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
   // Gone (a wider window), or a task opened over it: the sheet closes, and
   // does not come back by itself.
   if ((!shown || underTask) && open) setOpen(false);
+  const opens = shown && !underTask;
+  useEffect(() => {
+    if (!opens) return;
+    const own = () => setOpen(true);
+    openSheet = own;
+    return () => {
+      if (openSheet === own) openSheet = null;
+    };
+  }, [opens]);
   if (!shown) return null;
 
   return (

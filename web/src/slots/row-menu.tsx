@@ -8,10 +8,12 @@
  * end) and its right-click, and on a phone its long press; and whether its
  * menu is open, which the row shows as current. The keyboard's ".",
  * Shift+F10 and menu key open the focused or selected row's
- * (useOpenRowMenuFromKeys).
+ * (useOpenRowMenuFromKeys). NoRowMenus wraps rows that are pictures (the
+ * introduction's example), which have none.
  */
 export {
   MoreButton,
+  NoRowMenus,
   RowMenuProvider,
   useOpenRowMenuFromKeys,
   useRowMenu,

@@ -95,6 +95,24 @@ describe("the built files", () => {
       expect(readFileSync(path.join(dist, f)).length, f).toBeLessThan(500_000);
     }
   });
+
+  it("keep the introduction in a chunk of its own, which the page does not load at first", () => {
+    // Only an account that is welcomed, or that asks for it, loads it
+    // (slots/welcome.tsx; web design 5, "A first visit"). The chunk of the
+    // app's code it shares with the page is named by Rolldown after one of
+    // its modules, the introduction's small state among them: that one the
+    // page loads, as it loads the rest of the app's code.
+    const scripts = files.filter((f) => /^assets\/.+\.js$/.test(f));
+    const holding = (text: string) =>
+      scripts.filter((f) => readFileSync(path.join(dist, f), "utf8").includes(text));
+    expect(holding("Welcome to Gray Tasks!")).toHaveLength(1);
+    expect(holding("Watch Friday Night Lights")).toEqual(holding("Welcome to Gray Tasks!"));
+    const loadedFirst = [
+      ...[...doc.querySelectorAll("script[src]")].map((s) => s.getAttribute("src")),
+      ...[...doc.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.getAttribute("href")),
+    ];
+    expect(loadedFirst).not.toContain("/" + holding("Welcome to Gray Tasks!")[0]);
+  });
 });
 
 describe("the theme's first paint", () => {

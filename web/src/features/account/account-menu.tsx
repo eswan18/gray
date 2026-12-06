@@ -1,10 +1,13 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import type { User } from "@/api/types.gen";
 import { TimezoneDialog } from "@/features/account/timezone-dialog";
 import { useSignOut } from "@/features/session/sign-out";
+import { welcomeOf } from "@/features/welcome/welcome-state";
 import { useTheme, type ThemeChoice } from "@/theme/theme";
 import { cn } from "@/ui/cn";
 import { popover } from "@/ui/surface";
@@ -31,9 +34,14 @@ function isThemeChoice(v: string): v is ThemeChoice {
 /**
  * The header's account button and its menu (web design 6 and 9): who is
  * signed in, the time zone (opening TimezoneDialog), the theme (system,
- * light or dark, kept on this device) and Sign out. The username may be an
- * email address: it is shown only inside the open menu, never in the
- * button, a label or a title.
+ * light or dark, kept on this device), "Show the introduction" and Sign
+ * out. The username may be an email address: it is shown only inside the
+ * open menu, never in the button, a label or a title.
+ *
+ * "Show the introduction" (web design 5, "A first visit") shows the
+ * introduction on the Overview, for anyone, going there first from any
+ * other screen; once the menu has closed, focus goes to the
+ * introduction's heading, not back to this button.
  *
  * Sign out is POST /api/v1/logout (JSON, no body; the server clears the
  * session's cookies), then every draft and every cached query is
@@ -47,6 +55,11 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
   // The dialog opens once the menu has closed and given focus back, so the
   // two never hold focus at once.
   const zoneNext = useRef(false);
+  // Likewise the introduction, once the menu has closed.
+  const introNext = useRef(false);
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
   const themeLabel = useId();
   const phone = layout === "phone";
 
@@ -89,6 +102,13 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
           sideOffset={6}
           collisionPadding={8}
           onCloseAutoFocus={(event) => {
+            if (introNext.current) {
+              introNext.current = false;
+              event.preventDefault();
+              welcomeOf(qc).ask();
+              if (location.pathname !== "/") void navigate("/");
+              return;
+            }
             if (!zoneNext.current) return;
             zoneNext.current = false;
             event.preventDefault();
@@ -133,6 +153,10 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
+          <DropdownMenu.Separator className="my-1 h-px bg-line" />
+          <DropdownMenu.Item className={item} onSelect={() => (introNext.current = true)}>
+            Show the introduction
+          </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <DropdownMenu.Item className={item} onSelect={() => void signOut()}>
             Sign out

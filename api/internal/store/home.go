@@ -199,6 +199,35 @@ WHERE NOT t.is_expired AND t.completed_at IS NULL
 GROUP BY t.project_id
 ORDER BY t.project_id`
 
+// everHadTaskSQL is whether any task is in a project the caller is a
+// member of: open, completed, expired or deleted alike, the project live or
+// deleted (deleting a project retires none of its memberships). It reads
+// gray.tasks, not gray.tasks_computed, which leaves deleted tasks out, one
+// of the caller's projects at a time, by an equality on project_id that
+// only the indexes led by project_id can serve, and stops at the first task
+// it finds: its cost is the caller's number of projects at most, whatever
+// other users hold. Sequential scans being off keeps it so: with them on
+// and statistics, Postgres reads gray.tasks from its start for the caller's
+// first task, and for an account with none, the one the web app asks
+// about, reads every other user's (TestEverHadTaskReadsOnlyTheCallersTasks's
+// control).
+const everHadTaskSQL = `WITH ` + myProjects + `
+SELECT EXISTS (
+    SELECT FROM my_projects m CROSS JOIN LATERAL (
+        SELECT x.id FROM gray.tasks x WHERE x.project_id = m.project_id LIMIT 1
+    ) x
+)`
+
+// EverHadTask reports whether the caller has ever had a task
+// (everHadTaskSQL).
+func EverHadTask(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var ever bool
+	if err := tx.QueryRow(ctx, everHadTaskSQL).Scan(&ever); err != nil {
+		return false, wrap("check for a task", err)
+	}
+	return ever, nil
+}
+
 // prefixed is a row whose first columns are scanned into head and the rest
 // as Scan's caller asks, so that scanTask can read a task that follows
 // other columns.

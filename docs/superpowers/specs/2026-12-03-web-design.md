@@ -228,9 +228,113 @@ cannot hover though its trackpad can; always in the tab order and to
 assistive technology. A row whose menu, or something the menu opened,
 is open shows current, as the keyboard's selection does.
 
-**Empty states.** Today and Ready say so in one quiet line. A brand-new
-account sees the quick add and one line of help, in place of the four
-empty sections.
+**Empty states.** Today and Ready say so in one quiet line. An account
+whose every section is empty sees the quick add and one line of help in
+place of the four empty sections ("Nothing yet. Add a task above: …"),
+unless it has never had a task: then it is welcomed (below).
+
+**A first visit.** An account that has never had a task sees, in the
+Overview's column under quick add, where the empty sections and the line
+of help would be, the heading "Welcome to Gray Tasks!" (the owner's
+words), the owner's caption "Gray lets you add tasks in natural
+language.", an example of typing tasks, and an invitation to add its own.
+These are the decisions, each with its reason.
+
+- *Who is welcomed.* An account that has never had a task, open,
+  completed, expired or deleted. The Overview's own answer says so
+  (`GET /api/internal/home`'s `ever_had_task`, server design 7.4), since
+  its sections and counts are of open tasks only, and a person who has
+  done everything is not new: one more member of a request the Overview
+  makes anyway costs nothing, where asking for a list of one task,
+  completed ones included, would add a request to every empty Overview.
+  The server answers it from the open counts when any project holds an
+  open task, and otherwise by one probe of the caller's projects. A new
+  account has its personal project and nothing else (no labels, no saved
+  filters), so the welcome assumes nothing more.
+- *For how long.* It goes the moment the first task exists: quick add
+  reads the lists again after a task is added, the answer says the
+  account has had one, and the Overview shows its sections, the task in
+  its own, with nothing stored to say so. "Hide" puts it away for the
+  visit, the page's life (a store beside the query client, as the "Just
+  added" strip's), never in `localStorage`, which holds the theme and
+  the rail's pin alone, nor `sessionStorage`: reloaded, an account that
+  still has no task is still new and is welcomed again, and the line of
+  help takes its place meanwhile. Anyone can see it again from the
+  account menu, "Show the introduction", the one place reachable on both
+  layouts (the keyboard's `?` list is desktop only), unobtrusive beside
+  the time zone and the theme: it goes to the Overview, shows the
+  introduction above the sections for an account that has tasks, and puts
+  focus on its heading, until hidden.
+- *What it is.* The heading is the visible heading of the screen for a
+  new account, a level-two heading in the screen heading's size, under
+  the Overview's hidden level-one one, which still names the page. Nothing
+  lies over the app: no modal, no overlay; quick add, the rail and the
+  search work around it at every moment, and a new person may simply start
+  typing. It takes no focus when it shows by itself.
+- *The example.* A copy of quick add in a frame captioned "An example",
+  with Pause and Play, Next and Replay, its controls the only part a
+  person can reach. The person's own field is never typed into: that
+  would fight their own typing, drafts and focus. Into the copy, a few
+  lines are typed a key at a time, about half a minute in all, once; each
+  chip appears as quick add's would, the app's own chip faces (`ChipsPicture`,
+  beside `Chips`) on the app's own parse (`lib/typed`) of the text typed
+  so far, against a made-up account (Personal, Home, Work and Side
+  project, with a few labels) and the person's own today, so that
+  "Tomorrow" is right; each line, typed, is held, then added: the field
+  empties and the app's own row (`TaskRow`, without a menu) appears in the
+  list under it, newest first, on a row's "just changed" ground for a
+  moment. The lines: "Water the plants due tom 9am every 3 days p2 /Home
+  #garden", a chip of every kind, "Tomorrow" changing in place to
+  "Tomorrow, 09:00"; "Watch Friday Night Lights", where nothing is read;
+  "Return the library books #errands +3d", whose date's chip comes first
+  though typed last; and `Sketch the logo /"Side project" p3`, a quoted
+  name. The first line's repeat counts days, so that it skips no month
+  on any day of the year: a monthly repeat due tomorrow would, on the
+  eight or so days a year when tomorrow is a 29th to 31st, read "Every 6
+  months on the 31st (months without a 31st are skipped)". A test holds
+  each line's last state to what quick add itself reads and sends for it,
+  fed the same account, so the example cannot drift from the app. Under
+  each line, one muted sentence says what it shows. Its rows' area and
+  its chips' line keep their room from the start, so nothing below the
+  example moves as it plays.
+- *For a screen reader and the keyboard.* The example is a picture:
+  hidden from assistive technology and inert, nothing in it focusable,
+  its typing never announced. The figure, named "An example", holds one
+  description in words, made from the same parse in the status's words:
+  "An example of quick add. Typing “Water the plants due tom 9am every 3
+  days p2 /Home #garden” adds “Water the plants”, reading due tomorrow at
+  09:00, repeats every 3 days, priority 2, project Home, label garden. …".
+  Pause stops it (WCAG 2.2.2); Next shows the next line typed whole, or the
+  end with the four rows, and stops; Replay starts it again; Play at the
+  end starts it again too.
+- *Motion.* The welcome shows, and the example begins its first key 900
+  ms later. A chip arrives with a 200 ms fade and a 4 px rise. With
+  reduced motion it does not start by itself: it shows the first line
+  typed whole with its chips, stopped, and Play types it as it would,
+  with nothing fading or sliding.
+- *The hand-off.* Under the example: "Try it: type a task above and press
+  Enter." (on a phone: "Try it: tap + at the bottom of the screen and
+  type a task."), then three lines to start from, each a button named
+  `Try “<line>”` that puts its line into the person's own field, in place
+  of what it held, as its draft, focused with the caret at its end, and
+  sends nothing (on a phone, opens the add sheet with it). They use only
+  what any account has: "Call the dentist due tom 2pm", "Stretch every
+  day", "Renew the passport p1". Once the first task is added, the
+  welcome gives way to the Overview: the "Added" toast, then the task in
+  its section, focus still in the field (on a phone, back on the add
+  button, as after any task added there).
+- *Only on the Overview.* Today, Upcoming, a project's and a saved
+  filter's screens keep their own empty states, and the rail is the same
+  for everyone: a new person who arrives first elsewhere sees that
+  screen as anyone would, and the welcome on reaching the Overview.
+- *Its weight and its failures.* The welcome's code is a chunk of its own
+  (`slots/welcome.tsx`), loaded only when it is shown; the built
+  output's test holds that the page does not load it at first. Nothing of
+  it is decided before the home has answered: while the home is first
+  read the placeholder bars show, a failure shows the failure alone, an
+  established account never sees the welcome flash, and a new one never
+  sees the line of help before it (while its chunk arrives, its place is
+  held, empty and busy).
 
 **Section limits** *(my call)*: each section shows up to 50 rows, with a
 "show all" link that opens the search screen with that section's clause.
@@ -660,7 +764,8 @@ Small, and built first, in the server's own style and tests.
    `hide_when_empty`, `group_by_day` and `days` (Coming up's count for each
    of its seven days, over the whole section, so that a day's count is
    right beyond the first 50 tasks), so that every section is rendered
-   from the server's data (12). A test runs each displayed
+   from the server's data (12); and whether the account has ever had a
+   task (`ever_had_task`, 5, "A first visit"). A test runs each displayed
    clause through the real filter path and asserts it selects exactly the
    tasks the endpoint put in that section: two users, across a day boundary
    and a time-zone change, with timed, bumped and expired tasks. Its types

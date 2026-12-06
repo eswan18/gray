@@ -3,9 +3,10 @@
  * renders this once, inside the session gate, after main: on a phone, a
  * 56 px round button named "Add a task" that opens quick add in a sheet,
  * with an empty block after main that keeps the last row clear of it
- * (under a task's sheet, out of reach). Nothing on desktop.
+ * (under a task's sheet, out of reach). Nothing on desktop. phoneAddRef
+ * opens its sheet from elsewhere (the introduction's lines to try).
  */
-export { PhoneAddButton } from "@/features/phone/add-button";
+export { PhoneAddButton, phoneAddRef } from "@/features/phone/add-button";
 
 /**
  * Where the app mounts swiping a row to complete it. Every

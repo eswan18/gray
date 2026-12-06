@@ -110,7 +110,8 @@ func TestArraysAreNeverNull(t *testing.T) {
 	assert.Equal(t, `"2026-12-03"`, string(home["today"]))
 	assert.Equal(t, `[]`, string(home["sections"]))
 	assert.Equal(t, `[]`, string(home["open_counts"]))
-	assert.Len(t, home, 3)
+	assert.Equal(t, `false`, string(home["ever_had_task"]))
+	assert.Len(t, home, 4)
 
 	counts := members(webwire.Home{Today: today, OpenCounts: []webwire.OpenCount{{Count: 3}}})
 	assert.JSONEq(t, `[{"project_id":"00000000-0000-0000-0000-000000000000","count":3}]`, string(counts["open_counts"]))

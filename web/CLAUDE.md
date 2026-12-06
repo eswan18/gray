@@ -128,6 +128,18 @@ treat a change to what it renders, stores or sends as a security change.
   `go test ./...`). Neither is edited by hand; Prettier and ESLint leave
   them out. A change to the grammar is three changes (`api/CLAUDE.md`,
   "Command-line client").
+- **The welcome's example is a picture, never the person's field**
+  (`features/welcome`; web design 5, "A first visit"): hidden from
+  assistive technology and inert, described once in words, its chips
+  `ChipsPicture` and its rows `TaskRow` inside `NoRowMenus`, read by the
+  real parser against its own made-up account. Only a line to try reaches
+  the person's quick add, through `quickAddRef.fill` (on a phone, the
+  draft and `phoneAddRef.open`), which puts the line in and sends
+  nothing. Whether the Overview welcomes is the home's `ever_had_task`
+  alone, decided once the home has answered; nothing of it is stored.
+  `script.test.ts` and `welcome.test.tsx` hold each line to what quick
+  add reads and sends for it: a change to typed entry that fails them
+  changes the lines, never the tests.
 - **Quick add's refusals are plain lines while the line is typed,** said
   by the debounced status, and alerts only once Enter is pressed on them:
   an alert at each keystroke interrupts typing (`Read p1 p23` passes
@@ -283,7 +295,11 @@ treat a change to what it renders, stores or sends as a security change.
   debounces run under Vitest's fake timers, and these are the traps other
   builders met: MSW's answers pass through fetch's own timers, so they
   arrive only as the clock moves (`until` in `test/http.ts`, `settle` and
-  `settleSteps` in `test/task-panel.tsx`, which step timer by timer);
+  `settleSteps` in `test/task-panel.tsx`, which step timer by timer); a
+  chain of timers each set by an effect of the last one's render (the
+  welcome's example) moves one link per `act`, since an act holds React's
+  work until it ends, so move the clock in steps shorter than the chain's,
+  each its own act (`welcome.test.tsx`'s `at`);
   Testing Library's async wrapper waits on a timer only Jest's fake
   timers advance, so screens under Vitest's use `fakeClockForScreens` and
   `screenUser()` (user-event with no delay); TanStack tells its observers

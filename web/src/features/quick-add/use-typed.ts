@@ -87,6 +87,8 @@ export interface Typed {
   sayNow(): void;
   /** The task was added: the kept texts go with the text (whose draft the caller clears). */
   clear(): void;
+  /** The field's text was put there whole (an example the introduction offers): kept as the draft, with no kept texts. */
+  replace(next: string): void;
 }
 
 /** A store of the clock's minute: its subscription wakes at each minute's start. */
@@ -341,6 +343,10 @@ export function useTyped(
     clear() {
       setKept([]);
       setTyping(null);
+    },
+    replace(next) {
+      setKept([]);
+      writeDraft(draft, next, []);
     },
   };
 }

@@ -45,6 +45,15 @@ export function RowMenuProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * Rows that are pictures, not tasks: the introduction's example
+ * (features/welcome). Inside it a row has no menu, no ⋮ and no
+ * right-click, and the keyboard's "." finds none of them.
+ */
+export function NoRowMenus({ children }: { children: ReactNode }) {
+  return <StoreContext.Provider value={null}>{children}</StoreContext.Provider>;
+}
+
 /** The link of a row: its title, which is where focus goes back to. */
 function linkOf(row: Element | null): HTMLElement | null {
   return row?.querySelector<HTMLElement>("a[href]") ?? null;

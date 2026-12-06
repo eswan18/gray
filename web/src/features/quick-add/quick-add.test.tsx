@@ -753,6 +753,44 @@ describe("focus", () => {
     expect(quickAddRef.focus()).toBe(false);
   });
 
+  it("takes a whole line from quickAddRef.fill, in place of the text and the words kept, focused, the caret at its end, and sends nothing", async () => {
+    expect(quickAddRef.fill("Call the dentist due tom 2pm")).toBe(false);
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Call mum due tom");
+    await user.click(await screen.findByRole("button", { name: "Keep “due tom” in the title" }));
+    act(() => {
+      expect(quickAddRef.fill("Call the dentist due tom 2pm")).toBe(true);
+    });
+    expect(field()).toHaveValue("Call the dentist due tom 2pm");
+    expect(field()).toHaveFocus();
+    expect((field() as HTMLInputElement).selectionStart).toBe(28);
+    // Read afresh, nothing put back: "due tom 2pm" is a chip.
+    expect(await screen.findByText("Due tomorrow at 14:00")).toBeInTheDocument();
+    expect(readDraft(DRAFT)).toBe("Call the dentist due tom 2pm");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("takes no line from quickAddRef.fill while it is sending", async () => {
+    const answer = deferred<Task>();
+    tasksPosted(async () => Response.json(await answer.promise));
+    const { user } = await ready();
+    await user.type(field(), "Buy milk{Enter}");
+    act(() => {
+      expect(quickAddRef.fill("Something else")).toBe(false);
+    });
+    expect(field()).toHaveValue("Buy milk");
+    answer.resolve(created());
+    await waitFor(() => expect(field()).toHaveValue(""));
+  });
+
+  it("puts the caret at the end of a draft when the sheet opens with it", () => {
+    writeDraft(DRAFT, "Renew the passport p1");
+    setup({ layout: "phone", variant: "sheet", autoFocus: true });
+    expect(field()).toHaveFocus();
+    expect((field() as HTMLInputElement).selectionStart).toBe(21);
+  });
+
   it("is not the sheet's to take from quickAddRef: the phone has no n key", () => {
     setup({ layout: "phone", variant: "sheet" });
     expect(quickAddRef.focus()).toBe(false);

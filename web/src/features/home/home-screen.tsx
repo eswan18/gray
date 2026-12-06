@@ -7,10 +7,12 @@ import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home
 import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { showsWelcome, useWelcome } from "@/features/welcome/welcome-state";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { ShortcutsHint } from "@/slots/keyboard";
 import { QuickAddSlot } from "@/slots/quick-add";
+import { WelcomeSlot } from "@/slots/welcome";
 
 /**
  * The Overview's name as a person meets it (phase 2 design 6.2; it was
@@ -21,7 +23,12 @@ import { QuickAddSlot } from "@/slots/quick-add";
  */
 export const HOME_NAME = "Overview";
 
-/** A new account's one line of help (design 5), by layout: on desktop quick add is above it; on a phone the add button opens it. */
+/**
+ * The one line of help in place of the sections when every one is empty
+ * (design 5), by layout: on desktop quick add is above it; on a phone the
+ * add button opens it. A new account sees the introduction instead, unless
+ * it was hidden.
+ */
 export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
   desktop:
     "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.",
@@ -35,6 +42,11 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
  * order it sends them, then on desktop "? for keyboard shortcuts". While the home is
  * first asked for, three placeholder bars, busy; when it fails, what went
  * wrong and "Try again"; when every section is empty, one line of help.
+ * To an account that has never had a task (the home's ever_had_task), the
+ * introduction in their place (web design 5, "A first visit"), until it
+ * is hidden for the visit or the first task is added; to anyone who asked
+ * for it (the account menu), the introduction above the sections. Neither
+ * is decided before the home has answered.
  * A refetch (after a change, or when the window regains focus, both
  * through the refetch gate) keeps the rows shown, marked busy, and a
  * refetch that fails keeps them and says so in a toast.
@@ -54,23 +66,31 @@ export function HomeScreen() {
   );
   const selectedId = useSectionSelection(keys.home, ids);
   useRefreshFailure(home);
+  const welcome = useWelcome();
 
   let content;
   if (home.data) {
     const data: Home = home.data;
-    content = data.sections.every((s) => s.count === 0) ? (
-      <p className="text-muted">{EMPTY_HELP[layout]}</p>
-    ) : (
-      <Sections
-        sections={data.sections}
-        today={data.today}
-        layout={layout}
-        selectedId={selectedId}
-        completion={completion}
-        openDays={openDays}
-        onToggleDay={(date) => setOpenDays((days) => toggled(days, date))}
-        busy={home.isFetching}
-      />
+    const welcomed = showsWelcome(data.ever_had_task, welcome);
+    const empty = data.sections.every((s) => s.count === 0);
+    content = (
+      <>
+        {welcomed ? <WelcomeSlot today={data.today} layout={layout} /> : null}
+        {!data.ever_had_task && welcomed ? null : empty ? (
+          <p className="text-muted">{EMPTY_HELP[layout]}</p>
+        ) : (
+          <Sections
+            sections={data.sections}
+            today={data.today}
+            layout={layout}
+            selectedId={selectedId}
+            completion={completion}
+            openDays={openDays}
+            onToggleDay={(date) => setOpenDays((days) => toggled(days, date))}
+            busy={home.isFetching}
+          />
+        )}
+      </>
     );
   } else if (home.isError) {
     content = (

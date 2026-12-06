@@ -27,7 +27,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   to 1,099 px wide), to the panel's title.
 - The header (`banner`): on desktop the field "Search"; on a phone a
   button "Search"; button "Account", opening a menu with the item "Time
-  zone: <zone>…", the theme's radio items, and "Sign out".
+  zone: <zone>…", the theme's radio items, "Show the introduction" and
+  "Sign out".
 - Main is the landmark "Tasks", on every screen.
 - The notifications region, "Notifications (F8)", holds every toast.
 - The time zone dialog: "Time zone".
@@ -124,6 +125,18 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   `DueCell(<title>)`.
 - On desktop, the foot's button "? for keyboard shortcuts" opens the
   dialog "Keyboard shortcuts", as the `?` key does.
+- The welcome, for an account that has never had a task, under quick add
+  in place of the sections (or, asked for from the account menu, above
+  them): a `<section>` (role `region`) named by its level-two heading
+  "Welcome to Gray Tasks!", which takes focus only when asked for; the
+  button "Hide the introduction"; the figure "An example", holding the
+  buttons "Pause the example" or "Play the example", "Next example" and
+  "Replay the example", one description in words beginning "An example
+  of quick add.", and a picture hidden from assistive technology and
+  inert (the suite reads its text as shown); then the list "Or start
+  from one of these, and change it as you like:" of buttons named `Try
+  “<line>”`: `Try “Call the dentist due tom 2pm”`, `Try “Stretch every
+  day”`, `Try “Renew the passport p1”`.
 
 ## Today
 
@@ -439,6 +452,16 @@ Every row's, wherever rows are (web design 6, "Quick actions").
   change of a style is a 0.01 ms transition, so a computed style read in
   the frame it starts is the old value: read one only after `WaitStill`.
 - `POST /api/v1/tasks` answers 200, not 201.
+- The welcome's example stands still under reduced motion, which the
+  suite emulates: it shows its first line typed whole. "Next example"
+  steps it a line at a time, deterministically; "Play the example" plays
+  it on from there, a key at a time, which a flow waits on by a sentence
+  only playing reaches. The figure's text as shown holds its description
+  too, which names every line: read the picture without it (`shownOf`).
+- Chrome names an element by its text as shown, so a caption styled in
+  capitals names what it labels in capitals: the welcome's figure is named
+  in words ("An example") for that reason, as the sections' headings are
+  found ignoring case.
 - A list whose page is inert (the task panel over the page, a phone's task
   sheet over it) is out of the accessibility tree: its rows cannot be found
   while it is.
