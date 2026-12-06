@@ -324,7 +324,8 @@ section 7 of the server design.
 - **Title search.** `GET /api/v1/tasks?q=...` lists the tasks whose title
   holds `q`, ignoring case: no filter, so no filter turn.
 - **The web app's own routes.** `GET /api/internal/home` answers the web
-  app's home screen, with each project's count of open tasks, and
+  app's home screen, with each project's count of open tasks and whether
+  the account has ever had a task, and
   `GET /api/internal/projects/{id}/home` a project's own. Everything
   under `/api/internal` is the web app's alone, unstable and free to
   change with it: no other client may call it.

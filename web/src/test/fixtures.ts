@@ -188,7 +188,11 @@ export function homeSection(overrides: Partial<HomeSection> & { key: string }): 
   };
 }
 
-/** The home: the server's four sections, in order, each replaced by the one given with its key. */
+/**
+ * The home: the server's four sections, in order, each replaced by the one
+ * given with its key; an account that has had a task, so that an empty one
+ * is not a new account, which is welcomed instead (ever_had_task false).
+ */
 export function home(sections: HomeSection[] = [], overrides: Partial<Home> = {}): Home {
   return {
     today: "2026-12-03",
@@ -196,6 +200,7 @@ export function home(sections: HomeSection[] = [], overrides: Partial<Home> = {}
       (s) => sections.find((given) => given.key === s.key) ?? homeSection({ key: s.key }),
     ),
     open_counts: [],
+    ever_had_task: true,
     ...overrides,
   };
 }

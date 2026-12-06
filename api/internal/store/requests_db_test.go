@@ -336,13 +336,15 @@ func markerPlaces(root map[string]any, marker string) (fences, below, anywhere i
 
 // rollForwardRead is the name of roll-forward's request, titleSearch the
 // title search's, theHome the home screen's, aProjectsHome a project's home
-// screen's and theOpenCounts the open counts'.
+// screen's, theOpenCounts the open counts' and theCheckForATask the home's
+// check for a task.
 const (
-	rollForwardRead = "roll-forward's read"
-	titleSearch     = "a title search"
-	theHome         = "the home screen"
-	aProjectsHome   = "the project's home screen"
-	theOpenCounts   = "the open counts"
+	rollForwardRead  = "roll-forward's read"
+	titleSearch      = "a title search"
+	theHome          = "the home screen"
+	aProjectsHome    = "the project's home screen"
+	theOpenCounts    = "the open counts"
+	theCheckForATask = "the check for a task"
 )
 
 // shapeRequest is one of the server's statements on gray.tasks, as a
@@ -381,8 +383,8 @@ func taskIDs(list []wire.Task, err error) ([]uuid.UUID, error) {
 
 // shapeRequests are the list (a page of 200 and of 1), a get, a resolve,
 // roll-forward's read, a title search, the home screen, a project's home
-// screen, the open counts, and the filters of design 7.2(a), each carrying
-// fenceMarker.
+// screen, the open counts, the check for a task, and the filters of design
+// 7.2(a), each carrying fenceMarker.
 func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 	t.Helper()
 	ctx := context.Background()
@@ -512,6 +514,20 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			explain: explain(openCountsSQL),
 			want:    projectsOf(s.tasks, func(c callerTask) bool { return !c.deleted && !c.completed }),
 		},
+		{
+			// The check answers no task: run gives the nil id once when it
+			// says the caller has had a task, which every shape's caller has.
+			name: theCheckForATask,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				ever, err := EverHadTask(ctx, tx)
+				if !ever {
+					return nil, err
+				}
+				return []uuid.UUID{uuid.Nil}, err
+			},
+			explain: explain(everHadTaskSQL),
+			want:    []uuid.UUID{uuid.Nil},
+		},
 	}
 	everyColumn := `id IS NOT NULL AND title IS NOT NULL AND description IS NOT NULL AND project IS NOT NULL
 		AND labels IS NOT NULL AND priority IS NOT NULL AND (due_date IS NULL OR due_date IS NOT NULL)
@@ -602,7 +618,11 @@ var requestShapes = []requestShape{
 		// project, a get up to 125 of the other user's tasks and a resolve
 		// up to 100, neither at 150, 300, 600 or 14,000. The table is
 		// smaller than bounds, so here the plan, not the count, is what
-		// fails without the setting.
+		// fails without the setting. The check for a task scans it too, but
+		// stops at the caller's first task, which this shape seeds before
+		// the other user's, and so reads none of theirs here: its control is
+		// TestEverHadTaskReadsOnlyTheCallersTasks's, which seeds the other
+		// user's first and holds a caller with no task.
 		//
 		// The other user has 20 labels, and a link, a comment and an event
 		// on each of 50 tasks. Before migration 0011's step 7, a label
@@ -611,9 +631,14 @@ var requestShapes = []requestShape{
 		// filter, and read the other user's labels whatever the setting;
 		// TestEveryStatementReadsOnlyTheCallersRows holds that closed over
 		// many such databases.
-		name:    "a small table",
-		spec:    shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 50, otherLabels: 20, otherLinks: 50},
-		tempted: func(shapeRequest) []string { return []string{"gray.tasks"} },
+		name: "a small table",
+		spec: shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 50, otherLabels: 20, otherLinks: 50},
+		tempted: func(r shapeRequest) []string {
+			if r.name == theCheckForATask {
+				return nil
+			}
+			return []string{"gray.tasks"}
+		},
 	},
 }
 
@@ -720,8 +745,8 @@ func fenceHoldsUnderAScan(t *testing.T, s *shape) {
 
 // gray.member_project_ids() runs once a statement, as an InitPlan, and no
 // condition evaluated row by row calls it: for a list of 1,000, a filter,
-// a get, a resolve (7.2(c)), the home screen, a project's home screen and
-// the open counts. Every node that shows a
+// a get, a resolve (7.2(c)), the home screen, a project's home screen, the
+// open counts and the check for a task. Every node that shows a
 // call is the root of an InitPlan run at most once.
 func policyFunctionRunsOnce(t *testing.T, s *shape) {
 	ctx := context.Background()
@@ -730,13 +755,14 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 	require.NoError(t, err)
 	require.NoError(t, s.pool.WithUser(ctx, s.caller, func(tx pgx.Tx) error {
 		plans := map[string]map[string]any{
-			"the list":           explainPlan(t, ctx, tx, listTasksSQL, s.live, (*uuid.UUID)(nil), "", false, 1000, 0),
-			"a get":              explainPlan(t, ctx, tx, getTaskSQL, target),
-			"a resolve":          explainPlan(t, ctx, tx, resolveTaskSQL, lo, hi),
-			"a filter":           planRoot(t, explainFilter(t, ctx, tx, "ANALYZE, VERBOSE, FORMAT JSON", parseFilter(t, "true"))),
-			"the home":           explainPlan(t, ctx, tx, homeSQL, 50),
-			"the project's home": explainPlan(t, ctx, tx, projectHomeSQL, 50, s.tasks[0].project),
-			"the open counts":    explainPlan(t, ctx, tx, openCountsSQL),
+			"the list":             explainPlan(t, ctx, tx, listTasksSQL, s.live, (*uuid.UUID)(nil), "", false, 1000, 0),
+			"a get":                explainPlan(t, ctx, tx, getTaskSQL, target),
+			"a resolve":            explainPlan(t, ctx, tx, resolveTaskSQL, lo, hi),
+			"a filter":             planRoot(t, explainFilter(t, ctx, tx, "ANALYZE, VERBOSE, FORMAT JSON", parseFilter(t, "true"))),
+			"the home":             explainPlan(t, ctx, tx, homeSQL, 50),
+			"the project's home":   explainPlan(t, ctx, tx, projectHomeSQL, 50, s.tasks[0].project),
+			"the open counts":      explainPlan(t, ctx, tx, openCountsSQL),
+			"the check for a task": explainPlan(t, ctx, tx, everHadTaskSQL),
 		}
 		for name, root := range plans {
 			calls, ran := 0, 0
@@ -763,8 +789,8 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 // statement, reads the caller's memberships through
 // project_members_user_id_idx by user_id, beside the shape's other user, and
 // so reads no other user's index entries (readsMembershipsByUser): for a
-// get, a list, a filter, the home screen, a project's home screen and the
-// open counts, as Postgres reports the
+// get, a list, a filter, the home screen, a project's home screen, the open
+// counts and the check for a task, as Postgres reports the
 // body's plan when it runs (testdb.ExplainNested), which EXPLAIN shows as
 // an InitPlan's one node.
 func membershipsReadByUser(t *testing.T, s *shape) {
@@ -782,7 +808,8 @@ func membershipsReadByUser(t *testing.T, s *shape) {
 			_, _, err := HomeTasks(ctx, tx, 50, &s.tasks[0].project)
 			return err
 		},
-		"the open counts": func(tx pgx.Tx) error { _, err := OpenCounts(ctx, tx); return err },
+		"the open counts":      func(tx pgx.Tx) error { _, err := OpenCounts(ctx, tx); return err },
+		"the check for a task": func(tx pgx.Tx) error { _, err := EverHadTask(ctx, tx); return err },
 		"a filter": func(tx pgx.Tx) error {
 			_, err := TaskIDsMatchingWithin(ctx, tx, expr, "UTC", planTestTimeout)
 			return err

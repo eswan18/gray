@@ -18,8 +18,8 @@ import (
 )
 
 // Home is GET /api/internal/home: the home screen's sections, in the order
-// the screen shows them (web design 5), and each project's open count
-// (web phase 2 design 10.1).
+// the screen shows them (web design 5), each project's open count (web
+// phase 2 design 10.1), and whether the account has ever had a task.
 type Home struct {
 	// Today is the caller's date, in their time zone, by the database's
 	// clock: the CURRENT_DATE of every section's SQL.
@@ -30,6 +30,12 @@ type Home struct {
 	// id; a project with none is absent. Read in the same transaction as
 	// Sections, so both describe the same moment.
 	OpenCounts []OpenCount `json:"open_counts"`
+	// EverHadTask is whether any task, open, completed, expired or deleted,
+	// is in a project the caller is a member of, the project live or
+	// deleted: false only for an account that has never had a task, which
+	// the web app welcomes (web design 5, "A first visit"). Read in the
+	// same transaction as the rest.
+	EverHadTask bool `json:"ever_had_task"`
 }
 
 // OpenCount is how many open tasks one project holds: what api.tasks

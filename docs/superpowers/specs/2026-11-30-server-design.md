@@ -811,6 +811,24 @@ same transaction, after the sections, so that both describe one moment:
 one grouped count over `gray.tasks_computed`, which names no label
 column, so builds no labels, and takes no filter turn.
 
+`Home` also carries `ever_had_task`: whether any task, open, completed,
+expired or deleted, is in a project the caller is a member of, live or
+deleted, so false only for an account that has never had one, which the
+web app welcomes (web design 5, "A first visit"). A project with an open
+task proves it, so when `open_counts` has an entry nothing more is read;
+only when none does, a third statement in the same transaction
+(`everHadTaskSQL`) reads `gray.tasks` itself, since the view leaves
+deleted tasks out, one of the caller's projects at a time by an equality
+on `project_id`, and stops at the first task it meets: a new account's
+home costs one index probe more, whatever other users hold.
+`TestHomeSaysWhetherTheAccountEverHadATask` holds its truth over every
+kind of account (none; only completed, only expired, only deleted; only
+in a deleted project; in a project shared with it; open), another
+user's tasks never counting; `TestEverHadTaskReadsOnlyTheCallersTasks`
+its plan, beside another user's 14,000 tasks seeded first, in both
+statistics states, with a control that, sequential scans on, reads all of
+them for an account with none.
+
 `GET /api/internal/projects/{id}/home` answers `ProjectHome`: `today`,
 the project as `GET /api/v1/projects/{id}` gives it, and five sections:
 the four above, each holding the project's tasks alone, and Later,

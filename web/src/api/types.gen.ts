@@ -81,6 +81,7 @@ export interface Home {
   today: DateString;
   sections: HomeSection[];
   open_counts: OpenCount[];
+  ever_had_task: boolean;
 }
 
 /** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */

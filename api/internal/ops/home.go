@@ -18,16 +18,20 @@ const homeLimit = 50
 // (web design 5 and 8.2): the four sections of store.HomeSections that are
 // not a project's alone, in order, each with its rule as SQL, how many
 // tasks it holds and the first homeLimit of them, and Coming up's days;
-// and each project's open count (web phase 2 design 10.1). It is the web
-// app's own, not the public API.
+// each project's open count (web phase 2 design 10.1); and whether the
+// account has ever had a task (web design 5, "A first visit"). It is the
+// web app's own, not the public API.
 //
 // As a task list does (ListTasks), it first rolls the caller's overdue
 // tasks forward in a short transaction of its own, which commits; then it
 // reads every section, and the counts, in a second, ordinary transaction
-// as the user, so that both describe the same moment. There is no filter,
-// so it takes no filter turn and runs no role switch, and nothing caps the
-// matches: the rules are the server's constants, not a user's text, and
-// each section's tasks are capped by homeLimit.
+// as the user, so that both describe the same moment. A project that holds
+// an open task proves the account has had one, so only when none does is
+// the store asked (store.EverHadTask), in the same transaction: the home of
+// an account with an open task sends no statement more for it. There is no
+// filter, so it takes no filter turn and runs no role switch, and nothing
+// caps the matches: the rules are the server's constants, not a user's
+// text, and each section's tasks are capped by homeLimit.
 func (o *Ops) Home(ctx context.Context, userID uuid.UUID) (webwire.Home, error) {
 	if err := o.rollForHome(ctx, userID); err != nil {
 		return webwire.Home{}, o.fail(ctx, "home", err)
@@ -50,7 +54,11 @@ func (o *Ops) Home(ctx context.Context, userID uuid.UUID) (webwire.Home, error) 
 			return err
 		}
 		home = buildHome(me.Today, rows, days, counts)
-		return nil
+		home.EverHadTask = len(counts) > 0
+		if !home.EverHadTask {
+			home.EverHadTask, err = store.EverHadTask(ctx, tx)
+		}
+		return err
 	})
 	if err != nil {
 		return webwire.Home{}, o.fail(ctx, "home", err)

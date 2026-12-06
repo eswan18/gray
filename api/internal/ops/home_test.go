@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/webwire"
 	"github.com/eswan18/gray/api/wire"
@@ -827,6 +828,7 @@ func TestHomeShape(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, me.Today, home.Today)
 	assert.Equal(t, []webwire.OpenCount{}, home.OpenCounts)
+	assert.False(t, home.EverHadTask, "a new account has never had a task")
 	require.Len(t, home.Sections, 4)
 	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up"}, keysOf(home.Sections))
 	assert.Equal(t, []string{"Overdue", "Today", "Ready", "Coming up"}, namesOf(home.Sections))
@@ -863,6 +865,88 @@ func TestHomeShape(t *testing.T) {
 	}
 	// The Overview's sections are a project's but Later, in the same order.
 	assert.Equal(t, projectHome.Sections[:4], home.Sections)
+}
+
+// The home says whether the account has ever had a task (ever_had_task),
+// which the web app reads to welcome a new account (web design 5, "A first
+// visit"). A brand-new account has its personal project and nothing else:
+// no task, label or saved filter, and so has not. A task of any kind in any
+// project the account is a member of says it has: open, completed, expired
+// or deleted, in a live project or a deleted one, its own or one shared
+// with it; another user's tasks never do. The open counts prove it when a
+// project holds an open task; the store's check answers when none does,
+// so both ways are here.
+func TestHomeSaysWhetherTheAccountEverHadATask(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	ever := func(user uuid.UUID) bool {
+		t.Helper()
+		home, err := e.ops.Home(e.ctx, user)
+		require.NoError(t, err)
+		return home.EverHadTask
+	}
+	// B, another user, has a task of every kind, in a project shared with
+	// nobody but the case that says so.
+	b := e.personal(e.b)
+	e.mustCreate(e.b, wire.TaskCreate{Title: "B's open"})
+	done := e.mustCreate(e.b, wire.TaskCreate{Title: "B's done"})
+	_, err := e.ops.CompleteTask(e.ctx, e.b, done.ID.String(), wire.CompleteRequest{})
+	require.NoError(t, err)
+	gone := e.mustCreate(e.b, wire.TaskCreate{Title: "B's deleted"})
+	require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.b, gone.ID.String())))
+	require.True(t, ever(e.b))
+
+	// A brand-new account: its personal project, and nothing more.
+	fresh := e.tdb.NewUser(t, "UTC")
+	projects, err := e.ops.ListProjects(e.ctx, fresh, ops.ListParams{})
+	require.NoError(t, err)
+	require.Len(t, projects, 1)
+	assert.Equal(t, e.personal(fresh), projects[0].ID)
+	labels, err := e.ops.ListLabels(e.ctx, fresh, projects[0].ID, ops.ListParams{})
+	require.NoError(t, err)
+	assert.Empty(t, labels)
+	filters, err := e.ops.ListFilters(e.ctx, fresh, ops.ListParams{})
+	require.NoError(t, err)
+	assert.Empty(t, filters)
+	assert.False(t, ever(fresh), "a brand-new account, beside B's tasks")
+
+	for _, c := range []struct {
+		name string
+		make func(user uuid.UUID)
+		want bool
+	}{
+		{"nothing", func(uuid.UUID) {}, false},
+		{"an open task", func(u uuid.UUID) { e.mustCreate(u, wire.TaskCreate{Title: "open"}) }, true},
+		{"only a completed task", func(u uuid.UUID) {
+			task := e.mustCreate(u, wire.TaskCreate{Title: "done"})
+			_, err := e.ops.CompleteTask(e.ctx, u, task.ID.String(), wire.CompleteRequest{})
+			require.NoError(t, err)
+		}, true},
+		{"only a deleted task", func(u uuid.UUID) {
+			task := e.mustCreate(u, wire.TaskCreate{Title: "deleted"})
+			require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, u, task.ID.String())))
+		}, true},
+		{"only an expired task", func(u uuid.UUID) {
+			expire := "expire"
+			e.mustCreate(u, wire.TaskCreate{Title: "expired", DueDate: datep(addDays(t, today, -2)), OverdueMode: &expire})
+		}, true},
+		{"only a task of a deleted project", func(u uuid.UUID) {
+			project := e.newProject(u, "doomed")
+			e.mustCreate(u, wire.TaskCreate{Title: "in doomed", ProjectID: &project})
+			require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, u, project)))
+		}, true},
+		{"a task in a project shared with it", func(u uuid.UUID) { e.addMember(b, u) }, true},
+	} {
+		user := e.tdb.NewUser(t, "UTC")
+		c.make(user)
+		assert.Equal(t, c.want, ever(user), c.name)
+		home, err := e.ops.Home(e.ctx, user)
+		require.NoError(t, err)
+		if c.name != "an open task" && c.name != "a task in a project shared with it" {
+			assert.Empty(t, home.OpenCounts, "%s: no project holds an open task, so the store's check answered", c.name)
+		}
+	}
 }
 
 func namesOf(sections []webwire.HomeSection) []string {

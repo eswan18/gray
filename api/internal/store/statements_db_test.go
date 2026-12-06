@@ -352,7 +352,9 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 		}},
 		// The web app's home screen (GET /api/internal/home), as internal/ops'
 		// Home composes its second transaction; its first, the roll, is
-		// "list a project's tasks"'s.
+		// "list a project's tasks"'s. Home asks EverHadTask only when no
+		// project holds an open task; here it is always asked, so that its
+		// statement is held whatever the database holds.
 		{"read the home screen", func(ctx context.Context, tx pgx.Tx) error {
 			if _, err := GetMe(ctx, tx); err != nil {
 				return err
@@ -360,7 +362,10 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			if _, _, err := HomeTasks(ctx, tx, 50, nil); err != nil {
 				return err
 			}
-			_, err := OpenCounts(ctx, tx)
+			if _, err := OpenCounts(ctx, tx); err != nil {
+				return err
+			}
+			_, err := EverHadTask(ctx, tx)
 			return err
 		}},
 		// A project's home screen (GET /api/internal/projects/{id}/home), as
