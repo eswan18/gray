@@ -4,12 +4,15 @@
 // the allowlist, and maps each signed-in person to a Gray user.
 //
 // There is no session store: the browser's cookies hold identity's own
-// tokens, and every request validates its token in full. Two token paths
-// exist and neither accepts the other's tokens. A request with an
+// tokens, and every request validates its token in full. Three token
+// paths exist and none accepts another's tokens. A request to /api with an
 // Authorization header is a bearer request, whose token must have
 // API_RESOURCE_URL in its audience; its cookies are ignored. Any other
-// request uses the token cookie, whose audience must be IDP_AUDIENCE and
-// must not include API_RESOURCE_URL.
+// request to /api uses the token cookie, whose audience must be
+// IDP_AUDIENCE and must not include API_RESOURCE_URL or MCP_RESOURCE_URL.
+// A request to /mcp, the MCP server, passes MCPGate (mcp.go): a bearer
+// token whose audience is MCP_RESOURCE_URL and no other path's, and never
+// a cookie.
 //
 // Nothing here logs a token, a cookie, a secret or an email address.
 package auth

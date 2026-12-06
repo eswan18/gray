@@ -61,14 +61,16 @@ func TestProjectRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, updated, same)
 
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, created.ID))
+	deleted, err := e.ops.DeleteProject(e.ctx, e.a, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedProject{ID: created.ID, Name: "Home"}, deleted)
 	_, err = e.ops.GetProject(e.ctx, e.a, created.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateProject(e.ctx, e.a, created.ID, wire.ProjectPatch{Name: wire.Some("x")})
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateProject(e.ctx, e.a, created.ID, wire.ProjectPatch{})
 	requireNotFound(t, err)
-	requireNotFound(t, e.ops.DeleteProject(e.ctx, e.a, created.ID))
+	requireNotFound(t, errOf(e.ops.DeleteProject(e.ctx, e.a, created.ID)))
 	list, err = e.ops.ListProjects(e.ctx, e.a, ops.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{e.personal(e.a)}, projectIDs(list))
@@ -98,7 +100,9 @@ func TestProjectIsolation(t *testing.T) {
 		requireNotFound(t, err)
 		_, err = e.ops.UpdateProject(e.ctx, e.b, id, wire.ProjectPatch{})
 		requireNotFound(t, err)
-		requireNotFound(t, e.ops.DeleteProject(e.ctx, e.b, id))
+		deleted, err := e.ops.DeleteProject(e.ctx, e.b, id)
+		requireNotFound(t, err)
+		assert.Zero(t, deleted)
 	}
 
 	// B sees only B's own project.
@@ -125,9 +129,11 @@ func TestPersonalProjectCannotBeDeleted(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, got.IsPersonal)
 
-	err = e.ops.DeleteProject(e.ctx, e.a, personal)
+	// Refused before anything is counted: it reports nothing.
+	deleted, err := e.ops.DeleteProject(e.ctx, e.a, personal)
 	ve := requireCode(t, err, ops.CodeValidation)
 	assert.Contains(t, ve.Message, "personal project")
+	assert.Zero(t, deleted)
 	_, err = e.ops.GetProject(e.ctx, e.a, personal)
 	require.NoError(t, err)
 	assert.Equal(t, 0, e.ownerCount(`SELECT count(*) FROM gray.projects WHERE id = $1 AND deleted_at IS NOT NULL`, personal))
@@ -197,7 +203,7 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	comment, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "C"})
 	require.NoError(t, err)
 
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, p.ID))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, p.ID)))
 
 	_, err = e.ops.ListLabels(e.ctx, e.a, p.ID, ops.ListParams{})
 	requireNotFound(t, err)
@@ -209,7 +215,7 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateLabel(e.ctx, e.a, label.ID, wire.LabelPatch{})
 	requireNotFound(t, err)
-	requireNotFound(t, e.ops.DeleteLabel(e.ctx, e.a, label.ID))
+	requireNotFound(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, label.ID)))
 
 	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
 	requireNotFound(t, err)
@@ -235,6 +241,85 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	assert.Equal(t, 1, e.ownerCount(`SELECT count(*) FROM gray.comments WHERE id = $1 AND deleted_at IS NULL AND body = 'C'`, comment.ID))
 	assert.Equal(t, 1, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE id = $1 AND deleted_at IS NULL`, task))
 	assert.Equal(t, 1, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE task_id = $1 AND deleted_at IS NULL`, task))
+}
+
+// A project's delete reports what went with it, counted in the delete's own
+// transaction: its live open tasks, an expired one and a repeating one
+// among them, its live done tasks, and its live labels. Deleted ones, and
+// another project's, are not counted.
+func TestDeleteProjectReportsWhatWentWithIt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	today := e.today(e.a)
+	past := addDays(t, today, -3)
+	work := e.newProject(e.a, "Work")
+	in := func(project uuid.UUID, title string, f func(*wire.TaskCreate)) wire.Task {
+		t.Helper()
+		c := wire.TaskCreate{Title: title, ProjectID: &project}
+		if f != nil {
+			f(&c)
+		}
+		return e.mustCreate(e.a, c)
+	}
+	done := func(task wire.Task) {
+		t.Helper()
+		_, err := e.complete(e.a, task.ID.String(), task.DueDate)
+		require.NoError(t, err)
+	}
+	deleteTask := func(task wire.Task) {
+		t.Helper()
+		require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.a, task.ID.String())))
+	}
+
+	// Open: four.
+	in(work, "open", nil)
+	in(work, "due today", func(c *wire.TaskCreate) { c.DueDate = &today })
+	in(work, "repeating", func(c *wire.TaskCreate) { c.DueDate, c.RRule = &today, strp("FREQ=DAILY") })
+	expired := in(work, "expired", func(c *wire.TaskCreate) { c.DueDate, c.OverdueMode = &past, strp("expire") })
+	require.True(t, e.get(e.a, expired.ID.String()).IsExpired)
+	// Done: two.
+	done(in(work, "done", nil))
+	done(in(work, "done too", func(c *wire.TaskCreate) { c.DueDate = &past }))
+	// Deleted, open and done: not counted.
+	deleteTask(in(work, "deleted", nil))
+	gone := in(work, "done and deleted", nil)
+	done(gone)
+	deleteTask(gone)
+	// Labels: two live, one deleted.
+	e.label(e.a, work, "a")
+	e.label(e.a, work, "b")
+	require.NoError(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, e.label(e.a, work, "c").ID)))
+	// Another project's, and another user's: not counted.
+	done(in(e.personal(e.a), "elsewhere", nil))
+	in(e.personal(e.a), "elsewhere too", nil)
+	e.label(e.a, e.personal(e.a), "elsewhere")
+	theirs := e.newProject(e.b, "Work")
+	_, err := e.ops.CreateTask(e.ctx, e.b, wire.TaskCreate{Title: "B's", ProjectID: &theirs})
+	require.NoError(t, err)
+
+	deleted, err := e.ops.DeleteProject(e.ctx, e.a, work)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedProject{ID: work, Name: "Work", OpenTasks: 4, DoneTasks: 2, Labels: 2}, deleted)
+	_, err = e.ops.GetProject(e.ctx, e.a, work)
+	requireNotFound(t, err)
+
+	// A second delete finds nothing to delete, and reports nothing.
+	again, err := e.ops.DeleteProject(e.ctx, e.a, work)
+	requireNotFound(t, err)
+	assert.Zero(t, again)
+
+	// Another user's project is not found, and stays.
+	deleted, err = e.ops.DeleteProject(e.ctx, e.a, theirs)
+	requireNotFound(t, err)
+	assert.Zero(t, deleted)
+	_, err = e.ops.GetProject(e.ctx, e.b, theirs)
+	require.NoError(t, err)
+
+	// An empty project counts nothing.
+	empty := e.newProject(e.a, "Empty")
+	deleted, err = e.ops.DeleteProject(e.ctx, e.a, empty)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedProject{ID: empty, Name: "Empty"}, deleted)
 }
 
 // Request bodies are decoded into ProjectCreate and ProjectPatch, which

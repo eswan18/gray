@@ -96,11 +96,24 @@ func (o *Ops) UpdateProject(ctx context.Context, userID, projectID uuid.UUID, pa
 	return p, nil
 }
 
+// DeletedProject is what DeleteProject deleted, as it was just before: the
+// project, and how many of its live tasks were open (expired ones among
+// them) and done, and how many live labels it had, all of which are not
+// found once it is deleted.
+type DeletedProject struct {
+	ID                           uuid.UUID
+	Name                         string
+	OpenTasks, DoneTasks, Labels int
+}
+
 // DeleteProject soft-deletes a live project the caller is a member of. The
-// caller's personal project cannot be deleted (VALIDATION_ERROR). Only the
-// project row is deleted; its labels, tasks and comments are then not
-// found, because their project is.
-func (o *Ops) DeleteProject(ctx context.Context, userID, projectID uuid.UUID) error {
+// caller's personal project cannot be deleted (VALIDATION_ERROR), and is
+// refused before anything is counted. Only the project row is deleted; its
+// labels, tasks and comments are then not found, because their project is.
+// It returns the project and what it held, read in the delete's own
+// transaction.
+func (o *Ops) DeleteProject(ctx context.Context, userID, projectID uuid.UUID) (DeletedProject, error) {
+	var d DeletedProject
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		p, err := store.GetProject(ctx, tx, projectID)
 		if err != nil {
@@ -111,10 +124,18 @@ func (o *Ops) DeleteProject(ctx context.Context, userID, projectID uuid.UUID) er
 		if p.IsPersonal {
 			return Validation("The personal project cannot be deleted", nil)
 		}
-		return store.DeleteProject(ctx, tx, projectID)
+		open, done, labels, err := store.ProjectContents(ctx, tx, projectID)
+		if err != nil {
+			return err
+		}
+		if err := store.DeleteProject(ctx, tx, projectID); err != nil {
+			return err
+		}
+		d = DeletedProject{ID: p.ID, Name: p.Name, OpenTasks: open, DoneTasks: done, Labels: labels}
+		return nil
 	})
 	if err != nil {
-		return o.fail(ctx, "delete project", err)
+		return DeletedProject{}, o.fail(ctx, "delete project", err)
 	}
-	return nil
+	return d, nil
 }

@@ -193,7 +193,9 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
       {(ids) => (
         // "Change labels" pulls back by its own padding: after the chips its
         // words keep the gap, and wrapped to a line of its own they start
-        // where the chips do.
+        // where the chips do. On desktop it is small words in the row's
+        // line, no taller than the line, so that the Labels row is spaced as
+        // the others are: no borderless button's 32 px box (min-h-0).
         <div data-labels className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
           {names.length === 0 ? (
             <span className="text-fg">None</span>
@@ -214,7 +216,7 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 aria-describedby={ids.errorId}
                 className={cn(
                   "text-muted",
-                  phone ? "-ml-2" : "-my-1 -ml-1.5 px-1.5 py-0.5 text-small",
+                  phone ? "-ml-2" : "-my-1 -ml-1.5 min-h-0 px-1.5 py-0.5 text-small",
                 )}
               >
                 Change labels

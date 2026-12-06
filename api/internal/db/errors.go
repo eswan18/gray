@@ -14,7 +14,7 @@ type ViolationKind int
 
 const (
 	// Unique is SQLSTATE 23505: a unique constraint or index. Constraint
-	// names it, for example labels_project_id_name_live_key.
+	// names it, for example labels_project_id_folded_name_live_key.
 	Unique ViolationKind = iota + 1
 	// ForeignKey is SQLSTATE 23503: a referenced row does not exist.
 	ForeignKey

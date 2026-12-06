@@ -72,10 +72,11 @@ func (l *RequestLimiter) Limit(key func(*http.Request) (string, bool)) func(http
 				WriteError(w, r, Unknown())
 				return
 			}
-			release, err := l.acquire(r.Context(), k)
-			if errors.Is(err, errNoSlot) {
+			release, err := l.Acquire(r.Context(), k)
+			var busy *Error
+			if errors.As(err, &busy) {
 				w.Header().Set("Retry-After", retryAfterBusy)
-				WriteError(w, r, Busy(busyMessage))
+				WriteError(w, r, busy)
 				return
 			}
 			if err != nil {
@@ -92,6 +93,23 @@ func (l *RequestLimiter) Limit(key func(*http.Request) (string, bool)) func(http
 
 // errNoSlot is acquire's answer when the wait runs out.
 var errNoSlot = errors.New("httpx: no free request slot")
+
+// Acquire takes one of key's slots, and one of the total, for work that is
+// one request's but not one route's: an MCP tool call, which takes its
+// slot when it runs rather than when its HTTP request arrives, so that
+// listing the tools takes none (internal/mcp). It is the slot Limit takes,
+// from the same slots, waiting at most the limiter's wait. It returns the
+// function that gives the slots back, which may be called more than once,
+// or BUSY, an *Error, when the wait ran out, or ctx's error when ctx ended
+// first. Take it before any database work and give it back when the work
+// is done, as Limit does.
+func (l *RequestLimiter) Acquire(ctx context.Context, key string) (release func(), err error) {
+	release, err = l.acquire(ctx, key)
+	if errors.Is(err, errNoSlot) {
+		return nil, Busy(busyMessage)
+	}
+	return release, err
+}
 
 // acquire waits for one of key's slots and then one of the total, at most
 // l.wait for both, and returns the function that gives them back. It fails

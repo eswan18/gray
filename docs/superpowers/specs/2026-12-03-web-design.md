@@ -198,13 +198,20 @@ an earlier day's date with its time when it has one ("Fri 4 Dec,
 09:00"), so that a row under Overdue says since when; a later day's date
 alone ("Fri 18 Dec"). On desktop the due column is as wide as its widest
 text, an earlier day of another year with its time ("10 May 2025,
-23:59", 124 px), so that every row's project ends at one edge; on a
-phone the due text takes what it needs from the title, which is cut. An
+23:59", 124 px), so that every row's project ends at one edge. The
+title and the project share what the line leaves them, the title first:
+the project takes the room the title does not need, up to its own width
+and at most 320 px, and is cut only there, but keeps 160 px of itself
+(all of it, when shorter) beside however long a title; so a short
+title shows a long project whole, and a long title is cut before the
+project is. On a phone the due text shares the title's line and takes
+what it needs from the title, which is cut. An
 overdue date or time is in the warning colour and bold, with "Overdue, "
 before it for a screen reader, whichever section it is in; the
 task's Due, in the panel, the sheet and the row menu's Due popover, shows
-one the same way (`ui/overdue.tsx`). On a phone the row has two lines (title; then project,
-priority and repeat) and the checkbox's touch area is at least 44 px; on
+one the same way (`ui/overdue.tsx`). On a phone the row has two lines (the
+title and the due text; then project, priority and repeat, under both and
+as wide as the row) and the checkbox's touch area is at least 44 px; on
 desktop its target is 24 px (WCAG 2.5.8). Inside an open day of Coming
 up, whose heading names the date, a row's due cell says only its time
 ("11:00"), or nothing. On desktop the row ends in a ⋮, its menu of quick
@@ -456,11 +463,20 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
 - **The server's rules** (`api/internal/ops`): a name is 1 to 100
   characters after trimming, with no NUL (`normalizeText`, `maxName`);
   projects may share a name; a label's must not be another live label's
-  of its project, compared exactly (the unique index
-  `labels_project_id_name_live_key`, under the deterministic builtin
-  C.UTF-8 collation), and a duplicate answers 400 `VALIDATION_ERROR` with
-  `{"name": ["already in use"]}` (ops' `uniqueFields`), not a 409. Any
-  member of a project may make its labels (the `labels_insert` policy).
+  of its project ignoring case, compared as typed entry compares names
+  (its Key, the app's `nameKey`: NFC, each run of white space one space
+  and none around it, then Unicode's simple case folding), so that
+  `urgent`, `Urgent` and `URGENT` are one name and `Straße` and `STRASSE`
+  two, since typed entry's `+urgent` would otherwise name two labels (the
+  unique index `labels_project_id_folded_name_live_key`, migration 0014).
+  A name taken answers 400 `VALIDATION_ERROR`, not a 409, naming the
+  label it is taken by as that label is spelled, quoted as Go's `%q`
+  quotes it: `{"name": ["a label named \"urgent\" already exists in this
+  project"]}` (ops' `labelNameTaken`); a name another request took
+  between the server's check and its insert answers `{"name": ["a label
+  of this name, ignoring case, already exists in this project"]}` (ops'
+  `uniqueFields`). A deleted label's name is free again. Any member of a
+  project may make its labels (the `labels_insert` policy).
   The app checks the length and NUL first, and, as the CLI's `gray project
   add` and `gray label add` do, makes each run of white space inside a
   name one space: a page shows such a run as one space, so two names
@@ -508,14 +524,20 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
   toast says so. A task without labels moves at once, as it would to an
   existing project; the toast says where.
 - **A label the project already has is offered, not refused.** A name
-  that one of the project's labels has, in the cached list, sends nothing;
-  one the server refuses as in use (made elsewhere meanwhile) has the
-  labels read again. Either way the form says so and offers the button
-  `Use “<name>”`, which puts that label on (chosen, not made): the person
-  wanted a label of that name on the task, and that one is it; offering
-  rather than doing it at once keeps Add meaning "make". A label whose
-  create was not confirmed but is found when the list is read again is
-  offered the same way, never put on by itself.
+  that one of the project's labels has, ignoring case as the server
+  compares names (`nameKey`), in the cached list, sends nothing; one the
+  server refuses (made elsewhere meanwhile) has the labels read again and
+  looked up the same way. Either way the form says so, naming the label
+  as it is spelled (`Urgent` typed, the project's `urgent`: `There's
+  already a label “urgent” in this project.`), and offers the button
+  `Use “<name>”` with that label's name, which puts that label on
+  (chosen, not made): the person wanted a label of that name on the task,
+  and that one is it; offering rather than doing it at once keeps Add
+  meaning "make". When the list read again holds no such label (deleted
+  meanwhile, or the list unreadable), the server's refusal is said beside
+  the field in its words. A label whose create was not confirmed but is
+  found when the list is read again is offered the same way, never put on
+  by itself.
 - **The limit of 50:** a label can be made but not put on a task that has
   50, so none is made: "New label…" is disabled in the panel for such a
   task, saying why, and Add refuses when the task reached 50 while the

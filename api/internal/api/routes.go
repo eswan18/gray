@@ -25,6 +25,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth"
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/mcp"
 	"github.com/eswan18/gray/api/internal/ops"
 )
 
@@ -50,6 +51,13 @@ const (
 	// before the route touches the database. A bearer caller needs the
 	// route's Scope.
 	User
+	// MCP is POST /mcp, the MCP server (MCP design 5.1): the content-type
+	// check (httpx.JSONOnly), the Origin rule (mcp.OriginRule), its own
+	// sign-in, auth.MCPGate, which reads no cookie and does no database
+	// work, then the body read into memory, keyed by the token's subject.
+	// It takes no request slot as a route: each tool call takes one when it
+	// runs, so that listing the tools touches no database.
+	MCP
 )
 
 func (a Access) String() string {
@@ -62,6 +70,8 @@ func (a Access) String() string {
 		return "sign-out"
 	case User:
 		return "user"
+	case MCP:
+		return "mcp"
 	}
 	return "unknown"
 }
@@ -157,6 +167,11 @@ var routeTable = []Route{
 	{Method: "GET", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeRead, Op: "GetFilter", handle: (*server).getFilter},
 	{Method: "PATCH", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateFilter", handle: (*server).updateFilter},
 	{Method: "DELETE", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteFilter", handle: (*server).deleteFilter},
+
+	// The MCP server (MCP design): its endpoint, whose tools check their
+	// own scopes, and its protected-resource metadata (RFC 9728), public.
+	{Method: "POST", Path: mcp.Path, Access: MCP, Op: "MCP: the tools of internal/mcp", handle: (*server).mcp},
+	{Method: "GET", Path: mcp.MetadataPath, Access: Public, Op: "MCP: protected-resource metadata", handle: (*server).mcpMetadata},
 }
 
 const (
@@ -178,6 +193,12 @@ type Pinger interface {
 
 // Option changes how Handler builds the server.
 type Option func(*server)
+
+// BuildVersion names the build, which the MCP server reports to its
+// clients.
+func BuildVersion(v string) Option {
+	return func(s *server) { s.version = v }
+}
 
 // Draining makes GET /api/health answer 503 at once while draining reports
 // true: the server is shutting down, and a load balancer should stop
@@ -203,8 +224,12 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.mcpHandler == nil { // a test may have put its own in its place
+		s.mcpHandler = s.newMCP(cfg)
+	}
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
 	buffer, limit := s.bodies.Buffer(callerKey), s.requests.Limit(callerKey)
+	mcpBuffer := s.bodies.Buffer(mcpKey)
 	signIn := http.NewServeMux()
 	a.Routes(signIn)
 
@@ -223,6 +248,8 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 			h = httpx.Deadline(apiTimeout)(crossSite(route.handle(s)))
 		case User:
 			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(buffer(limit(route.handle(s)))))))
+		case MCP:
+			h = httpx.Deadline(apiTimeout)(httpx.JSONOnly(mcp.OriginRule(a.MCPGate(mcpBuffer(route.handle(s))))))
 		default:
 			// TestTheRouteTableIsExactly keeps every route classified; one
 			// that is not fails closed.
@@ -234,7 +261,12 @@ func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Opt
 		rt.handle(route.Method, route.Path, httpx.NoStore(h))
 	}
 	// Handler runs once, at start-up, so this is where the server says
-	// whether it serves the app.
+	// whether it serves MCP and the app.
+	if resource, on := cfg.MCPResource(); on {
+		slog.Info("api: serving MCP", "resource", resource)
+	} else {
+		slog.Info("api: MCP is off; /mcp answers 503", "reason", cfg.MCPOffReason())
+	}
 	if app, err := openWebApp(cfg.WebDist); err != nil {
 		slog.Warn("api: the web app is not served; its pages answer NOT_FOUND",
 			"web_dist", cfg.WebDist, "reason", err.Error())

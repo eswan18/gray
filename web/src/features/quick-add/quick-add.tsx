@@ -37,7 +37,7 @@ import { FIRST_DATE, LAST_DATE } from "@/lib/repeat";
 import type { Given } from "@/lib/typed/typed";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { controlClass } from "@/ui/control";
+import { control, controlClass } from "@/ui/control";
 import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
 import { Select } from "@/ui/select";
@@ -536,7 +536,7 @@ export function QuickAdd({
       data-framed-field={inline ? "" : undefined}
       className={cn(
         "min-w-0 text-[15px] text-fg placeholder:text-muted",
-        inline ? [framedField, "flex-1"] : "w-full rounded-md border border-control bg-raised px-3",
+        inline ? [framedField, "flex-1"] : [control, "w-full px-3"],
         phone && "min-h-11",
       )}
     />

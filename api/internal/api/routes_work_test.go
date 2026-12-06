@@ -20,6 +20,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/api"
 	"github.com/eswan18/gray/api/internal/auth"
+	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/webwire"
 	"github.com/eswan18/gray/api/wire"
@@ -173,6 +174,33 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 		},
 		"GET /api/live": func(t *testing.T) {
 			assert.Zero(t, probes(t, "/api/live"), "liveness never asks the database")
+		},
+		"GET /.well-known/oauth-protected-resource/mcp": func(t *testing.T) {
+			resp := e.anon().do(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil)
+			require.Equal(t, http.StatusOK, resp.Code, "%s", resp.Body)
+			assert.JSONEq(t, `{"resource":"`+mcpResource+`","authorization_servers":["`+e.cfg.IDPPublicURL+`"],
+				"scopes_supported":["gray:read","gray:write"],"bearer_methods_supported":["header"],
+				"resource_name":"Gray Tasks"}`, string(resp.Body))
+		},
+		"POST /mcp": func(t *testing.T) {
+			// A tool call, through the gate and the SDK to ops, as the
+			// caller: the overview of a new account, made at this call.
+			token := e.idp.MCPToken(mcpResource, idptest.NewSub(), "gray:read")
+			resp := e.serve(mcpRequest(token, `{"jsonrpc":"2.0","id":3,"method":"tools/call",
+				"params":{"name":"get_overview","arguments":{"per_section":0}}}`))
+			require.Equal(t, http.StatusOK, resp.Code, "%s", resp.Body)
+			var msg struct {
+				ID     int `json:"id"`
+				Result struct {
+					IsError           bool           `json:"isError"`
+					StructuredContent map[string]any `json:"structuredContent"`
+				} `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal(resp.Body, &msg), "%s", resp.Body)
+			assert.Equal(t, 3, msg.ID)
+			assert.False(t, msg.Result.IsError, "%s", resp.Body)
+			assert.Equal(t, "UTC", msg.Result.StructuredContent["timezone"])
+			assert.Len(t, msg.Result.StructuredContent["sections"], 4)
 		},
 		"GET /api/v1/config": func(t *testing.T) {
 			cfg := exactly[wire.PublicConfig](t, e.anon().do(http.MethodGet, "/api/v1/config", nil))

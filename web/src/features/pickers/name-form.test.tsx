@@ -154,13 +154,16 @@ describe("the form", () => {
   });
 
   it("shows what the caller says beside the field, as text, until the name changes", async () => {
+    // The server's refusal names the label the name clashes with, which
+    // may hold anything a person typed.
+    const refusal = 'a label named "<b>Errand</b>" already exists in this project';
     const { user } = setup({
-      onSubmit: async () => ({ message: "<b>already in use</b>" }),
+      onSubmit: async () => ({ message: refusal }),
     });
     await user.type(field(), "errand{Enter}");
-    expect(await screen.findByRole("alert")).toHaveTextContent("<b>already in use</b>");
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
     expect(document.querySelector("b")).toBeNull();
-    expect(field()).toHaveAccessibleDescription("<b>already in use</b>");
+    expect(field()).toHaveAccessibleDescription(refusal);
     await user.type(field(), "s");
     expect(screen.queryByRole("alert")).toBeNull();
   });

@@ -28,6 +28,7 @@ var section8 = map[string]map[string]string{
 		"IDP_BASE_URL":       "http://identity.identity-prod.svc.cluster.local",
 		"IDP_AUDIENCE":       "https://app.graytasks.com",
 		"API_RESOURCE_URL":   "https://app.graytasks.com/api",
+		"MCP_RESOURCE_URL":   "https://app.graytasks.com/mcp",
 		"ALLOWED_USER_IDS":   ownerUserID,
 		"DATABASE_MAX_CONNS": "12",
 	},
@@ -38,6 +39,7 @@ var section8 = map[string]map[string]string{
 		"IDP_BASE_URL":       "http://identity.identity-staging.svc.cluster.local",
 		"IDP_AUDIENCE":       "https://staging.graytasks.com",
 		"API_RESOURCE_URL":   "https://staging.graytasks.com/api",
+		"MCP_RESOURCE_URL":   "https://staging.graytasks.com/mcp",
 		"ALLOWED_USER_IDS":   ownerUserID,
 		"DATABASE_MAX_CONNS": "12",
 	},
@@ -153,11 +155,12 @@ func TestEnvironmentConfig(t *testing.T) {
 		assert.Regexp(t, clientID, data["CLI_CLIENT_ID"], "CLI_CLIENT_ID must be the environment's CLI client id")
 		delete(data, "CLI_CLIENT_ID")
 		assert.Equal(t, section8[env], data)
-		for _, k := range []string{"APP_BASE_URL", "IDP_PUBLIC_URL", "IDP_AUDIENCE", "API_RESOURCE_URL"} {
+		for _, k := range []string{"APP_BASE_URL", "IDP_PUBLIC_URL", "IDP_AUDIENCE", "API_RESOURCE_URL", "MCP_RESOURCE_URL"} {
 			assert.True(t, strings.HasPrefix(data[k], "https://"), "%s %q is not an https URI", k, data[k])
 		}
 		assert.Equal(t, data["APP_BASE_URL"], data["IDP_AUDIENCE"], "the session audience is the app's own resource")
 		assert.Equal(t, data["APP_BASE_URL"]+"/api", data["API_RESOURCE_URL"])
+		assert.Equal(t, data["APP_BASE_URL"]+"/mcp", data["MCP_RESOURCE_URL"], "MCP is served on the app's own origin")
 	})
 	// Compared only when every environment rendered: without kustomize,
 	// each subtest above skips (or, under GRAY_REQUIRE_KUSTOMIZE=1, fails,
@@ -184,6 +187,9 @@ func TestEachEnvironmentConfigLoads(t *testing.T) {
 		assert.Equal(t, want["APP_BASE_URL"], cfg.AppBaseURL)
 		assert.Equal(t, want["IDP_AUDIENCE"], cfg.IDPAudience)
 		assert.Equal(t, want["API_RESOURCE_URL"], cfg.APIResourceURL)
+		resource, on := cfg.MCPResource()
+		assert.True(t, on, "MCP is served")
+		assert.Equal(t, want["MCP_RESOURCE_URL"], resource)
 		assert.Equal(t, want["IDP_PUBLIC_URL"], cfg.IDPPublicURL)
 		assert.Equal(t, want["IDP_BASE_URL"], cfg.IDPBaseURL)
 		assert.Equal(t, vars["CLI_CLIENT_ID"], cfg.CLIClientID)
@@ -264,6 +270,11 @@ func TestPreviewConfigLoads(t *testing.T) {
 	assert.Equal(t, staging["IDP_BASE_URL"], cfg.IDPBaseURL)
 	assert.Equal(t, secret["DATABASE_URL"], cfg.DatabaseURL)
 	assert.False(t, cfg.Production)
+	// A preview inherits staging's MCP_RESOURCE_URL, which is not on its
+	// own origin, so it serves no MCP: its /mcp answers 503 (design 6.7).
+	_, on := cfg.MCPResource()
+	assert.False(t, on, "a preview serves no MCP")
+	assert.Equal(t, "MCP_RESOURCE_URL is not on APP_BASE_URL's origin", cfg.MCPOffReason())
 
 	inits, _ := podSpec(t, d)["initContainers"].([]any)
 	require.Len(t, inits, 1)

@@ -50,6 +50,10 @@ describe("on desktop", () => {
     // The whole id, never the short one, which can grow ambiguous.
     expect(link).toHaveAttribute("href", "/task/" + t.id);
     expect(link).toHaveClass("truncate");
+    // Underlined while a mouse rests on it or the keyboard's focus is on it,
+    // never left behind by a tap (index.css's mouse-hover).
+    expect(link).toHaveClass("mouse-hover:underline", "focus-visible:underline");
+    expect(link).not.toHaveClass("hover:underline");
     expect(line(li)).toHaveClass("min-h-[38px]");
 
     expect(within(li).getByRole("img", { name: "Repeats" })).toBeInTheDocument();
@@ -142,6 +146,29 @@ describe("on desktop", () => {
     }
   });
 
+  it("gives the title what it needs first, and the project the room left, from 160 px of it up to 320", () => {
+    const name = "Quarterly planning for the household budget review";
+    const { li } = row(rent({ title: "Gym", project_name: name }));
+    // The title is as wide as its words, and cut only when the line has no
+    // room for them beside the project's least; what is left over lies
+    // after it, so that the project still ends at the due column.
+    const link = within(li).getByRole("link", { name: "Gym" });
+    expect(link).not.toHaveClass("flex-1");
+    expect(link).toHaveClass("min-w-0", "truncate", "mr-auto");
+    // The project takes the room left, up to its own width...
+    const text = within(li).getByText(name);
+    const project = text.parentElement!;
+    expect(project).toHaveClass("flex-1", "max-w-max");
+    // ...between the bounds two invisible copies of its name set: 160 px of
+    // it at least (all of it, when shorter), 320 px at most. The name shown
+    // fills that box, and is cut in it.
+    expect(project).toHaveAttribute("data-meta", name);
+    expect(project.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
+    expect(project.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
+    expect(text).toHaveClass("w-0", "min-w-full", "truncate", "text-meta", "text-muted");
+    expect(text).toHaveAttribute("dir", "auto");
+  });
+
   it("calls onComplete with the task when its checkbox is pressed, by mouse or keyboard", async () => {
     const user = userEvent.setup();
     const t = rent();
@@ -189,9 +216,13 @@ describe("on a phone", () => {
 
     const meta = screen.getByText("Finance · P1 · repeats");
     expect(meta).toHaveClass("text-meta", "text-muted", "truncate");
-    // The title's line, then the meta line, beside the checkbox and the date.
-    expect(link.parentElement).toBe(meta.parentElement);
-    expect(li.querySelector("time")).toHaveTextContent(/^Fri 18 Dec$/);
+    // The title's line holds the date, which takes what it needs from the
+    // title; the meta line runs under both, the row's whole width.
+    const due = li.querySelector("time")!;
+    expect(due).toHaveTextContent(/^Fri 18 Dec$/);
+    expect(link.parentElement).toBe(due.parentElement);
+    expect(meta.parentElement).toBe(link.parentElement!.parentElement);
+    expect(link.parentElement!.nextElementSibling).toBe(meta);
     // No badge and no repeat icon: they are words in the meta line.
     expect(within(li).queryByRole("img", { name: "Repeats" })).toBeNull();
     expect(line(li)).toHaveClass("min-h-[52px]");
@@ -238,10 +269,29 @@ describe("the labels variant, on a project's screen", () => {
       meta: "labels",
     });
     expect(li).not.toHaveTextContent("Finance");
-    const labels = within(li).getByText((_, el) => el?.textContent === "#finance +2");
+    const labels = within(li).getByText(
+      (_, el) => el?.textContent === "#finance +2" && el.classList.contains("truncate"),
+    );
     expect(labels).toHaveClass("text-meta", "text-muted", "truncate");
     // The name takes its own direction, apart from the count after it.
     expect(labels.querySelector("bdi")).toHaveTextContent("#finance");
+  });
+
+  it("gives the labels the project's column: the room the title leaves, from 160 px of them up to 320", () => {
+    const { li } = row(rent({ title: "Gym", labels: ["finance", "urgent"] }), "desktop", {
+      meta: "labels",
+    });
+    const text = within(li).getByText(
+      (_, el) => el?.textContent === "#finance +1" && el.classList.contains("truncate"),
+    );
+    const cell = text.parentElement!;
+    expect(cell).toHaveClass("flex-1", "max-w-max");
+    expect(cell).toHaveAttribute("data-meta", "#finance +1");
+    expect(cell.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
+    expect(cell.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
+    expect(text).toHaveClass("w-0", "min-w-full", "truncate");
+    // Then the due column, as on every row.
+    expect(cell.nextElementSibling).toHaveClass("w-[124px]");
   });
 
   it("shows the one label alone, and nothing for a task with none", () => {

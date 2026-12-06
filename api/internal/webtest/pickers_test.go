@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/chromedp/cdproto/accessibility"
+	"github.com/chromedp/chromedp"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,6 +57,150 @@ func (tab *Tab) waitOption(e El, label string) {
 		}`, &listed, label)
 		return listed, err
 	})
+}
+
+// labelNames are the names of the live labels of u's project, as GET
+// /api/v1/projects/{id}/labels lists them for u.
+func (h *Harness) labelNames(u *User, project uuid.UUID) []string {
+	h.T.Helper()
+	ls, err := h.Ops.ListLabels(context.Background(), u.ID, project, ops.ListParams{})
+	if err != nil {
+		h.T.Fatalf("webtest: the labels of %s's project %s: %v", u.Username, project, err)
+	}
+	names := make([]string, 0, len(ls))
+	for _, l := range ls {
+		names = append(names, l.Name)
+	}
+	return names
+}
+
+// labelsPosted is how many times the browser has sent POST
+// /api/v1/projects/{project}/labels.
+func (h *Harness) labelsPosted(project uuid.UUID) int {
+	path := "/api/v1/projects/" + project.String() + "/labels"
+	n := 0
+	for _, r := range h.Served() {
+		if r.Method == "POST" && r.Path == path {
+			n++
+		}
+	}
+	return n
+}
+
+// waitDescribed waits until e's accessible description, as the browser
+// computes it (from aria-describedby), is want.
+func (tab *Tab) waitDescribed(e El, want string) {
+	tab.t.Helper()
+	tab.waitUntil(fmt.Sprintf("%s to be described as %q", e.desc, want), func(ctx context.Context) (bool, error) {
+		f, err := tab.only(ctx, e)
+		if err != nil || f == nil {
+			return false, err
+		}
+		res, err := chromedp.Call(ctx, accessibility.GetPartialAXTree,
+			accessibility.GetPartialAXTreeParams{BackendNodeID: f.backend, FetchRelatives: new(false)})
+		if err != nil {
+			return false, err
+		}
+		for _, n := range res.Nodes {
+			if n.BackendDOMNodeID == f.backend {
+				return axString(n.Description) == want, nil
+			}
+		}
+		return false, nil
+	})
+}
+
+// TestALabelsNameIgnoresCase: a project's live labels never share a name
+// ignoring case (migration 0014). In the panel's "New label…", a name the
+// project has a label of in another case sends nothing: the form says so
+// beside the field, naming the label as it is spelled, and offers it, and
+// Use puts it on the task. A label of the name made elsewhere after the
+// page read the project's labels is refused by the server; the app reads
+// the labels again and offers that one the same way. Each project keeps
+// one label of the name.
+func TestALabelsNameIgnoresCase(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("labelcase")
+	home := h.CreateProject(u, "Home")
+	work := h.CreateProject(u, "Work")
+	bank := h.CreateTask(u, wire.TaskCreate{Title: "Call the bank", ProjectID: &home.ID})
+	report := h.CreateTask(u, wire.TaskCreate{Title: "File the report", ProjectID: &work.ID})
+	labels := Dialog("Labels")
+	field := Field("Name of the new label")
+	newLabel := Button("New label…").Within(labels)
+	alert := Role("alert", "").Within(labels)
+
+	// The cached list holds the label: Urgent is urgent, and nothing is sent.
+	h.Go("/task/" + bank.ID.String())
+	h.WaitVisible(Panel("Call the bank"))
+	h.Click(Button("Change labels"))
+	h.WaitVisible(labels)
+	h.WaitText("This project has no labels yet.")
+	h.Click(newLabel)
+	h.WaitFocus(field)
+	h.Type(field, "urgent")
+	h.Press("Enter")
+	h.WaitText("Created “urgent” and put it on the task.")
+	h.waitUntil("the server to hold urgent on the task", func(context.Context) (bool, error) {
+		return slices.Equal(h.Task(u, bank.ID).Labels, []string{"urgent"}), nil
+	})
+	// Off the task again, so that Use has something to do.
+	h.Click(Checkbox("urgent").Within(labels))
+	h.waitUntil("the server to take urgent off the task", func(context.Context) (bool, error) {
+		return len(h.Task(u, bank.ID).Labels) == 0, nil
+	})
+	h.Click(newLabel)
+	h.WaitFocus(field)
+	h.Type(field, "Urgent")
+	h.Press("Enter")
+	taken := "There's already a label “urgent” in this project."
+	h.WaitText(taken)
+	assert.Equal(t, taken, h.Text(alert), "the refusal names the label as it is spelled")
+	h.waitDescribed(field, taken)
+	h.WaitVisible(Button("Use “urgent”").Within(labels))
+	assert.Zero(t, h.Count(Button("Use “Urgent”")), "the label is offered by its own name")
+	assert.Equal(t, 1, h.labelsPosted(home.ID), "a name the cached list has, in another case, was sent")
+	h.Axe("a label's name taken in another case, the label offered")
+	h.Click(Button("Use “urgent”").Within(labels))
+	h.WaitText("Put “urgent” on the task.")
+	h.WaitState(Checkbox("urgent").Within(labels), "checked", "true")
+	h.waitUntil("the server to hold urgent on the task again", func(context.Context) (bool, error) {
+		return slices.Equal(h.Task(u, bank.ID).Labels, []string{"urgent"}), nil
+	})
+	assert.Equal(t, []string{"urgent"}, h.labelNames(u, home.ID), "Home has one label of the name")
+	h.Press("Escape")
+	h.WaitGone(labels)
+
+	// A label made elsewhere after the page read the labels: the server
+	// refuses the name, and the labels read again offer it.
+	h.WaitAPIIdle()
+	h.Go("/task/" + report.ID.String())
+	h.WaitVisible(Panel("File the report"))
+	h.Click(Button("Change labels"))
+	h.WaitVisible(labels)
+	h.WaitText("This project has no labels yet.")
+	h.CreateLabel(u, work.ID, "Urgent")
+	h.Click(newLabel)
+	h.WaitFocus(field)
+	h.Type(field, "urgent")
+	require.Zero(t, h.Count(Checkbox("Urgent").Within(labels)), "the page has not read the label made elsewhere")
+	h.Press("Enter")
+	taken = "There's already a label “Urgent” in this project."
+	h.WaitText(taken)
+	assert.Equal(t, taken, h.Text(alert), "the refusal names the label as it is spelled")
+	h.waitDescribed(field, taken)
+	h.WaitVisible(Button("Use “Urgent”").Within(labels))
+	h.WaitState(Checkbox("Urgent").Within(labels), "checked", "false")
+	assert.Equal(t, 1, h.labelsPosted(work.ID), "the name was sent once, and refused")
+	h.Click(Button("Use “Urgent”").Within(labels))
+	h.WaitText("Put “Urgent” on the task.")
+	h.WaitState(Checkbox("Urgent").Within(labels), "checked", "true")
+	h.waitUntil("the server to hold Urgent on the task", func(context.Context) (bool, error) {
+		return slices.Equal(h.Task(u, report.ID).Labels, []string{"Urgent"}), nil
+	})
+	assert.Equal(t, []string{"Urgent"}, h.labelNames(u, work.ID), "Work has one label of the name")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
 }
 
 // TestCreateFromThePickers: quick add's "New project…" makes a project and

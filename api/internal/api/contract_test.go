@@ -144,7 +144,9 @@ var bodyFor = map[string]string{
 // answers, not the 404. The probes, which take any query string, such as
 // an uptime checker's cache-buster, and the sign-in routes, which identity
 // and the browser send their own parameters to, are left out; so are
-// bodies on reads, which no read takes.
+// bodies on reads, which no read takes. So are the MCP server's two routes:
+// /mcp reads JSON-RPC, whose messages the SDK checks, and its metadata is
+// a public document, which any query leaves as it is.
 func TestEveryRouteRefusesWhatItDoesNotTake(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -152,7 +154,8 @@ func TestEveryRouteRefusesWhatItDoesNotTake(t *testing.T) {
 	checked := 0
 	for _, route := range api.Routes() {
 		key := route.Method + " " + route.Path
-		if route.Access == api.SignIn || route.Path == "/api/health" || route.Path == "/api/live" {
+		if route.Access == api.SignIn || route.Access == api.MCP || route.Path == "/api/health" ||
+			route.Path == "/api/live" || route.Path == "/.well-known/oauth-protected-resource/mcp" {
 			continue
 		}
 		t.Run(key, func(t *testing.T) {

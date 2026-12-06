@@ -164,7 +164,7 @@ func TestPoolExposesNoWayToQuery(t *testing.T) {
 	for i := range typ.NumMethod() {
 		methods = append(methods, typ.Method(i).Name)
 	}
-	assert.Equal(t, []string{"Close", "Ping", "Stats", "WithNobody", "WithUser"}, methods)
+	assert.Equal(t, []string{"Close", "Ping", "Stats", "Transactions", "WithNobody", "WithUser"}, methods)
 
 	st := typ.Elem()
 	for i := range st.NumField() {
