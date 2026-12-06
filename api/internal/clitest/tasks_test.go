@@ -203,7 +203,7 @@ func TestAFilterOfDoneAndOpenTasksMarksTheDone(t *testing.T) {
 	gift := addJSON(t, h, "Decided on a gift for Anna’s parents", "--due", "2030-04-15", "-p", "3")
 	addJSON(t, h, "Call the plumber", "--due", "2030-04-15")
 	vitamin := addJSON(t, h, "Take vitamin", "--due", "2030-04-15")
-	for _, ref := range []string{gift.ShortID, vitamin.ShortID} {
+	for _, ref := range []string{gift.ID.String(), vitamin.ID.String()} {
 		r := h.Run("done", ref)
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	}
@@ -248,9 +248,11 @@ func TestAFilterOfDoneAndOpenTasksMarksTheDone(t *testing.T) {
 	assert.Contains(t, r.Stdout, "Call the plumber")
 	assert.NotContains(t, r.Stdout, render.DoneMark, "the default list is open tasks only")
 
-	r = h.Run("show", gift.ShortID)
+	// By its id: a short id printed at the add can be shared by a task made
+	// after it, and is then no longer the task's reference.
+	r = h.Run("show", gift.ID.String())
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
-	assert.True(t, strings.HasPrefix(r.Stdout, "  "+gift.ShortID+"  Decided on a gift for Anna’s parents  "+render.DoneMark+"\n"), "%s", r.Stdout)
+	assert.Regexp(t, `^  [0-9a-f]{4,}  Decided on a gift for Anna’s parents  `+regexp.QuoteMeta(render.DoneMark)+`\n`, r.Stdout)
 }
 
 // Every flag of add reaches the server as the member it maps to, which the
