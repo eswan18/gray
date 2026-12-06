@@ -129,18 +129,21 @@ func TestResolveLabels(t *testing.T) {
 		"no label of the project has the id " + theirs.ID.String(),
 	}, f.Fields["labels"])
 
-	// Two labels whose names differ only in case are both listed.
-	upper := e.label(e.a, work, "ERRAND")
-	_, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{"home", "Errand"})
-	f = requireField(t, err, "labels")
-	assert.Equal(t, []string{`the name "Errand" matches 2 labels; give the id:`,
-		errand.ID.String() + ` "errand"`, upper.ID.String() + ` "ERRAND"`}, f.Fields["labels"])
+	// Two labels of one project cannot differ only in case (migration
+	// 0014), so a name in any case finds the one label.
+	got, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{"ERRAND"})
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{errand.ID}, labelIDs(got))
+	upper := e.label(e.a, work, "zebra crossing")
 	got, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{upper.ID.String(), errand.ID.String()})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{upper.ID, errand.ID}, labelIDs(got))
 
 	// A deleted label is not found.
 	e.softDelete(e.a, "labels", upper.ID)
+	_, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{"Zebra Crossing"})
+	f = requireField(t, err, "labels")
+	assert.Equal(t, []string{`no label of the project is named "Zebra Crossing"`}, f.Fields["labels"])
 	got, err = e.ops.ResolveLabels(e.ctx, e.a, work, []string{"Errand"})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{errand.ID}, labelIDs(got))
