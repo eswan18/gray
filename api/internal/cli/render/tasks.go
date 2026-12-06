@@ -113,6 +113,15 @@ func labelList(names []string) string {
 // dropped, so a line is at least 2 + the id + 2 + 10 columns wide (18 for a
 // four-digit id). Widths are terminal columns.
 //
+// Every column is padded by Width, so that the columns line up on an
+// ordinary terminal whatever the titles hold, and no line is wider than
+// o.Width at its widest (MaxWidth), on any terminal: the room a line
+// leaves the titles is counted at its widest, and the titles are cut so
+// that each, padded, fits it (fitColumn); the labels, the last cell, are
+// cut to the room their own line leaves them at its widest. A column of
+// gray's own keeps room for its cells' Slack, which only a server's short
+// id can have.
+//
 // With colour, an overdue due label is red, "today" yellow, priority 1 and
 // its title bold, short ids dim and labels cyan.
 func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
@@ -121,41 +130,58 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		return err
 	}
 	rows := make([]cells, len(tasks))
-	var idW, titleW, noteW, prioW, dueW, repeatW, labelsW int
+	var id, note, prio, due, repeat column
+	// The titles' and the labels' widest, by Width and at their widest.
+	var titleW, titleMax, labelsW, labelsMax int
 	for i, t := range tasks {
 		c := taskCells(t, o)
 		rows[i] = c
-		idW = max(idW, o.measure(c.id))
-		titleW = max(titleW, o.measure(c.title))
-		noteW = max(noteW, o.measure(c.note))
-		prioW = max(prioW, o.measure(c.priority))
-		dueW = max(dueW, o.measure(c.due))
-		repeatW = max(repeatW, o.measure(c.repeat))
-		labelsW = max(labelsW, o.measure(c.labels))
+		id.add(c.id)
+		note.add(c.note)
+		prio.add(c.priority)
+		due.add(c.due)
+		repeat.add(c.repeat)
+		titleW = max(titleW, termtext.Width(c.title))
+		titleMax = max(titleMax, termtext.MaxWidth(c.title))
+		labelsW = max(labelsW, termtext.Width(c.labels))
+		labelsMax = max(labelsMax, termtext.MaxWidth(c.labels))
 	}
 
+	titles := make([]string, len(rows))
+	for i, c := range rows {
+		titles[i] = c.title
+	}
+	// Off a terminal nothing is cut, and the titles are padded to no more
+	// than maxPipedTitleWidth: one long title does not pad every other row
+	// out to it.
+	padW, labelsShown := min(titleW, maxPipedTitleWidth), labelsW > 0
 	if o.Width > 0 {
 		// gray's own columns give way, least needed first, when they leave
 		// the titles too little room even with no labels.
-		base := 2 + idW + 2 + min(titleW, minTitleWidth)
-		for _, w := range []*int{&noteW, &repeatW, &prioW, &dueW} {
-			if base+cost(noteW)+cost(prioW)+cost(dueW)+cost(repeatW) <= o.Width {
+		base := 2 + id.widest() + 2 + min(titleMax, minTitleWidth)
+		for _, c := range []*column{&note, &repeat, &prio, &due} {
+			if base+note.cost()+prio.cost()+due.cost()+repeat.cost() <= o.Width {
 				break
 			}
-			*w = 0
+			*c = column{}
 		}
-	}
-	titleW, labelsW = fitColumns(o.Width, 2+idW+2+cost(noteW)+cost(prioW)+cost(dueW)+cost(repeatW), titleW, labelsW)
-	padW := titleW
-	if o.Width <= 0 {
-		// Off a terminal nothing is cut, and the titles are padded to no
-		// more than maxPipedTitleWidth: one long title does not pad every
-		// other row out to it.
-		padW = min(titleW, maxPipedTitleWidth)
+		others := 2 + id.widest() + 2 + note.cost() + prio.cost() + due.cost() + repeat.cost()
+		titleRoom, labelsRoom := fitColumns(o.Width, others, titleMax, labelsMax)
+		labelsShown = labelsRoom > 0
+		if !labelsShown && note.width+prio.width+due.width+repeat.width == 0 {
+			// The title ends the line, unpadded: each is cut to the room its
+			// own line leaves it.
+			padW = 0
+			for i, c := range rows {
+				titles[i] = termtext.CutMax(c.title, max(o.Width-2-id.width-termtext.Slack(c.id)-2, titleRoom))
+			}
+		} else {
+			titles, padW = fitColumn(titles, max(o.Width-others-cost(labelsRoom), titleRoom))
+		}
 	}
 
 	var b strings.Builder
-	for _, c := range rows {
+	for i, c := range rows {
 		titleColor, dueColor := "", ""
 		if c.p1 {
 			titleColor = bold
@@ -166,27 +192,34 @@ func Tasks(w io.Writer, tasks []wire.Task, o Options) error {
 		case c.today:
 			dueColor = yellow
 		}
-		title := c.title
-		if o.Width > 0 {
-			title = o.cut(c.title, titleW)
-		}
-		line := []cell{{c.id, dim}, {title, titleColor}}
-		widths := []int{idW, padW}
-		add := func(text string, w int, sgr string) {
-			if w > 0 {
-				line = append(line, cell{o.cut(text, w), sgr})
-				widths = append(widths, w)
+		line := []cell{{c.id, dim}, {titles[i], titleColor}}
+		widths := []int{id.width, padW}
+		// widest is what the line takes so far at its widest, the two
+		// spaces after its last cell included.
+		widest := 2 + id.width + termtext.Slack(c.id) + 2 + padW + termtext.Slack(titles[i]) + 2
+		add := func(text string, col column, sgr string) {
+			if col.width > 0 {
+				line = append(line, cell{text, sgr})
+				widths = append(widths, col.width)
+				widest += col.width + termtext.Slack(text) + 2
 			}
 		}
-		prio := ""
+		prioColor := ""
 		if c.p1 {
-			prio = bold
+			prioColor = bold
 		}
-		add(c.note, noteW, "")
-		add(c.priority, prioW, prio)
-		add(c.due, dueW, dueColor)
-		add(c.repeat, repeatW, "")
-		add(c.labels, labelsW, cyan)
+		add(c.note, note, "")
+		add(c.priority, prio, prioColor)
+		add(c.due, due, dueColor)
+		add(c.repeat, repeat, "")
+		if labelsShown {
+			labels := c.labels
+			if o.Width > 0 {
+				labels = termtext.CutMax(labels, o.Width-widest)
+			}
+			line = append(line, cell{labels, cyan})
+			widths = append(widths, 0)
+		}
 		writeRow(&b, "  ", line, widths, o)
 	}
 	_, err := io.WriteString(w, b.String())

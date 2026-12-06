@@ -17,16 +17,17 @@ type kv struct {
 }
 
 // writeKeyValues writes rows with their keys padded to the longest key
-// (in columns) and two spaces, each line indented by indent. On a terminal
-// of known width each value is cut to the room the line leaves it, and its
-// runs of spaces made one (Options.fitLine), to no fewer than 10 columns.
+// (by Width) and two spaces, each line indented by indent. On a terminal
+// of known width each value is cut to the room its line leaves it at its
+// widest, and its runs of spaces made one (Options.fitLine), to no fewer
+// than 10 columns.
 func writeKeyValues(b *strings.Builder, indent string, rows []kv, o Options) {
 	keyW := 0
 	for _, r := range rows {
-		keyW = max(keyW, o.measure(r.key))
+		keyW = max(keyW, termtext.Width(r.key))
 	}
 	for _, r := range rows {
-		v := o.fitLine(r.value, max(o.Width-len(indent)-keyW-2, minNameWidth))
+		v := o.fitLine(r.value, max(o.Width-len(indent)-keyW-termtext.Slack(r.key)-2, minNameWidth))
 		writeRow(b, indent, []cell{{r.key, ""}, {v, r.sgr}}, []int{keyW, 0}, o)
 	}
 }
@@ -44,7 +45,7 @@ func Task(w io.Writer, t wire.Task, o Options) error {
 		titleColor = bold
 	}
 	id := termtext.CleanCut(t.ShortID, maxIDWidth)
-	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-o.measure(id)-2, minTitleWidth))
+	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-termtext.MaxWidth(id)-2, minTitleWidth))
 	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+paint(title, o.Color, titleColor), " ") + "\n\n")
 	writeKeyValues(&b, "  ", detailRows(t, o), o)
 	if t.Description != nil && termtext.Visible(*t.Description) {
@@ -212,7 +213,7 @@ func Action(w io.Writer, a ActionLine, o Options) error {
 		tail.WriteString("   " + u)
 		painted.WriteString("   " + paint(u, o.Color, dim))
 	}
-	title := o.fitLine(termtext.Clean(a.Title), max(o.Width-o.measure(head)-o.measure(tail.String()), minTitleWidth))
+	title := o.fitLine(termtext.Clean(a.Title), max(o.Width-termtext.MaxWidth(head)-termtext.MaxWidth(tail.String()), minTitleWidth))
 	_, err := io.WriteString(w, strings.TrimRight(head+title+painted.String(), " ")+"\n")
 	return err
 }
@@ -235,7 +236,7 @@ func Read(w io.Writer, items []string, o Options) error {
 	for i, item := range items {
 		cleaned[i] = termtext.Clean(item)
 	}
-	line := o.fitLine(strings.Join(cleaned, ", "), max(o.Width-o.measure(readHead), minTitleWidth))
+	line := o.fitLine(strings.Join(cleaned, ", "), max(o.Width-termtext.MaxWidth(readHead), minTitleWidth))
 	_, err := io.WriteString(w, strings.TrimRight(readHead+line, " ")+"\n")
 	return err
 }

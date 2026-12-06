@@ -145,10 +145,11 @@ func TestTaskLinesFitTheWidth(t *testing.T) {
 
 // TestColumnsAlignByDisplayWidth finds each task's due label in its line
 // and checks that it starts at the same column on every line, whatever the
-// titles hold: by Width off a terminal, and on a terminal of known width by
-// MaxWidth, the bound gray lays out by there (where a terminal draws
-// narrower than the bound, a column shifts left, which is harmless; it
-// never runs past the edge).
+// titles hold, by Width, what an ordinary terminal draws, on a terminal of
+// known width as off one. (Columns were once padded by MaxWidth on a
+// terminal, which put a later column one to the left, on an ordinary
+// terminal, for each character of ambiguous width a title held; this test
+// measured by MaxWidth then, and so could not see it.)
 func TestColumnsAlignByDisplayWidth(t *testing.T) {
 	for _, w := range widths {
 		var b bytes.Buffer
@@ -174,9 +175,6 @@ func TestColumnsAlignByDisplayWidth(t *testing.T) {
 			at := strings.Index(lines[i], "  "+label)
 			require.GreaterOrEqual(t, at, 0, "width %d: %q has no %q", w, lines[i], label)
 			c := termtext.Width(lines[i][:at])
-			if w > 0 {
-				c = termtext.MaxWidth(lines[i][:at])
-			}
 			if col < 0 {
 				col = c
 			}
@@ -199,11 +197,11 @@ func withNotes(tasks []wire.Task) []wire.Task {
 // hasNote is whether a list should mark t as having a note.
 func hasNote(t wire.Task) bool { return t.Description != nil && termtext.Visible(*t.Description) }
 
-// runeAt is the character of line that starts at column col, as MaxWidth
+// runeAt is the character of line that starts at column col, as Width
 // measures the line before it, or "" when none starts there.
 func runeAt(line string, col int) string {
 	for i, r := range line {
-		switch w := termtext.MaxWidth(line[:i]); {
+		switch w := termtext.Width(line[:i]); {
 		case w == col:
 			return string(r)
 		case w > col:
@@ -215,12 +213,13 @@ func runeAt(line string, col int) string {
 
 // TestTheMarksLineUp: the note mark and the repeat mark each start at one
 // column on every line whose task has it, whatever the titles hold, and a
-// line whose task has not has nothing there. On a terminal of known width
-// that column is found by MaxWidth, the bound gray lays out by there. Off a
-// terminal it is found by Width; there nothing is cut, so a title longer
-// than the 60 columns titles are padded to pushes the rest of its own line
-// right, and such lines are left out. Where a narrow terminal drops a mark's
-// column, no line has it.
+// line whose task has not has nothing there. The column is found by Width,
+// what an ordinary terminal draws, on a terminal of known width as off one
+// (on a terminal it was once found by MaxWidth, by which gray padded
+// there). Off a terminal nothing is cut, so a title longer than the 60
+// columns titles are padded to pushes the rest of its own line right, and
+// such lines are left out. Where a narrow terminal drops a mark's column,
+// no line has it.
 func TestTheMarksLineUp(t *testing.T) {
 	marks := []struct {
 		glyph string
@@ -237,10 +236,7 @@ func TestTheMarksLineUp(t *testing.T) {
 			require.NoError(t, Tasks(&b, set, opts(w)))
 			lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 			require.Len(t, lines, len(set))
-			measure := termtext.MaxWidth
-			if w == 0 {
-				measure = termtext.Width
-			}
+			measure := termtext.Width
 			for _, m := range marks {
 				if w == 0 || w >= 50 {
 					// Wide enough for every column of these sets.
@@ -288,7 +284,10 @@ func TestTheMarksLineUp(t *testing.T) {
 // holds: the mark itself, after blank glyphs that cleaning keeps (the
 // braille blank), after tabs or wide spaces (each run made one space), or
 // far beyond the title column's width, where the title is cut. A title
-// keeps to its own column.
+// keeps to its own column. The column is found by Width, as an ordinary
+// terminal draws the line, since columns are padded by Width; on a
+// terminal that draws a title's characters wider, its row's later columns
+// shift right, the title's text with them.
 func TestATitleCannotForgeTheNoteMark(t *testing.T) {
 	blank := strings.Repeat("\U00002800", 40)
 	set := []wire.Task{
@@ -309,7 +308,7 @@ func TestATitleCannotForgeTheNoteMark(t *testing.T) {
 		require.Len(t, lines, len(set))
 		at := strings.Index(lines[0], "  "+NoteMark)
 		require.GreaterOrEqual(t, at, 0, "width %d: %q", w, lines[0])
-		col := termtext.MaxWidth(lines[0][:at+2])
+		col := termtext.Width(lines[0][:at+2])
 		for _, line := range lines[1:] {
 			assert.NotEqual(t, NoteMark, runeAt(line, col), "width %d: %q passes for a task with a note", w, line)
 		}

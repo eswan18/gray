@@ -5,9 +5,10 @@
 // Today and the account's zone come in Options.
 //
 // Every string from outside gray passes through Clean (termtext.Clean)
-// before it is written, and is measured in terminal columns
+// before it is written, and is padded in terminal columns
 // (termtext.Width), so columns line up whatever script or emoji a title
-// holds. Colour is ANSI SGR only, written by this package alone, around
+// holds; what is cut to fit is measured at its widest (see fitColumn).
+// Colour is ANSI SGR only, written by this package alone, around
 // text already cleaned, and only when Options.Color is set: UseColor
 // decides that from the terminal and the settings, and --json never has
 // it. JSON is the server's own bytes (JSON, JSONLines), never cleaned, with
@@ -84,24 +85,17 @@ type cell struct {
 	sgr  string
 }
 
-// measure is how o measures text that is laid out: on a terminal of known
-// width (o.Width above 0), termtext.MaxWidth, an upper bound, so that what
-// is cut or padded to fit never runs past the terminal's edge whatever the
-// terminal draws wider; otherwise termtext.Width, since nothing is cut.
-func (o Options) measure(s string) int {
-	if o.Width > 0 {
-		return termtext.MaxWidth(s)
-	}
-	return termtext.Width(s)
-}
-
-// cut is s cut to w columns as o measures them, ending in "…".
-func (o Options) cut(s string, w int) string {
-	if o.Width > 0 {
-		return termtext.CutMax(s, w)
-	}
-	return termtext.Truncate(s, w)
-}
+// Columns are padded by termtext.Width, which is what an ordinary terminal
+// draws, so that they line up there whatever characters the text holds.
+// On a terminal of known width (o.Width above 0), whatever is cut or
+// wrapped to fit is measured by termtext.MaxWidth, an upper bound, and a
+// padded cell, which takes its column's width plus its own termtext.Slack
+// at its widest, is cut so that the two fit (fitColumn): no line is wider
+// than the terminal on any terminal, so none is wrapped there, where a
+// hostile title could start a line gray did not write. On a terminal that
+// draws some characters wider than Width (East Asian ambiguous width as
+// two columns, an emoji sequence as its parts), a row's later columns
+// shift right by what its own text draws wider: shifted, never wrapped.
 
 // fitLine is s, a line of server text that is clean, made one cell of at
 // most w columns: runs of spaces made one (termtext.Squeeze), and, on a
@@ -126,19 +120,75 @@ func (o Options) wrap(s string, w int) []string {
 }
 
 // writeRow writes cells as one line, indented by indent: each but the last
-// padded to its column's width (as o measures it) and followed by two
-// spaces, and no white space at the end of the line.
+// padded by Width to its column's width and followed by two spaces, and no
+// white space at the end of the line.
 func writeRow(b *strings.Builder, indent string, cells []cell, widths []int, o Options) {
 	var line strings.Builder
 	line.WriteString(indent)
 	for i, c := range cells {
 		line.WriteString(paint(c.text, o.Color, c.sgr))
 		if i < len(cells)-1 {
-			line.WriteString(strings.Repeat(" ", max(widths[i]-o.measure(c.text), 0)+2))
+			line.WriteString(strings.Repeat(" ", max(widths[i]-termtext.Width(c.text), 0)+2))
 		}
 	}
 	b.WriteString(strings.TrimRight(line.String(), " "))
 	b.WriteByte('\n')
+}
+
+// column is a column of cells that are never cut (a short id, a priority,
+// a due date, a mark): its width by Width, the widest of its cells, and
+// the most any of its cells draws wider than that on some terminal (its
+// largest Slack), which the line keeps room for.
+type column struct {
+	width, slack int
+}
+
+// add widens c for the cell s.
+func (c *column) add(s string) {
+	c.width = max(c.width, termtext.Width(s))
+	c.slack = max(c.slack, termtext.Slack(s))
+}
+
+// widest is what c takes on a line at its widest.
+func (c column) widest() int { return c.width + c.slack }
+
+// cost is what c adds to a line at its widest, with the two spaces before
+// it: nothing for a column that is not there.
+func (c column) cost() int { return cost(c.widest()) }
+
+// fitColumn cuts texts, the cells of a column that is cut to fit and
+// padded (titles, names), for a line that leaves the column room columns
+// at its widest: each cell, padded by Width to the column's width, then
+// takes at most room columns on any terminal, which is that width plus
+// the cell's own Slack. It returns the cells as cut and the column's
+// width, the Width of the widest.
+//
+// The column is the widest w at which every text, cut to it by Width
+// (termtext.Truncate), fits so (termtext.WidestColumn): a text that draws
+// wider somewhere (a quote, an ellipsis, Cyrillic) takes the room it needs
+// from every row alike, so that the rows stay aligned. But for no one
+// row's sake is w less than half the room: a text that would need it (one
+// drawn more than twice as wide by some terminal, such as a long emoji
+// sequence) is cut shorter, on its own row, so that it fits in w columns
+// with room-w to spare (termtext.CutColumn). Any text no wider than twice
+// its Width fits at half the room.
+func fitColumn(texts []string, room int) ([]string, int) {
+	most := 0
+	for _, s := range texts {
+		most = max(most, termtext.Width(s))
+	}
+	w := most
+	for _, s := range texts {
+		w = termtext.WidestColumn(s, room, w)
+	}
+	w = max(w, min(most, room/2))
+	shown := make([]string, len(texts))
+	width := 0
+	for i, s := range texts {
+		shown[i] = termtext.CutColumn(s, w, room-w)
+		width = max(width, termtext.Width(shown[i]))
+	}
+	return shown, width
 }
 
 // fit returns the width a column that may be cut gets on a line of total

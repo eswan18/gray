@@ -402,6 +402,29 @@ $ gray done a3f9
   upper bound of its width, and long bodies are wrapped with their
   continuation lines indented, so that no text can wrap onto a line that
   passes for one of gray's.
+- Terminals differ on how wide some characters are: one of East Asian
+  ambiguous width (the typographic quotes and apostrophe, the ellipsis, the
+  dashes, `×`, `°`, Greek and Cyrillic letters) is one column on an
+  ordinary terminal and two on one set for East Asian text, and an emoji
+  sequence joined by zero-width joiners is one character to some terminals
+  and its parts side by side to others. So two measures: a text's width
+  (`termtext.Width`), what an ordinary terminal draws, and its upper bound
+  (`termtext.MaxWidth`), the widest any terminal draws it; the difference
+  is its slack (`termtext.Slack`). Columns are padded by the width, so
+  that they line up on an ordinary terminal whatever a title holds. A
+  padded cell takes, at its widest, its column's width plus its own slack,
+  and a line at its widest is never wider than the terminal: the room a
+  line leaves a padded column (a title, a name) is counted at its widest,
+  the column is the widest at which every cell, cut to it by width, fits
+  that room with its slack (`render.fitColumn`), and the last cell of a
+  line (the labels, an expression, a value) is cut by the upper bound to
+  the room its own line leaves it. A text that draws wider somewhere so
+  takes the room it needs from every row alike, keeping them aligned; but
+  the column never narrows below half its room for one row's sake: a text
+  that would need it (only an emoji sequence of three or more parts draws
+  more than twice its width) is cut shorter on its own row. On a terminal
+  that draws wider than the width, a row's later columns shift right by
+  that row's own slack: a row may be misaligned there, never wrapped.
 - `--json` on any command prints the server's JSON for that result and
   nothing else, for scripts. It keeps the server's values exactly but
   escapes, inside strings, the characters a terminal would act on.
@@ -700,7 +723,8 @@ API's resource allowed. That is a manual step for the owner at deploy time.
   SSH) is found only after the browser; completion may show a keychain
   unlock dialog, bounded by its 2 s.
 - Terminals differ on the width of emoji sequences and East Asian
-  ambiguous characters: columns may shift, never wrap.
+  ambiguous characters: columns line up on an ordinary terminal, and on
+  one that draws those wider they may shift, never wrap (section 7).
 - Resizing the terminal while the picker is open can leave stray lines.
 - Windows is compiled, not supported: no lock, no file store, no picker.
 - Creates cannot be retried after a timeout (no idempotency key), and

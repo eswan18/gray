@@ -1,58 +1,58 @@
 --- drawn
 |Complete which task?
-|› a3f9  Buy milk                         ✎      tomorrow 09:30
-|  7c21  Water plants                            Sat             ↻
-|  e80b  File taxes before the deadlin…  ✎  p1  Nov 28!            money, home
+|› a3f9  Buy milk                     ✎      tomorrow 09:30
+|  7c21  Water plants                        Sat             ↻
+|  e80b  File taxes before the dead…  ✎  p1  Nov 28!            money, home
 |  0d4c  牛乳を買う 👨‍👩‍👧 Café au lait          2027-04-15         買い物
-|  b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|  b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  5 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
 (cursor shown at row 0, column 21)
 --- after "\x1b[B"
 |Complete which task?
-|  a3f9  Buy milk                         ✎      tomorrow 09:30
-|› 7c21  Water plants                            Sat             ↻
-|  e80b  File taxes before the deadlin…  ✎  p1  Nov 28!            money, home
+|  a3f9  Buy milk                     ✎      tomorrow 09:30
+|› 7c21  Water plants                        Sat             ↻
+|  e80b  File taxes before the dead…  ✎  p1  Nov 28!            money, home
 |  0d4c  牛乳を買う 👨‍👩‍👧 Café au lait          2027-04-15         買い物
-|  b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|  b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  5 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
 (cursor shown at row 0, column 21)
 --- after "\x1b[B"
 |Complete which task?
-|  a3f9  Buy milk                         ✎      tomorrow 09:30
-|  7c21  Water plants                            Sat             ↻
-|› e80b  File taxes before the deadlin…  ✎  p1  Nov 28!            money, home
+|  a3f9  Buy milk                     ✎      tomorrow 09:30
+|  7c21  Water plants                        Sat             ↻
+|› e80b  File taxes before the dead…  ✎  p1  Nov 28!            money, home
 |  0d4c  牛乳を買う 👨‍👩‍👧 Café au lait          2027-04-15         買い物
-|  b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|  b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  5 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
 (cursor shown at row 0, column 21)
 --- after "\x1b[B"
 |Complete which task?
-|  a3f9  Buy milk                         ✎      tomorrow 09:30
-|  7c21  Water plants                            Sat             ↻
-|  e80b  File taxes before the deadlin…  ✎  p1  Nov 28!            money, home
+|  a3f9  Buy milk                     ✎      tomorrow 09:30
+|  7c21  Water plants                        Sat             ↻
+|  e80b  File taxes before the dead…  ✎  p1  Nov 28!            money, home
 |› 0d4c  牛乳を買う 👨‍👩‍👧 Café au lait          2027-04-15         買い物
-|  b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|  b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  5 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
 (cursor shown at row 0, column 21)
 --- after "\x1b[B"
 |Complete which task?
-|  a3f9  Buy milk                         ✎      tomorrow 09:30
-|  7c21  Water plants                            Sat             ↻
-|  e80b  File taxes before the deadlin…  ✎  p1  Nov 28!            money, home
+|  a3f9  Buy milk                     ✎      tomorrow 09:30
+|  7c21  Water plants                        Sat             ↻
+|  e80b  File taxes before the dead…  ✎  p1  Nov 28!            money, home
 |  0d4c  牛乳を買う 👨‍👩‍👧 Café au lait          2027-04-15         買い物
-|› b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|› b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  5 tasks · Enter picks · Esc or q cancels · ↑↓ or j k move · type or /…
 (cursor shown at row 0, column 21)
 --- after "e"
 |Complete which task? e
-|› 7c21  Water plants                            Sat             ↻
-|  e80b  File taxes before the deadlin…  ✎  p1  Nov 28!            money, home
-|  b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|› 7c21  Water plants                        Sat             ↻
+|  e80b  File taxes before the dead…  ✎  p1  Nov 28!            money, home
+|  b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  3 tasks (of 5) · Enter picks · Esc cancels · ↑↓ move · Backspace widens
 (cursor shown at row 0, column 22)
 --- after "v"
 |Complete which task? ev
-|› b4e0  evil �[31mred�[0m › 7c21 fo…                            �]0;pwned�
+|› b4e0  evil �[31mred�[0m › 7c21 f…                            �]0;pwned�
 |  1 task (of 5) · Enter picks · Esc cancels · ↑↓ move · Backspace widens
 (cursor shown at row 0, column 23)
 --- after the picker

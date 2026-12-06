@@ -16,6 +16,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli"
 	"github.com/eswan18/gray/api/internal/cli/render"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -145,6 +146,48 @@ func TestAddListShowAgainstTheServer(t *testing.T) {
 		t.Errorf("show --json: %s", p)
 	}
 	addJSON(t, h, "Another")
+}
+
+// TestATypographicApostropheKeepsItsRowInLine: the owner's list, as the
+// server stores and returns it, on a terminal of 80 columns. The row whose
+// title holds ’, one column on an ordinary terminal and two on one set for
+// East Asian text, has its priority and its due date in the columns its
+// neighbours have them in, by Width; and no line is wider than the
+// terminal at its widest.
+func TestATypographicApostropheKeepsItsRowInLine(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "apostrophe")
+	titles := []string{"Decided on a gift for Anna", "Decided on a gift for Anna’s parents", "Take vitamin"}
+	for i, args := range [][]string{
+		{titles[0], "--due", "2030-04-15", "-p", "3"},
+		{titles[1], "--due", "2030-04-15", "-p", "3"},
+		{titles[2], "--due", "2030-04-15", "--every", "day"},
+	} {
+		require.Equal(t, titles[i], addJSON(t, h, args...).Title)
+	}
+	r := h.RunEnv(func(e *cli.Env) { e.StdoutTerminal, e.Width = true, 80 }, "ls", "--color", "never")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	lines := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(r.Stdout, "\n"), "\n") {
+		assert.LessOrEqual(t, termtext.MaxWidth(line), 80, "%q", line)
+		for _, title := range titles {
+			if strings.Contains(line, "  "+title+"  ") {
+				lines[title] = line
+			}
+		}
+	}
+	require.Len(t, lines, 3, "%s", r.Stdout)
+	column := func(line, cell string) int {
+		at := strings.LastIndex(line, "  "+cell)
+		require.GreaterOrEqual(t, at, 0, "%q has no %q", line, cell)
+		return termtext.Width(line[:at+2])
+	}
+	assert.Equal(t, column(lines[titles[0]], "p3"), column(lines[titles[1]], "p3"), "%s", r.Stdout)
+	for _, title := range titles[1:] {
+		assert.Equal(t, column(lines[titles[0]], "2030-04-15"), column(lines[title], "2030-04-15"), "%s", r.Stdout)
+	}
+	assert.Contains(t, lines[titles[2]], "2030-04-15  "+render.RepeatMark, "%s", r.Stdout)
 }
 
 // Every flag of add reaches the server as the member it maps to, which the

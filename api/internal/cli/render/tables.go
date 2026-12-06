@@ -18,28 +18,31 @@ const personal = "(personal)"
 
 // Projects writes the projects, one to a line, indented by two: the name,
 // "(personal)" for the personal project, and the full id, which names a
-// project unambiguously. Names are cut to fit o.Width, to no fewer than 10
-// columns. None is "No projects.".
+// project unambiguously. Names are cut to fit o.Width at their widest, to
+// no fewer than 10 columns, and padded by Width (fitColumn). None is "No
+// projects.".
 func Projects(w io.Writer, ps []wire.Project, o Options) error {
 	if len(ps) == 0 {
 		_, err := io.WriteString(w, "No projects.\n")
 		return err
 	}
-	nameW, markW := 0, 0
-	for _, p := range ps {
-		nameW = max(nameW, o.measure(termtext.Squeeze(termtext.Clean(p.Name))))
+	names := make([]string, len(ps))
+	nameW, nameMax, markW := 0, 0, 0
+	for i, p := range ps {
+		names[i] = termtext.Squeeze(termtext.Clean(p.Name))
+		nameW = max(nameW, termtext.Width(names[i]))
+		nameMax = max(nameMax, termtext.MaxWidth(names[i]))
 		if p.IsPersonal {
-			markW = o.measure(personal)
+			markW = termtext.Width(personal)
 		}
 	}
-	total := 2 + nameW + 2 + 36
-	if markW > 0 {
-		total += 2 + markW
+	if o.Width > 0 {
+		others := 2 + 2 + 36 + cost(markW)
+		names, nameW = fitColumn(names, max(o.Width-others, min(nameMax, minNameWidth)))
 	}
-	nameW = fit(nameW, total, o.Width, minNameWidth)
 	var b strings.Builder
-	for _, p := range ps {
-		line := []cell{{o.cut(termtext.Squeeze(termtext.Clean(p.Name)), nameW), ""}}
+	for i, p := range ps {
+		line := []cell{{names[i], ""}}
 		widths := []int{nameW}
 		if markW > 0 {
 			mark := ""
@@ -87,25 +90,34 @@ func Labels(w io.Writer, groups []LabelGroup, o Options) error {
 }
 
 // Filters writes the saved filters, one to a line, indented by two: the
-// name and the expression, each made one line. To fit o.Width the
-// expression is cut first and then the name, each to no fewer than 10
-// columns. None is "No saved filters.".
+// name and the expression, each made one line. To fit o.Width at its
+// widest the expression is cut first and then the name, each to no fewer
+// than 10 columns; the names are padded by Width (fitColumn), and each
+// expression cut to the room its own line leaves it. None is "No saved
+// filters.".
 func Filters(w io.Writer, fs []wire.SavedFilter, o Options) error {
 	if len(fs) == 0 {
 		_, err := io.WriteString(w, "No saved filters.\n")
 		return err
 	}
-	nameW, exprW := 0, 0
-	for _, f := range fs {
-		nameW = max(nameW, o.measure(termtext.Squeeze(termtext.Clean(f.Name))))
-		exprW = max(exprW, o.measure(termtext.Clean(f.Where)))
+	names, exprs := make([]string, len(fs)), make([]string, len(fs))
+	nameW, nameMax, exprMax := 0, 0, 0
+	for i, f := range fs {
+		names[i], exprs[i] = termtext.Squeeze(termtext.Clean(f.Name)), termtext.Clean(f.Where)
+		nameW = max(nameW, termtext.Width(names[i]))
+		nameMax = max(nameMax, termtext.MaxWidth(names[i]))
+		exprMax = max(exprMax, termtext.MaxWidth(exprs[i]))
 	}
-	exprW = fit(exprW, 2+nameW+2+exprW, o.Width, minNameWidth)
-	nameW = fit(nameW, 2+nameW+2+exprW, o.Width, minNameWidth)
+	if o.Width > 0 {
+		exprRoom := fit(exprMax, 2+nameMax+2+exprMax, o.Width, minNameWidth)
+		names, nameW = fitColumn(names, max(o.Width-2-2-exprRoom, min(nameMax, minNameWidth)))
+		for i := range exprs {
+			exprs[i] = termtext.CutMax(exprs[i], max(o.Width-2-nameW-termtext.Slack(names[i])-2, min(exprMax, minNameWidth)))
+		}
+	}
 	var b strings.Builder
-	for _, f := range fs {
-		writeRow(&b, "  ", []cell{{o.cut(termtext.Squeeze(termtext.Clean(f.Name)), nameW), bold},
-			{o.cut(termtext.Clean(f.Where), exprW), ""}}, []int{nameW, exprW}, o)
+	for i := range fs {
+		writeRow(&b, "  ", []cell{{names[i], bold}, {exprs[i], ""}}, []int{nameW, 0}, o)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -121,7 +133,7 @@ func Filters(w io.Writer, fs []wire.SavedFilter, o Options) error {
 func Comments(w io.Writer, t wire.Task, cs []wire.Comment, me uuid.UUID, o Options) error {
 	var b strings.Builder
 	id := termtext.CleanCut(t.ShortID, maxIDWidth)
-	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-o.measure(id)-2, minTitleWidth))
+	title := o.fitLine(termtext.Clean(t.Title), max(o.Width-2-termtext.MaxWidth(id)-2, minTitleWidth))
 	b.WriteString(strings.TrimRight("  "+paint(id, o.Color, dim)+"  "+title, " ") + "\n")
 	if len(cs) == 0 {
 		b.WriteString("\n  No comments.\n")
