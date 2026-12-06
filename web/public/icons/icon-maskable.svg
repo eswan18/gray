@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <!-- icon.svg for a launcher that cuts the icon to its own shape: the square full bleed and unrounded, the bands crossing the central circle of 80% of the width that every shape keeps. Also the Apple touch icon's source, since iOS rounds an opaque square itself. -->
+  <!-- icon.svg for a launcher that cuts the icon to its own shape: the square full bleed and unrounded, the bands crossing the central circle of 80% of the width that every shape keeps, and the check inside it. Also the Apple touch icon's source, since iOS rounds an opaque square itself. -->
   <defs><clipPath id="tile"><rect width="512" height="512"/></clipPath></defs>
   <rect width="512" height="512" fill="#0B0B0A"/>
   <g clip-path="url(#tile)">
@@ -7,6 +7,7 @@
       <rect x="-200" y="150" width="912" height="14.5" fill="#EDEDEA"/>
       <rect x="-200" y="164" width="912" height="132.5" fill="#4B4B48"/>
       <rect x="-200" y="296" width="912" height="62" fill="#8E8E8A"/>
+      <polyline points="208,392 208,436 304,436" fill="none" stroke="#4B4B48" stroke-width="22"/>
     </g>
   </g>
 </svg>

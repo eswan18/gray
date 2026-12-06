@@ -162,6 +162,36 @@ describe("the icons' sources", () => {
     },
   );
 
+  /** The check of an icon's source: its points, in the bands' own turned space, its stroke and its width. */
+  function check(svg: string): { points: [number, number][]; stroke: string; width: number } {
+    const el =
+      /<polyline points="([^"]+)" fill="none" stroke="([^"]+)" stroke-width="([0-9.]+)"\/>/.exec(
+        svg,
+      );
+    expect(el, "a <polyline>").not.toBeNull();
+    const points = el![1].split(" ").map((p) => p.split(",").map(Number) as [number, number]);
+    return { points, stroke: el![2], width: Number(el![3]) };
+  }
+
+  it.each(["icons/icon.svg", "icons/icon-maskable.svg"])(
+    "%s has a small check under the bands, in the wide band's gray, its long stroke parallel to them",
+    (file) => {
+      const svg = read(`public/${file}`).toString("utf8");
+      const { points, stroke } = check(svg);
+      expect(stroke).toBe(BANDS[1]);
+      // Drawn inside the bands' turn: down its short stroke, then along
+      // its long one, which lies as the bands do.
+      const [[x0, y0], [x1, y1], [x2, y2]] = points;
+      expect(x1).toBe(x0);
+      expect(y2).toBe(y1);
+      expect(x2 - x1).toBeGreaterThan(y1 - y0);
+      expect(y1 - y0).toBeGreaterThan(0);
+      // Under the last band, clear of it.
+      const last = bands(svg).at(-1)!;
+      expect(y0).toBeGreaterThan(last.y + last.height);
+    },
+  );
+
   it("are what the committed PNGs were drawn from (npm run icons)", () => {
     // The script draws every PNG again in memory and fails, naming each,
     // where the file differs. resvg draws the same bytes on macOS and on
@@ -185,6 +215,15 @@ describe("the icons' sources", () => {
         Math.abs(band.y + band.height - size / 2),
       );
       expect(nearest, band.fill).toBeLessThan(0.4 * size);
+    }
+    // The check, to its stroke's outer edge, lies wholly inside it.
+    const { points, width } = check(svg);
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    for (const x of [Math.min(...xs) - width / 2, Math.max(...xs)]) {
+      for (const y of [Math.min(...ys), Math.max(...ys) + width / 2]) {
+        expect(Math.hypot(x - size / 2, y - size / 2), `${x},${y}`).toBeLessThan(0.4 * size);
+      }
     }
   });
 });
