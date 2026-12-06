@@ -2,10 +2,13 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -83,16 +86,30 @@ func baseConfig(idp *idptest.IDP, opts []envOption) config.Config {
 }
 
 // newEnv builds an Auth on a fresh database, connected the way the server
-// connects: db.Open as gray_app, in exec mode.
+// connects, db.Open as gray_app, in exec mode, but with generousTime to
+// open a connection.
 func newEnv(t *testing.T, opts ...envOption) *testEnv {
 	t.Helper()
 	tdb := testdb.Fresh(t)
-	pool, err := db.Open(context.Background(), tdb.AppURL)
+	pool, err := db.Open(context.Background(), generousConnect(t, tdb.AppURL))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	e := newEnvWithPool(t, pool, opts...)
 	e.tdb = tdb
 	return e
+}
+
+// generousConnect is appURL with a connect_timeout of generousTime, which
+// db.Open keeps, in place of the 5 s it gives a connection string that sets
+// none.
+func generousConnect(t *testing.T, appURL string) string {
+	t.Helper()
+	u, err := url.Parse(appURL)
+	require.NoError(t, err)
+	q := u.Query()
+	q.Set("connect_timeout", strconv.Itoa(int(generousTime/time.Second)))
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // newEnvNoDB builds an Auth whose database cannot be reached, for tests
@@ -111,25 +128,45 @@ func newEnvWithPool(t *testing.T, pool *db.Pool, opts ...envOption) *testEnv {
 	clock := newTestClock()
 	idp.SetClock(clock.Now)
 	cfg := baseConfig(idp, opts)
-	a := New(cfg, pool, nil)
-	a.nowFn = clock.Now
-	// No test built on testEnv is about the user lookup's time limits
-	// unless it sets them itself (lookup_test.go), so none races them.
-	a.lookupWait, a.lookupTimeout = generousLookupTime, generousLookupTime
-	return &testEnv{t: t, idp: idp, pool: pool, cfg: cfg, auth: a, clock: clock}
+	return &testEnv{t: t, idp: idp, pool: pool, cfg: cfg, auth: testAuth(cfg, pool, clock), clock: clock}
 }
 
-// generousLookupTime is the user lookup's wait for a turn, and its whole
-// time, in a test built on testEnv, in place of lookupWait's 2 s and
-// lookupTimeout's 5 s. Many tests sign a new user in, which looks the user
-// up, in a database the test has just made: under load that first lookup,
-// gray.ensure_user and the username's update, took longer than 5 s, the
-// lookup's context cancelled its statement (57014), and the request was
-// answered 500 with no caller, as TestTwentyConcurrentRefreshesMakeOneCall
-// once failed. Those tests are about refreshes, time zones and sign-in,
-// not the lookup's limits, which keep their own tests
-// (TestALookupWithNoTurnIsBusy, TestTheLookupLimitsAreTheProductions).
-const generousLookupTime = time.Minute
+// testAuth is New(cfg, pool, nil) for a test: on clock, and with
+// generousTime for every bound on a wait for something outside the test's
+// own code, so that no test races a limit it is not about. A test of one of
+// those limits sets it itself.
+func testAuth(cfg config.Config, pool *db.Pool, clock *testClock) *Auth {
+	a := New(cfg, pool, nil)
+	a.nowFn = clock.Now
+	a.lookupWait, a.lookupTimeout = generousTime, generousTime
+	a.refreshTimeout, a.exchangeTimeout, a.keys.timeout = generousTime, generousTime, generousTime
+	return a
+}
+
+// another is a second Auth on cfg, e's database and e's clock, with caches
+// and flights of its own, as another server process has: testAuth's, never
+// New's alone.
+func (e *testEnv) another(cfg config.Config) *Auth {
+	return testAuth(cfg, e.pool, e.clock)
+}
+
+// generousTime bounds, in a test's Auth (testAuth) and its connections to
+// the database (generousConnect), each wait that the server bounds with a
+// page load in mind: a user lookup's wait for its turn and the whole lookup
+// (lookupWait's 2 s and lookupTimeout's 5 s), a refresh and a code exchange
+// at identity's token endpoint (refreshTimeout's 3 s and exchangeTimeout's
+// 15 s), the key fetch (jwksTimeout's 5 s), and opening a database
+// connection (internal/db's connectTimeout, 5 s). On a loaded machine any
+// of them can run out with nothing wrong, and the request then goes on with
+// no caller: a lookup's statements have taken over 5 s, and
+// TestTwoUsersRefreshingConcurrentlyGetTheirOwnTokens failed so after
+// 8.55 s, as the refresh, the key fetch or the connection running out makes
+// it. The tests built on testEnv are about who is signed in, with which
+// tokens and cookies, not about those limits: each limit's own tests set it
+// (lookup_test.go, the "a timeout" cases of the refresh and the callback,
+// TestKeyFetchTimesOut), and TestTheTimeLimitsAreTheProductions pins the
+// server's.
+const generousTime = time.Minute
 
 // result is what one request through the middleware produced.
 type result struct {
@@ -148,6 +185,19 @@ func (r result) cookie(name string) *http.Cookie {
 		}
 	}
 	return nil
+}
+
+// why says, for a failure's message, how a request that should have been
+// signed in was answered: its status and body, and whether its refresh
+// backed off or ended the session. The log says why a refresh or a lookup
+// failed.
+func (r result) why() string {
+	ended := false
+	if c := r.cookie(cookieRefreshToken); c != nil && c.MaxAge < 0 {
+		ended = true
+	}
+	return fmt.Sprintf("answered %d %q, reached the handler: %t, refresh backed off: %t, session ended: %t",
+		r.rec.Code, r.rec.Body.String(), r.called, r.cookie(cookieBackoff) != nil, ended)
 }
 
 // serve sends req through Middleware to a handler that records the caller.
