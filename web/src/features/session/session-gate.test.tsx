@@ -1,6 +1,5 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
 import { http, HttpResponse } from "msw";
 import { useState } from "react";
 import { useLocation } from "react-router";
@@ -12,6 +11,7 @@ import { SessionGate } from "@/features/session/session-gate";
 import { browser } from "@/lib/browser";
 import { forgetDraftsOwner, readDraft, writeDraft } from "@/lib/drafts";
 import { signInUrl } from "@/lib/sign-in";
+import { runAxe } from "@/test/axe";
 import { home, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, ok, page, until } from "@/test/http";
 import { setMedia } from "@/test/media";
@@ -377,7 +377,7 @@ describe("accessibility", () => {
           );
           await ready();
           expect(document.documentElement).toHaveAttribute("data-theme", theme);
-          const results = await axe.run(container, {
+          const results = await runAxe(container, {
             rules: { "color-contrast": { enabled: false } },
           });
           expect(results.violations).toEqual([]);

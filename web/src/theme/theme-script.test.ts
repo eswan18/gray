@@ -66,8 +66,17 @@ describe("a file of the app's that fails to load (a rolling deploy)", () => {
     el.dispatchEvent(new Event("error"));
     el.remove();
   }
-  // jsdom cannot reload; the guard's note, written just before the
-  // reload, says one was made.
+  // jsdom cannot reload: it says "Not implemented" instead. The script
+  // reads window.location as it reloads, and under Vitest's jsdom window
+  // is the global, whose location a spy can take over: here a location of
+  // the same origin, whose reloads are counted. The guard's note, written
+  // just before a reload, says when it was made.
+  let reload: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    reload = vi.fn();
+    const origin = window.location.origin;
+    vi.spyOn(window, "location", "get").mockReturnValue({ origin, reload } as unknown as Location);
+  });
   const reloadedAt = () => sessionStorage.getItem(RELOAD_KEY);
 
   it("reloads the page once, under the stale-bundle recovery's guard", async () => {
@@ -75,13 +84,16 @@ describe("a file of the app's that fails to load (a rolling deploy)", () => {
     await runThemeScript();
     fails("script", "/assets/index-abc123.js");
     expect(reloadedAt()).toBe("1000000");
+    expect(reload).toHaveBeenCalledTimes(1);
     // Again at once, as after that reload: not again within the window.
     vi.setSystemTime(1_000_000 + RELOAD_WINDOW_MS - 1);
     fails("link", "/assets/index-abc123.css");
     expect(reloadedAt()).toBe("1000000");
+    expect(reload).toHaveBeenCalledTimes(1);
     vi.setSystemTime(1_000_000 + RELOAD_WINDOW_MS + 1);
     fails("script", "/assets/search-def456.js");
     expect(reloadedAt()).toBe(String(1_000_000 + RELOAD_WINDOW_MS + 1));
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("leaves a file that is not the app's own alone", async () => {
@@ -90,6 +102,7 @@ describe("a file of the app's that fails to load (a rolling deploy)", () => {
     fails("link", "/manifest.webmanifest");
     fails("script", "https://elsewhere.example/assets/x.js");
     expect(reloadedAt()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("never reloads when session storage cannot be used, so never in a loop", async () => {
@@ -100,5 +113,6 @@ describe("a file of the app's that fails to load (a rolling deploy)", () => {
     const set = vi.spyOn(Storage.prototype, "setItem");
     fails("script", "/assets/index-abc123.js");
     expect(set).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

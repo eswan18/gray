@@ -1,4 +1,4 @@
-import { useMutationState, useQueryClient } from "@tanstack/react-query";
+import { notifyManager, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 import { freshestTask } from "@/api/cache";
@@ -15,8 +15,15 @@ import { applyChange, editKey, type TaskChange } from "@/features/task/use-task-
  */
 export function useLiveTask(id: string): Task | undefined {
   const qc = useQueryClient();
+  // On TanStack's next tick, as its own observers hear of a change, never
+  // at once: the cache tells its listeners synchronously of a query or an
+  // observer a component builds as it renders, and a listener told then
+  // would update this component in the middle of another's render.
   const subscribe = useCallback(
-    (onChange: () => void) => qc.getQueryCache().subscribe(() => onChange()),
+    (onChange: () => void) => {
+      const later = notifyManager.batchCalls(onChange);
+      return qc.getQueryCache().subscribe(() => later());
+    },
     [qc],
   );
   const base = useSyncExternalStore(

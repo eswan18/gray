@@ -285,6 +285,29 @@ treat a change to what it renders, stores or sends as a security change.
   and the request queue and the toasts are module stores every test in a
   file shares, so a test that leaves an answer held starves the next of
   request slots: answer everything a test holds before it ends.
+- **Unit tests are quiet.** Whatever a test writes to the console fails
+  it (`test/setup.ts`): React's warnings (an update not wrapped in `act`,
+  "Cannot update a component while rendering a different component"),
+  jsdom's "Not implemented" (heard from its own virtual console) and any
+  library's complaint, each checked once the tree is unmounted, after the
+  test's other hooks. Fix the cause, never allowlist: wrap what changes
+  state in `act` (an axe run during which an answer lands: `test/axe.ts`'s
+  `runAxe`, or `settled` under the fake clock; a media query changed by
+  `setMedia`; a hook of the test's own that runs before the cleanup),
+  wait for what is on its way, and give jsdom nothing it cannot do (a
+  navigation goes through `lib/browser.ts`, or a spied `window.location`). A
+  test that provokes an error on purpose (an error boundary's) silences
+  that one with `vi.spyOn(console, "error").mockImplementation`. Vitest
+  5 shows a passing test's console only with `--silent=false`.
+- **Subscribe to the query cache as TanStack's own hooks do.** The cache
+  tells its listeners synchronously, and a component's `useQuery`, as it
+  first renders, builds a query and an observer, each an event: a
+  listener told then that updates another component does so in the middle
+  of that render ("Cannot update a component while rendering a different
+  component"). A hook that reads the cache without observing a query
+  (`just-added.tsx`'s `useCachedState`, `row-menu/live-task.ts`) hears
+  only the events it needs, through `notifyManager.batchCalls`, on
+  TanStack's next tick, with a `subscribe` that keeps its identity.
 - **A screen loaded on first use replaces its placeholder.** On a first
   load at `/search` the shell shows the search's heading until the
   screen's code arrives, and the screen's own heading, of the same role

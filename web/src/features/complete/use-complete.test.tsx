@@ -290,13 +290,18 @@ describe("asked twice for one task", () => {
     const answer = later<Task>();
     s.route("post", completeOf(plants), answer.reply);
     const { queryClient, gate, counts } = await open(s);
-    void complete(queryClient, gate, plants);
-    void complete(queryClient, gate, plants);
+    // In act: a call shows the row completed and its toast at once.
+    act(() => {
+      void complete(queryClient, gate, plants);
+      void complete(queryClient, gate, plants);
+    });
     await settle(() => s.count("POST", completeOf(plants)) === 1);
     answer.resolve(done(plants));
     await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
-    void complete(queryClient, gate, plants); // the task as it was, before the answer
-    void complete(queryClient, gate, done(plants));
+    act(() => {
+      void complete(queryClient, gate, plants); // the task as it was, before the answer
+      void complete(queryClient, gate, done(plants));
+    });
     await step(1_000);
     expect(s.count("POST", completeOf(plants))).toBe(1);
     expect(toasts()).toHaveLength(1);

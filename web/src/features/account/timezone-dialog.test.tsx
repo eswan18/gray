@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
 import { useRef, useState } from "react";
 
 import { send } from "@/api/client";
 import { keys } from "@/api/keys";
 import type { User } from "@/api/types.gen";
 import { TimezoneDialog, ZONE_WARNING } from "@/features/account/timezone-dialog";
+import { runAxe } from "@/test/axe";
 import { user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, timeout, until, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
@@ -272,7 +272,7 @@ for (const theme of ["light", "dark"] as const) {
       answers("patch", "/api/v1/me", gray(409, "CONFLICT", "The account changed"));
       const { user } = setup(undefined, layout);
       expect(
-        (await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } }))
+        (await runAxe(document.body, { rules: { "color-contrast": { enabled: false } } }))
           .violations,
       ).toEqual([]);
       await user.selectOptions(select(), "Asia/Tokyo");
@@ -280,7 +280,7 @@ for (const theme of ["light", "dark"] as const) {
       await within(dialog()).findByRole("alert");
       expect(document.documentElement).toHaveAttribute("data-theme", theme);
       expect(
-        (await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } }))
+        (await runAxe(document.body, { rules: { "color-contrast": { enabled: false } } }))
           .violations,
       ).toEqual([]);
     });

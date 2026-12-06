@@ -52,7 +52,9 @@ beforeEach(() => {
   render(<Harness />);
 });
 
-afterEach(() => setRailPinned(false));
+// In act: this hook runs before setup.ts's cleanup, with the harness still
+// mounted, and a test that ends pinned re-renders it.
+afterEach(() => act(() => setRailPinned(false)));
 
 describe("a mouse or a pen", () => {
   it.each(["mouse", "pen"])("resting on it for 150 ms opens it (%s)", (pointerType) => {

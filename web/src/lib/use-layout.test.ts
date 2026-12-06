@@ -58,6 +58,7 @@ it("follows the window's width and the pin as they change", () => {
 it("is the phone's layout below 768 px", () => {
   setMedia({ width: 767 });
   expect(renderHook(() => useLayout()).result.current).toBe("phone");
-  setMedia({ width: 768 });
+  // In act: the first hook is still mounted, and hears the change.
+  act(() => setMedia({ width: 768 }));
   expect(renderHook(() => useLayout()).result.current).toBe("desktop");
 });

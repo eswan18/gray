@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
 import { http, HttpResponse } from "msw";
 import { useLocation } from "react-router";
 
@@ -20,6 +19,7 @@ import {
 } from "@/features/quick-add/quick-add";
 import { TOO_LONG } from "@/features/quick-add/title";
 import { DRAFT_PREFIX, readDraft, writeDraft } from "@/lib/drafts";
+import { runAxe } from "@/test/axe";
 import {
   home,
   nextId,
@@ -1216,7 +1216,7 @@ for (const theme of ["light", "dark"] as const) {
     it(`has no violations axe can find in any state (${theme}, ${layout})`, async () => {
       setMedia({ dark: theme === "dark" });
       const check = async (state: string) => {
-        const { violations } = await axe.run(document.body, {
+        const { violations } = await runAxe(document.body, {
           rules: { "color-contrast": { enabled: false } },
         });
         expect(violations, state).toEqual([]);

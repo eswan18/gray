@@ -106,7 +106,10 @@ describe("a new label", () => {
   it("says a name the project has already, unsent, in the app's words, offering nothing", async () => {
     const { user, srv } = await renderManage(world());
     await user.click(within(group("Work")).getByRole("button", { name: "New label…" }));
-    await user.type(within(group("Work")).getByRole("textbox"), "waiting{Enter}");
+    await user.type(within(group("Work")).getByRole("textbox"), "waiting");
+    // In act: the form's answer, sending nothing, comes with no timer,
+    // while the key's own promise goes on.
+    await act(() => user.keyboard("{Enter}"));
     await settle(() => screen.queryByRole("alert") !== null);
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Work already has a label named “waiting”.",
