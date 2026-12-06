@@ -30,7 +30,8 @@ gray reads markers among the words, and the words left are the title:
 
   due DATE [TIME]   the due date: due tom, due fri, due apr 15, due 4/15,
                     due 2027-04-15, with a time: due tom 2pm, due fri at 9:30;
-                    a time alone, due 9am, is today, or tomorrow once passed
+                    a time alone, due 9am, is today, or tomorrow once passed;
+                    du is due typed short: du fri, du tom 2pm
   +3d +2w +1m +1y   that long after today, with a time if you like: +3w 9am
   every PERIOD      a repeat: every day, every 2 weeks, every weekday,
                     every mon,wed,fri, every month-end; with no date, it
@@ -43,9 +44,9 @@ gray reads markers among the words, and the words left are the title:
 says what it read; a name that matches nothing, or a date that names no
 day, stays in the title, and a note says so. A flag and a marker that set
 one field differently are refused, and nothing is added; labels from both
-are added together. So a title that holds a bare p1, due and a date, every
-and a period, or the name of one of your projects or labels after /, + or
-#, as an older script may pass, is now read: --literal takes the title
+are added together. So a title that holds a bare p1, due or du and a date,
+every and a period, or the name of one of your projects or labels after /,
++ or #, as an older script may pass, is now read: --literal takes the title
 exactly as given and reads no marker.
 
 Your shell removes the quotes it reads. To quote words for gray, so that it
@@ -90,7 +91,7 @@ gray add prints the task's short id, which other commands take.`,
 	}
 	addTaskFlags(cmd, &f)
 	cmd.Flags().BoolVar(&f.literal, flagLiteral, false,
-		"take the title exactly as given: read no due, every, p1 to p4, /project, +label or #label in it")
+		"take the title exactly as given: read no due, du, every, p1 to p4, /project, +label or #label in it")
 	return cmd
 }
 

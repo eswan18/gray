@@ -381,6 +381,17 @@ describe("what waits", () => {
     ]);
   });
 
+  it("a due phrase's note, typed with du as with due, while the caret is in the phrase", async () => {
+    const { user } = setup();
+    await user.click(field());
+    const feb30 = "“feb 30” isn't a date, so it stays in the title.";
+    const steps = await typeKeys(user, "Party du feb 30 p1");
+    expect(steps.map((s) => s.notes)).toEqual([
+      ...Array<string[]>("Party du feb 30".length).fill([]),
+      ...Array<string[]>(" p1".length).fill([feb30]),
+    ]);
+  });
+
   it("the note of a quoted name while its quote is open, which may yet hold a space", async () => {
     const { user } = setup();
     await readTheLists();
@@ -450,6 +461,8 @@ const PIECES = [
   "every weekday",
   "every 0 days",
   "due feb 30",
+  "du tom 9am",
+  "du feb 30",
   "/Home",
   "/Hoem",
   "/hom",

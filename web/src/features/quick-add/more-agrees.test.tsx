@@ -62,12 +62,14 @@ const WORDS = {
     "due 2pm",
     "due at 9am",
     "due dec 25",
+    "du fri",
+    "du tom 2pm",
   ],
   repeat: ["every weekday", "every day", "every mon"],
   priority: ["p1", "p2", "p3"],
   project: ["/Home", "/Work", "/Personal", "/Hoem"],
   label: ["+health", "#errand", "+plumbing", "#deep", "+nope"],
-  near: ["due", "tom", "p0", "+3", "every"],
+  near: ["due", "du", "tom", "p0", "+3", "every"],
 };
 const KINDS = Object.keys(WORDS) as (keyof typeof WORDS)[];
 

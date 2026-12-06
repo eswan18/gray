@@ -70,7 +70,8 @@ export const LINES: readonly { text: string; lesson: string; hold?: number }[] =
   },
   {
     text: "Watch Friday Night Lights",
-    lesson: "Due dates are detected by the presence of “due …”. Other day words aren’t parsed.",
+    lesson:
+      "Due dates are detected by the presence of “due …” or “du …”. Other day words aren’t parsed.",
     hold: 1700,
   },
   {

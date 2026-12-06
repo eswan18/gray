@@ -118,6 +118,17 @@ func TestAddTyped(t *testing.T) {
 			before: both(me, created(titled("Pay rent"), fakeapi.Due("2027-01-31"), fakeapi.Repeating("FREQ=MONTHLY", "schedule"))),
 			calls:  []string{callMe, callCreate}, body: `{"title":"Pay rent","due_date":"2027-01-31","rrule":"FREQ=MONTHLY"}`},
 
+		// du is due typed short, the same in everything; followed by no date
+		// or time, it is a word, as due is.
+		{name: "a due date typed with du", args: []string{"add", "Dentist", "du", "tom", "2pm"},
+			before: both(me, created(titled("Dentist"), fakeapi.Due("2026-12-02"), at("14:00"))),
+			calls:  []string{callMe, callCreate}, body: `{"title":"Dentist","due_date":"2026-12-02","due_time":"14:00"}`},
+		{name: "du before no date", args: []string{"add", "Pain", "du", "jour", "DU", "fri"},
+			before: both(me, created(titled("Pain du jour"), fakeapi.Due("2026-12-04"))),
+			calls:  []string{callMe, callCreate}, body: `{"title":"Pain du jour","due_date":"2026-12-04"}`},
+		{name: "due and du", args: []string{"add", "x", "due", "fri", "du", "mon"}, before: me, calls: []string{callMe},
+			code: ExitUsage},
+
 		// # is a label's sigil as + is, where the shell passes it: in quotes.
 		// A label typed both ways is one label; # and digits alone is text,
 		// and asks for nothing.

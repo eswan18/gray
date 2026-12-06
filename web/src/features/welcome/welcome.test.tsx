@@ -293,11 +293,7 @@ describe("the example's run, on the fake clock", () => {
     demo();
     expect(screen.getByRole("button", { name: "Pause the example" })).toBeInTheDocument();
     await at(tl.steps[tl.steps.length - 1].at);
-    expect(rows()).toEqual([
-      "Sketch the logo",
-      "Watch Friday Night Lights",
-      "Water the plants",
-    ]);
+    expect(rows()).toEqual(["Sketch the logo", "Watch Friday Night Lights", "Water the plants"]);
     expect(typed()).toBe("Add a task");
     expect(screen.getByRole("button", { name: "Play the example" })).toBeInTheDocument();
     await at(60_000);

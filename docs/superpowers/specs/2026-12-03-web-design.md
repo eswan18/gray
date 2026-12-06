@@ -286,8 +286,9 @@ These are the decisions, each with its reason.
   moment. The lines: "Water the plants due tom 9am every 3 days p2 /Home
   #garden", a chip of every kind, "Tomorrow" changing in place to
   "Tomorrow, 09:00"; "Watch Friday Night Lights", where nothing is read;
-  and `Sketch the logo /"Side project" p3`, a quoted name. The first line's repeat counts days, so that it skips no month
-  on any day of the year: a monthly repeat due tomorrow would, on the
+  and `Sketch the logo /"Side project" p3`, a quoted name. The first
+  line's repeat counts days, so that it skips no month on any day of the
+  year: a monthly repeat due tomorrow would, on the
   eight or so days a year when tomorrow is a 29th to 31st, read "Every 6
   months on the 31st (months without a 31st are skipped)". A test holds
   each line's last state to what quick add itself reads and sends for it,
@@ -303,7 +304,7 @@ These are the decisions, each with its reason.
   days p2 /Home #garden” adds “Water the plants”, reading due tomorrow at
   09:00, repeats every 3 days, priority 2, project Home, label garden. …".
   Pause stops it (WCAG 2.2.2); Next shows the next line typed whole, or the
-  end with the four rows, and stops; Replay starts it again; Play at the
+  end with the three rows, and stops; Replay starts it again; Play at the
   end starts it again too.
 - *Motion.* The welcome shows, and the example begins its first key 900
   ms later. A chip arrives with a 200 ms fade and a 4 px rise. With

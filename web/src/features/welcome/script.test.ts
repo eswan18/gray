@@ -80,6 +80,17 @@ describe("the example's lines, read by the app's parser", () => {
     }
   });
 
+  it("teach what the parser reads: a date after “due” or “du”, and none from a day word alone", () => {
+    expect(LINES[1].lesson).toBe(
+      "Due dates are detected by the presence of “due …” or “du …”. Other day words aren’t parsed.",
+    );
+    const dueOf = (text: string) => readLine(text, TODAY).due_date;
+    expect(dueOf(`${LINES[1].text} due fri`)).toBe("2026-12-11");
+    expect(dueOf(`${LINES[1].text} du fri`)).toBe("2026-12-11");
+    expect(dueOf(LINES[1].text)).toBeNull();
+    expect(dueOf("Watch the game fri")).toBeNull();
+  });
+
   it("are described once, in the status's words, for assistive technology", () => {
     expect(describeExample(TODAY)).toBe(
       "An example of quick add. " +

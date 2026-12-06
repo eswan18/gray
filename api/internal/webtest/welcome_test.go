@@ -98,6 +98,7 @@ func TestANewAccountIsWelcomed(t *testing.T) {
 	h.Click(Button("Next example"))
 	h.waitExample("Other day words aren’t parsed.")
 	shown = h.exampleShows()
+	assert.Contains(t, shown, "Due dates are detected by the presence of “due …” or “du …”.")
 	assert.Contains(t, shown, "Watch Friday Night Lights")
 	assert.Contains(t, shown, "Water the plants")
 	assert.NotContains(t, shown, "Tomorrow, 09:00", "the first line's chips went with it")

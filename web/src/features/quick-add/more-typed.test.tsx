@@ -120,6 +120,29 @@ for (const layout of ["desktop", "phone"] as const) {
       expect(bodyOf(posts[0])).toMatchObject({ due_date: "2026-12-05", due_time: "14:00" });
     });
 
+    it("shows a date and time typed with du, due typed short, from the title as typed", async () => {
+      const { user, posts } = setup({ layout });
+      typeLine("Call dentist du tom 2pm");
+      await openMore(user);
+      expect(dueDate()).toHaveValue("2026-12-05");
+      expect(dueTime()).toHaveValue("14:00");
+      for (const el of [dueDate(), dueTime()]) {
+        expect(el).toHaveAttribute("readonly");
+        expect(described(el)).toBe("From the title: “du tom 2pm”");
+      }
+      // Its × gives both back to More.
+      await user.click(keepButton("du tom 2pm"));
+      expect(dueDate()).toHaveValue("");
+      expect(dueDate()).not.toHaveAttribute("readonly");
+      expect(screen.queryByText(/^From the title/)).toBeNull();
+      enter();
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(bodyOf(posts[0])).toEqual({
+        title: "Call dentist du tom 2pm",
+        project_id: personal.id,
+      });
+    });
+
     it("shows a typed project, disabled, and lists its labels", async () => {
       const { user } = setup({ layout });
       typeLine("Fix sink /Home");

@@ -772,6 +772,7 @@ function markerAt(ws: readonly Word[], i: number): Segment | null {
   if (s !== null) {
     switch (s) {
       case "due":
+      case "du": // du is due typed short, the same in everything (row 1)
         return dueAt(ws, i);
       case "every":
         return everyAt(ws, i);
@@ -843,7 +844,7 @@ function dateAt(ws: readonly Word[], k: number, seg: Segment): boolean {
   return true;
 }
 
-/** dueAt: a due phrase at ws[i], which is due (design 5.4): a date then an at-time, or an at-time then a date; null when neither follows. */
+/** dueAt: a due phrase at ws[i], which is due or du (design 5.4): a date then an at-time, or an at-time then a date; null when neither follows. */
 function dueAt(ws: readonly Word[], i: number): Segment | null {
   const seg = segment("due", i, i);
   if (dateAt(ws, i + 1, seg)) {

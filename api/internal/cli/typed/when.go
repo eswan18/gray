@@ -87,9 +87,9 @@ func dateAt(ws []word, k int, seg *segment) bool {
 	return true
 }
 
-// dueAt reads a due phrase at ws[i], which is due (design 5.4): a date,
-// then an at-time; or an at-time, then a date. False when neither follows:
-// due is then text.
+// dueAt reads a due phrase at ws[i], which is due or du (design 5.4): a
+// date, then an at-time; or an at-time, then a date. False when neither
+// follows: the word is then text.
 func dueAt(ws []word, i int) (segment, bool) {
 	seg := segment{kind: KindDue, first: i, last: i}
 	if dateAt(ws, i+1, &seg) {
