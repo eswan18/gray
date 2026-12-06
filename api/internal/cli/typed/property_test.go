@@ -18,6 +18,7 @@ import (
 var vocabulary = []string{
 	// keywords and their near misses
 	"due", "Due", "DUE", "dues", "overdue", "every", "Every", "everyday", "at", "AT",
+	"du", "Du", "DU", "dune", "duo", "jour",
 	"p1", "p2", "P3", "p4", "p0", "p5", "p10", "p1.",
 	// dates
 	"today", "tod", "tomorrow", "tom", "Tom", "yesterday", "tmrw", "mon", "fri", "Friday", "sun", "tues",
@@ -40,14 +41,14 @@ var vocabulary = []string{
 	"#123", "#42", "#1#2", `#"123"`, "#3d", "#fff", "#errand.", "#123,", "##errand", "#+3d", "+#x", "C#", "a#b",
 	"+123", "#1e3", "\U0000FF03errand",
 	// a backslash: escapes, and backslashes that escape nothing
-	`\#fff`, `\p1`, `\P2`, `\/Home`, `\+errand`, `\#errand`, `\due`, `\every`, `\+3d`, `\/"Side project"`, `\#123`,
-	`\\p1`, `\`, `C:\temp`, `\o/`, `\p5`, "\U0000FF3Cp1", "\U000000A5p1",
+	`\#fff`, `\p1`, `\P2`, `\/Home`, `\+errand`, `\#errand`, `\due`, `\du`, `\every`, `\+3d`, `\/"Side project"`,
+	`\#123`, `\\p1`, `\`, `C:\temp`, `\o/`, `\p5`, "\U0000FF3Cp1", "\U000000A5p1",
 	// quotes, alone and in words
 	`"`, "'", "\U0000201C", "\U0000201D", "\U00002018", "\U00002019", `"due`, `fri"`, `"p1"`, "Anna's", "'90s", "Smiths'",
 	`"a b"`, "\U000000AB", "\U000000BB",
 	// plain words, and words outside ASCII
 	"Buy", "milk", "Call", "mom", "Fix", "sink", "the", "a", "é", "ｄｕｅ", "\U00000501ue", "Caf\U000000E9",
-	"\U0000017Fun", "p\U0000200B1",
+	"\U0000017Fun", "p\U0000200B1", "\U0000FF44\U0000FF55", "\U00000501u",
 }
 
 // separators are the white space randomTexts puts between words.
@@ -304,15 +305,28 @@ func requireMarkersAtWordStarts(t testing.TB, text string, r Result) {
 	}
 }
 
-// reading is r as what was read, without where: its spans and escapes left
-// out, so that two lines that differ by a code point can be compared.
-func reading(r Result) Result {
+// readingAt is r as what was read and where, as the text less its code
+// point k would place it: every offset after k one less, and its escapes
+// left out, so that a line and the line less one backslash can be
+// compared. Where counts: \due +12345d and due +12345d give one note, but
+// on +12345d alone in the first, where the escape left +12345d a marker of
+// its own, and on the whole phrase in the second (design 5.3).
+func readingAt(r Result, k int) Result {
 	r.Parts, r.Notes, r.Escapes = slices.Clone(r.Parts), slices.Clone(r.Notes), nil
+	moved := func(s Span) Span {
+		if s.Start > k {
+			s.Start--
+		}
+		if s.End > k {
+			s.End--
+		}
+		return s
+	}
 	for i := range r.Parts {
-		r.Parts[i].Span = Span{}
+		r.Parts[i].Span = moved(r.Parts[i].Span)
 	}
 	for i := range r.Notes {
-		r.Notes[i].Span = Span{}
+		r.Notes[i].Span = moved(r.Notes[i].Span)
 	}
 	return r
 }
@@ -337,7 +351,8 @@ func requireEscapesChangeTheReading(t testing.TB, text string, in Input, r Resul
 		without := strings.Join(points[:k], "") + strings.Join(points[k+1:], "")
 		other := Parse(without, nil, in, worldLabels)
 		if slices.Contains(r.Escapes, k) {
-			require.NotEqual(t, reading(r), reading(other), "%q: the escape at %d changed nothing that was read", text, k)
+			require.NotEqual(t, readingAt(r, k), readingAt(other, len(points)),
+				"%q: the escape at %d changed nothing that was read", text, k)
 			continue
 		}
 		for _, part := range other.Parts {

@@ -61,6 +61,33 @@ it("sends what “Call dentist due tom 2pm p2 +health” reads, exactly", async 
   );
 });
 
+it("reads du as due typed short, and leaves a du with no date after it in the title", async () => {
+  const { posts } = setup();
+  typeLine("Pain du jour du tom 2pm");
+  expect(await screen.findByText("Due tomorrow at 14:00")).toBeInTheDocument();
+  expect(keepButton("du tom 2pm")).not.toBeNull();
+  enter();
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(bodyOf(posts[0])).toEqual({
+    title: "Pain du jour",
+    project_id: personal.id,
+    due_date: "2026-12-05",
+    due_time: "14:00",
+  });
+});
+
+it("sends a du phrase put back as title text", async () => {
+  const { posts } = setup();
+  const user = userEvent.setup();
+  typeLine("Call mom du fri");
+  expect(keepButton("du fri")).not.toBeNull();
+  await user.click(keepButton("du fri")!);
+  expect(keepButton("du fri")).toBeNull();
+  enter();
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(bodyOf(posts[0])).toEqual({ title: "Call mom du fri", project_id: personal.id });
+});
+
 it("sends a typed project and a repeat, with the date it starts on", async () => {
   const { posts } = setup();
   typeLine("Standup every weekday /Home");

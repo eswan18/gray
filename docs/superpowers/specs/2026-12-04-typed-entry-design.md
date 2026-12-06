@@ -60,7 +60,8 @@ create request the client builds from it.
 |---|---|---|
 | Kind of grammar | Markers only, no language guessing | Owner, cases |
 | Markers | `due <date> [[at] <time>]`, `+Nd\|w\|m\|y`, `every <period>`, `p1`..`p4`, `/project`, `+label` or `#label` | Owner |
-| What introduces a date | Only `due` (and `+N`); never `by`, `on`, or a bare date word | Owner |
+| What introduces a date | Only `due` or `du` (and `+N`); never `by`, `on`, or a bare date word | Owner |
+| `du` | `due` typed short, the same in everything: `du fri` is `due fri`; followed by no date or time it is text, as `due` is | Owner, 5.3 |
 | `due fri` on a Friday | Next week's | Owner |
 | Today | The account's date in the account's zone | Owner |
 | `every` | Takes a period only; the date comes from `due` | Owner |
@@ -224,7 +225,7 @@ these that applies decides what it begins:
 
 | # | The word | Begins |
 |---|---|---|
-| 1 | `due` | a due phrase (5.4), if one follows; else the word is text |
+| 1 | `due` or `du` | a due phrase (5.4), if one follows; else the word is text |
 | 2 | `every` | a repeat (5.6), if a period follows; else the word is text |
 | 3 | `p1`, `p2`, `p3` or `p4` | a priority (5.7) |
 | 4 | `+`, then one or more ASCII digits, then one of `d` `w` `m` `y`, and nothing else | a relative date (5.4), with an optional time |
@@ -255,7 +256,21 @@ content (`#"123"`, 12.18), and a label whose name is all digits can be
 typed `+123`. `#3d` is a label word, never a date (12.24): row 4 is `+`'s
 alone.
 `sat@example.com`, `overdue` and `4/5` are not keywords or forms on their
-own (7.5 to 7.7); `4/5` is read as a date only after `due`.
+own (7.5 to 7.7); `4/5` is read as a date only after `due` or `du`.
+
+**`du`** is `due` typed short, and the same in everything a due phrase is
+and does: what it takes (`du fri`, `du tom 2pm`, `du 9am`, `du fri at
+9:30`), its case (`Du Fri`, `DU fri`), its note, its escape (`\du fri`),
+its chip, its kept text and the duplicate it makes (`due fri du mon` is
+two due dates). The part's kind is `due` whichever word began it, and its
+source text is the words as typed, so a kept `due fri` does not put back
+`du fri`. Followed by no date or time, `du` is text, as `due` is, so a
+French title stays a title: `Pain du jour`, `Buy du pain` (section 14 of
+the cases). It is a keyword only as a whole plain word: `dune`, `duo`,
+`Kathmandu`, `/du` and `+du` are not it. No other word of the grammar is
+`du`: no weekday, month, date or time form, `at`, unit word or period, so
+a phrase never takes it as a later word and the rows of this table stay
+disjoint.
 
 Punctuation stuck to a word is part of it, and none is stripped: `fri.`
 is no weekday, so `due fri.` stays text (8.32), and `/Home,` names the
@@ -344,17 +359,18 @@ A time is shaped but invalid when it matches `\d{1,2}:\d{2}` or
 time (two words) or a time alone (one word). `at` followed by anything
 else is not taken (`due tom at` leaves `at` in the title).
 
-The **due phrase** begins at `due` and takes, of the words after it, the
-first of these that applies:
+The **due phrase** begins at `due`, or at `du`, `due` typed short (5.3),
+and takes, of the words after it, the first of these that applies:
 
-1. a date, then optionally an at-time (1.x, 2.1 to 2.5);
-2. an at-time, then optionally a date (2.6, 2.7, 8.8, 8.9).
+1. a date, then optionally an at-time (1.x, 2.1 to 2.5, 14.1, 14.2, 14.4);
+2. an at-time, then optionally a date (2.6, 2.7, 8.8, 8.9, 14.3, 14.5,
+   14.6).
 
-If neither applies, `due` is text (7.3, 8.30). If a date or a time the
-phrase would take is shaped but invalid, the phrase is not taken: `due` and
-every word the phrase would have taken stay text, and one note says which
-word was not understood (8.12, 8.15). A phrase with no date is a **time
-alone**.
+If neither applies, `due` or `du` is text (7.3, 8.30, 14.9 to 14.12). If a
+date or a time the phrase would take is shaped but invalid, the phrase is
+not taken: its first word and every word the phrase would have taken stay
+text, and one note says which word was not understood (8.12, 8.15, 14.22,
+14.23). A phrase with no date is a **time alone**.
 
 Exactly, a phrase is read in two steps. First its words are found by shape
 alone: which words would be its date (by the shapes above, whether or not
@@ -525,9 +541,9 @@ the order the markers were typed in, because the markers' first words are
 disjoint (no word begins two kinds of marker: the six rows of 5.3 exclude
 one another), and no marker takes a word that could begin another. The
 words a due phrase takes (dates, `at`, times), a repeat takes (periods)
-and a relative date takes (`at`, times) are never `due`, `every` or `p1`
-to `p4`, and never begin with `/` or `#`; the one that may begin with `+`
-is a due phrase's `+3w`, which gives the same date as `+3w` alone. So the
+and a relative date takes (`at`, times) are never `due`, `du`, `every` or
+`p1` to `p4`, and never begin with `/` or `#`; the one that may begin with
+`+` is a due phrase's `+3w`, which gives the same date as `+3w` alone. So the
 split of the text into markers is unique, and each marker's value depends
 only on its own words, except a label's (on the project in effect, fixed
 before any label is looked up) and an implied date (on every marker and
@@ -995,11 +1011,13 @@ a name with spaces, put the title in single quotes: gray add 'Read "due
 tomorrow" essay', gray add 'Email /"Side project"'; or use single quotes
 inside double ones. --literal takes the title exactly as given." `--due`'s
 and `--at`'s help list the new forms. `--literal`'s: "take the title
-exactly as given: read no due, every, p1 to p4, /project, +label or
+exactly as given: read no due, du, every, p1 to p4, /project, +label or
 #label in it". The help and the README also say that typed entry is on by
 default, so a title an older script passes is read when it holds a bare
-`p1`, `due` and a date, `every` and a period, or `/`, `+` or `#` and an
-existing name, and that such a script should give `--literal`.
+`p1`, `due` or `du` and a date, `every` and a period, or `/`, `+` or `#`
+and an existing name, and that such a script should give `--literal`. The
+help's and the README's row for the due phrase say that `du` is `due`
+typed short, with `du fri` and `du tom 2pm`.
 
 `#label` is read by the CLI as by the web (one grammar), but the help, its
 examples, the notes' hints and the README teach `+label`, with one
@@ -1430,7 +1448,7 @@ a UTF-16 offset, it is the code point offset plus the number of code
 points above U+FFFF before it (the file's note says so, and the `words`
 group has rows beyond the Basic Multilingual Plane, where the two differ).
 
-Groups, as `TestWebTypedCases` builds them (about 5,800 rows, 2.4 MB):
+Groups, as `TestWebTypedCases` builds them (about 6,300 rows, 2.6 MB):
 
 - `cases`: every row of the Go's case table (`cases_test.go`): the cases
   by number and the plan's and the review's rows (`w.N`, `m.N`), each
@@ -1441,11 +1459,13 @@ Groups, as `TestWebTypedCases` builds them (about 5,800 rows, 2.4 MB):
   2200-12-31), each `+N` standing alone too, and on each day of a week;
   the other forms, which depend on today less, against three; `+1m` on
   every day of 2027 and of 2028; `due feb 29` from the first and the last
-  day of every month of both.
+  day of every month of both; and every form after `du`, against the
+  world's today.
 - `times`: each time form, valid, shaped but invalid, and nearly a time,
   alone after `due` at now 0, 600 and 1440, after a date, after `at`,
-  before a date and after `+3w`; and times at their minute and either side
-  of it, from 00:00 to 23:59.
+  before a date and after `+3w`; times at their minute and either side of
+  it, from 00:00 to 23:59; and each after `du`, alone, after a date, after
+  `at` and before a date.
 - `repeats`: each period form, with no date, with a time and with a date;
   those whose first day depends on today, on each day of a week and at
   month ends, with and without a time; and every set of weekdays.
@@ -1459,17 +1479,22 @@ Groups, as `TestWebTypedCases` builds them (about 5,800 rows, 2.4 MB):
   and the characters a font may draw as one; each white-space code point as
   a separator, around a text and alone; code points that are not white
   space; characters beyond the Basic Multilingual Plane; look-alike and
-  full-width letters; `due toString 5` and other prototype words.
+  full-width letters; `due toString 5` and other prototype words; and
+  `du` in each case, last, alone, before words that are no date, beside
+  `due`, inside a word, after a sigil, quoted, escaped, and as look-alike
+  or joined letters.
 - `names`: the world's names in other cases, spacings and quotes; and every
   case-folding orbit with a member outside ASCII, five a row, as labels of
   the personal project in a world of the row's own, each named with the
   orbit's least member and typed with its greatest.
 - `given`: each field given beside a marker that sets it alike,
-  differently and as a flag's none, and alone; and, after a time alone,
-  each rule a caller may give, placed by 5.11's expression or not.
+  differently and as a flag's none, and alone, a due phrase typed with
+  `du` too; and, after a time alone, each rule a caller may give, placed
+  by 5.11's expression or not.
 - `kept`: markers put back, one, all, none that a marker has, twice, one
   of two duplicates, a project whose label then moves, a name that names
-  nothing, words that name nothing; and lists not looked up.
+  nothing, words that name nothing, a due phrase typed with `du` (and
+  `due` kept for it, which puts nothing back); and lists not looked up.
 - `random`: `randomTexts(1, 2000)`, the property tests' lines, from a
   seeded generator over a vocabulary of keywords, forms, near misses
   (`dues`, `p0`, `+3`, `/`, `every now`), names, quotes and white space,
@@ -1561,7 +1586,10 @@ than the Go. The port follows each:
   before a shortcut's body) reads exactly as before but for the sigils.
 - Two properties of the backslash, held on the same lines and in
   `FuzzTyped`: the line without an escape's backslash reads otherwise
-  (what it read, spans and escapes aside), and the line without any other
+  (what it read and where, each offset after the backslash one less, and
+  escapes aside: `\due +12345d` and `due +12345d` give one note, on
+  `+12345d` alone in the first and on the whole phrase in the second), and
+  the line without any other
   backslash that begins a word and is followed by more of it reads nothing
   that begins where the backslash was; with an independent check that each
   escape is a U+005C beginning a word and followed by more of it, that
@@ -1659,7 +1687,7 @@ than the Go. The port follows each:
   "Read p1 of the report". The chips, the CLI's "read" line, × and
   `--literal` are the remedy.
 - **Bare dates do nothing.** `Buy milk tomorrow` has no date: only `due`
-  and `+N` give one.
+  (or `du`) and `+N` give one.
 - **Punctuation** stuck to a word makes it another word (`due fri.`,
   `/Home,`) (5.3).
 - **Not read:** `2 pm` (two words), `midnight`, `tues`, `thurs`, `sept`,

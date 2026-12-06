@@ -86,7 +86,7 @@ func TestANewAccountIsWelcomed(t *testing.T) {
 	h.WaitVisible(example)
 	shown := h.exampleShows()
 	for _, s := range []string{"Water the plants due tom 9am every 3 days p2 /Home #garden", "Tomorrow, 09:00",
-		"Every 3 days", "P2", "Home", "garden", "Each marker becomes a chip the moment it is read."} {
+		"Every 3 days", "P2", "Home", "garden", "Gray extracts relevant details from your task as you type"} {
 		assert.Contains(t, shown, s)
 	}
 	assert.NotContains(t, shown, "Watch Friday Night Lights")
@@ -96,8 +96,9 @@ func TestANewAccountIsWelcomed(t *testing.T) {
 
 	// Next: the second line typed whole, the first added below it.
 	h.Click(Button("Next example"))
-	h.waitExample("“Friday” on its own is a word, not a date")
+	h.waitExample("Other day words aren’t parsed.")
 	shown = h.exampleShows()
+	assert.Contains(t, shown, "Due dates are detected by the presence of “due …” or “du …”.")
 	assert.Contains(t, shown, "Watch Friday Night Lights")
 	assert.Contains(t, shown, "Water the plants")
 	assert.NotContains(t, shown, "Tomorrow, 09:00", "the first line's chips went with it")
@@ -105,7 +106,7 @@ func TestANewAccountIsWelcomed(t *testing.T) {
 	// only playing reaches.
 	h.Click(Button("Play the example"))
 	h.WaitVisible(Button("Pause the example"))
-	h.waitExample("“+3d” is three days from today.")
+	h.waitExample("Use quotes to name projects or labels that have a space.")
 	h.Click(Button("Pause the example"))
 	h.WaitVisible(Button("Play the example"))
 	assert.Contains(t, h.exampleShows(), "Watch Friday Night Lights", "the second line was added on the way")

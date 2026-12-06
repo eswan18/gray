@@ -386,8 +386,9 @@ var otherDates = []string{
 // boundary todays, standing alone too, and on each day of a week; the
 // others, which depend on today less, against three of them; +1m, whose
 // day is held to the month's last, on every day of a common year and a
-// leap year; and due feb 29 from the first and the last day of every
-// month of both.
+// leap year; due feb 29 from the first and the last day of every month of
+// both; and each date form after du, due typed short, against the world's
+// today.
 func datesGroup() group {
 	g := group{name: "dates"}
 	for _, today := range boundaryTodays {
@@ -417,6 +418,9 @@ func datesGroup() group {
 			}
 		}
 	}
+	for _, f := range append(append([]string{}, relativeDates...), otherDates...) {
+		g.add(genRow{text: "x du " + f})
+	}
 	return g
 }
 
@@ -429,8 +433,9 @@ var times = []string{"2pm", "2PM", "2:30pm", "12am", "12pm", "12:30am", "12:59pm
 
 // timesGroup is each time alone after due at the day's start, the world's
 // 10:00 and the day's end; each after a date, after at, before a date, and
-// after +3w; and times at their minute and either side of it, from the
-// day's first to its last.
+// after +3w; times at their minute and either side of it, from the day's
+// first to its last; and each time after du, alone, after a date and after
+// at, at the world's 10:00.
 func timesGroup() group {
 	g := group{name: "times"}
 	for _, now := range []int{0, 600, 1440} {
@@ -452,6 +457,10 @@ func timesGroup() group {
 			}
 			g.add(genRow{text: "x due " + tt.time, now: nowAt(now)})
 		}
+	}
+	for _, tm := range times {
+		g.add(genRow{text: "x du " + tm}, genRow{text: "x du tom " + tm}, genRow{text: "x du at " + tm},
+			genRow{text: "x du " + tm + " fri"})
 	}
 	return g
 }
@@ -569,6 +578,22 @@ func wordsGroup() group {
 		g.add(genRow{text: "x" + ws + "due" + ws + "tom" + ws + "p1" + ws + "/Home" + ws + "+plumbing"},
 			genRow{text: ws + "Buy" + ws + ws + "milk" + ws}, genRow{text: ws})
 	}
+	// du, due typed short: in each case; as a word, last, alone, before
+	// words that are no date; inside a word and after a sigil; quoted,
+	// escaped, beside due; and look-alikes and joined code points, which
+	// make it another word.
+	for _, text := range []string{"x du fri", "x Du fri", "x dU fri", "x DU FRI", "du fri x", "x du fri p1 /Home",
+		"x du", "du", "du x", "x du du fri", "x du due fri", "x due du fri", "x du fri due mon", "x du fri du fri",
+		"x du fri +3d", "x du 9am every weekday", "x every day du 9am", "Pain du jour", "Buy du pain", "x du p1",
+		"x du every day", "x du /Home", "x du +errand", "x du #errand", `x du "fri"`, "x du fri.", "x du, fri",
+		"x du-fri", "x du:fri", "x du/fri", "x dufri", "x adu fri", "x dune fri", "x duo fri", "x dud fri",
+		"x Kathmandu fri", "x /du fri", "x +du fri", "x #du fri", `x /"du fri"`, `x "du fri"`, "x \U0000201Cdu fri\U0000201D",
+		`x \du fri`, `x \Du fri`, `x \du 9am`, `x \du`, `x \\du fri`, `x du \fri`, `\du fri du mon`, `\du +00000Y`,
+		`x \due +12345d`, `x \du feb 30`,
+		"x \U0000FF44\U0000FF55 fri", "x \U00000501u fri", "x d\U00000075\U00000301 fri", "x du\U0000200Bfri",
+		"x \U0000200Bdu fri", "x du\U000000A0fri", "x du\U00003000fri", "x du\tfri"} {
+		g.add(genRow{text: text})
+	}
 	return g
 }
 
@@ -652,6 +677,10 @@ func givenGroup() group {
 			priority: 2, project: "Home"}},
 		{"x due fri 9am p2 /Home every week", givenRow{rrule: "FREQ=DAILY", due: "2026-12-07", at: "10:00",
 			priority: 3, project: "Work"}},
+		{"x du fri", givenRow{due: "2026-12-11"}}, {"x du fri", givenRow{due: "2026-12-07"}},
+		{"x du fri", givenRow{due: "none"}}, {"x du 9am", givenRow{due: "2026-12-07"}},
+		{"x du tom 2pm", givenRow{at: "14:00"}}, {"x du tom 2pm", givenRow{at: "09:30"}},
+		{"x du tom 2pm", givenRow{at: "none"}}, {"x du 9am", givenRow{rrule: "FREQ=WEEKLY;BYDAY=SA"}},
 	} {
 		g.add(genRow{text: r.text, given: r.given})
 	}
@@ -713,6 +742,14 @@ func keptGroup() group {
 		{"Fix sink /Home #plumbing", []string{"/Home"}},
 		{"x /Hoem #plumbing", []string{"#plumbing"}},
 		{"Fix issue #123", []string{"#123"}},
+		// A due phrase typed with du: kept as typed, du and due being other
+		// texts; and one of two due phrases put back.
+		{"Call dentist du tom 2pm p2 +health", []string{"du tom 2pm"}},
+		{"Call dentist du tom 2pm p2 +health", []string{"due tom 2pm"}},
+		{"Call dentist du tom 2pm p2 +health", []string{"du tom 2pm", "p2", "+health"}},
+		{"x due fri du mon", []string{"du mon"}},
+		{"x du fri due mon", []string{"du fri", "due mon"}},
+		{"Party du feb 30", []string{"du feb 30"}},
 		// An escape is no marker: it neither puts back nor is put back.
 		{`\p1 p1`, []string{"p1"}},
 		{`p1 \p1`, []string{"p1"}},

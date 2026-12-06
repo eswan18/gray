@@ -13,8 +13,10 @@ disagree, one of them is wrong.
 
 - Marker grammar, no guessing: `due <date> [[at] <time>]`, `+Nd|w|m|y`,
   `every <period>`, `p1`..`p4`, `/project`, `+label`.
-- Only `due` introduces a date (not "by", "on"). Times ride along with
-  the date.
+- Only `due`, or `du`, introduces a date (not "by", "on"). Times ride
+  along with the date.
+- `du` is an accepted shorthand for `due`: `du fri` = `due fri`, in
+  everything (section 14).
 - `due fri` on a Friday is next week's. "Today" is the account's date.
 - `every` takes a period only; the date comes from `due`.
 - A typed repeat with no date starts on the first day on or after today
@@ -371,3 +373,47 @@ read. "Escapes" lists where the backslashes removed were, in code points.
 | 13.30 | \due tomorrow | kept: due tomorrow | due tomorrow | nothing; unused kept: due tomorrow; escapes: 0 |
 | 13.31 | 🥛 \#fff שלום p2 | | 🥛 #fff שלום | priority 2; escapes: 2 (in code points, the glass of milk being one) |
 | 13.32 | x \/Home \+errand | the projects not looked up | x /Home +errand | nothing, and no note: an escaped name is looked up nowhere; escapes: 2, 9 |
+
+## 14. `du` for `due`
+
+`du` is `due` typed short, and the same in everything (design 5.3): what
+the phrase takes, its case, its notes, its escape, the duplicate it makes,
+a flag or More beside it, and its chip's ×. Followed by no date or time it
+is a word, as `due` is (7.3, 8.30), so a French title stays a title. It is
+read only as a whole plain word: not inside another, after a sigil or in
+quotes. A kept text is the words as typed, so `due tom 2pm` kept does not
+put back `du tom 2pm`.
+
+| # | Typed | Kept or given | Title | Parsed |
+|---|---|---|---|---|
+| 14.1 | Call mom du fri | | Call mom | due 2026-12-11 (1.4) |
+| 14.2 | Dentist du tom 2pm | | Dentist | 2026-12-05 14:00 (2.1) |
+| 14.3 | Standup du 9am | | Standup | 2026-12-05 09:00 (a time alone, already past today: tomorrow; 2.7) |
+| 14.4 | Standup du fri at 9:30 | | Standup | 2026-12-11 09:30 (2.2) |
+| 14.5 | Standup du at 2pm | | Standup | 2026-12-04 14:00 (8.9) |
+| 14.6 | Dentist du 2pm tomorrow | | Dentist | 2026-12-05 14:00 (8.8) |
+| 14.7 | Call mom Du Fri | | Call mom | due 2026-12-11 (case ignored, as `due`'s is) |
+| 14.8 | Call mom DU fri | | Call mom | due 2026-12-11 |
+| 14.9 | Pain du jour | | same | nothing (`du` followed by no date is a word) |
+| 14.10 | Buy du pain | | same | nothing |
+| 14.11 | Pain du jour du fri | | Pain du jour | due 2026-12-11 (8.30) |
+| 14.12 | Pay the amount du | | same | nothing (`du` last, as 7.3) |
+| 14.13 | Watch dune fri | | same | nothing (`dune` is not `du`, and `fri` alone is a word) |
+| 14.14 | Hire a duo mon | | same | nothing |
+| 14.15 | Hike to Kathmandu fri | | same | nothing (`du` inside a word is no keyword) |
+| 14.16 | x /du fri +due tom | | same | nothing; notes: no project "du"; no label "due" in Personal (after a sigil, a word is a name) |
+| 14.17 | Call mom \du fri | | Call mom du fri | nothing; escapes: 9 (13.5) |
+| 14.18 | Pay \du | | same | nothing: `du` with no date after it begins no marker, so the backslash stays (13.21) |
+| 14.19 | Fix sink due fri du mon | | — | refused: two due dates (A, whichever word each begins with) |
+| 14.20 | Fix sink du fri du mon | | — | refused: two due dates (A) |
+| 14.21 | Renew passport du fri +3w | | — | refused: two due dates (A: `+3w` is a date; 8.28) |
+| 14.22 | Party du feb 30 | | same | nothing; note: "feb 30" is not a date (8.12) |
+| 14.23 | Dentist du tom 25:00 | | same | nothing; note: "25:00" is not a time (8.15) |
+| 14.24 | Read "du fri" essay | | same | nothing (quoted; 7.4) |
+| 14.25 | du fri | | — | refused: a task needs a title (C; 7.11) |
+| 14.26 | x due du fri | | x due | due 2026-12-11 (`du` is no date, so `due` before it is a word) |
+| 14.27 | Call dentist du tom 2pm p2 | kept: du tom 2pm | Call dentist du tom 2pm | priority 2 (10.1) |
+| 14.28 | Dentist du tom 2pm | kept: due tom 2pm | Dentist | 2026-12-05 14:00; unused kept: due tom 2pm (a kept text is the words as typed; 12.12) |
+| 14.29 | Standup du 9am | given: due date 2026-12-07 | Standup | 2026-12-07 09:00 (9.3) |
+| 14.30 | Standup du fri | given: due date 2026-12-07 | — | refused: two different due dates (9.4) |
+| 14.31 | Standup every weekday du 9am | | Standup | weekdays; 2026-12-07 09:00 (B; 5.3) |

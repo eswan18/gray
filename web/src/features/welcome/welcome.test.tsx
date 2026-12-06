@@ -289,20 +289,15 @@ describe("the example's run, on the fake clock", () => {
     expect(chipsOfLine(tl.steps[tom].frame.text, TODAY).map((c) => c.shown)).toEqual(["Tomorrow"]);
   });
 
-  it("plays once, to the four lines added, and stops", async () => {
+  it("plays once, to the three lines added, and stops", async () => {
     demo();
     expect(screen.getByRole("button", { name: "Pause the example" })).toBeInTheDocument();
     await at(tl.steps[tl.steps.length - 1].at);
-    expect(rows()).toEqual([
-      "Sketch the logo",
-      "Return the library books",
-      "Watch Friday Night Lights",
-      "Water the plants",
-    ]);
+    expect(rows()).toEqual(["Sketch the logo", "Watch Friday Night Lights", "Water the plants"]);
     expect(typed()).toBe("Add a task");
     expect(screen.getByRole("button", { name: "Play the example" })).toBeInTheDocument();
     await at(60_000);
-    expect(rows()).toHaveLength(4);
+    expect(rows()).toHaveLength(3);
   });
 
   it("stops at Pause and goes on at Play", async () => {
@@ -329,13 +324,10 @@ describe("the example's run, on the fake clock", () => {
     expect(rows()).toEqual(["Water the plants"]);
     await next();
     expect(typed()).toBe(LINES[2].text);
-    expect(faces()).toEqual(["Sun 6 Dec", "#errands"]);
-    await next();
-    expect(typed()).toBe(LINES[3].text);
     expect(faces()).toEqual(["P3", "Side project"]);
     await next();
     expect(typed()).toBe("Add a task");
-    expect(rows()).toHaveLength(4);
+    expect(rows()).toHaveLength(3);
     await next();
     expect(typed()).toBe(LINES[0].text);
     expect(rows()).toEqual([]);

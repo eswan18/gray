@@ -28,13 +28,11 @@ describe("the example's lines, read by the app's parser", () => {
     expect(LINES.map((l) => faces(l.text))).toEqual([
       ["Tomorrow, 09:00", "Every 3 days", "P2", "Home", "garden"],
       [],
-      ["Mon 7 Dec", "errands"],
       ["P3", "Side project"],
     ]);
     expect(LINES.map((l) => readLine(l.text, TODAY).title)).toEqual([
       "Water the plants",
       "Watch Friday Night Lights",
-      "Return the library books",
       "Sketch the logo",
     ]);
   });
@@ -64,14 +62,12 @@ describe("the example's lines, read by the app's parser", () => {
     ).toEqual([
       ["Water the plants", "Home", 2, "2026-12-05", "09:00", "FREQ=DAILY;INTERVAL=3", ["garden"]],
       ["Watch Friday Night Lights", "Personal", 4, null, null, null, []],
-      ["Return the library books", "Personal", 4, "2026-12-07", null, null, ["errands"]],
       ["Sketch the logo", "Side project", 3, null, null, null, []],
     ]);
     expect(rows[0].label_ids).toEqual([labelNamed("Home", "garden").id]);
     expect(rows[0].is_recurring).toBe(true);
-    expect(rows[2].label_ids).toEqual([labelNamed("Personal", "errands").id]);
-    expect(rows[3].project_id).toBe(projectNamed("Side project").id);
-    expect(new Set(rows.map((t) => t.id)).size).toBe(4);
+    expect(rows[2].project_id).toBe(projectNamed("Side project").id);
+    expect(new Set(rows.map((t) => t.id)).size).toBe(3);
   });
 
   it("repeat with no skip and no warning, whatever the day, a leap year's included", () => {
@@ -84,14 +80,23 @@ describe("the example's lines, read by the app's parser", () => {
     }
   });
 
+  it("teach what the parser reads: a date after “due” or “du”, and none from a day word alone", () => {
+    expect(LINES[1].lesson).toBe(
+      "Due dates are detected by the presence of “due …” or “du …”. Other day words aren’t parsed.",
+    );
+    const dueOf = (text: string) => readLine(text, TODAY).due_date;
+    expect(dueOf(`${LINES[1].text} due fri`)).toBe("2026-12-11");
+    expect(dueOf(`${LINES[1].text} du fri`)).toBe("2026-12-11");
+    expect(dueOf(LINES[1].text)).toBeNull();
+    expect(dueOf("Watch the game fri")).toBeNull();
+  });
+
   it("are described once, in the status's words, for assistive technology", () => {
     expect(describeExample(TODAY)).toBe(
       "An example of quick add. " +
         "Typing “Water the plants due tom 9am every 3 days p2 /Home #garden” adds “Water the plants”, " +
         "reading due tomorrow at 09:00, repeats every 3 days, priority 2, project Home, label garden. " +
         "Typing “Watch Friday Night Lights” adds “Watch Friday Night Lights”, reading nothing else. " +
-        "Typing “Return the library books #errands +3d” adds “Return the library books”, " +
-        "reading due Mon 7 Dec, label errands. " +
         'Typing “Sketch the logo /"Side project" p3” adds “Sketch the logo”, reading priority 3, project Side project.',
     );
   });
@@ -140,12 +145,12 @@ describe("the example's run", () => {
       );
       expect(typed.every((s) => s.frame.added === i)).toBe(true);
     });
-    expect(tl.addedAt).toHaveLength(4);
+    expect(tl.addedAt).toHaveLength(3);
     const last = tl.steps[tl.steps.length - 1];
-    expect(last.frame).toEqual({ text: "", added: 4, line: 3 });
-    expect(last.at).toBe(tl.addedAt[3]);
-    // About half a minute, start to end.
-    expect(last.at).toBeGreaterThan(25_000);
+    expect(last.frame).toEqual({ text: "", added: 3, line: 2 });
+    expect(last.at).toBe(tl.addedAt[2]);
+    // Under half a minute, start to end.
+    expect(last.at).toBeGreaterThan(20_000);
     expect(last.at).toBeLessThan(45_000);
   });
 
@@ -154,12 +159,11 @@ describe("the example's run", () => {
       { text: LINES[0].text, added: 0, line: 0 },
       { text: LINES[1].text, added: 1, line: 1 },
       { text: LINES[2].text, added: 2, line: 2 },
-      { text: LINES[3].text, added: 3, line: 3 },
-      { text: "", added: 4, line: 3 },
+      { text: "", added: 3, line: 2 },
     ]);
     expect(nextStill(tl, 0)).toBe(tl.stills[0]);
     expect(nextStill(tl, tl.stills[0])).toBe(tl.stills[1]);
-    expect(nextStill(tl, tl.stills[4])).toBe(tl.stills[0]);
+    expect(nextStill(tl, tl.stills[3])).toBe(tl.stills[0]);
   });
 
   it("is the same run every time", () => {

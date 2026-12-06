@@ -124,7 +124,7 @@ func markerAt(ws []word, i int) (segment, bool) {
 	}
 	if s, ok := keyword(w.text); ok {
 		switch s {
-		case "due":
+		case "due", "du": // du is due typed short, the same in everything (row 1)
 			return dueAt(ws, i)
 		case "every":
 			return everyAt(ws, i)

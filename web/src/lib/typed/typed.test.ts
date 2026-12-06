@@ -385,6 +385,7 @@ describe("projectInEffect", () => {
 // (no dependency), each under one of a few todays, nows and given values.
 const VOCABULARY = [
   ...["due", "Due", "DUE", "dues", "overdue", "every", "Every", "everyday", "at", "AT"],
+  ...["du", "Du", "DU", "dune", "duo", "jour", "\\du", "ｄｕ", "ԁu"],
   ...["p1", "p2", "P3", "p4", "p0", "p5", "p10", "p1."],
   ...["today", "tod", "tomorrow", "tom", "Tom", "yesterday", "tmrw", "mon", "fri", "Friday"],
   ...["sun", "tues", "apr", "April", "may", "dec", "sept", "15", "4", "31", "30", "0", "123"],
@@ -594,7 +595,7 @@ describe("properties, over generated lines", () => {
           input,
           labelsOf,
         );
-        expect(reading(other), text).not.toEqual(reading(r));
+        expect(readingAt(other, points.length), text).not.toEqual(readingAt(r, e));
       }
       if (r.escapes.length > 0) escaped++;
       if (r.parts.length > 0) read++;
@@ -637,13 +638,19 @@ describe("properties, over generated lines", () => {
   });
 });
 
-/** reading: r as what was read, without where: its spans and escapes left out. */
-function reading(r: Result) {
-  const nowhere = { start: 0, end: 0 };
+/**
+ * readingAt: r as what was read and where, as the text less its code point
+ * k would place it: every offset after k one less, and its escapes left
+ * out. Where counts, as in the Go's: \due +12345d and due +12345d give one
+ * note, but on +12345d alone in the first and on the whole phrase in the
+ * second (design 5.3).
+ */
+function readingAt(r: Result, k: number) {
+  const moved = (n: number) => (n > k ? n - 1 : n);
   return {
     ...r,
     escapes: [],
-    parts: r.parts.map((p) => ({ ...p, ...nowhere })),
-    notes: r.notes.map((n) => ({ ...n, ...nowhere })),
+    parts: r.parts.map((p) => ({ ...p, start: moved(p.start), end: moved(p.end) })),
+    notes: r.notes.map((n) => ({ ...n, start: moved(n.start), end: moved(n.end) })),
   };
 }

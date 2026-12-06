@@ -596,7 +596,7 @@ gray add Renew passport +3w
 
 | Marker | Sets |
 |---|---|
-| `due DATE`, `due DATE TIME`, `due TIME` | The due date and time: a date as `--due` takes it, a time as `--at` takes it (below), `at` before the time if you like (`due fri at 9:30`). A time alone is today, or tomorrow once it has passed |
+| `due DATE`, `due DATE TIME`, `due TIME` | The due date and time: a date as `--due` takes it, a time as `--at` takes it (below), `at` before the time if you like (`due fri at 9:30`). A time alone is today, or tomorrow once it has passed. `du` is `due` typed short: `du fri`, `du tom 2pm` |
 | `+3d`, `+2w`, `+1m`, `+1y` | A due date that long after today, with a time after it if you like (`+3w 9am`) |
 | `every PERIOD` | A repeat: `every day`, `every 2 weeks`, `every 3d`, `every weekday`, `every mon,wed,fri`, `every month-end`. With no date, it starts on its first day from today |
 | `p1` to `p4` | The priority |
@@ -622,9 +622,9 @@ and a line that leaves nothing for a title are refused, and nothing is
 sent; a flag that agrees with a marker is no conflict, and labels from
 markers and from `-l` are added together.
 
-This is on by default, so a title that holds a bare `p1`, `due` and a date,
-`every` and a period, or `/`, `+` or `#` and the name of one of your
-projects or labels is read, also when a script passes the title.
+This is on by default, so a title that holds a bare `p1`, `due` or `du`
+and a date, `every` and a period, or `/`, `+` or `#` and the name of one
+of your projects or labels is read, also when a script passes the title.
 `gray add --literal` takes the title exactly as given and reads no marker,
 as a script that passes arbitrary titles should:
 
