@@ -198,7 +198,7 @@ func TestLabelNameInUse(t *testing.T) {
 	}
 
 	// A deleted label's name, in any case, may be taken again.
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, other.ID))
+	require.NoError(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, other.ID)))
 	again, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: "OTHER"})
 	require.NoError(t, err)
 	assert.NotEqual(t, other.ID, again.ID)
@@ -223,7 +223,7 @@ func TestLabelNameInUse(t *testing.T) {
 	// is not found.
 	gone, err := e.ops.CreateLabel(e.ctx, e.a, p2.ID, wire.LabelCreate{Name: "gone"})
 	require.NoError(t, err)
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, p2.ID))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, p2.ID)))
 	_, err = e.ops.CreateLabel(e.ctx, e.a, p2.ID, wire.LabelCreate{Name: "DUP"})
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateLabel(e.ctx, e.a, gone.ID, wire.LabelPatch{Name: wire.Some("DUP")})
