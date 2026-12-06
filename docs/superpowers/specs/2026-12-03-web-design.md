@@ -3,7 +3,11 @@
 **Date:** 2026-12-03
 **Status:** built (2026-12-04), from the plan
 `docs/superpowers/plans/2026-12-03-web.md`. Calls marked *(my call)* were
-made while writing and were not explicitly agreed in conversation.
+made while writing and were not explicitly agreed in conversation. The
+second phase, section 12's items 1 and 2, is
+`2026-12-05-web-phase2-design.md`; where it changes a screen of version 1
+(the home's name, what lies beside an open task, the routes, the keys),
+this design says so and points there.
 
 ## 1. What and why
 
@@ -97,9 +101,16 @@ through untouched, as the CLI does. Rejected: building an `ILIKE` clause in
 the browser from typed text (escaping errors become wrong results or
 refused filters).
 
-## 5. The home screen
+## 5. The home screen: the Overview
 
-One centred column, at most about 760 px wide; full width on a phone.
+Phase 2 names this screen the Overview wherever a person sees it (its
+hidden heading, the page's title, the rail's and "Go to"'s line), since
+the owner has a project named Home; its address stays `/`, and the code
+and this design keep calling it the home (phase 2 design 6.2).
+
+One centred column, at most about 760 px wide; full width on a phone. On
+desktop the rail (phase 2 design 5) lies to its left, and the column is
+centred in the room beside it.
 
 **Header.** The word "Gray"; search; an account button (sign out, time
 zone).
@@ -259,13 +270,17 @@ empty sections.
   takes the open one's place in history, so that one Close, or one Back,
   returns to the list, never to the task opened before it *(my call: a
   stack would make Close show the earlier task rather than close)*. On
-  desktop the home is beside the panel whatever list the task came from;
-  the list comes back as it closes. Between 768 and 1,099 px wide the
-  panel lies over the right of the page, below the header, which
-  stays in reach (search, the account menu); the page beneath it is inert
-  while it is open, and the keys that act on rows do nothing there, so
-  neither Tab nor a key reaches a row it covers. From 1,100 px it sits
-  beside the column.
+  desktop, as on a phone, the list the task was opened from lies beside
+  the panel, as it was (phase 2 design 6.9): the Overview, Today,
+  Upcoming, a project's or a saved filter's screen, or the search; a task
+  opened from outside the app lies over the Overview. The panel sits
+  beside the column where the column keeps 552 px of content beside it,
+  and otherwise lies over the right of the page, below the header, which
+  stays in reach (search, the account menu) with the rail: from 768 to
+  1,099 px wide with the rail collapsed, and to 1,279 px with it pinned
+  (phase 2 design 5.2). The page beneath it is then inert while it is
+  open, and the keys that act on rows do nothing there, so neither Tab
+  nor a key reaches a row it covers.
 - **On a phone** (owner's decision: "a modal rather than send us to a new
   page… basically the whole screen, but clearly not a new page", with "a
   way to easily close it again") the task is a sheet, as the add button's
@@ -274,10 +289,10 @@ empty sections.
   rounded at the top, and covers the screen but a strip of 44 px (past the
   top's safe area) where the page it lies over shows, dimmed: a layer over
   the page, not a page, and the strip a 44 px target. Behind it is the
-  list it was opened from: the home, or the search, as it was at its
-  address (a row's link says where it was opened from, in the address's
-  history entry, so that a reload and Forward keep it); a task opened from
-  outside the app, a shared link, lies over the home. The page behind is
+  list it was opened from (any list screen, phase 2 design 6.9), as it
+  was at its address (a row's link says where it was opened from, in the
+  address's history entry, so that a reload and Forward keep it); a task
+  opened from outside the app, a shared link, lies over the home. The page behind is
   inert, out of the accessibility tree, and does not scroll; focus goes
   to the task's title, stays in the sheet, and goes back to the task's row
   when it closes. Its header, which never scrolls, holds a grab handle,
@@ -688,11 +703,14 @@ query is written against the schema as that leaves it.
   plan's task numbers in some comments come from how the build was merged.
 - **State.** Server data in TanStack Query, keyed so that one change
   invalidates exactly the lists it can affect. No other global store.
-- **Routing.** `/` (home), `/task/:ref` (home with the panel open; on a
-  phone the task's sheet over the home, or over the search it was opened
-  from), `/search`. Adding the later phases is adding
-  routes and a shell around them. The page's title names the screen:
-  "Home · Gray", "Search · Gray", "<the task's title> · Gray".
+- **Routing.** `/` (the home), `/today`, `/upcoming`, `/projects/<id>`
+  and `/filters/<id>` (phase 2 design 6.1), `/task/:ref` (the list the
+  task was opened from, with the panel open; on a phone the task's sheet
+  over it), `/search`. The list routes and the task's render one element,
+  so that a list keeps its state while a task opens and closes over it
+  (phase 2 design 6.9). The page's title names the screen: "Overview ·
+  Gray", "Today · Gray", a project's or a filter's name, "Search · Gray",
+  "<the task's title> · Gray".
 - **Session.** The browser's session cookie, set by the server; the app
   holds no token. Every request that is not a `GET` carries
   `Content-Type: application/json`, body or no body (delete, reopen and
@@ -711,7 +729,9 @@ query is written against the schema as that leaves it.
   (overdue is also bold; priority is a labelled badge).
 - **Keyboard (desktop).** `n` add; `/` search; `j`/`k` move; `x` complete;
   Enter open; `.` (or Shift+F10, or the menu key) the actions of the
-  focused or selected task (6, "Quick actions"); Escape close; `?` lists
+  focused or selected task (6, "Quick actions"); Escape close; `g` then a
+  second key to go to a screen, and `[` to keep the rail open (phase 2
+  design 9); `?` lists
   them, and says that a right-click opens the same actions and Shift
   with it the browser's own menu. Shortcuts never fire while
   typing in a field. The home's foot on desktop is a button, "? for
@@ -897,7 +917,7 @@ pointing device.
 ## 12. The next phases (not built now; must stay easy)
 
 1. A switcher: sidebar on desktop, drawer on phone, always available:
-   Home, Today, Upcoming, each project, each saved filter.
+   the home, Today, Upcoming, each project, each saved filter.
 2. Managing projects, labels and saved filters in the app.
 3. A per-user landing screen: the home screen, or a screen or filter the
    user built; and editable section definitions for a user's own screens.
@@ -905,7 +925,10 @@ pointing device.
 5. A setting for quick add's default project, the personal project in
    version 1.
 
-Items 1 and 2 are designed in `2026-12-05-web-phase2-design.md`.
+Items 1 and 2 are designed in `2026-12-05-web-phase2-design.md`. Item 1
+is built as it describes, an icon rail on desktop and a "Go to" sheet on
+a phone rather than a sidebar and a drawer, with a screen of the home's
+sections for each project and one for each saved filter.
 
 What version 1 does to keep these cheap: routes behind one shell component;
 sections rendered from data the server sends (name, SQL, tasks), so a

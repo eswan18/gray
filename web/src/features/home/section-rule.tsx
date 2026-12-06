@@ -35,7 +35,22 @@ function selectAll(el: HTMLElement | null): void {
  * the same: an ::after over the heading's line above it (which is not a
  * control) and the gap below it, to the first row: 24 + 15 + 6 px.
  */
-export function SectionRule({ name, sql, layout }: { name: string; sql: string; layout: Layout }) {
+export function SectionRule({
+  name,
+  sql,
+  layout,
+  scope,
+}: {
+  name: string;
+  sql: string;
+  layout: Layout;
+  /**
+   * The name of the project the section is narrowed to, on a project's
+   * screen: the popover says so under the clause, which stays as it is
+   * (phase 2 design 6.5).
+   */
+  scope?: string;
+}) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
   const clauseRef = useRef<HTMLPreElement>(null);
@@ -97,6 +112,11 @@ export function SectionRule({ name, sql, layout }: { name: string; sql: string; 
           >
             {sql}
           </pre>
+          {scope === undefined ? null : (
+            <p className="text-muted [overflow-wrap:anywhere]">
+              Only the tasks of the project “<bdi>{scope}</bdi>”.
+            </p>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

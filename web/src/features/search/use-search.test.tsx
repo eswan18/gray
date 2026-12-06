@@ -56,7 +56,8 @@ it(`reads again at most ${MAX_REFETCH_PAGES} pages of a five-page WHERE search w
   // The rest come back as the list is scrolled to them.
   expect(results.hasNextPage).toBe(true);
   expect(
-    view.queryClient.getQueryData<{ pages: unknown[] }>(keys.search("where", "is_ready"))?.pages,
+    view.queryClient.getQueryData<{ pages: unknown[] }>(keys.search("where", "is_ready", null))
+      ?.pages,
   ).toHaveLength(MAX_REFETCH_PAGES);
 });
 

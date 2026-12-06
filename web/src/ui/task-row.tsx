@@ -1,5 +1,5 @@
 import { Repeat } from "lucide-react";
-import { useCallback, useLayoutEffect, type CSSProperties } from "react";
+import { useCallback, useLayoutEffect, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
@@ -27,6 +27,12 @@ export interface TaskRowProps {
   advanced?: boolean;
   /** In a list under its date already (an open Coming up day): the row says only its time, or nothing. */
   withinDay?: boolean;
+  /**
+   * What the row shows beside its title: the task's project, or, on a
+   * project's screen, where every row shares it, its labels (phase 2
+   * design 6.5). The project when left out.
+   */
+  meta?: "project" | "labels";
   onComplete(task: Task): void;
   /**
    * The row's place in a virtualised list (features/search/results.tsx),
@@ -48,7 +54,7 @@ export interface TaskRowProps {
  * round checkbox, the title (one line, cut with an ellipsis), the repeat
  * mark, the priority badge, the project and the due date or time in a
  * 124 px column (DUE_COLUMN); the title and the project share what the
- * line leaves them, the title first (ProjectCell). On a phone two lines
+ * line leaves them, the title first (MetaCell). On a phone two lines
  * beside a 44 px checkbox: the title and the due date or time, then the
  * project, priority and repeat under both. The title is the link to the
  * task, by its whole id (design 6), and its click area is stretched over
@@ -79,6 +85,7 @@ export function TaskRow({
   onComplete,
   virtual,
   withinDay = false,
+  meta = "project",
 }: TaskRowProps) {
   const phone = layout === "phone";
   const location = useLocation();
@@ -114,7 +121,7 @@ export function TaskRow({
         // The link's click area covers the line; the checkbox sits above it.
         "after:absolute after:inset-0 after:content-['']",
         // On desktop as wide as its words, and cut only when the line has
-        // no room for them beside the project's least (ProjectCell); the
+        // no room for them beside the project's least (MetaCell); the
         // room left over lies after it. On a phone it shares its line with
         // the date, which takes what it needs from it.
         phone ? "flex-1" : "mr-auto",
@@ -167,7 +174,7 @@ export function TaskRow({
                 {title}
                 <Due task={task} today={today} withinDay={withinDay} className="pl-2" />
               </div>
-              <PhoneMeta task={task} />
+              <PhoneMeta task={task} meta={meta} />
             </div>
           ) : (
             <>
@@ -176,7 +183,15 @@ export function TaskRow({
                 <Repeat role="img" aria-label="Repeats" size={13} className="shrink-0 text-muted" />
               ) : null}
               <PriorityBadge priority={task.priority} />
-              <ProjectCell name={task.project_name} />
+              {meta === "labels" ? (
+                <MetaCell copy={labelsText(task.labels)}>
+                  <LabelsWords labels={task.labels} />
+                </MetaCell>
+              ) : (
+                <MetaCell copy={task.project_name} dir="auto">
+                  {task.project_name}
+                </MetaCell>
+              )}
               <Due task={task} today={today} withinDay={withinDay} className={DUE_COLUMN} />
             </>
           )}
@@ -188,52 +203,87 @@ export function TaskRow({
 }
 
 /**
- * The desktop's project, which ends where the due column begins, as every
- * row's does. The title takes what it needs first; the project takes the
- * room left, up to its own width and at most 320 px, and is cut only
- * there, but never below 160 px of it (all of it, when shorter), beside
- * however long a title: a long title leaves it as wide as it always was,
- * a short one lets it show more. The row's line is a flexbox: the title
- * keeps its own width and shrinks first (flex 0 1 auto, then mr-auto for
- * what is left over); the project grows from nothing (flex-1) into what
- * the title leaves, up to its widest (max-w-max), and never shrinks below
- * its least (a flex item's automatic minimum, its min-content).
- *
- * Its least and widest are set by invisible copies of the name, CSS's
- * attr() in its ::before and ::after, each no taller than nothing: the
- * ::before does not wrap and stops at 160 px, so its min-content is the
- * least; the ::after may wrap anywhere, so it adds nothing to the least,
- * and stops at 320 px, so its max-content is the widest. The name shown
- * adds nothing to either (w-0), fills the cell (min-w-full), and is cut in
- * it. A copy in a pseudo-element is no text of the page: not read out,
- * found, selected or copied, and drawn as text, never markup.
+ * A task's labels in a row, in the order the server gives them: the first
+ * and how many more ("#finance +1"), nothing for none. The name in a
+ * <bdi>, so that a right-to-left one does not carry the count with it.
  */
-function ProjectCell({ name }: { name: string }) {
+function LabelsWords({ labels }: { labels: readonly string[] }) {
+  if (labels.length === 0) return null;
+  return (
+    <>
+      <bdi>#{labels[0]}</bdi>
+      {labels.length > 1 ? ` +${labels.length - 1}` : null}
+    </>
+  );
+}
+
+/** LabelsWords as plain text, for MetaCell's measuring copy. */
+function labelsText(labels: readonly string[]): string {
+  if (labels.length === 0) return "";
+  return `#${labels[0]}` + (labels.length > 1 ? ` +${labels.length - 1}` : "");
+}
+
+/**
+ * The desktop's project, or on a project's screen its labels (the labels
+ * variant), which ends where the due column begins, as every row's does.
+ * The title takes what it needs first; the cell takes the room left, up
+ * to its own width and at most 320 px, and is cut only there, but never
+ * below 160 px of it (all of it, when shorter), beside however long a
+ * title: a long title leaves it as wide as it always was, a short one lets
+ * it show more. The row's line is a flexbox: the title keeps its own width
+ * and shrinks first (flex 0 1 auto, then mr-auto for what is left over);
+ * the cell grows from nothing (flex-1) into what the title leaves, up to
+ * its widest (max-w-max), and never shrinks below its least (a flex
+ * item's automatic minimum, its min-content).
+ *
+ * Its least and widest are set by invisible copies of its text (copy:
+ * the project's name, or the labels' words), CSS's attr() in its ::before
+ * and ::after, each no taller than nothing: the ::before does not wrap and
+ * stops at 160 px, so its min-content is the least; the ::after may wrap
+ * anywhere, so it adds nothing to the least, and stops at 320 px, so its
+ * max-content is the widest. What is shown (children) adds nothing to
+ * either (w-0), fills the cell (min-w-full), and is cut in it. A copy in a
+ * pseudo-element is no text of the page: not read out, found, selected or
+ * copied, and drawn as text, never markup.
+ */
+function MetaCell({ copy, dir, children }: { copy: string; dir?: "auto"; children: ReactNode }) {
   return (
     <span
-      data-project={name}
+      data-meta={copy}
       className={cn(
         "max-w-max flex-1 text-meta",
         "before:invisible before:block before:h-0 before:max-w-[160px] before:overflow-hidden",
-        "before:whitespace-nowrap before:content-[attr(data-project)]",
+        "before:whitespace-nowrap before:content-[attr(data-meta)]",
         "after:invisible after:block after:h-0 after:max-w-[320px] after:overflow-hidden",
-        "after:[overflow-wrap:anywhere] after:content-[attr(data-project)]",
+        "after:[overflow-wrap:anywhere] after:content-[attr(data-meta)]",
       )}
     >
-      <span dir="auto" className="block w-0 min-w-full truncate text-meta text-muted">
-        {name}
+      <span dir={dir} className="block w-0 min-w-full truncate text-meta text-muted">
+        {children}
       </span>
     </span>
   );
 }
 
-/** The phone's second line: project, then P1 to P3, then "repeats", joined by " · ". */
-function PhoneMeta({ task }: { task: Task }) {
-  const parts = [
-    task.project_name,
+/**
+ * The phone's second line, its parts joined by " · ": the project (or, in
+ * the labels variant, the labels), then P1 to P3, then "repeats".
+ */
+function PhoneMeta({ task, meta }: { task: Task; meta: "project" | "labels" }) {
+  const rest = [
     task.priority >= 1 && task.priority <= 3 ? `P${task.priority}` : null,
     task.is_recurring ? "repeats" : null,
-  ].filter((p): p is string => p !== null && p !== "");
+  ].filter((p): p is string => p !== null);
+  if (meta === "labels") {
+    return (
+      <span className="truncate text-left text-meta text-muted">
+        <LabelsWords labels={task.labels} />
+        {task.labels.length > 0 && rest.length > 0 ? " · " : null}
+        {rest.join(" · ")}
+      </span>
+    );
+  }
+  const parts = [task.project_name, ...rest].filter((p) => p !== "");
   return (
     <span dir="auto" className="truncate text-left text-meta text-muted">
       {parts.join(" · ")}

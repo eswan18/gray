@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { railPinned, subscribeToRailPin } from "@/lib/rail-pin";
+
 export type Layout = "desktop" | "phone";
 
 /** A phone: below the plan's 768 px desktop width. */
@@ -34,38 +36,46 @@ export function useLayout(): Layout {
 }
 
 /**
- * A desktop narrower than 1,100 px: the task panel, 440 px, does not fit
- * beside the page's column, and lies over it (task-panel.tsx). The same
- * 1,100 px as the panel's min-[1100px] classes.
+ * The widths where an open task's panel lies over the page (phase 2
+ * design 5.2): wherever the column would keep less than 552 px of content
+ * beside the panel's 440. With the rail collapsed (56 px), from 768 px up
+ * to 1,099 px; with it pinned (240 px), up to 1,279 px.
  */
 export const PANEL_OVER_QUERY = "(min-width: 768px) and (max-width: 1099px)";
+export const PANEL_OVER_PINNED_QUERY = "(min-width: 768px) and (max-width: 1279px)";
 
-function panelOverQuery(): MediaQueryList | undefined {
+function query(media: string): MediaQueryList | undefined {
   try {
-    return window.matchMedia(PANEL_OVER_QUERY);
+    return window.matchMedia(media);
   } catch {
     return undefined;
   }
 }
 
 function subscribePanelOver(onChange: () => void): () => void {
-  const query = panelOverQuery();
-  if (!query) return () => {};
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
+  const queries = [query(PANEL_OVER_QUERY), query(PANEL_OVER_PINNED_QUERY)];
+  for (const q of queries) q?.addEventListener("change", onChange);
+  const unpin = subscribeToRailPin(onChange);
+  return () => {
+    for (const q of queries) q?.removeEventListener("change", onChange);
+    unpin();
+  };
+}
+
+function panelOver(): boolean {
+  return query(railPinned() ? PANEL_OVER_PINNED_QUERY : PANEL_OVER_QUERY)?.matches ?? false;
 }
 
 /**
- * Whether an open task panel lies over the page rather than beside it: a
- * desktop window from 768 to 1,099 px wide, following its change events.
- * While it does, the page beneath it is out of reach (the shell's main is
- * inert, and the keys that act on its rows do nothing), and the panel
- * starts below the header, which stays in reach.
+ * Whether an open task panel lies over the page rather than beside it, by
+ * the window's width and the rail's pin (PANEL_OVER_QUERY,
+ * PANEL_OVER_PINNED_QUERY), following both as they change. A pinned rail
+ * never closes because a task opened: the panel takes the other place
+ * instead. While it lies over the page, the page beneath it is out of
+ * reach (the shell's main is inert, and the keys that act on its rows do
+ * nothing), and the panel starts below the header, which stays in reach,
+ * as the rail does.
  */
 export function usePanelOver(): boolean {
-  return useSyncExternalStore(
-    subscribePanelOver,
-    () => panelOverQuery()?.matches ?? false,
-    () => false,
-  );
+  return useSyncExternalStore(subscribePanelOver, panelOver, () => false);
 }

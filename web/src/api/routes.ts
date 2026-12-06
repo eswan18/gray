@@ -8,6 +8,8 @@ import type {
   MoveResult,
   Project,
   ProjectCreate,
+  ProjectHome,
+  SavedFilter,
   Task,
   TaskCreate,
   TaskEvent,
@@ -73,6 +75,18 @@ export const api = {
    */
   home: async (signal?: AbortSignal) =>
     send<Home>({ method: "GET", path: "/api/internal/home", kind: "read", signal }),
+  /**
+   * A project's screen (phase 2 design 10.2): the home's sections scoped to
+   * the project, and Later. The web app's own route, as home is; not found
+   * unless the project is live and the caller is in it.
+   */
+  projectHome: async (projectId: string, signal?: AbortSignal) =>
+    send<ProjectHome>({
+      method: "GET",
+      path: `/api/internal/projects/${id(projectId)}/home`,
+      kind: "read",
+      signal,
+    }),
   projects: async (signal?: AbortSignal) =>
     send<Project[]>({
       method: "GET",
@@ -186,6 +200,20 @@ export const api = {
       path: `${v1}/tasks/${id(taskId)}/comments`,
       body: { body },
       kind: "once",
+    }),
+  /**
+   * The caller's saved filters, by name in code point order as the server
+   * lists them (gray filter list's order), the first 1,000 (phase 2 design
+   * 7.7). Reading them runs no filter: a filter's tasks are listTasks with
+   * its filter_id.
+   */
+  filters: async (signal?: AbortSignal) =>
+    send<SavedFilter[]>({
+      method: "GET",
+      path: `${v1}/filters`,
+      query: { limit: 1000 },
+      kind: "read",
+      signal,
     }),
   validateFilter: async (where: string) =>
     send<FilterValidation>({

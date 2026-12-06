@@ -138,3 +138,12 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* On desktop the header sticks to the top of the window (header.tsx), 65 px
+   tall (header-frame.ts): a row scrolled into view, by focus or by j and k,
+   stops below it, never under it. */
+@media (min-width: 768px) {
+  html {
+    scroll-padding-top: 65px;
+  }
+}

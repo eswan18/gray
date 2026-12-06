@@ -7,6 +7,7 @@ import { keys } from "@/api/keys";
 import type { RefetchGate } from "@/api/refetch-gate";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { HOME_NAME } from "@/features/home/home-screen";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
 import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
@@ -591,7 +592,7 @@ describe("on a phone, the task's sheet in the shell", () => {
     await user.click(within(sheetOf("Pay rent")).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(view.router.state.location.pathname).toBe("/"));
     expect(screen.getByRole("link", { name: "Water plants" })).toBeInTheDocument();
-    expect(document.title).toBe("Home · Gray");
+    expect(document.title).toBe(`${HOME_NAME} · Gray`);
   });
 
   it("opens from the search over the search, as it was, and Back brings back the search with focus on the row", async () => {
@@ -610,7 +611,7 @@ describe("on a phone, the task's sheet in the shell", () => {
     // Behind it the search, its words and its results, not the home.
     expect(screen.getByRole("textbox", { name: "Search titles", hidden: true })).toHaveValue("a");
     expect(screen.getByRole("link", { name: "Water plants", hidden: true })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Home", hidden: true })).toBeNull();
+    expect(screen.queryByRole("heading", { name: HOME_NAME, hidden: true })).toBeNull();
     // The task names the page; the search behind it does not.
     expect(document.title).toBe("Pay rent · Gray");
 
@@ -628,7 +629,9 @@ describe("on a phone, the task's sheet in the shell", () => {
     serve([ok(homeOf(all))], "phone");
     renderApp(`/task/${rent.id}`, { layout: "phone" });
     await waitFor(() => expect(sheetLoaded("Pay rent")).toBe(true));
-    expect(await screen.findByRole("heading", { name: "Home", hidden: true })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: HOME_NAME, hidden: true }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Water plants", hidden: true })).toBeInTheDocument();
   });
 

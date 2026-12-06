@@ -377,28 +377,28 @@ describe("the lists", () => {
 
   function seed(qc: QueryClient) {
     qc.setQueryData(keys.home, home(T0));
-    qc.setQueryData(keys.search("q", "rent"), [T0]);
-    qc.setQueryData(keys.search("where", "priority = 1"), [other]);
+    qc.setQueryData(keys.search("q", "rent", null), [T0]);
+    qc.setQueryData(keys.search("where", "priority = 1", null), [other]);
   }
 
   it("show the edit in the task's rows at once, and nothing else changes", async () => {
     const patches = held("patch", "/api/v1/tasks/:id");
     const { save, queryClient } = await setUp();
     seed(queryClient);
-    const untouched = queryClient.getQueryData(keys.search("where", "priority = 1"));
+    const untouched = queryClient.getQueryData(keys.search("where", "priority = 1", null));
 
     const p = save({ title: "Pay the rent" });
     await settle(() => patches.length === 1);
     const edited = { ...T0, title: "Pay the rent" };
     expect(queryClient.getQueryData(keys.home)).toEqual(home(edited));
-    expect(queryClient.getQueryData(keys.search("q", "rent"))).toEqual([edited]);
-    expect(queryClient.getQueryData(keys.search("where", "priority = 1"))).toBe(untouched);
+    expect(queryClient.getQueryData(keys.search("q", "rent", null))).toEqual([edited]);
+    expect(queryClient.getQueryData(keys.search("where", "priority = 1", null))).toBe(untouched);
 
     const answer = saved(T0, { title: "Pay the rent" });
     patches[0].answer(ok(answer));
     await settled(p);
     expect(queryClient.getQueryData(keys.home)).toEqual(home(answer));
-    expect(queryClient.getQueryData(keys.search("q", "rent"))).toEqual([answer]);
+    expect(queryClient.getQueryData(keys.search("q", "rent", null))).toEqual([answer]);
   });
 
   it("put the task's rows back when the edit is refused", async () => {
@@ -411,6 +411,6 @@ describe("the lists", () => {
     patches[0].answer(gray(400, "VALIDATION_ERROR", "Not valid"));
     await settled(p);
     expect(queryClient.getQueryData(keys.home)).toEqual(home(T0));
-    expect(queryClient.getQueryData(keys.search("q", "rent"))).toEqual([T0]);
+    expect(queryClient.getQueryData(keys.search("q", "rent", null))).toEqual([T0]);
   });
 });

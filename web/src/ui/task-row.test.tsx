@@ -162,7 +162,7 @@ describe("on desktop", () => {
     // ...between the bounds two invisible copies of its name set: 160 px of
     // it at least (all of it, when shorter), 320 px at most. The name shown
     // fills that box, and is cut in it.
-    expect(project).toHaveAttribute("data-project", name);
+    expect(project).toHaveAttribute("data-meta", name);
     expect(project.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
     expect(project.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
     expect(text).toHaveClass("w-0", "min-w-full", "truncate", "text-meta", "text-muted");
@@ -258,6 +258,63 @@ describe("on a phone", () => {
     );
     expect(li.querySelector("time")).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
     expect(li.querySelector("time")).toHaveClass("text-warn", "font-semibold");
+  });
+});
+
+// On a project's screen every row shares the project, so a row shows its
+// labels where the Overview's show its project (phase 2 design 6.5).
+describe("the labels variant, on a project's screen", () => {
+  it("shows the first label and how many more where the project would be, on desktop", () => {
+    const { li } = row(rent({ labels: ["finance", "urgent", "waiting"] }), "desktop", {
+      meta: "labels",
+    });
+    expect(li).not.toHaveTextContent("Finance");
+    const labels = within(li).getByText(
+      (_, el) => el?.textContent === "#finance +2" && el.classList.contains("truncate"),
+    );
+    expect(labels).toHaveClass("text-meta", "text-muted", "truncate");
+    // The name takes its own direction, apart from the count after it.
+    expect(labels.querySelector("bdi")).toHaveTextContent("#finance");
+  });
+
+  it("gives the labels the project's column: the room the title leaves, from 160 px of them up to 320", () => {
+    const { li } = row(rent({ title: "Gym", labels: ["finance", "urgent"] }), "desktop", {
+      meta: "labels",
+    });
+    const text = within(li).getByText(
+      (_, el) => el?.textContent === "#finance +1" && el.classList.contains("truncate"),
+    );
+    const cell = text.parentElement!;
+    expect(cell).toHaveClass("flex-1", "max-w-max");
+    expect(cell).toHaveAttribute("data-meta", "#finance +1");
+    expect(cell.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
+    expect(cell.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
+    expect(text).toHaveClass("w-0", "min-w-full", "truncate");
+    // Then the due column, as on every row.
+    expect(cell.nextElementSibling).toHaveClass("w-[124px]");
+  });
+
+  it("shows the one label alone, and nothing for a task with none", () => {
+    const one = row(rent({ labels: ["finance"] }), "desktop", { meta: "labels" });
+    expect(within(one.li).getByText("#finance")).toBeInTheDocument();
+    expect(one.li).not.toHaveTextContent("+");
+    one.unmount();
+    const none = row(rent({ labels: [] }), "desktop", { meta: "labels" });
+    expect(none.li).not.toHaveTextContent("#");
+    expect(none.li).not.toHaveTextContent("Finance");
+  });
+
+  it("puts the labels first on a phone's second line", () => {
+    const { li } = row(rent({ labels: ["finance", "urgent"] }), "phone", { meta: "labels" });
+    expect(
+      within(li).getByText((_, el) => el?.textContent === "#finance +1 · P1 · repeats"),
+    ).toHaveClass("text-meta", "text-muted", "truncate");
+    expect(li).not.toHaveTextContent("Finance");
+  });
+
+  it("leaves a phone's line without labels to priority and repeat", () => {
+    const { li } = row(rent({ labels: [] }), "phone", { meta: "labels" });
+    expect(within(li).getByText("P1 · repeats")).toBeInTheDocument();
   });
 });
 

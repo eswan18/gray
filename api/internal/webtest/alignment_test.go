@@ -173,6 +173,118 @@ func TestARowsColumnsShareItsLine(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
+// labelsSpanJS measures the labels a row shows in the labels variant (a
+// project's screen): the element holding the first label's <bdi>, whose
+// text is the argument, and the count after it; its box, and its text's
+// whole width.
+const labelsSpanJS = `function (text) {
+	const bdi = [...this.querySelectorAll("bdi")].find((e) => e.textContent === text);
+	if (!bdi) throw new Error("no label says " + JSON.stringify(text));
+	const el = bdi.parentElement;
+	const r = el.getBoundingClientRect();
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	return { Left: r.left, Right: r.right, Width: r.width, Text: range.getBoundingClientRect().width };
+}`
+
+// TestARowsLabelsShareItsLineOnAProjectsScreen: on a project's screen a
+// row shows its labels ("#finance +1") where the Overview's shows its
+// project, in the same column: the title takes what it needs first, the
+// labels the room left, from 160 px of them up to 320 px; every row's
+// labels end at one edge, the due column and the ⋮ line up, and nothing
+// leaves the row. On a phone the labels lead the second line, which runs
+// the row's width under the date.
+func TestARowsLabelsShareItsLineOnAProjectsScreen(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("labelcolumns")
+	me := h.Me(u)
+	work := h.CreateProject(u, "Work")
+	longLabel := h.CreateLabel(u, work.ID, "the household's quarterly budget review with the accountant")
+	short := h.CreateLabel(u, work.ID, "tax")
+	rtl := h.CreateLabel(u, work.ID, "פרויקט הבית המשותף שלנו")
+	long500 := func(words string) string {
+		r := []rune(strings.Repeat(words, 500/len([]rune(words))+1))
+		return string(r[:499]) + "!"
+	}
+	longTitle := long500("Write the long-form quarterly review. ")
+	yesterday := addDays(t, me.Today, -1)
+	// A row shows its first label by code point, as the server orders a
+	// task's labels, and how many more.
+	rows := []struct {
+		title string
+		label wire.Label // the first
+		more  []uuid.UUID
+		short bool // the title leaves the labels room
+	}{
+		{"Gym", longLabel, []uuid.UUID{rtl.ID}, true},
+		{longTitle, longLabel, nil, false},
+		{"Call", rtl, nil, true},
+		{"Pay " + longTitle[4:], short, []uuid.UUID{rtl.ID}, false},
+		{"File it", short, nil, true},
+	}
+	for i, r := range rows {
+		h.CreateTask(u, wire.TaskCreate{Title: r.title, ProjectID: &work.ID, DueDate: &yesterday,
+			Priority: new(1 + i%3), LabelIDs: append([]uuid.UUID{r.label.ID}, r.more...)})
+	}
+	h.Go("/projects/" + work.ID.String())
+	for _, r := range rows {
+		h.WaitVisible(Row(r.title))
+	}
+	h.WaitSettled()
+
+	var edge, dueLeft, dueRight, more float64
+	for i, r := range rows {
+		what := fmt.Sprintf("row %d (%.20q)", i, r.title)
+		title := h.span(Link(r.title), "")
+		var labels Span
+		h.measure(Row(r.title), labelsSpanJS, &labels, "#"+r.label.Name)
+		due := h.Box(DueCell(r.title))
+		dots := h.Box(More(r.title))
+		line := h.span(Row(r.title), "")
+		if i == 0 {
+			edge, dueLeft, dueRight, more = labels.Right, due.X, due.X+due.Width, dots.X
+		}
+		assert.InDelta(t, edge, labels.Right, 0.5, "%s: every row's labels end at one edge", what)
+		assert.InDelta(t, dueLeft, due.X, 0.5, "%s: the due column lines up", what)
+		assert.InDelta(t, dueRight, due.X+due.Width, 0.5, "%s: the due column lines up", what)
+		assert.InDelta(t, more, dots.X, 0.5, "%s: the ⋮ lines up", what)
+		assert.LessOrEqual(t, title.Right, labels.Left, "%s: the title stops before the labels", what)
+		assert.LessOrEqual(t, dots.X+dots.Width, line.Right+0.5, "%s: nothing leaves the row", what)
+		least, most := min(labels.Text, 160), min(labels.Text, 320)
+		if r.short {
+			assert.False(t, title.cut(), "%s: a short title is whole", what)
+			assert.InDelta(t, most, labels.Width, 0.5, "%s: the labels take the room the title leaves, up to 320 px", what)
+		} else {
+			assert.True(t, title.cut(), "%s: a long title is cut", what)
+			assert.InDelta(t, least, labels.Width, 0.5, "%s: beside a long title the labels keep 160 px of themselves", what)
+		}
+	}
+	var gym Span
+	h.measure(Row("Gym"), labelsSpanJS, &gym, "#"+longLabel.Name)
+	assert.True(t, gym.cut(), "labels wider than 320 px are cut even beside a short title")
+	var file Span
+	h.measure(Row("File it"), labelsSpanJS, &file, "#tax")
+	assert.False(t, file.cut(), "short labels are whole")
+	h.Axe("a project's rows of long and short titles and labels")
+
+	h.Phone()
+	h.Go("/projects/" + work.ID.String())
+	h.WaitVisible(Row("File it"))
+	h.WaitSettled()
+	for _, title := range []string{"File it", longTitle} {
+		what := fmt.Sprintf("the phone's row %.20q", title)
+		due := h.Box(DueCell(title))
+		link := h.Box(Link(title))
+		var whole bool
+		h.measure(DueCell(title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
+		assert.True(t, whole, "%s: the date is whole", what)
+		assert.InDelta(t, middle(link), middle(due), 4, "%s: the date is on the title's line", what)
+	}
+	assert.Contains(t, h.Text(Row("File it")), "#tax · P2", "the labels lead the phone's second line")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
 // TestARowsTitleIsUnderlinedUnderTheMouseOrTheKeyboard: a row's title is
 // underlined while the mouse rests on its row and while the keyboard's
 // focus is on it, and only then: not once the mouse has left, not after a

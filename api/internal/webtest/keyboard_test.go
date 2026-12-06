@@ -190,11 +190,12 @@ func (tab *Tab) framedBoxes() string {
 	return boxes
 }
 
-// TestThePanelOverThePage: from 768 to 1,099 px wide a task's panel lies
-// over the page, below the header. The header's search and account button
-// stay uncovered and in reach, the header held at the top when the page is
-// scrolled; Tab goes from the header into the panel and round again, never
-// to a row or quick add beneath it; j, k, x and n leave the rows alone; the
+// TestThePanelOverThePage: from 768 to 1,099 px wide (the rail collapsed)
+// a task's panel lies over the page, below the header. The header's search
+// and account button stay uncovered and in reach, the header held at the
+// top when the page is scrolled; Tab goes from the header through the
+// rail, which stays in reach, into the panel and round again, never to a
+// row or quick add beneath it; j, k, x and n leave the rows alone; the
 // skip link goes to the panel's title. Escape closes it, focus goes back to
 // the task's row, and the rows are in reach again.
 func TestThePanelOverThePage(t *testing.T) {
@@ -236,8 +237,8 @@ func TestThePanelOverThePage(t *testing.T) {
 		h.WaitFocus(Field("Search"))
 	}
 
-	// Tab from the account button: into the panel, round its controls and
-	// back to the header, never beneath it.
+	// Tab from the account button: through the rail, into the panel, round
+	// its controls and back to the header, never beneath it.
 	h.Focus(Button("Account"))
 	where := func() string {
 		var s string
@@ -247,6 +248,7 @@ func TestThePanelOverThePage(t *testing.T) {
 			if (el.closest("main")) return "main";
 			if (el.closest("aside")) return "panel";
 			if (el.closest("header")) return "header";
+			if (el.closest("nav")) return "rail";
 			return "page";
 		})()`, &s)
 		return s
@@ -256,17 +258,30 @@ func TestThePanelOverThePage(t *testing.T) {
 		h.Press("Tab")
 		path = append(path, where()+" "+h.Focused())
 	}
-	assert.True(t, strings.HasPrefix(path[0], "panel "), "Tab from the account button goes into the panel, not to %s", path[0])
+	assert.True(t, strings.HasPrefix(path[0], "rail "), "Tab from the account button goes into the rail, not to %s", path[0])
+	firstInPanel := slices.IndexFunc(path, func(p string) bool { return strings.HasPrefix(p, "panel ") })
+	require.Positive(t, firstInPanel, "Tab went on from the rail into the panel: %v", path)
+	for _, p := range path[:firstInPanel] {
+		assert.True(t, strings.HasPrefix(p, "rail "), "between the header and the panel, only the rail: %v", path)
+	}
 	for _, p := range path {
 		assert.False(t, strings.HasPrefix(p, "main "), "Tab reached %s, beneath the panel: %v", p, path)
 	}
 	assert.True(t, slices.ContainsFunc(path, func(p string) bool { return strings.HasPrefix(p, "header ") }),
 		"Tab came round to the header again: %v", path)
-	// Shift+Tab from the panel's first control goes back to the header.
+	// Shift+Tab from the panel's first control goes back to the rail's
+	// last stop, Keep open.
 	h.Focus(Button("Account"))
-	h.Press("Tab")
+	for range firstInPanel + 1 {
+		h.Press("Tab")
+	}
+	require.True(t, strings.HasPrefix(where(), "panel"), "the panel's first control has focus")
 	h.Press("Tab", chromedp.ModifierShift)
-	h.WaitFocus(Button("Account"))
+	h.WaitFocus(Button("Keep open"))
+	// Escape in the rail: past it is the panel, main being inert.
+	h.Press("Escape")
+	h.WaitFocus(Heading("Alpha"))
+	assert.Equal(t, "/task/"+alpha.ID.String(), h.Location(), "Escape in the rail closes the rail alone")
 
 	// The rows' keys: nothing beneath the panel moves or completes.
 	h.Focus(Heading("Alpha"))

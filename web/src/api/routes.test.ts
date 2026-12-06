@@ -85,6 +85,21 @@ const rows: Row[] = [
     kind: "read",
   },
   {
+    name: "projectHome",
+    call: () => api.projectHome(ID),
+    method: "GET",
+    path: `/api/internal/projects/${ID}/home`,
+    kind: "read",
+  },
+  {
+    name: "filters",
+    call: () => api.filters(),
+    method: "GET",
+    path: "/api/v1/filters",
+    query: [["limit", "1000"]],
+    kind: "read",
+  },
+  {
     name: "createProject",
     call: () => api.createProject("Garden"),
     method: "POST",
@@ -269,22 +284,30 @@ it("encodes ids as one path segment", async () => {
   const sent = timeouts();
   await outcome(api.task("a/b?c#d"));
   await outcome(api.labels("p/1"));
+  await outcome(api.projectHome("p/1?home#x"));
   expect(sent.map((s) => s.path)).toEqual([
     "/api/v1/tasks/a%2Fb%3Fc%23d",
     "/api/v1/tasks/a%2Fb%3Fc%23d",
     "/api/v1/projects/p%2F1/labels",
     "/api/v1/projects/p%2F1/labels",
+    "/api/internal/projects/p%2F1%3Fhome%23x/home",
+    "/api/internal/projects/p%2F1%3Fhome%23x/home",
   ]);
+  // Nothing of the id reached a query.
+  const homes = sent.filter((s) => s.path.startsWith("/api/internal/"));
+  expect(homes.map((s) => s.query)).toEqual([[], []]);
 });
 
 it("refuses, unsent, an id that would name another route", async () => {
-  timeouts();
+  const sent = timeouts();
   for (const bad of ["", ".", ".."]) {
     await expect(api.task(bad)).rejects.toThrow(/not an id/);
     await expect(api.deleteTask(bad)).rejects.toThrow(/not an id/);
     await expect(api.completeTask(task({ id: bad }))).rejects.toThrow(/not an id/);
     await expect(api.createLabel(bad, "errand")).rejects.toThrow(/not an id/);
+    await expect(api.projectHome(bad)).rejects.toThrow(/not an id/);
   }
+  expect(sent).toEqual([]);
 });
 
 describe("listQuery", () => {

@@ -42,7 +42,10 @@ it("retries nothing itself and runs whatever the network says", () => {
 describe("on focus", () => {
   it.each([
     ["the home", keys.home],
-    ["a search", keys.search("q", "rent")],
+    ["a project's screen", keys.projectHome("p1")],
+    ["a saved filter's tasks", keys.filterTasks("f1")],
+    ["a search", keys.search("q", "rent", null)],
+    ["a search in a project", keys.search("q", "rent", "p1")],
     ["a task", keys.task("t1")],
   ] as const)("refetches %s when the gate is free and not while it is held", async (_name, key) => {
     const { fetches, gate, stop } = watch(key);
@@ -67,7 +70,13 @@ describe("on focus", () => {
   });
 
   it("refetches the rest even while the gate is held", async () => {
-    for (const key of [keys.me, keys.projects, keys.labels("p1"), keys.comments("t1")]) {
+    for (const key of [
+      keys.me,
+      keys.projects,
+      keys.labels("p1"),
+      keys.filters,
+      keys.comments("t1"),
+    ]) {
       const { fetches, gate, stop } = watch(key);
       await flush();
       gate.hold();
@@ -119,7 +128,7 @@ describe("on mount", () => {
   it("still reads a list never shown, and a task, while the gate is held", async () => {
     const { queryClient, gate, stop } = watch(keys.me);
     gate.hold();
-    for (const key of [keys.search("q", "rent"), keys.task("t1")]) {
+    for (const key of [keys.search("q", "rent", null), keys.task("t1")]) {
       const fetches = vi.fn(async () => ({ key }));
       const first = new QueryObserver(queryClient, { queryKey: key, queryFn: fetches });
       const off = first.subscribe(() => {});

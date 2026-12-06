@@ -1,4 +1,13 @@
-import type { Home, HomeDay, HomeSection, Project, Task, User } from "@/api/types.gen";
+import type {
+  Home,
+  HomeDay,
+  HomeSection,
+  Project,
+  ProjectHome,
+  SavedFilter,
+  Task,
+  User,
+} from "@/api/types.gen";
 
 /**
  * Builders of complete server values, so a test states only what it is
@@ -80,6 +89,22 @@ export function task(overrides: Partial<Task> = {}): Task {
 }
 
 /**
+ * A saved filter as the server sends one: a name and a clause, stored
+ * exactly as given.
+ */
+export function savedFilter(overrides: Partial<SavedFilter> = {}): SavedFilter {
+  return {
+    id: nextId(),
+    name: "Urgent",
+    where: "priority = 1 AND completed_at IS NULL",
+    position: null,
+    created_at: CREATED,
+    updated_at: CREATED,
+    ...overrides,
+  };
+}
+
+/**
  * The home's sections as the server sends them (store.HomeSections), with
  * nothing in them.
  */
@@ -114,6 +139,25 @@ const HOME_SECTIONS: readonly HomeSection[] = [
   },
 ].map((s) => ({ ...s, count: 0, limit: 50, tasks: [], days: [] }));
 
+/**
+ * Later, the fifth section a project's screen has and the Overview has not
+ * (phase 2 design 10.3), with nothing in it.
+ */
+const LATER: HomeSection = {
+  key: "later",
+  name: "Later",
+  sql: "NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
+  count: 0,
+  limit: 50,
+  tasks: [],
+  hide_when_empty: true,
+  group_by_day: false,
+  days: [],
+};
+
+/** A project's screen's sections as the server sends them: the home's four, then Later. */
+const PROJECT_SECTIONS: readonly HomeSection[] = [...HOME_SECTIONS, LATER];
+
 /** Tasks counted by their shown due date, in order of date. */
 function daysOf(tasks: readonly Task[]): HomeDay[] {
   const days: HomeDay[] = [];
@@ -132,7 +176,7 @@ function daysOf(tasks: readonly Task[]): HomeDay[] {
  * days to its tasks counted by date.
  */
 export function homeSection(overrides: Partial<HomeSection> & { key: string }): HomeSection {
-  const base = HOME_SECTIONS.find((s) => s.key === overrides.key);
+  const base = PROJECT_SECTIONS.find((s) => s.key === overrides.key);
   if (!base) throw new Error(`fixtures: no home section ${overrides.key}`);
   const tasks = overrides.tasks ?? [];
   return {
@@ -152,6 +196,25 @@ export function home(sections: HomeSection[] = [], overrides: Partial<Home> = {}
       (s) => sections.find((given) => given.key === s.key) ?? homeSection({ key: s.key }),
     ),
     open_counts: [],
+    ...overrides,
+  };
+}
+
+/**
+ * A project's screen (GET /api/internal/projects/{id}/home): the project
+ * Work unless one is given, and the server's five sections, in order, each
+ * replaced by the one given with its key.
+ */
+export function projectHome(
+  sections: HomeSection[] = [],
+  overrides: Partial<ProjectHome> = {},
+): ProjectHome {
+  return {
+    today: "2026-12-03",
+    project: project({ name: "Work" }),
+    sections: PROJECT_SECTIONS.map(
+      (s) => sections.find((given) => given.key === s.key) ?? homeSection({ key: s.key }),
+    ),
     ...overrides,
   };
 }
