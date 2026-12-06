@@ -83,7 +83,7 @@ describe("Skip this one", () => {
     await user.click(button("Skip this one")!);
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
-    expect(toastTexts()).toEqual(["Skipped Thu 3 Dec; next Thu 10 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped today; next due Thu 10 Dec"]);
     await settle(() => screen.queryByRole("button", { name: "Due: Thu 10 Dec, change" }) !== null);
     await settle(() => homes.length === 2 && srv.reads(`/api/v1/tasks/${WEEKLY.id}`) === 2);
   });
@@ -102,7 +102,7 @@ describe("Skip this one", () => {
     await user.click(button("Skip this one")!);
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-01"}']);
-    expect(toastTexts()).toEqual(["Skipped Tue 1 Dec; next Wed 2 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped Tue 1 Dec; next due Wed 2 Dec"]);
   });
 
   it("shows the server's refusal as its message", async () => {
@@ -119,7 +119,7 @@ describe("Skip this one", () => {
     await settle(() => toastTexts().length === 1);
     await settleSteps();
     expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
-    expect(toastTexts()).toEqual(["Skipped Thu 3 Dec; next Thu 10 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped today; next due Thu 10 Dec"]);
   });
 
   it("is sent once while one is on its way", async () => {
@@ -149,7 +149,7 @@ describe("Skip this one", () => {
     srv.release("PATCH");
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()[1]).toBe('POST skip {"occurrence_date":"2026-12-05"}');
-    expect(toastTexts()).toEqual(["Skipped Sat 5 Dec; next Sat 12 Dec"]);
+    expect(toastTexts()).toEqual(["Skipped Sat 5 Dec; next due Sat 12 Dec"]);
   });
 
   it("says a skip may or may not have been made when neither attempt is answered", async () => {
@@ -207,7 +207,7 @@ describe("Reopen", () => {
     await user.click(button("Reopen")!);
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()).toEqual(["POST reopen"]);
-    expect(toastTexts()).toEqual(["Reopened “Water plants” / Due Thu 3 Dec"]);
+    expect(toastTexts()).toEqual(["Reopened “Water plants” / Due today"]);
     await settle(() => screen.queryByRole("button", { name: "Due: Today, change" }) !== null);
     await settle(() => homes.length === 2);
   });

@@ -274,7 +274,7 @@ it(`shows at most ${MAX_TOASTS}, the newest last`, () => {
   expect(within(region()).queryByText("First again")).toBeNull();
 });
 
-it("announces a toast, and again when its words change", async () => {
+it("announces a toast, and again when its title changes", async () => {
   render(<Toaster />);
   const id = show({ title: "Completed “Pay rent”", duration: Infinity });
   expect(
@@ -283,6 +283,85 @@ it("announces a toast, and again when its words change", async () => {
   act(() => toast.update(id, { title: "Reopened “Pay rent”" }));
   expect(
     await screen.findByText(/Reopened “Pay rent”/, { selector: "[role=status] *, [role=status]" }),
+  ).toBeInTheDocument();
+});
+
+describe("a description given to a toast already shown", () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  /** What Radix's announcements say now, and what the Toaster says alone. */
+  const radixSays = () =>
+    [...document.querySelectorAll("[role=status]")].map((e) => e.textContent ?? "").join("|");
+  const saidAlone = () =>
+    [...document.querySelectorAll('[aria-live="polite"]:not([role])')]
+      .map((e) => e.textContent ?? "")
+      .join("|");
+
+  it("is said alone and politely, the title not again, and goes from the live region after a second", () => {
+    render(<Toaster />);
+    const id = show({
+      title: "Completed “Take vitamin”",
+      duration: Infinity,
+      action: { label: "Undo", altText: "Undo completing “Take vitamin”", onClick() {} },
+    });
+    act(() => vi.advanceTimersByTime(50)); // Radix writes its announcement a frame later
+    expect(radixSays()).toContain("Completed “Take vitamin”");
+    act(() => vi.advanceTimersByTime(1_000)); // and takes it away after a second
+    expect(radixSays()).not.toContain("Completed");
+    expect(saidAlone()).toBe("");
+
+    act(() => toast.update(id, { description: "Next due Fri 4 Dec, 09:00", titleLines: 1 }));
+    act(() => vi.advanceTimersByTime(50));
+    // Shown under the title, said alone: Radix announces nothing again.
+    expect(within(region()).getByText("Next due Fri 4 Dec, 09:00")).toBeVisible();
+    expect(radixSays()).not.toContain("Completed");
+    expect(saidAlone()).toBe("Next due Fri 4 Dec, 09:00");
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(saidAlone()).toBe("");
+    // The toast keeps its node: the same item, its Undo still there.
+    expect(items()).toHaveLength(1);
+    expect(within(region()).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("is said again when it changes, and a new title is announced whole, the description with it", () => {
+    render(<Toaster />);
+    const id = show({ title: "Completed “Take vitamin”", duration: Infinity });
+    act(() => toast.update(id, { description: "Next due Fri 4 Dec" }));
+    act(() => toast.update(id, { description: "Next due Sat 5 Dec" }));
+    expect(saidAlone()).toBe("Next due Sat 5 Dec");
+    act(() => vi.advanceTimersByTime(1_000));
+    act(() => toast.update(id, { title: "Reopened “Take vitamin”", description: "Due today" }));
+    act(() => vi.advanceTimersByTime(50));
+    expect(radixSays()).toContain("Reopened “Take vitamin”");
+    expect(radixSays()).toContain("Due today");
+    expect(saidAlone()).toBe("");
+  });
+
+  it("are said in a region there before them, by aria-live (which a modal never hides), with no role of a page's status", () => {
+    render(<Toaster />);
+    expect(document.querySelectorAll('[aria-live="polite"]:not([role])')).toHaveLength(1);
+    expect(screen.queryAllByRole("status")).toEqual([]);
+  });
+});
+
+it("keeps a title to one line over a description that must not be cut, and whole to assistive technology", async () => {
+  render(<Toaster />);
+  const title = `Completed “${"Call the bank about the mortgage ".repeat(6).trim()}”`;
+  show({
+    title,
+    description: "Next due Fri 4 Dec, 09:00",
+    titleLines: 1,
+    duration: Infinity,
+  });
+  const shown = within(region()).getByText(title);
+  expect(shown).toHaveClass("line-clamp-1");
+  expect(shown).not.toHaveClass("line-clamp-3");
+  expect(shown.textContent).toBe(title);
+  // The description is never clamped: it is what the toast is for.
+  const description = within(region()).getByText("Next due Fri 4 Dec, 09:00");
+  expect(description.className).not.toMatch(/line-clamp|truncate/);
+  expect(
+    await screen.findByText(title, { selector: "[role=status] *, [role=status]", exact: false }),
   ).toBeInTheDocument();
 });
 
@@ -313,9 +392,9 @@ describe("the countdown", () => {
       // An update that changes no words leaves the running bar alone.
       act(() => toast.update(id, { duration: 60_000 }));
       expect(animate).toHaveBeenCalledTimes(1);
-      // New words are a new toast to Radix, whose bar goes on from what is left.
+      // A new title is a new toast to Radix, whose bar goes on from what is left.
       vi.setSystemTime(12_000);
-      act(() => toast.update(id, { description: "Pay rent" }));
+      act(() => toast.update(id, { title: "Completed “Pay rent”" }));
       expect(animate).toHaveBeenCalledTimes(2);
       const [again, againOptions] = animate.mock.calls[1] as unknown as [
         Keyframe[],

@@ -46,8 +46,14 @@ const weekly = {
  * shown) and Water plants, completion, and how many times each list was
  * read.
  */
-function serve(t: Task, options: Partial<PanelServerOptions> = {}) {
-  const srv = fakePanelServer(t, ME, { projects: [FINANCE, WORK], ...options });
+function serve(
+  t: Task,
+  { today = TODAY, ...options }: Partial<PanelServerOptions> & { today?: string } = {},
+) {
+  const srv = fakePanelServer(t, today === TODAY ? ME : { ...ME, today }, {
+    projects: [FINANCE, WORK],
+    ...options,
+  });
   let shown = true;
   const reads = { home: 0 };
   server.use(
@@ -55,7 +61,7 @@ function serve(t: Task, options: Partial<PanelServerOptions> = {}) {
       reads.home += 1;
       const now = srv.task;
       const tasks = now !== null && now.completed_at === null && shown ? [now, plants] : [plants];
-      return HttpResponse.json(home([homeSection({ key: "ready", tasks })]));
+      return HttpResponse.json(home([homeSection({ key: "ready", tasks })], { today }));
     }),
     http.post("/api/v1/tasks/:id/complete", async ({ request, params }) => {
       await request.text();
@@ -86,7 +92,7 @@ function serve(t: Task, options: Partial<PanelServerOptions> = {}) {
 
 async function open(
   t: Task = rent,
-  options: Partial<PanelServerOptions> & { layout?: Layout } = {},
+  options: Partial<PanelServerOptions> & { layout?: Layout; today?: string } = {},
 ) {
   const { layout = "desktop", ...rest } = options;
   const s = serve(t, rest);
@@ -314,7 +320,7 @@ describe("the items", () => {
     await s.user.click(more("Water the garden"));
     expect(items()).toContain("Skip this one");
     await s.user.click(item("Skip this one"));
-    await screen.findByText("Skipped Thu 3 Dec; next Thu 10 Dec");
+    await screen.findByText("Skipped today; next due Thu 10 Dec");
     expect(writes(s)).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
   });
 
@@ -495,6 +501,42 @@ describe("the items", () => {
         'PATCH {"due_date":null,"due_time":null}',
       ]),
     );
+  });
+
+  it("Due…'s quick date onto a day some months lack says, as the CLI warns, that the repeat skips them", async () => {
+    // A week from 24 December is the 31st, which February lacks.
+    const card = {
+      ...weekly,
+      title: "Pay the card",
+      rrule: "FREQ=MONTHLY",
+      due_date: "2026-12-24",
+      display_due_date: "2026-12-24",
+    };
+    const s = await open(card, { today: "2026-12-24" });
+    await s.user.click(more("Pay the card"));
+    await s.user.click(item(/^Due…/));
+    const due = await screen.findByRole("dialog", { name: "Due date of “Pay the card”" });
+    await s.user.click(within(due).getByRole("button", { name: /^In a week/ }));
+    await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-31"}']));
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    expect(
+      await within(notifications).findByText(
+        "Repeats every month on the 31st (months without a 31st are skipped)",
+      ),
+    ).toBeVisible();
+    expect(within(notifications).getByText("Rescheduled “Pay the card”")).toHaveClass(
+      "line-clamp-1",
+    );
+
+    // Back to the 25th, which every month has: nothing is said.
+    await s.user.click(more("Pay the card"));
+    await s.user.click(item(/^Due…/));
+    const again = await screen.findByRole("dialog", { name: "Due date of “Pay the card”" });
+    await s.user.click(within(again).getByRole("button", { name: /^Tomorrow/ }));
+    await waitFor(() => expect(writes(s)).toHaveLength(2));
+    // Answered: the row shows the 25th, and no second toast came with it.
+    await waitFor(() => expect(within(rowOf(card)).getByText("Fri 25 Dec")).toBeInTheDocument());
+    expect(within(notifications).queryAllByRole("listitem")).toHaveLength(1);
   });
 
   it("Due… offers a repeating task no No date: it needs one", async () => {

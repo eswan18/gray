@@ -319,11 +319,11 @@ func TestEditEveryField(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
-// skippedToast is what a skip's toast says (web design 6): the occurrence
-// skipped and the date the task moved to, "Skipped Sat 5 Dec; next Sun 6
-// Dec".
-func skippedToast(skipped, next wire.Date) string {
-	return "Skipped " + dayLabel(skipped) + "; next " + dayLabel(next)
+// skippedToast is what a skip's toast says (web design 6) of a task with
+// no due time: the occurrence skipped and the date the task moved to, as a
+// completion's says it, "Skipped today; next due Sun 6 Dec" (toastDate).
+func skippedToast(skipped, next, today wire.Date) string {
+	return "Skipped " + toastDate(skipped, today) + "; next due " + toastDate(next, today)
 }
 
 // homeZones are zones whose clocks, at any instant, cover every hour: the
@@ -442,12 +442,12 @@ func TestTodayHoldsWhatIsLate(t *testing.T) {
 	assert.Equal(t, dentist.Width, invoice.Width, "one column")
 
 	// Skip this one, from the late one's menu: it moves to tomorrow, out of
-	// Today, and the toast names the day skipped and the next.
+	// Today, and the toast names the day skipped and the next, with its time.
 	h.Hover(Link("Stretch"))
 	h.Click(More("Stretch"))
 	h.WaitVisible(RowMenu("Stretch"))
 	h.Click(MenuItem("Skip this one").Within(RowMenu("Stretch")))
-	h.WaitText(skippedToast(today, tomorrow))
+	h.WaitText(skippedToast(today, tomorrow, today) + ", " + at(-2).String())
 	h.WaitAPIIdle()
 	got := h.Task(u, stretch.ID)
 	require.NotNil(t, got.DueDate)
@@ -490,7 +490,7 @@ func TestSkipReopenAndDelete(t *testing.T) {
 	h.WaitVisible(Panel("Stretch"))
 	h.Click(Button("Skip this one"))
 	next := addDays(t, today, 1)
-	h.WaitText(skippedToast(today, next))
+	h.WaitText(skippedToast(today, next, today))
 	got := h.Task(u, daily.ID)
 	require.NotNil(t, got.DueDate)
 	assert.Equal(t, next, *got.DueDate)

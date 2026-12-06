@@ -167,6 +167,16 @@ treat a change to what it renders, stores or sends as a security change.
   height (Safari; Chrome on macOS), which the pinned headless browser does
   not show. The scrim is its own token: `inverse`, light in the dark
   theme, washes the page out instead of dimming it.
+- **A toast says what the server did that the row does not show,** as the
+  CLI's action lines say it, from the server's answer, never a date the
+  app worked out (`features/task/action-words.ts`): a completion's next
+  due date or "Repeats no more", a reopen's date, a skip's two dates, a
+  quick date's repeat that skips months; never what the row already
+  shows unchanged, nor an id. The detail is the toast's description,
+  under a title cut to one line (`titleLines: 1`), so that a long title
+  is what is cut; one added to a toast already shown is said alone
+  (`toast-store.ts`'s `update`), so that a screen reader hears the title
+  once.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,

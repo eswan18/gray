@@ -1,4 +1,4 @@
-import type { DateString, DateTime, Task } from "@/api/types.gen";
+import type { DateString, DateTime, Task, TimeString } from "@/api/types.gen";
 
 /**
  * Dates as the app writes them. The server sends calendar dates
@@ -103,6 +103,22 @@ export function dueText(task: Pick<Task, "due_date" | "due_time">, today: DateSt
   if (task.due_date === null) return "None";
   const date = dateText(task.due_date, today);
   return task.due_time === null ? date : `${date}, ${task.due_time}`;
+}
+
+/**
+ * A due date, and its time, inside a sentence (a toast's "Next due Sun 6
+ * Dec, 09:00"): as a row writes them, formatDate, the time after a comma as
+ * the panel and Overdue's rows write it, and today as the word a row uses,
+ * "today" mid-sentence. today null (not read yet) says no "today", and
+ * writes the year as for a date of its own year.
+ */
+export function dueWords(
+  date: DateString,
+  time: TimeString | null,
+  today: DateString | null,
+): string {
+  const day = date === today ? "today" : formatDate(date, today ?? date);
+  return time === null ? day : `${day}, ${time}`;
 }
 
 /**

@@ -21,6 +21,7 @@ import { useLiveTask } from "@/features/row-menu/live-task";
 import { DesktopMenu } from "@/features/row-menu/menu-desktop";
 import { PhoneSheet } from "@/features/row-menu/menu-phone";
 import type { RowMenuStore, Session } from "@/features/row-menu/store";
+import { rescheduledToast } from "@/features/task/action-words";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { useLabelsChange, type Named } from "@/features/task/fields/labels-field";
 import { useMoveTask } from "@/features/task/fields/project-field";
@@ -218,15 +219,34 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
       }),
     [mutateAsync, gone],
   );
-  /** A change made with no field on screen (Priority, a quick date): a refusal is a toast. */
+  /** A refusal of a change made with no field on screen: the task found gone, said once, or a toast. */
+  const refused = useCallback(
+    (err: unknown) => {
+      if (isNotFound(err)) gone();
+      else host.report(err, "saved");
+    },
+    [gone, host],
+  );
+  /** A change made with no field on screen (Priority): a refusal is a toast. */
   const send = useCallback(
     (patch: TaskPatch) => {
-      mutateAsync(patch).catch((err: unknown) => {
-        if (isNotFound(err)) gone();
-        else host.report(err, "saved");
-      });
+      mutateAsync(patch).catch(refused);
     },
-    [mutateAsync, gone, host],
+    [mutateAsync, refused],
+  );
+  /**
+   * A quick date, as send; one that moved a repeating task onto a day some
+   * months or years lack says that its repeat skips them, as the CLI warns
+   * (rescheduledToast): the Due editor that would say so has closed.
+   */
+  const sendDate = useCallback(
+    (patch: TaskPatch) => {
+      mutateAsync(patch).then((saved) => {
+        const said = rescheduledToast(saved);
+        if (said) toast.show(said);
+      }, refused);
+    },
+    [mutateAsync, refused],
   );
 
   const move = useMoveTask(task, session.layout, returnRef, gone);
@@ -374,7 +394,7 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
         layout={session.layout}
         anchor={dueBox}
         save={save}
-        send={send}
+        send={sendDate}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           returnFocus();

@@ -299,7 +299,7 @@ func TestTheRowMenuActions(t *testing.T) {
 	// Skip this one, a repeating task's only.
 	h.Click(MenuItem("Skip this one").Within(open("Water the garden")))
 	next := addDays(t, today, 7)
-	h.WaitText(skippedToast(today, next))
+	h.WaitText(skippedToast(today, next, today))
 	h.WaitAPIIdle()
 	assert.Equal(t, next.String(), h.Task(u, garden.ID).DueDate.String())
 

@@ -7,18 +7,24 @@ import { actOnOccurrence } from "@/api/history";
 import { keys } from "@/api/keys";
 import { useRefetchGate, type RefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
-import type { Task } from "@/api/types.gen";
+import type { DateString, Home, Task, User } from "@/api/types.gen";
 import { completionsOf } from "@/features/complete/completions";
 import { ADVANCED_MS, createUndo, UNDO_WINDOW_MS, type Undo } from "@/features/complete/undo";
+import { completedToast, reopenedToast, type TaskToast } from "@/features/task/action-words";
 import { hasChangesWaiting, sendInTurn, shownNow } from "@/features/task/use-task-edit";
-import { describeFailure, messageOf, type FailureToast } from "@/lib/report";
-import { subscribeToPause, toast, toastsPaused } from "@/ui/toast-store";
+import { describeFailure, messageOf } from "@/lib/report";
+import { DEFAULT_DURATION_MS, subscribeToPause, toast, toastsPaused } from "@/ui/toast-store";
 
 export { useCompletionState } from "@/features/complete/completions";
 
-/** How long the words after a window stay: the completion's failure, the reopen's answer. */
+/**
+ * How long the words after a window stay: the completion's failure; the
+ * reopen's answer, as long as the panel's Reopen's toast, the same words
+ * (reopenedToast), which name the date the task is due on again; and the
+ * reopen's failure.
+ */
 const FAILED_MS = 5_000;
-const REOPENED_MS = 3_000;
+const REOPENED_MS = DEFAULT_DURATION_MS;
 const UNDO_FAILED_MS = 6_000;
 
 /**
@@ -53,9 +59,12 @@ export function useComplete(): (task: Task) => Promise<void> {
  *      why; there is no window. Answered: the server's task is shown (a
  *      repeating task's new date, highlighted for ADVANCED_MS), and the
  *      window opens: UNDO_WINDOW_MS, paused while the person is in the
- *      notifications (WCAG 2.2.1), with a countdown on the toast.
+ *      notifications (WCAG 2.2.1), with a countdown on the toast, which
+ *      now says, from the answer, when a repeating task is due next, or
+ *      that it repeats no more (completedToast).
  *   4. Undo, pressed before the answer or inside the window, sends the
- *      reopen once the completion is answered, never before. A refused
+ *      reopen once the completion is answered, never before; its toast
+ *      names the date the task is due on again (reopenedToast). A refused
  *      reopen says the server's words and leaves the task completed.
  *   5. However it ends (expired, undone, refused, its toast dismissed or
  *      let go for a newer one), the lists and the task are read again
@@ -83,10 +92,11 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
   let gone = false;
   let id = "";
   /** The toast's new words, or a new toast when the person no longer has it: a failure is always told. */
-  const tell = (t: FailureToast | null, duration: number, always: boolean) => {
+  const tell = (t: TaskToast | null, duration: number, always: boolean) => {
     const words = t && {
       title: t.title,
       description: t.description,
+      titleLines: t.titleLines,
       action: undefined,
       countdown: undefined,
       duration,
@@ -147,15 +157,23 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
 
     replaceTask(qc, done);
     if (done.completed_at === null) store.advance(task.id, ADVANCED_MS);
-    if (undo.answered()) toast.update(id, { countdown: UNDO_WINDOW_MS });
+    // The window opens, and the toast says what the server did that the
+    // row cannot: a repeating task's next due date, or that it repeats no
+    // more (the title as pressed, so that the screen reader, which heard
+    // it then, now hears the new words alone).
+    if (undo.answered()) {
+      const { description, titleLines } = completedToast(title, done, todayOf(qc));
+      toast.update(id, { countdown: UNDO_WINDOW_MS, description, titleLines });
+    }
     if ((await undo.result) === "expired") {
       toast.dismiss(id);
       return;
     }
 
     try {
-      replaceTask(qc, await api.reopenTask(task.id));
-      tell({ title: `Reopened “${title}”` }, REOPENED_MS, false);
+      const reopened = await api.reopenTask(task.id);
+      replaceTask(qc, reopened);
+      tell(reopenedToast(reopened, todayOf(qc)), REOPENED_MS, false);
     } catch (err) {
       tell(reopenFailure(err), UNDO_FAILED_MS, true);
     }
@@ -178,8 +196,17 @@ function serverCopy(qc: QueryClient, task: Task): Task {
   return qc.getQueryData<Task>(keys.task(task.id)) ?? task;
 }
 
+/**
+ * The account's today, as the app last read it, by which a toast says
+ * "today": GET /me's, as the panel's toasts read it, else the Overview's;
+ * null before either has answered.
+ */
+function todayOf(qc: QueryClient): DateString | null {
+  return qc.getQueryData<User>(keys.me)?.today ?? qc.getQueryData<Home>(keys.home)?.today ?? null;
+}
+
 /** The words for a refused reopen: the server's, which leave the task completed; or that nobody knows. */
-function reopenFailure(err: unknown): FailureToast | null {
+function reopenFailure(err: unknown): TaskToast | null {
   if (isApiError(err) && (err.kind === "outcome-unknown" || err.kind === "signed-out")) {
     return describeFailure(err, "reopened");
   }

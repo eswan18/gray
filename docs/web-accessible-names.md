@@ -247,11 +247,23 @@ its field.
 Each toast is a list item of the notifications region; the suite finds
 the one to flick away by the "Undo" it holds.
 
-`Completed “<title>”` with a button "Undo"; `Reopened “<title>”`;
+`Completed “<title>”` with a button "Undo", and under it, once the
+server has answered, a repeating task's "Next due <date>[, <time>]"
+(`Next due Mon 7 Dec, 09:00`, `Next due today, 09:00`) or "Repeats no
+more"; `Reopened “<title>”` with "Due <date>[, <time>]" for a dated task;
 `Deleted “<title>”`; "Already deleted"; "Moved to <project>" with
-"Removed labels: <names>"; "Skipped <the date skipped>; next <the next
-date>" (`Skipped Sat 5 Dec; next Sun 6 Dec`), the date skipped being the
-task's own due date, a bumped task's too.
+"Removed labels: <names>"; "Skipped <the date skipped>; next due <the
+next date>[, <time>]" (`Skipped today; next due Mon 7 Dec`), the date
+skipped being the task's own due date, a bumped task's too;
+`Rescheduled “<title>”` with "Repeats <the repeat in words>" after a row
+menu's quick date that moved a repeating task onto a day some months or
+years lack. A date is a row's (`Mon 7 Dec`, `4 Jan 2027`), or "today".
+
+A toast is announced as it shows, and again, whole, when its title
+changes. A description added under the same title (a completion's next
+date, which comes with the server's answer) is said alone, politely, by
+a live region of the notifications' own (`aria-live="polite"`, no role),
+so that the title is heard once.
 
 ## The task panel (desktop) and the task sheet (phone)
 
