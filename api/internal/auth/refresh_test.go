@@ -180,6 +180,9 @@ func TestTwentyConcurrentRefreshesMakeOneCall(t *testing.T) {
 
 // Two people refreshing at the same moment, neither with a token cookie,
 // each get their own tokens: the collapse is keyed on the refresh token.
+// Every step that waits on identity or the database has generousTime, not
+// the server's limits, so that load cannot leave a request with no caller
+// for a limit this test is not about.
 func TestTwoUsersRefreshingConcurrentlyGetTheirOwnTokens(t *testing.T) {
 	e := newEnv(t)
 	subs := []string{idptest.NewSub(), idptest.NewSub()}
@@ -202,11 +205,12 @@ func TestTwoUsersRefreshingConcurrentlyGetTheirOwnTokens(t *testing.T) {
 	assert.Equal(t, 2, e.idp.RefreshCalls())
 	refreshes := map[int]string{}
 	for _, o := range outcomes {
-		require.NotNil(t, o.res.caller)
+		require.NotNil(t, o.res.caller, "user %d: %s", o.user, o.res.why())
 		assert.Equal(t, uuid.MustParse(subs[o.user]), o.res.caller.Sub)
 		tok := o.res.cookie(cookieToken)
 		require.NotNil(t, tok)
 		assert.Equal(t, subs[o.user], subOf(t, tok.Value), "user %d got someone else's token", o.user)
+		require.NotNil(t, o.res.cookie(cookieRefreshToken))
 		ref := o.res.cookie(cookieRefreshToken).Value
 		if prev, ok := refreshes[o.user]; ok {
 			assert.Equal(t, prev, ref)
@@ -265,9 +269,7 @@ func TestADefiniteRefusalClearsTheSession(t *testing.T) {
 		g := e.expiring(idptest.NewSub(), 30*time.Second)
 		// Spend g's refresh token elsewhere first, as another server process
 		// or a copied cookie would.
-		other := New(e.cfg, e.pool, nil)
-		other.nowFn = e.clock.Now
-		_, err := other.callRefresh(context.Background(), g.Refresh)
+		_, err := e.another(e.cfg).callRefresh(context.Background(), g.Refresh)
 		require.NoError(t, err)
 
 		res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
@@ -316,7 +318,6 @@ func TestOtherRefreshFailuresBackOffAndKeepTheSession(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			assert.Equal(t, 3*time.Second, e.auth.refreshTimeout, "the production timeout")
 			sub := idptest.NewSub()
 			g := e.expiring(sub, 30*time.Second)
 			setup(e)
@@ -398,7 +399,7 @@ func TestRefreshCollapseIsKeyedOnTheRefreshToken(t *testing.T) {
 			got[i] = res
 		})
 	}
-	require.Eventually(t, func() bool { return calls.Load() == 3 }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return calls.Load() == 3 }, generousTime, 5*time.Millisecond)
 	close(release)
 	wg.Wait()
 	assert.EqualValues(t, 3, calls.Load())
@@ -507,7 +508,7 @@ func TestAFullFlightTableMakesNoCall(t *testing.T) {
 	for _, token := range []string{"one", "two"} {
 		wg.Go(func() { _, _ = r.refresh(context.Background(), token) })
 	}
-	require.Eventually(t, func() bool { return calls.Load() == 2 }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return calls.Load() == 2 }, generousTime, 5*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	res, ok := r.refresh(ctx, "three")
@@ -568,7 +569,7 @@ func TestAWaiterThatGoesAwayChangesNothing(t *testing.T) {
 	assert.Nil(t, res.cookie(cookieRefreshToken))
 
 	// The refresh it started finished anyway, and its result is shared.
-	require.Eventually(t, func() bool { return e.idp.RefreshCalls() == 1 }, 2*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return e.idp.RefreshCalls() == 1 }, generousTime, 5*time.Millisecond)
 	res = e.serve(sessionRequest(http.MethodGet, e.tokenCookie(g.Access), e.refreshCookie(g.Refresh)))
 	require.NotNil(t, res.caller)
 	assert.NotNil(t, res.cookie(cookieToken))

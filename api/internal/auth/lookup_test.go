@@ -5,6 +5,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,20 +22,38 @@ import (
 
 // slowEnsure replaces e's user lookup with one that counts its calls, how
 // many run at once, and the most connections the pool lends at once, and
-// holds each call for hold before doing the real one.
+// holds each call for hold, or until release (installGate), before doing
+// the real one.
 type slowEnsure struct {
 	calls, inFlight, most atomic.Int32
 	mostConns             atomic.Int32
 }
 
 func (s *slowEnsure) install(e *testEnv, hold time.Duration) {
+	s.installWith(e, func() { time.Sleep(hold) })
+}
+
+// installGate holds every call until release is called, however long the
+// test takes to get there: a test whose lookups must still be running at
+// some step, not merely be likely to be, releases them after it. release
+// is also called when the test ends.
+func (s *slowEnsure) installGate(e *testEnv) (release func()) {
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	e.t.Cleanup(release)
+	s.installWith(e, func() { <-gate })
+	return release
+}
+
+func (s *slowEnsure) installWith(e *testEnv, hold func()) {
 	real := e.auth.ensureUser
 	e.auth.ensure = func(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error) {
 		s.calls.Add(1)
 		n := s.inFlight.Add(1)
 		defer s.inFlight.Add(-1)
 		raise(&s.most, n)
-		time.Sleep(hold)
+		hold()
 		return real(ctx, sub, username, timezone)
 	}
 }
@@ -135,47 +154,57 @@ func TestLookupsOfManyUsersShareABound(t *testing.T) {
 
 // A lookup that waits too long for its turn is BUSY, with Retry-After, not
 // a server error; nothing is cached for it, so the next request tries
-// again.
+// again. The lookups that took the turns are held until every other
+// request has been answered, so none of those can find a turn free, however
+// late a loaded machine starts it.
 func TestALookupWithNoTurnIsBusy(t *testing.T) {
 	e := newEnv(t)
 	var s slowEnsure
-	s.install(e, 400*time.Millisecond)
+	release := s.installGate(e)
 	e.auth.lookupWait = 50 * time.Millisecond
 
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	codes := map[int]int{}
+	results := make(chan result, 6)
 	for range 6 {
 		token := e.idp.BearerToken(idptest.NewSub(), "gray:read")
-		wg.Go(func() {
-			res := e.serve(bearerRequest(http.MethodGet, token))
-			mu.Lock()
-			codes[res.rec.Code]++
-			mu.Unlock()
-			if res.rec.Code == http.StatusTooManyRequests {
-				assert.Equal(t, "BUSY", decodeEnvelope(t, res.rec).Error.Code)
-				assert.Equal(t, "1", res.rec.Header().Get("Retry-After"))
-			}
-		})
+		go func() { results <- e.serve(bearerRequest(http.MethodGet, token)) }()
 	}
-	wg.Wait()
+	codes := map[int]int{}
+	answered := func(n int) {
+		t.Helper()
+		for range n {
+			select {
+			case res := <-results:
+				codes[res.rec.Code]++
+				if res.rec.Code == http.StatusTooManyRequests {
+					assert.Equal(t, "BUSY", decodeEnvelope(t, res.rec).Error.Code)
+					assert.Equal(t, "1", res.rec.Header().Get("Retry-After"))
+				}
+			case <-time.After(generousTime):
+				t.Fatalf("only %v answered", codes)
+			}
+		}
+	}
+	answered(6 - MaxUserLookups)
+	release()
+	answered(MaxUserLookups)
 	assert.Equal(t, map[int]int{http.StatusNoContent: MaxUserLookups, http.StatusTooManyRequests: 6 - MaxUserLookups}, codes)
 }
 
 // The shared lookup does not belong to the request that started it: when
 // that request is cancelled, the others waiting on the same lookup still
-// get their user.
+// get their user. The lookup is held until the first request has gone, so
+// it is still running then, however slow the machine.
 func TestACancelledFirstRequestDoesNotFailTheOthers(t *testing.T) {
 	e := newEnv(t)
 	var s slowEnsure
-	s.install(e, 400*time.Millisecond)
+	release := s.installGate(e)
 	sub := idptest.NewSub()
 	token := e.idp.BearerToken(sub, "gray:read")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	first := make(chan result, 1)
 	go func() { first <- e.serve(bearerRequest(http.MethodGet, token).WithContext(ctx)) }()
-	require.Eventually(t, func() bool { return s.calls.Load() == 1 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return s.calls.Load() == 1 }, generousTime, time.Millisecond)
 
 	second := make(chan result, 1)
 	go func() { second <- e.serve(bearerRequest(http.MethodGet, token)) }()
@@ -185,6 +214,7 @@ func TestACancelledFirstRequestDoesNotFailTheOthers(t *testing.T) {
 	r1 := <-first
 	assert.Nil(t, r1.caller, "the cancelled request is not served")
 	assert.False(t, r1.called)
+	release()
 	r2 := <-second
 	require.NotNil(t, r2.caller, "%d %s", r2.rec.Code, r2.rec.Body)
 	u, found := e.userRow(sub)
@@ -209,13 +239,30 @@ func TestALookupTakesAFreeTurnWhateverTheWait(t *testing.T) {
 }
 
 // The server's own Auth waits at most 2 s for a lookup's turn and gives a
-// lookup 5 s in all; the tests built on testEnv give it more, so that a
-// slow machine does not fail them for that (generousLookupTime).
-func TestTheLookupLimitsAreTheProductions(t *testing.T) {
+// lookup 5 s in all, a refresh 3 s, a code exchange 15 s and a key fetch
+// 5 s; the tests' Auths give each more, so that a slow machine does not
+// fail them for that (generousTime).
+func TestTheTimeLimitsAreTheProductions(t *testing.T) {
 	a := New(config.Config{}, nil, nil)
 	assert.Equal(t, 2*time.Second, a.lookupWait)
 	assert.Equal(t, 5*time.Second, a.lookupTimeout)
 	assert.Equal(t, 2, MaxUserLookups)
+	assert.Equal(t, 3*time.Second, a.refreshTimeout)
+	assert.Equal(t, 15*time.Second, a.exchangeTimeout)
+	assert.Equal(t, 5*time.Second, a.keys.timeout)
+
+	e := newEnvNoDB(t)
+	for _, b := range []*Auth{e.auth, e.another(e.cfg)} {
+		assert.Equal(t, generousTime, b.lookupWait)
+		assert.Equal(t, generousTime, b.lookupTimeout)
+		assert.Equal(t, generousTime, b.refreshTimeout)
+		assert.Equal(t, generousTime, b.exchangeTimeout)
+		assert.Equal(t, generousTime, b.keys.timeout)
+	}
+	u, err := url.Parse(generousConnect(t, "postgres://u:p@127.0.0.1:5432/d?sslmode=disable"))
+	require.NoError(t, err)
+	assert.Equal(t, "60", u.Query().Get("connect_timeout"))
+	assert.Equal(t, "disable", u.Query().Get("sslmode"))
 }
 
 // A test that captures the logs puts back, when it ends, both slog's

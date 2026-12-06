@@ -373,31 +373,43 @@ func TestMCPUserLookupsCollapseIntoOne(t *testing.T) {
 
 // A lookup that finds no turn is BUSY, an *httpx.Error, so the tool that
 // asked answers it as busy and runs nothing; a database that cannot answer
-// is DATABASE_ERROR; a request MCPGate did not pass has no user.
+// is DATABASE_ERROR; a request MCPGate did not pass has no user. The
+// lookups that took the turns are held until every other call has been
+// answered, so none of those can find a turn free.
 func TestMCPUserErrors(t *testing.T) {
 	e := newEnv(t)
 	var s slowEnsure
-	s.install(e, 400*time.Millisecond)
+	release := s.installGate(e)
 	e.auth.lookupWait = 50 * time.Millisecond
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	codes := map[string]int{}
+	errs := make(chan error, 6)
 	for range 6 {
 		ctx := context.WithValue(context.Background(), mcpClaimsKey{}, MCPClaims{Sub: uuid.MustParse(idptest.NewSub())})
-		wg.Go(func() {
+		go func() {
 			_, err := e.auth.MCPUser(ctx)
-			code := "ok"
-			if err != nil {
-				var he *httpx.Error
-				require.ErrorAs(t, err, &he)
-				code = he.Code
-			}
-			mu.Lock()
-			codes[code]++
-			mu.Unlock()
-		})
+			errs <- err
+		}()
 	}
-	wg.Wait()
+	codes := map[string]int{}
+	answered := func(n int) {
+		t.Helper()
+		for range n {
+			select {
+			case err := <-errs:
+				code := "ok"
+				if err != nil {
+					var he *httpx.Error
+					require.ErrorAs(t, err, &he)
+					code = he.Code
+				}
+				codes[code]++
+			case <-time.After(generousTime):
+				t.Fatalf("only %v answered", codes)
+			}
+		}
+	}
+	answered(6 - MaxUserLookups)
+	release()
+	answered(MaxUserLookups)
 	assert.Equal(t, map[string]int{"ok": MaxUserLookups, httpx.CodeBusy: 6 - MaxUserLookups}, codes)
 
 	_, err := e.auth.MCPUser(context.Background())
