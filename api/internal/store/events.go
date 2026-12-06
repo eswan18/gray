@@ -32,8 +32,10 @@ const (
 
 // rollForwardSQL moves each task $1[i] whose due date is still $2[i] to
 // $3[i], and logs one skipped event for each task it moved, by the current
-// user, for the occurrence it skipped: the old due date. Dates go as text,
-// since pgx has no array type for wire.Date.
+// user, for the occurrence it skipped: the old due date, marked
+// rolled_forward, so that a task's track record counts it missed, not
+// skipped by the person (migration 0015). Dates go as text, since pgx has
+// no array type for wire.Date.
 //
 // It locks only the rows it moves, and skips a row another transaction has
 // locked: that one is rolling it, or editing it, and either way this one
@@ -58,8 +60,8 @@ const rollForwardSQL = `WITH moves AS (
     WHERE t.id = moves.id AND t.due_date = moves.old_due
     RETURNING t.id, t.project_id, moves.old_due
 )
-INSERT INTO gray.task_events (task_id, project_id, kind, occurrence_date, actor_id)
-SELECT moved.id, moved.project_id, 'skipped', moved.old_due, gray.current_user_id()
+INSERT INTO gray.task_events (task_id, project_id, kind, occurrence_date, actor_id, rolled_forward)
+SELECT moved.id, moved.project_id, 'skipped', moved.old_due, gray.current_user_id(), true
 FROM moved`
 
 // Move is a roll-forward of one task: from its due date From to To.
@@ -93,9 +95,10 @@ func RollForward(ctx context.Context, tx pgx.Tx, moves []Move) (int, error) {
 const (
 	// Logs an event of kind $2 for occurrence $3 of live task $1, by the
 	// current user, in the task's project, as the task_events_insert policy
-	// requires. Nothing is logged for a task that is not live.
-	addEventSQL = `INSERT INTO gray.task_events (task_id, project_id, kind, occurrence_date, actor_id)
-SELECT t.id, t.project_id, $2::text, $3::date, gray.current_user_id()
+	// requires: a person's action, never roll-forward's, so rolled_forward
+	// is false. Nothing is logged for a task that is not live.
+	addEventSQL = `INSERT INTO gray.task_events (task_id, project_id, kind, occurrence_date, actor_id, rolled_forward)
+SELECT t.id, t.project_id, $2::text, $3::date, gray.current_user_id(), false
 FROM gray.tasks t WHERE t.id = $1 AND ` + taskIsLive
 
 	// The task's most recent event, whether it was stamped at or after the

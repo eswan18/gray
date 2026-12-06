@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -334,11 +335,14 @@ func markerPlaces(root map[string]any, marker string) (fences, below, anywhere i
 	return fences, below, anywhere
 }
 
-// rollForwardRead is the name of roll-forward's request, titleSearch the
+// aRecordsTask and aRecordsEvents are the names of a track record's two
+// statements, rollForwardRead roll-forward's request's, titleSearch the
 // title search's, theHome the home screen's, aProjectsHome a project's home
 // screen's, theOpenCounts the open counts' and theCheckForATask the home's
 // check for a task.
 const (
+	aRecordsTask     = "a track record's task"
+	aRecordsEvents   = "a track record's events"
 	rollForwardRead  = "roll-forward's read"
 	titleSearch      = "a title search"
 	theHome          = "the home screen"
@@ -395,6 +399,10 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 		return err
 	}))
 	target := s.tasks[10].id
+	// recurring is the caller's first repeating task, whose track record
+	// "a track record's task" and "a track record's events" read.
+	recurring := s.tasks[17].id
+	require.True(t, s.tasks[17].recurring)
 	lo, hi, err := prefixRange(hexOf(target)[:8])
 	require.NoError(t, err)
 	// first is the caller's first project, the personal one, whose home
@@ -438,6 +446,32 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			},
 			explain: explain(resolveTaskSQL, lo, hi),
 			want:    []uuid.UUID{target},
+		},
+		{
+			name: aRecordsTask,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				rt, err := GetRecordTask(ctx, tx, recurring)
+				if err != nil || rt.RRule == nil {
+					return nil, err
+				}
+				return []uuid.UUID{recurring}, nil
+			},
+			explain: explain(recordTaskSQL, recurring),
+			want:    []uuid.UUID{recurring},
+		},
+		{
+			// The task's one event, a completion, once.
+			name: aRecordsEvents,
+			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+				events, err := ListRecordEvents(ctx, tx, recurring, time.Time{})
+				var ids []uuid.UUID
+				for range events {
+					ids = append(ids, recurring)
+				}
+				return ids, err
+			},
+			explain: explain(recordEventsSQL, recurring, time.Time{}),
+			want:    []uuid.UUID{recurring},
 		},
 		{
 			name: rollForwardRead,
@@ -622,7 +656,9 @@ var requestShapes = []requestShape{
 		// stops at the caller's first task, which this shape seeds before
 		// the other user's, and so reads none of theirs here: its control is
 		// TestEverHadTaskReadsOnlyTheCallersTasks's, which seeds the other
-		// user's first and holds a caller with no task.
+		// user's first and holds a caller with no task. A track record's
+		// events read gray.task_events alone, and scan it whole, the other
+		// user's events with it.
 		//
 		// The other user has 20 labels, and a link, a comment and an event
 		// on each of 50 tasks. Before migration 0011's step 7, a label
@@ -634,8 +670,11 @@ var requestShapes = []requestShape{
 		name: "a small table",
 		spec: shapeSpec{callerProjects: 2, otherProjects: 1, otherTasks: 50, otherLabels: 20, otherLinks: 50},
 		tempted: func(r shapeRequest) []string {
-			if r.name == theCheckForATask {
+			switch r.name {
+			case theCheckForATask:
 				return nil
+			case aRecordsEvents:
+				return []string{"gray.task_events"}
 			}
 			return []string{"gray.tasks"}
 		},
@@ -746,11 +785,12 @@ func fenceHoldsUnderAScan(t *testing.T, s *shape) {
 // gray.member_project_ids() runs once a statement, as an InitPlan, and no
 // condition evaluated row by row calls it: for a list of 1,000, a filter,
 // a get, a resolve (7.2(c)), the home screen, a project's home screen, the
-// open counts and the check for a task. Every node that shows a
+// open counts, the check for a task and a track record's two statements.
+// Every node that shows a
 // call is the root of an InitPlan run at most once.
 func policyFunctionRunsOnce(t *testing.T, s *shape) {
 	ctx := context.Background()
-	target := s.tasks[10].id
+	target, recurring := s.tasks[10].id, s.tasks[17].id
 	lo, hi, err := prefixRange(hexOf(target)[:8])
 	require.NoError(t, err)
 	require.NoError(t, s.pool.WithUser(ctx, s.caller, func(tx pgx.Tx) error {
@@ -763,6 +803,8 @@ func policyFunctionRunsOnce(t *testing.T, s *shape) {
 			"the project's home":   explainPlan(t, ctx, tx, projectHomeSQL, 50, s.tasks[0].project),
 			"the open counts":      explainPlan(t, ctx, tx, openCountsSQL),
 			"the check for a task": explainPlan(t, ctx, tx, everHadTaskSQL),
+			aRecordsTask:           explainPlan(t, ctx, tx, recordTaskSQL, recurring),
+			aRecordsEvents:         explainPlan(t, ctx, tx, recordEventsSQL, recurring, time.Time{}),
 		}
 		for name, root := range plans {
 			calls, ran := 0, 0

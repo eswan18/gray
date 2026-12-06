@@ -131,6 +131,7 @@ var bodyFor = map[string]string{
 	"GET /api/v1/tasks":                    ``,
 	"GET /api/v1/tasks/{ref}":              ``,
 	"GET /api/v1/tasks/{ref}/events":       ``,
+	"GET /api/v1/tasks/{ref}/record":       ``,
 	"GET /api/v1/tasks/{ref}/comments":     ``,
 	"GET /api/v1/filters":                  ``,
 	"GET /api/v1/filters/{id}":             ``,

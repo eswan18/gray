@@ -171,6 +171,18 @@ export interface PublicConfig {
   api_resource_url: string | null;
 }
 
+export interface RecordMark {
+  date: DateString;
+  outcome: string;
+}
+
+export interface RecordWindow {
+  from: DateString;
+  done: number;
+  skipped: number;
+  missed: number;
+}
+
 export interface SavedFilter {
   id: UUID;
   name: string;
@@ -258,6 +270,17 @@ export interface TaskPatch {
   rrule?: string | null;
   repeat_mode?: string | null;
   overdue_mode?: string;
+}
+
+export interface TrackRecord {
+  task_id: UUID;
+  today: DateString;
+  since: DateString;
+  since_reason: string;
+  last_30_days: RecordWindow;
+  last_365_days: RecordWindow;
+  recent: RecordMark[];
+  last_done: DateString | null;
 }
 
 export interface User {

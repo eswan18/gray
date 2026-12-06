@@ -60,6 +60,7 @@ var wantRoutes = []row{
 	{"POST", "/api/v1/tasks/{ref}/move", api.User, "gray:write", "MoveTask"},
 	{"PUT", "/api/v1/tasks/{ref}/labels", api.User, "gray:write", "SetTaskLabels"},
 	{"GET", "/api/v1/tasks/{ref}/events", api.User, "gray:read", "ListTaskEvents"},
+	{"GET", "/api/v1/tasks/{ref}/record", api.User, "gray:read", "TaskRecord"},
 	{"GET", "/api/v1/tasks/{ref}/comments", api.User, "gray:read", "ListComments"},
 	{"POST", "/api/v1/tasks/{ref}/comments", api.User, "gray:write", "CreateComment"},
 	{"PATCH", "/api/v1/comments/{id}", api.User, "gray:write", "UpdateComment"},

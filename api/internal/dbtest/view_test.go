@@ -441,8 +441,14 @@ func TestViewColumns(t *testing.T) {
 		assert.Equal(t, want, got)
 	})
 
+	// gray.tasks_computed carries every column of gray.tasks but
+	// repeat_changed_at (migration 0015), which only a track record reads,
+	// from gray.tasks by the task's key (internal/store, recordTaskSQL), so
+	// that the migration replaced no view.
 	t.Run("gray.tasks_computed", func(t *testing.T) {
-		want := append(fieldNames(t, `SELECT * FROM gray.tasks LIMIT 0`),
+		tasks := fieldNames(t, `SELECT * FROM gray.tasks LIMIT 0`)
+		require.Contains(t, tasks, "repeat_changed_at")
+		want := append(slices.DeleteFunc(tasks, func(c string) bool { return c == "repeat_changed_at" }),
 			"project_name", "labels", "today", "display_due_date",
 			"is_expired", "is_overdue", "is_ready", "is_recurring", "label_ids")
 		assert.Equal(t, want, fieldNames(t, `SELECT * FROM gray.tasks_computed LIMIT 0`))

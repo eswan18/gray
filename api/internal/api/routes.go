@@ -155,6 +155,7 @@ var routeTable = []Route{
 	{Method: "POST", Path: "/api/v1/tasks/{ref}/move", Access: User, Scope: ScopeWrite, Op: "MoveTask", handle: (*server).moveTask},
 	{Method: "PUT", Path: "/api/v1/tasks/{ref}/labels", Access: User, Scope: ScopeWrite, Op: "SetTaskLabels", handle: (*server).setTaskLabels},
 	{Method: "GET", Path: "/api/v1/tasks/{ref}/events", Access: User, Scope: ScopeRead, Op: "ListTaskEvents", handle: (*server).listTaskEvents},
+	{Method: "GET", Path: "/api/v1/tasks/{ref}/record", Access: User, Scope: ScopeRead, Op: "TaskRecord", handle: (*server).taskRecord},
 
 	{Method: "GET", Path: "/api/v1/tasks/{ref}/comments", Access: User, Scope: ScopeRead, Op: "ListComments", handle: (*server).listComments},
 	{Method: "POST", Path: "/api/v1/tasks/{ref}/comments", Access: User, Scope: ScopeWrite, Op: "CreateComment", handle: (*server).createComment},

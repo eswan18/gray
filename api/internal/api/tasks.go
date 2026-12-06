@@ -203,6 +203,21 @@ func (s *server) setTaskLabels() http.Handler {
 	})
 }
 
+// taskRecord is GET /api/v1/tasks/{ref}/record: a repeating task's track
+// record. It takes no query string.
+func (s *server) taskRecord() http.Handler {
+	return s.user(func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
+		if err := noQuery(r); err != nil {
+			return err
+		}
+		rec, err := s.ops.TaskRecord(r.Context(), user, taskRef(r))
+		if err != nil {
+			return err
+		}
+		return ok(w, r, rec)
+	})
+}
+
 // listTaskEvents is GET /api/v1/tasks/{ref}/events: the task's history,
 // newest first by default.
 func (s *server) listTaskEvents() http.Handler {
