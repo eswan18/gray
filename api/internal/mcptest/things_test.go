@@ -44,7 +44,7 @@ func TestTheProjectLabelAndFilterWrites(t *testing.T) {
 	weeds := Out[labelOut](t, Call(t, session, "create_label", map[string]any{"project": "yard", "name": "weeds"})).Label
 	assert.Equal(t, "weeds", weeds.Name)
 	text := Fails(t, Call(t, session, "create_label", map[string]any{"project": "Yard", "name": "weeds"}))
-	assert.Equal(t, "Invalid request\nname: already in use", text, "a second label of one name")
+	assert.Equal(t, "Invalid request\nname: a label named \"weeds\" already exists in this project", text, "a second label of one name")
 	text = Fails(t, Call(t, session, "create_label", map[string]any{"project": "Yard", "name": "3d"}))
 	assert.Equal(t, "Invalid request\nname: "+rules.DateShortcutNameMessage, text)
 	roses := Out[labelOut](t, Call(t, session, "rename_label", map[string]any{"id": weeds.ID, "name": "roses"})).Label
