@@ -168,6 +168,7 @@ var notInMCP = map[string]string{
 	"RollOverdue":    "every read runs it",
 	"GetProject":     "the lists and the writes' results cover it",
 	"GetFilter":      "the lists and the writes' results cover it",
+	"ProjectHome":    "the web app's own screen of one project; list_tasks with a project covers it",
 }
 
 // Every exported method of *ops.Ops is in Operations or in notInMCP, never
