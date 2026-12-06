@@ -157,12 +157,18 @@ func TestOpenWebApp(t *testing.T) {
 
 func TestIsServerPath(t *testing.T) {
 	for _, p := range []string{"/api", "/api/", "/api/v1/me", "/API/v1/me", "/Api", "/aPI/x.js",
-		"/api/internal/home", "/oauth", "/oauth/", "/oauth/login", "/OAuth/x", "/OAUTH"} {
+		"/api/internal/home", "/oauth", "/oauth/", "/oauth/login", "/OAuth/x", "/OAUTH", "/mcp", "/MCP", "/mcp/x"} {
 		assert.True(t, isServerPath(p), p)
 	}
 	for _, p := range []string{"/", "", "/apiary", "/api.js", "/oauthx", "/oauth2/x", "/task/abc", "/search",
-		"/assets/x.js", "/x/api", "/x/oauth/y"} {
+		"/assets/x.js", "/x/api", "/x/oauth/y", "/mcpx", "/mcp.js"} {
 		assert.False(t, isServerPath(p), p)
+	}
+	// /.well-known is not a server path: a dot segment is never a name the
+	// app serves.
+	for _, p := range []string{"/.well-known", "/.well-known/oauth-protected-resource", "/.WELL-KNOWN/x"} {
+		assert.False(t, isServerPath(p), p)
+		assert.False(t, safeName(strings.TrimPrefix(p, "/")), p)
 	}
 }
 

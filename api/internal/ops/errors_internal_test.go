@@ -47,8 +47,10 @@ func TestErrorTranslation(t *testing.T) {
 		{"wrapped not found", fmt.Errorf("x: %w", store.ErrNotFound), false, CodeNotFound, nil, false},
 		{"an ops error passes through", Validation("v", map[string][]string{"f": {"m"}}), false, CodeValidation,
 			map[string][]string{"f": {"m"}}, false},
-		{"live label name", pgErr("23505", "labels_project_id_name_live_key"), false, CodeValidation,
-			map[string][]string{"name": {"already in use"}}, false},
+		{"live label name, ignoring case", pgErr("23505", "labels_project_id_folded_name_live_key"), false, CodeValidation,
+			map[string][]string{"name": {"a label of this name, ignoring case, already exists in this project"}}, false},
+		{"a label's name taken", fmt.Errorf("store: create a label: %w", &store.LabelNameTakenError{Existing: "Urgent"}), false,
+			CodeValidation, map[string][]string{"name": {`a label named "Urgent" already exists in this project`}}, false},
 		{"live filter name", pgErr("23505", "filters_user_id_name_live_key"), false, CodeValidation,
 			map[string][]string{"name": {"already in use"}}, false},
 		{"live task label", pgErr("23505", "task_labels_task_id_project_id_label_id_live_key"), false, CodeValidation,
@@ -64,7 +66,8 @@ func TestErrorTranslation(t *testing.T) {
 		{"label named like a date", pgErr("23514", "labels_name_not_a_date_shortcut"), false, CodeValidation,
 			map[string][]string{"name": {rules.DateShortcutNameMessage}}, false},
 		{"unknown check", pgErr("23514", "project_members_role_check"), false, CodeDatabase, nil, true},
-		{"a unique name under check", pgErr("23514", "labels_project_id_name_live_key"), false, CodeDatabase, nil, true},
+		{"a unique name under check", pgErr("23514", "labels_project_id_folded_name_live_key"), false, CodeDatabase, nil, true},
+		{"the exact label index migration 0014 dropped", pgErr("23505", "labels_project_id_name_live_key"), false, CodeDatabase, nil, true},
 		{"rls refusal", &pgconn.PgError{Code: "42501", Routine: "ExecWithCheckOptions",
 			Message: "new row violates row-level security policy " + marker}, false, CodeNotFound, nil, false},
 		{"permission denied", &pgconn.PgError{Code: "42501", Routine: "aclcheck_error", Message: "permission denied " + marker},
@@ -263,12 +266,18 @@ func TestEachMappedConstraintNamesItsOwnField(t *testing.T) {
 	for name := range subjectOf {
 		assert.Contains(t, checkFields, name, "subjectOf names %s, which checkFields does not map", name)
 	}
+	// An index's key columns, and the columns its key expressions read, such
+	// as the name migration 0014's index folds: each key as
+	// pg_get_indexdef shows it, a column's name or an expression naming
+	// columns; not those of its predicate.
 	for name, f := range uniqueFields {
 		cols := columnsOf(`
 			SELECT coalesce(array_agg(a.attname::text ORDER BY a.attnum), '{}')
 			FROM pg_class i JOIN pg_namespace n ON n.oid = i.relnamespace JOIN pg_index x ON x.indexrelid = i.oid
-			JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = ANY (x.indkey)
-			WHERE n.nspname = 'gray' AND i.relname = $1`, name)
+			JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum > 0 AND NOT a.attisdropped
+			WHERE n.nspname = 'gray' AND i.relname = $1
+			  AND EXISTS (SELECT 1 FROM generate_series(1, x.indnkeyatts) k
+			              WHERE pg_get_indexdef(i.oid, k, false) ~ ('\m' || a.attname || '\M'))`, name)
 		require.NotEmpty(t, cols, name)
 		var onWire []string
 		for _, c := range cols {

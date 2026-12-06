@@ -646,20 +646,40 @@ func apply[T any](field **T, o wire.Optional[T]) {
 	}
 }
 
+// DeletedTask is what DeleteTask deleted, as it was just before.
+type DeletedTask struct {
+	ID    uuid.UUID
+	Title string
+	// Project is the name of the task's project.
+	Project string
+}
+
 // DeleteTask soft-deletes the task ref names, and nothing else: its labels,
-// comments and history stay, and are not found while it is deleted.
-func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) error {
+// comments and history stay, and are not found while it is deleted. It
+// returns the task as it read it in the delete's own transaction. A task
+// already deleted is NOT_FOUND "That task was deleted", as any reference to
+// it is.
+func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) (DeletedTask, error) {
+	var d DeletedTask
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		id, err := resolveTask(ctx, tx, ref)
 		if err != nil {
 			return err
 		}
-		return store.DeleteTask(ctx, tx, id)
+		t, err := store.GetTask(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := store.DeleteTask(ctx, tx, id); err != nil {
+			return err
+		}
+		d = DeletedTask{ID: t.ID, Title: t.Title, Project: t.ProjectName}
+		return nil
 	})
 	if err != nil {
-		return o.failTask(ctx, "delete task", err)
+		return DeletedTask{}, o.failTask(ctx, "delete task", err)
 	}
-	return nil
+	return d, nil
 }
 
 // ListTasks lists the caller's tasks that a filter matches (design sections

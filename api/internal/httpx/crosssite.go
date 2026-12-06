@@ -40,17 +40,41 @@ func CrossSite(appBaseURL string) func(http.Handler) http.Handler {
 	}
 }
 
-func sameOriginRequest(r *http.Request, app origin, appOK bool) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return true
-	}
+// JSONOnly is the half of CrossSite that does not look at where a request
+// came from: it refuses, with CrossSite's 403, any request but a GET or a
+// HEAD that does not have exactly one Content-Type, of media type
+// application/json. A page on another site cannot send such a request
+// without a preflight, which this server never answers. It is for a route
+// that reads no cookie, so that whether a request came from another site
+// cannot matter to it, but whose requests come from programs that send no
+// Origin, which the other half of CrossSite would refuse: /mcp, whose
+// first, unauthenticated request must reach the sign-in challenge.
+func JSONOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !jsonContentType(r) {
+			writeEnvelope(w, &Error{Status: http.StatusForbidden, Code: CodeUnauthorized, Message: msgCrossSite})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
+// jsonContentType reports whether r has exactly one Content-Type, whose
+// media type is application/json, parameters allowed.
+func jsonContentType(r *http.Request) bool {
 	contentTypes := r.Header.Values("Content-Type")
 	if len(contentTypes) != 1 {
 		return false
 	}
 	mediaType, _, err := mime.ParseMediaType(contentTypes[0])
-	if err != nil || mediaType != "application/json" {
+	return err == nil && mediaType == "application/json"
+}
+
+func sameOriginRequest(r *http.Request, app origin, appOK bool) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	if !jsonContentType(r) {
 		return false
 	}
 
@@ -83,6 +107,14 @@ func sameOriginRequest(r *http.Request, app origin, appOK bool) bool {
 // two cannot disagree about which requests are which.
 func HasAuthorization(r *http.Request) bool {
 	return strings.TrimSpace(r.Header.Get("Authorization")) != ""
+}
+
+// IsOrigin reports whether s is exactly an http or https origin, as a
+// browser's Origin header gives one: a scheme and a host, an optional
+// port, and nothing else. "null" is not one.
+func IsOrigin(s string) bool {
+	_, ok := parseOrigin(s)
+	return ok
 }
 
 // origin is a URL's scheme, host and port, normalised for comparison.

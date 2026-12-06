@@ -136,7 +136,9 @@ export function FieldRow({
         aria-describedby={ids.errorId}
         onClick={onEdit}
         className={cn(
-          "min-w-0 rounded-sm text-left text-fg [overflow-wrap:anywhere] hover:underline",
+          "min-w-0 rounded-sm text-left text-fg [overflow-wrap:anywhere]",
+          // Under a mouse or the keyboard's focus; a tap leaves none (index.css).
+          "mouse-hover:underline focus-visible:underline",
           phone && "min-h-11",
         )}
       >

@@ -43,6 +43,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 import { arrowOnClosedSelect } from "@/test/task-panel";
+import { control } from "@/ui/control";
 import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Toaster } from "@/ui/toast";
 
@@ -979,6 +980,20 @@ describe("a new project or label", () => {
     expect(posts).toHaveLength(0);
   });
 
+  it("offers the label the project has in another case, by its own name, rather than making it", async () => {
+    const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, ok(errand));
+    const { user } = await opened();
+    await user.selectOptions(projectSelect(), "Errands");
+    await user.click(await within(labelGroup()).findByRole("button", { name: "New label…" }));
+    await user.type(labelField(), "Urgent{Enter}");
+    expect(await within(labelGroup()).findByRole("alert")).toHaveTextContent(
+      "There's already a label “urgent” in this project.",
+    );
+    await user.click(within(labelGroup()).getByRole("button", { name: "Use “urgent”" }));
+    expect(within(labelGroup()).getByRole("checkbox", { name: "urgent" })).toBeChecked();
+    expect(posts).toHaveLength(0);
+  });
+
   it("says when a label's create was not confirmed, checks nothing, and reads the labels again", async () => {
     const posts = answers("post", `/api/v1/projects/${errands.id}/labels`, timeout);
     const { user, labelRequests } = await opened();
@@ -1098,6 +1113,10 @@ describe("the names the end-to-end suite finds", () => {
   });
 });
 
+/** The classes of el (an element, or a class list) that touch its outline: its own ring, if any. */
+const outlines = (el: HTMLElement | string) =>
+  (typeof el === "string" ? el : el.className).split(/\s+/).filter((c) => c.includes("outline"));
+
 describe("layout", () => {
   it("shows the n key on desktop, and names it as the field's shortcut", () => {
     setup();
@@ -1175,16 +1194,19 @@ describe("layout", () => {
     const framed = frame.querySelectorAll("[data-framed-field]");
     expect(framed).toHaveLength(1);
     expect(framed[0]).toBe(field());
-    for (const el of [dueDate(), dueTime(), projectSelect(), add()]) {
-      expect(el.className).not.toMatch(/outline/);
+    // The global ring: a field's laid over its border, as every field that
+    // is its own box has it (ui/control.ts), and Add's as it is.
+    for (const el of [dueDate(), dueTime(), projectSelect()]) {
+      expect(outlines(el)).toEqual(outlines(control));
     }
+    expect(outlines(add())).toEqual([]);
   });
 
   it("gives the phone's sheet field its own box and ring: no frame", () => {
     setup({ layout: "phone", variant: "sheet" });
     expect(field()).not.toHaveAttribute("data-framed-field");
     expect(field()).toHaveClass("rounded-md", "border", "border-control");
-    expect(field().className).not.toMatch(/outline/);
+    expect(outlines(field())).toEqual(outlines(control));
     expect(field().closest("form")!.className).not.toMatch(/has-\[/);
   });
 });

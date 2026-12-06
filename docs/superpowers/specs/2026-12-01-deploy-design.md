@@ -307,9 +307,14 @@ In `gray-{env}-env-config`. None of these values is secret.
 | `IDP_BASE_URL` | `http://identity.identity-prod.svc.cluster.local` | `http://identity.identity-staging.svc.cluster.local` |
 | `IDP_AUDIENCE` | `https://app.graytasks.com` | `https://staging.graytasks.com` |
 | `API_RESOURCE_URL` | `https://app.graytasks.com/api` | `https://staging.graytasks.com/api` |
+| `MCP_RESOURCE_URL` | `https://app.graytasks.com/mcp` | `https://staging.graytasks.com/mcp` |
 | `CLI_CLIENT_ID` | the production CLI client's id | the staging CLI client's id |
 | `ALLOWED_USER_IDS` | the owner's identity user id | the same |
 | `DATABASE_MAX_CONNS` | `12` | `12` |
+
+`MCP_RESOURCE_URL` is the MCP server's resource, `APP_BASE_URL` followed
+by `/mcp` (MCP design, 6.7); a preview inherits staging's, which is not
+its own origin, so a preview serves no MCP.
 
 `DATABASE_MAX_CONNS` is the server's pool size, from 8 to 1,000; 12 is its
 default, stated so that a change is a visible edit. The server runs at most

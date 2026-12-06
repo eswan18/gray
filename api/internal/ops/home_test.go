@@ -193,10 +193,10 @@ func (e *env) seedHome(user uuid.UUID, zone string, now time.Time) (map[string]u
 		in.ProjectID = &project
 		ids[s.name] = e.mustCreate(user, in).ID
 		if s.thenDelete {
-			require.NoError(e.t, e.ops.DeleteTask(e.ctx, user, ids[s.name].String()))
+			require.NoError(e.t, errOf(e.ops.DeleteTask(e.ctx, user, ids[s.name].String())))
 		}
 	}
-	require.NoError(e.t, e.ops.DeleteProject(e.ctx, user, projects["doomed"]))
+	require.NoError(e.t, errOf(e.ops.DeleteProject(e.ctx, user, projects["doomed"])))
 	return ids, projects
 }
 
@@ -922,7 +922,7 @@ func TestProjectHomeOfNoProjectIsNotFound(t *testing.T) {
 	doomed, err := e.ops.CreateProject(e.ctx, e.a, wire.ProjectCreate{Name: "doomed"})
 	require.NoError(t, err)
 	e.mustCreate(e.a, wire.TaskCreate{Title: "in doomed", ProjectID: &doomed.ID, DueDate: datep(today)})
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, doomed.ID))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, doomed.ID)))
 	b := e.personal(e.b)
 	e.mustCreate(e.b, wire.TaskCreate{Title: "B's", DueDate: datep(today)})
 

@@ -53,10 +53,10 @@ func TestSearchMatchesTitles(t *testing.T) {
 	gone := e.mustCreate(e.a, wire.TaskCreate{Title: "gone", DueDate: &yesterday, OverdueMode: strp("expire")})
 	assert.True(t, gone.IsExpired)
 	deleted := e.mustCreate(e.a, wire.TaskCreate{Title: "deleted"})
-	require.NoError(t, e.ops.DeleteTask(e.ctx, e.a, deleted.ID.String()))
+	require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.a, deleted.ID.String())))
 	doomed := e.newProject(e.a, "Doomed")
 	e.mustCreate(e.a, wire.TaskCreate{Title: "in deleted project", ProjectID: &doomed})
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, doomed))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, doomed)))
 	e.mustCreate(e.b, wire.TaskCreate{Title: "abc too"})
 	e.mustCreate(e.b, wire.TaskCreate{Title: "B's 100% done"})
 

@@ -23,6 +23,10 @@ import (
 
 const testAppBase = "https://gray.test"
 
+// testMCPResource is the MCP server's resource in every testEnv:
+// APP_BASE_URL followed by /mcp, so MCP is on (config.MCPResource).
+const testMCPResource = testAppBase + "/mcp"
+
 // testClock is a settable clock that the Auth under test and the stub
 // identity share.
 type testClock struct {
@@ -70,7 +74,7 @@ func withAllowed(ids ...string) envOption {
 }
 
 func baseConfig(idp *idptest.IDP, opts []envOption) config.Config {
-	cfg := config.Config{AppBaseURL: testAppBase, AllowedUserIDs: []uuid.UUID{}}
+	cfg := config.Config{AppBaseURL: testAppBase, MCPResourceURL: testMCPResource, AllowedUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	for _, o := range opts {
 		o(&cfg)

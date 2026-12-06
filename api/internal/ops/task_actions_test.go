@@ -108,6 +108,77 @@ func TestCompleteOneOff(t *testing.T) {
 	assert.Empty(t, e.list(e.a, wire.TaskListParams{}))
 }
 
+// With ops.NamedOccurrence, as the MCP server calls them (MCP design 9), a
+// completion or a skip of a task with a due date must name its occurrence:
+// null is refused on occurrence_date, after the guard, and nothing changes.
+// A named occurrence acts as it does without the option, and an undated
+// one-off, which has no occurrence to name, is completed by null.
+func TestNamedOccurrence(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	named := ops.NamedOccurrence()
+	today := e.today(e.a)
+	due := addDays(t, today, 2)
+	oneOff := e.mustCreate(e.a, wire.TaskCreate{Title: "once", DueDate: &due})
+	daily := e.mustCreate(e.a, wire.TaskCreate{Title: "daily", DueDate: &today, RRule: strp("FREQ=DAILY"),
+		RepeatMode: strp("schedule")})
+	undated := e.mustCreate(e.a, wire.TaskCreate{Title: "undated"})
+	refuse := func(t *testing.T, err error, task wire.Task) {
+		t.Helper()
+		f := requireField(t, err, "occurrence_date")
+		assert.Equal(t, "Invalid request", f.Message)
+		assert.Equal(t, map[string][]string{"occurrence_date": {"this task is due " + task.DueDate.String() +
+			"; give it as occurrence_date"}}, f.Fields)
+		assert.Equal(t, task, e.get(e.a, task.ShortID), "nothing changed")
+		assert.Empty(t, e.events(task.ID), "nothing was logged")
+	}
+
+	for _, task := range []wire.Task{oneOff, daily} {
+		_, err := e.ops.CompleteTask(e.ctx, e.a, task.ShortID, wire.CompleteRequest{}, named)
+		refuse(t, err, task)
+	}
+	_, err := e.ops.SkipTask(e.ctx, e.a, daily.ShortID, wire.CompleteRequest{}, named)
+	refuse(t, err, daily)
+
+	// Named, each acts as without the option; the same call again is the
+	// guard's refusal, not this one's.
+	done, err := e.ops.CompleteTask(e.ctx, e.a, oneOff.ShortID, wire.CompleteRequest{OccurrenceDate: &due}, named)
+	require.NoError(t, err)
+	require.NotNil(t, done.CompletedAt)
+	for _, on := range []*wire.Date{&due, nil} {
+		_, err = e.ops.CompleteTask(e.ctx, e.a, oneOff.ShortID, wire.CompleteRequest{OccurrenceDate: on}, named)
+		requireRefused(t, err, changed)
+	}
+	assert.Equal(t, []event{{"completed", due.String(), e.a}}, e.events(oneOff.ID))
+
+	tomorrow := addDays(t, today, 1)
+	skipped, err := e.ops.SkipTask(e.ctx, e.a, daily.ShortID, wire.CompleteRequest{OccurrenceDate: &today}, named)
+	require.NoError(t, err)
+	assert.Equal(t, tomorrow, *skipped.DueDate)
+	_, err = e.ops.SkipTask(e.ctx, e.a, daily.ShortID, wire.CompleteRequest{OccurrenceDate: &today}, named)
+	requireRefused(t, err, changed)
+	completed, err := e.ops.CompleteTask(e.ctx, e.a, daily.ShortID, wire.CompleteRequest{OccurrenceDate: &tomorrow}, named)
+	require.NoError(t, err)
+	assert.Equal(t, addDays(t, today, 2), *completed.DueDate)
+	assert.Equal(t, []event{{"skipped", today.String(), e.a}, {"completed", tomorrow.String(), e.a}}, e.events(daily.ID))
+
+	// An undated one-off is completed by null, and only once; a skip of it
+	// is refused as a one-off's is.
+	_, err = e.ops.SkipTask(e.ctx, e.a, undated.ShortID, wire.CompleteRequest{}, named)
+	requireRefused(t, err, "Only a repeating task can be skipped")
+	finished, err := e.ops.CompleteTask(e.ctx, e.a, undated.ShortID, wire.CompleteRequest{}, named)
+	require.NoError(t, err)
+	require.NotNil(t, finished.CompletedAt)
+	_, err = e.ops.CompleteTask(e.ctx, e.a, undated.ShortID, wire.CompleteRequest{}, named)
+	requireRefused(t, err, changed)
+
+	// Without the option, null is the current occurrence, as before.
+	plain := e.mustCreate(e.a, wire.TaskCreate{Title: "plain", DueDate: &due})
+	_, err = e.ops.CompleteTask(e.ctx, e.a, plain.ShortID, wire.CompleteRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, []event{{"completed", due.String(), e.a}}, e.events(plain.ID))
+}
+
 // Each repeat mode moves the due date as the matching row of the rules
 // package's table does (design section 8.2), with one completed event for
 // the occurrence completed. The due time, the lead and the modes stay, and
@@ -651,7 +722,7 @@ func TestMoveTask(t *testing.T) {
 	// B's project, a deleted one and an id that is no project are not
 	// found, and nothing changes, the labels included.
 	deleted := e.newProject(e.a, "Deleted")
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, deleted))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, deleted)))
 	for _, p := range []uuid.UUID{e.personal(e.b), deleted, uuid.New()} {
 		_, err := e.ops.MoveTask(e.ctx, e.a, task.ShortID, wire.MoveRequest{ProjectID: p})
 		requireNotFound(t, err)
@@ -789,7 +860,7 @@ func TestSetTaskLabelsRefusesForeignLabels(t *testing.T) {
 	mine := e.label(e.a, pa, "mine")
 	other := e.label(e.a, e.newProject(e.a, "Work"), "work")
 	deleted := e.label(e.a, pa, "deleted")
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, deleted.ID))
+	require.NoError(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, deleted.ID)))
 	theirs := e.label(e.b, e.personal(e.b), "B's")
 	task := e.mustCreate(e.a, wire.TaskCreate{Title: "t", LabelIDs: []uuid.UUID{mine.ID}})
 
@@ -877,7 +948,7 @@ func TestRetiredLabelLinksKeepTheirDeletedAt(t *testing.T) {
 	// not the one retired before.
 	set(one.ID, two.ID)
 	require.Len(t, links(one.ID), 2)
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, one.ID))
+	require.NoError(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, one.ID)))
 	afterDelete := links(one.ID)
 	require.Len(t, afterDelete, 2)
 	assert.Equal(t, first[0], afterDelete[0], "deleting the label moved a retired link's deleted_at")
@@ -911,7 +982,7 @@ func TestSetTaskLabelsRacesALabelDelete(t *testing.T) {
 	deleted := make(chan error, 1)
 	go func() {
 		deleted <- e.tdb.AsUser(t, e.a, func(tx pgx.Tx) error {
-			if err := store.DeleteLabel(e.ctx, tx, doomed.ID); err != nil {
+			if _, err := store.DeleteLabel(e.ctx, tx, doomed.ID); err != nil {
 				return err
 			}
 			close(deleting)
@@ -1009,7 +1080,7 @@ func TestListTaskEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, evs)
 	assert.Empty(t, evs)
-	require.NoError(t, e.ops.DeleteTask(e.ctx, e.a, task.ID.String()))
+	require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.a, task.ID.String())))
 	_, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ID.String(), ops.ListParams{})
 	ve := requireCode(t, err, ops.CodeNotFound)
 	assert.Equal(t, "That task was deleted", ve.Message)
@@ -1053,7 +1124,7 @@ func TestTaskActionsIsolation(t *testing.T) {
 
 	work := e.newProject(e.a, "Work")
 	inDeleted := e.mustCreate(e.a, wire.TaskCreate{Title: "in deleted", ProjectID: &work, DueDate: &today, RRule: strp("FREQ=DAILY")})
-	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, work))
+	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, work)))
 
 	actions := map[string]func(user uuid.UUID, ref string) error{
 		"complete": func(user uuid.UUID, ref string) error { _, err := e.complete(user, ref, nil); return err },

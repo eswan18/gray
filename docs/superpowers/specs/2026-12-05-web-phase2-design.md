@@ -453,7 +453,9 @@ bottom:
   narrowed to the project (`/search?where=<clause>&project=<id>`).
 - **Rows** show a task's labels where the Overview's show its project,
   which every row here shares: the first label and "+N" for the rest
-  (`#finance +1`), muted; on a phone the second line reads
+  (`#finance +1`), muted, in the project's column and with its rule (web
+  design 5: the room the title leaves, from 160 px of them up to 320,
+  ending at the due column); on a phone the second line reads
   `#finance · P2`. A task with no labels shows nothing there. This is a
   row variant of `ui/task-row.tsx`, chosen by the screen; the mock's.
 

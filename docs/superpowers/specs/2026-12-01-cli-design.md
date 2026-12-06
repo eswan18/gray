@@ -230,6 +230,16 @@ beginning with a plus is not refused: `+3d` as a label would be typed
 `++3d`. A label already so named is still found by its name, so it can be
 renamed or deleted.
 
+A project's live labels are unique ignoring case (migration 0014, schema
+design 6.6): `label add` and `label rename` send a name another label of
+the project has in any case, and the server refuses it on the field
+`name`, naming that label as it is spelled, which gray shows as it shows
+any field's refusal. A label may be renamed to its own name in another
+case. So two labels of one project matching one name, which the next
+paragraph lists, arise only for names that differ in characters gray's
+comparison cleans away (control, bidirectional and invisible ones), never
+by case alone.
+
 Projects and labels are named by their exact name, ignoring case, or by a
 full id. They are not matched by id prefix: a name such as `cafe` could
 otherwise match one project by name and another by id. Two projects with the

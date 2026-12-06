@@ -172,7 +172,8 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 	}
 
 	var draining atomic.Bool
-	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), pool, cfg, api.Draining(draining.Load))
+	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), pool, cfg, api.Draining(draining.Load),
+		api.BuildVersion(version))
 	listen := opts.listen
 	if listen == nil {
 		listen = net.Listen

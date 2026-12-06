@@ -102,7 +102,7 @@ func (s *server) deleteTask() http.Handler {
 		if err := noBody(r); err != nil {
 			return err
 		}
-		if err := s.ops.DeleteTask(r.Context(), user, taskRef(r)); err != nil {
+		if _, err := s.ops.DeleteTask(r.Context(), user, taskRef(r)); err != nil {
 			return err
 		}
 		return noContent(w)

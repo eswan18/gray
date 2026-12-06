@@ -65,7 +65,7 @@ func TestLoginPrintsWhoIsSignedIn(t *testing.T) {
 		// identity and back; GET /me was sent with the new token.
 		require.Len(t, s.browser.opened, 1)
 		assert.Regexp(t, `^http://127\.0\.0\.1:\d+/start/[A-Za-z0-9_-]{43}$`, s.browser.opened[0])
-		assert.Equal(t, []int{http.StatusOK}, s.browser.callbackStatuses())
+		assert.Equal(t, []int{http.StatusOK}, s.browser.callbackStatuses(t))
 		reqs := s.fake.Requests()
 		require.Len(t, reqs, 2)
 		assert.Equal(t, "/api/v1/config", reqs[0].Path)

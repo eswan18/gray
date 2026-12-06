@@ -422,7 +422,19 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			}
 			return MoveTask(ctx, tx, labelled.id, elsewhere)
 		}},
-		{"delete a task", func(ctx context.Context, tx pgx.Tx) error { return DeleteTask(ctx, tx, other.id) }},
+		// Each delete reads what it deletes first, in its own transaction,
+		// to report it (internal/ops' DeleteTask, DeleteLabel, DeleteProject
+		// and DeleteFilter).
+		{"delete a task", func(ctx context.Context, tx pgx.Tx) error {
+			id, err := ResolveTask(ctx, tx, hexOf(other.id)[:8])
+			if err != nil {
+				return err
+			}
+			if _, err := GetTask(ctx, tx, id); err != nil {
+				return err
+			}
+			return DeleteTask(ctx, tx, id)
+		}},
 		{"add a comment", func(ctx context.Context, tx pgx.Tx) error {
 			_, err := CreateComment(ctx, tx, task.id, "a comment")
 			return err
@@ -440,12 +452,30 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			_, err := RenameLabel(ctx, tx, labels[0], "renamed")
 			return err
 		}},
-		{"delete a label", func(ctx context.Context, tx pgx.Tx) error { return DeleteLabel(ctx, tx, labels[0]) }},
+		{"delete a label", func(ctx context.Context, tx pgx.Tx) error {
+			l, err := GetLabel(ctx, tx, labels[0])
+			if err != nil {
+				return err
+			}
+			if _, err := GetProject(ctx, tx, l.ProjectID); err != nil {
+				return err
+			}
+			_, err = DeleteLabel(ctx, tx, labels[0])
+			return err
+		}},
 		{"rename a project", func(ctx context.Context, tx pgx.Tx) error {
 			_, err := RenameProject(ctx, tx, second, "renamed")
 			return err
 		}},
-		{"delete a project", func(ctx context.Context, tx pgx.Tx) error { return DeleteProject(ctx, tx, second) }},
+		{"delete a project", func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := GetProject(ctx, tx, second); err != nil {
+				return err
+			}
+			if _, _, _, err := ProjectContents(ctx, tx, second); err != nil {
+				return err
+			}
+			return DeleteProject(ctx, tx, second)
+		}},
 		// The rest are internal/ops' other uses of the store, each as ops
 		// composes it (TestEveryRequestCallsEveryStoreFunction).
 		{"list a project's tasks", func(ctx context.Context, tx pgx.Tx) error {
@@ -560,6 +590,26 @@ func everyRequest(t *testing.T, s *shape) []requestKind {
 			_, err := UpdateFilter(ctx, tx, savedFilter, wire.FilterPatch{Name: wire.Optional[string]{Set: true, Value: "renamed"}})
 			return err
 		}},
-		{"delete a saved filter", func(ctx context.Context, tx pgx.Tx) error { return DeleteFilter(ctx, tx, savedFilter) }},
+		{"delete a saved filter", func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := GetFilter(ctx, tx, savedFilter); err != nil {
+				return err
+			}
+			return DeleteFilter(ctx, tx, savedFilter)
+		}},
+		// internal/ops' resolvers (names.go): each reads every page of a
+		// list, a thousand at a time, oldest first, in one transaction; here
+		// one page is every page.
+		{"resolve a project's name", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := ListProjects(ctx, tx, Page{Limit: 1000, Sort: "created_at"})
+			return err
+		}},
+		{"resolve labels", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := ListLabels(ctx, tx, task.project, Page{Limit: 1000, Sort: "created_at"})
+			return err
+		}},
+		{"resolve a filter's name", func(ctx context.Context, tx pgx.Tx) error {
+			_, err := ListFilters(ctx, tx, Page{Limit: 1000, Sort: "created_at"})
+			return err
+		}},
 	}
 }

@@ -123,6 +123,7 @@ start_serve() {
     --env IDP_PUBLIC_URL=https://identity.invalid \
     --env IDP_AUDIENCE=https://smoke.invalid \
     --env APP_BASE_URL=http://localhost:3000 \
+    --env MCP_RESOURCE_URL=http://localhost:3000/mcp \
     --env ENV=smoke \
     "$@" "$image" >/dev/null
 }
@@ -387,6 +388,24 @@ done
 # file system (start_serve), so none of it writes to disk.
 expect /api/live 200 "application/json; charset=utf-8" no-store "$api_policy"
 echo "   the web app: the page, $script, $style, $font, the manifest and $served icons; a missing file and an API path, the JSON 404"
+
+step "7c. MCP: its metadata, and /mcp's challenge to a request with no token"
+case $(logs_of "$serve") in
+  *'"msg":"api: serving MCP","resource":"http://localhost:3000/mcp"'*) ;;
+  *) fail "serve's log does not say it serves MCP" "$(logs_of "$serve")" ;;
+esac
+expect /.well-known/oauth-protected-resource/mcp 200 "application/json; charset=utf-8" no-store "$api_policy"
+grep -q '"resource":"http://localhost:3000/mcp"' "$tmp/body" ||
+  fail "the MCP metadata names another resource" "$(cat "$tmp/body")"
+status=$(curl --silent --show-error --max-time 10 --dump-header "$tmp/headers" --output "$tmp/body" \
+  --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "http://$addr/mcp") ||
+  fail "POST /mcp failed" "$(logs_of "$serve")"
+[ "$status" = 401 ] || fail "POST /mcp with no token answered $status, not 401" "$(cat "$tmp/headers")"
+want='Bearer resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource/mcp", scope="gray:read gray:write"'
+[ "$(header WWW-Authenticate)" = "$want" ] ||
+  fail "POST /mcp's challenge is '$(header WWW-Authenticate)'" "$(cat "$tmp/headers")"
+echo "   MCP: the metadata, and a 401 challenge naming it"
 
 step "8. a clean stop"
 docker stop --time 40 "$serve" >/dev/null

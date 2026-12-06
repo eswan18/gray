@@ -7,6 +7,7 @@ import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { Linkified } from "@/lib/linkify";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { control } from "@/ui/control";
 
 /** The server's bound on a description, in characters (api/CLAUDE.md, "Field limits"). */
 export const MAX_DESCRIPTION = 20_000;
@@ -109,8 +110,8 @@ export function DescriptionField({
               }
             }}
             className={cn(
-              "w-full resize-y rounded-md border border-control bg-raised px-2 py-1.5 text-body",
-              "[field-sizing:content] min-h-24 aria-[invalid=true]:border-warn",
+              control,
+              "w-full resize-y px-2 py-1.5 text-body [field-sizing:content] min-h-24",
             )}
           />
           <div className="flex items-center gap-2">

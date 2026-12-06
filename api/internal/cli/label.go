@@ -19,7 +19,9 @@ import (
 
 // gray label list [--project P] | add NAME... | rename LABEL NAME... | rm
 // LABEL (design 6). A label belongs to one project, and its name is unique
-// among that project's live labels (the server's rule). A label is named
+// among that project's live labels, ignoring case (the server's rule,
+// migration 0014; the server's refusal names the label that has it). A
+// label is named
 // by its name, in any case, or its full id: within --project when it is
 // given; otherwise add uses the personal project, and list, rename and rm
 // look in every project, one project's labels at a time, since there is no

@@ -75,7 +75,7 @@ func (s *server) deleteLabel() http.Handler {
 		if err := noBody(r); err != nil {
 			return err
 		}
-		if err := s.ops.DeleteLabel(r.Context(), user, id); err != nil {
+		if _, err := s.ops.DeleteLabel(r.Context(), user, id); err != nil {
 			return err
 		}
 		return noContent(w)

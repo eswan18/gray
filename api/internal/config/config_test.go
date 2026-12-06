@@ -38,6 +38,7 @@ func complete() map[string]string {
 		"IDP_CLIENT_SECRET":  clientSecret,
 		"APP_BASE_URL":       "https://gray.example.com",
 		"API_RESOURCE_URL":   "https://gray.example.com/api",
+		"MCP_RESOURCE_URL":   "https://gray.example.com/mcp",
 		"ALLOWED_USER_IDS":   user1 + "," + user2,
 		"ENV":                "prod",
 		"LOG_LEVEL":          "debug",
@@ -94,6 +95,7 @@ func TestLoadCompleteEnvironment(t *testing.T) {
 		IDPClientSecret:  clientSecret,
 		AppBaseURL:       "https://gray.example.com",
 		APIResourceURL:   "https://gray.example.com/api",
+		MCPResourceURL:   "https://gray.example.com/mcp",
 		AllowedUserIDs:   []uuid.UUID{uuid.MustParse(user1), uuid.MustParse(user2)},
 		Env:              "prod",
 		LogLevel:         "debug",
@@ -120,6 +122,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Empty(t, cfg.IDPClientID)
 	assert.Empty(t, cfg.IDPClientSecret)
 	assert.Empty(t, cfg.APIResourceURL)
+	assert.Empty(t, cfg.MCPResourceURL)
 	assert.Empty(t, cfg.SentryDSN)
 	assert.Empty(t, cfg.CLIClientID)
 	assert.Equal(t, 12, cfg.DatabaseMaxConns)
@@ -281,6 +284,9 @@ func TestSignInOpen(t *testing.T) {
 	assert.False(t, cfg.SignInOpen())
 }
 
+// urlVariables are the URL variables a malformed value of which stops the
+// server starting. MCP_RESOURCE_URL's turns MCP off instead
+// (TestAMalformedMCPResourceURLTurnsMCPOff).
 var urlVariables = []string{"IDP_BASE_URL", "IDP_PUBLIC_URL", "APP_BASE_URL", "API_RESOURCE_URL"}
 
 // No URL may carry a user name or password, and the error never quotes it.
@@ -366,7 +372,7 @@ func TestLoadURLs(t *testing.T) {
 		"https:opaque",
 		"https://host:notaport",
 	}
-	for _, name := range []string{"IDP_BASE_URL", "IDP_PUBLIC_URL", "APP_BASE_URL", "API_RESOURCE_URL"} {
+	for _, name := range urlVariables {
 		for _, value := range bad {
 			t.Run(name+"="+value, func(t *testing.T) {
 				_, err := config.Load(getenv(with(complete(), name, value)))
@@ -471,6 +477,7 @@ func TestLoadErrorsQuoteNoOtherValue(t *testing.T) {
 		"IDP_CLIENT_SECRET": marker + "-client-secret",
 		"APP_BASE_URL":      "https://" + marker + ".example/path",
 		"API_RESOURCE_URL":  "https://user:" + marker + "@",
+		"MCP_RESOURCE_URL":  "https://" + marker + ".example/elsewhere",
 		"ALLOWED_USER_IDS":  marker + "@example.com",
 		"HOST":              marker + "-host",
 		"WEB_DIST":          marker + "-web",
@@ -530,6 +537,8 @@ func TestConfigFormattingRedactsSecrets(t *testing.T) {
 	assert.Contains(t, js.String(), "[redacted]")
 	assert.Contains(t, js.String(), `"cli_client_id":"gray-cli"`)
 	assert.Contains(t, js.String(), `"database_max_conns":20`)
+	assert.Contains(t, js.String(), `"mcp_resource_url":"https://gray.example.com/mcp"`)
+	assert.Contains(t, fmt.Sprintf("%+v", cfg), `MCPResourceURL:"https://gray.example.com/mcp"`)
 	assert.Contains(t, fmt.Sprintf("%+v", cfg), `CLIClientID:"gray-cli"`)
 	assert.Contains(t, fmt.Sprintf("%+v", cfg), "DatabaseMaxConns:20")
 	assert.Contains(t, string(marshalled), "ethanswan:gray")
@@ -544,4 +553,117 @@ func TestConfigFormattingShowsUnsetSecretsAsEmpty(t *testing.T) {
 	assert.Contains(t, out, `IDPClientSecret:""`)
 	assert.Contains(t, out, `SentryDSN:""`)
 	assert.Contains(t, out, `DatabaseURL:[redacted]`)
+}
+
+// MCP_RESOURCE_URL is the MCP server's resource (design 6.7): an http or
+// https URL whose path is exactly /mcp, normalised as APP_BASE_URL is, so
+// that it can be compared with APP_BASE_URL followed by /mcp, and with a
+// token's aud, exactly. A value of any other shape turns MCP off, and the
+// reason names the variable and never quotes its value.
+func TestLoadMCPResourceURL(t *testing.T) {
+	for _, c := range []struct{ value, want string }{
+		{"https://gray.example.com/mcp", "https://gray.example.com/mcp"},
+		{"  https://gray.example.com/mcp \t", "https://gray.example.com/mcp"},
+		{"HTTPS://Gray.Example.COM:443/mcp", "https://gray.example.com/mcp"},
+		{"http://localhost:3000/mcp", "http://localhost:3000/mcp"},
+	} {
+		t.Run(c.value, func(t *testing.T) {
+			cfg, err := config.Load(getenv(with(complete(), "MCP_RESOURCE_URL", c.value)))
+			require.NoError(t, err)
+			assert.Equal(t, c.want, cfg.MCPResourceURL)
+		})
+	}
+	for _, value := range []string{
+		"https://gray.example.com",
+		"https://gray.example.com/",
+		"https://gray.example.com/mcp/",
+		"https://gray.example.com/MCP",
+		"https://gray.example.com/api",
+		"https://gray.example.com/mcp/x",
+		"https://gray.example.com/x/mcp",
+		"https://gray.example.com/m%63p",
+		"https://gray.example.com/mcp?x=1",
+		"https://gray.example.com/mcp?",
+		"https://gray.example.com/mcp#top",
+		"https://gray.example.com/mcp#",
+	} {
+		t.Run(value, func(t *testing.T) {
+			mcpIsOff(t, value, "MCP_RESOURCE_URL must be an http or https URL whose path is exactly /mcp, "+
+				"with no query or fragment")
+		})
+	}
+}
+
+// A malformed MCP_RESOURCE_URL, of any kind, turns MCP off rather than
+// stopping the server, which then says why at start-up: the reason names
+// the variable and what is wrong, never the value, which could hold a
+// password; nor does the configuration, printed or logged, hold it.
+func TestAMalformedMCPResourceURLTurnsMCPOff(t *testing.T) {
+	for value, reason := range map[string]string{
+		"ftp://LEAKED.example/mcp": "MCP_RESOURCE_URL must be an absolute http or https URL with a host",
+		"/mcp":                     "MCP_RESOURCE_URL must be an absolute http or https URL with a host",
+		"https://user:LEAKED@gray.example.com/mcp": "MCP_RESOURCE_URL must not contain a user name or password",
+		"https://LEAKED@gray.example.com/mcp":      "MCP_RESOURCE_URL must not contain a user name or password",
+		"https://LEAKED.example:99999/mcp":         "MCP_RESOURCE_URL must have a port from 1 to 65535, or none",
+		"https://LEAKED.example/elsewhere": "MCP_RESOURCE_URL must be an http or https URL whose path is exactly /mcp, " +
+			"with no query or fragment",
+	} {
+		t.Run(value, func(t *testing.T) { mcpIsOff(t, value, reason) })
+	}
+}
+
+func mcpIsOff(t *testing.T, value, reason string) {
+	t.Helper()
+	cfg, err := config.Load(getenv(with(complete(), "MCP_RESOURCE_URL", value)))
+	require.NoError(t, err, "the server starts")
+	resource, on := cfg.MCPResource()
+	assert.False(t, on)
+	assert.Empty(t, resource)
+	assert.Empty(t, cfg.MCPResourceURL, "the value is not kept")
+	assert.Equal(t, reason, cfg.MCPOffReason())
+	var logged bytes.Buffer
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("config", "config", cfg)
+	for _, out := range []string{cfg.MCPOffReason(), fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, cfg), logged.String()} {
+		assert.NotContains(t, out, "LEAKED")
+		assert.NotContains(t, out, "gray.example.com/mcp/")
+	}
+}
+
+// MCP is served only when MCP_RESOURCE_URL is APP_BASE_URL followed by
+// /mcp (design 6.7). Unset, it is off; set on another origin, as a bifrost
+// preview's is (it inherits staging's ConfigMap and gets its own
+// APP_BASE_URL), it is off too, and the server says why at start-up.
+func TestMCPResource(t *testing.T) {
+	cfg, err := config.Load(getenv(complete()))
+	require.NoError(t, err)
+	resource, on := cfg.MCPResource()
+	assert.True(t, on)
+	assert.Equal(t, "https://gray.example.com/mcp", resource)
+	assert.Empty(t, cfg.MCPOffReason())
+
+	// Normalised alike, so written differently they still agree.
+	cfg, err = config.Load(getenv(with(with(complete(), "APP_BASE_URL", "HTTPS://GRAY.example.com:443/"),
+		"MCP_RESOURCE_URL", "https://gray.EXAMPLE.com/mcp")))
+	require.NoError(t, err)
+	resource, on = cfg.MCPResource()
+	assert.True(t, on)
+	assert.Equal(t, "https://gray.example.com/mcp", resource)
+
+	cfg, err = config.Load(getenv(without(complete(), "MCP_RESOURCE_URL")))
+	require.NoError(t, err)
+	resource, on = cfg.MCPResource()
+	assert.False(t, on)
+	assert.Empty(t, resource)
+	assert.Equal(t, "MCP_RESOURCE_URL is not set", cfg.MCPOffReason())
+
+	for _, appBase := range []string{"https://pr-12.preview.example.com", "http://gray.example.com",
+		"https://gray.example.com:8443"} {
+		cfg, err = config.Load(getenv(with(complete(), "APP_BASE_URL", appBase)))
+		require.NoError(t, err, appBase)
+		resource, on = cfg.MCPResource()
+		assert.False(t, on, appBase)
+		assert.Empty(t, resource, appBase)
+		assert.Equal(t, "MCP_RESOURCE_URL is not on APP_BASE_URL's origin", cfg.MCPOffReason(), appBase)
+		assert.Equal(t, "https://gray.example.com/mcp", cfg.MCPResourceURL, "the value is kept, for the log line")
+	}
 }
