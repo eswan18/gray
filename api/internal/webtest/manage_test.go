@@ -186,13 +186,34 @@ func TestManagingLabels(t *testing.T) {
 	h.WaitText("Created the label “urgent” in Work.")
 	h.WaitVisible(Button("urgent").Within(group))
 
+	// A name the project has, in any case (label names are one name
+	// ignoring case), is said beside the field, naming the label as it is
+	// spelled, and nothing is made or offered.
 	h.Click(Button("New label…").Within(group))
-	h.Type(Field("Name of the new label"), "finance")
+	h.Type(Field("Name of the new label"), "FINANCE")
 	h.Press("Enter")
-	h.WaitVisible(Role("alert", "")) // the name is said beside the field
+	h.WaitVisible(Role("alert", ""))
 	h.WaitText("Work already has a label named “finance”.")
+	assert.Zero(t, h.Count(RoleMatching("button", `^Use `)))
 	h.Press("Escape")
 	h.WaitGone(Field("Name of the new label"))
+
+	// A rename to another label's name in another case is said the same
+	// way; a rename that only changes its own case is made.
+	h.Click(Button("urgent").Within(group))
+	h.Click(MenuItem("Rename…"))
+	h.WaitFocus(Field("Label name"))
+	h.Type(Field("Label name"), "Finance")
+	h.Press("Enter")
+	h.WaitText("Work already has a label named “finance”.")
+	h.Press("Escape")
+	h.WaitGone(Field("Label name"))
+	h.Click(Button("urgent").Within(group))
+	h.Click(MenuItem("Rename…"))
+	h.WaitFocus(Field("Label name"))
+	h.Type(Field("Label name"), "Urgent")
+	h.Press("Enter")
+	h.WaitVisible(Button("Urgent").Within(group))
 
 	h.Click(Button("finance").Within(group))
 	h.WaitVisible(Menu("Actions for the label “finance”"))
