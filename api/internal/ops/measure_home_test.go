@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
@@ -32,10 +33,14 @@ import (
 // and with 200 tasks to roll, the default list of 200 through ops for
 // comparison, and the home statement alone (store.HomeTasks), the last
 // also with sequential scans turned back on after the first statement, to
-// show what the setting costs it. Each runs measureRuns times, the
-// statement's two settings alternating; the statement is explained once
-// under each, for its scans of gray.tasks and the rows of gray.tasks it
-// read. (TestMeasureDominantCaller and TestMeasureSequentialScansOff
+// show what the setting costs it. Beside them (web phase 2 design 10.6):
+// the open counts alone (store.OpenCounts), the home statement and the
+// counts together, in one transaction as Home reads them, and a project's
+// home, the caller's largest project's (half of their tasks and the 200 to
+// roll), through ops and its statement alone. Each runs measureRuns times,
+// the statement's two settings alternating; each statement is explained
+// once with sequential scans off, the home statement under each setting,
+// for its scans of gray.tasks and the rows of gray.tasks it read. (TestMeasureDominantCaller and TestMeasureSequentialScansOff
 // compare pools whose sessions set the setting, which this tree's
 // firstStatement now overrides; requireSeqScan refuses them here.) Run one
 // size at a time, each in its own test binary and container:
@@ -112,9 +117,26 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 					return err
 				}
 			}
-			_, _, err := store.HomeTasks(ctx, tx, 50)
+			_, _, err := store.HomeTasks(ctx, tx, 50, nil)
 			return err
 		})
+	}
+	// statements are the new statements alone, each in a transaction of
+	// its own, as a request's second transaction runs them.
+	largest := d.projects[0]
+	statements := map[string]func(tx pgx.Tx) error{
+		"open counts statement alone": func(tx pgx.Tx) error { _, err := store.OpenCounts(ctx, tx); return err },
+		"home statement and open counts, one transaction": func(tx pgx.Tx) error {
+			if _, _, err := store.HomeTasks(ctx, tx, 50, nil); err != nil {
+				return err
+			}
+			_, err := store.OpenCounts(ctx, tx)
+			return err
+		},
+		"the largest project's home statement alone": func(tx pgx.Tx) error {
+			_, _, err := store.HomeTasks(ctx, tx, 50, &largest)
+			return err
+		},
 	}
 	timed := func(fn func() error) time.Duration {
 		start := time.Now()
@@ -133,6 +155,12 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 				_, err := o.ListTasks(ctx, d.caller, wire.TaskListParams{ListParams: wire.ListParams{Limit: 200}})
 				return err
 			}))
+		times["the largest project's home through ops, nothing to roll"] = append(
+			times["the largest project's home through ops, nothing to roll"],
+			timed(func() error { _, err := o.ProjectHome(ctx, d.caller, largest); return err }))
+		for name, read := range statements {
+			times[name] = append(times[name], timed(func() error { return pool.WithUser(ctx, d.caller, read) }))
+		}
 		order := []bool{false, true}
 		if i%2 == 1 {
 			order = []bool{true, false}
@@ -146,6 +174,8 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 	lines := []string{"| Operation | Median (ms) | p25–p75 (min–max) |", "|---|---|---|"}
 	for _, name := range []string{"home through ops, nothing to roll", "home through ops, 200 to roll",
 		"home statement alone, sequential scans off (the server's)", "home statement alone, sequential scans on",
+		"open counts statement alone", "home statement and open counts, one transaction",
+		"the largest project's home through ops, nothing to roll", "the largest project's home statement alone",
 		"list through ops, default filter, page 200"} {
 		lines = append(lines, fmt.Sprintf("| %s | %.2f | %s |", name, ms(median(times[name])), spread(times[name])))
 	}
@@ -158,7 +188,7 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 	recPool := recordingPoolJITOff(t, tdb, rec)
 	rec.start()
 	require.NoError(t, recPool.WithUser(ctx, d.caller, func(tx pgx.Tx) error {
-		_, _, err := store.HomeTasks(ctx, tx, 50)
+		_, _, err := store.HomeTasks(ctx, tx, 50, nil)
 		return err
 	}))
 	var homeSQL string
@@ -168,6 +198,7 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 		}
 	}
 	require.NotEmpty(t, homeSQL, "the home statement was not recorded")
+	explainOthers(t, pool, recPool, rec, d.caller, largest)
 	for _, on := range []bool{false, true} {
 		require.NoError(t, pool.WithUser(ctx, d.caller, func(tx pgx.Tx) error {
 			if on {
@@ -230,4 +261,91 @@ func measureHome(t *testing.T, size int, analyzed bool) {
 		}))
 	}
 	t.Logf("host at end: %s", hostLoad())
+}
+
+// explainOthers explains, with sequential scans off as the server runs
+// them, the open counts and the largest project's home statement, each
+// recorded from what the store sends: Postgres's own times, the rows of
+// gray.tasks and its indexes each read, its scans of gray.tasks, and the
+// plan.
+func explainOthers(t *testing.T, pool, recPool *db.Pool, rec *recorder, caller, largest uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	rec.start()
+	require.NoError(t, recPool.WithUser(ctx, caller, func(tx pgx.Tx) error {
+		if _, err := store.OpenCounts(ctx, tx); err != nil {
+			return err
+		}
+		_, _, err := store.HomeTasks(ctx, tx, 50, &largest)
+		return err
+	}))
+	var countsSQL, projectSQL string
+	for _, s := range rec.stop() {
+		switch {
+		case strings.Contains(s.sql, "GROUP BY t.project_id"):
+			countsSQL = s.sql
+		case strings.Contains(s.sql, "placed AS MATERIALIZED"):
+			projectSQL = s.sql
+		}
+	}
+	require.NotEmpty(t, countsSQL, "the open counts were not recorded")
+	require.NotEmpty(t, projectSQL, "the project's home statement was not recorded")
+	for _, st := range []struct {
+		name, sql string
+		args      []any
+	}{
+		{"the open counts", countsSQL, nil},
+		{"the largest project's home statement", projectSQL, []any{50, largest}},
+	} {
+		require.NoError(t, pool.WithUser(ctx, caller, func(tx pgx.Tx) error {
+			var before, after int64
+			read := `SELECT coalesce(sum(pg_stat_get_xact_tuples_returned(r) + pg_stat_get_xact_tuples_fetched(r)), 0)::bigint
+				FROM (SELECT 'gray.tasks'::regclass AS r UNION ALL
+				      SELECT indexrelid FROM pg_index WHERE indrelid = 'gray.tasks'::regclass) x`
+			if err := tx.QueryRow(ctx, read).Scan(&before); err != nil {
+				return err
+			}
+			var raw string
+			if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+st.sql, st.args...).Scan(&raw); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, read).Scan(&after); err != nil {
+				return err
+			}
+			var out []map[string]any
+			if err := json.Unmarshal([]byte(raw), &out); err != nil {
+				return err
+			}
+			scans := map[string]int{}
+			var walk func(n map[string]any)
+			walk = func(n map[string]any) {
+				if n["Relation Name"] == "tasks" {
+					name := fmt.Sprint(n["Node Type"])
+					if ix, ok := n["Index Name"].(string); ok {
+						name += " using " + ix
+					}
+					scans[name]++
+				}
+				children, _ := n["Plans"].([]any)
+				for _, c := range children {
+					if m, ok := c.(map[string]any); ok {
+						walk(m)
+					}
+				}
+			}
+			walk(out[0]["Plan"].(map[string]any))
+			t.Logf("%s, sequential scans off: planning %.2f ms, execution %.2f ms; %d rows of gray.tasks and its indexes read; scans of gray.tasks: %v",
+				st.name, out[0]["Planning Time"], out[0]["Execution Time"], after-before, scans)
+			rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, FORMAT TEXT) "+st.sql, st.args...)
+			if err != nil {
+				return err
+			}
+			text, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			t.Logf("%s's plan, sequential scans off:\n%s", st.name, strings.Join(text, "\n"))
+			return nil
+		}))
+	}
 }

@@ -262,6 +262,22 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			}
 			assert.Contains(t, ids, task.ID, "a task due today is in Today")
 			assert.Equal(t, len(due.Tasks), due.Count)
+			counted := map[uuid.UUID]int{}
+			for _, c := range home.OpenCounts {
+				counted[c.ProjectID] = c.Count
+			}
+			assert.Positive(t, counted[personal], "the personal project, with the task, has an open count")
+		},
+		"GET /api/internal/projects/{id}/home": func(t *testing.T) {
+			p := u.newProject(t, unique("Homed"))
+			later := u.newTask(t, map[string]any{"title": unique("Later"), "project_id": p.ID,
+				"ready_date": addDays(t, u.me(t).Today, 3)})
+			home := exactly[webwire.ProjectHome](t, u.do(http.MethodGet, "/api/internal/projects/"+p.ID.String()+"/home", nil))
+			assert.Equal(t, p, home.Project)
+			require.Len(t, home.Sections, 5)
+			assert.Equal(t, "later", home.Sections[4].Key)
+			require.Len(t, home.Sections[4].Tasks, 1)
+			assert.Equal(t, later.ID, home.Sections[4].Tasks[0].ID, "a task not ready and undated is in Later")
 		},
 
 		"GET /api/v1/projects": func(t *testing.T) {

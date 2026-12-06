@@ -26,7 +26,13 @@ root `CLAUDE.md`, "Commands". Besides them:
   silently: check one container's `HostConfig.NanoCpus` is 500000000; only
   your run's, if the daemon is shared: a
   test binary prints its `Test SessionID`, and its containers carry it as
-  the label `org.testcontainers.sessionId`), and `GOMAXPROCS=1
+  the label `org.testcontainers.sessionId`. `go test ./...` prints a
+  package's output only once the package ends, so a loop that waits to
+  read the id there throttles nothing until then; testcontainers-go
+  derives it, for every binary of one run, as the SHA-256 of
+  `testcontainers-go:<pid>:<start time in ms>` of the `go test` process
+  that is their parent, which gopsutil's `CreateTime` gives, so compute
+  it from that process before its first container starts), and `GOMAXPROCS=1
   GRAY_REQUIRE_DOCKER=1 go test -p 4 -count=1 -timeout 30m ./...`. A test
   that fails only there is timing-sensitive: make it assert counts or plan
   shapes instead of time, or widen a deadline that only bounds a hang;

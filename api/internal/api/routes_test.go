@@ -39,6 +39,7 @@ var wantRoutes = []row{
 	{"GET", "/api/v1/me", api.User, "gray:read", "Me"},
 	{"PATCH", "/api/v1/me", api.User, "gray:write", "UpdateMe"},
 	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
+	{"GET", "/api/internal/projects/{id}/home", api.User, "gray:read", "ProjectHome"},
 	{"GET", "/api/v1/projects", api.User, "gray:read", "ListProjects"},
 	{"POST", "/api/v1/projects", api.User, "gray:write", "CreateProject"},
 	{"GET", "/api/v1/projects/{id}", api.User, "gray:read", "GetProject"},

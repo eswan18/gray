@@ -56,3 +56,40 @@ func TestTaskListTakesQ(t *testing.T) {
 		assert.ElementsMatch(t, fields, got, target)
 	}
 }
+
+// The search narrowed to a project (web phase 2 design 6.7) is the task
+// list's project_id beside q or where: each keeps only that project's
+// tasks, and a project the caller cannot see, another user's or one that
+// never was, is 404 for both, as a project's home is.
+func TestTaskListScopesQAndWhereToAProject(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, b := e.user(), e.sessionClient()
+	work := a.newProject(t, "Work")
+	a.newTask(t, map[string]any{"title": "Pay rent"})
+	a.newTask(t, map[string]any{"title": "Pay invoice", "project_id": work.ID})
+	b.newTask(t, map[string]any{"title": "Pay B's"})
+
+	titles := func(c *client, params url.Values) []string {
+		t.Helper()
+		var list []wire.Task
+		c.mustDo(t, http.MethodGet, path("tasks")+"?"+params.Encode(), nil, &list)
+		out := []string{}
+		for _, task := range list {
+			out = append(out, task.Title)
+		}
+		return out
+	}
+	scoped := work.ID.String()
+	assert.ElementsMatch(t, []string{"Pay rent", "Pay invoice"}, titles(a, url.Values{"q": {"pay"}}))
+	assert.Equal(t, []string{"Pay invoice"}, titles(a, url.Values{"q": {"pay"}, "project_id": {scoped}}))
+	assert.Equal(t, []string{"Pay invoice"},
+		titles(a, url.Values{"where": {"completed_at IS NULL"}, "project_id": {scoped}}))
+
+	for _, params := range []url.Values{{"q": {"pay"}}, {"where": {"true"}}} {
+		params.Set("project_id", scoped)
+		b.do(http.MethodGet, path("tasks")+"?"+params.Encode(), nil).requireError(t, http.StatusNotFound, "NOT_FOUND")
+		params.Set("project_id", b.me(t).PersonalProjectID.String())
+		a.do(http.MethodGet, path("tasks")+"?"+params.Encode(), nil).requireError(t, http.StatusNotFound, "NOT_FOUND")
+	}
+}
