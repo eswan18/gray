@@ -100,15 +100,41 @@ func (o *Ops) UpdateLabel(ctx context.Context, userID, labelID uuid.UUID, patch 
 	return l, nil
 }
 
+// DeletedLabel is what DeleteLabel deleted, as it was just before.
+type DeletedLabel struct {
+	ID   uuid.UUID
+	Name string
+	// Project is the name of the label's project.
+	Project string
+	// Tasks is how many live tasks it was taken off; a deleted task, whose
+	// link is retired too, is not counted.
+	Tasks int
+}
+
 // DeleteLabel soft-deletes a label and, in the same transaction, takes it
 // off every task it is on, so that no live link to it is left to pin a task
-// to its project.
-func (o *Ops) DeleteLabel(ctx context.Context, userID, labelID uuid.UUID) error {
+// to its project. It returns the label, its project's name and how many
+// tasks it came off, read in the delete's own transaction.
+func (o *Ops) DeleteLabel(ctx context.Context, userID, labelID uuid.UUID) (DeletedLabel, error) {
+	var d DeletedLabel
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		return store.DeleteLabel(ctx, tx, labelID)
+		l, err := store.GetLabel(ctx, tx, labelID)
+		if err != nil {
+			return err
+		}
+		p, err := store.GetProject(ctx, tx, l.ProjectID)
+		if err != nil {
+			return err
+		}
+		tasks, err := store.DeleteLabel(ctx, tx, labelID)
+		if err != nil {
+			return err
+		}
+		d = DeletedLabel{ID: l.ID, Name: l.Name, Project: p.Name, Tasks: tasks}
+		return nil
 	})
 	if err != nil {
-		return o.fail(ctx, "delete label", err)
+		return DeletedLabel{}, o.fail(ctx, "delete label", err)
 	}
-	return nil
+	return d, nil
 }

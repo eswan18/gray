@@ -54,12 +54,16 @@ func TestLabelRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, updated, same)
 
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, created.ID))
+	deleted, err := e.ops.DeleteLabel(e.ctx, e.a, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedLabel{ID: created.ID, Name: "later", Project: "Personal"}, deleted)
 	_, err = e.getLabel(e.a, created.ID)
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateLabel(e.ctx, e.a, created.ID, wire.LabelPatch{Name: wire.Some("x")})
 	requireNotFound(t, err)
-	requireNotFound(t, e.ops.DeleteLabel(e.ctx, e.a, created.ID))
+	deleted, err = e.ops.DeleteLabel(e.ctx, e.a, created.ID)
+	requireNotFound(t, err)
+	assert.Zero(t, deleted)
 	list, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{})
 	require.NoError(t, err)
 	assert.NotNil(t, list)
@@ -87,7 +91,9 @@ func TestLabelIsolation(t *testing.T) {
 	requireNotFound(t, err)
 	_, err = e.ops.UpdateLabel(e.ctx, e.b, la.ID, wire.LabelPatch{})
 	requireNotFound(t, err)
-	requireNotFound(t, e.ops.DeleteLabel(e.ctx, e.b, la.ID))
+	deleted, err := e.ops.DeleteLabel(e.ctx, e.b, la.ID)
+	requireNotFound(t, err)
+	assert.Zero(t, deleted)
 
 	// A's project is not found for B, whether listing or creating in it.
 	_, err = e.ops.ListLabels(e.ctx, e.b, pa, ops.ListParams{})
@@ -273,12 +279,26 @@ func TestDeletingALabelRemovesItFromTasks(t *testing.T) {
 	e.attachLabel(e.a, t1, doomed.ID, project)
 	e.attachLabel(e.a, t1, kept.ID, project)
 	e.attachLabel(e.a, t2, doomed.ID, project)
+	// A link already taken off is not counted again.
+	t3 := e.seedTask(e.a, project, "three")
+	e.attachLabel(e.a, t3, doomed.ID, project)
+	_, err = e.ops.SetTaskLabels(e.ctx, e.a, t3.String(), nil)
+	require.NoError(t, err)
+	// Nor is the link of a task deleted since, which keeps its links: the
+	// label is taken off it too, but it is no task the label came off.
+	t4 := e.seedTask(e.a, project, "four")
+	e.attachLabel(e.a, t4, doomed.ID, project)
+	_, err = e.ops.DeleteTask(e.ctx, e.a, t4.String())
+	require.NoError(t, err)
 
 	names, ids := e.taskLabels(e.a, t1)
 	assert.Equal(t, []string{"doomed", "kept"}, names)
 	assert.Equal(t, []uuid.UUID{doomed.ID, kept.ID}, ids)
 
-	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, doomed.ID))
+	// The delete reports the label, its project and the tasks it came off.
+	deleted, err := e.ops.DeleteLabel(e.ctx, e.a, doomed.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ops.DeletedLabel{ID: doomed.ID, Name: "doomed", Project: "Personal", Tasks: 2}, deleted)
 
 	names, ids = e.taskLabels(e.a, t1)
 	assert.Equal(t, []string{"kept"}, names)
@@ -290,7 +310,7 @@ func TestDeletingALabelRemovesItFromTasks(t *testing.T) {
 	// No live link to the deleted label remains, read as the owner, which
 	// sees every row; the other label's link is untouched.
 	assert.Zero(t, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE label_id = $1 AND deleted_at IS NULL`, doomed.ID))
-	assert.Equal(t, 2, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE label_id = $1 AND deleted_at IS NOT NULL`, doomed.ID))
+	assert.Equal(t, 4, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE label_id = $1 AND deleted_at IS NOT NULL`, doomed.ID))
 	assert.Equal(t, 1, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE label_id = $1 AND deleted_at IS NULL`, kept.ID))
 
 	// So t2, which now has no live label, can move to another project.

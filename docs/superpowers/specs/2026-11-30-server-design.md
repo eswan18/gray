@@ -596,6 +596,10 @@ added, removed or reclassified in one place and not the other. Access:
   refused session can always sign out.
 - **user**: the cross-site check, then sign-in (`auth.Middleware`, then
   `auth.Require`).
+- **mcp**: the MCP server's own chain (MCP design, section 5.1): the
+  content-type check, the Origin rule, `auth.MCPGate`, which takes only a
+  token for `MCP_RESOURCE_URL` and reads no cookie, and the body read;
+  each tool checks its own scope and takes its own request slot.
 
 A bearer caller of a user route needs the scope its method needs: `GET`
 and `HEAD` need `gray:read`, every other method `gray:write`. So `POST
@@ -643,6 +647,8 @@ session has both scopes.
 | GET | `/api/v1/filters/{id}` | user | gray:read | `GetFilter` | 200 `SavedFilter` |
 | PATCH | `/api/v1/filters/{id}` | user | gray:write | `UpdateFilter` (`FilterPatch`) | 200 `SavedFilter` |
 | DELETE | `/api/v1/filters/{id}` | user | gray:write | `DeleteFilter` (soft) | 204 |
+| POST | `/mcp` | mcp | per tool | the MCP server's tools (MCP design, section 7) | 200 JSON-RPC |
+| GET | `/.well-known/oauth-protected-resource/mcp` | public | | the MCP server's protected-resource metadata (MCP design, 6.2) | 200, or 404 while MCP is off |
 
 The types are `wire`'s, but for `GET /api/internal/home`'s, which are
 `internal/webwire`'s. That route is the web app's own home screen (web

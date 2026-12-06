@@ -30,6 +30,11 @@ type server struct {
 	// (limit.go).
 	requests *httpx.RequestLimiter
 	bodies   *httpx.BodyBuffer
+	// mcpHandler is the MCP server; mcpResource and mcpIssuer its metadata's,
+	// mcpResource "" while MCP is off; version names the build (mcp.go).
+	mcpHandler             http.Handler
+	mcpResource, mcpIssuer string
+	version                string
 }
 
 func newServer(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) *server {

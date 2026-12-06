@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,6 +61,17 @@ func GenerousFilterTime(o *Ops) { o.runFilter = generousFilterRun }
 // generousFilterRun runs a filter with generousFilterTime.
 func generousFilterRun(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) ([]uuid.UUID, error) {
 	return store.TaskIDsMatchingWithin(ctx, tx, expr, timezone, generousFilterTime)
+}
+
+// SetNamePageSize makes the resolvers (ResolveProject, ResolveLabels,
+// ResolveFilter) read their lists n at a time, until t ends, so that a test
+// reads many pages of a few rows. It changes every Ops of the package, so
+// only a test that is not parallel may call it: the parallel ones wait
+// until every other test has run.
+func SetNamePageSize(t *testing.T, n int) {
+	old := namePageSize
+	namePageSize = n
+	t.Cleanup(func() { namePageSize = old })
 }
 
 // FilterTimeIsGenerous reports whether GenerousFilterTime was applied to o,

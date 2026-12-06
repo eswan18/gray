@@ -95,7 +95,7 @@ func (s *server) deleteFilter() http.Handler {
 		if err := noBody(r); err != nil {
 			return err
 		}
-		if err := s.ops.DeleteFilter(r.Context(), user, id); err != nil {
+		if _, err := s.ops.DeleteFilter(r.Context(), user, id); err != nil {
 			return err
 		}
 		return noContent(w)

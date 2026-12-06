@@ -36,6 +36,47 @@ const (
 	msgEditedAfterCompletion = "This task was edited after it was completed; reopen is no longer possible"
 )
 
+// ActionOption changes how CompleteTask or SkipTask decides.
+type ActionOption func(*actionOptions)
+
+// actionOptions are the ActionOptions given to one action.
+type actionOptions struct {
+	// named: a task with a due date must be given its occurrence.
+	named bool
+}
+
+// NamedOccurrence makes CompleteTask and SkipTask refuse a null occurrence
+// date for a task that has a due date, so that the occurrence guard (msgChanged)
+// cannot be passed by: the same call sent twice then completes or skips one
+// occurrence, never two (MCP design 9). It is refused after the task is
+// locked and after the guard, with a VALIDATION_ERROR on occurrence_date,
+// "this task is due YYYY-MM-DD; give it as occurrence_date", and nothing
+// changes. An undated task, always a one-off, has no occurrence to name,
+// and null still completes it. Without it, as on the API, null is the
+// task's current occurrence.
+func NamedOccurrence() ActionOption {
+	return func(o *actionOptions) { o.named = true }
+}
+
+// options is opts applied.
+func options(opts []ActionOption) actionOptions {
+	var o actionOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
+// unnamed refuses, when the action was given NamedOccurrence, a null
+// occurrence date for a task that has a due date.
+func (l locked) unnamed(o actionOptions, on *wire.Date) error {
+	if o.named && on == nil && l.state.DueDate != nil {
+		msg := "this task is due " + l.state.DueDate.String() + "; give it as occurrence_date"
+		return Validation(invalid, map[string][]string{"occurrence_date": {msg}})
+	}
+	return nil
+}
+
 // errNoDue is the error, the server's, of a repeating task without a due
 // date or a repeat mode, which the schema's constraints forbid.
 var errNoDue = errors.New("ops: a repeating task has no due date or repeat mode")
@@ -137,8 +178,10 @@ func unusableRule() error {
 // changed", and nothing changes: so the same completion sent twice at once
 // completes one occurrence, not two. So is a completion that would leave
 // the due date where the task's last completion put it (completedAgain):
-// a from_completion task completed twice in a day.
-func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest) (wire.Task, error) {
+// a from_completion task completed twice in a day. With NamedOccurrence, a
+// null in.OccurrenceDate is refused for a task with a due date.
+func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest, opts ...ActionOption) (wire.Task, error) {
+	opt := options(opts)
 	var t wire.Task
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		task, err := lockTask(ctx, tx, ref)
@@ -146,6 +189,9 @@ func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in
 			return err
 		}
 		if err := task.current(in.OccurrenceDate); err != nil {
+			return err
+		}
+		if err := task.unnamed(opt, in.OccurrenceDate); err != nil {
 			return err
 		}
 		on := task.state.DueDate
@@ -200,8 +246,10 @@ func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in
 // schedule, whatever its repeat mode, and one skipped event is logged for
 // the occurrence skipped. A one-off is refused, and so is a task whose rule
 // has no later occurrence: it is to be completed or deleted instead.
-// in.OccurrenceDate is checked as CompleteTask checks it.
-func (o *Ops) SkipTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest) (wire.Task, error) {
+// in.OccurrenceDate is checked as CompleteTask checks it, NamedOccurrence
+// included.
+func (o *Ops) SkipTask(ctx context.Context, userID uuid.UUID, ref string, in wire.CompleteRequest, opts ...ActionOption) (wire.Task, error) {
+	opt := options(opts)
 	var t wire.Task
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
 		task, err := lockTask(ctx, tx, ref)
@@ -212,6 +260,9 @@ func (o *Ops) SkipTask(ctx context.Context, userID uuid.UUID, ref string, in wir
 			return Validation(msgOnlyRepeating, nil)
 		}
 		if err := task.current(in.OccurrenceDate); err != nil {
+			return err
+		}
+		if err := task.unnamed(opt, in.OccurrenceDate); err != nil {
 			return err
 		}
 		rule, _, due, err := task.repeat()

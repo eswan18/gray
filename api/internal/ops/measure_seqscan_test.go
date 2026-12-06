@@ -232,7 +232,8 @@ func measurements(tdb *testdb.DB, f *measureFixture) []measured {
 			return err
 		}},
 		{name: "delete a task", run: func(ctx context.Context, o *ops.Ops, _ *db.Pool, k int) error {
-			return o.DeleteTask(ctx, f.caller, ref("delete", k))
+			_, err := o.DeleteTask(ctx, f.caller, ref("delete", k))
+			return err
 		}},
 		{name: "move a task", run: func(ctx context.Context, o *ops.Ops, _ *db.Pool, k int) error {
 			_, err := o.MoveTask(ctx, f.caller, ref("move", k), wire.MoveRequest{ProjectID: p1})
@@ -251,14 +252,16 @@ func measurements(tdb *testdb.DB, f *measureFixture) []measured {
 			return err
 		}},
 		{name: "delete a label on 20 tasks", run: func(ctx context.Context, o *ops.Ops, _ *db.Pool, k int) error {
-			return o.DeleteLabel(ctx, f.caller, f.gone[k])
+			_, err := o.DeleteLabel(ctx, f.caller, f.gone[k])
+			return err
 		}},
 		{name: "create a project", run: func(ctx context.Context, o *ops.Ops, _ *db.Pool, k int) error {
 			_, err := o.CreateProject(ctx, f.caller, wire.ProjectCreate{Name: fmt.Sprintf("new %d", k)})
 			return err
 		}},
 		{name: "delete a project", run: func(ctx context.Context, o *ops.Ops, _ *db.Pool, k int) error {
-			return o.DeleteProject(ctx, f.caller, f.doomed[k])
+			_, err := o.DeleteProject(ctx, f.caller, f.doomed[k])
+			return err
 		}},
 		{name: "add a comment", run: func(ctx context.Context, o *ops.Ops, _ *db.Pool, k int) error {
 			_, err := o.CreateComment(ctx, f.caller, ref("plain", k), wire.CommentCreate{Body: "measured"})

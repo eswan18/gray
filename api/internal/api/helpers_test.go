@@ -30,6 +30,26 @@ import (
 // and __Host- prefixed, as in production.
 const appBase = "https://gray.test"
 
+// mcpResource is the MCP server's resource in every test: APP_BASE_URL
+// followed by /mcp, so that /mcp is served.
+const mcpResource = appBase + "/mcp"
+
+// mcpRequest is a POST to /mcp as an MCP client of 2025-11-25 sends one,
+// with token as its bearer token when there is one.
+func mcpRequest(token, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, appBase+"/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req
+}
+
+// listTools is a tools/list request's body.
+const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+
 // env is one server over its own database and stub identity.
 type env struct {
 	t    *testing.T
@@ -56,8 +76,8 @@ func newEnvNoServer(t *testing.T) *env {
 	t.Helper()
 	tdb := testdb.Fresh(t)
 	idp := idptest.New(t)
-	cfg := config.Config{AppBaseURL: appBase, Env: "test", CLIClientID: "gray-cli", LogLevel: "info",
-		DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
+	cfg := config.Config{AppBaseURL: appBase, MCPResourceURL: mcpResource, Env: "test", CLIClientID: "gray-cli",
+		LogLevel: "info", DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
 	pool, err := db.Open(context.Background(), tdb.AppURL)
 	require.NoError(t, err)

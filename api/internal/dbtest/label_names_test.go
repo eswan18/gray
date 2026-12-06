@@ -151,7 +151,8 @@ func TestLabelNameRuleAgrees(t *testing.T) {
 		got = append(got, refused(v.name, err, false))
 		if err == nil {
 			assert.Equal(t, stored, l.Name, "%q: the server stores the name trimmed", v.name)
-			require.NoError(t, server.DeleteLabel(ctx, user, l.ID))
+			_, err := server.DeleteLabel(ctx, user, l.ID)
+			require.NoError(t, err)
 		}
 		_, err = server.UpdateLabel(ctx, user, base.ID, wire.LabelPatch{Name: wire.Some(v.name)})
 		got = append(got, refused(v.name, err, false))

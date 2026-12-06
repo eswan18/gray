@@ -281,16 +281,21 @@ type testBrowser struct {
 
 func newTestBrowser(t *testing.T) *testBrowser {
 	b := &testBrowser{}
-	t.Cleanup(func() {
-		done := make(chan struct{})
-		go func() { b.wg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(deadline):
-			t.Error("the test browser never finished loading")
-		}
-	})
+	t.Cleanup(func() { b.waitLoaded(t) })
 	return b
+}
+
+// waitLoaded waits until the browser has finished loading every page it
+// was sent to, and fails the test if that takes until the deadline.
+func (b *testBrowser) waitLoaded(t *testing.T) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { b.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(deadline):
+		t.Error("the test browser never finished loading")
+	}
 }
 
 func (b *testBrowser) open(path string) error {
@@ -355,8 +360,14 @@ func (b *testBrowser) visit(u string) error {
 	return errors.New("too many redirects")
 }
 
-// callbackStatuses is the status of each callback the browser loaded.
-func (b *testBrowser) callbackStatuses() []int {
+// callbackStatuses is the status of each callback the browser loaded, once
+// it has finished loading: gray's sign-in ends as its listener answers the
+// callback, which can be before the browser has read that answer and
+// recorded its status (a test that read the statuses at once failed so on
+// a loaded runner).
+func (b *testBrowser) callbackStatuses(t *testing.T) []int {
+	t.Helper()
+	b.waitLoaded(t)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]int(nil), b.pages...)

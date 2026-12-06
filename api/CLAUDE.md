@@ -311,7 +311,9 @@ root `CLAUDE.md`, "Commands". Besides them:
   however many requests ask (single flight) and at most
   `auth.MaxUserLookups` (2) at once; the 4 connections the slots leave are
   those 2 and 2 for the probes. A request holds at most one pooled
-  connection at a time; keep it so, or a user could hold more than 4.
+  connection at a time; keep it so, or a user could hold more than 4. An
+  MCP tool call takes one of the same slots, when it runs
+  (`httpx.RequestLimiter.Acquire`; "MCP", below).
 - There is no authorization in Go. Row-level security decides what a
   caller may see or change; a row it hides is `NOT_FOUND`, exactly as if it
   did not exist, and Go never compares a row's owner or member with the
@@ -328,13 +330,22 @@ root `CLAUDE.md`, "Commands". Besides them:
 - A task returned to a caller is read through `gray.tasks_computed`, never
   `gray.tasks`, so readiness, expiry and bumping are computed in one place.
   `store` reads `gray.tasks` only for what the view cannot give: a write's
-  locking read and its checks, roll-forward's candidates, and, since they
-  must include deleted tasks, the short ids, task references, and the
-  tasks of a deleted label's project, through which its links are found
-  (`unlinkLabelSQL`).
+  locking read and its checks, roll-forward's candidates, a project's
+  counts of open and done tasks for its delete's report
+  (`ProjectContents`), and, since they must include deleted tasks, the
+  short ids, task references, and the tasks of a deleted label's
+  project, through which its links are found (`unlinkLabelSQL`).
 - Errors are wrapped with context and never discarded. No panics outside
   `main`. `context.Context` is the first parameter of anything that does
-  I/O.
+  I/O. `httpx.Recover` catches a panic only in the request's own
+  goroutine: a goroutine started on a request's behalf is outside it, and
+  a panic there ends the whole process. The MCP SDK handles every message
+  in a goroutine of its own, so `internal/mcp` recovers there itself: in
+  the handler every tool runs in (`define`, `tools.go`) and around every
+  message in the server's middleware (`receive`, `server.go`), logging
+  the tool, the panic's type and the stack, never its value
+  (`TestAPanicInAToolIsRecovered`). Any new goroutine that runs request
+  work recovers its own panics so.
 - Logging is `log/slog`. Never log tokens, cookies, secrets, email
   addresses, connection strings, filter text or filter results. A Postgres
   error is logged by its SQLSTATE and identifiers (constraint, table,
@@ -363,15 +374,17 @@ root `CLAUDE.md`, "Commands". Besides them:
   | `store` | `filter`, `wire` |
   | `ops` | `db`, `filter`, `rules`, `store`, `webwire`, `wire` |
   | `auth` | `config`, `db`, `httpx` |
-  | `api` | `auth`, `config`, `httpx`, `ops`, `webwire`, `wire` |
+  | `mcp` | `httpx`, `ops`, `webwire`, `wire` |
+  | `api` | `auth`, `config`, `httpx`, `mcp`, `ops`, `webwire`, `wire` |
   | `cmd/gray-server` | what it wires; the only importer of `api` |
   | `cmd/gentypes` | `webwire`, `wire` |
 
-  Three packages are test files only, imported by nothing:
-  `internal/clitest` and `internal/webtest` (each may import the server's
-  packages, which they start, and `wire`; only `webtest`'s files import
-  `github.com/chromedp/chromedp`, `TestTheBrowserDriverStaysInTests`), and
-  `internal/deploytest` (`internal/config` alone).
+  Four packages are test files only, imported by nothing:
+  `internal/clitest`, `internal/webtest` and `internal/mcptest` (each may
+  import the server's packages, which they start, and `wire`; only
+  `webtest`'s files import `github.com/chromedp/chromedp`,
+  `TestTheBrowserDriverStaysInTests`), and `internal/deploytest`
+  (`internal/config` alone).
 - The error envelope is `{"error":{"code","message","fields"?}}`, and its
   codes are the `Code` constants of `internal/httpx`: `VALIDATION_ERROR`
   (400; 405 with `Allow`), `UNAUTHORIZED` (401 with no caller, 403 with
@@ -403,8 +416,9 @@ root `CLAUDE.md`, "Commands". Besides them:
 - The web app is served by `internal/api`'s router fallback from
   `WEB_DIST` (`webapp.go`; server design 7.5), not by the route table:
   `index.html`, read once at start-up, only for `GET` and `HEAD` of a path
-  that is not the server's (`/api` or `/oauth`, or under either, compared
-  ignoring case) and has no extension, with `no-store` and the app's own
+  that is not the server's (`/api`, `/oauth` or `/mcp`, or under one of
+  them, compared ignoring case), has no segment that begins with a dot
+  (`/.well-known` among them) and has no extension, with `no-store` and the app's own
   policy; files only from an `os.Root`, only with an extension in
   `fileTypes`, each with its explicit `Content-Type`, never `.html` or
   `.map`; anything else, a missing asset included, the JSON 404. Every
@@ -474,6 +488,91 @@ root `CLAUDE.md`, "Commands". Besides them:
   `pgparse.CheckStack` at start-up. Never raise those caps without re-running
   `TestWorstCaseShapes` on musl, which has the smallest thread stacks: the
   `Go (musl)` check does that.
+
+### MCP
+
+The MCP server (`internal/mcp`, at `POST /mcp`; design
+`docs/superpowers/specs/2026-12-05-mcp-server-design.md`) is a third front
+door beside the web app and the CLI. An assistant reaches the person's
+data through it, so treat a change to it as a change to who can do what.
+
+- **Tools are thin callers of `ops`.** A tool decodes its arguments, calls
+  `ops` one transaction at a time, and shapes the answer. No rule lives in
+  `internal/mcp`, and no authorization: row-level security decides, and a
+  row it hides is "No such …", exactly as if it did not exist. `by_you`
+  on a comment or event is presentation, as `gray comment list`'s "you"
+  is. Every exported method of `*ops.Ops` is in `mcp.Operations` or in
+  `notInMCP` with its reason (`TestEveryOperationIsReachable`): a new
+  operation is one or the other.
+- **The naming rule is `ops`'.** Projects, labels and saved filters are
+  named by full id or by name ignoring case, by `ops.ResolveProject`,
+  `ResolveLabels` and `ResolveFilter` (`ops.MatchName`), which
+  `TestNameMatchingIsTheServers` (`internal/cli/resolve_server_test.go`,
+  built with cgo, since `ops` reaches the Postgres parser) holds to the
+  CLI's matcher. Tasks are named by reference, never by title. A rename,
+  `update_filter` and every delete take one full id only, which the
+  schema holds to a UUID.
+- **Only the four deletes are `destructiveHint: true`** (the owner's
+  decision; design 7.2): Gray reads the hint as "removes an object for
+  good", narrower than the specification's "may perform destructive
+  updates", so that it singles the deletes out. An edit overwrites what
+  was there and Gray keeps no copy, so each edit tool's description says
+  what it overwrites or takes off. `TestAnnotations` writes the table out
+  again; a read tool is `readOnlyHint` and `idempotentHint` true, since
+  the SDK always writes the latter.
+- **What a model sees is a contract.** Every description is design
+  7.4's, word for word (`TestDescriptionsAreTheDesigns`), and the
+  `tools/list` result is `internal/mcp/testdata/tools.golden.json`, byte
+  for byte (`TestToolListIsTheGolden`). Change the design's text first,
+  then the code, then `go test ./internal/mcp/ -run Golden -update`, and
+  read the diff in the same commit. A summary line holds no text a person
+  wrote: counts, refs and kinds only.
+- **A tool call is a request.** In order: its scope (the server's
+  middleware checks it before the SDK checks the arguments, and the tool
+  again where it runs, the authority; the 2026-07-28 step-up challenge in
+  `Handler` is a courtesy); the write budget, for a write (60 at once,
+  then 1 a second per person, `budget.go`); the Gray user
+  (`auth.MCPUser`, sign-in's cached, single-flight lookup); one of the
+  user's request slots (`httpx.RequestLimiter.Acquire`), the slots the web
+  app's and the CLI's requests take, with no connection held; then `ops`,
+  under the HTTP request's context, so the request's deadline and end
+  reach the statement. `list_tasks` takes its filter turn inside
+  `ops.ListTasks`, as every list does.
+- **Nothing but a tool call touches the database.** The MCP gate
+  (`auth.MCPGate`) checks the token and the allowlist with none;
+  `initialize`, `tools/list`, `ping`, notifications, the metadata, `GET
+  /mcp` and every refusal open no transaction
+  (`TestNothingButAToolCallTouchesTheDatabase`, by `db.Pool.Transactions`),
+  so an idle assistant cannot keep Neon's compute awake. The SDK runs
+  stateless, with no session, keep-alive or event store, and
+  `subscriptions/listen` is refused at once.
+- **Its sign-in is its own.** `/mcp` takes a bearer token whose audience
+  is `MCP_RESOURCE_URL` and no other path's; the session and bearer paths
+  refuse a token holding it; a cookie is never read on `/mcp`. Its route
+  is behind `httpx.JSONOnly`, the content-type half of `CrossSite`, never
+  `CrossSite` itself, whose origin half would refuse an MCP client's
+  first, unauthenticated request instead of answering it with the 401 that
+  starts sign-in; `mcp.OriginRule` refuses a malformed `Origin`.
+- **Errors are Gray's own words.** A tool error is `ops`' message and
+  fields (`ops`' field names mapped: `label_ids` to `labels`, `project_id`
+  to `project`, `filter_id` to `filter`) or one of `errors.go`'s fixed
+  texts, never an error's own text. A write that fails in its change says
+  it "may or may not have been made"; one refused before it, that nothing
+  was done.
+- **The log is one line a call:** "mcp: tool call" with the tool, the user
+  (or the token's sub), the client id, the outcome, the duration and the
+  request id; never an argument, a result or an error's text. The SDK
+  logs errors only. `TestToolCallsLogOnlyTheirShape` calls every tool with
+  sentinels in every argument, succeeding and failing.
+- **The SDK stays in `internal/mcp`**
+  (`github.com/modelcontextprotocol/go-sdk`, pinned in `go.mod`): no other
+  package imports it, tests included, but `internal/mcptest`'s
+  (`TestTheMCPLibraryStaysInMCP`), only `internal/api` imports
+  `internal/mcp`, and the CLI never links it (`TestCLIDependencyGraph`).
+- **`internal/mcptest`** runs the real server on one database per test
+  binary with the SDK's own client, as `clitest` does: no `t.Parallel`
+  (`New` refuses one), and every assertion scoped to the test's own
+  person, each a new identity subject.
 
 ### Tests
 

@@ -246,13 +246,29 @@ func (o *Ops) UpdateFilter(ctx context.Context, userID, filterID uuid.UUID, patc
 	return f, nil
 }
 
-// DeleteFilter soft-deletes one of the caller's saved filters.
-func (o *Ops) DeleteFilter(ctx context.Context, userID, filterID uuid.UUID) error {
+// DeletedFilter is what DeleteFilter deleted, as it was just before.
+type DeletedFilter struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// DeleteFilter soft-deletes one of the caller's saved filters. It returns
+// the filter, read in the delete's own transaction.
+func (o *Ops) DeleteFilter(ctx context.Context, userID, filterID uuid.UUID) (DeletedFilter, error) {
+	var d DeletedFilter
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
-		return store.DeleteFilter(ctx, tx, filterID)
+		f, err := store.GetFilter(ctx, tx, filterID)
+		if err != nil {
+			return err
+		}
+		if err := store.DeleteFilter(ctx, tx, filterID); err != nil {
+			return err
+		}
+		d = DeletedFilter{ID: f.ID, Name: f.Name}
+		return nil
 	})
 	if err != nil {
-		return o.fail(ctx, "delete filter", err)
+		return DeletedFilter{}, o.fail(ctx, "delete filter", err)
 	}
-	return nil
+	return d, nil
 }

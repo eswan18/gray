@@ -100,12 +100,26 @@ WHERE l.id = $1 AND l.deleted_at IS NULL AND ` + labelProjectIsLive
 	// only through a condition on a later column, and Postgres skip scanned
 	// the live unique index, or read a whole one in a bitmap scan, reading
 	// every user's entries with the policy's array.
-	unlinkLabelSQL = `UPDATE gray.task_labels SET deleted_at = now()
-WHERE label_id = $1 AND deleted_at IS NULL
-  AND task_id = ANY (ARRAY(
-      SELECT t.id FROM gray.tasks t
-      WHERE t.project_id = (SELECT l.project_id FROM gray.labels l WHERE l.id = $1)
-  ))`
+	//
+	// It answers how many of the links it retired belong to a live task:
+	// the tasks the label came off. A deleted task keeps its links, and its
+	// link is retired too, but it is no task anyone sees. Those are read as
+	// the links are found, the project's live tasks by equality on
+	// project_id, and compared by = ANY: no join, and no read of a task by
+	// any other key.
+	unlinkLabelSQL = `WITH retired AS (
+  UPDATE gray.task_labels SET deleted_at = now()
+  WHERE label_id = $1 AND deleted_at IS NULL
+    AND task_id = ANY (ARRAY(
+        SELECT t.id FROM gray.tasks t
+        WHERE t.project_id = (SELECT l.project_id FROM gray.labels l WHERE l.id = $1)
+    ))
+  RETURNING task_id)
+SELECT count(*) FROM retired
+WHERE task_id = ANY (ARRAY(
+    SELECT t.id FROM gray.tasks t
+    WHERE t.project_id = (SELECT l.project_id FROM gray.labels l WHERE l.id = $1) AND t.deleted_at IS NULL
+))`
 )
 
 var labelList = listQuery{
@@ -203,17 +217,19 @@ func RenameLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID, name string) (wir
 }
 
 // DeleteLabel soft-deletes a live label and every live task_labels row that
-// points at it, in the caller's transaction.
-func DeleteLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+// points at it, a deleted task's included, in the caller's transaction, and
+// returns how many live tasks it took the label off.
+func DeleteLabel(ctx context.Context, tx pgx.Tx, id uuid.UUID) (int, error) {
 	tag, err := tx.Exec(ctx, deleteLabelSQL, id)
 	if err != nil {
-		return wrap("delete a label", err)
+		return 0, wrap("delete a label", err)
 	}
 	if err := affected(tag.RowsAffected()); err != nil {
-		return wrap("delete a label", err)
+		return 0, wrap("delete a label", err)
 	}
-	if _, err := tx.Exec(ctx, unlinkLabelSQL, id); err != nil {
-		return wrap("remove a deleted label from its tasks", err)
+	var tasks int
+	if err := tx.QueryRow(ctx, unlinkLabelSQL, id).Scan(&tasks); err != nil {
+		return 0, wrap("remove a deleted label from its tasks", err)
 	}
-	return nil
+	return tasks, nil
 }

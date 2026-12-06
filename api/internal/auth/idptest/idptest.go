@@ -610,6 +610,19 @@ func (i *IDP) BearerToken(sub, scope string) string {
 	return i.Token(TokenOptions{Sub: sub, Aud: []string{i.Resource}, Scope: scope, ClientID: "gray-cli"})
 }
 
+// MCPToken is a good token for /mcp for sub, as an MCP client such as
+// claude.ai gets one: audience resource, the MCP server's own
+// (MCP_RESOURCE_URL), which Configure leaves alone since it is the
+// harness's APP_BASE_URL followed by /mcp; the given scope; and a client
+// id that is a URL, as a client identified by its metadata document has.
+func (i *IDP) MCPToken(resource, sub, scope string) string {
+	return i.Token(TokenOptions{Sub: sub, Aud: []string{resource}, Scope: scope, ClientID: MCPClientID})
+}
+
+// MCPClientID is the client id of the tokens MCPToken mints: a URL, as
+// identity's clients identified by a metadata document have.
+const MCPClientID = "https://claude.example/oauth/mcp-client-metadata"
+
 func sign(header, claims map[string]any, key *ecdsa.PrivateKey, o TokenOptions) string {
 	enc := base64.RawURLEncoding
 	h, _ := json.Marshal(header) // maps of JSON values always encode
