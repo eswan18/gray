@@ -1,0 +1,112 @@
+# Dependabot: security updates only. The repository's "Dependabot security
+# updates" setting raises a pull request when an advisory names a dependency
+# this repository uses; this file only shapes those pull requests. Version
+# updates are off: each entry's open-pull-requests-limit is 0, which GitHub's
+# documentation gives as the way to keep an ecosystem's security updates and
+# prevent its version updates (security updates have a limit of their own,
+# which this key does not change). TestDependabotSendsSecurityUpdatesOnly
+# (api/internal/deploytest/dependabot_test.go) holds the file to that, so
+# turning version updates on is a deliberate edit of both.
+#
+# Every group applies to security updates only. Dependabot puts a dependency
+# in the first group that matches it, so each ecosystem's families come
+# first and a group of "*" last: an advisory's update never arrives alone,
+# and how updates are grouped is decided here, not by a repository setting.
+# One pull request per family keeps a family's modules at one version, and
+# keeps the number of pull requests rewriting go.mod or package-lock.json at
+# once small.
+#
+# Commits and pull request titles read "build(deps): ...": the prefix
+# "build", and the scope Dependabot adds after it, deps (deps-dev for the
+# web app's development dependencies).
+#
+# No docker entry: every image the build or CI pulls is pinned by digest with
+# its tag and the command that resolved it in a comment (CLAUDE.md, "The
+# image"), which Dependabot would not keep.
+#
+# Turning version updates on for an ecosystem later takes: its
+# open-pull-requests-limit raised (5 is the default); groups that apply to
+# version-updates beside these; and the test changed with it. The web app
+# adopts a release at least seven days after it was published, unless it
+# fixes a security problem (web/CLAUDE.md): npm's cooldown below says so
+# already, and cooldown applies to version updates only, never to security
+# updates, which is the rule's exception. The github-actions entry reads
+# .github/workflows only, so the local action under .github/actions would
+# need its own directory listed. Dependabot raises no alert for an action
+# pinned to a commit SHA, as every one here is, so that entry receives no
+# security update today; version updates would move each SHA and the version
+# comment on its line together.
+version: 2
+updates:
+  # The Go module. go.opentelemetry.io and the Docker client's modules reach
+  # it only through internal/testdb and testcontainers, which only tests
+  # import, so their updates change test code alone.
+  - package-ecosystem: "gomod"
+    directory: "/api"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    groups:
+      opentelemetry:
+        applies-to: security-updates
+        patterns:
+          - "go.opentelemetry.io/*"
+      golang-x:
+        applies-to: security-updates
+        patterns:
+          - "golang.org/x/*"
+      docker:
+        applies-to: security-updates
+        patterns:
+          - "github.com/testcontainers/*"
+          - "github.com/moby/*"
+          - "github.com/docker/*"
+          - "github.com/containerd/*"
+          - "github.com/opencontainers/*"
+      go-other:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # The web app. Its production dependencies are in the page users load; its
+  # development dependencies build and test it, so each has its own pull
+  # request.
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    cooldown:
+      default-days: 7
+    groups:
+      web-production:
+        applies-to: security-updates
+        dependency-type: "production"
+      web-development:
+        applies-to: security-updates
+        dependency-type: "development"
+      web-other:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # CI's actions, in .github/workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    groups:
+      actions:
+        applies-to: security-updates
+        patterns:
+          - "*"

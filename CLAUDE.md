@@ -191,6 +191,16 @@ root, so their rules are here; the rest of the deployment's are in
   (`TestCICancelsOnlySupersededPullRequestRuns`).
 - Pin every GitHub Action to a full commit SHA, with its version in a
   trailing comment, and pin any downloaded tool to a version and checksum.
+- Dependabot sends security updates only, grouped by family, for `api/`,
+  `web/` and the workflows, never the digest-pinned images
+  (`.github/dependabot.yml`, whose comments say what turning version
+  updates on would take); `TestDependabotSendsSecurityUpdatesOnly`
+  (`api/internal/deploytest/dependabot_test.go`) holds it, so change both
+  together. Never push to a Dependabot branch, not even a merge of `main`:
+  Dependabot stops rebasing a pull request once someone else's commit is
+  on it. Ask it with its `rebase` command, a comment on the pull request;
+  one that needs a change of ours to pass is closed and redone as a pull
+  request of our own.
 - `api/go.mod`'s `toolchain` line names the Go patch release everything
   builds with: CI, a locally built `gray`, and the image, whose `golang`
   tag must name the same release (`TestOneGoToolchain`). Raise them
@@ -222,4 +232,5 @@ root, so their rules are here; the rest of the deployment's are in
   squash-merges, so a stacked branch must have `main` merged into it once
   its base lands.
 - After any merge, bring `main` into every other open pull request at
-  once, by merging: never rebase or force-push.
+  once, by merging: never rebase or force-push. Dependabot's are the
+  exception ("Repository").
