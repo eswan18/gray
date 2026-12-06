@@ -14,6 +14,7 @@ import {
   type ChipModel,
   type Context,
 } from "@/features/quick-add/typed-words";
+import { chosenElsewhere, type Choice } from "@/features/quick-add/more-shown";
 import { defaultProjectId } from "@/lib/defaults";
 import type { Phrase } from "@/lib/phrase";
 import { readDraftEntry, writeDraft } from "@/lib/drafts";
@@ -125,8 +126,8 @@ export function useTyped(
     me: User;
     today: DateString;
     given: Given;
-    /** More's project, and how many of its labels are chosen there. */
-    chosen: { project: string; labels: number };
+    /** The labels chosen under More, and the project they were chosen in (design 8.4). */
+    chosen: Pick<Choice, "labelIds" | "labelsAt">;
     enterPressed: boolean;
     /** The draft the text is kept in (lib/drafts), and the kept texts with it. */
     draft: string;
@@ -193,11 +194,11 @@ export function useTyped(
 
   const chips = chipsOf(result, pendingNotes, context);
   const pending = pendingNotes.length > 0;
-  // Labels chosen under More are its project's: the title may not put the
-  // task elsewhere (design 8.4).
+  // Labels chosen under More are the project's they were chosen in: the
+  // task may not go elsewhere (design 8.4).
   const elsewhere =
-    chosen.labels > 0 && result.project !== chosen.project
-      ? labelsElsewhere(chosen.project, result.project, context)
+    chosenElsewhere(chosen, result) && chosen.labelsAt !== null
+      ? labelsElsewhere(chosen.labelsAt, result.project, context)
       : null;
   const noTitle = result.refusal?.kind === "no-title";
   const refusal =

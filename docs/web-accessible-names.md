@@ -86,6 +86,15 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   "Add project" and "Cancel" under the select; under the labels, the
   button "New label…" opens the field "Name of the new label" with
   "Add label" and "Cancel" (see "A new project or label").
+- More shows the values in effect, the title's among them (typed entry
+  design 8.4). A value a marker in the title sets keeps its control's
+  name, and the control is described by its row's line `From the title:
+  “<the words typed>”` (`From the title: “due tom 2pm”`; `From the
+  title: “+health”, “#errands”` for the labels): "Due date" and "Due
+  time" are then read only, still in the tab order; "Project" and a typed
+  label's checkbox are disabled. Labels chosen under More for a project
+  the task no longer goes to are listed under the line `<project>’s
+  labels`.
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
 - Each section is a `<section>` labelled by its heading (role `region`):

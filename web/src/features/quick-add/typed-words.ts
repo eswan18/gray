@@ -288,11 +288,35 @@ export function refusalWords(refusal: Refusal, result: Result, given: Given, ctx
 }
 
 /**
- * The refusal of labels chosen under More for a task the title puts in
- * another project (design 8.4): the labels are More's project's.
+ * The refusal of labels chosen under More for a project the task no longer
+ * goes to (design 8.4, 8.5): the title names another, or a project it
+ * named was taken back. It names where the task goes, not who named it.
  */
-export function labelsElsewhere(moreProject: string, inEffect: string, ctx: Context): Phrase {
-  const theirs = ctx.projectName(moreProject);
-  const owner: Phrase = theirs === null ? ["another project’s"] : [{ bdi: theirs }, "’s"];
-  return phrase`The labels chosen under More are ${owner}, but the title puts the task in ${projectWords(inEffect, ctx, false)}. Clear them, or change the title.`;
+export function labelsElsewhere(theirs: string, inEffect: string, ctx: Context): Phrase {
+  return phrase`The labels chosen under More are ${owner(theirs, ctx)}, but the task goes to ${projectWords(inEffect, ctx, false)}. Clear them, or change the title.`;
+}
+
+/** "Personal’s", the project by its name; "another project’s" when its name is not at hand. */
+function owner(id: string, ctx: Context): Phrase {
+  const name = ctx.projectName(id);
+  return name === null ? ["another project’s"] : [{ bdi: name }, "’s"];
+}
+
+/** The line over More's labels while they are another project's than the task's (design 8.4): "Personal’s labels". */
+export function labelsOfWords(id: string, ctx: Context): Phrase {
+  const theirs = owner(id, ctx);
+  return typeof theirs[0] === "string" ? ["Another project’s labels"] : phrase`${theirs} labels`;
+}
+
+/**
+ * The line under a row of More whose value the title sets (design 8.4):
+ * "From the title: “due tom 2pm”", each marker's words as typed, isolated;
+ * it describes the row's controls the title sets.
+ */
+export function fromTitleWords(texts: readonly string[]): Phrase {
+  const out: (string | { bdi: string })[] = ["From the title: "];
+  texts.forEach((t, i) => {
+    out.push(i === 0 ? "“" : ", “", { bdi: t }, "”");
+  });
+  return out;
 }
