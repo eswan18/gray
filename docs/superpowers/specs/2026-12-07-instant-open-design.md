@@ -1,18 +1,19 @@
 # Gray Tasks: Opening at Once — Design
 
 **Date:** 2026-12-07
-**Status:** designed, not built. The numbers in section 2 were measured
-on the built app (the commit this design branches from) served by the
-real server on loopback, in the pinned headless browser, with the test
-database behind `testdb.Proxy`; section 11.3 says how the build keeps
-that measurement. Calls marked *(my call)* were made while designing and
-were not agreed with the owner.
+**Status:** built. The numbers in section 2 were measured on the app as
+it was before this piece, served by the real server on loopback, in the
+pinned headless browser, with the test database behind `testdb.Proxy`;
+section 11.3 gives the built app's, measured the same way. Calls marked
+*(my call)* were made while designing and were not agreed with the
+owner; the skeletons (section 15) are the owner's own addition.
 
-## Decisions for the owner
+## Decisions made with the owner
 
-Each is a question answerable in a word, with the recommendation, what
+Each was a question answerable in a word, with the recommendation, what
 it costs and the numbers behind it (section 2; times from opening the
 address to the Overview's rows, with a 100 ms round trip to the server).
+The owner answered each as recommended.
 
 1. **Paint the last Overview before the server has said who is signed
    in?** Recommended: **yes**, keyed by an account tag the server writes
@@ -222,11 +223,15 @@ an old tab across such a change.
   HMAC-SHA256 of it under a key derived from `IDP_CLIENT_SECRET` by HKDF
   (as the refresh cookie's seal, with its own info string). It is set
   exactly where `refresh_token` is set and cleared exactly where it is
-  cleared: the callback, a refresh whose new token validates, a refresh
-  identity refuses, and `POST /api/v1/logout`. So the two expire
-  together and are replaced together.
+  cleared: the callback, a refresh whose new token validates (and that
+  sets a new refresh token beside it), a refresh identity refuses, and
+  `POST /api/v1/logout`. So the two expire together and are replaced
+  together. A refreshed token that fails validation changes nothing of
+  it. Without a client secret there is no key, no cookie and no tag, and
+  the app keeps no snapshot.
 - **The tag** is `base64url(HMAC-SHA256(k, sub))` cut to 22 characters
-  (128 bits), `k` a second key derived from the same secret: one opaque
+  (128 bits), the HMAC `auth`'s own length-prefixed one, `k` a second key
+  derived from the same secret: one opaque
   value per identity user, which says nothing of them and grants nothing
   (the server never accepts it as a credential). Rotating the secret
   changes every tag; a cookie whose MAC fails is no cookie.
@@ -440,14 +445,15 @@ today.
 ### 6.1 The first frame
 
 `src/lib/snapshot.ts` reads the record as the query client is made,
-before the first render, checks it (section 7.1), and puts each answer
-under its key with `setQueryData(key, value, { updatedAt: savedAt })`.
-The data is then minutes or hours old by TanStack's clock, so every
-observer refetches on mount as usual: `/me`, the Overview, the projects
-and the filters are all asked for at once (the client's 3 in flight, the
-fourth as one ends), and the session gate, finding `me`, renders the app
-in the first frame. Drafts are claimed for the snapshot's user, the same
-user by the tag (section 3.3).
+before the first render (`main.tsx`, through `api/query-client.ts`'s
+`openApp`), checks it (section 7.1), and puts each answer under its key
+with `setQueryData(key, value, { updatedAt: savedAt })`, each then
+marked stale (`invalidateQueries` with `refetchType: "none"`), so that a
+record taken seconds ago is read again too. `openApp` asks for `/me`, the
+Overview, the projects and the filters at once (the client's 3 in
+flight, the fourth as one ends), and the session gate, finding `me`,
+renders the app in the first frame. Drafts are claimed for the
+snapshot's user, the same user by the tag (section 3.3).
 
 The module marks those four keys **provisional** until each one's own
 fetch has succeeded once. While the Overview's is:
@@ -466,9 +472,13 @@ fetch has succeeded once. While the Overview's is:
 While the Overview is provisional (decision 6):
 
 - A row's check is `disabled` (the app's disabled look; it still names
-  "Complete …"), its swipe does nothing, its ⋮ and its context menu do
-  not open, and the keys `x` and `.`, `Shift+F10` and `ContextMenu` are
-  refused by `whyNot` with the status saying "Your tasks are updating."
+  "Complete …"), its swipe and long press do nothing, its ⋮ is
+  `disabled`, its context menu does not open, and the keys `x` and `.`,
+  `Shift+F10` and `ContextMenu` act on no row: the shell's bindings
+  (`features/keyboard/keyboard.tsx`) and the row's right-click show the
+  toast "Your tasks are updating." instead (`ui/rows-wait.ts`). Not
+  `whyNot`, which decides whether a key is a shortcut at all: these keys
+  are, and their answer is that the rows wait.
 - Everything else works: `j` and `k`, opening a task (the panel reads the
   task from the server), quick add (a create depends on nothing shown;
   its defaults come from `me`, which the tag makes the right account's),
@@ -492,18 +502,17 @@ loads). Every other rule of the gate is unchanged.
 
 ### 6.4 When the refresh fails
 
-- **Unreachable or offline:** the offline banner, as now; the header's
-  mark becomes "As of 09:14" (the snapshot's time in the account's
-  zone; heard as "Showing your tasks as of 09:14"); rows keep waiting.
-  The reconnect refetch, or focus, tries again. The page itself is
+- **Any failed read** (no answer, `TIMEOUT` twice, the client's one retry
+  spent, or a 500): the header's mark becomes "As of 09:14 · Try again"
+  (the snapshot's time in the account's zone; heard as "Showing your
+  tasks as of 09:14", then the button "Try again", which asks for the
+  four again); rows keep waiting. Unreachable or offline, the offline
+  banner shows as well, and the reconnect refetch, or focus, tries again
+  by itself. For a 500, also the toast `useRefreshFailure` already shows
+  when a refetch fails over rows ("Couldn't refresh your tasks."), which
+  it leaves out for `unavailable`, as now. The page itself is
   `no-store`, so a browser that is offline cannot open Gray at all; this
   is not offline use.
-- **`TIMEOUT` twice (the client's one retry spent, `unavailable`), or a
-  500:** the same mark, which is then a button, "As of 09:14 · Try
-  again", refetching the four; for a 500, also the toast
-  `useRefreshFailure` already shows when a refetch fails over rows
-  ("Couldn't refresh your tasks."), which it leaves out for
-  `unavailable`, as now.
 - **401:** the session gate shows the sign-in screen (as now), and the
   snapshot is wiped as the client signals it (`onSignedOut`).
 - **403 from `/me`:** "Not allowed", as now, and the snapshot is wiped.
@@ -527,9 +536,13 @@ as today.
 
 - **When:** each time the Overview's own read succeeds (a cache event of
   `keys.home` whose action is a fetch's success, never `setQueryData`'s,
-  so never an optimistic edit), with `me`, the projects and the filters
-  as the cache then holds them (each the server's last answer); at most
-  once a second, the last pending write flushed on `pagehide`.
+  so never an optimistic edit), the Overview as that read answered it,
+  with `me`, the projects and the filters as the cache then holds them
+  (each the server's last answer); at most once a second, the last
+  pending write flushed on `pagehide`. So that the projects and the
+  filters are there to write on a phone too, whose rail is not drawn,
+  `openApp` asks for them at the page's start whenever the page has a tag
+  and the setting is on.
 - **Only if:** the page has a tag, no response of another account has
   been seen (one would have reloaded the page, section 3.3), none of the
   four is provisional, `ever_had_task` is true, and the setting is on.
@@ -604,7 +617,8 @@ The bullet "`localStorage` holds two things" becomes:
 >   is not the page's reloads it before the answer is used
 >   (`src/api/client.ts`). While a key is provisional (seeded, not yet
 >   read), the header says "Updating…" and a row's actions wait
->   (`whyNot`); provisional data is not `kept` for the refetch gate.
+>   (`ui/rows-wait.ts`); provisional data is not `kept` for the refetch
+>   gate.
 >   Every read and write is in `try`: storage that refuses means no
 >   snapshot, and the app as without one.
 
@@ -620,11 +634,14 @@ The welcome's bullet keeps "nothing of it is stored", and
 ### 9.2 The guard tests
 
 - `src/storage-rules.test.ts`: `KEEPERS` gains `lib/snapshot.ts`, `TESTS`
-  its test, and its header says what each keeper holds.
+  its test and the two that check what is kept (`api/client.test.ts`,
+  `features/session/instant-open.test.tsx`), and its header says what
+  each keeper holds.
 - A new `src/snapshot-rules.test.ts` fails if any file but
   `lib/snapshot.ts` (and its test) names `gray:snapshot`, and if any file
   but `lib/snapshot.ts`, `src/api/client.ts` and their tests names
-  `gray-account` or `Gray-Account`.
+  `gray-account` or `Gray-Account` (the test itself aside). Tests give
+  the page a tag through `setPageTagForTests`, in `lib/snapshot.ts`.
 - `features/task/no-local-storage.test.ts` stays as it is: the panel and
   quick add still name no permanent storage.
 - `lib/snapshot.test.ts` holds the record to its four keys and to a null
@@ -656,12 +673,14 @@ A new bullet:
   (`define` of the wire hash); `lib/snapshot.ts` and its test (new);
   `api/query-client.ts` or `app.tsx` (seed before the first render);
   `api/client.ts` (the tag check and the reload); `api/cache.ts` (`kept`);
-  the session gate and `sign-out.ts` (wipes); the header (the mark);
-  `features/home` and the rows (actions wait, `aria-busy`);
-  `features/keyboard` (`whyNot`); the account menu (the setting); the
-  Overview's request beside `/me` (section 12); the storage tests (9.2);
-  `docs/web-accessible-names.md` (the mark's status and the setting's
-  switch).
+  the session gate and `sign-out.ts` (wipes; the pending session of
+  section 15); the header (the mark, `features/shell/updating-mark.tsx`);
+  `features/home`, Today, Upcoming and the rows (actions wait,
+  `ui/rows-wait.ts`, `aria-busy`); `features/keyboard` (`x` and `.`);
+  the account menu (the setting); the Overview's request beside `/me`
+  (section 12); `ui/skeleton.tsx` and every first read's placeholder
+  (section 15); the storage tests (9.2); `docs/web-accessible-names.md`
+  (the mark's status, the setting's item, the skeletons).
 - **Documents:** `web/CLAUDE.md` and `api/CLAUDE.md` (section 9); the web
   design's 5 ("A first visit": the storage sentence); this design's
   status once built.
@@ -775,3 +794,81 @@ of 11.2 proves the order (rows before the database answers).
   for one call to identity before the 401 (section 3.4).
 - **Titles on disk** until sign-out, or until the next open after a
   session ends (section 3.5).
+
+## 15. Skeletons
+
+The owner's addition: "You can also use skeletons where they make sense
+so it's 'snappier' feeling." Before this piece, until `/me` answered
+(which waits for the database: seconds after idle) the session gate
+showed only the word "Gray", and the placeholder bars appeared only
+after `/me`.
+
+### 15.1 Before `/me`, with a tag and no snapshot
+
+When the page carries an account tag (the server has said, without the
+database, that this browser holds a session) and there is no snapshot to
+paint (the first open of a day, the setting off, a new build, storage
+that refuses), the session gate draws the app's own shell at the first
+render (`features/session/session-pending.ts`): the header with its
+wordmark, its search and the account button's circle; the rail with its
+views, Manage and "Keep open", its projects and saved filters as
+skeleton lines and its counts blank; a task's panel or sheet, which
+reads the task at once and waits for `/me` as it always has; and in
+main the screen's skeleton (`features/shell/pending.tsx`), shaped as the
+screen the address names (behind a task, the list it was opened from):
+quick add's frame on desktop and two sections' headings, rules and rows
+for the Overview, Today, Upcoming and a project's screen, the heading's
+line too where the screen has one; rows for a saved filter's, the
+search's and Manage. No screen mounts before `/me`: each reads its
+drafts, which are claimed only once `/me` has answered. The gate gives
+the shell the same element in both states, so nothing drawn before
+`/me` mounts again after it. Without a tag (signed out), the gate shows
+its frame as before and then the sign-in screen, with no skeleton of the
+app.
+
+Search and navigation (the rail, the links, the `g` keys) work as soon
+as they are drawn; quick add and the account menu need `/me` (the
+defaults, the name), so each is its frame until then, in its own box,
+and then itself.
+
+### 15.2 Every first read
+
+The screens the snapshot does not cover show a skeleton of what will
+arrive in its place, replacing the bars, spinners and blanks there were:
+a project's sections (and its heading's line while its name is unknown,
+quick add beside it), a saved filter's and the search's rows (each a
+row's height, 39 px on desktop and 53 px on a phone, the virtual list's),
+the task panel's and sheet's title, fields and description, and the
+rail's lists.
+
+### 15.3 The rules
+
+- **One look** (`ui/skeleton.tsx`, built from the placeholder bars that
+  were): `bg-chip` bars, the tokens only, so both themes; a bar standing
+  for text sits in a line box of that text's own classes (`TextBar`), so
+  that it is the text's height whatever the font; rows are `TaskRow`'s
+  rule, check circle and height. A subtle breath (opacity 1 to 0.55 over
+  1.6 s) only under `motion-safe`: under reduced motion the app's styles
+  make every animation 0.01 ms, which would flicker, so the bars are
+  still.
+- **One voice.** A region waiting is `aria-busy` with one polite
+  `role="status"`, mounted empty and given its words ("Loading your
+  tasks…", "Searching…", "Loading…") once the blink has passed, so that
+  they are heard once; the shapes are `aria-hidden`, and nothing in them
+  is focusable, so keyboard focus never lands on a skeleton. The rail's
+  skeleton says nothing: main's status speaks for the page.
+- **Never for less than a blink.** A skeleton is unseen (`visibility`,
+  keeping its room) and unsaid for its first `BLINK_MS`, 100 ms: an
+  answer within it replaces it before it was ever seen. No data waits
+  for a skeleton. `skeleton.test.tsx` holds both under the fake clock.
+- **Nothing jumps.** Each skeleton is the shape of what replaces it, in
+  its place: quick add's frame is its border, its +, More's own box and
+  the `n`, at the field's height; a section's heading and rule bars are
+  in their text's line boxes, as bars rather than words, since which
+  sections the server sends (Overdue only when there is one) is not
+  known yet; the first heading's top is the first section's (the browser
+  suite measures quick add's box, the first heading's top and the rail's
+  width across the change).
+- **The welcome's rule holds.** A skeleton is what shows while whether
+  to welcome is unknown: an established account never sees the welcome,
+  and a new one never sees "Nothing yet" before it.

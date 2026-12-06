@@ -14,8 +14,8 @@ import { useSyncExternalStore } from "react";
  *   - focus: it was asked for, and its heading takes focus once it shows,
  *     so that a person who asked hears where it is.
  *
- * Nothing is kept in the browser's storage, which holds the theme, the
- * rail's pin and drafts alone (web/CLAUDE.md): a visit is the page's life.
+ * Nothing of it is kept in the browser's storage (web/CLAUDE.md): a visit
+ * is the page's life.
  * One store per query client (as just-added.tsx keeps its strip), so that
  * it outlives the Overview between screens, and a test, with its own
  * client, starts afresh; signing out loads the page afresh.

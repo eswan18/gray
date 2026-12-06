@@ -301,8 +301,8 @@ These are the decisions, each with its reason.
   account has had one, and the Overview shows its sections, the task in
   its own, with nothing stored to say so. "Hide" puts it away for the
   visit, the page's life (a store beside the query client, as the "Just
-  added" strip's), never in `localStorage`, which holds the theme and
-  the rail's pin alone, nor `sessionStorage`: reloaded, an account that
+  added" strip's), never in `localStorage` nor `sessionStorage`:
+  reloaded, an account that
   still has no task is still new and is welcomed again, and the line of
   help takes its place meanwhile. Anyone can see it again from the
   account menu, "Show the introduction", the one place reachable on both
@@ -375,10 +375,31 @@ These are the decisions, each with its reason.
   (`slots/welcome.tsx`), loaded only when it is shown; the built
   output's test holds that the page does not load it at first. Nothing of
   it is decided before the home has answered: while the home is first
-  read the placeholder bars show, a failure shows the failure alone, an
-  established account never sees the welcome flash, and a new one never
-  sees the line of help before it (while its chunk arrives, its place is
-  held, empty and busy).
+  read the sections' skeleton shows (below, "Opening and loading"), a
+  failure shows the failure alone, an established account never sees the
+  welcome flash, and a new one never sees the line of help before it
+  (while its chunk arrives, its place is held, empty and busy). The
+  Overview's snapshot is never kept for an account that has never had a
+  task, so the welcome is never decided from one.
+
+**Opening and loading** (instant-open design). Opened by a browser that
+holds a session, the app shows the last Overview it was shown at its
+first render, from a snapshot kept on the device for the account whose
+tag the page carries, taken that day on the account's clock; it is marked
+"Updating…" in the header, and its rows' check, swipe and menu wait,
+until the server's answer replaces it. With no snapshot to show (the
+first open of a day, a new device, the snapshot turned off in the account
+menu), the shell is drawn at once, before `GET /me` has answered: the
+header and its search, the rail and its views, quick add's frame, and
+skeletons where data will come. Signed out, the page shows the word
+"Gray" until the server says so, then the sign-in screen. Every screen's
+first read shows a skeleton of what will arrive in its place: sections
+(the Overview, Today, Upcoming, a project's), rows (a saved filter's, the
+search's), a task's title, fields and description (the panel and the
+sheet), the rail's projects and saved filters. One look for all of them
+(`ui/skeleton.tsx`, the chip colour, breathing only where motion is
+welcome), each region busy with one polite "Loading…" status, nothing in
+it focusable, and none seen at all when the answer comes within 100 ms.
 
 **Section limits** *(my call)*: each section shows up to 50 rows, with a
 "show all" link that opens the search screen with that section's clause.
