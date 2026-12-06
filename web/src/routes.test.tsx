@@ -207,6 +207,7 @@ describe("the shell", () => {
       within(rail).getByRole("link", { name: "Today" }),
       within(rail).getByRole("link", { name: "Upcoming" }),
       within(rail).getByRole("link", { name: "Finance" }),
+      within(rail).getByRole("link", { name: "Manage" }),
     ]);
     const expected = [
       screen.getByRole("link", { name: "Skip to tasks" }),
@@ -214,7 +215,7 @@ describe("the shell", () => {
       screen.getByRole("textbox", { name: "Search" }),
       screen.getByRole("button", { name: "Account" }),
       // The rail, after the header and before main: its views, its
-      // projects, and Keep open at its foot.
+      // projects, and Manage and Keep open at its foot.
       ...within(screen.getByRole("navigation", { name: "Go to" })).getAllByRole("link"),
       screen.getByRole("button", { name: "Keep open" }),
       screen.getByRole("textbox", { name: "Add a task" }),
@@ -462,6 +463,7 @@ describe("the screens of phase 2", () => {
     ["/upcoming", "Upcoming"],
     [`/projects/${WORK_ID}`, "Work"],
     [`/filters/${URGENT_ID}`, "Urgent"],
+    ["/manage", "Manage"],
   ])("shows %s inside the header and the labelled main, its heading %s", async (url, name) => {
     serveTheScreens();
     renderApp(url);
@@ -490,6 +492,7 @@ describe("the screens of phase 2", () => {
   it.each([
     ["/today", "today", "Today"],
     ["/upcoming", "upcoming", "Upcoming"],
+    ["/manage", "manage", "Manage"],
   ])(
     "shows %s's heading in the shell, busy, until the screen's code arrives",
     async (url, path, name) => {

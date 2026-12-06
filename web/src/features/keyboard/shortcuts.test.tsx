@@ -542,6 +542,7 @@ describe("the one list", () => {
       "Shift+F10",
       "[",
       "g f",
+      "g m",
       "g o",
       "g p",
       "g t",

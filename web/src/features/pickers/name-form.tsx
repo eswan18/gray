@@ -1,9 +1,23 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import { nameProblem, normalizeName, type NameOf } from "@/features/pickers/names";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
+
+const CAPITALIZED: Record<NameOf, string> = {
+  project: "Project",
+  label: "Label",
+  filter: "Filter",
+};
 
 /** What the caller says beside the field after a name was sent: why it was not made, and perhaps another way. */
 export type Problem = {
@@ -20,6 +34,20 @@ export type NameFormProps = {
   what: NameOf;
   layout: "desktop" | "phone";
   /**
+   * A rename (phase 2 design 6.8, manage2-rename.png): the name it has now,
+   * which the field holds, selected. The field is then "<What> name" and
+   * the action "Save"; Save with the name unchanged sends nothing and
+   * closes the form as Cancel does. Left out, the form is a new one's.
+   */
+  current?: string;
+  /**
+   * A quiet line beside the field, for the name as it would be sent
+   * (normalizeName), said politely as it is typed and describing the
+   * field, or null: a project of the same name, which is let through
+   * (design 7.1). Never a refusal: the name is still sent.
+   */
+  hint?(name: string): ReactNode;
+  /**
    * Sends name, already checked as the server checks it and made one line,
    * once. Resolves with what to say beside the field, or with null when it
    * is done, the caller then closing the form. Never rejects.
@@ -27,12 +55,20 @@ export type NameFormProps = {
   onSubmit(name: string): Promise<Problem | null>;
   /** Cancel or Escape: the caller closes the form and puts focus back where it came from. */
   onCancel(): void;
+  /**
+   * The field's label and the action's words in place of a new one's
+   * ("Name of the new filter", "Add filter"): "Save as filter…"'s form,
+   * "Name of the filter" and "Save filter" (phase 2 design 6.7).
+   */
+  words?: { field: string; action: string };
 };
 
 /**
  * The inline form a picker opens for a new project's or label's name (web
  * design 6, "A new project or label"): a field labelled
- * "Name of the new <what>", then Cancel and "Add <what>".
+ * "Name of the new <what>", then "Add <what>" and Cancel; and, given
+ * current, the rename of one in place (phase 2 design 6.8): "<What> name",
+ * holding the name, then Save and Cancel.
  *
  *   - Focus is put in the field when it opens, and the whole form is
  *     scrolled into view, as it is again when a message comes.
@@ -54,9 +90,18 @@ export type NameFormProps = {
  *     few words, typed and sent at once, and is lost when the form closes.
  *   - What the caller answers is shown as text, beside the field.
  */
-export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
+export function NameForm({
+  what,
+  layout,
+  current,
+  hint,
+  onSubmit,
+  onCancel,
+  words,
+}: NameFormProps) {
   const phone = layout === "phone";
-  const [text, setText] = useState("");
+  const renaming = current !== undefined;
+  const [text, setText] = useState(current ?? "");
   // Add was pressed on a name refused only then (blank, or a label's like
   // a date shortcut): say so until the name changes.
   const [tried, setTried] = useState(false);
@@ -70,17 +115,21 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
   const input = useRef<HTMLInputElement>(null);
   const fieldId = useId();
   const messageId = useId();
+  const hintId = useId();
 
   useEffect(() => {
     mounted.current = true;
     // The whole form in view, its buttons too: in a popover near the
     // bottom of a phone's screen, focus alone would show only the field.
     input.current?.focus({ preventScroll: true });
+    // A rename's name selected, so that typing replaces it.
+    if (renaming) input.current?.select();
     root.current?.scrollIntoView({ block: "nearest" });
     return () => {
       mounted.current = false;
     };
-  }, []);
+    // As the form opens: renaming never changes while it is open.
+  }, [renaming]);
 
   const cancel = () => {
     if (!inFlight.current) onCancel();
@@ -118,7 +167,13 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
       setTried(true);
       return;
     }
-    void run(() => onSubmit(normalizeName(text)));
+    const name = normalizeName(text);
+    // The name it has: nothing to send.
+    if (renaming && name === current) {
+      onCancel();
+      return;
+    }
+    void run(() => onSubmit(name));
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -131,6 +186,12 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
 
   const shown = nameProblem(text, what, { adding: tried }) ?? problem?.message ?? null;
   const use = shown !== null && shown === problem?.message ? problem.use : undefined;
+  const typed = normalizeName(text);
+  const quiet = hint && typed !== "" ? (hint(typed) ?? null) : null;
+  const describedBy =
+    [shown !== null ? messageId : null, quiet !== null ? hintId : null]
+      .filter((id) => id !== null)
+      .join(" ") || undefined;
 
   // A message, and the label it offers, in view as they come.
   useEffect(() => {
@@ -140,7 +201,7 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
   return (
     <div ref={root} data-name-form="" className="flex w-full min-w-0 flex-col gap-1.5">
       <label htmlFor={fieldId} className="text-small text-muted">
-        Name of the new {what}
+        {renaming ? `${CAPITALIZED[what]} name` : (words?.field ?? `Name of the new ${what}`)}
       </label>
       <input
         ref={input}
@@ -157,12 +218,22 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
         autoComplete="off"
         enterKeyHint="done"
         aria-invalid={shown !== null ? true : undefined}
-        aria-describedby={shown !== null ? messageId : undefined}
+        aria-describedby={describedBy}
         className={cn(controlClass, "w-full min-w-0", phone && "min-h-11")}
       />
       {shown !== null && (
         <p id={messageId} role="alert" className="text-small text-warn [overflow-wrap:anywhere]">
           {shown}
+        </p>
+      )}
+      {hint && (
+        // Always there, so that what it comes to say is announced, politely.
+        <p
+          role="status"
+          id={quiet !== null ? hintId : undefined}
+          className="text-small text-muted [overflow-wrap:anywhere] empty:hidden"
+        >
+          {quiet}
         </p>
       )}
       {use && (
@@ -179,7 +250,7 @@ export function NameForm({ what, layout, onSubmit, onCancel }: NameFormProps) {
       {/* The panel's editors' order: the action, then Cancel, under the field. */}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="plain" size={layout} aria-disabled={busy || undefined} onClick={submit}>
-          Add {what}
+          {renaming ? "Save" : (words?.action ?? `Add ${what}`)}
         </Button>
         <Button variant="ghost" size={layout} aria-disabled={busy || undefined} onClick={cancel}>
           Cancel

@@ -185,6 +185,7 @@ describe("the sheet", () => {
       `/projects/${ECOLE.id}`,
       `/projects/${LONG.id}`,
       `/filters/${WAITING.id}`,
+      "/manage",
     ]);
     expect(within(sheet()).getByRole("list", { name: "Projects" })).toBeInTheDocument();
     expect(within(sheet()).getByRole("list", { name: "Saved filters" })).toBeInTheDocument();
@@ -201,22 +202,23 @@ describe("the sheet", () => {
   it("narrows by name as typed entry folds names, and says when nothing matches", async () => {
     const { user } = await open("/");
     await openSheet(user);
+    // Manage stays at the foot whatever is typed.
     await user.type(field(), "wo");
     expect(
       within(sheet())
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual([expect.stringMatching(/^Work/)]);
+    ).toEqual([expect.stringMatching(/^Work/), "Manage"]);
     await user.clear(field());
     await user.type(field(), "ÉCOLE");
-    expect(within(sheet()).getAllByRole("link")).toHaveLength(1);
+    expect(within(sheet()).getAllByRole("link")).toHaveLength(2);
     expect(line("École")).toBeInTheDocument();
     await user.clear(field());
     await user.type(field(), "  waiting   on ");
     expect(line("Waiting on someone")).toBeInTheDocument();
     await user.clear(field());
     await user.type(field(), "zz");
-    expect(within(sheet()).queryAllByRole("link")).toEqual([]);
+    expect(within(sheet()).getAllByRole("link")).toEqual([line("Manage")]);
     expect(within(sheet()).getByText("zz").tagName).toBe("BDI");
     expect(within(sheet()).getByText(/Nothing matches/)).toHaveTextContent("Nothing matches “zz”.");
   });
@@ -240,6 +242,22 @@ describe("the sheet", () => {
     const h1 = await screen.findByRole("heading", { level: 1, name: "Work" });
     await waitFor(() => expect(h1).toHaveFocus());
     await waitFor(() => expect(goTo()).toHaveAccessibleName("Go to: Work"));
+  });
+
+  it("ends in Manage, whatever is typed, which goes to Manage and is current there", async () => {
+    const { user, router } = await open("/today");
+    await openSheet(user);
+    await user.type(field(), "zz");
+    await within(sheet()).findByText(/Nothing matches/);
+    await user.click(line("Manage"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.pathname).toBe("/manage");
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Manage" });
+    await waitFor(() => expect(h1).toHaveFocus());
+    await waitFor(() => expect(goTo()).toHaveAccessibleName("Go to: Manage"));
+    await openSheet(user);
+    expect(line("Manage")).toHaveAttribute("aria-current", "page");
+    expect(line("Manage")).toHaveClass("bg-chip", "min-h-11");
   });
 
   it("only closes for the current screen's line, adding no entry, focus back on the header's button", async () => {

@@ -1,14 +1,18 @@
 import { send } from "@/api/client";
 import type {
   Comment,
+  FilterCreate,
+  FilterPatch,
   FilterValidation,
   Home,
   Label,
   LabelCreate,
+  LabelPatch,
   MoveResult,
   Project,
   ProjectCreate,
   ProjectHome,
+  ProjectPatch,
   SavedFilter,
   Task,
   TaskCreate,
@@ -122,6 +126,41 @@ export const api = {
       body: { name } satisfies LabelCreate,
       kind: "once",
     }),
+  // Managing (phase 2 design 7), as the CLI's gray project, label and filter
+  // commands do it: a rename or an edit is a PATCH, repeatable, since
+  // sending the same name twice leaves the same name; a create and a delete
+  // are sent once, never again after an answer that does not say. A delete
+  // is answered 204. The server has no undelete for any of the three.
+  updateProject: async (projectId: string, patch: ProjectPatch) =>
+    send<Project>({
+      method: "PATCH",
+      path: `${v1}/projects/${id(projectId)}`,
+      body: patch,
+      kind: "repeatable",
+    }),
+  /** Soft-deletes the project; its tasks, labels and comments go with it. The personal project is refused (400). */
+  deleteProject: async (projectId: string) =>
+    send<void>({
+      method: "DELETE",
+      path: `${v1}/projects/${id(projectId)}`,
+      kind: "once",
+      empty: true,
+    }),
+  updateLabel: async (labelId: string, patch: LabelPatch) =>
+    send<Label>({
+      method: "PATCH",
+      path: `${v1}/labels/${id(labelId)}`,
+      body: patch,
+      kind: "repeatable",
+    }),
+  /** Soft-deletes the label and, in the same transaction, takes it off every task; the tasks stay. */
+  deleteLabel: async (labelId: string) =>
+    send<void>({
+      method: "DELETE",
+      path: `${v1}/labels/${id(labelId)}`,
+      kind: "once",
+      empty: true,
+    }),
   task: async (taskId: string, signal?: AbortSignal) =>
     send<Task>({ method: "GET", path: `${v1}/tasks/${id(taskId)}`, kind: "read", signal }),
   listTasks: async (p: Partial<TaskListParams>, signal?: AbortSignal) =>
@@ -215,11 +254,34 @@ export const api = {
       kind: "read",
       signal,
     }),
-  validateFilter: async (where: string) =>
+  /** A saved filter: its name, and its clause stored exactly as given. */
+  createFilter: async (body: FilterCreate) =>
+    send<SavedFilter>({ method: "POST", path: `${v1}/filters`, body, kind: "once" }),
+  updateFilter: async (filterId: string, patch: FilterPatch) =>
+    send<SavedFilter>({
+      method: "PATCH",
+      path: `${v1}/filters/${id(filterId)}`,
+      body: patch,
+      kind: "repeatable",
+    }),
+  deleteFilter: async (filterId: string) =>
+    send<void>({
+      method: "DELETE",
+      path: `${v1}/filters/${id(filterId)}`,
+      kind: "once",
+      empty: true,
+    }),
+  /**
+   * Checks a clause as saving it would, running nothing, taking no filter
+   * turn and touching no table. signal stops a check no longer wanted (the
+   * filter's editor drops one when the text changes).
+   */
+  validateFilter: async (where: string, signal?: AbortSignal) =>
     send<FilterValidation>({
       method: "POST",
       path: `${v1}/filters/validate`,
       body: { where },
       kind: "repeatable",
+      signal,
     }),
 };

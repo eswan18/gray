@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// What a person types into the panel or quick add is kept, while unsent,
+// What a person types into the panel, quick add or a saved filter's editor
+// (Manage's and the filter's screen's: phase 2 design 7.3) is kept, while unsent,
 // only in this tab's session storage (lib/drafts.ts), so that it goes with
 // the tab and never outlives a sign-out on a shared computer. Nothing of
 // theirs may reach local storage, which outlives both: this fails if their
@@ -26,6 +27,9 @@ const panel = [
   ...filesUnder(path.join(src, "features/task")),
   ...filesUnder(path.join(src, "features/quick-add")),
   ...filesUnder(path.join(src, "lib/typed")),
+  ...filesUnder(path.join(src, "features/manage")),
+  ...filesUnder(path.join(src, "features/filter")),
+  ...filesUnder(path.join(src, "features/pickers")),
   path.join(src, "test/typed-world.ts"),
   path.join(src, "lib/drafts.ts"),
   path.join(src, "lib/linkify.tsx"),
@@ -62,6 +66,13 @@ it("reads the panel's files", () => {
       "ui/toast-store.ts",
       "lib/report.ts",
       "test/task-pieces.tsx",
+      // Managing: the filter's editor and its clause's draft, the writes,
+      // the pickers' forms, and the filter's screen that shows the editor.
+      "features/manage/filter-editor.tsx",
+      "features/manage/writes.ts",
+      "features/manage/manage-screen.tsx",
+      "features/pickers/name-form.tsx",
+      "features/filter/filter-screen.tsx",
     ]),
   );
 });

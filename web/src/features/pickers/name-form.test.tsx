@@ -310,3 +310,115 @@ describe("layout", () => {
     }
   });
 });
+
+describe("renaming", () => {
+  const projectField = () => screen.getByRole("textbox", { name: "Project name" });
+  const save = () => screen.getByRole("button", { name: "Save" });
+
+  it("holds the name, selected, in a field named for what it renames, with Save and then Cancel", () => {
+    setup({ what: "project", current: "Side project" });
+    expect(projectField()).toHaveFocus();
+    expect(projectField()).toHaveValue("Side project");
+    const input = projectField() as HTMLInputElement;
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, "Side project".length]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Save", "Cancel"]);
+    expect(screen.queryByRole("textbox", { name: /new/ })).toBeNull();
+  });
+
+  it("names a label's field Label name", () => {
+    setup({ what: "label", current: "waiting" });
+    expect(screen.getByRole("textbox", { name: "Label name" })).toHaveValue("waiting");
+  });
+
+  it("sends the new name, made one line, on Save and on Enter", async () => {
+    const { user, onSubmit } = setup({ what: "project", current: "Side project" });
+    await user.clear(projectField());
+    await user.type(projectField(), "  Garden   shed ");
+    await user.click(save());
+    expect(onSubmit).toHaveBeenCalledWith("Garden shed");
+    await user.type(projectField(), "{Enter}");
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends nothing for the name it already has, and closes as Cancel does", async () => {
+    const { user, onSubmit, onCancel } = setup({ what: "project", current: "Side project" });
+    await user.click(save());
+    await user.type(projectField(), " {Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends the same name in another case: a label may take its own name so", async () => {
+    const { user, onSubmit } = setup({ what: "label", current: "waiting" });
+    const field = screen.getByRole("textbox", { name: "Label name" });
+    await user.clear(field);
+    await user.type(field, "Waiting{Enter}");
+    expect(onSubmit).toHaveBeenCalledWith("Waiting");
+  });
+
+  it("asks for a name when Save is pressed with none, and checks a label's as a new one's", async () => {
+    const { user, onSubmit } = setup({ what: "label", current: "waiting" });
+    const field = screen.getByRole("textbox", { name: "Label name" });
+    await user.clear(field);
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(NAME_REQUIRED.label);
+    await user.type(field, "2w");
+    await user.click(save());
+    expect(screen.getByRole("alert")).toHaveTextContent(LABEL_DATE_SHORTCUT);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("cancels on Escape and on Cancel", async () => {
+    const { user, onCancel } = setup({ what: "project", current: "Work" });
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives a phone 44 px targets", () => {
+    setup({ what: "project", current: "Work", layout: "phone" });
+    for (const el of [projectField(), save(), screen.getByRole("button", { name: "Cancel" })]) {
+      expect(el).toHaveClass("min-h-11");
+    }
+  });
+});
+
+describe("a hint beside the field", () => {
+  const hint = (name: string) =>
+    name.toLowerCase() === "work" ? (
+      <>
+        You have another project named “<bdi>Work</bdi>”.
+      </>
+    ) : null;
+
+  it("says it quietly as the name is typed, describing the field, and still sends the name", async () => {
+    const { user, onSubmit } = setup({ what: "project", hint });
+    const field = screen.getByRole("textbox", { name: "Name of the new project" });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("");
+    await user.type(field, "wor");
+    expect(status).toHaveTextContent("");
+    expect(field).not.toHaveAttribute("aria-describedby");
+    await user.type(field, "k");
+    expect(status).toHaveTextContent("You have another project named “Work”.");
+    expect(status.querySelector("bdi")).toHaveTextContent("Work");
+    expect(field).toHaveAccessibleDescription("You have another project named “Work”.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(field).not.toHaveAttribute("aria-invalid");
+    await user.keyboard("{Enter}");
+    expect(onSubmit).toHaveBeenCalledWith("work");
+  });
+
+  it("is read from the name as it is sent, made one line", async () => {
+    const seen: string[] = [];
+    const { user } = setup({
+      what: "project",
+      hint: (name) => {
+        seen.push(name);
+        return null;
+      },
+    });
+    await user.type(screen.getByRole("textbox", { name: "Name of the new project" }), "  a  b");
+    expect(seen.at(-1)).toBe("a b");
+  });
+});

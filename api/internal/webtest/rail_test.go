@@ -187,7 +187,8 @@ func TestKeepOpenPinsTheRailAndIsRemembered(t *testing.T) {
 // TestTheRailByKeyboard: Tab from the header's account button reaches the
 // rail's first link, and the keyboard's focus opens the rail at once,
 // over the page; ↓, End and Home move between its links and Keep open;
-// every link and Keep open is a tab stop, before main; Escape puts focus on
+// every link (Manage's at the foot too) and Keep open is a tab stop,
+// before main; Escape puts focus on
 // main and closes the rail. Enter on a link goes to its screen, focus on
 // its level-one heading.
 func TestTheRailByKeyboard(t *testing.T) {
@@ -209,8 +210,9 @@ func TestTheRailByKeyboard(t *testing.T) {
 	h.WaitFocus(keepOpen)
 	h.Press("Home")
 	h.WaitFocus(RailLink("Overview"))
-	// Every line is a tab stop, in the rail's order, then Keep open, then main.
-	for _, name := range []string{"Today", "Upcoming", "Personal", "Work", "Side project", "This week"} {
+	// Every line is a tab stop, in the rail's order, then Manage and Keep
+	// open at the foot, then main.
+	for _, name := range []string{"Today", "Upcoming", "Personal", "Work", "Side project", "This week", "Manage"} {
 		h.Press("Tab")
 		h.WaitFocus(RailLink(name))
 	}

@@ -1,6 +1,8 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { RouterProvider } from "react-router";
+// react-router/dom's, which gives a navigation flushSync (ReactDOM's):
+// a screen whose thing was deleted leaves before its caches go.
+import { RouterProvider } from "react-router/dom";
 
 import { createApiClients } from "@/api/query-client";
 import { RefetchGateProvider, type RefetchGate } from "@/api/refetch-gate";

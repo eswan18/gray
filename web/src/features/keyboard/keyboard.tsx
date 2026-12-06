@@ -164,9 +164,9 @@ export function useScreenSelection(
  *           item; Shift+F10 and the menu key, the platforms' own way to a
  *           context menu, do too, in place of the browser's
  *   ?       opens "Keyboard shortcuts"
- *   g o, g t, g u
- *           go to the Overview, Today, Upcoming (the current screen's
- *           own address taking its place, adding no entry)
+ *   g o, g t, g u, g m
+ *           go to the Overview, Today, Upcoming, Manage (the current
+ *           screen's own address taking its place, adding no entry)
  *   g p, g f
  *           open the rail with focus on the current project or saved
  *           filter, else the first (rail-host.tsx); ↑, ↓ and Enter from
@@ -238,6 +238,7 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
     "g u": () => goTo("/upcoming"),
     "g p": () => rail?.current?.focusGroup("projects") ?? false,
     "g f": () => rail?.current?.focusGroup("filters") ?? false,
+    "g m": () => goTo("/manage"),
     "[": () => toggleRailPin(),
   };
   useShortcuts(bindings, desktop);

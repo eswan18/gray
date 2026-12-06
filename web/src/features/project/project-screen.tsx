@@ -5,13 +5,13 @@ import { isApiError } from "@/api/errors";
 import { useProjectHome, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString } from "@/api/types.gen";
-import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/features/home/sections";
+import { ProjectHeading } from "@/features/project/project-actions";
 import { ProjectLabels } from "@/features/project/project-labels";
 import { countFigure, projectCountWords } from "@/features/rail/rail-model";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { useBehindTask } from "@/features/shell/screen-heading";
 import { ScreenNotFound } from "@/features/views/screen-not-found";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
@@ -28,7 +28,8 @@ function openWords(n: number): { shown: string; said: string } {
  *
  *   - the heading, the project's name, with its open count beside it ("8
  *     open"), the sum of its sections' counts, which together hold every
- *     open task of the project (design 10.3);
+ *     open task of the project (design 10.3), and its ⋮, to rename or
+ *     delete it (ProjectHeading);
  *   - its labels, and "New label…" (ProjectLabels);
  *   - quick add, adding to the project (design 8);
  *   - the Overview's sections scoped to the project, and Later, as the
@@ -125,14 +126,19 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
     content = <SectionsLoading layout={layout} />;
   }
 
-  const count = home.data ? openWords(home.data.sections.reduce((n, s) => n + s.count, 0)) : null;
+  const openTasks = home.data ? home.data.sections.reduce((n, s) => n + s.count, 0) : null;
+  const project = projects.data?.find((p) => p.id === projectId) ?? home.data?.project;
   return (
     <>
       <div className="flex flex-col gap-3">
         {/* A failed first read with no name to show: the heading is the kind of screen. */}
-        <ScreenHeading title={name ?? "Project"}>
-          {count ? <HeadingCount shown={count.shown} said={count.said} /> : null}
-        </ScreenHeading>
+        <ProjectHeading
+          name={name ?? "Project"}
+          project={project}
+          layout={layout}
+          count={openTasks === null ? null : openWords(openTasks)}
+          openTasks={openTasks}
+        />
         {name !== null ? (
           <ProjectLabels projectId={projectId} projectName={name} layout={layout} />
         ) : null}

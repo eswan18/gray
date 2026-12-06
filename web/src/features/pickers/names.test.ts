@@ -45,6 +45,7 @@ describe("nameProblem", () => {
     expect(NAME_REQUIRED).toEqual({
       label: "Give the label a name.",
       project: "Give the project a name.",
+      filter: "Give the filter a name.",
     });
   });
 
@@ -58,6 +59,7 @@ describe("nameProblem", () => {
     expect(NAME_TOO_LONG).toEqual({
       label: "A label's name is at most 100 characters.",
       project: "A project's name is at most 100 characters.",
+      filter: "A filter's name is at most 100 characters.",
     });
   });
 
@@ -121,6 +123,18 @@ const SERVER_VERDICTS: readonly (readonly [name: string, refused: boolean])[] = 
   ["a".repeat(100), false],
   ["plumbing ", false],
 ];
+
+describe("a saved filter's name", () => {
+  // ops.CreateFilter and UpdateFilter: normalizeText with maxName, as a
+  // project's; the CLI's gray filter add makes it one line (newName).
+  it("is a project's: 1 to 100 characters, no NUL, and any shape", () => {
+    expect(nameProblem("Waiting on someone", "filter")).toBeNull();
+    expect(nameProblem("3d", "filter", { adding: true })).toBeNull();
+    expect(nameProblem(" ", "filter", { adding: true })).toBe(NAME_REQUIRED.filter);
+    expect(nameProblem("a".repeat(MAX_NAME + 1), "filter")).toBe(NAME_TOO_LONG.filter);
+    expect(nameProblem("a\u0000b", "filter")).toBe(NAME_NUL);
+  });
+});
 
 describe("isDateShortcutName", () => {
   // The server's own cases (TestIsDateShortcutName, api/internal/rules), of

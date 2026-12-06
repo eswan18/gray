@@ -123,6 +123,69 @@ const rows: Row[] = [
     query: [["limit", "1000"]],
     kind: "read",
   },
+  // Managing (phase 2 design 7): a rename is a PATCH, repeatable; a
+  // create and a delete are sent once, as the CLI sends them.
+  {
+    name: "updateProject",
+    call: () => api.updateProject(ID, { name: "Garden" }),
+    method: "PATCH",
+    path: `/api/v1/projects/${ID}`,
+    body: { name: "Garden" },
+    kind: "repeatable",
+  },
+  {
+    name: "deleteProject",
+    call: () => api.deleteProject(ID),
+    method: "DELETE",
+    path: `/api/v1/projects/${ID}`,
+    kind: "once",
+  },
+  {
+    name: "updateLabel",
+    call: () => api.updateLabel(ID, { name: "waiting" }),
+    method: "PATCH",
+    path: `/api/v1/labels/${ID}`,
+    body: { name: "waiting" },
+    kind: "repeatable",
+  },
+  {
+    name: "deleteLabel",
+    call: () => api.deleteLabel(ID),
+    method: "DELETE",
+    path: `/api/v1/labels/${ID}`,
+    kind: "once",
+  },
+  {
+    name: "createFilter",
+    call: () => api.createFilter({ name: "Urgent", where: "priority = 1" }),
+    method: "POST",
+    path: "/api/v1/filters",
+    body: { name: "Urgent", where: "priority = 1" },
+    kind: "once",
+  },
+  {
+    name: "updateFilter",
+    call: () => api.updateFilter(ID, { where: "priority <= 2" }),
+    method: "PATCH",
+    path: `/api/v1/filters/${ID}`,
+    body: { where: "priority <= 2" },
+    kind: "repeatable",
+  },
+  {
+    name: "updateFilter, name and clause",
+    call: () => api.updateFilter(ID, { name: "Soon", where: "due_date < CURRENT_DATE + 3" }),
+    method: "PATCH",
+    path: `/api/v1/filters/${ID}`,
+    body: { name: "Soon", where: "due_date < CURRENT_DATE + 3" },
+    kind: "repeatable",
+  },
+  {
+    name: "deleteFilter",
+    call: () => api.deleteFilter(ID),
+    method: "DELETE",
+    path: `/api/v1/filters/${ID}`,
+    kind: "once",
+  },
   {
     name: "task",
     call: () => api.task(ID),
@@ -298,6 +361,28 @@ it("encodes ids as one path segment", async () => {
   expect(homes.map((s) => s.query)).toEqual([[], []]);
 });
 
+it("encodes the managed things' ids as one path segment, and sends a delete once", async () => {
+  const sent = timeouts();
+  await outcome(api.updateProject("p/1?x#y", { name: "Garden" }));
+  await outcome(api.deleteProject("p/1?x#y"));
+  await outcome(api.updateLabel("l/1", { name: "waiting" }));
+  await outcome(api.deleteLabel("l/1"));
+  await outcome(api.updateFilter("f/1", { name: "Soon" }));
+  await outcome(api.deleteFilter("f/1"));
+  expect(sent.map((s) => `${s.method} ${s.path}`)).toEqual([
+    "PATCH /api/v1/projects/p%2F1%3Fx%23y",
+    "PATCH /api/v1/projects/p%2F1%3Fx%23y",
+    "DELETE /api/v1/projects/p%2F1%3Fx%23y",
+    "PATCH /api/v1/labels/l%2F1",
+    "PATCH /api/v1/labels/l%2F1",
+    "DELETE /api/v1/labels/l%2F1",
+    "PATCH /api/v1/filters/f%2F1",
+    "PATCH /api/v1/filters/f%2F1",
+    "DELETE /api/v1/filters/f%2F1",
+  ]);
+  expect(sent.every((s) => s.query.length === 0)).toBe(true);
+});
+
 it("refuses, unsent, an id that would name another route", async () => {
   const sent = timeouts();
   for (const bad of ["", ".", ".."]) {
@@ -306,7 +391,23 @@ it("refuses, unsent, an id that would name another route", async () => {
     await expect(api.completeTask(task({ id: bad }))).rejects.toThrow(/not an id/);
     await expect(api.createLabel(bad, "errand")).rejects.toThrow(/not an id/);
     await expect(api.projectHome(bad)).rejects.toThrow(/not an id/);
+    await expect(api.updateProject(bad, { name: "x" })).rejects.toThrow(/not an id/);
+    await expect(api.deleteProject(bad)).rejects.toThrow(/not an id/);
+    await expect(api.updateLabel(bad, { name: "x" })).rejects.toThrow(/not an id/);
+    await expect(api.deleteLabel(bad)).rejects.toThrow(/not an id/);
+    await expect(api.updateFilter(bad, { name: "x" })).rejects.toThrow(/not an id/);
+    await expect(api.deleteFilter(bad)).rejects.toThrow(/not an id/);
   }
+  expect(sent).toEqual([]);
+});
+
+it("stops a filter's check when its signal aborts", async () => {
+  const sent = timeouts();
+  const controller = new AbortController();
+  controller.abort();
+  const r = await outcome(api.validateFilter("priority = 1", controller.signal));
+  expect(r.ok).toBe(false);
+  expect(r.ok ? null : r.error).toMatchObject({ name: "AbortError" });
   expect(sent).toEqual([]);
 });
 

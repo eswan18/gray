@@ -13,8 +13,8 @@ import { nameKey } from "@/lib/typed/typed";
  * data, and draw what this gives.
  */
 
-/** A screen the rail or the sheet can show as current: a list screen. */
-export type Screen = ListScreen;
+/** A screen the rail or the sheet can show as current: a list screen, or Manage. */
+export type Screen = ListScreen | { kind: "manage" };
 
 /** Where a task is open: /task/<ref>. */
 const TASK_ADDRESS = /^\/task\/[^/]+\/?$/;
@@ -31,6 +31,7 @@ export function currentScreen(location: { pathname: string; state: unknown }): S
     const behind = listBehind(state);
     return (behind && listScreenOf(behind.pathname)) ?? { kind: "overview" };
   }
+  if (pathname === "/manage" || pathname === "/manage/") return { kind: "manage" };
   return listScreenOf(pathname);
 }
 
@@ -252,6 +253,8 @@ export function screenName(
       return "Upcoming";
     case "search":
       return "Search";
+    case "manage":
+      return "Manage";
     case "project": {
       if (!projects) return null;
       return projects.find((p) => p.id === screen.id)?.name ?? "Project not found";
@@ -279,6 +282,24 @@ export function narrowed(lists: RailLists, typed: string): RailLists {
     views: keep(lists.views),
     projects: lists.projects && keep(lists.projects),
     filters: lists.filters && keep(lists.filters),
+  };
+}
+
+/**
+ * Manage's line, at the foot of the rail (above Keep open) and of the
+ * phone's "Go to" (phase 2 design 5.4 and 5.7): never narrowed by what is
+ * typed, and with no count.
+ */
+export function manageLine(current: Screen | null): RailItem {
+  return {
+    key: "manage",
+    to: "/manage",
+    name: "Manage",
+    letter: null,
+    count: null,
+    description: null,
+    warn: false,
+    current: current?.kind === "manage",
   };
 }
 

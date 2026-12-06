@@ -775,6 +775,10 @@ describe("accessibility", () => {
     await screen.findByRole("link", { name: "Buy milk" });
     await user.tab();
     await user.tab();
+    expect(screen.getByRole("button", { name: "Run" })).toHaveFocus();
+    // The clause ran and was accepted: Save as filter… beside Run.
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Save as filter…" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("checkbox", { name: "Complete “Buy milk”" })).toHaveFocus();
     await user.tab();

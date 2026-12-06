@@ -1,27 +1,41 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import { isApiError } from "@/api/errors";
 import { useFilters, useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
+import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { SavedFilter, Task } from "@/api/types.gen";
 import { useFilterTasks } from "@/features/filter/use-filter-tasks";
 import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { SectionRule } from "@/features/home/section-rule";
+import { arrivedToEdit } from "@/features/manage/edit-entry";
+import { FilterEditor, filterDraftName } from "@/features/manage/filter-editor";
+import { filterQuestion } from "@/features/manage/questions";
+import { deleteFilter } from "@/features/manage/writes";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { Results, ROW_HEIGHT } from "@/features/search/results";
 import { FILTER_BUSY } from "@/features/search/search-screen";
 import { WhereError } from "@/features/search/where-error";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { ScreenNotFound } from "@/features/views/screen-not-found";
+import { readDraft } from "@/lib/drafts";
 import { messageOf } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { useScreenSelection } from "@/slots/keyboard";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { Button } from "@/ui/button";
+import { toast } from "@/ui/toast-store";
+
+/** The toast after a saved filter is deleted from its own screen (phase 2 design 7.3). */
+export function deletedFilterToast(name: string): string {
+  return `Deleted the filter “${name}”`;
+}
 
 /** Quick add's screen: the personal project, no date (phase 2 design 8, owner's decision). */
 const FILTER_SCREEN: QuickAddScreen = { kind: "filter" };
@@ -80,6 +94,8 @@ export function FilterScreen({ filterId }: { filterId: string }) {
   const me = useMe().data;
   const completion = useRowCompletion();
   const justAdded = useJustAdded(listKey).ids;
+  const editing = useEditing(filterId);
+  const { editRef, openByHand } = editing;
 
   const list: Task[] = useMemo(() => tasks.data?.pages.flat() ?? [], [tasks.data]);
   // The keyboard's j, k, x and Enter move over the strip's rows, then the list's.
@@ -154,6 +170,7 @@ export function FilterScreen({ filterId }: { filterId: string }) {
         filter={filter}
         busy={tasks.isFetching}
         onRetry={() => void tasks.refetch()}
+        onEdit={editing.open ? undefined : openByHand}
         layout={layout}
       />
     );
@@ -162,14 +179,49 @@ export function FilterScreen({ filterId }: { filterId: string }) {
   }
 
   const count = tasks.data ? countWords(list.length, complete) : null;
+  // A refused saved text's alert has its own Edit filter: the rule's is left out.
+  const refused = !tasks.data && isApiError(tasks.error) && tasks.error.kind === "validation";
   return (
     <>
-      <div className="flex flex-col">
-        <ScreenHeading title={filter.name}>
-          {count ? <HeadingCount shown={count.shown} said={count.said} /> : null}
-        </ScreenHeading>
-        <SectionRule name={filter.name} sql={filter.where} layout={layout} />
-      </div>
+      {editing.open ? (
+        <div className="flex flex-col gap-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <ScreenHeading title="Edit filter" />
+            <DeleteFilter filter={filter} layout={layout} />
+          </div>
+          <FilterEditor
+            filter={filter}
+            layout={layout}
+            focusOnOpen={editing.focus}
+            onSaved={editing.close}
+            onCancel={editing.close}
+            onGone={editing.close}
+          />
+        </div>
+      ) : (
+        <div className="flex flex-col">
+          <ScreenHeading title={filter.name}>
+            {count ? <HeadingCount shown={count.shown} said={count.said} /> : null}
+          </ScreenHeading>
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <SectionRule name={filter.name} sql={filter.where} layout={layout} />
+            </div>
+            {refused ? null : (
+              <Button
+                ref={editRef}
+                variant="ghost"
+                size={layout}
+                aria-label="Edit filter"
+                onClick={openByHand}
+                className={layout === "phone" ? "-my-2 -mr-3 shrink-0" : "-my-1.5 shrink-0"}
+              >
+                Edit
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <QuickAddSlot
         layout={layout}
         selectedId={selectedId}
@@ -179,6 +231,84 @@ export function FilterScreen({ filterId }: { filterId: string }) {
       <div aria-busy={tasks.isFetching || undefined} className="flex flex-col">
         {body}
       </div>
+    </>
+  );
+}
+
+/**
+ * Whether the filter's editor is open on its screen (phase 2 design 7.3),
+ * and how it opens and closes. It opens of itself when Manage's "Edit…"
+ * brought the person (arrivedToEdit: focus in the name), or when a draft
+ * of its clause was kept from before a reload or a sign-in's round trip
+ * (focus left where it is); by hand from Edit, or the refused text's Edit
+ * filter (focus in the name). Closed (saved, cancelled, or the filter
+ * found deleted), focus goes back to Edit.
+ */
+function useEditing(filterId: string) {
+  const location = useLocation();
+  const [state, setState] = useState<{ open: boolean; focus: boolean }>(() => {
+    if (arrivedToEdit(location.state)) return { open: true, focus: true };
+    return { open: readDraft(filterDraftName({ id: filterId })) !== "", focus: false };
+  });
+  const editRef = useRef<HTMLButtonElement>(null);
+  const focusEdit = useRef(false);
+  useEffect(() => {
+    if (state.open || !focusEdit.current) return;
+    focusEdit.current = false;
+    editRef.current?.focus();
+  }, [state.open]);
+  return {
+    open: state.open,
+    focus: state.focus,
+    editRef,
+    openByHand: () => setState({ open: true, focus: true }),
+    close: () => {
+      focusEdit.current = true;
+      setState({ open: false, focus: false });
+    },
+  };
+}
+
+/**
+ * "Delete filter…", beside the heading while the editor is open
+ * (filter-edit.png): it asks first (Cancel focused), and, deleted, the
+ * screen leaves for the Overview in the address's place, before the caches
+ * forget the filter, with a toast (design 7.3).
+ */
+function DeleteFilter({ filter, layout }: { filter: SavedFilter; layout: Layout }) {
+  const qc = useQueryClient();
+  const gate = useRefetchGate();
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const question = filterQuestion(filter.name);
+  return (
+    <>
+      <Button
+        ref={button}
+        variant="ghost"
+        size={layout}
+        onClick={() => setAsking(true)}
+        className="shrink-0 text-warn"
+      >
+        Delete filter…
+      </Button>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={question.title}
+        description={question.description}
+        confirmLabel={question.confirm}
+        danger
+        onConfirm={() =>
+          void deleteFilter({ qc, gate }, filter, async (already) => {
+            await navigate("/", { replace: true, flushSync: true });
+            if (!already) toast.show({ title: deletedFilterToast(filter.name) });
+          })
+        }
+        layout={layout}
+        returnFocus={button}
+      />
     </>
   );
 }
@@ -197,12 +327,15 @@ function RunFailure({
   filter,
   busy,
   onRetry,
+  onEdit,
   layout,
 }: {
   error: unknown;
   filter: SavedFilter;
   busy: boolean;
   onRetry(): void;
+  /** Opens the filter's editor, for a text the server refuses; left out while it is open. */
+  onEdit?(): void;
   layout: Layout;
 }) {
   const refused = isApiError(error) && error.kind === "validation";
@@ -210,7 +343,7 @@ function RunFailure({
   // refusal is shown, for the saved text as the cached filters hold it.
   const check = useQuery({
     queryKey: ["filter-check", filter.id, filter.where] as const,
-    queryFn: () => api.validateFilter(filter.where),
+    queryFn: ({ signal }) => api.validateFilter(filter.where, signal),
     enabled: refused,
     staleTime: Infinity,
   });
@@ -229,6 +362,11 @@ function RunFailure({
             position={mistake.position}
             alert={false}
           />
+        ) : null}
+        {onEdit ? (
+          <Button variant="plain" size={layout} onClick={onEdit} className="self-start">
+            Edit filter
+          </Button>
         ) : null}
       </div>
     );
