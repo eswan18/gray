@@ -114,19 +114,7 @@ func detailRows(t wire.Task, o Options) []kv {
 		rows = append(rows, kv{"Ready", LeadText(*t.ReadyLeadDays), ""})
 	}
 	if t.RRule != nil {
-		// A rule a preset could have made is put into words; any other is
-		// shown as it is.
-		var due wire.Date
-		if t.DueDate != nil {
-			due = *t.DueDate
-		}
-		v, ok := dates.Describe(*t.RRule, due)
-		if !ok {
-			v = termtext.Clean(*t.RRule)
-		}
-		if t.RepeatMode != nil {
-			v += " (" + modeText(*t.RepeatMode) + ")"
-		}
+		v, _ := repeatText(t)
 		rows = append(rows, kv{"Repeats", v, ""})
 	}
 	rows = append(rows,
@@ -154,6 +142,25 @@ func detailRows(t wire.Task, o Options) []kv {
 		kv{"Updated", Timestamp(t.UpdatedAt, o.Location), ""},
 		kv{"Id", t.ID.String(), dim},
 	)
+}
+
+// repeatText is how a repeating task repeats, as its Repeats line says it:
+// a rule a preset could have made in words, any other as it is, and its
+// repeat mode as the flags spell it, "every weekday (after-today)".
+// described is whether the rule was put into words.
+func repeatText(t wire.Task) (text string, described bool) {
+	var due wire.Date
+	if t.DueDate != nil {
+		due = *t.DueDate
+	}
+	text, described = dates.Describe(*t.RRule, due)
+	if !described {
+		text = termtext.Clean(*t.RRule)
+	}
+	if t.RepeatMode != nil {
+		text += " (" + modeText(*t.RepeatMode) + ")"
+	}
+	return text, described
 }
 
 // LeadText is a repeating task's ready lead in words, as show and edit

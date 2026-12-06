@@ -54,6 +54,7 @@ var cliCalls = []string{
 	"GET /api/v1/tasks/{ref}/comments",
 	"POST /api/v1/tasks/{ref}/comments",
 	"GET /api/v1/tasks/{ref}/events",
+	"GET /api/v1/tasks/{ref}/record",
 	"GET /api/v1/filters",
 	"POST /api/v1/filters",
 	"POST /api/v1/filters/validate",
@@ -236,6 +237,10 @@ func TestClientCallsEveryRouteOfTheServer(t *testing.T) {
 	skipped, err := c.SkipTask(ctx, repeating.Value.ID.String(), wire.CompleteRequest{OccurrenceDate: &today})
 	ok(err, "SkipTask")
 	members("SkipTask", skipped.Raw, skipped.Value)
+	record, err := c.TaskRecord(ctx, repeating.Value.ID.String())
+	ok(err, "TaskRecord")
+	members("TaskRecord", record.Raw, record.Value)
+	require.Len(t, record.Value.Recent, 1, "the skip")
 	moved, err := c.MoveTask(ctx, repeating.Value.ID.String(), wire.MoveRequest{ProjectID: project.Value.ID})
 	ok(err, "MoveTask")
 	members("MoveTask", moved.Raw, moved.Value)

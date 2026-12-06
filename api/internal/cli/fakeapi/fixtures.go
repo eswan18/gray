@@ -85,6 +85,48 @@ func Repeating(rule, mode string) func(*wire.Task) {
 	}
 }
 
+// Record is the track record of the task Task makes, as GET
+// /tasks/{ref}/record answers on 2026-12-01: a daily task made on
+// 2024-11-30, done 26 times, skipped twice and missed twice in the last 30
+// days, 318, 25 and 22 times in the last 365, its last 14 occurrences
+// ending yesterday, and last done yesterday; with each of opts applied.
+func Record(opts ...func(*wire.TrackRecord)) wire.TrackRecord {
+	yesterday := date("2026-11-30")
+	r := wire.TrackRecord{
+		TaskID:      uuid.MustParse("a3f9c2e0-0000-4000-8000-000000000001"),
+		Today:       today,
+		Since:       date("2024-11-30"),
+		SinceReason: wire.SinceCreated,
+		Last30:      wire.RecordWindow{From: date("2026-11-02"), Done: 26, Skipped: 2, Missed: 2},
+		Last365:     wire.RecordWindow{From: date("2025-12-02"), Done: 318, Skipped: 25, Missed: 22},
+		LastDone:    &yesterday,
+	}
+	outcomes := []string{"done", "done", "done", "skipped", "done", "done", "done", "missed", "done", "done", "done",
+		"done", "done", "done"}
+	for i, o := range outcomes {
+		on := date("2026-11-17")
+		on, _ = wire.NewDate(on.Time().AddDate(0, 0, i).Date())
+		r.Recent = append(r.Recent, wire.RecordMark{Date: on, Outcome: o})
+	}
+	for _, o := range opts {
+		o(&r)
+	}
+	return r
+}
+
+// RecordSince makes a record's count begin on d, written YYYY-MM-DD, for
+// reason, and every window that would start before it start on it.
+func RecordSince(d, reason string) func(*wire.TrackRecord) {
+	return func(r *wire.TrackRecord) {
+		r.Since, r.SinceReason = date(d), reason
+		for _, w := range []*wire.RecordWindow{&r.Last30, &r.Last365} {
+			if w.From.Time().Before(r.Since.Time()) {
+				w.From = r.Since
+			}
+		}
+	}
+}
+
 // Labels puts the labels names on a task, with the ids LabelID gives them.
 func Labels(names ...string) func(*wire.Task) {
 	return func(t *wire.Task) {

@@ -138,12 +138,18 @@ func TestAddListShowAgainstTheServer(t *testing.T) {
 	for _, p := range memberProblems(t, []byte(r.Stdout), []wire.Task{}) {
 		t.Errorf("ls --json: %s", p)
 	}
+	// gray show --json adds one member, track_record, null for a one-off.
 	r = h.Run("show", short, "--json")
 	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 	status, body = h.Get(t, "/api/v1/tasks/"+short)
 	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, string(body), r.Stdout)
-	for _, p := range memberProblems(t, []byte(r.Stdout), wire.Task{}) {
+	assert.Equal(t, strings.TrimSuffix(strings.TrimSpace(string(body)), "}")+`,"track_record":null}`+"\n", r.Stdout)
+	var shown map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(r.Stdout), &shown))
+	delete(shown, "track_record")
+	asTask, err := json.Marshal(shown)
+	require.NoError(t, err)
+	for _, p := range memberProblems(t, asTask, wire.Task{}) {
 		t.Errorf("show --json: %s", p)
 	}
 	addJSON(t, h, "Another")

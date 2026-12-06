@@ -84,6 +84,7 @@ var routes = []Route{
 
 	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/comments", Query: listParams, Sorts: commentSorts},
 	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/events", Query: listParams, Sorts: eventSorts, SortWithPage: true},
+	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/record"},
 	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/comments", Body: wire.CommentCreate{}},
 
 	{Method: "GET", Pattern: "/api/v1/filters", Query: listParams, Sorts: filterSorts, SortWithPage: true},

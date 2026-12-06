@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,6 +31,46 @@ func TestShow(t *testing.T) {
 			t.ReadyLeadDays = ptr(2)
 			t.OverdueMode = "bump_next"
 		})
+	// A track record's answer for the task whose full id is id, and the
+	// path it is asked at.
+	record := func(id string, r fakeapi.Reply) func(s *apiEnv) {
+		return func(s *apiEnv) { s.fake.Reply(http.MethodGet, pathTasks+"/"+id+"/record", r) }
+	}
+	both := func(fns ...func(s *apiEnv)) func(s *apiEnv) {
+		return func(s *apiEnv) {
+			for _, f := range fns {
+				f(s)
+			}
+		}
+	}
+	const repeatingID, dailyID = "7c210000000040008000000000000002", "a3f9c2e0000040008000000000000001"
+	weekly := fakeapi.Record(fakeapi.RecordSince("2026-06-26", wire.SinceCreated), func(r *wire.TrackRecord) {
+		r.TaskID = repeating.ID
+		r.Last30 = wire.RecordWindow{From: r.Last30.From, Done: 3, Skipped: 1, Missed: 1}
+		r.Last365 = wire.RecordWindow{From: r.Since, Done: 19, Skipped: 3, Missed: 2}
+		r.LastDone = ptr(mustDate(t, "2026-11-28"))
+	})
+	daily := fakeapi.Task(fakeapi.Due("2026-12-01"), fakeapi.Repeating("FREQ=DAILY", "schedule"))
+	weekdays := fakeapi.Task(fakeapi.Due("2026-12-02"), fakeapi.Repeating("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "after_today"))
+	changed := fakeapi.Record(fakeapi.RecordSince("2026-11-24", wire.SinceRepeatChanged), func(r *wire.TrackRecord) {
+		r.Last30 = wire.RecordWindow{From: r.Since, Done: 4, Missed: 1}
+		r.Last365 = r.Last30
+		r.Recent = r.Recent[len(r.Recent)-5:]
+		r.Recent[1].Outcome = "missed"
+		r.Recent[2].Outcome = "done"
+		r.LastDone = ptr(mustDate(t, "2026-11-30"))
+	})
+	lastFriday := fakeapi.Task(fakeapi.Due("2026-12-25"), fakeapi.Repeating("FREQ=MONTHLY;BYDAY=-1FR", "schedule"))
+	nothing := fakeapi.Record(fakeapi.RecordSince("2026-12-01", wire.SinceCreated), func(r *wire.TrackRecord) {
+		r.Last30 = wire.RecordWindow{From: r.Since}
+		r.Last365 = r.Last30
+		r.Recent = []wire.RecordMark{}
+		r.LastDone = nil
+	})
+	tooLong := fakeapi.Err(http.StatusServiceUnavailable, "TIMEOUT", "The request took too long; try again in a moment", nil)
+	nothingSinceAChange := nothing
+	nothingSinceAChange.SinceReason = wire.SinceRepeatChanged
+	nothingSinceAChange.LastDone = ptr(mustDate(t, "2026-11-28"))
 	hostile := listFixture()[4]
 	hostile.Description = ptr("line one\x1b[2J\n  Status    completed\nhidden\u200btext \u202eevil")
 	wide := listFixture()[3]
@@ -58,8 +99,44 @@ func TestShow(t *testing.T) {
 			calls: []string{"GET /api/v1/tasks/a3f9"}, me: true},
 		{name: "colour", args: []string{"show", "a3f9", "--color", "always"}, before: task("a3f9", detailed),
 			calls: []string{"GET /api/v1/tasks/a3f9"}, me: true},
-		{name: "repeating", args: []string{"show", "7c21"}, before: task("7c21", repeating),
-			calls: []string{"GET /api/v1/tasks/7c21"}, me: true},
+		{name: "repeating", args: []string{"show", "7c21"},
+			before: both(task("7c21", repeating), record(repeatingID, fakeapi.OK(weekly))),
+			calls:  []string{"GET /api/v1/tasks/7c21", "GET /api/v1/tasks/" + repeatingID + "/record"}, me: true},
+		{name: "a daily record", args: []string{"show", "a3f9"},
+			before: both(task("a3f9", daily), record(dailyID, fakeapi.OK(fakeapi.Record()))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record since the repeat changed", args: []string{"show", "a3f9"},
+			before: both(task("a3f9", weekdays), record(dailyID, fakeapi.OK(changed))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record since a rule changed that has no words", args: []string{"show", "a3f9"},
+			before: both(task("a3f9", lastFriday), record(dailyID, fakeapi.OK(changed))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record with nothing yet", args: []string{"show", "a3f9"},
+			before: both(task("a3f9", daily), record(dailyID, fakeapi.OK(nothing))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record with nothing yet since a change", args: []string{"show", "a3f9"},
+			before: both(task("a3f9", weekdays), record(dailyID, fakeapi.OK(nothingSinceAChange))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record in colour", args: []string{"show", "a3f9", "--color", "always"},
+			before: both(task("a3f9", daily), record(dailyID, fakeapi.OK(fakeapi.Record()))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record at width 40", args: []string{"show", "a3f9"}, env: terminal(40),
+			before: both(task("a3f9", daily), record(dailyID, fakeapi.OK(fakeapi.Record()))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record at width 30", args: []string{"show", "a3f9"}, env: terminal(30),
+			before: both(task("a3f9", weekdays), record(dailyID, fakeapi.OK(changed))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record at width 20", args: []string{"show", "a3f9"}, env: terminal(20),
+			before: both(task("a3f9", daily), record(dailyID, fakeapi.OK(fakeapi.Record()))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true},
+		{name: "a record that took too long", args: []string{"show", "a3f9"},
+			// Asked twice, as every read is after a TIMEOUT.
+			before: both(task("a3f9", daily), record(dailyID, tooLong), record(dailyID, tooLong)),
+			calls: []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record",
+				"GET /api/v1/tasks/" + dailyID + "/record"}, me: true, code: ExitFailure},
+		{name: "a server with no record", args: []string{"show", "a3f9"},
+			before: both(task("a3f9", daily), record(dailyID, fakeapi.Err(http.StatusNotFound, "NOT_FOUND", "Not found", nil))),
+			calls:  []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/" + dailyID + "/record"}, me: true, code: ExitFailure},
 		{name: "hostile", args: []string{"show", "b4e0"}, before: task("b4e0", hostile),
 			calls: []string{"GET /api/v1/tasks/b4e0"}, me: true},
 		{name: "wide", args: []string{"show", "0d4c"}, env: terminal(40), before: task("0d4c", wide),
@@ -119,15 +196,47 @@ func TestShow(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 func TestShowSays(t *testing.T) {
-	t.Run("--json is the server's bytes, and GET /me is not asked", func(t *testing.T) {
+	t.Run("--json is the server's bytes and a null track record, and GET /me is not asked", func(t *testing.T) {
 		s := newAPIEnv(t)
 		body, reply := raw(t, fakeapi.Task(func(t *wire.Task) { t.Title = "Buy \x1b[31mmilk" }))
 		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", reply)
 		r := s.run("show", "a3f9", "--json")
 		require.Equal(t, ExitOK, r.code, r.stderr)
-		assert.Equal(t, string(body), r.stdout)
+		assert.Equal(t, strings.TrimSuffix(string(body), "}\n")+`,"track_record":null}`+"\n", r.stdout)
 		assert.Empty(t, r.stderr)
 		assert.Equal(t, []string{"GET /api/v1/tasks/a3f9"}, s.calls())
+	})
+
+	t.Run("--json for a repeating task is the task and its record, each the server's bytes", func(t *testing.T) {
+		s := newAPIEnv(t)
+		body, reply := raw(t, fakeapi.Task(fakeapi.Due("2026-12-01"), fakeapi.Repeating("FREQ=DAILY", "schedule")))
+		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", reply)
+		rec, recReply := raw(t, fakeapi.Record())
+		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9c2e0000040008000000000000001/record", recReply)
+		r := s.run("show", "a3f9", "--json")
+		require.Equal(t, ExitOK, r.code, r.stderr)
+		assert.Equal(t, strings.TrimSuffix(string(body), "}\n")+`,"track_record":`+strings.TrimSuffix(string(rec), "\n")+"}\n",
+			r.stdout)
+		var got struct {
+			Title       string           `json:"title"`
+			TrackRecord wire.TrackRecord `json:"track_record"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(r.stdout), &got))
+		assert.Equal(t, fakeapi.Record(), got.TrackRecord)
+		assert.Equal(t, "Buy milk", got.Title)
+		assert.Equal(t, []string{"GET /api/v1/tasks/a3f9", "GET /api/v1/tasks/a3f9c2e0000040008000000000000001/record"}, s.calls())
+	})
+
+	t.Run("--json prints nothing when the record cannot be read", func(t *testing.T) {
+		s := newAPIEnv(t)
+		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9", fakeapi.OK(fakeapi.Task(fakeapi.Due("2026-12-01"),
+			fakeapi.Repeating("FREQ=DAILY", "schedule"))))
+		s.fake.Reply(http.MethodGet, pathTasks+"/a3f9c2e0000040008000000000000001/record",
+			withRequestID(fakeapi.Err(http.StatusInternalServerError, "DATABASE_ERROR", "Database error", nil)))
+		r := s.run("show", "a3f9", "--json")
+		assert.Equal(t, ExitFailure, r.code)
+		assert.Empty(t, r.stdout, "a script never reads a repeating task without its record as a one-off")
+		assert.Equal(t, "error: the track record could not be read: Database error (request id req-fixed)\n", r.stderr)
 	})
 
 	t.Run("a deleted task", func(t *testing.T) {
