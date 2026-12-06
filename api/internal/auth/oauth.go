@@ -212,6 +212,7 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	a.setCookie(w, cookieToken, tokens.access, tokenMaxAge(tokens.expiresIn, claims.exp, a.now()))
 	if sealed, ok := a.sealRefresh(tokens.refresh); ok {
 		a.setCookie(w, cookieRefreshToken, sealed, refreshTokenMaxAge)
+		a.setAccount(w, claims.sub)
 	}
 	// A new sign-in may refresh at once.
 	a.clearCookie(w, cookieBackoff)

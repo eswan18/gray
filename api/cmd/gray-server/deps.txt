@@ -10,5 +10,6 @@ github.com/google/uuid
 github.com/modelcontextprotocol/go-sdk/mcp
 github.com/pganalyze/pg_query_go/v6
 github.com/teambition/rrule-go
+html
 os/signal
 runtime/debug

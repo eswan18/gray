@@ -18,7 +18,8 @@ import (
 // request anonymous with no error, for Require or the handler to answer.
 // Two things are answered here instead: a caller off the allowlist (403),
 // and a database that cannot say who the caller is (500), which is never
-// treated as signed out.
+// treated as signed out. Once the caller is known, the response carries
+// AccountHeader, its account's tag, from the token's sub.
 func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	ctx := r.Context()
 	token := a.cookieValue(r, cookieToken)
@@ -54,6 +55,11 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 	if err != nil {
 		a.userNotFound(w, r, err, "auth: could not map a session to a Gray user", claims.sub)
 		return
+	}
+	// The caller is known: the response names its account, whatever the
+	// handler answers. Nothing downstream removes a header set here.
+	if tag, ok := a.accountTag(claims.sub); ok {
+		w.Header().Set(AccountHeader, tag)
 	}
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub})))
 }
@@ -94,11 +100,13 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 //
 //   - Success: the new refresh token is stored at once, since identity has
 //     spent the old one. The new access token is validated as a session
-//     token; if it passes it is stored and used, and if not this is a
-//     failed refresh, below, and the token cookie keeps what it had.
+//     token; if it passes it is stored and used, with the account cookie
+//     for its sub beside the new refresh token, and if not this is a
+//     failed refresh, below, and the token and account cookies keep what
+//     they had.
 //   - A refusal (identity's invalid_grant, remembered or new, or a cookie
-//     that cannot be a refresh token at all): token and refresh_token are
-//     cleared, and the request is anonymous.
+//     that cannot be a refresh token at all): token, refresh_token and
+//     account are cleared, and the request is anonymous.
 //   - Anything else: refresh_backoff is set for 30 seconds, the cookies are
 //     kept, and the request goes on with the token it had.
 //   - The request went away while waiting: nothing changes.
@@ -120,7 +128,8 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 	}
 	switch result.outcome {
 	case refreshSucceeded:
-		if sealed, ok := a.sealRefresh(result.tokens.refresh); ok {
+		sealed, refreshSet := a.sealRefresh(result.tokens.refresh)
+		if refreshSet {
 			a.setCookie(w, cookieRefreshToken, sealed, refreshTokenMaxAge)
 		}
 		claims, err := a.validateSession(ctx, result.tokens.access)
@@ -130,11 +139,17 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 			return current, tokenClaims{}, false
 		}
 		a.setCookie(w, cookieToken, result.tokens.access, tokenMaxAge(result.tokens.expiresIn, claims.exp, a.now()))
+		if refreshSet {
+			// Only now is the sub known; with the refresh token it
+			// was set beside, so the two expire together.
+			a.setAccount(w, claims.sub)
+		}
 		return result.tokens.access, claims, true
 	case refreshRejected:
 		logRefresh(ctx, slog.LevelInfo, "auth: refresh refused; ending the session", result.err)
 		a.clearCookie(w, cookieToken)
 		a.clearCookie(w, cookieRefreshToken)
+		a.clearCookie(w, cookieAccount)
 		return "", tokenClaims{}, false
 	default:
 		logRefresh(ctx, slog.LevelWarn, "auth: refresh failed; keeping the session and backing off", result.err)

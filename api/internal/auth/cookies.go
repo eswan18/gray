@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/eswan18/gray/api/internal/config"
 )
 
@@ -22,6 +24,7 @@ import (
 const (
 	cookieToken        = "token"               // identity's access token
 	cookieRefreshToken = "refresh_token"       // identity's refresh token
+	cookieAccount      = "account"             // the session's account tag, set and cleared with refresh_token
 	cookieBackoff      = "refresh_backoff"     // present while refreshes pause
 	cookieState        = "oauth_state"         // sign-in in progress
 	cookieVerifier     = "oauth_code_verifier" // sign-in in progress
@@ -32,12 +35,15 @@ const (
 
 // The purposes the client secret keys, each with its own key derived by
 // HKDF-SHA256: the secret itself is never a MAC key, and a further use
-// gets a further key. Changing IDP_CLIENT_SECRET changes both keys, so every
-// refresh cookie and sign-in in progress stops being accepted: everyone
-// signs in again, once, in the usual way.
+// gets a further key. Changing IDP_CLIENT_SECRET changes every key, so every
+// refresh cookie, account cookie and sign-in in progress stops being
+// accepted, and every account's tag changes: everyone signs in again, once,
+// in the usual way.
 const (
-	keyInfoRefresh = "gray/auth: refresh_token cookie MAC v1"
-	keyInfoSignIn  = "gray/auth: sign-in cookies MAC v1"
+	keyInfoRefresh    = "gray/auth: refresh_token cookie MAC v1"
+	keyInfoSignIn     = "gray/auth: sign-in cookies MAC v1"
+	keyInfoAccountMAC = "gray/auth: account cookie MAC v1"
+	keyInfoAccountTag = "gray/auth: account tag v1"
 )
 
 // deriveKey derives the key for info from the client secret; nil when
@@ -94,6 +100,82 @@ func (a *Auth) openRefresh(value string) (string, bool) {
 		return "", false
 	}
 	return token, true
+}
+
+// AccountHeader is the response header that names a cookie caller's
+// account by its tag (instant-open design 3.3): set on every response to a
+// request signed in by the session cookie, never to a bearer request or a
+// request with no caller.
+const AccountHeader = "Gray-Account"
+
+// accountTagLength is a tag's length: 22 characters of base64url, 128 bits
+// of the HMAC.
+const accountTagLength = 22
+
+// accountTag is sub's account tag: the unpadded base64url HMAC-SHA256 of
+// the sub under its own key, cut to accountTagLength characters. It names
+// one identity user, stably, says nothing of who, and grants nothing:
+// nothing accepts it as a credential. ok is false without a key.
+func (a *Auth) accountTag(sub uuid.UUID) (string, bool) {
+	if a.tagKey == nil {
+		return "", false
+	}
+	return base64.RawURLEncoding.EncodeToString(mac(a.tagKey, sub.String()))[:accountTagLength], true
+}
+
+// sealAccount is the account cookie's value for sub: its tag, a dot, and
+// the base64url HMAC of the tag. ok is false without a key.
+func (a *Auth) sealAccount(sub uuid.UUID) (string, bool) {
+	tag, ok := a.accountTag(sub)
+	if !ok || a.accountKey == nil {
+		return "", false
+	}
+	return tag + "." + base64.RawURLEncoding.EncodeToString(mac(a.accountKey, tag)), true
+}
+
+// setAccount sets the account cookie for sub, with refresh_token's
+// lifetime; without a key it sets nothing. Call it only where
+// refresh_token is set, so that the two expire together.
+func (a *Auth) setAccount(w http.ResponseWriter, sub uuid.UUID) {
+	if sealed, ok := a.sealAccount(sub); ok {
+		a.setCookie(w, cookieAccount, sealed, refreshTokenMaxAge)
+	}
+}
+
+// AccountTag is the account tag of the request's account cookie, when this
+// server set it, checked in constant time, and "" for anything else: no
+// cookie, a changed one, one under another name, or any cookie at all
+// when there is no key. It reads neither the database nor identity, so the
+// web app's page can carry it at no cost (api's webapp.go). It says whose
+// session the browser holds, never that the session is good.
+func (a *Auth) AccountTag(r *http.Request) string {
+	if a.accountKey == nil {
+		return ""
+	}
+	tag, code, found := strings.Cut(a.cookieValue(r, cookieAccount), ".")
+	if !found || !isAccountTag(tag) {
+		return ""
+	}
+	got, err := base64.RawURLEncoding.Strict().DecodeString(code)
+	if err != nil || !hmac.Equal(got, mac(a.accountKey, tag)) {
+		return ""
+	}
+	return tag
+}
+
+// isAccountTag reports whether s has a tag's shape: accountTagLength
+// characters of the base64url alphabet.
+func isAccountTag(s string) bool {
+	if len(s) != accountTagLength {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // signIn is a sign-in in progress, as /oauth/login left it in cookies.
@@ -185,7 +267,7 @@ func (a *Auth) cookieName(logical string) string { return wireName(a.cfg, logica
 
 // CookieNameSet is the wire name of each cookie this package sets.
 type CookieNameSet struct {
-	Token, RefreshToken, RefreshBackoff                   string
+	Token, RefreshToken, Account, RefreshBackoff          string
 	State, CodeVerifier, ReturnURL, Timezone, SignInCheck string
 }
 
@@ -197,6 +279,7 @@ func CookieNames(cfg config.Config) CookieNameSet {
 	return CookieNameSet{
 		Token:          wireName(cfg, cookieToken),
 		RefreshToken:   wireName(cfg, cookieRefreshToken),
+		Account:        wireName(cfg, cookieAccount),
 		RefreshBackoff: wireName(cfg, cookieBackoff),
 		State:          wireName(cfg, cookieState),
 		CodeVerifier:   wireName(cfg, cookieVerifier),
@@ -230,11 +313,12 @@ func (a *Auth) clearCookie(w http.ResponseWriter, name string) {
 	a.setCookie(w, name, "", -1)
 }
 
-// Logout expires the token and refresh_token cookies (design 6.2). It
-// writes headers only; the handler answers the request.
+// Logout expires the token, refresh_token and account cookies (design
+// 6.2). It writes headers only; the handler answers the request.
 func (a *Auth) Logout(w http.ResponseWriter) {
 	a.clearCookie(w, cookieToken)
 	a.clearCookie(w, cookieRefreshToken)
+	a.clearCookie(w, cookieAccount)
 }
 
 // cookieValue is the value of the request cookie with logical name name,

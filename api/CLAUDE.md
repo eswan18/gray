@@ -369,6 +369,24 @@ root `CLAUDE.md`, "Commands". Besides them:
   proxy's or a bug's), a redirect, a 5xx, a 429, a timeout or another OAuth
   error, is no verdict: it sets `refresh_backoff` and keeps the session
   (`callRefresh`, `TestOtherRefreshFailuresBackOffAndKeepTheSession`).
+- The `account` cookie is set and cleared with `refresh_token`, never
+  apart, so the two expire together: set beside it at the callback and
+  at a refresh whose new token validates (only then is the `sub` known;
+  a refreshed token that fails validation changes nothing of it), and
+  cleared with it at a refusal and at logout (`internal/auth`'s
+  `account_test.go`). It holds the account's tag, an HMAC of identity's
+  `sub` under a key derived from `IDP_CLIENT_SECRET`, MAC'd under
+  another; without a secret there is no tag and no cookie. The page
+  (`index.html`, `no-store`) carries the tag of a valid account cookie in
+  `<meta name="gray-account">` (`webapp.go`'s `accountMeta`, which
+  `web/index.html` holds exactly once,
+  `TestTheRepositorysPageHoldsAccountMeta`), and every response to a
+  cookie caller carries `Gray-Account` (`auth.AccountHeader`), set once
+  the caller is known; a bearer caller's never, nor a response with no
+  caller. Neither reads the database or calls identity
+  (`TestThePageNamesTheAccountWithoutTheDatabase`). The tag is not a
+  credential and nothing accepts it as one. API responses stay
+  `no-store`, whatever the web app keeps.
 - A task returned to a caller is read through `gray.tasks_computed`, never
   `gray.tasks`, so readiness, expiry and bumping are computed in one place.
   `store` reads `gray.tasks` only for what the view cannot give: a write's

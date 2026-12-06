@@ -16,8 +16,9 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// distIndex is the index.html writeDist writes.
-const distIndex = `<!doctype html><div id="root"></div>`
+// distIndex is the index.html writeDist writes: like the built page, it
+// holds accountMeta once.
+const distIndex = `<!doctype html><head>` + accountMeta + `</head><div id="root"></div>`
 
 // outsideSecret is the content of the files outside the built app that its
 // symlinks point at: no response may ever carry it.
@@ -374,4 +375,104 @@ func TestTheIndexIsReadOnce(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dist, "index.html"), []byte("changed"), 0o644))
 	rec := serveReq(app, httptest.NewRequest(http.MethodGet, "https://gray.test/", nil))
 	assert.Equal(t, distIndex, rec.Body.String())
+}
+
+// pageWithTag is distIndex with tag in its accountMeta.
+func pageWithTag(tag string) string {
+	return strings.Replace(distIndex, accountMeta, `<meta name="gray-account" content="`+tag+`" />`, 1)
+}
+
+// tagFromHeader is an account tag function for the tests: the request's
+// X-Test-Tag, standing for the tag of a good account cookie.
+func tagFromHeader(r *http.Request) string { return r.Header.Get("X-Test-Tag") }
+
+// pageRequest is method / carrying tag, if any.
+func pageRequest(method, target, tag string) *http.Request {
+	req := httptest.NewRequest(method, "https://gray.test"+target, nil)
+	if tag != "" {
+		req.Header.Set("X-Test-Tag", tag)
+	}
+	return req
+}
+
+// The page carries the tag of the request's account cookie in its
+// accountMeta, and an empty one without; either way never stored, with the
+// app's policy, and a Content-Length of its own, for HEAD too.
+func TestThePageCarriesTheAccountTag(t *testing.T) {
+	dist := writeDist(t)
+	app := openTestApp(t, dist)
+	app.accountTag = tagFromHeader
+	const tag = "AbCdEfGhIjKlMnOpQr-_09"
+	for _, target := range []string{"/", "/task/0123abcd", "/search"} {
+		for _, c := range []struct{ sent, want string }{{tag, pageWithTag(tag)}, {"", distIndex}} {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				rec := serveReq(app, pageRequest(method, target, c.sent))
+				what := method + " " + target + " tag " + c.sent
+				require.Equal(t, http.StatusOK, rec.Code, what)
+				h := rec.Header()
+				assert.Equal(t, strconv.Itoa(len(c.want)), h.Get("Content-Length"), what)
+				assert.Equal(t, "text/html; charset=utf-8", h.Get("Content-Type"), what)
+				assert.Equal(t, "no-store", h.Get("Cache-Control"), what)
+				assert.Equal(t, appPolicy, h.Get("Content-Security-Policy"), what)
+				if method == http.MethodGet {
+					assert.Equal(t, c.want, rec.Body.String(), what)
+				} else {
+					assert.Empty(t, rec.Body.String(), what)
+				}
+			}
+		}
+	}
+	// The page read at start-up is unchanged: the next request without a
+	// tag gets the empty one.
+	assert.Equal(t, distIndex, string(app.index))
+	assert.Equal(t, distIndex, serveReq(app, pageRequest(http.MethodGet, "/", "")).Body.String())
+
+	// Escaped, whatever the function gives, though a tag needs none.
+	rec := serveReq(app, pageRequest(http.MethodGet, "/", `x" onload="y<&>'`))
+	assert.Equal(t, pageWithTag(`x&#34; onload=&#34;y&lt;&amp;&gt;&#39;`), rec.Body.String())
+	assert.Equal(t, strconv.Itoa(rec.Body.Len()), rec.Header().Get("Content-Length"))
+
+	// Only the page: a file and a 404 carry no tag.
+	for _, target := range []string{"/theme.js", "/assets/app-abc123.js", "/assets/missing.js"} {
+		assert.NotContains(t, serveReq(app, pageRequest(http.MethodGet, target, tag)).Body.String(), tag, target)
+	}
+}
+
+// A page without accountMeta exactly once, as a test's own minimal build
+// may be, is served as it is, tag or not; so is any page when the server
+// has no tag function.
+func TestAPageWithoutThePlaceholderIsServedAsItIs(t *testing.T) {
+	for name, index := range map[string]string{
+		"none":                    `<!doctype html><div id="root"></div>`,
+		"twice":                   `<!doctype html>` + accountMeta + accountMeta + `<div id="root"></div>`,
+		"another form":            `<!doctype html><meta name="gray-account" content=""><div id="root"></div>`,
+		"another account's value": `<!doctype html><meta name="gray-account" content="x" /><div id="root"></div>`,
+	} {
+		dist := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dist, "index.html"), []byte(index), 0o644))
+		app := openTestApp(t, dist)
+		app.accountTag = tagFromHeader
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := serveReq(app, pageRequest(method, "/", "AbCdEfGhIjKlMnOpQr-_09"))
+			require.Equal(t, http.StatusOK, rec.Code, name)
+			assert.Equal(t, strconv.Itoa(len(index)), rec.Header().Get("Content-Length"), name)
+			if method == http.MethodGet {
+				assert.Equal(t, index, rec.Body.String(), name)
+			}
+		}
+	}
+	app := openTestApp(t, writeDist(t))
+	assert.Equal(t, distIndex, serveReq(app, pageRequest(http.MethodGet, "/", "AbCdEfGhIjKlMnOpQr-_09")).Body.String(),
+		"no tag function")
+}
+
+// The page's source holds accountMeta exactly once, byte for byte, so the
+// built page has the place the server fills: the Go constant and the page
+// cannot drift apart.
+func TestTheRepositorysPageHoldsAccountMeta(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "index.html"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(page), accountMeta),
+		"web/index.html holds %s exactly once", accountMeta)
+	assert.Equal(t, 1, strings.Count(string(page), `name="gray-account"`), "and no other gray-account element")
 }

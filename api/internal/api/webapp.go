@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -59,12 +61,30 @@ var fileTypes = map[string]string{
 	".txt":         "text/plain; charset=utf-8",
 }
 
+// accountMeta is the element of the built index.html that says whose
+// session the browser holds (instant-open design 3.3), exactly as the
+// page's source, web/index.html, writes it: serveIndex fills its content
+// with the account's tag when the request carries a good account cookie,
+// and leaves it empty otherwise. TestTheRepositorysPageHoldsAccountMeta
+// holds the source to it.
+const accountMeta = `<meta name="gray-account" content="" />`
+
+// accountMetaOpen is accountMeta up to its content's value.
+const accountMetaOpen = `<meta name="gray-account" content="`
+
 // webApp is the built web app: a directory no request can leave, and its
 // index.html, read once when the server starts, so a deploy (a new
 // process) is the only way the page changes. The server only reads it.
 type webApp struct {
 	root  *os.Root
 	index []byte
+	// head and tail are index cut where accountMeta's content goes, head
+	// ending in accountMetaOpen; both nil when the page does not hold
+	// accountMeta exactly once, and it is then served as it is.
+	head, tail []byte
+	// accountTag is the tag of the request's account cookie, "" for none
+	// (auth's AccountTag); nil puts no tag in the page.
+	accountTag func(*http.Request) string
 }
 
 // openWebApp opens dir, the built web app. It fails, and the server then
@@ -83,7 +103,12 @@ func openWebApp(dir string) (*webApp, error) {
 		_ = root.Close()
 		return nil, err
 	}
-	return &webApp{root: root, index: index}, nil
+	app := &webApp{root: root, index: index}
+	if bytes.Count(index, []byte(accountMeta)) == 1 {
+		at := bytes.Index(index, []byte(accountMeta)) + len(accountMetaOpen)
+		app.head, app.tail = index[:at:at], index[at:]
+	}
+	return app, nil
 }
 
 // readRegular reads name from root, which must be a regular file.
@@ -151,7 +176,8 @@ func safeName(name string) bool {
 //   - a path whose last segment has an extension: the file, revalidated on
 //     every use, or NOT_FOUND;
 //   - any other path, a client-side address such as / or /task/<id>:
-//     index.html, never stored, with the app's policy.
+//     index.html, never stored, with the app's policy, carrying the
+//     account tag of the request's account cookie.
 func (a *webApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || isServerPath(r.URL.Path) {
 		httpx.WriteError(w, r, httpx.NotFound())
@@ -202,15 +228,27 @@ func (a *webApp) serveFile(w http.ResponseWriter, r *http.Request, name, cache s
 	http.ServeContent(w, r, "", info.ModTime(), f)
 }
 
-// serveIndex answers with the app's page.
+// serveIndex answers with the app's page, its accountMeta holding the tag
+// of the request's account cookie, if it has a good one. Reading the
+// cookie is an HMAC: no database, no call to identity, so the page is
+// answered at once whatever the database is doing. The page is never
+// stored, so no cache holds one with a tag in it.
 func (a *webApp) serveIndex(w http.ResponseWriter, r *http.Request) {
+	page := a.index
+	if a.head != nil && a.accountTag != nil {
+		if tag := a.accountTag(r); tag != "" {
+			// A tag is base64url, which needs no escaping; escaped all the
+			// same, so that nothing else could ever leave the attribute.
+			page = slices.Concat(a.head, []byte(html.EscapeString(tag)), a.tail)
+		}
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", appPolicy)
-	h.Set("Content-Length", strconv.Itoa(len(a.index)))
+	h.Set("Content-Length", strconv.Itoa(len(page)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(a.index)
+		_, _ = w.Write(page)
 	}
 }
