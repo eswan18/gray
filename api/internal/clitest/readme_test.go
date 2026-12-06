@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -49,12 +50,14 @@ func TestReadmeExamplesWork(t *testing.T) {
 	h.Login(t, idptest.NewSub(), "readme")
 	require.Equal(t, cli.ExitOK, h.Run("project", "add", "Home").Code)
 	require.Equal(t, cli.ExitOK, h.Run("label", "add", "home").Code)
-	short := ""
+	// The first task's id: a3f9 is its reference as gray prints it when the
+	// example runs, since a task added after it may lengthen it.
+	var first uuid.UUID
 	for _, args := range readmeExamples(t) {
 		for i, a := range args {
 			if a == "a3f9" {
-				require.NotEmpty(t, short, "an example names a3f9 before one adds a task")
-				args[i] = short
+				require.NotEqual(t, uuid.Nil, first, "an example names a3f9 before one adds a task")
+				args[i] = refOf(t, h, first)
 			}
 		}
 		mod := func(*cli.Env) {}
@@ -67,10 +70,10 @@ func TestReadmeExamplesWork(t *testing.T) {
 		}
 		r := h.RunEnv(mod, args...)
 		assert.Equal(t, cli.ExitOK, r.Code, "gray %s: %s", strings.Join(args, " "), r.Stderr)
-		if short == "" && args[0] == "add" {
+		if first == uuid.Nil && args[0] == "add" {
 			m := added.FindStringSubmatch(r.Stdout)
 			require.NotNil(t, m, "%q", r.Stdout)
-			short = m[2]
+			first = idOf(t, h, m[2])
 		}
 	}
 }

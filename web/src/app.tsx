@@ -6,6 +6,7 @@ import { RouterProvider } from "react-router/dom";
 
 import { createApiClients } from "@/api/query-client";
 import { RefetchGateProvider, type RefetchGate } from "@/api/refetch-gate";
+import { AddressNowProvider } from "@/lib/address-now";
 import type { AppRouter } from "@/routes";
 
 export type ApiClients = { queryClient: QueryClient; gate: RefetchGate };
@@ -22,7 +23,9 @@ export function App({ router, clients }: { router: AppRouter; clients?: ApiClien
   return (
     <QueryClientProvider client={queryClient}>
       <RefetchGateProvider gate={gate}>
-        <RouterProvider router={router} />
+        <AddressNowProvider router={router}>
+          <RouterProvider router={router} />
+        </AddressNowProvider>
       </RefetchGateProvider>
     </QueryClientProvider>
   );

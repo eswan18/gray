@@ -1,6 +1,7 @@
 package clitest
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli"
 	"github.com/eswan18/gray/api/internal/cli/render"
+	"github.com/eswan18/gray/api/internal/cli/termtext"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -145,6 +147,113 @@ func TestAddListShowAgainstTheServer(t *testing.T) {
 		t.Errorf("show --json: %s", p)
 	}
 	addJSON(t, h, "Another")
+}
+
+// TestATypographicApostropheKeepsItsRowInLine: the owner's list, as the
+// server stores and returns it, on a terminal of 80 columns. The row whose
+// title holds ’, one column on an ordinary terminal and two on one set for
+// East Asian text, has its priority and its due date in the columns its
+// neighbours have them in, by Width; and no line is wider than the
+// terminal at its widest.
+func TestATypographicApostropheKeepsItsRowInLine(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "apostrophe")
+	titles := []string{"Decided on a gift for Anna", "Decided on a gift for Anna’s parents", "Take vitamin"}
+	for i, args := range [][]string{
+		{titles[0], "--due", "2030-04-15", "-p", "3"},
+		{titles[1], "--due", "2030-04-15", "-p", "3"},
+		{titles[2], "--due", "2030-04-15", "--every", "day"},
+	} {
+		require.Equal(t, titles[i], addJSON(t, h, args...).Title)
+	}
+	r := h.RunEnv(func(e *cli.Env) { e.StdoutTerminal, e.Width = true, 80 }, "ls", "--color", "never")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	lines := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(r.Stdout, "\n"), "\n") {
+		assert.LessOrEqual(t, termtext.MaxWidth(line), 80, "%q", line)
+		for _, title := range titles {
+			if strings.Contains(line, "  "+title+"  ") {
+				lines[title] = line
+			}
+		}
+	}
+	require.Len(t, lines, 3, "%s", r.Stdout)
+	column := func(line, cell string) int {
+		at := strings.LastIndex(line, "  "+cell)
+		require.GreaterOrEqual(t, at, 0, "%q has no %q", line, cell)
+		return termtext.Width(line[:at+2])
+	}
+	assert.Equal(t, column(lines[titles[0]], "p3"), column(lines[titles[1]], "p3"), "%s", r.Stdout)
+	for _, title := range titles[1:] {
+		assert.Equal(t, column(lines[titles[0]], "2030-04-15"), column(lines[title], "2030-04-15"), "%s", r.Stdout)
+	}
+	assert.Contains(t, lines[titles[2]], "2030-04-15  "+render.RepeatMark, "%s", r.Stdout)
+}
+
+// TestAFilterOfDoneAndOpenTasksMarksTheDone: the owner's case. A saved
+// filter whose clause does not say completed_at IS NULL lists the tasks it
+// matches done or not; the done ones carry the done mark, in one column,
+// and the open ones none, on a terminal and piped. The default list, open
+// tasks only, has no such column. (The clause names a date far off, not
+// CURRENT_DATE, so that no run crosses its midnight.)
+func TestAFilterOfDoneAndOpenTasksMarksTheDone(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "done")
+	gift := addJSON(t, h, "Decided on a gift for Anna’s parents", "--due", "2030-04-15", "-p", "3")
+	addJSON(t, h, "Call the plumber", "--due", "2030-04-15")
+	vitamin := addJSON(t, h, "Take vitamin", "--due", "2030-04-15")
+	for _, ref := range []string{gift.ID.String(), vitamin.ID.String()} {
+		r := h.Run("done", ref)
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	}
+	r := h.Run("filter", "save", "trip", "due_date = '2030-04-15'")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+
+	done := map[string]bool{"Decided on a gift for Anna’s parents": true, "Call the plumber": false, "Take vitamin": true}
+	for _, terminal := range []bool{true, false} {
+		r = h.RunEnv(func(e *cli.Env) {
+			if terminal {
+				e.StdoutTerminal, e.Width = true, 80
+			}
+		}, "ls", "--filter", "trip", "--color", "never")
+		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+		lines := strings.Split(strings.TrimSuffix(r.Stdout, "\n"), "\n")
+		require.Len(t, lines, 3, "%s", r.Stdout)
+		col := -1
+		for _, line := range lines {
+			title := ""
+			for name := range done {
+				if strings.Contains(line, "  "+name+"  ") {
+					title = name
+				}
+			}
+			require.NotEmpty(t, title, "%q", line)
+			at := strings.LastIndex(line, "  "+render.DoneMark)
+			if !done[title] {
+				assert.Equal(t, -1, at, "%q is open", line)
+				continue
+			}
+			require.GreaterOrEqual(t, at, 0, "%q is done", line)
+			if c := termtext.Width(line[:at]); col < 0 {
+				col = c
+			} else {
+				assert.Equal(t, col, c, "%s", r.Stdout)
+			}
+		}
+	}
+
+	r = h.RunEnv(func(e *cli.Env) { e.StdoutTerminal, e.Width = true, 80 }, "ls", "--color", "never")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "Call the plumber")
+	assert.NotContains(t, r.Stdout, render.DoneMark, "the default list is open tasks only")
+
+	// By its id: a short id printed at the add can be shared by a task made
+	// after it, and is then no longer the task's reference.
+	r = h.Run("show", gift.ID.String())
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Regexp(t, `^  [0-9a-f]{4,}  Decided on a gift for Anna’s parents  `+regexp.QuoteMeta(render.DoneMark)+`\n`, r.Stdout)
 }
 
 // Every flag of add reaches the server as the member it maps to, which the
@@ -431,13 +540,18 @@ func TestOneCommandStaysUnderTheServersCap(t *testing.T) {
 
 	// gray done of five: each resolved, then each completed, one request
 	// at a time, so never more in flight than the first part allows.
-	var refs []string
+	var ids []uuid.UUID
 	for range 5 {
 		r := h.Run("add", "x", "--json")
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		var task wire.Task
 		require.NoError(t, json.Unmarshal([]byte(r.Stdout), &task))
-		refs = append(refs, task.ShortID)
+		ids = append(ids, task.ID)
+	}
+	// Each one's reference as gray prints it once all are made.
+	var refs []string
+	for _, id := range ids {
+		refs = append(refs, refOf(t, h, id))
 	}
 	before := len(h.Requests())
 	r = h.Run(append([]string{"done"}, refs...)...)
@@ -574,6 +688,65 @@ func TestRawRulesAreNotWarnedOfFalsely(t *testing.T) {
 		require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
 		assert.Equal(t, tt.next, *h.OwnTask(t, sub, task.ID).DueDate, "%s due %s", tt.rule, tt.due)
 	}
+}
+
+// A reference gray printed names its task until a task made later shares
+// its digits: then it names both and is refused, listing both, deleted or
+// not, and the references gray prints from then on name each, deleted with
+// their project too. A test that keeps a reference across making another
+// task meets this one time in 65,536 for each task made, with ids chosen
+// at random: these are chosen.
+func TestARefPrintedBeforeAnotherTaskSharesIt(t *testing.T) {
+	h := New(t)
+	sub := idptest.NewSub()
+	h.Login(t, sub, "shared-prefix")
+	user := h.UserID(t, sub)
+	r := h.Run("project", "add", "Office", "--json")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	var office wire.Project
+	require.NoError(t, json.Unmarshal([]byte(r.Stdout), &office))
+	one := uuid.MustParse("d00d1000-0000-4000-8000-000000000001")
+	two := uuid.MustParse("d00d2000-0000-4000-8000-000000000002")
+	seed := func(id uuid.UUID, title string) {
+		_, err := h.DB.Owner.Exec(context.Background(), `INSERT INTO gray.tasks (id, project_id, title, overdue_mode, created_by)
+			VALUES ($1, $2, $3, 'stay', $4)`, id, office.ID, title, user)
+		require.NoError(t, err)
+	}
+
+	seed(one, "one")
+	r = h.Run("ls")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "  d00d  one\n", "alone, its first four digits")
+
+	seed(two, "two")
+	ambiguous := func(one, two string) string {
+		return "error: That reference matches more than one task\n" +
+			"  REF: that reference matches 2 tasks; use more of the id:\n" +
+			"       d00d1 " + one + "\n" +
+			"       d00d2 " + two + "\n"
+	}
+	r = h.Run("show", "d00d")
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, ambiguous("one", "two"), r.Stderr, "the reference printed before two names both")
+	r = h.Run("ls")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.Contains(t, r.Stdout, "  d00d1  one\n")
+	assert.Contains(t, r.Stdout, "  d00d2  two\n")
+	r = h.Run("done", "d00d2")
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	assert.True(t, completed(t, h, sub, two))
+	assert.False(t, completed(t, h, sub, one))
+
+	r = h.Run("project", "rm", "--yes", office.ID.String())
+	require.Equal(t, cli.ExitOK, r.Code, r.Stderr)
+	for _, ref := range []string{"d00d1", "d00d2"} {
+		r = h.Run("show", ref)
+		assert.Equal(t, cli.ExitFailure, r.Code, ref)
+		assert.Equal(t, "error: That task was deleted\n", r.Stderr, "a reference ls printed, after the delete: %s", ref)
+	}
+	r = h.Run("show", "d00d")
+	assert.Equal(t, cli.ExitFailure, r.Code)
+	assert.Equal(t, ambiguous("(deleted)", "(deleted)"), r.Stderr, "deleted, they still share it")
 }
 
 // Runs of spaces in a title cannot push part of it to a line of its own

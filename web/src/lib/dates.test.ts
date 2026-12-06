@@ -3,6 +3,7 @@ import {
   dateText,
   dueLabel,
   dueText,
+  dueWords,
   formatDate,
   formatDay,
   formatTimestamp,
@@ -220,5 +221,23 @@ describe("dateText and dueText, the panel's dates", () => {
       "Today, 00:00",
     );
     expect(dueText({ due_date: null, due_time: null }, "2026-12-03")).toBe("None");
+  });
+});
+
+describe("dueWords, a due date inside a sentence", () => {
+  it.each([
+    ["today, untimed", "2026-12-03", null, "today"],
+    ["today, timed", "2026-12-03", "09:00", "today, 09:00"],
+    ["tomorrow, as a row writes it", "2026-12-04", null, "Fri 4 Dec"],
+    ["a later day, timed", "2026-12-10", "18:30", "Thu 10 Dec, 18:30"],
+    ["an earlier day, timed", "2026-12-01", "07:15", "Tue 1 Dec, 07:15"],
+    ["another year", "2027-01-04", "09:00", "4 Jan 2027, 09:00"],
+  ])("writes %s as a row does", (_name, date, time, words) => {
+    expect(dueWords(date, time, TODAY)).toBe(words);
+  });
+
+  it("says no today, and writes no other year, before today is known", () => {
+    expect(dueWords("2026-12-03", "09:00", null)).toBe("Thu 3 Dec, 09:00");
+    expect(dueWords("2027-01-04", null, null)).toBe("Mon 4 Jan");
   });
 });

@@ -260,7 +260,8 @@ func TestClientCallsEveryRouteOfTheServer(t *testing.T) {
 	ok(err, "ListTasks (filter_id)")
 	ok(c.DeleteFilter(ctx, filter.Value.ID), "DeleteFilter")
 
-	ok(c.DeleteTask(ctx, ref), "DeleteTask")
+	// By its id: Water plants, made since, may share ref's digits.
+	ok(c.DeleteTask(ctx, task.Value.ID.String()), "DeleteTask")
 	ok(c.DeleteTask(ctx, repeating.Value.ID.String()), "DeleteTask (repeating)")
 	ok(c.DeleteLabel(ctx, label.Value.ID), "DeleteLabel")
 	ok(c.DeleteProject(ctx, project.Value.ID), "DeleteProject")

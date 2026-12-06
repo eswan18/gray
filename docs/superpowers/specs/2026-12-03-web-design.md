@@ -342,8 +342,23 @@ These are the decisions, each with its reason.
 
 - **Complete** from the row. A repeating task advances to its next date and
   stays in the list if it still belongs; the row briefly shows the new date.
+  The toast, `Completed “<title>”`, says once the server has answered what
+  the row cannot show, as the CLI's `gray done` does: a repeating task's
+  next due date and its time, "Next due Mon 7 Dec, 09:00", in the rows'
+  words (`dueWords`: a row's date, "today" for today's), the date the row
+  then shows; or, for one whose rule has no more dates, which the server
+  completes for good, "Repeats no more". Nothing more is said of a one-off.
+  The words come from the completion's own answer, never a date the app
+  works out: the next date is the server's. They are the toast's
+  description, under its title, which is then cut to one line by style, so
+  that a long title, never the next date, is what is cut: two short lines
+  on a 390 px phone. A screen reader heard the title as the box was
+  pressed; the description, which comes with the answer, is said alone and
+  politely, so that it hears the title once.
   An "Undo" appears for 6 seconds from the completion's answer, paused
-  while the person is in the notifications (WCAG 2.2.1), and calls reopen.
+  while the person is in the notifications (WCAG 2.2.1), and calls reopen,
+  whose toast, as the panel's Reopen's, names the date the task is due on
+  again, "Reopened “<title>”" over "Due today, 09:00", for 5 seconds.
   Undo is sent only after the completion has been answered, and the lists
   are refetched only when the Undo window closes: a refetch runs the
   server's roll-forward, after which the server may refuse the undo. If it
@@ -446,9 +461,11 @@ These are the decisions, each with its reason.
   it shows; Escape keeps the value.
 - **Skip** an occurrence, **reopen**, and **delete** (asks first). A
   skip's toast names the occurrence skipped, the task's own due date (a
-  bumped task's, not today's), and the next, in the rows' date words, on
-  one line: "Skipped Sat 5 Dec; next Sun 6 Dec", so that a skip of
-  today's taken for an earlier day's is seen at once. Reopen
+  bumped task's, not today's), and the next, as a completion's names it:
+  "Skipped Sat 5 Dec; next due Sun 6 Dec", "Skipped today; next due Sun
+  6 Dec, 09:00", so that a skip of today's taken for an earlier day's is
+  seen at once; on a 390 px phone one line for today's of a task with no
+  time, at most two otherwise. Reopen
   does not undo a skip, and a skip or a roll-forward since a completion
   leaves nothing to undo, as the server decides (`ops.ReopenTask`); delete
   has no undo, since the server has no undelete, which is why it asks.
@@ -504,8 +521,8 @@ These are the decisions, each with its reason.
     the row's checkbox's completion with its toast and Undo; **Reopen**,
     where the panel offers it (the newest event is read while the menu
     is open); **Skip this one**, for an open repeating task with a due
-    date, as the panel's ("Skipped …; next …"; the server has no un-skip, so
-    there is no Undo, as in the panel); **Due…**; then **Priority**,
+    date, as the panel's ("Skipped …; next due …"; the server has no
+    un-skip, so there is no Undo, as in the panel); **Due…**; then **Priority**,
     **Project** and **Labels**, each with its value beside it (said as
     its description) and a submenu on desktop, a section on a phone; and
     **Delete…**, set apart, asking first as the panel's does ("Delete
@@ -520,10 +537,14 @@ These are the decisions, each with its reason.
     today: Today, Tomorrow and In a week (today plus seven days, as the
     CLI's `+1w`; "next week" could be read as next Monday), and No date
     for a one-off task with a date (a repeating task needs one). A quick
-    date sends at once and closes it; the rows save as the panel's do
-    and stay, so that a date and its repeat can both be changed; Done,
-    Escape or a click outside closes it (Escape closes it whole, an
-    editor inside it included: it is what is on top).
+    date sends at once and closes it; one that moves a repeating task onto
+    a day some months or years lack says, as `gray edit --due` warns, that
+    its repeat skips them, in the Repeats row's words the closed editor
+    would have shown: "Rescheduled “<title>”" over "Repeats every month on
+    the 31st (months without a 31st are skipped)". The rows save as the
+    panel's do and stay, so that a date and its repeat can both be
+    changed; Done, Escape or a click outside closes it (Escape closes it
+    whole, an editor inside it included: it is what is on top).
   - *Priority* is P1, P2, P3 and None, as the panel names them, the
     task's checked (`menuitemradio`; on a phone toggle buttons), sent at
     once as a PATCH. *Project* lists the caller's projects, the task's
@@ -959,8 +980,9 @@ query is written against the schema as that leaves it.
   every control reachable and operable by keyboard. Focus is never lost:
   when the focused row leaves (completed, its window closed), focus goes
   to the next row, else the one before, else main, on the home as in the
-  search. A toast's title shows in at most three lines, and whole to a
-  screen reader.
+  search. A toast's title shows in at most three lines, one over a
+  description that must not be cut (a completion's next date), and whole
+  to a screen reader.
 
 **Not verified without a real phone.** The suite emulates a phone in
 headless Chrome; these need a real device before the owner relies on

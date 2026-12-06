@@ -123,6 +123,9 @@ func TestNamedOccurrence(t *testing.T) {
 	daily := e.mustCreate(e.a, wire.TaskCreate{Title: "daily", DueDate: &today, RRule: strp("FREQ=DAILY"),
 		RepeatMode: strp("schedule")})
 	undated := e.mustCreate(e.a, wire.TaskCreate{Title: "undated"})
+	// Each as it is with all three made: a short id read as its task was
+	// made can be shared by a task made after it.
+	oneOff, daily, undated = e.get(e.a, oneOff.ID.String()), e.get(e.a, daily.ID.String()), e.get(e.a, undated.ID.String())
 	refuse := func(t *testing.T, err error, task wire.Task) {
 		t.Helper()
 		f := requireField(t, err, "occurrence_date")
@@ -1120,11 +1123,14 @@ func TestTaskActionsIsolation(t *testing.T) {
 	task := e.mustCreate(e.a, wire.TaskCreate{Title: "A's", DueDate: &today, RRule: strp("FREQ=DAILY"), LabelIDs: []uuid.UUID{l.ID}})
 	_, err := e.complete(e.a, task.ShortID, &today)
 	require.NoError(t, err)
-	before := e.get(e.a, task.ShortID)
 
 	work := e.newProject(e.a, "Work")
 	inDeleted := e.mustCreate(e.a, wire.TaskCreate{Title: "in deleted", ProjectID: &work, DueDate: &today, RRule: strp("FREQ=DAILY")})
 	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, work)))
+	// A's task as it is now, its short id with inDeleted made, which may
+	// share its first digits.
+	before := e.get(e.a, task.ID.String())
+	task = before
 
 	actions := map[string]func(user uuid.UUID, ref string) error{
 		"complete": func(user uuid.UUID, ref string) error { _, err := e.complete(user, ref, nil); return err },

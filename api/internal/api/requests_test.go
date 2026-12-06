@@ -46,7 +46,7 @@ func TestCreateRequestsTakeAbsentAndNullAlike(t *testing.T) {
 	c.mustDo(t, http.MethodPost, path("tasks"), `{"title":"t","project_id":null,"description":null,
 		"priority":null,"due_date":null,"due_time":null,"ready_date":null,"ready_lead_days":null,"rrule":null,
 		"repeat_mode":null,"overdue_mode":null,"completed_at":null,"label_ids":null}`, &nulls)
-	ids := []string{omitted.ShortID, nulls.ShortID}
+	ids := []string{omitted.ID.String(), nulls.ID.String()}
 	for _, task := range []*wire.Task{&omitted, &nulls} {
 		task.ID, task.ShortID, task.CreatedAt, task.UpdatedAt = uuid.Nil, "", time.Time{}, time.Time{}
 	}

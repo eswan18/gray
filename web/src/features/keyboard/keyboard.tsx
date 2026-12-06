@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useLocation, useMatch, useNavigate } from "react-router";
+import { useMatch, useNavigate } from "react-router";
 
 import type { Task } from "@/api/types.gen";
 import { useComplete } from "@/features/complete/use-complete";
@@ -18,6 +18,7 @@ import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
 import { useRailHost } from "@/features/rail/rail-host";
 import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
+import { useAddressNow } from "@/lib/address-now";
 import { toggleRailPin } from "@/lib/rail-pin";
 import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
 import { useOpenRowMenuFromKeys } from "@/slots/row-menu";
@@ -183,7 +184,7 @@ export function useScreenSelection(
  */
 export function ShellShortcuts({ layout }: { layout: Layout }) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const addressNow = useAddressNow();
   const rail = useRailHost();
   const keys = useContext(ScreenKeysContext);
   const screen = keys?.host ?? null;
@@ -202,14 +203,17 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   if (!desktop && help) setHelp(false);
 
   // A screen's own address takes its place, adding no entry, as the rail's
-  // link to the current screen does.
-  const goTo = (to: string) => void navigate(to, { replace: pathname === to });
+  // link to the current screen does: the address as the router has it now,
+  // which a screen pressed for twice may not yet show (useAddressNow).
+  const goTo = (to: string) => void navigate(to, { replace: addressNow().pathname === to });
   const rowMenu: Binding = () =>
     covered ? false : openRowMenu(screen?.current?.selected()?.id ?? null);
   const bindings: Record<ShortcutKey, Binding> = {
     n: () => {
       if (covered) return false;
-      if (!quickAddRef.focus()) void navigate("/", { state: { focusQuickAdd: true } });
+      if (quickAddRef.focus()) return;
+      const replace = addressNow().pathname === "/";
+      void navigate("/", { state: { focusQuickAdd: true }, replace });
     },
     "/": () => focusSearch(),
     j: () => (covered ? false : screen?.current?.next()),

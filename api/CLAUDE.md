@@ -635,6 +635,23 @@ data through it, so treat a change to it as a change to who can do what.
   which the `collation:` rule requires, so text in a test database sorts by
   code point (`'B' < 'a'`), as in production. No test may expect a
   locale's order.
+- A task's short id names it only until another task of the user's is
+  made: it is the shortest prefix of the id that no other of their tasks
+  shares, deleted ones included, so a task made later can share it and
+  lengthen it, and the one read before then names both and is refused as
+  ambiguous. With random ids that is one time in 65,536 for each task made
+  after, so a test that keeps a short id (from a create, a list, a
+  printed line) across making another task fails now and then. A test
+  names a task by its id, or reads its reference again once the last task
+  is made (clitest's `refOf`; mcptest's `seed` reads its tasks again);
+  `TestARefPrintedBeforeAnotherTaskSharesIt` (`internal/clitest`) holds
+  what a reference printed before does. Before a pull request that adds or
+  changes a test that makes tasks through the server, run its package with
+  `GRAY_TASK_IDS_COLLIDE=1` (testdb's `CollideTaskIDs`), under which each
+  new task's id begins with the short id every earlier task had as it was
+  made, so that every such test fails, every time: `GRAY_TASK_IDS_COLLIDE=1
+  GRAY_REQUIRE_DOCKER=1 go test -count=1 ./internal/clitest/
+  ./internal/mcptest/ ./internal/api/ ./internal/ops/`.
 - A test that checks a plan, or the rows a statement reads, runs its
   statements through `internal/db`'s `WithUser` (a `db.Pool` opened on the
   test database's `AppURL`), so that they run under the first statement's
@@ -836,7 +853,19 @@ change to its output, its storage or its requests as a security change.
 - Every byte of text from outside gray (the server, identity, a keychain,
   the environment, the disk) passes through `termtext.Clean`, directly or
   through `render`, before it reaches a terminal, and whatever is cut or
-  wrapped to fit is measured by `termtext.MaxWidth`, an upper bound. Only
+  wrapped to fit is measured by `termtext.MaxWidth`, an upper bound.
+  Columns are padded by `termtext.Width`, what an ordinary terminal draws,
+  never by `MaxWidth`, which put a row's later columns one to the left for
+  each character of East Asian ambiguous width (’, “, …, —) its text held.
+  A padded cell takes its column's width plus its own `termtext.Slack` at
+  its widest, so a padded column that is cut to fit is cut by
+  `render.fitColumn` (`termtext.WidestColumn`, `termtext.CutColumn`),
+  never by `Width` alone, and the last cell of a line by `MaxWidth` to the
+  room its own line leaves it at its widest; a column that is never cut
+  keeps room for its cells' largest slack (`render.column`). No line is
+  wider than the terminal at its widest, on any terminal: shifted there,
+  never wrapped (CLI design, section 7; `TestEveryRowFitsAndLinesUp`,
+  `FuzzFitsTheWidth`). Only
   `render` and `picker` write control sequences; the picker's are the five
   fixed strings of `picker/draw.go`, never built from data
   (`TestOnlyRenderWritesEscapes`, `TestThePickerWritesOnlyItsOwnSequences`).

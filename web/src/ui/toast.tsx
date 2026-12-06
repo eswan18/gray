@@ -1,6 +1,6 @@
 import * as RadixToast from "@radix-ui/react-toast";
 import { X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/ui/cn";
@@ -9,6 +9,7 @@ import {
   setToastsPaused,
   subscribeToToasts,
   toast,
+  useSaid,
   useToasts,
   type ShownToast,
 } from "@/ui/toast-store";
@@ -75,7 +76,38 @@ export function Toaster() {
           "max-md:inset-x-4 max-md:bottom-[calc(96px+env(safe-area-inset-bottom))] max-md:w-auto",
         )}
       />
+      <SaidAlone />
     </RadixToast.Provider>
+  );
+}
+
+/** How long words said alone stay in the live region: as long as Radix keeps its own announcement. */
+const SAID_MS = 1_000;
+
+/**
+ * The words a toast gained under a title already announced (toast-store's
+ * update: a completion's "Next due …", which comes with the server's
+ * answer), said alone and politely, after whatever is being said: Radix
+ * would announce the whole toast again, its title a second time. A live
+ * region of its own, there before the words come, which a modal leaves in
+ * the accessibility tree (it never hides an element with aria-live); the
+ * words go after SAID_MS, as Radix's own announcement does, so that they
+ * are not read twice when the toast is browsed.
+ */
+function SaidAlone() {
+  const said = useSaid();
+  const [gone, setGone] = useState(0);
+  useEffect(() => {
+    if (said === null) return;
+    const timer = setTimeout(() => setGone(said.serial), SAID_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
+  return (
+    // A live region by aria-live alone: no role, so that it is never taken
+    // for the page's status (the offline banner's, a screen's).
+    <div aria-live="polite" className="sr-only">
+      {said !== null && said.serial !== gone ? <span key={said.serial}>{said.text}</span> : null}
+    </div>
   );
 }
 
@@ -208,9 +240,15 @@ function ToastItem({ toast: t }: { toast: ShownToast }) {
       )}
     >
       <div className="min-w-0 flex-1 py-0.5">
-        {/* At most three lines, by style alone: the text, and so what a
-            screen reader is told, is whole. */}
-        <RadixToast.Title className="line-clamp-3 font-medium [overflow-wrap:anywhere]">
+        {/* At most three lines, or one over a description that must not be
+            the part cut, by style alone: the text, and so what a screen
+            reader is told, is whole. */}
+        <RadixToast.Title
+          className={cn(
+            t.titleLines === 1 ? "line-clamp-1" : "line-clamp-3",
+            "font-medium [overflow-wrap:anywhere]",
+          )}
+        >
           {t.title}
         </RadixToast.Title>
         {t.description ? (

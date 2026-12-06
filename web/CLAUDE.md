@@ -167,6 +167,16 @@ treat a change to what it renders, stores or sends as a security change.
   height (Safari; Chrome on macOS), which the pinned headless browser does
   not show. The scrim is its own token: `inverse`, light in the dark
   theme, washes the page out instead of dimming it.
+- **A toast says what the server did that the row does not show,** as the
+  CLI's action lines say it, from the server's answer, never a date the
+  app worked out (`features/task/action-words.ts`): a completion's next
+  due date or "Repeats no more", a reopen's date, a skip's two dates, a
+  quick date's repeat that skips months; never what the row already
+  shows unchanged, nor an id. The detail is the toast's description,
+  under a title cut to one line (`titleLines: 1`), so that a long title
+  is what is cut; one added to a toast already shown is said alone
+  (`toast-store.ts`'s `update`), so that a screen reader hears the title
+  once.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,
@@ -393,6 +403,18 @@ treat a change to what it renders, stores or sends as a security change.
 
 ## Traps
 
+- **The rendered address lags the router's.** A navigation lands in the
+  router at once (`router.state.location`) and on the page once React has
+  rendered it, a transition, which a busy machine finishes after the next
+  key: a second `g t` read `useLocation()`, found the Overview still on
+  show, and pushed Today again, an entry more for Back. What decides a
+  navigation by where the app is (push or replace) reads `useAddressNow()`
+  (`lib/address-now.tsx`), the router's own address; what renders reads
+  `useLocation()`. `keyboard.test.tsx` presses between the two by holding
+  a screen's render back: a route whose component is `lazy`, waiting for
+  the test. Never `use()` of a held promise there: a render that suspends
+  on it inside a synchronous `act` (user-event's, `fireEvent`'s) is dropped
+  with the act's queue and never retried.
 - **A list refetch runs roll-forward,** which can make the server refuse
   an Undo: hold the refetch gate for as long as an Undo is offered, and
   route every invalidation of a list or a task through it (see "Web

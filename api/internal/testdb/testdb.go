@@ -75,7 +75,48 @@ const builtinLocale = `TEMPLATE template0 LOCALE_PROVIDER builtin BUILTIN_LOCALE
 // GRAY_REQUIRE_DOCKER is 1.
 func Fresh(t testing.TB) *DB {
 	t.Helper()
-	return newDB(t, migrate.Up, builtinLocale)
+	db := newDB(t, migrate.Up, builtinLocale)
+	if os.Getenv(collideEnv) == "1" {
+		CollideTaskIDs(t, db)
+	}
+	return db
+}
+
+// collideEnv names the environment variable that, set to 1, makes Fresh
+// give each database CollideTaskIDs' ids (api/CLAUDE.md, "Tests").
+const collideEnv = "GRAY_TASK_IDS_COLLIDE"
+
+// CollideTaskIDs makes the id of each task gray_app makes in db "d00d", a
+// zero for each task its maker can see (every task a short id counts,
+// deleted ones too), "1", then random digits. The short id a task has as
+// it is made, "d00d" and its zeros, then begins every id made after it and
+// names them all, where with random ids it names a later task one time in
+// 65,536 for each task made; a short id read again still names its task
+// alone. Past a maker's 26th task, and for the owner's inserts, ids are
+// random.
+func CollideTaskIDs(t testing.TB, db *DB) {
+	t.Helper()
+	_, err := db.Owner.Exec(context.Background(), `
+		CREATE FUNCTION gray.colliding_task_id() RETURNS uuid LANGUAGE plpgsql VOLATILE AS $f$
+		DECLARE
+			n int;
+		BEGIN
+			IF current_user <> 'gray_app' THEN
+				RETURN gen_random_uuid();
+			END IF;
+			SELECT count(*) INTO n FROM gray.tasks;
+			IF n > 26 THEN
+				RETURN gen_random_uuid();
+			END IF;
+			RETURN ('d00d' || repeat('0', n) || '1' || left(replace(gen_random_uuid()::text, '-', ''), 27 - n))::uuid;
+		END
+		$f$;
+		REVOKE EXECUTE ON FUNCTION gray.colliding_task_id() FROM PUBLIC;
+		GRANT EXECUTE ON FUNCTION gray.colliding_task_id() TO gray_app;
+		ALTER TABLE gray.tasks ALTER COLUMN id SET DEFAULT gray.colliding_task_id();`)
+	if err != nil {
+		t.Fatalf("testdb: colliding task ids: %v", err)
+	}
 }
 
 // AtVersion is Fresh with a database migrated only as far as version, for

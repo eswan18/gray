@@ -41,7 +41,12 @@ import { useSyncExternalStore } from "react";
  *     caller timing a window stops its clock too (WCAG 2.2.1, timing
  *     adjustable). Radix pauses its own durations the same way.
  *   - update merges what it is given: a member given as undefined is
- *     removed. A change of title or description is announced again.
+ *     removed. A change of title is announced again, the whole toast; a
+ *     new description under the same title, alone and politely (useSaid),
+ *     so that a screen reader hears the title once: a completion's "Next
+ *     due …", which arrives with the server's answer.
+ *   - titleLines 1 keeps the title to one line, by style alone, under a
+ *     description that must never be the part cut: a long task's title is.
  *   - At most MAX_TOASTS show, the newest last; showing another lets the
  *     oldest go, and its id then does nothing.
  *   - Toasts never take focus. Each can be dismissed (its button, Escape
@@ -64,6 +69,8 @@ export interface ToastInput {
   duration?: number;
   /** Milliseconds of a draining bar, from when it is set. */
   countdown?: number;
+  /** The most lines the title shows: 3 when left out; 1 under a description that is what matters. */
+  titleLines?: 1;
   /**
    * Announced politely, after what a screen reader is saying, instead of at
    * once: for a confirmation nothing waits on, such as quick add's "Added …".
@@ -77,7 +84,7 @@ export interface ToastInput {
 /** A toast as the Toaster renders it. */
 export interface ShownToast extends ToastInput {
   readonly id: string;
-  /** Changes when the words change, so the toast is announced again. */
+  /** Changes when the title changes, so the toast is announced again. */
   readonly version: number;
   /** When the countdown ends (Date.now() time), while it runs. */
   readonly countdownEndsAt?: number;
@@ -85,10 +92,17 @@ export interface ShownToast extends ToastInput {
   readonly countdownLeft?: number;
 }
 
+/** Words said alone (update's new description under a title already announced); serial tells two alike apart. */
+export interface Said {
+  readonly text: string;
+  readonly serial: number;
+}
+
 export const DEFAULT_DURATION_MS = 5_000;
 export const MAX_TOASTS = 3;
 
 let toasts: readonly ShownToast[] = [];
+let said: Said | null = null;
 let serial = 0;
 let paused = false;
 const listeners = new Set<() => void>();
@@ -136,16 +150,21 @@ export const toast = {
     return id;
   },
 
-  /** Changes the toast id by t's members; nothing when it is gone. */
+  /**
+   * Changes the toast id by t's members; nothing when it is gone. A new
+   * title is announced again with the whole toast; a new description under
+   * the same title is said alone (useSaid).
+   */
   update(id: string, t: Partial<ToastInput>): void {
     if (!toasts.some((x) => x.id === id)) return;
     set(
       toasts.map((x) => {
         if (x.id !== id) return x;
-        const reworded =
-          ("title" in t && t.title !== x.title) ||
-          ("description" in t && t.description !== x.description);
-        let next: ShownToast = { ...x, ...t, version: reworded ? x.version + 1 : x.version };
+        const retitled = "title" in t && t.title !== x.title;
+        if (!retitled && t.description && t.description !== x.description) {
+          said = { text: t.description, serial: (said?.serial ?? 0) + 1 };
+        }
+        let next: ShownToast = { ...x, ...t, version: retitled ? x.version + 1 : x.version };
         if ("countdown" in t) next = withCountdown(next, t.countdown);
         return next;
       }),
@@ -196,10 +215,16 @@ export function subscribeToToasts(listener: () => void): () => void {
 }
 
 const current = () => toasts;
+const currentSaid = () => said;
 
 /** The toasts now, newest last: what the Toaster renders. */
 export function useToasts(): readonly ShownToast[] {
   return useSyncExternalStore(subscribeToToasts, current, current);
+}
+
+/** The words last said alone (update), for the Toaster's own polite announcement; null for none yet. */
+export function useSaid(): Said | null {
+  return useSyncExternalStore(subscribeToToasts, currentSaid, currentSaid);
 }
 
 /** The toast store, for a component: the same object as toast. */
@@ -210,5 +235,6 @@ export function useToast(): Toasts {
 /** Forgets every toast: for tests, which share the module between them. */
 export function resetToasts(): void {
   setToastsPaused(false);
+  said = null;
   set([]);
 }

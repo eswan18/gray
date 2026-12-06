@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -136,4 +137,131 @@ func TestCutMaxLeft(t *testing.T) {
 			assert.True(t, strings.HasSuffix(s, strings.TrimPrefix(got, Ellipsis)), "%q at %d: %q", s, w, got)
 		}
 	}
+}
+
+// The characters of East Asian ambiguous width that ordinary titles hold:
+// typographic quotes and apostrophes, the ellipsis, dashes, the
+// multiplication sign, the degree sign. Each is one column on an ordinary
+// terminal and two on one set for East Asian text.
+var ambiguous = []string{"’", "‘", "“", "”", "…", "—", "–", "×", "°", "§", "±"}
+
+func TestSlack(t *testing.T) {
+	for _, s := range ambiguous {
+		assert.Equal(t, 1, Width(s), "%q", s)
+		assert.Equal(t, 2, MaxWidth(s), "%q", s)
+		assert.Equal(t, 1, Slack(s), "%q", s)
+	}
+	assert.Equal(t, 0, Slack("Buy milk"))
+	assert.Equal(t, 0, Slack("牛乳"), "wide everywhere: no slack")
+	assert.Equal(t, 1, Slack("Anna’s parents"))
+	assert.Equal(t, 4, Slack(family))
+	assert.Equal(t, 3, Slack("Жук"), "Cyrillic is of ambiguous width")
+	assert.Equal(t, 0, Slack(""))
+}
+
+func TestCutColumn(t *testing.T) {
+	assert.Equal(t, "abc", CutColumn("abc", 3, 0), "whole when it fits")
+	assert.Equal(t, "ab"+Ellipsis, CutColumn("abcd", 3, 1), "the ellipsis is one column and one of slack")
+	assert.Equal(t, "abc", CutColumn("abcd", 3, 0), "no slack for the ellipsis: as much as fits")
+	assert.Equal(t, "Anna’s parents", CutColumn("Anna’s parents", 20, 1))
+	assert.Equal(t, "Anna"+Ellipsis, CutColumn("Anna’s parents", 10, 1), "slack 1 is the ellipsis': the ’ does not fit")
+	assert.Equal(t, "Anna’s pa"+Ellipsis, CutColumn("Anna’s parents", 10, 2))
+	assert.Equal(t, Ellipsis, CutColumn(family+" dinner", 10, 3), "a cluster is never split")
+	assert.Equal(t, family+" d"+Ellipsis, CutColumn(family+" dinner", 5, 5))
+	assert.Equal(t, "", CutColumn("abc", 0, 5))
+	for _, s := range []string{"abcdef", "Anna’s “gift” — maybe…", "Купить молоко", family + family + "x", "牛乳を買う", "áb́c"} {
+		for w := 0; w <= 12; w++ {
+			for slack := 0; slack <= 6; slack++ {
+				got := CutColumn(s, w, slack)
+				assert.LessOrEqual(t, Width(got), w, "%q at %d, %d: %q", s, w, slack, got)
+				assert.LessOrEqual(t, Slack(got), slack, "%q at %d, %d: %q", s, w, slack, got)
+				assert.True(t, strings.HasPrefix(s, strings.TrimSuffix(got, Ellipsis)), "%q at %d, %d: %q", s, w, slack, got)
+				assert.Equal(t, bruteCutColumn(s, w, slack), got, "%q at %d, %d", s, w, slack)
+			}
+		}
+	}
+}
+
+// bruteCutColumn is CutColumn by trying every start of s between grapheme
+// clusters, longest first.
+func bruteCutColumn(s string, w, slack int) string {
+	if Width(s) <= w && Slack(s) <= slack {
+		return s
+	}
+	starts := clusterStarts(s)
+	for i := len(starts) - 1; i >= 0; i-- {
+		head := dropJoiners(s[:starts[i]])
+		if w >= 1 && slack >= 1 {
+			if c := head + Ellipsis; Width(c) <= w && Slack(c) <= slack {
+				return c
+			}
+			continue
+		}
+		if Width(head) <= w && Slack(head) <= slack {
+			return head
+		}
+	}
+	return ""
+}
+
+// clusterStarts are the byte offsets at which s's grapheme clusters
+// begin, the first of them 0.
+func clusterStarts(s string) []int {
+	var out []int
+	g := graphemes.FromString(s)
+	for g.Next() {
+		out = append(out, g.Start())
+	}
+	return out
+}
+
+func TestWidestColumn(t *testing.T) {
+	assert.Equal(t, 10, WidestColumn("abc", 10, 10), "a text that fits whole fits any column up to the room")
+	assert.Equal(t, 14, WidestColumn("Anna’s parents", 20, 14))
+	assert.Equal(t, 12, WidestColumn("Anna’s parents", 14, 14), "Anna’s pare… is 12 columns and 14 at its widest")
+	assert.Equal(t, 9, WidestColumn("abcdefghijkl", 10, 12), "abcdefgh… is 9 columns and 10 at its widest")
+	assert.Equal(t, 5, WidestColumn("Купить молоко", 10, 13), "Купи… is 5 columns, and 10 at its widest")
+	assert.Equal(t, 0, WidestColumn("abc", 0, 3))
+	for _, s := range append([]string{"abcdef", "Anna’s “gift” — maybe…", "Купить молоко", family + family + "x",
+		"牛乳を買う", "áb́c", "’’’’’’’’’’", ""}, ambiguous...) {
+		for room := 0; room <= 30; room++ {
+			for most := 0; most <= 25; most++ {
+				assert.Equal(t, bruteWidestColumn(s, room, most), WidestColumn(s, room, most), "%q, room %d, most %d", s, room, most)
+			}
+		}
+	}
+}
+
+// bruteWidestColumn is WidestColumn by trying every width.
+func bruteWidestColumn(s string, room, most int) int {
+	for w := most; w > 0; w-- {
+		if w+Slack(Truncate(s, w)) <= room {
+			return w
+		}
+	}
+	return 0
+}
+
+// FuzzColumn: whatever the text, CutColumn keeps within both bounds, is a
+// start of the text and the longest that does, and WidestColumn is the
+// widest column that holds it.
+func FuzzColumn(f *testing.F) {
+	f.Add("Anna’s parents", 10, 2)
+	f.Add(family+family, 5, 3)
+	f.Add("Купить молоко", 8, 4)
+	f.Fuzz(func(t *testing.T, s string, w, slack int) {
+		s = Clean(s)
+		if len(s) > 400 || w < 0 || w > 60 || slack < 0 || slack > 60 {
+			t.Skip()
+		}
+		got := CutColumn(s, w, slack)
+		if Width(got) > w || Slack(got) > slack || !strings.HasPrefix(s, strings.TrimSuffix(got, Ellipsis)) ||
+			got != bruteCutColumn(s, w, slack) {
+			t.Fatalf("CutColumn(%q, %d, %d) = %q, not %q", s, w, slack, got, bruteCutColumn(s, w, slack))
+		}
+		room := w + slack
+		if want, got := bruteWidestColumn(s, room, w), WidestColumn(s, room, w); want != got {
+			t.Fatalf("WidestColumn(%q, %d, %d) = %d, not %d", s, room, w, got, want)
+		}
+	})
 }
