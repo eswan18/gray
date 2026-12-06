@@ -9,6 +9,7 @@ import { AccountMenu, initialOf } from "@/features/account/account-menu";
 import { welcomeOf } from "@/features/welcome/welcome-state";
 import { browser } from "@/lib/browser";
 import { writeDraft } from "@/lib/drafts";
+import { SNAPSHOT_KEY, SNAPSHOT_OFF_KEY, snapshotsOn } from "@/lib/snapshot";
 import { runAxe } from "@/test/axe";
 import { user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, noContent } from "@/test/http";
@@ -151,8 +152,8 @@ describe("the introduction", () => {
     await user.tab();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(item(/^Time zone/)).toHaveFocus());
-    // Past the theme's three choices.
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    // Past the theme's three choices and keeping the tasks on this device.
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(item("Show the introduction")).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(welcomeOf(queryClient).get().asked).toBe(true);
@@ -273,3 +274,31 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+describe("keeping the tasks on this device", () => {
+  const NAME = "Keep my tasks on this device for faster opening";
+  const keep = () => within(menu()).getByRole("menuitemcheckbox", { name: NAME });
+
+  it("is on by default, and turning it off removes what is kept and stays off", async () => {
+    window.localStorage.setItem(SNAPSHOT_KEY, "{}");
+    const { user } = setup();
+    await user.click(account());
+    expect(keep()).toHaveAttribute("aria-checked", "true");
+    await user.click(keep());
+    // The menu stays open, showing the switch's new state.
+    expect(keep()).toHaveAttribute("aria-checked", "false");
+    expect(window.localStorage.getItem(SNAPSHOT_KEY)).toBeNull();
+    expect(window.localStorage.getItem(SNAPSHOT_OFF_KEY)).toBe("off");
+    expect(snapshotsOn()).toBe(false);
+    await user.click(keep());
+    expect(keep()).toHaveAttribute("aria-checked", "true");
+    expect(window.localStorage.getItem(SNAPSHOT_OFF_KEY)).toBeNull();
+  });
+
+  it("is read from this device", async () => {
+    window.localStorage.setItem(SNAPSHOT_OFF_KEY, "off");
+    const { user } = setup();
+    await user.click(account());
+    expect(keep()).toHaveAttribute("aria-checked", "false");
+  });
+});

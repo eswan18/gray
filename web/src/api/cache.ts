@@ -1,6 +1,7 @@
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
+import { isProvisional } from "@/lib/snapshot";
 import type { Label, Project, Task } from "@/api/types.gen";
 import { byNameThenId } from "@/lib/order";
 
@@ -10,9 +11,11 @@ import { byNameThenId } from "@/lib/order";
  * that would land over something shown is stopped. A first read, with
  * nothing yet to show, is left to finish: stopped, it would leave its
  * screen loading until something reads it again, which an undo window can
- * hold back.
+ * hold back. Data painted from the Overview's snapshot and not yet read
+ * (lib/snapshot.ts's provisional) counts as a first read's: its read is
+ * left to finish too.
  */
-export const kept = (q: Query) => q.state.data !== undefined;
+export const kept = (q: Query) => q.state.data !== undefined && !isProvisional(q);
 
 /** Whether v is a task as the server sends one, by members every task has and nothing else holding a task does. */
 function isTask(v: object): v is Task {

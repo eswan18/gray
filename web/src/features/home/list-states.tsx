@@ -4,9 +4,8 @@ import { isApiError } from "@/api/errors";
 import { messageOf } from "@/lib/report";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
-import { cn } from "@/ui/cn";
+import { SkeletonSections } from "@/ui/skeleton";
 import { toast } from "@/ui/toast-store";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
  * What a screen of sections (the Overview, Today, Upcoming, a project's)
@@ -16,23 +15,12 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
  */
 
 /**
- * The first section's shape while the list is first asked for: a heading's
- * bar, the rule's, and a row's, so the column does not jump when the
- * sections arrive in their place.
+ * The sections' shape while the list is first asked for (ui/skeleton.tsx):
+ * headings, rules and rows where the sections will be, so the column does
+ * not jump when they arrive; unseen for a blink, and said once.
  */
 export function SectionsLoading({ layout }: { layout: Layout }) {
-  const bar = "rounded-sm bg-chip";
-  return (
-    <div data-testid="home-loading" aria-busy="true" className="flex flex-col">
-      <VisuallyHidden>Loading your tasks…</VisuallyHidden>
-      <div data-placeholder="" className={cn(bar, "h-3 w-24")} />
-      <div data-placeholder="" className={cn(bar, "mt-2 mb-2 h-3 w-3/4")} />
-      <div
-        data-placeholder=""
-        className={cn(bar, "w-full", layout === "phone" ? "h-[52px]" : "h-[38px]")}
-      />
-    </div>
-  );
+  return <SkeletonSections layout={layout} testId="home-loading" />;
 }
 
 /** A first read that failed: what went wrong, in report's words, and "Try again". */

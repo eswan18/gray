@@ -311,22 +311,32 @@ export function useOpenRowMenuFromKeys(): (selectedId: string | null) => boolean
  * why the query is not any-hover's) but whose finger cannot. Above the
  * title's stretched link, as the checkbox is.
  */
-export function MoreButton({ title, open, ref, onPointerDown, onClick }: MoreProps) {
+export function MoreButton({
+  title,
+  open,
+  ref,
+  onPointerDown,
+  onClick,
+  disabled = false,
+}: MoreProps & { disabled?: boolean }) {
   return (
     <button
       ref={ref}
       type="button"
+      // The list is the snapshot's, not yet read (ui/rows-wait.ts).
+      disabled={disabled}
       aria-label={`More actions for “${title}”`}
       aria-haspopup="menu"
       aria-expanded={open}
-      onPointerDown={onPointerDown}
-      onClick={onClick}
+      onPointerDown={disabled ? undefined : onPointerDown}
+      onClick={disabled ? undefined : onClick}
       data-row-more=""
       className={cn(
         "relative z-[1] -ml-2 inline-flex size-7 shrink-0 items-center justify-center rounded-md",
         "text-muted hover:bg-chip hover:text-fg aria-expanded:bg-chip aria-expanded:text-fg",
         "[@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 group-focus-within/row:opacity-100",
         "group-hover/row:opacity-100 aria-expanded:opacity-100",
+        "disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent",
       )}
     >
       <EllipsisVertical aria-hidden="true" size={16} />

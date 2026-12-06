@@ -1,0 +1,140 @@
+import { Plus, ChevronDown } from "lucide-react";
+import { useLocation } from "react-router";
+
+import { currentScreen } from "@/features/rail/rail-model";
+import { screenHeadingClass } from "@/features/shell/screen-heading";
+import type { Layout } from "@/lib/use-layout";
+import { cn } from "@/ui/cn";
+import { fieldFrame } from "@/ui/field-frame";
+import { Kbd } from "@/ui/kbd";
+import { Bar, Skeleton, SkeletonRows, SkeletonSections, TextBar } from "@/ui/skeleton";
+
+/**
+ * What the shell draws where data will come before GET /me has answered
+ * (the session gate's pending session, session-pending.ts; instant-open
+ * design, "Skeletons"), and the pieces a screen draws in the place of
+ * what needs /me: quick add's frame, the account button's. Each is the
+ * shape of what replaces it, in its place, so that nothing moves when it
+ * does.
+ */
+
+/**
+ * Quick add's inline frame (quick-add.tsx) while /me has not answered:
+ * its border, its +, a bar where the field's words go, More's box and the
+ * n key, at the field's own height. Nothing in it can be focused.
+ */
+export function QuickAddFrame() {
+  return (
+    <div
+      aria-hidden="true"
+      data-quick-add-frame=""
+      className={cn(fieldFrame, "rounded-lg bg-raised")}
+    >
+      <div className="flex items-center gap-2.5 px-3 py-[11px]">
+        <Plus size={16} className="shrink-0 text-muted" />
+        <span className="min-w-0 flex-1">
+          <TextBar textClass="text-[15px]" width="w-40" />
+        </span>
+        {/* More's own box and words, drawn as a bar, so that it is More's size. */}
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-chip px-2 py-1 text-meta text-transparent motion-safe:animate-skeleton">
+          More
+          <ChevronDown size={14} />
+        </span>
+        <Kbd>n</Kbd>
+      </div>
+    </div>
+  );
+}
+
+/** A screen's heading whose words are not known yet (a project's, a saved filter's): its line, as a bar. */
+export function HeadingBar() {
+  return <TextBar textClass={screenHeadingClass} width="w-44" />;
+}
+
+/** The account button's circle (account-menu.tsx), before /me has said who is signed in. */
+export function AccountSkeleton({ layout }: { layout: Layout }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center",
+        layout === "phone" && "size-11",
+      )}
+    >
+      <span className="block size-7 rounded-full border border-line bg-chip motion-safe:animate-skeleton" />
+    </span>
+  );
+}
+
+/** The phone's add button (features/phone/add-button.tsx), in its place, before /me has answered. */
+export function PhoneAddSkeleton() {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "fixed right-[18px] bottom-[calc(26px+env(safe-area-inset-bottom))] z-30",
+        "block size-14 rounded-full bg-chip motion-safe:animate-skeleton",
+      )}
+    />
+  );
+}
+
+/** A screen's heading as the screen will draw it, or its bar when its words are not known. */
+function Heading({ title }: { title: string | null }) {
+  // Not a heading yet: the screen names the page, and takes focus, itself.
+  return title === null ? (
+    <HeadingBar />
+  ) : (
+    <p aria-hidden="true" className={screenHeadingClass}>
+      {title}
+    </p>
+  );
+}
+
+/**
+ * Main's content before GET /me has answered: the screen the address
+ * names (behind a task, the list it was opened from, else the Overview),
+ * as skeletons in the shape the screen will have. The Overview, Today,
+ * Upcoming and a project's screen: quick add's frame on desktop, then
+ * sections; a saved filter's, the search and Manage: rows.
+ */
+export function PendingScreen({ layout }: { layout: Layout }) {
+  const location = useLocation();
+  const screen = currentScreen(location);
+  const desktop = layout === "desktop";
+  switch (screen?.kind) {
+    case "overview":
+    case "today":
+    case "upcoming":
+    case "project": {
+      const title =
+        screen.kind === "today" ? "Today" : screen.kind === "upcoming" ? "Upcoming" : null;
+      return (
+        <>
+          {screen.kind === "overview" ? null : <Heading title={title} />}
+          {desktop ? <QuickAddFrame /> : null}
+          <SkeletonSections layout={layout} />
+        </>
+      );
+    }
+    case "filter":
+    case "search":
+    case "manage":
+      return (
+        <>
+          <Heading
+            title={screen.kind === "search" ? "Search" : screen.kind === "manage" ? "Manage" : null}
+          />
+          <Skeleton label={screen.kind === "manage" ? "Loading…" : "Loading your tasks…"}>
+            <SkeletonRows layout={layout} count={6} />
+          </Skeleton>
+        </>
+      );
+    default:
+      return (
+        <Skeleton label="Loading…">
+          <Bar className="h-3 w-1/2" />
+        </Skeleton>
+      );
+  }
+}

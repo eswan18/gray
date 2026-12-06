@@ -1,9 +1,11 @@
 import { http, HttpResponse } from "msw";
 
-import { queueForTests, send, type Call } from "@/api/client";
+import { ACCOUNT_RELOAD_MS, queueForTests, send, type Call } from "@/api/client";
 import { ApiError, isApiError, messages } from "@/api/errors";
 import { api } from "@/api/routes";
 import { onSignedOut, reachability } from "@/api/session";
+import { browser } from "@/lib/browser";
+import { setPageTagForTests, SNAPSHOT_KEY } from "@/lib/snapshot";
 import { task } from "@/test/fixtures";
 import {
   answers,
@@ -774,5 +776,68 @@ describe("send", () => {
     ]) {
       await expect(send({ method: "GET", path, kind: "read" })).rejects.toThrow(/not a path/);
     }
+  });
+});
+
+describe("one account a page", () => {
+  const OURS = "AbCdEfGhIjKlMnOpQrStUv";
+  const THEIRS = "ZyXwVuTsRqPoNmLkJiHgFe";
+  const answerAs = (tag: string | null) =>
+    server.use(
+      http.get("/api/v1/me", () =>
+        HttpResponse.json(ME, { headers: tag === null ? {} : { "Gray-Account": tag } }),
+      ),
+    );
+  const read = () => send({ method: "GET", path: "/api/v1/me", kind: "read" });
+
+  it("hands on an answer of the page's account, or one that names none", async () => {
+    setPageTagForTests(OURS);
+    answerAs(OURS);
+    await expect(outcome(read())).resolves.toEqual({ ok: true, value: ME });
+    answerAs(null);
+    await expect(outcome(read())).resolves.toEqual({ ok: true, value: ME });
+  });
+
+  it("checks nothing on a page with no tag: a session from before the account cookie", async () => {
+    const reload = vi.spyOn(browser, "reload").mockImplementation(() => {});
+    answerAs(THEIRS);
+    await expect(outcome(read())).resolves.toEqual({ ok: true, value: ME });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("never hands on another account's answer: the snapshot goes and the page reloads", async () => {
+    const reload = vi.spyOn(browser, "reload").mockImplementation(() => {});
+    window.localStorage.setItem(SNAPSHOT_KEY, "{}");
+    setPageTagForTests(OURS);
+    answerAs(THEIRS);
+    let settled = false;
+    void read().then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await until(() => reload.mock.calls.length > 0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(settled).toBe(false);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(window.localStorage.getItem(SNAPSHOT_KEY)).toBeNull();
+  });
+
+  it("reloads at most once in ten seconds; a second is the session's end", async () => {
+    const reload = vi.spyOn(browser, "reload").mockImplementation(() => {});
+    const signedOut = vi.fn();
+    const stop = onSignedOut(signedOut);
+    setPageTagForTests(OURS);
+    answerAs(THEIRS);
+    void read();
+    await until(() => reload.mock.calls.length === 1);
+    const e = apiError(await failure(read()));
+    expect(e.kind).toBe("signed-out");
+    expect(signedOut).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
+    // Ten seconds on, another account's answer reloads again.
+    await vi.advanceTimersByTimeAsync(ACCOUNT_RELOAD_MS);
+    void read();
+    await until(() => reload.mock.calls.length === 2);
+    stop();
   });
 });

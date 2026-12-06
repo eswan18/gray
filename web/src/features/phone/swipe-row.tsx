@@ -38,11 +38,17 @@ export function RowSwipe(props: {
   onComplete(): void;
   /** A finger held on the row (swipe.ts's long press): the row's actions open. */
   onLongPress?(): void;
+  /** The row's actions wait (ui/rows-wait.ts): no swipe, no long press. */
+  disabled?: boolean;
   children: ReactNode;
 }) {
   if (props.layout !== "phone") return props.children;
   return (
-    <SwipeRow onComplete={props.onComplete} onLongPress={props.onLongPress}>
+    <SwipeRow
+      onComplete={props.onComplete}
+      onLongPress={props.onLongPress}
+      disabled={props.disabled === true}
+    >
       {props.children}
     </SwipeRow>
   );
@@ -51,14 +57,16 @@ export function RowSwipe(props: {
 function SwipeRow({
   onComplete,
   onLongPress,
+  disabled,
   children,
 }: {
   onComplete(): void;
   onLongPress?(): void;
+  disabled: boolean;
   children: ReactNode;
 }) {
   const zoomed = usePinchZoomed();
-  const swipe = useSwipeToComplete(onComplete, !zoomed, onLongPress);
+  const swipe = useSwipeToComplete(onComplete, !zoomed && !disabled, onLongPress);
   const moved = swipe.offset > 0 || swipe.settling;
   return (
     <div

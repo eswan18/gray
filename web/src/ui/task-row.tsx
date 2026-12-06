@@ -13,6 +13,7 @@ import { cn } from "@/ui/cn";
 import { OverdueWords, overdueDate } from "@/ui/overdue";
 import { PriorityBadge } from "@/ui/priority-badge";
 import { RoundCheck } from "@/ui/round-check";
+import { tellRowsWait, useRowsWait } from "@/ui/rows-wait";
 
 export interface TaskRowProps {
   task: Task;
@@ -96,6 +97,8 @@ export function TaskRow({
     if (selected && takeRowFocus(task.id)) focusRow(task.id);
   }, [selected, task.id]);
   const menu = useRowMenu(task, today, layout);
+  // The list is the snapshot's, not yet read: the row's actions wait.
+  const waits = useRowsWait();
   const measure = virtual?.ref;
   const { rowRef } = menu;
   const liRef = useCallback(
@@ -139,6 +142,7 @@ export function TaskRow({
         // Completed, or being completed: a press would ask the server to
         // complete it again. Undo, or the panel's Reopen, takes it back.
         readOnly={done}
+        disabled={waits && !done}
         label={`Complete “${task.title}”`}
         onChange={() => onComplete(task)}
       />
@@ -153,13 +157,26 @@ export function TaskRow({
       aria-posinset={virtual ? virtual.index + 1 : undefined}
       aria-setsize={virtual?.setSize}
       style={virtual?.style}
-      onContextMenu={menu.onContextMenu}
+      onContextMenu={
+        waits && menu.onContextMenu
+          ? (e) => {
+              if (e.shiftKey) return;
+              e.preventDefault();
+              tellRowsWait();
+            }
+          : menu.onContextMenu
+      }
       className={cn(
         "group/row border-t border-line transition-colors duration-300",
         (selected || advanced || menu.open) && "bg-chip",
       )}
     >
-      <RowSwipe layout={layout} onComplete={() => onComplete(task)} onLongPress={menu.onLongPress}>
+      <RowSwipe
+        layout={layout}
+        onComplete={() => onComplete(task)}
+        onLongPress={menu.onLongPress}
+        disabled={waits}
+      >
         <div
           data-row-line=""
           className={cn(
@@ -195,7 +212,7 @@ export function TaskRow({
               <Due task={task} today={today} withinDay={withinDay} className={DUE_COLUMN} />
             </>
           )}
-          {menu.more ? <MoreButton {...menu.more} /> : null}
+          {menu.more ? <MoreButton {...menu.more} disabled={waits} /> : null}
         </div>
       </RowSwipe>
     </li>

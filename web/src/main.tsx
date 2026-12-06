@@ -7,6 +7,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 
+import { openApp, createApiClients } from "./api/query-client";
 import { App } from "./app";
 import { createAppRouter } from "./routes";
 import { ThemeProvider } from "./theme/theme";
@@ -23,10 +24,16 @@ if (!root) throw new Error("index.html has no #root");
 // The browser's router: the address bar is the app's state (design 9).
 const router = createAppRouter();
 
+// The page's server state, made before the first render: the Overview's
+// snapshot painted when it may be, and what the page needs asked for at
+// once (instant-open design).
+const clients = createApiClients();
+openApp(clients.queryClient, window.location.pathname);
+
 createRoot(root).render(
   <StrictMode>
     <ThemeProvider>
-      <App router={router} />
+      <App router={router} clients={clients} />
     </ThemeProvider>
   </StrictMode>,
 );

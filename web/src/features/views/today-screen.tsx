@@ -9,9 +9,11 @@ import { sectionRowIds, Sections, useSectionSelection } from "@/features/home/se
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { countFigure, todayCountWords } from "@/features/rail/rail-model";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { useProvisional } from "@/lib/snapshot";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
+import { RowsWaitContext } from "@/ui/rows-wait";
 
 /** The Overview's sections Today shows, by key, in the server's order. */
 const TODAY_SECTIONS: ReadonlySet<string> = new Set(["overdue", "today"]);
@@ -39,6 +41,8 @@ export function TodayScreen() {
   const layout = useLayout();
   // Behind an open task, what is cached is not read again as it mounts.
   const home = useHome({ behind: useBehindTask() });
+  // Painted from the snapshot and not yet read: marked busy, its rows waiting.
+  const provisional = useProvisional(keys.home);
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
   const sections = useMemo(() => (home.data ? todaySections(home.data.sections) : []), [home.data]);
@@ -66,14 +70,14 @@ export function TodayScreen() {
           completion={completion}
           openDays={NO_DAYS}
           onToggleDay={() => {}}
-          busy={home.isFetching}
+          busy={home.isFetching || provisional}
         />
       );
   } else if (home.isError) {
     content = (
       <LoadFailure
         error={home.error}
-        busy={home.isFetching}
+        busy={home.isFetching || provisional}
         onRetry={() => void home.refetch()}
         layout={layout}
       />
@@ -91,7 +95,7 @@ export function TodayScreen() {
         ) : null}
       </ScreenHeading>
       <QuickAddSlot layout={layout} selectedId={selectedId} screen={TODAY_SCREEN} />
-      {content}
+      <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
     </>
   );
 }

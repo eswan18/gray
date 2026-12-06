@@ -10,14 +10,14 @@ import { api } from "@/api/routes";
 import type { SavedFilter, Task } from "@/api/types.gen";
 import { useFilterTasks } from "@/features/filter/use-filter-tasks";
 import { HeadingCount } from "@/features/home/heading-count";
-import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
+import { LoadFailure, useRefreshFailure } from "@/features/home/list-states";
 import { SectionRule } from "@/features/home/section-rule";
 import { arrivedToEdit } from "@/features/manage/edit-entry";
 import { FilterEditor, filterDraftName } from "@/features/manage/filter-editor";
 import { filterQuestion } from "@/features/manage/questions";
 import { deleteFilter } from "@/features/manage/writes";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { Results, ROW_HEIGHT } from "@/features/search/results";
+import { Results } from "@/features/search/results";
 import { FILTER_BUSY } from "@/features/search/search-screen";
 import { WhereError } from "@/features/search/where-error";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
@@ -31,6 +31,8 @@ import { useScreenSelection } from "@/slots/keyboard";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { Button } from "@/ui/button";
 import { toast } from "@/ui/toast-store";
+import { Skeleton, SkeletonRows } from "@/ui/skeleton";
+import { HeadingBar } from "@/features/shell/pending";
 
 /** The toast after a saved filter is deleted from its own screen (phase 2 design 7.3). */
 export function deletedFilterToast(name: string): string {
@@ -140,7 +142,10 @@ export function FilterScreen({ filterId }: { filterId: string }) {
         />
       </>
     ) : (
-      <SectionsLoading layout={layout} />
+      <>
+        <HeadingBar />
+        <Loading layout={layout} />
+      </>
     );
   }
 
@@ -382,18 +387,11 @@ function RunFailure({
   );
 }
 
-/** Rows' shapes while the filter is first run, so the list does not jump in (the search's). */
+/** Rows' shapes while the list is first asked for (ui/skeleton.tsx), so it does not jump in. */
 function Loading({ layout }: { layout: Layout }) {
   return (
-    <div data-testid="filter-loading" aria-hidden="true" className="flex flex-col gap-px">
-      {[0, 1, 2].map((i) => (
-        <div
-          key={i}
-          data-placeholder=""
-          className="rounded-sm bg-chip"
-          style={{ height: ROW_HEIGHT[layout] - 1 }}
-        />
-      ))}
-    </div>
+    <Skeleton label="Loading your tasks…" testId="filter-loading">
+      <SkeletonRows layout={layout} count={6} />
+    </Skeleton>
   );
 }

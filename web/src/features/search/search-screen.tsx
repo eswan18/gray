@@ -25,7 +25,7 @@ import {
   titleTooLong,
   type SearchInput,
 } from "@/features/search/parse-input";
-import { Results, ROW_HEIGHT } from "@/features/search/results";
+import { Results } from "@/features/search/results";
 import { SaveAsFilter } from "@/features/search/save-as-filter";
 import { commandKey, SearchHelp } from "@/features/search/search-help";
 import { isClauseRefused, useSearchResults } from "@/features/search/use-search";
@@ -43,6 +43,7 @@ import { cn } from "@/ui/cn";
 import { control } from "@/ui/control";
 import { Kbd } from "@/ui/kbd";
 import { toast } from "@/ui/toast-store";
+import { Skeleton, SkeletonRows } from "@/ui/skeleton";
 
 type Mode = SearchInput["mode"];
 
@@ -636,19 +637,12 @@ function Failure(props: {
   );
 }
 
-/** Rows' shapes while a search is first asked for, so the list does not jump in. */
+/** Rows' shapes while the list is first asked for (ui/skeleton.tsx), so it does not jump in. */
 function Loading({ layout }: { layout: Layout }) {
   return (
-    <div data-testid="search-loading" aria-hidden="true" className="flex flex-col gap-px">
-      {[0, 1, 2].map((i) => (
-        <div
-          key={i}
-          data-placeholder=""
-          className="rounded-sm bg-chip"
-          style={{ height: ROW_HEIGHT[layout] - 1 }}
-        />
-      ))}
-    </div>
+    <Skeleton label="Searching…" testId="search-loading">
+      <SkeletonRows layout={layout} count={6} />
+    </Skeleton>
   );
 }
 

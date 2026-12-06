@@ -11,10 +11,12 @@ import { ShowAll } from "@/features/home/show-all";
 import { countFigure, upcomingCountWords } from "@/features/rail/rail-model";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { useProvisional } from "@/lib/snapshot";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { cn } from "@/ui/cn";
+import { RowsWaitContext } from "@/ui/rows-wait";
 
 /** Quick add's screen: the personal project, no date (phase 2 design 8). */
 const UPCOMING_SCREEN: QuickAddScreen = { kind: "upcoming" };
@@ -37,6 +39,8 @@ export function UpcomingScreen() {
   const phone = layout === "phone";
   // Behind an open task, what is cached is not read again as it mounts.
   const home = useHome({ behind: useBehindTask() });
+  // Painted from the snapshot and not yet read: marked busy, its rows waiting.
+  const provisional = useProvisional(keys.home);
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
   const section = home.data?.sections.find((s) => s.key === "coming_up");
@@ -61,7 +65,7 @@ export function UpcomingScreen() {
       ) : (
         <div
           data-testid="home-sections"
-          aria-busy={home.isFetching ? true : undefined}
+          aria-busy={home.isFetching || provisional ? true : undefined}
           className="flex flex-col"
         >
           <UpcomingDays
@@ -84,7 +88,7 @@ export function UpcomingScreen() {
     content = (
       <LoadFailure
         error={home.error}
-        busy={home.isFetching}
+        busy={home.isFetching || provisional}
         onRetry={() => void home.refetch()}
         layout={layout}
       />
@@ -107,7 +111,7 @@ export function UpcomingScreen() {
         {section ? <SectionRule name={NAME} sql={section.sql} layout={layout} /> : null}
       </div>
       <QuickAddSlot layout={layout} selectedId={selectedId} screen={UPCOMING_SCREEN} />
-      {content}
+      <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
     </>
   );
 }

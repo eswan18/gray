@@ -33,6 +33,7 @@ import { focusMain } from "@/features/shell/focus-main";
 import { toggleRailPin } from "@/lib/rail-pin";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { Bar, useBlinkPassed } from "@/ui/skeleton";
 import { Kbd } from "@/ui/kbd";
 import { popover } from "@/ui/surface";
 
@@ -269,9 +270,11 @@ export function Rail() {
  * A group of the rail, the projects or the saved filters: its name in
  * small caps while the rail is open (hidden from assistive technology,
  * which hears the list's own name), a rule while it is collapsed, both of
- * one height so that nothing moves as it opens; then its lines. Left out
- * until its list arrives, and when there is none; a list that fails says
- * so while the rail is open, with "Try again", and is left out collapsed.
+ * one height so that nothing moves as it opens; then its lines. Until its
+ * list arrives, three lines' skeletons (ui/skeleton.tsx), unseen for a
+ * blink and hidden from assistive technology, the main column saying what
+ * loads; left out when there is none; a list that fails says so while the
+ * rail is open, with "Try again", and is left out collapsed.
  */
 function Group({
   name,
@@ -295,7 +298,8 @@ function Group({
   mark(line: RailItem): ReactNode;
 }) {
   if (failed && !shown) return null;
-  if (!failed && (lines === undefined || lines.length === 0)) return null;
+  if (!failed && lines === undefined) return <GroupSkeleton name={name} shown={shown} />;
+  if (!failed && lines?.length === 0) return null;
   return (
     <>
       <div aria-hidden="true" className="mt-1 flex h-8 shrink-0 items-end px-4 pb-1.5">
@@ -324,6 +328,32 @@ function Group({
         </ul>
       )}
     </>
+  );
+}
+
+/** A group's heading and three lines, as skeletons, while its list is first read. */
+function GroupSkeleton({ name, shown }: { name: string; shown: boolean }) {
+  const seen = useBlinkPassed();
+  return (
+    <div aria-hidden="true" data-skeleton="" className={cn(!seen && "invisible")}>
+      <div className="mt-1 flex h-8 shrink-0 items-end px-4 pb-1.5">
+        {shown ? (
+          <span className="truncate text-small font-semibold tracking-[0.08em] text-muted uppercase">
+            {name}
+          </span>
+        ) : (
+          <span className="mb-1 w-6 border-t border-line" />
+        )}
+      </div>
+      {["w-24", "w-32", "w-20"].map((width) => (
+        <div key={width} className="ml-2 mr-[7px] flex h-10 items-center">
+          <span className="flex size-10 shrink-0 items-center justify-center">
+            <Bar className="size-6 rounded-md" />
+          </span>
+          {shown ? <Bar className={cn("h-3", width)} /> : null}
+        </div>
+      ))}
+    </div>
   );
 }
 

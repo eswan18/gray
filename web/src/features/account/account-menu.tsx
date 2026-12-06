@@ -8,6 +8,7 @@ import type { User } from "@/api/types.gen";
 import { TimezoneDialog } from "@/features/account/timezone-dialog";
 import { useSignOut } from "@/features/session/sign-out";
 import { welcomeOf } from "@/features/welcome/welcome-state";
+import { useSnapshotSetting } from "@/lib/snapshot";
 import { useTheme, type ThemeChoice } from "@/theme/theme";
 import { cn } from "@/ui/cn";
 import { popover } from "@/ui/surface";
@@ -34,8 +35,10 @@ function isThemeChoice(v: string): v is ThemeChoice {
 /**
  * The header's account button and its menu (web design 6 and 9): who is
  * signed in, the time zone (opening TimezoneDialog), the theme (system,
- * light or dark, kept on this device), "Show the introduction" and Sign
- * out. The username may be an email address: it is shown only inside the
+ * light or dark, kept on this device), "Keep my tasks on this device for
+ * faster opening" (the Overview's snapshot, lib/snapshot.ts: on by
+ * default, this device's, and turning it off removes what is kept at
+ * once), "Show the introduction" and Sign out. The username may be an email address: it is shown only inside the
  * open menu, never in the button, a label or a title.
  *
  * "Show the introduction" (web design 5, "A first visit") shows the
@@ -50,6 +53,7 @@ function isThemeChoice(v: string): v is ThemeChoice {
  */
 export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
   const { choice, setChoice } = useTheme();
+  const [keeping, setKeeping] = useSnapshotSetting();
   const button = useRef<HTMLButtonElement>(null);
   const [zoneOpen, setZoneOpen] = useState(false);
   // The dialog opens once the menu has closed and given focus back, so the
@@ -153,6 +157,21 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
+          <DropdownMenu.Separator className="my-1 h-px bg-line" />
+          <DropdownMenu.CheckboxItem
+            className={cn(item, "items-start")}
+            checked={keeping}
+            onCheckedChange={(on) => setKeeping(on)}
+            // The menu stays open, so that the switch's new state is seen.
+            onSelect={(e) => e.preventDefault()}
+          >
+            <span className="mt-px inline-flex size-4 shrink-0 items-center justify-center">
+              <DropdownMenu.ItemIndicator>
+                <Check aria-hidden="true" size={14} />
+              </DropdownMenu.ItemIndicator>
+            </span>
+            Keep my tasks on this device for faster opening
+          </DropdownMenu.CheckboxItem>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <DropdownMenu.Item className={item} onSelect={() => (introNext.current = true)}>
             Show the introduction
