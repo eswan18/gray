@@ -61,7 +61,7 @@ function serve(
       reads.home += 1;
       const now = srv.task;
       const tasks = now !== null && now.completed_at === null && shown ? [now, plants] : [plants];
-      return HttpResponse.json(home([homeSection({ key: "ready", tasks })], { today }));
+      return HttpResponse.json(home([homeSection({ key: "today", tasks })], { today }));
     }),
     http.post("/api/v1/tasks/:id/complete", async ({ request, params }) => {
       await request.text();
@@ -628,6 +628,8 @@ describe("on a phone", () => {
     expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
     await hold("Pay rent");
     expect(sheet()).toHaveAccessibleName("Actions for “Pay rent”");
+    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+    expect(sheet()).toHaveAttribute("data-phone-sheet");
     await waitFor(() =>
       expect(within(sheet()).getByRole("button", { name: "Open" })).toHaveFocus(),
     );

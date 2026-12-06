@@ -33,13 +33,16 @@ function selectAll(el: HTMLElement | null): void {
  *
  * On a phone the line keeps its height, and its target is 44 px tall all
  * the same: an ::after over the heading's line above it (which is not a
- * control) and the gap below it, to the first row: 24 + 15 + 6 px.
+ * control) and the gap below it, to the first row: 24 + 15 + 6 px. Under a
+ * control (belowControl: Beyond's toggle), which an ::after would cover,
+ * the line is 44 px tall itself.
  */
 export function SectionRule({
   name,
   sql,
   layout,
   scope,
+  belowControl = false,
 }: {
   name: string;
   sql: string;
@@ -50,6 +53,8 @@ export function SectionRule({
    * (phase 2 design 6.5).
    */
   scope?: string;
+  /** The line sits right under a control, not a heading's line (Beyond's, in Coming up). */
+  belowControl?: boolean;
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -63,8 +68,12 @@ export function SectionRule({
           className={cn(
             "group relative block w-full min-w-0 rounded-sm text-left",
             phone
-              ? "mt-[3px] mb-1.5 after:absolute after:inset-x-0 after:-top-6 after:-bottom-1.5 after:content-['']"
-              : "mt-1 mb-2",
+              ? belowControl
+                ? "flex min-h-11 items-center"
+                : "mt-[3px] mb-1.5 after:absolute after:inset-x-0 after:-top-6 after:-bottom-1.5 after:content-['']"
+              : belowControl
+                ? "mb-2"
+                : "mt-1 mb-2",
           )}
         >
           <VisuallyHidden>Show the SQL for {name}: </VisuallyHidden>

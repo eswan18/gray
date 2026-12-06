@@ -226,6 +226,8 @@ function DueSheet({
       <Dialog.Portal>
         <Dialog.Overlay className={scrim} />
         <Dialog.Content
+          // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+          data-phone-sheet=""
           aria-label={`Due date of “${task.title}”`}
           aria-labelledby={undefined}
           aria-describedby={undefined}

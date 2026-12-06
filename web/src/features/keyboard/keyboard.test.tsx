@@ -168,25 +168,31 @@ describe("j and k", () => {
     act(() => release());
   });
 
-  it("count a Coming up day's rows only while it is open, and follow the row's place when it closes", async () => {
+  it("count a Coming up day's rows, and Beyond's, only while it is open, and follow the row's place when it closes", async () => {
     const { user } = await open();
     await user.keyboard("jjjjj");
-    expect(selected()).toEqual(["Read a book"]); // the days are closed
+    expect(selected()).toEqual(["Water plants"]); // the days and Beyond are closed
     const friday = screen.getByRole("button", { name: /^Fri 4 Dec/ });
     await user.click(friday);
     await user.keyboard("j");
     expect(selected()).toEqual(["Dentist"]);
     expect(linkOf(dentist)).toHaveFocus();
-    await user.keyboard("j"); // Saturday is closed: Dentist is the last row
+    await user.keyboard("j"); // Saturday and Beyond are closed: Dentist is the last row
     expect(selected()).toEqual(["Dentist"]);
     await user.click(screen.getByRole("button", { name: /^Sat 5 Dec/ }));
     await user.keyboard("j");
     expect(selected()).toEqual(["Haircut"]);
-    // Friday closes: the selection stays on Haircut, now the fourth row.
+    // Beyond, after the days.
+    await user.click(screen.getByRole("button", { name: /^Beyond/ }));
+    await user.keyboard("j");
+    expect(selected()).toEqual(["Read a book"]);
+    await user.keyboard("k");
+    expect(selected()).toEqual(["Haircut"]);
+    // Friday closes: the selection stays on Haircut, now the third row.
     await user.click(friday);
     expect(selected()).toEqual(["Haircut"]);
     await user.keyboard("k");
-    expect(selected()).toEqual(["Read a book"]);
+    expect(selected()).toEqual(["Water plants"]);
   });
 });
 
@@ -612,7 +618,7 @@ describe("never while something else has the keyboard", () => {
 
   it("not on the notifications' Undo, whose keys are its own", async () => {
     const view = await open();
-    await view.user.click(within(rowOf(book)).getByRole("checkbox"));
+    await view.user.click(within(rowOf(plants)).getByRole("checkbox"));
     const notifications = screen.getByRole("region", { name: /^Notifications/ });
     const undo = await within(notifications).findByRole("button", { name: "Undo" });
     act(() => undo.focus());

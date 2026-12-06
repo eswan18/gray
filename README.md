@@ -345,8 +345,9 @@ section 7 of the server design.
 
 Gray's primary interface, served by the server itself at its own address
 (`/`), so it uses the browser session sign-in already sets: the Overview,
-quick add and four sections (Overdue, Today, Ready, Coming up), each with
-the SQL that defines it; Today and Upcoming, each a screen of its own; a
+quick add and its sections (Overdue, Today, and Coming up, which ends in
+Beyond, what is ready beyond the next seven days), each with the SQL that
+defines it; Today and Upcoming, each a screen of its own; a
 screen for each project, the Overview's sections narrowed to it with a
 fifth, Later, its labels, and quick add adding to it; a screen for each
 saved filter, the server's run of its saved clause; on desktop an icon

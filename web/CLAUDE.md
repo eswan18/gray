@@ -177,6 +177,14 @@ treat a change to what it renders, stores or sends as a security change.
   is what is cut; one added to a toast already shown is said alone
   (`toast-store.ts`'s `update`), so that a screen reader hears the title
   once.
+- **On a phone the toasts lie at the top** (`ui/toast.tsx`'s `TOASTS_AT`;
+  web design 9, "Toasts"), clear of the add button, which never moves for
+  them: under the page's header (`data-page-header`), whose foot they
+  follow as the page scrolls, and, while a phone's sheet is open, under
+  the band the highest sheet's header reaches, drawn above every sheet.
+  Every sheet a phone shows carries `data-phone-sheet` on its dialog's
+  content, which is what moves the toasts down: a new one carries it too,
+  or a toast lies over its header and Close.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,
@@ -229,8 +237,8 @@ treat a change to what it renders, stores or sends as a security change.
   else; anything else, a task opened from outside the app included, has
   the Overview behind it. The list routes and the task's render one
   element, `ListHost` (`features/shell/list-host.tsx`), so that a list
-  keeps its state (open days, the selection, the window's place) while a
-  task opens and closes over it; keep it so, and never give a list route
+  keeps its state (open days and Beyond, the selection, the window's
+  place) while a task opens and closes over it; keep it so, and never give a list route
   an element of its own. `ListHost` works a project's or a filter's id
   out of the list's address, never the router's params, which at
   `/task/:id` are the task's. Behind a task a screen names no page, takes

@@ -843,8 +843,9 @@ tokens. Their types live in `internal/webwire` (`webwire.Types()`), which
 not the public API. The app's writes all go through `/api/v1`.
 
 `GET /api/internal/home` answers `Home`: the account's `today`, the
-home screen's four sections in display order (Overdue, Today, Ready,
-Coming up), each with its key, name, the SQL clause the screen shows, its
+home screen's four sections (Overdue, Today, Ready, Coming up, in that
+order; the Overview shows Ready as Beyond, the last group of Coming up:
+web design 5), each with its key, name, the SQL clause the screen shows, its
 total count, its first 50 tasks and, for Coming up, a count for each of
 its seven days (`days`), with `limit`, `hide_when_empty` and
 `group_by_day`; and `open_counts`, for each live project of the caller's

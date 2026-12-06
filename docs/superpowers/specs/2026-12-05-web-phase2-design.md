@@ -445,7 +445,10 @@ bottom:
   project unless a typed `/Other` or More chooses another (section 8).
 - **The sections:** Overdue (left out when empty), Today, Ready, Coming up
   (its days collapsed, as on the Overview) and Later (left out when
-  empty), each as the Overview draws a section, from
+  empty), each as the Overview draws a section (Ready, which the Overview
+  shows as Beyond at the end of Coming up, as a section of its own, by the
+  server's name, since "Beyond" beside Later would read as another word
+  for it: web design 5, "Beyond"), from
   `GET /api/internal/projects/{id}/home` (section 10.2). Each rule is the
   Overview's clause, unchanged; its popover holds the clause and, under
   it, "Only the tasks of the project “Work”." A section with more rows
@@ -977,7 +980,8 @@ which the view builds labels.
 | `coming_up` | Coming up | always; by day | `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL` |
 | `later` | Later | a project's screen only; when not empty | `NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
 
-The first four are the Overview's, unchanged. On a project's screen each
+The first four are the Overview's, unchanged; the Overview shows `ready`
+as Beyond, the last group of Coming up (web design 5). On a project's screen each
 is that rule within the project, which the screen states (section 4), and
 which a task list states as `where` with `project_id`; so "Show all"
 there is the search with both.

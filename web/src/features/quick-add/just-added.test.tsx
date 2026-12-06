@@ -22,8 +22,8 @@ import { Toaster } from "@/ui/toast";
 // it, in the rows the sections use; the next home places it.
 
 const TODAY = "2026-12-03";
-const reading = task({ title: "Read a book" });
-const before = (): Home => home([homeSection({ key: "ready", tasks: [reading] })]);
+const reading = task({ title: "Read a book", due_date: TODAY, display_due_date: TODAY });
+const before = (): Home => home([homeSection({ key: "today", tasks: [reading] })]);
 
 function show(homeReplies: Reply[], created: Task[]) {
   answers("get", "/api/v1/me", ok(makeUser()));
@@ -51,6 +51,8 @@ async function add(user: ReturnType<typeof userEvent.setup>, title: string) {
 }
 
 it("shows nothing more when the lists are read again at once: the new home places the task", async () => {
+  // Undated: the server places it in Ready, which the Overview shows as
+  // Beyond, closed; its count says it is there.
   const milk = task({ title: "Buy milk" });
   const after = deferred<Home>();
   const { user, homes } = show(
@@ -62,11 +64,18 @@ it("shows nothing more when the lists are read again at once: the new home place
   // Asked for at once; not shown meanwhile, which would only flash.
   await waitFor(() => expect(homes).toHaveLength(2));
   expect(strip()).toBeNull();
-  after.resolve(home([homeSection({ key: "ready", tasks: [reading, milk] })]));
-  const ready = screen.getByRole("region", { name: "Ready" });
-  expect(await within(ready).findByRole("link", { name: "Buy milk" })).toBeInTheDocument();
+  after.resolve(
+    home([
+      homeSection({ key: "today", tasks: [reading] }),
+      homeSection({ key: "ready", tasks: [milk] }),
+    ]),
+  );
+  const comingUp = screen.getByRole("region", { name: "Coming up" });
+  const beyond = await within(comingUp).findByRole("button", { name: "Beyond, 1 task" });
   expect(homes).toHaveLength(2);
   expect(strip()).toBeNull();
+  await user.click(beyond);
+  expect(within(comingUp).getByRole("link", { name: "Buy milk" })).toBeInTheDocument();
 });
 
 it("shows the server's task under quick add while an undo window holds the lists, until the next home", async () => {
@@ -95,10 +104,10 @@ it("shows the server's task under quick add while an undo window holds the lists
   // server's next home decides.
   expect(field().compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(
-    region.compareDocumentPosition(screen.getByRole("region", { name: "Ready" })) &
+    region.compareDocumentPosition(screen.getByRole("region", { name: "Today" })) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  for (const name of ["Today", "Ready"]) {
+  for (const name of ["Today", "Coming up"]) {
     expect(
       within(screen.getByRole("region", { name })).queryByRole("link", { name: "Buy milk" }),
     ).toBeNull();
@@ -110,12 +119,7 @@ it("shows the server's task under quick add while an undo window holds the lists
   act(() => release());
   await waitFor(() => expect(homes).toHaveLength(2));
   expect(strip()).not.toBeNull();
-  after.resolve(
-    home([
-      homeSection({ key: "today", tasks: [milk] }),
-      homeSection({ key: "ready", tasks: [reading] }),
-    ]),
-  );
+  after.resolve(home([homeSection({ key: "today", tasks: [reading, milk] })]));
   await waitFor(() => expect(strip()).toBeNull());
   expect(screen.getAllByRole("link", { name: "Buy milk" })).toHaveLength(1);
   expect(
@@ -217,7 +221,7 @@ it("shows a task added from the phone's add sheet in the window too, at once, at
     "size-11",
   );
   expect(
-    region.compareDocumentPosition(screen.getByRole("region", { name: "Ready" })) &
+    region.compareDocumentPosition(screen.getByRole("region", { name: "Today" })) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(homes).toHaveLength(1);

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString, Home } from "@/api/types.gen";
+import { placeBeyond } from "@/features/home/beyond";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
@@ -31,15 +32,19 @@ export const HOME_NAME = "Overview";
  */
 export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
   desktop:
-    "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.",
+    "Nothing yet. Add a task above: tasks due this week appear under Today and Coming up, the rest under Beyond, at the end.",
   phone:
-    "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.",
+    "Nothing yet. Add one with the “Add a task” button: tasks due this week appear under Today and Coming up, the rest under Beyond, at the end.",
 };
 
 /**
  * The Overview (web design 5, its home; phase 2 design 6.2), at /, its
  * heading hidden: quick add, then the server's sections in the
- * order it sends them, then on desktop "? for keyboard shortcuts". While the home is
+ * order it sends them, but for Ready, which is Beyond, the last group of
+ * Coming up (beyond.ts), then on desktop "? for keyboard shortcuts".
+ * Coming up's open days and whether Beyond is open are held here, for as
+ * long as the screen is shown (a task opened over it keeps them), so that
+ * the keyboard's order follows them; both start closed. While the home is
  * first asked for, three placeholder bars, busy; when it fails, what went
  * wrong and "Try again"; when every section is empty, one line of help.
  * To an account that has never had a task (the home's ever_had_task), the
@@ -57,19 +62,32 @@ export function HomeScreen() {
   const home = useHome({ behind: useBehindTask() });
   const completion = useRowCompletion();
   const [openDays, setOpenDays] = useState<ReadonlySet<DateString>>(() => new Set());
+  const [beyondOpen, setBeyondOpen] = useState(false);
   const justAdded = useJustAdded().ids;
+  const placed = useMemo(() => (home.data ? placeBeyond(home.data.sections) : null), [home.data]);
   // The rows in the order they are read: the "Just added" strip's (above
-  // the sections, under quick add), then each section's.
+  // the sections, under quick add), then each section's, Beyond's after
+  // Coming up's days.
   const ids = useMemo(
-    () => (home.data ? [...justAdded, ...sectionRowIds(home.data.sections, openDays)] : []),
-    [home.data, openDays, justAdded],
+    () =>
+      placed
+        ? [
+            ...justAdded,
+            ...sectionRowIds(
+              placed.sections,
+              openDays,
+              placed.beyond && { section: placed.beyond, open: beyondOpen },
+            ),
+          ]
+        : [],
+    [placed, openDays, beyondOpen, justAdded],
   );
   const selectedId = useSectionSelection(keys.home, ids);
   useRefreshFailure(home);
   const welcome = useWelcome();
 
   let content;
-  if (home.data) {
+  if (home.data && placed) {
     const data: Home = home.data;
     const welcomed = showsWelcome(data.ever_had_task, welcome);
     const empty = data.sections.every((s) => s.count === 0);
@@ -80,7 +98,7 @@ export function HomeScreen() {
           <p className="text-muted">{EMPTY_HELP[layout]}</p>
         ) : (
           <Sections
-            sections={data.sections}
+            sections={placed.sections}
             today={data.today}
             layout={layout}
             selectedId={selectedId}
@@ -88,6 +106,13 @@ export function HomeScreen() {
             openDays={openDays}
             onToggleDay={(date) => setOpenDays((days) => toggled(days, date))}
             busy={home.isFetching}
+            beyond={
+              placed.beyond && {
+                section: placed.beyond,
+                open: beyondOpen,
+                onToggle: () => setBeyondOpen((open) => !open),
+              }
+            }
           />
         )}
       </>

@@ -71,6 +71,9 @@ func TestTheRowMenuByItsButton(t *testing.T) {
 	h.CreateTask(u, wire.TaskCreate{Title: "Water plants"})
 	h.Go("/")
 	h.WaitVisible(Row("Pay rent"))
+	// Undated, Water plants is in Beyond, closed.
+	h.OpenBeyond()
+	h.WaitVisible(Row("Water plants"))
 	h.WaitSettled()
 
 	more := More("Pay rent")
@@ -148,10 +151,12 @@ func TestTheRowMenuButtonOnATouchScreen(t *testing.T) {
 	u := h.SignIn("tapper")
 	h.CreateTask(u, wire.TaskCreate{Title: "Pay rent"})
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Pay rent"))
 	require.Equal(t, "hover fine / hover fine", h.Pointer(), "a desktop tab is a mouse's")
 	h.TouchScreen()
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Pay rent"))
 	h.WaitSettled()
 	require.Equal(t, "none coarse / none coarse", h.Pointer(), "a touch screen is a finger's")
@@ -183,6 +188,7 @@ func TestTheRowMenuByRightClick(t *testing.T) {
 	u := h.SignIn("clicker")
 	h.CreateTask(u, wire.TaskCreate{Title: "Pay rent"})
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Pay rent"))
 	h.WaitSettled()
 	h.watchContextMenus()
@@ -222,6 +228,7 @@ func TestTheRowMenuByKeys(t *testing.T) {
 	h.CreateTask(u, wire.TaskCreate{Title: "Alpha"})
 	beta := h.CreateTask(u, wire.TaskCreate{Title: "Beta"})
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Beta"))
 	h.WaitSettled()
 
@@ -277,6 +284,9 @@ func TestTheRowMenuActions(t *testing.T) {
 	files := h.CreateTask(u, wire.TaskCreate{Title: "File taxes", LabelIDs: []uuid.UUID{urgent.ID}})
 	h.Go("/")
 	h.WaitVisible(Row("Pay rent"))
+	// Undated, File taxes is in Beyond, closed.
+	h.OpenBeyond()
+	h.WaitVisible(Row("File taxes"))
 	h.WaitSettled()
 
 	open := func(title string) El {
@@ -359,6 +369,9 @@ func TestTheRowMenuActions(t *testing.T) {
 	h.WaitGone(due)
 	h.WaitAPIIdle()
 	assert.Equal(t, later.String(), h.Task(u, rent.ID).DueDate.String())
+	// Due in nine days, it is in Beyond, which stayed open.
+	h.WaitVisible(Row("Pay rent").Within(Section("Coming up")))
+	assert.Equal(t, "true", h.State(Beyond)["expanded"], "Beyond stays open as the home is read again")
 
 	// Open, as the title does.
 	h.Click(MenuItem("Open").Within(open("Pay rent")))

@@ -187,6 +187,8 @@ function SheetContent({
     : undefined;
   return (
     <Dialog.Content
+      // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+      data-phone-sheet=""
       aria-label={`Actions for “${task.title}”`}
       aria-labelledby={undefined}
       aria-describedby={undefined}

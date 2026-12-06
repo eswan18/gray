@@ -2,6 +2,7 @@ package webtest
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -155,6 +156,128 @@ func TestCompletingARepeatingTaskSaysWhenItIsDueNext(t *testing.T) {
 	}
 	h.Press("F8")
 	h.Axe("a completion's toast, on a phone")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// overlaps says whether boxes a and b share any area.
+func (a Box) overlaps(b Box) bool {
+	return a.X < b.X+b.Width && b.X < a.X+a.Width && a.Y < b.Y+b.Height && b.Y < a.Y+a.Height
+}
+
+// onTop says whether the element drawn at the middle of e's box, the one a
+// tap there reaches, is e or inside it.
+func (tab *Tab) onTop(e El) bool {
+	tab.t.Helper()
+	var top bool
+	tab.measure(e, `function () {
+		const r = this.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+		return hit !== null && this.contains(hit);
+	}`, &top)
+	return top
+}
+
+// TestToastsLieAtTheTopOfAPhone (web design 9, "Toasts"): on a phone a
+// toast lies at the top, just under the header, as wide as the page's
+// gutters leave, wholly on screen and clear of the header's controls and of
+// the add button, which stays where it is; with the page scrolled it goes up
+// with the header, to the top gutter. Over the add sheet it lies above the
+// sheet, clear of its header, and its Undo works and closes no sheet. Axe
+// finds nothing with one shown. On desktop it lies at the bottom left, as
+// before.
+func TestToastsLieAtTheTopOfAPhone(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("toptoasts")
+	today := h.Me(u).Today
+	rent := h.CreateTask(u, wire.TaskCreate{Title: "Pay rent", DueDate: &today})
+	// Enough rows to scroll the page.
+	for i := 1; i <= 20; i++ {
+		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Errand %02d", i), DueDate: &today})
+	}
+	h.Phone()
+	h.Go("/")
+	h.WaitVisible(Row("Pay rent"))
+	h.WaitSettled()
+	add := Button("Add a task")
+	addAt := h.Box(add)
+	const gap = 8.0
+
+	// Under the header, the gutters' width, clear of the header's controls
+	// and the add button.
+	h.Click(Checkbox("Complete “Pay rent”"))
+	h.WaitText("Completed “Pay rent”")
+	toast := undoToast()
+	h.WaitStill()
+	header, at := h.Box(Role("banner", "")), h.Box(toast)
+	assert.InDelta(t, header.Y+header.Height+gap, at.Y, 1, "the toast lies just under the header")
+	assert.InDelta(t, 16, at.X, 0.5, "the toast keeps the page's left gutter")
+	assert.InDelta(t, phoneWidth-32, at.Width, 0.5, "the toast is as wide as the gutters leave")
+	assert.LessOrEqual(t, at.Y+at.Height, float64(phoneHeight), "the toast is wholly on screen")
+	for _, e := range []El{Button("Search"), Button("Account"), Button("Go to: Overview"), add} {
+		assert.False(t, at.overlaps(h.Box(e)), "the toast covers %s", e)
+	}
+	assert.Equal(t, addAt, h.Box(add), "the add button moved for the toast")
+
+	// The add sheet opened from the button, the toast still showing: above
+	// the sheet and clear of its header, its Undo in reach.
+	h.Click(add)
+	sheet := Dialog("Add a task")
+	h.WaitVisible(sheet)
+	h.waitUntil("the toast under the highest a sheet's header reaches", func(context.Context) (bool, error) {
+		return h.Box(toast).Y >= sheetGap+65+gap-1, nil
+	})
+	at = h.Box(toast)
+	assert.InDelta(t, sheetGap+65+gap, at.Y, 1, "with a sheet open the toast lies under the band of its header")
+	for _, e := range []El{Button("Close").Within(sheet), Heading("Add a task").Within(sheet)} {
+		assert.False(t, at.overlaps(h.Box(e)), "the toast covers the sheet's %s", e)
+	}
+	assert.True(t, h.onTop(toast), "the toast is drawn under the sheet")
+	h.Click(Button("Undo").Within(toast))
+	h.WaitText("Reopened “Pay rent”")
+	h.waitUntil("the server to hold the reopen", func(context.Context) (bool, error) {
+		return h.Task(u, rent.ID).CompletedAt == nil, nil
+	})
+	h.WaitVisible(sheet)
+	h.Click(Button("Close").Within(sheet))
+	h.WaitGone(sheet)
+
+	// Another, held (the notifications focused): axe; then the page
+	// scrolled, the toast goes up with the header to the top gutter, and
+	// comes back down under it.
+	h.Click(Checkbox("Complete “Errand 01”"))
+	h.WaitText("Completed “Errand 01”")
+	h.Press("F8")
+	h.Axe("a toast at the top of a phone")
+	h.Eval(`window.scrollTo(0, 600), window.scrollY`, new(float64))
+	h.waitUntil("the toast at the top gutter, the header scrolled away", func(context.Context) (bool, error) {
+		b := h.Box(toast)
+		return b.Y > gap-1 && b.Y < gap+1, nil
+	})
+	assert.Equal(t, addAt, h.Box(add), "the add button moved as the page scrolled")
+	h.Eval(`window.scrollTo(0, 0), window.scrollY`, new(float64))
+	h.waitUntil("the toast under the header again", func(context.Context) (bool, error) {
+		b, hd := h.Box(toast), h.Box(Role("banner", ""))
+		return b.Y > hd.Y+hd.Height+gap-1 && b.Y < hd.Y+hd.Height+gap+1, nil
+	})
+	h.Click(Button("Dismiss").Within(toast))
+	h.WaitGone(toast)
+	assert.Equal(t, addAt, h.Box(add), "the add button moved once the toast went")
+
+	// Desktop: the bottom left, as before.
+	d := h.NewTab()
+	du := d.SignIn("toptoasts-desktop")
+	dtoday := h.Me(du).Today
+	h.CreateTask(du, wire.TaskCreate{Title: "Pay the gas bill", DueDate: &dtoday})
+	d.Go("/")
+	d.WaitVisible(Row("Pay the gas bill"))
+	d.Click(Checkbox("Complete “Pay the gas bill”"))
+	d.WaitText("Completed “Pay the gas bill”")
+	d.WaitStill()
+	b := d.Box(undoToast())
+	assert.InDelta(t, 24, b.X, 0.5, "on desktop the toast lies at the left")
+	assert.InDelta(t, desktopHeight-24, b.Y+b.Height, 0.5, "on desktop the toast lies at the bottom")
+	assert.InDelta(t, 360, b.Width, 0.5, "on desktop the toast is 360 px wide")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

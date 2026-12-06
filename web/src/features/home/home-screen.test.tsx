@@ -15,9 +15,9 @@ import { Toaster } from "@/ui/toast";
 
 const TODAY = "2026-12-03";
 const HELP =
-  "Nothing yet. Add a task above: tasks with a date appear under Today and Coming up, the rest under Ready.";
+  "Nothing yet. Add a task above: tasks due this week appear under Today and Coming up, the rest under Beyond, at the end.";
 const PHONE_HELP =
-  "Nothing yet. Add one with the “Add a task” button: tasks with a date appear under Today and Coming up, the rest under Ready.";
+  "Nothing yet. Add one with the “Add a task” button: tasks due this week appear under Today and Coming up, the rest under Beyond, at the end.";
 const OLD_HINT = "j / k move · x complete · Enter open · n add · / search · ? all keys";
 
 function show(layout: Layout = "desktop") {
@@ -56,13 +56,22 @@ const full = (): Home =>
   ]);
 
 const h2s = () => screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+const beyond = () => screen.getByRole("button", { name: /^Beyond\b/ });
 
 describe("the home screen", () => {
-  it("asks for the home once, and shows its sections in the server's order", async () => {
+  it("asks for the home once, and shows its sections in the server's order, Ready as Beyond", async () => {
     const seen = answers("get", "/api/internal/home", ok(full()));
     show();
     expect(await screen.findByRole("heading", { level: 2, name: "Overdue" })).toBeInTheDocument();
-    expect(h2s()).toEqual(["Overdue", "Today", "Ready", "Coming up"]);
+    expect(h2s()).toEqual(["Overdue", "Today", "Coming up"]);
+    expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
+    // Ready's tasks are Beyond, the last group of Coming up, after its days.
+    const comingUp = screen.getByRole("region", { name: "Coming up" });
+    const groups = within(comingUp).getAllByRole("heading", { level: 3 });
+    expect(groups.map((g) => within(g).getByRole("button").getAttribute("aria-label"))).toEqual([
+      "Sat 5 Dec, 1 task",
+      "Beyond, 1 task",
+    ]);
     expect(seen).toHaveLength(1);
   });
 
@@ -72,7 +81,73 @@ describe("the home screen", () => {
     answers("get", "/api/internal/home", ok(h));
     show();
     await screen.findByRole("heading", { level: 2, name: "Overdue" });
-    expect(h2s()).toEqual(["Coming up", "Ready", "Today", "Overdue"]);
+    expect(h2s()).toEqual(["Coming up", "Today", "Overdue"]);
+    expect(
+      within(screen.getByRole("region", { name: "Coming up" })).getByRole("button", {
+        name: "Beyond, 1 task",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Beyond closed until opened, its count its own and Coming up's the days' alone", async () => {
+    const fence = task({ title: "Paint the fence" });
+    answers(
+      "get",
+      "/api/internal/home",
+      ok(
+        home([
+          homeSection({ key: "ready", tasks: [ready, fence] }),
+          homeSection({ key: "coming_up", tasks: [soon] }),
+        ]),
+      ),
+    );
+    const { user } = show();
+    const comingUp = await screen.findByRole("region", { name: "Coming up" });
+    // The heading's count is the days', as its rule says.
+    const heading = within(comingUp).getByRole("heading", { level: 2 });
+    expect(heading.nextElementSibling).toHaveTextContent(/^1\s*1 task$/);
+    expect(beyond()).toHaveAccessibleName("Beyond, 2 tasks");
+    expect(beyond()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Read a book" })).toBeNull();
+    await user.click(beyond());
+    expect(within(comingUp).getByRole("link", { name: "Read a book" })).toBeInTheDocument();
+    expect(within(comingUp).getByRole("link", { name: "Paint the fence" })).toBeInTheDocument();
+    expect(
+      within(comingUp).getByRole("button", {
+        name: `Show the SQL for Beyond: ${homeSection({ key: "ready" }).sql}`,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("moves the keyboard's selection through Beyond only while it is open", async () => {
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers("get", "/api/internal/home", ok(full()));
+    const user = userEvent.setup();
+    renderApp("/");
+    await screen.findByRole("link", { name: "Water plants" });
+    // Overdue's row, Today's; the closed day and Beyond hold none to reach.
+    await user.keyboard("jjj");
+    expect(screen.getByRole("link", { name: "Water plants" })).toHaveFocus();
+    await user.click(beyond());
+    await user.keyboard("j");
+    expect(screen.getByRole("link", { name: "Read a book" })).toHaveFocus();
+  });
+
+  it("keeps Beyond open, and the days, when the home is read again", async () => {
+    const replies: Reply[] = [ok(full()), ok(full())];
+    const seen = answers("get", "/api/internal/home", ...replies);
+    const { user, gate } = show();
+    await screen.findByRole("region", { name: "Coming up" });
+    await user.click(beyond());
+    await user.click(screen.getByRole("button", { name: /^Sat 5 Dec/ }));
+    act(() => gate.invalidateLists());
+    await waitFor(() => expect(seen).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.getByTestId("home-sections")).not.toHaveAttribute("aria-busy"),
+    );
+    expect(beyond()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Read a book" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Dentist" })).toBeInTheDocument();
   });
 
   it("has one h1, Overview, seen only by assistive technology, above the sections, and names the page by it", async () => {
@@ -106,7 +181,7 @@ describe("the home screen", () => {
     expect(within(li).getByRole("checkbox", { name: "Complete “Water plants”" })).not.toBeChecked();
   });
 
-  it("hides Overdue when it is empty, and says Today and Ready are empty", async () => {
+  it("hides Overdue when it is empty, says Today is empty, and leaves out an empty Beyond", async () => {
     answers(
       "get",
       "/api/internal/home",
@@ -114,9 +189,18 @@ describe("the home screen", () => {
     );
     show();
     await screen.findByRole("heading", { level: 2, name: "Today" });
-    expect(h2s()).toEqual(["Today", "Ready", "Coming up"]);
+    expect(h2s()).toEqual(["Today", "Coming up"]);
     expect(screen.getByText("Nothing due today.")).toBeInTheDocument();
-    expect(screen.getByText("Nothing ready.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Beyond/ })).toBeNull();
+    expect(screen.queryByText("Nothing due in the next seven days.")).toBeNull();
+  });
+
+  it("says the week is empty above Beyond when only Beyond holds tasks", async () => {
+    answers("get", "/api/internal/home", ok(home([homeSection({ key: "ready", tasks: [ready] })])));
+    show();
+    const comingUp = await screen.findByRole("region", { name: "Coming up" });
+    expect(within(comingUp).getByText("Nothing due in the next seven days.")).toBeInTheDocument();
+    expect(within(comingUp).getByRole("button", { name: "Beyond, 1 task" })).toBeInTheDocument();
   });
 
   it("gives a new account quick add and one line of help in place of the sections", async () => {
@@ -230,7 +314,7 @@ describe("the home screen", () => {
     expect(screen.queryByTestId("home-loading")).toBeNull();
     expect(screen.getByRole("link", { name: "Water plants" })).toBeInTheDocument();
     expect(screen.getByTestId("home-sections")).toHaveAttribute("aria-busy", "true");
-    second.resolve(home([homeSection({ key: "ready", tasks: [ready] })]));
+    second.resolve(home([homeSection({ key: "coming_up", tasks: [soon] })]));
     await waitFor(() => expect(screen.queryByRole("link", { name: "Water plants" })).toBeNull());
     expect(screen.getByTestId("home-sections")).not.toHaveAttribute("aria-busy");
   });
@@ -328,26 +412,26 @@ describe("completing from a row (the whole of it: features/complete/use-complete
     const homes = answers("get", "/api/internal/home", ok(full()));
     answers(
       "post",
-      completeOf(ready),
+      completeOf(today),
       gray(409, "CONFLICT", "This task was changed while you were completing it"),
     );
     const { user } = show();
-    const box = await screen.findByRole("checkbox", { name: "Complete “Read a book”" });
+    const box = await screen.findByRole("checkbox", { name: "Complete “Water plants”" });
     await user.click(box);
     expect(
       await screen.findByText("This task was changed while you were completing it"),
     ).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole("checkbox", { name: "Complete “Read a book”" })).not.toBeChecked(),
+      expect(screen.getByRole("checkbox", { name: "Complete “Water plants”" })).not.toBeChecked(),
     );
     await waitFor(() => expect(homes).toHaveLength(2));
   });
 
   it("asks for the home again after a server error, which may hide a change", async () => {
     const homes = answers("get", "/api/internal/home", ok(full()));
-    answers("post", completeOf(ready), gray(500, "DATABASE_ERROR", "no"));
+    answers("post", completeOf(today), gray(500, "DATABASE_ERROR", "no"));
     const { user } = show();
-    await user.click(await screen.findByRole("checkbox", { name: "Complete “Read a book”" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Complete “Water plants”" }));
     expect(await screen.findByText(messages.server)).toBeInTheDocument();
     await waitFor(() => expect(homes).toHaveLength(2));
   });
@@ -380,9 +464,11 @@ describe("accessibility", () => {
           if (state === "failed") await screen.findByRole("alert");
           if (state === "full") {
             await screen.findByRole("heading", { level: 2, name: "Overdue" });
-            // With a day of Coming up open too.
+            // With a day of Coming up open too, and Beyond.
             await user.click(screen.getByRole("button", { name: /^Sat 5 Dec/ }));
             expect(screen.getByRole("link", { name: "Dentist" })).toBeInTheDocument();
+            await user.click(beyond());
+            expect(screen.getByRole("link", { name: "Read a book" })).toBeInTheDocument();
           }
           expect(document.documentElement).toHaveAttribute("data-theme", theme);
           expect((await runAxe(document.body, options)).violations).toEqual([]);
@@ -415,8 +501,8 @@ describe("focus, when the focused row leaves the home", () => {
     answers(
       "get",
       "/api/internal/home",
-      ok(home([homeSection({ key: "ready", tasks: rows })])),
-      ok(home([homeSection({ key: "ready", tasks: after })])),
+      ok(home([homeSection({ key: "today", tasks: rows })])),
+      ok(home([homeSection({ key: "today", tasks: after })])),
     );
     const t = rows.find((r) => r.title === focusTitle)!;
     answers(
@@ -462,11 +548,11 @@ describe("focus, when the focused row leaves the home", () => {
       "/api/internal/home",
       ok(
         home([
-          homeSection({ key: "today", tasks: [A] }),
-          homeSection({ key: "ready", tasks: [B] }),
+          homeSection({ key: "overdue", tasks: [A] }),
+          homeSection({ key: "today", tasks: [B] }),
         ]),
       ),
-      ok(home([homeSection({ key: "ready", tasks: [A, B] })])),
+      ok(home([homeSection({ key: "today", tasks: [A, B] })])),
     );
     const { gate } = renderApp("/");
     await screen.findByRole("link", { name: "Alpha task" });

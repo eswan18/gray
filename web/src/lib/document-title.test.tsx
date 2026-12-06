@@ -15,7 +15,7 @@ const rent = task({ title: "Pay rent" });
 
 function serve() {
   answers("get", "/api/v1/me", ok(makeUser()));
-  answers("get", "/api/internal/home", ok(home([homeSection({ key: "ready", tasks: [rent] })])));
+  answers("get", "/api/internal/home", ok(home([homeSection({ key: "today", tasks: [rent] })])));
   server.use(
     http.get(`/api/v1/tasks/${rent.id}`, () => HttpResponse.json(rent)),
     http.get(`/api/v1/tasks/${rent.id}/comments`, () => HttpResponse.json([])),

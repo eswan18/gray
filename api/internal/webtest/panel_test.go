@@ -37,6 +37,9 @@ func TestTheTaskPanelGoesBack(t *testing.T) {
 	h.WaitVisible(Field("Search titles"))
 	h.Click(Link("Gray"))
 	h.WaitURL("/")
+	// Undated, the tasks are in Beyond, at the end of Coming up, opened
+	// (which adds nothing to the history).
+	h.OpenBeyond()
 	h.WaitVisible(Row("Feed the cat"))
 	before := h.historyLength()
 
@@ -91,6 +94,7 @@ func TestTheTaskPanelGoesBack(t *testing.T) {
 	assert.Zero(t, h.Count(Role("complementary", "")), "Back after closing the panel opened it again")
 	h.Forward()
 	h.WaitURL("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Feed the cat"))
 
 	// Another task opened from its row while one is open: in its place.
@@ -136,12 +140,14 @@ func TestTheTaskPanelAndItsList(t *testing.T) {
 	h.WaitURL("/")
 	h.WaitGone(panel)
 	assert.Equal(t, n, h.historyLength(), "the close took the task's place in history rather than adding an entry")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Buy oat milk"))
 
 	// And with another task opened over it from its row.
 	h.Go("/task/" + milk.ID.String())
 	h.WaitVisible(panel)
 	n = h.historyLength()
+	h.OpenBeyond()
 	h.Click(Link("Buy bread"))
 	h.WaitURL("/task/" + bread.ID.String())
 	h.WaitVisible(Panel("Buy bread"))
@@ -179,6 +185,7 @@ func TestTheTaskPanelAndItsList(t *testing.T) {
 	assert.Equal(t, n, h.historyLength(), "the close after a reload added an entry")
 	h.Back()
 	h.WaitURL("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Buy bread"))
 	assert.Zero(t, h.Count(Role("complementary", "")), "Back after closing the panel opened it again")
 
@@ -188,7 +195,8 @@ func TestTheTaskPanelAndItsList(t *testing.T) {
 		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Errand %02d", i)})
 	}
 	h.Go("/")
-	h.Click(RoleMatching("link", `^Show all \d+$`).Within(Section("Ready")))
+	h.OpenBeyond()
+	h.Click(RoleMatching("link", `^Show all \d+$`).Within(Section("Coming up")))
 	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
 	h.WaitText("52 tasks")
 	var y float64

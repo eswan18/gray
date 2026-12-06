@@ -628,6 +628,8 @@ describe("a refused completion", () => {
     const s = serve();
     s.route("post", completeOf(book), timeout);
     const { counts } = await open(s, [ok(before()), ok(before())]);
+    // Undated: in Beyond, at the end of Coming up, opened to reach it.
+    fireEvent.click(screen.getByRole("button", { name: /^Beyond/ }));
     await press(s, book);
     await settle(() => s.homes() === 2);
     expect(toastText()).toEqual([

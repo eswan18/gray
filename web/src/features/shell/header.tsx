@@ -27,7 +27,11 @@ export function Header({ layout }: { layout: Layout }) {
   const me = useMe().data;
   const phone = layout === "phone";
   return (
-    <header className={cn(headerFrame, "gap-4", !phone && "sticky top-0 z-30 bg-bg")}>
+    // data-page-header: on a phone the toasts lie under its foot (ui/toast.tsx).
+    <header
+      data-page-header=""
+      className={cn(headerFrame, "gap-4", !phone && "sticky top-0 z-30 bg-bg")}
+    >
       {phone ? (
         // Gray / <screen> ⌄: the wordmark, a link to the Overview; a
         // separator; the screen's name, the button that opens "Go to".

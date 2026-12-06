@@ -65,7 +65,7 @@ func TestManagingProjects(t *testing.T) {
 	h.CreateTask(u, wire.TaskCreate{Title: "Book a room", ProjectID: &work.ID})
 	projects := Section("Projects")
 	h.Go("/")
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Section("Coming up"))
 	h.WaitVisible(RailLink("Work"))
 	h.Focus(Heading("Overview"))
 	h.Press("g")

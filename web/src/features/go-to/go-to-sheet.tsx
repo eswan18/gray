@@ -188,6 +188,8 @@ function GoToSheet({
       />
       <Dialog.Content
         ref={contentRef}
+        // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+        data-phone-sheet=""
         aria-describedby={undefined}
         onOpenAutoFocus={(e) => {
           e.preventDefault();

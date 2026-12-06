@@ -118,6 +118,9 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
         />
         <Dialog.Content
           ref={ref}
+          // A phone's sheet: the toasts lie under its header (ui/toast.tsx),
+          // whose band is this sheet's, the highest a sheet's header reaches.
+          data-phone-sheet=""
           aria-labelledby={titleId}
           aria-describedby={undefined}
           // Focus goes to the title once the task shows (usePanelFocus);

@@ -172,14 +172,16 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 	// At its address: over the home.
 	h.Go("/task/" + milk.ID.String())
 	h.WaitVisible(sheet)
+	// Undated, both are in Beyond, at the end of Coming up, closed.
 	h.waitUntil("the home behind the sheet", func(context.Context) (bool, error) {
-		return strings.Contains(h.mainText(), "Buy bread"), nil
+		return strings.Contains(h.mainText(), "Beyond"), nil
 	})
 	n := h.historyLength()
 	h.Click(Button("Close").Within(sheet))
 	h.WaitURL("/")
 	h.WaitGone(sheet)
 	assert.Equal(t, n, h.historyLength(), "the close took the task's place in history rather than adding an entry")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Buy oat milk"))
 	h.Go("/task/" + milk.ID.String())
 	h.WaitVisible(sheet)
@@ -212,6 +214,7 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 	h.WaitFocus(Link("Buy oat milk"))
 	h.Back()
 	h.WaitURL("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Buy bread"))
 	assert.Zero(t, h.Count(Role("dialog", "")), "Back after closing the sheet opened it again")
 
@@ -220,7 +223,8 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Errand %02d", i)})
 	}
 	h.Go("/")
-	showAll := RoleMatching("link", `^Show all \d+$`).Within(Section("Ready"))
+	h.OpenBeyond()
+	showAll := RoleMatching("link", `^Show all \d+$`).Within(Section("Coming up"))
 	h.Click(showAll)
 	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
 	h.Click(Link("Buy oat milk"))
@@ -245,6 +249,7 @@ func TestPhoneTaskSheetEditing(t *testing.T) {
 	trip := h.CreateTask(u, wire.TaskCreate{Title: "Plan the trip"})
 	h.Phone()
 	h.Go("/")
+	h.OpenBeyond()
 	h.Click(Link("Plan the trip"))
 	sheet := Dialog("Plan the trip")
 	h.WaitVisible(sheet)
@@ -301,17 +306,20 @@ func TestPhoneTaskSheetEditing(t *testing.T) {
 }
 
 // TestPhoneTaskSheetUndo: the toasts lie above the sheet and in reach.
-// Completing the task from the sheet's checkbox offers Undo, which reopens
-// it and leaves the sheet open; and a row completed just before another
-// task's sheet opened has its Undo above the sheet, in reach too (Radix
+// Completing the task from the sheet's checkbox offers Undo, at the top,
+// under the sheet's header and clear of it, which reopens it and leaves the
+// sheet open; and a row completed just before another task's sheet opened
+// has its Undo above the sheet, in reach too (Radix
 // lets presses through a toast older than a modal; the app's do not). No
 // row behind the sheet can be swiped.
 func TestPhoneTaskSheetUndo(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("sheetundo")
 	today := h.Me(u).Today
-	letter := h.CreateTask(u, wire.TaskCreate{Title: "Post the letter", DueDate: &today})
+	// The ferns first: the toast at the top lies over the first row, and
+	// the letter's is tapped while it shows.
 	ferns := h.CreateTask(u, wire.TaskCreate{Title: "Water the ferns", DueDate: &today})
+	letter := h.CreateTask(u, wire.TaskCreate{Title: "Post the letter", DueDate: &today})
 	h.Phone()
 	h.Go("/")
 	h.WaitVisible(Row("Water the ferns"))
@@ -322,6 +330,12 @@ func TestPhoneTaskSheetUndo(t *testing.T) {
 	h.WaitVisible(sheet)
 	h.Click(Checkbox("Complete “Post the letter”").Within(sheet))
 	h.WaitText("Completed “Post the letter”")
+	h.WaitStill()
+	toast := h.Box(undoToast())
+	closeAt := h.Box(Button("Close").Within(sheet))
+	assert.False(t, toast.overlaps(closeAt), "the toast covers the sheet's Close")
+	assert.GreaterOrEqual(t, toast.Y, closeAt.Y+closeAt.Height, "the toast lies over the sheet's header")
+	assert.True(t, h.onTop(undoToast()), "the toast is drawn under the sheet")
 	h.Click(Button("Undo"))
 	h.WaitText("Reopened “Post the letter”")
 	h.waitUntil("the server to hold the reopen", func(context.Context) (bool, error) {

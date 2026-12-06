@@ -297,6 +297,7 @@ func TestARowsTitleIsUnderlinedUnderTheMouseOrTheKeyboard(t *testing.T) {
 		h.CreateTask(u, wire.TaskCreate{Title: title})
 	}
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Charlie"))
 	h.WaitSettled()
 	underline := func(e El) string {

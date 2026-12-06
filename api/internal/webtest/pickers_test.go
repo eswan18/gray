@@ -301,6 +301,7 @@ func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Sweep", ProjectID: &home.ID})
 	h.Phone()
 	h.Go("/")
+	h.OpenBeyond()
 	h.WaitVisible(Row("Sweep"))
 
 	h.Click(Button("Add a task"))

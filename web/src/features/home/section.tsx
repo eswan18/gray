@@ -2,6 +2,7 @@ import { useId } from "react";
 
 import type { DateString, HomeSection, Task } from "@/api/types.gen";
 import { ComingUp } from "@/features/home/coming-up";
+import type { Beyond } from "@/features/home/beyond";
 import { SectionRule } from "@/features/home/section-rule";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import type { Layout } from "@/lib/use-layout";
@@ -29,6 +30,11 @@ export interface SectionProps {
   onToggleDay(date: DateString): void;
   /** The project the section is narrowed to, on a project's screen. */
   scope?: SectionScope;
+  /**
+   * On the Overview, the section grouped by day ends in Beyond (sections.tsx),
+   * and says when its own days are empty.
+   */
+  beyond?: Beyond | null;
 }
 
 /** What an empty section says, by key; any other says nothing. */
