@@ -328,8 +328,10 @@ querying of them, so this table is not in the public view set yet.
 
 ### 6.6 `labels`, `task_labels`, `comments`
 
-`labels`: `project_id`, `name`, unique per project among live rows (labels
-are per project, the owner's decision). `task_labels`: `task_id`, `label_id`.
+`labels`: `project_id`, `name`, unique per project among live rows,
+ignoring case (labels are per project, and their names unique ignoring
+case, the owner's decisions; migration 0014, below). `task_labels`:
+`task_id`, `label_id`.
 `comments`: `task_id`, `author_id`, `body text not null`.
 
 *Migration 0006:* a plain foreign key keeps `label_id` pointing at a label,
@@ -384,6 +386,114 @@ label that broke it. It was added validated, so a database holding a live
 label so named, in a live or a deleted project, cannot take the migration
 until the label is renamed or deleted (`docs/deploy-runbook.md`,
 "Migration 12: label names").
+
+*Migration 0014:* a project's live labels never share a name ignoring
+case. Typed task entry matches a `+name` or `#name` word to a label
+ignoring case, so a project holding `Urgent` and `urgent` made the word
+name two labels, and it stayed in the title with a note; the owner chose
+to forbid such pairs. The rule is the unique index
+`labels_project_id_folded_name_live_key`, on `(project_id, folded name)
+WHERE deleted_at IS NULL`, which replaces 0002's
+`labels_project_id_name_live_key` on the exact name, whose rule it holds
+(two names equal exactly fold alike). A deleted label's name, in any
+case, may be taken again; a label may take its own name in another case.
+
+- **What "ignoring case" means.** The folded name is typed entry's `Key`
+  (`internal/cli/typed`), computed in the same order:
+  `casefold(btrim(regexp_replace(normalize(name, NFC), '<white space>+',
+  ' ', 'g'), ' '))`. That is Unicode's composed form (an accent typed as a
+  combining mark is the accented letter), each run of white space one
+  space and none around the name (white space is the 25 characters of
+  Unicode's `White_Space` property, Go's `unicode.IsSpace`, each named in
+  the bracket expression by its escape, so no character class or
+  collation decides it), then Unicode's simple case folding, character by
+  character. Under the builtin `C.UTF-8` locale of every Gray database
+  (the `collation:` rule, section 8) `casefold` folds simply, never fully:
+  `ß` stays `ß` (so `Straße` and `STRASSE` are two names) while `ẞ` folds
+  to it; dotted capital `İ` and dotless `ı` have no simple folding and stay
+  themselves (`İstanbul` and `istanbul` are two); final sigma, sigma and
+  capital sigma are one, as are the Kelvin sign and `k`, the micro sign
+  and `μ`, the long s and `s`. `lower()` would not do: it keeps final
+  sigma, the micro sign, the long s and the iota subscript apart from the
+  letters they fold with, and would let a project hold two names typed
+  entry reads as one. `Key` maps each character to the least member of its
+  simple folding orbit and `casefold` to the orbit's folded member, two
+  representatives of the same classes, so the two agree wherever their
+  Unicode tables do.
+- **Where they differ.** Postgres 18 reads Unicode 16, Go's tables
+  Unicode 15. `TestLabelKeyIsTypedEntrysKey` (`internal/clitest`) compares
+  the two over every Unicode scalar value, the composed and decomposed
+  forms of every character with a canonical decomposition in either's
+  tables (each also upper- and lower-cased), every white space character
+  inside, around and doubled in a name, and the characters that look like
+  white space but are not (zero width space, word joiner, the Mongolian
+  vowel separator and others, which stay). The database is never looser:
+  no two names `Key` makes one are two to the database. It is stricter in
+  48 groups of names, every one owed to Unicode 16: 28 case pairs (22 of
+  the Garay script, U+10D50 to U+10D65 with U+10D70 to U+10D85; four Latin,
+  `ɤ` U+0264 with U+A7CB, `ƛ` U+019B with U+A7DC, U+A7CC with U+A7CD, U+A7DA
+  with U+A7DB; one Cyrillic, U+1C89 with U+1C8A; and the ligature `ﬅ`
+  U+FB05, which Unicode 16 folds to `ﬆ` U+FB06, two characters Go's tables
+  have without that folding) and 20 compositions of Unicode 16's new
+  scripts (Todhri 2, Tulu-Tigalari 7, Gurung Khema 8, Kirat Rai 3), which
+  Postgres composes and Go's tables do not know. A project can then hold
+  only one of such a pair, which typed entry would have told apart;
+  nothing is ambiguous. The test fails if either side's Unicode version
+  changes, so that the comparison is made again.
+- **Immutability.** `normalize`, `regexp_replace`, `btrim` and `casefold`
+  are immutable, as an index needs, and depend only on Postgres's Unicode
+  tables, which change only with a major release. One of a newer Unicode
+  can fold or compose a few characters differently: chiefly ones Unicode
+  16 left unassigned, and now and then a folding added between two
+  existing characters, as Unicode 16 added U+FB05's. After such an
+  upgrade, if any live label's name holds a character whose folding or
+  composition changed, the owner rebuilds the index by hand (`REINDEX
+  INDEX gray.labels_project_id_folded_name_live_key`, which no migration
+  may run), and the runbook's pre-flight query lists any labels that then
+  clash.
+- **Errors.** The server reads the clashing label first
+  (`internal/store`'s `createLabelTakenSQL`, `renameLabelTakenSQL`, the
+  index's expression character for character), so that its refusal can
+  name it: 400 `VALIDATION_ERROR`, `{"name": ["a label named \"urgent\"
+  already exists in this project"]}`, the existing label as it is spelled,
+  quoted as Go quotes a string, the same whether the two are spelled
+  alike or not. A name another request gave a label between that read and
+  the write reaches the index, which `ops` maps to the same field without
+  the name. The read finds the project's labels through the new index by
+  `project_id`, the folded comparison a filter: under row-level security
+  Postgres does not evaluate the folding functions, which are not
+  leakproof, before the policy, so it reads every live label of that one
+  project, never another's.
+- **Plans.** Every plan that read labels through 0002's index by
+  `project_id` reads the new one so: while `gray.labels` has never been
+  analyzed, a task's labels are looked up through it with the membership
+  array as the index condition, as they were through 0002's (the trap in
+  `api/CLAUDE.md`, "A task's labels are looked up one link at a time"),
+  and with statistics through `labels_pkey`. The plan tests hold every
+  statement in both statistics states.
+- **Existing rows.** The migration counts the live labels that share a
+  project and a folded name first, after taking `gray.labels` with 0012's
+  lock loop, and refuses with 23505 naming the index and the count before
+  Postgres would refuse with a detail quoting a name. Like 0012 it never
+  renames or merges a label, since which name to keep is the person's,
+  and like 0012 it leaves version 14 recorded as dirty when it refuses,
+  applying nothing: only a lock failure is recorded at the previous
+  version again. The runbook's pre-flight query
+  (`docs/deploy-runbook.md`, "Migration 14: label names ignore case")
+  lists such labels, in live and deleted projects, before it runs.
+
+Project names are not unique, exactly or ignoring case, and 0014 leaves
+them so. The same ambiguity exists, `/home` naming both `Home` and `home`
+(or two projects named `Home`), but not the same remedy: a label's names
+are scoped by its `project_id`, a column of its own row, while a
+project's names would have to be unique among the projects a user is a
+member of, which `project_members` decides, and a unique index cannot
+reach across the two tables. An index on `created_by` would hold only
+while no project is shared, which the membership table exists to allow.
+So two of a caller's projects may share a name, the CLI lists both with
+their ids (CLI design, 6.1), the web app offers nothing in place of a new
+one, and typed entry leaves a `/name` word that names two in the title
+with its note.
 
 ## 7. The public `tasks` view
 

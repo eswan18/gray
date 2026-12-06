@@ -138,7 +138,7 @@ func TestConstraints(t *testing.T) {
 		insertLabel(t, db, p, "errands")
 		_, err := db.Owner.Exec(ctx,
 			`INSERT INTO gray.labels (project_id, name) VALUES ($1, 'errands')`, p)
-		requirePgError(t, err, uniqueViolation, "labels_project_id_name_live_key")
+		requirePgError(t, err, uniqueViolation, "labels_project_id_folded_name_live_key")
 	})
 
 	// Only live labels hold their name: once a label is soft-deleted, a new

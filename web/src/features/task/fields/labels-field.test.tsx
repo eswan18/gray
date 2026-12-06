@@ -504,6 +504,69 @@ describe("a new label", () => {
     expect(srv.writes()[1]).toBe(`PUT labels {"label_ids":["${elsewhere.id}","${HEALTH.id}"]}`);
   });
 
+  // A project's live labels never share a name ignoring case (the server's
+  // rule, as typed entry compares names): a name the project has in another
+  // case is the label it has, offered by its own name.
+  it("offers the label the project has in another case, by its own name, sending nothing", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    await user.type(nameField(), "PHONE");
+    await act(() => user.keyboard("{Enter}"));
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "There's already a label “phone” in this project.",
+    );
+    expect(nameField()).toHaveAccessibleDescription(
+      "There's already a label “phone” in this project.",
+    );
+    expect(within(popover()).queryByRole("button", { name: "Use “PHONE”" })).toBeNull();
+    expect(srv.writes()).toEqual([]);
+    await act(() => user.click(within(popover()).getByRole("button", { name: "Use “phone”" })));
+    await settle(() => srv.writes().length === 1);
+    expect(srv.writes()).toEqual([`PUT labels {"label_ids":["${HEALTH.id}","${PHONE.id}"]}`]);
+    await settle(() => chips().join() === "health,phone");
+  });
+
+  it("offers a label made elsewhere in another case, once the server refuses the name and the labels are read again", async () => {
+    const { srv, user } = await open();
+    await openForm(user);
+    const elsewhere = label("Errand", HOME);
+    srv.labels = [...srv.labels, elsewhere];
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("button", { name: "Use “Errand”" }) !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(
+      "There's already a label “Errand” in this project.",
+    );
+    // Sent, refused, and the labels read again, which list it.
+    expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);
+    expect(srv.reads(`/api/v1/projects/${HOME.id}/labels`)).toBe(2);
+    expect(box("Errand")).not.toBeChecked();
+    await user.click(within(popover()).getByRole("button", { name: "Use “Errand”" }));
+    await settle(() => srv.writes().length === 2);
+    expect(srv.writes()[1]).toBe(`PUT labels {"label_ids":["${elsewhere.id}","${HEALTH.id}"]}`);
+  });
+
+  it("says the server's refusal of a name taken beside the field when the labels read again hold no such label", async () => {
+    // The label that had the name was deleted between the refusal and the
+    // read: nothing to offer, and the server's words say why.
+    const { srv, user } = await open();
+    const taken = SERVER.labelNameTaken("Errand");
+    srv.refuseNext(
+      "POST project labels",
+      gray(400, "VALIDATION_ERROR", "Invalid request", { fields: { name: [taken] } }),
+    );
+    await openForm(user);
+    await user.type(nameField(), "errand{Enter}");
+    await settle(() => within(popover()).queryByRole("alert") !== null);
+    expect(within(popover()).getByRole("alert")).toHaveTextContent(taken);
+    expect(nameField()).toHaveAccessibleDescription(taken);
+    expect(within(popover()).queryByRole("button", { name: /^Use / })).toBeNull();
+    expect(srv.writes()).toEqual([`POST project labels {"name":"errand"}`]);
+    expect(srv.reads(`/api/v1/projects/${HOME.id}/labels`)).toBe(2);
+    expect(nameField()).toHaveValue("errand");
+    expect(chips()).toEqual(["health"]);
+  });
+
   it("refuses a name like a date shortcut, such as 2W, before anything is sent, in the server's words", async () => {
     const { srv, user } = await open();
     await openForm(user);

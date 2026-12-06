@@ -2,6 +2,7 @@ package ops_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -155,31 +156,104 @@ func TestLabelNames(t *testing.T) {
 	assert.Equal(t, "y2k", renamed.Name)
 }
 
+// A label's name is unique among its project's live labels ignoring case
+// (migration 0014): a name that another live label of the project has, in
+// any case, is refused on the field name with a message naming that label
+// as it is spelled, in the same words whether the two are spelled alike or
+// not.
 func TestLabelNameInUse(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	project := e.personal(e.a)
-	_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: "dup"})
+	_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: "Dup"})
 	require.NoError(t, err)
+	taken := map[string][]string{"name": {`a label named "Dup" already exists in this project`}}
 
-	_, err = e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: " dup "})
-	ve := requireField(t, err, "name")
-	assert.Equal(t, map[string][]string{"name": {"already in use"}}, ve.Fields)
-	assert.NotContains(t, ve.Message, "labels_")
+	for _, name := range []string{" Dup ", "dup", "DUP", "dUp"} {
+		_, err = e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: name})
+		ve := requireField(t, err, "name")
+		assert.Equal(t, taken, ve.Fields, "%q", name)
+		assert.Equal(t, "Invalid request", ve.Message)
+	}
 
 	other, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: "other"})
 	require.NoError(t, err)
-	_, err = e.ops.UpdateLabel(e.ctx, e.a, other.ID, wire.LabelPatch{Name: wire.Some("dup")})
-	ve = requireField(t, err, "name")
-	assert.Equal(t, map[string][]string{"name": {"already in use"}}, ve.Fields)
+	for _, name := range []string{"Dup", "dup", " DUP"} {
+		_, err = e.ops.UpdateLabel(e.ctx, e.a, other.ID, wire.LabelPatch{Name: wire.Some(name)})
+		ve := requireField(t, err, "name")
+		assert.Equal(t, taken, ve.Fields, "%q", name)
+	}
 
-	// The same name in another project, or another user's, is fine.
+	// A label may be renamed to its own name in another case, or to itself.
+	for _, name := range []string{"Other", "OTHER", "OTHER", "other"} {
+		got, err := e.ops.UpdateLabel(e.ctx, e.a, other.ID, wire.LabelPatch{Name: wire.Some(name)})
+		require.NoError(t, err, "%q", name)
+		assert.Equal(t, name, got.Name)
+	}
+
+	// A deleted label's name, in any case, may be taken again.
+	require.NoError(t, e.ops.DeleteLabel(e.ctx, e.a, other.ID))
+	again, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: "OTHER"})
+	require.NoError(t, err)
+	assert.NotEqual(t, other.ID, again.ID)
+
+	// The same name, in any case, in another project, or another user's, is
+	// fine.
 	p2, err := e.ops.CreateProject(e.ctx, e.a, wire.ProjectCreate{Name: "P2"})
 	require.NoError(t, err)
 	_, err = e.ops.CreateLabel(e.ctx, e.a, p2.ID, wire.LabelCreate{Name: "dup"})
 	require.NoError(t, err)
-	_, err = e.ops.CreateLabel(e.ctx, e.b, e.personal(e.b), wire.LabelCreate{Name: "dup"})
+	_, err = e.ops.CreateLabel(e.ctx, e.b, e.personal(e.b), wire.LabelCreate{Name: "DUP"})
 	require.NoError(t, err)
+
+	// Another user's project, or label, is not found, whatever its labels
+	// are named: the check reads no label the caller cannot see.
+	_, err = e.ops.CreateLabel(e.ctx, e.b, project, wire.LabelCreate{Name: "dup"})
+	requireNotFound(t, err)
+	_, err = e.ops.UpdateLabel(e.ctx, e.b, again.ID, wire.LabelPatch{Name: wire.Some("dup")})
+	requireNotFound(t, err)
+
+	// Nor is a deleted project's label in the way of anything: its project
+	// is not found.
+	gone, err := e.ops.CreateLabel(e.ctx, e.a, p2.ID, wire.LabelCreate{Name: "gone"})
+	require.NoError(t, err)
+	require.NoError(t, e.ops.DeleteProject(e.ctx, e.a, p2.ID))
+	_, err = e.ops.CreateLabel(e.ctx, e.a, p2.ID, wire.LabelCreate{Name: "DUP"})
+	requireNotFound(t, err)
+	_, err = e.ops.UpdateLabel(e.ctx, e.a, gone.ID, wire.LabelPatch{Name: wire.Some("DUP")})
+	requireNotFound(t, err)
+}
+
+// The message names the label as it is spelled, quoted as Go quotes it, so
+// that a name with a quote or a control character in it still reads as one
+// name. Names fold as the live unique index folds them: Unicode's simple
+// case folding, composed form, and runs of white space one space.
+func TestLabelNameInUseQuotesTheName(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	project := e.personal(e.a)
+	for _, name := range []string{`say "hi"`, "tab\there", "Stra\U000000DFe", "Caf\U000000E9"} {
+		_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: name})
+		require.NoError(t, err)
+	}
+	for typed, existing := range map[string]string{
+		`SAY "HI"`:            `say "hi"`,
+		"TAB\tHERE":           "tab\there",
+		"tab \U00003000 here": "tab\there",       // a run of white space is one space
+		"STRA\U00001E9EE":     "Stra\U000000DFe", // capital sharp s folds to sharp s
+		"stra\U000000DFe":     "Stra\U000000DFe",
+		"CAFE\U00000301":      "Caf\U000000E9", // an accent typed as a combining mark
+	} {
+		_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: typed})
+		ve := requireField(t, err, "name")
+		assert.Equal(t, map[string][]string{"name": {fmt.Sprintf("a label named %q already exists in this project", existing)}},
+			ve.Fields, "%q", typed)
+	}
+	// Simple folding only: STRASSE is not Straße, nor İ i.
+	for _, name := range []string{"STRASSE", "\U00000130", "i"} {
+		_, err := e.ops.CreateLabel(e.ctx, e.a, project, wire.LabelCreate{Name: name})
+		require.NoError(t, err, "%q", name)
+	}
 }
 
 // The trap: a live task_labels row pointing at a deleted label is invisible

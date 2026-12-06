@@ -18,7 +18,10 @@ import (
 // are equal. It agrees with the flags' foldKey on every name without the
 // control, bidirectional or invisible characters termtext.Clean changes
 // (TestTypedKeyIsFoldKey); the web app's port folds by a table generated
-// from least (design 9).
+// from least (design 9). The database reads a project's label names the
+// same way, never looser (migration 0014's index;
+// TestLabelKeyIsTypedEntrysKey, internal/clitest, compares the two), so
+// no two live labels of one project have one key: change them together.
 func Key(name string) string {
 	var b strings.Builder
 	space := false

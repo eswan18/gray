@@ -1136,13 +1136,15 @@ Postgres runs outside a transaction block, so that part of it may have
 committed, or when the file ends its transaction itself, and says that too
 ("stays recorded as dirty, for a person to repair"). No migration after 11
 may be either (`TestMigrationsAreOneTransaction`).
-Migrations 11 and 12 are the ones that can fail so: each tries for 30
+Migrations 11, 12 and 14 are the ones that can fail so: each tries for 30
 seconds to lock its tables at a moment no request holds them, and then
 gives up; and the two views 11 replaces, which it cannot lock first, can
 deadlock it with a request reading one, until Postgres ends one of the two
 after a second. Migration 12 also fails, recorded as dirty, while any
-live label is named like a date shortcut; run its pre-flight query first
-(`docs/deploy-runbook.md`, "Migration 12: label names").
+live label is named like a date shortcut, and migration 14 while two live
+labels of one project share a name ignoring case; run each one's
+pre-flight query first (`docs/deploy-runbook.md`, "Migration 12: label
+names" and "Migration 14: label names ignore case").
 
 There are no down migrations, so recovery is by hand:
 

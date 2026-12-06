@@ -11,8 +11,9 @@ import { collapseWhiteSpace, normalizeTitle, titleLength } from "@/features/quic
  * so two names that differ only there would look the same.
  *
  * Uniqueness is the server's: a label's name must not be another live
- * label's of its project (exactly, as the database compares it); projects
- * may share a name.
+ * label's of its project, ignoring case, as typed entry compares names
+ * (nameKey; migration 0014), which create.ts checks against the cached
+ * labels first; projects may share a name.
  *
  * A label's name, but not a project's, must not be shaped like a relative
  * date shortcut's body, the 3d of +3d (isDateShortcutName), so that in
