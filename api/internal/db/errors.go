@@ -1,8 +1,10 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -142,6 +144,30 @@ func AsViolation(err error) (Violation, bool) {
 		v.Kind = Other
 	}
 	return v, true
+}
+
+// TimedOut reports whether err is time running out before the database
+// answered: a context deadline that passed while a transaction waited for
+// a connection, for its first statement or for an answer, or a connection
+// not opened within its connect timeout. That is how a database still
+// waking from suspension shows (server design 5.3, "Waking the database"),
+// and how one that has stopped answering does; the request may be sent
+// again in a moment. It is false for a cancellation, for any error
+// Postgres sent, a statement or lock timeout among them (AsViolation's
+// Timeout), and for a connection refused or reset.
+func TimedOut(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 // LogAttrs are the log attributes of err, which may wrap a Postgres error:

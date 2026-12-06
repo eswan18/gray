@@ -58,11 +58,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   (`plans_db_test.go`), and both builds must compile: `go vet ./...` and
   `go test -race -count=1 -run xxx ./internal/store/`.
 - Measurements made by hand, never in CI, are test files tagged
-  `//go:build measure` (`internal/ops/measure_*_test.go`,
-  `internal/store/measure_*_test.go`); each file's comment gives its
-  command, and the design that asked for it records the results. No other
-  build compiles them, so run `go vet -tags measure ./...` after changing
-  anything they call.
+  `//go:build measure` (`internal/api/measure_*_test.go`,
+  `internal/ops/measure_*_test.go`, `internal/store/measure_*_test.go`);
+  each file's comment gives its command, and the design that asked for it
+  records the results. No other build compiles them, so run `go vet -tags
+  measure ./...` after changing anything they call.
 - `TestCheckForeignTable` always skips, because a foreign data wrapper needs a
   superuser to create. The tests use a superuser only to create the test owner
   role and the test databases. Migrations and seeding run as the test owner,
@@ -306,7 +306,12 @@ root `CLAUDE.md`, "Commands". Besides them:
   statement, the pool sends Postgres a cancel request at once and keeps
   the connection (`db`'s `cancelOnContextEnd`); pgx's default closes the
   connection instead, cancelling as it closes, so the pool must open
-  another.
+  another. A connection may take 8 seconds to open (`db`'s
+  `connectTimeout`, when the connection string sets no `connect_timeout`),
+  long enough for Neon to wake a suspended compute, whose proxy holds the
+  connection meanwhile; pgxpool opens it in a goroutine of its own, so one
+  whose caller stopped waiting still ends there, and, made, is kept for the
+  next caller.
 - Every route that needs a caller takes one of its user's request slots
   (`httpx.RequestLimiter`, wired in `api.Handler` from the route table)
   after sign-in and before the database: at most 4 per user and
@@ -316,7 +321,22 @@ root `CLAUDE.md`, "Commands". Besides them:
   Sign-in's user lookups, which come before any slot, run once per subject
   however many requests ask (single flight) and at most
   `auth.MaxUserLookups` (2) at once; the 4 connections the slots leave are
-  those 2 and 2 for the probes. A request holds at most one pooled
+  those 2 and 2 for the probes. Each lookup has `auth.LookupTimeout` (8 s)
+  in all, which covers the database waking from suspension: the first
+  request after 5 quiet minutes always looks its user up, since the cache
+  keeps one 60 s, and production has seen the wake take over 5 s (server
+  design 5.3, "Waking the database"). It ends 2 s inside the request's
+  deadline (`TestALookupEndsInsideItsRequestsDeadline`); keep it so, and
+  keep the connect timeout no shorter than it, or a wake fails at the
+  shorter. The time running out before the database answered is
+  `TIMEOUT` with `Retry-After: 1`, logged as a warning, never
+  `DATABASE_ERROR`: a lookup's own time running out, whatever its error
+  then (`errLookupOutOfTime`; a statement it cut short is Postgres's
+  57014), or `db.TimedOut`, in a lookup or an operation's transaction (a
+  deadline passed while waiting for a connection or an answer, or a
+  connection not made within its connect timeout; never a Postgres error,
+  a refused connection or a cancellation). The CLI and the web app send a
+  read or a repeatable write again once after it. A request holds at most one pooled
   connection at a time; keep it so, or a user could hold more than 4. An
   MCP tool call takes one of the same slots, when it runs
   (`httpx.RequestLimiter.Acquire`; "MCP", below).
@@ -564,7 +584,12 @@ data through it, so treat a change to it as a change to who can do what.
   to `project`, `filter_id` to `filter`) or one of `errors.go`'s fixed
   texts, never an error's own text. A write that fails in its change says
   it "may or may not have been made"; one refused before it, that nothing
-  was done.
+  was done. A user lookup the database did not answer in time, as while it
+  wakes after a quiet spell, ran nothing, a write's change included: its
+  text says so and that the same call may be made again
+  (`msgNotAnswered`; MCP design 11). An MCP client repeats nothing by
+  itself, so the text is all the model has to go on; never claim nothing
+  was done where something may have been.
 - **The log is one line a call:** "mcp: tool call" with the tool, the user
   (or the token's sub), the client id, the outcome, the duration and the
   request id; never an argument, a result or an error's text. The SDK
@@ -725,11 +750,11 @@ data through it, so treat a change to it as a change to who can do what.
   that takes seconds and not for a longer one.
 - Tests in `auth` give every wait the server bounds tightly a minute
   (`generousTime`): a user lookup, for its turn and in all, not the
-  server's 2 s and 5 s (`lookupWait`, `lookupTimeout`); a refresh and a
+  server's 2 s and 8 s (`lookupWait`, `LookupTimeout`); a refresh and a
   code exchange at identity's token endpoint, not 3 s and 15 s
   (`refreshTimeout`, `exchangeTimeout`); the key fetch, not 5 s
   (`jwksTimeout`); and opening a database connection, not `internal/db`'s
-  5 s (`connectTimeout`), through the pool's `connect_timeout`
+  8 s (`connectTimeout`), through the pool's `connect_timeout`
   (`generousConnect`). Under load each can run out with nothing wrong, and
   the request then goes on with no caller: `gray.ensure_user` and the
   username's update have taken longer than 5 s, and
@@ -744,6 +769,20 @@ data through it, so treat a change to it as a change to who can do what.
   be running at some step holds them until then
   (`slowEnsure.installGate`), never for a time they are merely likely to
   outlast.
+- A test of the database waking from suspension puts a `testdb.Proxy` in
+  front of its database: asleep, the proxy accepts a new connection and
+  holds what it sends until it wakes, as Neon's proxy holds one while it
+  wakes a compute. A test wakes it at a step it chooses (`Sleep`, `Wake`,
+  waiting on `WaitFor` until a connection is held), never after a time,
+  and makes the database not answer in time by never waking it, with the
+  limit under test set short: the lookup's in `auth`, a pool's
+  `connect_timeout` in the URL elsewhere. It asserts counts (`Stats`:
+  connections accepted, held, open, passed on), never times
+  (`internal/db`, `internal/auth` and `internal/api`'s `wake_test.go`).
+  `SleepFor`, a wake of fixed length, is for the measurement by hand
+  (`internal/api`'s `measure_coldstart_test.go`), whose results the server
+  design's 5.3 records. A goroutine count is polled by hand, never with
+  `require.Eventually`, whose check runs in a goroutine of its own.
 - A test sets `idptest`'s exported fields before anything reaches the
   stub, never after: its handlers read them without its lock, so a write
   while one is still at work is a data race, which the race detector

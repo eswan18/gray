@@ -304,8 +304,9 @@ section 7 of the server design.
   flight (each user may have 4 at once), too many sign-ins are being
   looked up at once, or a task list found no turn for its filter (one
   filter at a time per user); `TIMEOUT` that the request, or one of its
-  statements, ran out of time. A row the caller may not see is 404,
-  exactly as if it did not exist.
+  statements, ran out of time, or that the database did not answer in
+  time, as while it wakes from suspension. A row the caller may not see is
+  404, exactly as if it did not exist.
 - **Strict input.** A body is one JSON object of at most 1 MiB; a member the
   route does not know, a repeated member, or one that matches only ignoring
   case is refused. A query parameter the route does not take, or one given
@@ -1197,9 +1198,13 @@ forward. The runbook's "Rolling back" says how.
   revisit both before a migration that rewrites a large table.
 - Neon's free tier suspends a compute after 5 minutes without activity, and
   nothing in the deployment keeps it awake, so the first request after a
-  pause waits for the database to resume (a few hundred milliseconds, by
-  Neon's account). A resume slower than the server's 5-second connect
-  timeout would fail that one request with `500 DATABASE_ERROR`.
+  pause waits for the database to resume: a few hundred milliseconds by
+  Neon's account, 1 to 3 seconds through sign-in's lookup as production
+  has seen it, and once over 5. The lookup and a new connection wait up to
+  8 seconds; a resume slower than that fails that one request with `503
+  TIMEOUT` and `Retry-After: 1`, which the CLI and the web app send again
+  once for a read or a repeatable write, and an MCP tool call is told that
+  nothing was done (server design 5.3, "Waking the database").
 
 ## Applying migrations
 

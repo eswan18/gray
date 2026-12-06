@@ -58,8 +58,8 @@ type Auth struct {
 
 	// lookups shares and bounds the database lookups of Gray users
 	// (users.go); ensure is the lookup itself, ensureUser unless a test
-	// replaces it; lookupWait and lookupTimeout are lookupWait's and
-	// lookupTimeout's constants unless a test shortens them.
+	// replaces it; lookupWait and lookupTimeout are lookupWait and
+	// LookupTimeout unless a test shortens them.
 	lookups       *lookups
 	ensure        func(ctx context.Context, sub uuid.UUID, username, timezone string) (uuid.UUID, error)
 	lookupWait    time.Duration
@@ -103,7 +103,7 @@ func New(cfg config.Config, pool *db.Pool, httpClient *http.Client) *Auth {
 	a.refresher.logs = a.logs
 	a.lookups = newLookups()
 	a.ensure = a.ensureUser
-	a.lookupWait, a.lookupTimeout = lookupWait, lookupTimeout
+	a.lookupWait, a.lookupTimeout = lookupWait, LookupTimeout
 	a.refreshKey = deriveKey(cfg.IDPClientSecret, keyInfoRefresh)
 	a.signInKey = deriveKey(cfg.IDPClientSecret, keyInfoSignIn)
 	return a

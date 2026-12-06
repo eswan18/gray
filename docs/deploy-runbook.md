@@ -1053,7 +1053,13 @@ watch the Neon project's compute: it suspends about five minutes later.
 Listing tools touches no database, so a client that only lists them
 keeps nothing awake; if the compute stays active, `kubectl -n gray-prod
 logs deploy/gray | grep 'mcp: tool call'` shows whether something is
-calling tools.
+calling tools. The next call after it suspended waits for it to wake,
+usually 1 to 3 seconds, at most 8; one that waits longer is a tool error
+saying nothing was done (a web or CLI request, `503 TIMEOUT`), and the
+log has the warning `auth: a user lookup ran out of time before the
+database answered`. Now and then is a slow wake; every request, a
+database that does not answer, for which Neon's console is the place to
+look (server design 5.3, "Waking the database").
 
 ### Revoking, and turning it off
 

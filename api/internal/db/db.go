@@ -54,7 +54,15 @@ const (
 	// connectTimeout bounds opening one connection, when the connection
 	// string sets no connect_timeout. Without it a database that stops
 	// answering holds every request for the operating system's TCP timeout.
-	connectTimeout = 5 * time.Second
+	// It is as long as auth's lookup of a Gray user, which opens the first
+	// connection after a quiet spell: the database platform (Neon) suspends
+	// an idle compute, and its proxy holds a new connection while it wakes
+	// the compute, which production has seen take from 1 to over 5 seconds
+	// (server design 5.3, "Waking the database"). pgxpool opens a
+	// connection in a goroutine of its own that the caller's context does
+	// not end, so one that its caller stopped waiting for still ends here,
+	// and, made in time, is kept for the next caller.
+	connectTimeout = 8 * time.Second
 	// rollbackTimeout bounds the rollback after a failure. The rollback
 	// runs even when the request's context is already done, which may be
 	// why it is rolling back.

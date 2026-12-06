@@ -121,7 +121,7 @@ func TestColdCacheLookupsCollapseIntoOne(t *testing.T) {
 // no more connections than that, and all are signed in. Twenty rounds of
 // lookups queue behind one another, so each may wait a minute for its turn
 // and take a minute in all, rather than lookupWait's 2 s and
-// lookupTimeout's 5 s, which a slow machine's twenty rounds outlast: the
+// LookupTimeout's 8 s, which a slow machine's twenty rounds outlast: the
 // bound on lookups at once is under test here, not those
 // (TestALookupWithNoTurnIsBusy tests the wait).
 func TestLookupsOfManyUsersShareABound(t *testing.T) {
@@ -239,13 +239,15 @@ func TestALookupTakesAFreeTurnWhateverTheWait(t *testing.T) {
 }
 
 // The server's own Auth waits at most 2 s for a lookup's turn and gives a
-// lookup 5 s in all, a refresh 3 s, a code exchange 15 s and a key fetch
-// 5 s; the tests' Auths give each more, so that a slow machine does not
-// fail them for that (generousTime).
+// lookup 8 s in all, long enough for the database to wake from suspension
+// (server design 5.3, "Waking the database"), a refresh 3 s, a code
+// exchange 15 s and a key fetch 5 s; the tests' Auths give each more, so
+// that a slow machine does not fail them for that (generousTime).
 func TestTheTimeLimitsAreTheProductions(t *testing.T) {
 	a := New(config.Config{}, nil, nil)
 	assert.Equal(t, 2*time.Second, a.lookupWait)
-	assert.Equal(t, 5*time.Second, a.lookupTimeout)
+	assert.Equal(t, 8*time.Second, a.lookupTimeout)
+	assert.Equal(t, LookupTimeout, a.lookupTimeout)
 	assert.Equal(t, 2, MaxUserLookups)
 	assert.Equal(t, 3*time.Second, a.refreshTimeout)
 	assert.Equal(t, 15*time.Second, a.exchangeTimeout)

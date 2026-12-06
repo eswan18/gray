@@ -129,23 +129,14 @@ func (a *Auth) refuseToken(w http.ResponseWriter, r *http.Request, challenge, re
 // msgLookupBusy is the BUSY of a request whose user lookup found no turn.
 const msgLookupBusy = "Too many sign-ins at once; try again in a moment"
 
-// userNotFound answers a request whose caller mapUser could not map: BUSY,
-// with Retry-After, when the lookup found no turn; nothing, or TIMEOUT, as
-// WriteError decides, when the request itself ended while it waited; and
-// otherwise 500 DATABASE_ERROR, logged as msg, with the error's attributes
-// (lookupErrorAttrs).
+// userNotFound answers a request whose caller mapUser could not map with
+// lookupError's answer: BUSY or TIMEOUT with Retry-After; nothing, or
+// TIMEOUT, as WriteError decides, when the request itself ended while it
+// waited; otherwise 500 DATABASE_ERROR.
 func (a *Auth) userNotFound(w http.ResponseWriter, r *http.Request, err error, msg string, sub uuid.UUID) {
-	ctx := r.Context()
-	switch {
-	case errors.Is(err, errLookupBusy):
-		a.logs.log(ctx, slog.LevelWarn, "auth: a user lookup found no turn")
+	e := a.lookupError(r.Context(), err, msg, sub)
+	if e.Code == httpx.CodeBusy || e.Code == httpx.CodeTimeout {
 		w.Header().Set("Retry-After", "1")
-		httpx.WriteError(w, r, httpx.Busy(msgLookupBusy))
-	case ctx.Err() != nil:
-		slog.DebugContext(ctx, "auth: the request ended while its user was looked up", lookupErrorAttrs(err)...)
-		httpx.WriteError(w, r, httpx.Database())
-	default:
-		slog.ErrorContext(ctx, msg, append(lookupErrorAttrs(err), "sub", sub)...)
-		httpx.WriteError(w, r, httpx.Database())
 	}
+	httpx.WriteError(w, r, e)
 }
