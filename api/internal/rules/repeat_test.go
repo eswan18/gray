@@ -688,8 +688,10 @@ func TestSearchRecoversFromALibraryPanic(t *testing.T) {
 // ValidateRule accepts, each function returns in bounded time and, when it
 // finds an occurrence, one strictly after its lower bound and within the
 // date range, and the one the reference (reference_test.go) finds within
-// fuzzReferenceWindow days. For a rule ValidateRule refuses, each returns
-// an error.
+// fuzzReferenceWindow days; and that a track record's dates passed over by
+// a late completion and by a roll are the reference's
+// (record_reference_test.go), within the same window. For a rule
+// ValidateRule refuses, each returns an error.
 func FuzzRepeatRule(f *testing.F) {
 	for _, rule := range acceptedRules {
 		f.Add(rule, uint32(46000), uint32(46400))
@@ -795,6 +797,37 @@ func FuzzRepeatRule(f *testing.F) {
 			}
 			if !c.check(next) {
 				t.Fatalf("%s(%q, due %s, today %s) returned %s, not after its lower bound", c.name, rule, due.Format(time.DateOnly), today.Format(time.DateOnly), next.Format(time.DateOnly))
+			}
+		}
+		if verr != nil {
+			return
+		}
+
+		// A track record's passes over the rule (record.go): the dates a
+		// completion done on today for due jumped, after today, and those
+		// a roll of due on today passed, each as the reference finds
+		// them, within the window it walks.
+		since := due
+		if earliest := today.AddDate(0, 0, -fuzzReferenceWindow); earliest.After(since) {
+			since = earliest
+		}
+		rolled := true
+		for _, h := range []struct {
+			task  RecordTask
+			event RecordEvent
+		}{
+			{RecordTask{Rule: rule, Mode: RepeatAfterToday, OverdueMode: OverdueStay, Due: due, Since: since, Today: today},
+				RecordEvent{Kind: EventCompleted, On: due, Day: today, Current: true}},
+			{RecordTask{Rule: rule, Mode: RepeatSchedule, OverdueMode: OverdueBumpNext, Due: due, Since: since, Today: today},
+				RecordEvent{Kind: EventSkipped, On: due, Day: today, Current: true, Rolled: &rolled}},
+		} {
+			start := time.Now()
+			err := compareRecord(h.task, []RecordEvent{h.event})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if elapsed := time.Since(start); elapsed > fuzzBound {
+				t.Fatalf("the record of %q, due %s, today %s, took %v", rule, due.Format(time.DateOnly), today.Format(time.DateOnly), elapsed)
 			}
 		}
 	})
