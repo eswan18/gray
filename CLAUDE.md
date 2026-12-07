@@ -74,12 +74,13 @@ what is missing or extra).
   as fast and offline as before. After changing the web app, the server's
   handling of `/`, `/oauth` or cookies, or anything the suite drives, run
   `make web-e2e` from the root: it builds the app, fetches the browser if
-  missing, and runs the suite (about 40 seconds once Docker's image is
-  pulled). A `web/dist` older than the app's sources is refused, so the
-  suite never passes against a stale build. A failing step's message has
+  missing, and runs the whole suite in one binary (about four minutes on a
+  laptop once Docker's image is pulled; CI runs it in shards,
+  "Repository"). A `web/dist` older than the app's sources is refused, so
+  the suite never passes against a stale build. A failing step's message has
   the page's address, text and last console lines; with
-  `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (the `Web
-  end to end` job keeps them).
+  `GRAY_WEBTEST_ARTIFACTS` naming a directory, a screenshot too (each
+  `Web end to end` shard keeps its own).
 - The manifest tests (`internal/deploytest`) need `kustomize` on `PATH`, at
   the version the `Go tests` jobs pin (5.8.2). Without it they skip; with
   `GRAY_REQUIRE_KUSTOMIZE=1`, as in CI, they fail instead. After changing
@@ -111,8 +112,8 @@ root, so their rules are here; the rest of the deployment's are in
   the server's own, whose tag ArgoCD sets). The Go tests'
   containers are named by tag: `internal/testdb` runs `postgres:18-alpine`,
   the tag the smoke test pins, and Testcontainers its reaper by the tag its
-  release names. Every shard of the `Go tests` and the `Web end to end`
-  job pull that Postgres tag once before their tests
+  release names. Every shard of the `Go tests` and of `Web end to end`
+  pulls that Postgres tag once before its tests
   (`TestCIPullsTheImageFirst`).
 - The image holds the web app's build output alone, `/app/web`
   (`ENV WEB_DIST`), never Node or a package; its Node stage runs
@@ -153,11 +154,12 @@ root, so their rules are here; the rest of the deployment's are in
   workflow reports six checks by stable names, `Go`, `Go (musl)`,
   `Image`, `Secrets`, `CLI` and `Web`, besides checks that no rule
   requires, or ever should: `Go checks` and one `Go tests (…)` for each
-  shard of the Go tests, for which `Go` stands, and `Web checks` and `Web
-  end to end`, for which `Web` stands. A gate runs after the jobs it
-  stands for and passes only when every one of them passed; both gates
-  run one script, and every job is a gate, a job one gate stands for, or
-  a check alone (`TestCIGates`, `api/internal/deploytest/go_ci_test.go`).
+  shard of the Go tests, for which `Go` stands, and `Web checks` and one
+  `Web end to end (…)` for each shard of the browser suite, for which
+  `Web` stands. A gate runs after the jobs it stands for and passes only
+  when every one of them passed; both gates run one script, and every job
+  is a gate, a job one gate stands for, or a check alone (`TestCIGates`,
+  `api/internal/deploytest/go_ci_test.go`).
   The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name; add
   `Image`, `CLI` and `Web` once each has reported on a pull request, and
   never a job a gate stands for. Keep all six names stable: a renamed
@@ -186,7 +188,17 @@ root, so their rules are here; the rest of the deployment's are in
   --ignore-scripts` and then what `make web-check` runs, in its order,
   and nothing else; `Web end to end` runs the same install and the build
   itself, which take seconds, rather than wait for the other's, and then
-  the suite as `make web-e2e` runs it. No other command runs in both
+  the suite as `make web-e2e` runs it, in shards, a job each (the
+  `web-e2e` matrix), each with a database and a browser of its own: in
+  one binary the suite's tests run one at a time (`web/CLAUDE.md`, "The
+  end-to-end suite"), so the shards are how it runs at once. A shard
+  names its tests (`go test -run`), or is the rest, which runs every test
+  but those the other shards name (`-skip`): a new test runs there, with
+  no change to the workflow. When a shard outgrows the others, move its
+  slowest tests to the one with the most room, from the times `go test
+  -json` reports. `TestCIRunsEveryBrowserTestOnce` fails unless each test
+  runs in exactly one shard, as the job's own step selects them, and
+  every test named exists. No other command runs in both jobs
   (`TestCIChecksTheWebApp`, `api/internal/deploytest/web_ci_test.go`).
   Each job's limit is sized in the workflow from a measurement.
 - A push to a pull request cancels the run of the one before it; a run on

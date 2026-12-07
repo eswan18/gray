@@ -1,13 +1,21 @@
 package deploytest
 
 import (
+	"fmt"
+	"go/ast"
+	gobuild "go/build"
+	"go/parser"
+	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/moby/patternmatcher"
 	"github.com/moby/patternmatcher/ignorefile"
@@ -290,8 +298,9 @@ const goSetup = "./.github/actions/go-setup"
 // TestCIChecksTheWebApp: two jobs, at once. The web checks install the
 // lockfile's packages and run what make web-check runs, in its order, and
 // nothing else; the end-to-end job installs and builds the app as they do,
-// runs none of their other commands, and then runs the suite as make
-// web-e2e does. The Web job, the check that stands for both, is
+// runs none of their other commands, and then runs its shard of the suite
+// as make web-e2e runs the whole (TestCIRunsEveryBrowserTestOnce holds the
+// shards). The Web job, the check that stands for them all, is
 // TestCIGates'.
 func TestCIChecksTheWebApp(t *testing.T) {
 	wf := readWorkflow(t)
@@ -300,8 +309,8 @@ func TestCIChecksTheWebApp(t *testing.T) {
 		t.Fatal("pr-checks.yml has no job web-checks named Web checks")
 	}
 	e2e, ok := wf.Jobs["web-e2e"]
-	if !ok || e2e.Name != "Web end to end" {
-		t.Fatal("pr-checks.yml has no job web-e2e named Web end to end")
+	if !ok || e2e.Name != webE2EName {
+		t.Fatalf("pr-checks.yml has no job web-e2e named %s", webE2EName)
 	}
 
 	// Each checked out without keeping the token, then Node as web/.nvmrc
@@ -408,6 +417,8 @@ func TestCIChecksTheWebApp(t *testing.T) {
 			if s.WorkingDirectory != "api" {
 				t.Errorf("the Web end to end job downloads modules in %q, not api", s.WorkingDirectory)
 			}
+		case strings.Contains(s.Run, `> "$RUNNER_TEMP/tests"`):
+			found("the shard's tests", i)
 		case strings.Contains(s.Run, "./internal/webtest/"):
 			found("the suite", i)
 			if s.WorkingDirectory != "api" {
@@ -415,6 +426,9 @@ func TestCIChecksTheWebApp(t *testing.T) {
 			}
 			if !strings.Contains(s.Run, "go test -count=1 ") {
 				t.Errorf("the Web end to end job's suite is not go test -count=1: %q", s.Run)
+			}
+			if !strings.Contains(s.Run, `mapfile -t tests < "$RUNNER_TEMP/tests"`) || !strings.HasSuffix(strings.TrimSpace(s.Run), ` "${tests[@]}" ./internal/webtest/`) {
+				t.Errorf("the Web end to end job's suite does not run the shard's tests, as the step before it lists them: %q", s.Run)
 			}
 			for _, v := range []string{"GRAY_REQUIRE_DOCKER", "GRAY_REQUIRE_BROWSER"} {
 				if s.Env[v] != "1" {
@@ -441,6 +455,7 @@ func TestCIChecksTheWebApp(t *testing.T) {
 		{install, build}, {build, "the suite"},
 		{"Go", "go mod download"}, {"go mod download", "the suite"},
 		{"the browser's cache", "make e2e-browser"}, {"make e2e-browser", "the suite"},
+		{"the shard's tests", "the suite"},
 		{"the suite", "the screenshots' upload"},
 	} {
 		first, ok1 := at[pair[0]]
@@ -455,6 +470,16 @@ func TestCIChecksTheWebApp(t *testing.T) {
 		}
 	}
 
+	// Each shard keeps the screenshots of its failures under a name of its
+	// own, so that one shard's upload never clashes with another's.
+	for _, s := range e2e.Steps {
+		if action, _, _ := strings.Cut(s.Uses, "@"); action == "actions/upload-artifact" {
+			if name, _ := s.With["name"].(string); !strings.Contains(name, "${{ matrix.name }}") {
+				t.Errorf("the Web end to end job uploads its screenshots as %q, which does not name the shard (${{ matrix.name }})", name)
+			}
+		}
+	}
+
 	// Every action's pin says which release it is, as the repository's
 	// rule asks.
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "pr-checks.yml"))
@@ -464,6 +489,183 @@ func TestCIChecksTheWebApp(t *testing.T) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		if strings.Contains(line, "uses:") && strings.Contains(line, "@") && !regexp.MustCompile(`@[0-9a-f]{40} # v\d`).MatchString(line) {
 			t.Errorf("pr-checks.yml: %q has no \"# v<version>\" after its SHA", strings.TrimSpace(line))
+		}
+	}
+}
+
+// webE2EName is the end-to-end job's name, a check of its own for each
+// shard, which no rule requires: the Web job stands for them all.
+const webE2EName = "Web end to end (${{ matrix.name }})"
+
+// browserTests are the end-to-end suite's tests, as go test finds them in
+// internal/webtest for the runner CI tests on: every function of its test
+// files named Test followed by anything but a lower-case letter, with no
+// receiver and one *testing.T, TestMain aside.
+func browserTests(t *testing.T) []string {
+	t.Helper()
+	ctxt := gobuild.Default
+	ctxt.GOOS, ctxt.GOARCH, ctxt.CgoEnabled = "linux", "amd64", true
+	dir := filepath.Join(repoRoot(t), "api", "internal", "webtest")
+	pkg, err := ctxt.ImportDir(dir, 0)
+	if err != nil {
+		t.Fatalf("deploytest: %s: %v", dir, err)
+	}
+	fset := token.NewFileSet()
+	var tests []string
+	for _, name := range append(slices.Clone(pkg.TestGoFiles), pkg.XTestGoFiles...) {
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("deploytest: %v", err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || !isTestName(fn.Name.Name) || len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) > 1 {
+				continue
+			}
+			star, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			if sel, ok := star.X.(*ast.SelectorExpr); ok && sel.Sel.Name == "T" {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "testing" {
+					tests = append(tests, fn.Name.Name)
+				}
+			}
+		}
+	}
+	slices.Sort(tests)
+	return tests
+}
+
+// isTestName is go test's rule for a test's name: Test, then nothing or
+// anything but a lower-case letter.
+func isTestName(name string) bool {
+	rest, ok := strings.CutPrefix(name, "Test")
+	if !ok {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || !unicode.IsLower(r)
+}
+
+// TestCIRunsEveryBrowserTestOnce: the end-to-end suite runs in shards, a
+// job each (the web-e2e job's matrix), and each of its tests runs in
+// exactly one of them. A shard names its tests, or, as the one rest, the
+// tests it leaves to the other shards, and runs every other, so that a test
+// added later runs there with no change to the workflow. Each shard's
+// selection is what the job's own step makes of it, run here in bash, and
+// read as go test reads -run and -skip; a test left out of every shard, or
+// named in two, fails this, as does a name no test has.
+func TestCIRunsEveryBrowserTestOnce(t *testing.T) {
+	wf := readWorkflow(t)
+	job, ok := wf.Jobs["web-e2e"]
+	if !ok || job.Name != webE2EName {
+		t.Fatalf("pr-checks.yml has no job web-e2e named %s", webE2EName)
+	}
+	shards := job.Strategy.Matrix.Include
+	if len(shards) < 2 {
+		t.Fatalf("the Web end to end job's matrix has %d shards in its include list, want two or more", len(shards))
+	}
+	if job.Strategy.FailFast == nil || *job.Strategy.FailFast {
+		t.Error("the Web end to end job's matrix is not fail-fast: false; a failing shard would cancel the others, hiding their failures")
+	}
+	all := browserTests(t)
+	if len(all) < 50 {
+		t.Fatalf("deploytest: found only %d tests in internal/webtest: %q", len(all), all)
+	}
+
+	// The step that turns the shard's tests into go test's flags.
+	var selection string
+	for _, s := range job.Steps {
+		if strings.Contains(s.Run, `> "$RUNNER_TEMP/tests"`) {
+			if selection != "" {
+				t.Fatal("the Web end to end job has two steps that list the shard's tests")
+			}
+			selection = s.Run
+			if s.Env["TESTS"] != "${{ matrix.tests }}" || s.Env["EXCEPT"] != "${{ matrix.except }}" {
+				t.Errorf("the Web end to end job's step %q reads TESTS %q and EXCEPT %q, want the matrix's tests and except", s.Name, s.Env["TESTS"], s.Env["EXCEPT"])
+			}
+		}
+	}
+	if selection == "" {
+		t.Fatal(`the Web end to end job has no step that lists the shard's tests in "$RUNNER_TEMP/tests"`)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("deploytest: the step runs in bash: %v", err)
+	}
+	// flags runs the step as the shard would, and returns what it wrote.
+	flags := func(tests, except string) ([]string, error) {
+		tmp := t.TempDir()
+		cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", selection)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "RUNNER_TEMP=" + tmp, "TESTS=" + tests, "EXCEPT=" + except}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%v\n%s", err, out)
+		}
+		raw, err := os.ReadFile(filepath.Join(tmp, "tests"))
+		if err != nil {
+			return nil, err
+		}
+		return strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n"), nil
+	}
+	for _, bad := range [][2]string{{"", ""}, {"TestA", "TestB"}} {
+		if got, err := flags(bad[0], bad[1]); err == nil {
+			t.Errorf("the shard's step, given tests %q and except %q, wrote %q; it must refuse a shard that names both or neither", bad[0], bad[1], got)
+		}
+	}
+
+	names := map[string]bool{}
+	runsIn := map[string][]string{} // test -> the shards that run it
+	rests := 0
+	for _, s := range shards {
+		if s.Name == "" || names[s.Name] {
+			t.Errorf("a shard has no name, or one another shard has: %q", s.Name)
+		}
+		names[s.Name] = true
+		if s.Packages != "" || s.Race {
+			t.Errorf("shard %q names packages or the race detector; a browser shard names tests", s.Name)
+		}
+		listed, left := strings.Fields(s.Tests), strings.Fields(s.Except)
+		if len(listed) == 0 && len(left) > 0 {
+			rests++
+		}
+		for _, n := range append(slices.Clone(listed), left...) {
+			if !slices.Contains(all, n) {
+				t.Errorf("shard %q names %s, which is no test of internal/webtest", s.Name, n)
+			}
+		}
+		f, err := flags(s.Tests, s.Except)
+		if err != nil {
+			t.Errorf("shard %q: the step that lists its tests failed: %v", s.Name, err)
+			continue
+		}
+		// go test's -run or -skip, with one pattern, matched unanchored
+		// against each test's name; a slash would split it into a
+		// subtest's.
+		if len(f) != 2 || (f[0] != "-run" && f[0] != "-skip") || strings.Contains(f[1], "/") {
+			t.Errorf("shard %q: the step wrote %q, want -run or -skip and one pattern with no slash", s.Name, f)
+			continue
+		}
+		re, err := regexp.Compile(f[1])
+		if err != nil {
+			t.Errorf("shard %q: the step's pattern %q: %v", s.Name, f[1], err)
+			continue
+		}
+		for _, n := range all {
+			if re.MatchString(n) == (f[0] == "-run") {
+				runsIn[n] = append(runsIn[n], s.Name)
+			}
+		}
+	}
+	if rests != 1 {
+		t.Errorf("the Web end to end job has %d shards that run the rest (except), want exactly one", rests)
+	}
+	for _, n := range all {
+		switch k := len(runsIn[n]); {
+		case k == 0:
+			t.Errorf("%s runs in no shard of the Web end to end job: the rest leaves it out, and no other shard names it", n)
+		case k > 1:
+			t.Errorf("%s runs in %d shards of the Web end to end job, %q; want exactly one", n, k, runsIn[n])
 		}
 	}
 }
