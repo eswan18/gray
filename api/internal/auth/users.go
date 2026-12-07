@@ -134,16 +134,16 @@ func (a *Auth) lookUp(ctx context.Context, sub uuid.UUID, username, timezone str
 var errLookupOutOfTime = errors.New("auth: the user lookup ran out of time")
 
 // lookupErrorAttrs are the log attributes of a failed lookup's error. A
-// Postgres error is logged by its SQLSTATE, constraint, table, schema,
-// column and routine, as the rest of the server logs one, never by its
-// message or detail, which can quote a value from the request. Any other
-// error is pgx's, the network's or the server's own, which quote nothing
-// of the request, and is logged as it is.
+// Postgres error is logged by its identifiers alone (db.PgErrorAttrs:
+// SQLSTATE, constraint, table, schema, column and routine), never by its
+// message or detail, which can quote a value from the request, nor by the
+// error's own text. Any other error is pgx's, the network's or the
+// server's own, which quote nothing of the request, and is logged as it
+// is.
 func lookupErrorAttrs(err error) []any {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return []any{"sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName, "table", pgErr.TableName,
-			"schema", pgErr.SchemaName, "column", pgErr.ColumnName, "routine", pgErr.Routine}
+		return db.PgErrorAttrs(pgErr)
 	}
 	return []any{"error", err}
 }

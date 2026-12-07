@@ -254,21 +254,19 @@ func fieldFailure(f fieldError) *Error {
 	return Validation(invalid, map[string][]string{f.field: {f.message}})
 }
 
-// logFailure logs a DATABASE_ERROR's cause. A Postgres error is logged by
-// its SQLSTATE, kind, constraint, table and routine, never its message or
-// detail, which can quote a value from the request. Any other error is
-// pgx's or the network's and is logged as it is.
+// logFailure logs a DATABASE_ERROR's cause. A Postgres error, which v
+// classifies, is logged by its kind and its identifiers (db.PgErrorAttrs:
+// SQLSTATE, constraint, table, schema, column and routine), never its
+// message or detail, which can quote a value from the request, nor the
+// error's own text. Any other error is pgx's or the network's and is
+// logged as it is.
 func (o *Ops) logFailure(ctx context.Context, op string, err error, v db.Violation, fromPostgres bool) {
-	if !fromPostgres {
+	var pgErr *pgconn.PgError
+	if !fromPostgres || !errors.As(err, &pgErr) {
 		o.logger().ErrorContext(ctx, "ops: database error", "op", op, "error", err)
 		return
 	}
-	attrs := []any{"op", op, "kind", v.Kind.String(), "constraint", v.Constraint, "table", v.Table}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		attrs = append(attrs, "sqlstate", pgErr.Code, "routine", pgErr.Routine,
-			"schema", pgErr.SchemaName, "column", pgErr.ColumnName)
-	}
+	attrs := append([]any{"op", op, "kind", v.Kind.String()}, db.PgErrorAttrs(pgErr)...)
 	o.logger().ErrorContext(ctx, "ops: database error", attrs...)
 }
 
