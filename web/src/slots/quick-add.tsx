@@ -32,7 +32,7 @@ export interface QuickAddSlotProps {
  * its column, above its list, naming itself. On desktop: the inline field,
  * and under it the tasks just added while an undo window holds the lists
  * back (just-added.tsx). On a phone the field is the add button's sheet
- * (Task 17, slots/phone.tsx), which feeds the same strip, shown here.
+ * (features/phone/add-button.tsx), which feeds the same strip, shown here.
  */
 export function QuickAddSlot({
   layout,

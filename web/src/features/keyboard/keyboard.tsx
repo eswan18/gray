@@ -21,7 +21,7 @@ import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
 import { useAddressNow } from "@/lib/address-now";
 import { toggleRailPin } from "@/lib/rail-pin";
 import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
-import { useOpenRowMenuFromKeys } from "@/slots/row-menu";
+import { useOpenRowMenuFromKeys } from "@/features/row-menu/row-menu";
 import { useFocusSearch } from "@/slots/search";
 import { Kbd } from "@/ui/kbd";
 
@@ -161,7 +161,7 @@ export function useScreenSelection(
  *           clears the selection. Inside the panel the panel closes
  *           itself and the key goes no further.
  *   .       opens the actions menu of the row holding focus, else of the
- *           selected row (slots/row-menu), under its ⋮, focus on its first
+ *           selected row (features/row-menu), under its ⋮, focus on its first
  *           item; Shift+F10 and the menu key, the platforms' own way to a
  *           context menu, do too, in place of the browser's
  *   ?       opens "Keyboard shortcuts"

@@ -7,8 +7,8 @@ import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
 import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
 import type { Layout } from "@/lib/use-layout";
-import { RowSwipe } from "@/slots/phone";
-import { MoreButton, useRowMenu } from "@/slots/row-menu";
+import { RowSwipe } from "@/features/phone/swipe-row";
+import { MoreButton, useRowMenu } from "@/features/row-menu/row-menu";
 import { cn } from "@/ui/cn";
 import { OverdueWords, overdueDate } from "@/ui/overdue";
 import { PriorityBadge } from "@/ui/priority-badge";
@@ -63,7 +63,7 @@ export interface TaskRowProps {
  * phone shows behind the task's sheet; beside another task's panel, it
  * opens its task in that one's place in history (taskLink).
  *
- * Its menu of quick actions (web design 6, "Quick actions"; slots/row-menu)
+ * Its menu of quick actions (web design 6, "Quick actions"; features/row-menu)
  * opens, on desktop, from the ⋮ at its end (shown while the row is
  * hovered or holds focus, always taking its room), from a right-click
  * anywhere on it, and from the keyboard's "."; on a phone, from a finger

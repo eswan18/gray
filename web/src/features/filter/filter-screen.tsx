@@ -28,7 +28,7 @@ import { readDraft } from "@/lib/drafts";
 import { messageOf } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { useScreenSelection } from "@/slots/keyboard";
+import { useScreenSelection } from "@/features/keyboard/keyboard";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { Button } from "@/ui/button";
 import { toast } from "@/ui/toast-store";

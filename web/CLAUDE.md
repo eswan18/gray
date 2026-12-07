@@ -213,7 +213,7 @@ treat a change to what it renders, stores or sends as a security change.
 - **A row's menu of quick actions is the app's one** (`features/row-menu`;
   web design 6, "Quick actions"): the shell's `RowMenuProvider` renders
   the one open menu, outside every row, and rows reach it through
-  `useRowMenu` (`slots/row-menu`). Nothing of a menu, its sheet or what
+  `useRowMenu`. Nothing of a menu, its sheet or what
   it opens renders inside a row: React's events follow its tree, not the
   page's, so a sheet rendered in a row would start the row's swipe. It
   holds the task's id, shows the cache's newest copy (`freshestTask`),

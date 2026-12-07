@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import type { Task } from "@/api/types.gen";
 import { task } from "@/test/fixtures";
-import { RowMenuProvider } from "@/slots/row-menu";
+import { RowMenuProvider } from "@/features/row-menu/row-menu";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { TaskRow, type TaskRowProps } from "@/ui/task-row";
 
@@ -357,7 +357,7 @@ describe("the due cell of an overdue task", () => {
   );
 });
 
-describe("its menu of quick actions (slots/row-menu)", () => {
+describe("its menu of quick actions (features/row-menu)", () => {
   function inShell(t: Task, layout: Layout) {
     const view = renderWithProviders(
       <RowMenuProvider>

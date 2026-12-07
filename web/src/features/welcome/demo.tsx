@@ -13,7 +13,7 @@ import {
 } from "@/features/welcome/script";
 import { useReducedMotion } from "@/lib/motion";
 import type { Layout } from "@/lib/use-layout";
-import { NoRowMenus } from "@/slots/row-menu";
+import { NoRowMenus } from "@/features/row-menu/row-menu";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { control } from "@/ui/control";

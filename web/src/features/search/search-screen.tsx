@@ -37,7 +37,7 @@ import { codePointEnd, utf16Index } from "@/lib/positions";
 import { messageOf, UNEXPECTED_MESSAGE } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { useScreenSelection } from "@/slots/keyboard";
+import { useScreenSelection } from "@/features/keyboard/keyboard";
 import { searchFieldRef } from "@/slots/search";
 import { Button } from "@/ui/button";
 import { useDocumentTitle } from "@/lib/document-title";
