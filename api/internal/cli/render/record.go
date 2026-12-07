@@ -36,7 +36,7 @@ var recordColumns = [3]string{"Done", "Skipped", "Missed"}
 //
 //   - when the count began, and why: "Counts since Jun 26, when this task
 //     was created." or "... when this task was changed to repeat every
-//     weekday (after-today).", in the words of the task's Repeats line;
+//     weekday.", in the Repeats line's words for the rule;
 //   - a table of the done, skipped and missed occurrences of the last 30
 //     days and of the last 365, or since the count began when it is
 //     younger ("Since Nov 30"), its numbers right-aligned;
@@ -67,9 +67,10 @@ func TrackRecord(w io.Writer, t wire.Task, r wire.TrackRecord, o Options) error 
 	case t.RRule == nil:
 		since += "when how this task repeats was changed."
 	default:
-		// The Repeats line's words, when they are words; a rule shown as
-		// it is would be a rule in the middle of a sentence.
-		if words, described := repeatText(t); described {
+		// The Repeats line's words for the rule, when they are words (a
+		// rule shown as it is would be a rule in the middle of a
+		// sentence), without the mode, which is a flag's spelling.
+		if words, described := ruleText(t); described {
 			since += "when this task was changed to repeat " + words + "."
 		} else {
 			since += "when how this task repeats was changed."
