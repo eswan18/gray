@@ -14,7 +14,7 @@ import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 
 // The real task panel in the real shell (slots/task-panel.tsx): its host
-// is the app's toaster, report, completion and Task 13's pieces. What the
+// is the app's toaster, report, completion and the panel's pieces. What the
 // panel's own tests reach through a stand-in host is checked here against
 // the app as it is put together: the panel's checkbox is a row's
 // completion (the same toast, Undo, window and hold), a delete leaves

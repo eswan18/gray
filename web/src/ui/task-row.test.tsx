@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import type { Task } from "@/api/types.gen";
 import { task } from "@/test/fixtures";
-import { RowMenuProvider } from "@/slots/row-menu";
+import { RowMenuProvider } from "@/features/row-menu/row-menu";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { TaskRow, type TaskRowProps } from "@/ui/task-row";
 
@@ -333,12 +333,10 @@ describe("the due cell of an overdue task", () => {
       const due = li.querySelector("time")!;
       expect(due).toHaveAttribute("datetime", TODAY);
       expect(due).toHaveClass("text-warn", "font-semibold");
-      // "Overdue, " is for assistive technology only (Radix's VisuallyHidden,
-      // clipped to nothing); on screen, the time.
+      // "Overdue, " is for assistive technology only (VisuallyHidden, clipped
+      // to a 1 px box); on screen, the time.
       expect(due).toHaveTextContent(/^Overdue, 09:00$/);
-      expect(within(due).getByText("Overdue,", { exact: false }).style.clip).toBe(
-        "rect(0px, 0px, 0px, 0px)",
-      );
+      expect(within(due).getByText("Overdue,", { exact: false })).toHaveClass("sr-only");
     },
   );
 
@@ -357,7 +355,7 @@ describe("the due cell of an overdue task", () => {
   );
 });
 
-describe("its menu of quick actions (slots/row-menu)", () => {
+describe("its menu of quick actions (features/row-menu)", () => {
   function inShell(t: Task, layout: Layout) {
     const view = renderWithProviders(
       <RowMenuProvider>

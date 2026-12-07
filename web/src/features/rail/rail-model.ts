@@ -72,8 +72,8 @@ export function countFigure(n: number): string {
 
 const figure = countFigure;
 
-/** "1 task", "5 tasks". */
-function tasks(n: number): string {
+/** A count of tasks in words, as the rail and the screens say it: "1 task", "1,000 tasks". */
+export function tasksText(n: number): string {
   return n === 1 ? "1 task" : `${figure(n)} tasks`;
 }
 
@@ -83,12 +83,12 @@ function tasks(n: number): string {
  * none is overdue. total counts the overdue ones too.
  */
 export function todayCountWords(total: number, overdue: number): string {
-  return overdue > 0 ? `${tasks(total)}, ${figure(overdue)} overdue` : tasks(total);
+  return overdue > 0 ? `${tasksText(total)}, ${figure(overdue)} overdue` : tasksText(total);
 }
 
 /** Upcoming's count in words (the rail's, the sheet's and Upcoming's own): "4 tasks". */
 export function upcomingCountWords(total: number): string {
-  return tasks(total);
+  return tasksText(total);
 }
 
 /** A project's open count in words (the rail's, the sheet's and its screen's): "8 open tasks". */

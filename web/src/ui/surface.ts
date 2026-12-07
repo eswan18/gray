@@ -35,5 +35,19 @@ export const dialog = cn(
   "shadow-[0_8px_32px_rgba(0,0,0,0.24)]",
 );
 
+/**
+ * A phone's sheet (the add sheet, the task's, "Go to", a row's actions,
+ * Due…, a menu's): over the scrim, across the bottom of the window, rounded
+ * at the top, rising from below as it opens (not under reduced motion).
+ * Its height, its layer and its foot are its placement's: a sheet is drawn
+ * only by features/phone/sheet.tsx's SheetContent.
+ */
+export const sheet = cn(
+  "fixed inset-x-0 bottom-0 flex flex-col",
+  "rounded-t-lg border-t border-line bg-raised text-fg shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
+  "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
+  "motion-safe:starting:translate-y-full",
+);
+
 /** A dialog's title, the same in every dialog. */
 export const dialogTitle = "text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]";

@@ -12,7 +12,7 @@ export type TaskRouteProps = {
    * then trades for the whole id (useOpenTask).
    */
   taskId: string;
-  /** useLayout()'s answer (Task 8). */
+  /** useLayout()'s answer. */
   layout: FieldLayout;
   /** What a close does in place of useTaskClose's navigation (a test's own), still once; the shell leaves it out. */
   onClose?(): void;

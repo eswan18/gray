@@ -84,8 +84,8 @@ function Where() {
 
 /**
  * Quick add where the app puts it: the inline field in the home's main;
- * the sheet's in the phone's dialog "Add a task" (Task 17's, stood in for
- * here by a plain one, since the sheet itself is not quick add's).
+ * the sheet's in the phone's dialog "Add a task" (add-button.tsx's, stood
+ * in for here by a plain one, since the sheet itself is not quick add's).
  */
 function Harness(props: QuickAddProps) {
   const quickAdd =
@@ -440,7 +440,7 @@ describe("once added", () => {
     expect(within(notifications()).queryByText("Added “Buy milk”")).toBeNull();
   });
 
-  it("shows the task when an open undo window closes, not before (the plan's open question 6)", async () => {
+  it("shows the task when an open undo window closes, not before", async () => {
     tasksPosted();
     const { user, homes, gate } = await ready();
     const release = gate.hold();

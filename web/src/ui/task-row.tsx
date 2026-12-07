@@ -7,8 +7,8 @@ import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
 import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
 import type { Layout } from "@/lib/use-layout";
-import { RowSwipe } from "@/slots/phone";
-import { MoreButton, useRowMenu } from "@/slots/row-menu";
+import { RowSwipe } from "@/features/phone/swipe-row";
+import { MoreButton, useRowMenu } from "@/features/row-menu/row-menu";
 import { cn } from "@/ui/cn";
 import { OverdueWords, overdueDate } from "@/ui/overdue";
 import { PriorityBadge } from "@/ui/priority-badge";
@@ -19,11 +19,11 @@ export interface TaskRowProps {
   /** The account's date (Home.today or User.today), never the browser's. */
   today: DateString;
   layout: Layout;
-  /** The keyboard's selection (Task 16): the chip background. */
+  /** The keyboard's selection (features/keyboard): the chip background. */
   selected?: boolean;
-  /** Completed on screen before the server answers (Task 10). */
+  /** Completed on screen before the server answers (useCompletionState). */
   completing?: boolean;
-  /** A repeating task's new date, shown for a moment after completion (Task 10). */
+  /** A repeating task's new date, shown for a moment after completion (useCompletionState). */
   advanced?: boolean;
   /** In a list under its date already (an open Coming up day): the row says only its time, or nothing. */
   withinDay?: boolean;
@@ -50,7 +50,7 @@ export interface TaskRowProps {
 }
 
 /**
- * One task in a list (the plan's row anatomy). On desktop one line: the
+ * One task in a list. On desktop one line: the
  * round checkbox, the title (one line, cut with an ellipsis), the repeat
  * mark, the priority badge, the project and the due date or time in a
  * 124 px column (DUE_COLUMN); the title and the project share what the
@@ -63,7 +63,7 @@ export interface TaskRowProps {
  * phone shows behind the task's sheet; beside another task's panel, it
  * opens its task in that one's place in history (taskLink).
  *
- * Its menu of quick actions (web design 6, "Quick actions"; slots/row-menu)
+ * Its menu of quick actions (web design 6, "Quick actions"; features/row-menu)
  * opens, on desktop, from the ⋮ at its end (shown while the row is
  * hovered or holds focus, always taking its room), from a right-click
  * anywhere on it, and from the keyboard's "."; on a phone, from a finger

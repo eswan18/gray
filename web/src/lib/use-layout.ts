@@ -4,7 +4,7 @@ import { railPinned, subscribeToRailPin } from "@/lib/rail-pin";
 
 export type Layout = "desktop" | "phone";
 
-/** A phone: below the plan's 768 px desktop width. */
+/** A phone: under 768 px, the desktop's least width (phase 2 design 5.2). */
 export const PHONE_QUERY = "(max-width: 767px)";
 
 function phoneQuery(): MediaQueryList | undefined {
@@ -27,7 +27,7 @@ function current(): Layout {
 }
 
 /**
- * Which of the plan's two layouts the window is in, "phone" below 768 px
+ * Which of the two layouts the window is in, "phone" below 768 px
  * wide, following its change events (a window resized, a phone turned).
  * The same breakpoint as Tailwind's md, which index.css's phone sizes use.
  */

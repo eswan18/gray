@@ -22,7 +22,7 @@ export interface ResultsProps {
   /** The account's date (User.today), never the browser's. */
   today: DateString;
   layout: Layout;
-  /** The keyboard's selection (Task 16), if any. */
+  /** The keyboard's selection (features/keyboard), if any. */
   selectedId: string | null;
   completing: ReadonlySet<string>;
   advanced: ReadonlySet<string>;

@@ -47,7 +47,7 @@ export function SearchHelp({ mode, layout }: { mode: "q" | "where"; layout: Layo
       <ul className="flex flex-col gap-1">
         {EXAMPLE_CLAUSES.map((clause) => (
           <li key={clause}>
-            <code className="font-mono text-[12.5px] break-words text-fg">
+            <code className="font-mono text-meta break-words text-fg">
               {prefix}
               {clause}
             </code>

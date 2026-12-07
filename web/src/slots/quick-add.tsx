@@ -13,7 +13,7 @@ export type { QuickAddScreen };
 
 export interface QuickAddSlotProps {
   layout: Layout;
-  /** The keyboard's selection (Task 16), which may be a row of the strip. */
+  /** The keyboard's selection, which may be a row of the strip. */
   selectedId?: string | null;
   /** The screen it is on, whose defaults quick add takes (phase 2 design 8): the Overview's when left out. */
   screen?: QuickAddScreen;
@@ -32,7 +32,7 @@ export interface QuickAddSlotProps {
  * its column, above its list, naming itself. On desktop: the inline field,
  * and under it the tasks just added while an undo window holds the lists
  * back (just-added.tsx). On a phone the field is the add button's sheet
- * (Task 17, slots/phone.tsx), which feeds the same strip, shown here.
+ * (features/phone/add-button.tsx), which feeds the same strip, shown here.
  */
 export function QuickAddSlot({
   layout,

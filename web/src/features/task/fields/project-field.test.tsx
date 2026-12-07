@@ -8,7 +8,7 @@ import { server } from "@/test/server";
 import { arrowOnClosedSelect, fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
 
-// The Project row (web design 6, "Edit"; plan Task 13): a native select of
+// The Project row (web design 6, "Edit"): a native select of
 // the caller's projects. A move takes the task's labels off, since labels
 // belong to a project (ops.MoveTask retires every label link), so the panel
 // warns first, naming them, and says after which the server removed. A move

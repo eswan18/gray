@@ -771,7 +771,7 @@ describe("the names the end-to-end suite finds", () => {
 
     // Home: a visually hidden h1, the screen's name; field "Add a task".
     const h1 = screen.getByRole("heading", { level: 1, name: HOME_NAME });
-    expect(h1.style.clip).toBe("rect(0px, 0px, 0px, 0px)");
+    expect(h1).toHaveClass("sr-only");
     expect(within(main()).getByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
 
     // Each section a <section aria-labelledby> named by its heading; Ready

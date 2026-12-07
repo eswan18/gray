@@ -282,7 +282,7 @@ func (tab *Tab) signedIn(sub, username string) *User {
 // way a person does: on the app's sign-in screen (it opens / first unless
 // the tab is already on the app), it clicks "Sign in", which sends the
 // browser to the server's /oauth/login with where it was and its zone, and
-// waits to be back on the app, signed in. Task 15 builds that screen.
+// waits to be back on the app, signed in.
 func (tab *Tab) SignInThroughTheApp(username string) *User {
 	tab.t.Helper()
 	var at string

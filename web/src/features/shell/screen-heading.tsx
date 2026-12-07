@@ -3,7 +3,6 @@ import { useMatch, useNavigationType } from "react-router";
 
 import { useDocumentTitle } from "@/lib/document-title";
 import { cn } from "@/ui/cn";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /** A screen's level-one heading's look: the search's, and the task panel title's size. */
 export const screenHeadingClass = "text-[19px] leading-[1.3] font-semibold max-md:text-[21px]";
@@ -81,7 +80,11 @@ export function ScreenHeading({
     <h1
       ref={ref}
       tabIndex={-1}
-      className={cn(screenHeadingClass, "min-w-0 outline-none [overflow-wrap:anywhere]")}
+      className={cn(
+        screenHeadingClass,
+        "min-w-0 outline-none [overflow-wrap:anywhere]",
+        hidden && "sr-only",
+      )}
     >
       {title}
     </h1>
@@ -91,7 +94,7 @@ export function ScreenHeading({
       {behind ? null : <PageTitle title={title} />}
       {hidden ? (
         <>
-          <VisuallyHidden asChild>{heading}</VisuallyHidden>
+          {heading}
           {children}
         </>
       ) : children === undefined ? (

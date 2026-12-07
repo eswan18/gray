@@ -18,15 +18,14 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The screen flows of the plan's Task 18 (docs/superpowers/plans/
-// 2026-12-03-web.md), written out as far as the plan and the design fix
-// them, against the screens as built. They find every element by role and
-// accessible name: the names the design and the plan give (the quick
-// add's "Add a task", a row's `Complete “<title>”`), and, where those leave
-// a name open, the ones this suite proposed, marked "proposed" below,
-// which the screens use.
+// The screen flows the web design asks for (web design 11, "Tests"),
+// against the screens as built. They find every element by role and
+// accessible name (docs/web-accessible-names.md): the names the design
+// gives (the quick add's "Add a task", a row's `Complete “<title>”`), and,
+// where it leaves a name open, the ones this suite proposed, marked
+// "proposed" below, which the screens use.
 
-// The four sections' rules as the home shows them (web design 5; Task 2's
+// The four sections' rules as the home shows them (web design 5;
 // store.HomeSections): the server's Ready is the Overview's Beyond, and a
 // project's screen's Ready.
 var sectionRules = map[string]string{
@@ -60,7 +59,7 @@ func (tab *Tab) OpenBeyond() {
 }
 
 // ValueButton is a panel field's value, a button named "<label>: <value>,
-// change" (Task 11's field-row), whatever its value.
+// change" (field-row.tsx), whatever its value.
 func ValueButton(label string) El {
 	return RoleMatching("button", `^`+regexp.QuoteMeta(label)+`: .*, change$`)
 }

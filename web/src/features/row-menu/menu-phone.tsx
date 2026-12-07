@@ -1,9 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronDown, X } from "lucide-react";
-import { useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useId, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useProjects } from "@/api/hooks";
-import { useVisibleArea } from "@/features/phone/viewport";
+import { SheetContent } from "@/features/phone/sheet";
 import type { RowActions } from "@/features/row-menu/session";
 import { Choices } from "@/features/task/fields/labels-field";
 import { PRIORITIES } from "@/features/task/fields/priority-field";
@@ -12,9 +12,6 @@ import { dueText } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { scrim } from "@/ui/surface";
-
-/** The least room the sheet leaves above itself, so the page behind still shows (the add sheet's). */
-const SHEET_TOP_GAP = 24;
 
 /** One of the sheet's actions: a whole line, 44 px tall at least. */
 const lineClass = cn(
@@ -145,7 +142,7 @@ export function PhoneSheet({ open, onClose, actions, onCloseAutoFocus }: PhoneSh
             "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
           )}
         />
-        <SheetContent
+        <ActionsSheet
           actions={actions}
           first={first}
           onOpenAutoFocus={(e) => {
@@ -159,7 +156,8 @@ export function PhoneSheet({ open, onClose, actions, onCloseAutoFocus }: PhoneSh
   );
 }
 
-function SheetContent({
+/** The sheet itself: the task's title and Close, then a line for each action. */
+function ActionsSheet({
   actions,
   first,
   onOpenAutoFocus,
@@ -171,7 +169,6 @@ function SheetContent({
   onCloseAutoFocus(e: Event): void;
 }) {
   const { task, done, completing } = actions;
-  const visible = useVisibleArea();
   const ids = {
     due: useId(),
     priority: useId(),
@@ -182,25 +179,13 @@ function SheetContent({
   };
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
-  const style: CSSProperties | undefined = visible
-    ? { bottom: visible.bottom, maxHeight: Math.max(0, visible.height - SHEET_TOP_GAP) }
-    : undefined;
   return (
-    <Dialog.Content
-      // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-      data-phone-sheet=""
+    <SheetContent
       aria-label={`Actions for “${task.title}”`}
       aria-labelledby={undefined}
       aria-describedby={undefined}
       onOpenAutoFocus={onOpenAutoFocus}
       onCloseAutoFocus={onCloseAutoFocus}
-      style={style}
-      className={cn(
-        "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-24px)] flex-col",
-        "rounded-t-lg border-t border-line bg-raised text-fg shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
-        "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-        "motion-safe:starting:translate-y-full",
-      )}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-line pr-1 pl-4">
         {/* The dialog is named "Actions for “<title>”"; its heading shows the title. */}
@@ -301,7 +286,7 @@ function SheetContent({
           </div>
         ) : null}
       </div>
-    </Dialog.Content>
+    </SheetContent>
   );
 }
 

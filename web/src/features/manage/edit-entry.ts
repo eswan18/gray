@@ -1,7 +1,7 @@
 /**
  * How Manage's "Edit…" opens a saved filter's screen with its editor open
  * (phase 2 design 6.8): the address's state, which the filter's screen
- * reads as it arrives (Task 3.5). Nothing else of the state is read here,
+ * reads as it arrives. Nothing else of the state is read here,
  * and a state from anything else, or from an older build, is not this.
  */
 export const EDIT_FILTER_STATE = { editFilter: true } as const;

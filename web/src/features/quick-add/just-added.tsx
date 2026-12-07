@@ -102,9 +102,10 @@ function justAddedOf(qc: QueryClient): JustAddedStore {
 
 /**
  * The tasks quick add made while an undo window held the lists back
- * (Task 10: no list is read again until the window closes, since reading
- * one runs the server's roll-forward). Such a task would otherwise appear
- * in its section only when the window closes, up to six seconds later.
+ * (the refetch gate: no list is read again until the window closes, since
+ * reading one runs the server's roll-forward). Such a task would otherwise
+ * appear in its section only when the window closes, up to six seconds
+ * later.
  *
  * onAdded is quick add's, wherever it is (the inline field, the phone's
  * sheet): it keeps the task only when the refetch gate is held, since
@@ -117,7 +118,7 @@ function justAddedOf(qc: QueryClient): JustAddedStore {
  *
  * The task is kept under its own key (keys.task), the server's reply, so
  * that completing it from the strip shows as completing it from a section
- * does (Task 10's cache writes go there too).
+ * does (the completion's cache writes go there too).
  */
 export function useJustAdded(listKey: QueryKey = keys.home): {
   ids: string[];
@@ -199,7 +200,7 @@ export function JustAdded(props: {
   ids: readonly string[];
   today: DateString;
   layout: Layout;
-  /** The keyboard's selection (Task 16), when it is on a row here. */
+  /** The keyboard's selection (features/keyboard), when it is on a row here. */
   selectedId?: string | null;
 }) {
   return props.ids.length === 0 ? null : <Strip {...props} />;
