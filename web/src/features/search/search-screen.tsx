@@ -107,7 +107,7 @@ function scopeRefused(err: unknown): boolean {
 }
 
 /**
- * The search screen (design 6, "Search"; plan Task 14), at /search. The
+ * The search screen (design 6, "Search"), at /search. The
  * address is the state: ?q=… is a title search, ?where=… a clause, so
  * Back and Forward, and a link (the home's "Show all"), restore both the
  * search and, from the query cache, its results.
@@ -327,7 +327,7 @@ function SearchPage({
   }, [refusal, address.text]);
 
   const tasks: Task[] = useMemo(() => results.data?.pages.flat() ?? [], [results.data]);
-  // The keyboard's j, k, x and Enter (Task 16) move over the results, in order.
+  // The keyboard's j, k, x and Enter move over the results, in order.
   const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
   const taskOf = useCallback((id: string) => tasks.find((t) => t.id === id), [tasks]);
   const { selectedId } = useScreenSelection(ids, taskOf);

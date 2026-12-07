@@ -72,8 +72,10 @@ treat a change to what it renders, stores or sends as a security change.
   respect it (`query-client.ts`). A read already on its way is stopped
   before a write to the cache only when it would land over data shown
   (`cancelQueries` with `kept`, `api/cache.ts`); a first read is left to
-  finish. A search refetches at most `MAX_REFETCH_PAGES` (2) pages, since
-  each page of a `WHERE` search takes the user's one filter turn.
+  finish. TanStack refetches every page of an infinite query, so a
+  search's refetch is bounded to `MAX_REFETCH_PAGES` (2) pages by the
+  `pages` option its infinite fetch reads (`use-search.ts`), since each
+  page of a `WHERE` search takes the user's one filter turn.
 - **A task's own key holds the server's copy only.** The panel shows it
   with its edits not yet answered on top (`use-task-edit.ts`); the edits
   of one task, and every other change of it from the panel, share the
@@ -166,8 +168,9 @@ treat a change to what it renders, stores or sends as a security change.
   (a borderless Cancel beside Save), are all 32 px tall, so an editor's
   or a dialog's controls line up; on a phone each is a 44 px target. A select with its native look keeps the platform's own
   height (Safari; Chrome on macOS), which the pinned headless browser does
-  not show. The scrim is its own token: `inverse`, light in the dark
-  theme, washes the page out instead of dimming it.
+  not show. The scrim is its own token, `scrim` at 40% (near black in
+  the light theme, black in the dark), which dims the page in either;
+  never `inverse`, light in the dark theme, which would wash it out.
 - **A toast says what the server did that the row does not show,** as the
   CLI's action lines say it, from the server's answer, never a date the
   app worked out (`features/task/action-words.ts`): a completion's next
@@ -400,10 +403,6 @@ treat a change to what it renders, stores or sends as a security change.
   class or test id: a screen keeps the names the design and the suite's
   flows give its controls. Seed and assert through `Ops`, as the test's
   own user, or `DB.Owner` scoped to that user's rows.
-- Every flow of version 1 runs. A flow written ahead of its screen (the
-  next phases, web design 12) is skipped with `waitsFor(t, "…")`, naming
-  what it waits for; when the screen merges, deleting that line is the
-  change, and a failure then means the screen and its design disagree.
 - After the viewport changes (`Viewport`, `Phone`), the media queries'
   change reaches the page with its next frame: wait for the layout the
   flow expects (`waitRailWidth`, an element shown) before measuring.
@@ -425,14 +424,6 @@ treat a change to what it renders, stores or sends as a security change.
   the test. Never `use()` of a held promise there: a render that suspends
   on it inside a synchronous `act` (user-event's, `fireEvent`'s) is dropped
   with the act's queue and never retried.
-- **A list refetch runs roll-forward,** which can make the server refuse
-  an Undo: hold the refetch gate for as long as an Undo is offered, and
-  route every invalidation of a list or a task through it (see "Web
-  app").
-- **TanStack refetches every page of an infinite query.** A search's
-  refetch is bounded by the `pages` option its infinite fetch reads
-  (`use-search.ts`); without it a long `WHERE` search ran one filter per
-  page after every change.
 - **A touch gesture the page handles itself must stop the browser's
   fling,** or the tap after it is swallowed on Chromium (Android, ChromeOS
   and Linux; not macOS). Chrome starts a fling whenever a finger lifts
@@ -510,8 +501,6 @@ treat a change to what it renders, stores or sends as a security change.
   `<bdi>`** (quick add's notes and refusals, `typed-words.ts`'s
   phrases): a right-to-left override in a project's name otherwise
   reverses the rest of the sentence.
-- **Vite inlines small files as data: URLs** unless `assetsInlineLimit`
-  is 0, and the page's policy would block them.
 - **Radix's dropdown menu has no virtual anchor.** A row's menu hangs from
   an empty box its trigger places on the document (`position: absolute`
   in the document's coordinates, so that it scrolls with the page as the

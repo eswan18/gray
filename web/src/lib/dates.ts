@@ -122,7 +122,7 @@ export function dueWords(
 }
 
 /**
- * The due text of a row (the plan's row anatomy), from the date the task
+ * The due text of a row, from the date the task
  * is shown on, display_due_date, which a bumped task moves: "" for none;
  * "09:30" for one due today at a time; "Today" for one due today without;
  * formatDate for an earlier date, with its time when it has one ("Wed 2

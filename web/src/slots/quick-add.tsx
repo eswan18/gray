@@ -13,7 +13,7 @@ export type { QuickAddScreen };
 
 export interface QuickAddSlotProps {
   layout: Layout;
-  /** The keyboard's selection (Task 16), which may be a row of the strip. */
+  /** The keyboard's selection, which may be a row of the strip. */
   selectedId?: string | null;
   /** The screen it is on, whose defaults quick add takes (phase 2 design 8): the Overview's when left out. */
   screen?: QuickAddScreen;

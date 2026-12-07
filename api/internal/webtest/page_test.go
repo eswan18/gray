@@ -298,9 +298,8 @@ func TestDeepLinksAreTheAppAndServerPathsAreJSON(t *testing.T) {
 
 // TestThePageIsAccessible: axe-core finds no failure of WCAG 2.2 A or AA on
 // the page, signed out and signed in, in either theme. axe's best practices
-// are left out here only because the page as built today has no landmarks
-// (the shell, Task 8, brings the header and main they ask for);
-// TestEveryScreenIsAccessible holds every screen to all of axe's rules.
+// are left out here: TestEveryScreenIsAccessible holds every screen to all
+// of axe's rules.
 func TestThePageIsAccessible(t *testing.T) {
 	h := New(t)
 	h.Go("/")

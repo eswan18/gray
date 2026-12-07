@@ -145,7 +145,7 @@ export function useScreenSelection(
 }
 
 /**
- * The page's shortcuts (web design 9, "Keyboard (desktop)"; plan Task 16),
+ * The page's shortcuts (web design 9, "Keyboard (desktop)"),
  * which the shell renders once, inside the session gate. Desktop only: a
  * phone has none. Each acts only when whyNot (shortcuts.ts) finds the key
  * was pressed on the page, never in a field, a menu or a dialog.

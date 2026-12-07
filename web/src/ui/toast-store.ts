@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
  * code outside React (lib/report.ts, an undo window's timer) can show one;
  * <Toaster /> (ui/toast.tsx), mounted once in the shell, renders them.
  *
- *   // Task 10's undo: an action, kept open while the caller decides.
+ *   // A completion's undo: an action, kept open while the caller decides.
  *   const id = toast.show({
  *     title: "Completed “Pay rent”",
  *     action: { label: "Undo", altText: "Undo completing “Pay rent”", onClick: () => undo.request() },
@@ -35,7 +35,7 @@ import { useSyncExternalStore } from "react";
  *   - onClose is called once when the toast goes, however it goes:
  *     dismissed by the person, closed by its duration, let go for a newer
  *     one, or dismissed by its caller. An Undo whose toast has gone can no
- *     longer be pressed, so its window closes (Task 10).
+ *     longer be pressed, so its window closes (features/complete).
  *   - Paused (toastsPaused, subscribeToPause): while the pointer is over
  *     the notifications or focus is in them, as the Toaster tells it, so a
  *     caller timing a window stops its clock too (WCAG 2.2.1, timing

@@ -20,7 +20,7 @@ import {
 // date and time, ready date or lead, and priority. Each edit shows at
 // once, is sent as a PATCH of that field alone, and is put back with the
 // server's message beside the field when refused; anything that is not a
-// message for the field goes to the app's report (Task 15's toasts).
+// message for the field goes to the app's report (lib/report.ts's toasts).
 
 fakeClockForScreens();
 

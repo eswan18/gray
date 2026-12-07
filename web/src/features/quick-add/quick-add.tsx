@@ -131,8 +131,9 @@ export interface QuickAddProps {
   layout: Layout;
   /**
    * "inline": the home's field, first on the screen, on desktop (the shell
-   * mounts it). "sheet": inside the phone's add sheet (Task 17's dialog
-   * "Add a task"), with its "Add" button always shown. Inline when left out.
+   * mounts it). "sheet": inside the phone's add sheet (the dialog "Add a
+   * task", add-button.tsx), with its "Add" button always shown. Inline when
+   * left out.
    */
   variant?: "inline" | "sheet";
   /** Puts focus in the field when it mounts, as the phone's sheet wants. */
@@ -151,7 +152,7 @@ let inlineFill: ((text: string) => boolean) | null = null;
 
 export const quickAddRef = {
   /**
-   * What the keyboard's n (Task 16) calls: focuses the home's inline field
+   * What the keyboard's n calls: focuses the home's inline field
    * and says whether there was one to focus. False on a phone or on a
    * screen without quick add, where a caller may open the phone's sheet
    * instead.
@@ -217,7 +218,7 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  *     been added, keeps the text and the lists are read again.
  *   - The new task shows in its section once the lists are read again,
  *     through the refetch gate: while an undo window is open, when it
- *     closes (the plan's open question 6).
+ *     closes.
  *   - The line is typed entry (useTyped, typed entry design 8): what it
  *     reads is shown as chips under the field, each with a × that keeps
  *     its words in the title; what is sent is the parse the chips showed
@@ -833,7 +834,7 @@ const describedBy = (...ids: (string | false | undefined)[]) =>
   ids.filter((id): id is string => typeof id === "string").join(" ") || undefined;
 
 /**
- * The expander's controls, each native and labelled (the plan's call 10):
+ * The expander's controls, each native and labelled:
  * the due date and time, the project, and the chosen project's labels.
  * Labels belong to one project, so choosing another project clears every
  * chosen label, and says which.

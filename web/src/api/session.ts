@@ -1,7 +1,7 @@
 /**
  * What the client tells the rest of the app about the session and the
  * server, outside any one request: that the session has ended (a 401), so
- * the sign-in screen shows (Task 15), and whether the server answers, for
+ * the sign-in screen shows, and whether the server answers, for
  * the offline banner. The session itself is the server's HttpOnly cookie,
  * which no code here can read.
  */

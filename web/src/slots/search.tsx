@@ -33,7 +33,7 @@ export function searchFieldRef(el: SearchField | null): (() => void) | undefined
 }
 
 /**
- * FOR THE KEYBOARD (Task 16): focuses the search field on screen, the
+ * FOR THE KEYBOARD (features/keyboard): focuses the search field on screen, the
  * search screen's own on /search and the header's elsewhere, with its text
  * selected, and says whether there was one. On a phone there is none (the
  * header has a button); useFocusSearch then goes to /search.
@@ -50,7 +50,7 @@ export function focusSearchField(): boolean {
 export const SEARCH_ARRIVAL = { focusField: true } as const;
 
 /**
- * FOR THE KEYBOARD (Task 16), the / key: a function that focuses the
+ * FOR THE KEYBOARD (features/keyboard), the / key: a function that focuses the
  * search field on screen (focusSearchField), or, when there is none, goes
  * to /search with its field focused.
  */
@@ -62,7 +62,7 @@ export function useFocusSearch(): () => void {
 }
 
 /**
- * The header's search (design 5; plan Task 14), between the wordmark and
+ * The header's search (design 5), between the wordmark and
  * the account button, on every page but /search, which has its own. On
  * desktop a field named "Search" with the / hint: Enter goes to
  * /search?q=… with what it holds, or to /search?where=… when it begins

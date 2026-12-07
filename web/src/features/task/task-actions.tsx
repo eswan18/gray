@@ -20,7 +20,7 @@ import { rowLeaving } from "@/lib/focus-return";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 
-/** What the toast says after a delete the server answered not found: someone deleted it first (web plan, Task 13). */
+/** What the toast says after a delete the server answered not found: someone deleted it first. */
 export const ALREADY_DELETED = "Already deleted";
 
 /**

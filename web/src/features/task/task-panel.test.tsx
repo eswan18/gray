@@ -49,7 +49,7 @@ const RENT = makeTask({
 const PLANTS = makeTask({ title: "Water plants" });
 
 /**
- * What the shell will be (Task 8), as little as the panel needs: the home
+ * The shell, as little of it as the panel needs: the home
  * in main, its rows' links, and the panel beside it at /task/:id on
  * desktop; on a phone the task's sheet over the home.
  */

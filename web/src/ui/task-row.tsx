@@ -19,11 +19,11 @@ export interface TaskRowProps {
   /** The account's date (Home.today or User.today), never the browser's. */
   today: DateString;
   layout: Layout;
-  /** The keyboard's selection (Task 16): the chip background. */
+  /** The keyboard's selection (features/keyboard): the chip background. */
   selected?: boolean;
-  /** Completed on screen before the server answers (Task 10). */
+  /** Completed on screen before the server answers (useCompletionState). */
   completing?: boolean;
-  /** A repeating task's new date, shown for a moment after completion (Task 10). */
+  /** A repeating task's new date, shown for a moment after completion (useCompletionState). */
   advanced?: boolean;
   /** In a list under its date already (an open Coming up day): the row says only its time, or nothing. */
   withinDay?: boolean;
@@ -50,7 +50,7 @@ export interface TaskRowProps {
 }
 
 /**
- * One task in a list (the plan's row anatomy). On desktop one line: the
+ * One task in a list. On desktop one line: the
  * round checkbox, the title (one line, cut with an ellipsis), the repeat
  * mark, the priority badge, the project and the due date or time in a
  * 124 px column (DUE_COLUMN); the title and the project share what the
