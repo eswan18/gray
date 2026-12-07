@@ -31,6 +31,7 @@ var section8 = map[string]map[string]string{
 		"MCP_RESOURCE_URL":   "https://app.graytasks.com/mcp",
 		"ALLOWED_USER_IDS":   ownerUserID,
 		"DATABASE_MAX_CONNS": "12",
+		"SENTRY_DSN_FILE":    sentryDSNFile,
 	},
 	"staging": {
 		"ENV":                "staging",
@@ -42,8 +43,13 @@ var section8 = map[string]map[string]string{
 		"MCP_RESOURCE_URL":   "https://staging.graytasks.com/mcp",
 		"ALLOWED_USER_IDS":   ownerUserID,
 		"DATABASE_MAX_CONNS": "12",
+		"SENTRY_DSN_FILE":    sentryDSNFile,
 	},
 }
+
+// sentryDSNFile is where the server reads its Sentry DSN: SENTRY_DSN in the
+// secrets volume, mounted at /mnt/secrets.
+const sentryDSNFile = "/mnt/secrets/SENTRY_DSN"
 
 // clientID is the form identity's client ids take: base64url, padded.
 var clientID = regexp.MustCompile(`^[A-Za-z0-9_-]{20,}={0,2}$`)
@@ -200,6 +206,8 @@ func TestEachEnvironmentConfigLoads(t *testing.T) {
 		assert.False(t, cfg.SignInOpen())
 		assert.Equal(t, 12, cfg.DatabaseMaxConns)
 		assert.Equal(t, 3000, cfg.Port)
+		assert.Equal(t, sentryDSNFile, cfg.SentryDSNFile)
+		assert.Empty(t, cfg.SentryDSN, "the DSN is a file, never a variable")
 	})
 }
 
@@ -233,7 +241,7 @@ func TestNoSecretOrMigrateVariableInAConfigMap(t *testing.T) {
 		for _, cm := range all(objs, "ConfigMap") {
 			data := stringData(t, cm)
 			for _, k := range []string{"DATABASE_URL", "DATABASE_URL_FILE", "IDP_CLIENT_ID", "IDP_CLIENT_SECRET",
-				"SHUTDOWN_DELAY"} {
+				"SENTRY_DSN", "SHUTDOWN_DELAY"} {
 				assert.NotContains(t, data, k, "%s: ConfigMap %v", name, get(cm, "metadata", "name"))
 			}
 		}
