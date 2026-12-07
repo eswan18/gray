@@ -80,7 +80,7 @@ describe("editing a saved filter on its screen", () => {
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
     expect(screen.getByRole("textbox", { name: "WHERE clause" })).toHaveValue(CLAUSE);
     expect(screen.getByRole("button", { name: "Delete filter…" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Show the SQL for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show the query for/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit filter" })).toBeNull();
     // The list below is still the saved filter's.
     expect(screen.getByRole("link", { name: "Quote for the fence" })).toBeInTheDocument();
@@ -106,7 +106,7 @@ describe("editing a saved filter on its screen", () => {
     await settle(() => listed.length > before);
     await settle(() => document.activeElement === edit());
     expect(
-      screen.getByRole("button", { name: "Show the SQL for Urgent: priority = 2" }),
+      screen.getByRole("button", { name: "Show the query for Urgent: priority = 2" }),
     ).toBeInTheDocument();
   });
 

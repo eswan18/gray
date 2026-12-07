@@ -16,7 +16,7 @@ import { toast } from "@/ui/toast-store";
 
 /**
  * The sections' shape while the list is first asked for (ui/skeleton.tsx):
- * headings, rules and rows where the sections will be, so the column does
+ * headings and rows where the sections will be, so the column does
  * not jump when they arrive; unseen for a blink, and said once.
  */
 export function SectionsLoading({ layout }: { layout: Layout }) {

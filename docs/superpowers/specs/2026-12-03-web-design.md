@@ -60,7 +60,7 @@ uses the browser session that already works.
 | Opening view | A single home screen with sections; phased: version 1 is the home screen and search |
 | Later | A switcher (sidebar on desktop, drawer on phone), always available; built-in views; a per-user setting for the landing screen (the home screen, or a screen or filter the user built) |
 | Sections | Quick add; Overdue (only when there are any); Today; Coming up (next seven days by day, collapsed, then Beyond, what is ready beyond them, collapsed) |
-| Section SQL | Shown under each heading, read-only for now |
+| Section SQL | One press away, behind an info icon beside each heading's count; read-only for now |
 | Actions | Section 6 |
 | Stack | The same as Haruspex's web app, with optimistic updates and virtualised lists |
 | Phone | Installable; no offline |
@@ -147,11 +147,29 @@ label at the left, as the task's sheet draws its fields, and More and Add
 share a line while More is shut.
 
 **Sections**, in this order. Each has a small-caps heading, a count, the
-SQL that defines it in monospace, and its rows. The SQL is one line, cut
-with an ellipsis, on desktop and phone; the line is a button named "Show
-the SQL for <Section>: <the whole clause>", which opens a popover named by
-the section holding the whole clause, as text, selected and ready to copy;
-Escape or Close closes it and focus returns to the line.
+SQL that defines it, and its rows. The SQL lives behind a quiet info icon
+(lucide's `Info`, muted) right after the count, on the heading's line
+(the owner's decision): every list shows the query that made it, one
+press away, and no line of SQL under the heading takes the room of rows
+(such a line costs some 20 px a section on desktop and 10 on a phone). The
+icon is a button named "Show the query for <Section>: <the whole
+clause>", the clause in its name so that a screen reader hears it
+without opening anything; a click, a tap, Enter or Space opens a popover
+named by the section that holds "Query" on a line of its own and, under
+it, the whole clause in monospace, wrapped, as text, selected and ready
+to copy; Escape or Close closes it and focus returns to the icon. Hover
+alone opens nothing: the app has no tooltips. The icon is drawn as a
+word of the count it follows: in the count's size, on its baseline, one
+em square, so that its ring (0.92 em with its stroke, which is the
+count's regular weight) stands a little over the capitals and figures
+(0.73 em), and lowered so that its centre is the capitals' middle, where
+the eye reads "OVERDUE 2", not the line box's middle, which sits lower
+(an icon centred on the line box reads low, and one larger than the
+count reads heavy). It never makes the
+heading's line taller: its target is an ::after centred on it, 24 px on
+desktop (WCAG 2.5.8) and 44 on a phone, over the heading's words, which
+are no control, and on a phone the heading leaves 14 px under its line
+so that the target ends before the first row (8 px on desktop).
 
 | Section | Shown | Definition (over `api.tasks`) |
 |---|---|---|
@@ -161,7 +179,7 @@ Escape or Close closes it and focus returns to the line.
 | Beyond, the server's Ready | the last group of Coming up, when not empty; collapsed | `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)` |
 
 The sections are disjoint (owner's decision): a task appears once, and the
-SQL shown under each heading is exactly that section's rule, exclusions
+SQL behind each heading's icon is exactly that section's rule, exclusions
 included, so pasting it into search returns the same tasks. A test holds
 the two together (section 8). The sections are by day, the shown due
 date alone deciding (owner's decision): a task due today is in Today
@@ -199,11 +217,17 @@ it. These are the decisions, each with its reason.
   opened by a click, Enter or Space, and kept open or
   closed for as long as the screen is, as the open days are (a task
   opened over it keeps both).
-- *Its own query, shown.* Open, it shows under its toggle the server's
-  rule for it, a line as every section's, the button "Show the SQL for
-  Beyond: <the clause>" and its popover "Beyond", since every list in the
-  app shows the query that made it; then its rows, each with its date, as
-  no heading says it; then "Show all <N>" past its 50.
+- *Its own query, beside it.* Right after its count, on its toggle's
+  row, the info icon of the server's rule for it, as every section's is,
+  the button "Show the query for Beyond: <the clause>" and its popover
+  "Beyond", since every list in the app shows the query that made it.
+  It is there open or closed, as its count is, which stands by that
+  clause whether the rows show or not. It is the toggle's sibling, never
+  inside it (a button in a button): the toggle is as wide as its words,
+  its target the row's whole width (an ::after under the icon, as a row's
+  title link spans its row under the check), so the row opens from
+  anywhere but the icon, as a day's does. Open, its rows, each with its
+  date, as no heading says it; then "Show all <N>" past its 50.
 - *Its own count.* Its count is beside its name, and Coming up's heading
   keeps counting the next seven days alone, as Coming up's rule says, so
   that every number on the screen is the count of the clause it stands

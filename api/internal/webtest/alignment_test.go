@@ -1,7 +1,9 @@
 package webtest
 
 import (
+	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -598,6 +600,189 @@ func TestAFieldsFocusIsOneFrame(t *testing.T) {
 		h.WaitSettled()
 		h.Focus(Field("Search titles"))
 		ring(Field("Search titles"), "-1px")
+	}
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// QueryLine is how a list's query button (SectionQuery) sits on its
+// heading's line: the line's box (a section's heading line, a screen
+// heading's, or Beyond's row), the box of the words that head it (the
+// heading, or Beyond's toggle) and how many lines they take, the box of
+// what the icon follows (the count, or the toggle), the button's box and
+// the icon's, its ring's height (its circle and stroke), the count's cap
+// height and the middle of its capitals (between its baseline and its cap
+// top: the baseline from a probe set on it, the cap height from the
+// canvas's measure of "H" in its font), the target (the ::after centred on
+// the button), the top of what follows a section's heading line (its first
+// row, or its empty line), and whether a tap 1 px inside each corner and
+// edge of the target reaches the button.
+type QueryLine struct {
+	Line, Heading, Before, Button, Icon, Target Box
+	Ring, Cap, CapMiddle, Words, Next           float64
+	Edges                                       bool
+}
+
+// queryLineJS measures QueryLine for this, the query's button.
+const queryLineJS = `function () {
+	this.scrollIntoView({ block: "center" });
+	const box = (r) => ({ X: r.left, Y: r.top, Width: r.width, Height: r.height });
+	const before = this.previousElementSibling;
+	let line, heading;
+	if (before.tagName === "H3") {
+		line = this.parentElement; heading = before.querySelector("button");
+	} else if (this.parentElement.querySelector(":scope > h2")) {
+		line = this.parentElement; heading = line.querySelector(":scope > h2");
+	} else {
+		heading = this.closest("main").querySelector("h1"); line = heading.parentElement;
+	}
+	// The heading's lines: its words' boxes, grouped where they overlap.
+	const range = document.createRange();
+	range.selectNodeContents(heading);
+	const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).sort((a, b) => a.top - b.top);
+	let lines = 0, bottom = -Infinity;
+	for (const r of rects) {
+		if (r.top >= bottom - 0.5) lines++;
+		bottom = Math.max(bottom, r.bottom);
+	}
+	// The count's words: a section's or a screen's figures, Beyond's "2 tasks".
+	const count = before.tagName === "H3" ? before.querySelector("button span:last-of-type") : before.querySelector('[aria-hidden="true"]');
+	const probe = document.createElement("span");
+	probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+	count.append(probe);
+	const baseline = probe.getBoundingClientRect().bottom;
+	probe.remove();
+	const cs = getComputedStyle(count);
+	const ctx = document.createElement("canvas").getContext("2d");
+	ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+	const cap = ctx.measureText("H").actualBoundingBoxAscent;
+	const svg = this.querySelector("svg");
+	const scale = svg.getBoundingClientRect().height / svg.viewBox.baseVal.height;
+	const ring = svg.querySelector("circle").getBoundingClientRect().height + parseFloat(getComputedStyle(svg).strokeWidth) * scale;
+	const button = this.getBoundingClientRect();
+	const a = getComputedStyle(this, "::after");
+	const w = parseFloat(a.width), h = parseFloat(a.height);
+	const t = { X: button.left + button.width / 2 - w / 2, Y: button.top + button.height / 2 - h / 2, Width: w, Height: h };
+	const hits = (x, y) => document.elementFromPoint(x, y)?.closest("button") === this;
+	const edges = [[t.X + 1, t.Y + 1], [t.X + t.Width - 1, t.Y + 1], [t.X + 1, t.Y + t.Height - 1],
+		[t.X + t.Width - 1, t.Y + t.Height - 1], [t.X + t.Width / 2, t.Y + 1], [t.X + t.Width / 2, t.Y + t.Height - 1],
+		[t.X + 1, t.Y + t.Height / 2], [t.X + t.Width - 1, t.Y + t.Height / 2]];
+	const next = line.tagName === "DIV" && heading.tagName === "H2" ? line.nextElementSibling : null;
+	return {
+		Line: box(line.getBoundingClientRect()), Heading: box(heading.getBoundingClientRect()),
+		Before: box(before.getBoundingClientRect()), Button: box(button), Icon: box(svg.getBoundingClientRect()), Target: t,
+		Ring: ring, Cap: cap, CapMiddle: baseline - cap / 2,
+		Words: lines, Next: next ? next.getBoundingClientRect().top : 0,
+		Edges: edges.every(([x, y]) => hits(x, y)),
+	};
+}`
+
+// queryLine measures the query button e on its line.
+func (tab *Tab) queryLine(e El) QueryLine {
+	tab.t.Helper()
+	var q QueryLine
+	tab.measure(e, queryLineJS, &q)
+	return q
+}
+
+// TestAListsQuerySharesItsHeadingsLine: every list's query is a quiet icon
+// right after its heading's count, on the heading's line, which it never
+// makes taller nor wraps, its centre within 0.5 px of the middle of the
+// count's capitals and its ring a little taller than they are, at 390 px with a three-digit count ("OVERDUE
+// 128") too; its target, centred on it, is 24 px on desktop and 44 on a
+// phone, every edge of it the icon's, and, under a section's heading,
+// ends before the first row. So on the Overview (Overdue, Today, Coming up
+// and Beyond's row, closed), Upcoming, a project's screen and a saved
+// filter's, whose Edit shares the heading's line. Pressed, the popover
+// holds "Query" and the whole clause, selected, ready to copy, and passes
+// axe in both themes.
+func TestAListsQuerySharesItsHeadingsLine(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("queries")
+	me := h.Me(u)
+	work := h.CreateProject(u, "Work")
+	yesterday, soon := addDays(t, me.Today, -1), addDays(t, me.Today, 2)
+	for i := range 128 {
+		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Late %03d", i), DueDate: &yesterday})
+	}
+	h.CreateTask(u, wire.TaskCreate{Title: "Water the plants", DueDate: &me.Today, ProjectID: &work.ID})
+	h.CreateTask(u, wire.TaskCreate{Title: "Renew the passport", DueDate: &soon, ProjectID: &work.ID})
+	h.CreateTask(u, wire.TaskCreate{Title: "Read a book", ProjectID: &work.ID})
+	filter, err := h.Ops.CreateFilter(context.Background(), u.ID,
+		wire.FilterCreate{Name: "Everything due soon", Where: "due_date <= CURRENT_DATE + 7"})
+	require.NoError(t, err)
+
+	query := func(name string) El {
+		return RoleMatching("button", `^Show the query for `+regexp.QuoteMeta(name)+`: `)
+	}
+	for _, layout := range []string{"desktop", "phone"} {
+		target := 24.0
+		if layout == "phone" {
+			h.Phone()
+			target = minTarget
+		}
+		check := func(what string, e El, section bool) {
+			t.Helper()
+			q := h.queryLine(e)
+			assert.Equal(t, 1.0, q.Words, "%s %s: the heading's words are one line", layout, what)
+			assert.InDelta(t, q.Heading.Height, q.Line.Height, 0.5,
+				"%s %s: the line is its heading's, neither taller nor wrapped", layout, what)
+			assert.InDelta(t, q.CapMiddle, q.Icon.Y+q.Icon.Height/2, 0.5,
+				"%s %s: the icon is centred on the middle of its count's capitals", layout, what)
+			assert.Greater(t, q.Ring, q.Cap, "%s %s: the ring stands over the capitals", layout, what)
+			assert.LessOrEqual(t, q.Ring, 1.3*q.Cap, "%s %s: the ring is %.1f px by capitals %.1f px tall", layout, what, q.Ring, q.Cap)
+			assert.Greater(t, q.Icon.X, q.Before.X+q.Before.Width, "%s %s: the icon follows the count", layout, what)
+			assert.GreaterOrEqual(t, q.Target.Width, target, "%s %s: its target is %.0f px wide", layout, what, q.Target.Width)
+			assert.GreaterOrEqual(t, q.Target.Height, target, "%s %s: its target is %.0f px high", layout, what, q.Target.Height)
+			assert.True(t, q.Edges, "%s %s: a tap at an edge of the target misses the icon", layout, what)
+			if section {
+				assert.LessOrEqual(t, q.Target.Y+q.Target.Height, q.Next+0.5,
+					"%s %s: the target ends before the first row", layout, what)
+			}
+		}
+
+		h.Go("/")
+		h.WaitVisible(Row("Water the plants"))
+		h.WaitSettled()
+		assert.Contains(t, h.Text(Section("Overdue")), "128")
+		for _, name := range []string{"Overdue", "Today", "Coming up"} {
+			check(name, query(name).Within(Section(name)), true)
+		}
+		check("Beyond", query("Beyond").Within(Section("Coming up")), false)
+		assert.Equal(t, "false", h.State(Beyond)["expanded"], "Beyond is closed, its query there all the same")
+
+		h.Click(query("Overdue"))
+		popover := Dialog("Overdue")
+		h.WaitVisible(popover)
+		assert.Regexp(t, `^Overdue\s+Query\s+`+regexp.QuoteMeta(sectionRules["Overdue"])+`$`, h.Text(popover),
+			"%s: its title, \"Query\", then the clause whole", layout)
+		var selected string
+		h.Eval(`window.getSelection().toString()`, &selected)
+		assert.Equal(t, sectionRules["Overdue"], selected, "%s: the clause is selected, ready to copy", layout)
+		h.Axe("a section's query, " + layout)
+		h.Press("Escape")
+		h.WaitGone(popover)
+		h.WaitFocus(query("Overdue"))
+
+		h.Go("/upcoming")
+		h.WaitVisible(Row("Renew the passport"))
+		h.WaitSettled()
+		check("Upcoming", query("Upcoming"), false)
+
+		h.Go("/projects/" + work.ID.String())
+		h.WaitVisible(Row("Read a book"))
+		h.WaitSettled()
+		for _, name := range []string{"Today", "Ready", "Coming up"} {
+			check("Work's "+name, query(name).Within(Section(name)), true)
+		}
+
+		h.Go("/filters/" + filter.ID.String())
+		h.WaitVisible(Row("Late 000"))
+		h.WaitSettled()
+		check("a saved filter", query(filter.Name), false)
+		heading, edit := h.Box(ScreenHeading(filter.Name)), h.Box(Button("Edit filter"))
+		assert.InDelta(t, heading.Y+heading.Height/2, edit.Y+edit.Height/2, 1.5,
+			"%s: Edit is on the heading's line, centred on it", layout)
 	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()

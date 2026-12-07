@@ -132,10 +132,13 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   "Overdue", "Today", "Coming up" (styled in capitals; the suite compares
   ignoring case). There is no region "Ready": the server's Ready is
   Beyond, inside Coming up (below).
-- Each section's rule is one line and a button named "Show the SQL for
-  <Section>: <the clause, whole>"; it opens a popover, a dialog named
-  "<Section>", holding the whole clause, with a "Close" button. Escape
-  closes it and focus returns to the button.
+- Each section's query is an info icon on its heading's line, right
+  after the count, a button named "Show the query for <Section>: <the
+  clause, whole>" (`aria-haspopup="dialog"`), before the section's rows
+  in the tab order; it opens a popover, a dialog named "<Section>",
+  holding "Query" and, under it, the whole clause, selected, with a
+  "Close" button. Escape closes it and focus returns to the button. No
+  line of the clause shows on the page.
 - A row is an `<li>` holding the title as a link to `/task/<the task's
   whole id>`; its checkbox is named `Complete “<title>”`.
 - On desktop a row ends in its ⋮, the button `More actions for
@@ -149,9 +152,10 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   row's due cell shows its time ("11:00") or nothing, never the date.
 - After the days, Beyond, Coming up's last group (left out when empty):
   a level-three heading holding the button "Beyond, <N> tasks" (`Beyond,
-  1 task`), `aria-expanded`, closed when the Overview is shown. Open, it
-  shows the rule's button "Show the SQL for Beyond: <the clause>", whose
-  popover is the dialog "Beyond", then its rows, each with its due cell's
+  1 task`), `aria-expanded`, closed when the Overview is shown; after it,
+  on its row and outside the heading, open or closed, its query's button
+  "Show the query for Beyond: <the clause>", whose popover is the dialog
+  "Beyond". Open, it shows its rows, each with its due cell's
   date, then "Show all <N>" past its 50. A Coming up with no task in its
   seven days says "Nothing due in the next seven days.", above Beyond
   when Beyond has tasks.
@@ -188,8 +192,9 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 ## Upcoming
 
-- Heading "Upcoming", its count said `3 tasks`; the rule's button "Show
-  the SQL for Upcoming: <the clause>", opening the dialog "Upcoming".
+- Heading "Upcoming", its count said `3 tasks`, and after it the query's
+  button "Show the query for Upcoming: <the clause>", opening the dialog
+  "Upcoming".
 - Each day with tasks is a section (role `region`) named by its level-two
   heading, the day and its count: `Sat 5 Dec · 2 tasks`. A row there has
   no due cell, or its time alone.
@@ -203,8 +208,10 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - The list "Labels of <name>" of the project's labels as text, then the
   button "New label…" and its form (see "A new project or label").
 - The sections "Overdue" and "Later" (each when not empty), "Today",
-  "Ready" and "Coming up", as the Overview's; each rule's dialog holds,
-  under the clause, "Only the tasks of the project “<name>”."; "Show all
+  "Ready" and "Coming up", as the Overview's, each with its query's
+  button "Show the query for <Section>: <the clause>"; each query's
+  dialog holds, under the clause, "Only the tasks of the project
+  “<name>”."; "Show all
   <N>" opens the search narrowed to the project.
 - A row shows the task's labels where the Overview's shows its project
   (`#finance +1`).
@@ -225,17 +232,18 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 ## A saved filter's screen
 
 - Heading, the filter's name, its count beside it ("6", said `6 tasks`;
-  `1,000 tasks so far` while pages remain); the rule's button "Show the
-  SQL for <name>: <the clause>", opening the dialog "<name>".
+  `1,000 tasks so far` while pages remain), and after it the query's
+  button "Show the query for <name>: <the clause>", opening the dialog
+  "<name>".
 - Its tasks in the list "Tasks"; "No tasks match this filter." when none
   does.
 - A run the server refuses: a `role="alert"` saying "This filter doesn't
   run: <the server's words>.", with the clause and a caret at the mistake
   when the server finds one, and the button "Edit filter"; busy and other
   failures say so, with "Try again".
-- Beside the rule, the button "Edit filter" (its visible word "Edit"),
-  left out while the refusal's own shows. It opens the filter's editor in
-  the rule's place: the heading "Edit filter", the button "Delete
+- At the right of the heading's line, the button "Edit filter" (its
+  visible word "Edit"), left out while the refusal's own shows. It opens
+  the filter's editor in the heading's place: the heading "Edit filter", the button "Delete
   filter…" beside it, the fields "Name" and "WHERE clause", a
   `role="status"` ("The clause is valid. Save runs it; the list below is
   still the saved one.") or a `role="alert"` with the caret under the

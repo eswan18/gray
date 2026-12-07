@@ -9,9 +9,9 @@ import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { SavedFilter, Task } from "@/api/types.gen";
 import { useFilterTasks } from "@/features/filter/use-filter-tasks";
-import { HeadingCount } from "@/features/home/heading-count";
+import { CountWithQuery } from "@/features/home/heading-count";
 import { LoadFailure, useRefreshFailure } from "@/features/home/list-states";
-import { SectionRule } from "@/features/home/section-rule";
+import { SectionQuery } from "@/features/home/section-query";
 import { arrivedToEdit } from "@/features/manage/edit-entry";
 import { FilterEditor, filterDraftName } from "@/features/manage/filter-editor";
 import { filterQuestion } from "@/features/manage/questions";
@@ -60,15 +60,15 @@ function refusalWords(err: unknown): string {
 
 /**
  * A saved filter's screen (phase 2 design 6.6), at /filters/<id>, shown
- * afresh for each filter. Under the heading, the filter's name with the
- * count of its tasks, its clause as a section's rule is shown (one line, a
- * button that opens the whole); then quick add, adding to the personal
+ * afresh for each filter. The heading, the filter's name, with the count
+ * of its tasks and the info icon of its clause, as a section's query is
+ * (SectionQuery), and Edit at the right; then quick add, adding to the personal
  * project, as the Overview's does: a task added here may not match the
  * filter, and shows in "Just added" until the list is read again; then one
  * list, the search's virtualised results, in a task list's default order.
  *
  * The tasks are the server's run of the saved text, read by the filter's
- * id (useFilterTasks), so the name and the rule come from the cached
+ * id (useFilterTasks), so the name and the clause come from the cached
  * filters and the list from the server: an edit elsewhere shows at the
  * next read. A filter the person's filters do not hold, or the server does
  * not find, is "Saved filter not found", and the filters are read again;
@@ -180,7 +180,7 @@ export function FilterScreen({ filterId }: { filterId: string }) {
   }
 
   const count = tasks.data ? countWords(list.length, complete) : null;
-  // A refused saved text's alert has its own Edit filter: the rule's is left out.
+  // A refused saved text's alert has its own Edit filter: the heading's is left out.
   const refused = !tasks.data && isApiError(tasks.error) && tasks.error.kind === "validation";
   return (
     <>
@@ -200,27 +200,32 @@ export function FilterScreen({ filterId }: { filterId: string }) {
           />
         </div>
       ) : (
-        <div className="flex flex-col">
-          <ScreenHeading title={filter.name}>
-            {count ? <HeadingCount shown={count.shown} said={count.said} /> : null}
-          </ScreenHeading>
-          <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1">
-              <SectionRule name={filter.name} sql={filter.where} layout={layout} />
-            </div>
-            {refused ? null : (
-              <Button
-                ref={editRef}
-                variant="ghost"
-                size={layout}
-                aria-label="Edit filter"
-                onClick={openByHand}
-                className={layout === "phone" ? "-my-2 -mr-3 shrink-0" : "-my-1.5 shrink-0"}
-              >
-                Edit
-              </Button>
-            )}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <ScreenHeading title={filter.name}>
+              <CountWithQuery count={count}>
+                <SectionQuery
+                  name={filter.name}
+                  sql={filter.where}
+                  layout={layout}
+                  place="screen"
+                />
+              </CountWithQuery>
+            </ScreenHeading>
           </div>
+          {refused ? null : (
+            <Button
+              ref={editRef}
+              variant="ghost"
+              size={layout}
+              aria-label="Edit filter"
+              onClick={openByHand}
+              // Centred on the heading's first line, and no taller than it.
+              className={layout === "phone" ? "-mt-2 -mr-3 -mb-3" : "-mt-1 -mb-2"}
+            >
+              Edit
+            </Button>
+          )}
         </div>
       )}
       <QuickAddSlot

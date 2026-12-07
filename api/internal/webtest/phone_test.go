@@ -86,25 +86,16 @@ func TestPhone(t *testing.T) {
 	}
 	h.Axe("the phone's home")
 
-	// A section's rule: one line, whose target is 44 px tall all the same,
-	// over the heading's line above it and the gap below it; opened whole.
-	rule := RoleMatching("button", `^Show the SQL for Today: `)
-	rb := h.Box(rule)
-	var target float64
-	h.Eval(`(() => {
-		const b = [...document.querySelectorAll("section button")].find((b) => b.textContent.startsWith("Show the SQL for Today"));
-		return parseFloat(getComputedStyle(b, "::after").height);
-	})()`, &target)
-	assert.GreaterOrEqual(t, target, minTarget, "the rule's target is %.0f px high", target)
-	for _, y := range []float64{rb.Y - 20, rb.Y + rb.Height + 4} {
-		var hit bool
-		h.Eval(fmt.Sprintf(`!!document.elementFromPoint(%f, %f)?.closest("button")?.textContent.startsWith("Show the SQL for Today")`,
-			rb.X+rb.Width/2, y), &hit)
-		assert.True(t, hit, "a tap %.0f px from the rule's line misses it", y-rb.Y)
-	}
-	h.Click(rule)
+	// A section's query: an icon on its heading's line, whose target is
+	// 44 × 44 px all the same, every edge of it the icon's; opened whole.
+	query := RoleMatching("button", `^Show the query for Today: `)
+	q := h.queryLine(query)
+	assert.GreaterOrEqual(t, q.Target.Width, minTarget, "the query's target is %.0f px wide", q.Target.Width)
+	assert.GreaterOrEqual(t, q.Target.Height, minTarget, "the query's target is %.0f px high", q.Target.Height)
+	assert.True(t, q.Edges, "a tap at an edge of the query's target misses it")
+	h.Click(query)
 	h.WaitVisible(Dialog("Today"))
-	h.Axe("a section's SQL, on a phone")
+	h.Axe("a section's query, on a phone")
 	h.Click(Button("Close").Within(Dialog("Today")))
 	h.WaitGone(Dialog("Today"))
 

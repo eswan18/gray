@@ -222,25 +222,26 @@ describe("the shell", () => {
       screen.getByRole("button", { name: "Keep open" }),
       screen.getByRole("textbox", { name: "Add a task" }),
       screen.getByRole("button", { name: "More" }),
-      // Each section's rule, under its heading, before its rows.
-      screen.getByRole("button", { name: /^Show the SQL for Today: / }),
+      // Each section's query, on its heading's line, before its rows.
+      screen.getByRole("button", { name: /^Show the query for Today: / }),
       screen.getByRole("checkbox", { name: "Complete “Pay rent”" }),
       screen.getByRole("link", { name: "Pay rent" }),
       screen.getByRole("button", { name: "More actions for “Pay rent”" }),
-      screen.getByRole("button", { name: /^Show the SQL for Coming up: / }),
+      screen.getByRole("button", { name: /^Show the query for Coming up: / }),
       screen.getByRole("button", { name: /^Sat 5 Dec/ }),
-      // Beyond, the last of Coming up, closed.
+      // Beyond, the last of Coming up, closed, and its query.
       screen.getByRole("button", { name: "Beyond, 1 task" }),
+      screen.getByRole("button", { name: /^Show the query for Beyond: / }),
       screen.getByRole("button", { name: "? for keyboard shortcuts" }),
     ];
     for (const el of expected) {
       await user.tab();
       expect(el).toHaveFocus();
     }
-    // Opened: its rule, then its rows.
+    // Opened: its query, then its rows.
     await user.click(screen.getByRole("button", { name: "Beyond, 1 task" }));
     for (const el of [
-      screen.getByRole("button", { name: /^Show the SQL for Beyond: / }),
+      screen.getByRole("button", { name: /^Show the query for Beyond: / }),
       screen.getByRole("checkbox", { name: "Complete “Read a book”" }),
       screen.getByRole("link", { name: "Read a book" }),
       screen.getByRole("button", { name: "More actions for “Read a book”" }),
@@ -802,18 +803,18 @@ describe("the names the end-to-end suite finds", () => {
       "aria-expanded",
       "false",
     );
-    // Beyond, after the days: "Beyond, <N> tasks", closed; open, its rule's
-    // button "Show the SQL for Beyond: <clause>".
+    // Beyond, after the days: "Beyond, <N> tasks", closed, and beside it,
+    // open or closed, its query's button "Show the query for Beyond: <clause>".
     const beyond = within(screen.getByRole("region", { name: "Coming up" })).getByRole("button", {
       name: "Beyond, 1 task",
     });
     expect(beyond).toHaveAttribute("aria-expanded", "false");
-    await user.click(beyond);
     expect(
       screen.getByRole("button", {
-        name: `Show the SQL for Beyond: ${homeSection({ key: "ready" }).sql}`,
+        name: `Show the query for Beyond: ${homeSection({ key: "ready" }).sql}`,
       }),
     ).toBeInTheDocument();
+    await user.click(beyond);
     expect(screen.getByRole("link", { name: "Read a book" })).toBeInTheDocument();
   });
 });

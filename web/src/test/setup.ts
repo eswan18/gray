@@ -79,7 +79,7 @@ HTMLCanvasElement.prototype.getContext = (() =>
 // jsdom loads no CSS, so Tailwind's sr-only (VisuallyHidden's) is given as
 // index.css gives it: out of the flow, which makes it a block to the
 // accessible-name computation as to a browser, so that its text and a
-// word beside it are said apart ("Show the SQL for Today: due_date …").
+// word beside it are said apart ("Overdue, Fri 4 Dec", a due cell's).
 const srOnly = document.createElement("style");
 srOnly.textContent =
   ".sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;" +

@@ -110,7 +110,7 @@ screen does not show. Considered:
 
 Chosen: the scope is by id, and said in words, never as SQL. The
 screen's heading names the project; each section shows its own rule
-exactly as the Overview's does; the rule's popover says the section is
+exactly as the Overview's does; its query's popover says the section is
 the project's alone; and "Show all" opens the search narrowed to the
 project by id, as the task list's existing `project_id` parameter does,
 shown there as a chip (section 6.7). Every rule shown is then exactly
@@ -399,15 +399,18 @@ Nothing else on it changes.
 The Overview's Overdue and Today sections (from `keys.home`, as the
 Overview reads them), under the heading "Today" and the count of both
 ("5"; for a screen reader "5 tasks, 2 overdue"), after quick add. Each
-section is the Overview's: its rule, its rows, its "Show all". When both
+section is the Overview's: its query's icon, its rows, its "Show all".
+The screen's heading has no icon of its own: each section has its own. When both
 are empty, the Today section's own line, "Nothing due today.", is all
 there is under quick add. Overdue keeps `hide_when_empty`.
 
 ### 6.4 Upcoming
 
-Coming up, open: under the heading "Upcoming", its count, and the
-section's rule (`due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7
-AND completed_at IS NULL`, as the server sends it), each day of the next
+Coming up, open: under the heading "Upcoming", its count, and right
+after the count the info icon of the section's query (`due_date BETWEEN
+CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL`, as the
+server sends it; web design 5, "Sections"), in the count's size, kept
+on the count's line, each day of the next
 seven that has tasks is a level-two heading, the day as the app writes
 it and its count from the section's `days` ("Mon 7 Dec · 2 tasks"), then
 its rows. Days are headings here, not the Overview's toggles: on this
@@ -419,7 +422,7 @@ the fiftieth task shows its count with fewer rows, or none, and the
 screen ends in "Show all <N>" to the search with the section's clause
 whenever the count passes the rows. Empty: "Nothing due in the next
 seven days." Each day is a section named by its heading. Quick add sits
-between the rule and the days, as on the Overview, and adds to the
+between the heading and the days, as on the Overview, and adds to the
 personal project with no date (section 8).
 
 ### 6.5 A project's screen
@@ -448,9 +451,10 @@ bottom:
   shows as Beyond at the end of Coming up, as a section of its own, by the
   server's name, since "Beyond" beside Later would read as another word
   for it: web design 5, "Beyond"), from
-  `GET /api/internal/projects/{id}/home` (section 10.2). Each rule is the
-  Overview's clause, unchanged; its popover holds the clause and, under
-  it, "Only the tasks of the project “Work”." A section with more rows
+  `GET /api/internal/projects/{id}/home` (section 10.2). Each section's
+  query is the Overview's clause, unchanged, behind the info icon on its
+  heading's line; its popover holds "Query", the clause and, under it,
+  "Only the tasks of the project “Work”." A section with more rows
   than its 50 ends in "Show all <N>", to the search with the clause,
   narrowed to the project (`/search?where=<clause>&project=<id>`).
 - **Rows** show a task's labels where the Overview's show its project,
@@ -470,11 +474,14 @@ read answers not found, and the screen becomes the not-found screen of
 
 ### 6.6 A saved filter's screen
 
-`filter-screen.png`. Under the heading (the filter's name, and the count
-of its tasks beside it, muted), the filter's clause as a section's rule
-is shown: one line, a button that opens the whole clause ("Show the SQL
-for <name>: <clause>"), and, with the Manage pull request, "Edit" at the
-right (section 7.3). Then quick add, adding to the default project, as
+`filter-screen.png`. The heading, the filter's name, with the count of
+its tasks beside it, muted, and right after the count the info icon of
+the filter's clause, as a section's query is ("Show the query for
+<name>: <clause>", web design 5, "Sections"), the same icon and popover
+wherever a list's query shows; with the Manage pull request, "Edit" at
+the right of the heading's line, centred on its first line (section
+7.3). The clause is the screen's subject, but one press away like every
+list's: the mock's line of it under the heading is left out, for room. Then quick add, adding to the default project, as
 the Overview's does (owner's decision): a task added here may not match
 the filter, and shows in "Just added" until the list is read again, as
 anywhere. Then one list, the search's virtualised results, in a task
@@ -496,7 +503,7 @@ far".
   `VALIDATION_ERROR` on `filter_id`), or runs too long, or matches more
   than 50,000 tasks (the same, with the server's fixed words): "This
   filter doesn't run: <the server's words>." and the button "Edit filter",
-  which stands in for the rule's Edit while it shows. For a
+  which stands in for the heading's Edit while it shows. For a
   refusal of the text, the screen also asks `POST /filters/validate`,
   which takes no turn, for the position, and shows the clause with a
   caret there, as the search's `WhereError` does.
@@ -506,7 +513,7 @@ far".
   the cached list does not hold is not found without being run.
 - Anything else: `report.ts`'s words and "Try again".
 
-The rule and name come from the cached filters (`keys.filters`); the
+The clause and name come from the cached filters (`keys.filters`); the
 list is read by id, so an edit elsewhere shows at the next read.
 
 ### 6.7 Search
@@ -1109,20 +1116,20 @@ suite finds elements by:
 - **The Overview:** the visually hidden level-one heading "Overview",
   the rest as "The home" lists now.
 - **Today:** heading "Today"; the regions "Overdue" and "Today".
-- **Upcoming:** heading "Upcoming"; the rule's button "Show the SQL for
-  Upcoming: <clause>"; each day a level-two heading, "Mon 7 Dec · 2
+- **Upcoming:** heading "Upcoming"; the query's button "Show the query
+  for Upcoming: <clause>", its popover the dialog "Upcoming"; each day a level-two heading, "Mon 7 Dec · 2
   tasks"; "Show all <N>".
 - **A project's screen:** heading, the project's name; the list "Labels
   of <name>" of its chips (text); "New label…" and its form, as the
   pickers'; the regions "Overdue", "Today", "Ready", "Coming up" and
-  "Later"; each rule "Show the SQL for <Section>: <clause>", its popover
-  the dialog "<Section>" holding the clause and "Only the tasks of the
-  project “<name>”."; with Manage, the button `Actions for the project
+  "Later"; each section's query "Show the query for <Section>: <clause>",
+  its popover the dialog "<Section>" holding "Query", the clause and
+  "Only the tasks of the project “<name>”."; with Manage, the button `Actions for the project
   “<name>”` (`aria-haspopup="menu"`) with menuitems "Rename…" and "Delete
   project…" ("Rename…" alone for the personal project); the rename form's
   field "Project name", "Save", "Cancel".
-- **A saved filter's screen:** heading, the filter's name; "Show the SQL
-  for <name>: <clause>"; the list "Tasks"; with Manage, the button "Edit
+- **A saved filter's screen:** heading, the filter's name; "Show the
+  query for <name>: <clause>"; the list "Tasks"; with Manage, the button "Edit
   filter" (its visible word "Edit") and, while editing, heading "Edit
   filter", fields "Name" and "WHERE clause", a `role="status"` or
   `role="alert"` under the clause, buttons "Save", "Cancel" and "Delete

@@ -66,12 +66,16 @@ describe("Today", () => {
     expect(screen.queryByRole("link", { name: "Read a book" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Coming up" })).toBeNull();
-    // Each section is the Overview's: its rule under its heading.
+    // Each section is the Overview's: its query on its heading's line.
     expect(
       within(today).getByRole("button", {
-        name: "Show the SQL for Today: due_date = CURRENT_DATE AND completed_at IS NULL",
+        name: "Show the query for Today: due_date = CURRENT_DATE AND completed_at IS NULL",
       }),
     ).toBeInTheDocument();
+    // The screen's own heading has none: each section has its own.
+    expect(
+      within(screen.getByRole("heading", { level: 1 }).parentElement!).queryByRole("button"),
+    ).toBeNull();
     expect(seen).toHaveLength(1);
     expect(seen[0].url.pathname).toBe("/api/internal/home");
   });

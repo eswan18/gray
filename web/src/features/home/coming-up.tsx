@@ -3,7 +3,7 @@ import { useId } from "react";
 
 import { BEYOND, type Beyond } from "@/features/home/beyond";
 import type { SectionProps } from "@/features/home/section";
-import { SectionRule } from "@/features/home/section-rule";
+import { SectionQuery } from "@/features/home/section-query";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import { formatDay } from "@/lib/dates";
 import { cn } from "@/ui/cn";
@@ -137,12 +137,16 @@ function Days({
  * Beyond (beyond.ts), at the end of the Overview's Coming up: a toggle as a
  * day's is, a heading holding a button named by its name and its count
  * ("Beyond, 12 tasks"), closed until opened (the owner's decision: it can
- * hold tens of tasks, every undated one among them). Open, it shows the
- * server's rule for it, as every list in the app shows the query that
- * made it, and then its rows, each saying its date (no heading says it),
- * then "Show all" when the section holds more than the answer carries.
- * Its count is its own: Coming up's heading counts the days alone, as its
- * rule says.
+ * hold tens of tasks, every undated one among them). Right after its words,
+ * open or closed, the info icon of its query, as every list in the app
+ * shows the query that made it (SectionQuery): its count stands by that
+ * clause whether its rows show or not. The icon is the toggle's sibling,
+ * never inside it (a button in a button), and lies over the toggle's
+ * target, which spans the row as a day's does: the toggle is as wide as
+ * its words, its ::after the row's width, under the icon. Open, it shows
+ * its rows, each saying its date (no heading says it), then "Show all"
+ * when the section holds more than the answer carries. Its count is its
+ * own: Coming up's heading counts the days alone, as its query says.
  */
 function BeyondGroup({
   beyond,
@@ -158,36 +162,40 @@ function BeyondGroup({
   const { section, open, onToggle } = beyond;
   return (
     <div className="border-t border-line">
-      <h3>
-        <button
-          type="button"
-          // As a day's: "Beyond, 12 tasks", holding the words it shows.
-          aria-label={`${BEYOND.name}, ${tasksText(section.count)}`}
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={onToggle}
-          className={cn(
-            "flex w-full items-center gap-2 text-left",
-            phone ? "min-h-[52px]" : "min-h-[38px]",
-          )}
-        >
-          <ChevronRight
-            aria-hidden="true"
-            size={12}
-            strokeWidth={2.5}
+      <div className={cn("relative flex items-center", phone ? "gap-2" : "gap-2.5")}>
+        <h3 className="min-w-0">
+          <button
+            type="button"
+            // As a day's: "Beyond, 12 tasks", holding the words it shows.
+            aria-label={`${BEYOND.name}, ${tasksText(section.count)}`}
+            aria-expanded={open}
+            aria-controls={panelId}
+            onClick={onToggle}
             className={cn(
-              "shrink-0 text-muted transition-transform duration-150",
-              open && "rotate-90",
+              "flex items-center gap-2 text-left",
+              // The row's whole width is the toggle's target, as a day's is.
+              "after:absolute after:inset-0 after:content-['']",
+              phone ? "min-h-[52px]" : "min-h-[38px]",
             )}
-          />
-          <span>{BEYOND.name}</span>{" "}
-          <span className="text-meta text-muted">{tasksText(section.count)}</span>
-        </button>
-      </h3>
+          >
+            <ChevronRight
+              aria-hidden="true"
+              size={12}
+              strokeWidth={2.5}
+              className={cn(
+                "shrink-0 text-muted transition-transform duration-150",
+                open && "rotate-90",
+              )}
+            />
+            <span>{BEYOND.name}</span>{" "}
+            <span className="text-meta text-muted">{tasksText(section.count)}</span>
+          </button>
+        </h3>
+        <SectionQuery name={BEYOND.name} sql={section.sql} layout={layout} place="row" />
+      </div>
       <div id={panelId} hidden={!open}>
         {open ? (
           <>
-            <SectionRule name={BEYOND.name} sql={section.sql} layout={layout} belowControl />
             <ul>
               {section.tasks.map((t) => (
                 <TaskRow

@@ -60,7 +60,7 @@ function show({
 const results = () => screen.getByRole("list", { name: "Tasks" });
 
 describe("a saved filter's screen", () => {
-  it("is headed by the filter's name, the page's name, with its count, and shows its clause as a rule", async () => {
+  it("is headed by the filter's name, the page's name, with its count, its query's icon and Edit on its line", async () => {
     const { user } = show();
     const h1 = await screen.findByRole("heading", { level: 1, name: "Urgent" });
     await waitFor(() => expect(document.title).toBe("Urgent · Gray"));
@@ -68,10 +68,17 @@ describe("a saved filter's screen", () => {
     const count = h1.nextElementSibling as HTMLElement;
     expect(within(count).getByText("2")).toHaveAttribute("aria-hidden", "true");
     expect(within(count).getByText("2 tasks")).toBeInTheDocument();
-    const rule = screen.getByRole("button", { name: `Show the SQL for Urgent: ${CLAUSE}` });
-    await user.click(rule);
+    // The query right after the count, kept with it; no line of SQL.
+    const query = screen.getByRole("button", { name: `Show the query for Urgent: ${CLAUSE}` });
+    expect(count).toContainElement(query);
+    expect(screen.queryByText(CLAUSE)).toBeNull();
+    // Edit at the right of the heading's line.
+    const line = h1.closest("div")!.parentElement!.parentElement!;
+    expect(line).toContainElement(screen.getByRole("button", { name: "Edit filter" }));
+    expect(line).toHaveClass("justify-between");
+    await user.click(query);
     const surface = await screen.findByRole("dialog", { name: "Urgent" });
-    expect(surface).toHaveTextContent(CLAUSE);
+    expect(surface).toHaveTextContent(`Query${CLAUSE}`);
   });
 
   it("reads its tasks by the filter's id alone, the server running the saved text, and lists them in its order", async () => {
@@ -93,14 +100,14 @@ describe("a saved filter's screen", () => {
     );
   });
 
-  it("puts quick add after the rule and before the tasks, adding to the personal project", async () => {
+  it("puts quick add after the heading and before the tasks, adding to the personal project", async () => {
     const posts = answers("post", "/api/v1/tasks", ok(task({ title: "Call Dana" })));
     const { user } = show();
     const field = await screen.findByRole("textbox", { name: "Add a task" });
     expect(field).toHaveAttribute("placeholder", "Add a task");
     await screen.findByRole("link", { name: "Quote for the fence" });
-    const rule = screen.getByRole("button", { name: /^Show the SQL for Urgent/ });
-    expect(rule.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const query = screen.getByRole("button", { name: /^Show the query for Urgent/ });
+    expect(query.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(
       field.compareDocumentPosition(results()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

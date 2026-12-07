@@ -52,7 +52,7 @@ func TestTodayAndUpcoming(t *testing.T) {
 		h.WaitVisible(Row(day.title).Within(region))
 		assert.Zero(t, h.Count(DueCell(day.title)), "a row in its day says no date")
 	}
-	h.WaitVisible(RoleMatching("button", `^Show the SQL for Upcoming: due_date BETWEEN CURRENT_DATE \+ 1`))
+	h.WaitVisible(RoleMatching("button", `^Show the query for Upcoming: due_date BETWEEN CURRENT_DATE \+ 1`))
 	h.WaitText("3 tasks")
 	assert.Zero(t, h.Count(Row("Call the bank")), "Upcoming shows nothing due today")
 	h.RequireNoCSPViolations()
@@ -62,7 +62,7 @@ func TestTodayAndUpcoming(t *testing.T) {
 // TestAProjectsScreen: a project's screen holds its open tasks alone, in
 // the five sections (Overdue, Today, Ready, Coming up and Later), under
 // its name and its open count, which the rail's agrees with; its labels;
-// a rule's popover saying the section is the project's alone; and a
+// a query's popover saying the section is the project's alone; and a
 // section past its 50 rows ends in "Show all", the search narrowed to the
 // project, shown as a chip whose button takes the scope away.
 func TestAProjectsScreen(t *testing.T) {
@@ -94,7 +94,7 @@ func TestAProjectsScreen(t *testing.T) {
 	h.WaitGone(Field("Name of the new label"))
 	assert.Zero(t, h.deletesOrCreates("/api/v1/projects/"+w.work.ID.String()+"/labels"), "nothing was made")
 
-	h.Click(RoleMatching("button", `^Show the SQL for Ready: `))
+	h.Click(RoleMatching("button", `^Show the query for Ready: `))
 	h.WaitVisible(Dialog("Ready"))
 	assert.Contains(t, h.Text(Dialog("Ready")), "Only the tasks of the project “Work”.")
 	h.Press("Escape")
@@ -147,7 +147,7 @@ func TestASavedFiltersScreen(t *testing.T) {
 	}
 	assert.Zero(t, h.Count(Row("Read a book")))
 	h.WaitText("5 tasks")
-	h.WaitVisible(Button("Show the SQL for This week: " + w.week.Where))
+	h.WaitVisible(Button("Show the query for This week: " + w.week.Where))
 
 	// A saved text the parser now refuses.
 	_, err := h.DB.Owner.Exec(context.Background(),
