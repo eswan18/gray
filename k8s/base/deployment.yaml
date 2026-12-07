@@ -60,8 +60,9 @@ spec:
             - configMapRef:
                 name: gray-config
           # The server listens only after its start-up checks, which may take
-          # up to 30 s (connecting to the database, the schema safety check);
-          # this allows 60 s.
+          # up to 45 s (reaching the database, trying again for up to 35 s
+          # while it cannot, then the schema safety check), and exits 1 if
+          # they fail; this allows 60 s.
           startupProbe:
             httpGet:
               path: /api/live

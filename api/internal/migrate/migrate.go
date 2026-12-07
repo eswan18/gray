@@ -47,19 +47,34 @@ import (
 // Errors never contain the password or the full connection string. They may
 // name the host, the role and the database, as pgx's connection errors do.
 func Up(ctx context.Context, databaseURL string) error {
-	return up(ctx, databaseURL, migrations.FS, nil)
+	return up(ctx, databaseURL, migrations.FS, nil, nil)
+}
+
+// Reach runs attempt, which makes the first connection to the database,
+// and may run it again while the database cannot be reached; it returns
+// nil once an attempt succeeds. The migrate command's is db.Retry's Reach.
+type Reach func(ctx context.Context, attempt func(ctx context.Context) error) error
+
+// UpReaching is Up, its first connection made through reach, so that a
+// database it cannot reach yet, as a new pod's first moments may find it,
+// is waited out. Only that connection is: nothing has been done when it is
+// made, and nothing after it is tried again. A failure to reach the
+// database is "migrate: reach the database: " and reach's error.
+func UpReaching(ctx context.Context, databaseURL string, reach Reach) error {
+	return up(ctx, databaseURL, migrations.FS, nil, reach)
 }
 
 // UpTo is Up, stopping at version, which must be one of the embedded
 // migrations and no older than the database's. It is for tests of a
 // migration against a database it has yet to run on.
 func UpTo(ctx context.Context, databaseURL string, version uint) error {
-	return up(ctx, databaseURL, migrations.FS, &version)
+	return up(ctx, databaseURL, migrations.FS, &version, nil)
 }
 
 // up applies every pending migration in fsys up to target, or to the
-// newest when target is nil.
-func up(ctx context.Context, databaseURL string, fsys fs.FS, target *uint) (err error) {
+// newest when target is nil, having reached the database through reach, or
+// in one attempt when reach is nil.
+func up(ctx context.Context, databaseURL string, fsys fs.FS, target *uint, reach Reach) (err error) {
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
 		// pgx's parse errors quote the connection string with the password
@@ -73,6 +88,12 @@ func up(ctx context.Context, databaseURL string, fsys fs.FS, target *uint) (err 
 		}
 	}()
 
+	if reach == nil {
+		reach = func(ctx context.Context, attempt func(context.Context) error) error { return attempt(ctx) }
+	}
+	if err := reach(ctx, db.PingContext); err != nil {
+		return fmt.Errorf("migrate: reach the database: %w", err)
+	}
 	if err := checkCanBypassRLS(ctx, db); err != nil {
 		return err
 	}

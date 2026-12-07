@@ -142,7 +142,8 @@ go run ./cmd/gray-server serve
 
 At start-up the server checks, in order, that the pool is large enough,
 that the C thread stack is large enough for the filter parser, that it can
-reach the database, and that the schema safety check passes as the role it
+reach the database (trying again for up to 35 seconds while it cannot),
+and that the schema safety check passes as the role it
 connects as. It refuses to start, exiting 1, on any failure, and lists
 every problem the safety check found. It never applies migrations. It then
 listens on `HOST:PORT`.

@@ -220,8 +220,10 @@ func TestBaseDeploymentShape(t *testing.T) {
 // nothing: with one replica there is no other pod to send requests to; the
 // server listens only once its start-up checks of the database have
 // passed; and a terminating pod leaves the Service's endpoints whatever its
-// probe says. The start-up probe gives the server longer than its own
-// start-up timeout to begin listening.
+// probe says. The start-up probe gives the server at least 10 s more than
+// its own start-up timeout to begin listening, so that a server still
+// reaching the database is never restarted by the probe: it refuses by
+// itself first.
 func TestBaseProbes(t *testing.T) {
 	c := onlyContainer(t, grayDeployment(t, baseObjs(t)), "gray")
 	for _, probe := range []string{"startupProbe", "livenessProbe", "readinessProbe"} {
@@ -237,8 +239,8 @@ func TestBaseProbes(t *testing.T) {
 	period, _ := startup["periodSeconds"].(int)
 	failures, _ := startup["failureThreshold"].(int)
 	budget := time.Duration(period*failures) * time.Second
-	assert.Greater(t, budget, serverDuration(t, "startupTimeout"),
-		"the start-up probe gives up before the server's own start-up checks can")
+	assert.GreaterOrEqual(t, budget, serverDuration(t, "startupTimeout")+10*time.Second,
+		"the start-up probe gives up before, or too soon after, the server's own start-up checks can")
 }
 
 // Requests 128 Mi and 5 m of CPU; a memory limit of 512 Mi and no CPU limit.

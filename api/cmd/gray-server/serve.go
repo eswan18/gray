@@ -26,9 +26,11 @@ import (
 )
 
 const (
-	// startupTimeout bounds connecting to the database and the schema
-	// safety check at start-up.
-	startupTimeout = 30 * time.Second
+	// startupTimeout bounds the database check at start-up: reaching the
+	// database (reachBudget) and then the schema safety check. The
+	// Deployment's start-up probe allows 60 s before it restarts the
+	// container (internal/deploytest's TestBaseProbes).
+	startupTimeout = 45 * time.Second
 	// drainTimeout is how long, on SIGTERM or SIGINT, the server waits for
 	// requests in flight before it closes their connections.
 	drainTimeout = 20 * time.Second
@@ -69,6 +71,9 @@ type serveOptions struct {
 	// checkStack checks the C thread stack the filter parser needs; nil is
 	// pgparse.CheckStack.
 	checkStack func() error
+	// retry is how the database check reaches the database; nil is
+	// startupRetry().
+	retry *db.Retry
 	// identity is the HTTP client for calls to identity; nil is a new one.
 	identity *http.Client
 	// abort, once closed, cuts a shutdown short: the second SIGINT or
@@ -129,7 +134,8 @@ func shutdownDelayFrom(getenv func(string) string) (time.Duration, error) {
 //     beside every other request (DATABASE_MAX_CONNS);
 //  2. refuses a C thread stack too small for the filter parser
 //     (pgparse.CheckStack), which has no guard of its own;
-//  3. connects to the database as gray_app;
+//  3. connects to the database as gray_app, waiting out a database it
+//     cannot reach yet (startupRetry);
 //  4. runs the schema safety check as that role, and refuses to start on
 //     any problem, logging every one;
 //  5. listens on HOST:PORT.
@@ -166,7 +172,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 			pool.Close()
 		}
 	}()
-	if err := checkDatabase(ctx, pool); err != nil {
+	if err := checkDatabase(ctx, logger, pool, opts.retry); err != nil {
 		return err
 	}
 
@@ -248,13 +254,50 @@ func abortShutdown(logger *slog.Logger, srv *http.Server, pool *db.Pool, phase s
 	return errors.New("stopped at once by a second signal during " + phase)
 }
 
-// checkDatabase connects, then runs the schema safety check as the role
-// the server serves with. Any problem refuses the start, and the error
-// lists every problem the check found, each naming its rule and object.
-func checkDatabase(ctx context.Context, pool *db.Pool) error {
+// How start-up reaches the database (startupRetry; server design 5.3,
+// "Reaching the database"). In a new pod's first moments the cluster's DNS
+// has failed to resolve the database's host name for some seconds, and a
+// suspended Neon compute takes up to about 8 s to wake (internal/db's
+// connectTimeout), so both commands try again while the database cannot be
+// reached (db.Unreachable), and only then.
+const (
+	// reachBudget bounds the attempts: within it the server, refused at
+	// once each time, makes 20 (at 0, 0.25, 0.75, 1.75 and 3.75 s, then
+	// every 2 s to 33.75 s), and, held each time to the 8-second connect
+	// timeout, 4. It leaves the schema safety check 10 s of startupTimeout.
+	reachBudget = 35 * time.Second
+	// reachAttemptTimeout bounds one attempt: longer than the connect
+	// timeout, so that a wake that takes all of it still has its ping
+	// answered.
+	reachAttemptTimeout = 10 * time.Second
+	// reachFirstWait is the wait before the second attempt; each wait after
+	// it doubles, up to reachMaxWait.
+	reachFirstWait = 250 * time.Millisecond
+	reachMaxWait   = 2 * time.Second
+)
+
+// startupRetry is how serve and migrate reach the database as they start.
+func startupRetry() db.Retry {
+	return db.Retry{Budget: reachBudget, AttemptTimeout: reachAttemptTimeout,
+		FirstWait: reachFirstWait, MaxWait: reachMaxWait}
+}
+
+// checkDatabase connects, waiting out a database it cannot reach yet as
+// retry says (nil is startupRetry()), then runs the schema safety check as
+// the role the server serves with. Any problem refuses the start, and the
+// error lists every problem the check found, each naming its rule and
+// object; a database still out of reach when retry gives up, a refused
+// password, and anything else that is not the database out of reach
+// (db.Unreachable) refuse it too, the last two at once. Each attempt tried
+// again is a warning on logger; the refusal is the caller's one error.
+func checkDatabase(ctx context.Context, logger *slog.Logger, pool *db.Pool, retry *db.Retry) error {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
-	if err := pool.Ping(ctx); err != nil {
+	r := startupRetry()
+	if retry != nil {
+		r = *retry
+	}
+	if err := r.Reach(ctx, logger, pool.Ping); err != nil {
 		// pgx's connection errors name the host, user and database, never
 		// the password.
 		return fmt.Errorf("refusing to start: cannot reach the database: %w", err)
