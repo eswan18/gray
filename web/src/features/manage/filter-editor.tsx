@@ -16,7 +16,7 @@ import type { FilterError, SavedFilter } from "@/api/types.gen";
 import { createFilter, updateFilter } from "@/features/manage/writes";
 import { nameProblem, normalizeName } from "@/features/pickers/names";
 import { phraseText } from "@/lib/phrase";
-import { clauseTooLong, MAX_WHERE_BYTES } from "@/features/search/parse-input";
+import { CLAUSE_TOO_LONG, clauseTooLong } from "@/features/search/parse-input";
 import { commandKey } from "@/features/search/search-help";
 import { WhereError } from "@/features/search/where-error";
 import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
@@ -31,7 +31,6 @@ import { Kbd } from "@/ui/kbd";
 export const CHECK_DELAY_MS = 400;
 
 export const CLAUSE_REQUIRED = "Write a WHERE clause.";
-export const CLAUSE_TOO_LONG = `The clause is longer than ${MAX_WHERE_BYTES.toLocaleString("en-GB")} bytes.`;
 /** A clause the server's check found valid: in Manage, where no list is shown. */
 export const VALID_NEW = "The clause is valid.";
 /** The same on the filter's screen, where the list below is the saved filter's until Save. */

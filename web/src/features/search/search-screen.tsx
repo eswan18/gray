@@ -16,9 +16,9 @@ import { isApiError, messages } from "@/api/errors";
 import { useMe, useProjects } from "@/api/hooks";
 import type { Task } from "@/api/types.gen";
 import {
+  CLAUSE_TOO_LONG,
   clauseTooLong,
   MAX_TITLE_CHARS,
-  MAX_WHERE_BYTES,
   parseSearchInput,
   searchHref,
   startsClause,
@@ -31,6 +31,8 @@ import { commandKey, SearchHelp } from "@/features/search/search-help";
 import { isClauseRefused, useSearchResults } from "@/features/search/use-search";
 import type { ListAddress } from "@/features/task/task-entry";
 import { WhereError } from "@/features/search/where-error";
+import { tasksText } from "@/features/rail/rail-model";
+import { screenHeadingClass } from "@/features/shell/screen-heading";
 import { codePointEnd, utf16Index } from "@/lib/positions";
 import { messageOf, UNEXPECTED_MESSAGE } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
@@ -49,7 +51,6 @@ type Mode = SearchInput["mode"];
 /** How long a title search waits after the last key before it is asked for. */
 export const TITLE_DEBOUNCE_MS = 250;
 
-export const CLAUSE_TOO_LONG = `The clause is longer than ${MAX_WHERE_BYTES.toLocaleString("en-GB")} bytes.`;
 export const TITLE_TOO_LONG = `A title search is at most ${MAX_TITLE_CHARS} characters.`;
 /** BUSY for a clause: the person's one filter turn was taken (design 13). */
 export const FILTER_BUSY = "Gray is busy running another filter; try again in a moment.";
@@ -103,11 +104,6 @@ function searchOf(input: SearchInput, project: string | null): string {
 function scopeRefused(err: unknown): boolean {
   if (!isApiError(err)) return false;
   return err.kind === "not-found" || (err.kind === "validation" && "project_id" in err.fields);
-}
-
-/** "1 task", "1,000 tasks". */
-function tasksText(n: number): string {
-  return n === 1 ? "1 task" : `${n.toLocaleString("en-GB")} tasks`;
 }
 
 /**
@@ -462,7 +458,7 @@ function SearchPage({
         ref={headingRef}
         id={headingId}
         tabIndex={-1}
-        className="text-[19px] leading-[1.3] font-semibold outline-none max-md:text-[21px]"
+        className={cn(screenHeadingClass, "outline-none")}
       >
         Search
       </h1>

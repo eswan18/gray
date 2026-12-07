@@ -7,6 +7,7 @@ import { actOnOccurrence, sameInstant } from "@/api/history";
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
 import type { Task, TaskEvent, User } from "@/api/types.gen";
+import { taskQuestion } from "@/features/manage/questions";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
 import { reopenedToast, skippedText } from "@/features/task/action-words";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
@@ -251,6 +252,7 @@ export function TaskActions({
       Delete
     </Button>
   );
+  const question = taskQuestion(task.title);
 
   return (
     // In the panel's foot, under a rule like the panel's other parts, so that
@@ -284,9 +286,9 @@ export function TaskActions({
       <ConfirmDialog
         open={asking}
         onOpenChange={(open) => setAsking(open && !sends.deleting)}
-        title="Delete this task?"
-        description={`“${task.title}” will be deleted.`}
-        confirmLabel="Delete"
+        title={question.title}
+        description={question.description}
+        confirmLabel={question.confirm}
         danger
         onConfirm={sends.onDelete}
         layout={layout}
