@@ -28,7 +28,6 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
 import { Select } from "@/ui/select";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export type { FieldLayout };
 
@@ -36,10 +35,10 @@ export type RepeatFieldProps = {
   task: Task;
   me: User;
   /**
-   * Sends the patch: the task panel's useTaskEdit(task).mutateAsync (web
-   * plan, Task 11). It resolves once the server has taken the change and
-   * rejects with the ApiError when it refuses, whose field messages the
-   * editor shows beside the controls they name.
+   * Sends the patch: the task panel's useTaskEdit(task).mutateAsync. It
+   * resolves once the server has taken the change and rejects with the
+   * ApiError when it refuses, whose field messages the editor shows beside
+   * the controls they name.
    */
   onSave(patch: TaskPatch): Promise<unknown>;
   layout?: FieldLayout;
@@ -304,9 +303,10 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
 
   const phone = layout === "phone";
   return (
-    // Escape cancels from any of the form's controls (web plan, Task 11's
-    // field rows). The listener only hears keys bubbling from those real
-    // controls; the form itself takes no focus and does nothing else.
+    // Escape cancels from any of the form's controls, as the field rows'
+    // editors do (field-row.tsx). The listener only hears keys bubbling from
+    // those real controls; the form itself takes no focus and does nothing
+    // else.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <form
       aria-labelledby={labelId}
@@ -420,9 +420,9 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
               onChange={(e) => change({ n: e.target.value })}
               className={cn(control, "w-20", phone && "min-h-11")}
             />
-            <VisuallyHidden asChild>
-              <label htmlFor={ids.unit}>Unit</label>
-            </VisuallyHidden>
+            <label htmlFor={ids.unit} className="sr-only">
+              Unit
+            </label>
             <Select
               id={ids.unit}
               value={draft.unit}

@@ -28,7 +28,7 @@ import { server } from "@/test/server";
 import { HomeProbe, screenUser, settle } from "@/test/task-panel";
 
 /**
- * Helpers for the tests of the panel's pieces (Task 13: labels, project,
+ * Helpers for the tests of the panel's pieces (task-pieces.ts: labels, project,
  * the actions and the comments): a fake server that holds one task, its
  * projects, labels, history and comments and answers as Gray does, and the
  * panel rendered as the shell will render it, with the pieces in its host
@@ -466,7 +466,7 @@ export function toastTexts(): string[] {
   );
 }
 
-/** The host the shell supplies (task-host.tsx), with Task 13's pieces and the toaster. */
+/** The host the shell supplies (task-host.tsx), with the pieces and the toaster. */
 function Host({ children, complete }: { children: ReactNode; complete?: (t: Task) => void }) {
   const gate = useRefetchGate();
   const host = useMemo<TaskPanelHost>(

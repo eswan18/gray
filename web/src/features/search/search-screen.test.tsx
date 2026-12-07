@@ -5,7 +5,8 @@ import type axe from "axe-core";
 import { messages } from "@/api/errors";
 import type { FilterValidation, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
-import { CLAUSE_TOO_LONG, FILTER_BUSY, TITLE_TOO_LONG } from "@/features/search/search-screen";
+import { CLAUSE_TOO_LONG } from "@/features/search/parse-input";
+import { FILTER_BUSY, TITLE_TOO_LONG } from "@/features/search/search-screen";
 import { EXAMPLE_CLAUSES, TITLE_HELP } from "@/features/search/search-help";
 import { utf16Index } from "@/lib/positions";
 import { runAxe } from "@/test/axe";
@@ -742,7 +743,7 @@ describe("accessibility", () => {
     const h1 = screen.getAllByRole("heading", { level: 1 });
     expect(h1).toHaveLength(1);
     expect(h1[0]).toHaveTextContent("Search");
-    expect(h1[0].style.position).toBe("");
+    expect(h1[0]).not.toHaveClass("sr-only");
     expect(screen.getByRole("search", { name: "Search" })).toContainElement(titleField());
   });
 

@@ -376,8 +376,8 @@ section 8):
 ```
 
 - The first line says when the count began and why: "when this task was
-  created", or "when this task was changed to repeat every weekday
-  (after-today)", the Repeats line's words, or, for a rule gray does not
+  created", or "when this task was changed to repeat every weekday",
+  the Repeats line's words for the rule without its mode, or, for a rule gray does not
   put into words, "when how this task repeats was changed". Dates are
   `DueLabel`'s, beside the record's own today.
 - A window that starts where the count does is called "Since <date>", and

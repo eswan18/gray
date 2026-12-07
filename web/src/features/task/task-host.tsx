@@ -9,14 +9,14 @@ export type TaskPieceProps = { task: Task; me: User; layout: FieldLayout };
 /**
  * What the task panel needs from the rest of the app, which the shell
  * supplies once, around the panel, with TaskPanelHostProvider. Each part
- * belongs to another task of the web plan; without a provider the panel
+ * comes from elsewhere in the app; without a provider the panel
  * still works, telling nothing and showing none of the pieces.
  *
  *   <TaskPanelHostProvider host={{
- *     notify: (title) => toast.show({ title }),        // Task 10's toaster
- *     report: (err, verbed) => report(err, verbed, gate), // Task 15
- *     complete: useComplete(),                         // Task 10
- *     ...taskPieces,  // Task 13 (task-pieces.ts): project, labels, comments, actions
+ *     notify: (title) => toast.show({ title }),        // ui/toast-store.ts
+ *     report: (err, verbed) => report(err, verbed, gate), // lib/report.ts
+ *     complete: useComplete(),                         // features/complete
+ *     ...taskPieces,  // task-pieces.ts: project, labels, comments, actions
  *   }}>
  */
 export interface TaskPanelHost {

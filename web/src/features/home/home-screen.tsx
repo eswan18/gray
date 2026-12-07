@@ -12,7 +12,7 @@ import { showsWelcome, useWelcome } from "@/features/welcome/welcome-state";
 import { useProvisional } from "@/lib/snapshot";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { ShortcutsHint } from "@/slots/keyboard";
+import { ShortcutsHint } from "@/features/keyboard/keyboard";
 import { QuickAddSlot } from "@/slots/quick-add";
 import { WelcomeSlot } from "@/slots/welcome";
 import { RowsWaitContext } from "@/ui/rows-wait";

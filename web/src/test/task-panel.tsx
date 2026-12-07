@@ -191,7 +191,7 @@ export function fakeTaskServer(initial: Task, me: User) {
 }
 
 /**
- * Watches the home screen's query, as the home screen will (Task 8), so
+ * Watches the home screen's query, as the home screen does, so
  * that invalidating it refetches GET /api/internal/home, which the test
  * answers.
  */

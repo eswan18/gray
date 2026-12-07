@@ -158,8 +158,8 @@ describe("the home screen", () => {
     expect(h1).toHaveLength(1);
     expect(h1[0]).toHaveTextContent("Overview");
     await waitFor(() => expect(document.title).toBe("Overview · Gray"));
-    // Radix's VisuallyHidden: clipped to a 1 px box, still read.
-    expect(h1[0].style.position).toBe("absolute");
+    // sr-only: clipped to a 1 px box, still read.
+    expect(h1[0]).toHaveClass("sr-only");
     const first = screen.getAllByRole("heading", { level: 2 })[0];
     expect(h1[0].compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

@@ -4,6 +4,7 @@ import axe from "axe-core";
 import { useRef, useState } from "react";
 
 import { setMedia } from "@/test/media";
+import { expectPhoneSheet } from "@/test/sheet";
 import { ActionsMenu, MoreButton, type MenuAction } from "@/ui/actions-menu";
 import { Button } from "@/ui/button";
 
@@ -132,8 +133,8 @@ describe("on a phone", () => {
     expect(more()).toHaveClass("size-11");
     await user.click(more());
     const sheet = screen.getByRole("dialog", { name: NAME });
-    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-    expect(sheet).toHaveAttribute("data-phone-sheet");
+    // A phone's sheet, drawn as every one is (SheetContent).
+    expectPhoneSheet(sheet);
     expect(within(sheet).getByRole("heading", { name: "Work" })).toBeInTheDocument();
     const buttons = within(sheet).getAllByRole("button");
     // Close in its header, as a row's sheet has it, then a line for each action.

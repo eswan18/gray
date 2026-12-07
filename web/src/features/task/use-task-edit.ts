@@ -32,7 +32,7 @@ import { kept, putTaskInLists } from "@/api/cache";
 //     again, through the refetch gate, once the last edit is answered.
 //
 // Every other change of the task from the panel (its labels, a move, a
-// skip, a reopen, a delete: Task 13) is one of these edits too
+// skip, a reopen, a delete) is one of these edits too
 // (useTaskChange): it waits its turn behind the edits made before it, and
 // the ones made after wait for it, so that, say, a label change and a
 // title edit never cross on their way to the server. A label change shows

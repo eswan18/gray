@@ -12,7 +12,7 @@ import { cn } from "@/ui/cn";
 
 /**
  * The shell's header (design 5): the wordmark, a link home; the search
- * (Task 14's, slots/search.tsx); and the account button with its menu.
+ * (slots/search.tsx); and the account button with its menu.
  * The menu is not portalled and is placed with position: fixed, so
  * nothing here may set a transform, a filter or an overflow clip.
  *

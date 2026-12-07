@@ -1,11 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, X } from "lucide-react";
-import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
 import type { DateString, Task, TaskPatch, User } from "@/api/types.gen";
-import { useVisibleArea } from "@/features/phone/viewport";
+import { SheetContent } from "@/features/phone/sheet";
 import type { Box } from "@/features/row-menu/session";
 import { DueField } from "@/features/task/fields/due-field";
 import type { FieldLayout } from "@/features/task/fields/field-row";
@@ -14,9 +13,6 @@ import { addDays, formatDate } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { popover, scrim } from "@/ui/surface";
-
-/** The least room the sheet leaves above itself (the add sheet's). */
-const SHEET_TOP_GAP = 24;
 
 export type DueLayerProps = {
   open: boolean;
@@ -208,10 +204,6 @@ function DueSheet({
   send,
   onCloseAutoFocus,
 }: DueLayerProps) {
-  const visible = useVisibleArea();
-  const style: CSSProperties | undefined = visible
-    ? { bottom: visible.bottom, maxHeight: Math.max(0, visible.height - SHEET_TOP_GAP) }
-    : undefined;
   const quick = (patch: TaskPatch | null) => {
     if (patch !== null) send(patch);
     onClose();
@@ -225,9 +217,7 @@ function DueSheet({
     >
       <Dialog.Portal>
         <Dialog.Overlay className={scrim} />
-        <Dialog.Content
-          // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-          data-phone-sheet=""
+        <SheetContent
           aria-label={`Due date of “${task.title}”`}
           aria-labelledby={undefined}
           aria-describedby={undefined}
@@ -236,14 +226,9 @@ function DueSheet({
             focusTheDate(e.currentTarget instanceof Element ? e.currentTarget : null);
           }}
           onCloseAutoFocus={onCloseAutoFocus}
-          style={style}
           className={cn(
-            "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-24px)] flex-col gap-3",
-            "overflow-y-auto overscroll-contain rounded-t-lg border-t border-line bg-raised",
-            "px-4 pt-1 pb-[calc(16px+env(safe-area-inset-bottom))] text-fg",
-            "shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
-            "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-            "motion-safe:starting:translate-y-full",
+            "gap-3 overflow-y-auto overscroll-contain",
+            "px-4 pt-1 pb-[calc(16px+env(safe-area-inset-bottom))]",
           )}
         >
           <div className="flex items-center gap-2">
@@ -257,7 +242,7 @@ function DueSheet({
             </Dialog.Close>
           </div>
           <Body task={task} me={me} today={today} layout={layout} save={save} onQuick={quick} />
-        </Dialog.Content>
+        </SheetContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

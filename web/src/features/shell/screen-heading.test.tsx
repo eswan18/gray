@@ -118,7 +118,7 @@ it("names the page while the screen is shown, and stops when it goes", async () 
 it("can be visually hidden, still the heading and the page's name", () => {
   open("/overview");
   const h1 = heading("Overview");
-  expect(h1.style.clip).toBe("rect(0px, 0px, 0px, 0px)");
+  expect(h1).toHaveClass("sr-only");
   expect(h1).toHaveAttribute("tabindex", "-1");
   expect(document.title).toBe("Overview · Gray");
 });

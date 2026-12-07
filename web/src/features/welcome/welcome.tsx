@@ -8,7 +8,7 @@ import { EXAMPLES } from "@/features/welcome/script";
 import { useWelcome } from "@/features/welcome/welcome-state";
 import { writeDraft } from "@/lib/drafts";
 import type { Layout } from "@/lib/use-layout";
-import { phoneAddRef } from "@/slots/phone";
+import { phoneAddRef } from "@/features/phone/add-button";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 

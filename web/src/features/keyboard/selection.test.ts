@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 
 import { takeRowFocus, useSelection } from "@/features/keyboard/selection";
 
-// The keyboard's selection over the rows on screen (plan Task 16): j and k
+// The keyboard's selection over the rows on screen (web design 9): j and k
 // move it and stop at the ends; it follows the task through a change of
 // the rows, and otherwise goes to the row now at its old place.
 

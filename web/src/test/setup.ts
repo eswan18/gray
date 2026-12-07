@@ -76,6 +76,15 @@ if (!Element.prototype.hasPointerCapture) {
 // and does without it on null; this is the same answer, unsaid.
 HTMLCanvasElement.prototype.getContext = (() =>
   null) as typeof HTMLCanvasElement.prototype.getContext;
+// jsdom loads no CSS, so Tailwind's sr-only (VisuallyHidden's) is given as
+// index.css gives it: out of the flow, which makes it a block to the
+// accessible-name computation as to a browser, so that its text and a
+// word beside it are said apart ("Show the SQL for Today: due_date …").
+const srOnly = document.createElement("style");
+srOnly.textContent =
+  ".sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;" +
+  "clip-path:inset(50%);white-space:nowrap;border-width:0}";
+document.head.append(srOnly);
 
 // A request no handler answers is a test failure, not a console line: the
 // client would otherwise turn it into an ordinary network error, and a
