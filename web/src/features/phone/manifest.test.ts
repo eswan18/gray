@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,9 +42,23 @@ function pngSize(file: string): { width: number; height: number } {
 
 /** The file in public/ that a URL of this origin names. */
 const inPublic = (url: string) => {
-  expect(url, "a path from this origin's root").toMatch(/^\/[a-z0-9/._-]+$/);
-  return path.join(pub, url);
+  expect(url, "a path from this origin's root").toMatch(/^\/[a-z0-9/._-]+(\?v=[0-9a-f]{8})?$/);
+  return path.join(pub, url.split("?")[0]);
 };
+
+/**
+ * The icons' version: every link to an icon ends "?v=" and this, the first
+ * eight hex digits of the SHA-256 of the two SVGs, so that a changed icon
+ * has a changed address (a browser keeps a tab's icon by its address for
+ * days). scripts/icons.mjs writes it; its --check, run below, refuses
+ * another.
+ */
+const iconsVersion = createHash("sha256")
+  .update(read("public/icons/icon.svg"))
+  .update(read("public/icons/icon-maskable.svg"))
+  .digest("hex")
+  .slice(0, 8);
+const versioned = (file: string) => `${file}?v=${iconsVersion}`;
 
 describe("the manifest", () => {
   it("installs Gray as a full-screen app of this origin", () => {
@@ -72,6 +87,9 @@ describe("the manifest", () => {
     // fills the launcher's own shape.
     expect(sizes("any")).toEqual(expect.arrayContaining(["192x192", "512x512"]));
     expect(sizes("maskable")).toEqual(["512x512"]);
+    for (const icon of manifest.icons) {
+      expect(icon.src, "at the icons' version").toBe(versioned(icon.src.split("?")[0]));
+    }
   });
 });
 
@@ -81,10 +99,14 @@ describe("index.html", () => {
 
   it("links the manifest, the icons and the Apple touch icon", () => {
     expect(attr('link[rel="manifest"]', "href")).toBe("/manifest.webmanifest");
-    expect(attr('link[rel="icon"][type="image/svg+xml"]', "href")).toBe("/icons/icon.svg");
-    expect(attr('link[rel="icon"][type="image/png"]', "href")).toBe("/icons/icon-32.png");
+    expect(attr('link[rel="icon"][type="image/svg+xml"]', "href")).toBe(
+      versioned("/icons/icon.svg"),
+    );
+    expect(attr('link[rel="icon"][type="image/png"]', "href")).toBe(
+      versioned("/icons/icon-32.png"),
+    );
     expect(attr('link[rel="icon"][type="image/png"]', "sizes")).toBe("32x32");
-    expect(attr('link[rel="apple-touch-icon"]', "href")).toBe("/icons/icon-180.png");
+    expect(attr('link[rel="apple-touch-icon"]', "href")).toBe(versioned("/icons/icon-180.png"));
     expect(pngSize(inPublic("/icons/icon-32.png"))).toEqual({ width: 32, height: 32 });
     expect(pngSize(inPublic("/icons/icon-180.png"))).toEqual({ width: 180, height: 180 });
   });
