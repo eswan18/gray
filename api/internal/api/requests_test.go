@@ -2,13 +2,10 @@ package api_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,7 +193,7 @@ func shown(env envelope) string {
 func TestAPanicInAHandlerIsTheFixed500(t *testing.T) {
 	e := newEnvNoServer(t)
 	logs := captureLogs(t)
-	h := api.Handler(ops.New(nil), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
+	h := api.Handler(ops.New(nil), auth.New(e.cfg, e.pool, nil), e.cfg)
 	u := e.user()
 	resp := serveWith(t, h, u.newRequest(http.MethodGet, path("me"), nil))
 	assert.Equal(t, http.StatusInternalServerError, resp.Code)
@@ -223,44 +220,4 @@ func TestRequestsLogNoFilterTextOrToken(t *testing.T) {
 	require.NotEmpty(t, logs.String())
 	assert.NotContains(t, logs.String(), marker)
 	assert.NotContains(t, logs.String(), u.token)
-}
-
-// fakePinger counts pings and answers with err.
-type fakePinger struct {
-	calls atomic.Int32
-	err   error
-	delay time.Duration
-}
-
-func (p *fakePinger) Ping(ctx context.Context) error {
-	p.calls.Add(1)
-	time.Sleep(p.delay)
-	return p.err
-}
-
-// GET /api/health is 503, as the envelope, when the database does not
-// answer; and anyone may call it as often as they like for at most one ping
-// a second.
-func TestHealthWhenTheDatabaseIsDown(t *testing.T) {
-	e := newEnvNoServer(t)
-	down := &fakePinger{err: errors.New("down"), delay: 20 * time.Millisecond}
-	h := api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), down, e.cfg)
-	recs := make([]*httptest.ResponseRecorder, 50)
-	reqs := make([]*http.Request, 50)
-	var wg sync.WaitGroup
-	for i := range recs {
-		recs[i], reqs[i] = httptest.NewRecorder(), e.anon().newRequest(http.MethodGet, "/api/health", nil)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			h.ServeHTTP(recs[i], reqs[i])
-		}()
-	}
-	wg.Wait()
-	for i, rec := range recs {
-		resp := &response{Code: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes(), rec: rec}
-		checkInvariants(t, reqs[i], resp)
-		resp.requireError(t, http.StatusServiceUnavailable, "DATABASE_ERROR")
-	}
-	assert.Equal(t, int32(1), down.calls.Load(), "fifty callers, one ping")
 }

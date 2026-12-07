@@ -19,8 +19,8 @@ import (
 
 // slowTaskReads makes every read of a task wait, holding its connection,
 // until the lock timeout ends it: the owner holds a lock on task_labels,
-// which reading a task through gray.tasks_computed needs and GET /me and
-// the health check do not. It is what a slow query does to the pool.
+// which reading a task through gray.tasks_computed needs and GET /me and a
+// ping do not. It is what a slow query does to the pool.
 func slowTaskReads(t *testing.T, e *env) {
 	t.Helper()
 	ctx := context.Background()
@@ -63,17 +63,20 @@ func burst(c *client, target string, n int) (statuses func() map[int]int) {
 	}
 }
 
-// watch polls GET /api/health and the lock waiters every interval until
-// stop is closed, and reports every health status and the most waiters
-// seen.
-func watch(t *testing.T, e *env, interval time.Duration, stop <-chan struct{}) (results func() ([]int, int)) {
-	var health []int
+// watch pings the server's pool, as work outside every request slot, and
+// counts the lock waiters, every interval until stop is closed, and
+// reports each ping's error (nil when the pool found it a connection
+// within a second) and the most waiters seen.
+func watch(t *testing.T, e *env, interval time.Duration, stop <-chan struct{}) (results func() ([]error, int)) {
+	var pings []error
 	most := 0
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
-			health = append(health, e.anon().do(http.MethodGet, "/api/health", nil).Code)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			pings = append(pings, e.pool.Ping(ctx))
+			cancel()
 			most = max(most, lockWaiters(t, e))
 			select {
 			case <-stop:
@@ -82,17 +85,16 @@ func watch(t *testing.T, e *env, interval time.Duration, stop <-chan struct{}) (
 			}
 		}
 	}()
-	return func() ([]int, int) {
+	return func() ([]error, int) {
 		<-done
-		return health, most
+		return pings, most
 	}
 }
 
 // One user's burst of slow requests holds at most four connections: the
 // rest of the burst waits two seconds and is BUSY, and meanwhile another
-// user's requests and the readiness probe answer promptly. Before the
-// per-user cap, 150 reads from one user took the whole pool and failed the
-// health check every time.
+// user's requests answer promptly, and the pool has connections to spare.
+// Before the per-user cap, 150 reads from one user took the whole pool.
 func TestOneUsersBurstLeavesThePoolToOthers(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -120,24 +122,23 @@ func TestOneUsersBurstLeavesThePoolToOthers(t *testing.T) {
 	}
 	got := statuses()
 	close(stop)
-	health, most := results()
+	pings, most := results()
 
 	slices.Sort(took)
 	assert.Less(t, took[len(took)/2], time.Second, "bob's median: %v", took)
-	for i, code := range health {
-		assert.Equal(t, http.StatusOK, code, "health check %d of %d", i+1, len(health))
+	for i, err := range pings {
+		assert.NoError(t, err, "ping %d of %d", i+1, len(pings))
 	}
-	assert.GreaterOrEqual(t, len(health), 10)
+	assert.GreaterOrEqual(t, len(pings), 10)
 	assert.LessOrEqual(t, most, 4, "alice held more than four connections")
 	// Four ran, and the lock timeout ended them; the rest were BUSY.
 	assert.Equal(t, map[int]int{http.StatusTooManyRequests: 146, http.StatusServiceUnavailable: 4}, got)
 }
 
 // All users together hold at most the pool's size less four, two for
-// sign-in's lookups of users and two kept back, so the readiness probe,
-// which takes no slot, always finds a connection, however many users are
-// busy at once.
-func TestBusyUsersLeaveConnectionsForHealth(t *testing.T) {
+// sign-in's lookups of users and two kept back, so work that takes no
+// slot always finds a connection, however many users are busy at once.
+func TestBusyUsersLeaveConnectionsSpare(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	type reader struct {
@@ -168,12 +169,12 @@ func TestBusyUsersLeaveConnectionsForHealth(t *testing.T) {
 		}
 	}
 	close(stop)
-	health, most := results()
+	pings, most := results()
 
-	for i, code := range health {
-		assert.Equal(t, http.StatusOK, code, "health check %d of %d", i+1, len(health))
+	for i, err := range pings {
+		assert.NoError(t, err, "ping %d of %d", i+1, len(pings))
 	}
-	assert.GreaterOrEqual(t, len(health), 10)
+	assert.GreaterOrEqual(t, len(pings), 10)
 	assert.LessOrEqual(t, most, 8, "users held more than the pool less four")
 	assert.Equal(t, map[int]int{http.StatusTooManyRequests: 10, http.StatusServiceUnavailable: 8}, total)
 }

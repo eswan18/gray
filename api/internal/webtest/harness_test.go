@@ -136,7 +136,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		opt(&cfg)
 	}
 	o := ops.New(pool)
-	h := api.Handler(o, auth.New(cfg, pool, nil), pool, cfg)
+	h := api.Handler(o, auth.New(cfg, pool, nil), cfg)
 	handler.Store(&h)
 
 	harness := &Harness{T: t, DB: tdb, Ops: o, IDP: idp, Config: cfg, URL: srv.URL, Dist: dist, w: w}

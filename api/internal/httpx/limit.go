@@ -19,8 +19,8 @@ import (
 // It is what keeps one user, or a few, from taking the database pool from
 // everyone: a request holds at most one pooled connection at a time, so a
 // user holds at most perUser, and all users together at most total, which
-// the server sets below the pool's size so that the probes and sign-in
-// always find a connection. That holds only because the slot is taken
+// the server sets below the pool's size so that sign-in always finds a
+// connection. That holds only because the slot is taken
 // before the handler runs, so before it acquires any connection, and given
 // back when the handler returns, however it returns.
 type RequestLimiter struct {

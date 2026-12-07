@@ -151,7 +151,7 @@ func lookupErrorAttrs(err error) []any {
 // MaxUserLookups is how many lookups of Gray users, each holding a pooled
 // connection, may run at once in the process. They take no request slot,
 // so internal/api leaves this many connections out of the slots it hands
-// out, besides those it keeps for the probes.
+// out, besides those it keeps back.
 const MaxUserLookups = 2
 
 // lookupWait is the longest a lookup waits for its turn.

@@ -198,24 +198,21 @@ every problem the safety check found. It never applies migrations. It then
 listens on `HOST:PORT`.
 
 On SIGINT or SIGTERM it keeps serving for `SHUTDOWN_DELAY` (5 seconds by
-default), so that whatever routes requests to it can stop doing so (it
-answers 503 on `GET /api/health` meanwhile); then it stops accepting
+default), so that whatever routes requests to it can stop doing so; then
+it stops accepting
 connections, waits up to 20 seconds for requests in flight, closes its
 database connections and exits 0.
 
-Two routes need no credentials:
-
-- `GET /api/live` answers `200 {"status":"ok"}` whenever the process can
-  answer at all; it never touches the database. Use it for every probe and
-  every periodic check: the deployment's start-up, liveness and readiness
-  probes all ask it.
-- `GET /api/health` answers `200 {"status":"ok"}` while the database
-  answers, and 503 otherwise or while the server shuts down; it pings the
-  database at most once a second however often it is called. Use it by
-  hand. Never point a probe, an uptime check or anything else periodic at
-  it: each call that pings wakes the database, and calls every few seconds
-  keep a database that suspends when idle, as Neon's does, from ever
-  suspending.
+`GET /api/live`, which needs no credentials, answers `200
+{"status":"ok"}` whenever the process can answer at all; it never touches
+the database. Use it for every probe and every periodic check: the
+deployment's start-up, liveness and readiness probes all ask it. No route
+touches the database without a caller, so nothing anonymous can keep a
+database that suspends when idle, as Neon's does, from suspending. Since
+the server listens only once its start-up checks of the database have
+passed, an answer from `/api/live` means the database was reachable and
+at the right migration when the server started; to see that it answers
+now, make a signed-in request, such as `gray whoami`.
 
 ### Locally
 

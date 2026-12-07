@@ -137,7 +137,7 @@ func TestLoggingAQuietRequest(t *testing.T) {
 		if c.quiet {
 			h = httpx.Quiet(h)
 		}
-		httpx.Logging(h).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		httpx.Logging(h).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/live", nil))
 		lines := logLines(t, logs.String())
 		require.Len(t, lines, 1)
 		assert.Equal(t, c.level, lines[0]["level"], "quiet %v, status %d", c.quiet, c.status)

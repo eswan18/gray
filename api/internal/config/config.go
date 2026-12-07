@@ -102,8 +102,8 @@ type Config struct {
 	// each hold a connection for a few seconds at once, so the pool needs
 	// room beside them for every other request. internal/api also sizes
 	// its request slots from it: signed-in requests together hold at most
-	// this many less four, two for sign-in's lookups of users and two for
-	// the probes.
+	// this many less four, two for sign-in's lookups of users and two kept
+	// back.
 	DatabaseMaxConns int
 
 	// Production is true when ENV is prod or production, in any case. It

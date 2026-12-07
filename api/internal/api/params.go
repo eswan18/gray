@@ -21,10 +21,7 @@ type server struct {
 	ops  *ops.Ops
 	auth *auth.Auth
 	// public is GET /api/v1/config's answer, fixed at start-up.
-	public      wire.PublicConfig
-	healthCheck *healthCheck
-	// draining reports whether the server is shutting down; nil is never.
-	draining func() bool
+	public wire.PublicConfig
 	// requests bounds the requests in flight on the User routes, per user
 	// and in all, and bodies reads their bodies before they take a slot
 	// (limit.go).
@@ -37,8 +34,8 @@ type server struct {
 	version                string
 }
 
-func newServer(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) *server {
-	return &server{ops: o, auth: a, public: publicConfigOf(cfg), healthCheck: newHealthCheck(db),
+func newServer(o *ops.Ops, a *auth.Auth, cfg config.Config) *server {
+	return &server{ops: o, auth: a, public: publicConfigOf(cfg),
 		requests: httpx.NewRequestLimiter(maxRequestsPerUser, userRequestSlots(cfg), requestWait),
 		bodies:   httpx.NewBodyBuffer(maxBodiesPerUser, bodyReadTimeout)}
 }

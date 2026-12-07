@@ -14,12 +14,11 @@ import (
 //
 //   - one user holds at most maxRequestsPerUser connections, however many
 //     requests they send at once;
-//   - all users together hold at most the pool's size less reservedConns
-//     and less auth.MaxUserLookups, the connections sign-in's lookups of
-//     users may hold (they come before a request has a caller, so they take
-//     no slot): so GET /api/health, which takes none either, always finds a
-//     connection, and the readiness probe does not fail because users are
-//     busy.
+//   - all users together hold at most the pool's size less reservedConns,
+//     kept back from every request, and less auth.MaxUserLookups, the
+//     connections sign-in's lookups of users may hold (they come before a
+//     request has a caller, so they take no slot): so however busy users
+//     are, the pool keeps connections none of their requests can take.
 //
 // A request that finds no slot waits at most requestWait, within its
 // 10-second deadline, and is then BUSY. A task list that runs a filter also

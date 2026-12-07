@@ -30,7 +30,6 @@ type row struct {
 // TestTheRouteTableIsExactly; so does any change of a route's access or
 // scope. The CLI plan is written from this table.
 var wantRoutes = []row{
-	{"GET", "/api/health", api.Public, "", "readiness: ping the database"},
 	{"GET", "/api/live", api.Public, "", "liveness: answer without the database"},
 	{"GET", "/api/v1/config", api.Public, "", "public sign-in settings"},
 	{"GET", "/oauth/login", api.SignIn, "", "auth: start a browser sign-in"},
@@ -77,7 +76,7 @@ var wantRoutes = []row{
 
 // The public routes, named one by one: anything else needs a caller, or is
 // sign-in or sign-out.
-var publicRoutes = []string{"GET /api/health", "GET /api/live", "GET /api/v1/config",
+var publicRoutes = []string{"GET /api/live", "GET /api/v1/config",
 	"GET /.well-known/oauth-protected-resource/mcp"}
 
 func rowsOf(routes []api.Route) []row {
@@ -132,7 +131,7 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 	// Routes returns a copy.
 	routes := api.Routes()
 	routes[0].Path = "/changed"
-	assert.Equal(t, "/api/health", api.Routes()[0].Path)
+	assert.Equal(t, "/api/live", api.Routes()[0].Path)
 }
 
 // concrete is a path for pattern, with {id} a UUID and {ref} a task
@@ -363,13 +362,11 @@ func TestPublicConfig(t *testing.T) {
 	e.anon().do(http.MethodGet, "/api/v1/config?x=1", nil).requireError(t, http.StatusBadRequest, "VALIDATION_ERROR")
 }
 
-// GET /api/health answers without credentials, and says whether the
-// database answers. It and /api/live take any query string, such as an
-// uptime checker's cache-buster.
-func TestHealth(t *testing.T) {
+// GET /api/live answers without credentials, and takes any query string,
+// such as an uptime checker's cache-buster.
+func TestLive(t *testing.T) {
 	e := newEnv(t)
-	for _, target := range []string{"/api/health", "/api/health?_=1700000000", "/api/health?a=1&a=2&b",
-		"/api/live", "/api/live?_=1", "/api/live?%zz"} {
+	for _, target := range []string{"/api/live", "/api/live?_=1700000000", "/api/live?a=1&a=2&b", "/api/live?%zz"} {
 		resp := e.anon().do(http.MethodGet, target, nil)
 		require.Equal(t, http.StatusOK, resp.Code, "%s: %s", target, resp.Body)
 		assert.JSONEq(t, `{"status":"ok"}`, string(resp.Body))

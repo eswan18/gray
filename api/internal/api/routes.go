@@ -14,7 +14,6 @@
 package api
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"path"
@@ -35,7 +34,7 @@ type Access int
 const (
 	// Public routes need no caller. They are behind neither the cross-site
 	// check nor sign-in, and they are all GETs that change nothing. Those
-	// under /api/v1 have its deadline; the two probes bound themselves.
+	// under /api/v1 have its deadline; the probe needs none.
 	Public Access = iota + 1
 	// SignIn routes are the browser's sign-in, auth.Routes: top-level
 	// navigations that set the session themselves, behind neither the
@@ -117,7 +116,6 @@ func Routes() []Route {
 // app's own GET /api/internal/home (web design 8.2) and GET
 // /api/internal/projects/{id}/home (web phase 2 design 10.2).
 var routeTable = []Route{
-	{Method: "GET", Path: "/api/health", Access: Public, Op: "readiness: ping the database", handle: (*server).health, quiet: true},
 	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live, quiet: true},
 	{Method: "GET", Path: "/api/v1/config", Access: Public, Op: "public sign-in settings", handle: (*server).publicConfig},
 
@@ -186,12 +184,6 @@ const (
 	signInTimeout = 30 * time.Second
 )
 
-// Pinger is what GET /api/health asks whether the database answers:
-// *db.Pool.
-type Pinger interface {
-	Ping(ctx context.Context) error
-}
-
 // Option changes how Handler builds the server.
 type Option func(*server)
 
@@ -199,14 +191,6 @@ type Option func(*server)
 // clients.
 func BuildVersion(v string) Option {
 	return func(s *server) { s.version = v }
-}
-
-// Draining makes GET /api/health answer 503 at once while draining reports
-// true: the server is shutting down, and a load balancer should stop
-// sending it requests. GET /api/live still answers 200, so nothing restarts
-// it while it finishes.
-func Draining(draining func() bool) Option {
-	return func(s *server) { s.draining = draining }
 }
 
 // Handler is the whole server: every route of the table behind its access
@@ -219,9 +203,9 @@ func Draining(draining func() bool) Option {
 // (webapp.go) when WEB_DIST holds a built app, and NOT_FOUND otherwise.
 //
 // a must be the process's one *auth.Auth: it holds sign-in's caches and
-// budgets. db answers GET /api/health.
-func Handler(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config, opts ...Option) http.Handler {
-	s := newServer(o, a, db, cfg)
+// budgets.
+func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.Handler {
+	s := newServer(o, a, cfg)
 	for _, opt := range opts {
 		opt(s)
 	}

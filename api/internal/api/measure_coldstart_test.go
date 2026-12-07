@@ -37,7 +37,7 @@ import (
 
 func TestMeasureFirstRequestAfterIdle(t *testing.T) {
 	e := newEnvNoServer(t)
-	warm := api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
+	warm := api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.cfg)
 	proxy := testdb.NewProxy(t, e.tdb.AppURL)
 
 	type door struct {
@@ -77,7 +77,7 @@ func TestMeasureFirstRequestAfterIdle(t *testing.T) {
 			first := d.person()
 			pool, err := db.Open(context.Background(), proxy.URL(e.tdb.AppURL))
 			require.NoError(t, err)
-			cold := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), pool, e.cfg)
+			cold := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), e.cfg)
 			proxy.SleepFor(hold)
 			start := time.Now()
 			got := outcome(serveWith(t, cold, first()))

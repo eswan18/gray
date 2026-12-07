@@ -337,7 +337,7 @@ root `CLAUDE.md`, "Commands". Besides them:
   Sign-in's user lookups, which come before any slot, run once per subject
   however many requests ask (single flight) and at most
   `auth.MaxUserLookups` (2) at once; the 4 connections the slots leave are
-  those 2 and 2 for the probes. Each lookup has `auth.LookupTimeout` (8 s)
+  those 2 and 2 kept back. Each lookup has `auth.LookupTimeout` (8 s)
   in all, which covers the database waking from suspension: the first
   request after 5 quiet minutes always looks its user up, since the cache
   keeps one 60 s, and production has seen the wake take over 5 s (server
@@ -396,12 +396,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   error is logged by its SQLSTATE and identifiers (constraint, table,
   schema, column, routine), never by its message or detail, which can quote
   a value a statement read or was given. The rule has no exception, in
-  either command: a failed migration, the health check's failed ping and a
-  refusal to start are logged so too. `db.LogAttrs` gives any error's
-  attributes so, keeping the error's own text with the Postgres error's cut
-  out of it, or dropping the text when a wrapper copied the message instead
-  of wrapping it; `api`, which may not import `db`, has its own copy for the
-  ping (`pingErrorAttrs`). golang-migrate's error copies Postgres's message
+  either command: a failed migration and a refusal to start are logged so
+  too. `db.LogAttrs` gives any error's attributes so, keeping the error's
+  own text with the Postgres error's cut out of it, or dropping the text
+  when a wrapper copied the message instead of wrapping it.
+  golang-migrate's error copies Postgres's message
   and detail, and the migration's whole SQL, into its own text, so a failed
   migration is logged by the Postgres error's identifiers and
   golang-migrate's `line` (`migrateErrorAttrs`,

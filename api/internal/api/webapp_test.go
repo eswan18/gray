@@ -29,7 +29,7 @@ func newAppEnv(t *testing.T, dist string) (*env, *syncBuffer) {
 	e := newEnvNoServer(t)
 	logs := captureLogs(t)
 	e.cfg.WebDist = dist
-	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
+	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.cfg)
 	return e, logs
 }
 
@@ -42,7 +42,7 @@ func captureStartUp(t *testing.T, change func(e *env)) *syncBuffer {
 		IDPPublicURL: "https://identity.test", DatabaseMaxConns: config.DefaultDatabaseMaxConns}}
 	change(e)
 	logs := captureLogs(t)
-	api.Handler(ops.New(nil), auth.New(e.cfg, nil, nil), nil, e.cfg)
+	api.Handler(ops.New(nil), auth.New(e.cfg, nil, nil), e.cfg)
 	return logs
 }
 

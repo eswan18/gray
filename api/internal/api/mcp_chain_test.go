@@ -46,7 +46,7 @@ func newProbeEnv(t *testing.T) (*env, *probe) {
 	t.Helper()
 	e := newEnvNoServer(t)
 	p := &probe{}
-	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg, api.MCPHandler(p))
+	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.cfg, api.MCPHandler(p))
 	return e, p
 }
 

@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -135,7 +134,7 @@ func TestRequestsHaveADeadline(t *testing.T) {
 	pool, err := db.Open(context.Background(), tdb.AppURL)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg)
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "https://gray.test/api/v1/probe-user", nil)
 	req.Header.Set("Authorization", "Bearer "+idp.BearerToken(idptest.NewSub(), "gray:read"))
@@ -183,7 +182,7 @@ func TestARouteWithoutAccessFailsClosed(t *testing.T) {
 	pool, err := db.Open(context.Background(), "postgres://u:p@127.0.0.1:1/d")
 	require.NoError(t, err)
 	defer pool.Close()
-	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg)
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://gray.test/api/v1/x", nil))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
@@ -210,7 +209,7 @@ func TestEveryRequestBodyIsCappedBeforeTheRoute(t *testing.T) {
 	pool, err := db.Open(context.Background(), "postgres://u:p@127.0.0.1:1/d")
 	require.NoError(t, err)
 	defer pool.Close()
-	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg)
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg)
 	for _, size := range []int{httpx.MaxBodyBytes, httpx.MaxBodyBytes + 1} {
 		req := httptest.NewRequest(http.MethodPost, "https://gray.test/api/v1/probe", strings.NewReader(strings.Repeat("a", size)))
 		req.Header.Set("Content-Type", "application/json")
@@ -270,7 +269,7 @@ func TestTheRouteTableLimitsEveryUserRoute(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	var limiter *httpx.RequestLimiter
-	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg, func(s *server) {
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg, func(s *server) {
 		require.Equal(t, maxRequestsPerUser, 4)
 		assert.Equal(t, config.DefaultDatabaseMaxConns-4, userRequestSlots(cfg))
 		assert.Equal(t, 4, userRequestSlots(config.Config{DatabaseMaxConns: config.MinDatabaseMaxConns}))
@@ -328,17 +327,17 @@ func TestTheRouteTableLimitsEveryUserRoute(t *testing.T) {
 	assert.Zero(t, limiter.InUse())
 }
 
-// The two probes, and nothing else, are quiet: a probe that succeeds is
-// logged at DEBUG, since the platform calls it every few seconds, and one
-// that fails at its usual level.
-func TestOnlyTheProbesAreQuiet(t *testing.T) {
+// The probe, and nothing else, is quiet: a probe that succeeds is logged
+// at DEBUG, since the platform calls it every few seconds (httpx's tests
+// hold that a quiet request that fails is logged at its usual level).
+func TestOnlyTheProbeIsQuiet(t *testing.T) {
 	var quiet []string
 	for _, r := range routeTable {
 		if r.quiet {
 			quiet = append(quiet, r.Method+" "+r.Path)
 		}
 	}
-	assert.Equal(t, []string{"GET /api/health", "GET /api/live"}, quiet)
+	assert.Equal(t, []string{"GET /api/live"}, quiet)
 
 	var buf bytes.Buffer
 	keepLoggers(t)
@@ -347,13 +346,7 @@ func TestOnlyTheProbesAreQuiet(t *testing.T) {
 	pool, err := db.Open(context.Background(), "postgres://u:p@127.0.0.1:1/d?connect_timeout=1")
 	require.NoError(t, err)
 	defer pool.Close()
-	var down bool
-	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), pingerFunc(func(context.Context) error {
-		if down {
-			return errors.New("down")
-		}
-		return nil
-	}), cfg)
+	h := Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg)
 	level := func(target string) string {
 		buf.Reset()
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://gray.test"+target, nil))
@@ -364,17 +357,9 @@ func TestOnlyTheProbesAreQuiet(t *testing.T) {
 		}
 		return ""
 	}
-	assert.Equal(t, "DEBUG", level("/api/health"))
 	assert.Equal(t, "DEBUG", level("/api/live"))
 	assert.Equal(t, "INFO", level("/api/v1/config"))
-	down = true
-	time.Sleep(healthTTL + 100*time.Millisecond)
-	assert.Equal(t, "WARN", level("/api/health"), "a failing probe is not quiet")
 }
-
-type pingerFunc func(context.Context) error
-
-func (f pingerFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 // keepLoggers puts back, when the test ends, slog's default logger and the
 // log package's output, flags and prefix as they are now. Putting back
