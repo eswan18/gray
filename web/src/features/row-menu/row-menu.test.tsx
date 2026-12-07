@@ -9,6 +9,7 @@ import type { Label, Task } from "@/api/types.gen";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { gray } from "@/test/http";
 import { setMedia } from "@/test/media";
+import { expectPhoneSheet } from "@/test/sheet";
 import { renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 import { fakePanelServer, label, SERVER, type PanelServerOptions } from "@/test/task-pieces";
@@ -628,8 +629,8 @@ describe("on a phone", () => {
     expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
     await hold("Pay rent");
     expect(sheet()).toHaveAccessibleName("Actions for “Pay rent”");
-    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-    expect(sheet()).toHaveAttribute("data-phone-sheet");
+    // A phone's sheet, drawn as every one is (SheetContent).
+    expectPhoneSheet(sheet());
     await waitFor(() =>
       expect(within(sheet()).getByRole("button", { name: "Open" })).toHaveFocus(),
     );
@@ -679,6 +680,16 @@ describe("on a phone", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"priority":1}']));
     await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
+  });
+
+  it("Due… opens a sheet of its own, the date's editor focused", async () => {
+    const s = await open(rent, { layout: "phone" });
+    await hold("Pay rent");
+    await s.user.click(within(sheet()).getByRole("button", { name: /^Due…/ }));
+    const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
+    // A phone's sheet, drawn as every one is (SheetContent).
+    expectPhoneSheet(due);
+    await waitFor(() => expect(within(due).getByLabelText("Due date")).toHaveFocus());
   });
 
   it("Project and Labels open in place, read only then; the labels are the panel's own picker", async () => {

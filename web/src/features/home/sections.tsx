@@ -8,7 +8,7 @@ import { Section, type SectionScope } from "@/features/home/section";
 import { useRowFocusKept } from "@/lib/focus-return";
 import type { Layout } from "@/lib/use-layout";
 import type { RowCompletion } from "@/slots/complete";
-import { useHomeSelection } from "@/slots/keyboard";
+import { useScreenSelection } from "@/features/keyboard/keyboard";
 import { cn } from "@/ui/cn";
 
 /**
@@ -48,7 +48,7 @@ export function useSectionSelection(listKey: QueryKey, ids: readonly string[]): 
         .find((t) => t.id === id) ?? qc.getQueryData<Task>(keys.task(id)),
     [qc, listKey],
   );
-  const { selectedId } = useHomeSelection(ids, taskOf);
+  const { selectedId } = useScreenSelection(ids, taskOf);
   useRowFocusKept(ids);
   return selectedId;
 }

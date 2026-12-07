@@ -48,7 +48,7 @@ it("computes WCAG's ratios", () => {
   expect(contrast("#000000", "#FFFFFF")).toBeCloseTo(21, 5);
   expect(contrast("#FFFFFF", "#000000")).toBeCloseTo(21, 5);
   expect(contrast("#777777", "#777777")).toBeCloseTo(1, 5);
-  expect(contrast("#62625C", "#FAFAF8")).toBeCloseTo(5.87, 2); // the plan's table
+  expect(contrast("#62625C", "#FAFAF8")).toBeCloseTo(5.87, 2); // light muted on light bg
   expect(contrast("#F0946A", "#161615")).toBeCloseTo(7.89, 2); // dark warn on dark bg
   expect(contrast("#A8421C", "#1C1C1A")).toBeLessThan(4.5); // why a toast never uses warn
 });

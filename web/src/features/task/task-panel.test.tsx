@@ -16,6 +16,7 @@ import { TaskRoute } from "@/features/task/task-route";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 import { answers, gray, ok } from "@/test/http";
 import { renderWithProviders, type Layout } from "@/test/render";
+import { expectPhoneSheet } from "@/test/sheet";
 import { server } from "@/test/server";
 import {
   fakeTaskServer,
@@ -48,7 +49,7 @@ const RENT = makeTask({
 const PLANTS = makeTask({ title: "Water plants" });
 
 /**
- * What the shell will be (Task 8), as little as the panel needs: the home
+ * The shell, as little of it as the panel needs: the home
  * in main, its rows' links, and the panel beside it at /task/:id on
  * desktop; on a phone the task's sheet over the home.
  */
@@ -328,8 +329,8 @@ describe("on a phone", () => {
     await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
     await settle(loaded);
     expect(sheet()).toBeInTheDocument();
-    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-    expect(sheet()).toHaveAttribute("data-phone-sheet");
+    // A phone's sheet, drawn as every one is (SheetContent).
+    expectPhoneSheet(sheet());
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Pay rent" })).toHaveFocus();
     // Not a page: the home is still there, behind it, out of reach.

@@ -194,8 +194,11 @@ async function run(c: Case) {
   return "sent";
 }
 
-// Each test a batch of seeds, so that none runs long.
-const BATCHES = 8;
+// Each test a batch of seeds, so that none runs long. CI (GitHub sets CI
+// in every job; the Web checks job runs these) takes all 320 cases; a run
+// elsewhere the first 80, the same seeds, in a quarter of the time. CI=1
+// runs them all anywhere.
+const BATCHES = process.env.CI ? 8 : 2;
 const PER_BATCH = 40;
 const tally = { sent: 0, refused: 0 };
 

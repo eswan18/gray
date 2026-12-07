@@ -20,7 +20,7 @@ import {
  * "Notifications (F8)" that F8 reaches, each toast announced to a screen
  * reader when it shows (and again when its words change) without taking
  * focus. Mounted once, in the shell. Toasts are `inverse` with `on-inverse`
- * text (never `warn`, which fails contrast there: the plan's tokens);
+ * text (never `warn`, which fails contrast there);
  * bottom left on desktop, at the top on a phone (TOASTS_AT), swiped away
  * to the right on desktop and upward on a phone.
  *

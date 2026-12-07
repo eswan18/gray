@@ -21,7 +21,7 @@ import { Toaster } from "@/ui/toast";
 import { DEFAULT_DURATION_MS } from "@/ui/toast-store";
 import { RoundCheck } from "@/ui/round-check";
 
-// Completion from a row, with undo (web design 6; the plan's Task 10). The
+// Completion from a row, with undo (web design 6, "Complete"). The
 // row is completed at once; Undo is offered for UNDO_WINDOW_MS from the
 // answer, and is sent only once the completion has been answered; and no
 // task list is read again until the window closes or the undo is done,

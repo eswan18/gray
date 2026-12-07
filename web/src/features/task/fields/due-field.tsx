@@ -9,7 +9,6 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
 import { OVERDUE_WORDS, overdueDate } from "@/ui/overdue";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export const TIME_NEEDS_DATE = "A time needs a date.";
 export const REPEATING_NEEDS_DATE = "A repeating task needs a due date.";
@@ -121,9 +120,9 @@ function DueEditor({
       className="flex min-w-0 flex-col items-start gap-2"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <VisuallyHidden asChild>
-          <label htmlFor={`${id}-date`}>Due date</label>
-        </VisuallyHidden>
+        <label htmlFor={`${id}-date`} className="sr-only">
+          Due date
+        </label>
         <input
           id={`${id}-date`}
           type="date"
@@ -139,9 +138,9 @@ function DueEditor({
           }}
           className={cn(controlClass, phone && "min-h-11")}
         />
-        <VisuallyHidden asChild>
-          <label htmlFor={`${id}-time`}>Due time</label>
-        </VisuallyHidden>
+        <label htmlFor={`${id}-time`} className="sr-only">
+          Due time
+        </label>
         <input
           id={`${id}-time`}
           type="time"

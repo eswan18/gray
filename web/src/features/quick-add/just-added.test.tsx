@@ -16,7 +16,7 @@ import { renderApp, renderWithProviders } from "@/test/render";
 import { QuickAddSlot } from "@/slots/quick-add";
 import { Toaster } from "@/ui/toast";
 
-// While an undo window is open (Task 10) no list is read again, so a task
+// While an undo window is open no list is read again, so a task
 // quick add makes then would appear in its section only when the window
 // closes. Until then it is shown under quick add, as the server answered
 // it, in the rows the sections use; the next home places it.

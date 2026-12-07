@@ -8,9 +8,9 @@ import { focusMain } from "@/features/shell/focus-main";
 import { Header } from "@/features/shell/header";
 import { OfflineBanner } from "@/features/shell/offline-banner";
 import { useLayout, usePanelOver } from "@/lib/use-layout";
-import { ScreenKeysProvider, ShellShortcuts } from "@/slots/keyboard";
-import { PhoneAddButton } from "@/slots/phone";
-import { RowMenuProvider } from "@/slots/row-menu";
+import { ScreenKeysProvider, ShellShortcuts } from "@/features/keyboard/keyboard";
+import { PhoneAddButton } from "@/features/phone/add-button";
+import { RowMenuProvider } from "@/features/row-menu/row-menu";
 import { TaskPanelHostSlot, TaskPanelSlot } from "@/slots/task-panel";
 import { cn } from "@/ui/cn";
 import { Toaster } from "@/ui/toast";
@@ -42,11 +42,11 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
  * header and the rail still in reach; on a phone the task is a sheet over
  * the header and main (task-sheet.tsx), which are inert while it is open.
  * The panel's host (what it needs from the rest of the app: the toaster,
- * the report, completion, Task 13's pieces) and the task's navigation
- * (its one close, shared with the keyboard's Escape) are around it all,
- * and inside them the rows' one menu of quick actions (slots/row-menu),
- * which the keyboard opens too, and the rail's host, through which the g
- * keys reach the rail.
+ * the report, completion, the pieces of task-pieces.ts) and the task's
+ * navigation (its one close, shared with the keyboard's Escape) are around
+ * it all, and inside them the rows' one menu of quick actions
+ * (features/row-menu), which the keyboard opens too, and the rail's host,
+ * through which the g keys reach the rail.
  *
  * At a task's address main shows the list the task was opened from, on
  * both layouts, as it was at its own address (the routes' list host,

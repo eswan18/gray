@@ -8,7 +8,6 @@ import { FIRST_DATE, LAST_DATE, leadText, MAX_LEAD_DAYS } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export const BAD_LEAD = `Enter a whole number of days from 0 to ${MAX_LEAD_DAYS.toLocaleString("en-US")}.`;
 
@@ -150,9 +149,9 @@ function ReadyEditor({
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <VisuallyHidden asChild>
-            <label htmlFor={`${id}-date`}>Ready date</label>
-          </VisuallyHidden>
+          <label htmlFor={`${id}-date`} className="sr-only">
+            Ready date
+          </label>
           <input
             id={`${id}-date`}
             type="date"

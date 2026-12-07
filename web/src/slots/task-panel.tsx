@@ -24,8 +24,8 @@ export { TaskRoute as TaskPanelSlot } from "@/features/task/task-route";
  * report of a failed edit (lib/report.ts, its refetch through the gate);
  * completion from the panel's checkbox, the very completion a row's
  * checkbox makes (useComplete: the same toast, undo window and hold); and
- * Task 13's pieces, the Project and Labels rows, the comments, and Skip,
- * Reopen and Delete. Around it all, the task's navigation
+ * the pieces of task-pieces.ts, the Project and Labels rows, the comments,
+ * and Skip, Reopen and Delete. Around it all, the task's navigation
  * (task-navigation.tsx), which the panel's or sheet's closes share with
  * the keyboard's Escape (one close at an address), and the rows, Enter and
  * quick add's Open read (another task opened over the open one).

@@ -1,21 +1,19 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { useMatch } from "react-router";
 
 import { useMe, useProjects } from "@/api/hooks";
 import type { Task, User } from "@/api/types.gen";
 import { useHomeShown, useJustAdded } from "@/features/quick-add/just-added";
 import { QuickAdd, type QuickAddScreen } from "@/features/quick-add/quick-add";
+import { SheetContent } from "@/features/phone/sheet";
 import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { scrim } from "@/ui/surface";
-
-/** The least room the sheet leaves above itself, so the page behind still shows. */
-const SHEET_TOP_GAP = 24;
 
 /**
  * The room kept below the page's last row, so the add button (26 px up,
@@ -131,13 +129,6 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
 }
 
 /**
- * The sheet itself, mounted while open. Its bottom follows the visual
- * viewport's: with the on-screen keyboard up, the visual viewport is
- * shorter than the layout viewport fixed elements sit in, so the sheet is
- * raised by the difference and kept within the height that shows. Where
- * there is no visualViewport, it sits on the bottom, at most 100dvh tall.
- */
-/**
  * The screen at the address, as quick add's defaults read it: a project's,
  * named by the cached projects (which a rename writes at once), Today's, or
  * any other.
@@ -154,32 +145,27 @@ function useScreenAtAddress(): QuickAddScreen {
   return today ? { kind: "today" } : { kind: "overview" };
 }
 
+/**
+ * The sheet itself, mounted while open. Its bottom follows the visual
+ * viewport's: with the on-screen keyboard up, the visual viewport is
+ * shorter than the layout viewport fixed elements sit in, so the sheet is
+ * raised by the difference and kept within the height that shows
+ * (SheetContent). Where there is no visualViewport, it sits on the bottom,
+ * at most 100dvh tall.
+ */
 function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
   const visible = useVisibleArea();
   const screen = useScreenAtAddress();
   // The home's today, which is the account's, as the inline field reads it.
   const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
-  const style: CSSProperties | undefined = visible
-    ? {
-        bottom: visible.bottom,
-        maxHeight: Math.max(0, visible.height - SHEET_TOP_GAP),
-        // Above the keyboard, the home indicator's safe area is covered.
-        paddingBottom: visible.bottom > 0 ? 16 : undefined,
-      }
-    : undefined;
   return (
-    <Dialog.Content
-      // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-      data-phone-sheet=""
+    <SheetContent
       aria-describedby={undefined}
-      style={style}
+      // Above the keyboard, the home indicator's safe area is covered.
+      style={visible && visible.bottom > 0 ? { paddingBottom: 16 } : undefined}
       className={cn(
-        "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-24px)] flex-col gap-3",
-        "overflow-y-auto overscroll-contain rounded-t-lg border-t border-line bg-raised",
-        "px-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))] text-fg",
-        "shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
-        "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-        "motion-safe:starting:translate-y-full",
+        "gap-3 overflow-y-auto overscroll-contain",
+        "px-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]",
       )}
     >
       <div className="flex items-center justify-between gap-2">
@@ -202,6 +188,6 @@ function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
         autoFocus
         onAdded={onAdded}
       />
-    </Dialog.Content>
+    </SheetContent>
   );
 }
