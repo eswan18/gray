@@ -405,8 +405,13 @@ it focusable, and none seen at all when the answer comes within 150 ms.
 
 ## 6. What you can do
 
-- **Complete** from the row. A repeating task advances to its next date and
-  stays in the list if it still belongs; the row briefly shows the new date.
+- **Complete** from the row. The row shows the task completed, its box
+  checked and its title struck through, for as long as Undo is offered,
+  a repeating task's too: a row that looked open again while its Undo
+  counted down read as a completion that had not taken. When the window
+  closes the lists are read again, and the row leaves; a repeating task,
+  advanced to its next date, stays in the list if it still belongs, and
+  its row briefly shows the new date.
   The toast, `Completed “<title>”`, says once the server has answered what
   the row cannot show, as the CLI's `gray done` does: a repeating task's
   next due date and its time, "Next due Mon 7 Dec, 09:00", in the rows'
@@ -435,7 +440,7 @@ it focusable, and none seen at all when the answer comes within 150 ms.
   edit made before it is answered, naming the occurrence the server then
   holds, so that a due date edit still on its way cannot make it name a
   date the server does not hold yet. The row and the panel show it
-  completed at once.
+  completed at once, until the window closes.
 - **Open** a task: a panel on the right on desktop, a sheet over the page
   on a phone, with its own address so Back works and a link can be
   shared. The address carries the task's full id, since short ids grow and

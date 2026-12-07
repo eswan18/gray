@@ -180,8 +180,9 @@ func TestSignInAddAndSee(t *testing.T) {
 
 // TestCompleteAndUndo: ticking a row checks it at once; Undo reopens it and
 // the database agrees; ticked again and left, the row goes when the undo
-// window closes and the task is completed; a daily task ticked moves to its
-// next date and stays.
+// window closes and the task is completed; a daily task ticked stays
+// checked under Today while Undo is offered, though the server has moved it
+// to its next date, and leaves Today when the window closes.
 func TestCompleteAndUndo(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("completer")
@@ -208,10 +209,18 @@ func TestCompleteAndUndo(t *testing.T) {
 	rent := h.CreateTask(u, wire.TaskCreate{Title: "Pay rent", DueDate: &today, RRule: ptr("FREQ=DAILY"),
 		RepeatMode: ptr("schedule")})
 	h.Go("/")
-	h.Click(Checkbox("Complete “Pay rent”"))
+	rentBox := Checkbox("Complete “Pay rent”")
+	h.Click(rentBox)
 	next := addDays(t, today, 1)
-	h.WaitText(dayLabel(next))
-	assert.Contains(t, h.Text(Row("Pay rent")), dayLabel(next), "the row shows its next date")
+	h.WaitText("Completed “Pay rent”")
+	h.waitUntil("the server to move it to its next date", func(context.Context) (bool, error) {
+		got := h.Task(u, rent.ID)
+		return got.DueDate != nil && *got.DueDate == next, nil
+	})
+	assert.Equal(t, "true", h.State(rentBox)["checked"], "the row stays completed while Undo is offered")
+	assert.NotContains(t, h.Text(Row("Pay rent").Within(Section("Today"))), dayLabel(next),
+		"the row keeps the date it was ticked on")
+	h.WaitGone(Row("Pay rent").Within(Section("Today"))) // when the window closes, the home is refetched
 	after := h.Task(u, rent.ID)
 	require.NotNil(t, after.DueDate)
 	assert.Equal(t, next, *after.DueDate)

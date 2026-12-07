@@ -3,8 +3,10 @@ import { useSyncExternalStore } from "react";
 
 /** What the screens pass to TaskRow: the rows being completed now, and the repeating tasks whose new date is shown. */
 export interface CompletionState {
-  /** Sent and not yet answered: shown completed. */
+  /** Sent, or answered with its Undo window still open: shown completed. */
   readonly completing: ReadonlySet<string>;
+  /** Of completing, those sent and not yet answered: a row's menu offers them Open alone. */
+  readonly unanswered: ReadonlySet<string>;
   /** A repeating task's new date, highlighted for ADVANCED_MS. */
   readonly advanced: ReadonlySet<string>;
 }
@@ -17,7 +19,11 @@ export interface CompletionState {
  * empty.
  */
 export class Completions {
-  private state: CompletionState = { completing: new Set(), advanced: new Set() };
+  private state: CompletionState = {
+    completing: new Set(),
+    unanswered: new Set(),
+    advanced: new Set(),
+  };
   private readonly listeners = new Set<() => void>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -34,11 +40,20 @@ export class Completions {
     return this.state.completing.has(id);
   }
 
+  /** Sent: shown completed, and unanswered. */
   start(id: string): void {
     this.change("completing", id, true);
+    this.change("unanswered", id, true);
   }
 
+  /** Answered: still shown completed, until end. */
+  answered(id: string): void {
+    this.change("unanswered", id, false);
+  }
+
+  /** Its window has closed, or it failed: no longer being completed. */
   end(id: string): void {
+    this.change("unanswered", id, false);
     this.change("completing", id, false);
   }
 

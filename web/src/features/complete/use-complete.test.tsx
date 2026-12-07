@@ -165,6 +165,11 @@ function cached(qc: { getQueryData<T>(key: readonly unknown[]): T | undefined },
     .find((t) => t.id === id);
 }
 
+/** The task's own key: the server's answer, which a repeating task's rows show only once the window closes. */
+function answered(qc: { getQueryData<T>(key: readonly unknown[]): T | undefined }, id: string) {
+  return qc.getQueryData<Task>(keys.task(id));
+}
+
 /** Presses the row's checkbox, and runs the clock until the completion has reached the server. */
 async function press(s: ReturnType<typeof serve>, t: Task) {
   const sent = s.count("POST", completeOf(t));
@@ -219,46 +224,51 @@ describe("completing from a row", () => {
     expect(gate.held).toBe(false);
   });
 
-  it("shows a repeating task's new date, highlighted until ADVANCED_MS, in its row until the window closes", async () => {
+  it("keeps a repeating task's row completed through the window, then shows its new date, highlighted", async () => {
     const s = serve();
     const answer = later<Task>();
     s.route("post", completeOf(rent), answer.reply);
+    // The next home lists it on its new date, under Beyond, opened below
+    // (Coming up's days start closed).
     const { queryClient, counts } = await open(s, [
       ok(before()),
       ok(
         home([
           homeSection({ key: "today", tasks: [plants, stamps, hinge] }),
-          homeSection({ key: "coming_up", tasks: [rentNext] }),
+          homeSection({ key: "ready", tasks: [book, rentNext] }),
         ]),
       ),
     ]);
     await press(s, rent);
     expect(box("Pay rent")).toBeChecked();
     answer.resolve(rentNext);
-    await settle(() => cached(queryClient, rent.id)?.due_date === TOMORROW);
+    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+    const today = () => within(screen.getByRole("region", { name: "Today" }));
 
+    // The answer is the task's own key; the row keeps the task as pressed,
+    // completed and under Today, until the window closes.
+    await step(UNDO_WINDOW_MS - 1);
+    expect(cached(queryClient, rent.id)?.due_date).toBe(TODAY);
+    expect(box("Pay rent")).toBeChecked();
+    expect(box("Pay rent")).toHaveAttribute("aria-readonly", "true");
+    expect(link("Pay rent")).toHaveClass("line-through");
+    expect(link("Pay rent")!.closest("li")).not.toHaveClass("bg-chip");
+    expect(today().getByRole("link", { name: "Pay rent" })).toBe(link("Pay rent"));
+    expect(s.homes()).toBe(1);
+
+    // It closes: the home is read again, which places the task on its next
+    // date, highlighted until ADVANCED_MS from the close.
+    await step(1);
+    await settle(() => s.homes() === 2);
+    await settle(() => today().queryByRole("link", { name: "Pay rent" }) === null);
+    fireEvent.click(screen.getByRole("button", { name: /^Beyond/ }));
     const row = link("Pay rent")!.closest("li")!;
     expect(within(row).getByText("Fri 4 Dec")).toBeInTheDocument();
     expect(box("Pay rent")).not.toBeChecked();
+    expect(link("Pay rent")).not.toHaveClass("line-through");
     expect(row).toHaveClass("bg-chip");
-    // Still under Today: only the server's next home places it.
-    expect(
-      within(screen.getByRole("region", { name: "Today" })).getByRole("link", { name: "Pay rent" }),
-    ).toBe(link("Pay rent"));
-
-    await step(ADVANCED_MS - 1);
-    expect(link("Pay rent")!.closest("li")).toHaveClass("bg-chip");
-    await step(1);
+    await step(ADVANCED_MS);
     expect(link("Pay rent")!.closest("li")).not.toHaveClass("bg-chip");
-
-    await step(UNDO_WINDOW_MS - ADVANCED_MS);
-    await settle(() => s.homes() === 2);
-    await settle(
-      () =>
-        within(screen.getByRole("region", { name: "Today" })).queryByRole("link", {
-          name: "Pay rent",
-        }) === null,
-    );
     expect(counts).toEqual({ holds: 1, releases: 1 });
   });
 
@@ -305,7 +315,7 @@ describe("what the toast says of the answer", () => {
   const radixSays = () =>
     [...document.querySelectorAll("[role=status]")].map((e) => e.textContent ?? "").join("|");
 
-  it("says when a repeating task is due next, the date the row then shows, and says it once", async () => {
+  it("says when a repeating task is due next, which the row does not show yet, and says it once", async () => {
     const s = serve();
     const answer = later<Task>();
     s.route("post", completeOf(vitamin), answer.reply);
@@ -318,14 +328,15 @@ describe("what the toast says of the answer", () => {
     await step(1_000); // Radix's announcement has gone
 
     answer.resolve(vitaminNext);
-    await settle(() => cached(queryClient, vitamin.id)?.due_date === TOMORROW);
+    await settle(() => answered(queryClient, vitamin.id)?.due_date === TOMORROW);
     await step(0);
     const shown = within(toastOf("Take vitamin")!);
     expect(shown.getByText("Completed “Take vitamin”")).toHaveClass("line-clamp-1");
     expect(shown.getByText("Next due Fri 4 Dec, 09:00")).toBeVisible();
-    // The row shows the same date (a later day's, without its time).
+    // The row keeps the task as pressed, completed, until the window closes.
     const row = link("Take vitamin")!.closest("li")!;
-    expect(within(row).getByText("Fri 4 Dec")).toBeInTheDocument();
+    expect(within(row).queryByText("Fri 4 Dec")).toBeNull();
+    expect(box("Take vitamin")).toBeChecked();
     // Said alone, politely; the title is not announced a second time.
     expect(saidAlone()).toBe("Next due Fri 4 Dec, 09:00");
     expect(radixSays()).not.toContain("Take vitamin");
@@ -381,7 +392,7 @@ describe("what the toast says of the answer", () => {
       ok(home([homeSection({ key: "today", tasks: [plants, long] })])),
     ]);
     await press(s, long);
-    await settle(() => cached(queryClient, long.id)?.due_date === TOMORROW);
+    await settle(() => answered(queryClient, long.id)?.due_date === TOMORROW);
     await step(0);
     const li = toastOf(long.title)!;
     const title = within(li).getByText(`Completed “${long.title}”`);
@@ -400,7 +411,7 @@ describe("what the toast says of the answer", () => {
     s.route("post", reopenOf(vitamin), ok(vitamin));
     const { queryClient, counts } = await open(s, [ok(withVitamin()), ok(withVitamin())]);
     await press(s, vitamin);
-    await settle(() => cached(queryClient, vitamin.id)?.due_date === TOMORROW);
+    await settle(() => answered(queryClient, vitamin.id)?.due_date === TOMORROW);
     fireEvent.click(undoButton());
     await settle(() => toastText().some((t) => t.includes("Reopened “Take vitamin”")));
     const shownAt = Date.now();
@@ -736,7 +747,7 @@ describe("the lists while a window is open", () => {
     const first = Date.now();
     await step(2_000);
     await press(s, rent);
-    await settle(() => cached(queryClient, rent.id)?.due_date === TOMORROW);
+    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
     const second = Date.now();
     expect(toastText()).toEqual([
       expect.stringContaining("Completed “Water plants”"),
@@ -999,7 +1010,7 @@ describe("accessibility", () => {
       s.route("post", completeOf(rent), ok(rentNext));
       const { queryClient } = await open(s, [ok(before()), ok(before())]);
       await press(s, rent);
-      await settle(() => cached(queryClient, rent.id)?.due_date === TOMORROW);
+      await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
       vi.useRealTimers();
       const results = await axe.run(document.body, {
         rules: { "color-contrast": { enabled: false } },
