@@ -115,39 +115,80 @@ function svgNumbers(svg: string, tag: string): Record<string, number> {
   );
 }
 
-/** A colour attribute of the first element named tag. */
-function svgColour(svg: string, tag: string, name: string): string | undefined {
-  return new RegExp(`<${tag}\\b[^>]*\\b${name}="([^"]+)"`).exec(svg)?.[1];
-}
-
 describe("the icons' sources", () => {
-  // The app's round checkbox: an on-inverse ring, its stroke a twelfth of
-  // the icon, centred on an inverse square, drawn without text so no font is
-  // needed (web plan, Task 17).
+  // Gray's mark: three bands, touching, across a black square, rising to
+  // the right: a thin near-white one, a wide dark gray one under it, and a
+  // mid gray one under that, between the two in width. Drawn without text,
+  // so no font is needed, and with nothing fetched: the one reference is
+  // the clip to the square's own shape.
+  const BLACK = "#0B0B0A";
+  const BANDS = ["#EDEDEA", "#4B4B48", "#8E8E8A"];
+
+  /** The bands of an icon's source, top to bottom: each one's fill, top and height. */
+  function bands(svg: string): { fill: string; y: number; height: number }[] {
+    return [
+      ...svg.matchAll(
+        /<rect x="[^"]+" y="([0-9.]+)" width="[^"]+" height="([0-9.]+)" fill="([^"]+)"\/>/g,
+      ),
+    ].map(([, y, height, fill]) => ({ fill, y: Number(y), height: Number(height) }));
+  }
+
   it.each(["icons/icon.svg", "icons/icon-maskable.svg"])(
-    "%s is the checkbox's ring on the inverse square, in the light palette",
+    "%s is the three bands on the black square",
     (file) => {
       const svg = read(`public/${file}`).toString("utf8");
-      expect(svg).not.toMatch(/<text|<image|<script|<foreignObject|href=|url\(/);
+      expect(svg).not.toMatch(/<text|<image|<script|<foreignObject|href=|url\((?!#tile\))/);
       const viewBox = /viewBox="0 0 ([0-9.]+) ([0-9.]+)"/.exec(svg);
       expect(viewBox).not.toBeNull();
       const size = Number(viewBox![1]);
       expect(Number(viewBox![2])).toBe(size);
+      expect(svg).toContain(`<rect width="${size}" height="${size}"`);
+      expect(svg).toMatch(new RegExp(`fill="${BLACK}"`));
+      expect(svg).toContain(`rotate(-45 ${size / 2} ${size / 2})`);
 
-      const square = svgNumbers(svg, "rect");
-      expect([square.x ?? 0, square.y ?? 0, square.width, square.height]).toEqual([
-        0,
-        0,
-        size,
-        size,
-      ]);
-      expect(svgColour(svg, "rect", "fill")).toBe(palette.light.inverse);
+      const drawn = bands(svg);
+      expect(drawn.map((b) => b.fill)).toEqual(BANDS);
+      // Touching: each begins where the one above ends, or a hair inside
+      // it, so that no line of black shows between them.
+      for (let i = 1; i < drawn.length; i++) {
+        const above = drawn[i - 1];
+        expect(drawn[i].y).toBeLessThanOrEqual(above.y + above.height);
+        expect(drawn[i].y).toBeGreaterThan(above.y + above.height - 1);
+      }
+      // Thin, wide, and between the two.
+      const [light, dark, mid] = drawn.map((b) => b.height);
+      expect(light).toBeLessThan(mid);
+      expect(mid).toBeLessThan(dark);
+    },
+  );
 
-      const ring = svgNumbers(svg, "circle");
-      expect([ring.cx, ring.cy]).toEqual([size / 2, size / 2]);
-      expect(ring["stroke-width"]).toBeCloseTo(size / 12);
-      expect(svgColour(svg, "circle", "stroke")).toBe(palette.light.onInverse);
-      expect(svgColour(svg, "circle", "fill")).toBe("none");
+  /** The check of an icon's source: its points, in the bands' own turned space, its stroke and its width. */
+  function check(svg: string): { points: [number, number][]; stroke: string; width: number } {
+    const el =
+      /<polyline points="([^"]+)" fill="none" stroke="([^"]+)" stroke-width="([0-9.]+)"\/>/.exec(
+        svg,
+      );
+    expect(el, "a <polyline>").not.toBeNull();
+    const points = el![1].split(" ").map((p) => p.split(",").map(Number) as [number, number]);
+    return { points, stroke: el![2], width: Number(el![3]) };
+  }
+
+  it.each(["icons/icon.svg", "icons/icon-maskable.svg"])(
+    "%s has a small check under the bands, in the wide band's gray, its long stroke parallel to them",
+    (file) => {
+      const svg = read(`public/${file}`).toString("utf8");
+      const { points, stroke } = check(svg);
+      expect(stroke).toBe(BANDS[1]);
+      // Drawn inside the bands' turn: down its short stroke, then along
+      // its long one, which lies as the bands do.
+      const [[x0, y0], [x1, y1], [x2, y2]] = points;
+      expect(x1).toBe(x0);
+      expect(y2).toBe(y1);
+      expect(x2 - x1).toBeGreaterThan(y1 - y0);
+      expect(y1 - y0).toBeGreaterThan(0);
+      // Under the last band, clear of it.
+      const last = bands(svg).at(-1)!;
+      expect(y0).toBeGreaterThan(last.y + last.height);
     },
   );
 
@@ -160,14 +201,29 @@ describe("the icons' sources", () => {
     });
   });
 
-  it("keeps the maskable icon's square full bleed and its ring inside the safe zone", () => {
+  it("keeps the maskable icon's square full bleed and its bands across the safe zone", () => {
     const svg = read("public/icons/icon-maskable.svg").toString("utf8");
     const size = svgNumbers(svg, "rect").width;
     // A launcher may cut the icon to any shape that holds the central
-    // circle of 80% of its width; nothing of the mark may lie outside it,
-    // and the square must reach every edge, unrounded.
-    expect(svgNumbers(svg, "rect").rx ?? 0).toBe(0);
-    const ring = svgNumbers(svg, "circle");
-    expect(ring.r + ring["stroke-width"] / 2).toBeLessThanOrEqual(0.4 * size);
+    // circle of 80% of its width: the square must reach every edge,
+    // unrounded, and every band must cross that circle, so that all three
+    // show whatever the shape.
+    expect(svg).not.toMatch(/\brx="/);
+    for (const band of bands(svg)) {
+      const nearest = Math.min(
+        Math.abs(band.y - size / 2),
+        Math.abs(band.y + band.height - size / 2),
+      );
+      expect(nearest, band.fill).toBeLessThan(0.4 * size);
+    }
+    // The check, to its stroke's outer edge, lies wholly inside it.
+    const { points, width } = check(svg);
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    for (const x of [Math.min(...xs) - width / 2, Math.max(...xs)]) {
+      for (const y of [Math.min(...ys), Math.max(...ys) + width / 2]) {
+        expect(Math.hypot(x - size / 2, y - size / 2), `${x},${y}`).toBeLessThan(0.4 * size);
+      }
+    }
   });
 });
