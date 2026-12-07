@@ -2,7 +2,7 @@
 // refuses a bad one with every problem listed together (design section 11).
 // There is no .env loading.
 //
-// Three values are secret: DATABASE_URL, IDP_CLIENT_SECRET and SENTRY_DSN.
+// Two values are secret: DATABASE_URL and IDP_CLIENT_SECRET.
 // No error from Load quotes any variable's value except PORT, ENV,
 // LOG_LEVEL and DATABASE_MAX_CONNS, which are never secret, and a Config prints, logs and marshals
 // with the secrets redacted.
@@ -90,8 +90,6 @@ type Config struct {
 	Host string
 	// WebDist (WEB_DIST, default ./web/dist) is the built web app.
 	WebDist string
-	// SentryDSN (SENTRY_DSN, optional, secret); empty turns Sentry off.
-	SentryDSN string
 
 	// Port (PORT, default 3000) is the port to listen on.
 	Port int
@@ -165,7 +163,6 @@ func Load(getenv func(string) string) (Config, error) {
 		Env:             orDefault(get("ENV"), "local"),
 		Host:            get("HOST"),
 		WebDist:         orDefault(get("WEB_DIST"), "./web/dist"),
-		SentryDSN:       get("SENTRY_DSN"),
 		Port:            3000,
 
 		DatabaseMaxConns: DefaultDatabaseMaxConns,
@@ -409,10 +406,10 @@ func (c Config) String() string {
 	}
 	return fmt.Sprintf("config.Config{DatabaseURL:%s, IDPBaseURL:%q, IDPPublicURL:%q, IDPAudience:%q, "+
 		"IDPClientID:%q, IDPClientSecret:%s, AppBaseURL:%q, APIResourceURL:%q, MCPResourceURL:%q, CLIClientID:%q, AllowedUserIDs:[%s], "+
-		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, SentryDSN:%s, Port:%d, DatabaseMaxConns:%d, Production:%t}",
+		"Env:%q, LogLevel:%q, Host:%q, WebDist:%q, Port:%d, DatabaseMaxConns:%d, Production:%t}",
 		quoteSecret(c.DatabaseURL), c.IDPBaseURL, c.IDPPublicURL, c.IDPAudience,
 		c.IDPClientID, quoteSecret(c.IDPClientSecret), c.AppBaseURL, c.APIResourceURL, c.MCPResourceURL, c.CLIClientID, strings.Join(ids, " "),
-		c.Env, c.LogLevel, c.Host, c.WebDist, quoteSecret(c.SentryDSN), c.Port, c.DatabaseMaxConns, c.Production)
+		c.Env, c.LogLevel, c.Host, c.WebDist, c.Port, c.DatabaseMaxConns, c.Production)
 }
 
 // Format makes every fmt verb, %d and %#v included, print String, so no
@@ -443,7 +440,6 @@ func (c Config) LogValue() slog.Value {
 		slog.String("log_level", c.LogLevel),
 		slog.String("host", c.Host),
 		slog.String("web_dist", c.WebDist),
-		slog.String("sentry_dsn", secret(c.SentryDSN)),
 		slog.Int("port", c.Port),
 		slog.Int("database_max_conns", c.DatabaseMaxConns),
 		slog.Bool("production", c.Production),
@@ -456,6 +452,5 @@ func (c Config) MarshalJSON() ([]byte, error) {
 	p := plain(c)
 	p.DatabaseURL = secret(c.DatabaseURL)
 	p.IDPClientSecret = secret(c.IDPClientSecret)
-	p.SentryDSN = secret(c.SentryDSN)
 	return json.Marshal(p)
 }

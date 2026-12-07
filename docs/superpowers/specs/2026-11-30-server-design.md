@@ -1628,7 +1628,6 @@ reads.
 | `LOG_LEVEL` | `debug`, `info` (the default), `warn` or `error` |
 | `PORT`, `HOST` | Default `3000` and every interface |
 | `WEB_DIST` | Default `./web/dist`. The built web app, served by the router's fallback (section 7.5); `/app/web` in the image (`ENV WEB_DIST` in the `Dockerfile`). Missing, or without `index.html`, the server logs it at start-up and answers every app path with the JSON 404 |
-| `SENTRY_DSN` | Optional. Read but not used yet: Sentry is not wired in. Secret |
 | `SHUTDOWN_DELAY` | `serve` only. How long the server keeps serving after SIGTERM, before it stops accepting connections (section 5.3): a Go duration from `0s` to `1m`, default `5s` |
 | `DATABASE_URL_FILE` | `migrate` only. A file holding the owner's connection string, read once with one trailing newline dropped, as a mounted secret provides it; exactly one of it and `DATABASE_URL` may be set |
 

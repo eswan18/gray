@@ -272,9 +272,8 @@ error quotes a secret. There is no `.env` loading.
 | `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
-| `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving, not ready, after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
+| `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
 | `WEB_DIST` | no | `./web/dist` | The built web app, which the server serves at `/` (`/app/web` in the image). Missing, or without `index.html`, the server logs it at start-up and answers the app's paths with the JSON 404 |
-| `SENTRY_DSN` | no | | Read, but not used yet: Sentry is not wired in. Secret |
 
 `GRAY_REQUIRE_DOCKER`, `GRAY_REQUIRE_KUSTOMIZE`, `GRAY_REQUIRE_BROWSER`
 and `GRAY_WEB_DIST` are for the tests only, and `DATABASE_URL_FILE` for
@@ -1183,8 +1182,8 @@ plain relative references inside `k8s/base`.
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
 
-`SHUTDOWN_DELAY`, `LOG_LEVEL`, `HOST` and `SENTRY_DSN` are not set, so
-they keep their defaults. `WEB_DIST` is set by the image itself (`ENV
+`SHUTDOWN_DELAY`, `LOG_LEVEL` and `HOST` are not set, so they keep their
+defaults. `WEB_DIST` is set by the image itself (`ENV
 WEB_DIST=/app/web` in the `Dockerfile`), not by a manifest, so previews
 serve their branch's web app with nothing more. The pod's 40-second grace period is
 sized for `SHUTDOWN_DELAY`'s default of 5 seconds plus the 20-second
