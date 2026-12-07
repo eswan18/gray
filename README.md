@@ -224,6 +224,7 @@ error quotes a secret. There is no `.env` loading.
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
 | `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
 | `WEB_DIST` | no | `./web/dist` | The built web app, which the server serves at `/` (`/app/web` in the image). Missing, or without `index.html`, the server logs it at start-up and answers the app's paths with the JSON 404 |
+| `SENTRY_DSN`, `SENTRY_DSN_FILE` | no | | Where feedback and error reports go (Sentry), or a file holding it, as a mounted secret provides it; at most one. Neither, an unreadable file or a DSN that is not `https://KEY@HOST/PROJECT` turns reporting off and the server starts as before (see "What leaves your browser and the server"). The DSN is secret |
 
 `GRAY_REQUIRE_DOCKER`, `GRAY_REQUIRE_KUSTOMIZE`, `GRAY_REQUIRE_BROWSER`
 and `GRAY_WEB_DIST` are for the tests only, and `DATABASE_URL_FILE` for
@@ -287,6 +288,14 @@ section 7 of the server design.
   `GET /api/internal/projects/{id}/home` a project's own. Everything
   under `/api/internal` is the web app's alone, unstable and free to
   change with it: no other client may call it.
+- **Feedback.** `POST /api/v1/feedback` takes `kind` (`bug` or `idea`),
+  `message` (1 to 4,000 characters) and an optional `context`, and sends
+  it on to the owner through Sentry: 204 only once Sentry has taken it;
+  503 `UNKNOWN_ERROR` when it was not sent, or reporting is off; 503
+  `TIMEOUT` when Sentry did not answer, so it may or may not have
+  arrived. `GET /api/v1/config`'s `feedback` says whether the server
+  sends reports at all. The web app reports its own errors through
+  `POST /api/internal/errors`.
 - **The MCP server** is at `/mcp`, beside the API, with sign-in of its
   own: see "The MCP server".
 - **Filters.** `GET /api/v1/tasks?where=...` takes a SQL `WHERE` clause over
@@ -358,6 +367,31 @@ faster opening": what is kept goes at once, and that device then opens
 on skeletons until the server answers. Besides it, local storage holds
 only the theme and whether the rail is kept open; unsent text is kept in
 the tab's session storage only.
+
+### What leaves your browser and the server
+
+Nothing, unless the server has a Sentry DSN (`SENTRY_DSN`). With one,
+two things go to the owner's Sentry project, always through Gray's own
+server (the page never talks to Sentry, and loads nothing from it):
+
+- **A report you send** with "Report a problem" in the account menu, or
+  `gray feedback`: your message, whether it is a bug or an idea, your
+  identity username (so that a reply can find you), which screen you were
+  on (its kind, such as "a task", never its address), the app's version,
+  and your browser's name and version.
+- **Errors.** The server's own failures (by their kind and where in the
+  code, never the request's data), and an error the web app meets in your
+  browser: the error's name, the first line of its message with any
+  address, email address, id, long number or long quoted text removed,
+  cut to 200 characters, where in the app's code it happened, the screen's
+  kind, and your browser's name. Each names your account by an opaque tag,
+  never by who you are.
+
+Never your tasks, projects, labels, comments, filters, searches, the
+page's address, cookies, tokens or headers. The design
+(`docs/superpowers/specs/2026-12-07-feedback-and-errors-design.md`, section
+4) lists exactly what each holds, and a test feeds each a request full of
+such things and checks that none leaves.
 
 ### Running it locally
 
@@ -565,6 +599,7 @@ Every command has `--help`, with examples. The commands:
 | `gray move [REF] --project PROJECT` | Moves a task to another project, taking its labels off |
 | `gray rm [REF...]` | Deletes tasks, after asking |
 | `gray comment [REF] TEXT...` | Comments on a task; `gray comment list [REF]` shows its comments |
+| `gray feedback [--idea] TEXT...` | Sends a bug report, or with `--idea` an idea, to Gray's owner (below) |
 | `gray project list`, `gray project add NAME...`, `gray project rename PROJECT NAME...`, `gray project rm PROJECT` | Projects (`gray project ls` is `list`) |
 | `gray label list`, `gray label add NAME...`, `gray label rename LABEL NAME...`, `gray label rm LABEL` | Labels, which belong to a project (`gray label ls` is `list`); each takes `--project` |
 | `gray filter list`, `gray filter save NAME EXPR`, `gray filter show NAME`, `gray filter rm NAME` | Saved filters (`gray filter ls` is `list`) |
@@ -895,6 +930,22 @@ otherwise.
   `bash-completion` and prints an error at each Tab: use zsh there.
 - **fish:** `gray completion fish > ~/.config/fish/completions/gray.fish`.
 
+### Reporting a problem
+
+```sh
+gray feedback --idea Dark mode please
+```
+
+`gray feedback` sends Gray's owner a bug report, the default, or with
+`--idea` an idea: your message, at most 4,000 characters, gray's version,
+and your username, so that a reply can find you; nothing of your tasks.
+The message is the arguments, as `gray comment`'s is (a message that
+begins with `-` goes after `--`), and gray never reads it from standard
+input. It is sent once: if the server's answer is lost, gray says the
+report may or may not have been sent, and there is no command to check.
+A server that sends no reports refuses it before anything is sent (exit
+status 1).
+
 ### Known limits
 
 - No packaged install, and no Windows support yet: gray is built from
@@ -1092,13 +1143,16 @@ the base must therefore keep to is in `k8s/CLAUDE.md`.
 | `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
+| `SENTRY_DSN_FILE` | `gray-<env>-env-config`, naming `/mnt/secrets/SENTRY_DSN`: the file exists once the owner stores the DSN and adds it to the app's class, never synced to the Secret (runbook, "Feedback and error tracking: turning it on") |
 
 `SHUTDOWN_DELAY`, `LOG_LEVEL` and `HOST` are not set, so they keep their
 defaults. `WEB_DIST` is set by the image itself (`ENV
 WEB_DIST=/app/web` in the `Dockerfile`), not by a manifest, so previews
 serve their branch's web app with nothing more. The pod's 40-second grace period is
 sized for `SHUTDOWN_DELAY`'s default of 5 seconds plus the 20-second
-drain. No ConfigMap may hold a secret or `DATABASE_URL_FILE`.
+drain. No ConfigMap may hold a secret or `DATABASE_URL_FILE`. A preview
+inherits staging's `SENTRY_DSN_FILE` but mounts no secrets, so it never
+reports.
 
 ### Checking the deployment's files
 

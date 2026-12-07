@@ -818,6 +818,12 @@ names are in `docs/web-accessible-names.md`, "A new project or label".
 - **Server error** (500): a toast with a fixed message; nothing is retried.
 - **Offline or the server unreachable**: a banner; controls stay usable and
   fail with a clear message.
+- **An error the app did not expect** (uncaught, an unhandled rejection,
+  a screen or a task that fails to render) is reported to the owner
+  through the server, when the server sends reports, and the screen that
+  shows a failed render gives its reference and **Report this**; the
+  account menu's **Report a problem…** sends a bug or an idea the same
+  way (feedback and errors design, section 7).
 - **A new version was deployed** while a tab was open: a script that fails
   to load makes the app reload itself once. The first script, `/theme.js`,
   also reloads the page once when one of the app's files under `/assets/`

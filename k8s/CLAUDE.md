@@ -31,6 +31,15 @@ commands that check these manifests in its "Commands";
 - The application's synced Secret, `gray-<env>-secrets`, has exactly the
   keys `DATABASE_URL`, `IDP_CLIENT_ID` and `IDP_CLIENT_SECRET`: bifrost
   copies it into every preview, which reads it through `envFrom`.
+- The Sentry DSN reaches the server only as a file: the app's class
+  `gray-<env>-secrets` maps `gray_<env>_sentry_dsn` to `SENTRY_DSN`,
+  never in `secretObjects`, so that the synced Secret, and every
+  preview's copy, keeps its three keys; each ConfigMap's
+  `SENTRY_DSN_FILE` names `/mnt/secrets/SENTRY_DSN`. The class names the
+  secret only once it exists in Secret Manager, a step of the runbook's
+  "Feedback and error tracking: turning it on": a class naming a missing
+  secret fails the pod's mount, and the rollout with it
+  (`TestAppSecretKeys` takes the class with or without it).
 - No ConfigMap sets a secret, `DATABASE_URL_FILE` (a preview's migrate
   initContainer would then have both variables, which `migrate` refuses)
   or `SHUTDOWN_DELAY` (the 40-second grace period is sized for its
