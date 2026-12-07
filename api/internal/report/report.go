@@ -110,14 +110,16 @@ type Reporter struct {
 	pausedUntil time.Time
 	lastDropLog time.Time
 	// droppedLogged is dropped as last logged.
-	droppedLogged int64
-	server        *window
-	repeats       *windows
-	browserAll    *window
-	browserBy     *windows
-	errorsDay     *window
-	feedbackBy    *windows
-	feedbackDay   *window
+	droppedLogged  int64
+	server         *window
+	serverDay      *window
+	repeats        *windows
+	browserHourBy  *windows
+	browserDayBy   *windows
+	browserDay     *window
+	feedbackHourBy *windows
+	feedbackDayBy  *windows
+	feedbackDay    *window
 }
 
 // New starts a Reporter for o.DSN: one goroutine, which waits on the
@@ -132,23 +134,25 @@ func New(o Options) *Reporter {
 		client = newClient()
 	}
 	r := &Reporter{
-		dsn:         o.DSN,
-		version:     o.Version,
-		release:     "gray@" + o.Version,
-		environment: o.Environment,
-		appBase:     strings.TrimSuffix(o.AppBaseURL, "/"),
-		client:      client,
-		now:         now,
-		queue:       make(chan []byte, queueSize),
-		stopped:     make(chan struct{}),
-		feedbacks:   make(chan struct{}, feedbackInFlight),
-		server:      newWindow(serverPerHour, time.Hour),
-		repeats:     newWindows(1, serverRepeatAfter),
-		browserAll:  newWindow(browserPerHour, time.Hour),
-		browserBy:   newWindows(browserPerAccountHour, time.Hour),
-		errorsDay:   newWindow(errorsPerDay, 24*time.Hour),
-		feedbackBy:  newWindows(feedbackPerAccountHr, time.Hour),
-		feedbackDay: newWindow(feedbackPerDay, 24*time.Hour),
+		dsn:            o.DSN,
+		version:        o.Version,
+		release:        "gray@" + o.Version,
+		environment:    o.Environment,
+		appBase:        strings.TrimSuffix(o.AppBaseURL, "/"),
+		client:         client,
+		now:            now,
+		queue:          make(chan []byte, queueSize),
+		stopped:        make(chan struct{}),
+		feedbacks:      make(chan struct{}, feedbackInFlight),
+		server:         newWindow(serverPerHour, time.Hour),
+		serverDay:      newWindow(serverPerDay, 24*time.Hour),
+		repeats:        newWindows(1, serverRepeatAfter),
+		browserHourBy:  newWindows(browserPerPersonHour, time.Hour),
+		browserDayBy:   newWindows(browserPerPersonDay, 24*time.Hour),
+		browserDay:     newWindow(browserPerDay, 24*time.Hour),
+		feedbackHourBy: newWindows(feedbackPerPersonHr, time.Hour),
+		feedbackDayBy:  newWindows(feedbackPerPersonDay, 24*time.Hour),
+		feedbackDay:    newWindow(feedbackPerDay, 24*time.Hour),
 	}
 	go r.run()
 	return r
@@ -194,8 +198,9 @@ func (r *Reporter) base(platform, level string) event {
 }
 
 // enqueue puts an error event on the queue, or drops and counts it: when
-// the queue is full, closed, or paused by a 429. It never waits.
-func (r *Reporter) enqueue(ev event) {
+// the queue is full, closed, or paused by a 429, and a browser's when
+// only serverReserve places are left. It never waits.
+func (r *Reporter) enqueue(ev event, fromBrowser bool) {
 	body, err := envelope("event", ev, r.now())
 	if err != nil || len(body) > maxEnvelope {
 		r.dropped.Add(1)
@@ -206,7 +211,7 @@ func (r *Reporter) enqueue(ev event) {
 	r.mu.Unlock()
 	r.qmu.RLock()
 	defer r.qmu.RUnlock()
-	if r.closed || paused {
+	if r.closed || paused || fromBrowser && len(r.queue) >= queueSize-serverReserve {
 		r.dropped.Add(1)
 		return
 	}

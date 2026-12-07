@@ -160,7 +160,7 @@ var sentinels = []string{
 	"sentinel.person@example.org", "TOKEN-SENTINEL", "COOKIE-SENTINEL", "QUERY-SENTINEL",
 	"PATH-SENTINEL", "PGMESSAGE-SENTINEL", "ERRTEXT-SENTINEL", "PANICVALUE-SENTINEL",
 	"CAUSE-SENTINEL", "SUB-SENTINEL", "HEADER-SENTINEL", "pageaddress.example",
-	"0b7e2f44-91c1-4b8a-8a51-3c2d9e6f7a20",
+	"0b7e2f44-91c1-4b8a-8a51-3c2d9e6f7a20", "WHO-SENTINEL",
 }
 
 type sentinelError struct{ cause error }
@@ -205,7 +205,7 @@ func TestNothingForbiddenLeaves(t *testing.T) {
 			"    at ok (https://pageaddress.example/PATH-SENTINEL.js:3:4)\n    at chrome-extension://abc/TOKEN-SENTINEL.js:1:1",
 		Screen: "/task/PATH-SENTINEL", Layout: "COOKIE-SENTINEL", Reference: "not-an-id-SENTINEL",
 		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) HEADER-SENTINEL Chrome/131.0.0.0 Safari/537.36",
-	}, "acct-tag")
+	}, "WHO-SENTINEL", "acct-tag")
 	require.True(t, sent)
 
 	// A feedback whose context says too much; its message is the writer's
@@ -213,7 +213,7 @@ func TestNothingForbiddenLeaves(t *testing.T) {
 	err := r.SendFeedback(context.Background(), Feedback{
 		Kind: "bug", Message: "The list jumps when I tick a task.", Client: "web",
 		Screen: "/projects/PATH-SENTINEL", Layout: "phone", Reference: "SUB-SENTINEL",
-		UserAgent: "HEADER-SENTINEL Firefox/133.0", Account: "acct-tag", Username: "someone",
+		UserAgent: "HEADER-SENTINEL Firefox/133.0", Who: "WHO-SENTINEL", Account: "acct-tag", Username: "someone",
 	})
 	require.NoError(t, err)
 
@@ -392,10 +392,10 @@ func TestTheQueueIsBoundedAndNeverRetries(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	in.Hold()
 	r := newReporter(t, in, c)
-	r.enqueue(r.base("go", "error"))
+	r.enqueue(r.base("go", "error"), false)
 	in.WaitFor(t, 1) // the goroutine holds the first, unanswered
 	for range queueSize + 10 {
-		r.enqueue(r.base("go", "error"))
+		r.enqueue(r.base("go", "error"), false)
 	}
 	assert.EqualValues(t, 10, r.Dropped())
 	in.Release()
@@ -406,7 +406,7 @@ func TestTheQueueIsBoundedAndNeverRetries(t *testing.T) {
 	in2 := reporttest.New(t)
 	in2.Answer(http.StatusInternalServerError, nil)
 	r2 := newReporter(t, in2, c)
-	r2.enqueue(r2.base("go", "error"))
+	r2.enqueue(r2.base("go", "error"), false)
 	drain(t, r2)
 	assert.Len(t, in2.Envelopes(), 1)
 }
@@ -417,15 +417,15 @@ func TestA429Pauses(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	in.Answer(http.StatusTooManyRequests, http.Header{"Retry-After": {"120"}})
 	r := newReporter(t, in, c)
-	r.enqueue(r.base("go", "error"))
+	r.enqueue(r.base("go", "error"), false)
 	in.WaitFor(t, 1)
 	waitUntil(t, func() bool { r.mu.Lock(); defer r.mu.Unlock(); return !r.pausedUntil.IsZero() })
 	in.Answer(http.StatusOK, nil)
-	r.enqueue(r.base("go", "error"))
+	r.enqueue(r.base("go", "error"), false)
 	c.Add(119 * time.Second)
-	r.enqueue(r.base("go", "error"))
+	r.enqueue(r.base("go", "error"), false)
 	c.Add(2 * time.Second)
-	r.enqueue(r.base("go", "error"))
+	r.enqueue(r.base("go", "error"), false)
 	drain(t, r)
 	assert.Len(t, in.Envelopes(), 2, "the first, refused, and the last, after the pause")
 
@@ -448,9 +448,9 @@ func waitUntil(t *testing.T, cond func() bool) {
 	}
 }
 
-// The caps (decision 9): the same server failure once an hour, 60 an hour
-// in all; a browser account's 10 an hour, 30 in all; 100 error events a
-// day.
+// The caps (decision 9, budget.go): the same server failure once an
+// hour, 60 an hour and 70 a day in all; a person's browser errors 10 an
+// hour and 20 a day, 30 a day in all.
 func TestTheCaps(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	r := newReporter(t, in, c)
@@ -463,31 +463,127 @@ func TestTheCaps(t *testing.T) {
 		r.serverError(ctx, "ops: database error", attr(i))
 	}
 	assert.EqualValues(t, 1+10, r.Capped(), "60 an hour")
-
-	for i := range 12 {
-		_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "a")
-		assert.Equal(t, i < 10, ok, i)
+	c.Add(time.Hour)
+	for i := 70; i < 90; i++ {
+		r.serverError(ctx, "ops: database error", attr(i))
 	}
-	for i := range 25 {
-		_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, fmt.Sprintf("b%d", i/5))
-		assert.Equal(t, i < 20, ok, "30 an hour in all: %d", i)
+	assert.EqualValues(t, 11+10, r.Capped(), "70 a day")
+
+	before := r.Capped()
+	for i := range 12 {
+		_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "a", "")
+		assert.Equal(t, i < 10, ok, "10 an hour for a person: %d", i)
 	}
 	c.Add(time.Hour)
-	for i := 70; i < 80; i++ {
-		r.serverError(ctx, "ops: database error", attr(i))
+	for i := range 12 {
+		_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "a", "")
+		assert.Equal(t, i < 10, ok, "20 a day for a person: %d", i)
 	}
-	before := r.Capped()
-	for i := 80; i < 100; i++ {
-		r.serverError(ctx, "ops: database error", attr(i))
+	for i := range 12 {
+		_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "b", "")
+		assert.Equal(t, i < 10, ok, "30 a day in all: %d", i)
 	}
-	assert.Equal(t, before+20, r.Capped(), "100 error events a day: 60+30 then 10")
+	assert.Equal(t, before+2+2+2, r.Capped())
 	c.Add(24 * time.Hour)
+	_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "a", "")
+	assert.True(t, ok, "a new day")
 	r.serverError(ctx, "ops: database error", attr(0))
-	assert.Equal(t, before+20, r.Capped(), "a new day")
 	drain(t, r)
 	// Every event the caps let through was sent, or lost to the full
 	// queue: a burst of them at once outruns one sender.
-	assert.EqualValues(t, 101, int64(len(in.Envelopes()))+r.Dropped())
+	assert.EqualValues(t, 70+30+1+1, int64(len(in.Envelopes()))+r.Dropped())
+}
+
+// No amount of the browser's reports stops a server error being sent:
+// their budgets are apart, and the browser's may not fill the queue's last
+// serverReserve places.
+func TestTheBrowserCannotSilenceTheServer(t *testing.T) {
+	in, c := reporttest.New(t), newClock()
+	in.Hold()
+	r := newReporter(t, in, c)
+	ctx := context.Background()
+	// Every browser budget spent, by many people, while the queue is
+	// stalled behind an unanswered send.
+	r.serverError(ctx, "ops: database error", []slog.Attr{slog.String("sqlstate", "first")})
+	in.WaitFor(t, 1)
+	sentByBrowser := 0
+	for i := range 200 {
+		if _, ok := r.Browser(ctx, BrowserError{Kind: "error"}, fmt.Sprintf("p%d", i), ""); ok {
+			sentByBrowser++
+		}
+	}
+	assert.Equal(t, browserPerDay, sentByBrowser)
+	assert.LessOrEqual(t, len(r.queue), queueSize-serverReserve, "the browser's leave the reserve free")
+	for i := range serverReserve {
+		r.serverError(ctx, "ops: database error", []slog.Attr{slog.String("sqlstate", fmt.Sprintf("S%d", i))})
+	}
+	in.Release()
+	drain(t, r)
+	server := 0
+	for _, env := range in.Envelopes() {
+		if payload(t, env)["platform"] == "go" {
+			server++
+		}
+	}
+	assert.Equal(t, 1+serverReserve, server, "every server error was sent")
+}
+
+// People are kept apart by their Gray user id, which every signed-in
+// caller has, whether or not their account has a tag: two with no tag do
+// not share a budget, one at its cap does not stop another, and a report
+// with no one behind it is refused.
+func TestEachPersonHasTheirOwnBudget(t *testing.T) {
+	in, c := reporttest.New(t), newClock()
+	r := newReporter(t, in, c)
+	ctx := context.Background()
+	for range browserPerPersonHour {
+		_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "user-1", "")
+		require.True(t, ok)
+	}
+	_, ok := r.Browser(ctx, BrowserError{Kind: "error"}, "user-1", "")
+	assert.False(t, ok, "user-1 is at its cap")
+	_, ok = r.Browser(ctx, BrowserError{Kind: "error"}, "user-2", "")
+	assert.True(t, ok, "user-2, also without a tag, is not")
+	_, ok = r.Browser(ctx, BrowserError{Kind: "error"}, "", "acct")
+	assert.False(t, ok, "no one behind it")
+
+	f := Feedback{Kind: "bug", Message: "x", Client: "cli"}
+	for range feedbackPerPersonHr {
+		f.Who = "cli-user"
+		require.NoError(t, r.SendFeedback(ctx, f))
+	}
+	assert.ErrorIs(t, r.SendFeedback(ctx, f), ErrBusy, "the command line's caller is limited as itself")
+	f.Who = "web-user"
+	require.NoError(t, r.SendFeedback(ctx, f), "and another is not held up by it")
+	f.Who = ""
+	assert.ErrorIs(t, r.SendFeedback(ctx, f), ErrBusy, "no one behind it")
+
+	// A person's day is well below the day's in all.
+	c.Add(time.Hour)
+	f.Who = "cli-user"
+	for range feedbackPerPersonDay - feedbackPerPersonHr {
+		require.NoError(t, r.SendFeedback(ctx, f))
+	}
+	c.Add(time.Hour)
+	assert.ErrorIs(t, r.SendFeedback(ctx, f), ErrBusy, "10 a day for a person")
+	f.Who = "web-user"
+	require.NoError(t, r.SendFeedback(ctx, f), "the day's 20 are not spent by one")
+	drain(t, r)
+}
+
+// Each map of keys is bounded: once full, windows that have ended are
+// pruned, and a new key is refused only while every one is still running.
+func TestTheMapsAreBounded(t *testing.T) {
+	c := newClock()
+	ws := newWindows(1, time.Hour)
+	for i := range maxKeys {
+		require.NotNil(t, ws.get(fmt.Sprint(i), c.Now()))
+		ws.get(fmt.Sprint(i), c.Now()).take(c.Now())
+	}
+	assert.Nil(t, ws.get("one more", c.Now()), "full of running windows")
+	c.Add(time.Hour)
+	assert.NotNil(t, ws.get("one more", c.Now()), "the ended ones were pruned")
+	assert.Len(t, ws.byKey, 1)
 }
 
 // A feedback is sent at once and says what became of it: taken, refused,
@@ -496,7 +592,7 @@ func TestFeedbackTellsTheTruth(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	r := newReporter(t, in, c)
 	ctx := context.Background()
-	f := Feedback{Kind: "idea", Message: "  Dark mode on the phone, please.\U0000202E  ", Client: "cli", CLIVersion: "1.4.0", Account: "acct"}
+	f := Feedback{Kind: "idea", Message: "  Dark mode on the phone, please.\U0000202E  ", Client: "cli", CLIVersion: "1.4.0", Who: "u1", Account: "acct"}
 	require.NoError(t, r.SendFeedback(ctx, f))
 	ev := payload(t, in.Envelopes()[0])
 	assert.Equal(t, "Dark mode on the phone, please.", ev["contexts"].(map[string]any)["feedback"].(map[string]any)["message"])
@@ -534,7 +630,7 @@ func TestFeedbackTellsTheTruth(t *testing.T) {
 	var off *Reporter
 	assert.ErrorIs(t, off.SendFeedback(ctx, f), ErrOff)
 	assert.False(t, off.On())
-	_, sent := off.Browser(ctx, BrowserError{}, "")
+	_, sent := off.Browser(ctx, BrowserError{}, "u1", "")
 	assert.False(t, sent)
 	off.Close(ctx)
 }
@@ -547,11 +643,11 @@ func TestFeedbacksInFlightAreBounded(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range feedbackInFlight {
 		wg.Go(func() {
-			_ = r.SendFeedback(context.Background(), Feedback{Kind: "bug", Message: "x", Account: fmt.Sprint(i)})
+			_ = r.SendFeedback(context.Background(), Feedback{Kind: "bug", Message: "x", Who: fmt.Sprint(i)})
 		})
 	}
 	in.WaitFor(t, feedbackInFlight)
-	assert.ErrorIs(t, r.SendFeedback(context.Background(), Feedback{Kind: "bug", Message: "x", Account: "z"}), ErrBusy)
+	assert.ErrorIs(t, r.SendFeedback(context.Background(), Feedback{Kind: "bug", Message: "x", Who: "z"}), ErrBusy)
 	in.Release()
 	wg.Wait()
 }
@@ -561,11 +657,11 @@ func TestCloseDrainsAndStops(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	r := newReporter(t, in, c)
 	for range 3 {
-		r.enqueue(r.base("go", "error"))
+		r.enqueue(r.base("go", "error"), false)
 	}
 	drain(t, r)
 	assert.Len(t, in.Envelopes(), 3)
-	r.enqueue(r.base("go", "error"))
+	r.enqueue(r.base("go", "error"), false)
 	r.Close(context.Background())
 	assert.Len(t, in.Envelopes(), 3)
 }

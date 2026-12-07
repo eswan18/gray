@@ -33,8 +33,10 @@ type Feedback struct {
 	Client, Screen, Layout, Reference, CLIVersion string
 	// UserAgent is the request's, read for a family and a version only.
 	UserAgent string
-	// Account is the account's tag; Username identity's username.
-	Account, Username string
+	// Who is the writer's Gray user id: the caps' key, never sent.
+	// Account is the account's tag, which may be ""; Username identity's
+	// username.
+	Who, Account, Username string
 }
 
 // ValidFeedbackKind reports whether kind is one a feedback may have.
@@ -80,9 +82,10 @@ func (r *Reporter) feedbackEvent(f Feedback) event {
 
 // SendFeedback sends f and waits, until ctx ends or sendTimeout, for
 // Sentry's answer: nil when it took it; ErrOff when r is off; ErrBusy
-// past the writer's budget (5 an hour), the day's (20), or with
-// feedbackInFlight already sending; ErrNotSent when Sentry refused it or
-// could not be reached; ErrNoAnswer when it was sent and no answer came.
+// past the writer's budget (5 an hour, 10 a day), the day's (20), with
+// feedbackInFlight already sending, or with no writer (Who ""); ErrNotSent
+// when Sentry refused it or could not be reached; ErrNoAnswer when it was
+// sent and no answer came.
 // A refused or unanswered feedback still spends its budget, so that
 // retries cannot flood Sentry.
 func (r *Reporter) SendFeedback(ctx context.Context, f Feedback) error {
@@ -95,9 +98,12 @@ func (r *Reporter) SendFeedback(ctx context.Context, f Feedback) error {
 	default:
 		return ErrBusy
 	}
+	if f.Who == "" {
+		return ErrBusy
+	}
 	now := r.now()
 	r.mu.Lock()
-	ok := takeAll(now, r.feedbackBy.get(f.Account, now), r.feedbackDay)
+	ok := takeAll(now, r.feedbackHourBy.get(f.Who, now), r.feedbackDayBy.get(f.Who, now), r.feedbackDay)
 	r.mu.Unlock()
 	if !ok {
 		return ErrBusy

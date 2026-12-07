@@ -67,7 +67,7 @@ func str(p *string) string {
 // sendFeedback is POST /api/v1/feedback (design 5.2): 204 only once Sentry
 // has taken the feedback. A bad request is refused first, on or off.
 func (s *server) sendFeedback() http.Handler {
-	return s.user(func(w http.ResponseWriter, r *http.Request, _ uuid.UUID) error {
+	return s.user(func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
 		var in wire.FeedbackCreate
 		if err := noQuery(r); err != nil {
 			return err
@@ -96,7 +96,7 @@ func (s *server) sendFeedback() http.Handler {
 		}
 		caller, _ := auth.CallerFrom(r.Context())
 		f := report.Feedback{
-			Kind: in.Kind, Message: in.Message, UserAgent: r.UserAgent(),
+			Kind: in.Kind, Message: in.Message, UserAgent: r.UserAgent(), Who: user.String(),
 			Account: httpx.AccountFrom(r.Context()), Username: caller.Username,
 		}
 		if c := in.Context; c != nil {
@@ -123,7 +123,7 @@ func (s *server) sendFeedback() http.Handler {
 // report of an error it met, queued for Sentry, or held back by a cap;
 // 204 either way, since the page could do nothing with the difference.
 func (s *server) reportError() http.Handler {
-	return s.user(func(w http.ResponseWriter, r *http.Request, _ uuid.UUID) error {
+	return s.user(func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
 		var in webwire.ErrorReport
 		if err := noQuery(r); err != nil {
 			return err
@@ -142,7 +142,7 @@ func (s *server) reportError() http.Handler {
 		s.reporter.Browser(r.Context(), report.BrowserError{
 			Kind: in.Kind, Name: in.Name, Message: in.Message, Stack: in.Stack,
 			Screen: in.Screen, Layout: in.Layout, Reference: in.Reference, UserAgent: r.UserAgent(),
-		}, httpx.AccountFrom(r.Context()))
+		}, user.String(), httpx.AccountFrom(r.Context()))
 		return noContent(w)
 	})
 }

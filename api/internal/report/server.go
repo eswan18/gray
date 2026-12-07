@@ -96,7 +96,8 @@ func (h *logHandler) WithGroup(name string) slog.Handler {
 
 // serverError queues the event for a record logged with msg and attrs,
 // unless a cap holds it back: the same fingerprint once an hour, 60 an
-// hour in all, and the day's error events.
+// hour and 70 a day in all. Nothing the browser or a feedback sends
+// spends these.
 func (r *Reporter) serverError(ctx context.Context, msg string, attrs []slog.Attr) {
 	defer func() {
 		// Nothing here may take the logging request down with it.
@@ -107,13 +108,13 @@ func (r *Reporter) serverError(ctx context.Context, msg string, attrs []slog.Att
 	ev, fingerprint := r.serverEvent(ctx, msg, attrs)
 	now := r.now()
 	r.mu.Lock()
-	ok := takeAll(now, r.repeats.get(strings.Join(fingerprint, "\x00"), now), r.server, r.errorsDay)
+	ok := takeAll(now, r.repeats.get(strings.Join(fingerprint, "\x00"), now), r.server, r.serverDay)
 	r.mu.Unlock()
 	if !ok {
 		r.capped.Add(1)
 		return
 	}
-	r.enqueue(ev)
+	r.enqueue(ev, false)
 }
 
 // serverEvent is the event for a record: its message, the route the

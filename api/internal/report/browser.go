@@ -63,24 +63,25 @@ var mechanisms = map[string]string{
 // ValidBrowserKind reports whether kind is one the web app sends.
 func ValidBrowserKind(kind string) bool { _, ok := mechanisms[kind]; return ok }
 
-// Browser queues the event for e, sent by the account whose tag is
-// account, unless a cap holds it back: 10 an hour for the account, 30 an
-// hour in all, and the day's error events. It returns the event's id, and
-// false when it was held back (or r is off).
-func (r *Reporter) Browser(ctx context.Context, e BrowserError, account string) (string, bool) {
-	if r == nil {
+// Browser queues the event for e, sent by the signed-in person whose Gray
+// user id is who (the caps' key, never sent) and whose account tag is
+// account (sent, and may be ""), unless a cap holds it back: 10 an hour
+// and 20 a day for the person, 30 a day in all (budget.go). It returns the
+// event's id, and false when it was held back, r is off, or who is "".
+func (r *Reporter) Browser(ctx context.Context, e BrowserError, who, account string) (string, bool) {
+	if r == nil || who == "" {
 		return "", false
 	}
 	ev := r.browserEvent(e, account)
 	now := r.now()
 	r.mu.Lock()
-	ok := takeAll(now, r.browserBy.get(account, now), r.browserAll, r.errorsDay)
+	ok := takeAll(now, r.browserHourBy.get(who, now), r.browserDayBy.get(who, now), r.browserDay)
 	r.mu.Unlock()
 	if !ok {
 		r.capped.Add(1)
 		return ev.EventID, false
 	}
-	r.enqueue(ev)
+	r.enqueue(ev, true)
 	return ev.EventID, true
 }
 

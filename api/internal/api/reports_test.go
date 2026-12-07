@@ -108,6 +108,11 @@ func TestFeedbackSaysWhenItWasNotSent(t *testing.T) {
 	}
 	u.do(http.MethodPost, "/api/v1/feedback", feedbackBody("bug", "Sixth.")).requireError(t, http.StatusTooManyRequests, "BUSY")
 	assert.Len(t, in.Envelopes(), 5)
+	// Each person has their own budget, kept by their Gray user: a
+	// command-line caller, whose account has no tag on its requests, is
+	// not held up by the first, nor is another browser.
+	e.user().do(http.MethodPost, "/api/v1/feedback", feedbackBody("idea", "Mine.")).requireStatus(t, http.StatusNoContent)
+	e.sessionClient().do(http.MethodPost, "/api/v1/feedback", feedbackBody("idea", "Mine.")).requireStatus(t, http.StatusNoContent)
 }
 
 func TestFeedbackIsChecked(t *testing.T) {

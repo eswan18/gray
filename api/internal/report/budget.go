@@ -3,22 +3,41 @@ package report
 import "time"
 
 // The caps (feedback and errors design, decision 9). They bound what Gray
-// sends against Sentry's free plan, shared with the owner's other project:
-// at most 100 error events a day, about 3,000 a month, and 20 feedbacks a
-// day. Kept in memory: the server runs one process, and a restart
+// sends against Sentry's free plan, shared with the owner's other project,
+// and keep any one source from spending another's: the server's errors,
+// the browser's and feedback each have budgets of their own, so that no
+// amount of browser traffic stops a server error being sent, and each
+// person's are well below the day's in all, so that no one account spends
+// the day for everyone. A person is keyed by their Gray user id, which
+// every signed-in caller has, browser or command line; it is the
+// limiter's key alone and never sent.
+//
+//	server errors:  60 an hour, 70 a day; one a fingerprint an hour
+//	browser errors: 10 an hour and 20 a day a person; 30 a day in all
+//	feedback:       5 an hour and 10 a day a person; 20 a day in all
+//
+// At most 100 error events and 20 feedbacks a day: about 3,000 and 600 a
+// month. Kept in memory: the server runs one process, and a restart
 // forgetting them costs at most a day's worth.
 const (
-	serverPerHour         = 60
-	serverRepeatAfter     = time.Hour
-	browserPerAccountHour = 10
-	browserPerHour        = 30
-	errorsPerDay          = 100
-	feedbackPerAccountHr  = 5
-	feedbackPerDay        = 20
-	// maxKeys bounds each map of keys (accounts, fingerprints): past it,
-	// expired entries are pruned, and if none has expired the event is
-	// dropped.
+	serverPerHour        = 60
+	serverPerDay         = 70
+	serverRepeatAfter    = time.Hour
+	browserPerPersonHour = 10
+	browserPerPersonDay  = 20
+	browserPerDay        = 30
+	feedbackPerPersonHr  = 5
+	feedbackPerPersonDay = 10
+	feedbackPerDay       = 20
+	// maxKeys bounds each map of keys (people, fingerprints): past it,
+	// entries whose window has ended are pruned, and if none has, what
+	// asked is refused. People are signed-in accounts, which the sign-in
+	// allowlist bounds; whatever their number, each map holds at most
+	// maxKeys small entries, each gone a day after its first use.
 	maxKeys = 1024
+	// serverReserve is how much of the queue only server errors may fill:
+	// a burst of the browser's leaves room for them.
+	serverReserve = 16
 )
 
 // window counts what was taken in a fixed window of period, which starts

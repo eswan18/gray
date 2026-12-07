@@ -50,12 +50,21 @@ answerable in a word.
 8. **Staging reports too, as the environment `staging` of the same
    project?** Recommended: **yes**, through its own secret; a preview
    never does (it mounts no secrets).
-9. **These caps?** Recommended: **yes**: feedback 5 an hour per account
-   and 20 a day in all; browser errors 10 an hour per account, 30 an hour
-   in all; server errors 60 an hour, one a fingerprint an hour; error
-   events of either kind 100 a day in all. At most 3,000 error events and
-   600 feedbacks a month, against the free plan's 5,000 errors shared
-   with haruspex (section 8).
+9. **These caps?** Recommended: **yes**. Each source has budgets of its
+   own, so that no amount of one stops another, and each person's are
+   well below the day's in all, so that no one account spends the day:
+
+   | | a person, an hour | a person, a day | all, an hour | all, a day |
+   |---|---|---|---|---|
+   | feedback | 5 | 10 | | 20 |
+   | browser errors | 10 | 20 | | 30 |
+   | server errors | | | 60, one a fingerprint | 70 |
+
+   A person is their Gray user id, which every signed-in caller has,
+   browser or command line, used as the limiter's key alone and never
+   sent; a report with none behind it is refused. At most 100 error
+   events and 20 feedbacks a day, about 3,000 and 600 a month, against
+   the free plan's 5,000 errors shared with haruspex (section 8).
 10. **A keyboard shortcut for "Report a problem"?** Recommended: **no**:
     the shortcuts are for the task lists; the account menu is two presses
     away.
@@ -133,7 +142,8 @@ while; its guidance is not to retry.
 
 - **Background events** (errors) go on a queue of 32 encoded envelopes,
   sent one at a time by one goroutine. A full queue drops the newest and
-  counts it; nothing a request does ever waits on the queue. Each send
+  counts it, and the browser's may fill only 16 of its places, so that a
+  burst of them leaves room for the server's; nothing a request does ever waits on the queue. Each send
   has 5 seconds. A 429 pauses sending for its `Retry-After` (at most an
   hour), dropping meanwhile; any other failure drops the envelope. No
   retry, ever. Dropped events are counted and logged at most once a
@@ -368,9 +378,10 @@ one user; 30 days' retention. The plan is the organization's, so its
 quota is shared with haruspex. Whether feedback counts against the error
 quota the page does not say; the caps hold either way.
 
-Gray stays under by construction: error events at most 100 a day in all
-(about 3,000 a month in the worst case, and in a quiet month a handful),
-one a fingerprint an hour for the server's, feedback at most 20 a day;
+Gray stays under by construction (decision 9): error events at most 100
+a day in all, 70 of them the server's and 30 the browser's (about 3,000 a
+month in the worst case, and in a quiet month a handful), one a
+fingerprint an hour for the server's, feedback at most 20 a day;
 no tracing, replays or profiles. Over Sentry's quota, Sentry refuses
 (429) and Gray drops: the server's errors still reach Cloud Logging and
 its alert, and a feedback is told "not sent".
