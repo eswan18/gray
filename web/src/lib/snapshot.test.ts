@@ -228,20 +228,33 @@ describe("writing", () => {
     expect(stored()).toBeNull();
   });
 
-  it("writes nothing while one of the four was never read, or is the snapshot's", async () => {
+  it("waits while one of the four is the snapshot's, and writes once the last is read", async () => {
     store(record());
     const qc = new QueryClient();
     startSnapshot(qc, { tag: TAG });
     window.localStorage.removeItem(SNAPSHOT_KEY);
-    // The Overview read, the others still the snapshot's.
+    // The Overview read first, the others still the snapshot's: the
+    // client's three requests in flight leave the fourth to answer last.
     await read(qc, keys.home, overview());
     expect(stored()).toBeNull();
     await read(qc, keys.me, me());
     await read(qc, keys.projects, []);
+    expect(stored()).toBeNull();
     await read(qc, keys.filters, []);
-    vi.advanceTimersByTime(1000);
+    expect(stored()?.home.today).toBe("2026-12-03");
+    expect(stored()?.filters).toEqual([]);
+  });
+
+  it("waits while one of the four was never read, and writes once it is", async () => {
+    const qc = new QueryClient();
+    startSnapshot(qc, { tag: TAG });
+    await read(qc, keys.me, me());
     await read(qc, keys.home, overview());
-    expect(stored()).not.toBeNull();
+    await read(qc, keys.projects, [project()]);
+    expect(stored()).toBeNull();
+    await read(qc, keys.filters, [savedFilter()]);
+    expect(stored()?.user).toBe(me().id);
+    expect(stored()?.filters).toHaveLength(1);
   });
 
   it("removes the record, and writes none, when the account has never had a task", async () => {

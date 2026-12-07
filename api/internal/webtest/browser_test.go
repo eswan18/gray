@@ -205,8 +205,28 @@ func Dark(tab *Tab) { tab.scheme = "dark" }
 // newTab opens a tab in a new browser context of the browser bctx.
 func newTab(t *testing.T, h *Harness, bctx context.Context, opts ...TabOption) *Tab {
 	t.Helper()
+	return openTab(t, h, bctx, true, opts...)
+}
+
+// Beside opens another tab in this tab's browser context, unlike NewTab:
+// the same cookies, storage and cache, as a second tab of one person's
+// browser. What one tab's page writes to storage, the other's sees, and a
+// sign-in in one is the other's session too.
+func (tab *Tab) Beside(opts ...TabOption) *Tab {
+	tab.t.Helper()
+	return openTab(tab.t, tab.h, tab.ctx, false, opts...)
+}
+
+// openTab opens a tab from parent: in a browser context of its own when
+// fresh, else in parent's.
+func openTab(t *testing.T, h *Harness, parent context.Context, fresh bool, opts ...TabOption) *Tab {
+	t.Helper()
 	rec := &recorder{}
-	ctx, cancel := chromedp.NewContext(bctx, chromedp.WithNewBrowserContext(), chromedp.WithListener(rec.listen))
+	ctxOpts := []chromedp.ContextOption{chromedp.WithListener(rec.listen)}
+	if fresh {
+		ctxOpts = append(ctxOpts, chromedp.WithNewBrowserContext())
+	}
+	ctx, cancel := chromedp.NewContext(parent, ctxOpts...)
 	t.Cleanup(cancel)
 	tab := &Tab{h: h, t: t, ctx: ctx, rec: rec, scheme: "light"}
 	for _, o := range opts {
@@ -320,6 +340,9 @@ type recorder struct {
 	requests  []request
 	documents []document
 	entries   []entry
+	// sightings are what Watch's probe saw, as it sent them, across every
+	// document the tab has loaded since.
+	sightings []string
 	// signingIn marks the requests made while SignIn drives the sign-in,
 	// the only ones that may go to the stub identity.
 	signingIn bool
@@ -397,7 +420,18 @@ func (r *recorder) listen(ev any) {
 	case *log.EventEntryAdded:
 		r.entries = append(r.entries, entry{Kind: "log", Level: string(ev.Entry.Level), Source: string(ev.Entry.Source),
 			URL: ev.Entry.URL, Text: ev.Entry.Text})
+	case *cdpruntime.EventBindingCalled:
+		if ev.Name == watchBinding {
+			r.sightings = append(r.sightings, ev.Payload)
+		}
 	}
+}
+
+// allSightings are the payloads Watch's probe has sent, in order.
+func (r *recorder) allSightings() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.sightings...)
 }
 
 func (r *recorder) setSigningIn(on bool) {

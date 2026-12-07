@@ -15,8 +15,9 @@ import { browser } from "@/lib/browser";
  *
  * What is kept: the server's answers to GET /me, the Overview (each task's
  * description null), the projects and the saved filters, as one record of
- * one moment, written each time the Overview's own read succeeds (at most
- * once a second, the last flushed as the page is hidden), never from a
+ * one moment, written each time the Overview's own read succeeds (once
+ * the other three have been read too; at most once a second, the last
+ * flushed as the page is hidden), never from a
  * change made on screen, and never while the account has never had a task
  * (the welcome is never decided from a snapshot).
  *
@@ -283,6 +284,9 @@ function withoutDescriptions(home: Home): Home {
   };
 }
 
+/** The hashes of the answers kept beside the Overview's. */
+const PARTS = new Set([keys.me, keys.projects, keys.filters].map((key) => JSON.stringify(key)));
+
 function write(s: Session): void {
   const home = s.pending;
   s.pending = null;
@@ -296,6 +300,10 @@ function write(s: Session): void {
     cache.find({ queryKey: key, exact: true }),
   );
   if (parts.some((q) => q === undefined || q.state.data === undefined || provisional.has(q))) {
+    // Written once the last of them is read (startSnapshot's listener):
+    // the client's three requests in flight often leave one of them to
+    // answer after the Overview.
+    s.pending = home;
     return;
   }
   const [me, projects, filters] = parts.map((q) => q?.state.data) as [
@@ -411,6 +419,9 @@ export function startSnapshot(
     }
     if (query.queryHash === JSON.stringify(keys.home)) {
       schedule(s, query.state.data as Home);
+    } else if (s.pending && PARTS.has(query.queryHash)) {
+      // The Overview's answer waited for this one.
+      schedule(s, s.pending);
     }
   });
   const unsubscribeSignedOut = onSignedOut(() => stopSnapshots());

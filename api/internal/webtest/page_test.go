@@ -199,7 +199,9 @@ func TestTheSessionIsInvisibleToThePage(t *testing.T) {
 	for _, c := range h.Cookies() {
 		got[c.Name] = c
 	}
-	for _, name := range []string{names.Token, names.RefreshToken} {
+	// The account cookie, whose tag the page carries in its <meta>, is the
+	// server's too: the page reads the tag, never the cookie.
+	for _, name := range []string{names.Token, names.RefreshToken, names.Account} {
 		c, ok := got[name]
 		if !assert.True(t, ok, "no %s cookie after sign-in", name) {
 			continue
