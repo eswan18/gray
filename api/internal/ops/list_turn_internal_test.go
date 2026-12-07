@@ -48,14 +48,7 @@ func TestListWaitsForItsTurnHoldingNoConnection(t *testing.T) {
 		}()
 	}
 	// Every one of them gets as far as waiting for the turn.
-	waiting := func() int {
-		o.filters.mu.Lock()
-		defer o.filters.mu.Unlock()
-		if u := o.filters.users[env.a]; u != nil {
-			return u.refs - 1 // less the holder
-		}
-		return 0
-	}
+	waiting := func() int { return o.filters.Waiting(env.a) }
 	for deadline := time.Now().Add(10 * time.Second); waiting() < n && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -86,8 +79,8 @@ func TestListWaitsForItsTurnHoldingNoConnection(t *testing.T) {
 		assert.Equal(t, me.Today, *r.list[0].DueDate, "the list sees the roll")
 	}
 	assert.Equal(t, 1, ownerCount(t, env.tdb, `SELECT count(*) FROM gray.task_events`))
-	assert.Empty(t, o.filters.users)
-	assert.Zero(t, len(o.filters.total))
+	assert.Zero(t, o.filters.Keys())
+	assert.Zero(t, o.filters.InUse())
 }
 
 // A list whose filter run panics gives its turn back as the panic passes,
@@ -105,8 +98,8 @@ func TestListGivesItsTurnBackWhenItPanics(t *testing.T) {
 		defer func() { assert.Equal(t, "the filter runner failed", recover()) }()
 		_, _ = o.ListTasks(ctx, env.a, wire.TaskListParams{})
 	}()
-	assert.Empty(t, o.filters.users)
-	assert.Zero(t, len(o.filters.total))
+	assert.Zero(t, o.filters.Keys())
+	assert.Zero(t, o.filters.InUse())
 
 	o.runFilter = nil
 	_, err := o.ListTasks(ctx, env.a, wire.TaskListParams{})

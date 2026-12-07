@@ -413,10 +413,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   |---|---|
   | `wire` | nothing: the standard library and `github.com/google/uuid` only, since the CLI imports it |
   | `webwire` | `wire` only, besides what `wire` may import |
-  | `config`, `db`, `httpx`, `rules`, `filter/pgparse` | nothing |
+  | `config`, `db`, `rules`, `slots`, `filter/pgparse` | nothing |
+  | `httpx` | `slots` |
   | `filter` | `filter/pgparse` |
   | `store` | `filter`, `wire` |
-  | `ops` | `db`, `filter`, `rules`, `store`, `webwire`, `wire` |
+  | `ops` | `db`, `filter`, `rules`, `slots`, `store`, `webwire`, `wire` |
   | `auth` | `config`, `db`, `httpx` |
   | `mcp` | `httpx`, `ops`, `webwire`, `wire` |
   | `api` | `auth`, `config`, `httpx`, `mcp`, `ops`, `webwire`, `wire` |

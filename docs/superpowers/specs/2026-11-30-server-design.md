@@ -166,7 +166,8 @@ Under `api/`, mirroring Haruspex. Existing packages are marked.
 | `internal/db` | The pool, `WithUser`, `WithNobody`, and classification of database errors |
 | `internal/migrate`, `internal/schemacheck`, `internal/testdb` | From project 1: the migration runner, the schema safety check, a freshly migrated database per test |
 | `internal/auth` | Sessions, token validation, refresh, the OAuth routes, the bearer gate; `auth/idptest` is a stub identity for tests |
-| `internal/httpx` | JSON in and out, the error envelope and its codes, the cross-site check, request id, logging, panic recovery, the body cap, security headers, request deadlines |
+| `internal/httpx` | JSON in and out, the error envelope and its codes, the cross-site check, request id, logging, panic recovery, the body cap, security headers, request deadlines, the request slots |
+| `internal/slots` | The two-level limiter, slots per key and in all with a bounded wait, that the request slots and the filter limiter share |
 | `internal/rules` | Pure functions, no I/O: repeat-rule validation and next-occurrence math, resolving a new task's modes, request validation |
 | `internal/filter` | Pure, no I/O: parse a `WHERE` clause, check it against the allowlist, bound its cost, rebuild SQL |
 | `internal/filter/pgparse` | The only package that imports the Postgres parser (C, through cgo): parse, walk, rebuild, and the guards on the C stack |
@@ -178,9 +179,9 @@ Under `api/`, mirroring Haruspex. Existing packages are marked.
 
 Import rules, as the code has them: `rules` imports nothing else from this
 module, and `filter` imports only `filter/pgparse`; `wire`, `config`, `db`
-and `httpx` import nothing from it; `store` imports `filter` (a filter's
-rebuilt SQL is a `filter.Expr`) and `wire`; `ops` imports `db`, `filter`,
-`rules`, `store` and `wire`; `auth` imports `config`, `db` and `httpx`;
+and `slots` import nothing from it, and `httpx` only `slots`; `store`
+imports `filter` (a filter's rebuilt SQL is a `filter.Expr`) and `wire`;
+`ops` imports `db`, `filter`, `rules`, `slots`, `store` and `wire`; `auth` imports `config`, `db` and `httpx`;
 `api` imports `auth`, `config`, `httpx`, `ops` and `wire`; only
 `cmd/gray-server` imports `api`; `webwire` imports only `wire`, `ops`
 imports it too, and `cmd/gentypes` imports only `wire` and `webwire`.

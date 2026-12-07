@@ -19,115 +19,27 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
+// The filter limiter is wired with its limits, the same for an Ops not
+// made by New, and its refusal is errFilterBusy, which ListTasks answers
+// as BUSY. How it hands out turns is internal/slots' and its tests'.
 func TestLimiterDefaults(t *testing.T) {
 	assert.Equal(t, 1, maxFiltersPerUser)
 	assert.Equal(t, 4, maxFiltersTotal)
 	assert.Equal(t, 2*time.Second, filterWait)
-	l := New(nil).limiter()
-	assert.Equal(t, 1, l.perUser)
-	assert.Equal(t, 4, cap(l.total))
-	assert.Equal(t, 2*time.Second, l.wait)
-	// An Ops not made by New gets the same.
-	assert.Equal(t, 4, cap((&Ops{}).limiter().total))
-}
-
-func TestLimiterOnePerUser(t *testing.T) {
-	ctx := context.Background()
-	l := newFilterLimiter(1, 4, 100*time.Millisecond)
-	a, b := uuid.New(), uuid.New()
-	release, err := l.acquire(ctx, a)
-	require.NoError(t, err)
-
-	start := time.Now()
-	_, err = l.acquire(ctx, a)
-	assert.ErrorIs(t, err, errFilterBusy)
-	assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
-	assert.Less(t, time.Since(start), time.Second, "the wait is bounded")
-
-	// Another user is not held up.
-	releaseB, err := l.acquire(ctx, b)
-	require.NoError(t, err)
-	releaseB()
-
-	// A waiting request gets the turn when it is given back. The wait is
-	// long, so that a busy machine's late release still comes within it,
-	// and the release is over before the limiter is read: it gives the slot
-	// back before it forgets the user, and the waiter can run in between.
-	released := make(chan struct{})
-	go func() {
-		defer close(released)
-		time.Sleep(20 * time.Millisecond)
-		release()
-	}()
-	l.wait = 10 * time.Second
-	again, err := l.acquire(ctx, a)
-	require.NoError(t, err)
-	again()
-	again() // a second release changes nothing
-	<-released
-
-	assert.Empty(t, l.users, "a user's slots are dropped when nobody holds or waits for them")
-	assert.Zero(t, len(l.total))
-}
-
-func TestLimiterFourInAll(t *testing.T) {
-	ctx := context.Background()
-	l := newFilterLimiter(1, 4, 100*time.Millisecond)
-	var releases []func()
-	for range 4 {
-		r, err := l.acquire(ctx, uuid.New())
-		require.NoError(t, err)
-		releases = append(releases, r)
+	for _, l := range []*filterLimiter{New(nil).limiter(), (&Ops{}).limiter()} {
+		perUser, total, wait := l.Limits()
+		assert.Equal(t, 1, perUser)
+		assert.Equal(t, 4, total)
+		assert.Equal(t, 2*time.Second, wait)
 	}
-	start := time.Now()
-	_, err := l.acquire(ctx, uuid.New())
-	assert.ErrorIs(t, err, errFilterBusy)
-	assert.Less(t, time.Since(start), time.Second)
-	// A refused request leaves nothing held.
-	assert.Len(t, l.users, 4)
-	assert.Equal(t, 4, len(l.total))
 
-	releases[0]()
-	r, err := l.acquire(ctx, uuid.New())
-	require.NoError(t, err)
-	r()
-	for _, r := range releases[1:] {
-		r()
-	}
-	assert.Empty(t, l.users)
-	assert.Zero(t, len(l.total))
-}
-
-// A free slot is taken even when the wait has run out too, as it has for a
-// list a starved CPU delayed past its wait before it reached the limiter:
-// with no wait at all, every turn of an idle limiter is given. (select picks
-// at random among ready cases; without taking a free slot first, three in
-// four of these were refused.)
-func TestLimiterTakesAFreeSlotWhateverTheWait(t *testing.T) {
-	l := newFilterLimiter(1, 1, 0)
-	for i := range 200 {
-		release, err := l.acquire(context.Background(), uuid.New())
-		require.NoError(t, err, "turn %d", i)
-		release()
-	}
-	assert.Empty(t, l.users)
-	assert.Zero(t, len(l.total))
-}
-
-func TestLimiterStopsWaitingWhenTheRequestEnds(t *testing.T) {
-	l := newFilterLimiter(1, 1, time.Minute)
+	l := newFilterLimiter(1, 4, 0)
 	a := uuid.New()
 	release, err := l.acquire(context.Background(), a)
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, err = l.acquire(ctx, a)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	_, err = l.acquire(ctx, uuid.New()) // waiting on the total
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = l.acquire(context.Background(), a)
+	assert.ErrorIs(t, err, errFilterBusy)
 	release()
-	assert.Empty(t, l.users)
-	assert.Zero(t, len(l.total))
 }
 
 // ListTasks takes its turn before it runs a filter, the default filter
@@ -245,6 +157,6 @@ func TestListTasksTakesTurns(t *testing.T) {
 	}
 	_, err = o.ListTasks(ctx, a, wire.TaskListParams{})
 	require.NoError(t, err)
-	assert.Empty(t, o.filters.users)
-	assert.Zero(t, len(o.filters.total))
+	assert.Zero(t, o.filters.Keys())
+	assert.Zero(t, o.filters.InUse())
 }
