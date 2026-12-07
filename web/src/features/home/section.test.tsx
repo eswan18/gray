@@ -203,10 +203,17 @@ describe("a section's query", () => {
       // The whole clause is its name, after what it does: a screen reader
       // hears the query without opening it.
       expect(query).toHaveAccessibleName(`Show the query for Today: ${section.sql}`);
-      // The icon's size; the line keeps its height. Its target, an ::after
-      // centred on it, is 24 px on desktop and 44 on a phone (measured in a
-      // browser by webtest's TestASectionsQuerySharesItsHeadingsLine).
-      expect(query.querySelector("svg")).toHaveAttribute("width", "14");
+      // A word of the count: in its 12 px, on its baseline, one em square,
+      // lowered to the capitals' middle. Its target, an ::after centred on
+      // it, is 24 px on desktop and 44 on a phone (both measured in a
+      // browser by webtest's TestAListsQuerySharesItsHeadingsLine).
+      expect(query).toHaveClass("text-small");
+      expect(query).toHaveTextContent(/^\u200B$/);
+      expect(query.querySelector("svg")).toHaveClass(
+        "inline-block",
+        "size-[1em]",
+        "align-[-0.136em]",
+      );
       expect(query).toHaveClass("relative", "after:absolute", target);
     },
   );

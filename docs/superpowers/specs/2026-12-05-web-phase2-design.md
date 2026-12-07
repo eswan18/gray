@@ -409,8 +409,8 @@ there is under quick add. Overdue keeps `hide_when_empty`.
 Coming up, open: under the heading "Upcoming", its count, and right
 after the count the info icon of the section's query (`due_date BETWEEN
 CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL`, as the
-server sends it; web design 5, "Sections"), a 16 px icon beside the
-screen's larger words, kept on the count's line, each day of the next
+server sends it; web design 5, "Sections"), in the count's size, kept
+on the count's line, each day of the next
 seven that has tasks is a level-two heading, the day as the app writes
 it and its count from the section's `days` ("Mon 7 Dec · 2 tasks"), then
 its rows. Days are headings here, not the Overview's toggles: on this

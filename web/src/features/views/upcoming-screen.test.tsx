@@ -61,10 +61,11 @@ describe("Upcoming", () => {
     const query = await screen.findByRole("button", {
       name: `Show the query for Upcoming: ${CLAUSE}`,
     });
-    // Kept with the count, after it; a 16 px icon by the count's words.
+    // Kept with the count, after it, in the count's own size (the page's).
     expect(count).toContainElement(query);
     expect(count.lastElementChild).toBe(query);
-    expect(query.querySelector("svg")).toHaveAttribute("width", "16");
+    expect(query).not.toHaveClass("text-small");
+    expect(query.querySelector("svg")).toHaveClass("size-[1em]");
     // No line of SQL on the page.
     expect(screen.queryByText(CLAUSE)).toBeNull();
     await user.click(query);

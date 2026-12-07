@@ -609,14 +609,18 @@ func TestAFieldsFocusIsOneFrame(t *testing.T) {
 // heading's line: the line's box (a section's heading line, a screen
 // heading's, or Beyond's row), the box of the words that head it (the
 // heading, or Beyond's toggle) and how many lines they take, the box of
-// what the icon follows (the count, or the toggle), the icon's box, its
-// target (the ::after centred on it), the top of what follows a section's
-// heading line (its first row, or its empty line), and whether a tap 1 px
-// inside each corner and edge of the target reaches the button.
+// what the icon follows (the count, or the toggle), the button's box and
+// the icon's, its ring's height (its circle and stroke), the count's cap
+// height and the middle of its capitals (between its baseline and its cap
+// top: the baseline from a probe set on it, the cap height from the
+// canvas's measure of "H" in its font), the target (the ::after centred on
+// the button), the top of what follows a section's heading line (its first
+// row, or its empty line), and whether a tap 1 px inside each corner and
+// edge of the target reaches the button.
 type QueryLine struct {
-	Line, Heading, Before, Icon, Target Box
-	Words, Next                         float64
-	Edges                               bool
+	Line, Heading, Before, Button, Icon, Target Box
+	Ring, Cap, CapMiddle, Words, Next           float64
+	Edges                                       bool
 }
 
 // queryLineJS measures QueryLine for this, the query's button.
@@ -641,10 +645,24 @@ const queryLineJS = `function () {
 		if (r.top >= bottom - 0.5) lines++;
 		bottom = Math.max(bottom, r.bottom);
 	}
-	const icon = this.getBoundingClientRect();
+	// The count's words: a section's or a screen's figures, Beyond's "2 tasks".
+	const count = before.tagName === "H3" ? before.querySelector("button span:last-of-type") : before.querySelector('[aria-hidden="true"]');
+	const probe = document.createElement("span");
+	probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+	count.append(probe);
+	const baseline = probe.getBoundingClientRect().bottom;
+	probe.remove();
+	const cs = getComputedStyle(count);
+	const ctx = document.createElement("canvas").getContext("2d");
+	ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+	const cap = ctx.measureText("H").actualBoundingBoxAscent;
+	const svg = this.querySelector("svg");
+	const scale = svg.getBoundingClientRect().height / svg.viewBox.baseVal.height;
+	const ring = svg.querySelector("circle").getBoundingClientRect().height + parseFloat(getComputedStyle(svg).strokeWidth) * scale;
+	const button = this.getBoundingClientRect();
 	const a = getComputedStyle(this, "::after");
 	const w = parseFloat(a.width), h = parseFloat(a.height);
-	const t = { X: icon.left + icon.width / 2 - w / 2, Y: icon.top + icon.height / 2 - h / 2, Width: w, Height: h };
+	const t = { X: button.left + button.width / 2 - w / 2, Y: button.top + button.height / 2 - h / 2, Width: w, Height: h };
 	const hits = (x, y) => document.elementFromPoint(x, y)?.closest("button") === this;
 	const edges = [[t.X + 1, t.Y + 1], [t.X + t.Width - 1, t.Y + 1], [t.X + 1, t.Y + t.Height - 1],
 		[t.X + t.Width - 1, t.Y + t.Height - 1], [t.X + t.Width / 2, t.Y + 1], [t.X + t.Width / 2, t.Y + t.Height - 1],
@@ -652,7 +670,8 @@ const queryLineJS = `function () {
 	const next = line.tagName === "DIV" && heading.tagName === "H2" ? line.nextElementSibling : null;
 	return {
 		Line: box(line.getBoundingClientRect()), Heading: box(heading.getBoundingClientRect()),
-		Before: box(before.getBoundingClientRect()), Icon: box(icon), Target: t,
+		Before: box(before.getBoundingClientRect()), Button: box(button), Icon: box(svg.getBoundingClientRect()), Target: t,
+		Ring: ring, Cap: cap, CapMiddle: baseline - cap / 2,
 		Words: lines, Next: next ? next.getBoundingClientRect().top : 0,
 		Edges: edges.every(([x, y]) => hits(x, y)),
 	};
@@ -668,7 +687,8 @@ func (tab *Tab) queryLine(e El) QueryLine {
 
 // TestAListsQuerySharesItsHeadingsLine: every list's query is a quiet icon
 // right after its heading's count, on the heading's line, which it never
-// makes taller nor wraps, at 390 px with a three-digit count ("OVERDUE
+// makes taller nor wraps, its centre within 0.5 px of the middle of the
+// count's capitals and its ring a little taller than they are, at 390 px with a three-digit count ("OVERDUE
 // 128") too; its target, centred on it, is 24 px on desktop and 44 on a
 // phone, every edge of it the icon's, and, under a section's heading,
 // ends before the first row. So on the Overview (Overdue, Today, Coming up
@@ -707,8 +727,10 @@ func TestAListsQuerySharesItsHeadingsLine(t *testing.T) {
 			assert.Equal(t, 1.0, q.Words, "%s %s: the heading's words are one line", layout, what)
 			assert.InDelta(t, q.Heading.Height, q.Line.Height, 0.5,
 				"%s %s: the line is its heading's, neither taller nor wrapped", layout, what)
-			assert.InDelta(t, q.Before.Y+q.Before.Height/2, q.Icon.Y+q.Icon.Height/2, 1,
-				"%s %s: the icon is centred on what it follows", layout, what)
+			assert.InDelta(t, q.CapMiddle, q.Icon.Y+q.Icon.Height/2, 0.5,
+				"%s %s: the icon is centred on the middle of its count's capitals", layout, what)
+			assert.Greater(t, q.Ring, q.Cap, "%s %s: the ring stands over the capitals", layout, what)
+			assert.LessOrEqual(t, q.Ring, 1.3*q.Cap, "%s %s: the ring is %.1f px by capitals %.1f px tall", layout, what, q.Ring, q.Cap)
 			assert.Greater(t, q.Icon.X, q.Before.X+q.Before.Width, "%s %s: the icon follows the count", layout, what)
 			assert.GreaterOrEqual(t, q.Target.Width, target, "%s %s: its target is %.0f px wide", layout, what, q.Target.Width)
 			assert.GreaterOrEqual(t, q.Target.Height, target, "%s %s: its target is %.0f px high", layout, what, q.Target.Height)

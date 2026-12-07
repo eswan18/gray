@@ -158,7 +158,14 @@ without opening anything; a click, a tap, Enter or Space opens a popover
 named by the section that holds "Query" on a line of its own and, under
 it, the whole clause in monospace, wrapped, as text, selected and ready
 to copy; Escape or Close closes it and focus returns to the icon. Hover
-alone opens nothing: the app has no tooltips. The icon never makes the
+alone opens nothing: the app has no tooltips. The icon is drawn as a
+word of the count it follows: in the count's size, on its baseline, one
+em square, so that its ring (0.92 em with its stroke, which is the
+count's regular weight) stands a little over the capitals and figures
+(0.73 em), and lowered so that its centre is the capitals' middle, where
+the eye reads "OVERDUE 2", not the line box's middle, which sits lower
+(an icon centred on the line box reads low, and one larger than the
+count reads heavy). It never makes the
 heading's line taller: its target is an ::after centred on it, 24 px on
 desktop (WCAG 2.5.8) and 44 on a phone, over the heading's words, which
 are no control, and on a phone the heading leaves 14 px under its line

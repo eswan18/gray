@@ -23,13 +23,20 @@ export function queryButtonName(name: string, sql: string): string {
 }
 
 /**
- * Where the icon stands, which sizes it: beside a section's heading and
- * count (section, a 14 px icon by 12 px words), beside a screen's
- * level-one heading and count (screen, 16 px by the count's 14 or 15 px),
- * or after a toggle's words in its row (row: Beyond's, in Coming up, 14 px
- * by its 12.5 px count).
+ * Where the icon stands, which gives it the size of the count it follows:
+ * beside a section's heading and count (section, 12 px words), beside a
+ * screen's level-one heading and count (screen, the count's 14 or 15 px),
+ * or after a toggle's words in its row (row: Beyond's, in Coming up, its
+ * 12.5 px count).
  */
 export type QueryPlace = "section" | "screen" | "row";
+
+/** The count's font size at each place; a screen's count inherits the page's. */
+const PLACE_TEXT: Record<QueryPlace, string> = {
+  section: "text-small",
+  screen: "",
+  row: "text-meta",
+};
 
 /**
  * A list's query, its SQL exactly as the server sent it (design 5), behind
@@ -47,12 +54,20 @@ export type QueryPlace = "section" | "screen" | "row";
  * query for Today: due_date = …". Nothing the eye can reach is kept from
  * assistive technology.
  *
- * The icon never makes its line taller: the button is the icon's size,
- * and its target an ::after centred on it, 24 px on desktop (WCAG 2.5.8),
- * 44 px on a phone, over the heading's words and the room around them,
- * which are not controls. A section's heading leaves 14 px under its line
- * on a phone (ui/section-heading.ts), so that the target ends before the
- * first row.
+ * The icon is drawn as a word of the count it follows: in the count's
+ * font size, on the count's baseline (a zero-width space gives the button
+ * that line), one em square, so that its ring (20/24 em across, its
+ * stroke 1/12 em, as the count's regular strokes are) stands a little
+ * over the capitals and figures beside it (0.73 em tall), and lowered
+ * 0.136 em so that its centre is the capitals' middle (Inter's cap height
+ * is 0.7275 em: 0.5 − 0.3638), where the eye reads "OVERDUE 2", not the
+ * line box's, which sits lower. It never makes its line taller.
+ *
+ * Its target is an ::after centred on the button, 24 px on desktop (WCAG
+ * 2.5.8), 44 px on a phone, over the heading's words and the room around
+ * them, which are not controls. A section's heading leaves 14 px under
+ * its line on a phone (ui/section-heading.ts), so that the target ends
+ * before the first row.
  */
 export function SectionQuery({
   name,
@@ -84,13 +99,15 @@ export function SectionQuery({
           aria-label={queryButtonName(name, sql)}
           className={cn(
             // Above a toggle's row-wide target (Beyond's), which lies under it.
-            "relative z-[1] inline-flex shrink-0 items-center justify-center self-center rounded-full",
+            "relative z-[1] shrink-0 rounded-sm whitespace-nowrap",
+            PLACE_TEXT[place],
             "text-muted hover:text-fg data-[state=open]:text-fg",
             "after:absolute after:top-1/2 after:left-1/2 after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']",
             phone ? "after:size-11" : "after:size-6",
           )}
         >
-          <Info aria-hidden="true" size={place === "screen" ? 16 : 14} />
+          {"\u200B"}
+          <Info aria-hidden="true" className="inline-block size-[1em] align-[-0.136em]" />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

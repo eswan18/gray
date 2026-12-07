@@ -389,6 +389,8 @@ describe("Beyond, at the end of Coming up on the Overview", () => {
       // The query's icon lies above that target, with its own, centred on it.
       const query = screen.getByRole("button", { name: /^Show the query for Beyond: / });
       expect(query).toHaveClass("relative", "z-[1]", target);
+      // In the size of the count it follows, "3 tasks".
+      expect(query).toHaveClass("text-meta");
     },
   );
 });
