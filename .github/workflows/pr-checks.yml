@@ -478,7 +478,7 @@ jobs:
 
   web-checks:
     # Not a required check: the Web job below is, and it passes only when
-    # this job and the end-to-end suite's passed. The web app's lint,
+    # this job and every shard of the end-to-end suite passed. The web app's lint,
     # format, types, unit tests and build, then the built output against
     # the page's policy. After the install, each step is one command of
     # make web-check, in its order, so a person runs exactly what CI does.
@@ -547,18 +547,95 @@ jobs:
     # Not a required check: the Web job below is. The end-to-end suite, as
     # make web-e2e runs it, beside the web checks rather than after them: it
     # installs and builds the app itself, which takes seconds, rather than
-    # wait for the web checks' build.
-    name: Web end to end
+    # wait for the web checks' build. Its tests run in shards, a job each,
+    # each with a database and a browser of its own: within one test binary
+    # they run one at a time, sharing one database pool (no t.Parallel,
+    # web/CLAUDE.md), so the shards are how the suite runs at once.
+    name: Web end to end (${{ matrix.name }})
     runs-on: ubuntu-latest
-    # About two and a half minutes: the install, the build, Go with its
-    # cache, the browser and Postgres in about 40 seconds, and the suite 69
-    # to 100 over a dozen runs, with its test binary's link. Its build is in
-    # the Go jobs' cache, but for the packages the branch changed; when that
-    # cache missed its key, the runner compiles what changed since, the
-    # filter parser's C at most (145 after a new Go release). The suite's own
-    # -timeout is 20 minutes; this leaves ten more for everything else, and
-    # still stops a hang.
-    timeout-minutes: 30
+    # A shard's set-up, the install, the build, Go with its cache, the
+    # browser and Postgres, takes about 45 seconds, and its tests about
+    # 100 (the whole suite, one job, took 307 to 326 s on main, which the
+    # three shards divide about evenly). Its build is in the Go jobs'
+    # cache, but for the packages the branch changed; when that cache
+    # missed its key, the runner compiles what changed since, the filter
+    # parser's C at most (145 after a new Go release). The suite's own
+    # -timeout is 10 minutes, about six times a shard's tests; this leaves
+    # ten more for everything else, and still stops a hang.
+    timeout-minutes: 20
+    strategy:
+      # Every shard runs to its end, so that one failure shows every other.
+      fail-fast: false
+      matrix:
+        # A shard names its tests, or, as the rest, the tests it leaves to
+        # the other shards: it runs every test of internal/webtest but
+        # those, so that a test added later runs without anyone changing
+        # this file. There is one rest. internal/deploytest's
+        # TestCIRunsEveryBrowserTestOnce fails unless each test runs in
+        # exactly one shard, as the step below makes each shard's
+        # selection, and every test named exists.
+        #
+        # The shards follow the tests' times, as go test -json reports
+        # them on a laptop, where the three took 83, 82 and 85 s: the
+        # phone's slowest nine tests; the slowest fifteen of the rest; and
+        # the rest, some 65 tests. When a shard outgrows the others, move
+        # its slowest tests to the one with the most room, or give them a
+        # shard of their own.
+        include:
+          - name: phone
+            tests: >-
+              TestATaskClosesBackToItsListOnAPhone
+              TestPhone
+              TestPhoneFlickThenUndo
+              TestPhoneScrollFromARow
+              TestPhoneTaskSheet
+              TestPhoneTaskSheetUndo
+              TestThePhonesGoTo
+              TestTheRowMenuOnAPhone
+              TestToastsLieAtTheTopOfAPhone
+          - name: the slowest on a desktop
+            tests: >-
+              TestANewAccountIsWelcomed
+              TestAProjectsScreen
+              TestARowsColumnsShareItsLine
+              TestARowsLabelsShareItsLineOnAProjectsScreen
+              TestATaskClosesBackToItsList
+              TestCompleteAndUndo
+              TestCompletingARepeatingTaskSaysWhenItIsDueNext
+              TestEveryScreenIsAccessible
+              TestManagingIsAccessible
+              TestPairedButtonsAreOneHeight
+              TestTheHarnessDrivesAPage
+              TestThePhase2ScreensAreAccessible
+              TestTheRailMarksTheScreenOnShow
+              TestTheRowMenuIsNotAScroll
+              TestTodayHoldsWhatIsLate
+          - name: the rest
+            except: >-
+              TestATaskClosesBackToItsListOnAPhone
+              TestPhone
+              TestPhoneFlickThenUndo
+              TestPhoneScrollFromARow
+              TestPhoneTaskSheet
+              TestPhoneTaskSheetUndo
+              TestThePhonesGoTo
+              TestTheRowMenuOnAPhone
+              TestToastsLieAtTheTopOfAPhone
+              TestANewAccountIsWelcomed
+              TestAProjectsScreen
+              TestARowsColumnsShareItsLine
+              TestARowsLabelsShareItsLineOnAProjectsScreen
+              TestATaskClosesBackToItsList
+              TestCompleteAndUndo
+              TestCompletingARepeatingTaskSaysWhenItIsDueNext
+              TestEveryScreenIsAccessible
+              TestManagingIsAccessible
+              TestPairedButtonsAreOneHeight
+              TestTheHarnessDrivesAPage
+              TestThePhase2ScreensAreAccessible
+              TestTheRailMarksTheScreenOnShow
+              TestTheRowMenuIsNotAScroll
+              TestTodayHoldsWhatIsLate
     defaults:
       run:
         shell: bash
@@ -627,6 +704,28 @@ jobs:
           done
           exit 1
 
+      - name: The shard's tests
+        # go test's -run with the shard's tests, or, for the rest, -skip
+        # with those it leaves out, each pattern anchored to whole names,
+        # written one a line for the step below.
+        env:
+          TESTS: ${{ matrix.tests }}
+          EXCEPT: ${{ matrix.except }}
+        run: |
+          if [ -n "$TESTS" ] && [ -z "$EXCEPT" ]; then
+            flag=-run
+            read -ra named <<< "$TESTS"
+          elif [ -z "$TESTS" ] && [ -n "$EXCEPT" ]; then
+            flag=-skip
+            read -ra named <<< "$EXCEPT"
+          else
+            echo "The shard must name either its tests or, as the rest, the tests it leaves out."
+            exit 1
+          fi
+          pattern="$(IFS='|'; echo "^(${named[*]})\$")"
+          printf '%s\n' "$flag" "$pattern" > "$RUNNER_TEMP/tests"
+          cat "$RUNNER_TEMP/tests"
+
       - name: End to end
         # The real server in-process over a test database and the stub
         # identity, serving web/dist as built above, driven in the pinned
@@ -639,13 +738,16 @@ jobs:
           GRAY_REQUIRE_BROWSER: "1"
           GRAY_WEB_DIST: ${{ github.workspace }}/web/dist
           GRAY_WEBTEST_ARTIFACTS: ${{ runner.temp }}/webtest
-        run: go test -count=1 -timeout 20m ./internal/webtest/
+        run: |
+          mapfile -t tests < "$RUNNER_TEMP/tests"
+          go test -count=1 -timeout 10m "${tests[@]}" ./internal/webtest/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # The screenshots of the flows that failed, kept for a week.
+        # The screenshots of the flows that failed, kept for a week, under
+        # the shard's name.
         if: failure()
         with:
-          name: webtest-screenshots
+          name: webtest-screenshots (${{ matrix.name }})
           path: ${{ runner.temp }}/webtest
           if-no-files-found: ignore
           retention-days: 7
@@ -654,10 +756,11 @@ jobs:
     # Keep this name stable: branch rules match required checks by name.
     # It is not yet a required check of the main ruleset; add it once it
     # has reported on a pull request (README.md, "Continuous integration").
-    # It stands for both web jobs above, as the Go job does for the Go jobs,
-    # by the same script: it passes only when the web checks and the
-    # end-to-end suite passed, and runs whatever they did (always()), since
-    # a job skipped for a failed dependency reports no failure.
+    # It stands for the web jobs above, as the Go job does for the Go jobs,
+    # by the same script: it passes only when the web checks and every
+    # shard of the end-to-end suite passed, and runs whatever they did
+    # (always()), since a job skipped for a failed dependency reports no
+    # failure.
     name: Web
     needs: [web-checks, web-e2e]
     if: ${{ always() }}

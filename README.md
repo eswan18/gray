@@ -173,7 +173,7 @@ does.
   builds the app, fetches the pinned headless Chrome into `bin/chrome/`
   the first time (`make e2e-browser`, which checks its SHA-256), and runs
   the end-to-end suite, `internal/webtest`, against the real server; it
-  needs Docker and a C compiler too, and takes about 40 seconds. `go test
+  needs Docker and a C compiler too, and takes about four minutes. `go test
   ./...` runs that suite too when the built app and the browser are there,
   and skips it otherwise, unless `GRAY_REQUIRE_BROWSER=1`.
 - The web app's repeat words are a port of the CLI's, held to the Go's
