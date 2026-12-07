@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -47,7 +46,7 @@ func TestTheTaskWrites(t *testing.T) {
 
 	// add_comment.
 	Out[map[string]any](t, Call(t, session, "add_comment", map[string]any{"task": added.Ref, "body": "done soon"}))
-	comments, err := h.Ops.ListComments(ctx, s.user, added.ID, ops.ListParams{})
+	comments, err := h.Ops.ListComments(ctx, s.user, added.ID, wire.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
 	assert.Equal(t, "done soon", comments[0].Body)
@@ -96,7 +95,7 @@ func TestTheTaskWrites(t *testing.T) {
 	assert.NotNil(t, done.CompletedAt)
 	reopened := Out[taskOut](t, Call(t, session, "reopen_task", map[string]any{"task": ref})).Task
 	assert.Nil(t, reopened.CompletedAt)
-	events, err := h.Ops.ListTaskEvents(ctx, s.user, s.task.ID.String(), ops.ListParams{})
+	events, err := h.Ops.ListTaskEvents(ctx, s.user, s.task.ID.String(), wire.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, events, 2)
 	assert.Equal(t, "reopened", events[0].Kind)
@@ -133,7 +132,7 @@ func TestCompletingTwiceCompletesOnce(t *testing.T) {
 	assert.Equal(t, addDays(t, s.today, 1).String(), *first.DueDate)
 	text = Fails(t, Call(t, session, "complete_task", args))
 	assert.Equal(t, "This occurrence was already completed or the task has changed", text)
-	events, err := h.Ops.ListTaskEvents(ctx, s.user, weekly.ID.String(), ops.ListParams{})
+	events, err := h.Ops.ListTaskEvents(ctx, s.user, weekly.ID.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.Len(t, events, 1, "one completion")
 

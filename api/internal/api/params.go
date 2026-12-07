@@ -146,7 +146,7 @@ const maxParamName = 64
 // what is wrong to fields: limit and offset must be whole numbers (limit
 // absent or 0 means the default), and sort and order are passed on as
 // given, for ops to check against the list's allowlist.
-func listParams(values url.Values, fields map[string][]string) ops.ListParams {
+func listParams(values url.Values, fields map[string][]string) wire.ListParams {
 	whole := func(name string) int {
 		raw, present := values[name]
 		if !present {
@@ -158,20 +158,20 @@ func listParams(values url.Values, fields map[string][]string) ops.ListParams {
 		}
 		return n
 	}
-	return ops.ListParams{Limit: whole("limit"), Offset: whole("offset"), Sort: values.Get("sort"), Order: values.Get("order")}
+	return wire.ListParams{Limit: whole("limit"), Offset: whole("offset"), Sort: values.Get("sort"), Order: values.Get("order")}
 }
 
 // listQuery reads the query string of a list that takes only paging and
 // order.
-func listQuery(r *http.Request) (ops.ListParams, error) {
+func listQuery(r *http.Request) (wire.ListParams, error) {
 	values, err := query(r, listParamNames...)
 	if err != nil {
-		return ops.ListParams{}, err
+		return wire.ListParams{}, err
 	}
 	fields := map[string][]string{}
 	lp := listParams(values, fields)
 	if len(fields) > 0 {
-		return ops.ListParams{}, httpx.Validation(msgInvalidParams, fields)
+		return wire.ListParams{}, httpx.Validation(msgInvalidParams, fields)
 	}
 	return lp, nil
 }

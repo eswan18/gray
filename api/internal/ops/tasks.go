@@ -238,8 +238,8 @@ func (o *Ops) logFilterMistake(ctx context.Context, op string, err error) {
 
 // listPage checks a list's paging and its sort key with check, and reports
 // every problem together, before any lookup.
-func listPage(lp ListParams, check func(store.Page) error) (store.Page, error) {
-	page, err := lp.page()
+func listPage(lp wire.ListParams, check func(store.Page) error) (store.Page, error) {
+	page, err := page(lp)
 	var unknown *store.UnknownSortError
 	if !errors.As(check(store.Page{Sort: lp.Sort}), &unknown) {
 		return page, err
@@ -725,7 +725,7 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) (Del
 //
 // A title search, p.Q, is a list with no filter at all (searchTasks).
 func (o *Ops) ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error) {
-	page, err := listPage(ListParams(p.ListParams), store.CheckTaskSort)
+	page, err := listPage(p.ListParams, store.CheckTaskSort)
 	if err != nil {
 		return nil, err
 	}

@@ -144,7 +144,7 @@ func (o *Ops) ValidateFilter(ctx context.Context, userID uuid.UUID, where string
 
 // ListFilters lists the caller's live saved filters. Sort keys are name,
 // position, created_at and updated_at; the default is name ascending.
-func (o *Ops) ListFilters(ctx context.Context, userID uuid.UUID, lp ListParams) ([]wire.SavedFilter, error) {
+func (o *Ops) ListFilters(ctx context.Context, userID uuid.UUID, lp wire.ListParams) ([]wire.SavedFilter, error) {
 	page, err := listPage(lp, store.CheckFilterSort)
 	if err != nil {
 		return nil, err

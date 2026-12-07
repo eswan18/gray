@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -393,7 +392,7 @@ func TestAReadOnlyReadRollsForward(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.DueDate)
 	assert.Equal(t, s.today, *got.DueDate)
-	events, err := h.Ops.ListTaskEvents(ctx, s.user, task.ID.String(), ops.ListParams{})
+	events, err := h.Ops.ListTaskEvents(ctx, s.user, task.ID.String(), wire.ListParams{})
 	require.NoError(t, err)
 	var skips int
 	for _, e := range events {

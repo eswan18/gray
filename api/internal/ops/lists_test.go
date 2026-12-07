@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -25,16 +24,16 @@ type lister struct {
 	// label's name in its project, a filter's name for its user), so no tie
 	// on them is left for the id to break.
 	unique []string
-	list   func(e *env, p ops.ListParams) ([]uuid.UUID, error)
+	list   func(e *env, p wire.ListParams) ([]uuid.UUID, error)
 }
 
 func listers(project, task uuid.UUID) []lister {
 	return []lister{
-		{name: "projects", keys: []string{"name", "created_at", "updated_at"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "projects", keys: []string{"name", "created_at", "updated_at"}, list: func(e *env, p wire.ListParams) ([]uuid.UUID, error) {
 			ps, err := e.ops.ListProjects(e.ctx, e.a, p)
 			return projectIDs(ps), err
 		}},
-		{name: "labels", keys: []string{"name", "created_at", "updated_at"}, unique: []string{"name"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "labels", keys: []string{"name", "created_at", "updated_at"}, unique: []string{"name"}, list: func(e *env, p wire.ListParams) ([]uuid.UUID, error) {
 			ls, err := e.ops.ListLabels(e.ctx, e.a, project, p)
 			ids := make([]uuid.UUID, len(ls))
 			for i, l := range ls {
@@ -42,7 +41,7 @@ func listers(project, task uuid.UUID) []lister {
 			}
 			return ids, err
 		}},
-		{name: "filters", keys: []string{"name", "position", "created_at", "updated_at"}, unique: []string{"name"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "filters", keys: []string{"name", "position", "created_at", "updated_at"}, unique: []string{"name"}, list: func(e *env, p wire.ListParams) ([]uuid.UUID, error) {
 			fs, err := e.ops.ListFilters(e.ctx, e.a, p)
 			ids := make([]uuid.UUID, len(fs))
 			for i, f := range fs {
@@ -50,7 +49,7 @@ func listers(project, task uuid.UUID) []lister {
 			}
 			return ids, err
 		}},
-		{name: "comments", keys: []string{"created_at", "updated_at"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "comments", keys: []string{"created_at", "updated_at"}, list: func(e *env, p wire.ListParams) ([]uuid.UUID, error) {
 			cs, err := e.ops.ListComments(e.ctx, e.a, task.String(), p)
 			ids := make([]uuid.UUID, len(cs))
 			for i, c := range cs {
@@ -58,7 +57,7 @@ func listers(project, task uuid.UUID) []lister {
 			}
 			return ids, err
 		}},
-		{name: "events", keys: []string{"occurred_at"}, list: func(e *env, p ops.ListParams) ([]uuid.UUID, error) {
+		{name: "events", keys: []string{"occurred_at"}, list: func(e *env, p wire.ListParams) ([]uuid.UUID, error) {
 			evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.String(), p)
 			ids := make([]uuid.UUID, len(evs))
 			for i, ev := range evs {
@@ -88,19 +87,19 @@ func TestListParamsAreValidated(t *testing.T) {
 	for _, l := range listers(project, task) {
 		t.Run(l.name, func(t *testing.T) {
 			for _, tc := range []struct {
-				p     ops.ListParams
+				p     wire.ListParams
 				field string
 			}{
-				{ops.ListParams{Limit: 1001}, "limit"},
-				{ops.ListParams{Limit: -1}, "limit"},
-				{ops.ListParams{Offset: -1}, "offset"},
-				{ops.ListParams{Order: "up"}, "order"},
-				{ops.ListParams{Order: "ASC"}, "order"},
-				{ops.ListParams{Sort: "bogus"}, "sort"},
-				{ops.ListParams{Sort: "id"}, "sort"},
-				{ops.ListParams{Sort: "deleted_at"}, "sort"},
-				{ops.ListParams{Sort: "name; DROP TABLE gray.users"}, "sort"},
-				{ops.ListParams{Sort: "Name"}, "sort"},
+				{wire.ListParams{Limit: 1001}, "limit"},
+				{wire.ListParams{Limit: -1}, "limit"},
+				{wire.ListParams{Offset: -1}, "offset"},
+				{wire.ListParams{Order: "up"}, "order"},
+				{wire.ListParams{Order: "ASC"}, "order"},
+				{wire.ListParams{Sort: "bogus"}, "sort"},
+				{wire.ListParams{Sort: "id"}, "sort"},
+				{wire.ListParams{Sort: "deleted_at"}, "sort"},
+				{wire.ListParams{Sort: "name; DROP TABLE gray.users"}, "sort"},
+				{wire.ListParams{Sort: "Name"}, "sort"},
 			} {
 				_, err := l.list(e, tc.p)
 				ve := requireField(t, err, tc.field)
@@ -112,22 +111,22 @@ func TestListParamsAreValidated(t *testing.T) {
 			// Every allowed key, in both orders, and the limits' edges.
 			for _, key := range l.keys {
 				for _, order := range []string{"", "asc", "desc"} {
-					_, err := l.list(e, ops.ListParams{Sort: key, Order: order})
+					_, err := l.list(e, wire.ListParams{Sort: key, Order: order})
 					require.NoError(t, err, "%s %s", key, order)
 				}
 			}
 			for _, limit := range []int{0, 1, 1000} {
-				_, err := l.list(e, ops.ListParams{Limit: limit})
+				_, err := l.list(e, wire.ListParams{Limit: limit})
 				require.NoError(t, err, limit)
 			}
 		})
 	}
 	// Comments have no name to sort by.
-	_, err := e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{Sort: "name"})
+	_, err := e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{Sort: "name"})
 	requireField(t, err, "sort")
 
 	// Validation comes before the lookup, so B learns nothing from it.
-	_, err = e.ops.ListLabels(e.ctx, e.b, project, ops.ListParams{Sort: "bogus"})
+	_, err = e.ops.ListLabels(e.ctx, e.b, project, wire.ListParams{Sort: "bogus"})
 	requireField(t, err, "sort")
 }
 
@@ -200,7 +199,7 @@ func TestListPagingIsStable(t *testing.T) {
 		want := wants[l.name]
 		for _, key := range l.keys {
 			for _, order := range []string{"asc", "desc"} {
-				full, err := l.list(e, ops.ListParams{Sort: key, Order: order})
+				full, err := l.list(e, wire.ListParams{Sort: key, Order: order})
 				require.NoError(t, err)
 				require.Len(t, full, len(want))
 				if !slices.Contains(l.unique, key) {
@@ -210,7 +209,7 @@ func TestListPagingIsStable(t *testing.T) {
 
 				var paged []uuid.UUID
 				for offset := 0; offset < len(want)+2; offset += 2 {
-					page, err := l.list(e, ops.ListParams{Sort: key, Order: order, Limit: 2, Offset: offset})
+					page, err := l.list(e, wire.ListParams{Sort: key, Order: order, Limit: 2, Offset: offset})
 					require.NoError(t, err)
 					assert.LessOrEqual(t, len(page), 2)
 					paged = append(paged, page...)
@@ -237,16 +236,16 @@ func TestListSortsAndOrders(t *testing.T) {
 	}
 
 	// Labels default to name ascending.
-	ls, err := e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{})
+	ls, err := e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"alpha", "beta", "gamma"}, labelNames(ls))
-	ls, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Order: "desc"})
+	ls, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Order: "desc"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"gamma", "beta", "alpha"}, labelNames(ls))
-	ls, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Sort: "created_at"})
+	ls, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Sort: "created_at"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"beta", "alpha", "gamma"}, labelNames(ls))
-	ls, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Sort: "created_at", Order: "desc", Limit: 2, Offset: 1})
+	ls, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Sort: "created_at", Order: "desc", Limit: 2, Offset: 1})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"alpha", "beta"}, labelNames(ls))
 
@@ -255,13 +254,13 @@ func TestListSortsAndOrders(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.ops.CreateProject(e.ctx, e.a, wire.ProjectCreate{Name: "Abe"})
 	require.NoError(t, err)
-	ps, err := e.ops.ListProjects(e.ctx, e.a, ops.ListParams{})
+	ps, err := e.ops.ListProjects(e.ctx, e.a, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Personal", "Zed", "Abe"}, projectNames(ps))
-	ps, err = e.ops.ListProjects(e.ctx, e.a, ops.ListParams{Sort: "name"})
+	ps, err = e.ops.ListProjects(e.ctx, e.a, wire.ListParams{Sort: "name"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Abe", "Personal", "Zed"}, projectNames(ps))
-	ps, err = e.ops.ListProjects(e.ctx, e.a, ops.ListParams{Order: "desc"})
+	ps, err = e.ops.ListProjects(e.ctx, e.a, wire.ListParams{Order: "desc"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Abe", "Zed", "Personal"}, projectNames(ps))
 
@@ -271,11 +270,11 @@ func TestListSortsAndOrders(t *testing.T) {
 		_, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: body})
 		require.NoError(t, err)
 	}
-	cs, err := e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
+	cs, err := e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, cs, 3)
 	assert.Equal(t, []string{"1", "2", "3"}, []string{cs[0].Body, cs[1].Body, cs[2].Body})
-	cs, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{Order: "desc", Limit: 1})
+	cs, err = e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{Order: "desc", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, cs, 1)
 	assert.Equal(t, "3", cs[0].Body)
@@ -301,20 +300,20 @@ func TestListLimits(t *testing.T) {
 		project)
 	require.NoError(t, err)
 
-	ls, err := e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{})
+	ls, err := e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Len(t, ls, 200)
 	assert.Equal(t, "l0001", ls[0].Name)
 
-	ls, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Limit: 1000})
+	ls, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Limit: 1000})
 	require.NoError(t, err)
 	assert.Len(t, ls, 1000)
 
-	ls, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Limit: 1000, Offset: 1000})
+	ls, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Limit: 1000, Offset: 1000})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"l1001", "l1002", "l1003", "l1004", "l1005"}, labelNames(ls))
 
-	ls, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Offset: 5000})
+	ls, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Offset: 5000})
 	require.NoError(t, err)
 	assert.NotNil(t, ls)
 	assert.Empty(t, ls)
@@ -322,6 +321,6 @@ func TestListLimits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "[]", string(out))
 
-	_, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{Limit: 1001})
+	_, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{Limit: 1001})
 	requireField(t, err, "limit")
 }

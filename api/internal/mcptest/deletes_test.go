@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -59,7 +58,7 @@ func TestTheDeletes(t *testing.T) {
 	// delete_filter: the filter only.
 	fd := Out[deletedOut](t, Call(t, session, "delete_filter", map[string]any{"id": s.filter.ID.String()})).Deleted
 	assert.Equal(t, "Urgent", fd.Name)
-	filters, err := h.Ops.ListFilters(ctx, s.user, ops.ListParams{})
+	filters, err := h.Ops.ListFilters(ctx, s.user, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, filters)
 	_, err = h.Ops.GetTask(ctx, s.user, s.task.ID.String())

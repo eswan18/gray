@@ -3,7 +3,6 @@ package mcp
 import (
 	"fmt"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -46,7 +45,7 @@ type paging struct {
 // than the page is asked for, so that whether there are more needs no
 // count. It returns the page, its paging, and the summary line, which
 // counts the page in ones.
-func pageOf[T any](in pageIn, one string, list func(ops.ListParams) ([]T, error)) ([]T, paging, string, error) {
+func pageOf[T any](in pageIn, one string, list func(wire.ListParams) ([]T, error)) ([]T, paging, string, error) {
 	limit, offset := maxListLimit, 0
 	if in.Limit != nil {
 		limit = *in.Limit
@@ -54,7 +53,7 @@ func pageOf[T any](in pageIn, one string, list func(ops.ListParams) ([]T, error)
 	if in.Offset != nil {
 		offset = *in.Offset
 	}
-	items, err := list(ops.ListParams{Limit: limit + 1, Offset: offset})
+	items, err := list(wire.ListParams{Limit: limit + 1, Offset: offset})
 	if err != nil {
 		return nil, paging{}, "", err
 	}
@@ -184,7 +183,7 @@ func getTask() toolDef {
 		// task the first one found.
 		id := t.ID.String()
 		comments, err := c.ops.ListComments(c.ctx, c.user, id,
-			ops.ListParams{Limit: n + 1, Sort: "created_at", Order: "desc"})
+			wire.ListParams{Limit: n + 1, Sort: "created_at", Order: "desc"})
 		if err != nil {
 			return taskInFull{}, "", read("task", err)
 		}
@@ -193,7 +192,7 @@ func getTask() toolDef {
 			out.Comments = append(out.Comments, commentOf(cm, c.user))
 		}
 		if in.History != nil && *in.History {
-			events, err := c.ops.ListTaskEvents(c.ctx, c.user, id, ops.ListParams{Limit: historyEvents})
+			events, err := c.ops.ListTaskEvents(c.ctx, c.user, id, wire.ListParams{Limit: historyEvents})
 			if err != nil {
 				return taskInFull{}, "", read("task", err)
 			}
@@ -222,7 +221,7 @@ func listProjects() toolDef {
 		name: "list_projects", title: "List projects", description: describeListProjects, scope: scopeRead,
 		input: object(pageInput("projects")...),
 	}, func(c *call, in pageIn) (projectList, string, error) {
-		ps, pg, summary, err := pageOf(in, "project", func(lp ops.ListParams) ([]wire.Project, error) {
+		ps, pg, summary, err := pageOf(in, "project", func(lp wire.ListParams) ([]wire.Project, error) {
 			return c.ops.ListProjects(c.ctx, c.user, lp)
 		})
 		if err != nil {
@@ -259,7 +258,7 @@ func listLabels() toolDef {
 		if err != nil {
 			return labelList{}, "", read("project", err)
 		}
-		ls, pg, summary, err := pageOf(in.pageIn, "label", func(lp ops.ListParams) ([]wire.Label, error) {
+		ls, pg, summary, err := pageOf(in.pageIn, "label", func(lp wire.ListParams) ([]wire.Label, error) {
 			return c.ops.ListLabels(c.ctx, c.user, p.ID, lp)
 		})
 		if err != nil {
@@ -285,7 +284,7 @@ func listFilters() toolDef {
 		name: "list_filters", title: "List saved filters", description: describeListFilters, scope: scopeRead,
 		input: object(pageInput("saved filters")...),
 	}, func(c *call, in pageIn) (filterList, string, error) {
-		fs, pg, summary, err := pageOf(in, "saved filter", func(lp ops.ListParams) ([]wire.SavedFilter, error) {
+		fs, pg, summary, err := pageOf(in, "saved filter", func(lp wire.ListParams) ([]wire.SavedFilter, error) {
 			return c.ops.ListFilters(c.ctx, c.user, lp)
 		})
 		if err != nil {

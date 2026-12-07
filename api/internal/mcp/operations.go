@@ -20,11 +20,11 @@ type Operations interface {
 
 	ListTasks(ctx context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error)
 	GetTask(ctx context.Context, userID uuid.UUID, ref string) (wire.Task, error)
-	ListComments(ctx context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.Comment, error)
-	ListTaskEvents(ctx context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.TaskEvent, error)
-	ListProjects(ctx context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.Project, error)
-	ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp ops.ListParams) ([]wire.Label, error)
-	ListFilters(ctx context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.SavedFilter, error)
+	ListComments(ctx context.Context, userID uuid.UUID, ref string, lp wire.ListParams) ([]wire.Comment, error)
+	ListTaskEvents(ctx context.Context, userID uuid.UUID, ref string, lp wire.ListParams) ([]wire.TaskEvent, error)
+	ListProjects(ctx context.Context, userID uuid.UUID, lp wire.ListParams) ([]wire.Project, error)
+	ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp wire.ListParams) ([]wire.Label, error)
+	ListFilters(ctx context.Context, userID uuid.UUID, lp wire.ListParams) ([]wire.SavedFilter, error)
 	ResolveProject(ctx context.Context, userID uuid.UUID, nameOrID string) (wire.Project, error)
 	ResolveFilter(ctx context.Context, userID uuid.UUID, nameOrID string) (wire.SavedFilter, error)
 

@@ -200,7 +200,7 @@ func TestListParamsAreCheckedTogether(t *testing.T) {
 		_, err := e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{ListParams: wire.ListParams{Sort: key}})
 		requireField(t, err, "sort")
 	}
-	_, err = e.ops.ListFilters(e.ctx, e.a, ops.ListParams{Limit: -1, Sort: "bogus"})
+	_, err = e.ops.ListFilters(e.ctx, e.a, wire.ListParams{Limit: -1, Sort: "bogus"})
 	ve = requireCode(t, err, ops.CodeValidation)
 	assert.Contains(t, ve.Fields, "limit")
 	assert.Contains(t, ve.Fields, "sort")
@@ -306,7 +306,7 @@ func TestSavedFilterRoundTrip(t *testing.T) {
 	got, err := e.ops.GetFilter(e.ctx, e.a, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
-	list, err := e.ops.ListFilters(e.ctx, e.a, ops.ListParams{})
+	list, err := e.ops.ListFilters(e.ctx, e.a, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.SavedFilter{created}, list)
 
@@ -341,7 +341,7 @@ func TestSavedFilterRoundTrip(t *testing.T) {
 	assert.Zero(t, deleted)
 	_, err = e.ops.ListTasks(e.ctx, e.a, wire.TaskListParams{FilterID: &created.ID})
 	requireNotFound(t, err)
-	list, err = e.ops.ListFilters(e.ctx, e.a, ops.ListParams{})
+	list, err = e.ops.ListFilters(e.ctx, e.a, wire.ListParams{})
 	require.NoError(t, err)
 	assert.NotNil(t, list)
 	assert.Empty(t, list)
@@ -420,7 +420,7 @@ func TestSavedFilterIsolation(t *testing.T) {
 	deleted, err := e.ops.DeleteFilter(e.ctx, e.b, fa.ID)
 	requireNotFound(t, err)
 	assert.Zero(t, deleted)
-	list, err := e.ops.ListFilters(e.ctx, e.b, ops.ListParams{})
+	list, err := e.ops.ListFilters(e.ctx, e.b, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, list)
 	// Nor may B run A's filter.

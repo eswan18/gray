@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/webwire"
 	"github.com/eswan18/gray/api/wire"
@@ -899,14 +898,14 @@ func TestHomeSaysWhetherTheAccountEverHadATask(t *testing.T) {
 
 	// A brand-new account: its personal project, and nothing more.
 	fresh := e.tdb.NewUser(t, "UTC")
-	projects, err := e.ops.ListProjects(e.ctx, fresh, ops.ListParams{})
+	projects, err := e.ops.ListProjects(e.ctx, fresh, wire.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, projects, 1)
 	assert.Equal(t, e.personal(fresh), projects[0].ID)
-	labels, err := e.ops.ListLabels(e.ctx, fresh, projects[0].ID, ops.ListParams{})
+	labels, err := e.ops.ListLabels(e.ctx, fresh, projects[0].ID, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, labels)
-	filters, err := e.ops.ListFilters(e.ctx, fresh, ops.ListParams{})
+	filters, err := e.ops.ListFilters(e.ctx, fresh, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, filters)
 	assert.False(t, ever(fresh), "a brand-new account, beside B's tasks")

@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -25,7 +24,7 @@ import (
 // lists it for them; the test fails when there is none, or more than one.
 func (h *Harness) projectNamed(u *User, name string) wire.Project {
 	h.T.Helper()
-	ps, err := h.Ops.ListProjects(context.Background(), u.ID, ops.ListParams{})
+	ps, err := h.Ops.ListProjects(context.Background(), u.ID, wire.ListParams{})
 	if err != nil {
 		h.T.Fatalf("webtest: the projects of %s: %v", u.Username, err)
 	}
@@ -63,7 +62,7 @@ func (tab *Tab) waitOption(e El, label string) {
 // /api/v1/projects/{id}/labels lists them for u.
 func (h *Harness) labelNames(u *User, project uuid.UUID) []string {
 	h.T.Helper()
-	ls, err := h.Ops.ListLabels(context.Background(), u.ID, project, ops.ListParams{})
+	ls, err := h.Ops.ListLabels(context.Background(), u.ID, project, wire.ListParams{})
 	if err != nil {
 		h.T.Fatalf("webtest: the labels of %s's project %s: %v", u.Username, project, err)
 	}

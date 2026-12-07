@@ -25,6 +25,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/store"
+	"github.com/eswan18/gray/api/wire"
 )
 
 // Ops runs the operations against a pool.
@@ -74,21 +75,15 @@ const (
 	MaxLimit     = 1000
 )
 
-// ListParams are a list's paging and order, as a request gives them. A
-// Limit of 0 is DefaultLimit; more than MaxLimit is refused rather than
-// clamped, so a client never silently gets fewer rows than it asked for.
-// Sort is a key from the list's allowlist, or empty for the list's default;
-// Order is "asc", "desc", or empty for ascending. Every list orders by the
-// row's id last, so pages are stable when sort keys are equal.
-type ListParams struct {
-	Limit, Offset int
-	Sort, Order   string
-}
-
-// page checks p and returns it as a store.Page. Every problem is reported
-// together. The sort key is checked by the store, against the list's own
-// allowlist.
-func (p ListParams) page() (store.Page, error) {
+// page checks a list's paging and order, as a request gives them, and
+// returns them as a store.Page. A Limit of 0 is DefaultLimit; more than
+// MaxLimit is refused rather than clamped, so a client never silently gets
+// fewer rows than it asked for. Order is "asc", "desc", or empty for
+// ascending. Every problem is reported together. Sort, a key from the
+// list's allowlist or empty for the list's default, is checked by the
+// store. Every list orders by the row's id last, so pages are stable when
+// sort keys are equal.
+func page(p wire.ListParams) (store.Page, error) {
 	fields := map[string][]string{}
 	limit := p.Limit
 	switch {

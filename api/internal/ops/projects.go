@@ -13,8 +13,8 @@ import (
 // ListProjects lists the live projects the caller is a member of. Sort keys
 // are name, created_at and updated_at; the default is created_at ascending,
 // so the personal project, made at sign-up, comes first.
-func (o *Ops) ListProjects(ctx context.Context, userID uuid.UUID, lp ListParams) ([]wire.Project, error) {
-	page, err := lp.page()
+func (o *Ops) ListProjects(ctx context.Context, userID uuid.UUID, lp wire.ListParams) ([]wire.Project, error) {
+	page, err := page(lp)
 	if err != nil {
 		return nil, err
 	}
