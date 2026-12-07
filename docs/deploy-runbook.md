@@ -602,22 +602,15 @@ another substitution.
 ## 8. Gray, the second merge: the seed image
 
 Without a real image named in the Applications, the first sync's Job could
-not pull its image and nothing would start. PR G2 names `<first-sha>`, as
-one commit with both parts:
+not pull its image and nothing would start. PR G2 names `<first-sha>` in
+`k8s/argocd/applications.yaml`, under `spec.source` of **both**
+Applications:
 
-1. In `k8s/argocd/applications.yaml`, in **both** Applications, replace the
-   two comment lines under `spec.source` that say the seed is added by the
-   second merge with:
-
-   ```yaml
-       kustomize:
-         images:
-           - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
-   ```
-
-2. In `api/internal/deploytest/argocd_test.go`, change `const seeded = false`
-   to `const seeded = true`. While it is false, the test refuses any seed;
-   once it is true, it requires one in each Application.
+```yaml
+    kustomize:
+      images:
+        - us-central1-docker.pkg.dev/ethans-services/containers/gray=us-central1-docker.pkg.dev/ethans-services/containers/gray:<first-sha>
+```
 
 **Success:** CI passes: `TestApplicationsSeedImage` requires exactly one
 seed in each Application, a bare short SHA, the same in both. PR G2 merges.

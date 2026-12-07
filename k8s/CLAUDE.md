@@ -89,7 +89,4 @@ commands that check these manifests in its "Commands";
   and `check.sql`), and every failure path
   (`TestBackupDumpFailsLoudly`, `TestBackupUploadFailsLoudly`): change a
   script, pg_dump's flags or those two files together, and run them.
-- `k8s/argocd/` is applied by hand, never synced. Until the second merge of
-  the first deploy, neither Application names an image and `seeded` in
-  `internal/deploytest/argocd_test.go` is false; that merge adds the seed
-  to both and sets `seeded` to true in the same commit.
+- `k8s/argocd/` is applied by hand, never synced.
