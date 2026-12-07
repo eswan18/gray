@@ -348,6 +348,14 @@ case $(logs_of "$serve") in
   *'"msg":"starting"'*'"build":"'*) ;;
   *) fail "serve's starting line names no build" "$(logs_of "$serve")" ;;
 esac
+# With no Sentry DSN the server runs as before, reporting off, and says so
+# (feedback and errors design, 3.3); the public config says so too.
+case $(logs_of "$serve") in
+  *'"msg":"reporting feedback and errors is off"'*) ;;
+  *) fail "serve's log does not say reporting is off without a DSN" "$(logs_of "$serve")" ;;
+esac
+expect /api/v1/config 200 "application/json; charset=utf-8" no-store "$api_policy"
+grep -q '"feedback":false' "$tmp/body" || fail "GET /api/v1/config does not say feedback is off" "$(cat "$tmp/body")"
 echo "   serve on $addr: live 200 ${body//[[:space:]]/}, at migration $latest, $conns connection(s) as gray_app; signed out, /api/v1/me 401"
 
 step "7b. the web app: its page, its files, a missing file, a client address, the API beside it"
