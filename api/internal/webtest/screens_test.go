@@ -223,6 +223,34 @@ func listScreens(w screensWorld) []listScreen {
 	}
 }
 
+// closeCase is a list a task is opened from and a way to close it.
+type closeCase struct {
+	l  listScreen
+	by string
+}
+
+// closeCases are the ways the close tests take: Close from every list,
+// and each of the others from the search's alone. Every way to close a
+// task is one close, whatever the list (task-route.tsx's useTaskClose,
+// which the panel's Close and Escape, the sheet's Close and drag, and the
+// keyboard's Escape all call), and Back is the browser's history, the step
+// that close takes from inside the app (navigate(-1)). What differs by list
+// is only what the list restores once the task has gone, which Close shows
+// on each; the search, its words in the address and its rows virtualised,
+// has the most to restore.
+func closeCases(w screensWorld, others ...string) []closeCase {
+	var out []closeCase
+	lists := listScreens(w)
+	for _, l := range lists {
+		out = append(out, closeCase{l, "Close"})
+	}
+	search := lists[len(lists)-1]
+	for _, by := range others {
+		out = append(out, closeCase{search, by})
+	}
+	return out
+}
+
 // TestATaskClosesBackToItsList: a task opened from any list (the
 // Overview, Today, Upcoming, a project's, a saved filter's, the search)
 // opens beside that list, and closing it, by Close, Escape or Back, goes
@@ -232,31 +260,30 @@ func TestATaskClosesBackToItsList(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("returner")
 	w := seedScreens(t, h, u)
-	for _, l := range listScreens(w) {
-		for _, by := range []string{"Close", "Escape", "Back"} {
-			h.Go(l.path)
-			if l.path == "/" {
-				// Undated, Read a book is in Beyond, closed until opened.
-				h.OpenBeyond()
-			}
-			h.WaitVisible(Row(l.title))
-			h.Click(Link(l.title))
-			h.WaitVisible(Panel(l.title))
-			h.WaitVisible(l.shown)
-			switch by {
-			case "Close":
-				h.Click(Button("Close").Within(Panel(l.title)))
-			case "Escape":
-				h.Press("Escape")
-			case "Back":
-				h.Back()
-			}
-			h.WaitGone(Panel(l.title))
-			h.WaitURL(l.path)
-			h.WaitVisible(l.shown)
-			if by != "Back" {
-				h.WaitFocus(Link(l.title))
-			}
+	for _, c := range closeCases(w, "Escape", "Back") {
+		l := c.l
+		h.Go(l.path)
+		if l.path == "/" {
+			// Undated, Read a book is in Beyond, closed until opened.
+			h.OpenBeyond()
+		}
+		h.WaitVisible(Row(l.title))
+		h.Click(Link(l.title))
+		h.WaitVisible(Panel(l.title))
+		h.WaitVisible(l.shown)
+		switch c.by {
+		case "Close":
+			h.Click(Button("Close").Within(Panel(l.title)))
+		case "Escape":
+			h.Press("Escape")
+		case "Back":
+			h.Back()
+		}
+		h.WaitGone(Panel(l.title))
+		h.WaitURL(l.path)
+		h.WaitVisible(l.shown)
+		if c.by != "Back" {
+			h.WaitFocus(Link(l.title))
 		}
 	}
 	h.RequireNoCSPViolations()
@@ -271,29 +298,28 @@ func TestATaskClosesBackToItsListOnAPhone(t *testing.T) {
 	u := h.SignIn("phonereturner")
 	w := seedScreens(t, h, u)
 	h.Phone()
-	for _, l := range listScreens(w) {
-		for _, by := range []string{"Close", "drag", "Back"} {
-			h.Go(l.path)
-			if l.path == "/" {
-				// Undated, Read a book is in Beyond, closed until opened.
-				h.OpenBeyond()
-			}
-			h.WaitVisible(Row(l.title))
-			h.Click(Link(l.title))
-			sheet := Dialog(l.title)
-			h.WaitVisible(sheet)
-			switch by {
-			case "Close":
-				h.Click(Button("Close").Within(sheet))
-			case "drag":
-				h.DragSheet(sheet, 400)
-			case "Back":
-				h.Back()
-			}
-			h.WaitGone(sheet)
-			h.WaitURL(l.path)
-			h.WaitVisible(Row(l.title))
+	for _, c := range closeCases(w, "drag", "Back") {
+		l := c.l
+		h.Go(l.path)
+		if l.path == "/" {
+			// Undated, Read a book is in Beyond, closed until opened.
+			h.OpenBeyond()
 		}
+		h.WaitVisible(Row(l.title))
+		h.Click(Link(l.title))
+		sheet := Dialog(l.title)
+		h.WaitVisible(sheet)
+		switch c.by {
+		case "Close":
+			h.Click(Button("Close").Within(sheet))
+		case "drag":
+			h.DragSheet(sheet, 400)
+		case "Back":
+			h.Back()
+		}
+		h.WaitGone(sheet)
+		h.WaitURL(l.path)
+		h.WaitVisible(Row(l.title))
 	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
