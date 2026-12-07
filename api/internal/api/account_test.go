@@ -137,7 +137,7 @@ func TestThePageNamesTheAccountWithoutTheDatabase(t *testing.T) {
 	tag := accountOf(t, c.do(http.MethodGet, path("me"), nil))
 
 	pool, proxy := coldPool(t, e, 1)
-	h := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), pool, e.cfg)
+	h := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), e.cfg)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		page := serveWith(t, h, c.newRequest(method, "/", nil))
 		require.Equal(t, http.StatusOK, page.Code, method)

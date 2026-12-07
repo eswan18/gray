@@ -226,7 +226,7 @@ func (h *Harness) Cold(connect time.Duration) *testdb.Proxy {
 	if err != nil {
 		h.T.Fatalf("webtest: the cold server's pool: %v", err)
 	}
-	cold := api.Handler(ops.New(pool), auth.New(h.Config, pool, nil), pool, h.Config)
+	cold := api.Handler(ops.New(pool), auth.New(h.Config, pool, nil), h.Config)
 	warm := h.warm
 	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/oauth/") {
