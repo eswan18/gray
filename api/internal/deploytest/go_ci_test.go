@@ -20,14 +20,17 @@ import (
 // plain or under the race detector, beside the others. A package left out
 // of every shard would never run, silently, and one in two would run twice;
 // and the Go check, the one the main ruleset requires, must pass only when
-// every Go job passed, as the Web check must when both web jobs did. These
+// every Go job passed, as the Web check must when every web job did. These
 // read files and run go list and the gates' script; they need no kustomize.
 
-// goShard is one entry of the go-test job's matrix.
-type goShard struct {
+// ciShard is one entry of a sharded job's matrix: the go-test job's, which
+// names packages, or the web-e2e job's, which names the browser suite's
+// tests. Either names what it runs, or, as the rest, what it leaves out.
+type ciShard struct {
 	Name     string `yaml:"name"`
 	Race     bool   `yaml:"race"`
 	Packages string `yaml:"packages"`
+	Tests    string `yaml:"tests"`
 	Except   string `yaml:"except"`
 }
 
@@ -40,7 +43,7 @@ type ciJob struct {
 	Strategy struct {
 		FailFast *bool `yaml:"fail-fast"`
 		Matrix   struct {
-			Include []goShard `yaml:"include"`
+			Include []ciShard `yaml:"include"`
 		} `yaml:"matrix"`
 	} `yaml:"strategy"`
 	Env   map[string]string `yaml:"env"`
@@ -152,7 +155,7 @@ func TestCIRunsEveryPackageOnce(t *testing.T) {
 			}
 
 			runsIn := map[string][]string{} // package -> the shards that run it
-			var rests []goShard
+			var rests []ciShard
 			var except []string
 			for _, s := range shards {
 				if s.Race != run.race {
