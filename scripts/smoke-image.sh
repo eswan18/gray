@@ -384,7 +384,8 @@ expect "$font" 200 font/woff2 "$immutable" "$api_policy"
 # script, the manifest and every icon it names, and the touch icon.
 expect /theme.js 200 "text/javascript; charset=utf-8" no-cache "$api_policy"
 expect /manifest.webmanifest 200 application/manifest+json no-cache "$api_policy"
-icons=$(grep -o '"/icons/[A-Za-z0-9._-]*\.png"' "$tmp/body" | tr -d '"' || true)
+# Each carries the icons' version after its name (web/scripts/icons.mjs).
+icons=$(grep -o '"/icons/[A-Za-z0-9._-]*\.png[?=A-Za-z0-9]*"' "$tmp/body" | tr -d '"' || true)
 [ -n "$icons" ] || fail "the manifest names no icon" "$(cat "$tmp/body")"
 served=0
 # shellcheck disable=SC2086 # one path per word; none has a space

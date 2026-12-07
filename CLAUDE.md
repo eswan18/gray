@@ -160,9 +160,10 @@ root, so their rules are here; the rest of the deployment's are in
   when every one of them passed; both gates run one script, and every job
   is a gate, a job one gate stands for, or a check alone (`TestCIGates`,
   `api/internal/deploytest/go_ci_test.go`).
-  The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name; add
-  `Image`, `CLI` and `Web` once each has reported on a pull request, and
-  never a job a gate stands for. Keep all six names stable: a renamed
+  The `main` ruleset requires all six by name, and never a job a gate
+  stands for; it does not require a branch to be up to date with `main`,
+  so two pull requests that pass apart can still break together ("Changes
+  and documents"). Keep all six names stable: a renamed
   check would no longer satisfy the rule, and the rule would wait for a
   check that never reports. `TestCIBuildsTheCLI`
   (`api/cmd/gray/ci_test.go`) pins every job's name.
@@ -248,4 +249,7 @@ root, so their rules are here; the rest of the deployment's are in
   its base lands.
 - After any merge, bring `main` into every other open pull request at
   once, by merging: never rebase or force-push. Dependabot's are the
-  exception ("Repository").
+  exception ("Repository"). The ruleset does not do this: a pull request
+  whose checks passed before another landed can merge unchecked against
+  it, so one that shares a function, a test helper or a document with
+  another is refreshed and checked again before it merges.
