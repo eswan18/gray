@@ -18,6 +18,7 @@ import {
 } from "@/test/fixtures";
 import { answers, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
+import { expectPhoneSheet } from "@/test/sheet";
 import { renderApp, renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
@@ -125,8 +126,8 @@ describe("the sheet", () => {
     const { user } = setup();
     await open(user);
     expect(within(sheet()).getByRole("button", { name: "Add" })).toBeInTheDocument();
-    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-    expect(sheet()).toHaveAttribute("data-phone-sheet");
+    // A phone's sheet, drawn as every one is (SheetContent).
+    expectPhoneSheet(sheet());
     // Hidden by the dialog itself (aria-hidden), so nameless to a query.
     const button = screen
       .getAllByRole("button", { hidden: true })

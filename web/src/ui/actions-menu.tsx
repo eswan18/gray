@@ -1,15 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { EllipsisVertical, X } from "lucide-react";
-import {
-  useRef,
-  useState,
-  type ComponentProps,
-  type CSSProperties,
-  type ReactElement,
-} from "react";
+import { useRef, useState, type ComponentProps, type ReactElement } from "react";
 
-import { useVisibleArea } from "@/features/phone/viewport";
+import { SheetContent } from "@/features/phone/sheet";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -43,9 +37,6 @@ const lineClass = cn(
   "flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left",
   "hover:bg-chip active:bg-chip",
 );
-
-/** The least room the sheet leaves above itself, so the page behind still shows (the add sheet's). */
-const SHEET_TOP_GAP = 24;
 
 /**
  * The menu of a thing's few actions (phase 2 design 6.8, "Menus"): on a
@@ -119,10 +110,6 @@ function PhoneActions({ name, title, actions, children }: ActionsMenuProps) {
   const [open, setOpen] = useState(false);
   const chosen = useChosen();
   const first = useRef<HTMLButtonElement>(null);
-  const visible = useVisibleArea();
-  const style: CSSProperties | undefined = visible
-    ? { bottom: visible.bottom, maxHeight: Math.max(0, visible.height - SHEET_TOP_GAP) }
-    : undefined;
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>{children}</Dialog.Trigger>
@@ -133,9 +120,7 @@ function PhoneActions({ name, title, actions, children }: ActionsMenuProps) {
             "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
           )}
         />
-        <Dialog.Content
-          // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-          data-phone-sheet=""
+        <SheetContent
           aria-label={name}
           aria-labelledby={undefined}
           aria-describedby={undefined}
@@ -144,13 +129,6 @@ function PhoneActions({ name, title, actions, children }: ActionsMenuProps) {
             first.current?.focus();
           }}
           onCloseAutoFocus={chosen.onCloseAutoFocus}
-          style={style}
-          className={cn(
-            "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-24px)] flex-col",
-            "rounded-t-lg border-t border-line bg-raised text-fg shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
-            "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-            "motion-safe:starting:translate-y-full",
-          )}
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-line pr-1 pl-4">
             <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-semibold">
@@ -178,7 +156,7 @@ function PhoneActions({ name, title, actions, children }: ActionsMenuProps) {
               </button>
             ))}
           </div>
-        </Dialog.Content>
+        </SheetContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

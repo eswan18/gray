@@ -157,8 +157,9 @@ treat a change to what it renders, stores or sends as a security change.
   contrast in both themes and fails under 4.5:1 for text and 3:1 for a
   control's border and the focus ring. Meaning never rests on colour
   alone.
-- **Like things look alike.** A dialog, a popover or menu, and the scrim
-  under a modal come from `ui/surface.ts`; a field that is its own box,
+- **Like things look alike.** A dialog, a popover or menu, a phone's
+  sheet and the scrim under a modal come from `ui/surface.ts`, a sheet
+  drawn only by `SheetContent` (`features/phone/sheet.tsx`); a field that is its own box,
   and its height, from `ui/control.ts` (`controlClass`); every select from
   `ui/select.tsx`, never a bare `<select>`; a button from `ui/button.tsx`.
   On desktop a one-line field and a button with words, bordered or not
@@ -183,8 +184,9 @@ treat a change to what it renders, stores or sends as a security change.
   follow as the page scrolls, and, while a phone's sheet is open, under
   the band the highest sheet's header reaches, drawn above every sheet.
   Every sheet a phone shows carries `data-phone-sheet` on its dialog's
-  content, which is what moves the toasts down: a new one carries it too,
-  or a toast lies over its header and Close.
+  content, which is what moves the toasts down: `SheetContent` puts it
+  there, and `features/phone/sheet.test.tsx` fails if any other file
+  does, or draws a sheet's look itself.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,
