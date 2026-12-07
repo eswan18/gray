@@ -16,11 +16,10 @@ import (
 // The codes of the error envelope (design section 7.1). The handler layer
 // maps each to its HTTP status.
 const (
-	CodeValidation   = "VALIDATION_ERROR"
-	CodeUnauthorized = "UNAUTHORIZED"
-	CodeNotFound     = "NOT_FOUND"
-	CodeDatabase     = "DATABASE_ERROR"
-	CodeUnknown      = "UNKNOWN_ERROR"
+	CodeValidation = "VALIDATION_ERROR"
+	CodeNotFound   = "NOT_FOUND"
+	CodeDatabase   = "DATABASE_ERROR"
+	CodeUnknown    = "UNKNOWN_ERROR"
 	// CodeBusy is a request the server had no room for just now, through
 	// no fault of the request: a task list that waited and did not get its
 	// turn to run a filter. The client may send it again in a moment.
@@ -62,11 +61,6 @@ func Validation(message string, fields map[string][]string) *Error {
 // not see, so that the API does not reveal that it exists.
 func NotFound() *Error {
 	return &Error{Code: CodeNotFound, Message: "Not found"}
-}
-
-// Unauthorized is an UNAUTHORIZED.
-func Unauthorized() *Error {
-	return &Error{Code: CodeUnauthorized, Message: "Not allowed"}
 }
 
 // Busy is a BUSY: try again in a moment.

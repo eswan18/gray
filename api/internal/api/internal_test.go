@@ -59,7 +59,6 @@ func TestErrorsAreConvertedByCode(t *testing.T) {
 			`{"error":{"code":"VALIDATION_ERROR","message":"Invalid request","fields":{"title":["title is required"]}}}`, "", false},
 		{"not found", ops.NotFound(), 404, `{"error":{"code":"NOT_FOUND","message":"Not found"}}`, "", false},
 		{"not found, wrapped", fmt.Errorf("x: %w", ops.NotFound()), 404, `{"error":{"code":"NOT_FOUND","message":"Not found"}}`, "", false},
-		{"unauthorized", ops.Unauthorized(), 403, `{"error":{"code":"UNAUTHORIZED","message":"Not allowed"}}`, "", false},
 		{"conflict", ops.Conflict("This task was edited after it was completed; reopen is no longer possible"), 409,
 			`{"error":{"code":"CONFLICT","message":"This task was edited after it was completed; reopen is no longer possible"}}`, "", false},
 		{"busy", ops.Busy("The server is busy running other filters; try again in a moment"), 429,
