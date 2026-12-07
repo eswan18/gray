@@ -136,8 +136,9 @@ func (h *Harness) comments(u *User, id uuid.UUID) []string {
 // server and identity and comes back to the home, which for a new account
 // is the quick add and the welcome (welcome_test.go); a task added there,
 // undated, is counted in Beyond, closed at the end of Coming up, and opened
-// shows it, its title a link to its full id; the rules are shown under
-// each heading, and Beyond's under its toggle.
+// shows it, its title a link to its full id; each section's query is behind
+// the icon on its heading's line, Beyond's on its toggle's row, and no line
+// of SQL shows.
 func TestSignInAddAndSee(t *testing.T) {
 	h := New(t)
 	h.Go("/")
@@ -167,11 +168,11 @@ func TestSignInAddAndSee(t *testing.T) {
 	assert.Equal(t, "/task/"+id.String(), h.Attr(Link("Buy milk"), "href"), "the title links to the task's full id")
 
 	for _, name := range []string{"Today", "Coming up"} {
-		h.WaitVisible(Section(name))
-		assert.Contains(t, h.Text(Section(name)), sectionRules[name], "the %s section shows its rule", name)
+		h.WaitVisible(Button("Show the query for " + name + ": " + sectionRules[name]).Within(Section(name)))
+		assert.NotContains(t, h.Text(Section(name)), sectionRules[name], "the %s section shows no line of SQL", name)
 	}
 	assert.Zero(t, h.Count(Section("Ready")), "the Overview has no section Ready: it is Beyond")
-	h.WaitVisible(Button("Show the SQL for Beyond: " + sectionRules["Ready"]).Within(Section("Coming up")))
+	h.WaitVisible(Button("Show the query for Beyond: " + sectionRules["Ready"]).Within(Section("Coming up")))
 	assert.Zero(t, h.Count(Section("Overdue")), "an empty Overdue is not shown")
 	h.WaitText("Nothing due today.")
 	h.RequireNoCSPViolations()
@@ -433,8 +434,7 @@ func TestTodayHoldsWhatIsLate(t *testing.T) {
 
 	h.Go("/")
 	for _, name := range []string{"Overdue", "Today"} {
-		h.WaitVisible(Section(name))
-		assert.Contains(t, h.Text(Section(name)), sectionRules[name], "the %s section shows its rule", name)
+		h.WaitVisible(Button("Show the query for " + name + ": " + sectionRules[name]).Within(Section(name)))
 	}
 	for _, title := range []string{"Stretch", "Call the bank", "Water the plants"} {
 		h.WaitVisible(Row(title).Within(Section("Today")))

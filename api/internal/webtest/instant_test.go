@@ -242,6 +242,26 @@ func (tab *Tab) skeletonHeadingTop(text string) float64 {
 	return *top
 }
 
+// skeletonFirstRowTop is the top of the first row's shape in the skeleton
+// whose status says text: where the first section's first row will be.
+func (tab *Tab) skeletonFirstRowTop(text string) float64 {
+	tab.t.Helper()
+	f := tab.waitStatus(tasks, text)
+	ctx, cancel := tab.step()
+	defer cancel()
+	var top *float64
+	if err := tab.callOn(ctx, f.backend, `function () {
+		const row = this.closest('[aria-busy="true"]')?.querySelector("li");
+		return row ? row.getBoundingClientRect().top : null;
+	}`, &top); err != nil {
+		tab.fail("the skeleton's first row: %v", err)
+	}
+	if top == nil {
+		tab.fail("the skeleton saying %q has no row", text)
+	}
+	return *top
+}
+
 // shell is where the frame's parts are: quick add's field and the rail's
 // width on desktop, the add button on a phone, the header, and the first
 // section's heading.
@@ -366,8 +386,8 @@ func snapshotBeforeTheDatabase(t *testing.T, phone bool) {
 // GET /me has answered, the header with "Gray" and the search, the rail,
 // and in main the skeleton, busy, its status saying "Loading your tasks…";
 // no row, no account button, no "Nothing yet", no welcome. Once the
-// database wakes the rows come, the first section's heading where the
-// skeleton's first heading was.
+// database wakes the rows come, the first section's heading and first row
+// where the skeleton's were.
 func TestWithoutASnapshotTheShellComesFirst(t *testing.T) {
 	shellBeforeMe(t, false)
 }
@@ -408,7 +428,7 @@ func shellBeforeMe(t *testing.T, phone bool) {
 		h.WaitVisible(Field("Search").Within(banner))
 		h.WaitVisible(railNav)
 	}
-	top := h.skeletonHeadingTop(loading)
+	top, rowTop := h.skeletonHeadingTop(loading), h.skeletonFirstRowTop(loading)
 	assert.Zero(t, h.Count(Button("Account")), "the account button waits for /me")
 	for _, title := range titles {
 		assert.Zero(t, h.Count(Row(title)), "%q shown before /me", title)
@@ -423,6 +443,9 @@ func shellBeforeMe(t *testing.T, phone bool) {
 	h.WaitStill()
 	assert.InDelta(t, top, h.Box(Heading("Today").Within(Section("Today"))).Y, 0.5,
 		"the first section's heading is where the skeleton's was")
+	var firstRow float64
+	h.measure(Section("Today"), `function () { return this.querySelector("li").getBoundingClientRect().top; }`, &firstRow)
+	assert.InDelta(t, rowTop, firstRow, 0.5, "the first section's first row is where the skeleton's was")
 	h.requireNeverHeld(nothing, welcome)
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -240,14 +240,16 @@ describe("Beyond, at the end of Coming up on the Overview", () => {
     });
   const beyondButton = () => screen.getByRole("button", { name: /^Beyond\b/ });
 
-  it("is one more toggle after the days, closed, saying its name and its count", () => {
-    show(threeDays(), "desktop", someday());
+  it("is one more toggle after the days, closed, saying its name and its count, then its query", () => {
+    const beyond = someday();
+    show(threeDays(), "desktop", beyond);
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Fri 4 Dec, 2 tasks",
       "Sat 5 Dec, 1 task",
       "Tue 8 Dec, 3 tasks",
       "Beyond, 3 tasks",
+      `Show the query for Beyond: ${beyond.sql}`,
     ]);
     expect(beyondButton()).toHaveTextContent(/^Beyond 3 tasks$/);
     expect(beyondButton()).toHaveAttribute("aria-expanded", "false");
@@ -258,25 +260,32 @@ describe("Beyond, at the end of Coming up on the Overview", () => {
         name: /^Beyond/,
       }),
     ).toBeNull();
-    // Closed: no rows, and no rule.
+    // Closed: no rows; its query is there all the same, its count standing
+    // by that clause whether the rows show or not.
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Show the SQL for Beyond/ })).toBeNull();
+    const query = screen.getByRole("button", { name: /^Show the query for Beyond: / });
+    // The toggle's sibling, never inside it (a button in a button), right
+    // after its words on the toggle's row.
+    expect(beyondButton()).not.toContainElement(query);
+    expect(query.previousElementSibling).toBe(beyondButton().closest("h3"));
     const panel = document.getElementById(beyondButton().getAttribute("aria-controls")!);
     expect(panel).not.toBeVisible();
     expect(panel).toBeEmptyDOMElement();
   });
 
-  it("opens to show its rule, the server's clause for the section, and its rows, and closes again", async () => {
+  it("opens to show its rows, and closes again, its query staying on its row", async () => {
     const beyond = someday();
     const { user } = show(threeDays(), "desktop", beyond);
     await user.click(beyondButton());
     expect(beyondButton()).toHaveAttribute("aria-expanded", "true");
     const panel = document.getElementById(beyondButton().getAttribute("aria-controls")!)!;
     expect(panel).toBeVisible();
-    const rule = within(panel).getByRole("button", {
-      name: `Show the SQL for Beyond: ${beyond.sql}`,
-    });
-    expect(rule.querySelector("code")!.textContent).toBe(beyond.sql);
+    // No line of SQL under the toggle: the query stays behind its icon.
+    expect(panel.querySelector("code")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Show the query/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: `Show the query for Beyond: ${beyond.sql}` }),
+    ).toBeInTheDocument();
     expect(
       within(panel)
         .getAllByRole("link")
@@ -295,13 +304,24 @@ describe("Beyond, at the end of Coming up on the Overview", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("opens its rule's popover, named Beyond", async () => {
+  it("opens its query's popover, named Beyond, closed or open, and leaves Beyond as it was", async () => {
     const beyond = someday();
     const { user } = show(threeDays(), "desktop", beyond);
-    await user.click(beyondButton());
-    await user.click(screen.getByRole("button", { name: /^Show the SQL for Beyond: / }));
+    const query = () => screen.getByRole("button", { name: /^Show the query for Beyond: / });
+    await user.click(query());
     const popover = await screen.findByRole("dialog", { name: "Beyond" });
+    expect(within(popover).getByText("Query")).toBeInTheDocument();
     expect(within(popover).getByText(beyond.sql)).toBeInTheDocument();
+    // Pressing the icon is not pressing the toggle under it.
+    expect(beyondButton()).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(query()).toHaveFocus();
+
+    await user.click(beyondButton());
+    await user.click(query());
+    await screen.findByRole("dialog", { name: "Beyond" });
+    expect(beyondButton()).toHaveAttribute("aria-expanded", "true");
   });
 
   it("opens with the keyboard", async () => {
@@ -353,16 +373,24 @@ describe("Beyond, at the end of Coming up on the Overview", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("gives a phone's Beyond a 52 px toggle, as a day's, and its rule a 44 px target of its own", async () => {
-    const { user } = show(threeDays(), "phone", someday());
-    expect(beyondButton()).toHaveClass("min-h-[52px]");
-    await user.click(beyondButton());
-    const rule = screen.getByRole("button", { name: /^Show the SQL for Beyond: / });
-    // Under a control, not a heading's line: its target is its own height,
-    // never an ::after over the toggle above it.
-    expect(rule).toHaveClass("min-h-11");
-    expect(rule.className).not.toMatch(/after:-top/);
-  });
+  it.each([
+    ["desktop", "min-h-[38px]", "after:size-6"],
+    ["phone", "min-h-[52px]", "after:size-11"],
+  ] as const)(
+    "gives Beyond a day's toggle, its target the row's width, and its query a target of its own above it (%s)",
+    (layout, height, target) => {
+      show(threeDays(), layout, someday());
+      expect(beyondButton()).toHaveClass(height);
+      // The toggle is as wide as its words; its ::after spans the row, as a
+      // day's whole row is its toggle.
+      expect(beyondButton()).toHaveClass("after:absolute", "after:inset-0");
+      expect(beyondButton()).not.toHaveClass("relative");
+      expect(beyondButton().closest("h3")!.parentElement).toHaveClass("relative");
+      // The query's icon lies above that target, with its own, centred on it.
+      const query = screen.getByRole("button", { name: /^Show the query for Beyond: / });
+      expect(query).toHaveClass("relative", "z-[1]", target);
+    },
+  );
 });
 
 describe("the keyboard's order over Coming up and Beyond", () => {

@@ -103,7 +103,7 @@ describe("the home screen", () => {
     );
     const { user } = show();
     const comingUp = await screen.findByRole("region", { name: "Coming up" });
-    // The heading's count is the days', as its rule says.
+    // The heading's count is the days', as its query says.
     const heading = within(comingUp).getByRole("heading", { level: 2 });
     expect(heading.nextElementSibling).toHaveTextContent(/^1\s*1 task$/);
     expect(beyond()).toHaveAccessibleName("Beyond, 2 tasks");
@@ -114,7 +114,7 @@ describe("the home screen", () => {
     expect(within(comingUp).getByRole("link", { name: "Paint the fence" })).toBeInTheDocument();
     expect(
       within(comingUp).getByRole("button", {
-        name: `Show the SQL for Beyond: ${homeSection({ key: "ready" }).sql}`,
+        name: `Show the query for Beyond: ${homeSection({ key: "ready" }).sql}`,
       }),
     ).toBeInTheDocument();
   });

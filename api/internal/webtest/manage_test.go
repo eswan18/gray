@@ -290,7 +290,7 @@ func TestManagingSavedFilters(t *testing.T) {
 	h.WaitVisible(ScreenHeading("Urgent"))
 	h.WaitVisible(Row("Fairly urgent"))
 	h.WaitFocus(Button("Edit filter"))
-	h.WaitVisible(Button("Show the SQL for Urgent: priority <= 2"))
+	h.WaitVisible(Button("Show the query for Urgent: priority <= 2"))
 
 	// Deleted from its screen.
 	h.Click(Button("Edit filter"))

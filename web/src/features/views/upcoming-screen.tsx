@@ -3,9 +3,9 @@ import { useMemo } from "react";
 import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { UpcomingDays } from "@/features/home/coming-up";
-import { HeadingCount } from "@/features/home/heading-count";
+import { CountWithQuery } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
-import { SectionRule } from "@/features/home/section-rule";
+import { SectionQuery } from "@/features/home/section-query";
 import { useSectionSelection } from "@/features/home/sections";
 import { ShowAll } from "@/features/home/show-all";
 import { countFigure, upcomingCountWords } from "@/features/rail/rail-model";
@@ -21,13 +21,13 @@ import { RowsWaitContext } from "@/ui/rows-wait";
 /** Quick add's screen: the personal project, no date (phase 2 design 8). */
 const UPCOMING_SCREEN: QuickAddScreen = { kind: "upcoming" };
 
-/** The screen's name, which its rule's button and popover name too. */
+/** The screen's name, which its query's button and popover name too. */
 const NAME = "Upcoming";
 
 /**
  * Upcoming (phase 2 design 6.4), at /upcoming: the Overview's Coming up,
- * open, from the Overview's own data. Under the heading and its count, the
- * section's rule as the server sends it; then quick add; then each day of
+ * open, from the Overview's own data. The heading, its count and the info
+ * icon of the section's query as the server sends it; then quick add; then each day of
  * the next seven that has tasks, headed by the day and its count, with its
  * rows (UpcomingDays). The answer holds Coming up's first 50 tasks and
  * every day's count over the whole section, so the screen ends in "Show
@@ -99,17 +99,18 @@ export function UpcomingScreen() {
 
   return (
     <>
-      <div className="flex flex-col">
-        <ScreenHeading title={NAME}>
-          {section ? (
-            <HeadingCount
-              shown={countFigure(section.count)}
-              said={upcomingCountWords(section.count)}
-            />
-          ) : null}
-        </ScreenHeading>
-        {section ? <SectionRule name={NAME} sql={section.sql} layout={layout} /> : null}
-      </div>
+      <ScreenHeading title={NAME}>
+        {section ? (
+          <CountWithQuery
+            count={{
+              shown: countFigure(section.count),
+              said: upcomingCountWords(section.count),
+            }}
+          >
+            <SectionQuery name={NAME} sql={section.sql} layout={layout} place="screen" />
+          </CountWithQuery>
+        ) : null}
+      </ScreenHeading>
       <QuickAddSlot layout={layout} selectedId={selectedId} screen={UPCOMING_SCREEN} />
       <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
     </>

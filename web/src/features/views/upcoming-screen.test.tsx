@@ -50,17 +50,26 @@ function show(layout: Layout = "desktop") {
 }
 
 describe("Upcoming", () => {
-  it("is headed Upcoming, the page's name, with Coming up's count and its rule", async () => {
+  it("is headed Upcoming, the page's name, with Coming up's count and its query's icon after it", async () => {
     const seen = answers("get", "/api/internal/home", ok(week()));
-    show();
+    const { user } = show();
     const h1 = await screen.findByRole("heading", { level: 1, name: "Upcoming" });
     await waitFor(() => expect(document.title).toBe("Upcoming · Gray"));
     const count = h1.nextElementSibling as HTMLElement;
     expect(within(count).getByText("3")).toHaveAttribute("aria-hidden", "true");
     expect(within(count).getByText("3 tasks")).toBeInTheDocument();
-    expect(
-      await screen.findByRole("button", { name: `Show the SQL for Upcoming: ${CLAUSE}` }),
-    ).toBeInTheDocument();
+    const query = await screen.findByRole("button", {
+      name: `Show the query for Upcoming: ${CLAUSE}`,
+    });
+    // Kept with the count, after it; a 16 px icon by the count's words.
+    expect(count).toContainElement(query);
+    expect(count.lastElementChild).toBe(query);
+    expect(query.querySelector("svg")).toHaveAttribute("width", "16");
+    // No line of SQL on the page.
+    expect(screen.queryByText(CLAUSE)).toBeNull();
+    await user.click(query);
+    const surface = await screen.findByRole("dialog", { name: "Upcoming" });
+    expect(surface).toHaveTextContent(`Query${CLAUSE}`);
     expect(seen).toHaveLength(1);
   });
 
@@ -144,13 +153,13 @@ describe("Upcoming", () => {
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
   });
 
-  it("puts quick add after the rule and before the days", async () => {
+  it("puts quick add after the heading and its query, and before the days", async () => {
     answers("get", "/api/internal/home", ok(week()));
     show();
     const field = await screen.findByRole("textbox", { name: "Add a task" });
-    const rule = await screen.findByRole("button", { name: /^Show the SQL for Upcoming/ });
+    const query = await screen.findByRole("button", { name: /^Show the query for Upcoming/ });
     const first = screen.getAllByRole("heading", { level: 2 })[0];
-    expect(rule.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(query.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(field.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

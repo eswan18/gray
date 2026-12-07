@@ -158,13 +158,25 @@ describe("a project's screen", () => {
     expect(h2s()).toEqual(["Today", "Ready", "Coming up"]);
   });
 
-  it("shows each section's rule unchanged, its popover saying it is the project's alone", async () => {
+  it("shows each section's query unchanged, its popover saying it is the project's alone", async () => {
     const { user } = show();
     const ready = await screen.findByRole("region", { name: "Ready" });
     const sql = homeSection({ key: "ready" }).sql;
-    await user.click(within(ready).getByRole("button", { name: `Show the SQL for Ready: ${sql}` }));
+    // Every section's query on its heading's line, and no line of SQL.
+    const sections = screen.getAllByRole("region").filter((r) => r.tagName === "SECTION");
+    expect(sections.length).toBeGreaterThan(1);
+    for (const region of sections) {
+      const heading = within(region).getByRole("heading", { level: 2 });
+      expect(heading.parentElement!.lastElementChild).toHaveAccessibleName(
+        new RegExp(`^Show the query for ${heading.textContent}: `),
+      );
+      expect(region.querySelector("code")).toBeNull();
+    }
+    await user.click(
+      within(ready).getByRole("button", { name: `Show the query for Ready: ${sql}` }),
+    );
     const surface = await screen.findByRole("dialog", { name: "Ready" });
-    expect(surface).toHaveTextContent(sql);
+    expect(surface).toHaveTextContent(`Query${sql}`);
     expect(surface).toHaveTextContent("Only the tasks of the project “Work”.");
     // No rule of the project's own: the heading states the scope.
     expect(screen.queryByText(/project = /)).toBeNull();

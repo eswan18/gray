@@ -43,13 +43,13 @@ func TestEveryScreenIsAccessible(t *testing.T) {
 	h.OpenBeyond()
 	h.WaitVisible(Row("Whenever").Within(Section("Coming up")))
 	h.Axe("the home, a day and Beyond open")
-	// A section's rule, opened whole.
-	h.Click(RoleMatching("button", `^Show the SQL for Today: `))
+	// A section's query, opened whole.
+	h.Click(RoleMatching("button", `^Show the query for Today: `))
 	h.WaitVisible(Dialog("Today"))
-	h.Axe("a section's SQL")
+	h.Axe("a section's query")
 	h.Press("Escape")
 	h.WaitGone(Dialog("Today"))
-	h.WaitFocus(RoleMatching("button", `^Show the SQL for Today: `))
+	h.WaitFocus(RoleMatching("button", `^Show the query for Today: `))
 
 	h.Go("/task/" + ready.ID.String())
 	h.WaitVisible(Panel("Whenever"))
@@ -85,7 +85,7 @@ func TestEveryScreenIsAccessible(t *testing.T) {
 // TestThePhase2ScreensAreAccessible: axe-core finds nothing, in either
 // theme, on the screens of phase 2 and the ways to them: the rail open
 // over the Overview and pinned; Today; Upcoming; a project's screen and
-// its rule's popover; a saved filter's screen, and one whose saved text
+// its query's popover; a saved filter's screen, and one whose saved text
 // the server refuses; the search narrowed to a project; the screens of a
 // project and a filter not found; and, on a phone, the header and the
 // "Go to" sheet, whole and narrowed to nothing.
@@ -122,9 +122,9 @@ func TestThePhase2ScreensAreAccessible(t *testing.T) {
 	h.Go("/projects/" + w.work.ID.String())
 	h.WaitVisible(Section("Later"))
 	h.Axe("a project's screen")
-	h.Click(RoleMatching("button", `^Show the SQL for Later: `))
+	h.Click(RoleMatching("button", `^Show the query for Later: `))
 	h.WaitVisible(Dialog("Later"))
-	h.Axe("a project's section's SQL")
+	h.Axe("a project's section's query")
 	h.Press("Escape")
 	h.WaitGone(Dialog("Later"))
 	h.Go("/filters/" + w.week.ID.String())

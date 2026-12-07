@@ -3,10 +3,11 @@ import { useId } from "react";
 import type { DateString, HomeSection, Task } from "@/api/types.gen";
 import { ComingUp } from "@/features/home/coming-up";
 import type { Beyond } from "@/features/home/beyond";
-import { SectionRule } from "@/features/home/section-rule";
+import { SectionQuery } from "@/features/home/section-query";
 import { ShowAll, tasksText } from "@/features/home/show-all";
 import type { Layout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
+import { sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
 import { TaskRow } from "@/ui/task-row";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
@@ -45,11 +46,11 @@ const EMPTY: Readonly<Record<string, string>> = {
 
 /**
  * One section of the home (design 5): its name as a heading (Overdue's in
- * warn), its count, its SQL exactly as the server sent it, which is the
- * truth of what it shows (one line, pressed for the whole: SectionRule),
- * and its rows. Rendered from the server's data
+ * warn), its count, and beside them the info icon that opens its SQL
+ * exactly as the server sent it, which is the truth of what it shows
+ * (SectionQuery); then its rows. Rendered from the server's data
  * alone, so a screen of the user's own sections later is this component
- * with other data (design 12). Narrowed to a project (scope), its rule's
+ * with other data (design 12). Narrowed to a project (scope), its query's
  * popover says so, its "Show all" keeps the project, and its rows show
  * their labels, the project being every row's.
  */
@@ -90,13 +91,16 @@ export function Section(props: SectionProps) {
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col">
-      <div className={cn("flex items-baseline", phone ? "gap-2" : "gap-2.5")}>
+      <div
+        className={cn(
+          "flex items-baseline",
+          phone ? "gap-2" : "gap-2.5",
+          sectionHeadingRoom(layout),
+        )}
+      >
         <h2
           id={headingId}
-          className={cn(
-            "text-small font-semibold tracking-[0.08em] uppercase",
-            section.key === "overdue" ? "text-warn" : "text-fg",
-          )}
+          className={cn(sectionHeadingText, section.key === "overdue" ? "text-warn" : "text-fg")}
         >
           {section.name}
         </h2>
@@ -104,13 +108,14 @@ export function Section(props: SectionProps) {
           <span aria-hidden="true">{section.count}</span>
           <VisuallyHidden>{tasksText(section.count)}</VisuallyHidden>
         </span>
+        <SectionQuery
+          name={section.name}
+          sql={section.sql}
+          layout={layout}
+          place="section"
+          scope={scope?.projectName}
+        />
       </div>
-      <SectionRule
-        name={section.name}
-        sql={section.sql}
-        layout={layout}
-        scope={scope?.projectName}
-      />
       {body}
       {!section.group_by_day && section.count > section.tasks.length ? (
         <ShowAll section={section} layout={layout} projectId={scope?.projectId} />

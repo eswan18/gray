@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import type { Layout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
+import { sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
 
 /**
  * Skeletons: the shapes of what is on its way, drawn where it will land so
@@ -128,7 +129,11 @@ export function SkeletonRows({ layout, count }: { layout: Layout; count: number 
   );
 }
 
-/** A section's heading and its rule as Section draws them (section.tsx), then rows. */
+/**
+ * A section's heading line as Section draws them (section.tsx), the room
+ * under it, then rows. The query's icon on the heading's line is not
+ * drawn: it is no taller than the line's words.
+ */
 export function SkeletonSection({
   layout,
   rows,
@@ -138,12 +143,10 @@ export function SkeletonSection({
   rows: number;
   heading?: string;
 }) {
-  const phone = layout === "phone";
   return (
     <div className="flex flex-col">
-      <TextBar textClass="text-small font-semibold tracking-[0.08em] uppercase" width={heading} />
-      <span className={cn("block", phone ? "mt-[3px] mb-1.5" : "mt-1 mb-2")}>
-        <TextBar textClass={cn("font-mono", phone ? "text-[11px]" : "text-sql")} width="w-3/5" />
+      <span className={cn("block", sectionHeadingRoom(layout))}>
+        <TextBar textClass={sectionHeadingText} width={heading} />
       </span>
       <SkeletonRows layout={layout} count={rows} />
     </div>
@@ -152,7 +155,7 @@ export function SkeletonSection({
 
 /**
  * A screen of sections waiting for them (the Overview, Today, Upcoming, a
- * project's): two sections' headings, rules and rows, spaced as the
+ * project's): two sections' headings and rows, spaced as the
  * sections are, the first heading where the first section's will be.
  */
 export function SkeletonSections({

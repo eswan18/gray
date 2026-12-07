@@ -31,7 +31,7 @@ function show(section: HomeSection, layout: Layout = "desktop", props: Partial<S
 const region = (name: string) => screen.getByRole("region", { name });
 
 describe("a section", () => {
-  it("has its name as a heading, its count, its SQL exactly, and its rows in order", () => {
+  it("has its name as a heading, its count, its query's icon, and its rows in order", () => {
     const tasks = [
       task({ title: "Water plants", due_date: TODAY, display_due_date: TODAY }),
       task({ title: "Call the bank", due_date: TODAY, display_due_date: TODAY, due_time: "16:00" }),
@@ -46,17 +46,18 @@ describe("a section", () => {
     // The count reads as "2 tasks"; the eye sees "2".
     expect(within(today).getByText("2 tasks")).toBeInTheDocument();
 
-    // The rule, exactly as the server sent it, on one line, a button.
-    const rule = within(today).getByRole("button", {
-      name: `Show the SQL for Today: ${section.sql}`,
+    // The query, exactly as the server sent it, behind an icon on the
+    // heading's line, right after the count; no line of SQL on the page.
+    const query = within(today).getByRole("button", {
+      name: `Show the query for Today: ${section.sql}`,
     });
-    expect(rule.querySelector("code")!.textContent).toBe(section.sql);
-    expect(rule.querySelector("code")).toHaveClass(
-      "font-mono",
-      "text-sql",
-      "text-muted",
-      "truncate",
-    );
+    const line = heading.parentElement!;
+    expect([...line.children].map((c) => c.tagName)).toEqual(["H2", "SPAN", "BUTTON"]);
+    expect(line.lastElementChild).toBe(query);
+    expect(query).toHaveClass("text-muted");
+    expect(query.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(today.querySelector("code")).toBeNull();
+    expect(today).not.toHaveTextContent(section.sql);
 
     const list = within(today).getByRole("list");
     const items = within(list).getAllByRole("listitem");
@@ -87,9 +88,9 @@ describe("a section", () => {
     expect(within(t).getByText("Nothing due today.")).toHaveClass("text-muted");
     expect(within(t).getByText("0 tasks")).toBeInTheDocument();
     expect(within(t).queryByRole("list")).toBeNull();
-    // The rule still shows: it is what the section is.
+    // The query is still one press away: it is what the section is.
     expect(
-      within(t).getByRole("button", { name: /^Show the SQL for Today: / }),
+      within(t).getByRole("button", { name: /^Show the query for Today: / }),
     ).toBeInTheDocument();
     today.unmount();
 
@@ -146,12 +147,18 @@ describe("a section", () => {
     expect(document.getElementById("row-" + c.id)).toHaveClass("bg-chip");
   });
 
-  it("uses the phone's sizes on a phone", () => {
-    show(homeSection({ key: "today" }), "phone");
-    const sql = region("Today").querySelector("code")!;
-    expect(sql).toHaveClass("text-[11px]");
-    expect(sql).not.toHaveClass("text-sql");
-  });
+  it.each([
+    ["desktop", "mb-2"],
+    ["phone", "mb-3.5"],
+  ] as const)(
+    "leaves room under its heading's line before its rows, as its skeleton does (%s)",
+    (layout, room) => {
+      show(homeSection({ key: "today", tasks: [task()] }), layout);
+      const line = within(region("Today")).getByRole("heading", { level: 2 }).parentElement!;
+      expect(line).toHaveClass(room);
+      expect(line.nextElementSibling!.tagName).toBe("UL");
+    },
+  );
 
   it("renders a hostile name and SQL as text", () => {
     show(
@@ -165,53 +172,63 @@ describe("a section", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: "<img src=x onerror=alert(1)>" }),
     ).toBeInTheDocument();
-    expect(document.querySelector("code")!.textContent).toBe("title = '<script>alert(1)</script>'");
+    expect(
+      screen.getByRole("button", {
+        name: "Show the query for <img src=x onerror=alert(1)>: title = '<script>alert(1)</script>'",
+      }),
+    ).toBeInTheDocument();
   });
 });
 
-describe("a section's SQL", () => {
+describe("a section's query", () => {
   const today = () =>
     homeSection({
       key: "today",
       tasks: [task({ title: "Water plants", due_date: TODAY, display_due_date: TODAY })],
     });
-  const ruleButton = (name = "Today") =>
-    screen.getByRole("button", { name: new RegExp(`^Show the SQL for ${name}: `) });
+  const queryButton = (name = "Today") =>
+    screen.getByRole("button", { name: new RegExp(`^Show the query for ${name}: `) });
 
-  it.each(["desktop", "phone"] as const)(
-    "is one line, cut with an ellipsis, a button that says what it shows (%s)",
-    (layout) => {
+  it.each([
+    ["desktop", "after:size-6"],
+    ["phone", "after:size-11"],
+  ] as const)(
+    "is a quiet icon, a button named by what it does and the whole clause, its target centred on it (%s)",
+    (layout, target) => {
       const section = today();
       show(section, layout);
-      const rule = ruleButton();
-      // One line: the code does not wrap, and what does not fit is cut.
-      expect(rule.querySelector("code")).toHaveClass("truncate", "block");
-      expect(rule).toHaveAttribute("aria-haspopup", "dialog");
-      expect(rule).toHaveAttribute("aria-expanded", "false");
-      // The whole clause is its name, after what it does, even when cut.
-      expect(rule).toHaveAccessibleName(`Show the SQL for Today: ${section.sql}`);
-      if (layout === "phone") {
-        // A 44 px target that keeps the line's height: an ::after over the
-        // heading's line above it and the gap below it (24 + 15 + 6 px;
-        // measured in a browser by webtest's TestPhone).
-        expect(rule).toHaveClass("relative", "after:absolute", "after:-top-6", "after:-bottom-1.5");
-      }
+      const query = queryButton();
+      expect(query).toHaveAttribute("aria-haspopup", "dialog");
+      expect(query).toHaveAttribute("aria-expanded", "false");
+      // The whole clause is its name, after what it does: a screen reader
+      // hears the query without opening it.
+      expect(query).toHaveAccessibleName(`Show the query for Today: ${section.sql}`);
+      // The icon's size; the line keeps its height. Its target, an ::after
+      // centred on it, is 24 px on desktop and 44 on a phone (measured in a
+      // browser by webtest's TestASectionsQuerySharesItsHeadingsLine).
+      expect(query.querySelector("svg")).toHaveAttribute("width", "14");
+      expect(query).toHaveClass("relative", "after:absolute", target);
     },
   );
 
   it.each(["desktop", "phone"] as const)(
-    "shows the section's name and its whole SQL, as text, and Escape closes it, focus back on the line (%s)",
+    'shows the section\'s name, "Query" and the whole clause, as text, and Escape closes it, focus back on the icon (%s)',
     async (layout) => {
       const sql = "due_date = CURRENT_DATE AND title <> '<b>x</b>' AND completed_at IS NULL";
       const section = homeSection({ key: "today", sql });
       show(section, layout);
       const user = userEvent.setup();
-      await user.click(ruleButton());
+      await user.click(queryButton());
       const surface = await screen.findByRole("dialog", { name: "Today" });
-      expect(ruleButton()).toHaveAttribute("aria-expanded", "true");
+      expect(queryButton()).toHaveAttribute("aria-expanded", "true");
       const whole = within(surface).getByText(sql);
       expect(whole.tagName).toBe("PRE");
       expect(whole).toHaveClass("font-mono", "whitespace-pre-wrap", "select-text");
+      // "Query" on its own line, right above the clause.
+      const label = within(surface).getByText("Query");
+      expect(label.nextElementSibling).toBe(whole);
+      // No scope line off a project's screen.
+      expect(surface).not.toHaveTextContent("Only the tasks");
       // Text, never HTML.
       expect(surface.querySelector("b")).toBeNull();
       // Read only: nothing in it takes text.
@@ -219,25 +236,25 @@ describe("a section's SQL", () => {
       expect(surface).toContainElement(document.activeElement as HTMLElement);
       await user.keyboard("{Escape}");
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(ruleButton()).toHaveFocus();
+      expect(queryButton()).toHaveFocus();
     },
   );
 
   it("opens from the keyboard, and closes with its Close button", async () => {
     show(today());
     const user = userEvent.setup();
-    ruleButton().focus();
+    queryButton().focus();
     await user.keyboard("{Enter}");
     const surface = await screen.findByRole("dialog", { name: "Today" });
     await user.click(within(surface).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(ruleButton()).toHaveFocus();
+    expect(queryButton()).toHaveFocus();
   });
 
   it("selects the whole clause as it opens, ready to copy", async () => {
     const section = today();
     show(section);
-    await userEvent.setup().click(ruleButton());
+    await userEvent.setup().click(queryButton());
     await screen.findByRole("dialog", { name: "Today" });
     await waitFor(() => expect(window.getSelection()?.toString()).toBe(section.sql));
   });
@@ -249,7 +266,7 @@ describe("a section's SQL", () => {
         show(today(), layout);
         const options: axe.RunOptions = { rules: { "color-contrast": { enabled: false } } };
         expect((await axe.run(document.body, options)).violations).toEqual([]);
-        await userEvent.setup().click(ruleButton());
+        await userEvent.setup().click(queryButton());
         await screen.findByRole("dialog", { name: "Today" });
         expect((await axe.run(document.body, options)).violations).toEqual([]);
       });
@@ -267,12 +284,12 @@ describe("a section scoped to a project", () => {
     const user = userEvent.setup();
     const section = homeSection({ key: "ready", tasks: [task({ title: "Draft the plan" })] });
     show(section, "desktop", { scope: WORK });
-    const rule = within(region("Ready")).getByRole("button", {
-      name: `Show the SQL for Ready: ${section.sql}`,
+    const query = within(region("Ready")).getByRole("button", {
+      name: `Show the query for Ready: ${section.sql}`,
     });
-    expect(rule).toHaveTextContent(section.sql);
-    await user.click(rule);
+    await user.click(query);
     const surface = await screen.findByRole("dialog", { name: "Ready" });
+    expect(within(surface).getByText("Query").nextElementSibling).toHaveTextContent(section.sql);
     expect(within(surface).getByText(section.sql)).toBeInTheDocument();
     const scope = within(surface).getByText(
       (_, el) => el?.tagName === "P" && el.textContent === "Only the tasks of the project “Work”.",
