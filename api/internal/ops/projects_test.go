@@ -40,7 +40,7 @@ func TestProjectRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
 
-	list, err := e.ops.ListProjects(e.ctx, e.a, ops.ListParams{})
+	list, err := e.ops.ListProjects(e.ctx, e.a, wire.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	// Oldest first by default: the personal project came at sign-up.
@@ -71,7 +71,7 @@ func TestProjectRoundTrip(t *testing.T) {
 	_, err = e.ops.UpdateProject(e.ctx, e.a, created.ID, wire.ProjectPatch{})
 	requireNotFound(t, err)
 	requireNotFound(t, errOf(e.ops.DeleteProject(e.ctx, e.a, created.ID)))
-	list, err = e.ops.ListProjects(e.ctx, e.a, ops.ListParams{})
+	list, err = e.ops.ListProjects(e.ctx, e.a, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{e.personal(e.a)}, projectIDs(list))
 
@@ -106,7 +106,7 @@ func TestProjectIsolation(t *testing.T) {
 	}
 
 	// B sees only B's own project.
-	list, err := e.ops.ListProjects(e.ctx, e.b, ops.ListParams{})
+	list, err := e.ops.ListProjects(e.ctx, e.b, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{e.personal(e.b)}, projectIDs(list))
 
@@ -114,7 +114,7 @@ func TestProjectIsolation(t *testing.T) {
 	got, err := e.ops.GetProject(e.ctx, e.a, pa.ID)
 	require.NoError(t, err)
 	assert.Equal(t, pa, got)
-	list, err = e.ops.ListProjects(e.ctx, e.a, ops.ListParams{})
+	list, err = e.ops.ListProjects(e.ctx, e.a, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{e.personal(e.a), pa.ID}, projectIDs(list))
 	assert.Equal(t, "Personal", list[0].Name)
@@ -205,7 +205,7 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 
 	require.NoError(t, errOf(e.ops.DeleteProject(e.ctx, e.a, p.ID)))
 
-	_, err = e.ops.ListLabels(e.ctx, e.a, p.ID, ops.ListParams{})
+	_, err = e.ops.ListLabels(e.ctx, e.a, p.ID, wire.ListParams{})
 	requireNotFound(t, err)
 	_, err = e.ops.CreateLabel(e.ctx, e.a, p.ID, wire.LabelCreate{Name: "M"})
 	requireNotFound(t, err)
@@ -217,7 +217,7 @@ func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	requireNotFound(t, err)
 	requireNotFound(t, errOf(e.ops.DeleteLabel(e.ctx, e.a, label.ID)))
 
-	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
+	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{})
 	requireNotFound(t, err)
 	_, err = e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "D"})
 	requireNotFound(t, err)

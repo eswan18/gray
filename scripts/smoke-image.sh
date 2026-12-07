@@ -303,7 +303,7 @@ case $out in
   *) fail "migrate with both variables did not say why it refused" "$out" ;;
 esac
 
-step "7. serve, read-only, as the image's user: /api/live, then /api/health"
+step "7. serve, read-only, as the image's user: /api/live, its checked database, a signed-out request"
 sql gray >/dev/null <<SQL
 ALTER ROLE gray_app LOGIN PASSWORD '$app_password';
 SQL
@@ -327,18 +327,28 @@ while ((SECONDS < deadline)); do
   sleep 0.5
 done
 [ "$live" = 200 ] || fail "GET /api/live did not answer 200 within 60 seconds (last: ${live:-none})" "$(logs_of "$serve")"
-health=$(curl --silent --show-error --max-time 10 --write-out '\n%{http_code}' "http://$addr/api/health") ||
-  fail "GET /api/health failed" "$(logs_of "$serve")"
-status=${health##*$'\n'}
-body=${health%$'\n'*}
-[ "$status" = 200 ] || fail "GET /api/health answered $status: $body" "$(logs_of "$serve")"
-[ "${body//[[:space:]]/}" = '{"status":"ok"}' ] || fail "GET /api/health answered $body" "$(logs_of "$serve")"
+expect /api/live 200 "application/json; charset=utf-8" no-store "$api_policy"
+body=$(cat "$tmp/body")
+[ "${body//[[:space:]]/}" = '{"status":"ok"}' ] || fail "GET /api/live answered $body" "$(logs_of "$serve")"
+# serve listens only once it has connected as gray_app and its schema
+# safety check, which holds the database to the newest migration in the
+# build, has passed; it then keeps that connection in its pool.
+case $(logs_of "$serve") in
+  *'"msg":"starting"'*"\"migration\":$latest"*'"msg":"listening"'*) ;;
+  *) fail "serve's log does not show it starting at migration $latest and then listening" "$(logs_of "$serve")" ;;
+esac
+conns=$(sql gray <<<"SELECT count(*) FROM pg_stat_activity WHERE datname = 'gray' AND usename = 'gray_app'")
+[ "$conns" -ge 1 ] || fail "serve holds no connection to the database as gray_app" "$(logs_of "$serve")"
+# A request with no caller is the API's JSON 401, from sign-in, before any
+# database work.
+expect /api/v1/me 401 "application/json; charset=utf-8" no-store "$api_policy"
+grep -q '"code":"UNAUTHORIZED"' "$tmp/body" || fail "GET /api/v1/me signed out is not the JSON 401" "$(cat "$tmp/body")"
 case $(logs_of "$serve") in
   *'"msg":"starting"'*'"build":"dev"'*) fail "serve's build is dev: GIT_SHA did not reach main.version" "$(logs_of "$serve")" ;;
   *'"msg":"starting"'*'"build":"'*) ;;
   *) fail "serve's starting line names no build" "$(logs_of "$serve")" ;;
 esac
-echo "   serve on $addr: live 200, health 200 ${body//[[:space:]]/}"
+echo "   serve on $addr: live 200 ${body//[[:space:]]/}, at migration $latest, $conns connection(s) as gray_app; signed out, /api/v1/me 401"
 
 step "7b. the web app: its page, its files, a missing file, a client address, the API beside it"
 case $(logs_of "$serve") in

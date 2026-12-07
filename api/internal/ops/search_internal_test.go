@@ -54,10 +54,9 @@ func TestSearchTakesNoFilterTurn(t *testing.T) {
 	assert.Equal(t, 1, ownerCount(t, env.tdb, `SELECT count(*) FROM gray.task_events`))
 
 	// The limiter is as the test left it: A's one turn, and no waiter.
-	o.filters.mu.Lock()
-	assert.Equal(t, 1, o.filters.users[env.a].refs)
-	o.filters.mu.Unlock()
-	assert.Equal(t, maxFiltersTotal, len(o.filters.total))
+	assert.Equal(t, 1, o.filters.HeldBy(env.a))
+	assert.Zero(t, o.filters.Waiting(env.a))
+	assert.Equal(t, maxFiltersTotal, o.filters.InUse())
 
 	// A search's text is never logged, whatever it finds or however it is
 	// refused.

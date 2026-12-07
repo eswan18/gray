@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 // The sign-in address, /start, hands out the sign-in's state and PKCE
@@ -142,7 +143,7 @@ func TestNoBrowserServesNoSignInAddress(t *testing.T) {
 	idp := newIDP(t)
 	paste, write := io.Pipe()
 	defer func() { _ = write.Close() }()
-	prompt := &syncBuffer{}
+	prompt := &testlog.Buffer{}
 	l := &listenRecorder{}
 	o := loginOptions(t, idp, nil, l, prompt)
 	o.Paste = paste
@@ -176,7 +177,7 @@ func TestABrowserThatDoesNotOpen(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			idp := newIDP(t)
 			l := &listenRecorder{}
-			prompt := &syncBuffer{}
+			prompt := &testlog.Buffer{}
 			paste, write := io.Pipe()
 			defer func() { _ = write.Close() }()
 			o := loginOptions(t, idp, nil, l, prompt)

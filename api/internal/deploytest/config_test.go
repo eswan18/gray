@@ -233,7 +233,7 @@ func TestNoSecretOrMigrateVariableInAConfigMap(t *testing.T) {
 		for _, cm := range all(objs, "ConfigMap") {
 			data := stringData(t, cm)
 			for _, k := range []string{"DATABASE_URL", "DATABASE_URL_FILE", "IDP_CLIENT_ID", "IDP_CLIENT_SECRET",
-				"SENTRY_DSN", "SHUTDOWN_DELAY"} {
+				"SHUTDOWN_DELAY"} {
 				assert.NotContains(t, data, k, "%s: ConfigMap %v", name, get(cm, "metadata", "name"))
 			}
 		}

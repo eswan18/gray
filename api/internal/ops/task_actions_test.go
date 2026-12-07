@@ -752,10 +752,10 @@ func TestMoveTask(t *testing.T) {
 	assert.Zero(t, e.liveLinks(task.ID))
 	assert.Equal(t, 3, e.ownerCount(`SELECT count(*) FROM gray.task_labels WHERE task_id = $1 AND project_id = $2`, task.ID, work))
 	// Its comment and its history are still there.
-	comments, err := e.ops.ListComments(e.ctx, e.a, task.ShortID, ops.ListParams{})
+	comments, err := e.ops.ListComments(e.ctx, e.a, task.ShortID, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{comment.ID}, []uuid.UUID{comments[0].ID})
-	evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, ops.ListParams{})
+	evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, wire.ListParams{})
 	require.NoError(t, err)
 	require.Len(t, evs, 1)
 	assert.Equal(t, "completed", evs[0].Kind)
@@ -1039,7 +1039,7 @@ func TestListTaskEvents(t *testing.T) {
 	d := func(n int) string { return addDays(t, today, n).String() }
 
 	// Newest first by default.
-	evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, ops.ListParams{})
+	evs, err := e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []kindOn{{"reopened", d(2)}, {"completed", d(2)}, {"skipped", d(1)}, {"completed", d(0)}}, summary(evs))
 	for i, ev := range evs {
@@ -1053,18 +1053,18 @@ func TestListTaskEvents(t *testing.T) {
 	}
 
 	// Oldest first, and paged.
-	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ID.String(), ops.ListParams{Order: "asc"})
+	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ID.String(), wire.ListParams{Order: "asc"})
 	require.NoError(t, err)
 	assert.Equal(t, []kindOn{{"completed", d(0)}, {"skipped", d(1)}, {"completed", d(2)}, {"reopened", d(2)}}, summary(evs))
-	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, ops.ListParams{Limit: 2, Offset: 1})
+	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, wire.ListParams{Limit: 2, Offset: 1})
 	require.NoError(t, err)
 	assert.Equal(t, []kindOn{{"completed", d(2)}, {"skipped", d(1)}}, summary(evs))
-	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, ops.ListParams{Sort: "occurred_at", Order: "desc", Limit: 1})
+	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ShortID, wire.ListParams{Sort: "occurred_at", Order: "desc", Limit: 1})
 	require.NoError(t, err)
 	assert.Equal(t, []kindOn{{"reopened", d(2)}}, summary(evs))
 
 	// The list's rules, checked before the task is looked up.
-	for field, lp := range map[string]ops.ListParams{
+	for field, lp := range map[string]wire.ListParams{
 		"sort": {Sort: "kind"}, "order": {Order: "newest"}, "limit": {Limit: 1001}, "offset": {Offset: -1},
 	} {
 		_, err := e.ops.ListTaskEvents(e.ctx, e.b, task.ShortID, lp)
@@ -1073,18 +1073,18 @@ func TestListTaskEvents(t *testing.T) {
 
 	// B cannot see A's history.
 	for _, ref := range []string{task.ID.String(), task.ShortID} {
-		_, err := e.ops.ListTaskEvents(e.ctx, e.b, ref, ops.ListParams{})
+		_, err := e.ops.ListTaskEvents(e.ctx, e.b, ref, wire.ListParams{})
 		requireNotFound(t, err)
 	}
 
 	// A task with no history lists [], and a deleted task's is not found.
 	other := e.mustCreate(e.a, wire.TaskCreate{Title: "other"})
-	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, other.ID.String(), ops.ListParams{})
+	evs, err = e.ops.ListTaskEvents(e.ctx, e.a, other.ID.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.NotNil(t, evs)
 	assert.Empty(t, evs)
 	require.NoError(t, errOf(e.ops.DeleteTask(e.ctx, e.a, task.ID.String())))
-	_, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ID.String(), ops.ListParams{})
+	_, err = e.ops.ListTaskEvents(e.ctx, e.a, task.ID.String(), wire.ListParams{})
 	ve := requireCode(t, err, ops.CodeNotFound)
 	assert.Equal(t, "That task was deleted", ve.Message)
 }
@@ -1104,7 +1104,7 @@ func TestActionsRecordTheCaller(t *testing.T) {
 	_, err = e.ops.ReopenTask(e.ctx, e.a, task.ShortID)
 	require.NoError(t, err)
 	assert.Equal(t, []event{{"completed", today.String(), e.b}, {"reopened", today.String(), e.a}}, e.events(task.ID))
-	evs, err := e.ops.ListTaskEvents(e.ctx, e.b, task.ShortID, ops.ListParams{Order: "asc"})
+	evs, err := e.ops.ListTaskEvents(e.ctx, e.b, task.ShortID, wire.ListParams{Order: "asc"})
 	require.NoError(t, err)
 	require.Len(t, evs, 2)
 	assert.Equal(t, []uuid.UUID{e.b, e.a}, []uuid.UUID{evs[0].ActorID, evs[1].ActorID})
@@ -1148,7 +1148,7 @@ func TestTaskActionsIsolation(t *testing.T) {
 			return err
 		},
 		"events": func(user uuid.UUID, ref string) error {
-			_, err := e.ops.ListTaskEvents(e.ctx, user, ref, ops.ListParams{})
+			_, err := e.ops.ListTaskEvents(e.ctx, user, ref, wire.ListParams{})
 			return err
 		},
 		"comment": func(user uuid.UUID, ref string) error {
@@ -1156,7 +1156,7 @@ func TestTaskActionsIsolation(t *testing.T) {
 			return err
 		},
 		"comments": func(user uuid.UUID, ref string) error {
-			_, err := e.ops.ListComments(e.ctx, user, ref, ops.ListParams{})
+			_, err := e.ops.ListComments(e.ctx, user, ref, wire.ListParams{})
 			return err
 		},
 	}
@@ -1195,8 +1195,8 @@ func TestTaskActionsResolveReferences(t *testing.T) {
 			return err
 		},
 		"labels":   func(ref string) error { _, err := e.ops.SetTaskLabels(e.ctx, e.a, ref, nil); return err },
-		"events":   func(ref string) error { _, err := e.ops.ListTaskEvents(e.ctx, e.a, ref, ops.ListParams{}); return err },
-		"comments": func(ref string) error { _, err := e.ops.ListComments(e.ctx, e.a, ref, ops.ListParams{}); return err },
+		"events":   func(ref string) error { _, err := e.ops.ListTaskEvents(e.ctx, e.a, ref, wire.ListParams{}); return err },
+		"comments": func(ref string) error { _, err := e.ops.ListComments(e.ctx, e.a, ref, wire.ListParams{}); return err },
 		"comment": func(ref string) error {
 			_, err := e.ops.CreateComment(e.ctx, e.a, ref, wire.CommentCreate{Body: "x"})
 			return err
@@ -1219,7 +1219,7 @@ func TestTaskActionsResolveReferences(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, task.ID, c.TaskID)
 	for _, ref := range []string{task.ID.String(), hex(task.ID), strings.ToUpper(task.ShortID)} {
-		list, err := e.ops.ListComments(e.ctx, e.a, ref, ops.ListParams{})
+		list, err := e.ops.ListComments(e.ctx, e.a, ref, wire.ListParams{})
 		require.NoError(t, err, ref)
 		assert.Len(t, list, 1, ref)
 	}

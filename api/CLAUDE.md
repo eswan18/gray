@@ -337,7 +337,7 @@ root `CLAUDE.md`, "Commands". Besides them:
   Sign-in's user lookups, which come before any slot, run once per subject
   however many requests ask (single flight) and at most
   `auth.MaxUserLookups` (2) at once; the 4 connections the slots leave are
-  those 2 and 2 for the probes. Each lookup has `auth.LookupTimeout` (8 s)
+  those 2 and 2 kept back. Each lookup has `auth.LookupTimeout` (8 s)
   in all, which covers the database waking from suspension: the first
   request after 5 quiet minutes always looks its user up, since the cache
   keeps one 60 s, and production has seen the wake take over 5 s (server
@@ -396,12 +396,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   error is logged by its SQLSTATE and identifiers (constraint, table,
   schema, column, routine), never by its message or detail, which can quote
   a value a statement read or was given. The rule has no exception, in
-  either command: a failed migration, the health check's failed ping and a
-  refusal to start are logged so too. `db.LogAttrs` gives any error's
-  attributes so, keeping the error's own text with the Postgres error's cut
-  out of it, or dropping the text when a wrapper copied the message instead
-  of wrapping it; `api`, which may not import `db`, has its own copy for the
-  ping (`pingErrorAttrs`). golang-migrate's error copies Postgres's message
+  either command: a failed migration and a refusal to start are logged so
+  too. `db.LogAttrs` gives any error's attributes so, keeping the error's
+  own text with the Postgres error's cut out of it, or dropping the text
+  when a wrapper copied the message instead of wrapping it.
+  golang-migrate's error copies Postgres's message
   and detail, and the migration's whole SQL, into its own text, so a failed
   migration is logged by the Postgres error's identifiers and
   golang-migrate's `line` (`migrateErrorAttrs`,
@@ -414,10 +413,11 @@ root `CLAUDE.md`, "Commands". Besides them:
   |---|---|
   | `wire` | nothing: the standard library and `github.com/google/uuid` only, since the CLI imports it |
   | `webwire` | `wire` only, besides what `wire` may import |
-  | `config`, `db`, `httpx`, `rules`, `filter/pgparse` | nothing |
+  | `config`, `db`, `rules`, `slots`, `filter/pgparse` | nothing |
+  | `httpx` | `slots` |
   | `filter` | `filter/pgparse` |
   | `store` | `filter`, `wire` |
-  | `ops` | `db`, `filter`, `rules`, `store`, `webwire`, `wire` |
+  | `ops` | `db`, `filter`, `rules`, `slots`, `store`, `webwire`, `wire` |
   | `auth` | `config`, `db`, `httpx` |
   | `mcp` | `httpx`, `ops`, `webwire`, `wire` |
   | `api` | `auth`, `config`, `httpx`, `mcp`, `ops`, `webwire`, `wire` |
@@ -767,17 +767,19 @@ data through it, so treat a change to it as a change to who can do what.
   it refuses what the model rightly accepts, and add any input it wrongly
   refused to the seeds.
 - A test that changes `slog`'s default logger, with `slog.SetDefault` or
-  by running `serve`, which sets it, first calls its package's
-  `keepLoggers(t)` (`auth`, `api` and `api_test`, `httpx` and
-  `cmd/gray-server` each have one, and their `captureLogs` and `debugLogs`
-  call it), and never puts back `slog.Default()` alone. `slog.SetDefault`
+  by running `serve`, which sets it, first calls `testlog.Keep(t)`
+  (`internal/testlog`, whose `Capture` calls it; `auth`, `api` and
+  `api_test` have a copy of their own, `keepLoggers`, which their
+  `captureLogs` and `debugLogs` call), and never puts back `slog.Default()`
+  alone. `slog.SetDefault`
   with a handler of its own also sends the `log` package's output to that
   handler, and putting the old default back does not undo it, since that
   default writes through the `log` package: every later log line in the
   binary went to the first capturing test's buffer, and a test that failed
   under load left no line saying why
-  (`TestCapturingLogsPutsTheLoggersBack`). A new package whose tests
-  capture logs copies it.
+  (`TestCapturePutsTheLoggersBack`). A new package whose tests capture
+  logs, or need a buffer safe for goroutines (`testlog.Buffer`), uses
+  `internal/testlog`.
 - A test in `internal/ops` that asserts dates against a user's today reads
   it through the external tests' `today()` (`tasks_test.go`), or calls
   `ops.AwayFromMidnight` (`midnight_test.go`) itself, as `newOpsEnv` does

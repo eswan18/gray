@@ -17,7 +17,7 @@ import (
 // sort key is occurred_at, and unlike the other lists the default order is
 // newest first; order "asc" gives oldest first. The paging and order are
 // checked before the task is looked up.
-func (o *Ops) ListTaskEvents(ctx context.Context, userID uuid.UUID, ref string, lp ListParams) ([]wire.TaskEvent, error) {
+func (o *Ops) ListTaskEvents(ctx context.Context, userID uuid.UUID, ref string, lp wire.ListParams) ([]wire.TaskEvent, error) {
 	if lp.Order == "" {
 		lp.Order = "desc"
 	}

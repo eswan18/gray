@@ -14,8 +14,8 @@ import (
 // ListLabels lists the live labels of a live project the caller is a member
 // of; any other project is NOT_FOUND. Sort keys are name, created_at and
 // updated_at; the default is name ascending.
-func (o *Ops) ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp ListParams) ([]wire.Label, error) {
-	page, err := lp.page()
+func (o *Ops) ListLabels(ctx context.Context, userID, projectID uuid.UUID, lp wire.ListParams) ([]wire.Label, error) {
+	page, err := page(lp)
 	if err != nil {
 		return nil, err
 	}

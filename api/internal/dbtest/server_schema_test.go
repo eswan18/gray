@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/migrate"
-	"github.com/eswan18/gray/api/internal/schemacheck"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
 
@@ -724,11 +722,4 @@ func TestUsernameColumn(t *testing.T) {
 	signatures, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	assert.Equal(t, []string{"text, text, text"}, signatures)
-}
-
-// The safety check the server runs at start-up passes on the migrated
-// database.
-func TestSafetyCheckStillPasses(t *testing.T) {
-	db := testdb.Fresh(t)
-	require.NoError(t, schemacheck.Check(context.Background(), db.App, migrate.LatestVersion()))
 }

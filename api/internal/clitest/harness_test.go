@@ -151,7 +151,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	h := api.Handler(ops.New(pool), auth.New(cfg, pool, nil), pool, cfg)
+	h := api.Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg)
 	handler.Store(&h)
 
 	t.Logf("clitest: the server is ready after %s", time.Since(start).Round(time.Millisecond))

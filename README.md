@@ -148,24 +148,21 @@ every problem the safety check found. It never applies migrations. It then
 listens on `HOST:PORT`.
 
 On SIGINT or SIGTERM it keeps serving for `SHUTDOWN_DELAY` (5 seconds by
-default), so that whatever routes requests to it can stop doing so (it
-answers 503 on `GET /api/health` meanwhile); then it stops accepting
+default), so that whatever routes requests to it can stop doing so; then
+it stops accepting
 connections, waits up to 20 seconds for requests in flight, closes its
 database connections and exits 0.
 
-Two routes need no credentials:
-
-- `GET /api/live` answers `200 {"status":"ok"}` whenever the process can
-  answer at all; it never touches the database. Use it for every probe and
-  every periodic check: the deployment's start-up, liveness and readiness
-  probes all ask it.
-- `GET /api/health` answers `200 {"status":"ok"}` while the database
-  answers, and 503 otherwise or while the server shuts down; it pings the
-  database at most once a second however often it is called. Use it by
-  hand. Never point a probe, an uptime check or anything else periodic at
-  it: each call that pings wakes the database, and calls every few seconds
-  keep a database that suspends when idle, as Neon's does, from ever
-  suspending.
+`GET /api/live`, which needs no credentials, answers `200
+{"status":"ok"}` whenever the process can answer at all; it never touches
+the database. Use it for every probe and every periodic check: the
+deployment's start-up, liveness and readiness probes all ask it. No route
+touches the database without a caller, so nothing anonymous can keep a
+database that suspends when idle, as Neon's does, from suspending. Since
+the server listens only once its start-up checks of the database have
+passed, an answer from `/api/live` means the database was reachable and
+at the right migration when the server started; to see that it answers
+now, make a signed-in request, such as `gray whoami`.
 
 ### Locally
 
@@ -225,9 +222,8 @@ error quotes a secret. There is no `.env` loading.
 | `ENV` | no | `local` | The environment's name, which `GET /api/v1/config` reports; `prod` or `production` makes cookies `Secure` even over plain http |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn` or `error` |
 | `HOST`, `PORT` | no | every interface, `3000` | Where to listen |
-| `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving, not ready, after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
+| `SHUTDOWN_DELAY` | no | `5s` | How long the server keeps serving after SIGINT or SIGTERM, before it drains: a Go duration from `0s` to `1m`. The platform's grace period must exceed it plus 20 seconds |
 | `WEB_DIST` | no | `./web/dist` | The built web app, which the server serves at `/` (`/app/web` in the image). Missing, or without `index.html`, the server logs it at start-up and answers the app's paths with the JSON 404 |
-| `SENTRY_DSN` | no | | Read, but not used yet: Sentry is not wired in. Secret |
 
 `GRAY_REQUIRE_DOCKER`, `GRAY_REQUIRE_KUSTOMIZE`, `GRAY_REQUIRE_BROWSER`
 and `GRAY_WEB_DIST` are for the tests only, and `DATABASE_URL_FILE` for
@@ -1079,8 +1075,8 @@ the base must therefore keep to is in `k8s/CLAUDE.md`.
 | `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
 | `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
 
-`SHUTDOWN_DELAY`, `LOG_LEVEL`, `HOST` and `SENTRY_DSN` are not set, so
-they keep their defaults. `WEB_DIST` is set by the image itself (`ENV
+`SHUTDOWN_DELAY`, `LOG_LEVEL` and `HOST` are not set, so they keep their
+defaults. `WEB_DIST` is set by the image itself (`ENV
 WEB_DIST=/app/web` in the `Dockerfile`), not by a manifest, so previews
 serve their branch's web app with nothing more. The pod's 40-second grace period is
 sized for `SHUTDOWN_DELAY`'s default of 5 seconds plus the 20-second

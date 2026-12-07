@@ -19,7 +19,6 @@ import (
 const (
 	dbSecret     = "SECRET-DB-PASSWORD"
 	clientSecret = "SECRET-CLIENT"
-	sentrySecret = "SECRET-SENTRY-KEY"
 )
 
 const (
@@ -45,7 +44,6 @@ func complete() map[string]string {
 		"PORT":               "8080",
 		"HOST":               "127.0.0.1",
 		"WEB_DIST":           "/srv/web",
-		"SENTRY_DSN":         "https://" + sentrySecret + "@sentry.example/1",
 		"CLI_CLIENT_ID":      "gray-cli",
 		"DATABASE_MAX_CONNS": "20",
 	}
@@ -101,7 +99,6 @@ func TestLoadCompleteEnvironment(t *testing.T) {
 		LogLevel:         "debug",
 		Host:             "127.0.0.1",
 		WebDist:          "/srv/web",
-		SentryDSN:        "https://" + sentrySecret + "@sentry.example/1",
 		CLIClientID:      "gray-cli",
 		DatabaseMaxConns: 20,
 		Port:             8080,
@@ -123,7 +120,6 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Empty(t, cfg.IDPClientSecret)
 	assert.Empty(t, cfg.APIResourceURL)
 	assert.Empty(t, cfg.MCPResourceURL)
-	assert.Empty(t, cfg.SentryDSN)
 	assert.Empty(t, cfg.CLIClientID)
 	assert.Equal(t, 12, cfg.DatabaseMaxConns)
 	assert.Equal(t, config.DefaultDatabaseMaxConns, cfg.DatabaseMaxConns)
@@ -481,7 +477,6 @@ func TestLoadErrorsQuoteNoOtherValue(t *testing.T) {
 		"ALLOWED_USER_IDS":  marker + "@example.com",
 		"HOST":              marker + "-host",
 		"WEB_DIST":          marker + "-web",
-		"SENTRY_DSN":        marker + "-sentry",
 		"PORT":              "abc",
 		"LOG_LEVEL":         "verbose",
 	}
@@ -525,7 +520,7 @@ func TestConfigFormattingRedactsSecrets(t *testing.T) {
 	outputs = append(outputs, string(marshalled))
 
 	for _, out := range outputs {
-		for _, secret := range []string{dbSecret, clientSecret, sentrySecret} {
+		for _, secret := range []string{dbSecret, clientSecret} {
 			assert.NotContains(t, out, secret, "in %q", out)
 		}
 	}
@@ -551,7 +546,6 @@ func TestConfigFormattingShowsUnsetSecretsAsEmpty(t *testing.T) {
 	require.NoError(t, err)
 	out := cfg.String()
 	assert.Contains(t, out, `IDPClientSecret:""`)
-	assert.Contains(t, out, `SentryDSN:""`)
 	assert.Contains(t, out, `DatabaseURL:[redacted]`)
 }
 

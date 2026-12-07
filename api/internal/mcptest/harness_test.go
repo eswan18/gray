@@ -99,7 +99,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		opt(&cfg)
 	}
 	o := ops.New(pool)
-	h := api.Handler(o, auth.New(cfg, pool, nil), pool, cfg, api.BuildVersion("mcptest"))
+	h := api.Handler(o, auth.New(cfg, pool, nil), cfg, api.BuildVersion("mcptest"))
 	mu.Lock()
 	handler = h
 	mu.Unlock()

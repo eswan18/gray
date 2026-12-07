@@ -151,18 +151,18 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
   liveness and readiness probes all on `GET /api/live`, which touches
   neither the database nor the pool, so that a database outage or a Neon
   wake-up never restarts the pod (a restarted server would refuse to start
-  until the database answered), and no probe keeps the database awake.
-  `GET /api/health` pings the database; a probe calling it every few
-  seconds would stop Neon's compute from ever suspending, in staging,
-  production and every preview, which on the free tier would exhaust the
-  month's compute allowance and then suspend production. Readiness loses
+  until the database answered), and no probe keeps the database awake: a
+  probe that touched the database every few seconds would stop Neon's
+  compute from ever suspending, in staging, production and every preview,
+  which on the free tier would exhaust the month's compute allowance and
+  then suspend production. The server has no route that touches the
+  database without a caller. Readiness loses
   nothing by not asking the database: with one replica, taking the only
   pod out of the Service while the database is unreachable gains nothing,
   since requests fail either way; the server listens only once its
   start-up checks of the database have passed, so a pod that answers had a
   migrated, checked database behind it when it started; and Kubernetes
   takes a terminating pod out of the endpoints whatever its probe says.
-  `/api/health` stays, for checks by hand.
   Requests 128 Mi and 5 m CPU *(my call)*,
   with a memory limit of 512 Mi so a runaway process is restarted rather
   than starving its neighbours. Security context: non-root, user 1001, no
@@ -175,8 +175,7 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
   for a moment traffic can still arrive. The server covers that window
   itself: on SIGTERM it keeps serving for `SHUTDOWN_DELAY` (default 5 s,
   left at the default), while the endpoint removal takes effect, then
-  stops accepting connections and drains requests for up to 20 s. (It also
-  answers 503 on `/api/health` meanwhile, which no probe asks.) A
+  stops accepting connections and drains requests for up to 20 s. A
   `preStop` sleep is neither needed nor possible, since the runtime image
   has no shell. `terminationGracePeriodSeconds` must exceed the delay plus
   the 20 s drain, so 30 s is the minimum; it is set to 40 s.
@@ -400,8 +399,8 @@ done.
   (a token with Zone:Read and DNS:Edit on the zone) and certificate solver
   for the `graytasks.com` zone, with the new secret added to the issuer's
   dependencies. The production uptime check on
-  `https://app.graytasks.com/api/live` (not `/api/health`, which pings the
-  database: a check every minute would keep it awake) is a **second,
+  `https://app.graytasks.com/api/live` (which touches no database: a
+  check every minute of one that did would keep it awake) is a **second,
   later** Pulumi change, applied once production answers, so it does not
   alert in the
   meantime.
@@ -458,8 +457,8 @@ order:
   cache, so the job needs no credential), and a smoke test
   that the container starts `serve` against a migrated test database,
   passes its start-up checks including the stack check, and answers
-  `/api/health`; and that `migrate` with `DATABASE_URL_FILE` applies
-  migrations.
+  `/api/live` and a signed-out API request; and that `migrate` with
+  `DATABASE_URL_FILE` applies migrations.
 - `gray-server migrate`: `DATABASE_URL_FILE` read correctly; both variables
   set, or neither, is an error; the file's content never appears in a log
   or error.

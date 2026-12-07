@@ -51,12 +51,12 @@ commands that check these manifests in its "Commands";
   own `APP_BASE_URL`, serves none by construction
   (`TestPreviewConfigLoads`): never set it in bifrost's registry entry.
 - Every probe, and every uptime or other periodic check, asks
-  `GET /api/live`, never `GET /api/health`: `/api/health` pings the
-  database, and a call every few seconds or every minute keeps Neon's
-  compute from ever suspending, which on the free tier exhausts the month's
-  compute and then suspends production. `TestBaseProbes` refuses
-  `/api/health` anywhere under `k8s/`. Nothing the server does on its own,
-  on a timer or at idle, may touch the database either. One periodic job
+  `GET /api/live`, which never touches the database (`TestBaseProbes`): a
+  check that touched it every few seconds or every minute would keep
+  Neon's compute from ever suspending, which on the free tier exhausts the
+  month's compute and then suspends production. The server has no route
+  that touches the database without a caller, and nothing it does on its
+  own, on a timer or at idle, may touch the database either. One periodic job
   does, by the owner's decision, and no other may: production's backup
   CronJob, once a day, which wakes the compute for about 0.8 of the free
   plan's 100 CU-hours a month. `TestBackupRunsAtMostOnceADay` holds its

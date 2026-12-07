@@ -21,10 +21,7 @@ type server struct {
 	ops  *ops.Ops
 	auth *auth.Auth
 	// public is GET /api/v1/config's answer, fixed at start-up.
-	public      wire.PublicConfig
-	healthCheck *healthCheck
-	// draining reports whether the server is shutting down; nil is never.
-	draining func() bool
+	public wire.PublicConfig
 	// requests bounds the requests in flight on the User routes, per user
 	// and in all, and bodies reads their bodies before they take a slot
 	// (limit.go).
@@ -37,8 +34,8 @@ type server struct {
 	version                string
 }
 
-func newServer(o *ops.Ops, a *auth.Auth, db Pinger, cfg config.Config) *server {
-	return &server{ops: o, auth: a, public: publicConfigOf(cfg), healthCheck: newHealthCheck(db),
+func newServer(o *ops.Ops, a *auth.Auth, cfg config.Config) *server {
+	return &server{ops: o, auth: a, public: publicConfigOf(cfg),
 		requests: httpx.NewRequestLimiter(maxRequestsPerUser, userRequestSlots(cfg), requestWait),
 		bodies:   httpx.NewBodyBuffer(maxBodiesPerUser, bodyReadTimeout)}
 }
@@ -149,7 +146,7 @@ const maxParamName = 64
 // what is wrong to fields: limit and offset must be whole numbers (limit
 // absent or 0 means the default), and sort and order are passed on as
 // given, for ops to check against the list's allowlist.
-func listParams(values url.Values, fields map[string][]string) ops.ListParams {
+func listParams(values url.Values, fields map[string][]string) wire.ListParams {
 	whole := func(name string) int {
 		raw, present := values[name]
 		if !present {
@@ -161,20 +158,20 @@ func listParams(values url.Values, fields map[string][]string) ops.ListParams {
 		}
 		return n
 	}
-	return ops.ListParams{Limit: whole("limit"), Offset: whole("offset"), Sort: values.Get("sort"), Order: values.Get("order")}
+	return wire.ListParams{Limit: whole("limit"), Offset: whole("offset"), Sort: values.Get("sort"), Order: values.Get("order")}
 }
 
 // listQuery reads the query string of a list that takes only paging and
 // order.
-func listQuery(r *http.Request) (ops.ListParams, error) {
+func listQuery(r *http.Request) (wire.ListParams, error) {
 	values, err := query(r, listParamNames...)
 	if err != nil {
-		return ops.ListParams{}, err
+		return wire.ListParams{}, err
 	}
 	fields := map[string][]string{}
 	lp := listParams(values, fields)
 	if len(fields) > 0 {
-		return ops.ListParams{}, httpx.Validation(msgInvalidParams, fields)
+		return wire.ListParams{}, httpx.Validation(msgInvalidParams, fields)
 	}
 	return lp, nil
 }

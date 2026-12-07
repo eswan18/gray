@@ -40,7 +40,7 @@ func TestLabelRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
 
-	list, err := e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{})
+	list, err := e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Label{created}, list)
 
@@ -64,7 +64,7 @@ func TestLabelRoundTrip(t *testing.T) {
 	deleted, err = e.ops.DeleteLabel(e.ctx, e.a, created.ID)
 	requireNotFound(t, err)
 	assert.Zero(t, deleted)
-	list, err = e.ops.ListLabels(e.ctx, e.a, project, ops.ListParams{})
+	list, err = e.ops.ListLabels(e.ctx, e.a, project, wire.ListParams{})
 	require.NoError(t, err)
 	assert.NotNil(t, list)
 	assert.Empty(t, list)
@@ -96,15 +96,15 @@ func TestLabelIsolation(t *testing.T) {
 	assert.Zero(t, deleted)
 
 	// A's project is not found for B, whether listing or creating in it.
-	_, err = e.ops.ListLabels(e.ctx, e.b, pa, ops.ListParams{})
+	_, err = e.ops.ListLabels(e.ctx, e.b, pa, wire.ListParams{})
 	requireNotFound(t, err)
 	_, err = e.ops.CreateLabel(e.ctx, e.b, pa, wire.LabelCreate{Name: "sneaky"})
 	requireNotFound(t, err)
-	_, err = e.ops.ListLabels(e.ctx, e.b, uuid.New(), ops.ListParams{})
+	_, err = e.ops.ListLabels(e.ctx, e.b, uuid.New(), wire.ListParams{})
 	requireNotFound(t, err)
 
 	// B's own list is unaffected by A's labels.
-	list, err := e.ops.ListLabels(e.ctx, e.b, pb, ops.ListParams{})
+	list, err := e.ops.ListLabels(e.ctx, e.b, pb, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
@@ -112,7 +112,7 @@ func TestLabelIsolation(t *testing.T) {
 	got, err := e.getLabel(e.a, la.ID)
 	require.NoError(t, err)
 	assert.Equal(t, la, got)
-	list, err = e.ops.ListLabels(e.ctx, e.a, pa, ops.ListParams{})
+	list, err = e.ops.ListLabels(e.ctx, e.a, pa, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Label{la}, list)
 	assert.Zero(t, e.ownerCount(`SELECT count(*) FROM gray.labels WHERE name = 'sneaky'`))

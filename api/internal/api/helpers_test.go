@@ -66,7 +66,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnvNoServer(t)
-	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
+	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), e.cfg)
 	return e
 }
 

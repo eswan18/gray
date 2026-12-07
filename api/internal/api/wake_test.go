@@ -129,7 +129,7 @@ func TestTheFirstRequestThroughEachDoorWaitsForTheDatabase(t *testing.T) {
 	for _, d := range doors {
 		t.Run(d.name, func(t *testing.T) {
 			pool, proxy := coldPool(t, e, int(hang/time.Second))
-			h := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), pool, e.cfg)
+			h := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), e.cfg)
 			done := serveAsync(t, h, d.request(e)())
 			proxy.WaitFor(t, hang, "a connection held", func(s testdb.ProxyStats) bool { return s.Held >= 1 })
 			proxy.Wake()
@@ -149,7 +149,7 @@ func TestAFirstRequestTheDatabaseDoesNotAnswerInTimeIsTimeout(t *testing.T) {
 	for _, d := range doors {
 		t.Run(d.name, func(t *testing.T) {
 			pool, proxy := coldPool(t, e, 1)
-			h := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), pool, e.cfg)
+			h := api.Handler(ops.New(pool), auth.New(e.cfg, pool, nil), e.cfg)
 			request := d.request(e)
 			resp := serveWith(t, h, request())
 			if d.name == "MCP" {
@@ -181,7 +181,7 @@ func TestARequestsOwnTransactionTheDatabaseDoesNotAnswerInTimeIsTimeout(t *testi
 			// Sign-in looks the user up on the warm pool; the operation's
 			// transactions go through the proxy.
 			pool, proxy := coldPool(t, e, 1)
-			h := api.Handler(ops.New(pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
+			h := api.Handler(ops.New(pool), auth.New(e.cfg, e.pool, nil), e.cfg)
 			request := d.request(e)
 			resp := serveWith(t, h, request())
 			if d.name == "MCP" {
@@ -199,7 +199,7 @@ func TestARequestsOwnTransactionTheDatabaseDoesNotAnswerInTimeIsTimeout(t *testi
 
 	t.Run("an MCP write", func(t *testing.T) {
 		pool, _ := coldPool(t, e, 1)
-		h := api.Handler(ops.New(pool), auth.New(e.cfg, e.pool, nil), e.pool, e.cfg)
+		h := api.Handler(ops.New(pool), auth.New(e.cfg, e.pool, nil), e.cfg)
 		token := e.idp.MCPToken(mcpResource, idptest.NewSub(), "gray:write")
 		failed, text := toolResult(t, serveWith(t, h, mcpRequest(token, `{"jsonrpc":"2.0","id":1,"method":"tools/call",
 			"params":{"name":"add_task","arguments":{"title":"after a quiet spell"}}}`)))

@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,14 +88,6 @@ func noContent(t *testing.T, r *response) {
 	assert.Empty(t, r.Body)
 }
 
-// countingPinger answers every ping and counts them.
-type countingPinger struct{ calls atomic.Int32 }
-
-func (p *countingPinger) Ping(context.Context) error {
-	p.calls.Add(1)
-	return nil
-}
-
 // The things a case needs, each made through its own route.
 func (c *client) newProject(t *testing.T, name string) wire.Project {
 	t.Helper()
@@ -158,22 +148,12 @@ func unique(prefix string) string { return prefix + " " + uuid.NewString()[:8] }
 // its answer, member for member, and its effect, read back through another
 // route.
 func routeCases(e *env, u *client) map[string]func(t *testing.T) {
-	probes := func(t *testing.T, target string) int32 {
-		t.Helper()
-		p := &countingPinger{}
-		h := api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, nil), p, e.cfg)
-		resp := serveWith(t, h, e.anon().newRequest(http.MethodGet, target, nil))
-		require.Equal(t, http.StatusOK, resp.Code, "%s", resp.Body)
-		assert.JSONEq(t, `{"status":"ok"}`, string(resp.Body))
-		return p.calls.Load()
-	}
 	personal := u.me(e.t).PersonalProjectID
 	return map[string]func(t *testing.T){
-		"GET /api/health": func(t *testing.T) {
-			assert.Equal(t, int32(1), probes(t, "/api/health"), "readiness asks the database")
-		},
 		"GET /api/live": func(t *testing.T) {
-			assert.Zero(t, probes(t, "/api/live"), "liveness never asks the database")
+			resp := e.anon().do(http.MethodGet, "/api/live", nil)
+			require.Equal(t, http.StatusOK, resp.Code, "%s", resp.Body)
+			assert.JSONEq(t, `{"status":"ok"}`, string(resp.Body))
 		},
 		"GET /.well-known/oauth-protected-resource/mcp": func(t *testing.T) {
 			resp := e.anon().do(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", nil)
@@ -568,7 +548,7 @@ func TestSignInHasItsOwnDeadline(t *testing.T) {
 	t.Parallel()
 	e := newEnvNoServer(t)
 	rec := &deadlineRecorder{left: map[string][]time.Duration{}}
-	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, &http.Client{Transport: rec}), e.pool, e.cfg)
+	e.h = api.Handler(ops.New(e.pool), auth.New(e.cfg, e.pool, &http.Client{Transport: rec}), e.cfg)
 	e.signIn(t, "Ada", "UTC")
 	rec.mu.Lock()
 	defer rec.mu.Unlock()

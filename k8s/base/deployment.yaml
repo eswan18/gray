@@ -71,9 +71,9 @@ spec:
           # Every probe asks /api/live, which never touches the database. So a
           # database outage or a Neon wake-up never restarts the pod (a
           # restarted server would refuse to start until the database
-          # answered), and no probe keeps Neon's compute awake: /api/health
-          # pings the database, and asked every few seconds it would stop the
-          # compute from ever suspending.
+          # answered), and no probe keeps Neon's compute awake: a probe that
+          # touched the database every few seconds would stop the compute
+          # from ever suspending.
           livenessProbe:
             httpGet:
               path: /api/live

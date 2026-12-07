@@ -24,7 +24,7 @@ func (s *server) listTasks() http.Handler {
 			return err
 		}
 		fields := map[string][]string{}
-		p := wire.TaskListParams{ListParams: wire.ListParams(listParams(values, fields))}
+		p := wire.TaskListParams{ListParams: listParams(values, fields)}
 		if where, present := values["where"]; present {
 			if len(where[0]) > maxWhereBytes {
 				fields["where"] = append(fields["where"], fmt.Sprintf("where must be at most %d bytes", maxWhereBytes))

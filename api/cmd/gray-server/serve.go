@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,8 +33,8 @@ const (
 	// requests in flight before it closes their connections.
 	drainTimeout = 20 * time.Second
 	// defaultShutdownDelay and maxShutdownDelay bound SHUTDOWN_DELAY: how
-	// long the server keeps serving, while saying it is not ready, before
-	// it stops accepting connections.
+	// long the server keeps serving, once told to stop, before it stops
+	// accepting connections.
 	defaultShutdownDelay = 5 * time.Second
 	maxShutdownDelay     = time.Minute
 )
@@ -59,8 +58,9 @@ const (
 // SHUTDOWN_DELAY.
 type serveOptions struct {
 	// shutdownDelay is how long, once ctx ends, the server goes on serving
-	// with GET /api/health answering 503, so that a load balancer takes it
-	// out of rotation before it stops accepting connections.
+	// as before, so that the platform takes it out of rotation (Kubernetes
+	// removes a terminating pod from the Service's endpoints) before it
+	// stops accepting connections.
 	shutdownDelay time.Duration
 	// listen opens the listener; nil is net.Listen.
 	listen func(network, address string) (net.Listener, error)
@@ -134,10 +134,9 @@ func shutdownDelayFrom(getenv func(string) string) (time.Duration, error) {
 //     any problem, logging every one;
 //  5. listens on HOST:PORT.
 //
-// It never applies a migration. When ctx ends it first goes on serving for
-// opts.shutdownDelay with GET /api/health answering 503 (GET /api/live
-// still 200), so that it is taken out of rotation; then it stops accepting
-// connections, waits up to drainTimeout for requests in flight, and closes
+// It never applies a migration. When ctx ends it first goes on serving, as
+// before, for opts.shutdownDelay, so that it is taken out of rotation
+// before it refuses anything; then it stops accepting connections, waits up to drainTimeout for requests in flight, and closes
 // the pool. If opts.abort closes during the delay or the drain, it closes
 // every connection and the pool at once and returns an error. A refusal
 // returns an error and listens on nothing.
@@ -171,9 +170,7 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 		return err
 	}
 
-	var draining atomic.Bool
-	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), pool, cfg, api.Draining(draining.Load),
-		api.BuildVersion(version))
+	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), cfg, api.BuildVersion(version))
 	listen := opts.listen
 	if listen == nil {
 		listen = net.Listen
@@ -195,9 +192,8 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
-	draining.Store(true)
 	if opts.shutdownDelay > 0 {
-		logger.Info("shutting down: no longer ready; still serving", "delay", opts.shutdownDelay)
+		logger.Info("shutting down: still serving while taken out of rotation", "delay", opts.shutdownDelay)
 		select {
 		case <-time.After(opts.shutdownDelay):
 		case <-opts.abort:

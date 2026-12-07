@@ -14,8 +14,8 @@ import (
 // reference, as ResolveTask takes it) that the caller can see; any other
 // task is NOT_FOUND. Sort keys are created_at and updated_at; the default is
 // created_at ascending, oldest first.
-func (o *Ops) ListComments(ctx context.Context, userID uuid.UUID, ref string, lp ListParams) ([]wire.Comment, error) {
-	page, err := lp.page()
+func (o *Ops) ListComments(ctx context.Context, userID uuid.UUID, ref string, lp wire.ListParams) ([]wire.Comment, error) {
+	page, err := page(lp)
 	if err != nil {
 		return nil, err
 	}

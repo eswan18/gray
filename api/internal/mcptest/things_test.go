@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/rules"
+	"github.com/eswan18/gray/api/wire"
 )
 
 type projectOut struct {
@@ -36,7 +36,7 @@ func TestTheProjectLabelAndFilterWrites(t *testing.T) {
 	assert.False(t, garden.IsPersonal)
 	renamed := Out[projectOut](t, Call(t, session, "rename_project", map[string]any{"id": garden.ID, "name": "Yard"})).Project
 	assert.Equal(t, "Yard", renamed.Name)
-	projects, err := h.Ops.ListProjects(ctx, s.user, ops.ListParams{})
+	projects, err := h.Ops.ListProjects(ctx, s.user, wire.ListParams{})
 	require.NoError(t, err)
 	assert.Len(t, projects, 3)
 	assert.Equal(t, "Yard", projects[2].Name)

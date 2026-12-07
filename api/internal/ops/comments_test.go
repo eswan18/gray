@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -30,7 +29,7 @@ func TestCommentRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created, got)
 
-	list, err := e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
+	list, err := e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{created}, list)
 
@@ -46,7 +45,7 @@ func TestCommentRoundTrip(t *testing.T) {
 
 	second, err := e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "second"})
 	require.NoError(t, err)
-	list, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
+	list, err = e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{updated, second}, list)
 
@@ -56,14 +55,14 @@ func TestCommentRoundTrip(t *testing.T) {
 	_, err = e.ops.UpdateComment(e.ctx, e.a, created.ID, wire.CommentPatch{Body: wire.Some("x")})
 	requireNotFound(t, err)
 	requireNotFound(t, e.ops.DeleteComment(e.ctx, e.a, created.ID))
-	list, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
+	list, err = e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{second}, list)
 	assert.Equal(t, 1, e.ownerCount(`SELECT count(*) FROM gray.comments WHERE id = $1 AND deleted_at IS NOT NULL`, created.ID))
 
 	// A task with no comments lists [], not null.
 	empty := e.seedTask(e.a, e.personal(e.a), "U")
-	list, err = e.ops.ListComments(e.ctx, e.a, empty.String(), ops.ListParams{})
+	list, err = e.ops.ListComments(e.ctx, e.a, empty.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.NotNil(t, list)
 	assert.Empty(t, list)
@@ -86,7 +85,7 @@ func TestCommentIsolation(t *testing.T) {
 	requireNotFound(t, e.ops.DeleteComment(e.ctx, e.b, ca.ID))
 
 	// A's task is not found for B: B cannot list its comments or comment on it.
-	_, err = e.ops.ListComments(e.ctx, e.b, taskA.String(), ops.ListParams{})
+	_, err = e.ops.ListComments(e.ctx, e.b, taskA.String(), wire.ListParams{})
 	requireNotFound(t, err)
 	_, err = e.ops.CreateComment(e.ctx, e.b, taskA.String(), wire.CommentCreate{Body: "sneaky"})
 	requireNotFound(t, err)
@@ -94,7 +93,7 @@ func TestCommentIsolation(t *testing.T) {
 	requireNotFound(t, err)
 
 	// B's own list is unaffected.
-	list, err := e.ops.ListComments(e.ctx, e.b, taskB.String(), ops.ListParams{})
+	list, err := e.ops.ListComments(e.ctx, e.b, taskB.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
@@ -121,7 +120,7 @@ func TestOnlyTheAuthorEditsAComment(t *testing.T) {
 	assert.Equal(t, e.b, cb.AuthorID)
 
 	for _, user := range []uuid.UUID{e.a, e.b} {
-		list, err := e.ops.ListComments(e.ctx, user, task.String(), ops.ListParams{})
+		list, err := e.ops.ListComments(e.ctx, user, task.String(), wire.ListParams{})
 		require.NoError(t, err)
 		assert.Equal(t, []wire.Comment{ca, cb}, list)
 		got, err := e.getComment(user, ca.ID)
@@ -150,7 +149,7 @@ func TestOnlyTheAuthorEditsAComment(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "B edited", edited.Body)
 	require.NoError(t, e.ops.DeleteComment(e.ctx, e.a, ca.ID))
-	list, err := e.ops.ListComments(e.ctx, e.b, task.String(), ops.ListParams{})
+	list, err := e.ops.ListComments(e.ctx, e.b, task.String(), wire.ListParams{})
 	require.NoError(t, err)
 	assert.Equal(t, []wire.Comment{edited}, list)
 }
@@ -165,7 +164,7 @@ func TestCommentsOfADeletedTask(t *testing.T) {
 
 	e.deleteTask(e.a, task)
 
-	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), ops.ListParams{})
+	_, err = e.ops.ListComments(e.ctx, e.a, task.String(), wire.ListParams{})
 	requireNotFound(t, err)
 	_, err = e.ops.CreateComment(e.ctx, e.a, task.String(), wire.CommentCreate{Body: "D"})
 	requireNotFound(t, err)

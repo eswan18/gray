@@ -137,8 +137,6 @@ func opsText(e *ops.Error, kind string, isChange bool) string {
 		return e.Message
 	case ops.CodeBusy:
 		return e.Message + "\n" + msgNothingDone
-	case ops.CodeUnauthorized:
-		return e.Message
 	}
 	// TIMEOUT, DATABASE_ERROR, UNKNOWN_ERROR, and anything new.
 	if isChange {

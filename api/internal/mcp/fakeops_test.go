@@ -71,7 +71,7 @@ func sampleComment(n int, author uuid.UUID) wire.Comment {
 }
 
 // window is a page of all, as ops pages a list.
-func window[T any](all []T, lp ops.ListParams) []T {
+func window[T any](all []T, lp wire.ListParams) []T {
 	limit := lp.Limit
 	if limit == 0 {
 		limit = ops.DefaultLimit
@@ -82,34 +82,34 @@ func window[T any](all []T, lp ops.ListParams) []T {
 
 func (f *fakeOps) ListTasks(_ context.Context, userID uuid.UUID, p wire.TaskListParams) ([]wire.Task, error) {
 	err := f.record("ListTasks", userID, p)
-	return window(f.tasks, ops.ListParams(p.ListParams)), err
+	return window(f.tasks, p.ListParams), err
 }
 
 func (f *fakeOps) GetTask(_ context.Context, userID uuid.UUID, ref string) (wire.Task, error) {
 	return f.task, f.record("GetTask", userID, ref)
 }
 
-func (f *fakeOps) ListComments(_ context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.Comment, error) {
+func (f *fakeOps) ListComments(_ context.Context, userID uuid.UUID, ref string, lp wire.ListParams) ([]wire.Comment, error) {
 	err := f.record("ListComments", userID, ref, lp)
 	return window(f.comments, lp), err
 }
 
-func (f *fakeOps) ListTaskEvents(_ context.Context, userID uuid.UUID, ref string, lp ops.ListParams) ([]wire.TaskEvent, error) {
+func (f *fakeOps) ListTaskEvents(_ context.Context, userID uuid.UUID, ref string, lp wire.ListParams) ([]wire.TaskEvent, error) {
 	err := f.record("ListTaskEvents", userID, ref, lp)
 	return window(f.events, lp), err
 }
 
-func (f *fakeOps) ListProjects(_ context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.Project, error) {
+func (f *fakeOps) ListProjects(_ context.Context, userID uuid.UUID, lp wire.ListParams) ([]wire.Project, error) {
 	err := f.record("ListProjects", userID, lp)
 	return window(f.projects, lp), err
 }
 
-func (f *fakeOps) ListLabels(_ context.Context, userID, projectID uuid.UUID, lp ops.ListParams) ([]wire.Label, error) {
+func (f *fakeOps) ListLabels(_ context.Context, userID, projectID uuid.UUID, lp wire.ListParams) ([]wire.Label, error) {
 	err := f.record("ListLabels", userID, projectID, lp)
 	return window(f.labels, lp), err
 }
 
-func (f *fakeOps) ListFilters(_ context.Context, userID uuid.UUID, lp ops.ListParams) ([]wire.SavedFilter, error) {
+func (f *fakeOps) ListFilters(_ context.Context, userID uuid.UUID, lp wire.ListParams) ([]wire.SavedFilter, error) {
 	err := f.record("ListFilters", userID, lp)
 	return window(f.filters, lp), err
 }

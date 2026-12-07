@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/eswan18/gray/api/internal/filter"
+	"github.com/eswan18/gray/api/internal/slots"
 	"github.com/eswan18/gray/api/internal/store"
 )
 
@@ -32,103 +33,27 @@ var errFilterBusy = errors.New("ops: no turn to run a filter")
 // real one.
 type filterRunner func(ctx context.Context, tx pgx.Tx, expr filter.Expr, timezone string) ([]uuid.UUID, error)
 
-// filterLimiter hands out turns to run a filter: one of total's slots, and
-// one of the user's own perUser slots. A user's slots exist only while
-// someone holds or waits for one, so the map does not grow with every user
-// the process has seen.
+// filterLimiter hands out turns to run a filter: one of the process's
+// maxFiltersTotal, and one of the user's own maxFiltersPerUser
+// (internal/slots).
 type filterLimiter struct {
-	wait    time.Duration
-	perUser int
-	total   chan struct{}
-
-	mu    sync.Mutex
-	users map[uuid.UUID]*userSlots
-}
-
-type userSlots struct {
-	slots chan struct{}
-	refs  int // holders and waiters
+	*slots.Limiter[uuid.UUID]
 }
 
 func newFilterLimiter(perUser, total int, wait time.Duration) *filterLimiter {
-	return &filterLimiter{
-		wait:    wait,
-		perUser: perUser,
-		total:   make(chan struct{}, total),
-		users:   map[uuid.UUID]*userSlots{},
-	}
+	return &filterLimiter{slots.New[uuid.UUID](perUser, total, wait)}
 }
 
-// acquire waits for a turn for user, at most l.wait in all, and returns the
-// function that gives it back, which may be called more than once. It
-// fails with errFilterBusy when the wait runs out, or with ctx's error when
-// ctx ends first.
+// acquire waits for a turn for user, at most the limiter's wait in all,
+// and returns the function that gives it back, which may be called more
+// than once. It fails with errFilterBusy when the wait runs out, or with
+// ctx's error when ctx ends first.
 func (l *filterLimiter) acquire(ctx context.Context, user uuid.UUID) (release func(), err error) {
-	timer := time.NewTimer(l.wait)
-	defer timer.Stop()
-
-	l.mu.Lock()
-	u := l.users[user]
-	if u == nil {
-		u = &userSlots{slots: make(chan struct{}, l.perUser)}
-		l.users[user] = u
+	release, err = l.Acquire(ctx, user)
+	if errors.Is(err, slots.ErrNoSlot) {
+		return nil, errFilterBusy
 	}
-	u.refs++
-	l.mu.Unlock()
-	leave := func() {
-		l.mu.Lock()
-		u.refs--
-		if u.refs == 0 {
-			delete(l.users, user)
-		}
-		l.mu.Unlock()
-	}
-
-	// The user's own slot first, so that one user's waiting requests do not
-	// hold slots of the total while they wait. A free slot is taken at once,
-	// before the wait is looked at: when a slot and the timer are both
-	// ready, select picks either, so a request delayed past its wait before
-	// it got here would otherwise be refused a slot nobody holds.
-	if err := ctx.Err(); err != nil {
-		leave()
-		return nil, err
-	}
-	select {
-	case u.slots <- struct{}{}:
-	default:
-		select {
-		case u.slots <- struct{}{}:
-		case <-timer.C:
-			leave()
-			return nil, errFilterBusy
-		case <-ctx.Done():
-			leave()
-			return nil, ctx.Err()
-		}
-	}
-	select {
-	case l.total <- struct{}{}:
-	default:
-		select {
-		case l.total <- struct{}{}:
-		case <-timer.C:
-			<-u.slots
-			leave()
-			return nil, errFilterBusy
-		case <-ctx.Done():
-			<-u.slots
-			leave()
-			return nil, ctx.Err()
-		}
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			<-l.total
-			<-u.slots
-			leave()
-		})
-	}, nil
+	return release, err
 }
 
 // limiter is o's filter limiter, made with the default limits if o was not

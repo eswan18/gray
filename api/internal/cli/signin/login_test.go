@@ -21,6 +21,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 // loginOptions are the options of a Login against idp with b as the
@@ -74,7 +75,7 @@ func TestLoginEndToEnd(t *testing.T) {
 	idp := newIDP(t)
 	b := newBrowser()
 	l := &listenRecorder{}
-	prompt := &syncBuffer{}
+	prompt := &testlog.Buffer{}
 	tokens, err := signin.Login(context.Background(), loginOptions(t, idp, b, l, prompt))
 	require.NoError(t, err)
 	port := l.port(t)
@@ -266,7 +267,7 @@ func TestLoginIssuerMissingIsRefused(t *testing.T) {
 		idp := newIDP(t)
 		paste, write := io.Pipe()
 		defer func() { _ = write.Close() }()
-		prompt := &syncBuffer{}
+		prompt := &testlog.Buffer{}
 		o := loginOptions(t, idp, nil, &listenRecorder{}, prompt)
 		o.Paste = paste
 		run := startLogin(context.Background(), o)
@@ -447,7 +448,7 @@ func (l *addrListener) Addr() net.Addr { return l.addr }
 
 // waitForAuthorizeURL waits for the --no-browser instructions and returns
 // the authorization address they show.
-func waitForAuthorizeURL(t *testing.T, idp *idptest.IDP, prompt *syncBuffer) string {
+func waitForAuthorizeURL(t *testing.T, idp *idptest.IDP, prompt *testlog.Buffer) string {
 	t.Helper()
 	re := regexp.MustCompile(regexp.QuoteMeta(idp.Issuer+"/oauth/authorize?") + `\S+`)
 	waitFor(t, "the authorization address", func() bool { return re.MatchString(prompt.String()) })
@@ -459,7 +460,7 @@ func TestLoginNoBrowserPaste(t *testing.T) {
 		idp := newIDP(t)
 		paste, write := io.Pipe()
 		defer func() { _ = write.Close() }()
-		prompt := &syncBuffer{}
+		prompt := &testlog.Buffer{}
 		o := loginOptions(t, idp, nil, &listenRecorder{}, prompt)
 		o.Paste = paste
 		run := startLogin(context.Background(), o)
@@ -508,7 +509,7 @@ func TestLoginNoBrowserPaste(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			idp := newIDP(t)
 			paste, write := io.Pipe()
-			prompt := &syncBuffer{}
+			prompt := &testlog.Buffer{}
 			o := loginOptions(t, idp, nil, &listenRecorder{}, prompt)
 			o.Paste = paste
 			run := startLogin(context.Background(), o)

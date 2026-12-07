@@ -431,7 +431,7 @@ func checkQuery(raw string, allowed []string) map[string][]string {
 const maxLimit = 1000
 
 // checkPage holds a list's paging and sort key to the server's rules
-// (internal/ops/ops.go ListParams.page and tasks.go listPage): limit from 0
+// (internal/ops/ops.go page and tasks.go listPage): limit from 0
 // to 1,000, offset not negative, order asc or desc, and sort one of the
 // list's keys. Each problem is "Invalid request"; an unknown sort key alone
 // is "Unknown sort key". checkQuery has already found limit and offset

@@ -150,67 +150,6 @@ func TestRequestLimiterCapsOneUser(t *testing.T) {
 	assert.Zero(t, l.InUse(), "every slot was given back")
 }
 
-// A request waiting for a slot gets one as soon as another request of the
-// same user ends, within the wait.
-func TestRequestLimiterHandsOnASlot(t *testing.T) {
-	l := httpx.NewRequestLimiter(1, 10, 2*time.Second)
-	g := newGate()
-	h := l.Limit(keyOf)(g)
-	var s served
-	s.run(h, requestFor(context.Background(), "alice"))
-	g.waitIn(t, 1)
-	s.run(h, requestFor(context.Background(), "alice"))
-	time.Sleep(100 * time.Millisecond)
-	assert.Equal(t, int32(1), g.in.Load(), "the second request waits")
-	g.open <- struct{}{} // only the first leaves
-	g.waitIn(t, 1)
-	close(g.open)
-	assert.Equal(t, map[int]int{http.StatusNoContent: 2}, s.statuses())
-	assert.Equal(t, int32(1), g.most.Load())
-}
-
-// Other users are not held up by one user's burst, up to the total; the
-// total bounds every user's requests together.
-func TestRequestLimiterTotal(t *testing.T) {
-	l := httpx.NewRequestLimiter(4, 6, 200*time.Millisecond)
-	g := newGate()
-	h := l.Limit(keyOf)(g)
-	var s served
-	for range 4 {
-		s.run(h, requestFor(context.Background(), "alice"))
-	}
-	g.waitIn(t, 4)
-	for range 4 {
-		s.run(h, requestFor(context.Background(), "bob"))
-	}
-	g.waitIn(t, 2)
-	s.waitFinished(t, 2)
-	assert.Equal(t, int32(6), g.in.Load(), "the total is six")
-	close(g.open)
-	assert.Equal(t, map[int]int{http.StatusNoContent: 6, http.StatusTooManyRequests: 2}, s.statuses())
-	assert.Equal(t, int32(6), g.most.Load())
-	assert.Zero(t, l.InUse())
-}
-
-// A user's requests waiting for their own slot hold no slot of the total,
-// so they cannot keep another user out.
-func TestRequestLimiterWaitersHoldNoTotalSlot(t *testing.T) {
-	l := httpx.NewRequestLimiter(1, 2, 2*time.Second)
-	g := newGate()
-	h := l.Limit(keyOf)(g)
-	var s served
-	for range 5 {
-		s.run(h, requestFor(context.Background(), "alice"))
-	}
-	g.waitIn(t, 1)
-	start := time.Now()
-	s.run(h, requestFor(context.Background(), "bob"))
-	g.waitIn(t, 1)
-	assert.Less(t, time.Since(start), time.Second, "bob waited behind alice's queue")
-	close(g.open)
-	s.statuses()
-}
-
 // The slot is given back when the handler returns however it returns: a
 // panic, and a client that went away while it ran.
 func TestRequestLimiterReleasesOnPanicAndCancel(t *testing.T) {
@@ -281,24 +220,6 @@ func TestRequestLimiterWaiterThatGoesAway(t *testing.T) {
 	assert.Zero(t, l.Users(), "a user's slots go once nobody holds or waits for one")
 }
 
-// A free slot is taken even when the wait has run out too, as it has for a
-// request a starved CPU delayed past its wait before it reached the
-// limiter: with no wait at all, every request to an idle limiter is served.
-// (select picks at random among ready cases; without taking a free slot
-// first, three in four of these were refused.)
-func TestRequestLimiterTakesAFreeSlotWhateverTheWait(t *testing.T) {
-	l := httpx.NewRequestLimiter(1, 1, 0)
-	h := l.Limit(keyOf)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	for i := range 200 {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, requestFor(context.Background(), "alice"))
-		require.Equal(t, http.StatusNoContent, rec.Code, "request %d", i)
-	}
-	assert.Zero(t, l.InUse())
-}
-
 // A request with no key is the server's bug, since the limiter stands
 // behind sign-in: it is refused with 500 and never runs.
 func TestRequestLimiterRefusesARequestWithoutAKey(t *testing.T) {
@@ -309,21 +230,4 @@ func TestRequestLimiterRefusesARequestWithoutAKey(t *testing.T) {
 	h.ServeHTTP(rec, requestFor(context.Background(), ""))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.False(t, ran)
-}
-
-// A size under one counts as one, so a limiter always lets a request
-// through eventually; nothing panics outside main.
-func TestNewRequestLimiterCountsNonsenseAsOne(t *testing.T) {
-	for _, c := range [][2]int{{0, 0}, {-1, -5}} {
-		l := httpx.NewRequestLimiter(c[0], c[1], 50*time.Millisecond)
-		g := newGate()
-		h := l.Limit(keyOf)(g)
-		var s served
-		s.run(h, requestFor(context.Background(), "alice"))
-		s.run(h, requestFor(context.Background(), "bob"))
-		g.waitIn(t, 1)
-		s.waitFinished(t, 1)
-		close(g.open)
-		assert.Equal(t, map[int]int{http.StatusNoContent: 1, http.StatusTooManyRequests: 1}, s.statuses(), "%v", c)
-	}
 }

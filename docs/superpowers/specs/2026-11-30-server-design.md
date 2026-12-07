@@ -166,7 +166,8 @@ Under `api/`, mirroring Haruspex. Existing packages are marked.
 | `internal/db` | The pool, `WithUser`, `WithNobody`, and classification of database errors |
 | `internal/migrate`, `internal/schemacheck`, `internal/testdb` | From project 1: the migration runner, the schema safety check, a freshly migrated database per test |
 | `internal/auth` | Sessions, token validation, refresh, the OAuth routes, the bearer gate; `auth/idptest` is a stub identity for tests |
-| `internal/httpx` | JSON in and out, the error envelope and its codes, the cross-site check, request id, logging, panic recovery, the body cap, security headers, request deadlines |
+| `internal/httpx` | JSON in and out, the error envelope and its codes, the cross-site check, request id, logging, panic recovery, the body cap, security headers, request deadlines, the request slots |
+| `internal/slots` | The two-level limiter, slots per key and in all with a bounded wait, that the request slots and the filter limiter share |
 | `internal/rules` | Pure functions, no I/O: repeat-rule validation and next-occurrence math, resolving a new task's modes, request validation |
 | `internal/filter` | Pure, no I/O: parse a `WHERE` clause, check it against the allowlist, bound its cost, rebuild SQL |
 | `internal/filter/pgparse` | The only package that imports the Postgres parser (C, through cgo): parse, walk, rebuild, and the guards on the C stack |
@@ -178,9 +179,9 @@ Under `api/`, mirroring Haruspex. Existing packages are marked.
 
 Import rules, as the code has them: `rules` imports nothing else from this
 module, and `filter` imports only `filter/pgparse`; `wire`, `config`, `db`
-and `httpx` import nothing from it; `store` imports `filter` (a filter's
-rebuilt SQL is a `filter.Expr`) and `wire`; `ops` imports `db`, `filter`,
-`rules`, `store` and `wire`; `auth` imports `config`, `db` and `httpx`;
+and `slots` import nothing from it, and `httpx` only `slots`; `store`
+imports `filter` (a filter's rebuilt SQL is a `filter.Expr`) and `wire`;
+`ops` imports `db`, `filter`, `rules`, `slots`, `store` and `wire`; `auth` imports `config`, `db` and `httpx`;
 `api` imports `auth`, `config`, `httpx`, `ops` and `wire`; only
 `cmd/gray-server` imports `api`; `webwire` imports only `wire`, `ops`
 imports it too, and `cmd/gentypes` imports only `wire` and `webwire`.
@@ -190,15 +191,14 @@ Errors are wrapped with context and never discarded; no panics outside
 connection strings, filter text or filter results. A Postgres error is
 logged by its SQLSTATE, constraint, table and routine, never by its message
 or detail, which can quote a value from the request. That holds for every
-log line of both commands, with no exception: the health check's failed
-ping, a refusal to start and a failed migration too (`db.LogAttrs`, and its
-copy in `api`, which may not import `db`, for the ping). A migration's
+log line of both commands, with no exception: a refusal to start and a
+failed migration too (`db.LogAttrs`). A migration's
 statement can read stored rows, and golang-migrate copies Postgres's
 message and detail ("Key (name)=(...) is duplicated") into its own error,
 so a failed migration is logged by the Postgres error's identifiers and the
-line of the migration, with that text cut out. A ping and the start-up
-checks read no stored row, but a rule with no exceptions is the one that is
-kept, and the SQLSTATE names each way they fail.
+line of the migration, with that text cut out. The start-up checks read no
+stored row, but a rule with no exceptions is the one that is kept, and the
+SQLSTATE names each way they fail.
 
 ### 5.2 Database access
 
@@ -301,13 +301,14 @@ of the smallest pool allowed). A request that finds no slot waits up to 2
 seconds and is then `BUSY` (429, `Retry-After: 1`). A request holds at most
 one pooled connection at a time, so one user can hold at most 4
 connections. Of the 4 connections the slots leave, 2 are for sign-in's
-lookups of users and 2 for the probes, which take no slot. The slots are
+lookups of users and 2 are kept back, so that work outside the slots
+always finds a connection however busy users are. The slots are
 wired from the route table, so no route that needs a caller can be added
 without them. A task list's filter turn (section 9.3) is taken after the
 slot, with no connection held, so the two cannot wait on each other.
-Without the slots, 150 parallel task reads from one user took all 12
-connections, and `GET /api/health` answered 503 to every probe. Probes
-that succeed are logged at `DEBUG`.
+Without the slots, 150 parallel task reads from one user take all 12
+connections, and nothing else finds one. The probe, `GET /api/live`, is
+logged at `DEBUG` when it succeeds.
 
 A request's body is read into memory before it takes its slot, within a
 2-second read deadline set on the connection, and at most 4 bodies per user
@@ -387,9 +388,10 @@ web app's `GET /api/v1/me` by cookie, the CLI's by bearer token):
 | 8 s | the same, at 5.0 s; again at once, 3 s later | 503 `TIMEOUT`, `Retry-After: 1` (MCP: nothing was done, call again), at 8.0 s; again at once, succeeds at once, the connection made meanwhile |
 | never (30 s) | 500 at 5.0 s, every time | 503 `TIMEOUT` at 8.0 s, every time |
 
-On SIGTERM or SIGINT the server first goes on serving for `SHUTDOWN_DELAY`
-(default 5 s), with `GET /api/health` answering 503 and `GET /api/live`
-200, so that it is taken out of rotation while it still answers; then it
+On SIGTERM or SIGINT the server first goes on serving, as before, for
+`SHUTDOWN_DELAY` (default 5 s), so that the platform takes it out of
+rotation (Kubernetes removes a terminating pod from the Service's
+endpoints) while it still answers; then it
 stops accepting connections, waits up to 20 s for requests in flight,
 closes the pool and exits 0. The platform's grace period must exceed the
 delay plus 20 s. A second SIGTERM or SIGINT during the delay or the drain
@@ -593,8 +595,8 @@ Haruspex's, with the differences noted.
   | `CONFLICT` | 409 | The resource's present state forbids it, and sending it again will not help (a reopen after an edit, section 8.3) |
   | `BUSY` | 429, `Retry-After: 1` | No room just now: the caller has too many requests or request bodies in flight, or too many new sign-ins are being looked up (section 5.3), or a task list's filter has no turn (section 9.3); try again in a moment |
   | `TIMEOUT` | 503, `Retry-After: 1` | The request ran out of time (section 5.3), or a statement ran past its statement or lock timeout (section 5.2), or the database did not answer in time, as while it wakes from suspension (section 5.3, "Waking the database"); try again in a moment |
-  | `DATABASE_ERROR` | 500; 503 | A database failure; 503 from `GET /api/health` when the database does not answer |
-  | `UNKNOWN_ERROR` | 500; 503 | Anything else; 503 from sign-in when identity's keys are unreachable, and from `GET /api/health` while the server shuts down |
+  | `DATABASE_ERROR` | 500 | A database failure |
+  | `UNKNOWN_ERROR` | 500; 503 | Anything else; 503 from sign-in when identity's keys are unreachable |
 
   A server error answered after the request's deadline is sent as
   `TIMEOUT`; a 4xx found in time is kept. A client that went away is sent
@@ -626,8 +628,8 @@ Haruspex's, with the differences noted.
   mark those members optional.
 - **Query strings are strict.** A route takes only its own parameters,
   each at most once, and a route with none takes no query string; anything
-  else is 400 "Invalid request parameters" naming the parameter. The two
-  probes, `GET /api/health` and `GET /api/live`, take any query string.
+  else is 400 "Invalid request parameters" naming the parameter. The
+  probe, `GET /api/live`, takes any query string.
 - An unknown path is 404, and so is a path that is not in canonical form
   (`//`, `.`, `..`), rather than net/http's redirect.
 - **Different from Haruspex:** ids are UUID strings. Dates are `YYYY-MM-DD`
@@ -669,7 +671,6 @@ session has both scopes.
 
 | Method | Path | Access | Bearer scope | Operation | Success |
 |---|---|---|---|---|---|
-| GET | `/api/health` | public | | readiness: ping the database, one answer shared for a second; 503 while the server shuts down | 200 `{"status":"ok"}`; 503 envelope |
 | GET | `/api/live` | public | | liveness: answer without touching the database or the pool | 200 `{"status":"ok"}` |
 | GET | `/api/v1/config` | public | | public sign-in settings | 200 `PublicConfig` |
 | GET | `/oauth/login` | sign-in | | start a browser sign-in | 307 |
@@ -1628,8 +1629,7 @@ reads.
 | `LOG_LEVEL` | `debug`, `info` (the default), `warn` or `error` |
 | `PORT`, `HOST` | Default `3000` and every interface |
 | `WEB_DIST` | Default `./web/dist`. The built web app, served by the router's fallback (section 7.5); `/app/web` in the image (`ENV WEB_DIST` in the `Dockerfile`). Missing, or without `index.html`, the server logs it at start-up and answers every app path with the JSON 404 |
-| `SENTRY_DSN` | Optional. Read but not used yet: Sentry is not wired in. Secret |
-| `SHUTDOWN_DELAY` | `serve` only. How long the server keeps serving after SIGTERM, not ready (section 5.3): a Go duration from `0s` to `1m`, default `5s` |
+| `SHUTDOWN_DELAY` | `serve` only. How long the server keeps serving after SIGTERM, before it stops accepting connections (section 5.3): a Go duration from `0s` to `1m`, default `5s` |
 | `DATABASE_URL_FILE` | `migrate` only. A file holding the owner's connection string, read once with one trailing newline dropped, as a mounted secret provides it; exactly one of it and `DATABASE_URL` may be set |
 
 A missing required variable, or a malformed one, stops the server at start

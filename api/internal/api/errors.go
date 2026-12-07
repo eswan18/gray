@@ -28,13 +28,11 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 //
 //   - An *ops.Error is converted by its Code: VALIDATION_ERROR is 400 and
 //     NOT_FOUND 404, each with its message and fields, which ops writes for
-//     the caller; UNAUTHORIZED is 403, since a handler runs only for a
-//     caller (no operation returns it today: refusing a caller is
-//     sign-in's); CONFLICT is 409, and BUSY 429 with Retry-After, each with
-//     its message; TIMEOUT is httpx's 503 with Retry-After; DATABASE_ERROR
-//     and UNKNOWN_ERROR are 500 with httpx's fixed message, whatever ops
-//     wrote. An unknown code is the server's bug: 500 UNKNOWN_ERROR,
-//     logged.
+//     the caller; CONFLICT is 409, and BUSY 429 with Retry-After, each
+//     with its message; TIMEOUT is httpx's 503 with Retry-After;
+//     DATABASE_ERROR and UNKNOWN_ERROR are 500 with httpx's fixed message,
+//     whatever ops wrote. An unknown code is the server's bug: 500
+//     UNKNOWN_ERROR, logged.
 //
 // httpx.WriteError then has the last word on a request's context: a
 // server error for a request whose deadline passed is sent as 503 TIMEOUT,
@@ -51,8 +49,6 @@ func httpError(r *http.Request, err error) *httpx.Error {
 			return &httpx.Error{Status: http.StatusBadRequest, Code: httpx.CodeValidation, Message: oe.Message, Fields: oe.Fields}
 		case ops.CodeNotFound:
 			return &httpx.Error{Status: http.StatusNotFound, Code: httpx.CodeNotFound, Message: oe.Message}
-		case ops.CodeUnauthorized:
-			return httpx.Unauthorized(true)
 		case ops.CodeConflict:
 			return &httpx.Error{Status: http.StatusConflict, Code: httpx.CodeConflict, Message: oe.Message}
 		case ops.CodeBusy:

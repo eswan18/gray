@@ -99,7 +99,7 @@ func TestGetTask(t *testing.T) {
 	out := structured(t, res)
 	assert.Equal(t, []any{"aaaa7"}, w.ops.argsOf("GetTask")[1:])
 	id := w.ops.task.ID.String()
-	assert.Equal(t, []any{id, ops.ListParams{Limit: 2, Sort: "created_at", Order: "desc"}},
+	assert.Equal(t, []any{id, wire.ListParams{Limit: 2, Sort: "created_at", Order: "desc"}},
 		w.ops.argsOf("ListComments")[1:])
 	assert.Nil(t, w.ops.argsOf("ListTaskEvents"), "no history unless asked")
 	task := out["task"].(map[string]any)
@@ -115,7 +115,7 @@ func TestGetTask(t *testing.T) {
 	assert.Equal(t, "Task aaaa7, open: 1 comment shown, 0 events", summary)
 
 	out = structured(t, callTool(t, session, "get_task", map[string]any{"task": id, "history": true}))
-	assert.Equal(t, []any{id, ops.ListParams{Limit: 20}}, w.ops.argsOf("ListTaskEvents")[1:])
+	assert.Equal(t, []any{id, wire.ListParams{Limit: 20}}, w.ops.argsOf("ListTaskEvents")[1:])
 	assert.Equal(t, false, out["more_comments"])
 	comments := out["comments"].([]any)
 	require.Len(t, comments, 2)
@@ -146,13 +146,13 @@ func TestTheListsPage(t *testing.T) {
 	assert.Equal(t, true, out["has_more"])
 	assert.Equal(t, float64(maxListLimit), out["next_offset"])
 	assert.True(t, strings.HasPrefix(res.Content[0].(*mcpsdk.TextContent).Text, "100 projects; more from offset 100\n"))
-	assert.Equal(t, []any{ops.ListParams{Limit: maxListLimit + 1}}, w.ops.argsOf("ListProjects")[1:], "one read")
+	assert.Equal(t, []any{wire.ListParams{Limit: maxListLimit + 1}}, w.ops.argsOf("ListProjects")[1:], "one read")
 
 	out = structured(t, callTool(t, session, "list_projects", map[string]any{"offset": maxListLimit}))
 	assert.Len(t, out["projects"], 5)
 	assert.Equal(t, false, out["has_more"])
 	assert.Nil(t, out["next_offset"])
-	assert.Equal(t, []any{ops.ListParams{Limit: maxListLimit + 1, Offset: maxListLimit}}, w.ops.argsOf("ListProjects")[1:])
+	assert.Equal(t, []any{wire.ListParams{Limit: maxListLimit + 1, Offset: maxListLimit}}, w.ops.argsOf("ListProjects")[1:])
 
 	out = structured(t, callTool(t, session, "list_projects", map[string]any{"limit": 10, "offset": 5}))
 	assert.Equal(t, w.ops.projects[5].ID.String(), out["projects"].([]any)[0].(map[string]any)["id"])
@@ -161,7 +161,7 @@ func TestTheListsPage(t *testing.T) {
 
 	out = structured(t, callTool(t, session, "list_labels", map[string]any{"project": "PROJECT-SENTINEL", "limit": 3}))
 	assert.Equal(t, map[string]any{"id": w.ops.projects[1].ID.String(), "name": w.ops.projects[1].Name}, out["project"])
-	assert.Equal(t, []any{w.ops.projects[1].ID, ops.ListParams{Limit: 4}}, w.ops.argsOf("ListLabels")[1:])
+	assert.Equal(t, []any{w.ops.projects[1].ID, wire.ListParams{Limit: 4}}, w.ops.argsOf("ListLabels")[1:])
 	assert.Len(t, out["labels"], 1)
 	assert.Equal(t, false, out["has_more"])
 
@@ -169,7 +169,7 @@ func TestTheListsPage(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"id": "44444444-4444-4444-8444-444444444444", "name": "FILTER-SENTINEL",
 		"where": "WHERE-SENTINEL = 1"}}, out["filters"])
 	assert.Equal(t, false, out["has_more"])
-	assert.Equal(t, []any{ops.ListParams{Limit: maxListLimit + 1}}, w.ops.argsOf("ListFilters")[1:])
+	assert.Equal(t, []any{wire.ListParams{Limit: maxListLimit + 1}}, w.ops.argsOf("ListFilters")[1:])
 }
 
 // Arguments the schemas refuse are tool errors naming the member, and run

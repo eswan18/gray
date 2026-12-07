@@ -5,8 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
+
+	"github.com/eswan18/gray/api/internal/slots"
 )
 
 // RequestLimiter bounds the requests in flight behind it: at most perUser
@@ -19,36 +20,19 @@ import (
 // It is what keeps one user, or a few, from taking the database pool from
 // everyone: a request holds at most one pooled connection at a time, so a
 // user holds at most perUser, and all users together at most total, which
-// the server sets below the pool's size so that the probes and sign-in
-// always find a connection. That holds only because the slot is taken
+// the server sets below the pool's size so that sign-in always finds a
+// connection. That holds only because the slot is taken
 // before the handler runs, so before it acquires any connection, and given
-// back when the handler returns, however it returns.
+// back when the handler returns, however it returns. The slots are
+// internal/slots'.
 type RequestLimiter struct {
-	wait    time.Duration
-	perUser int
-	total   chan struct{}
-
-	mu    sync.Mutex
-	users map[string]*userSlots
-}
-
-// userSlots are one key's slots. They exist only while a request holds or
-// waits for one, so the map does not grow with every user the process has
-// seen.
-type userSlots struct {
-	slots chan struct{}
-	refs  int // holders and waiters
+	limiter *slots.Limiter[string]
 }
 
 // NewRequestLimiter makes a limiter of perUser slots per key and total in
 // all, each waiting at most wait. A size under one counts as one.
 func NewRequestLimiter(perUser, total int, wait time.Duration) *RequestLimiter {
-	return &RequestLimiter{
-		wait:    wait,
-		perUser: max(perUser, 1),
-		total:   make(chan struct{}, max(total, 1)),
-		users:   map[string]*userSlots{},
-	}
+	return &RequestLimiter{limiter: slots.New[string](perUser, total, wait)}
 }
 
 // busyMessage is the message of the BUSY a request gets when it finds no
@@ -91,9 +75,6 @@ func (l *RequestLimiter) Limit(key func(*http.Request) (string, bool)) func(http
 	}
 }
 
-// errNoSlot is acquire's answer when the wait runs out.
-var errNoSlot = errors.New("httpx: no free request slot")
-
 // Acquire takes one of key's slots, and one of the total, for work that is
 // one request's but not one route's: an MCP tool call, which takes its
 // slot when it runs rather than when its HTTP request arrives, so that
@@ -104,91 +85,15 @@ var errNoSlot = errors.New("httpx: no free request slot")
 // first. Take it before any database work and give it back when the work
 // is done, as Limit does.
 func (l *RequestLimiter) Acquire(ctx context.Context, key string) (release func(), err error) {
-	release, err = l.acquire(ctx, key)
-	if errors.Is(err, errNoSlot) {
+	release, err = l.limiter.Acquire(ctx, key)
+	if errors.Is(err, slots.ErrNoSlot) {
 		return nil, Busy(busyMessage)
 	}
 	return release, err
 }
 
-// acquire waits for one of key's slots and then one of the total, at most
-// l.wait for both, and returns the function that gives them back. It fails
-// with errNoSlot when the wait runs out and with ctx's error when ctx ends
-// first. The user's own slot is taken first, so that one user's waiting
-// requests hold none of the total while they wait.
-func (l *RequestLimiter) acquire(ctx context.Context, key string) (release func(), err error) {
-	timer := time.NewTimer(l.wait)
-	defer timer.Stop()
-
-	l.mu.Lock()
-	u := l.users[key]
-	if u == nil {
-		u = &userSlots{slots: make(chan struct{}, l.perUser)}
-		l.users[key] = u
-	}
-	u.refs++
-	l.mu.Unlock()
-	leave := func() {
-		l.mu.Lock()
-		u.refs--
-		if u.refs == 0 {
-			delete(l.users, key)
-		}
-		l.mu.Unlock()
-	}
-
-	// A free slot is taken at once, before the wait is looked at: when a
-	// slot and the timer are both ready, select picks either, so a request
-	// delayed past its wait before it got here, as on a starved CPU, would
-	// otherwise be refused a slot nobody holds.
-	if err := ctx.Err(); err != nil {
-		leave()
-		return nil, err
-	}
-	select {
-	case u.slots <- struct{}{}:
-	default:
-		select {
-		case u.slots <- struct{}{}:
-		case <-timer.C:
-			leave()
-			return nil, errNoSlot
-		case <-ctx.Done():
-			leave()
-			return nil, ctx.Err()
-		}
-	}
-	select {
-	case l.total <- struct{}{}:
-	default:
-		select {
-		case l.total <- struct{}{}:
-		case <-timer.C:
-			<-u.slots
-			leave()
-			return nil, errNoSlot
-		case <-ctx.Done():
-			<-u.slots
-			leave()
-			return nil, ctx.Err()
-		}
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			<-l.total
-			<-u.slots
-			leave()
-		})
-	}, nil
-}
-
 // InUse is how many slots of the total are held now.
-func (l *RequestLimiter) InUse() int { return len(l.total) }
+func (l *RequestLimiter) InUse() int { return l.limiter.InUse() }
 
 // Users is how many keys hold or wait for a slot now.
-func (l *RequestLimiter) Users() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.users)
-}
+func (l *RequestLimiter) Users() int { return l.limiter.Keys() }

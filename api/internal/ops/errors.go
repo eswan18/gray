@@ -16,11 +16,10 @@ import (
 // The codes of the error envelope (design section 7.1). The handler layer
 // maps each to its HTTP status.
 const (
-	CodeValidation   = "VALIDATION_ERROR"
-	CodeUnauthorized = "UNAUTHORIZED"
-	CodeNotFound     = "NOT_FOUND"
-	CodeDatabase     = "DATABASE_ERROR"
-	CodeUnknown      = "UNKNOWN_ERROR"
+	CodeValidation = "VALIDATION_ERROR"
+	CodeNotFound   = "NOT_FOUND"
+	CodeDatabase   = "DATABASE_ERROR"
+	CodeUnknown    = "UNKNOWN_ERROR"
 	// CodeBusy is a request the server had no room for just now, through
 	// no fault of the request: a task list that waited and did not get its
 	// turn to run a filter. The client may send it again in a moment.
@@ -62,11 +61,6 @@ func Validation(message string, fields map[string][]string) *Error {
 // not see, so that the API does not reveal that it exists.
 func NotFound() *Error {
 	return &Error{Code: CodeNotFound, Message: "Not found"}
-}
-
-// Unauthorized is an UNAUTHORIZED.
-func Unauthorized() *Error {
-	return &Error{Code: CodeUnauthorized, Message: "Not allowed"}
 }
 
 // Busy is a BUSY: try again in a moment.
@@ -260,21 +254,19 @@ func fieldFailure(f fieldError) *Error {
 	return Validation(invalid, map[string][]string{f.field: {f.message}})
 }
 
-// logFailure logs a DATABASE_ERROR's cause. A Postgres error is logged by
-// its SQLSTATE, kind, constraint, table and routine, never its message or
-// detail, which can quote a value from the request. Any other error is
-// pgx's or the network's and is logged as it is.
+// logFailure logs a DATABASE_ERROR's cause. A Postgres error, which v
+// classifies, is logged by its kind and its identifiers (db.PgErrorAttrs:
+// SQLSTATE, constraint, table, schema, column and routine), never its
+// message or detail, which can quote a value from the request, nor the
+// error's own text. Any other error is pgx's or the network's and is
+// logged as it is.
 func (o *Ops) logFailure(ctx context.Context, op string, err error, v db.Violation, fromPostgres bool) {
-	if !fromPostgres {
+	var pgErr *pgconn.PgError
+	if !fromPostgres || !errors.As(err, &pgErr) {
 		o.logger().ErrorContext(ctx, "ops: database error", "op", op, "error", err)
 		return
 	}
-	attrs := []any{"op", op, "kind", v.Kind.String(), "constraint", v.Constraint, "table", v.Table}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		attrs = append(attrs, "sqlstate", pgErr.Code, "routine", pgErr.Routine,
-			"schema", pgErr.SchemaName, "column", pgErr.ColumnName)
-	}
+	attrs := append([]any{"op", op, "kind", v.Kind.String()}, db.PgErrorAttrs(pgErr)...)
 	o.logger().ErrorContext(ctx, "ops: database error", attrs...)
 }
 

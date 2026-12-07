@@ -652,8 +652,13 @@ kubectl -n gray-prod logs job/gray-migrate               # msg="database is up t
 kubectl -n gray-prod rollout status deploy/gray          # successfully rolled out
 kubectl -n gray-prod logs deploy/gray | grep -E '"msg":"(starting|listening)"'   # "build":"<first-sha>" on starting
 kubectl -n gray-prod port-forward svc/gray 8080:80 &
-sleep 2; curl -s localhost:8080/api/health; kill %1      # {"status":"ok"}
+sleep 2; curl -s localhost:8080/api/live; kill %1        # {"status":"ok"}
 ```
+
+The server writes `listening` only once it has reached the database as
+`gray_app` and its schema safety check, the migration among its rules, has
+passed; nothing anonymous asks the database again after that. Step 12
+checks the database through a signed-in request.
 
 Shortly after, staging's Image Updater moves it to PR G2's build:
 `kubectl -n argocd get application gray-staging -o jsonpath='{.spec.source.kustomize.images}'`.
@@ -678,7 +683,7 @@ domain `graytasks.com`, no path; service type **HTTP**, URL
 record.
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' https://app.graytasks.com/api/health   # 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://app.graytasks.com/api/live   # 200
 ```
 
 If it fails: a 404 is the tunnel's catch-all (check the hostname); a 502
@@ -693,7 +698,7 @@ tailnet address). Save.
 ```sh
 dig +short staging.graytasks.com                          # staging-ingress.tailc06f30.ts.net. then an address
 kubectl -n gray-staging get certificate                   # staging-graytasks-com-tls  READY True
-curl -sS https://staging.graytasks.com/api/health         # on the tailnet: {"status":"ok"}
+curl -sS https://staging.graytasks.com/api/live           # on the tailnet: {"status":"ok"}
 ```
 
 The certificate is issued by DNS-01 and may take a few minutes. If it stays
@@ -810,8 +815,9 @@ kubectl -n gray-staging get secret gray-staging-secrets -o json | jq -r '.data |
 ```
 
 Then, if previews are on, try one: `bif preview up <a gray branch>`; when it
-is ready, on the tailnet, `curl -sS https://gray-<tag>.preview.footstrike.run/api/health`
-answers `{"status":"ok"}`; then `bif preview down <tag>`. This is the first
+is ready, on the tailnet, `curl -sS https://gray-<tag>.preview.footstrike.run/api/live`
+answers `{"status":"ok"}` (a preview answers only once its start-up
+checks of its database have passed); then `bif preview down <tag>`. This is the first
 run of a 2nd-gen manual trigger for a branch, so also confirm it built your
 branch, not `main`:
 
@@ -875,9 +881,9 @@ Only now that production answers, so that it does not alert in the meantime.
    `docs/cloudflare-tunnel.md` to that `version=` with today's date, and
    check the logged configuration includes `app.graytasks.com`.
 2. In `<infra-checkout>`, on PR I2's branch, check that its entry asks
-   `/api/live`, never `/api/health`: the check runs every minute from three
-   regions, and `/api/health` pings the database, so it would keep Neon's
-   compute from ever suspending.
+   `/api/live`, which never touches the database: the check runs every
+   minute from three regions, and one that touched the database would keep
+   Neon's compute from ever suspending.
 
    ```sh
    grep -n '"gray"' __main__.py     # "gray": ("app.graytasks.com", "/api/live"),

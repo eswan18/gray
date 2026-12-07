@@ -13,6 +13,7 @@ import (
 
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/cli/signin"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 // A stranger on this machine who reads the sign-in address from the
@@ -201,7 +202,7 @@ func TestTheHoldStopsAStrangerWhoIsFirst(t *testing.T) {
 func TestAnHonestSignInWaitsOutTheHold(t *testing.T) {
 	t.Run("an answer within the hold waits, and says so", func(t *testing.T) {
 		idp := newIDP(t)
-		prompt := &syncBuffer{}
+		prompt := &testlog.Buffer{}
 		run, clock, start := heldLogin(t, idp, prompt)
 		go func() { _ = get(fakeBrowserClient(), start) }()
 		waitFor(t, "the hold", func() bool { return clock.waiting() == 1 })
@@ -216,7 +217,7 @@ func TestAnHonestSignInWaitsOutTheHold(t *testing.T) {
 
 	t.Run("an answer after the hold does not wait", func(t *testing.T) {
 		idp := newIDP(t)
-		prompt := &syncBuffer{}
+		prompt := &testlog.Buffer{}
 		run, clock, start := heldLogin(t, idp, prompt)
 		p := get(noFollow(), start)
 		require.NoError(t, p.err)
@@ -236,7 +237,7 @@ func TestAnHonestSignInWaitsOutTheHold(t *testing.T) {
 		clock := newFakeClock(testNow)
 		paste, write := io.Pipe()
 		defer func() { _ = write.Close() }()
-		prompt := &syncBuffer{}
+		prompt := &testlog.Buffer{}
 		o := loginOptions(t, idp, nil, &listenRecorder{}, prompt)
 		o.Now, o.After, o.Hold, o.Paste = clock.Now, clock.After, 0, paste
 		run := startLoginOpen(context.Background(), o)

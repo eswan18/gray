@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,34 +21,16 @@ import (
 	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/testdb"
+	"github.com/eswan18/gray/api/internal/testlog"
 	"github.com/eswan18/gray/api/wire"
 )
-
-// syncBuffer is a bytes.Buffer safe for a logger used from several
-// goroutines.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
 
 // opsEnv is a database, an Ops on a pool in QueryExecModeExec with its log
 // in a buffer, and user A.
 type opsEnv struct {
 	tdb  *testdb.DB
 	o    *Ops
-	logs *syncBuffer
+	logs *testlog.Buffer
 	a    uuid.UUID
 }
 
@@ -63,7 +44,7 @@ func newOpsEnv(t *testing.T) *opsEnv {
 	// A test that is about the filter's timeout sets its own runner
 	// (timeouts_internal_test.go); the rest are not (review M8).
 	GenerousFilterTime(o)
-	logs := &syncBuffer{}
+	logs := &testlog.Buffer{}
 	o.log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	a := tdb.NewUser(t, "UTC")
 	// The tests on opsEnv seed and assert dates from A's today, which the
@@ -320,20 +301,20 @@ func TestListRollsBeforeTakingItsTurn(t *testing.T) {
 	seedOverdue(t, env.tdb, env.a, 3, 3, "FREQ=DAILY")
 	var held []int
 	env.o.rollSearch = func(rule string, due, today time.Time) (time.Time, bool, error) {
-		held = append(held, len(env.o.filters.total))
+		held = append(held, env.o.filters.InUse())
 		return rules.FirstOnOrAfter(rule, due, today)
 	}
 	ran := false
 	env.o.runFilter = func(ctx context.Context, tx pgx.Tx, expr filter.Expr, tz string) ([]uuid.UUID, error) {
 		ran = true
-		assert.Equal(t, 1, len(env.o.filters.total), "the turn is held while the filter runs")
+		assert.Equal(t, 1, env.o.filters.InUse(), "the turn is held while the filter runs")
 		return store.TaskIDsMatching(ctx, tx, expr, tz)
 	}
 	_, err := env.o.ListTasks(ctx, env.a, wire.TaskListParams{})
 	require.NoError(t, err)
 	assert.True(t, ran)
 	assert.Equal(t, []int{0, 0, 0}, held)
-	assert.Zero(t, len(env.o.filters.total))
+	assert.Zero(t, env.o.filters.InUse())
 }
 
 // A request that ends while its filter runs keeps its turn until the
@@ -376,5 +357,5 @@ func TestFilterTurnLastsAsLongAsTheDatabaseWork(t *testing.T) {
 	assert.GreaterOrEqual(t, elapsed, 1900*time.Millisecond, "the turn lasted as long as the filter ran")
 	assert.Less(t, elapsed, 4*time.Second)
 	require.NoError(t, lock.Rollback(ctx))
-	assert.Zero(t, len(env.o.filters.total))
+	assert.Zero(t, env.o.filters.InUse())
 }

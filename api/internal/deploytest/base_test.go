@@ -213,9 +213,10 @@ func TestBaseDeploymentShape(t *testing.T) {
 }
 
 // Every probe asks /api/live, an HTTP GET on 3000 that never touches the
-// database. None may ask /api/health, which pings the database: a probe
-// every few seconds would keep Neon's compute from ever suspending, in
-// staging, production and every preview. Readiness on /api/live loses
+// database: a probe that did, every few seconds, would keep Neon's compute
+// from ever suspending, in staging, production and every preview. The
+// server has no other probe, and no route that touches the database
+// without a caller. Readiness on /api/live loses
 // nothing: with one replica there is no other pod to send requests to; the
 // server listens only once its start-up checks of the database have
 // passed; and a terminating pod leaves the Service's endpoints whatever its
@@ -231,10 +232,6 @@ func TestBaseProbes(t *testing.T) {
 		for _, other := range []string{"exec", "tcpSocket", "grpc"} {
 			assert.NotContains(t, p, other, probe)
 		}
-	}
-	for _, file := range manifestFiles(t) {
-		assert.NotContains(t, rendered(t, readYAML(t, file)), "/api/health",
-			"%s: a periodic call of /api/health keeps the database awake", file)
 	}
 	startup := c["startupProbe"].(map[string]any)
 	period, _ := startup["periodSeconds"].(int)
