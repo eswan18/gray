@@ -2,9 +2,6 @@ package dbtest
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -293,8 +290,7 @@ func TestTrackRecordMigrationWaitsOutARequest(t *testing.T) {
 	requireRecorded(t, db, trackRecordVersion, false)
 }
 
-// trackRecordCheckSQL is the owner's check that migration 0015 applied
-// (docs/deploy-runbook.md, "Migration 15: track record"): the trigger's
+// trackRecordCheckSQL checks that migration 0015 applied: the trigger's
 // function, the trigger, gray_app's grant on rolled_forward, and no grant
 // on repeat_changed_at.
 const trackRecordCheckSQL = `SELECT (to_regprocedure('gray.set_repeat_changed_at()') IS NOT NULL)
@@ -302,16 +298,13 @@ const trackRecordCheckSQL = `SELECT (to_regprocedure('gray.set_repeat_changed_at
         || '|' || has_column_privilege('gray_app', 'gray.task_events', 'rolled_forward', 'INSERT')
         || '|' || has_column_privilege('gray_app', 'gray.tasks', 'repeat_changed_at', 'UPDATE');`
 
-// The runbook's check says what it says it does: "true|1|true|false" once
-// migration 0015 applied, and an error before, when the columns are not
-// there.
+// Migration 0015 adds the trigger, its function and the grant on
+// rolled_forward, and no grant on repeat_changed_at: the check reads
+// "true|1|true|false" once it applied, and fails before, when the columns
+// are not there.
 func TestTrackRecordMigrationCheck(t *testing.T) {
 	ctx := context.Background()
 	db := testdb.AtVersion(t, trackRecordVersion-1)
-	runbook, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "deploy-runbook.md"))
-	require.NoError(t, err)
-	assert.Contains(t, strings.Join(strings.Fields(string(runbook)), " "), strings.Join(strings.Fields(trackRecordCheckSQL), " "),
-		"docs/deploy-runbook.md gives the owner this check")
 
 	var got string
 	require.Error(t, db.Owner.QueryRow(ctx, trackRecordCheckSQL).Scan(&got), "before the migration")

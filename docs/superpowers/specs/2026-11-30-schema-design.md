@@ -406,8 +406,8 @@ does: Postgres checks a `CHECK` against every updated row whatever the
 `UPDATE` sets, and a rule on every row would refuse the soft-delete of a
 label that broke it. It was added validated, so a database holding a live
 label so named, in a live or a deleted project, cannot take the migration
-until the label is renamed or deleted (`docs/deploy-runbook.md`,
-"Migration 12: label names").
+until the label is renamed or deleted (`docs/deploy-runbook.md`, "A
+migration that checks existing rows").
 
 *Migration 0014:* a project's live labels never share a name ignoring
 case. Typed task entry matches a `+name` or `#name` word to a label
@@ -500,9 +500,9 @@ case, may be taken again; a label may take its own name in another case.
   renames or merges a label, since which name to keep is the person's,
   and like 0012 it leaves version 14 recorded as dirty when it refuses,
   applying nothing: only a lock failure is recorded at the previous
-  version again. The runbook's pre-flight query
-  (`docs/deploy-runbook.md`, "Migration 14: label names ignore case")
-  lists such labels, in live and deleted projects, before it runs.
+  version again. Its pre-flight query (`docs/deploy-runbook.md`, "A
+  migration that checks existing rows") lists such labels, in live and
+  deleted projects, before it runs.
 
 Project names are not unique, exactly or ignoring case, and 0014 leaves
 them so. The same ambiguity exists, `/home` naming both `Home` and `home`

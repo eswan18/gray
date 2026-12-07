@@ -984,12 +984,10 @@ and starts it.
 
 ## 8. Rollout
 
-`docs/deploy-runbook.md` holds this rollout as commands, every check
-written as one: "A migration that changes policies", the checklist for
-any such migration, which makes a restore point before production, since
-production holds the owner's own data; and "Migration 11: membership as
-an array", its values and checks. Where the two differ, the runbook
-holds.
+`docs/deploy-runbook.md`, "A migration that changes policies", is the
+checklist for any such migration, which makes a restore point before
+production, since production holds the owner's own data. Where the two
+differ, the runbook holds.
 
 There are no down migrations. Once 0011 runs, rollback is forward-only: an
 earlier image refuses to start against it (the `migration:` rule), as the
@@ -1136,7 +1134,7 @@ migration's locks.
 Measured with `TestMeasureSequentialScansOff` (`api/internal/ops/measure_seqscan_test.go`, build tag `measure`) at commit `f3b5df6`, migration 0011 without its fence and `firstStatement` as on `main`: postgres:18-alpine limited to one CPU, `GOMAXPROCS=1`, each operation 15 times with each setting, alternating, the setting given as a session parameter. Median milliseconds through `ops`, or through the statements `internal/auth` and the safety check send.
 
 The host was a Mac (Apple silicon) running Docker in OrbStack, client and
-database on the same machine. Beyond the plan's columns, the tables give
+database on the same machine. Besides the medians, the tables give
 the ratio of the medians, the spread of the 15 calls with each setting
 (interquartile range, then the extremes), and how many of the statements
 the operation sends had a different plan under the two settings. That last
