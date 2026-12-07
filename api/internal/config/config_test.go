@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -44,10 +46,22 @@ func complete() map[string]string {
 		"PORT":               "8080",
 		"HOST":               "127.0.0.1",
 		"WEB_DIST":           "/srv/web",
+		"SENTRY_DSN":         sentryDSN(),
 		"CLI_CLIENT_ID":      "gray-cli",
 		"DATABASE_MAX_CONNS": "20",
 	}
 }
+
+// sentryKey is a DSN's key, made at run time: a literal one would trip the
+// repository's secret scan. It carries the marker too.
+var sentryKey = func() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return "SECRET-SENTRY-" + hex.EncodeToString(b)
+}()
+
+// sentryDSN is a DSN holding sentryKey.
+func sentryDSN() string { return "https://" + sentryKey + "@sentry.example/1" }
 
 // required is an environment that sets only the required variables.
 func required() map[string]string {
@@ -99,6 +113,7 @@ func TestLoadCompleteEnvironment(t *testing.T) {
 		LogLevel:         "debug",
 		Host:             "127.0.0.1",
 		WebDist:          "/srv/web",
+		SentryDSN:        sentryDSN(),
 		CLIClientID:      "gray-cli",
 		DatabaseMaxConns: 20,
 		Port:             8080,
@@ -123,6 +138,28 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Empty(t, cfg.CLIClientID)
 	assert.Equal(t, 12, cfg.DatabaseMaxConns)
 	assert.Equal(t, config.DefaultDatabaseMaxConns, cfg.DatabaseMaxConns)
+	assert.Empty(t, cfg.SentryDSN)
+	assert.Empty(t, cfg.SentryDSNFile)
+}
+
+// SENTRY_DSN and SENTRY_DSN_FILE are two ways to give one value: either,
+// or neither, but not both. Whether the DSN parses is internal/report's
+// question, and a bad one turns reporting off rather than stopping the
+// server, so Load takes any value.
+func TestLoadSentryDSN(t *testing.T) {
+	cfg, err := config.Load(getenv(with(without(complete(), "SENTRY_DSN"), "SENTRY_DSN_FILE", " /mnt/secrets/SENTRY_DSN ")))
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/secrets/SENTRY_DSN", cfg.SentryDSNFile)
+	assert.Empty(t, cfg.SentryDSN)
+
+	cfg, err = config.Load(getenv(with(complete(), "SENTRY_DSN", "not a dsn "+sentryKey)))
+	require.NoError(t, err)
+	assert.Equal(t, "not a dsn "+sentryKey, cfg.SentryDSN)
+
+	_, err = config.Load(getenv(with(complete(), "SENTRY_DSN_FILE", "/mnt/secrets/SENTRY_DSN")))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "set SENTRY_DSN or SENTRY_DSN_FILE, not both")
+	assert.NotContains(t, err.Error(), sentryKey)
 }
 
 // DATABASE_MAX_CONNS is the pool's size. It must leave room beside the
@@ -479,6 +516,8 @@ func TestLoadErrorsQuoteNoOtherValue(t *testing.T) {
 		"WEB_DIST":          marker + "-web",
 		"PORT":              "abc",
 		"LOG_LEVEL":         "verbose",
+		"SENTRY_DSN":        "https://" + marker + "@sentry.example/1",
+		"SENTRY_DSN_FILE":   "/" + marker + "-file",
 	}
 	_, err := config.Load(getenv(env))
 	require.Error(t, err)
@@ -520,7 +559,7 @@ func TestConfigFormattingRedactsSecrets(t *testing.T) {
 	outputs = append(outputs, string(marshalled))
 
 	for _, out := range outputs {
-		for _, secret := range []string{dbSecret, clientSecret} {
+		for _, secret := range []string{dbSecret, clientSecret, sentryKey} {
 			assert.NotContains(t, out, secret, "in %q", out)
 		}
 	}

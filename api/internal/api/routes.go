@@ -130,6 +130,10 @@ var routeTable = []Route{
 	{Method: "GET", Path: "/api/internal/home", Access: User, Scope: ScopeRead, Op: "Home", handle: (*server).home},
 	{Method: "GET", Path: "/api/internal/projects/{id}/home", Access: User, Scope: ScopeRead, Op: "ProjectHome",
 		handle: (*server).projectHome},
+	// The web app's report of an error it met (feedback and errors design
+	// 5.1): the one route of the web app's own that is not a GET.
+	{Method: "POST", Path: "/api/internal/errors", Access: User, Scope: ScopeWrite, Op: "report: an error the web app met",
+		handle: (*server).reportError},
 
 	{Method: "GET", Path: "/api/v1/projects", Access: User, Scope: ScopeRead, Op: "ListProjects", handle: (*server).listProjects},
 	{Method: "POST", Path: "/api/v1/projects", Access: User, Scope: ScopeWrite, Op: "CreateProject", handle: (*server).createProject},
@@ -159,6 +163,11 @@ var routeTable = []Route{
 	{Method: "POST", Path: "/api/v1/tasks/{ref}/comments", Access: User, Scope: ScopeWrite, Op: "CreateComment", handle: (*server).createComment},
 	{Method: "PATCH", Path: "/api/v1/comments/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateComment", handle: (*server).updateComment},
 	{Method: "DELETE", Path: "/api/v1/comments/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteComment", handle: (*server).deleteComment},
+
+	// A person's feedback, sent on to Sentry (feedback and errors design
+	// 5.2).
+	{Method: "POST", Path: "/api/v1/feedback", Access: User, Scope: ScopeWrite, Op: "report: send feedback",
+		handle: (*server).sendFeedback},
 
 	{Method: "GET", Path: "/api/v1/filters", Access: User, Scope: ScopeRead, Op: "ListFilters", handle: (*server).listFilters},
 	{Method: "POST", Path: "/api/v1/filters", Access: User, Scope: ScopeWrite, Op: "CreateFilter", handle: (*server).createFilter},
@@ -212,6 +221,7 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 	if s.mcpHandler == nil { // a test may have put its own in its place
 		s.mcpHandler = s.newMCP(cfg)
 	}
+	s.public.Feedback = s.reporter.On()
 	crossSite := httpx.CrossSite(cfg.AppBaseURL)
 	buffer, limit := s.bodies.Buffer(callerKey), s.requests.Limit(callerKey)
 	mcpBuffer := s.bodies.Buffer(mcpKey)
@@ -243,7 +253,7 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 		if route.quiet {
 			h = httpx.Quiet(h)
 		}
-		rt.handle(route.Method, route.Path, httpx.NoStore(h))
+		rt.handle(route.Method, route.Path, httpx.Routed(route.Method+" "+route.Path, httpx.NoStore(h)))
 	}
 	// Handler runs once, at start-up, so this is where the server says
 	// whether it serves MCP and the app.
@@ -251,6 +261,9 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 		slog.Info("api: serving MCP", "resource", resource)
 	} else {
 		slog.Info("api: MCP is off; /mcp answers 503", "reason", cfg.MCPOffReason())
+	}
+	if s.reporter.On() {
+		slog.Info("api: feedback and error reports are sent to Sentry")
 	}
 	if app, err := openWebApp(cfg.WebDist); err != nil {
 		slog.Warn("api: the web app is not served; its pages answer NOT_FOUND",

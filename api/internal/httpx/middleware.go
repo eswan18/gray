@@ -129,7 +129,8 @@ func Logging(next http.Handler) http.Handler {
 				slog.String("request_id", requestIDOf(w, r)),
 			)
 		}()
-		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), logHintKey{}, hint)))
+		ctx := withRequestInfo(context.WithValue(r.Context(), logHintKey{}, hint))
+		next.ServeHTTP(sw, r.WithContext(ctx))
 		returned = true
 	})
 }
@@ -170,6 +171,8 @@ func Quiet(next http.Handler) http.Handler {
 func Recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
+		// The route and account learnt inside reach the panic's line.
+		r = r.WithContext(withRequestInfo(r.Context()))
 		defer func() {
 			rec := recover()
 			if rec == nil {

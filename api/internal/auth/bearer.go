@@ -113,7 +113,8 @@ func (a *Auth) serveBearer(w http.ResponseWriter, r *http.Request, next http.Han
 		a.userNotFound(w, r, err, "auth: could not map a bearer caller to a Gray user", claims.sub)
 		return
 	}
-	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Bearer: true})))
+	a.noteAccount(ctx, claims.sub)
+	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Bearer: true, Username: claims.username})))
 }
 
 // refuseToken answers 401 with challenge. reason is logged, at most once a

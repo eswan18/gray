@@ -49,6 +49,31 @@ export interface CompleteRequest {
   occurrence_date?: DateString | null;
 }
 
+/** The web app's own (api/internal/webwire): not the public API; it changes with the web app. */
+export interface ErrorReport {
+  kind: string;
+  name: string;
+  message: string;
+  stack: string;
+  screen: string;
+  layout: string;
+  reference: string;
+}
+
+export interface FeedbackContext {
+  client?: string | null;
+  screen?: string | null;
+  layout?: string | null;
+  reference?: string | null;
+  cli_version?: string | null;
+}
+
+export interface FeedbackCreate {
+  kind: string;
+  message: string;
+  context?: FeedbackContext | null;
+}
+
 export interface FilterCreate {
   name: string;
   where: string;
@@ -169,6 +194,7 @@ export interface PublicConfig {
   idp_public_url: string;
   cli_client_id: string | null;
   api_resource_url: string | null;
+  feedback: boolean;
 }
 
 export interface RecordMark {

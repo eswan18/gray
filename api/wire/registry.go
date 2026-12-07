@@ -11,6 +11,8 @@ func Types() []any {
 		CommentCreate{},
 		CommentPatch{},
 		CompleteRequest{},
+		FeedbackContext{},
+		FeedbackCreate{},
 		FilterCreate{},
 		FilterError{},
 		FilterPatch{},

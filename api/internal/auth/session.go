@@ -61,7 +61,8 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 	if tag, ok := a.accountTag(claims.sub); ok {
 		w.Header().Set(AccountHeader, tag)
 	}
-	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub})))
+	a.noteAccount(ctx, claims.sub)
+	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Username: claims.username})))
 }
 
 // shouldRefresh reports whether to refresh before validating (design 6.2):

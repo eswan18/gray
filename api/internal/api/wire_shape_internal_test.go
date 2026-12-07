@@ -21,13 +21,13 @@ func TestPublicConfigSendsNullForWhatIsNotSet(t *testing.T) {
 	got, err := json.Marshal(publicConfigOf(config.Config{Env: "test", IDPPublicURL: "https://identity.test"}))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"environment":"test","idp_public_url":"https://identity.test",
-		"cli_client_id":null,"api_resource_url":null}`, string(got))
+		"cli_client_id":null,"api_resource_url":null,"feedback":false}`, string(got))
 
 	got, err = json.Marshal(publicConfigOf(config.Config{Env: "test", IDPPublicURL: "https://identity.test",
 		CLIClientID: "gray-cli", APIResourceURL: "https://gray.test/api"}))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"environment":"test","idp_public_url":"https://identity.test",
-		"cli_client_id":"gray-cli","api_resource_url":"https://gray.test/api"}`, string(got))
+		"cli_client_id":"gray-cli","api_resource_url":"https://gray.test/api","feedback":false}`, string(got))
 }
 
 // A list with nothing in it is [], never null, whether the slice it is

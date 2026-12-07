@@ -475,6 +475,21 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			require.NotNil(t, bad.Error)
 			assert.Equal(t, "not_allowed", bad.Error.Kind)
 		},
+		// Reporting is off in this server (reports_test.go has it on), so
+		// each route shows its own handler by what it refuses first.
+		"POST /api/v1/feedback": func(t *testing.T) {
+			env := u.do(http.MethodPost, path("feedback"), map[string]string{"kind": "praise", "message": "x"}).
+				requireError(t, http.StatusBadRequest, "VALIDATION_ERROR", "The feedback is not valid.")
+			assert.Equal(t, map[string][]string{"kind": {`must be "bug" or "idea"`}}, env.Error.Fields)
+			u.do(http.MethodPost, path("feedback"), map[string]string{"kind": "bug", "message": "x"}).
+				requireError(t, http.StatusServiceUnavailable, "UNKNOWN_ERROR", "Reports are turned off on this server.")
+		},
+		"POST /api/internal/errors": func(t *testing.T) {
+			env := u.do(http.MethodPost, "/api/internal/errors", map[string]string{"kind": "x", "name": "", "message": "",
+				"stack": "", "screen": "", "layout": "", "reference": ""}).
+				requireError(t, http.StatusBadRequest, "VALIDATION_ERROR", "The report is not valid.")
+			assert.Equal(t, map[string][]string{"kind": {`must be "error", "rejection" or "render"`}}, env.Error.Fields)
+		},
 		"GET /api/v1/filters/{id}": func(t *testing.T) {
 			f := u.newFilter(t, unique("Got"), "priority = 2")
 			assert.Equal(t, f, exactly[wire.SavedFilter](t, u.do(http.MethodGet, path("filters", f.ID.String()), nil)))
