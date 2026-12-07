@@ -421,7 +421,9 @@ shows (section 6.2), and the first fresh answer replaces every copy.
 
 A snapshot is shown only on the account's date it was taken: its
 `home.today` equals the device's clock read as a date in the account's
-zone (`me.timezone`, `Intl.DateTimeFormat` with that `timeZone`), and
+zone (the record's own `me.timezone`, `Intl.DateTimeFormat` with that
+`timeZone`; a zone changed elsewhere since is learnt from `/me`'s fresh
+answer, which replaces the record at the next write), and
 `savedAt` is no more than 24 hours ago and not in the future. Anything
 else is discarded unread. This is the one place the app reads the
 device's clock as a date, and only to throw data away: a clock that is
@@ -458,7 +460,9 @@ snapshot's user, the same user by the tag (section 3.3).
 The module marks those four keys **provisional** until each one's own
 fetch has succeeded once. While the Overview's is:
 
-- **The header says "Updating…"**, small and muted beside the wordmark,
+- **The header says "Updating…"** on the screens that show the
+  Overview's data (the Overview, Today, Upcoming, a task over one of
+  them; a project's screen reads its own), small and muted beside the wordmark,
   on both layouts, in a `role="status"` region (heard as "Updating your
   tasks"), in the header's fixed height so that nothing moves when it
   goes. The sections carry `aria-busy="true"`.
@@ -740,8 +744,11 @@ the scratch measurement did.
 - **Sign-out wipes:** sign out; local storage has no `gray:snapshot`;
   reopen with the proxy asleep: the sign-in screen, no titles ever.
 - **The new day:** move the account's zone (`Ops.UpdateMe`) so that its
-  date differs from the snapshot's, reopen with the proxy asleep: no
-  snapshot rows, the placeholder.
+  date differs from the snapshot's and read the Overview again (the
+  record then holds the old zone's `me` and the new day's Overview),
+  reopen with the proxy asleep: no snapshot rows, the skeleton. Moving
+  the zone alone discards nothing: the record's own `me` and Overview
+  agree on its day, and the date rule reads the record's zone (5.3).
 - **No layout shift:** the quick add field's box and the first section
   heading's place are the same with the mark shown and after it goes.
 - Every flow checks the page's policy and a clean console, as now.
@@ -858,8 +865,12 @@ rail's lists.
   is focusable, so keyboard focus never lands on a skeleton. The rail's
   skeleton says nothing: main's status speaks for the page.
 - **Never for less than a blink.** A skeleton is unseen (`visibility`,
-  keeping its room) and unsaid for its first `BLINK_MS`, 100 ms: an
-  answer within it replaces it before it was ever seen. No data waits
+  keeping its room) and unsaid for its first `BLINK_MS`, 150 ms: an
+  answer within it replaces it before it was ever seen. The owner asked
+  for about 100 ms; with a 100 ms round trip `/me` lands at about 100 ms
+  after the shell, and the measurement (11.3) showed a skeleton for one
+  frame before the rows at 100 ms, so the blink has half as much again
+  to spare. No data waits
   for a skeleton. `skeleton.test.tsx` holds both under the fake clock.
 - **Nothing jumps.** Each skeleton is the shape of what replaces it, in
   its place: quick add's frame is its border, its +, More's own box and

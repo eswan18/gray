@@ -1,6 +1,7 @@
 import { Plus, ChevronDown } from "lucide-react";
 import { useLocation } from "react-router";
 
+import { HOME_NAME } from "@/features/home/home-screen";
 import { currentScreen } from "@/features/rail/rail-model";
 import { screenHeadingClass } from "@/features/shell/screen-heading";
 import type { Layout } from "@/lib/use-layout";
@@ -8,6 +9,7 @@ import { cn } from "@/ui/cn";
 import { fieldFrame } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
 import { Bar, Skeleton, SkeletonRows, SkeletonSections, TextBar } from "@/ui/skeleton";
+import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
  * What the shell draws where data will come before GET /me has answered
@@ -79,15 +81,22 @@ export function PhoneAddSkeleton() {
   );
 }
 
-/** A screen's heading as the screen will draw it, or its bar when its words are not known. */
-function Heading({ title }: { title: string | null }) {
-  // Not a heading yet: the screen names the page, and takes focus, itself.
-  return title === null ? (
-    <HeadingBar />
-  ) : (
-    <p aria-hidden="true" className={screenHeadingClass}>
-      {title}
-    </p>
+/**
+ * A screen's heading as the screen will draw it: its words where the
+ * address names them, else its line as a bar under a visually hidden
+ * name of the kind of screen ("Project", "Saved filter"). A plain
+ * heading, not ScreenHeading: the screen names the page, and takes focus,
+ * itself, once it mounts.
+ */
+function Heading({ title, kind }: { title: string | null; kind: string }) {
+  if (title !== null) return <h1 className={screenHeadingClass}>{title}</h1>;
+  return (
+    <h1>
+      <VisuallyHidden>{kind}</VisuallyHidden>
+      <span aria-hidden="true">
+        <HeadingBar />
+      </span>
+    </h1>
   );
 }
 
@@ -111,7 +120,11 @@ export function PendingScreen({ layout }: { layout: Layout }) {
         screen.kind === "today" ? "Today" : screen.kind === "upcoming" ? "Upcoming" : null;
       return (
         <>
-          {screen.kind === "overview" ? null : <Heading title={title} />}
+          {screen.kind === "overview" ? (
+            <h1 className="sr-only">{HOME_NAME}</h1>
+          ) : (
+            <Heading title={title} kind="Project" />
+          )}
           {desktop ? <QuickAddFrame /> : null}
           <SkeletonSections layout={layout} />
         </>
@@ -124,6 +137,7 @@ export function PendingScreen({ layout }: { layout: Layout }) {
         <>
           <Heading
             title={screen.kind === "search" ? "Search" : screen.kind === "manage" ? "Manage" : null}
+            kind="Saved filter"
           />
           <Skeleton label={screen.kind === "manage" ? "Loading…" : "Loading your tasks…"}>
             <SkeletonRows layout={layout} count={6} />

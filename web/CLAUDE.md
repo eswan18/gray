@@ -207,7 +207,7 @@ treat a change to what it renders, stores or sends as a security change.
   spinner or a blank: the placeholder bars' look (`bg-chip`), breathing
   only under `motion-safe`, each region busy with one polite status in
   the region's words ("Loading your tasks…"), its shapes `aria-hidden`
-  and holding nothing focusable, unseen for `BLINK_MS` (100 ms) so that a
+  and holding nothing focusable, unseen for `BLINK_MS` (150 ms) so that a
   quick answer never flashes one, and shaped as what replaces it, in its
   place, so that nothing moves when the data lands; no data waits for it.
   On desktop a one-line field and a button with words, bordered or not
@@ -451,6 +451,18 @@ treat a change to what it renders, stores or sends as a security change.
   next phases, web design 12) is skipped with `waitsFor(t, "…")`, naming
   what it waits for; when the screen merges, deleting that line is the
   change, and a failure then means the screen and its design disagree.
+- A flow of the database waking (the Overview's snapshot, the skeletons:
+  `instant_test.go`) makes the server cold, `h.Cold(connect)`: from the
+  next request a new handler over a new pool, reaching the database
+  through `h.Proxy` (`testdb.Proxy`, put to sleep and woken at a step the
+  flow chooses), and a new user cache; `/oauth/` stays on the warm
+  handler, so that someone can sign in while the proxy sleeps. Under it
+  the server's own limits still hold (a held request is `TIMEOUT` after
+  8 or 10 seconds, and the client asks once more), so a flow's steps
+  while it sleeps stay short. What a page ever showed, at any frame, is
+  `Watch`'s probe's (`Sightings`, `requireNeverHeld`), added through the
+  protocol before the page's own scripts; a second tab of one browser
+  context is `Beside`.
 - After the viewport changes (`Viewport`, `Phone`), the media queries'
   change reaches the page with its next frame: wait for the layout the
   flow expects (`waitRailWidth`, an element shown) before measuring.

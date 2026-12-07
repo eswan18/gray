@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import axe from "axe-core";
+import type axe from "axe-core";
 
 import { messages } from "@/api/errors";
 import type { FilterValidation, Task } from "@/api/types.gen";
@@ -8,6 +8,7 @@ import { UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { CLAUSE_TOO_LONG, FILTER_BUSY, TITLE_TOO_LONG } from "@/features/search/search-screen";
 import { EXAMPLE_CLAUSES, TITLE_HELP } from "@/features/search/search-help";
 import { utf16Index } from "@/lib/positions";
+import { runAxe } from "@/test/axe";
 import { home, project, task, user as makeUser } from "@/test/fixtures";
 import { http, HttpResponse } from "msw";
 
@@ -862,7 +863,7 @@ describe("accessibility", () => {
           await open(url, layout);
           await ready();
           expect(document.documentElement).toHaveAttribute("data-theme", theme);
-          expect((await axe.run(document.body, options)).violations).toEqual([]);
+          expect((await runAxe(document.body, options)).violations).toEqual([]);
           never.resolve([]);
         });
       }

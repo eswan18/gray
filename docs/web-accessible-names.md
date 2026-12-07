@@ -53,7 +53,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - A region waiting for its first data (the Overview's, Today's,
   Upcoming's and a project's sections, a saved filter's and the search's
   rows, main before `GET /me`) is `aria-busy` and holds one `status`,
-  empty for its first 100 ms, then "Loading your tasks…" ("Searching…"
+  empty for its first 150 ms, then "Loading your tasks…" ("Searching…"
   for the search, "Loading…" elsewhere). Its shapes are hidden from
   assistive technology and nothing in it takes focus.
 - The rail's projects and saved filters, before their lists arrive: the

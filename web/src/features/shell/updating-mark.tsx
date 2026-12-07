@@ -1,8 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 
 import { isApiError } from "@/api/errors";
 import { useHome, useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
+import { currentScreen, readsTheHome } from "@/features/rail/rail-model";
 import { snapshotTakenAt, useProvisional } from "@/lib/snapshot";
 import { cn } from "@/ui/cn";
 import { VisuallyHidden } from "@/ui/visually-hidden";
@@ -22,7 +24,8 @@ export function timeIn(zone: string, ms: number): string | null {
 }
 
 /**
- * The header's mark while the Overview on show is its snapshot, not yet
+ * The header's mark while the Overview's data on show (the Overview, Today
+ * or Upcoming) is its snapshot, not yet
  * read (lib/snapshot.ts; instant-open design 6.1 and 6.4): "Updating…",
  * small and muted beside the wordmark, heard as "Updating your tasks";
  * when the read fails (no answer, the server's TIMEOUT twice, a 500),
@@ -34,7 +37,10 @@ export function timeIn(zone: string, ms: number): string | null {
  */
 export function UpdatingMark() {
   const qc = useQueryClient();
-  const provisional = useProvisional(keys.home);
+  // Said on the screens that show the Overview's data (the Overview,
+  // Today, Upcoming, and a task over one of them), whose rows wait.
+  const location = useLocation();
+  const provisional = useProvisional(keys.home) && readsTheHome(currentScreen(location));
   // Read only: the Overview's own screen, or the open, asks for it.
   const home = useHome({ enabled: false });
   const zone = useMe().data?.timezone;

@@ -399,7 +399,7 @@ search's), a task's title, fields and description (the panel and the
 sheet), the rail's projects and saved filters. One look for all of them
 (`ui/skeleton.tsx`, the chip colour, breathing only where motion is
 welcome), each region busy with one polite "Loading…" status, nothing in
-it focusable, and none seen at all when the answer comes within 100 ms.
+it focusable, and none seen at all when the answer comes within 150 ms.
 
 **Section limits** *(my call)*: each section shows up to 50 rows, with a
 "show all" link that opens the search screen with that section's clause.

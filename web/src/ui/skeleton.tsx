@@ -18,7 +18,7 @@ import { cn } from "@/ui/cn";
  */
 
 /** How long a skeleton stays unseen: an answer within it never shows one. */
-export const BLINK_MS = 100;
+export const BLINK_MS = 150;
 
 /** False until BLINK_MS after the component first rendered. */
 export function useBlinkPassed(): boolean {
