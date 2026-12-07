@@ -70,6 +70,9 @@ const (
 type unknownError struct {
 	err         error
 	what, check string
+	// advice, when set, is said in place of how to check: for a request
+	// that nothing can check (UnknownUncheckable).
+	advice string
 }
 
 func (e *unknownError) Error() string { return e.err.Error() }
@@ -86,6 +89,16 @@ func Unknown(err error, what, check string) error {
 		return nil
 	}
 	return &unknownError{err: err, what: what, check: check}
+}
+
+// UnknownUncheckable is Unknown for a request whose outcome no command can
+// check, such as a feedback sent on to Gray's owner: Error says advice, a
+// sentence of gray's own, where Unknown would say how to check.
+func UnknownUncheckable(err error, what, advice string) error {
+	if err == nil {
+		return nil
+	}
+	return &unknownError{err: err, what: what, advice: advice}
 }
 
 // ListError is an error that names several things, one to a line: the
@@ -114,7 +127,7 @@ func (e *ListError) Error() string { return e.Message }
 //     (client.ErrOutcomeUnknown: a TIMEOUT, no answer, or an answer gray
 //     could not read, to a request that is not repeatable): what happened,
 //     that the change may or may not have been made (or what Unknown
-//     says), and how to check.
+//     says), and how to check (or UnknownUncheckable's advice).
 //   - a *ListError anywhere in the chain: each of its items, on a line of
 //     its own, indented.
 //   - *client.ResponseError and *client.SignInUnavailableError: the request
@@ -267,9 +280,12 @@ func errorLines(err error, fields FieldNames) (string, []string) {
 		add("Request id: " + termtext.Clean(una.RequestID))
 	}
 	if unknown {
-		if unk != nil && termtext.Visible(unk.check) {
+		switch {
+		case unk != nil && termtext.Visible(unk.advice):
+			add(termtext.Clean(unk.advice))
+		case unk != nil && termtext.Visible(unk.check):
 			add("Check with: " + termtext.Clean(unk.check))
-		} else {
+		default:
 			add(msgCheckFirst)
 		}
 	}

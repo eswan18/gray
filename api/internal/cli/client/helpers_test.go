@@ -281,6 +281,10 @@ func methods() []method {
 			}},
 		{"TaskRecord", "GET", "/api/v1/tasks/a3f9/record", read, fakeapi.OK(fakeapi.Record()),
 			func(ctx context.Context, c *Client) error { return ignore(c.TaskRecord(ctx, "a3f9")) }},
+		{"SendFeedback", "POST", "/api/v1/feedback", once, fakeapi.NoContent(),
+			func(ctx context.Context, c *Client) error {
+				return c.SendFeedback(ctx, wire.FeedbackCreate{Kind: "bug", Message: "x"})
+			}},
 		{"CreateComment", "POST", "/api/v1/tasks/a3f9/comments", once, fakeapi.OK(sampleComment),
 			func(ctx context.Context, c *Client) error {
 				return ignore(c.CreateComment(ctx, "a3f9", wire.CommentCreate{Body: "hi"}))

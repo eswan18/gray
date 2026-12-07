@@ -18,6 +18,10 @@ type Caller struct {
 	// Bearer is true for a request signed in with an Authorization header,
 	// false for one signed in with the browser's cookies.
 	Bearer bool
+	// Username is the token's username claim, "" when it has none: only a
+	// feedback reads it, to name its writer (internal/report). It may be an
+	// email address, so it is never logged.
+	Username string
 }
 
 type callerKey struct{}
@@ -31,6 +35,16 @@ func CallerFrom(ctx context.Context) (Caller, bool) {
 
 func withCaller(ctx context.Context, c Caller) context.Context {
 	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// noteAccount notes sub's account tag as the request's account
+// (httpx.NoteAccount), for the error reports: an opaque name of the
+// account, never who it is. Without a key there is no tag, and nothing is
+// noted.
+func (a *Auth) noteAccount(ctx context.Context, sub uuid.UUID) {
+	if tag, ok := a.accountTag(sub); ok {
+		httpx.NoteAccount(ctx, tag)
+	}
 }
 
 // Require answers 401 UNAUTHORIZED "Sign-in required" to a request with no

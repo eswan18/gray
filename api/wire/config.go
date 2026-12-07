@@ -15,4 +15,8 @@ type PublicConfig struct {
 	// APIResourceURL is the audience bearer tokens must carry, the resource
 	// to ask identity for, or null when the server takes no bearer tokens.
 	APIResourceURL *string `json:"api_resource_url"`
+	// Feedback is true when the server sends feedback and error reports
+	// on (it has a Sentry DSN): POST /api/v1/feedback answers 503
+	// otherwise, and the web app hides "Report a problem".
+	Feedback bool `json:"feedback"`
 }

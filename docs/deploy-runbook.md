@@ -1054,6 +1054,169 @@ look (server design 5.3, "Waking the database").
   `api/internal/deploytest/config_test.go` with it): `/mcp` then answers
   503 and its metadata 404.
 
+## Feedback and error tracking: turning it on
+
+Gray sends nothing to Sentry until the server finds a DSN, and every
+deploy before then runs exactly as before: `GET /api/v1/config` says
+`"feedback": false`, the account menu has no "Report a problem", and
+`gray feedback` says it is off (feedback and errors design,
+`docs/superpowers/specs/2026-12-07-feedback-and-errors-design.md`). Each
+environment's ConfigMap already names the file
+(`SENTRY_DSN_FILE=/mnt/secrets/SENTRY_DSN`); turning it on is a Sentry
+project, one secret per environment, two lines in the environment's
+SecretProviderClass, and a restart. Do staging first, then production.
+
+### 1. The Sentry project
+
+In the Sentry organization haruspex uses (its free plan, and its quota,
+are shared):
+
+1. **Projects → Create Project.** Platform **Go** (the server sends
+   everything; the platform only picks Sentry's defaults). Alert
+   frequency: **I'll create my own alerts later**. Name `gray`, your team.
+   Skip the SDK set-up page: Gray uses no Sentry SDK.
+2. **Settings → Projects → gray → Security & Privacy:**
+   - **Data Scrubber**: on. **Use Default Scrubbers**: on.
+   - **Prevent Storing of IP Addresses**: on.
+   - Nothing else to turn off: Gray sends no IP address, request, header,
+     cookie or breadcrumb, and no session replay, trace or profile exists
+     to switch off. "Send default PII" is an SDK option, which Gray does
+     not use.
+3. **Settings → Projects → gray → Client Keys (DSN):** on the default key,
+   **Configure → Rate Limit**: 100 events per 1 hour, a cap of Sentry's
+   own beside Gray's (100 error events a day and 20 feedbacks). Then
+   **copy the DSN** (`https://…@….ingest….sentry.io/…`). It is a secret
+   here: paste it only at `put_secret`'s prompt in step 2, then clear the
+   clipboard (`pbcopy < /dev/null`).
+
+Both environments use the one DSN; Sentry tells them apart by the
+`environment` each event carries (`staging`, `prod`), and creates each
+environment on its first event.
+
+### 2. The secret
+
+Gray's other secrets were created by infra's Pulumi stack. If infra
+declares them there, add `gray_staging_sentry_dsn` and
+`gray_prod_sentry_dsn` the same way (each readable by that environment's
+application account only, as `gray_<env>_database_url` is), apply it,
+and go to `put_secret` below. Otherwise, by hand:
+
+```sh
+for env in staging prod; do
+  gcloud secrets create "gray_${env}_sentry_dsn" --replication-policy=automatic --project=ethans-services
+  gcloud secrets add-iam-policy-binding "gray_${env}_sentry_dsn" --project=ethans-services \
+    --member="serviceAccount:gray-${env}-sa@ethans-services.iam.gserviceaccount.com" \
+    --role=roles/secretmanager.secretAccessor
+done
+put_secret gray_staging_sentry_dsn    # paste the DSN at the hidden prompt
+put_secret gray_prod_sentry_dsn       # the same DSN again
+pbcopy < /dev/null
+```
+
+**Success:** each secret has one enabled version and one reader, without
+reading the value:
+
+```sh
+for env in staging prod; do
+  printf '%-26s %s  %s\n' "gray_${env}_sentry_dsn" \
+    "$(gcloud secrets versions list "gray_${env}_sentry_dsn" --project=ethans-services --filter='state=ENABLED' --format='value(name)' --limit=1)" \
+    "$(gcloud secrets get-iam-policy "gray_${env}_sentry_dsn" --project=ethans-services --format='value(bindings.members)')"
+done
+```
+
+prints, for each, a version number and only
+`serviceAccount:gray-<env>-sa@ethans-services.iam.gserviceaccount.com`.
+
+**Order matters:** the secret must exist, with a version, before step 3
+is merged. A SecretProviderClass that names a missing secret fails the
+pod's volume, and the new pod never starts (the old one keeps serving).
+
+### 3. Name it in the environment's class, and restart
+
+A pull request to Gray adding, in `k8s/staging/secret-provider-class.yaml`
+under `parameters.secrets` (never under `secretObjects`: the DSN is a
+file, never synced to the Secret that previews copy):
+
+```yaml
+      - resourceName: "projects/ethans-services/secrets/gray_staging_sentry_dsn/versions/latest"
+        path: "SENTRY_DSN"
+```
+
+`TestAppSecretKeys` accepts exactly that fourth entry. Merge it; ArgoCD
+syncs the class. A class change does not remount a running pod, so
+restart it:
+
+```sh
+kubectl -n gray-staging rollout restart deploy/gray
+kubectl -n gray-staging rollout status deploy/gray --timeout=3m
+kubectl -n gray-staging logs deploy/gray -c gray | grep -m1 -E 'reporting feedback and errors'
+```
+
+**Success:** the line says `reporting feedback and errors to Sentry`. If
+it says `is off` with `SENTRY_DSN_FILE names a file that cannot be read`,
+the class does not hold the entry, or the pod predates it (restart
+again); `is not a Sentry DSN`, the secret's value is not the DSN
+(`put_secret` again, then restart). The rollout stalling with a
+`FailedMount` event (`kubectl -n gray-staging get events
+--sort-by=.lastTimestamp | tail`) means the secret is missing or not
+readable by `gray-staging-sa`: step 2.
+
+### 4. Check it, from the app and from the CLI
+
+On the tailnet:
+
+```sh
+curl -sS https://staging.graytasks.com/api/v1/config    # ..."feedback":true}
+```
+
+- **The app:** open `https://staging.graytasks.com`, the account menu →
+  **Report a problem…** → Bug → "Test report from staging" → **Send**. It
+  must say "Thanks. Your report reached Gray's owner." In Sentry, **User
+  Feedback** shows it, environment `staging`, with your username and the
+  tags `kind: bug`, `client: web`.
+- **The CLI:** `gray --server https://staging.graytasks.com feedback --idea
+  "Test from the CLI"` prints that it was sent; Sentry shows it with
+  `client: cli` and gray's version.
+- **An error:** in the app's tab, open the browser's console and run
+  `setTimeout(() => { throw new Error("Test error from the owner") })`.
+  Within a minute **Issues** shows `Error: Test error from the owner`,
+  environment `staging`, with the screen, the browser and frames in
+  `app:///assets/…`. Resolve it.
+
+Then repeat steps 3 and 4 for production: the class is
+`k8s/prod/secret-provider-class.yaml` with `gray_prod_sentry_dsn`, the
+namespace `gray-prod`, the address `https://app.graytasks.com` (and
+`gray feedback` with no `--server`).
+
+### 5. Alerts
+
+Sentry notifies no one until a rule says to. **Alerts → Create Alert →
+Issues**, project `gray`:
+
+- **New errors:** when "A new issue is created", filter "The issue's
+  category is equal to Error", environment `prod`; then "Send a
+  notification to Member: you". Name it `gray: new error`.
+- **Feedback:** when "A new issue is created", filter "The issue's
+  category is equal to Feedback" (each feedback is an issue of that
+  category), any environment; the same action. Name it `gray: feedback`.
+
+The Cloud Logging alert on the server's ERROR lines stays as it is: it is
+the backstop for anything Sentry drops (over its quota, or its rate
+limit) and for the server failing before it can send.
+
+### Turning it off
+
+- **At once, with no deploy:** Sentry → gray → **Client Keys** → disable
+  the key. Sentry then refuses everything Gray sends: a feedback says
+  "Your report was not sent", errors are dropped, and the server's ERROR
+  lines still reach Cloud Logging. Enable it again to turn back on.
+- **For good:** a pull request removing the two lines from the
+  environment's class; merge, wait for ArgoCD, then `kubectl -n
+  gray-<env> rollout restart deploy/gray`. Only once the new pod is
+  running, disable or delete the secret's versions (`gcloud secrets
+  versions disable … --secret=gray_<env>_sentry_dsn`): a class still
+  naming a secret without an enabled version fails the next pod's mount.
+
 ## Rolling back
 
 Rollback is forward-only past a migration. The server refuses to start unless

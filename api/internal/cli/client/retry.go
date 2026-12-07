@@ -19,8 +19,8 @@ const (
 	// more than sending it once: a PATCH, PUT labels, complete and skip
 	// with an occurrence date, and POST /filters/validate.
 	repeatable
-	// once is every other write: a create, reopen, move, a delete, and
-	// complete or skip without an occurrence date. Sent twice it applies
+	// once is every other write: a create, reopen, move, a delete, a
+	// feedback, and complete or skip without an occurrence date. Sent twice it applies
 	// twice, or answers the second time in a way that hides what the first
 	// did, so after TIMEOUT its outcome is unknown and it is not sent again.
 	once

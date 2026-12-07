@@ -320,10 +320,19 @@ In `gray-{env}-env-config`. None of these values is secret.
 | `CLI_CLIENT_ID` | the production CLI client's id | the staging CLI client's id |
 | `ALLOWED_USER_IDS` | the owner's identity user id | the same |
 | `DATABASE_MAX_CONNS` | `12` | `12` |
+| `SENTRY_DSN_FILE` | `/mnt/secrets/SENTRY_DSN` | `/mnt/secrets/SENTRY_DSN` |
 
 `MCP_RESOURCE_URL` is the MCP server's resource, `APP_BASE_URL` followed
 by `/mcp` (MCP design, 6.7); a preview inherits staging's, which is not
 its own origin, so a preview serves no MCP.
+
+`SENTRY_DSN_FILE` names the file of the secrets volume that holds
+Sentry's DSN, for feedback and error reports (feedback and errors design,
+section 9). The app's class maps `gray_<env>_sentry_dsn` to it, never
+synced to `gray-<env>-secrets`, only once the owner has stored the secret
+(runbook, "Feedback and error tracking: turning it on"); until then there
+is no file and reporting is off. A preview mounts no secrets, so it never
+reports.
 
 `DATABASE_MAX_CONNS` is the server's pool size, from 8 to 1,000; 12 is its
 default, stated so that a change is a visible edit. The server runs at most

@@ -77,6 +77,7 @@ var neverAsks = map[string]string{
 	"gray config":                "prints its help",
 	"gray config get":            "reads config.toml",
 	"gray config set":            "writes config.toml",
+	"gray feedback":              "takes the report from its arguments",
 	"gray filter":                "prints its help",
 	"gray filter list":           "lists",
 	"gray filter save":           "takes the name and the expression as arguments",
@@ -211,7 +212,7 @@ func TestNothingWaitsWithoutATerminal(t *testing.T) {
 var sweepArgs = [][]string{
 	{}, {"add", "Buy milk", "--due", "2026-12-05"}, {"completion"}, {"completion", "bash"}, {"completion", "fish"},
 	{"completion", "powershell"}, {"completion", "zsh"}, {"config"}, {"config", "get"}, {"config", "set", "color", "never"},
-	{"filter"}, {"filter", "list"}, {"filter", "save", "weekly", "due_date < CURRENT_DATE + 7"}, {"filter", "show", "weekly"},
+	{"feedback", "Dark", "mode"}, {"filter"}, {"filter", "list"}, {"filter", "save", "weekly", "due_date < CURRENT_DATE + 7"}, {"filter", "show", "weekly"},
 	{"filter", "rm", "weekly", "--yes"}, {"help"}, {"label"}, {"label", "add", "errand"}, {"label", "list"},
 	{"label", "rename", "errand", "chores"}, {"label", "rm", "errand", "--yes"}, {"list"}, {"logout"}, {"project"},
 	{"project", "add", "Work"}, {"project", "list"}, {"project", "rename", "work", "Office"}, {"project", "rm", "work", "--yes"},

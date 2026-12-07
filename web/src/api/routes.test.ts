@@ -70,6 +70,57 @@ const rows: Row[] = [
     kind: "once",
   },
   {
+    name: "config",
+    call: () => api.config(),
+    method: "GET",
+    path: "/api/v1/config",
+    kind: "read",
+  },
+  // A report is sent once, never again by itself: the server passes it on
+  // to Sentry (feedback and errors design 5).
+  {
+    name: "sendFeedback",
+    call: () =>
+      api.sendFeedback({
+        kind: "bug",
+        message: "The button did nothing",
+        context: { client: "web", screen: "/today", layout: "desktop" },
+      }),
+    method: "POST",
+    path: "/api/v1/feedback",
+    body: {
+      kind: "bug",
+      message: "The button did nothing",
+      context: { client: "web", screen: "/today", layout: "desktop" },
+    },
+    kind: "once",
+  },
+  {
+    name: "reportError",
+    call: () =>
+      api.reportError({
+        kind: "error",
+        name: "TypeError",
+        message: "x is undefined",
+        stack: "TypeError: x is undefined\n    at f (/assets/index.js:1:2)",
+        screen: "/",
+        layout: "phone",
+        reference: "0123456789abcdef0123456789abcdef",
+      }),
+    method: "POST",
+    path: "/api/internal/errors",
+    body: {
+      kind: "error",
+      name: "TypeError",
+      message: "x is undefined",
+      stack: "TypeError: x is undefined\n    at f (/assets/index.js:1:2)",
+      screen: "/",
+      layout: "phone",
+      reference: "0123456789abcdef0123456789abcdef",
+    },
+    kind: "once",
+  },
+  {
     name: "projects",
     call: () => api.projects(),
     method: "GET",

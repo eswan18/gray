@@ -443,6 +443,34 @@ root `CLAUDE.md`, "Commands". Besides them:
   migration is logged by the Postgres error's identifiers and
   golang-migrate's `line` (`migrateErrorAttrs`,
   `TestAFailedMigrationLogsNoPostgresText`).
+- **What may reach Sentry** (feedback and errors design, section 4) is
+  decided in `internal/report` alone: its event types are the allowlist,
+  and only `serverEvent` (a log record at ERROR, but the request line),
+  `browserEvent` (`POST /api/internal/errors`) and `feedbackEvent` (`POST
+  /api/v1/feedback`) fill them. The logging rule above holds there too,
+  and more strictly: a server event carries the record's message, the
+  route's pattern (`httpx.RouteFrom`, never the path), the account's tag
+  (`httpx.AccountFrom`, never the `sub`), tags only from `serverAttrs`
+  whose values match `tagValue`, an `error`'s innermost Go type, never its
+  text, and a `stack`'s frames, never a panic's value; a browser's, its
+  error's name, its message's first line scrubbed and cut to 200
+  characters, frames only in the app's own `/assets/` files, the screen's
+  pattern and the browser's family, never `cause`, an address or a body;
+  a feedback, the person's own message and their username, which only it
+  carries. A new field, tag or attribute is a change to that section and
+  to `TestNothingForbiddenLeaves`, which feeds each function sentinels and
+  asserts none reaches the fake ingest. Every log message is a string
+  literal (`TestEveryLogMessageIsALiteral`), since it becomes an event's
+  message. The reporter is bounded: a queue of 32 and one goroutine, no
+  retry, a 429 pausing it, sends to the DSN's endpoint only, the caps of
+  `budget.go`: each source (server errors, browser errors, feedback) its
+  own budget, so that none can spend another's, the browser's kept out of
+  the queue's last 16 places, and each person's (keyed by Gray user id,
+  never sent, never the optional account tag) well below the day's in
+  all (`TestTheBrowserCannotSilenceTheServer`,
+  `TestEachPersonHasTheirOwnBudget`); its own lines are WARN at most, never ERROR, which would
+  report themselves. Off (no DSN), nothing of it runs. Neither report
+  route touches the database (`TestReportsTouchNoDatabase`).
 - The packages import one another only as this table says. Only two rules
   have tests, `TestWireImports` and `TestLibraryImportedOnlyHere`; keep the
   rest in review.
@@ -457,12 +485,14 @@ root `CLAUDE.md`, "Commands". Besides them:
   | `store` | `filter`, `wire` |
   | `ops` | `db`, `filter`, `rules`, `slots`, `store`, `webwire`, `wire` |
   | `auth` | `config`, `db`, `httpx` |
+  | `report` | `httpx` |
   | `mcp` | `httpx`, `ops`, `webwire`, `wire` |
-  | `api` | `auth`, `config`, `httpx`, `mcp`, `ops`, `webwire`, `wire` |
+  | `api` | `auth`, `config`, `httpx`, `mcp`, `ops`, `report`, `webwire`, `wire` |
   | `cmd/gray-server` | what it wires; the only importer of `api` |
   | `cmd/gentypes` | `webwire`, `wire` |
 
-  Four packages are test files only, imported by nothing:
+  `internal/report/reporttest`, a fake Sentry ingest, is imported by tests
+  only. Four packages are test files only, imported by nothing:
   `internal/clitest`, `internal/webtest` and `internal/mcptest` (each may
   import the server's packages, which they start, and `wire`; only
   `webtest`'s files import `github.com/chromedp/chromedp`,
@@ -511,7 +541,8 @@ root `CLAUDE.md`, "Commands". Besides them:
   the public API, free to change with the web app, and never called by the
   CLI or any other client. Their types live in `internal/webwire`, apart
   from `wire`, which the CLI imports and whose import graph may not hold
-  `webwire` (`TestCLIDependencyGraph`). Each is a `GET` `User` route
+  `webwire` (`TestCLIDependencyGraph`). Each is a `GET` `User` route but
+  `POST /api/internal/errors`, the app's report of an error it met
   (`TestTheRouteTableIsExactly`); the app's writes go through `/api/v1`.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at
@@ -964,7 +995,8 @@ change to its output, its storage or its requests as a security change.
   `GET`, `POST /filters/validate`, every `PATCH`, `PUT /tasks/{ref}/labels`,
   and complete and skip when they carry an occurrence date. Not
   repeatable: every create (`POST` to `/tasks`, `/projects`,
-  `/projects/{id}/labels`, `/tasks/{ref}/comments`, `/filters`), reopen,
+  `/projects/{id}/labels`, `/tasks/{ref}/comments`, `/filters`,
+  `/feedback`), reopen,
   move, every `DELETE`, and complete and skip without an occurrence date.
   A request that may have been applied (a `TIMEOUT`, a failure after it was
   sent, an answer gray cannot read) is reported as "may or may not have

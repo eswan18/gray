@@ -4,8 +4,10 @@ import { Check } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
+import { useConfig } from "@/api/hooks";
 import type { User } from "@/api/types.gen";
 import { TimezoneDialog } from "@/features/account/timezone-dialog";
+import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
 import { useSignOut } from "@/features/session/sign-out";
 import { welcomeOf } from "@/features/welcome/welcome-state";
 import { useSnapshotSetting } from "@/lib/snapshot";
@@ -38,7 +40,9 @@ function isThemeChoice(v: string): v is ThemeChoice {
  * light or dark, kept on this device), "Keep my tasks on this device for
  * faster opening" (the Overview's snapshot, lib/snapshot.ts: on by
  * default, this device's, and turning it off removes what is kept at
- * once), "Show the introduction" and Sign out. The username may be an email address: it is shown only inside the
+ * once), "Show the introduction", "Report a problem…" (FeedbackDialog;
+ * only while the server's config says it passes reports on) and Sign out.
+ * The username may be an email address: it is shown only inside the
  * open menu, never in the button, a label or a title.
  *
  * "Show the introduction" (web design 5, "A first visit") shows the
@@ -61,6 +65,10 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
   const zoneNext = useRef(false);
   // Likewise the introduction, once the menu has closed.
   const introNext = useRef(false);
+  // And the report of a problem.
+  const [reportOpen, setReportOpen] = useState(false);
+  const reportNext = useRef(false);
+  const reports = useConfig().data?.feedback === true;
   const qc = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -111,6 +119,12 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
               event.preventDefault();
               welcomeOf(qc).ask();
               if (location.pathname !== "/") void navigate("/");
+              return;
+            }
+            if (reportNext.current) {
+              reportNext.current = false;
+              event.preventDefault();
+              setReportOpen(true);
               return;
             }
             if (!zoneNext.current) return;
@@ -177,6 +191,14 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
             Show the introduction
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
+          {reports ? (
+            <>
+              <DropdownMenu.Item className={item} onSelect={() => (reportNext.current = true)}>
+                Report a problem…
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="my-1 h-px bg-line" />
+            </>
+          ) : null}
           <DropdownMenu.Item className={item} onSelect={() => void signOut()}>
             Sign out
           </DropdownMenu.Item>
@@ -186,6 +208,12 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
         me={me}
         open={zoneOpen}
         onOpenChange={setZoneOpen}
+        layout={layout}
+        returnFocusTo={button}
+      />
+      <FeedbackDialog
+        open={reportOpen}
+        onOpenChange={setReportOpen}
         layout={layout}
         returnFocusTo={button}
       />

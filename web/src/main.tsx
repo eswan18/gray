@@ -12,6 +12,7 @@ import { App } from "./app";
 import { createAppRouter } from "./routes";
 import { ThemeProvider } from "./theme/theme";
 
+import { installErrorReports } from "./lib/error-reports";
 import { recoverFromStaleBundles } from "./lib/stale-bundle";
 
 // A tab left open across a deploy reloads itself, once, when a chunk it
@@ -29,6 +30,10 @@ const router = createAppRouter();
 // once (instant-open design).
 const clients = createApiClients();
 openApp(clients.queryClient, window.location.pathname);
+
+// What reaches the window uncaught is told to Gray's server, when it
+// passes reports on (feedback and errors design 7.2).
+installErrorReports(window, clients.queryClient);
 
 createRoot(root).render(
   <StrictMode>

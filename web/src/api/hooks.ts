@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { keys } from "@/api/keys";
 import { api } from "@/api/routes";
@@ -8,6 +8,24 @@ import { api } from "@/api/routes";
 // A task list's key starts with keys.taskLists, so the app's query client
 // holds its refetches while the refetch gate is (query-client.ts), and
 // nothing here invalidates one: that is the gate's (refetch-gate.ts).
+
+/**
+ * The server's public configuration, read once a page and kept for the
+ * page's life: it changes only with a deploy, which a page left open
+ * meets as a reload (lib/stale-bundle.ts). lib/error-reports.ts reads it
+ * through the same query.
+ */
+export const configQuery = queryOptions({
+  queryKey: keys.config,
+  queryFn: ({ signal }) => api.config(signal),
+  staleTime: Infinity,
+  gcTime: Infinity,
+});
+
+/** The server's public configuration (configQuery). */
+export function useConfig() {
+  return useQuery(configQuery);
+}
 
 export function useMe() {
   return useQuery({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal) });

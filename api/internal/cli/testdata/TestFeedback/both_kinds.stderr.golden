@@ -1,0 +1,2 @@
+error: --bug and --idea cannot be combined: a report is one or the other
+Run 'gray feedback --help' for usage.

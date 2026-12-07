@@ -22,7 +22,8 @@ function subscribe(onChange: () => void): () => void {
   return () => query.removeEventListener("change", onChange);
 }
 
-function current(): Layout {
+/** The layout the window is in now, for code outside React (lib/error-reports.ts). */
+export function currentLayout(): Layout {
   return phoneQuery()?.matches ? "phone" : "desktop";
 }
 
@@ -32,7 +33,7 @@ function current(): Layout {
  * The same breakpoint as Tailwind's md, which index.css's phone sizes use.
  */
 export function useLayout(): Layout {
-  return useSyncExternalStore(subscribe, current, () => "desktop");
+  return useSyncExternalStore(subscribe, currentLayout, () => "desktop");
 }
 
 /**

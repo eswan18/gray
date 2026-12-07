@@ -747,6 +747,7 @@ session has both scopes.
 | PATCH | `/api/v1/me` | user | gray:write | `UpdateMe` (`UserPatch`) | 200 `User` |
 | GET | `/api/internal/home` | user | gray:read | `Home`; **internal and unstable**: the web app's own (below) | 200 `Home` (`internal/webwire`) |
 | GET | `/api/internal/projects/{id}/home` | user | gray:read | `ProjectHome`; **internal and unstable**: the web app's own (below) | 200 `ProjectHome` (`internal/webwire`) |
+| POST | `/api/internal/errors` | user | gray:write | an error the web app met, sent on to Sentry (feedback and errors design, 5.1); **internal and unstable** | 204 |
 | GET | `/api/v1/projects` | user | gray:read | `ListProjects` | 200 `Project[]` |
 | POST | `/api/v1/projects` | user | gray:write | `CreateProject` (`ProjectCreate`) | 200 `Project` |
 | GET | `/api/v1/projects/{id}` | user | gray:read | `GetProject` | 200 `Project` |
@@ -772,6 +773,7 @@ session has both scopes.
 | POST | `/api/v1/tasks/{ref}/comments` | user | gray:write | `CreateComment` (`CommentCreate`) | 200 `Comment` |
 | PATCH | `/api/v1/comments/{id}` | user | gray:write | `UpdateComment` (`CommentPatch`) | 200 `Comment` |
 | DELETE | `/api/v1/comments/{id}` | user | gray:write | `DeleteComment` (soft) | 204 |
+| POST | `/api/v1/feedback` | user | gray:write | a person's feedback, sent on to Sentry (`FeedbackCreate`; feedback and errors design, 5.2) | 204 |
 | GET | `/api/v1/filters` | user | gray:read | `ListFilters` | 200 `SavedFilter[]` |
 | POST | `/api/v1/filters` | user | gray:write | `CreateFilter` (`FilterCreate`) | 200 `SavedFilter` |
 | POST | `/api/v1/filters/validate` | user | gray:write | `ValidateFilter` (`FilterValidateRequest`) | 200 `FilterValidation` |
@@ -781,10 +783,10 @@ session has both scopes.
 | POST | `/mcp` | mcp | per tool | the MCP server's tools (MCP design, section 7) | 200 JSON-RPC |
 | GET | `/.well-known/oauth-protected-resource/mcp` | public | | the MCP server's protected-resource metadata (MCP design, 6.2) | 200, or 404 while MCP is off |
 
-The types are `wire`'s, but for the two routes under `/api/internal`,
-whose types are `internal/webwire`'s. Those routes are the web app's own
-home screen and a project's (web design, sections 5 and 8.2; web phase 2
-design, section 10), not part of the public API: they are unstable and
+The types are `wire`'s, but for the routes under `/api/internal`, whose
+types are `internal/webwire`'s. Those routes are the web app's own home
+screen, a project's (web design, sections 5 and 8.2; web phase 2 design,
+section 10) and its error report, not part of the public API: they are unstable and
 may change whenever the web app does, and the CLI and every other client
 must not call them. They take no query string. `{id}` is a UUID in its
 36-character form;
@@ -810,9 +812,17 @@ at most 2,000 bytes before URL-escaping), `filter_id`, `project_id` and
 every other route takes no query string.
 
 `GET /api/v1/config` answers, to anyone, `environment` (`ENV`),
-`idp_public_url`, `cli_client_id` (null when unset) and `api_resource_url`
-(null when unset): what a client needs to start a sign-in. None of it is
-secret.
+`idp_public_url`, `cli_client_id` (null when unset), `api_resource_url`
+(null when unset): what a client needs to start a sign-in; and
+`feedback`, whether the server sends feedback and error reports to Sentry
+(feedback and errors design, 3.3). None of it is secret.
+
+`POST /api/v1/feedback` and `POST /api/internal/errors` touch no database
+and send to Sentry through `internal/report` (feedback and errors design,
+sections 3 to 5): a feedback is answered 204 only once Sentry has taken
+it, 503 `UNKNOWN_ERROR` when it was not sent, 503 `TIMEOUT` when Sentry
+did not answer; both answer 503 `UNKNOWN_ERROR` when reporting is off,
+and refuse a body over 16 KiB.
 
 Every `DELETE` is a soft delete. A user's personal project cannot be
 deleted (400).
@@ -911,9 +921,12 @@ deleted (400).
 Routes under `/api/internal/` are the web app's own (web design 8.2, the
 owner's decision), not the public API: unstable, free to change
 whenever the web app does, and never called by the CLI or any other
-client. There are two, `GET /api/internal/home` and
-`GET /api/internal/projects/{id}/home`. Each is a `GET` `user` route, behind the cross-site check and sign-in like the rest, with its
-`gray:read` scope for a bearer caller: keeping the CLI off them is its
+client. There are three, `GET /api/internal/home`,
+`GET /api/internal/projects/{id}/home` and `POST /api/internal/errors`,
+the web app's report of an error it met (feedback and errors design,
+5.1), the one that is not a `GET`. Each is a `user` route, behind the
+cross-site check and sign-in like the rest, with its method's scope for a
+bearer caller: keeping the CLI off them is its
 dependency guard (`TestCLIDependencyGraph` refuses `internal/webwire` in
 the gray binary's import graph) and review, not a refusal of bearer
 tokens. Their types live in `internal/webwire` (`webwire.Types()`), which
@@ -1705,6 +1718,7 @@ reads.
 | `PORT`, `HOST` | Default `3000` and every interface |
 | `WEB_DIST` | Default `./web/dist`. The built web app, served by the router's fallback (section 7.5); `/app/web` in the image (`ENV WEB_DIST` in the `Dockerfile`). Missing, or without `index.html`, the server logs it at start-up and answers every app path with the JSON 404 |
 | `SHUTDOWN_DELAY` | `serve` only. How long the server keeps serving after SIGTERM, before it stops accepting connections (section 5.3): a Go duration from `0s` to `1m`, default `5s` |
+| `SENTRY_DSN`, `SENTRY_DSN_FILE` | Where feedback and error reports go, Sentry's DSN, or a file holding it (one trailing newline dropped), read once at start-up; at most one may be set. Neither, an unreadable file or a DSN that does not parse turns reporting off, and the server starts as before (feedback and errors design, 3.3). The DSN is secret |
 | `DATABASE_URL_FILE` | `migrate` only. A file holding the owner's connection string, read once with one trailing newline dropped, as a mounted secret provides it; exactly one of it and `DATABASE_URL` may be set |
 
 A missing required variable, or a malformed one, stops the server at start

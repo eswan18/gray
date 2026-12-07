@@ -39,6 +39,7 @@ var wantRoutes = []row{
 	{"PATCH", "/api/v1/me", api.User, "gray:write", "UpdateMe"},
 	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
 	{"GET", "/api/internal/projects/{id}/home", api.User, "gray:read", "ProjectHome"},
+	{"POST", "/api/internal/errors", api.User, "gray:write", "report: an error the web app met"},
 	{"GET", "/api/v1/projects", api.User, "gray:read", "ListProjects"},
 	{"POST", "/api/v1/projects", api.User, "gray:write", "CreateProject"},
 	{"GET", "/api/v1/projects/{id}", api.User, "gray:read", "GetProject"},
@@ -64,6 +65,7 @@ var wantRoutes = []row{
 	{"POST", "/api/v1/tasks/{ref}/comments", api.User, "gray:write", "CreateComment"},
 	{"PATCH", "/api/v1/comments/{id}", api.User, "gray:write", "UpdateComment"},
 	{"DELETE", "/api/v1/comments/{id}", api.User, "gray:write", "DeleteComment"},
+	{"POST", "/api/v1/feedback", api.User, "gray:write", "report: send feedback"},
 	{"GET", "/api/v1/filters", api.User, "gray:read", "ListFilters"},
 	{"POST", "/api/v1/filters", api.User, "gray:write", "CreateFilter"},
 	{"POST", "/api/v1/filters/validate", api.User, "gray:write", "ValidateFilter"},
@@ -120,10 +122,14 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 	assert.Equal(t, publicRoutes, public)
 
 	// The web app's own routes, under /api/internal, only read: its writes
-	// go through the public API (web design 8.2).
+	// go through the public API (web design 8.2). The one exception is its
+	// report of an error it met, the web app's alone (feedback and errors
+	// design 5.1).
 	for _, r := range api.Routes() {
 		if strings.HasPrefix(r.Path, "/api/internal/") {
-			assert.Equal(t, http.MethodGet, r.Method, r.Path)
+			if r.Method+" "+r.Path != "POST /api/internal/errors" {
+				assert.Equal(t, http.MethodGet, r.Method, r.Path)
+			}
 			assert.Equal(t, api.User, r.Access, r.Path)
 		}
 	}
@@ -356,7 +362,7 @@ func TestPublicConfig(t *testing.T) {
 	resp := e.anon().do(http.MethodGet, "/api/v1/config", nil)
 	require.Equal(t, http.StatusOK, resp.Code)
 	assert.JSONEq(t, `{"environment":"test","idp_public_url":"https://identity.test",
-		"cli_client_id":"gray-cli","api_resource_url":"https://gray.test/api"}`, string(resp.Body))
+		"cli_client_id":"gray-cli","api_resource_url":"https://gray.test/api","feedback":false}`, string(resp.Body))
 	for _, secret := range []string{e.cfg.IDPClientSecret, e.cfg.IDPClientID, e.tdb.AppURL} {
 		assert.NotContains(t, string(resp.Body), secret)
 	}

@@ -87,6 +87,8 @@ var routes = []Route{
 	{Method: "GET", Pattern: "/api/v1/tasks/{ref}/record"},
 	{Method: "POST", Pattern: "/api/v1/tasks/{ref}/comments", Body: wire.CommentCreate{}},
 
+	{Method: "POST", Pattern: "/api/v1/feedback", Body: wire.FeedbackCreate{}},
+
 	{Method: "GET", Pattern: "/api/v1/filters", Query: listParams, Sorts: filterSorts, SortWithPage: true},
 	{Method: "POST", Pattern: "/api/v1/filters", Body: wire.FilterCreate{}},
 	{Method: "POST", Pattern: "/api/v1/filters/validate", Body: wire.FilterValidateRequest{}},

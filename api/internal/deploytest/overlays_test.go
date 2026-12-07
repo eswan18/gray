@@ -167,6 +167,10 @@ func TestDeploymentWiring(t *testing.T) {
 // The application's class maps exactly its three secrets to the three files,
 // and syncs exactly those three keys to the Secret gray-<env>-secrets, which
 // the container reads through envFrom, as a preview's copy of it is read.
+// It may also map a fourth, the environment's Sentry DSN, to the file
+// SENTRY_DSN, never synced: the owner adds it once the secret exists
+// (runbook, "Feedback and error tracking: turning it on"), since a class
+// that names a secret Secret Manager lacks fails the pod's mount.
 func TestAppSecretKeys(t *testing.T) {
 	forEachEnv(t, func(t *testing.T, env string, objs []obj) {
 		spc := one(t, objs, "SecretProviderClass", "gray-"+env+"-secrets")
@@ -174,11 +178,18 @@ func TestAppSecretKeys(t *testing.T) {
 		secret := func(name string) string {
 			return "projects/ethans-services/secrets/gray_" + env + "_" + name + "/versions/latest"
 		}
-		assert.Equal(t, []providerSecret{
+		want := []providerSecret{
 			{secret("database_url"), "DATABASE_URL"},
 			{secret("idp_client_id"), "IDP_CLIENT_ID"},
 			{secret("idp_client_secret"), "IDP_CLIENT_SECRET"},
-		}, providerSecrets(t, spc))
+		}
+		got := providerSecrets(t, spc)
+		if len(got) == len(want)+1 {
+			want = append(want, providerSecret{secret("sentry_dsn"), "SENTRY_DSN"})
+		}
+		assert.Equal(t, want, got)
+		mount := get(onlyContainer(t, grayDeployment(t, objs), "gray"), "volumeMounts", 0, "mountPath")
+		assert.Equal(t, mount.(string)+"/SENTRY_DSN", sentryDSNFile, "the file the ConfigMap names is the class's")
 		assert.Equal(t, []any{map[string]any{
 			"secretName": "gray-" + env + "-secrets",
 			"type":       "Opaque",

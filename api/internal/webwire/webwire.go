@@ -89,11 +89,35 @@ type HomeDay struct {
 	Count int       `json:"count"`
 }
 
+// ErrorReport is POST /api/internal/errors: an error the web app met that
+// no one caught, or that an error boundary did (feedback and errors
+// design, 4.3 and 5.1). The server reads every member as untrusted,
+// scrubs the message, keeps of the stack only its frames in the app's own
+// files, and sends the rest to Sentry; nothing else of the page is sent.
+type ErrorReport struct {
+	// Kind is how it was caught: "error", "rejection" or "render".
+	Kind string `json:"kind"`
+	// Name is the error's name, such as "TypeError".
+	Name string `json:"name"`
+	// Message is its message; only its first line is read.
+	Message string `json:"message"`
+	// Stack is its stack's text as the browser gives it, or "".
+	Stack string `json:"stack"`
+	// Screen is the route's pattern, such as "/task/:id", never the
+	// address.
+	Screen string `json:"screen"`
+	// Layout is "desktop" or "phone".
+	Layout string `json:"layout"`
+	// Reference is the id the page gave the error, 32 hexadecimal digits,
+	// which its error screen shows and a feedback can name.
+	Reference string `json:"reference"`
+}
+
 // Types returns one zero value of every struct type of this package, in
 // order of name, as wire.Types does: what cmd/gentypes writes beside wire's.
 // A test fails when an exported struct of this package is missing.
 func Types() []any {
-	return []any{Home{}, HomeDay{}, HomeSection{}, OpenCount{}, ProjectHome{}}
+	return []any{ErrorReport{}, Home{}, HomeDay{}, HomeSection{}, OpenCount{}, ProjectHome{}}
 }
 
 // MarshalJSON encodes h with a nil Sections or OpenCounts as [], since no

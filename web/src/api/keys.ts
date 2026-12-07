@@ -8,6 +8,8 @@
  */
 export const keys = {
   me: ["me"] as const,
+  /** The server's public configuration (GET /api/v1/config), read once a page. */
+  config: ["config"] as const,
   projects: ["projects"] as const,
   labels: (projectId: string) => ["labels", projectId] as const,
   /** The saved filters: not a task list (reading them runs no filter). */

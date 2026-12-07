@@ -57,6 +57,8 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/report"
+	"github.com/eswan18/gray/api/internal/report/reporttest"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
 
@@ -85,6 +87,9 @@ type Harness struct {
 	Keychain  *storetest.MemoryKeychain
 	// PageDir is where this machine's gray login writes its start page.
 	PageDir string
+	// Ingest is the fake Sentry ingest the server's reports go to: the
+	// test's own, shared only by its machines.
+	Ingest *reporttest.Ingest
 
 	w *world
 }
@@ -151,7 +156,21 @@ func New(t *testing.T, opts ...Option) *Harness {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	h := api.Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg)
+	// Reports go to a fake Sentry ingest of the test's own, so that gray
+	// feedback, and its examples, reach something.
+	ingest := reporttest.New(t)
+	dsn, err := report.ParseDSN(ingest.DSN())
+	if err != nil {
+		t.Fatalf("clitest: the fake ingest's DSN: %v", err)
+	}
+	reporter := report.New(report.Options{DSN: dsn, Version: "clitest", Environment: "test", AppBaseURL: w.srv.URL})
+	t.Cleanup(func() {
+		w.srv.Close() // first: a request may still be using the reporter
+		ctx, cancel := context.WithTimeout(context.Background(), deadline)
+		defer cancel()
+		reporter.Close(ctx)
+	})
+	h := api.Handler(ops.New(pool), auth.New(cfg, pool, nil), cfg, api.Reports(reporter))
 	handler.Store(&h)
 
 	t.Logf("clitest: the server is ready after %s", time.Since(start).Round(time.Millisecond))
@@ -163,6 +182,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		ConfigDir: filepath.Join(t.TempDir(), "config"),
 		Keychain:  storetest.NewMemoryKeychain(),
 		PageDir:   t.TempDir(),
+		Ingest:    ingest,
 		w:         w,
 	}
 }

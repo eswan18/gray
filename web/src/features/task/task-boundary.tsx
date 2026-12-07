@@ -3,6 +3,7 @@ import { Component, type ReactNode } from "react";
 
 import type { FieldLayout } from "@/features/task/fields/field-row";
 import { SheetBody, SheetHeader } from "@/features/task/sheet-frame";
+import { reportError } from "@/lib/error-reports";
 import { Button } from "@/ui/button";
 
 type Props = {
@@ -22,13 +23,19 @@ type Props = {
  * task's own way out. Keyed by the task where it is used, so another task
  * starts afresh. The shell's own error page (RouteError) is left for what
  * fails outside the task. React reports the error on the console; nothing
- * here says more, since an error's text can quote the task.
+ * here says more, since an error's text can quote the task. What it
+ * catches is reported (lib/error-reports.ts), when the server passes
+ * reports on.
  */
 export class TaskBoundary extends Component<Props, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
+  }
+
+  componentDidCatch(error: unknown): void {
+    reportError(error, "render");
   }
 
   render(): ReactNode {

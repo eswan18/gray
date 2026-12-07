@@ -13,6 +13,7 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/httpx"
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/report"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -32,6 +33,8 @@ type server struct {
 	mcpHandler             http.Handler
 	mcpResource, mcpIssuer string
 	version                string
+	// reporter sends feedback and errors to Sentry; nil is off (reports.go).
+	reporter *report.Reporter
 }
 
 func newServer(o *ops.Ops, a *auth.Auth, cfg config.Config) *server {

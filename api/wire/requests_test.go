@@ -30,7 +30,15 @@ func TestHTTPTypesShapes(t *testing.T) {
 	b, err = json.Marshal(wire.PublicConfig{Environment: "prod", IDPPublicURL: "https://id.example"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"environment":"prod","idp_public_url":"https://id.example",
-		"cli_client_id":null,"api_resource_url":null}`, string(b))
+		"cli_client_id":null,"api_resource_url":null,"feedback":false}`, string(b))
+
+	b, err = json.Marshal(wire.FeedbackCreate{Kind: "bug", Message: "x"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"bug","message":"x"}`, string(b), "no context is no member")
+	client := "cli"
+	b, err = json.Marshal(wire.FeedbackCreate{Kind: "idea", Message: "y", Context: &wire.FeedbackContext{Client: &client}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"idea","message":"y","context":{"client":"cli"}}`, string(b))
 }
 
 // A request type with optional members marshals only those that are set,

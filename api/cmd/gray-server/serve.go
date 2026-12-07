@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 	"github.com/eswan18/gray/api/internal/migrate"
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/report"
 	"github.com/eswan18/gray/api/internal/schemacheck"
 )
 
@@ -79,6 +81,9 @@ type serveOptions struct {
 	// abort, once closed, cuts a shutdown short: the second SIGINT or
 	// SIGTERM. nil never closes.
 	abort <-chan struct{}
+	// reporter sends feedback and errors to Sentry; nil is off. runServe
+	// sets it.
+	reporter *report.Reporter
 }
 
 // runServe is the serve command: it reads the configuration from getenv,
@@ -99,17 +104,76 @@ func runServe(ctx context.Context, getenv func(string) string, stderr io.Writer,
 		return 1
 	}
 	// Every line logged with a request's context carries its id, so that a
-	// database error's line can be matched with the request's own.
-	logger := slog.New(httpx.RequestIDHandler(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()})))
+	// database error's line can be matched with the request's own; and,
+	// when reporting is on, every line at ERROR also becomes an error event
+	// for Sentry (internal/report), with its request id.
+	reporter, off := newReporter(cfg)
+	logger := slog.New(httpx.RequestIDHandler(report.LogHandler(
+		slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.SlogLevel()}), reporter)))
 	// The packages log through slog's default.
 	slog.SetDefault(logger)
-	if err := serve(ctx, logger, cfg, opts); err != nil {
+	if reporter.On() {
+		logger.Info("reporting feedback and errors to Sentry")
+	} else {
+		logger.Info("reporting feedback and errors is off", "reason", off)
+	}
+	opts.reporter = reporter
+	err = serve(ctx, logger, cfg, opts)
+	if err != nil {
 		// A refusal to start can be Postgres's, as a refused password or
 		// a failed check is: logged by its SQLSTATE, never its message.
 		logger.Error("the server stopped", db.LogAttrs(err)...)
+	}
+	// What the queue holds, the stop's own line included, has a moment to
+	// reach Sentry.
+	flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), reportFlushTimeout)
+	reporter.Close(flush)
+	cancel()
+	if err != nil {
 		return 1
 	}
 	return 0
+}
+
+// reportFlushTimeout bounds how long, once the server has stopped, the
+// error reports still queued are given to reach Sentry.
+const reportFlushTimeout = 2 * time.Second
+
+// maxDSNFile is the most of SENTRY_DSN_FILE read: a DSN is under 200
+// bytes.
+const maxDSNFile = 4 << 10
+
+// newReporter is the reporter for cfg's DSN (SENTRY_DSN, or the file
+// SENTRY_DSN_FILE names, one trailing newline dropped), or nil, and why,
+// when there is none, the file cannot be read or the DSN does not parse:
+// reporting off, which never stops the server (feedback and errors design,
+// 3.3). The reason names the variable and never quotes its value.
+func newReporter(cfg config.Config) (*report.Reporter, string) {
+	raw, name := cfg.SentryDSN, "SENTRY_DSN"
+	if cfg.SentryDSNFile != "" {
+		name = "SENTRY_DSN_FILE"
+		f, err := os.Open(cfg.SentryDSNFile)
+		if err != nil {
+			return nil, "SENTRY_DSN_FILE names a file that cannot be read"
+		}
+		b, err := io.ReadAll(io.LimitReader(f, maxDSNFile))
+		_ = f.Close()
+		if err != nil {
+			return nil, "SENTRY_DSN_FILE names a file that cannot be read"
+		}
+		raw = strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+		if raw == "" {
+			return nil, "SENTRY_DSN_FILE names an empty file"
+		}
+	}
+	if raw == "" {
+		return nil, "neither SENTRY_DSN nor SENTRY_DSN_FILE is set"
+	}
+	dsn, err := report.ParseDSN(raw)
+	if err != nil {
+		return nil, name + " is not a Sentry DSN: " + err.Error()
+	}
+	return report.New(report.Options{DSN: dsn, Version: version, Environment: cfg.Env, AppBaseURL: cfg.AppBaseURL}), ""
 }
 
 // shutdownDelayFrom reads SHUTDOWN_DELAY: a Go duration such as 5s or
@@ -176,7 +240,8 @@ func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, opts ser
 		return err
 	}
 
-	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), cfg, api.BuildVersion(version))
+	handler := api.Handler(ops.New(pool), auth.New(cfg, pool, opts.identity), cfg, api.BuildVersion(version),
+		api.Reports(opts.reporter))
 	listen := opts.listen
 	if listen == nil {
 		listen = net.Listen

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { useLocation } from "react-router";
 
 import { keys } from "@/api/keys";
@@ -15,6 +16,7 @@ import { user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, noAnswer, noContent } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
+import { publicConfig, server } from "@/test/server";
 import { THEME_KEY } from "@/theme/theme";
 import { Toaster } from "@/ui/toast";
 
@@ -189,6 +191,47 @@ describe("the time zone", () => {
     await waitFor(() => expect(account()).toHaveFocus());
     expect(document.body).not.toHaveStyle({ pointerEvents: "none" });
   });
+});
+
+describe("reporting a problem", () => {
+  /** The server's config says reports are on, or off. */
+  function reports(on: boolean) {
+    server.use(http.get("/api/v1/config", () => HttpResponse.json(publicConfig(on))));
+  }
+
+  it("is not offered while the server passes no reports on", async () => {
+    reports(false);
+    const { user, queryClient } = setup();
+    await waitFor(() => expect(queryClient.getQueryData(keys.config)).toBeDefined());
+    await user.click(account());
+    expect(within(menu()).queryByRole("menuitem", { name: /Report/ })).toBeNull();
+  });
+
+  it.each<Layout>(["desktop", "phone"])(
+    "is offered above Sign out on %s, and opens the dialog once the menu has closed",
+    async (layout) => {
+      reports(true);
+      const { user } = setup(undefined, layout);
+      await user.click(account());
+      const report = await within(menu()).findByRole("menuitem", { name: "Report a problem…" });
+      const items = within(menu()).getAllByRole("menuitem");
+      expect(items.slice(-2).map((i) => i.textContent)).toEqual(["Report a problem…", "Sign out"]);
+      // In a group of its own, between separators.
+      expect(report.previousElementSibling).toHaveAttribute("role", "separator");
+      expect(report.nextElementSibling).toHaveAttribute("role", "separator");
+      if (layout === "phone") expect(report).toHaveClass("min-h-11");
+
+      await user.click(report);
+      const dialog = await screen.findByRole("dialog", { name: "Report a problem" });
+      expect(screen.queryByRole("menu")).toBeNull();
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+      expect(within(dialog).getByRole("radio", { name: "Bug" })).toBeChecked();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(account()).toHaveFocus());
+      expect(document.body).not.toHaveStyle({ pointerEvents: "none" });
+    },
+  );
 });
 
 describe("signing out", () => {

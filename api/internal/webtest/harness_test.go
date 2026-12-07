@@ -22,6 +22,8 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/db"
 	"github.com/eswan18/gray/api/internal/ops"
+	"github.com/eswan18/gray/api/internal/report"
+	"github.com/eswan18/gray/api/internal/report/reporttest"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
 
@@ -80,6 +82,9 @@ type Harness struct {
 	// the pools it replaced that are still closing.
 	coldPool *db.Pool
 	retiring sync.WaitGroup
+	// serverOpts are what every handler the harness makes is built with:
+	// the reporter, when Reports gave one.
+	serverOpts []api.Option
 }
 
 // world is what the server saw: every request, for the checks that no
@@ -103,16 +108,32 @@ type served struct {
 	SecFetchSite  string
 }
 
-// Option changes the server's configuration before it starts.
-type Option func(*config.Config)
+// Option changes the server before it starts.
+type Option func(*setup)
+
+// setup is what Options change: the server's configuration, and the fake
+// ingest its reports go to, if any.
+type setup struct {
+	cfg    *config.Config
+	ingest *reporttest.Ingest
+}
 
 // AllowOnly is ALLOWED_USER_IDS: only these identity user ids may sign in.
 func AllowOnly(subs ...string) Option {
-	return func(c *config.Config) {
-		for _, s := range subs {
-			c.AllowedUserIDs = append(c.AllowedUserIDs, uuid.MustParse(s))
+	return func(s *setup) {
+		for _, sub := range subs {
+			s.cfg.AllowedUserIDs = append(s.cfg.AllowedUserIDs, uuid.MustParse(sub))
 		}
 	}
+}
+
+// Reports turns the server's reports on (the feedback and errors design),
+// sent to the fake ingest in: a reporter of the harness's own, as
+// gray-server makes one from SENTRY_DSN, with the harness's address as
+// the app's, closed when the test ends. Without it reporting is off, as
+// with no DSN.
+func Reports(in *reporttest.Ingest) Option {
+	return func(s *setup) { s.ingest = in }
 }
 
 // New starts the real server (api.Handler, as gray-server serve builds it,
@@ -146,15 +167,30 @@ func New(t *testing.T, opts ...Option) *Harness {
 	cfg := config.Config{AppBaseURL: srv.URL, Env: "test", LogLevel: "info", WebDist: dist,
 		DatabaseMaxConns: config.DefaultDatabaseMaxConns, AllowedUserIDs: []uuid.UUID{}}
 	idp.Configure(&cfg)
+	set := setup{cfg: &cfg}
 	for _, opt := range opts {
-		opt(&cfg)
+		opt(&set)
+	}
+	var serverOpts []api.Option
+	if set.ingest != nil {
+		dsn, err := report.ParseDSN(set.ingest.DSN())
+		if err != nil {
+			t.Fatalf("webtest: the fake ingest's DSN: %v", err)
+		}
+		r := report.New(report.Options{DSN: dsn, Version: "webtest", Environment: "test", AppBaseURL: srv.URL})
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			r.Close(ctx)
+		})
+		serverOpts = append(serverOpts, api.Reports(r))
 	}
 	o := ops.New(pool)
-	h := api.Handler(o, auth.New(cfg, pool, nil), cfg)
+	h := api.Handler(o, auth.New(cfg, pool, nil), cfg, serverOpts...)
 	handler.Store(&h)
 
 	harness := &Harness{T: t, DB: tdb, Ops: o, IDP: idp, Config: cfg, URL: srv.URL, Dist: dist, w: w,
-		handler: &handler, warm: h}
+		handler: &handler, warm: h, serverOpts: serverOpts}
 	harness.browser = startBrowser(t, testContext(t), pinned)
 	harness.Tab = newTab(t, harness, harness.browser)
 	t.Logf("webtest: the server and the browser are ready after %s", time.Since(start).Round(time.Millisecond))
@@ -226,7 +262,7 @@ func (h *Harness) Cold(connect time.Duration) *testdb.Proxy {
 	if err != nil {
 		h.T.Fatalf("webtest: the cold server's pool: %v", err)
 	}
-	cold := api.Handler(ops.New(pool), auth.New(h.Config, pool, nil), h.Config)
+	cold := api.Handler(ops.New(pool), auth.New(h.Config, pool, nil), h.Config, h.serverOpts...)
 	warm := h.warm
 	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/oauth/") {
