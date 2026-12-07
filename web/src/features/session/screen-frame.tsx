@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { headerFrame } from "@/features/shell/header-frame";
+import { screenHeadingClass } from "@/features/shell/screen-heading";
 
 /**
  * The page around the session gate's own screens (signing in, a refused
@@ -27,7 +28,7 @@ export function ScreenFrame({ busy, children }: { busy?: boolean; children?: Rea
 
 /** The screen's heading: the panel title's size. */
 export function ScreenHeading({ children }: { children: ReactNode }) {
-  return <h1 className="text-[19px] leading-[1.3] font-semibold max-md:text-[21px]">{children}</h1>;
+  return <h1 className={screenHeadingClass}>{children}</h1>;
 }
 
 /** The one button a screen offers: a 44 px target everywhere. */

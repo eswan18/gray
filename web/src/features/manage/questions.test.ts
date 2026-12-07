@@ -1,7 +1,13 @@
-import { filterQuestion, labelQuestion, projectQuestion } from "@/features/manage/questions";
+import {
+  filterQuestion,
+  labelQuestion,
+  projectQuestion,
+  taskQuestion,
+} from "@/features/manage/questions";
 
-// The words of each delete's question (phase 2 design 7.1 to 7.3), exactly:
-// what the server does, and that nothing deleted comes back.
+// The words of each delete's question, exactly: Manage's (phase 2 design
+// 7.1 to 7.3) say what the server does, and that nothing deleted comes
+// back; a task's names it.
 
 describe("a project's question", () => {
   it("states its open tasks, with the completed ones, its labels and comments", () => {
@@ -42,6 +48,14 @@ it("a label's says it comes off its tasks, which stay", () => {
     description:
       "It comes off every task that has it. The tasks stay. Nothing deleted can be brought back.",
     confirm: "Delete label",
+  });
+});
+
+it("a task's names it", () => {
+  expect(taskQuestion("Pay rent")).toEqual({
+    title: "Delete this task?",
+    description: "“Pay rent” will be deleted.",
+    confirm: "Delete",
   });
 });
 

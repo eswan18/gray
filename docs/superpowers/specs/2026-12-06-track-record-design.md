@@ -44,8 +44,8 @@ designing or building. The numbers in section 6.3 are measured by
    since the CLI may not call `/api/internal`.
 10. **The first line says when and why the count began:** "Counts since
    Jun 26, when this task was created." or "Counts since Nov 30, when this
-   task was changed to repeat every weekday (after-today).", with the
-   CLI's own dates and the words of the task's Repeats line (section 8.1).
+   task was changed to repeat every weekday.", with the
+   CLI's own dates and the Repeats line's words for the rule, without its mode (section 8.1).
 
 ## 1. What and why
 
@@ -598,7 +598,7 @@ A task changed to "every weekday", after today, on 24 Nov:
 
 ```
   Track record
-    Counts since Nov 24, when this task was changed to repeat every weekday (after-today).
+    Counts since Nov 24, when this task was changed to repeat every weekday.
                   Done  Skipped  Missed
     Since Nov 24     4        0       1
     ✓ ◦ ✓ ✓ ✓

@@ -1,8 +1,9 @@
 /**
- * The questions Manage asks before a delete (phase 2 design 7.1 to 7.3),
- * each saying in words what the server does, in the CLI's facts: there is
- * no undelete, so there is no Undo, and each says so. Names are the
- * person's text, shown as text (ConfirmDialog's).
+ * The questions asked before a delete. Manage's (phase 2 design 7.1 to
+ * 7.3) each say in words what the server does, in the CLI's facts: there
+ * is no undelete, so there is no Undo, and each says so. A task's (web
+ * design 6) names it. Names and titles are the person's text, shown as
+ * text (ConfirmDialog's).
  */
 
 export type Question = {
@@ -43,6 +44,15 @@ export function labelQuestion(name: string, projectName: string): Question {
     title: `Delete the label “${name}” in ${projectName}?`,
     description: `It comes off every task that has it. The tasks stay. ${GONE_FOR_GOOD}`,
     confirm: "Delete label",
+  };
+}
+
+/** A task's: the panel's and the sheet's Delete task, and a row's Delete…. */
+export function taskQuestion(title: string): Question {
+  return {
+    title: "Delete this task?",
+    description: `“${title}” will be deleted.`,
+    confirm: "Delete",
   };
 }
 

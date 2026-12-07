@@ -8,7 +8,7 @@ import { setMedia } from "@/test/media";
 import { fakeClockForScreens, settle } from "@/test/task-panel";
 import { comment, event, label, openPanel } from "@/test/task-pieces";
 
-// Task 13's pieces together, as the shell plugs them into the panel's host:
+// The panel's pieces together, as the shell plugs them into the panel's host:
 // each in its place, and nothing axe can find wrong in any of their states,
 // in either layout or theme.
 

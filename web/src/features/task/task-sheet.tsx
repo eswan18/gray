@@ -1,14 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  memo,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type CSSProperties,
-  type RefObject,
-} from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 
+import { SheetContent } from "@/features/phone/sheet";
 import { useSheetDrag } from "@/features/phone/use-sheet-drag";
 import { useVisibleArea, type VisibleArea } from "@/features/phone/viewport";
 import { leaveEscapeToTheTask } from "@/features/task/escape";
@@ -25,14 +18,6 @@ import { useTaskPanelHost } from "@/features/task/task-host";
 import { TaskView } from "@/features/task/task-view";
 import { cn } from "@/ui/cn";
 import { scrim } from "@/ui/surface";
-
-/**
- * The strip of the page left above the sheet, past the top's safe area
- * (the status bar of the app installed to the home screen): enough of the
- * page to see that the sheet lies over it, and a 44 px target, the
- * phone's, to tap to close it.
- */
-export const SHEET_GAP = 44;
 
 export type TaskSheetProps = {
   /** The task's whole id, from the address (/task/<id>). */
@@ -79,15 +64,6 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
 
   const dragging = drag.offset > 0 && !drag.settling && !drag.leaving;
   const moved = drag.leaving ? "0 100%" : drag.offset > 0 ? `0 ${drag.offset}px` : undefined;
-  const style: CSSProperties = {
-    ...(visible
-      ? {
-          bottom: visible.bottom,
-          height: `calc(${visible.height}px - ${SHEET_GAP}px - env(safe-area-inset-top))`,
-        }
-      : {}),
-    ...(moved ? { translate: moved } : {}),
-  };
   // The same while the sheet is dragged, so that the task in it is not
   // drawn again with every move of the finger: only the sheet moves.
   const raised = (visible?.bottom ?? 0) > 0;
@@ -116,11 +92,12 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
             dragging && "transition-none",
           )}
         />
-        <Dialog.Content
+        <SheetContent
           ref={ref}
-          // A phone's sheet: the toasts lie under its header (ui/toast.tsx),
-          // whose band is this sheet's, the highest a sheet's header reaches.
-          data-phone-sheet=""
+          // The window's height but a strip at the top (SHEET_GAP): the
+          // toasts' band (ui/toast.tsx) is this sheet's header's, the
+          // highest a sheet's header reaches.
+          height="full"
           aria-labelledby={titleId}
           aria-describedby={undefined}
           // Focus goes to the title once the task shows (usePanelFocus);
@@ -131,16 +108,9 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
           }}
           onEscapeKeyDown={leaveEscapeToTheTask}
           onKeyDown={closeOnEscape(onClose)}
-          style={style}
+          style={moved ? { translate: moved } : undefined}
           className={cn(
-            "fixed inset-x-0 bottom-0 z-40 flex flex-col outline-none",
-            // Where there is no visualViewport (the style above sizes it
-            // where there is): the window's height less SHEET_GAP's 44 px.
-            "h-[calc(100dvh-44px-env(safe-area-inset-top))]",
-            "rounded-t-lg border-t border-line bg-raised text-fg",
-            "shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
-            "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-            "motion-safe:starting:translate-y-full",
+            "outline-none",
             // With less motion, nothing of it transitions at all: index.css
             // makes every change of every property a 0.01 ms transition
             // then, and the sheet's new height, read as the keyboard comes
@@ -155,7 +125,7 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
               <SheetTask taskId={taskId} titleId={titleId} container={ref} onClose={onClose} />
             </TaskBoundary>
           </SheetFrameProvider>
-        </Dialog.Content>
+        </SheetContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

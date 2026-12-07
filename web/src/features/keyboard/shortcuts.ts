@@ -12,8 +12,8 @@ type KeyEntry = { readonly keys: readonly string[]; readonly does: string };
 type SequenceEntry = { readonly sequence: readonly [string, string]; readonly does: string };
 
 /**
- * The keyboard's shortcuts (web design 9, "Keyboard (desktop)"; plan Task
- * 16; phase 2 design 9), listed in one place: the dialog that "?" opens
+ * The keyboard's shortcuts (web design 9, "Keyboard (desktop)"; phase 2
+ * design 9), listed in one place: the dialog that "?" opens
  * (and the home's foot opens), which shows every one; and the shell binds
  * exactly their keys (keyboard.tsx). A sequence is bound by its keys
  * joined by a space ("g o").

@@ -19,6 +19,7 @@ import {
 } from "@/test/fixtures";
 import { answers, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
+import { expectPhoneSheet } from "@/test/sheet";
 import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -168,8 +169,8 @@ describe("the sheet", () => {
     expect(within(sheet()).getByRole("button", { name: "Close" })).toBeInTheDocument();
     // The page behind is out of reach.
     expect(screen.queryByRole("banner")).toBeNull();
-    // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-    expect(sheet()).toHaveAttribute("data-phone-sheet");
+    // A phone's sheet, drawn as every one is (SheetContent).
+    expectPhoneSheet(sheet());
   });
 
   it("lists the views, the projects and the saved filters as the rail does, 44 px lines with their counts", async () => {

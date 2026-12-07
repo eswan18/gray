@@ -51,6 +51,9 @@ export function clauseTooLong(where: string): boolean {
   return clauseBytes(where) > MAX_WHERE_BYTES;
 }
 
+/** What the search and a saved filter's editor say of a clause clauseTooLong refuses. */
+export const CLAUSE_TOO_LONG = `The clause is longer than ${MAX_WHERE_BYTES.toLocaleString("en-GB")} bytes.`;
+
 /** A title search's length as the server counts it: characters, after trimming. */
 export function titleTooLong(q: string): boolean {
   return [...q.trim()].length > MAX_TITLE_CHARS;

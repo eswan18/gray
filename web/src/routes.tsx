@@ -45,7 +45,7 @@ export const routes: RouteObject[] = [
       // saved filter's) and a task's address all render the list host,
       // which shows the list at its own address, or the one the task was
       // opened from. The shell renders the task's panel and sheet
-      // (slots/task-panel.tsx, Task 11).
+      // (slots/task-panel.tsx).
       { index: true, element: <ListHost /> },
       { path: "task/:id", element: <ListHost /> },
       // The screens of phase 2, each a chunk of its own loaded when first
@@ -61,7 +61,7 @@ export const routes: RouteObject[] = [
         hydrateFallbackElement: <ScreenPending title="Manage" />,
       },
       // The search screen, a chunk of its own loaded when first needed
-      // (Task 14; slots/search.tsx); on a first load at /search, its heading
+      // (slots/search.tsx); on a first load at /search, its heading
       // meanwhile. The function form of lazy: the router empties an object
       // form's members once loaded, and these route objects are shared by
       // every router made from them (a test's, each time).

@@ -149,6 +149,16 @@ func detailRows(t wire.Task, o Options) []kv {
 // repeat mode as the flags spell it, "every weekday (after-today)".
 // described is whether the rule was put into words.
 func repeatText(t wire.Task) (text string, described bool) {
+	text, described = ruleText(t)
+	if t.RepeatMode != nil {
+		text += " (" + modeText(*t.RepeatMode) + ")"
+	}
+	return text, described
+}
+
+// ruleText is repeatText without the mode: how often t, which repeats,
+// comes round, for a sentence that a flag's spelling would not fit.
+func ruleText(t wire.Task) (text string, described bool) {
 	var due wire.Date
 	if t.DueDate != nil {
 		due = *t.DueDate
@@ -156,9 +166,6 @@ func repeatText(t wire.Task) (text string, described bool) {
 	text, described = dates.Describe(*t.RRule, due)
 	if !described {
 		text = termtext.Clean(*t.RRule)
-	}
-	if t.RepeatMode != nil {
-		text += " (" + modeText(*t.RepeatMode) + ")"
 	}
 	return text, described
 }

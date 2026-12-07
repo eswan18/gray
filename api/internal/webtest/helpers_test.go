@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,17 +18,6 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	closeShared()
 	os.Exit(code)
-}
-
-// waitsFor skips a flow that needs screens not yet built, naming the plan's
-// tasks it waits for (docs/superpowers/plans/2026-12-03-web.md). When they
-// have merged, deleting the call is the only change the flow needs; if it
-// then fails, the screen differs from what the plan and design fix, and one
-// of the two is wrong. Every flow of version 1 runs now; it is kept for the
-// next phases' (web design 12).
-func waitsFor(t *testing.T, tasks ...string) {
-	t.Helper()
-	t.Skip("waits for " + strings.Join(tasks, "; "))
 }
 
 // Get sends GET path to the server from Go, not from the browser, with no

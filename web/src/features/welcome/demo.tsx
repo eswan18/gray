@@ -13,12 +13,11 @@ import {
 } from "@/features/welcome/script";
 import { useReducedMotion } from "@/lib/motion";
 import type { Layout } from "@/lib/use-layout";
-import { NoRowMenus } from "@/slots/row-menu";
+import { NoRowMenus } from "@/features/row-menu/row-menu";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { control } from "@/ui/control";
 import { TaskRow } from "@/ui/task-row";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 const noop = () => {};
 
@@ -139,9 +138,7 @@ export function Demo({ today, layout }: { today: DateString; layout: Layout }) {
           </Button>
         </span>
       </figcaption>
-      <VisuallyHidden asChild>
-        <p>{description}</p>
-      </VisuallyHidden>
+      <p className="sr-only">{description}</p>
       <div aria-hidden="true" inert className="flex min-w-0 flex-col gap-3 select-none">
         {phone ? (
           <div className="flex flex-col gap-3">

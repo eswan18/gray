@@ -15,7 +15,7 @@ import {
   type PanelServerOptions,
 } from "@/test/task-pieces";
 
-// The Labels row (web design 6, "Edit"; plan Task 13): the task's labels as
+// The Labels row (web design 6, "Edit"): the task's labels as
 // chips, and "Change labels", a popover of the project's existing labels,
 // and "New label…" under them (web design 6, "A new project or label"; "a new label", below). Each
 // toggle sends the whole new set, PUT /tasks/{ref}/labels, at most 50; it

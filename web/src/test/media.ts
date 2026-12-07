@@ -15,8 +15,6 @@
  */
 
 export const DARK_QUERY = "(prefers-color-scheme: dark)";
-export const PHONE_QUERY = "(max-width: 767px)";
-export const PANEL_OVER_QUERY = "(min-width: 768px) and (max-width: 1099px)";
 export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /** The widths the shorthands stand for. */

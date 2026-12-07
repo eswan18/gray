@@ -2,7 +2,7 @@ export type ThemeName = "light" | "dark";
 export type Token = keyof (typeof palette)["light"];
 
 /**
- * The palette ("Design tokens" in the web plan). index.css declares the
+ * The palette (web design 9, "Theme"). index.css declares the
  * same values; tokens.test.ts holds them equal and computes every pair's
  * contrast. line and lineStrong are decorative rules, never the only sign of
  * a control, so they are in no pair; nor is scrim, which lies at 40% over

@@ -16,6 +16,7 @@ import { useRefetchGate } from "@/api/refetch-gate";
 import type { Project, Task, TaskPatch, User } from "@/api/types.gen";
 import { useComplete, useCompletionState } from "@/features/complete/use-complete";
 import { forgetJustAdded } from "@/features/quick-add/just-added";
+import { taskQuestion } from "@/features/manage/questions";
 import { DueLayer } from "@/features/row-menu/due-layer";
 import { useLiveTask } from "@/features/row-menu/live-task";
 import { DesktopMenu } from "@/features/row-menu/menu-desktop";
@@ -361,6 +362,7 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
     addLabel: labels.addNew,
     labelsRefused,
   };
+  const question = taskQuestion(task.title);
 
   return (
     <>
@@ -405,9 +407,9 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
         onOpenChange={(open) => {
           if (!open) setView((v) => (v === "delete" ? null : v));
         }}
-        title="Delete this task?"
-        description={`“${task.title}” will be deleted.`}
-        confirmLabel="Delete"
+        title={question.title}
+        description={question.description}
+        confirmLabel={question.confirm}
         danger
         onConfirm={sends.onDelete}
         layout={session.layout}

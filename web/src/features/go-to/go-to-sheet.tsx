@@ -4,7 +4,6 @@ import {
   useId,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -12,6 +11,7 @@ import {
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { useFilters, useHome, useProjects } from "@/api/hooks";
+import { SheetContent } from "@/features/phone/sheet";
 import { useSheetDrag } from "@/features/phone/use-sheet-drag";
 import { useVisibleArea } from "@/features/phone/viewport";
 import {
@@ -29,9 +29,6 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { fieldFrame, framedField } from "@/ui/field-frame";
 import { scrim } from "@/ui/surface";
-
-/** The least room the sheet leaves above itself, so the page behind still shows (the add sheet's). */
-const SHEET_TOP_GAP = 24;
 
 /**
  * The phone's way to every screen (phase 2 design 5.6 and 5.7): in the
@@ -160,15 +157,6 @@ function GoToSheet({
 
   const dragging = drag.offset > 0 && !drag.settling && !drag.leaving;
   const moved = drag.leaving ? "0 100%" : drag.offset > 0 ? `0 ${drag.offset}px` : undefined;
-  const style: CSSProperties = {
-    ...(visible
-      ? {
-          bottom: visible.bottom,
-          maxHeight: Math.max(0, visible.height - SHEET_TOP_GAP),
-        }
-      : {}),
-    ...(moved ? { translate: moved } : {}),
-  };
 
   return (
     <>
@@ -186,10 +174,8 @@ function GoToSheet({
           dragging && "transition-none",
         )}
       />
-      <Dialog.Content
+      <SheetContent
         ref={contentRef}
-        // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-        data-phone-sheet=""
         aria-describedby={undefined}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -198,15 +184,8 @@ function GoToSheet({
         onCloseAutoFocus={(e) => {
           if (keepFocus()) e.preventDefault();
         }}
-        style={style}
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-24px)] flex-col outline-none",
-          "rounded-t-lg border-t border-line bg-raised text-fg",
-          "shadow-[0_-4px_14px_rgba(0,0,0,0.12)]",
-          "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out",
-          "motion-safe:starting:translate-y-full",
-          dragging && "transition-none",
-        )}
+        style={moved ? { translate: moved } : undefined}
+        className={cn("outline-none", dragging && "transition-none")}
       >
         <div {...drag.bind} data-sheet-header="" className="shrink-0 touch-none px-4 select-none">
           <div aria-hidden="true" className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-control" />
@@ -272,7 +251,7 @@ function GoToSheet({
             <LineLink line={manage} onChoose={choose} />
           </div>
         </div>
-      </Dialog.Content>
+      </SheetContent>
     </>
   );
 }

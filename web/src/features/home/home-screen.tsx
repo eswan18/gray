@@ -11,7 +11,7 @@ import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { showsWelcome, useWelcome } from "@/features/welcome/welcome-state";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { ShortcutsHint } from "@/slots/keyboard";
+import { ShortcutsHint } from "@/features/keyboard/keyboard";
 import { QuickAddSlot } from "@/slots/quick-add";
 import { WelcomeSlot } from "@/slots/welcome";
 

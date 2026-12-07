@@ -20,6 +20,7 @@ import { useJustAdded } from "@/features/quick-add/just-added";
 import { Results, ROW_HEIGHT } from "@/features/search/results";
 import { FILTER_BUSY } from "@/features/search/search-screen";
 import { WhereError } from "@/features/search/where-error";
+import { tasksText } from "@/features/rail/rail-model";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { ScreenNotFound } from "@/features/views/screen-not-found";
@@ -27,7 +28,7 @@ import { readDraft } from "@/lib/drafts";
 import { messageOf } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
-import { useScreenSelection } from "@/slots/keyboard";
+import { useScreenSelection } from "@/features/keyboard/keyboard";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { Button } from "@/ui/button";
 import { toast } from "@/ui/toast-store";
@@ -39,11 +40,6 @@ export function deletedFilterToast(name: string): string {
 
 /** Quick add's screen: the personal project, no date (phase 2 design 8, owner's decision). */
 const FILTER_SCREEN: QuickAddScreen = { kind: "filter" };
-
-/** "1 task", "1,000 tasks". */
-function tasksText(n: number): string {
-  return n === 1 ? "1 task" : `${n.toLocaleString("en-GB")} tasks`;
-}
 
 /** The heading's count: exact once every page is read, else how many so far. */
 function countWords(n: number, complete: boolean): { shown: string; said: string } {
