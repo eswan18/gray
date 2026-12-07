@@ -137,7 +137,7 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
   const closeTask = useTaskClose();
   const openTaskId = useMatch("/task/:id")?.params.id;
   const complete = useComplete();
-  const { completing: beingCompleted } = useCompletionState();
+  const { completing: shownCompleted, unanswered } = useCompletionState();
   const id = session.task.id;
   const phone = session.layout === "phone";
 
@@ -315,8 +315,11 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
     }
   };
 
-  const completing = beingCompleted.has(id);
-  const done = completing || task.completed_at !== null;
+  // Sent and not yet answered: Open alone. Answered, its Undo window still
+  // open, the row shows it completed, and so does the menu, a repeating
+  // task's whose next occurrence the cache already holds too.
+  const completing = unanswered.has(id);
+  const done = shownCompleted.has(id) || task.completed_at !== null;
   const closeMenu = () => setView((v) => (v === "menu" ? null : v));
   const actions: RowActions = {
     task,

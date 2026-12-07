@@ -79,8 +79,8 @@ func (tab *Tab) shapeOf(e El) toastShape {
 
 // TestCompletingARepeatingTaskSaysWhenItIsDueNext: ticking a daily task due
 // today at 09:00 says, once the server has answered, when it is due next,
-// "Next due <tomorrow>, 09:00", the date its row then shows and the server
-// holds; its Undo says the date it is due on again; a repeat whose rule has
+// "Next due <tomorrow>, 09:00", the date the server holds, while its row
+// stays completed until the window closes; its Undo says the date it is due on again; a repeat whose rule has
 // no more dates says it repeats no more, and is done for good. On a 390 px
 // phone a swipe's toast is two lines however long the title: the title cut
 // to one, the next date whole under it, Undo and Dismiss 44 px targets.
@@ -107,8 +107,9 @@ func TestCompletingARepeatingTaskSaysWhenItIsDueNext(t *testing.T) {
 	assert.Contains(t, words, "Completed “Take vitamin”")
 	assert.Less(t, strings.Index(words, "Completed “Take vitamin”"), strings.Index(words, next),
 		"the next date is under the title")
-	// The toast's date is the one the row now shows, and the server holds.
-	assert.Equal(t, toastDate(tomorrow, today), h.dueText("Take vitamin"))
+	// The toast's date is the one the server holds; the row stays as
+	// ticked, completed, while Undo is offered.
+	assert.Equal(t, "true", h.State(Checkbox("Complete “Take vitamin”"))["checked"])
 	got := h.Task(u, vitamin.ID)
 	require.NotNil(t, got.DueDate)
 	assert.Equal(t, tomorrow, *got.DueDate)

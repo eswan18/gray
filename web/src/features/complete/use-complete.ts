@@ -56,20 +56,27 @@ export function useComplete(): (task: Task) => Promise<void> {
  *      before the press is answered, naming the occurrence of the
  *      server's copy as that answer left it (sendInTurn).
  *   3. Refused, or with no answer: the row is put back and the toast says
- *      why; there is no window. Answered: the server's task is shown (a
- *      repeating task's new date, highlighted for ADVANCED_MS), and the
- *      window opens: UNDO_WINDOW_MS, paused while the person is in the
- *      notifications (WCAG 2.2.1), with a countdown on the toast, which
- *      now says, from the answer, when a repeating task is due next, or
- *      that it repeats no more (completedToast).
+ *      why; there is no window. Answered: the task stays being completed
+ *      (the store's completing) through the window, and a repeating
+ *      task's answer, its next occurrence, is its own key alone, the rows
+ *      keeping the task as pressed, so that neither its row nor its panel
+ *      looks open again while Undo is offered. The window opens:
+ *      UNDO_WINDOW_MS, paused while the person is in the notifications
+ *      (WCAG 2.2.1), with a countdown on the toast, which now says, from
+ *      the answer, when a repeating task is due next, or that it repeats
+ *      no more (completedToast).
  *   4. Undo, pressed before the answer or inside the window, sends the
  *      reopen once the completion is answered, never before; its toast
  *      names the date the task is due on again (reopenedToast). A refused
  *      reopen says the server's words and leaves the task completed.
  *   5. However it ends (expired, undone, refused, its toast dismissed or
- *      let go for a newer one), the lists and the task are read again
- *      once, and the hold is released, exactly once, in that order, so
- *      that the last of several windows to close reads them once.
+ *      let go for a newer one), the task stops being completed, the lists
+ *      and the task are read again once, and the hold is released,
+ *      exactly once, in that order, so that the last of several windows
+ *      to close reads them once. Expired, the rows still hold the task as
+ *      pressed until that read places it: a one-off leaves its list, and
+ *      a repeating task's row shows its new date, highlighted for
+ *      ADVANCED_MS from the window's close.
  *
  * The window lives here and in the toast store, not in a component, so
  * leaving the screen does not leave the gate held.
@@ -151,12 +158,16 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
       if (waited) putTaskInLists(qc, shownNow(qc, task));
       tell(describeFailure(err, "completed"), FAILED_MS, true);
       return;
-    } finally {
-      store.end(task.id);
     }
+    store.answered(task.id);
 
-    replaceTask(qc, done);
-    if (done.completed_at === null) store.advance(task.id, ADVANCED_MS);
+    // A completed answer is shown everywhere. A repeating task's is its
+    // next occurrence, open: that is its own key alone, and the rows keep
+    // the task as pressed, completed, until the window closes and the
+    // lists are read again, so that it does not look open while Undo is
+    // offered.
+    if (done.completed_at !== null) replaceTask(qc, done);
+    else qc.setQueryData(keys.task(task.id), done);
     // The window opens, and the toast says what the server did that the
     // row cannot: a repeating task's next due date, or that it repeats no
     // more (the title as pressed, so that the screen reader, which heard
@@ -167,6 +178,7 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
     }
     if ((await undo.result) === "expired") {
       toast.dismiss(id);
+      if (done.completed_at === null) store.advance(task.id, ADVANCED_MS);
       return;
     }
 
@@ -178,7 +190,7 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
       tell(reopenFailure(err), UNDO_FAILED_MS, true);
     }
   } finally {
-    store.end(task.id); // already, unless something above threw before the answer
+    store.end(task.id);
     stopPausing();
     gate.taskChanged(task.id);
     release();
