@@ -28,7 +28,6 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
 import { Select } from "@/ui/select";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 
 export type { FieldLayout };
 
@@ -420,9 +419,9 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
               onChange={(e) => change({ n: e.target.value })}
               className={cn(control, "w-20", phone && "min-h-11")}
             />
-            <VisuallyHidden asChild>
-              <label htmlFor={ids.unit}>Unit</label>
-            </VisuallyHidden>
+            <label htmlFor={ids.unit} className="sr-only">
+              Unit
+            </label>
             <Select
               id={ids.unit}
               value={draft.unit}

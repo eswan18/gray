@@ -333,12 +333,10 @@ describe("the due cell of an overdue task", () => {
       const due = li.querySelector("time")!;
       expect(due).toHaveAttribute("datetime", TODAY);
       expect(due).toHaveClass("text-warn", "font-semibold");
-      // "Overdue, " is for assistive technology only (Radix's VisuallyHidden,
-      // clipped to nothing); on screen, the time.
+      // "Overdue, " is for assistive technology only (VisuallyHidden, clipped
+      // to a 1 px box); on screen, the time.
       expect(due).toHaveTextContent(/^Overdue, 09:00$/);
-      expect(within(due).getByText("Overdue,", { exact: false }).style.clip).toBe(
-        "rect(0px, 0px, 0px, 0px)",
-      );
+      expect(within(due).getByText("Overdue,", { exact: false })).toHaveClass("sr-only");
     },
   );
 

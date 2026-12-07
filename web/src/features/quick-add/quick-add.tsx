@@ -52,7 +52,6 @@ import { fieldFrame, framedField } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
 import { Select } from "@/ui/select";
 import { toast } from "@/ui/toast-store";
-import { VisuallyHidden } from "@/ui/visually-hidden";
 import { Words } from "@/ui/words";
 
 /** The draft quick add keeps its text in (lib/drafts.ts): the inline field's and the phone sheet's alike. */
@@ -1015,9 +1014,9 @@ function MoreFields({
     >
       <Row phone={phone} label={<span id={ids.due}>Due</span>}>
         <div role="group" aria-labelledby={ids.due} className="flex flex-wrap items-center gap-2">
-          <VisuallyHidden asChild>
-            <label htmlFor={ids.date}>Due date</label>
-          </VisuallyHidden>
+          <label htmlFor={ids.date} className="sr-only">
+            Due date
+          </label>
           <input
             id={ids.date}
             ref={dateRef}
@@ -1041,9 +1040,9 @@ function MoreFields({
               dateFromTitle ? fromTitleLook : shown.dueDate.value === "" && "text-muted",
             )}
           />
-          <VisuallyHidden asChild>
-            <label htmlFor={ids.time}>Due time</label>
-          </VisuallyHidden>
+          <label htmlFor={ids.time} className="sr-only">
+            Due time
+          </label>
           <input
             id={ids.time}
             ref={timeRef}

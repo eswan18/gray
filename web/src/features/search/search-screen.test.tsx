@@ -742,7 +742,7 @@ describe("accessibility", () => {
     const h1 = screen.getAllByRole("heading", { level: 1 });
     expect(h1).toHaveLength(1);
     expect(h1[0]).toHaveTextContent("Search");
-    expect(h1[0].style.position).toBe("");
+    expect(h1[0]).not.toHaveClass("sr-only");
     expect(screen.getByRole("search", { name: "Search" })).toContainElement(titleField());
   });
 
