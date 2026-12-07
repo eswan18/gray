@@ -106,6 +106,23 @@ describe("what every request carries", () => {
     ],
     ["updateFilter", () => api.updateFilter(TASK_ID, { name: "Soon" }), "PATCH", false],
     ["deleteFilter", () => api.deleteFilter(TASK_ID), "DELETE", true],
+    ["config", () => api.config(), "GET", true],
+    ["sendFeedback", () => api.sendFeedback({ kind: "idea", message: "Dark mode" }), "POST", false],
+    [
+      "reportError",
+      () =>
+        api.reportError({
+          kind: "render",
+          name: "Error",
+          message: "x",
+          stack: "",
+          screen: "/",
+          layout: "desktop",
+          reference: "0123456789abcdef0123456789abcdef",
+        }),
+      "POST",
+      false,
+    ],
   ];
 
   it("names every route function", () => {

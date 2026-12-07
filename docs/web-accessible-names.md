@@ -29,8 +29,9 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   button "Search"; button "Account", opening a menu with the item "Time
   zone: <zone>…", the theme's radio items, the checkbox item "Keep my
   tasks on this device for faster opening" (checked by default; the
-  menu stays open when it is pressed), "Show the introduction" and "Sign
-  out".
+  menu stays open when it is pressed), "Show the introduction", "Report
+  a problem…" (only while the server passes reports on; in a group of
+  its own) and "Sign out".
 - The header's updating mark, beside the wordmark (on a phone after the
   screen's name): a `status`, empty but while the Overview on show is its
   snapshot, not yet read, when it says "Updating your tasks" (shown
@@ -42,6 +43,17 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Main is the landmark "Tasks", on every screen.
 - The notifications region, "Notifications (F8)", holds every toast.
 - The time zone dialog: "Time zone".
+- The report of a problem: dialog "Report a problem", holding the radio
+  group "What is it?" with the radios "Bug" (chosen at first) and "Idea";
+  the text field "What happened?" (for Idea, "What would you like?");
+  buttons "Cancel" and "Send" ("Sending…" while it sends, `aria-disabled`;
+  "Try again" after a failure, which an `alert` says). Sent, the dialog
+  holds the button "Close", described by "Thanks. Your report reached
+  Gray's owner."
+- The screen shown when the shell fails: heading "Something went
+  wrong", link "Go to your tasks", and, while the server passes reports
+  on, the text "Reference: <8 hex digits>" and button "Report this",
+  which opens "Report a problem" with the reference attached.
 - Every screen's name is its level-one heading, which names the page too
   ("Today · Gray"); a link that brings a person to a screen (the rail,
   "Go to", the `g` keys, a not-found screen's link) puts focus on it. The

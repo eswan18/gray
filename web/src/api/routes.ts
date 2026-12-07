@@ -1,6 +1,8 @@
 import { send } from "@/api/client";
 import type {
   Comment,
+  ErrorReport,
+  FeedbackCreate,
   FilterCreate,
   FilterPatch,
   FilterValidation,
@@ -13,6 +15,7 @@ import type {
   ProjectCreate,
   ProjectHome,
   ProjectPatch,
+  PublicConfig,
   SavedFilter,
   Task,
   TaskCreate,
@@ -73,6 +76,27 @@ export const api = {
     send<User>({ method: "PATCH", path: `${v1}/me`, body: patch, kind: "repeatable" }),
   logout: async () =>
     send<void>({ method: "POST", path: `${v1}/logout`, kind: "once", empty: true }),
+  /**
+   * The server's public configuration: here, whether it passes reports on
+   * (feedback, the feedback and errors design 7.1). Public, touching no
+   * database; read once a page (hooks.ts's configQuery).
+   */
+  config: async (signal?: AbortSignal) =>
+    send<PublicConfig>({ method: "GET", path: `${v1}/config`, kind: "read", signal }),
+  /**
+   * A person's report of a problem or an idea (design 5.2): sent once,
+   * never again by itself, since the server sends it on to Sentry; 204 only
+   * once Sentry has taken it.
+   */
+  sendFeedback: async (body: FeedbackCreate) =>
+    send<void>({ method: "POST", path: `${v1}/feedback`, body, kind: "once", empty: true }),
+  /**
+   * An error the app met (design 5.1, lib/error-reports.ts): the web app's
+   * own route, sent once and never retried; 204 whether the server queued
+   * it or a cap held it back.
+   */
+  reportError: async (body: ErrorReport) =>
+    send<void>({ method: "POST", path: "/api/internal/errors", body, kind: "once", empty: true }),
   /**
    * The home screen's sections (web design 5). The web app's own route, not
    * the public API: outside /api/v1, unstable, and called by nothing else.

@@ -49,6 +49,17 @@ treat a change to what it renders, stores or sends as a security change.
   any other write whose outcome is unknown is reported as "may or may not
   have been made", never retried. A new route function goes in
   `routes.ts` with its `kind`.
+- **Error reports read an Error's name, message and stack, and nothing
+  else** (`lib/error-reports.ts`; feedback and errors design 7.2): never
+  `cause` or any other property, never a value that is not an Error (a
+  fixed sentence says it was one), never an `ApiError` or an abort. They
+  send that, the route's pattern (`lib/screen.ts`, a copy of the server's
+  `report.Screens`), the layout and a random reference, through the
+  client, once, only while `/api/v1/config` says `feedback`, at most one
+  of each error, 5 a minute and 20 a page, and say nothing when sending
+  fails. So the app never puts text a person wrote, or the server sent,
+  into an Error's message: the server scrubs every message as well, as a
+  second line, never the first.
 - **Nothing is written to the console** (`no-console`, which
   `src/lint-rules.test.ts` proves fires): what a person types and what the
   server sends are theirs.
