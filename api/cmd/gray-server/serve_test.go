@@ -57,10 +57,15 @@ func noListen(t *testing.T) func(string, string) (net.Listener, error) {
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // refused runs serve with cfg and returns its error, which must not be
-// nil, having checked that nothing listened.
+// nil, having checked that nothing listened, and, unless opts sets its own
+// retry, that nothing was tried again: a refusal of the schema safety
+// check comes at once.
 func refused(t *testing.T, cfg config.Config, opts serveOptions) error {
 	t.Helper()
 	opts.listen = noListen(t)
+	if opts.retry == nil {
+		opts.retry = noRetry(t)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	err := serve(ctx, quietLogger(), cfg, opts)
@@ -153,8 +158,8 @@ func TestServeRefusesASmallParserStack(t *testing.T) {
 	assert.NotContains(t, err.Error(), "reach the database")
 }
 
-// A database that cannot be reached refuses the start, and the error does
-// not hold the password.
+// A database that cannot be reached for the whole of start-up's budget
+// refuses the start, and the error does not hold the password.
 func TestServeRefusesAnUnreachableDatabase(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -165,8 +170,8 @@ func TestServeRefusesAnUnreachableDatabase(t *testing.T) {
 	require.NoError(t, err)
 	password := "pw-" + "recognisable-" + hex.EncodeToString(b)
 	cfg := serveConfig(t, fmt.Sprintf("postgres://gray_app:%s@%s/gray?sslmode=disable", password, addr))
-	err = refused(t, cfg, serveOptions{})
-	assert.Contains(t, err.Error(), "cannot reach the database")
+	err = refused(t, cfg, serveOptions{retry: instantRetry(&fakeClock{})})
+	assert.Contains(t, err.Error(), "cannot reach the database: gave up after 20 attempts")
 	assert.NotContains(t, err.Error(), password)
 }
 
@@ -182,7 +187,8 @@ func TestStartingLineNamesTheBuild(t *testing.T) {
 	testlog.Keep(t)
 
 	var out bytes.Buffer
-	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
+	require.Equal(t, 1, runServe(context.Background(), env(vars), &out,
+		serveOptions{listen: noListen(t), retry: instantRetry(&fakeClock{})}))
 	var starting map[string]any
 	for _, line := range jsonLines(t, out.String()) {
 		if line["msg"] == "starting" {
@@ -195,7 +201,8 @@ func TestStartingLineNamesTheBuild(t *testing.T) {
 }
 
 // A refusal to start that is Postgres's is logged by its SQLSTATE, never by
-// its message (design 5.1): here the database refuses gray_app's password.
+// its message (design 5.1): here the database refuses gray_app's password,
+// which start-up never tries again.
 func TestARefusalToStartLogsNoPostgresMessage(t *testing.T) {
 	tdb := testdb.Fresh(t)
 	u, err := url.Parse(tdb.AppURL)
@@ -206,7 +213,8 @@ func TestARefusalToStartLogsNoPostgresMessage(t *testing.T) {
 	testlog.Keep(t)
 
 	var out bytes.Buffer
-	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
+	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t), retry: noRetry(t)}))
+	assert.NotContains(t, out.String(), `"level":"WARN"`)
 	var stopped map[string]any
 	for _, line := range jsonLines(t, out.String()) {
 		if line["msg"] == "the server stopped" {

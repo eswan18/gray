@@ -264,9 +264,10 @@ SQLSTATE names each way they fail.
 4. opens the pool as `gray_app`, with `MaxConns` set explicitly to
    `DATABASE_MAX_CONNS` (default 12), idle connections closed after 4
    minutes and no minimum kept open, whatever the connection string says;
-5. pings the database and runs `schemacheck.Check` with
-   `migrate.LatestVersion()` inside `WithNobody`, as `gray_app`, both
-   within 30 seconds, and refuses to start listing every problem. The
+5. reaches the database, trying again for up to 35 seconds while it
+   cannot ("Reaching the database", below), then runs `schemacheck.Check`
+   with `migrate.LatestVersion()` inside `WithNobody`, as `gray_app`, both
+   within 45 seconds, and refuses to start listing every problem. The
    check's rules are those of the schema design (section 8): `role:`,
    `rls:`, `view:`, `definer:`, `execute:` and `migration:`, and
    `collation:`, added by this project (section 9.2, "Collations"), which
@@ -275,6 +276,49 @@ SQLSTATE names each way they fail.
 6. listens on `HOST:PORT`.
 
 Any refusal exits 1 having listened on nothing.
+
+**Reaching the database.** A new pod's first moments can find the
+database out of reach for a while: a promote's new pod failed twice, on
+two container starts some 25 seconds apart, because the cluster's DNS
+could not yet resolve the database's host name ("hostname resolving
+error"), and started on the third; a suspended Neon compute holds a new
+connection while it wakes, which has taken over 5 seconds (below). So
+start-up pings the database through `db.Retry`'s `Reach`, which tries
+again only what `db.Unreachable` says is the database out of reach: a
+`*net.DNSError`, a connection refused, reset or with no route to the
+network or host, or `db.TimedOut` (a connection not made within its
+connect timeout, as while a compute wakes). Nothing else is tried again,
+and the start is refused at once: an error Postgres or Neon's proxy sent
+(a refused password, which a retry only delays and could lock out; a
+database that does not exist; a compute that failed to start), a TLS or
+certificate failure, a connection closed partway through its start, which
+could be either, a cancellation (a signal during start-up stops it at
+once), and the schema safety check's verdict, which comes after the
+database was reached and which no retry changes. pgx joins one error for
+each address and mode it tried; a joined error counts as out of reach
+only when every one of them does.
+
+The first attempt starts at once; each failed one is followed by a wait,
+250 ms, then twice the wait before, up to 2 s, and another attempt, for as
+long as 35 seconds from the first allow: no attempt starts whose wait would
+end past them, and the last is cut short at them. Each attempt has 10
+seconds, longer than the 8-second connect timeout, so that a wake that
+takes all of it still has its ping answered. A database refused at once
+each time gets 20 attempts and is given up at 33.75 seconds; one that
+holds each connection to the connect timeout gets 4 and is given up at
+33.75 seconds too. Reaching it at 35 seconds leaves the schema safety
+check 10 of start-up's 45; the deployment's start-up probe allows 60
+before Kubernetes restarts the container, so the server always refuses
+by itself first, exits 1, and is restarted with Kubernetes' growing
+back-off, while, in a rollout, the old pod goes on serving. Each attempt
+tried again is logged at `WARN`, with its number, the wait before the next,
+and pgx's error, which names the host, the user and the database, never
+the password; the refusal is the one `ERROR`, as before, which the
+owner's alert reads; a start that needed more than one attempt logs at
+`INFO` how many it took and how long it waited. `gray-server migrate`
+makes its first connection the same way (`migrate.UpReaching`), since a
+Job's pod starts as cold as the server's; only that first connection,
+before anything is done, is tried again.
 
 The pool's size is set explicitly because pgxpool's default, `max(4,
 CPUs)`, could be held entirely by filters. Idle connections go after 4
@@ -364,10 +408,11 @@ in force, but the transaction's first answer came after the lookup's own
   again once after it; an MCP tool call whose lookup it ended is told that
   nothing was done and the same call may be made again (MCP design,
   section 11);
-- nothing retries a connection inside the server. The failure production
-  saw was a slow first answer on a connection made in time, which no
-  second connection would have helped, and pgxpool already replaces an
-  idle connection that fails its ping on being acquired. A connection
+- no request retries a connection (start-up alone does, above). The
+  failure production saw was a slow first answer on a connection made in
+  time, which no second connection would have helped, and pgxpool
+  already replaces an idle connection that fails its ping on being
+  acquired. A connection
   whose caller stopped waiting goes on to its own connect timeout in
   pgxpool's own goroutine, and, made in time, is kept: the next request
   finds it.

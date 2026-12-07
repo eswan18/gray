@@ -83,7 +83,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return runMigrate(ctx, logger, databaseURL, migrateTimeout, migrate.Up)
+		return runMigrate(ctx, logger, databaseURL, migrateTimeout, migrateUp(logger, startupRetry()))
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -155,8 +155,20 @@ func migrateDatabaseURL(getenv func(string) string, readFile func(string) ([]byt
 	return value, nil
 }
 
-// upFunc applies the migrations; it is migrate.Up outside tests.
+// upFunc applies the migrations; it is migrateUp's outside tests.
 type upFunc func(ctx context.Context, databaseURL string) error
+
+// migrateUp is migrate.UpReaching, its first connection made through
+// retry, as serve's is: a Job's pod starts as cold as the server's, and a
+// database it cannot reach yet is waited out, each attempt tried again a
+// warning on logger.
+func migrateUp(logger *slog.Logger, retry db.Retry) upFunc {
+	return func(ctx context.Context, databaseURL string) error {
+		return migrate.UpReaching(ctx, databaseURL, func(ctx context.Context, attempt func(context.Context) error) error {
+			return retry.Reach(ctx, logger, attempt)
+		})
+	}
+}
 
 // runMigrate runs up with a context that ends when ctx does or when timeout
 // passes, and returns the command's exit code.

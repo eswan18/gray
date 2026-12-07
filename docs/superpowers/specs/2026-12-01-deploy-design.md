@@ -163,6 +163,11 @@ Under `k8s/`, in the standard layout bifrost expects (`base`, `staging`,
   start-up checks of the database have passed, so a pod that answers had a
   migrated, checked database behind it when it started; and Kubernetes
   takes a terminating pod out of the endpoints whatever its probe says.
+  The start-up probe allows 60 s (every 2 s, 30 failures), at least 10 s
+  more than the server's start-up checks may take (45 s: reaching the
+  database, trying again for up to 35 s while it cannot, then the schema
+  safety check; server design 5.3), so it never restarts a server still
+  reaching the database: the server refuses by itself first and exits 1.
   Requests 128 Mi and 5 m CPU *(my call)*,
   with a memory limit of 512 Mi so a runaway process is restarted rather
   than starving its neighbours. Security context: non-root, user 1001, no
@@ -237,6 +242,10 @@ Each overlay adds:
   `DATABASE_URL_FILE` as an alternative to `DATABASE_URL` (exactly one must
   be set), reading the file once and trimming a trailing newline. Previews
   keep using `DATABASE_URL`, which bifrost sets.
+- The Job's pod starts as cold as the server's, so `gray-server migrate`
+  makes its first connection as `serve` does, trying again for up to 35 s
+  while the database cannot be reached (server design 5.3, "Reaching the
+  database"); nothing after that connection is tried again.
 - If the Job fails, ArgoCD does not change the Deployment and the running
   pod keeps serving the old version. A missing secret leaves the Job's pod
   waiting to start rather than failing, so the Job's deadline is what ends

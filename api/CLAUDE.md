@@ -328,6 +328,26 @@ root `CLAUDE.md`, "Commands". Besides them:
   connection meanwhile; pgxpool opens it in a goroutine of its own, so one
   whose caller stopped waiting still ends there, and, made, is kept for the
   next caller.
+- Start-up reaches the database through `db.Retry`'s `Reach`
+  (`startupRetry` in `cmd/gray-server`), in `serve` before the schema
+  safety check and in `migrate` before anything else
+  (`migrate.UpReaching`): it tries again only what `db.Unreachable` says
+  is the database out of reach (a `*net.DNSError`, a connection refused,
+  reset or with no route, or `db.TimedOut`; for a joined error, every
+  branch), never a cancellation, an error Postgres or Neon's proxy sent
+  (a refused password above all), a TLS or certificate failure, a
+  connection closed mid-start, or the schema check's verdict. Keep that
+  classifier the one place this is decided, and refuse what is uncertain.
+  The numbers (35 s in all, waits of 250 ms doubling to 2 s, 10 s an
+  attempt) leave the schema check 10 s of `startupTimeout` (45 s), which
+  the Deployment's start-up probe (60 s) outlasts by at least 10 s
+  (`TestTheStartupRetryIsProductions`, `TestBaseProbes`): raise them only
+  together. Each attempt tried again is a `WARN` with its number and the
+  error by `db.LogAttrs`, a success after one an `INFO`, and only the
+  refusal an `ERROR`, the one the owner's alert reads. Tests of it run
+  production's `Retry` on a fake clock (its `Now` and `Sleep`), and make
+  the database unreachable by what always fails so: a `testdb.LateHost`,
+  a closed port, a resolver with no server, a `testdb.Proxy` never woken.
 - Every route that needs a caller takes one of its user's request slots
   (`httpx.RequestLimiter`, wired in `api.Handler` from the route table)
   after sign-in and before the database: at most 4 per user and
