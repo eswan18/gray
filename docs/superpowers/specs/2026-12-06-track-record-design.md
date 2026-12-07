@@ -352,8 +352,7 @@ GRANT INSERT (rolled_forward) ON gray.task_events TO gray_app;
   release before it keeps serving meanwhile, unchanged: it reads no new
   column, its edits move `repeat_changed_at` through the trigger, and its
   events' `rolled_forward` is null (`TestTrackRecordMigrationKeepsWhatIsThere`
-  runs the release before's own statements after the migration). The
-  runbook's "Migration 15: track record" says how to tell it applied.
+  runs the release before's own statements after the migration).
 
 ## 5. Existing data
 
@@ -809,7 +808,7 @@ one and one every 14 days from completion:
 The schema design (6.3, `repeat_changed_at`; 6.5, `rolled_forward`), the
 server design (7.2's table, 7.3's track record, 8.4's event), the CLI
 design (`gray show`, 6.5, and `--json`), `README.md` (`gray show`, the
-route), the deploy runbook ("Migration 15: track record"), and
+route), and
 `api/CLAUDE.md`'s rules on the trigger-kept column, the inserts'
 `rolled_forward`, the store's read of `gray.tasks` for the record, the
 reference for `rules.Record`, and `--json`'s one join.

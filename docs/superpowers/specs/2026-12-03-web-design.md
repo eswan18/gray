@@ -1,8 +1,7 @@
 # Gray Tasks: Web App — Design
 
 **Date:** 2026-12-03
-**Status:** built (2026-12-04), from the plan
-`docs/superpowers/plans/2026-12-03-web.md`. Calls marked *(my call)* were
+**Status:** built (2026-12-04). Calls marked *(my call)* were
 made while writing and were not explicitly agreed in conversation. The
 second phase, section 12's items 1 and 2, is
 `2026-12-05-web-phase2-design.md`; where it changes a screen of version 1
@@ -1017,8 +1016,8 @@ query is written against the schema as that leaves it.
 - Before release: confirm no Cloudflare feature that injects scripts
   (Rocket Loader, email obfuscation) is on for the zone, since the policy
   would block it; and try sign-in from the installed app on a real iPhone
-  early, since it leaves for identity and comes back. The whole list is
-  `docs/deploy-runbook.md`, "The web app's first release".
+  early, since it leaves for identity and comes back. The runbook's step
+  10 (`docs/deploy-runbook.md`) keeps the zone's injections off.
 
 ## 11. Tests
 

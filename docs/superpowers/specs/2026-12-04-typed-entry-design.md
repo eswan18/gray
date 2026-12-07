@@ -2,8 +2,7 @@
 
 **Date:** 2026-12-04
 **Status:** built (2026-12-04), from the grammar and the cases settled
-that day (`2026-12-04-typed-entry-cases.md`, "the cases") and the plan
-`docs/superpowers/plans/2026-12-04-typed-entry.md`. The words of messages,
+that day (`2026-12-04-typed-entry-cases.md`, "the cases"). The words of messages,
 notes and chips (sections 7 and 8) are *(my call)*.
 
 ## 1. What and why

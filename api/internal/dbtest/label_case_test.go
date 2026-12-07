@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -231,9 +229,9 @@ func TestLabelNamesIgnoreCase(t *testing.T) {
 	requirePgError(t, err, uniqueViolation, labelCaseIndex)
 }
 
-// labelCasePreflightSQL is the owner's check before migration 0014
-// (docs/deploy-runbook.md, "Migration 14: label names ignore case"): every
-// live label whose name another live label of its project has, ignoring
+// labelCasePreflightSQL is the owner's check before migration 0014, for a
+// database still before it (docs/deploy-runbook.md, "A migration that checks
+// existing rows"): every live label whose name another live label of its project has, ignoring
 // case, with its project, whether that project is deleted, and the folded
 // name they share. Deleted labels are left out, since the index spares
 // them.
@@ -253,7 +251,7 @@ const labelCasePreflightSQL = `SELECT p.name AS project, p.deleted_at IS NOT NUL
 // deleted project, and applies nothing, since the file is one transaction;
 // golang-migrate leaves version 14 recorded as dirty, as for migration 12,
 // because only a lock failure is recorded at the previous version again.
-// The runbook's pre-flight query finds exactly those labels; once all but
+// The pre-flight query finds exactly those labels; once all but
 // one of each set is renamed or deleted and version 13 is recorded again by
 // hand, as "When a migration fails" in README.md says, the migration
 // completes. Deleted labels never stop it.
@@ -312,11 +310,6 @@ func TestLabelCaseMigrationRefusesClashes(t *testing.T) {
 	}
 	require.Less(t, "Old", personal, "the personal project's name sorts after Old")
 	assert.Equal(t, want, preflight(), "the pre-flight query")
-	runbook, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "deploy-runbook.md"))
-	require.NoError(t, err)
-	assert.Contains(t, strings.Join(strings.Fields(string(runbook)), " "),
-		strings.Join(strings.Fields(labelCasePreflightSQL), " "),
-		"docs/deploy-runbook.md gives the owner this pre-flight query")
 
 	// golang-migrate's error carries Postgres's as text only.
 	err = migrate.Up(ctx, tdb.OwnerURL)

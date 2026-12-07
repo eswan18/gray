@@ -1,8 +1,7 @@
 # Gray Tasks: Web App, Phase 2 — Design
 
 **Date:** 2026-12-05
-**Status:** built in three pull requests, from the plan
-`docs/superpowers/plans/2026-12-05-web-phase2.md`: the server (section
+**Status:** built in three pull requests: the server (section
 10); the rail, the "Go to" sheet and the screens (sections 5, 6.1 to 6.7,
 6.9, 6.10, 8 and 9); and managing (6.8, section 7, the ⋮ of 6.5, the
 editor of 6.6, "Save as filter…" of 6.7, and `g m`). Calls marked *(my call)* were

@@ -99,12 +99,13 @@ command-line client").
   and every preview shares), the `staging/` and `prod/` overlays, and
   `argocd/` (the Applications and staging's Image Updater, applied by hand).
 - `Makefile` has the targets `types`, `types-check`, `repeat-cases`,
-  `repeat-cases-check`, `image` and `smoke-image`; for the command-line
+  `repeat-cases-check`, `typed-cases`, `typed-cases-check`, `server-deps`,
+  `server-deps-check`, `image` and `smoke-image`; for the command-line
   client `cli`, `install`, `uninstall`, `cli-all`, `cli-check` and
   `cli-test`; and for the web app `web-install`, `web-check`,
   `e2e-browser` and `web-e2e`.
-- `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
-  documents and implementation plans. The server's is
+- `docs/superpowers/specs/` holds the design documents, one for each piece
+  of work. The server's is
   `docs/superpowers/specs/2026-11-30-server-design.md`, the web app's
   `docs/superpowers/specs/2026-12-03-web-design.md`.
   `docs/web-accessible-names.md` lists the roles and names the web app's
@@ -116,71 +117,20 @@ command-line client").
 ## Running the tests
 
 You need Go (the version is in `api/go.mod`), a C compiler, because the
-filter parser is a C library built with cgo, and a running Docker daemon.
+filter parser is a C library built with cgo, and a running Docker daemon,
+in which each test binary starts one `postgres:18-alpine` container and
+each test its own freshly migrated database; the web app's tests need Node
+too (the version in `web/.nvmrc`). The commands CI runs, and the rules for
+every run (always `-count=1`; `GRAY_REQUIRE_DOCKER=1`,
+`GRAY_REQUIRE_KUSTOMIZE=1` and `GRAY_REQUIRE_BROWSER=1` to fail where a
+test would skip; the `make` targets for the CLI, the web app and the
+generated fixtures), are in the root `CLAUDE.md`, "Commands", and the Go
+module's own in `api/CLAUDE.md`, "Commands".
 
-```sh
-cd api
-gofmt -l .          # prints nothing when every file is formatted
-go vet ./...
-go test -count=1 ./...
-go test -race -count=1 ./...
-go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
-go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
-```
-
-Each test binary starts one `postgres:18-alpine` container through
-Testcontainers, and each test creates its own database in it by running the
-real migrations. They run as an owner role that, like Neon's `neondb_owner`,
-can create roles and bypass row-level security but is not a superuser: a
-superuser would hide ownership and grant mistakes. Where the image has never
-been pulled, the binaries `go test` runs at once each pull it, and one's
-start can race another's pull; `testdb` then pulls it itself and starts
-once more. `docker pull postgres:18-alpine` first avoids the race, as CI
-does.
-
-- Always pass `-count=1`. The test cache cannot see the database, so a cached
-  pass proves nothing; and `internal/dbtest/nologin` fails by design when it
-  runs a second time in the same binary, because it finds the roles already
-  created.
-- Without Docker, the database tests skip with a message saying so. Set
-  `GRAY_REQUIRE_DOCKER=1` to make them fail instead; CI does.
-- The manifest tests (`internal/deploytest`) need `kustomize` on your
-  `PATH`, at the version CI pins (5.8.2, in
-  `.github/workflows/pr-checks.yml`). Without it they skip with a message
-  saying so; set `GRAY_REQUIRE_KUSTOMIZE=1` to make them fail instead, as
-  CI does. They need no Docker.
-- `TestCheckForeignTable` always skips: creating a foreign table needs a
-  foreign data wrapper, which only a superuser can create. The tests use a
-  superuser only to create the owner role and the test databases. Migrations
-  and seeding run as the owner, which cannot create a foreign data wrapper,
-  and the behaviour under test runs as `gray_app`, the role the server uses.
-- A fuzzer writes any input that fails to its package's `testdata/fuzz/`
-  (`api/internal/filter/testdata/fuzz/FuzzParse/`,
-  `api/internal/rules/testdata/fuzz/FuzzRepeatRule/`); commit it, once
-  fixed, as a seed.
-- The command-line client's own tests need neither Docker nor a C compiler:
-  from the repository root, `make cli-test` runs them with cgo off, and
-  `make cli-check` vets the client for every platform. Its end-to-end tests,
-  against the real server, are `internal/clitest`, which needs both. The
-  bash completion test needs bash and the `bash-completion` package, and
-  skips without them unless `GRAY_REQUIRE_BASH_COMPLETION=1`, as in the
-  `CLI` job, which installs the package.
-- The web app's tests need Node (the version in `web/.nvmrc`; `nvm use`
-  in `web/` picks it). From the root, once, `make web-install` (`npm ci`
-  from the lockfile, install scripts off); then `make web-check` runs the
-  lint, the format check, the type check, the unit tests, the build and
-  the built output's own test, as the `Web checks` job does. `make web-e2e`
-  builds the app, fetches the pinned headless Chrome into `bin/chrome/`
-  the first time (`make e2e-browser`, which checks its SHA-256), and runs
-  the end-to-end suite, `internal/webtest`, against the real server; it
-  needs Docker and a C compiler too, and takes about four minutes. `go test
-  ./...` runs that suite too when the built app and the browser are there,
-  and skips it otherwise, unless `GRAY_REQUIRE_BROWSER=1`.
-- The web app's repeat words are a port of the CLI's, held to the Go's
-  own output case by case: `make repeat-cases` writes
-  `web/src/lib/repeat-cases.gen.json` from the CLI's tests, and `make
-  repeat-cases-check` (which `go test ./...` runs too) fails when it is
-  stale. Run `make repeat-cases` after changing `internal/cli/dates`.
+A fuzzer writes any input that fails to its package's `testdata/fuzz/`
+(`api/internal/filter/testdata/fuzz/FuzzParse/`,
+`api/internal/rules/testdata/fuzz/FuzzRepeatRule/`); commit it, once
+fixed, as a seed.
 
 ## Running the server
 
@@ -1069,65 +1019,15 @@ refuses as null to `wire.NonNullable()`; tests fail until it is.
 ## Continuous integration
 
 `.github/workflows/pr-checks.yml` runs on every pull request and every push
-to `main`. A push to a pull request cancels the run of the push before it;
-a run on `main` is never cancelled. Its jobs:
-
-- **`Go tests (…)`:** the tests, and the tests again under the race
-  detector, with cgo and Docker, split by package into shards that run at
-  once, one job each, so that the run takes about as long as its slowest
-  package. A shard runs the packages it names, or, as the rest of its
-  run, every package no other shard of its run names, so every package
-  runs once in each run and a new one needs no change to the workflow.
-  Each shard installs a pinned `kustomize`, checked against its SHA-256,
-  so the manifest tests run and cannot skip, and pulls the tests'
-  `postgres:18-alpine` once before them. The command-line client's tests
-  and its guards (no cgo, no server package in the binary, code that
-  differs by operating system kept in its named files) run here, and so
-  are required from the start.
-- **`Go checks`:** `go mod download`, `gofmt`, `go vet`, `make
-  types-check`, and 30 seconds each of fuzzing the filter parser and the
-  repeat rules, with cgo. It alone saves the Go jobs' cache of modules and
-  builds, which the shards and `Web end to end` restore: when the cache
-  missed its key, it builds every package's tests, plain and under the
-  race detector, so that the cache holds what every one of them builds.
-- **`Go`:** runs once the Go checks and every shard have finished, and
-  passes only when every one of them passed. It is the check the ruleset
-  requires for all of them.
-- **`CLI`:** the command-line client with cgo off, through the `Makefile`:
-  `make cli-all` builds it for the four platforms, `make cli-check` vets it
-  for each and for Windows and compiles it for Windows, and `make cli-test`
-  runs its tests. Run the same targets before a pull request that changes
-  the CLI. The job installs the `bash-completion` package and sets
-  `GRAY_REQUIRE_BASH_COMPLETION=1`, so the bash completion test, which
-  skips elsewhere without the package, runs here or fails.
-- **`Go (musl)`:** the filter parser's and the filter's tests on Alpine,
-  whose small default thread stacks are the parser's worst case.
-- **`Image`:** builds the image from the `Dockerfile`, with no registry
-  and no cache, and runs `scripts/smoke-image.sh` against it. It pushes
-  nothing.
-- **`Web checks`:** the web app, through the same commands as `make
-  web-check`: `npm ci` (install scripts off), the lint, the format check,
-  the type check, the unit tests, the build and the built output's test.
-- **`Web end to end`:** at the same time, the end-to-end suite: `npm ci`
-  and the build again, which take seconds, rather than wait for the web
-  checks'; Go, with the Go jobs' cache restored (it holds the suite's
-  build); the pinned headless Chrome fetched and checked (`make
-  e2e-browser`, with the downloaded archive cached by its pin); the tests'
-  `postgres:18-alpine` pulled; and `internal/webtest` with
-  `GRAY_REQUIRE_DOCKER=1` and `GRAY_REQUIRE_BROWSER=1`, so it cannot skip.
-  A failing flow's screenshots are kept as the job's artifact.
-- **`Web`:** runs once both web jobs have finished, and passes only when
-  both passed, by the same script as `Go`. It is the check that stands
-  for them.
-- **`Secrets`:** a secret scan of the full git history.
-
-The `main` ruleset requires `Go`, `Go (musl)` and `Secrets` by name.
-`Image`, `CLI` and `Web` are not required yet: add each to the ruleset
-once it has reported on a pull request, since a rule that names a check
-that has never run waits for it forever. `Go checks`, the shards, `Web
-checks` and `Web end to end` are never required: `Go` and `Web` stand
-for them, and the shards' names follow the shards. Keep the other six
-names stable, for the same reason (`TestCIBuildsTheCLI` pins them).
+to `main`, and reports six checks: `Go` (the Go checks and the tests, in
+shards, plain and under the race detector), `Go (musl)` (the filter
+parser's tests on Alpine), `Image` (the image built and smoke-tested,
+pushed nowhere), `Secrets` (a secret scan of the whole history), `CLI` (the
+command-line client built, vetted and tested for every platform, cgo off)
+and `Web` (the web app's checks and its end-to-end suite). What each job
+runs, how the shards and gates work, and which checks the `main` ruleset
+requires, adding `Image`, `CLI` and `Web` once each has reported on a pull
+request, are in the root `CLAUDE.md`, "Repository".
 
 ## Deploying
 
@@ -1162,20 +1062,13 @@ hand, including the first deploy and rolling back; the design is
 
 ### Previews
 
-bifrost's `bif preview up <branch>` runs the manual `gray-preview-build`
-trigger on `cloudbuild-preview.yaml`, which tags the image
-`preview-<short SHA>` (never taken by the Image Updater) and reads the
-mainline layer cache without writing it. It then renders `k8s/base` alone
-with an overlay of its own: a `preview-<tag>` namespace, its image, the
-environment from `k8s/staging/configmap-env.yaml` with `APP_BASE_URL` set
-to the preview's address, a copy of staging's synced Secret pointing at a
-Neon branch of its own, and a `migrate` initContainer that connects as the
-owner. So the base must keep to
-what that renderer needs: a Deployment and a container both named `gray`,
-running the fleet's `gray` image; exactly one volume, `secrets-store`,
-mounted once; no `env:` on the container, only `envFrom`; exactly one
-ConfigMap; nothing about migrations and no service account; and only
-plain relative references inside `k8s/base`.
+bifrost's `bif preview up <branch>` builds the branch with the manual
+`gray-preview-build` trigger (`cloudbuild-preview.yaml`, tagging the image
+`preview-<short SHA>`, which the Image Updater never takes) and renders
+`k8s/base` alone, with an overlay of its own: a namespace, staging's
+environment with the preview's address, a copy of staging's synced Secret
+pointing at a Neon branch of its own, and a `migrate` initContainer. What
+the base must therefore keep to is in `k8s/CLAUDE.md`.
 
 ### Configuration
 
@@ -1229,16 +1122,6 @@ The runbook's "Backups" says where they are, what to do when a night
 fails, how to prove once a quarter that a dump restores, and how to
 restore one for real; `internal/dbtest` runs the job's scripts and that
 restore on every change.
-
-### The web app's first release
-
-Before the first release that holds the web app is promoted to
-production, the owner runs the checks in the runbook's "The web app's
-first release": the end-to-end suite on the merge commit, Back after a
-sign-out in real Safari and Chrome, Cloudflare's Rocket Loader and email
-obfuscation off for the zone (the page's policy would block what they
-inject), sign-in from the app installed on an iPhone, and a rolling deploy
-watched on staging with a tab open.
 
 ### Rolling back
 
@@ -1335,15 +1218,13 @@ Postgres runs outside a transaction block, so that part of it may have
 committed, or when the file ends its transaction itself, and says that too
 ("stays recorded as dirty, for a person to repair"). No migration after 11
 may be either (`TestMigrationsAreOneTransaction`).
-Migrations 11, 12 and 14 are the ones that can fail so: each tries for 30
-seconds to lock its tables at a moment no request holds them, and then
-gives up; and the two views 11 replaces, which it cannot lock first, can
-deadlock it with a request reading one, until Postgres ends one of the two
-after a second. Migration 12 also fails, recorded as dirty, while any
-live label is named like a date shortcut, and migration 14 while two live
-labels of one project share a name ignoring case; run each one's
-pre-flight query first (`docs/deploy-runbook.md`, "Migration 12: label
-names" and "Migration 14: label names ignore case").
+A migration that locks its tables first tries for 30 seconds to lock them
+at a moment no request holds them, and then gives up so; one that replaces
+a view it cannot lock first may deadlock with a request reading it, until
+Postgres ends one of the two after a second. A migration that adds a rule
+over existing rows (12 and 14 did) fails instead, recorded as dirty, while
+a row breaks the rule; run its pre-flight query first
+(`docs/deploy-runbook.md`, "A migration that checks existing rows").
 
 There are no down migrations, so recovery is by hand:
 

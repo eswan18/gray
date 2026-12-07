@@ -16,3 +16,15 @@ coverage/
 *.swo
 *~
 .DS_Store
+
+# Go's compiled test binaries and profiles (go test -c, -coverprofile,
+# -cpuprofile, -memprofile).
+*.test
+*.prof
+*.out
+
+# Agents' scratch and local settings. The repository is public: a stray
+# `git add -A` must never publish them.
+.superpowers/
+.claude/settings.local.json
+.claude/worktrees/

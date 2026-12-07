@@ -11,14 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// seeded says whether the Applications carry their seed image: false until
-// the second merge (docs/deploy-runbook.md, step 8), which adds the seed to
-// both Applications and sets this to true in the same commit. While it is
-// false, neither Application may name an image; once it is true, both must
-// name the same real build, and a seed left out, half done or not a commit's
-// tag fails TestApplicationsSeedImage.
-const seeded = true
-
 // bareSHA is the form of the tags the mainline build pushes and the staging
 // Image Updater takes.
 var bareSHA = regexp.MustCompile(`^[a-f0-9]{7,}$`)
@@ -71,21 +63,17 @@ func TestApplications(t *testing.T) {
 	}
 }
 
-// Before the second merge neither Application names an image, so applying
-// them early would run nothing (the base's tag cannot be pulled); after it,
-// both name the same real build, the field bif promote and the Image Updater
-// write afterwards.
+// Both Applications name the same real build, their seed image
+// (docs/deploy-runbook.md, step 8): without one, applying them would run
+// nothing, since the base's tag cannot be pulled. It is the field bif
+// promote and the Image Updater write afterwards. A seed left out, half done
+// or not a commit's tag fails.
 func TestApplicationsSeedImage(t *testing.T) {
 	apps := applications(t)
 	tags := map[string]string{}
 	for _, env := range envs {
 		name := "gray-" + env
 		images, hasImages := get(apps[name], "spec", "source", "kustomize", "images").([]any)
-		if !seeded {
-			assert.Nil(t, get(apps[name], "spec", "source", "kustomize"),
-				"%s carries a seed, but seeded is false: the second merge sets both seeds and seeded together", name)
-			continue
-		}
 		require.True(t, hasImages && len(images) == 1, "%s: want exactly one seed image, got %v", name, images)
 		entry, _ := images[0].(string)
 		imageName, ref, ok := strings.Cut(entry, "=")
@@ -97,9 +85,7 @@ func TestApplicationsSeedImage(t *testing.T) {
 		assert.Regexp(t, bareSHA, tag, "%s: the seed must be a mainline build's tag, a bare short SHA", name)
 		tags[env] = tag
 	}
-	if seeded {
-		assert.Equal(t, tags["staging"], tags["prod"], "both Applications start from the same first build")
-	}
+	assert.Equal(t, tags["staging"], tags["prod"], "both Applications start from the same first build")
 }
 
 // One ImageUpdater, for staging alone: production moves only by bif promote.

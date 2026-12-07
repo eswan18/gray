@@ -756,7 +756,7 @@ deleted (400).
   `label_ids`, `display_due_date`, `is_overdue`, `is_ready`, `is_recurring`,
   `is_expired`. It also carries `short_id`, its shortest unique reference
   (section 7.2).
-- **Field limits** *(the plan's call)*, which the server enforces and the
+- **Field limits** *(settled while building)*, which the server enforces and the
   filter's cost bounds rest on (section 9.2): a title is 1 to 500
   characters after trimming; a description and a comment's body at most
   20,000; a project, label or saved filter's name 1 to 100 after trimming;
@@ -1101,8 +1101,8 @@ task is left as it is. It locks only the rows it moves (`FOR UPDATE SKIP
 LOCKED`, re-checking each task's old due date) and is safe to run
 concurrently and repeatedly. The list and single-task read operations call
 it first, the list in a short transaction of its own that commits before
-the filter runs (section 9.3). Nothing else about it is specific to a
-request, so a job can call it later.
+the filter runs (section 9.3). Nothing calls it on a timer: nothing the
+server does on its own may touch the database (section 12).
 
 Its work is bounded, so that one request cannot do unbounded work:
 
@@ -1640,12 +1640,19 @@ no `.env` loading.
 
 | Deferred | What keeps it easy |
 |---|---|
-| MCP server | Every operation is one `ops` method; MCP would be a second thin caller. The bearer gate already exists |
-| Natural-language entry | The API takes a structured due date and rule; a parser is a layer in front, shared by CLI and web |
 | Sharing | RLS is membership-based already; adding members is new operations and one policy change for seeing co-members |
 | Todoist import | Ordinary create operations; `completed_at` can be supplied |
 | Notifications | The append-only event log |
-| Background roller | `RollOverdue` is already a standalone operation |
+
+Two of section 2's non-goals are built, each as the layer this section
+foresaw: the MCP server (`2026-12-05-mcp-server-design.md`) is a second
+thin caller of `ops`, behind a bearer gate of its own; typed entry
+(`2026-12-04-typed-entry-design.md`) reads dates and repeats from a task's
+text in the CLI and the web app, in front of the API's structured fields.
+A background job rolling tasks forward is no longer deferred but ruled
+out: nothing the server does on its own, on a timer or at idle, may touch
+the database (`k8s/CLAUDE.md`), so overdue tasks roll forward when a
+request of their owner's reads them (section 8.4).
 
 ## 13. Tests
 

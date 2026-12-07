@@ -3,8 +3,6 @@ package dbtest
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -239,9 +237,9 @@ func TestLabelNameRuleSparesDeletedLabels(t *testing.T) {
 	requirePgError(t, err, checkViolation, labelNameRule)
 }
 
-// preflightSQL is the owner's check before migration 0012
-// (docs/deploy-runbook.md, "Migration 12: label names"): every live label
-// the rule would refuse, with its project and whether that project is
+// preflightSQL is the owner's check before migration 0012, for a database
+// still before it (docs/deploy-runbook.md, "A migration that checks existing
+// rows"): every live label the rule would refuse, with its project and whether that project is
 // deleted. Deleted labels are left out, since the rule spares them.
 const preflightSQL = `SELECT l.id, l.name, p.name AS project, p.deleted_at IS NOT NULL AS project_deleted
   FROM gray.labels l JOIN gray.projects p ON p.id = l.project_id
@@ -252,8 +250,8 @@ const preflightSQL = `SELECT l.id, l.name, p.name AS project, p.deleted_at IS NO
 // shortcut, even one of a deleted project, makes it fail with 23514 and
 // apply nothing, since the file is one transaction; golang-migrate leaves
 // version 12 recorded as dirty, because only a lock failure is recorded at
-// the previous version again. The runbook's pre-flight query finds exactly
-// those labels; once they are renamed or deleted and version 11 is recorded
+// the previous version again. The pre-flight query finds exactly those
+// labels; once they are renamed or deleted and version 11 is recorded
 // again by hand, as "When a migration fails" in README.md says, the
 // migration completes. Deleted labels so named never stop it, and keep
 // their names.
@@ -295,10 +293,6 @@ func TestLabelNameMigrationRefusesALiveShortcutName(t *testing.T) {
 	want := []finding{{orphan, "10m", "Old", true}, {live, "2W", personal, false}}
 	slices.SortFunc(want, func(a, b finding) int { return strings.Compare(a.Project+a.Name, b.Project+b.Name) })
 	assert.Equal(t, want, preflight(), "the pre-flight query")
-	runbook, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "deploy-runbook.md"))
-	require.NoError(t, err)
-	assert.Contains(t, strings.Join(strings.Fields(string(runbook)), " "), strings.Join(strings.Fields(preflightSQL), " "),
-		"docs/deploy-runbook.md gives the owner this pre-flight query")
 
 	// golang-migrate's error carries Postgres's as text only.
 	err = migrate.Up(ctx, tdb.OwnerURL)
