@@ -154,7 +154,8 @@ describe("installing to a home screen", () => {
       expect(isOwnOrigin(icon.src), icon.src).toBe(true);
       expect(files, icon.src).toContain(resolveInDist(icon.src, "manifest.webmanifest"));
       expect(icon.type, icon.src).toBe("image/png");
-      expect(path.extname(icon.src), icon.src).toBe(".png");
+      // After the name, the icons' version (scripts/icons.mjs).
+      expect(path.extname(icon.src.split("?")[0]), icon.src).toBe(".png");
     }
     // The tab's icons and the Apple touch icon are links of index.html, so
     // "links only files the build wrote" below holds them to the build.

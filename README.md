@@ -1040,9 +1040,8 @@ parser's tests on Alpine), `Image` (the image built and smoke-tested,
 pushed nowhere), `Secrets` (a secret scan of the whole history), `CLI` (the
 command-line client built, vetted and tested for every platform, cgo off)
 and `Web` (the web app's checks and its end-to-end suite). What each job
-runs, how the shards and gates work, and which checks the `main` ruleset
-requires, adding `Image`, `CLI` and `Web` once each has reported on a pull
-request, are in the root `CLAUDE.md`, "Repository".
+runs, how the shards and gates work, and that the `main` ruleset
+requires all six, are in the root `CLAUDE.md`, "Repository".
 
 ## Deploying
 
