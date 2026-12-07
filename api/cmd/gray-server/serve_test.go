@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +28,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/testdb"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 // The tests in this package do not run in parallel: one of them changes a
@@ -179,7 +179,7 @@ func TestStartingLineNamesTheBuild(t *testing.T) {
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close()) // nothing listens there now
 	vars, _ := serveEnv(t, fmt.Sprintf("postgres://gray_app@%s/gray?sslmode=disable&connect_timeout=2", addr))
-	keepLoggers(t)
+	testlog.Keep(t)
 
 	var out bytes.Buffer
 	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
@@ -203,7 +203,7 @@ func TestARefusalToStartLogsNoPostgresMessage(t *testing.T) {
 	wrong := marker(t, "wrong")
 	u.User = url.UserPassword(u.User.Username(), wrong)
 	vars, _ := serveEnv(t, u.String())
-	keepLoggers(t)
+	testlog.Keep(t)
 
 	var out bytes.Buffer
 	require.Equal(t, 1, runServe(context.Background(), env(vars), &out, serveOptions{listen: noListen(t)}))
@@ -246,7 +246,7 @@ func TestServeServesAndDrains(t *testing.T) {
 	idp := idptest.New(t)
 	cfg := serveConfig(t, tdb.AppURL)
 	idp.Configure(&cfg)
-	var logs syncBuffer
+	var logs testlog.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -360,24 +360,6 @@ func TestMinDatabaseMaxConnsCoversTheFilterLimiter(t *testing.T) {
 	assert.GreaterOrEqual(t, config.DefaultDatabaseMaxConns, config.MinDatabaseMaxConns)
 }
 
-// syncBuffer is a bytes.Buffer safe for the server's goroutines.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // listenAnywhere listens on a loopback port the system chooses, whatever
 // HOST and PORT say.
 func listenAnywhere(string, string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
@@ -399,10 +381,10 @@ func serveEnv(t *testing.T, databaseURL string) (map[string]string, string) {
 // startServe runs the serve command with vars until the test ends, and
 // returns its base URL, what it logs, and a stop function that returns its
 // exit code.
-func startServe(t *testing.T, vars map[string]string, opts serveOptions) (string, *syncBuffer, func() int) {
+func startServe(t *testing.T, vars map[string]string, opts serveOptions) (string, *testlog.Buffer, func() int) {
 	t.Helper()
-	keepLoggers(t)
-	var logs syncBuffer
+	testlog.Keep(t)
+	var logs testlog.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan net.Addr, 1)
 	opts.listen, opts.ready = listenAnywhere, func(a net.Addr) { ready <- a }
@@ -510,7 +492,7 @@ func TestShutdownServesThroughTheDelayFirst(t *testing.T) {
 	tdb := testdb.Fresh(t)
 	cfg := serveConfig(t, tdb.AppURL)
 	const delay = 1500 * time.Millisecond
-	var logs syncBuffer
+	var logs testlog.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

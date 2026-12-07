@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,34 +21,16 @@ import (
 	"github.com/eswan18/gray/api/internal/rules"
 	"github.com/eswan18/gray/api/internal/store"
 	"github.com/eswan18/gray/api/internal/testdb"
+	"github.com/eswan18/gray/api/internal/testlog"
 	"github.com/eswan18/gray/api/wire"
 )
-
-// syncBuffer is a bytes.Buffer safe for a logger used from several
-// goroutines.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
-}
 
 // opsEnv is a database, an Ops on a pool in QueryExecModeExec with its log
 // in a buffer, and user A.
 type opsEnv struct {
 	tdb  *testdb.DB
 	o    *Ops
-	logs *syncBuffer
+	logs *testlog.Buffer
 	a    uuid.UUID
 }
 
@@ -63,7 +44,7 @@ func newOpsEnv(t *testing.T) *opsEnv {
 	// A test that is about the filter's timeout sets its own runner
 	// (timeouts_internal_test.go); the rest are not (review M8).
 	GenerousFilterTime(o)
-	logs := &syncBuffer{}
+	logs := &testlog.Buffer{}
 	o.log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	a := tdb.NewUser(t, "UTC")
 	// The tests on opsEnv seed and assert dates from A's today, which the

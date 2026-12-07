@@ -1,11 +1,8 @@
 package httpx_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"log"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,17 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
-
-// captureLogs sends the default slog logger to a buffer, as JSON, until the
-// test ends. Tests that use it must not run in parallel.
-func captureLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	keepLoggers(t)
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	return &buf
-}
 
 func TestEnvelopeForEachCode(t *testing.T) {
 	for _, c := range []struct {
@@ -86,7 +74,7 @@ func TestWriteErrorFindsAWrappedError(t *testing.T) {
 // Any other error is a 500 with a fixed message; what went wrong goes to
 // the log, with the request id, and never to the client.
 func TestWriteErrorHidesAndLogsOtherErrors(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	var id string
 	h := httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id = httpx.RequestIDFrom(r.Context())
@@ -107,7 +95,7 @@ func TestWriteErrorHidesAndLogsOtherErrors(t *testing.T) {
 // An *Error with a status that is not an error status cannot be written as
 // is; it becomes the generic 500.
 func TestWriteErrorRefusesANonErrorStatus(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	for _, status := range []int{0, 200, 302, 600} {
 		rec := httptest.NewRecorder()
 		httpx.WriteError(rec, httptest.NewRequest(http.MethodGet, "/", nil),
@@ -136,7 +124,7 @@ func TestWriteJSON(t *testing.T) {
 
 // A value that cannot be encoded is a 500, not a 200 with half a body.
 func TestWriteJSONOfAnUnencodableValue(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	rec := httptest.NewRecorder()
 	httpx.WriteJSON(rec, http.StatusOK, map[string]any{"f": func() {}})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
@@ -154,7 +142,7 @@ func TestWriteJSONFor(t *testing.T) {
 
 // WriteJSONFor's failure log carries the request's id, method and path.
 func TestWriteJSONForLogsTheRequestID(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	var id string
 	h := httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id = httpx.RequestIDFrom(r.Context())
@@ -173,25 +161,4 @@ func TestNoContent(t *testing.T) {
 	httpx.NoContent(rec)
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 	assert.Empty(t, rec.Body.String())
-}
-
-// keepLoggers puts back, when the test ends, slog's default logger and the
-// log package's output, flags and prefix as they are now. Putting back
-// slog's default alone is not enough: slog.SetDefault, given a logger with
-// a handler of its own, also sends the log package's output to that
-// handler, and setting the original default back does not undo it, since
-// that default writes through the log package. Every later log line in the
-// test binary, slog's included, would then go to this test's handler,
-// where nobody reads it, and a later test's failure would lose its log:
-// TestTwentyConcurrentRefreshesMakeOneCall (internal/auth) once failed
-// under load with no line saying why.
-func keepLoggers(t testing.TB) {
-	t.Helper()
-	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
-	t.Cleanup(func() {
-		slog.SetDefault(prev)
-		log.SetOutput(out)
-		log.SetFlags(flags)
-		log.SetPrefix(prefix)
-	})
 }

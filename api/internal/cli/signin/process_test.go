@@ -23,6 +23,7 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/prefs"
 	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/store"
+	"github.com/eswan18/gray/api/internal/testlog"
 	"github.com/eswan18/gray/api/wire"
 )
 
@@ -114,7 +115,7 @@ func helperRefresh() int {
 // helper is a running helper process.
 type helper struct {
 	cmd    *exec.Cmd
-	stdout syncBuffer
+	stdout testlog.Buffer
 	mu     sync.Mutex
 	stderr []string
 	lines  chan string // stderr, line by line

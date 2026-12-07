@@ -767,17 +767,19 @@ data through it, so treat a change to it as a change to who can do what.
   it refuses what the model rightly accepts, and add any input it wrongly
   refused to the seeds.
 - A test that changes `slog`'s default logger, with `slog.SetDefault` or
-  by running `serve`, which sets it, first calls its package's
-  `keepLoggers(t)` (`auth`, `api` and `api_test`, `httpx` and
-  `cmd/gray-server` each have one, and their `captureLogs` and `debugLogs`
-  call it), and never puts back `slog.Default()` alone. `slog.SetDefault`
+  by running `serve`, which sets it, first calls `testlog.Keep(t)`
+  (`internal/testlog`, whose `Capture` calls it; `auth`, `api` and
+  `api_test` have a copy of their own, `keepLoggers`, which their
+  `captureLogs` and `debugLogs` call), and never puts back `slog.Default()`
+  alone. `slog.SetDefault`
   with a handler of its own also sends the `log` package's output to that
   handler, and putting the old default back does not undo it, since that
   default writes through the `log` package: every later log line in the
   binary went to the first capturing test's buffer, and a test that failed
   under load left no line saying why
-  (`TestCapturingLogsPutsTheLoggersBack`). A new package whose tests
-  capture logs copies it.
+  (`TestCapturePutsTheLoggersBack`). A new package whose tests capture
+  logs, or need a buffer safe for goroutines (`testlog.Buffer`), uses
+  `internal/testlog`.
 - A test in `internal/ops` that asserts dates against a user's today reads
   it through the external tests' `today()` (`tasks_test.go`), or calls
   `ops.AwayFromMidnight` (`midnight_test.go`) itself, as `newOpsEnv` does

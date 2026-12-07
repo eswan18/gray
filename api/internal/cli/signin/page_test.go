@@ -19,6 +19,7 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/fakeapi"
 	"github.com/eswan18/gray/api/internal/cli/signin"
 	"github.com/eswan18/gray/api/internal/cli/signin/signintest"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 // The sign-in address is never in any program's arguments: another user of
@@ -65,7 +66,7 @@ var startAddress = regexp.MustCompile(`^http://127\.0\.0\.1:\d+/start/[A-Za-z0-9
 func TestTheOpenerIsGivenAPageNeverTheAddress(t *testing.T) {
 	idp := newIDP(t)
 	b := newBrowser()
-	var prompt syncBuffer
+	var prompt testlog.Buffer
 	o := loginOptions(t, idp, nil, &listenRecorder{}, &prompt)
 	o.PageDir = t.TempDir()
 	var p openedPage
@@ -219,7 +220,7 @@ func TestThePageGoesOnEveryExit(t *testing.T) {
 // address is served.
 func TestWithoutAPageThereIsNoStart(t *testing.T) {
 	idp := newIDP(t)
-	var prompt syncBuffer
+	var prompt testlog.Buffer
 	pr, pw := io.Pipe()
 	defer pw.Close()
 	o := loginOptions(t, idp, nil, &listenRecorder{}, &prompt)

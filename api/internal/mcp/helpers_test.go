@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 // The unit tests run the real Handler behind a stand-in for the gate, which
@@ -266,46 +266,21 @@ func toolError(t *testing.T, res *mcpsdk.CallToolResult) string {
 }
 
 // captureLogs sends slog's default logger, and the log package, to a
-// buffer for the rest of the test, and puts both back when it ends
-// (api/CLAUDE.md, "Tests": keepLoggers).
-func captureLogs(t *testing.T) *syncBuffer {
+// buffer, as text, for the rest of the test, and puts both back when it
+// ends (testlog.Keep).
+func captureLogs(t *testing.T) *logBuffer {
 	t.Helper()
-	var buf syncBuffer
-	keepLoggers(t)
+	var buf logBuffer
+	testlog.Keep(t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	return &buf
 }
 
-func keepLoggers(t testing.TB) {
-	t.Helper()
-	prev, out, flags, prefix := slog.Default(), log.Writer(), log.Flags(), log.Prefix()
-	t.Cleanup(func() {
-		slog.SetDefault(prev)
-		log.SetOutput(out)
-		log.SetFlags(flags)
-		log.SetPrefix(prefix)
-	})
-}
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
+// logBuffer is what captureLogs writes to.
+type logBuffer struct{ testlog.Buffer }
 
 // lines are the buffer's lines that hold s.
-func (b *syncBuffer) lines(s string) []string {
+func (b *logBuffer) lines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(b.String(), "\n") {
 		if strings.Contains(l, s) {

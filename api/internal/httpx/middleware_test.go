@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/internal/httpx"
+	"github.com/eswan18/gray/api/internal/testlog"
 )
 
 func TestRequestID(t *testing.T) {
@@ -63,7 +64,7 @@ func logLines(t *testing.T, buf string) []map[string]any {
 }
 
 func TestLoggingLogsTheRequestAndNothingPrivate(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	var id string
 	h := httpx.RequestID(httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id = httpx.RequestIDFrom(r.Context())
@@ -94,7 +95,7 @@ func TestLoggingLogsTheRequestAndNothingPrivate(t *testing.T) {
 }
 
 func TestLoggingDefaultsTheStatusTo200(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	h := httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	lines := logLines(t, logs.String())
@@ -106,7 +107,7 @@ func TestLoggingDefaultsTheStatusTo200(t *testing.T) {
 // request out of time, identity unreachable, the database down), at WARN.
 func TestLoggingAServerErrorAtErrorLevel(t *testing.T) {
 	for status, level := range map[int]string{500: "ERROR", 502: "ERROR", 503: "WARN"} {
-		logs := captureLogs(t)
+		logs := testlog.Capture(t)
 		h := httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
 		}))
@@ -132,7 +133,7 @@ func TestLoggingAQuietRequest(t *testing.T) {
 		{true, http.StatusNotFound, "INFO"},
 		{false, http.StatusOK, "INFO"},
 	} {
-		logs := captureLogs(t)
+		logs := testlog.Capture(t)
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(c.status) })
 		if c.quiet {
 			h = httpx.Quiet(h)
@@ -152,7 +153,7 @@ func TestLoggingAQuietRequest(t *testing.T) {
 // The logged path is cut to 256 bytes at a rune boundary: an anonymous
 // request for a 64 KiB path is not 64 KiB of log.
 func TestLoggingCutsTheLoggedPath(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	long := "/api/v1/" + strings.Repeat(string(rune(0x20AC)), 20000) // three bytes a rune
 	h := httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, errors.New("a plain error"))
@@ -176,7 +177,7 @@ func TestLoggingCutsTheLoggedPath(t *testing.T) {
 // of the middleware, on success, on a hidden error, or on a panic: not the
 // query string, a header, a cookie, a token or the body.
 func TestTheMiddlewareLogNothingPrivate(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	for _, inner := range []http.HandlerFunc{
 		func(w http.ResponseWriter, r *http.Request) { httpx.NoContent(w) },
 		func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, errors.New("plain")) },
@@ -207,7 +208,7 @@ func TestTheMiddlewareLogNothingPrivate(t *testing.T) {
 // unknown error, is answered 503 TIMEOUT with Retry-After, and logged at
 // WARN at most once a second. A real 4xx answer is kept.
 func TestWriteErrorAfterTheDeadline(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	expired := func() *http.Request {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		t.Cleanup(cancel)
@@ -240,7 +241,7 @@ func TestWriteErrorAfterTheDeadline(t *testing.T) {
 // A request whose client went away is answered nothing, logged at DEBUG,
 // and its request line says 499.
 func TestWriteErrorAfterTheClientWentAway(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, err := range []error{httpx.Database(), httpx.NotFound(), errors.New("plain")} {
@@ -298,7 +299,7 @@ func TestRequestIDHandler(t *testing.T) {
 // then logging. A panic is answered with the envelope, logged with its
 // stack, and the request line records a 500.
 func TestRecover(t *testing.T) {
-	logs := captureLogs(t)
+	logs := testlog.Capture(t)
 	h := httpx.Recover(httpx.RequestID(httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("boom: secret-panic-detail")
 	}))))
@@ -357,7 +358,7 @@ func TestRecoverLogsOnlySafePanicValues(t *testing.T) {
 		{"int", 42, "int", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := testlog.Capture(t)
 			h := httpx.Recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				panic(c.value)
 			}))
@@ -382,7 +383,7 @@ func TestRecoverLogsOnlySafePanicValues(t *testing.T) {
 
 // Once the response has started, nothing more can honestly be sent.
 func TestRecoverAfterTheResponseStarted(t *testing.T) {
-	captureLogs(t)
+	testlog.Capture(t)
 	h := httpx.Recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("partial"))
@@ -397,7 +398,7 @@ func TestRecoverAfterTheResponseStarted(t *testing.T) {
 // http.ErrAbortHandler is how a handler aborts a response on purpose; it is
 // passed on to net/http, which handles it quietly.
 func TestRecoverPassesErrAbortHandlerOn(t *testing.T) {
-	captureLogs(t)
+	testlog.Capture(t)
 	h := httpx.Recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}))
@@ -418,7 +419,7 @@ func TestNoStore(t *testing.T) {
 // The wrapper the middleware put around the ResponseWriter still lets a
 // handler reach the real one, to flush for example.
 func TestMiddlewareKeepsTheResponseControllerWorking(t *testing.T) {
-	captureLogs(t)
+	testlog.Capture(t)
 	var flushErr error
 	h := httpx.Recover(httpx.Logging(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("x"))
@@ -450,7 +451,7 @@ func (isPanicky) Unwrap() error { panic("secret-from-Unwrap") }
 func TestRecoverGuardsAPanickingErrorValue(t *testing.T) {
 	for _, value := range []any{panickyError{}, isPanicky{}} {
 		t.Run(fmt.Sprintf("%T", value), func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := testlog.Capture(t)
 			h := httpx.Recover(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				panic(value)
 			}))
@@ -521,7 +522,7 @@ func TestLimitBodyClosesTheConnection(t *testing.T) {
 // SecurityHeaders sets the same headers on every response, an error, a
 // success and a panic alike.
 func TestSecurityHeaders(t *testing.T) {
-	captureLogs(t)
+	testlog.Capture(t)
 	want := map[string]string{
 		"X-Content-Type-Options":       "nosniff",
 		"X-Frame-Options":              "DENY",
