@@ -762,6 +762,28 @@ without a snapshot) from the browser's own timings, and its results are
 recorded in this design. CI does not time anything; the end-to-end flow
 of 11.2 proves the order (rows before the database answers).
 
+The built app, measured so (the seeded account of 2.1, the HTTP cache
+warm, 100 ms added to every request; medians of three, milliseconds
+from the navigation's start; "skeleton shown" is the frame main's
+skeleton became visible in, and how many of the three opens showed one):
+
+| Case | Shell painted | `/me` answered | First row, no snapshot | First row, snapshot | Skeleton shown |
+|---|---|---|---|---|---|
+| Server warm | 241 | 332 | 329 | 226 | never (0 of 3) |
+| Database awake, pool empty | 223 | 325 | 338 | 227 | never (0 of 3) |
+| Database wakes in 1.5 s | 230 | 1,748 | 1,780 | 241 | 374 (3 of 3) |
+| Database wakes in 3 s | 227 | 3,249 | 3,273 | 225 | 373 (3 of 3) |
+
+With a snapshot the rows come with the shell, whatever the database
+does (0.23 s against 1.87 s and 3.36 s at a 1.5 s and 3 s wake before
+this piece). Without one, the Overview asked beside `/me` brings the
+rows about 0.1 s sooner than before (0.33 s against 0.46 s, awake), and
+during a wake the skeleton shows from about 0.37 s in place of a blank
+page; when the database is awake the answer beats the blink and no
+skeleton is ever seen. With a 100 ms blink, a warm server's rows came 17
+ms after the skeleton showed in one open of three, which is why the
+blink is 150 ms (15.3).
+
 ## 12. Cheaper complements
 
 | Change | Measured gain | In this piece |

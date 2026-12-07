@@ -12,8 +12,8 @@
 // shell painted, /me answered, the first row without and with the
 // snapshot, and the frame the skeleton became visible in, with how many of
 // the three opens showed one at all (a skeleton is unseen for its first
-// 100 ms, so an answer about that quick shows it in some opens and not
-// others). The design's 11.3 records the results.
+// 150 ms, ui/skeleton.tsx's BLINK_MS, so an answer about that quick shows
+// it in some opens and not others). The design's 11.3 records the results.
 //
 // It takes under a minute. From api/:
 //
