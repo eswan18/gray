@@ -340,6 +340,25 @@ under it, and lines to try in its own field, until its first task is
 added. Anyone can see it again from the account menu, "Show the
 introduction".
 
+### What it keeps on the device
+
+To open at once, without waiting for the database to wake, the app keeps
+the last Overview it showed in the browser's local storage: the tasks'
+titles, projects, labels and dates of the Overview's sections (up to 200
+open tasks, never a description or a comment), the projects, the saved
+filters and the account's settings. It is shown only to the account it
+was taken for (the server writes which account the browser holds into
+the page, from a signed cookie), only on the day it was taken, marked
+"Updating…" until the server's answer replaces it; and it is removed at
+sign-out, when the session ends, or when another account signs in. While
+it is on the device, anyone with the browser profile's files (or a backup
+of them) could read those titles. To keep nothing there on a device,
+open the account menu and turn off "Keep my tasks on this device for
+faster opening": what is kept goes at once, and that device then opens
+on skeletons until the server answers. Besides it, local storage holds
+only the theme and whether the rail is kept open; unsent text is kept in
+the tab's session storage only.
+
 ### Running it locally
 
 The app talks only to its own origin, so in development Vite's server

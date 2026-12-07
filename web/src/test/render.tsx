@@ -4,7 +4,7 @@ import { render } from "@testing-library/react";
 import type { HttpHandler } from "msw";
 import { createMemoryRouter, MemoryRouter, type RouteObject } from "react-router";
 
-import { createApiClients } from "@/api/query-client";
+import { createApiClients, openApp } from "@/api/query-client";
 import { RefetchGateProvider } from "@/api/refetch-gate";
 import { App } from "@/app";
 import { createTestRouter, routes } from "@/routes";
@@ -59,15 +59,18 @@ export function renderWithProviders(ui: ReactElement, options: RenderOptions = {
  *   await act(() => router.navigate(-1));
  *
  * options.routes replaces routes.tsx's, for a test that changes one of
- * them (holding a screen's code back, say).
+ * them (holding a screen's code back, say). options.open opens the page as
+ * main.tsx does (openApp): the Overview's snapshot painted when it may be,
+ * and what the page asks for at once, asked for before the first render.
  */
 export function renderApp(
   url = "/",
-  options: Omit<RenderOptions, "url"> & { routes?: RouteObject[] } = {},
+  options: Omit<RenderOptions, "url"> & { routes?: RouteObject[]; open?: boolean } = {},
 ) {
   if (options.handlers) server.use(...options.handlers);
   setMedia({ phone: options.layout === "phone" });
   const clients = createApiClients();
+  if (options.open) openApp(clients.queryClient, new URL(url, "http://localhost").pathname);
   const router = options.routes
     ? createMemoryRouter(options.routes, { initialEntries: [url] })
     : createTestRouter(url);

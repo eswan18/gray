@@ -3,6 +3,8 @@ import { MAX_IN_FLIGHT, RequestQueue } from "@/api/queue";
 import { DEFAULT_RETRY_MS, retryAfterMs, shouldRetry, type Kind } from "@/api/retry";
 import { reachability, signalSignedOut } from "@/api/session";
 import type { ErrorCode } from "@/api/types.gen";
+import { browser } from "@/lib/browser";
+import { pageTag, stopSnapshots } from "@/lib/snapshot";
 
 /**
  * The one place the app makes requests (ESLint refuses fetch anywhere
@@ -18,6 +20,12 @@ import type { ErrorCode } from "@/api/types.gen";
  *     edge's 502, 503 or 504 that is not Gray's: only for a read or a
  *     repeatable write, after Retry-After or 1 s. Any other write is then
  *     outcome-unknown: it may or may not have been made.
+ *
+ * A page holds one account (instant-open design 3.3): an answer whose
+ * Gray-Account header names another account than the page's tag is never
+ * handed on. The snapshot is removed, and the page loads afresh, with the
+ * new account's tag; a second such answer within ACCOUNT_RELOAD_MS of a
+ * reload is the session's end instead (the sign-in screen), never a loop.
  *
  * A repeatable write whose first attempt may have landed (TIMEOUT or no
  * answer) and whose second is not a success is outcome-unknown too, as the
@@ -98,8 +106,50 @@ export async function send<T>(call: Call): Promise<T> {
       continue;
     }
     reachability.report(a.answered && !(env === null && isEdgeFailure(a.status)));
+    if (a.answered && foreign(a.headers)) return anotherAccount<T>(a, retriedAfter);
     return finish<T>(a, env, call, retriedAfter);
   }
+}
+
+/** The sessionStorage key holding when the page last reloaded for another account's answer. */
+export const ACCOUNT_RELOAD_KEY = "gray:account-reload";
+/** A second answer of another account within this long of a reload is not reloaded for. */
+export const ACCOUNT_RELOAD_MS = 10_000;
+
+/** Whether an answer is another account's than the page's: both tags known, and different. */
+function foreign(headers: Headers): boolean {
+  const theirs = headers.get("Gray-Account");
+  if (!theirs) return false;
+  const ours = pageTag();
+  return ours !== "" && theirs !== ours;
+}
+
+/**
+ * Another account's answer: never used. The snapshot goes and the page
+ * reloads, the caller's promise never settling; within ACCOUNT_RELOAD_MS
+ * of the last such reload, the session counts as ended instead.
+ */
+function anotherAccount<T>(a: Answer, retriedAfter: RetriedAfter): Promise<T> {
+  stopSnapshots();
+  let reload = false;
+  try {
+    const last = Number(window.sessionStorage.getItem(ACCOUNT_RELOAD_KEY));
+    const now = Date.now();
+    if (!(last > 0 && now - last < ACCOUNT_RELOAD_MS)) {
+      window.sessionStorage.setItem(ACCOUNT_RELOAD_KEY, String(now));
+      reload = true;
+    }
+  } catch {
+    // No storage, no guard against a loop: the session ends instead.
+  }
+  if (reload) {
+    browser.reload();
+    return new Promise<T>(() => {});
+  }
+  signalSignedOut();
+  return Promise.reject(
+    new ApiError("signed-out", messages.signedOut, a.status, null, {}, retriedAfter),
+  );
 }
 
 /** Why a is sent again, if the rules allow it: its code, or "network" when nothing of Gray's answered. */

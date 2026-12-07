@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,9 +64,22 @@ type Harness struct {
 	URL string
 	// Dist is the built app the server serves (WEB_DIST).
 	Dist string
+	// Proxy stands between the server and the database once Cold has made
+	// the server cold, nil before: asleep, it holds every new connection
+	// until it wakes, as a database platform holds one while it wakes a
+	// suspended compute (testdb.Proxy).
+	Proxy *testdb.Proxy
 
 	browser context.Context
 	w       *world
+	// handler is what the server serves, swapped by Cold; warm is the one
+	// New made, over the shared pool.
+	handler *atomic.Pointer[http.Handler]
+	warm    http.Handler
+	// coldPool is the pool of the server Cold made last; retiring counts
+	// the pools it replaced that are still closing.
+	coldPool *db.Pool
+	retiring sync.WaitGroup
 }
 
 // world is what the server saw: every request, for the checks that no
@@ -139,7 +153,8 @@ func New(t *testing.T, opts ...Option) *Harness {
 	h := api.Handler(o, auth.New(cfg, pool, nil), cfg)
 	handler.Store(&h)
 
-	harness := &Harness{T: t, DB: tdb, Ops: o, IDP: idp, Config: cfg, URL: srv.URL, Dist: dist, w: w}
+	harness := &Harness{T: t, DB: tdb, Ops: o, IDP: idp, Config: cfg, URL: srv.URL, Dist: dist, w: w,
+		handler: &handler, warm: h}
 	harness.browser = startBrowser(t, testContext(t), pinned)
 	harness.Tab = newTab(t, harness, harness.browser)
 	t.Logf("webtest: the server and the browser are ready after %s", time.Since(start).Round(time.Millisecond))
@@ -165,6 +180,82 @@ func testContext(t *testing.T) context.Context {
 func (h *Harness) NewTab(opts ...TabOption) *Tab {
 	h.T.Helper()
 	return newTab(h.T, h, h.browser, opts...)
+}
+
+// generousConnect is the cold server's connect_timeout for a flow that
+// wakes the database at a step of its own: far longer than any step, so
+// that only the wake ends a connection's wait. A flow that needs the
+// database not to answer in time gives Cold a short one instead.
+const generousConnect = time.Minute
+
+// Cold makes the server cold, as after five quiet minutes: from the next
+// request on it is a new handler, over a pool of its own that holds no
+// connection, reaching the database through h.Proxy (made, awake, on the
+// first call), with an empty cache of users (a new auth), so that its first
+// request looks its caller up in the database and opens a connection.
+// connect is that pool's connect_timeout. The proxy keeps its state: a
+// flow puts it to sleep (h.Proxy.Sleep) and wakes it at a step it chooses,
+// and asserts its counts (Stats), never times (api/CLAUDE.md, "Tests").
+//
+// The sign-in's routes (/oauth/) stay on the warm server, over the shared
+// pool, with the same configuration and so the same cookie keys: a sign-in
+// maps its user in the database before the page loads, and a flow can then
+// sign someone in while the proxy sleeps and watch what their page shows
+// before the database answers it. Neither the server's own limits nor the
+// client's change: a request the proxy holds is answered TIMEOUT after the
+// server's (a user's lookup, 8 seconds; a request, 10), and the client
+// sends it once more, so a flow's steps while the proxy sleeps take less
+// than that.
+//
+// A pool Cold replaces closes once the requests it is answering end. When
+// the test ends the server is warm again, the proxy awake, and every pool
+// closed.
+func (h *Harness) Cold(connect time.Duration) *testdb.Proxy {
+	h.T.Helper()
+	if h.Proxy == nil {
+		h.Proxy = testdb.NewProxy(h.T, h.DB.AppURL)
+	}
+	u, err := url.Parse(h.Proxy.URL(h.DB.AppURL))
+	if err != nil {
+		h.T.Fatalf("webtest: the proxy's URL: %v", err)
+	}
+	q := u.Query()
+	q.Set("connect_timeout", strconv.Itoa(max(1, int(connect/time.Second))))
+	u.RawQuery = q.Encode()
+	pool, err := db.Open(context.Background(), u.String())
+	if err != nil {
+		h.T.Fatalf("webtest: the cold server's pool: %v", err)
+	}
+	cold := api.Handler(ops.New(pool), auth.New(h.Config, pool, nil), pool, h.Config)
+	warm := h.warm
+	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/oauth/") {
+			warm.ServeHTTP(w, r)
+			return
+		}
+		cold.ServeHTTP(w, r)
+	})
+	h.handler.Store(&served)
+	if h.coldPool == nil {
+		proxy := h.Proxy
+		h.T.Cleanup(func() {
+			h.handler.Store(&h.warm)
+			proxy.Wake()
+			h.coldPool.Close()
+			h.retiring.Wait()
+		})
+	} else {
+		// The pool replaced serves no new request: it closes once those
+		// it is answering end, which a sleeping proxy may hold.
+		old := h.coldPool
+		h.retiring.Add(1)
+		go func() {
+			defer h.retiring.Done()
+			old.Close()
+		}()
+	}
+	h.coldPool = pool
+	return h.Proxy
 }
 
 // Served is every request the server received, in order.

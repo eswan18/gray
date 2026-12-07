@@ -26,7 +26,10 @@ treat a change to what it renders, stores or sends as a security change.
   cookie: the app never reads or writes `document.cookie` or
   `cookieStore` (lint refuses both, tests included), sends no
   `Authorization`, and stores no token anywhere. Sign-in is a top-level
-  navigation to `/oauth/login`.
+  navigation to `/oauth/login`. The page's account tag
+  (`<meta name="gray-account">`, `Gray-Account`) is not a credential: an
+  opaque value naming the account, read from the page only, by
+  `lib/snapshot.ts` and the client (`src/snapshot-rules.test.ts`).
 - **Every request goes through `src/api/client.ts`.** ESLint refuses
   `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon`
   anywhere else but tests. The client sends only to this page's own
@@ -95,14 +98,53 @@ treat a change to what it renders, stores or sends as a security change.
   draft. Nothing of the panel's or quick
   add's, or the stores they keep text in, may name `localStorage`
   (`features/task/no-local-storage.test.ts`).
-- **`localStorage` holds two things: the theme's choice and the rail's
-  pin.** Only `theme/theme.tsx` and `lib/rail-pin.ts` name it
-  (`src/storage-rules.test.ts`, over all of `src/`). Neither holds a word
-  a person typed or anything of their tasks, and both outlive sign-out.
-  The pin is `gray:rail`, `pinned` or nothing, every read and write in
-  `try`: storage that refuses means unpinned, or, once this visit pinned
-  it, pinned for the visit. It is the device's, not the account's: a
-  laptop and a large monitor want different ones.
+- **`localStorage` holds three things: the theme's choice, the rail's
+  pin and the Overview's snapshot** (instant-open design). Only
+  `theme/theme.tsx`, `lib/rail-pin.ts` and `lib/snapshot.ts` name it
+  (`src/storage-rules.test.ts`, over all of `src/`). The theme and the
+  pin hold nothing of a person's and outlive sign-out; the pin is
+  `gray:rail`, `pinned` or nothing, every read and write in `try`:
+  storage that refuses means unpinned, or, once this visit pinned it,
+  pinned for the visit. It is the device's, not the account's: a laptop
+  and a large monitor want different ones.
+- **The snapshot is the last Overview, and nothing else**
+  (`lib/snapshot.ts`, key `gray:snapshot`; its switch `gray:snapshot-off`,
+  the account menu's "Keep my tasks on this device for faster opening"):
+  the server's answers to `/me`, the Overview (each task's description
+  null), the projects and the saved filters, written only when the
+  Overview's own read succeeds (a cache event of a fetch's success, never
+  `setQueryData`'s), at most once a second, never from an optimistic
+  write, and never while `ever_had_task` is false. Never a task's own key,
+  comments, a search's or a saved filter's results, a project's sections,
+  a draft, or anything typed. It belongs to the account whose tag the
+  page carries (`<meta name="gray-account">`): read only when that tag is
+  present and equal to the record's, its `format` and `wire` (the hash of
+  `types.gen.ts`, `vite.config.ts`'s define) the build's, and the
+  account's date the one it was taken on, at most 24 hours ago (the one
+  place the device's clock is read as a date, to discard); removed at
+  sign-out, on a 401 or `/me`'s 403, when the switch is turned off, and
+  whenever a check fails. Only `lib/snapshot.ts` names its key
+  (`src/snapshot-rules.test.ts`). A page holds one account: an API answer
+  whose `Gray-Account` is not the page's tag reloads the page before the
+  answer is used (`src/api/client.ts`); a page with no tag (a session from
+  before the account cookie) checks nothing and keeps no snapshot. While a
+  key is provisional (seeded, not yet read), the header says "Updating…"
+  (`features/shell/updating-mark.tsx`), the rows' actions wait
+  (`ui/rows-wait.ts`: the check and the ⋮ disabled, no swipe, no context
+  menu, `x` and `.` answered "Your tasks are updating."), and provisional
+  data is not `kept` for the refetch gate. Every read and write is in
+  `try`: storage that refuses means no snapshot, and the app as without
+  one.
+- **Before `GET /me` answers, with the page's tag and no snapshot, the
+  shell is drawn and no screen is** (`features/session/session-pending.ts`):
+  the header, the rail and a task's panel are themselves, with skeletons
+  where their data will come, and main holds the screen's skeleton
+  (`features/shell/pending.tsx`). Screens mount only once `/me` has
+  answered, since each reads its drafts, which are claimed then. The
+  session gate gives the shell the same element in both states, so that
+  nothing drawn before `/me` mounts again after it (a search being typed
+  keeps its focus). Without a tag the gate's own frame shows, as for
+  someone signed out.
 - **Quick add's defaults are read in one place,** `lib/defaults.ts`:
   `defaultProjectId(me, screenProjectId)`, the screen's project on a
   project's screen and else the personal project (owner's decision, web
@@ -164,6 +206,13 @@ treat a change to what it renders, stores or sends as a security change.
   drawn only by `SheetContent` (`features/phone/sheet.tsx`); a field that is its own box,
   and its height, from `ui/control.ts` (`controlClass`); every select from
   `ui/select.tsx`, never a bare `<select>`; a button from `ui/button.tsx`.
+  Data on its way is a skeleton from `ui/skeleton.tsx`, never a
+  spinner or a blank: the placeholder bars' look (`bg-chip`), breathing
+  only under `motion-safe`, each region busy with one polite status in
+  the region's words ("Loading your tasks…"), its shapes `aria-hidden`
+  and holding nothing focusable, unseen for `BLINK_MS` (150 ms) so that a
+  quick answer never flashes one, and shaped as what replaces it, in its
+  place, so that nothing moves when the data lands; no data waits for it.
   On desktop a one-line field and a button with words, bordered or not
   (a borderless Cancel beside Save), are all 32 px tall, so an editor's
   or a dialog's controls line up; on a phone each is a 44 px target. A select with its native look keeps the platform's own
@@ -403,6 +452,18 @@ treat a change to what it renders, stores or sends as a security change.
   class or test id: a screen keeps the names the design and the suite's
   flows give its controls. Seed and assert through `Ops`, as the test's
   own user, or `DB.Owner` scoped to that user's rows.
+- A flow of the database waking (the Overview's snapshot, the skeletons:
+  `instant_test.go`) makes the server cold, `h.Cold(connect)`: from the
+  next request a new handler over a new pool, reaching the database
+  through `h.Proxy` (`testdb.Proxy`, put to sleep and woken at a step the
+  flow chooses), and a new user cache; `/oauth/` stays on the warm
+  handler, so that someone can sign in while the proxy sleeps. Under it
+  the server's own limits still hold (a held request is `TIMEOUT` after
+  8 or 10 seconds, and the client asks once more), so a flow's steps
+  while it sleeps stay short. What a page ever showed, at any frame, is
+  `Watch`'s probe's (`Sightings`, `requireNeverHeld`), added through the
+  protocol before the page's own scripts; a second tab of one browser
+  context is `Beside`.
 - After the viewport changes (`Viewport`, `Phone`), the media queries'
   change reaches the page with its next frame: wait for the layout the
   flow expects (`waitRailWidth`, an element shown) before measuring.

@@ -246,14 +246,17 @@ describe("the home screen", () => {
     expect(await screen.findByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
   });
 
-  it("shows three placeholder bars, busy, while the home is first asked for", async () => {
+  it("shows the sections' skeleton, busy, while the home is first asked for", async () => {
     const answer = deferred<Home>();
     answers("get", "/api/internal/home", async () => Response.json(await answer.promise));
     show();
     const busy = screen.getByTestId("home-loading");
     expect(busy).toHaveAttribute("aria-busy", "true");
-    expect(busy.querySelectorAll("[data-placeholder]")).toHaveLength(3);
-    expect(within(busy).getByText("Loading your tasks…")).toBeInTheDocument();
+    // Two sections' headings and rules, and their rows.
+    expect(busy.querySelectorAll("li")).toHaveLength(7);
+    // One status for the region, said once the blink has passed.
+    expect(await within(busy).findByText("Loading your tasks…")).toBeInTheDocument();
+    expect(within(busy).getAllByRole("status")).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
     answer.resolve(full());
     await screen.findByRole("heading", { level: 2, name: "Overdue" });

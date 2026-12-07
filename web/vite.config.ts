@@ -1,4 +1,6 @@
 /// <reference types="vitest/config" />
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,8 +17,18 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 // GRAY_API_TARGET points the proxy somewhere else.
 const API_TARGET = process.env.GRAY_API_TARGET ?? "http://localhost:3000";
 
+// The wire's version, for the Overview's snapshot (src/lib/snapshot.ts): the
+// first 12 hex characters of the SHA-256 of the server's types as the app
+// knows them. Any change to them discards every snapshot at the next open,
+// with no one remembering to bump anything.
+const WIRE = createHash("sha256")
+  .update(readFileSync(path.join(dirname, "src/api/types.gen.ts")))
+  .digest("hex")
+  .slice(0, 12);
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __GRAY_WIRE__: JSON.stringify(WIRE) },
   resolve: { alias: { "@": path.resolve(dirname, "./src") } },
   server: {
     proxy: { "/api": { target: API_TARGET }, "/oauth": { target: API_TARGET } },

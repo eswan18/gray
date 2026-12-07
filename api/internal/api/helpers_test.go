@@ -22,6 +22,7 @@ import (
 	"github.com/eswan18/gray/api/internal/auth/idptest"
 	"github.com/eswan18/gray/api/internal/config"
 	"github.com/eswan18/gray/api/internal/db"
+	"github.com/eswan18/gray/api/internal/httpx"
 	"github.com/eswan18/gray/api/internal/ops"
 	"github.com/eswan18/gray/api/internal/testdb"
 )
@@ -100,6 +101,9 @@ type client struct {
 	kind  kind
 	sub   string
 	token string
+	// account is a session's account cookie, as the callback set it; ""
+	// for none, as for a session from before the cookie existed.
+	account string
 }
 
 // bearerClient is a CLI user with a new identity and the scope given.
@@ -162,6 +166,9 @@ func (c *client) newRequest(method, target string, body any) *http.Request {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	case session:
 		req.AddCookie(&http.Cookie{Name: auth.CookieNames(c.e.cfg).Token, Value: c.token})
+		if c.account != "" {
+			req.AddCookie(&http.Cookie{Name: auth.CookieNames(c.e.cfg).Account, Value: c.account})
+		}
 	}
 	return req
 }
@@ -229,6 +236,13 @@ func checkInvariants(t *testing.T, req *http.Request, resp *response) {
 	if lower := strings.ToLower(req.URL.Path); lower == "/api" || lower == "/oauth" ||
 		strings.HasPrefix(lower, "/api/") || strings.HasPrefix(lower, "/oauth/") {
 		assert.False(t, page, "%s %s: a server path never answers HTML", req.Method, req.URL.Path)
+	}
+	// Only a response to a cookie caller names an account: never one to a
+	// bearer request, to a request with no cookie, or a 401, which has no
+	// caller.
+	if httpx.HasAuthorization(req) || req.Header.Get("Cookie") == "" || resp.Code == http.StatusUnauthorized {
+		assert.Empty(t, resp.Header.Values(auth.AccountHeader), "%s %s: %s with no cookie caller",
+			req.Method, req.URL.Path, auth.AccountHeader)
 	}
 	if resp.Code >= 400 {
 		checkEnvelope(t, req, resp)

@@ -213,6 +213,7 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			}
 			assert.True(t, expired[names.Token], "the token cookie is expired")
 			assert.True(t, expired[names.RefreshToken], "the refresh cookie is expired")
+			assert.True(t, expired[names.Account], "the account cookie is expired")
 		},
 
 		"GET /api/v1/me": func(t *testing.T) {

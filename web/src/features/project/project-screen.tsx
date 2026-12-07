@@ -16,6 +16,7 @@ import { ScreenNotFound } from "@/features/views/screen-not-found";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
+import { HeadingBar } from "@/features/shell/pending";
 
 /** "8 open", as the heading shows its count; "8 open tasks", as it is said, and as the rail says it. */
 function openWords(n: number): { shown: string; said: string } {
@@ -90,8 +91,15 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
     );
   }
   if (name === null && !home.isError) {
-    // Neither the projects nor the screen's data has come: nothing to name yet.
-    return <SectionsLoading layout={layout} />;
+    // Neither the projects nor the screen's data has come: nothing to name
+    // yet, so the heading is its line's skeleton, in its place.
+    return (
+      <>
+        <HeadingBar />
+        <QuickAddSlot layout={layout} selectedId={selectedId} screen={quickAdd} listKey={listKey} />
+        <SectionsLoading layout={layout} />
+      </>
+    );
   }
 
   let content;

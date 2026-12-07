@@ -4,6 +4,8 @@ import { useMe } from "@/api/hooks";
 import { AccountMenu } from "@/features/account/account-menu";
 import { PhoneGoTo } from "@/features/go-to/go-to-sheet";
 import { headerFrame } from "@/features/shell/header-frame";
+import { AccountSkeleton } from "@/features/shell/pending";
+import { UpdatingMark } from "@/features/shell/updating-mark";
 import type { Layout } from "@/lib/use-layout";
 import { HeaderSearch } from "@/slots/search";
 import { cn } from "@/ui/cn";
@@ -22,6 +24,11 @@ import { cn } from "@/ui/cn";
  * block for the menu's position: fixed. On a phone it scrolls away with
  * the page, as before, and reads Gray / <screen> ⌄: after the wordmark,
  * the screen's name, the button that opens "Go to" (go-to-sheet.tsx).
+ *
+ * After the wordmark (on a phone, after the screen's name), the mark that
+ * says the Overview on show is its snapshot, updating (updating-mark.tsx).
+ * Before GET /me has answered (the session gate's pending session), the
+ * account button is its circle, as a skeleton.
  */
 export function Header({ layout }: { layout: Layout }) {
   const me = useMe().data;
@@ -46,11 +53,15 @@ export function Header({ layout }: { layout: Layout }) {
             /
           </span>
           <PhoneGoTo />
+          <UpdatingMark />
         </div>
       ) : (
-        <Link to="/" className="font-semibold tracking-[0.02em]">
-          Gray
-        </Link>
+        <div className="flex min-w-0 shrink-0 items-center gap-3">
+          <Link to="/" className="font-semibold tracking-[0.02em]">
+            Gray
+          </Link>
+          <UpdatingMark />
+        </div>
       )}
       <div
         className={cn(
@@ -59,7 +70,7 @@ export function Header({ layout }: { layout: Layout }) {
         )}
       >
         <HeaderSearch layout={layout} />
-        {me ? <AccountMenu me={me} layout={layout} /> : null}
+        {me ? <AccountMenu me={me} layout={layout} /> : <AccountSkeleton layout={layout} />}
       </div>
     </header>
   );

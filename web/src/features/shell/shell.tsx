@@ -7,6 +7,8 @@ import { RailProvider } from "@/features/rail/rail-host";
 import { focusMain } from "@/features/shell/focus-main";
 import { Header } from "@/features/shell/header";
 import { OfflineBanner } from "@/features/shell/offline-banner";
+import { PendingScreen, PhoneAddSkeleton } from "@/features/shell/pending";
+import { useSessionPending } from "@/features/session/session-pending";
 import { useLayout, usePanelOver } from "@/lib/use-layout";
 import { ScreenKeysProvider, ShellShortcuts } from "@/features/keyboard/keyboard";
 import { PhoneAddButton } from "@/features/phone/add-button";
@@ -54,7 +56,43 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
  * behind it.
  */
 export function Shell() {
+  return (
+    <div className="flex min-h-dvh flex-col bg-bg text-fg">
+      <SkipLink />
+      <OfflineBanner />
+      <SessionGate>
+        <SignedIn />
+      </SessionGate>
+      <Toaster />
+    </div>
+  );
+}
+
+function SkipLink() {
+  return (
+    <a
+      href="#main"
+      onClick={skipToMain}
+      className={cn(
+        "sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50",
+        "focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-[0_4px_14px_rgba(0,0,0,0.12)]",
+      )}
+    >
+      Skip to tasks
+    </a>
+  );
+}
+
+/**
+ * What the session gate shows to someone signed in. Before GET /me has
+ * answered, with the page's account tag (session-pending.ts), main holds
+ * the screen's skeleton (pending.tsx) in place of the screen, and the
+ * phone's add button its circle; the header, the rail and a task's panel
+ * are themselves, each with skeletons where its data will come.
+ */
+function SignedIn() {
   const layout = useLayout();
+  const pending = useSessionPending();
   const phone = layout === "phone";
   const taskId = useMatch("/task/:id")?.params.id;
   // A task open where its panel lies over the page (usePanelOver), below
@@ -66,69 +104,53 @@ export function Shell() {
   const sheet = phone && taskId !== undefined;
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg text-fg">
-      <a
-        href="#main"
-        onClick={skipToMain}
-        className={cn(
-          "sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50",
-          "focus:rounded-md focus:bg-raised focus:px-3 focus:py-2 focus:shadow-[0_4px_14px_rgba(0,0,0,0.12)]",
-        )}
-      >
-        Skip to tasks
-      </a>
-      <OfflineBanner />
-      <SessionGate>
-        <TaskPanelHostSlot>
-          <RailProvider>
-            <ScreenKeysProvider>
-              <RowMenuProvider>
-                {/* The panel sits beside the header and main, not under the
+    <TaskPanelHostSlot>
+      <RailProvider>
+        <ScreenKeysProvider>
+          <RowMenuProvider>
+            {/* The panel sits beside the header and main, not under the
               header: beside the column it is as tall as the window and sticks
               to its top (task-panel.tsx), so it fits the window whether the
               page is scrolled or not, and adds no height of its own.
               Narrower, it lies over main, below the header (over). A phone's
               sheet is portalled over everything. */}
-                <div className="flex flex-1">
-                  <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
-                    <Header layout={layout} />
-                    {/* On desktop the rail, under the header and before main
+            <div className="flex flex-1">
+              <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
+                <Header layout={layout} />
+                {/* On desktop the rail, under the header and before main
                   (phase 2 design 5): in the page's flow 56 px wide, or 240
                   pinned, and the column centred in the room beside it. */}
-                    <div className="flex min-w-0 flex-1">
-                      {phone ? null : <Rail />}
-                      <main
-                        id="main"
-                        tabIndex={-1}
-                        aria-label="Tasks"
-                        inert={over}
-                        className="min-w-0 flex-1 outline-none"
-                      >
-                        <div
-                          className={cn(
-                            "flex flex-col",
-                            phone
-                              ? // No padding at the foot: the add button keeps its own room
-                                // after main (PhoneAddButton), so the last row is never under it.
-                                "px-4 pt-4 gap-[22px]"
-                              : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
-                          )}
-                        >
-                          <Outlet />
-                        </div>
-                      </main>
+                <div className="flex min-w-0 flex-1">
+                  {phone ? null : <Rail />}
+                  <main
+                    id="main"
+                    tabIndex={-1}
+                    aria-label="Tasks"
+                    inert={over}
+                    className="min-w-0 flex-1 outline-none"
+                  >
+                    <div
+                      className={cn(
+                        "flex flex-col",
+                        phone
+                          ? // No padding at the foot: the add button keeps its own room
+                            // after main (PhoneAddButton), so the last row is never under it.
+                            "px-4 pt-4 gap-[22px]"
+                          : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
+                      )}
+                    >
+                      {pending ? <PendingScreen layout={layout} /> : <Outlet />}
                     </div>
-                  </div>
-                  {taskId ? <TaskPanelSlot taskId={taskId} layout={layout} /> : null}
+                  </main>
                 </div>
-                <ShellShortcuts layout={layout} />
-                <PhoneAddButton layout={layout} />
-              </RowMenuProvider>
-            </ScreenKeysProvider>
-          </RailProvider>
-        </TaskPanelHostSlot>
-      </SessionGate>
-      <Toaster />
-    </div>
+              </div>
+              {taskId ? <TaskPanelSlot taskId={taskId} layout={layout} /> : null}
+            </div>
+            <ShellShortcuts layout={layout} />
+            {pending && phone ? <PhoneAddSkeleton /> : <PhoneAddButton layout={layout} />}
+          </RowMenuProvider>
+        </ScreenKeysProvider>
+      </RailProvider>
+    </TaskPanelHostSlot>
   );
 }

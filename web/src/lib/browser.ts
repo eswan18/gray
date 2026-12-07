@@ -9,4 +9,8 @@ export const browser = {
   assign(url: string): void {
     window.location.assign(url);
   },
+  /** Loads the page afresh: an answer of another account came to a page of one (api/client.ts). */
+  reload(): void {
+    window.location.reload();
+  },
 };

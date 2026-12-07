@@ -8,8 +8,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useMatch, useNavigate } from "react-router";
+import { useLocation, useMatch, useNavigate } from "react-router";
 
+import { keys as queryKeys } from "@/api/keys";
 import type { Task } from "@/api/types.gen";
 import { useComplete } from "@/features/complete/use-complete";
 import { useSelection, type Selection } from "@/features/keyboard/selection";
@@ -17,13 +18,16 @@ import { useShortcuts, type Binding, type ShortcutKey } from "@/features/keyboar
 import { ShortcutsDialog } from "@/features/keyboard/shortcuts-dialog";
 import { quickAddRef } from "@/features/quick-add/quick-add";
 import { useRailHost } from "@/features/rail/rail-host";
+import { currentScreen, readsTheHome } from "@/features/rail/rail-model";
 import { useGoToTask, useTaskClose } from "@/features/task/task-navigation";
 import { useAddressNow } from "@/lib/address-now";
 import { toggleRailPin } from "@/lib/rail-pin";
+import { useProvisional } from "@/lib/snapshot";
 import { useLayout, usePanelOver, type Layout } from "@/lib/use-layout";
 import { useOpenRowMenuFromKeys } from "@/features/row-menu/row-menu";
 import { useFocusSearch } from "@/slots/search";
 import { Kbd } from "@/ui/kbd";
+import { tellRowsWait } from "@/ui/rows-wait";
 
 /** What the screen on show gives the keyboard: its selection, and its tasks by id. */
 interface ScreenKeys {
@@ -175,6 +179,10 @@ export function useScreenSelection(
  *           group is empty
  *   [       keeps the rail open, or stops (lib/rail-pin.ts)
  *
+ * While the Overview's rows are its snapshot's, not yet read, on a screen
+ * that shows them (ui/rows-wait.ts), x and the menu's keys act on no row
+ * and say "Your tasks are updating." instead.
+ *
  * While a task's panel lies over the page (usePanelOver: 768 to 1,099 px
  * wide, or to 1,279 px with the rail pinned, where main is inert:
  * shell.tsx), the keys that act on what it covers, n, j,
@@ -190,6 +198,10 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   const screen = keys?.host ?? null;
   const taskOpen = useMatch("/task/:id") !== null;
   const covered = usePanelOver() && taskOpen;
+  // The rows on show are the snapshot's, not yet read: their actions wait.
+  const location = useLocation();
+  const homeWaits = useProvisional(queryKeys.home);
+  const rowsWait = homeWaits && readsTheHome(currentScreen(location));
   const closeTask = useTaskClose();
   const goToTask = useGoToTask();
   const focusSearch = useFocusSearch();
@@ -206,8 +218,11 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
   // link to the current screen does: the address as the router has it now,
   // which a screen pressed for twice may not yet show (useAddressNow).
   const goTo = (to: string) => void navigate(to, { replace: addressNow().pathname === to });
-  const rowMenu: Binding = () =>
-    covered ? false : openRowMenu(screen?.current?.selected()?.id ?? null);
+  const rowMenu: Binding = () => {
+    if (covered) return false;
+    if (rowsWait) return tellRowsWait();
+    return openRowMenu(screen?.current?.selected()?.id ?? null);
+  };
   const bindings: Record<ShortcutKey, Binding> = {
     n: () => {
       if (covered) return false;
@@ -221,6 +236,7 @@ export function ShellShortcuts({ layout }: { layout: Layout }) {
     x: () => {
       const task = covered ? null : screen?.current?.selected();
       if (!task) return false;
+      if (rowsWait) return tellRowsWait();
       void complete(task);
     },
     Enter: () => {

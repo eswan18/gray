@@ -9,11 +9,13 @@ import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/feature
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 import { showsWelcome, useWelcome } from "@/features/welcome/welcome-state";
+import { useProvisional } from "@/lib/snapshot";
 import { useLayout, type Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { ShortcutsHint } from "@/features/keyboard/keyboard";
 import { QuickAddSlot } from "@/slots/quick-add";
 import { WelcomeSlot } from "@/slots/welcome";
+import { RowsWaitContext } from "@/ui/rows-wait";
 
 /**
  * The Overview's name as a person meets it (phase 2 design 6.2; it was
@@ -60,6 +62,8 @@ export function HomeScreen() {
   const layout = useLayout();
   // Behind an open task, what is cached is not read again as it mounts.
   const home = useHome({ behind: useBehindTask() });
+  // Painted from the snapshot and not yet read: marked busy, its rows waiting.
+  const provisional = useProvisional(keys.home);
   const completion = useRowCompletion();
   const [openDays, setOpenDays] = useState<ReadonlySet<DateString>>(() => new Set());
   const [beyondOpen, setBeyondOpen] = useState(false);
@@ -105,7 +109,7 @@ export function HomeScreen() {
             completion={completion}
             openDays={openDays}
             onToggleDay={(date) => setOpenDays((days) => toggled(days, date))}
-            busy={home.isFetching}
+            busy={home.isFetching || provisional}
             beyond={
               placed.beyond && {
                 section: placed.beyond,
@@ -121,7 +125,7 @@ export function HomeScreen() {
     content = (
       <LoadFailure
         error={home.error}
-        busy={home.isFetching}
+        busy={home.isFetching || provisional}
         onRetry={() => void home.refetch()}
         layout={layout}
       />
@@ -134,7 +138,7 @@ export function HomeScreen() {
     <>
       <ScreenHeading title={HOME_NAME} hidden />
       <QuickAddSlot layout={layout} selectedId={selectedId} />
-      {content}
+      <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
       {layout === "desktop" && home.data ? <ShortcutsHint /> : null}
     </>
   );

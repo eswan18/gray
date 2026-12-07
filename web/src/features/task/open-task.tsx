@@ -24,6 +24,8 @@ import { useDocumentTitle } from "@/lib/document-title";
 import { captureFocus, returnFocusAfter, rowLeaving } from "@/lib/focus-return";
 import { NOT_FOUND_MESSAGE } from "@/lib/report";
 import { Button } from "@/ui/button";
+import { cn } from "@/ui/cn";
+import { Bar, useBlinkPassed } from "@/ui/skeleton";
 
 /** What the panel says, as it closes, about a task that is not there (web design 7): the app's words for a 404. */
 export const GONE_MESSAGE = NOT_FOUND_MESSAGE;
@@ -146,16 +148,35 @@ export function closeOnEscape(onClose: () => void) {
   };
 }
 
-/** While the task is read: placeholder bars, and the region marked busy. */
+/**
+ * While the task is read: its shape (the title's line, the fields' rows,
+ * the description's lines) as skeleton bars, unseen for a blink
+ * (ui/skeleton.tsx), and the region marked busy, named "Loading the
+ * task…" (the panel's and the sheet's name meanwhile).
+ */
 export function TaskLoading({ titleId }: { titleId: string }) {
+  const shown = useBlinkPassed();
   return (
-    <div aria-busy="true" className="flex flex-col gap-3">
+    <div aria-busy="true" data-skeleton="" className="flex flex-col gap-3">
       <p id={titleId} className="sr-only">
         Loading the task…
       </p>
-      <div aria-hidden="true" className="h-6 w-3/4 rounded-sm bg-chip" />
-      <div aria-hidden="true" className="h-4 w-1/2 rounded-sm bg-chip" />
-      <div aria-hidden="true" className="h-4 w-2/3 rounded-sm bg-chip" />
+      <div aria-hidden="true" className={cn("flex flex-col gap-3", !shown && "invisible")}>
+        <Bar className="h-6 w-3/4" />
+        <div className="mt-2 flex flex-col gap-[18px]">
+          {["w-24", "w-32", "w-28", "w-20"].map((width, i) => (
+            <div key={i} className="flex items-center gap-4">
+              <Bar className="h-3 w-16" />
+              <Bar className={cn("h-3", width)} />
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 flex flex-col gap-2">
+          <Bar className="h-3 w-full" />
+          <Bar className="h-3 w-5/6" />
+          <Bar className="h-3 w-2/3" />
+        </div>
+      </div>
     </div>
   );
 }

@@ -27,8 +27,18 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   to 1,099 px wide), to the panel's title.
 - The header (`banner`): on desktop the field "Search"; on a phone a
   button "Search"; button "Account", opening a menu with the item "Time
-  zone: <zone>…", the theme's radio items, "Show the introduction" and
-  "Sign out".
+  zone: <zone>…", the theme's radio items, the checkbox item "Keep my
+  tasks on this device for faster opening" (checked by default; the
+  menu stays open when it is pressed), "Show the introduction" and "Sign
+  out".
+- The header's updating mark, beside the wordmark (on a phone after the
+  screen's name): a `status`, empty but while the Overview on show is its
+  snapshot, not yet read, when it says "Updating your tasks" (shown
+  "Updating…"), or, once that read has failed, "Showing your tasks as of
+  <HH:MM>" (shown "As of <HH:MM>") beside the button "Try again".
+- Before `GET /me` has answered, with no snapshot to show: the header's
+  account button is a circle with no role or name, and main and the
+  rail hold skeletons (below).
 - Main is the landmark "Tasks", on every screen.
 - The notifications region, "Notifications (F8)", holds every toast.
 - The time zone dialog: "Time zone".
@@ -37,6 +47,21 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   "Go to", the `g` keys, a not-found screen's link) puts focus on it. The
   suite finds it as `ScreenHeading(<name>)`, since a section's level-two
   heading can share its name ("Today" on Today).
+
+## Skeletons
+
+- A region waiting for its first data (the Overview's, Today's,
+  Upcoming's and a project's sections, a saved filter's and the search's
+  rows, main before `GET /me`) is `aria-busy` and holds one `status`,
+  empty for its first 150 ms, then "Loading your tasks…" ("Searching…"
+  for the search, "Loading…" elsewhere). Its shapes are hidden from
+  assistive technology and nothing in it takes focus.
+- The rail's projects and saved filters, before their lists arrive: the
+  group's heading and three lines' shapes, hidden from assistive
+  technology; main's status speaks for the page.
+- The task panel and the sheet while the task is read: named "Loading the
+  task…", busy, the shapes of the title, the fields and the description
+  hidden from assistive technology.
 
 ## The rail (desktop)
 
@@ -98,6 +123,11 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   labels`.
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
+- While the rows are the Overview's snapshot, not yet read (Today's and
+  Upcoming's too): the sections are `aria-busy`, each row's checkbox
+  `Complete “<title>”` and its button `More actions for “<title>”` are
+  disabled (still named), and `x`, `.`, Shift+F10 and the menu key show
+  the toast "Your tasks are updating." instead of acting.
 - Each section is a `<section>` labelled by its heading (role `region`):
   "Overdue", "Today", "Coming up" (styled in capitals; the suite compares
   ignoring case). There is no region "Ready": the server's Ready is

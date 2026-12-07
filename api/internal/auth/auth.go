@@ -46,8 +46,9 @@ type Auth struct {
 	budget    *tokenBudget
 	refresher *refresher
 
-	// The cookie MAC keys, derived from the client secret; nil without one.
-	refreshKey, signInKey []byte
+	// The keys derived from the client secret, nil without one: the
+	// cookies' MAC keys, and the account tag's key.
+	refreshKey, signInKey, accountKey, tagKey []byte
 
 	// logs limits the log lines a request can cause; see logLimiter.
 	logs *logLimiter
@@ -106,6 +107,8 @@ func New(cfg config.Config, pool *db.Pool, httpClient *http.Client) *Auth {
 	a.lookupWait, a.lookupTimeout = lookupWait, LookupTimeout
 	a.refreshKey = deriveKey(cfg.IDPClientSecret, keyInfoRefresh)
 	a.signInKey = deriveKey(cfg.IDPClientSecret, keyInfoSignIn)
+	a.accountKey = deriveKey(cfg.IDPClientSecret, keyInfoAccountMAC)
+	a.tagKey = deriveKey(cfg.IDPClientSecret, keyInfoAccountTag)
 	return a
 }
 

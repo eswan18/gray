@@ -485,8 +485,9 @@ Copied from Haruspex, minus impersonation:
   another key or expired, and a code that is not of identity's shape (44
   characters: 43 of base64url and `=`).
 - Cookies: `token` (the access token; Max-Age its `expires_in`),
-  `refresh_token` (30 days), `refresh_backoff` (30 s after a failed
-  refresh), and the sign-in cookies. All `Path=/`, `HttpOnly`,
+  `refresh_token` (30 days), `account` (30 days; below),
+  `refresh_backoff` (30 s after a failed refresh), and the sign-in
+  cookies. All `Path=/`, `HttpOnly`,
   `SameSite=Lax`, no `Domain`. They are `Secure` whenever `ENV` is `prod`
   or `production` or `APP_BASE_URL` is `https`, and then every name carries
   the `__Host-` prefix (`__Host-token` and so on), so that a sibling
@@ -500,6 +501,22 @@ Copied from Haruspex, minus impersonation:
   is refused locally and never reaches identity. Rotating the secret
   therefore signs everyone out once; with no secret, browser sign-in is
   unavailable.
+- **The `account` cookie says whose session the browser holds**
+  (instant-open design 3.3), so that the web app's page can know it
+  before any request reaches the database. Its value is the account's
+  tag, a dot, and an HMAC-SHA256 of the tag under a third key derived from
+  `IDP_CLIENT_SECRET`; the tag is the base64url HMAC-SHA256 of identity's
+  `sub` under a fourth, cut to 22 characters (128 bits): stable for an
+  identity user, unlinkable to anything outside Gray, and never a
+  credential. It is set exactly where `refresh_token` is set, at the
+  callback and at a refresh whose new token validates (where the `sub`
+  is known; a refreshed token that fails validation leaves it as it
+  was), and cleared exactly where `refresh_token` is, at a refusal and at
+  logout, so the two expire and are replaced together. A session from
+  before the cookie existed gets it at its next refresh. Reading it
+  (`auth.AccountTag`) is an HMAC: no database and no call to identity. A
+  cookie whose MAC fails is no cookie, so rotating the secret changes
+  every tag; with no secret there is no tag and no cookie.
 - Every request validates the token: ES256 only; keys from identity's JWKS
   (cached 10 min, 30 s cooldown on unknown key ids, 5 s fetch timeout, a
   failed fetch remembered for 5 s, stale keys never used); `iss` equals
@@ -546,8 +563,9 @@ Copied from Haruspex, minus impersonation:
   `/oauth/callback` per client address (deploy design, section 7).
 - The server never redirects to login; it answers 401 and the web app
   redirects.
-- `POST /api/v1/logout` expires `token` **and** `refresh_token` *(my call;
-  Haruspex leaves the refresh token, which it records as a known gap)*.
+- `POST /api/v1/logout` expires `token` **and** `refresh_token`, and
+  `account` with it *(my call; Haruspex leaves the refresh token, which
+  it records as a known gap)*.
 
 ### 6.3 Bearer (the CLI)
 
@@ -610,7 +628,11 @@ Haruspex's, with the differences noted.
   `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src
   'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` and
   `Cross-Origin-Resource-Policy: same-origin`. Every `/api` and `/oauth`
-  response has `Cache-Control: no-store`. The one exception to that
+  response has `Cache-Control: no-store`. Every response to a request
+  signed in by the session cookie carries `Gray-Account`, the account's
+  tag (section 6.2), set as soon as the caller is known, so an error the
+  route answers carries it too; a bearer request's (the CLI's, MCP's)
+  never does, nor a response with no caller, such as a 401. The one exception to that
   policy is the web app's page, `index.html`, which carries the app's own
   (section 7.5); the app's other files keep the API's.
 - **Request bodies are strict.** A body is one JSON object of at most
@@ -963,7 +985,14 @@ the cross-site rule and previews work as they do for the API (web design
   form-action 'self'` (`api.AppPolicy()`). Inline styles are allowed,
   since the component primitives insert style elements and a style
   cannot run code; inline script is not (the theme's first-paint script
-  is the file `/theme.js`).
+  is the file `/theme.js`). The built page holds
+  `<meta name="gray-account" content="" />` once; when the request
+  carries a valid account cookie (section 6.2) the server writes the
+  account's tag into its `content`, HTML-escaped, with a `Content-Length`
+  of its own, and leaves it empty otherwise. That reads no database and
+  calls no identity, so the page is answered at once while the database
+  wakes; it stays `no-store`, so no cache keeps a page with a tag in it.
+  A build without the element exactly once is served as it is.
 - **Files,** from an `os.Root`, so no path, symlink or dot segment leaves
   the directory, and only with an extension in `fileTypes`, each with an
   explicit `Content-Type` (the image has no system table): `.js`, `.css`,
@@ -985,8 +1014,9 @@ middleware (security headers, request id, log), and every one but the
 page keeps the API's policy. `TestServerPathsNeverFallThrough` and
 `TestWhatIsNeverServed` pin the fallback; `TestSmokeTestKnowsTheAppPolicy`
 holds `scripts/smoke-image.sh`'s copy of the policy to the server's, and
-the image's smoke test fetches the page, an asset, a missing asset, a
-client address, the manifest and an API path.
+the image's smoke test fetches the page (with its empty `gray-account`
+element), an asset, a missing asset, a client address, the manifest and
+an API path.
 
 ## 8. Repeats and overdue behaviour
 

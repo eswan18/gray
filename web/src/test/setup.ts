@@ -4,6 +4,7 @@ import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 
 import { claimDrafts, forgetDraftsOwner } from "@/lib/drafts";
+import { setPageTagForTests, stopSnapshotForTests } from "@/lib/snapshot";
 import { USER_ID } from "@/test/fixtures";
 import { installMediaStub, resetMedia } from "@/test/media";
 import { server } from "@/test/server";
@@ -123,6 +124,10 @@ afterEach(() => {
   // The theme the last test's ThemeProvider put on <html>.
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.style.colorScheme = "";
+  // The Overview's snapshot: no page's session with the store, and no
+  // account tag, outlives its test.
+  stopSnapshotForTests();
+  setPageTagForTests(null);
   window.localStorage.clear();
   window.sessionStorage.clear();
   vi.restoreAllMocks();

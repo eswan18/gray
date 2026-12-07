@@ -257,6 +257,7 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 			"web_dist", cfg.WebDist, "reason", err.Error())
 	} else {
 		slog.Info("api: serving the web app", "web_dist", cfg.WebDist)
+		app.accountTag = a.AccountTag
 		rt.fallback = app
 	}
 	return httpx.LimitBody(httpx.SecurityHeaders(httpx.Recover(httpx.RequestID(httpx.Logging(rt)))))

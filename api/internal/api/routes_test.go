@@ -225,7 +225,8 @@ func TestEveryRouteRefusesWhatItMust(t *testing.T) {
 							cleared[ck.Name] = true
 						}
 					}
-					assert.True(t, cleared[names.Token] && cleared[names.RefreshToken], "the session's cookies are expired")
+					assert.True(t, cleared[names.Token] && cleared[names.RefreshToken] && cleared[names.Account],
+						"the session's cookies are expired")
 				}
 				req := browser.newRequest(route.Method, path, nil)
 				req.Header.Del("Origin")

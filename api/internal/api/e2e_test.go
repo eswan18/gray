@@ -48,7 +48,7 @@ func (e *env) signIn(t *testing.T, username, tz string) *client {
 	require.Equal(t, http.StatusTemporaryRedirect, cb.Code, "%s", cb.Body)
 	assert.Equal(t, appBase+"/tasks", cb.Header.Get("Location"))
 	names := auth.CookieNames(e.cfg)
-	var token string
+	var token, account string
 	var refresh bool
 	for _, c := range cb.rec.Result().Cookies() {
 		switch c.Name {
@@ -56,11 +56,14 @@ func (e *env) signIn(t *testing.T, username, tz string) *client {
 			token = c.Value
 		case names.RefreshToken:
 			refresh = c.Value != ""
+		case names.Account:
+			account = c.Value
 		}
 	}
 	require.NotEmpty(t, token, "the callback set no session")
 	assert.True(t, refresh, "the callback set no refresh token")
-	return &client{e: e, kind: session, sub: sub, token: token}
+	assert.NotEmpty(t, account, "the callback set no account cookie")
+	return &client{e: e, kind: session, sub: sub, token: token, account: account}
 }
 
 // path joins segments into an API path.
@@ -258,6 +261,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	assert.True(t, expired[names.Token])
 	assert.True(t, expired[names.RefreshToken])
+	assert.True(t, expired[names.Account])
 }
 
 // GET /tasks lists a day's tasks in the order of their due times, the

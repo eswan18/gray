@@ -2,6 +2,8 @@ import { focusManager, QueryClient, type Query, type QueryKey } from "@tanstack/
 
 import { keys } from "@/api/keys";
 import { RefetchGate } from "@/api/refetch-gate";
+import { api } from "@/api/routes";
+import { pageTag, snapshotsOn, startSnapshot } from "@/lib/snapshot";
 
 /** Whether fetching a query runs the server's roll-forward: a task list (ops.ListTasks) or a task (ops.GetTask). */
 export function rollsForward(key: QueryKey): boolean {
@@ -68,4 +70,35 @@ export function createApiClients(): { queryClient: QueryClient; gate: RefetchGat
   const gate = new RefetchGate(queryClient);
   made.gate = gate;
   return { queryClient, gate };
+}
+
+/** The addresses whose screen is the Overview's data: /, /today, /upcoming, and a task's (the Overview behind it). */
+const HOME_ADDRESS = /^\/(?:today\/?|upcoming\/?|task\/[^/]+\/?)?$/;
+
+/**
+ * What the page asks for as it opens, before its first render (main.tsx;
+ * instant-open design 6.1 and 12): the snapshot, painted when it may be
+ * (lib/snapshot.ts), and the requests that would otherwise wait for the
+ * session gate's GET /me. /me at once; the Overview beside it, not after
+ * it, on the addresses that show it (or with a snapshot, which it
+ * replaces); and, when this browser keeps a snapshot, the projects and the
+ * saved filters too, the rest of what the snapshot holds. Each is the
+ * query its hook reads (api/hooks.ts), so nothing is asked for twice.
+ * Returns whether a snapshot was painted.
+ */
+export function openApp(qc: QueryClient, pathname: string): boolean {
+  const painted = startSnapshot(qc);
+  const keeps = pageTag() !== "" && snapshotsOn();
+  void qc.prefetchQuery({ queryKey: keys.me, queryFn: ({ signal }) => api.me(signal) });
+  if (painted || HOME_ADDRESS.test(pathname)) {
+    void qc.prefetchQuery({ queryKey: keys.home, queryFn: ({ signal }) => api.home(signal) });
+  }
+  if (painted || keeps) {
+    void qc.prefetchQuery({
+      queryKey: keys.projects,
+      queryFn: ({ signal }) => api.projects(signal),
+    });
+    void qc.prefetchQuery({ queryKey: keys.filters, queryFn: ({ signal }) => api.filters(signal) });
+  }
+  return painted;
 }

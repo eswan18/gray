@@ -363,6 +363,12 @@ case $page in
   *'<link rel="manifest" href="/manifest.webmanifest"'*'<div id="root"></div>'*) ;;
   *) fail "GET / is not the app's page, linking its manifest" "$page" ;;
 esac
+# The element the server fills with the account's tag survives the build,
+# and with no account cookie it stays empty.
+case $page in
+  *'<meta name="gray-account" content="" />'*) ;;
+  *) fail "GET / with no account cookie lacks the empty gray-account element" "$page" ;;
+esac
 script=$(grep -o '/assets/[A-Za-z0-9._-]*\.js' "$tmp/body" | head -n 1 || true)
 style=$(grep -o '/assets/[A-Za-z0-9._-]*\.css' "$tmp/body" | head -n 1 || true)
 [ -n "$script" ] && [ -n "$style" ] || fail "the page names no script or no stylesheet under /assets/" "$page"

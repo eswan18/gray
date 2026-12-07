@@ -105,11 +105,11 @@ func TestCookieValuesArePercentEncoded(t *testing.T) {
 	assert.Equal(t, "", e.auth.cookieValue(req, cookieToken), "a value that does not decode is absent")
 }
 
-func TestLogoutExpiresBothSessionCookies(t *testing.T) {
+func TestLogoutExpiresTheSessionCookies(t *testing.T) {
 	e := newEnvNoDB(t, func(c *configT) { c.Production = true })
 	rec := httptest.NewRecorder()
 	e.auth.Logout(rec)
-	for _, name := range []string{cookieToken, cookieRefreshToken} {
+	for _, name := range []string{cookieToken, cookieRefreshToken, cookieAccount} {
 		assert.True(t, strings.HasPrefix(e.auth.cookieName(name), "__Host-"), "Logout clears the prefixed name")
 		attrs := attributes(setCookieHeader(t, rec, e.auth.cookieName(name)))
 		assert.Equal(t, "0", attrs["max-age"], name)
@@ -201,7 +201,7 @@ func TestCookiesAreHostPrefixedWheneverSecure(t *testing.T) {
 				assert.NotContains(t, attrs, "domain", h)
 			}
 			// Every cookie the package has appeared, set or cleared.
-			for _, logical := range []string{cookieToken, cookieRefreshToken, cookieBackoff, cookieState,
+			for _, logical := range []string{cookieToken, cookieRefreshToken, cookieAccount, cookieBackoff, cookieState,
 				cookieVerifier, cookieReturnURL, cookieTimezone, cookieSignInMAC} {
 				assert.True(t, names[wireName(e.cfg, logical)], "%s in %v", logical, names)
 			}
@@ -212,14 +212,16 @@ func TestCookiesAreHostPrefixedWheneverSecure(t *testing.T) {
 func TestCookieNames(t *testing.T) {
 	https := CookieNames(configT{AppBaseURL: "https://app.graytasks.com"})
 	assert.Equal(t, CookieNameSet{
-		Token: "__Host-token", RefreshToken: "__Host-refresh_token", RefreshBackoff: "__Host-refresh_backoff",
-		State: "__Host-oauth_state", CodeVerifier: "__Host-oauth_code_verifier", ReturnURL: "__Host-oauth_return_url",
+		Token: "__Host-token", RefreshToken: "__Host-refresh_token", Account: "__Host-account",
+		RefreshBackoff: "__Host-refresh_backoff",
+		State:          "__Host-oauth_state", CodeVerifier: "__Host-oauth_code_verifier", ReturnURL: "__Host-oauth_return_url",
 		Timezone: "__Host-tz", SignInCheck: "__Host-oauth_mac",
 	}, https)
 	assert.Equal(t, "__Host-token", CookieNames(configT{AppBaseURL: localBase, Production: true}).Token)
 	plain := CookieNames(configT{AppBaseURL: localBase})
 	assert.Equal(t, "token", plain.Token)
 	assert.Equal(t, "oauth_mac", plain.SignInCheck)
+	assert.Equal(t, "account", plain.Account)
 }
 
 // In secure mode a cookie under its unprefixed name, which a sibling
