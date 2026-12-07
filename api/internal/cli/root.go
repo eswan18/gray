@@ -55,7 +55,8 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 
 	root.AddCommand(newVersionCmd(a), newConfigCmd(a), newLoginCmd(a), newLogoutCmd(a), newWhoamiCmd(a),
 		newAddCmd(a), newListCmd(a), newShowCmd(a), newEditCmd(a), newDoneCmd(a), newSkipCmd(a), newReopenCmd(a),
-		newMoveCmd(a), newRmCmd(a), newCommentCmd(a), newProjectCmd(a), newLabelCmd(a), newFilterCmd(a), newSettingsCmd(a))
+		newMoveCmd(a), newRmCmd(a), newCommentCmd(a), newProjectCmd(a), newLabelCmd(a), newFilterCmd(a), newSettingsCmd(a),
+		newFeedbackCmd(a))
 	// No command of gray's takes a file: a shell offers none at Tab.
 	root.CompletionOptions.SetDefaultShellCompDirective(cobra.ShellCompDirectiveNoFileComp)
 	return root

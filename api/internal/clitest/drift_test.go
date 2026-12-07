@@ -55,6 +55,7 @@ var cliCalls = []string{
 	"POST /api/v1/tasks/{ref}/comments",
 	"GET /api/v1/tasks/{ref}/events",
 	"GET /api/v1/tasks/{ref}/record",
+	"POST /api/v1/feedback",
 	"GET /api/v1/filters",
 	"POST /api/v1/filters",
 	"POST /api/v1/filters/validate",
@@ -69,6 +70,7 @@ var notCalled = map[string]string{
 	"GET /api/live":                                 "the platform's liveness probe",
 	"GET /api/internal/home":                        "the web app's own route, not the public API (web design 8.2)",
 	"GET /api/internal/projects/{id}/home":          "the web app's own route, not the public API (web design 8.2)",
+	"POST /api/internal/errors":                     "the web app's report of its own errors (feedback and errors design 5.1)",
 	"GET /oauth/login":                              "the browser's sign-in, with cookies",
 	"GET /oauth/callback":                           "the browser's sign-in, with cookies",
 	"POST /api/v1/logout":                           "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",
@@ -243,6 +245,9 @@ func TestClientCallsEveryRouteOfTheServer(t *testing.T) {
 	moved, err := c.MoveTask(ctx, repeating.Value.ID.String(), wire.MoveRequest{ProjectID: project.Value.ID})
 	ok(err, "MoveTask")
 	members("MoveTask", moved.Raw, moved.Value)
+
+	ok(c.SendFeedback(ctx, wire.FeedbackCreate{Kind: "idea", Message: "Drift",
+		Context: &wire.FeedbackContext{Client: ptr("cli"), CLIVersion: ptr("test")}}), "SendFeedback")
 
 	filter, err := c.CreateFilter(ctx, wire.FilterCreate{Name: "everything", Where: "true"})
 	ok(err, "CreateFilter")

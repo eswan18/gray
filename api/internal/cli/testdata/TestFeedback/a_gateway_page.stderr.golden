@@ -1,0 +1,3 @@
+error: unexpected answer from the server (HTTP 502): the body is not JSON; the report may or may not have been sent.
+Request id: req-fixed
+There is no way to check; sending it again may send it twice.

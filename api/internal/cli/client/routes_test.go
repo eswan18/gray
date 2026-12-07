@@ -157,6 +157,16 @@ func TestEveryMethodSendsTheDocumentedRequest(t *testing.T) {
 			}},
 		{"TaskRecord", "GET", "/api/v1/tasks/a3f9/record", "", "", fakeapi.OK(fakeapi.Record()),
 			func(ctx context.Context, c *Client) error { return ignore(c.TaskRecord(ctx, "a3f9")) }},
+		{"SendFeedback", "POST", "/api/v1/feedback", "", `{"kind":"idea","message":"Dark mode","context":{"client":"cli","cli_version":"1.2.3"}}`,
+			fakeapi.NoContent(),
+			func(ctx context.Context, c *Client) error {
+				return c.SendFeedback(ctx, wire.FeedbackCreate{Kind: "idea", Message: "Dark mode",
+					Context: &wire.FeedbackContext{Client: ptr("cli"), CLIVersion: ptr("1.2.3")}})
+			}},
+		{"SendFeedback without a context", "POST", "/api/v1/feedback", "", `{"kind":"bug","message":"x"}`, fakeapi.NoContent(),
+			func(ctx context.Context, c *Client) error {
+				return c.SendFeedback(ctx, wire.FeedbackCreate{Kind: "bug", Message: "x"})
+			}},
 		{"CreateComment", "POST", "/api/v1/tasks/a3f9/comments", "", `{"body":"hi"}`, fakeapi.OK(sampleComment),
 			func(ctx context.Context, c *Client) error {
 				return ignore(c.CreateComment(ctx, "a3f9", wire.CommentCreate{Body: "hi"}))

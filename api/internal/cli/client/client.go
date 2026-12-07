@@ -184,7 +184,7 @@ type call struct {
 	body   []byte     // nil: no body
 	kind   kind
 	public bool // sent with no token: GET /api/v1/config
-	empty  bool // answered 204 with no body: the deletes
+	empty  bool // answered 204 with no body: the deletes and a feedback
 }
 
 // answer is one attempt's answer, read whole.

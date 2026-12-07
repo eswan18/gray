@@ -232,6 +232,18 @@ func (c *Client) ValidateFilter(ctx context.Context, where string) (Result[wire.
 		wire.FilterValidateRequest{Where: where})
 }
 
+// SendFeedback is POST /api/v1/feedback, answered 204 once the server has
+// passed the feedback on. It is not repeated after TIMEOUT: sent twice, it
+// arrives twice.
+func (c *Client) SendFeedback(ctx context.Context, in wire.FeedbackCreate) error {
+	body, err := jsonBody(in)
+	if err != nil {
+		return err
+	}
+	_, err = c.send(ctx, call{method: http.MethodPost, path: api + "/feedback", body: body, kind: once, empty: true})
+	return err
+}
+
 // withBody sends c with in, encoded, as its body.
 func withBody[T any](ctx context.Context, cl *Client, c call, in any) (Result[T], error) {
 	body, err := jsonBody(in)
