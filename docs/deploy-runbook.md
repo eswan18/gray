@@ -2,9 +2,8 @@
 
 Everything that must be done by hand to put Gray on the platform, in order.
 It follows section 12 of the deployment design
-(`docs/superpowers/specs/2026-12-01-deploy-design.md`); the implementation
-plan (`docs/superpowers/plans/2026-12-01-deploy.md`) prepares the pull
-requests these steps merge:
+(`docs/superpowers/specs/2026-12-01-deploy-design.md`). The first deploy's
+steps merge these pull requests:
 
 | Pull request | Repository | Merged in step |
 |---|---|---|
@@ -603,9 +602,8 @@ another substitution.
 ## 8. Gray, the second merge: the seed image
 
 Without a real image named in the Applications, the first sync's Job could
-not pull its image and nothing would start. Give `<first-sha>` to the
-implementing agent (plan Task 8, PR G2), or make the change yourself on a
-branch, as one commit with both parts:
+not pull its image and nothing would start. PR G2 names `<first-sha>`, as
+one commit with both parts:
 
 1. In `k8s/argocd/applications.yaml`, in **both** Applications, replace the
    two comment lines under `spec.source` that say the seed is added by the
@@ -830,8 +828,7 @@ triggers once, at start-up. Either the trigger is not in `us-central1`
 restart bifrost once that is fixed. It fails starting or reading Gray's build: `gcloud builds list
 --region=us-central1 --project=ethans-services --filter='substitutions.TRIGGER_NAME="gray-preview-build"' --limit=3`
 shows whether Cloud Build ran it and on which branch; a permission error
-names what bifrost's account lacks, which infra does not yet grant (the plan,
-open question 12). A preview fails at its Neon stage: step 4g's answer has changed. It fails waiting for
+names what bifrost's account lacks, which infra does not yet grant. A preview fails at its Neon stage: step 4g's answer has changed. It fails waiting for
 pods: `kubectl -n preview-<tag> logs deploy/gray -c migrate`, then
 `-c gray`. It fails copying the secret: staging's pod is not running, and
 the synced Secret exists only while a pod mounts its class.

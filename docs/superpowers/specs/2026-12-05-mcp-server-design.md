@@ -1,8 +1,7 @@
 # Gray Tasks: MCP Server — Design
 
 **Date:** 2026-12-05
-**Status:** built, by the plan
-`docs/superpowers/plans/2026-12-05-mcp-server.md`. The owner's decisions
+**Status:** built. The owner's decisions
 are in section 2, those on the design's own questions included (items 8
 to 11); calls marked *(my call)* were made while writing and were not
 agreed in conversation. Nothing is open.

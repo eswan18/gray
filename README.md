@@ -99,12 +99,13 @@ command-line client").
   and every preview shares), the `staging/` and `prod/` overlays, and
   `argocd/` (the Applications and staging's Image Updater, applied by hand).
 - `Makefile` has the targets `types`, `types-check`, `repeat-cases`,
-  `repeat-cases-check`, `image` and `smoke-image`; for the command-line
+  `repeat-cases-check`, `typed-cases`, `typed-cases-check`, `server-deps`,
+  `server-deps-check`, `image` and `smoke-image`; for the command-line
   client `cli`, `install`, `uninstall`, `cli-all`, `cli-check` and
   `cli-test`; and for the web app `web-install`, `web-check`,
   `e2e-browser` and `web-e2e`.
-- `docs/superpowers/specs/` and `docs/superpowers/plans/` hold the design
-  documents and implementation plans. The server's is
+- `docs/superpowers/specs/` holds the design documents, one for each piece
+  of work. The server's is
   `docs/superpowers/specs/2026-11-30-server-design.md`, the web app's
   `docs/superpowers/specs/2026-12-03-web-design.md`.
   `docs/web-accessible-names.md` lists the roles and names the web app's

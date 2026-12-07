@@ -1,8 +1,7 @@
 # Gray Tasks: Web App — Design
 
 **Date:** 2026-12-03
-**Status:** built (2026-12-04), from the plan
-`docs/superpowers/plans/2026-12-03-web.md`. Calls marked *(my call)* were
+**Status:** built (2026-12-04). Calls marked *(my call)* were
 made while writing and were not explicitly agreed in conversation. The
 second phase, section 12's items 1 and 2, is
 `2026-12-05-web-phase2-design.md`; where it changes a screen of version 1

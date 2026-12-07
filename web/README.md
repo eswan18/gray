@@ -2,8 +2,8 @@
 
 What it is and how to run it is in the repository's `README.md`, "The web
 app"; the standing rules for changing it are in `web/CLAUDE.md`. The
-design is `docs/superpowers/specs/2026-12-03-web-design.md`; the plan it was
-built from is `docs/superpowers/plans/2026-12-03-web.md`. The roles and
+design is `docs/superpowers/specs/2026-12-03-web-design.md`, and its second
+phase's `docs/superpowers/specs/2026-12-05-web-phase2-design.md`. The roles and
 accessible names the end-to-end suite finds elements by are listed in
 `docs/web-accessible-names.md`.
 

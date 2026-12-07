@@ -724,7 +724,7 @@ refuses; the client sends `[]` to remove every label.
 
 ## 11. What the server must provide
 
-Additions to the server plan, all small:
+Additions to the server, all small:
 
 1. **`short_id` on every task**, computed among all the tasks the caller
    can see, deleted ones included.
