@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// The examples gray's help and README.md give, for the tests that check
+// The examples gray's help and docs/cli.md give, for the tests that check
 // them: internal/cli's parse every one, and clitest's run every one
 // against the real server.
 

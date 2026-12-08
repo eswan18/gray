@@ -32,7 +32,7 @@ func commandTree() []*cobra.Command {
 	return out
 }
 
-// Every command's help has examples (README.md says so), each a line that
+// Every command's help has examples (docs/cli.md says so), each a line that
 // runs gray, and at least one of them runs the command itself, or for a
 // group one of its commands.
 func TestEveryCommandHasExamples(t *testing.T) {

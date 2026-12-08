@@ -304,7 +304,7 @@ is the highest number in `api/migrations/`, and `exit 0`.
 **If it fails:** the log names the cause and never the address. "does not
 bypass row-level security" means the address is not the owner's; a lock
 timeout or a session error means a pooled host (4b); "dirty" means a
-migration failed partway: follow "When a migration fails" in `README.md`,
+migration failed partway: follow "When a migration fails" below,
 using `psql "$(secret_value gray_prod_migrate_database_url)"` for its SQL.
 
 ### 4e. `gray_app`'s login and password, and the application's address
@@ -668,7 +668,7 @@ Shortly after, staging's Image Updater moves it to PR G2's build:
 | The `gray-migrate` Job's pod `ImagePullBackOff` on `override-required`, and no Deployment | No seed image: step 8. The Job never starts, so nothing else changes; its deadline ends it after 25 minutes |
 | Job pod stuck `ContainerCreating`, `FailedMount` in `kubectl describe pod -l job-name=gray-migrate` | The migrate secret has no version (step 6), or the migrate account's binding is missing (infra). The Job's deadline ends it after 25 minutes and ArgoCD retries; after the fix, to retry at once, terminate the running operation first (ArgoCD's UI: the Application, then **Terminate** on the running sync), then **Sync** |
 | A manual sync fails at once, "another operation is already in progress" | A sync, waiting on the `gray-migrate` hook, is still running. Terminate it first (ArgoCD's UI: the Application, then **Terminate**), then sync |
-| Job `Failed` | `kubectl logs job/gray-migrate`; for "dirty", see "When a migration fails" in `README.md`. The Deployment was not changed |
+| Job `Failed` | `kubectl logs job/gray-migrate`; for "dirty", see "When a migration fails" below. The Deployment was not changed |
 | Pod `CreateContainerConfigError: secret "gray-prod-secrets" not found` | Normal for a few seconds: the CSI driver creates the Secret when the pod's volume mounts. If it lasts, `kubectl describe pod` shows the mount failure |
 | Pod exits 1, log says `refusing to start` | The log lists every problem: `migration:` (the database is not at this build's migration), `collation:` (step 4c), `role:` (`gray_app` has an attribute or membership it must not; never create roles in Neon's console) |
 
@@ -904,7 +904,7 @@ but keep the path `/api/live`.
 
 ## MCP: register, connect, check
 
-The MCP server (`/mcp`; README's "The MCP server") is served only
+The MCP server (`/mcp`; `docs/mcp.md`) is served only
 where `MCP_RESOURCE_URL` is `APP_BASE_URL` followed by `/mcp`, which both
 ConfigMaps set. Its tokens are for that resource alone, which identity
 issues only once it is registered: until then an assistant cannot sign
@@ -1213,6 +1213,82 @@ limit) and for the server failing before it can send.
   versions disable … --secret=gray_<env>_sentry_dsn`): a class still
   naming a secret without an enabled version fails the next pod's mount.
 
+## How a release reaches production
+
+1. Every push to `main` runs Cloud Build's `gray-build` trigger (2nd gen,
+   in `us-central1`) on `cloudbuild.yaml`. It builds the image and pushes
+   it as `us-central1-docker.pkg.dev/ethans-services/containers/gray:<short SHA>`,
+   with the short SHA stamped into the binary, which logs it as `build`
+   when it starts. A build with no `SHORT_SHA` fails rather than push an
+   untagged image.
+2. Staging's Image Updater (`k8s/argocd/image-updater.yaml`) sets the
+   `gray-staging` Application's image to the newest tag that is a bare
+   short SHA, which only that build pushes.
+3. ArgoCD syncs `k8s/staging` with that image, in sync waves: first the
+   namespace, the service accounts, the secret classes and the ConfigMaps;
+   then the `gray-migrate` Job, an ArgoCD `Sync` hook, which runs
+   `gray-server migrate` under its own identity with the owner's
+   connection string as a file (`DATABASE_URL_FILE`); then the Deployment,
+   which starts one new pod and stops the old one once the new one is
+   ready. If the Job fails, the Deployment is not touched and the running
+   pod keeps serving; ArgoCD retries the sync up to five times.
+4. Production has no Image Updater. `bif promote gray` gives `gray-prod` the
+   image staging runs, and ArgoCD does the same in `gray-prod`.
+
+**Previews.** bifrost's `bif preview up <branch>` builds the branch with the manual
+`gray-preview-build` trigger (`cloudbuild-preview.yaml`, tagging the image
+`preview-<short SHA>`, which the Image Updater never takes) and renders
+`k8s/base` alone, with an overlay of its own: a namespace, staging's
+environment with the preview's address, a copy of staging's synced Secret
+pointing at a Neon branch of its own, and a `migrate` initContainer. What
+the base must therefore keep to is in `k8s/CLAUDE.md`.
+
+### Configuration
+
+| Variables | Where they are set |
+|---|---|
+| `PORT` | `gray-config` (`k8s/base/configmap.yaml`) |
+| `ENV`, `APP_BASE_URL`, `IDP_PUBLIC_URL`, `IDP_BASE_URL`, `IDP_AUDIENCE`, `API_RESOURCE_URL`, `MCP_RESOURCE_URL`, `CLI_CLIENT_ID`, `ALLOWED_USER_IDS`, `DATABASE_MAX_CONNS` | `gray-<env>-env-config` (`k8s/<env>/configmap-env.yaml`) |
+| `DATABASE_URL`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | the Secret `gray-<env>-secrets`, which the class of the same name syncs from Secret Manager |
+| `DATABASE_URL_FILE` | the `gray-migrate` Job and production's backup only, naming the file the migrate class mounts |
+| `SENTRY_DSN_FILE` | `gray-<env>-env-config`, naming `/mnt/secrets/SENTRY_DSN`: the file exists once the owner stores the DSN and adds it to the app's class, never synced to the Secret ("Feedback and error tracking: turning it on", above) |
+
+`SHUTDOWN_DELAY`, `LOG_LEVEL` and `HOST` are not set, so they keep their
+defaults. `WEB_DIST` is set by the image itself (`ENV
+WEB_DIST=/app/web` in the `Dockerfile`), not by a manifest, so previews
+serve their branch's web app with nothing more. The pod's 40-second grace period is
+sized for `SHUTDOWN_DELAY`'s default of 5 seconds plus the 20-second
+drain. No ConfigMap may hold a secret or `DATABASE_URL_FILE`. A preview
+inherits staging's `SENTRY_DSN_FILE` but mounts no secrets, so it never
+reports.
+
+### Known limits
+
+- One replica: sign-in's refresh handling needs a shared store before a
+  second.
+- No rollback past a migration.
+- The edge's rate limit on sign-in is per address, so a flood from many
+  addresses can still make sign-ins fail while it lasts.
+- A preview's application can read the owner credential for its own
+  database branch.
+- The owner credential is kept from the application's pod, its service
+  account and the namespace's default account, but not from cluster
+  components that can create pods in the namespace (ArgoCD, and bifrost's
+  own service account).
+- Staging and previews show identity's consent screen.
+- The migrate command gives up after ten minutes, and a second migration
+  starting while one runs waits only fifteen seconds for its lock;
+  revisit both before a migration that rewrites a large table.
+- Neon's free tier suspends a compute after 5 minutes without activity, and
+  nothing in the deployment keeps it awake, so the first request after a
+  pause waits for the database to resume: a few hundred milliseconds by
+  Neon's account, 1 to 3 seconds through sign-in's lookup as production
+  has seen it, and once over 5. The lookup and a new connection wait up to
+  8 seconds; a resume slower than that fails that one request with `503
+  TIMEOUT` and `Retry-After: 1`, which the CLI and the web app send again
+  once for a read or a repeatable write, and an MCP tool call is told that
+  nothing was done.
+
 ## Rolling back
 
 Rollback is forward-only past a migration. The server refuses to start unless
@@ -1252,7 +1328,7 @@ refuses to start; the new pod becomes ready moments later. If the new one
 also fails, fix forward.
 
 **A migration that failed partway** leaves the database marked dirty: follow
-"When a migration fails" in `README.md`, connecting with
+"When a migration fails" below, connecting with
 `psql "$(secret_value gray_<env>_migrate_database_url)"`.
 
 ## Migrations
@@ -1267,8 +1343,8 @@ when you want to look.
 
 Merge the pull request, glance at staging, promote:
 
-1. **Merge.** Staging takes the release by itself (README.md, "From a
-   merge to staging and production").
+1. **Merge.** Staging takes the release by itself ("How a release
+   reaches production", above).
 2. **Glance at staging.** bifrost or ArgoCD shows `gray-staging` synced
    and healthy, and staging answers:
    `GRAY_SERVER=https://staging.graytasks.com gray ls`, or the app in a
@@ -1353,6 +1429,127 @@ applied everywhere. For a database still before them, their pre-flight
 queries are `preflightSQL` in `api/internal/dbtest/label_names_test.go`
 and `labelCasePreflightSQL` in `api/internal/dbtest/label_case_test.go`.
 
+### Applying migrations
+
+From `api/`, with the database owner's connection string in `DATABASE_URL`:
+
+```sh
+DATABASE_URL='postgres://<owner-role>:<password>@<host>/<database>' go run ./cmd/gray-server migrate
+```
+
+- Instead of `DATABASE_URL`, `DATABASE_URL_FILE` may name a file holding the
+  connection string, as a mounted secret does; the command reads it once
+  and drops one trailing newline. Set exactly one of the two: both, or
+  neither, is an error naming them. Neither the string nor the file's
+  contents is ever printed.
+- Connect as the role that owns the database (on Neon, `neondb_owner`). It
+  must be a superuser or have `BYPASSRLS`, because the `SECURITY DEFINER`
+  functions the migrations create run as their owner and only work if it
+  bypasses row-level security. The command refuses to run otherwise.
+- On Neon, use the direct endpoint, not the pooled one: the migration lock
+  is held for a whole session, and the pooler does not keep sessions.
+- The command applies every pending migration under a lock, so two copies
+  started together apply each migration once. It exits 0 only when the
+  database ends at the newest migration in the binary and is not marked
+  dirty, and 1 on any error.
+- The command gives up after 10 minutes, and stops at once on SIGINT or
+  SIGTERM, exiting 1 in either case. What it logs then does not include the
+  connection string.
+- Keep the connection string out of the repository. Files named `.env*` are
+  ignored by git.
+
+### When a migration fails
+
+The runner, golang-migrate, records each migration as started before it
+runs it: it sets the version in `public.schema_migrations` to that
+migration's version, marked dirty, and clears the mark only when the
+migration has finished. A version is the number at the start of a
+migration's file name, so `0004_access_hardening.up.sql` is version 4.
+
+So when a migration fails, the database is left recorded at the failing
+version and marked dirty. `gray-server migrate` exits 1 and logs Postgres's
+error by its SQLSTATE, constraint, table, schema, column and routine, with
+the `line` of the migration that the error's position falls on (1 when
+Postgres gives no position), never by Postgres's message or detail or the
+migration's text, since a message can quote stored values. To read the
+message, run the file by hand in `psql`, as the owner, between `BEGIN;`
+and `ROLLBACK;`. Every later run refuses to go on: it exits 1 and logs,
+for version 4, `Dirty database version 4. Fix and force version.` The
+schema safety check reports the same state as a `migration:` problem.
+
+One failure the command undoes itself: a migration that fails only because
+a request held a table it needed, on a lock timeout, a lock it would not
+wait for, or a deadlock (SQLSTATE 55P03 or 40P01). A migration file of two
+statements or more is one transaction, which Postgres then rolled back
+whole, so the command records the previous version again, not dirty, still
+exits 1, and says so ("could not lock a table it needed ... recorded again,
+not dirty"); the next run, such as the migrate Job's retry, starts the
+migration over. It leaves the mark when the file is one statement, which
+Postgres runs outside a transaction block, so that part of it may have
+committed, or when the file ends its transaction itself, and says that too
+("stays recorded as dirty, for a person to repair"). No migration after 11
+may be either (`TestMigrationsAreOneTransaction`).
+A migration that locks its tables first tries for 30 seconds to lock them
+at a moment no request holds them, and then gives up so; one that replaces
+a view it cannot lock first may deadlock with a request reading it, until
+Postgres ends one of the two after a second. A migration that adds a rule
+over existing rows (12 and 14 did) fails instead, recorded as dirty, while
+a row breaks the rule; run its pre-flight query first
+("A migration that checks existing rows", above).
+
+There are no down migrations, so recovery is by hand:
+
+1. Find and fix the cause of the failure.
+2. Repair whatever the failed migration left half-done. The runner sends
+   each migration file to Postgres as one batch of statements, which
+   Postgres runs as a single transaction when the file holds two
+   statements or more, so a migration that failed on one of its statements
+   normally left none of its changes behind. A file of one statement runs
+   outside a transaction block: a `DO` block in it may have committed part
+   of its work, and a `CREATE INDEX CONCURRENTLY` may have left an invalid
+   index. If the command was stopped instead, by its time limit, a signal
+   or the platform, the migration may have committed just before the stop.
+   Check which of its changes exist. The database must end either exactly as the previous
+   migration left it or exactly as the failed migration would have; undo or
+   complete by hand anything in between.
+3. As the database owner, record the last migration that is fully applied,
+   and clear the mark. For example, if migration 4 left nothing behind:
+
+   ```sql
+   UPDATE public.schema_migrations SET version = 3, dirty = false;
+   ```
+
+   If migration 4 was in fact fully applied, set `version = 4` instead. If
+   no migration is fully applied, because the first one failed, delete the
+   row: `DELETE FROM public.schema_migrations;`.
+4. Run `gray-server migrate` again. It applies every migration after the
+   recorded version.
+
+The message's advice to "force" a version refers to the `force` command of
+golang-migrate's own command-line tool, which this project does not ship;
+the `UPDATE` in step 3 does the same thing.
+
+### The one manual step
+
+The migrations create the roles `gray_app`, `gray_views` and `gray_filter`
+with no password and unable to log in, because no secret may be committed.
+Before the server can connect, enable `gray_app`'s login and give it a
+password by hand, as the owner:
+
+```sql
+ALTER ROLE gray_app LOGIN PASSWORD '<a new, strong password>';
+```
+
+Never commit the password; keep it in your secret store. In `psql`, running
+`ALTER ROLE gray_app LOGIN;` and then `\password gray_app` sets it without the
+password appearing in your shell history or the server's logs.
+
+Roles belong to the whole Postgres cluster, not to one database, so this is
+needed once per cluster. On Neon, a branch copies its parent's roles and
+their passwords at the moment it is created and does not follow later
+changes, so only branches created after this step inherit it. Run the step
+again on any branch that was created before it.
+
 ### If something goes wrong
 
 These use the owner's address, the direct host, through one more helper;
@@ -1378,7 +1575,7 @@ owner_psql() { local env=$1; shift; psql "$(secret_value "gray_${env}_migrate_da
     gives up, look for a long transaction (below).
   - Anything else, "stays recorded as dirty, for a person to repair" among
     it, leaves the new version recorded, dirty: follow "When a migration
-    fails" in `README.md`, with `owner_psql <env>` for its SQL. Record the
+    fails" above, with `owner_psql <env>` for its SQL. Record the
     previous version only once you know nothing of the migration was
     applied ("The version", below).
 - **The Deployment.** If the new pod does not become ready, its log says

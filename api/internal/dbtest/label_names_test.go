@@ -252,7 +252,7 @@ const preflightSQL = `SELECT l.id, l.name, p.name AS project, p.deleted_at IS NO
 // version 12 recorded as dirty, because only a lock failure is recorded at
 // the previous version again. The pre-flight query finds exactly those
 // labels; once they are renamed or deleted and version 11 is recorded
-// again by hand, as "When a migration fails" in README.md says, the
+// again by hand, as the runbook's "When a migration fails" says, the
 // migration completes. Deleted labels so named never stop it, and keep
 // their names.
 func TestLabelNameMigrationRefusesALiveShortcutName(t *testing.T) {

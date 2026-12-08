@@ -63,7 +63,7 @@ It talks to ` + prefs.DefaultServer + ` unless --server, GRAY_SERVER or
 }
 
 // completionExamples are each shell's example of installing its
-// completion script, as README.md gives them.
+// completion script, as docs/cli.md gives them.
 var completionExamples = map[string]string{
 	"zsh":        `  gray completion zsh > "${fpath[1]}/_gray"`,
 	"bash":       "  gray completion bash > ~/.local/share/bash-completion/completions/gray",
@@ -90,7 +90,7 @@ func finishTree(root *cobra.Command) {
 		}
 		switch c.Name() {
 		case "completion":
-			// In gray's words, beside its other commands; README.md says
+			// In gray's words, beside its other commands; docs/cli.md says
 			// how to install each shell's script.
 			c.Short = "Print a shell's completion script"
 			c.Example = strings.Join([]string{completionExamples["zsh"], completionExamples["bash"],
@@ -361,8 +361,8 @@ func knownFlag(fs *pflag.FlagSet, w string) (f *pflag.Flag, attached bool) {
 // CommandPaths returns the path of every command gray has, as "gray add"
 // and "gray comment list", in the order of the command tree, cobra's help
 // and completion commands included and hidden commands (cobra's requests
-// for completions) left out: what README.md must document
-// (TestReadmeDocumentsEveryCommand), and what the tests that no command
+// for completions) left out: what docs/cli.md must document
+// (TestManualDocumentsEveryCommand), and what the tests that no command
 // waits without a terminal must cover (TestNothingWaitsWithoutATerminal).
 func CommandPaths() []string {
 	root := newRootCmd(&app{env: Env{}.withDefaults()})
