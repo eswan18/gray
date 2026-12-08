@@ -15,10 +15,10 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Naming projects, labels and saved filters (MCP design 7.1). A project, a
-// label or a saved filter may be named by its full id or by its name,
-// ignoring case: the command-line client's rule (CLI design 6.1,
-// internal/cli/resolve.go), so that a name means the same thing to an
+// Naming projects, labels and saved filters. A project, a label or a saved
+// filter may be named by its full id or by its name, ignoring case: the
+// command-line client's rule (internal/cli/resolve.go), so that a name
+// means the same thing to an
 // assistant as to gray. Tasks are never named so; they have references.
 // TestNameMatchingIsTheServers, in internal/cli, holds the two matchers to
 // one table of cases.

@@ -9,7 +9,7 @@ import (
 	rrule "github.com/teambition/rrule-go"
 )
 
-// A repeating task's track record (track record design, section 3): how
+// A repeating task's track record: how
 // its occurrences went since its current repeat began, which is when the
 // task was made or when how it repeats last changed. Each occurrence, a
 // date the task was due on, is settled once it is done, skipped or missed;

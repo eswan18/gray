@@ -1,5 +1,5 @@
 // Package rules holds the date arithmetic of repeating tasks and the
-// validation of a task's fields (spec section 8). It is pure: no I/O, no
+// validation of a task's fields. It is pure: no I/O, no
 // clock, and no other package of this module, so it can be tested
 // exhaustively without a database. "Today" is always a parameter.
 //

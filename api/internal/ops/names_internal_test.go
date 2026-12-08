@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// MatchName, the naming rule (MCP design 7.1): a full id by id, else the
+// MatchName, the naming rule: a full id by id, else the
 // name compared as nameKey makes it.
 func TestMatchName(t *testing.T) {
 	work := Named{uuid.MustParse("10000000-0000-4000-8000-000000000001"), "Work"}

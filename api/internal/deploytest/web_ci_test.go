@@ -21,7 +21,7 @@ import (
 	"github.com/moby/patternmatcher/ignorefile"
 )
 
-// The web app reaches the image and CI (web design 10): the Dockerfile
+// The web app reaches the image and CI: the Dockerfile
 // builds it in a Node stage of its own and copies only its output into the
 // runtime image, which serves it from WEB_DIST; .dockerignore sends that
 // build what it reads and nothing else of web/; and the Web job runs what

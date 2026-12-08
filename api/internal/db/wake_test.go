@@ -16,10 +16,9 @@ import (
 )
 
 // The database waking from suspension, imitated by testdb.Proxy, which
-// holds every new connection while it sleeps (server design 5.3, "Waking
-// the database"). Every wait a test makes on the proxy or on a transaction
-// is bounded by hang, which only a bug reaches; no test here races a time
-// limit of the server's.
+// holds every new connection while it sleeps. Every wait a test makes on
+// the proxy or on a transaction is bounded by hang, which only a bug
+// reaches; no test here races a time limit of the server's.
 
 const hang = time.Minute
 

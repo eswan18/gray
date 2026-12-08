@@ -31,7 +31,7 @@ const MaxLabelsPerTask = 50
 
 // A task reference is how a request names a task: its id, with or without
 // hyphens, or any prefix of its 32 hex digits at least 4 long, in either
-// case (design: the command-line client). It is resolved among every task
+// case. It is resolved among every task
 // the caller can see, deleted ones included, in the same transaction as the
 // operation that uses it.
 
@@ -358,7 +358,7 @@ func newTaskFields(in wire.TaskCreate, defRepeat, defOverdue string) store.TaskF
 	}
 }
 
-// CreateTask makes a task, by the caller (design section 7.3). The title is
+// CreateTask makes a task, by the caller. The title is
 // trimmed and required. ProjectID defaults to the caller's personal
 // project, and must be a live project the caller is a member of, else
 // NOT_FOUND. The modes default from the caller's new-task settings, with
@@ -440,7 +440,7 @@ func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
 
 // GetTask returns the live task ref names, in a live project the caller is
 // a member of. The caller's overdue bump_next tasks are rolled forward
-// first, in the same transaction (design section 8.4).
+// first, in the same transaction.
 func (o *Ops) GetTask(ctx context.Context, userID uuid.UUID, ref string) (wire.Task, error) {
 	var t wire.Task
 	err := o.pool.WithUser(ctx, userID, func(tx pgx.Tx) error {
@@ -682,8 +682,8 @@ func (o *Ops) DeleteTask(ctx context.Context, userID uuid.UUID, ref string) (Del
 	return d, nil
 }
 
-// ListTasks lists the caller's tasks that a filter matches (design sections
-// 7.3 and 9). The filter is p.Where, or the saved filter p.FilterID, or,
+// ListTasks lists the caller's tasks that a filter matches. The filter is
+// p.Where, or the saved filter p.FilterID, or,
 // when neither is given or Where is empty or white space, the default
 // filter, "is_ready AND completed_at IS NULL". Giving both is a
 // VALIDATION_ERROR. Every filter, a saved one again, is checked by

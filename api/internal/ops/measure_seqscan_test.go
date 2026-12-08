@@ -29,8 +29,7 @@ import (
 )
 
 // This file is a measurement made by hand, never in CI: the build tag keeps
-// it out of every other build. It answers what the membership design asks
-// before decision D6 is accepted (section 5.4): what turning sequential
+// it out of every other build. It answers what turning sequential
 // scans off in every request transaction costs the requests that write,
 // sign-in, roll-forward and the start-up safety check.
 //
@@ -192,7 +191,7 @@ func measureSeqScan(t *testing.T, analyzed bool) {
 		strings.Join(plansTable, "\n"), strings.Join(scans, "\n"))
 }
 
-// measurements are the operations of the design's section 5.4, in an
+// measurements are the operations measured, in an
 // order where each finds what it needs: reopen reopens what complete
 // completed, and the roll with nothing to move follows the one that moved
 // everything.
@@ -294,7 +293,7 @@ func measurements(tdb *testdb.DB, f *measureFixture) []measured {
 // and a comment; measureTargets tasks of each kind an operation uses up;
 // 200 overdue bump_next tasks; labels and projects to delete; and another
 // user's 14,000 tasks in one project, 100 of them overdue bump_next, the
-// shape in which roll-forward's read scanned gray.tasks (design, 5.4). Every
+// shape in which roll-forward's read scanned gray.tasks. Every
 // table stays under 30,000 rows.
 func seedMeasure(t *testing.T, tdb *testdb.DB) *measureFixture {
 	t.Helper()

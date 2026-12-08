@@ -91,8 +91,8 @@ func TestOpenDropsIdleConnectionsBeforeTheDatabaseSuspends(t *testing.T) {
 // connect_timeout, long enough for the database platform to wake a
 // suspended compute, which production has seen take over 5 s, and as long
 // as auth's lookup of a Gray user, which opens the first connection after a
-// quiet spell (server design 5.3, "Waking the database"). A connect_timeout
-// in the connection string is kept: the tests use it.
+// quiet spell. A connect_timeout in the connection string is kept: the
+// tests use it.
 func TestOpenGivesAConnectionTimeForTheDatabaseToWake(t *testing.T) {
 	const url = "postgres://gray_app:pw@127.0.0.1:1/gray?sslmode=disable"
 	p, err := Open(context.Background(), url)

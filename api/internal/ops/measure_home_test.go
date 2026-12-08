@@ -23,7 +23,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The web app's home screen (GET /api/internal/home, web plan Task 2),
+// The web app's home screen (GET /api/internal/home),
 // measured by hand, never in CI, on TestMeasureDominantCaller's shape
 // (seedDominant): one user with 95% of gray.tasks beside five small ones,
 // at 5,000 and 60,000 tasks, each size and statistics state its own
@@ -33,7 +33,7 @@ import (
 // and with 200 tasks to roll, the default list of 200 through ops for
 // comparison, and the home statement alone (store.HomeTasks), the last
 // also with sequential scans turned back on after the first statement, to
-// show what the setting costs it. Beside them (web phase 2 design 10.6):
+// show what the setting costs it. Beside them:
 // the open counts alone (store.OpenCounts), the home statement and the
 // counts together, in one transaction as Home reads them, and a project's
 // home, the caller's largest project's (half of their tasks and the 200 to

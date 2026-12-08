@@ -75,8 +75,7 @@ func allDays(from, to int) (out []string) { // "from" to "to" as missed
 	return out
 }
 
-// The table: each of design 3.5's rows and section 10's cases, by its
-// settled occurrences.
+// The table: each case, by its settled occurrences.
 func TestRecordSettles(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -155,7 +154,7 @@ func TestRecordSettles(t *testing.T) {
 			[]RecordEvent{{Kind: EventCompleted, Day: day(-1), Current: true}}, nil},
 
 		// A daily task ignored for a week, due 29 November and today 6
-		// December, under each overdue mode (design 3.5).
+		// December, under each overdue mode.
 		{"ignored a week, staying overdue on schedule: each date done or skipped", task(dueOn(1)),
 			[]RecordEvent{done(-7, 0), done(-6, 0), skip(-5, 0), done(-4, 0), done(-3, 0), skip(-2, 0), done(-1, 0), done(0, 0)},
 			[]string{"-7 done", "-6 done", "-5 skipped", "-4 done", "-3 done", "-2 skipped", "-1 done", "+0 done"}},

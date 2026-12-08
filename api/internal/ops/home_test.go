@@ -93,13 +93,13 @@ var seededProjects = []string{"side", "quiet", "doomed"}
 
 func days(n int) *int { return &n }
 
-// homeSeeds are design 5's cases: a task in each section, and beside each
+// homeSeeds are the home's cases: a task in each section, and beside each
 // rule the tasks it must leave out. A task not ready with no due date or one
 // more than seven days away is in no section of the Overview, by the rules'
-// design, and in Later on its project's home (web phase 2 design 10.3). A
-// task due today is in Today whether or not its time has passed, and Overdue
-// holds only tasks shown on an earlier day, timed or not, whatever their
-// time of day (the owner's decision, web design 5); a bump_today task is
+// design, and in Later on its project's home. A task due today is in Today
+// whether or not its time has passed, and Overdue holds only tasks shown on
+// an earlier day, timed or not, whatever their time of day (the owner's
+// decision); a bump_today task is
 // shown on today until it is done, so it is in Today, late or not. A second
 // project, side, holds a task of each section, and a third, quiet, only a
 // completed and an expired task, so that it has no open count.
@@ -447,11 +447,11 @@ func sectionOf(sections map[uuid.UUID]string, ids map[string]uuid.UUID, name str
 
 // Each section's SQL, run as a task list's where through the real filter
 // path, selects exactly the tasks Home put in that section (the owner's
-// decision, web design 5), and, run with a project's project_id, exactly
-// the tasks that project's home put there (web phase 2 design 10.3): for
-// two users with the same kinds of task, before and after a change of time
-// zone that moves one's date. checkHome and checkProjectHome hold each home
-// to its SQL; this test seeds design 5's cases and checks where each one
+// decision), and, run with a project's project_id, exactly the tasks that
+// project's home put there: for two users with the same kinds of task,
+// before and after a change of time zone that moves one's date. checkHome
+// and checkProjectHome hold each home to its SQL; this test seeds
+// homeSeeds and checks where each one
 // lands, on the Overview and on its project's home, and that each project's
 // sections count what the Overview's open counts give it.
 func TestHomeSectionsAreTheirSQL(t *testing.T) {
@@ -867,8 +867,8 @@ func TestHomeShape(t *testing.T) {
 }
 
 // The home says whether the account has ever had a task (ever_had_task),
-// which the web app reads to welcome a new account (web design 5, "A first
-// visit"). A brand-new account has its personal project and nothing else:
+// which the web app reads to welcome a new account. A brand-new account
+// has its personal project and nothing else:
 // no task, label or saved filter, and so has not. A task of any kind in any
 // project the account is a member of says it has: open, completed, expired
 // or deleted, in a live project or a deleted one, its own or one shared

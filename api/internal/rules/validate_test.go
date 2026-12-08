@@ -26,7 +26,7 @@ var acceptedRules = []string{
 	"FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1",
 	"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29",
 	"FREQ=DAILY;UNTIL=20270101",
-	// More of what the design accepts.
+	// More of what is accepted.
 	"FREQ=MONTHLY",
 	"FREQ=YEARLY",
 	"INTERVAL=3;FREQ=DAILY",
@@ -123,7 +123,7 @@ var rejectedRules = map[string]string{
 	"FREQ=DAILY;INTERVAL=2;INTERVAL=3": "INTERVAL appears more than once",
 	// Frequencies.
 	"FREQ=SECONDLY": "at most once a day",
-	// Parts the design does not accept.
+	// Parts not accepted.
 	"FREQ=DAILY;BYHOUR=9":               "BYHOUR is not supported",
 	"FREQ=DAILY;BYMINUTE=30":            "BYMINUTE is not supported",
 	"FREQ=DAILY;BYSECOND=0":             "BYSECOND is not supported",

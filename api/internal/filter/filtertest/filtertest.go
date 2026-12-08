@@ -14,12 +14,12 @@ import (
 // Accepted are filters Parse must accept. Each is also checked for a safe,
 // idempotent rebuild, and run end to end by internal/ops.
 var Accepted = []string{
-	// The four expressions of Task 1.
+	// Four simple expressions.
 	`due_date < CURRENT_DATE + 7`,
 	`'urgent' = ANY(labels)`,
 	`title ILIKE '%tax%' AND NOT is_overdue`,
 	`CASE WHEN priority = 1 THEN true ELSE false END`,
-	// The brief's list.
+	// The default filter, and more.
 	filter.DefaultTaskFilter,
 	`due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 7`,
 	`labels @> ARRAY['a','b']`,
@@ -240,7 +240,7 @@ var Accepted = []string{
 	// (internal/filter, columnWeights). Each is given with its count before
 	// and now. The first was refused before; the rest were accepted, and
 	// the fence's first model, which charged every reference a column's
-	// first-reference weight, refused them (membership design, D12). Those
+	// first-reference weight, refused them. Those
 	// whose items are integers against a boolean fail when run (42883,
 	// boolean = integer); the others run, and their plans are a few hundred
 	// nodes.

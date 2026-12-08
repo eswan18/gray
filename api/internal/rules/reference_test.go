@@ -17,7 +17,7 @@ import (
 // only search() with naiveEval; this compares what callers get, so the
 // modes, the anchor each uses, UNTIL, the range of dates and which rules
 // count as having a BY part are under test too, each decided here from the
-// rule's text and the spec (design section 8), never from parseRule.
+// rule's text, never from parseRule.
 //
 // The reference finds an occurrence by walking the calendar a day at a time
 // from the lower bound and asking of each day whether it is one: the day's
@@ -63,7 +63,7 @@ var refWeekdays = map[string]time.Weekday{
 	"TH": time.Thursday, "FR": time.Friday, "SA": time.Saturday,
 }
 
-// refHasBy is design 8.2's "a rule pinned to calendar days (any BY* part)":
+// refHasBy is whether a rule is pinned to calendar days (any BY* part):
 // from_completion re-anchors only a rule with none. WKST, INTERVAL and
 // UNTIL are not BY parts.
 func refHasBy(rule string) bool {
@@ -333,7 +333,7 @@ func outcome(next time.Time, ok bool, err error) refOutcome {
 
 func refInRange(d time.Time) bool { return !d.Before(Date(1900, 1, 1)) && !d.After(Date(2200, 12, 31)) }
 
-// The reference's answers, from design sections 8.2 to 8.4.
+// The reference's answers.
 
 func refNextOnSchedule(rule string, due time.Time) refOutcome {
 	if !refInRange(due) {
@@ -720,7 +720,7 @@ func compareWithin(t *testing.T, rule string, due, today time.Time, window int, 
 // years, under plain monthly and yearly rules with several intervals and
 // with BYMONTH, from the next day to a century later. A monthly rule on the
 // 31st skips the months without one, and a yearly rule on 29 February
-// recurs only in leap years, 2100 not among them (design 8.2).
+// recurs only in leap years, 2100 not among them.
 func TestMonthEndsAndLeapDaysAgainstTheReference(t *testing.T) {
 	rules := []string{"FREQ=MONTHLY", "FREQ=MONTHLY;INTERVAL=2", "FREQ=MONTHLY;INTERVAL=5", "FREQ=MONTHLY;INTERVAL=12",
 		"FREQ=YEARLY", "FREQ=YEARLY;INTERVAL=2", "FREQ=YEARLY;INTERVAL=3", "FREQ=YEARLY;INTERVAL=4",

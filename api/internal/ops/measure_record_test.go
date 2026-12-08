@@ -19,8 +19,8 @@ import (
 )
 
 // A repeating task's track record (GET /api/v1/tasks/{ref}/record),
-// measured by hand, never in CI, on the track record design's section 6.3
-// seed: another user's daily task with 20,000 events, seeded first; the
+// measured by hand, never in CI, on this seed: another user's daily task
+// with 20,000 events, seeded first; the
 // caller's daily task with about 2,000 events over five and a half years
 // (completed each day, skipped every tenth, nothing every 23rd, a
 // completion undone and redone every 37th); and 30 other tasks of the
@@ -116,7 +116,7 @@ func measureTrackRecord(t *testing.T, cpus string, analyzed bool) {
 	median("GetTask", func() error { _, err := o.GetTask(ctx, caller, task.String()); return err })
 }
 
-// measureRecordInGo times rules.Record on the two histories of design 6.3
+// measureRecordInGo times rules.Record on the two histories above
 // whose every completion passes over dates, so that every one is a span
 // of the walk.
 func measureRecordInGo(t *testing.T) {

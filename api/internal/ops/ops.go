@@ -1,6 +1,5 @@
-// Package ops is the server's operations, one method each (design section
-// 5.1). The HTTP handlers, and anything else that acts for a user, are thin
-// callers of it.
+// Package ops is the server's operations, one method each. The HTTP
+// handlers, and anything else that acts for a user, are thin callers of it.
 //
 // Every method that touches the database opens exactly one db.WithUser
 // transaction, acting as the caller, and does all its work inside it, except
@@ -69,7 +68,7 @@ func New(pool *db.Pool) *Ops {
 	return &Ops{pool: pool, now: time.Now, filters: newFilterLimiter(maxFiltersPerUser, maxFiltersTotal, filterWait)}
 }
 
-// The limits of a list (design section 7.1).
+// The limits of a list.
 const (
 	DefaultLimit = 200
 	MaxLimit     = 1000

@@ -11,16 +11,15 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// homeLimit is the most tasks a home section lists (web design 5).
+// homeLimit is the most tasks a home section lists.
 const homeLimit = 50
 
-// Home is GET /api/internal/home, the web app's home screen, the Overview
-// (web design 5 and 8.2): the four sections of store.HomeSections that are
-// not a project's alone, in order, each with its rule as SQL, how many
-// tasks it holds and the first homeLimit of them, and Coming up's days;
-// each project's open count (web phase 2 design 10.1); and whether the
-// account has ever had a task (web design 5, "A first visit"). It is the
-// web app's own, not the public API.
+// Home is GET /api/internal/home, the web app's home screen, the Overview:
+// the four sections of store.HomeSections that are not a project's alone,
+// in order, each with its rule as SQL, how many tasks it holds and the
+// first homeLimit of them, and Coming up's days; each project's open
+// count; and whether the account has ever had a task, for a first visit's
+// welcome. It is the web app's own, not the public API.
 //
 // As a task list does (ListTasks), it first rolls the caller's overdue
 // tasks forward in a short transaction of its own, which commits; then it
@@ -67,7 +66,7 @@ func (o *Ops) Home(ctx context.Context, userID uuid.UUID) (webwire.Home, error) 
 }
 
 // ProjectHome is GET /api/internal/projects/{id}/home, a project's home
-// screen (web phase 2 design 10.2): the Overview's sections, each holding
+// screen: the Overview's sections, each holding
 // the project's tasks alone, and Later, which holds the project's other
 // open tasks, so that the five hold every one. It is composed as Home is:
 // the roll in a transaction of its own, then, in a second, the project and

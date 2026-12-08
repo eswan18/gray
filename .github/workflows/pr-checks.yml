@@ -293,8 +293,8 @@ jobs:
         # with every goroutine's stack while the job has time left. The
         # slowest package is internal/store, whose plan tests run here only
         # (//go:build !race): 140 s alone with GOMAXPROCS=1 and its Postgres
-        # held to half a CPU (membership design, 7.1, on a 10-core laptop;
-        # 41 s unlimited). 15 minutes is about six times that.
+        # held to half a CPU (on a 10-core laptop; 41 s unlimited). 15
+        # minutes is about six times that.
         if: ${{ !matrix.race }}
         env:
           GRAY_REQUIRE_DOCKER: "1"

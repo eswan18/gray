@@ -188,7 +188,7 @@ WHERE t.id = $1`
 
 	// The tasks of listPage's page, in taskListOrder, each read by id from
 	// gray.tasks_computed, so that a task's labels and label ids are built
-	// for the page alone, not for every match (membership design, D7). The
+	// for the page alone, not for every match. The
 	// page and the lookups run in one statement, so they share one snapshot
 	// and one now(); the final ORDER BY repeats the page's, which ends in
 	// the id and so is total.
@@ -209,7 +209,7 @@ WHERE t.id = $1`
 	// firstStatement) keeps Postgres reading each project through
 	// (project_id, id) rather than scanning the whole table, which it did
 	// for a caller with one project beside one user with many tasks in
-	// another (membership design, 5.2). TestListReadsOnlyTheCallersTasks
+	// another. TestListReadsOnlyTheCallersTasks
 	// holds it in that shape, with a control that scans without the
 	// setting, and TestListMatchesTheOldList holds the rows to the list's
 	// earlier statement.
@@ -727,7 +727,7 @@ func ResolveTask(ctx context.Context, tx pgx.Tx, prefix string) (uuid.UUID, erro
 }
 
 // overdueToRollSQL selects up to $3 of the caller's tasks that roll-forward
-// may move (design section 8.4): live, in a live project, not completed,
+// may move: live, in a live project, not completed,
 // bump_next with a rule, and due before $1, the caller's today. They come
 // most recently due first, then in id order, after the key ($2, $4) when $2
 // is not NULL, so a caller can page through them. Most recent first, so that
@@ -735,7 +735,7 @@ func ResolveTask(ctx context.Context, tx pgx.Tx, prefix string) (uuid.UUID, erro
 // cannot use up a roll's budget before the others move.
 //
 // A task whose rule has ended, its UNTIL date before today, can never move
-// again, and the design leaves it as it is; so it is left out here, rather
+// again; so it is left out here, rather
 // than read and searched again on every roll, where enough of them, due
 // first, would keep every other task from rolling. A rule's UNTIL is its
 // only part written UNTIL=YYYYMMDD, with an optional time after it, so the

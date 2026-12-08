@@ -37,8 +37,8 @@ const (
 // before the second search, so every roll moved one task.
 const rollBudget = 100 * time.Millisecond
 
-// RollOverdue rolls the caller's overdue bump_next tasks forward (design
-// section 8.4) and returns how many it moved: each incomplete, live task in
+// RollOverdue rolls the caller's overdue bump_next tasks forward and
+// returns how many it moved: each incomplete, live task in
 // a live project whose due date is before the caller's today moves to the
 // first occurrence of its rule on or after today, with one skipped event
 // for the occurrence it was due on. A task whose rule has no such

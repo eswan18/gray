@@ -84,10 +84,9 @@ func everyBranch(err error, ok func(error) bool) bool {
 
 // Retry is how a command reaches the database as it starts: `gray-server
 // serve` before its schema safety check, and `gray-server migrate` before
-// its migrations (server design 5.3, "Reaching the database"). An attempt
-// that fails to reach it (Unreachable) is tried again, after FirstWait,
-// then after twice the wait before, up to MaxWait, for as long as Budget
-// allows; any other failure ends at once.
+// its migrations. An attempt that fails to reach it (Unreachable) is tried
+// again, after FirstWait, then after twice the wait before, up to MaxWait,
+// for as long as Budget allows; any other failure ends at once.
 type Retry struct {
 	// Budget bounds the attempts together, from the first one's start: an
 	// attempt is cut short at it, and none starts whose wait would end past

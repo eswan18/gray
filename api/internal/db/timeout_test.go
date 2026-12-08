@@ -68,7 +68,7 @@ func TestTransactionsHaveStatementAndLockTimeouts(t *testing.T) {
 // Every transaction, WithUser's and WithNobody's, turns JIT and sequential
 // scans off from its first statement, for the transaction only: the
 // session keeps the server's defaults, so nothing outlives the transaction
-// on a pooled connection (membership design, D6 and D9).
+// on a pooled connection.
 func TestTransactionsTurnOffJITAndSequentialScans(t *testing.T) {
 	ctx := context.Background()
 	tdb := testdb.Fresh(t)

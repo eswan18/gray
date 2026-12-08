@@ -1,5 +1,5 @@
 // Package db is the connection pool and the only two ways the server runs a
-// query: WithUser and WithNobody (design section 5.2).
+// query: WithUser and WithNobody.
 //
 // Authorization is the database's. Every policy reads the current user
 // through gray.current_user_id(), which reads the transaction-local setting
@@ -57,11 +57,11 @@ const (
 	// It is as long as auth's lookup of a Gray user, which opens the first
 	// connection after a quiet spell: the database platform (Neon) suspends
 	// an idle compute, and its proxy holds a new connection while it wakes
-	// the compute, which production has seen take from 1 to over 5 seconds
-	// (server design 5.3, "Waking the database"). pgxpool opens a
-	// connection in a goroutine of its own that the caller's context does
-	// not end, so one that its caller stopped waiting for still ends here,
-	// and, made in time, is kept for the next caller.
+	// the compute, which production has seen take from 1 to over 5
+	// seconds. pgxpool opens a connection in a goroutine of its own that
+	// the caller's context does not end, so one that its caller stopped
+	// waiting for still ends here, and, made in time, is kept for the next
+	// caller.
 	connectTimeout = 8 * time.Second
 	// rollbackTimeout bounds the rollback after a failure. The rollback
 	// runs even when the request's context is already done, which may be
@@ -349,14 +349,14 @@ func (p *Pool) begin(ctx context.Context, currentUser string, fn func(tx pgx.Tx)
 //   - It turns JIT off. Postgres compiles a plan whose estimated cost is
 //     over jit_above_cost before it reads the first row, and the statement
 //     timeout does not interrupt the compiler; no request's plan gained
-//     from it where it was measured (membership design, D9). A filter
-//     turns it off again in its savepoint (internal/store).
+//     from it where it was measured. A filter turns it off again in its
+//     savepoint (internal/store).
 //   - It turns sequential scans off, so that a statement reaches
 //     gray.tasks through an index, where the policies' membership array is
 //     the index condition, and reads none of another user's rows: without
 //     it the list's short ids, its page and roll-forward read every user's
-//     tasks in a database with few projects (membership design, D6). It
-//     only steers: a statement no index can serve still scans.
+//     tasks in a database with few projects. It only steers: a statement
+//     no index can serve still scans.
 //
 // A statement or lock timeout ends the statement with SQLSTATE 57014 or
 // 55P03, both db.Timeout.

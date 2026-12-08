@@ -1,9 +1,7 @@
 # Deploying Gray Tasks: the owner's runbook
 
 Everything that must be done by hand to put Gray on the platform, in order.
-It follows section 12 of the deployment design
-(`docs/superpowers/specs/2026-12-01-deploy-design.md`). The first deploy's
-steps merge these pull requests:
+The first deploy's steps merge these pull requests:
 
 | Pull request | Repository | Merged in step |
 |---|---|---|
@@ -906,8 +904,7 @@ but keep the path `/api/live`.
 
 ## MCP: register, connect, check
 
-The MCP server (`/mcp`; README's "The MCP server" and the MCP design,
-`docs/superpowers/specs/2026-12-05-mcp-server-design.md`) is served only
+The MCP server (`/mcp`; README's "The MCP server") is served only
 where `MCP_RESOURCE_URL` is `APP_BASE_URL` followed by `/mcp`, which both
 ConfigMaps set. Its tokens are for that resource alone, which identity
 issues only once it is registered: until then an assistant cannot sign
@@ -1034,7 +1031,7 @@ saying nothing was done (a web or CLI request, `503 TIMEOUT`), and the
 log has the warning `auth: a user lookup ran out of time before the
 database answered`. Now and then is a slow wake; every request, a
 database that does not answer, for which Neon's console is the place to
-look (server design 5.3, "Waking the database").
+look.
 
 ### Revoking, and turning it off
 
@@ -1059,8 +1056,7 @@ look (server design 5.3, "Waking the database").
 Gray sends nothing to Sentry until the server finds a DSN, and every
 deploy before then runs exactly as before: `GET /api/v1/config` says
 `"feedback": false`, the account menu has no "Report a problem", and
-`gray feedback` says it is off (feedback and errors design,
-`docs/superpowers/specs/2026-12-07-feedback-and-errors-design.md`). Each
+`gray feedback` says it is off. Each
 environment's ConfigMap already names the file
 (`SENTRY_DSN_FILE=/mnt/secrets/SENTRY_DSN`); turning it on is a Sentry
 project, one secret per environment, two lines in the environment's

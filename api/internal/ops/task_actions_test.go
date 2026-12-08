@@ -108,7 +108,7 @@ func TestCompleteOneOff(t *testing.T) {
 	assert.Empty(t, e.list(e.a, wire.TaskListParams{}))
 }
 
-// With ops.NamedOccurrence, as the MCP server calls them (MCP design 9), a
+// With ops.NamedOccurrence, as the MCP server calls them, a
 // completion or a skip of a task with a due date must name its occurrence:
 // null is refused on occurrence_date, after the guard, and nothing changes.
 // A named occurrence acts as it does without the option, and an undated
@@ -183,7 +183,7 @@ func TestNamedOccurrence(t *testing.T) {
 }
 
 // Each repeat mode moves the due date as the matching row of the rules
-// package's table does (design section 8.2), with one completed event for
+// package's table does, with one completed event for
 // the occurrence completed. The due time, the lead and the modes stay, and
 // is_ready follows the new date.
 func TestCompleteRepeatingModes(t *testing.T) {
@@ -264,8 +264,8 @@ func TestCompleteFromCompletionTwiceInADay(t *testing.T) {
 }
 
 // The refusal above holds only while the task's last completion stands as
-// it left it (design 8.2: "the task's last completion, with no edit
-// since"). A from_completion task edited after today's completion, or whose
+// it left it, with no edit since. A from_completion task edited after
+// today's completion, or whose
 // latest event is a skip rather than a completion, is completed again,
 // though the completion leaves its due date where it is, and the completion
 // is logged.
