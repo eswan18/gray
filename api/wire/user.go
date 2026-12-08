@@ -14,7 +14,7 @@ type User struct {
 	Timezone          string    `json:"timezone"`
 	PersonalProjectID uuid.UUID `json:"personal_project_id"`
 	// NewTaskRepeatMode and NewTaskOverdueMode are the modes a new task
-	// gets when its request gives none (design section 7.3).
+	// gets when its request gives none.
 	NewTaskRepeatMode  string `json:"new_task_repeat_mode"`
 	NewTaskOverdueMode string `json:"new_task_overdue_mode"`
 	// Today is the current date in Timezone, by the database's clock.

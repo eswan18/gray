@@ -78,10 +78,10 @@ func TestRunMigrateFails(t *testing.T) {
 }
 
 // A migration that Postgres refuses is logged by the error's SQLSTATE, its
-// identifiers and the line of the migration, never by Postgres's message
-// or detail, which golang-migrate copies into its own error and which can
+// identifiers and the line of the migration, never by Postgres's message or
+// detail, which golang-migrate copies into its own error and which can
 // quote stored values ("Key (name)=(...) is duplicated"), and never by the
-// migration's text, which its error holds whole (design 5.1).
+// migration's text, which its error holds whole.
 func TestAFailedMigrationLogsNoPostgresText(t *testing.T) {
 	message, detail, statement := marker(t, "message"), marker(t, "detail"), marker(t, "statement")
 	pgErr := &pgconn.PgError{Severity: "ERROR", Code: "23505", Message: "could not create unique index " + message,

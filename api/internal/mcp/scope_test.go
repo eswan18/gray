@@ -18,9 +18,8 @@ const (
 
 // A 2026-07-28 tools/call whose Mcp-Name names a tool the token lacks the
 // scope for is HTTP 403 insufficient_scope naming that scope, the step-up
-// challenge (design 6.3), before anything runs; a name written as base64,
-// as the specification writes one that is not safe in a header, is read
-// so.
+// challenge, before anything runs; a name written as base64, as the
+// specification writes one that is not safe in a header, is read so.
 func TestTheStepUpChallenge(t *testing.T) {
 	w := newWorld(t)
 	for _, c := range []struct {

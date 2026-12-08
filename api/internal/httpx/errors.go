@@ -3,13 +3,13 @@
 // panic recovery and no-store middleware. It knows nothing about any route.
 //
 // Every error response is the envelope {"error":{"code","message","fields"?}}
-// (design section 7.1), with one of these codes: VALIDATION_ERROR (400),
-// UNAUTHORIZED (401 with no caller, 403 with one), NOT_FOUND (404),
-// CONFLICT (409: the request cannot be done in the resource's present
-// state, and sending it again will not help), BUSY (429, with Retry-After:
-// try again in a moment), TIMEOUT (503, with Retry-After: the request ran
-// out of time), DATABASE_ERROR (500) and UNKNOWN_ERROR (500). Sign-in's
-// 503s use UNKNOWN_ERROR.
+// with one of these codes: VALIDATION_ERROR (400), UNAUTHORIZED (401 with
+// no caller, 403 with one), NOT_FOUND (404), CONFLICT (409: the request
+// cannot be done in the resource's present state, and sending it again
+// will not help), BUSY (429, with Retry-After: try again in a moment),
+// TIMEOUT (503, with Retry-After: the request ran out of time),
+// DATABASE_ERROR (500) and UNKNOWN_ERROR (500). Sign-in's 503s use
+// UNKNOWN_ERROR.
 package httpx
 
 import (

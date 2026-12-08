@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-// What is sent (feedback and errors design, section 4). These types are
-// the allowlist: an event holds these fields and no other, and only the
-// functions of server.go, browser.go and feedback.go fill them. There is no
-// free-form map but tags, whose names are tagNames' alone.
+// What is sent (api/CLAUDE.md, "What may reach Sentry"). These types are
+// the allowlist: an event holds these fields and no other, and only
+// server.go's, browser.go's and feedback.go's functions fill them. There is
+// no free-form map but tags, whose names are tagNames' alone.
 
 // event is the payload of an "event" or a "feedback" envelope item.
 type event struct {

@@ -212,8 +212,8 @@ func TestTheAppsPageIsIndexHTML(t *testing.T) {
 	}
 }
 
-// The app's policy is exactly design 8.1's: nothing from another origin,
-// no inline script, no framing, no <base>, forms only to this origin.
+// The app's policy is exactly this: nothing from another origin, no inline
+// script, no framing, no <base>, forms only to this origin.
 func TestTheAppsPolicy(t *testing.T) {
 	directives := map[string]string{}
 	for _, d := range strings.Split(appPolicy, "; ") {

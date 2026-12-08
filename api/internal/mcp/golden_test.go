@@ -19,10 +19,10 @@ var update = flag.Bool("update", false, "rewrite the golden files from what the 
 // receives it: every name, title, description, schema and annotation.
 const goldenTools = "testdata/tools.golden.json"
 
-// What a model sees is a contract (design 16): the tools/list result is
-// the golden file, byte for byte once indented, and changes only when the
-// file does, in the same commit, as a diff a reviewer reads like code.
-// -update rewrites it.
+// What a model sees is a contract: the tools/list result is the golden
+// file, byte for byte once indented, and changes only when the file does,
+// in the same commit, as a diff a reviewer reads like code. -update
+// rewrites it.
 func TestToolListIsTheGolden(t *testing.T) {
 	w := newWorld(t)
 	res := w.post(legacy, bothScopes, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)

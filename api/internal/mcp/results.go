@@ -12,12 +12,12 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The results (design 7.3). Every member is present, null for no value,
-// and no array is ever null, as in the API. Dates are YYYY-MM-DD on the
-// account's calendar, times HH:MM on its clock, timestamps RFC 3339 in
-// UTC. A tool's output schema is inferred from its type here
-// (outputSchema), so that what the SDK checks every result against is
-// exactly what the type gives; the golden file holds both.
+// The results. Every member is present, null for no value, and no array is
+// ever null, as in the API. Dates are YYYY-MM-DD on the account's calendar,
+// times HH:MM on its clock, timestamps RFC 3339 in UTC. A tool's output
+// schema is inferred from its type here (outputSchema), so that what the
+// SDK checks every result against is exactly what the type gives; the
+// golden file holds both.
 
 // taskRow is a task as lists and the overview show it: the fields of
 // api.tasks a person uses, named as a filter names them where they mean
@@ -280,10 +280,10 @@ func notNullArrays(s *jsonschema.Schema) {
 	notNullArrays(s.Items)
 }
 
-// resultText is a result's one text block (design 7.1): summary, a line
-// that holds no text a person wrote, then the result as compact JSON, in
-// which every person-written string is quoted and escaped, for clients
-// that read only text.
+// resultText is a result's one text block: summary, a line that holds no
+// text a person wrote, then the result as compact JSON, in which every
+// person-written string is quoted and escaped, for clients that read only
+// text.
 func resultText(summary string, out any) (string, error) {
 	b, err := json.Marshal(out)
 	if err != nil {

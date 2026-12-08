@@ -101,9 +101,9 @@ const (
 )
 
 // ServeHTTP answers POST /mcp for a request that passed the gate. A JSON
-// array, a batch of the 2025-03-26 revision, is 400 before the SDK sees
-// it: one message per request, so one tool call (design 10). Everything
-// else is the SDK's, with the request's server built for its caller.
+// array, a batch of the 2025-03-26 revision, is 400 before the SDK sees it:
+// one message per request, so one tool call. Everything else is the SDK's,
+// with the request's server built for its caller.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w = &noStore{ResponseWriter: w}
 	claims, ok := h.o.Claims(r.Context())
@@ -139,18 +139,17 @@ const (
 	modernVersion = "2026-07-28"
 )
 
-// stepUp is the scope challenge (design 6.3; the specification's
-// authorization, "Scope Challenge Handling"): a 2026-07-28 tools/call whose
-// Mcp-Name names a tool that needs a scope the token lacks is answered 403
-// insufficient_scope, naming that scope, before the SDK sees it: the
-// answer that makes a client ask the person for more. It reads the
-// headers only, one of each, as the SDK reads them, and the SDK then holds
-// them to the body, so a header that names another tool than the body does
-// is refused there. It is a courtesy, not the authority: whatever it lets
-// through, the tool the SDK dispatches checks its own scope where it runs
-// (server.go's receive, tools.go's begin), and an older request, which
-// carries no such headers, meets only that check. tools/list is never
-// challenged.
+// stepUp is the scope challenge (the specification's authorization, "Scope
+// Challenge Handling"): a 2026-07-28 tools/call whose Mcp-Name names a tool
+// that needs a scope the token lacks is answered 403 insufficient_scope,
+// naming that scope, before the SDK sees it: the answer that makes a client
+// ask the person for more. It reads the headers only, one of each, as the
+// SDK reads them, and the SDK then holds them to the body, so a header that
+// names another tool than the body does is refused there. It is a courtesy,
+// not the authority: whatever it lets through, the tool the SDK dispatches
+// checks its own scope where it runs (server.go's receive, tools.go's
+// begin), and an older request, which carries no such headers, meets only
+// that check. tools/list is never challenged.
 func (h *Handler) stepUp(r *http.Request, c Claims) (scope string, refuse bool) {
 	one := func(name string) (string, bool) {
 		v := r.Header.Values(name)
@@ -287,12 +286,12 @@ func isBatch(body []byte) bool {
 	return len(rest) > 0 && rest[0] == '['
 }
 
-// OriginRule is the MCP specification's Origin check (design 6.6): a
-// request whose Origin header is there more than once, is "null", or is not
-// one well-formed http or https origin is 403. Any well-formed origin
-// passes: what origin Claude's servers send is not documented, a page on
-// another site cannot reach /mcp at all (httpx.JSONOnly, and no CORS), and
-// /mcp reads no cookie. It comes before the gate.
+// OriginRule is the MCP specification's Origin check: a request whose
+// Origin header is there more than once, is "null", or is not one
+// well-formed http or https origin is 403. Any well-formed origin passes:
+// what origin Claude's servers send is not documented, a page on another
+// site cannot reach /mcp at all (httpx.JSONOnly, and no CORS), and /mcp
+// reads no cookie. It comes before the gate.
 func OriginRule(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origins := r.Header.Values("Origin")

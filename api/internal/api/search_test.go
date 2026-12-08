@@ -57,10 +57,10 @@ func TestTaskListTakesQ(t *testing.T) {
 	}
 }
 
-// The search narrowed to a project (web phase 2 design 6.7) is the task
-// list's project_id beside q or where: each keeps only that project's
-// tasks, and a project the caller cannot see, another user's or one that
-// never was, is 404 for both, as a project's home is.
+// The search narrowed to a project is the task list's project_id beside q
+// or where: each keeps only that project's tasks, and a project the caller
+// cannot see, another user's or one that never was, is 404 for both, as a
+// project's home is.
 func TestTaskListScopesQAndWhereToAProject(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

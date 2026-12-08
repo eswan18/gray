@@ -1,8 +1,7 @@
 package wire
 
 // PublicConfig is GET /api/v1/config, which needs no sign-in: what a client
-// needs to start one (design section 7.2, CLI design section 11). None of
-// it is secret.
+// needs to start one. None of it is secret.
 type PublicConfig struct {
 	// Environment is the server's ENV, such as prod or staging.
 	Environment string `json:"environment"`

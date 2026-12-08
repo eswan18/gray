@@ -15,8 +15,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// homePath is the web app's home screen, outside /api/v1: the web app's
-// own route, not the public API (web design 8.2).
+// homePath is the web app's home screen, outside /api/v1: the web app's own
+// route, not the public API.
 const homePath = "/api/internal/home"
 
 // GET /api/internal/home is a user route like any other: a browser session

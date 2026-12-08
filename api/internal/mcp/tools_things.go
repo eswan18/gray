@@ -6,10 +6,10 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The writes of projects, labels and saved filters (design 7.4):
-// create_project, rename_project, create_label, rename_label, save_filter
-// and update_filter. A rename and update_filter take an id, never a name:
-// a name that matched two things could not pick one (design 7.1).
+// The writes of projects, labels and saved filters: create_project,
+// rename_project, create_label, rename_label, save_filter and
+// update_filter. A rename and update_filter take an id, never a name: a
+// name that matched two things could not pick one.
 
 func nameSchema(description string) *jsonschema.Schema { return text(description, 1, maxNameOrID) }
 

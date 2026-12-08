@@ -11,8 +11,8 @@ import (
 const msgCrossSite = "Cross-site request refused"
 
 // CrossSite refuses, with 403 UNAUTHORIZED "Cross-site request refused",
-// any request that may have come from another site's page (design section
-// 6.4). It runs before authentication.
+// any request that may have come from another site's page. It runs before
+// authentication.
 //
 // GET and HEAD pass: they change nothing. Every other method, OPTIONS
 // included (there is no CORS support), must have exactly one Content-Type,

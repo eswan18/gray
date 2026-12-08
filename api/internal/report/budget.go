@@ -2,15 +2,14 @@ package report
 
 import "time"
 
-// The caps (feedback and errors design, decision 9). They bound what Gray
-// sends against Sentry's free plan, shared with the owner's other project,
-// and keep any one source from spending another's: the server's errors,
-// the browser's and feedback each have budgets of their own, so that no
-// amount of browser traffic stops a server error being sent, and each
-// person's are well below the day's in all, so that no one account spends
-// the day for everyone. A person is keyed by their Gray user id, which
-// every signed-in caller has, browser or command line; it is the
-// limiter's key alone and never sent.
+// The caps (the owner's decision). They bound what Gray sends against
+// Sentry's free plan, shared with the owner's other project, and keep any
+// one source from spending another's: the server's errors, the browser's
+// and feedback each have budgets of their own, so that no amount of browser
+// traffic stops a server error being sent, and each person's are well below
+// the day's in all, so that no one account spends the day for everyone. A
+// person is keyed by their Gray user id, which every signed-in caller has,
+// browser or command line; it is the limiter's key alone and never sent.
 //
 //	server errors:  60 an hour, 70 a day; one a fingerprint an hour
 //	browser errors: 10 an hour and 20 a day a person; 30 a day in all

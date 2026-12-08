@@ -39,14 +39,14 @@ func (h *Handler) serverFor(r *http.Request) *mcpsdk.Server {
 	return st.server
 }
 
-// build is the server of one request (design 5.2): named gray, with the
-// build's version and the instructions; tools only, with no listChanged,
-// since the list never changes; every list result private and stale at
-// once, since it is the caller's; every tool, whatever the caller's
-// scopes, so that a read-only token's write call can lead to a step-up;
-// and the middleware that refuses subscriptions/listen and checks and logs
-// each tool call. It builds no schema: the cache, shared by every request,
-// resolves each tool's once.
+// build is the server of one request: named gray, with the build's version
+// and the instructions; tools only, with no listChanged, since the list
+// never changes; every list result private and stale at once, since it is
+// the caller's; every tool, whatever the caller's scopes, so that a
+// read-only token's write call can lead to a step-up; and the middleware
+// that refuses subscriptions/listen and checks and logs each tool call. It
+// builds no schema: the cache, shared by every request, resolves each
+// tool's once.
 func (h *Handler) build(st *requestState) *mcpsdk.Server {
 	s := mcpsdk.NewServer(&mcpsdk.Implementation{Name: serverName, Title: "Gray Tasks", Version: h.o.Version},
 		&mcpsdk.ServerOptions{
@@ -71,12 +71,11 @@ func (h *Handler) build(st *requestState) *mcpsdk.Server {
 const methodListen = "subscriptions/listen"
 
 // receive is the server's middleware. It refuses subscriptions/listen at
-// once, so that no request holds a stream open (design 4). And it wraps
-// every tools/call: it refuses a token without the tool's scope before the
-// SDK checks the arguments, so that the scope is the first thing a call
-// meets (design 6.4), and it logs the call's one line when the call ends,
-// however it ends: refused, its arguments refused by the schema, failed or
-// done.
+// once, so that no request holds a stream open. And it wraps every
+// tools/call: it refuses a token without the tool's scope before the SDK
+// checks the arguments, so that the scope is the first thing a call meets,
+// and it logs the call's one line when the call ends, however it ends:
+// refused, its arguments refused by the schema, failed or done.
 func (h *Handler) receive(st *requestState) mcpsdk.Middleware {
 	return func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 		return func(ctx context.Context, method string, req mcpsdk.Request) (res mcpsdk.Result, err error) {

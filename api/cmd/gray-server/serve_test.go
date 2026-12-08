@@ -201,8 +201,8 @@ func TestStartingLineNamesTheBuild(t *testing.T) {
 }
 
 // A refusal to start that is Postgres's is logged by its SQLSTATE, never by
-// its message (design 5.1): here the database refuses gray_app's password,
-// which start-up never tries again.
+// its message: here the database refuses gray_app's password, which
+// start-up never tries again.
 func TestARefusalToStartLogsNoPostgresMessage(t *testing.T) {
 	tdb := testdb.Fresh(t)
 	u, err := url.Parse(tdb.AppURL)

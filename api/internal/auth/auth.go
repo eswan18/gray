@@ -1,7 +1,7 @@
-// Package auth signs requests in (design section 6): it validates
-// identity's access tokens, keeps the browser's session in cookies and
-// refreshes it, gates bearer requests from the command-line client, applies
-// the allowlist, and maps each signed-in person to a Gray user.
+// Package auth signs requests in: it validates identity's access tokens,
+// keeps the browser's session in cookies and refreshes it, gates bearer
+// requests from the command-line client, applies the allowlist, and maps
+// each signed-in person to a Gray user.
 //
 // There is no session store: the browser's cookies hold identity's own
 // tokens, and every request validates its token in full. Three token
@@ -117,12 +117,12 @@ func (a *Auth) now() time.Time { return a.nowFn() }
 // Middleware resolves the caller of every request and puts it where
 // CallerFrom finds it. Apply it around /api/v1, inside httpx.CrossSite.
 //
-// A request with an Authorization header is a bearer request (design 6.3):
-// its cookies are ignored entirely, and a missing, bad or unscoped token is
-// refused here, never downgraded to anonymous. Any other request is signed
-// in by its token cookie, refreshed first if it is about to expire (design
-// 6.2); without a good one it carries on anonymous. Middleware never
-// redirects: Require answers 401 where a caller is needed.
+// A request with an Authorization header is a bearer request: its cookies
+// are ignored entirely, and a missing, bad or unscoped token is refused
+// here, never downgraded to anonymous. Any other request is signed in by
+// its token cookie, refreshed first if it is about to expire; without a
+// good one it carries on anonymous. Middleware never redirects: Require
+// answers 401 where a caller is needed.
 func (a *Auth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// httpx.HasAuthorization is the very test httpx.CrossSite makes

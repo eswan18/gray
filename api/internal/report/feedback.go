@@ -7,11 +7,10 @@ import (
 	"strings"
 )
 
-// A person's feedback (feedback and errors design, 4.2 and 5.2): sent at
-// once, as Sentry user feedback, so that the route can say whether it
-// arrived.
+// A person's feedback: sent at once, as Sentry user feedback, so that the
+// route can say whether it arrived.
 
-// feedbackNamesTheWriter is the owner's decision 4: a feedback names its
+// feedbackNamesTheWriter is the owner's decision: a feedback names its
 // writer by identity username, so that a reply can find them. false sends
 // the account's tag alone, as errors do.
 const feedbackNamesTheWriter = true
@@ -44,8 +43,8 @@ func ValidFeedbackKind(kind string) bool { return kind == "bug" || kind == "idea
 
 var cliVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$`)
 
-// feedbackEvent is f's event: the message, the writer (decision 4), the
-// error it concerns, and the tags of its kind and where it came from.
+// feedbackEvent is f's event: the message, the writer, the error it
+// concerns, and the tags of its kind and where it came from.
 func (r *Reporter) feedbackEvent(f Feedback) event {
 	ev := r.base("other", "info")
 	ev.Logger = "gray-feedback"

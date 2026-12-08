@@ -11,8 +11,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The writes of projects, labels and saved filters reach ops as the
-// design says; a rename takes an id, never a name.
+// The writes of projects, labels and saved filters reach ops as called; a
+// rename takes an id, never a name.
 func TestProjectLabelAndFilterWrites(t *testing.T) {
 	w := newWorld(t)
 	session := w.connect(legacy, "gray:write")

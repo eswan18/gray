@@ -270,7 +270,7 @@ var statusesOf = map[string][]int{
 	"UNKNOWN_ERROR":    {500, 503},
 }
 
-// checkEnvelope holds an error response to design 7.1's shape:
+// checkEnvelope holds an error response to the envelope:
 // {"error":{"code","message","fields"?}}, nothing else, a known code that
 // fits the status, a message, fields only as a map of lists, and nothing
 // from Postgres.

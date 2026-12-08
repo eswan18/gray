@@ -1,6 +1,6 @@
 // Package config reads the server's environment once, at start-up, and
-// refuses a bad one with every problem listed together (design section 11).
-// There is no .env loading.
+// refuses a bad one with every problem listed together. There is no .env
+// loading.
 //
 // Three values are secret: DATABASE_URL, IDP_CLIENT_SECRET and SENTRY_DSN.
 // No error from Load quotes any variable's value except PORT, ENV,
@@ -91,12 +91,12 @@ type Config struct {
 	// WebDist (WEB_DIST, default ./web/dist) is the built web app.
 	WebDist string
 	// SentryDSN (SENTRY_DSN, optional, secret) is where the server sends
-	// its errors, the browser's and people's feedback (feedback and errors
-	// design, section 3.3). SentryDSNFile (SENTRY_DSN_FILE, optional, a
-	// path, not secret) names a file holding it instead, as a mounted
-	// secret provides it; serve reads the file at start-up. At most one may
-	// be set. Neither set, an unreadable file or a DSN that does not parse
-	// turns reporting off; the server starts either way.
+	// its errors, the browser's and people's feedback. SentryDSNFile
+	// (SENTRY_DSN_FILE, optional, a path, not secret) names a file holding
+	// it instead, as a mounted secret provides it; serve reads the file at
+	// start-up. At most one may be set. Neither set, an unreadable file or
+	// a DSN that does not parse turns reporting off; the server starts
+	// either way.
 	SentryDSN     string
 	SentryDSNFile string
 
@@ -185,7 +185,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c.AppBaseURL = checkURL("APP_BASE_URL", c.AppBaseURL, origin)
 	c.APIResourceURL = checkURL("API_RESOURCE_URL", c.APIResourceURL, nil)
 	// A malformed MCP_RESOURCE_URL turns MCP off rather than stopping the
-	// server (design 6.7): MCP is the one part of it that needs the value.
+	// server: MCP is the one part of it that needs the value.
 	if c.MCPResourceURL != "" {
 		u, problem := parseHTTPURL("MCP_RESOURCE_URL", c.MCPResourceURL)
 		if problem == "" {
@@ -340,8 +340,8 @@ func mcpResource(name, raw string, u *url.URL) (string, string) {
 }
 
 // MCPResource is the MCP server's resource, and true, when /mcp is served:
-// MCP_RESOURCE_URL is set and is APP_BASE_URL followed by /mcp (design
-// 6.7). Otherwise it is "" and false, and /mcp answers 503.
+// MCP_RESOURCE_URL is set and is APP_BASE_URL followed by /mcp. Otherwise
+// it is "" and false, and /mcp answers 503.
 func (c Config) MCPResource() (string, bool) {
 	if c.MCPResourceURL == "" || c.AppBaseURL == "" || c.MCPResourceURL != c.AppBaseURL+mcpPath {
 		return "", false

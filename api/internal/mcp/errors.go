@@ -11,13 +11,12 @@ import (
 	"github.com/eswan18/gray/api/internal/ops"
 )
 
-// A tool's errors (design section 11). Every one is a tool error
-// (isError), so that the model sees it and can correct itself. Its text is
-// Gray's own: ops' message and fields, which never hold Postgres's text,
-// or one of the fixed texts below; never an error's own text from
-// anywhere else.
+// A tool's errors. Every one is a tool error (isError), so that the model
+// sees it and can correct itself. Its text is Gray's own: ops' message and
+// fields, which never hold Postgres's text, or one of the fixed texts
+// below; never an error's own text from anywhere else.
 
-// The fixed texts of design 11.
+// The fixed texts.
 const (
 	msgCouldNotAnswer = "Gray could not answer just now; try again in a moment"
 	msgMayOrMayNot    = "Gray could not confirm the change: it may or may not have been made. " +
@@ -121,9 +120,9 @@ func failure(err error) (text, outcome string) {
 	return msgCouldNotAnswer, httpx.CodeUnknown
 }
 
-// opsText is design 11's text for an *ops.Error: its message, then each of
-// its fields' messages as "member: message", one to a line, the members
-// named as the tool names them.
+// opsText is the text for an *ops.Error: its message, then each of its
+// fields' messages as "member: message", one to a line, the members named
+// as the tool names them.
 func opsText(e *ops.Error, kind string, isChange bool) string {
 	switch e.Code {
 	case ops.CodeValidation:

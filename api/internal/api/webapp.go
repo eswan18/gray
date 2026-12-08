@@ -15,10 +15,10 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// The web app (web design 8.1) is served by the router's fallback: a request
-// no route matches comes here, and only GET and HEAD of the app's own paths
-// are answered with anything but NOT_FOUND. Every response still passes
-// through the outer middleware (security headers, request id, log).
+// The web app is served by the router's fallback: a request no route
+// matches comes here, and only GET and HEAD of the app's own paths are
+// answered with anything but NOT_FOUND. Every response still passes through
+// the outer middleware (security headers, request id, log).
 
 // appPolicy is the Content-Security-Policy of the app's page, index.html. It
 // replaces the API's default-src 'none' on that response only: scripts,
@@ -62,11 +62,10 @@ var fileTypes = map[string]string{
 }
 
 // accountMeta is the element of the built index.html that says whose
-// session the browser holds (instant-open design 3.3), exactly as the
-// page's source, web/index.html, writes it: serveIndex fills its content
-// with the account's tag when the request carries a good account cookie,
-// and leaves it empty otherwise. TestTheRepositorysPageHoldsAccountMeta
-// holds the source to it.
+// session the browser holds, exactly as the page's source, web/index.html,
+// writes it: serveIndex fills its content with the account's tag when the
+// request carries a good account cookie, and leaves it empty otherwise.
+// TestTheRepositorysPageHoldsAccountMeta holds the source to it.
 const accountMeta = `<meta name="gray-account" content="" />`
 
 // accountMetaOpen is accountMeta up to its content's value.

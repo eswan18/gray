@@ -588,11 +588,11 @@ func TestConfigFormattingShowsUnsetSecretsAsEmpty(t *testing.T) {
 	assert.Contains(t, out, `DatabaseURL:[redacted]`)
 }
 
-// MCP_RESOURCE_URL is the MCP server's resource (design 6.7): an http or
-// https URL whose path is exactly /mcp, normalised as APP_BASE_URL is, so
-// that it can be compared with APP_BASE_URL followed by /mcp, and with a
-// token's aud, exactly. A value of any other shape turns MCP off, and the
-// reason names the variable and never quotes its value.
+// MCP_RESOURCE_URL is the MCP server's resource: an http or https URL whose
+// path is exactly /mcp, normalised as APP_BASE_URL is, so that it can be
+// compared with APP_BASE_URL followed by /mcp, and with a token's aud,
+// exactly. A value of any other shape turns MCP off, and the reason names
+// the variable and never quotes its value.
 func TestLoadMCPResourceURL(t *testing.T) {
 	for _, c := range []struct{ value, want string }{
 		{"https://gray.example.com/mcp", "https://gray.example.com/mcp"},
@@ -663,9 +663,9 @@ func mcpIsOff(t *testing.T, value, reason string) {
 }
 
 // MCP is served only when MCP_RESOURCE_URL is APP_BASE_URL followed by
-// /mcp (design 6.7). Unset, it is off; set on another origin, as a bifrost
-// preview's is (it inherits staging's ConfigMap and gets its own
-// APP_BASE_URL), it is off too, and the server says why at start-up.
+// /mcp. Unset, it is off; set on another origin, as a bifrost preview's is
+// (it inherits staging's ConfigMap and gets its own APP_BASE_URL), it is
+// off too, and the server says why at start-up.
 func TestMCPResource(t *testing.T) {
 	cfg, err := config.Load(getenv(complete()))
 	require.NoError(t, err)

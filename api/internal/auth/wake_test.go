@@ -23,11 +23,11 @@ import (
 )
 
 // The first request after a quiet spell, while the database wakes from
-// suspension (server design 5.3, "Waking the database"): testdb.Proxy holds
-// every new connection while it sleeps, as Neon's proxy holds one while it
-// wakes the compute. Every test here wakes the proxy at a step it chooses,
-// or never, so none races a time limit it is not about: a limit under
-// test is the test's own, and every other wait is generousTime.
+// suspension: testdb.Proxy holds every new connection while it sleeps, as
+// Neon's proxy holds one while it wakes the compute. Every test here wakes
+// the proxy at a step it chooses, or never, so none races a time limit it
+// is not about: a limit under test is the test's own, and every other wait
+// is generousTime.
 
 // asleep is e's Auth's twin on e's database, with caches and flights of
 // its own, through a proxy that is asleep: a server whose pool holds no

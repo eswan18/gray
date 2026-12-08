@@ -40,8 +40,8 @@ const (
 )
 
 // Routes registers GET /oauth/login and GET /oauth/callback, the browser's
-// sign-in (design 6.2). Register them outside Middleware and CrossSite:
-// they are top-level navigations, and they set the session themselves.
+// sign-in. Register them outside Middleware and CrossSite: they are
+// top-level navigations, and they set the session themselves.
 func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /oauth/login", a.handleLogin)
 	mux.HandleFunc("GET "+callbackPath, a.handleCallback)

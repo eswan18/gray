@@ -10,9 +10,9 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// The server's errors (feedback and errors design, 4.1): every log record
-// at ERROR or above but the request line, which only sums a request up,
-// and this package's own lines, which would report themselves.
+// The server's errors: every log record at ERROR or above but the request
+// line, which only sums a request up, and this package's own lines, which
+// would report themselves.
 
 // requestLine is the message of httpx.Logging's line.
 const requestLine = "http request"

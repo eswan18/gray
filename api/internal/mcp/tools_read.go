@@ -6,10 +6,10 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The read tools (design 7.4): list_tasks, get_task, list_projects,
-// list_labels and list_filters; get_overview is in tools.go.
+// The read tools: list_tasks, get_task, list_projects, list_labels and
+// list_filters; get_overview is in tools.go.
 
-// The sizes of design 7.4's pages.
+// The page sizes.
 const (
 	defaultTaskLimit = 25
 	maxTaskLimit     = 100

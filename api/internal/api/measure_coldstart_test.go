@@ -9,7 +9,6 @@
 // idle: a new server, with a new pool holding no connection and an empty
 // user cache, for a person who already has a Gray user. The second request
 // is the same request again at once, which is what a client's retry finds.
-// The server design's 5.3, "Waking the database", records the results.
 //
 // It takes about four minutes. From api/:
 //

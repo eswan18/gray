@@ -17,10 +17,10 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 )
 
-// Cookie names (design 6.2). These are the logical names; on the wire every
-// one may carry the __Host- prefix, as wireName says. Code here uses only
-// the logical names, through setCookie, clearCookie, cookieValue and
-// hasCookie, which apply the prefix, so no call site can use the wrong one.
+// Cookie names. These are the logical names; on the wire every one may
+// carry the __Host- prefix, as wireName says. Code here uses only the
+// logical names, through setCookie, clearCookie, cookieValue and hasCookie,
+// which apply the prefix, so no call site can use the wrong one.
 const (
 	cookieToken        = "token"               // identity's access token
 	cookieRefreshToken = "refresh_token"       // identity's refresh token
@@ -102,10 +102,9 @@ func (a *Auth) openRefresh(value string) (string, bool) {
 	return token, true
 }
 
-// AccountHeader is the response header that names a cookie caller's
-// account by its tag (instant-open design 3.3): set on every response to a
-// request signed in by the session cookie, never to a bearer request or a
-// request with no caller.
+// AccountHeader is the response header that names a cookie caller's account
+// by its tag: set on every response to a request signed in by the session
+// cookie, never to a bearer request or a request with no caller.
 const AccountHeader = "Gray-Account"
 
 // accountTagLength is a tag's length: 22 characters of base64url, 128 bits
@@ -313,8 +312,8 @@ func (a *Auth) clearCookie(w http.ResponseWriter, name string) {
 	a.setCookie(w, name, "", -1)
 }
 
-// Logout expires the token, refresh_token and account cookies (design
-// 6.2). It writes headers only; the handler answers the request.
+// Logout expires the token, refresh_token and account cookies. It writes
+// headers only; the handler answers the request.
 func (a *Auth) Logout(w http.ResponseWriter) {
 	a.clearCookie(w, cookieToken)
 	a.clearCookie(w, cookieRefreshToken)

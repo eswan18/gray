@@ -21,8 +21,8 @@ import (
 // testMCPMetadata is where testEnv's MCP resource's metadata is served.
 const testMCPMetadata = testAppBase + "/.well-known/oauth-protected-resource/mcp"
 
-// The challenges of MCP design 6.3, written out in full, so that a change
-// to MCPChallenge's wording is a change to these.
+// The challenges of MCPGate, written out in full, so that a change to
+// MCPChallenge's wording is a change to these.
 const (
 	challengeMCPNoToken = `Bearer resource_metadata="` + testMCPMetadata + `", scope="gray:read gray:write"`
 	challengeMCPInvalid = `Bearer error="invalid_token", resource_metadata="` + testMCPMetadata +
@@ -79,9 +79,9 @@ func TestMCPGateAcceptsAnMCPToken(t *testing.T) {
 	assert.Zero(t, acquired)
 }
 
-// Every refusal of MCP design 6.3, with its exact status, body and
-// challenge. None reaches the handler, none touches the database, and none
-// echoes the token.
+// Every refusal of MCPGate, with its exact status, body and challenge. None
+// reaches the handler, none touches the database, and none echoes the
+// token.
 func TestMCPGateRefusals(t *testing.T) {
 	e := newEnvNoDB(t)
 	now := e.clock.Now()
@@ -161,9 +161,9 @@ func TestMCPGateRefusals(t *testing.T) {
 	assert.Zero(t, acquired)
 }
 
-// The audience is the MCP resource and nothing else (MCP design 6.1):
-// identity mints aud as a one-element array, and a token for /mcp is for
-// /mcp alone. As a string, or an array of that one value, it passes.
+// The audience is the MCP resource and nothing else: identity mints aud as
+// a one-element array, and a token for /mcp is for /mcp alone. As a string,
+// or an array of that one value, it passes.
 func TestMCPGateTakesTheResourceAsTheOnlyAudience(t *testing.T) {
 	e := newEnvNoDB(t)
 	sub := idptest.NewSub()
@@ -179,7 +179,7 @@ func TestMCPGateTakesTheResourceAsTheOnlyAudience(t *testing.T) {
 
 // Off, MCP answers 503 to everything, whatever the request carries, without
 // asking identity for its keys: unset, and on another origin than
-// APP_BASE_URL's, as a preview's inherited MCP_RESOURCE_URL is (design 6.7).
+// APP_BASE_URL's, as a preview's inherited MCP_RESOURCE_URL is.
 func TestMCPGateWhileMCPIsOff(t *testing.T) {
 	for name, mcp := range map[string]string{"unset": "", "another origin": "https://staging.test/mcp"} {
 		t.Run(name, func(t *testing.T) {
@@ -237,7 +237,7 @@ func TestMCPGateAppliesTheAllowlist(t *testing.T) {
 
 // An MCP token is no good on /api, as a bearer token or as the session
 // cookie, and the API's and the session's tokens are no good on /mcp: each
-// of Gray's front doors takes its own tokens only (MCP design 6.1).
+// of Gray's front doors takes its own tokens only.
 func TestMCPTokensDoNotCrossPaths(t *testing.T) {
 	e := newEnv(t)
 	sub := idptest.NewSub()

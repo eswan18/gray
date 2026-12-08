@@ -13,10 +13,10 @@ import (
 // The parameters of GET /api/v1/tasks besides a list's own.
 var taskListParamNames = append([]string{"where", "filter_id", "project_id", "q"}, listParamNames...)
 
-// listTasks is GET /api/v1/tasks: the tasks a filter matches (design 7.3):
-// where, a filter expression, or filter_id, a saved filter, or neither for
-// the default list; or, with q, the tasks whose title contains it (web
-// design 8.3); project_id keeps one project's tasks.
+// listTasks is GET /api/v1/tasks: the tasks a filter matches: where, a
+// filter expression, or filter_id, a saved filter, or neither for the
+// default list; or, with q, the tasks whose title contains it; project_id
+// keeps one project's tasks.
 func (s *server) listTasks() http.Handler {
 	return s.user(func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
 		values, err := query(r, taskListParamNames...)

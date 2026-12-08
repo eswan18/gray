@@ -65,9 +65,9 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Username: claims.username})))
 }
 
-// shouldRefresh reports whether to refresh before validating (design 6.2):
-// the token cookie is absent, unreadable or within refreshBefore of its exp,
-// a refresh_token cookie is present, no refresh_backoff cookie is, and this
+// shouldRefresh reports whether to refresh before validating: the token
+// cookie is absent, unreadable or within refreshBefore of its exp, a
+// refresh_token cookie is present, no refresh_backoff cookie is, and this
 // server has client credentials to refresh with.
 //
 // The token is read here without verifying anything, because this decides

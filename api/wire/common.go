@@ -1,11 +1,11 @@
-// Package wire holds the request and response types of the Gray Tasks API
-// (design section 7): what the server decodes and encodes, and what a client
-// imports to call it. It is not under internal/, so that the command-line
-// client can import it, and it therefore imports nothing from internal/ and
-// nothing that pulls in the database driver or the Postgres parser: only the
-// standard library and github.com/google/uuid (TestWireImports).
+// Package wire holds the request and response types of the Gray Tasks API:
+// what the server decodes and encodes, and what a client imports to call
+// it. It is not under internal/, so that the command-line client can import
+// it, and it therefore imports nothing from internal/ and nothing that
+// pulls in the database driver or the Postgres parser: only the standard
+// library and github.com/google/uuid (TestWireImports).
 //
-// The conventions of section 7.1:
+// Its conventions:
 //
 //   - Member names are snake_case. Ids are UUID strings.
 //   - A calendar date is a Date, "YYYY-MM-DD", and a time of day is a
