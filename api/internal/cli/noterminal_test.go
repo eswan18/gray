@@ -16,7 +16,7 @@ import (
 )
 
 // Nothing gray does waits for a person without a terminal
-// (api/CLAUDE.md, "Command-line client"): a command reads input from a
+// (api/internal/cli/CLAUDE.md, "Standing rules"): a command reads input from a
 // person only when stdin and stderr are both terminals. Every command that
 // could ask is in askingRows; every other command is in neverAsks, with why;
 // TestEveryCommandIsCovered fails until a new command is put in one of them.

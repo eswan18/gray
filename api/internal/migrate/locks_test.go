@@ -8,8 +8,8 @@ import (
 )
 
 // The rule TestMigrationsLockTheirTablesFirst holds every migration from
-// 0011 on to, read from the migration's text (api/CLAUDE.md, "A migration that
-// changes policies ..."):
+// 0011 on to, read from the migration's text (api/CLAUDE.md, "A migration
+// that changes a policy"):
 //
 // A migration locks an existing table of gray when one of its top-level
 // statements names it in CREATE, ALTER or DROP POLICY; ALTER TABLE; DROP

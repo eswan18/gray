@@ -116,7 +116,7 @@ func (a *app) confirm(ctx context.Context, what, question string, yes bool) (boo
 // no terminal to ask on (canAsk). Each delete calls it first, before any
 // request, with what names what it would delete as the person gave it, so
 // that it refuses having sent nothing
-// (api/CLAUDE.md, "Command-line client"); confirm calls it again.
+// (api/internal/cli/CLAUDE.md, "Standing rules"); confirm calls it again.
 func (a *app) mayAsk(what string, yes bool) error {
 	if yes || a.canAsk() {
 		return nil

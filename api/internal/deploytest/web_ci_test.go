@@ -264,7 +264,7 @@ func TestTheBuildContextIsWhatTheImageReads(t *testing.T) {
 		".git/config", ".env", ".npmrc", "README.md", "CLAUDE.md", "k8s/base/deployment.yaml", "docs/x.md",
 		"scripts/smoke-image.sh", ".github/workflows/pr-checks.yml", "k8s/CLAUDE.md",
 		// The Go module's rules, which nothing in the build reads.
-		"api/CLAUDE.md",
+		"api/CLAUDE.md", "api/internal/cli/CLAUDE.md", "api/internal/mcp/CLAUDE.md",
 	} {
 		if sent(p) {
 			t.Errorf(".dockerignore sends %s, which the image's build does not read", p)

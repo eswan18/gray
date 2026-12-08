@@ -33,6 +33,7 @@
 # which only turns install scripts off: the Dockerfile's npm ci does that
 # with a flag.
 **/.npmrc
-# The Go module's rules for people and agents, which its build never reads.
-# web/CLAUDE.md stays in: Tailwind reads every file under web/.
-api/CLAUDE.md
+# The Go module's rules for people and agents, at every level, which its
+# build never reads. web/CLAUDE.md stays in: Tailwind reads every file
+# under web/.
+api/**/CLAUDE.md

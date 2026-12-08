@@ -2,10 +2,10 @@ import type { ErrorCode } from "@/api/types.gen";
 
 /**
  * Whether sending a request twice could do more than sending it once
- * (api/CLAUDE.md, the CLI's rule): a read changes nothing; a repeatable write
- * changes nothing more the second time (every PATCH, PUT labels, POST
- * /filters/validate, and complete and skip when they name their
- * occurrence); every other write is sent once.
+ * (api/internal/cli/CLAUDE.md, "Standing rules"): a read changes nothing;
+ * a repeatable write changes nothing more the second time (every PATCH,
+ * PUT labels, POST /filters/validate, and complete and skip when they name
+ * their occurrence); every other write is sent once.
  */
 export type Kind = "read" | "repeatable" | "once";
 

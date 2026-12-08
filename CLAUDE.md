@@ -3,10 +3,7 @@
 Standing rules and known traps for anyone changing this repository, person or
 agent. Read them before you change the schema, the server, the
 command-line client or the web app. `README.md` says what the project is
-and how to run it; the designs are in `docs/superpowers/specs/`: the
-schema's in `2026-11-30-schema-design.md`, the server's in
-`2026-11-30-server-design.md`, the CLI's in `2026-12-01-cli-design.md`,
-the web app's in `2026-12-03-web-design.md`.
+and how to run it.
 
 Users filter their tasks with real SQL `WHERE` clauses, so the database is the
 security boundary: roles, grants and row-level security are what keep one
@@ -20,8 +17,11 @@ documents are kept. Each area's rules and traps are in the `CLAUDE.md`
 beside its files; read it before you change anything there:
 
 - `api/CLAUDE.md`: the Go module: the database and its migrations, the
-  server, their tests, the command-line client and the schema safety
-  check.
+  server, their tests and the schema safety check.
+- `api/internal/cli/CLAUDE.md`: the command-line client (`internal/cli`,
+  `cmd/gray`, `internal/clitest`).
+- `api/internal/mcp/CLAUDE.md`: the MCP server (`internal/mcp`,
+  `internal/mcptest`).
 - `web/CLAUDE.md`: the web app, and its end-to-end suite,
   `api/internal/webtest`.
 - `k8s/CLAUDE.md`: the deployment: the manifests, their Secrets and
@@ -40,22 +40,24 @@ go test -count=1 -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s ./internal/filter/
 go test -count=1 -run '^$' -fuzz '^FuzzRepeatRule$' -fuzztime 30s ./internal/rules/
 ```
 
-and, from the repository root, `make types-check`; after changing the
-command-line client, also `make cli-check` and `make cli-test`, which the
-`CLI` job runs; after changing the web app, `make web-check` and `make
-web-e2e`, which the `Web checks` and `Web end to end` jobs run (Node
-from `web/.nvmrc`: `nvm use` in `web/`, and `make web-install` once);
-after changing the CLI's repeat words (`internal/cli/dates`), `make
-repeat-cases`, which rewrites the web app's fixture (see
-`web/CLAUDE.md`, "Web app"); after changing typed
-entry's grammar (`internal/cli/typed`, or the forms of `internal/cli/dates`
-it reads), `make typed-cases`, which rewrites the web app's typed fixture
-and fold table (`make typed-cases-check`, and `go test ./...`, fail while
-either is stale, naming the first line that differs); after changing
-which packages outside the module the server imports, `make server-deps`,
-which rewrites `api/cmd/gray-server/deps.txt` (see "The image"; `make
-server-deps-check`, and `go test ./...`, fail while it is stale, naming
-what is missing or extra).
+and, from the repository root, `make types-check`, and after changing:
+
+- the command-line client: `make cli-check` and `make cli-test` (the
+  `CLI` job);
+- the web app: `make web-check` and `make web-e2e` (the `Web checks` and
+  `Web end to end` jobs; Node from `web/.nvmrc`: `nvm use` in `web/`, and
+  `make web-install` once);
+- the CLI's repeat words (`internal/cli/dates`): `make repeat-cases`,
+  which rewrites the web app's fixture (`web/CLAUDE.md`, "Web app");
+- typed entry's grammar (`internal/cli/typed`, or the forms of
+  `internal/cli/dates` it reads): `make typed-cases`, which rewrites the
+  web app's typed fixture and fold table;
+- which packages outside the module the server imports: `make
+  server-deps`, which rewrites `api/cmd/gray-server/deps.txt` ("The
+  image").
+
+Each generated file has a `-check` target, and `go test ./...` fails while
+it is stale, naming what differs.
 
 - Always pass `-count=1`, never `-count=2` or more. The test cache cannot see
   the database, and `internal/dbtest/nologin` fails by design on a second run
@@ -71,7 +73,7 @@ what is missing or extra).
   it skips, saying which and how to get it; with `GRAY_REQUIRE_BROWSER=1`,
   as `make web-e2e` and the `Web end to end` job set, it fails instead.
   It never builds or downloads anything itself, so `go test ./...` stays
-  as fast and offline as before. After changing the web app, the server's
+  fast and offline. After changing the web app, the server's
   handling of `/`, `/oauth` or cookies, or anything the suite drives, run
   `make web-e2e` from the root: it builds the app, fetches the browser if
   missing, and runs the whole suite in one binary (about four minutes on a
@@ -88,9 +90,10 @@ what is missing or extra).
   After changing the `Dockerfile` or the server's start-up, run
   `make smoke-image` from the root.
 
-The Go module's own commands (the completion test, the run under a CPU
-limit before a pull request that changes a database test, the slow tests,
-measurements by hand) are in `api/CLAUDE.md`, "Commands".
+The Go module's own commands (`make test-cpu-limited` before a pull
+request that changes a database test, the slow tests, measurements by
+hand) are in `api/CLAUDE.md`, "Commands"; the CLI's completion test is in
+`api/internal/cli/CLAUDE.md`, "Commands".
 
 ## Standing rules
 
@@ -220,7 +223,7 @@ root, so their rules are here; the rest of the deployment's are in
 - `api/go.mod`'s `toolchain` line names the Go patch release everything
   builds with: CI, a locally built `gray`, and the image, whose `golang`
   tag must name the same release (`TestOneGoToolchain`). Raise them
-  together; without the line, builds outside the image took the minor
+  together; without the line, builds outside the image take the minor
   version's first release and its unfixed standard-library bugs.
 - No secret, password or connection string is ever committed. Tests generate
   their passwords at run time, even ones for a database that does not
@@ -238,9 +241,13 @@ root, so their rules are here; the rest of the deployment's are in
   Git history and the pull request description are the record. A
   document says what is and why; a reason or a measurement a rule rests
   on stays, in the present tense, where the behaviour is described.
-- A change updates the document that describes the behaviour it changes
-  and the `CLAUDE.md` for its area, and nothing else. A design document
-  records one piece of work.
+- No design documents in the repository. A feature's decisions are put to
+  the owner before building (in conversation or a private page) and
+  recorded in the pull request's description. A change updates the
+  `CLAUDE.md` for its area only when it adds or changes a standing rule,
+  and the user-facing documents (`README.md`, `docs/cli.md`, `docs/mcp.md`,
+  `docs/deploy-runbook.md`) when it changes what they describe. Comments
+  state their own reasons, and point at nothing outside the repository.
 - A rule lives in one `CLAUDE.md` only, the one beside the files it
   governs; a reference to a rule in another file names that file.
 - Bundle related work into one pull request per stream. Stack a pull

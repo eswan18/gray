@@ -1429,6 +1429,19 @@ applied everywhere. For a database still before them, their pre-flight
 queries are `preflightSQL` in `api/internal/dbtest/label_names_test.go`
 and `labelCasePreflightSQL` in `api/internal/dbtest/label_case_test.go`.
 
+### After a Postgres major upgrade
+
+A new major release can bring a new Unicode version, which folds or
+composes a few characters differently, and the index that keeps a
+project's live labels unique ignoring case
+(`gray.labels_project_id_folded_name_live_key`) is built from that
+folding. `TestLabelKeyIsTypedEntrysKey` fails when Postgres's Unicode
+version changes. If any live label's name holds a character whose folding
+or composition changed, run `labelCasePreflightSQL` (above) with
+`owner_psql`, rename or delete the labels it lists, then rebuild the index
+by hand as the owner: `REINDEX INDEX
+gray.labels_project_id_folded_name_live_key;`. No migration may run it.
+
 ### Applying migrations
 
 From `api/`, with the database owner's connection string in `DATABASE_URL`:
