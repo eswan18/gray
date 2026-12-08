@@ -17,7 +17,7 @@ import (
 )
 
 // minTarget is the least width and height of a control a finger presses on
-// a phone (web design 9).
+// a phone.
 const minTarget = 44.0
 
 // TestPhone: on a 390 px touch phone, the round add button opens the add

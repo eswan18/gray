@@ -111,8 +111,8 @@ function justAddedOf(qc: QueryClient): JustAddedStore {
  * sheet): it keeps the task only when the refetch gate is held, since
  * otherwise the lists are read again at once and the task appears in its
  * section. ids are the tasks to show on the screen whose own list is
- * listKey (the Overview's data, a project's home, a filter's tasks: phase
- * 2 design 8), until that list is read again: from that moment the task is
+ * listKey (the Overview's data, a project's home, a filter's tasks),
+ * until that list is read again: from that moment the task is
  * in it, or not, as the server placed it. Nothing here decides where a
  * task belongs.
  *

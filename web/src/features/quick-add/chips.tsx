@@ -27,7 +27,7 @@ export interface ChipsProps {
   /** The field's description's id, naming the hidden summary. */
   summaryId: string;
   status: string;
-  /** The server's refusals of fields only the text set (design 5.16), shown here, not under More. */
+  /** The server's refusals of fields only the text set, shown here, not under More. */
   errors: readonly string[];
   phone: boolean;
   /** Inside the inline field's frame: padded as its other lines are. */
@@ -107,7 +107,7 @@ const UNDER = "flex min-w-0 flex-col gap-1.5";
 const UNDER_INLINE = [UNDER_TEXT, "pb-2.5"];
 
 /**
- * What quick add read from its line (typed entry design 8.1, 8.5): the list
+ * What quick add read from its line: the list
  * "Read from the title" of chips in their fixed order, each saying what it
  * means to a screen reader and ending in a × named `Keep “<text>” in the
  * title` (a pending name has none); then a typed repeat's skip warning,

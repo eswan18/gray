@@ -1,7 +1,7 @@
 import type { DateString } from "@/api/types.gen";
 
 /**
- * The reference a parse is made against (typed entry design 6): today is
+ * The reference a parse is made against: today is
  * the account's, the server's (the home's today, else me.today), and now
  * is the device's clock read in the account's zone, me.timezone, never the
  * browser's own. The port of the CLI's nowIn (api/internal/cli/task_add.go).

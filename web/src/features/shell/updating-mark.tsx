@@ -26,7 +26,7 @@ export function timeIn(zone: string, ms: number): string | null {
 /**
  * The header's mark while the Overview's data on show (the Overview, Today
  * or Upcoming) is its snapshot, not yet
- * read (lib/snapshot.ts; instant-open design 6.1 and 6.4): "Updating…",
+ * read (lib/snapshot.ts): "Updating…",
  * small and muted beside the wordmark, heard as "Updating your tasks";
  * when the read fails (no answer, the server's TIMEOUT twice, a 500),
  * "As of 09:14", the snapshot's time on the account's clock, heard as

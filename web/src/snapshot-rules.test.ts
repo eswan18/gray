@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The Overview's snapshot (lib/snapshot.ts, instant-open design) is a
+// The Overview's snapshot (lib/snapshot.ts) is a
 // person's task titles kept on the device, for their account alone. One
 // module names its key, so that what is kept, when and for whom is said in
 // one place; and only it and the client, which refuses another account's

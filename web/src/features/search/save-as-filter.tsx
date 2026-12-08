@@ -10,18 +10,18 @@ import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { toast } from "@/ui/toast-store";
 
-/** The toast once a search's clause is saved (phase 2 design 6.7). */
+/** The toast once a search's clause is saved. */
 export function savedFilterToast(name: string): string {
   return `Saved the filter “${name}”`;
 }
 
-/** Why a search narrowed to a project cannot be saved: a saved filter is a clause alone (design 14). */
+/** Why a search narrowed to a project cannot be saved: a saved filter is a clause alone. */
 export function cannotKeepScope(projectName: string): string {
   return `A saved filter is a clause alone, so it can't keep “In ${projectName}”.`;
 }
 
 /**
- * "Save as filter…" (phase 2 design 6.7), beside Run once a clause has run
+ * "Save as filter…", beside Run once a clause has run
  * and been accepted: it opens, in its place, a form for the filter's name
  * ("Name of the filter", "Save filter", "Cancel", the pickers' order),
  * which saves where, the clause that ran (the address's), exactly as it

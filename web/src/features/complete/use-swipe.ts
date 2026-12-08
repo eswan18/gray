@@ -70,9 +70,9 @@ type View = { offset: number; progress: number; armed: boolean; settling: boolea
 const REST: View = { offset: 0, progress: 0, armed: false, settling: false };
 
 /**
- * Swipe right on a row to complete it (web design 9; the rules are
- * swipe.ts's). onPointerDown on the row starts a gesture; from then until
- * the pointer is released, everything about it is heard on the window, in
+ * Swipe right on a row to complete it (the rules are swipe.ts's).
+ * onPointerDown on the row starts a gesture; from then until the pointer is
+ * released, everything about it is heard on the window, in
  * the capture phase, so that nothing on the page can hide it: the
  * pointer's moves, release and pointercancel; another pointer going down
  * (a second finger ends the swipe); the pointer leaving the window,

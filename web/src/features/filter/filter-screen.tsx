@@ -35,12 +35,12 @@ import { toast } from "@/ui/toast-store";
 import { Skeleton, SkeletonRows } from "@/ui/skeleton";
 import { HeadingBar } from "@/features/shell/pending";
 
-/** The toast after a saved filter is deleted from its own screen (phase 2 design 7.3). */
+/** The toast after a saved filter is deleted from its own screen. */
 export function deletedFilterToast(name: string): string {
   return `Deleted the filter “${name}”`;
 }
 
-/** Quick add's screen: the personal project, no date (phase 2 design 8, owner's decision). */
+/** Quick add's screen: the personal project, no date (the owner's decision). */
 const FILTER_SCREEN: QuickAddScreen = { kind: "filter" };
 
 /** The heading's count: exact once every page is read, else how many so far. */
@@ -59,7 +59,7 @@ function refusalWords(err: unknown): string {
 }
 
 /**
- * A saved filter's screen (phase 2 design 6.6), at /filters/<id>, shown
+ * A saved filter's screen, at /filters/<id>, shown
  * afresh for each filter. The heading, the filter's name, with the count
  * of its tasks and the info icon of its clause, as a section's query is
  * (SectionQuery), and Edit at the right; then quick add, adding to the personal
@@ -242,7 +242,7 @@ export function FilterScreen({ filterId }: { filterId: string }) {
 }
 
 /**
- * Whether the filter's editor is open on its screen (phase 2 design 7.3),
+ * Whether the filter's editor is open on its screen,
  * and how it opens and closes. It opens of itself when Manage's "Edit…"
  * brought the person (arrivedToEdit: focus in the name), or when a draft
  * of its clause was kept from before a reload or a sign-in's round trip
@@ -276,10 +276,10 @@ function useEditing(filterId: string) {
 }
 
 /**
- * "Delete filter…", beside the heading while the editor is open
- * (filter-edit.png): it asks first (Cancel focused), and, deleted, the
+ * "Delete filter…", beside the heading while the editor is open: it
+ * asks first (Cancel focused), and, deleted, the
  * screen leaves for the Overview in the address's place, before the caches
- * forget the filter, with a toast (design 7.3).
+ * forget the filter, with a toast.
  */
 function DeleteFilter({ filter, layout }: { filter: SavedFilter; layout: Layout }) {
   const qc = useQueryClient();
@@ -320,7 +320,7 @@ function DeleteFilter({ filter, layout }: { filter: SavedFilter; layout: Layout 
 }
 
 /**
- * A run of the filter that failed, in the list's place (design 6.6), one
+ * A run of the filter that failed, in the list's place, one
  * alert. A refusal (VALIDATION_ERROR: the saved text no longer passes the
  * server's checks, or the run took too long or matched too many) says the
  * filter doesn't run, in the server's words; then, if POST /filters/validate

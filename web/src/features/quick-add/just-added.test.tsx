@@ -229,7 +229,7 @@ it("shows a task added from the phone's add sheet in the window too, at once, at
   await waitFor(() => expect(homes).toHaveLength(2));
 });
 
-// "Just added" is per screen (phase 2 design 8): a task added while an undo
+// "Just added" is per screen: a task added while an undo
 // window holds the lists back shows under quick add until the screen's own
 // list is read again, not only the Overview's.
 describe("on a screen of its own list", () => {

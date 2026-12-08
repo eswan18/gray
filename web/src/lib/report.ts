@@ -3,7 +3,7 @@ import type { RefetchGate } from "@/api/refetch-gate";
 import { toast } from "@/ui/toast-store";
 
 /**
- * How a failed action is told (web design 7): one toast, by the kind of
+ * How a failed action is told: one toast, by the kind of
  * failure the client found (api/errors.ts). Refusals the server explains
  * (validation, conflict, forbidden) are its own words; everything else is
  * the app's, so no text of an answer that is not Gray's, and no message of
@@ -14,7 +14,7 @@ import { toast } from "@/ui/toast-store";
  * caller reads err.fields); report is for everything else.
  */
 
-/** A 404: the task was deleted elsewhere, or the link is stale (web design 7). */
+/** A 404: the task was deleted elsewhere, or the link is stale. */
 export const NOT_FOUND_MESSAGE = "That task was deleted, or the link is out of date.";
 /** Anything that is not the client's ApiError: a bug of the app's, never shown as its text. */
 export const UNEXPECTED_MESSAGE = "Something went wrong.";

@@ -14,8 +14,8 @@ import {
   type ShortcutKey,
 } from "@/features/keyboard/shortcuts";
 
-// The one guard every shortcut passes (web design 9: shortcuts never fire
-// while typing). Each rule is held here by a case of its own, so that
+// The one guard every shortcut passes (shortcuts never fire while
+// typing). Each rule is held here by a case of its own, so that
 // taking one rule out of whyNot fails a test that names it.
 
 /** A contenteditable element of the given value, with id "t" (on its child when inner). */

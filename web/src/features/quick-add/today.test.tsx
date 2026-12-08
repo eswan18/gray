@@ -10,8 +10,7 @@ import { renderWithProviders } from "@/test/render";
 import { serveWorld, typist } from "@/test/typed-world";
 
 /**
- * Typed dates are read against the account's newest today (typed entry
- * design 6): the home's, which the app reads again as the day turns, not
+ * Typed dates are read against the account's newest today: the home's, which the app reads again as the day turns, not
  * me's, read once at sign-in. Both places quick add is mounted pass it: the
  * home's inline field and the phone's add sheet.
  */

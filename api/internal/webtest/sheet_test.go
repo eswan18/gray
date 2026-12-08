@@ -13,9 +13,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The task's sheet on a phone (web design 6, "Open"; web/src/features/task/
-// task-sheet.tsx): a modal dialog named by the task's title, over the list
-// it was opened from, leaving a strip of that page in sight above it.
+// The task's sheet on a phone (web/src/features/task/task-sheet.tsx): a
+// modal dialog named by the task's title, over the list it was opened from,
+// leaving a strip of that page in sight above it.
 
 // sheetGap is the strip of the page the sheet leaves above itself, in CSS
 // pixels (task-sheet.tsx's SHEET_GAP; no safe area in the suite's browser).

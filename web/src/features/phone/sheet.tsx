@@ -33,7 +33,7 @@ const heightClass: Record<SheetHeight, string> = {
 };
 
 /**
- * Where a sheet lies (web design 6, "On a phone"; 9): its foot on the
+ * Where a sheet lies: its foot on the
  * visual viewport's, so that with the on-screen keyboard up, the visual
  * viewport being shorter than the layout viewport fixed elements sit in, it
  * is raised by the difference and kept within the height that shows.

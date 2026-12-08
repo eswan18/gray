@@ -12,7 +12,7 @@ import { pageTag, stopSnapshots } from "@/lib/snapshot";
  * /api, with the browser's session cookie and nothing else that
  * authenticates; it holds a slot of the request cap only while an attempt
  * is in flight; and it is sent again at most once, by the CLI's rules
- * (api/internal/cli/client, web design 7):
+ * (api/internal/cli/client):
  *
  *   - 429 BUSY, for any request, after Retry-After: the server refused it
  *     before doing anything.
@@ -21,7 +21,7 @@ import { pageTag, stopSnapshots } from "@/lib/snapshot";
  *     repeatable write, after Retry-After or 1 s. Any other write is then
  *     outcome-unknown: it may or may not have been made.
  *
- * A page holds one account (instant-open design 3.3): an answer whose
+ * A page holds one account: an answer whose
  * Gray-Account header names another account than the page's tag is never
  * handed on. The snapshot is removed, and the page loads afresh, with the
  * new account's tag; a second such answer within ACCOUNT_RELOAD_MS of a

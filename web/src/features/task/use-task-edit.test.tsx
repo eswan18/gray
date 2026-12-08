@@ -20,7 +20,7 @@ import {
   fakeClockForScreens,
 } from "@/test/task-panel";
 
-// One field's edit (web design 6): on screen before the server answers,
+// One field's edit: on screen before the server answers,
 // sent as a PATCH of that field alone, put back exactly if refused, and
 // followed by a refetch of the task and the lists through the gate. Edits
 // of one task are sent one at a time, in the order made, and each shows

@@ -2,7 +2,7 @@ import type { Note } from "@/lib/typed/typed";
 
 /**
  * The word the person is typing in quick add's field, for which its notes
- * wait (typed entry design 8.7). The caret is read in code points, as the
+ * wait. The caret is read in code points, as the
  * parser's spans are, never in UTF-16 units.
  */
 
@@ -58,7 +58,7 @@ export function wordAt(words: readonly { start: number; end: number }[], caret: 
   return words.findIndex((w) => w.start < caret && caret <= w.end);
 }
 
-/** The quote characters that may open a name's quoted span (design 5.1). */
+/** The quote characters that may open a name's quoted span. */
 const QUOTES = new Set(['"', "“", "”", "'", "‘", "’"]);
 
 /**
@@ -72,7 +72,7 @@ export function waitsAt(note: Note, caret: number): boolean {
   return caret <= note.end || opensQuote(note);
 }
 
-/** The notes about a name word (design 5.13): the others are about a date, a time or a repeat. */
+/** The notes about a name word: the others are about a date, a time or a repeat. */
 const NAME_NOTES: ReadonlySet<Note["kind"]> = new Set([
   "unknown-project",
   "ambiguous-project",

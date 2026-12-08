@@ -25,7 +25,7 @@ export const TRY_IT: Readonly<Record<Layout, string>> = {
 };
 
 /**
- * The introduction (web design 5, "A first visit"): the Overview shows it
+ * The introduction: the Overview shows it
  * in its column, under quick add, in place of the empty sections, to an
  * account that has never had a task, and to anyone who asks for it from
  * the account menu, above the sections. Nothing of it lies over the app,

@@ -110,7 +110,7 @@ describe("the shell", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
-  it("holds the column at 760 px, with the design's padding and gaps", async () => {
+  it("holds the column at 760 px, with its padding and gaps", async () => {
     signedIn();
     renderApp("/");
     await screen.findByRole("link", { name: "Pay rent" });
@@ -421,12 +421,12 @@ describe("a task's address", () => {
   });
 });
 
-// The screens of phase 2 (phase 2 design 6.1): each at its address inside
+// The other screens: each at its address inside
 // the shell, its heading the page's name, focus on it when a link brought
 // the person there. Each screen's code arrives when first needed, its
 // placeholder in its place until then (slots/screens.tsx), so a test waits
 // for the page's name, which only the screen gives, before it reads.
-describe("the screens of phase 2", () => {
+describe("the other screens", () => {
   const WORK_ID = "0a0b0c0d-0000-4000-8000-000000000001";
   const GARDEN_ID = "0a0b0c0d-0000-4000-8000-000000000002";
   const URGENT_ID = "0a0b0c0d-0000-4000-8000-000000000003";
@@ -437,7 +437,7 @@ describe("the screens of phase 2", () => {
   const urgent = savedFilter({ id: URGENT_ID, name: "Urgent" });
 
   /**
-   * Everything a screen of phase 2 reads, answered as the server would:
+   * Everything these screens read, answered as the server would:
    * the Overview's data, the projects and their screens and labels, the
    * saved filters and a filter's tasks. An unknown project's or filter's
    * reads are the server's not found.
@@ -569,7 +569,7 @@ describe("the screens of phase 2", () => {
   });
 });
 
-// The list behind an open task (phase 2 design 6.9): every list route and
+// The list behind an open task: every list route and
 // a task's render one element, which shows the list the task was opened
 // from, on both layouts, and keeps its state while the task opens and
 // closes over it.

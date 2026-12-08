@@ -12,12 +12,12 @@ import { cn } from "@/ui/cn";
 const isolated = (name: string) => `⁨${name}⁩`;
 
 /**
- * A project's labels on its screen (phase 2 design 6.5): each a chip,
+ * A project's labels on its screen: each a chip,
  * "# finance", in the server's order (by code point, as the panel lists
  * them), in a list named "Labels of <name>"; then "New label…", the
  * pickers' own form (NewLabelEntry, makeLabel), which makes a label of the
  * project and says so. A name the project has already is said, not
- * offered, since there is no task here to put it on (design 7.2). The
+ * offered, since there is no task here to put it on. The
  * chips are text in this phase: renaming and deleting a label are
  * Manage's. A project with no labels shows "New label…" alone.
  */

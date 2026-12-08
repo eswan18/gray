@@ -44,7 +44,7 @@ export function useComplete(): (task: Task) => Promise<void> {
 }
 
 /**
- * One completion, with undo (web design 6), from the press to the window's
+ * One completion, with undo, from the press to the window's
  * close. In order:
  *
  *   1. The refetch gate is held, and the row is shown completed at once

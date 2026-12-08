@@ -262,7 +262,7 @@ describe("on a phone", () => {
 });
 
 // On a project's screen every row shares the project, so a row shows its
-// labels where the Overview's show its project (phase 2 design 6.5).
+// labels where the Overview's show its project.
 describe("the labels variant, on a project's screen", () => {
   it("shows the first label and how many more where the project would be, on desktop", () => {
     const { li } = row(rent({ labels: ["finance", "urgent", "waiting"] }), "desktop", {
@@ -320,7 +320,7 @@ describe("the labels variant, on a project's screen", () => {
 
 describe("the due cell of an overdue task", () => {
   // Today's section holds what is due today, late or not; Overdue holds
-  // earlier days (web design 5). A row's due cell says which.
+  // earlier days. A row's due cell says which.
   const lateToday = () =>
     rent({ display_due_date: TODAY, due_date: TODAY, due_time: "09:00", is_overdue: true });
   const earlierDay = (due_time: string | null) =>

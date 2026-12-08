@@ -11,7 +11,7 @@ import { toast } from "@/ui/toast-store";
  * What a screen of sections (the Overview, Today, Upcoming, a project's)
  * shows while its list is first read, when that read fails, and when a
  * later read fails over rows already shown: one look and one set of words
- * for all of them (web design 5 and 7).
+ * for all of them.
  */
 
 /**

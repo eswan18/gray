@@ -21,7 +21,7 @@ const words: Record<Refusal, { heading: string; body: string; button: string }> 
   },
 };
 
-/** A plain page for a refused sign-in (web design 7); its button starts a new one. */
+/** A plain page for a refused sign-in; its button starts a new one. */
 export function SignInRefused({ reason }: { reason: Refusal }) {
   const location = useLocation();
   const w = words[reason];

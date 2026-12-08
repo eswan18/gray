@@ -11,8 +11,7 @@ const HAS_HOST = /^https?:\/\/[^/]/i;
  * Plain text, its line breaks kept, with each http or https URL a link that
  * opens in a new tab. Everything else is text: the text reaches the page
  * only as React text children and as hrefs that start with http:// or
- * https://, so nothing here can become HTML or a link of another scheme
- * (web design 9).
+ * https://, so nothing here can become HTML or a link of another scheme.
  */
 export function Linkified({ text }: { text: string }) {
   const parts: ReactNode[] = [];

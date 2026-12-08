@@ -31,7 +31,7 @@ import { fieldFrame, framedField } from "@/ui/field-frame";
 import { scrim } from "@/ui/surface";
 
 /**
- * The phone's way to every screen (phase 2 design 5.6 and 5.7): in the
+ * The phone's way to every screen: in the
  * header, after the wordmark and a separator, the screen's name with a
  * chevron, a 44 px button named "Go to: <name>" that opens "Go to", a
  * sheet of every view, project and saved filter. The name is the screen
@@ -97,7 +97,7 @@ export function PhoneGoTo() {
 }
 
 /**
- * "Go to" (phase 2 design 5.7): a modal dialog in the add sheet's style,
+ * "Go to": a modal dialog in the add sheet's style,
  * rising from the bottom over the scrim (not under reduced motion), its
  * foot on the visual viewport's, so that the on-screen keyboard never
  * covers its field. Its header (the grab handle, the title and Close) is

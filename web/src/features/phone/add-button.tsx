@@ -41,8 +41,7 @@ export const phoneAddRef = {
 };
 
 /**
- * The phone's add button (web design 5: "On a phone the field is opened by
- * a round add button at the bottom right"): a 56 px round button named
+ * The phone's add button: a 56 px round button named
  * "Add a task", fixed above the bottom's safe area, that opens quick add in
  * a sheet. Phone only. The shell renders it once, inside the session gate,
  * after main. While a task's sheet is open it stays where it is, under the
@@ -64,7 +63,7 @@ export const phoneAddRef = {
  * on-screen keyboard never covers the field.
  *
  * The sheet takes the defaults of the screen it opens over, read from the
- * address (phase 2 design 8): on a project's screen (/projects/<id>) the
+ * address: on a project's screen (/projects/<id>) the
  * task goes to that project, on Today's (/today) it is dated today, and
  * anywhere else neither. Behind a task's sheet nothing opens it.
  */

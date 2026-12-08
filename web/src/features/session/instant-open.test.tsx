@@ -15,7 +15,7 @@ import { home, homeSection, project, savedFilter, task, user as makeUser } from 
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
 import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 
-// Opening the app (instant-open design): the Overview's snapshot painted
+// Opening the app: the Overview's snapshot painted
 // at the first render, keyed by the page's account tag; the shell and its
 // skeletons before GET /me with a tag and no snapshot; the frame alone
 // without a tag. The page opens as main.tsx opens it (renderApp's open).

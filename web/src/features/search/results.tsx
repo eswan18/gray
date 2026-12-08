@@ -47,7 +47,7 @@ function rowIdOf(el: EventTarget | null): string | null {
 }
 
 /**
- * Search results (design 9, "Long lists"): the home's rows in one list,
+ * Search results: the home's rows in one list,
  * of which only those near the window are mounted, positioned in a list as
  * tall as all of them, so the page scrolls as if every row were there.
  *

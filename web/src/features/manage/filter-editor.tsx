@@ -66,7 +66,7 @@ export function filterDraftName(filter?: Pick<SavedFilter, "id">): string {
 const checkable = (text: string) => text.trim() !== "" && !clauseTooLong(text);
 
 /**
- * A saved filter's editor (phase 2 design 7.3): a name, and a WHERE clause
+ * A saved filter's editor: a name, and a WHERE clause
  * in the search's monospace field, used for a new filter in Manage and for
  * a saved one on its own screen.
  *

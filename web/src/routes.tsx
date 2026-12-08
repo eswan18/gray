@@ -15,7 +15,7 @@ import {
 import { loadSearchScreen, SearchPending } from "@/slots/search";
 
 /**
- * A list screen's route of its own code (phase 2 design 6.9): its code is
+ * A list screen's route of its own code: its code is
  * loaded first, its placeholder meanwhile on a first load at its address,
  * and then the list host shows it, the same element as every list route's
  * and a task's, so that the list keeps its state while a task opens and
@@ -33,8 +33,8 @@ function listRoute(path: string, load: () => Promise<unknown>, title?: string): 
 }
 
 /**
- * The app's addresses (design 9, "Routing"; phase 2 design 6.1), every one
- * inside the shell. A later screen is a route here (design 12).
+ * The app's addresses, every one inside the shell. A new screen is a route
+ * here.
  */
 export const routes: RouteObject[] = [
   {
@@ -48,7 +48,7 @@ export const routes: RouteObject[] = [
       // (slots/task-panel.tsx).
       { index: true, element: <ListHost /> },
       { path: "task/:id", element: <ListHost /> },
-      // The screens of phase 2, each a chunk of its own loaded when first
+      // The other screens, each a chunk of its own loaded when first
       // needed (slots/screens.tsx); on a first load at its address, its
       // placeholder meanwhile, as the search's.
       listRoute("today", loadTodayScreen, "Today"),

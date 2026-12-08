@@ -10,7 +10,7 @@ import { gray } from "@/test/http";
 import { fakeClockForScreens, settle } from "@/test/task-panel";
 import { label } from "@/test/task-pieces";
 
-// The Manage screen (phase 2 design 6.8): its heading and line, its three
+// The Manage screen: its heading and line, its three
 // regions in order with their counts, one form open at a time, a new
 // filter's draft opening its editor again, what it reads, and its
 // structure for assistive technology.

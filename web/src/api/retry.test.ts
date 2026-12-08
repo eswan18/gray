@@ -4,8 +4,8 @@ import type { ErrorCode } from "@/api/types.gen";
 // The CLI's rules (api/internal/cli/client/retry.go): a Retry-After wait is
 // held to 0 to 10 s and is 1 s when missing or unreadable; BUSY is sent
 // again for any request, TIMEOUT only for one safe to repeat. The web app
-// adds an edge's 502, 503 or 504 that is not Gray's JSON (web design 7: the
-// request may have been sent), treated as TIMEOUT is.
+// adds an edge's 502, 503 or 504 that is not Gray's JSON (the request
+// may have been sent), treated as TIMEOUT is.
 
 it("bounds the waits as the CLI does", () => {
   expect(DEFAULT_RETRY_MS).toBe(1_000);

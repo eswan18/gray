@@ -15,11 +15,10 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// A task row's menu of quick actions (web design 6, "Quick actions";
-// web/src/features/row-menu): on desktop the row's ⋮, a right-click and
-// the keyboard's ".", Shift+F10 and the menu key; on a phone a finger held
-// on the row, which opens a sheet. Each action goes through the panel's own
-// machinery, and lands in the database.
+// A task row's menu of quick actions (web/src/features/row-menu): on desktop
+// the row's ⋮, a right-click and the keyboard's ".", Shift+F10 and the menu
+// key; on a phone a finger held on the row, which opens a sheet. Each action
+// goes through the panel's own machinery, and lands in the database.
 
 // More is a row's ⋮, named for its task.
 func More(title string) El { return Button("More actions for “" + title + "”") }

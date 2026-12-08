@@ -25,8 +25,7 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
 }
 
 /**
- * Every screen's frame (design 9 and 12; phase 2 design 5): routes render
- * into it.
+ * Every screen's frame: routes render into it.
  *
  * In order: a skip link to the tasks, first in the tab order and visible
  * on focus, which passes over the header and the rail; the offline
@@ -117,8 +116,8 @@ function SignedIn() {
             <div className="flex flex-1">
               <div className="flex min-w-0 flex-1 flex-col" inert={sheet}>
                 <Header layout={layout} />
-                {/* On desktop the rail, under the header and before main
-                  (phase 2 design 5): in the page's flow 56 px wide, or 240
+                {/* On desktop the rail, under the header and before main:
+                  in the page's flow 56 px wide, or 240
                   pinned, and the column centred in the room beside it. */}
                 <div className="flex min-w-0 flex-1">
                   {phone ? null : <Rail />}

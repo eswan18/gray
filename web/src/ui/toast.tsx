@@ -86,7 +86,7 @@ export function Toaster() {
 }
 
 /**
- * Where the toasts lie, by layout (web design 9, "Toasts"). On desktop at
+ * Where the toasts lie, by layout. On desktop at
  * the bottom left, 360 px wide. On a phone at the top, as wide as the
  * page's 16 px gutters leave, since the bottom right holds the add button
  * and a toast there had to lie above it, mid-screen: 8 px under the header's

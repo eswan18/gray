@@ -16,13 +16,13 @@ import type { Layout } from "@/lib/use-layout";
 import { ActionsMenu, MoreButton, type MenuAction } from "@/ui/actions-menu";
 import { toast } from "@/ui/toast-store";
 
-/** The toast after a project is deleted from its own screen (phase 2 design 7.1). */
+/** The toast after a project is deleted from its own screen. */
 export function deletedProjectToast(name: string): string {
   return `Deleted the project “${name}”`;
 }
 
 /**
- * A project's heading on its own screen (phase 2 design 6.5 and 7.1): its
+ * A project's heading on its own screen: its
  * name, the level-one heading, with its open count beside it, and at the
  * right its ⋮, "Actions for the project “<name>”", once the project is
  * known, whose menu (a sheet on a phone) has Rename… and, but for the

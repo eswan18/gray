@@ -3,7 +3,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 /** A group of the rail the g keys send focus to. */
 export type RailGroup = "projects" | "filters";
 
-/** What the rail on screen gives the keyboard (phase 2 design 9). */
+/** What the rail on screen gives the keyboard. */
 export interface RailControl {
   /**
    * g p, g f: opens the rail and puts focus on the group's current line,

@@ -23,8 +23,8 @@ import {
 } from "@/test/typed-world";
 
 /**
- * Quick add's More shows the values in effect, the title's among them
- * (typed entry design 8.4): a value a marker sets is read-only there, said
+ * Quick add's More shows the values in effect, the title's among them:
+ * a value a marker sets is read-only there, said
  * to be from the title, and changed in the field; More's own values stay
  * its own; what it shows is what Enter sends.
  */

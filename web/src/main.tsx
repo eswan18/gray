@@ -16,23 +16,23 @@ import { installErrorReports } from "./lib/error-reports";
 import { recoverFromStaleBundles } from "./lib/stale-bundle";
 
 // A tab left open across a deploy reloads itself, once, when a chunk it
-// needs is gone (web design 7).
+// needs is gone.
 recoverFromStaleBundles(window);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root");
 
-// The browser's router: the address bar is the app's state (design 9).
+// The browser's router: the address bar is the app's state.
 const router = createAppRouter();
 
 // The page's server state, made before the first render: the Overview's
 // snapshot painted when it may be, and what the page needs asked for at
-// once (instant-open design).
+// once.
 const clients = createApiClients();
 openApp(clients.queryClient, window.location.pathname);
 
 // What reaches the window uncaught is told to Gray's server, when it
-// passes reports on (feedback and errors design 7.2).
+// passes reports on.
 installErrorReports(window, clients.queryClient);
 
 createRoot(root).render(

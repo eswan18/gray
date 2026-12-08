@@ -31,7 +31,7 @@ function author(c: Comment, me: User): string {
 }
 
 /**
- * The task's comments (web design 6, "Comments: read and add"): a region
+ * The task's comments: a region
  * headed "Comments", each comment in the server's order (oldest first) as
  * its meta line, "You · Tue 1 Dec, 08:12" in the account's time zone, over
  * its body, plain text with its links (Linkified, as a description), never

@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Quick add's More (web design 5, "Quick add"): its fields laid out as the
+// Quick add's More: its fields laid out as the
 // task panel's are. The names are docs/web-accessible-names.md's, "The
 // home".
 

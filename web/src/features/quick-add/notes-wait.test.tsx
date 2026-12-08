@@ -11,7 +11,7 @@ import { fakeClockForScreens, screenUser, settle } from "@/test/task-panel";
 import { home, personal, serveWorld, TODAY, typist } from "@/test/typed-world";
 
 /**
- * A note waits for its word (typed entry design 8.7): while the person is
+ * A note waits for its word: while the person is
  * typing the words a note is about, it is not shown, described or said,
  * so that typing /Home passes through no "No project is called “Hom”". It
  * shows once the word is finished: white space after it, the caret moved

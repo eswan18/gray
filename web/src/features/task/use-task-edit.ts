@@ -14,7 +14,7 @@ import { api } from "@/api/routes";
 import type { Task, TaskPatch } from "@/api/types.gen";
 import { kept, putTaskInLists } from "@/api/cache";
 
-// How the panel's edits reach the screen and the server (web design 6):
+// How the panel's edits reach the screen and the server:
 //
 //   - The task's own query key holds the server's copy only: what GET or a
 //     PATCH last answered. An edit is never written there before the
@@ -275,8 +275,8 @@ export function useTaskChange<V extends TaskChange, R>(
  * (repeatable: the client sends it again once after a timeout). The screen
  * shows the change before the server answers and goes back to the
  * server's task if it refuses; the promise of mutateAsync rejects with the
- * ApiError, whose fields the field that sent it shows beside itself (web
- * design 6). Every task list, and the task, are read again after the last
+ * ApiError, whose fields the field that sent it shows beside itself.
+ * Every task list, and the task, are read again after the last
  * of the task's edits is answered, through the gate.
  */
 export function useTaskEdit(task: Task) {

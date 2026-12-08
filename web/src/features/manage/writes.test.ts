@@ -39,9 +39,9 @@ import { server } from "@/test/server";
 import { label } from "@/test/task-pieces";
 import { toast } from "@/ui/toast-store";
 
-// Each write of the Manage screen (phase 2 design 7): what it sends, what it
+// Each write of the Manage screen: what it sends, what it
 // writes in the cache, which task lists it reads again through the gate
-// (counted), and how each failure is said (7.6). No write reaches a task
+// (counted), and how each failure is said. No write reaches a task
 // list's key but through the gate; a deleted project's or filter's own
 // list is removed, not read again.
 

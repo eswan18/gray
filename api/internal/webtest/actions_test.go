@@ -26,7 +26,7 @@ import (
 // An El names an element as a person using a screen reader finds it: by
 // its role and its accessible name, as the browser computes them
 // (Accessibility.queryAXTree), never by a CSS class, a test id or the
-// shape of the DOM. A name the design fixes ("Add a task", `Complete “Pay
+// shape of the DOM. A fixed name ("Add a task", `Complete “Pay
 // rent”`) is a stable hook the screens already owe their users; the
 // selectors the screens are asked to keep are in the suite's report and in
 // the flows below.
@@ -74,7 +74,7 @@ func Heading(name string) El {
 }
 
 // ScreenHeading is a screen's level-one heading named name, ignoring case
-// as Heading does: the screen's name (phase 2 design 6.1), which a
+// as Heading does: the screen's name, which a
 // section's level-two heading of the same name ("Today" on Today) is not.
 func ScreenHeading(name string) El {
 	e := Heading(name)
@@ -1108,8 +1108,8 @@ const (
 	swipeRest    = 150 * time.Millisecond
 )
 
-// Phone makes the tab a 390 × 844 touch phone (the design's phone layout is
-// below 768 px), from now on: a click is then a tap.
+// Phone makes the tab a 390 × 844 touch phone (the phone layout is below
+// 768 px), from now on: a click is then a tap.
 func (tab *Tab) Phone() {
 	tab.t.Helper()
 	tab.phone = true

@@ -18,7 +18,7 @@ import { RowsWaitContext } from "@/ui/rows-wait";
 /** The Overview's sections Today shows, by key, in the server's order. */
 const TODAY_SECTIONS: ReadonlySet<string> = new Set(["overdue", "today"]);
 
-/** Quick add's screen: a task added here is dated today (phase 2 design 8). */
+/** Quick add's screen: a task added here is dated today. */
 const TODAY_SCREEN: QuickAddScreen = { kind: "today" };
 
 /** Neither section has a day to open. */
@@ -30,7 +30,7 @@ export function todaySections(sections: readonly HomeSection[]): HomeSection[] {
 }
 
 /**
- * Today (phase 2 design 6.3), at /today: the Overview's Overdue and Today
+ * Today, at /today: the Overview's Overdue and Today
  * sections, each as the Overview draws it (its rule, its rows, its "Show
  * all"), from the Overview's own data, so that it asks for nothing more,
  * under the heading "Today" and the count of both, after quick add. When

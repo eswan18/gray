@@ -75,8 +75,8 @@
 }
 
 /* Tailwind's theme: the palette's colours and no others, so every colour a
-   class can name is one the contrast test covers. Sizes are in px, as the
-   design's are: the root's font size is 14 or 15 px, so Tailwind's default
+   class can name is one the contrast test covers. Sizes are in px: the
+   root's font size is 14 or 15 px, so Tailwind's default
    0.25rem step would make size-11, a 44 px touch target, 38.5 px. */
 @theme inline {
   --color-*: initial;

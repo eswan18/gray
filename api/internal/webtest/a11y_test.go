@@ -83,7 +83,7 @@ func TestEveryScreenIsAccessible(t *testing.T) {
 }
 
 // TestThePhase2ScreensAreAccessible: axe-core finds nothing, in either
-// theme, on the screens of phase 2 and the ways to them: the rail open
+// theme, on these screens and the ways to them: the rail open
 // over the Overview and pinned; Today; Upcoming; a project's screen and
 // its query's popover; a saved filter's screen, and one whose saved text
 // the server refuses; the search narrowed to a project; the screens of a

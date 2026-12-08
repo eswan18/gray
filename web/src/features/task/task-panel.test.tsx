@@ -30,7 +30,7 @@ import {
 } from "@/test/task-panel";
 import { setMedia } from "@/test/media";
 
-// The task panel (web design 6, "Open"): at /task/<whole id>, a panel on
+// The task panel: at /task/<whole id>, a panel on
 // the right on desktop and a sheet over the page on a phone. Focus moves
 // into it as it opens and goes back to the task's row as it closes; Close,
 // Escape and Back close it, and on a phone a tap above the sheet and a drag

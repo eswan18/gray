@@ -4,7 +4,7 @@ const TEXT = "input, textarea, select, [contenteditable]:not([contenteditable='f
 /**
  * Whether a contextmenu event on a row (a right-click, Ctrl+click on a
  * Mac, a long press on Android) opens the row's menu rather than the
- * browser's own (web design 6, "Quick actions"). The browser's stays in
+ * browser's own. The browser's stays in
  * reach, and is what opens:
  *
  *   - with Shift held, which is how a person asks for it on purpose (the

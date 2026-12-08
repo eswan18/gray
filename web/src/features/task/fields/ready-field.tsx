@@ -23,7 +23,7 @@ export function readyText(task: Task, today: DateString): string {
 }
 
 /**
- * The Ready row (web design 6): when the task becomes ready. A one-off
+ * The Ready row: when the task becomes ready. A one-off
  * task has a ready date, edited with a date input; a repeating task has a
  * number of days before each due date instead (the server refuses a ready
  * date on one), edited with a number input from 0 to 3,660, anything else

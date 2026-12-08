@@ -7,7 +7,7 @@ export const OFFLINE_MESSAGE =
 
 /**
  * A line across the top of the page while the browser is offline or the
- * server cannot be reached (lib/online.ts; web design 7). It only tells:
+ * server cannot be reached (lib/online.ts). It only tells:
  * every control stays usable, and fails with its own message. The live
  * region is always in the page, empty while online, so a screen reader
  * hears the line when it appears.

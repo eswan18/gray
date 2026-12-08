@@ -27,7 +27,7 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { Bar, useBlinkPassed } from "@/ui/skeleton";
 
-/** What the panel says, as it closes, about a task that is not there (web design 7): the app's words for a 404. */
+/** What the panel says, as it closes, about a task that is not there: the app's words for a 404. */
 export const GONE_MESSAGE = NOT_FOUND_MESSAGE;
 
 /**
@@ -37,7 +37,7 @@ export const GONE_MESSAGE = NOT_FOUND_MESSAGE;
  * link) closes the panel once, with the message and a refetch of the
  * lists, so that the row goes too.
  *
- * The address carries the task's whole id (web design 6), which is the
+ * The address carries the task's whole id, which is the
  * key every write to the task uses (keys.task). One opened by a short id
  * or another reference, as the CLI prints and a person may paste, is read
  * by it once, and the address is then replaced by the whole id's, the
@@ -103,7 +103,7 @@ export function useOpenTask(taskId: string, onClose: () => void) {
 }
 
 /**
- * Focus for the panel or the screen (web design 11): onto the title's
+ * Focus for the panel or the screen: onto the title's
  * heading once there is one, and, after the panel has closed, back where
  * it came from (focus-return.ts). container is the panel's own element,
  * which stays while only the task it shows changes.

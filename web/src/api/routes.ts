@@ -78,33 +78,33 @@ export const api = {
     send<void>({ method: "POST", path: `${v1}/logout`, kind: "once", empty: true }),
   /**
    * The server's public configuration: here, whether it passes reports on
-   * (feedback, the feedback and errors design 7.1). Public, touching no
+   * (feedback). Public, touching no
    * database; read once a page (hooks.ts's configQuery).
    */
   config: async (signal?: AbortSignal) =>
     send<PublicConfig>({ method: "GET", path: `${v1}/config`, kind: "read", signal }),
   /**
-   * A person's report of a problem or an idea (design 5.2): sent once,
+   * A person's report of a problem or an idea: sent once,
    * never again by itself, since the server sends it on to Sentry; 204 only
    * once Sentry has taken it.
    */
   sendFeedback: async (body: FeedbackCreate) =>
     send<void>({ method: "POST", path: `${v1}/feedback`, body, kind: "once", empty: true }),
   /**
-   * An error the app met (design 5.1, lib/error-reports.ts): the web app's
+   * An error the app met (lib/error-reports.ts): the web app's
    * own route, sent once and never retried; 204 whether the server queued
    * it or a cap held it back.
    */
   reportError: async (body: ErrorReport) =>
     send<void>({ method: "POST", path: "/api/internal/errors", body, kind: "once", empty: true }),
   /**
-   * The home screen's sections (web design 5). The web app's own route, not
+   * The home screen's sections. The web app's own route, not
    * the public API: outside /api/v1, unstable, and called by nothing else.
    */
   home: async (signal?: AbortSignal) =>
     send<Home>({ method: "GET", path: "/api/internal/home", kind: "read", signal }),
   /**
-   * A project's screen (phase 2 design 10.2): the home's sections scoped to
+   * A project's screen: the home's sections scoped to
    * the project, and Later. The web app's own route, as home is; not found
    * unless the project is live and the caller is in it.
    */
@@ -123,11 +123,10 @@ export const api = {
       kind: "read",
       signal,
     }),
-  // A project or a label from the pickers (web design 6, "A new project or
-  // label"): a create, so sent once, never again after an answer that does not
-  // say (the CLI's gray project add and gray label add). The server trims the
-  // name; a label's must be free among its project's live labels, a project's
-  // need not be.
+  // A project or a label from the pickers: a create, so sent once, never
+  // again after an answer that does not say (the CLI's gray project add and
+  // gray label add). The server trims the name; a label's must be free among
+  // its project's live labels, a project's need not be.
   createProject: async (name: string) =>
     send<Project>({
       method: "POST",
@@ -150,7 +149,7 @@ export const api = {
       body: { name } satisfies LabelCreate,
       kind: "once",
     }),
-  // Managing (phase 2 design 7), as the CLI's gray project, label and filter
+  // Managing, as the CLI's gray project, label and filter
   // commands do it: a rename or an edit is a PATCH, repeatable, since
   // sending the same name twice leaves the same name; a create and a delete
   // are sent once, never again after an answer that does not say. A delete
@@ -266,8 +265,8 @@ export const api = {
     }),
   /**
    * The caller's saved filters, by name in code point order as the server
-   * lists them (gray filter list's order), the first 1,000 (phase 2 design
-   * 7.7). Reading them runs no filter: a filter's tasks are listTasks with
+   * lists them (gray filter list's order), the first 1,000.
+   * Reading them runs no filter: a filter's tasks are listTasks with
    * its filter_id.
    */
   filters: async (signal?: AbortSignal) =>

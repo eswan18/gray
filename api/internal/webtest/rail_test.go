@@ -13,7 +13,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The rail (phase 2 design 5.3 to 5.5): the desktop's way to every screen.
+// The rail: the desktop's way to every screen.
 // Collapsed it is 56 px of icons and letters; a mouse resting on it, or
 // the keyboard's focus, opens it 240 px wide over the page, moving
 // nothing beneath; Keep open pins it in the page's flow, pushing the

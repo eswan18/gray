@@ -2,8 +2,8 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
 /**
- * Whether the Overview shows the introduction (web design 5, "A first
- * visit"), apart from what the server says of the account.
+ * Whether the Overview shows the introduction, apart from what the server
+ * says of the account.
  *
  *   - hidden: the person pressed "Hide the introduction". A new account's
  *     welcome then stays away for the rest of the visit: until the page is

@@ -8,18 +8,18 @@ import { user } from "@/test/fixtures";
 const P = "0f000000-0000-4000-8000-0000000000aa";
 const WORK = "0f000000-0000-4000-8000-0000000000bb";
 
-it("is the personal project (owner's decision, web design 5)", () => {
+it("is the personal project (owner's decision)", () => {
   expect(defaultProjectId(user({ personal_project_id: P }))).toBe(P);
 });
 
-it("is the screen's project on a project's screen, and the personal project on any other (phase 2 design 8)", () => {
+it("is the screen's project on a project's screen, and the personal project on any other", () => {
   const me = user({ personal_project_id: P });
   expect(defaultProjectId(me, WORK)).toBe(WORK);
   expect(defaultProjectId(me, null)).toBe(P);
   expect(defaultProjectId(me, undefined)).toBe(P);
 });
 
-it("dates a task today on Today's screen, and on no other (phase 2 design 8, question 2)", () => {
+it("dates a task today on Today's screen, and on no other", () => {
   expect(defaultDueDate("today", "2026-12-03")).toBe("2026-12-03");
   const others: ScreenKind[] = ["overview", "upcoming", "project", "filter"];
   for (const screen of others) expect(defaultDueDate(screen, "2026-12-03")).toBeNull();

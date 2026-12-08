@@ -10,7 +10,7 @@ import { gray, timeout } from "@/test/http";
 import { fakeClockForScreens, settle } from "@/test/task-panel";
 import { label, toastTexts } from "@/test/task-pieces";
 
-// Manage's Labels (phase 2 design 6.8, 7.2): a group per project, named by
+// Manage's Labels: a group per project, named by
 // it, of chips named by each label, each with Rename… and Delete label…,
 // and "New label…", the pickers' form. A name the project has already,
 // ignoring case, is said in the app's words; a delete asks first and says

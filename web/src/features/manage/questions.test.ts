@@ -5,9 +5,8 @@ import {
   taskQuestion,
 } from "@/features/manage/questions";
 
-// The words of each delete's question, exactly: Manage's (phase 2 design
-// 7.1 to 7.3) say what the server does, and that nothing deleted comes
-// back; a task's names it.
+// The words of each delete's question, exactly: Manage's say what the server
+// does, and that nothing deleted comes back; a task's names it.
 
 describe("a project's question", () => {
   it("states its open tasks, with the completed ones, its labels and comments", () => {

@@ -92,7 +92,7 @@ const EXPANDER_FIELDS: ReadonlySet<Field> = new Set([
 type Errors = Partial<Record<Field, string>>;
 
 /**
- * The screen quick add is on (phase 2 design 8), whose defaults it takes:
+ * The screen quick add is on, whose defaults it takes:
  * a project's screen adds to that project (projectName, when known, in the
  * placeholder), Today's dates the task today, and every other screen adds
  * to the personal project with no date.
@@ -123,8 +123,7 @@ export interface QuickAddProps {
   me: User;
   /**
    * The account's today, which typed dates are read against: the newest the
-   * app has read, the home's, else me.today (typed entry design 6). me.today
-   * when left out.
+   * app has read, the home's, else me.today. me.today when left out.
    */
   today?: DateString;
   /** A phone's controls are 44 px targets, and it shows no key hint. */
@@ -140,7 +139,7 @@ export interface QuickAddProps {
   autoFocus?: boolean;
   /** Called with the task once the server has made it: the sheet closes itself. */
   onAdded?(task: Task): void;
-  /** The screen it is on, whose defaults it takes (phase 2 design 8): the Overview's when left out. */
+  /** The screen it is on, whose defaults it takes: the Overview's when left out. */
   screen?: QuickAddScreen;
 }
 
@@ -196,11 +195,10 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
 }
 
 /**
- * Quick add (web design 5, "Quick add"): one field, first on each screen
- * of tasks. Enter adds the task to the default project (defaultProjectId:
- * the screen's project on a project's screen, else the personal project;
- * phase 2 design 8), with no dates but on Today's screen, which dates it
- * today (defaultDueDate). Both defaults show under More as chosen, and a
+ * Quick add: one field, first on each screen of tasks. Enter adds the
+ * task to the default project (defaultProjectId: the screen's project on
+ * a project's screen, else the personal project), with no dates but on
+ * Today's screen, which dates it today (defaultDueDate). Both defaults show under More as chosen, and a
  * project or date the text names, or More chooses, wins over them.
  * "More" reveals typed controls for the due date and time, the project
  * and the project's labels.
@@ -208,7 +206,7 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  *   - What is typed is the "quick-add" draft (lib/drafts.ts), written on
  *     every change, so a sign-in redirect or a reload loses none of it. It
  *     is cleared once the task is made, and kept when it is not, or when
- *     nobody knows (web design 7).
+ *     nobody knows.
  *   - One request at a time: a second Enter, a held Enter's repeats, the
  *     Enter that ends an input method's composition, and Add pressed while
  *     sending send nothing; the field is read-only until the answer.
@@ -219,16 +217,14 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  *   - The new task shows in its section once the lists are read again,
  *     through the refetch gate: while an undo window is open, when it
  *     closes.
- *   - The line is typed entry (useTyped, typed entry design 8): what it
- *     reads is shown as chips under the field, each with a × that keeps
- *     its words in the title; what is sent is the parse the chips showed
+ *   - The line is typed entry (useTyped): what it reads is shown as chips
+ *     under the field, each with a × that keeps its words in the title; what is sent is the parse the chips showed
  *     when Enter was pressed, and nothing while a list is on its way or a
  *     refusal holds. More's due date, time and project are the given
  *     values, which a typed one must agree with; typed labels are added to
  *     More's, which must be of the project the task goes to.
- *   - More shows the values in effect, wherever they came from (moreShown,
- *     typed entry design 8.4): its own, else the title's, else the
- *     screen's; a value the title sets is read-only there, said to be
+ *   - More shows the values in effect, wherever they came from
+ *     (moreShown): its own, else the title's, else the screen's; a value the title sets is read-only there, said to be
  *     from the title, and changed in the field. What it shows when Enter
  *     is pressed is the request's body, or nothing is sent and why is
  *     shown.
@@ -310,7 +306,7 @@ export function QuickAdd({
   const defaultDue = defaultDueDate(screen.kind, today);
   // More's own date, which its checks are of: chosen, else the screen's.
   const ownDueDate = choice.dueDate ?? defaultDue ?? "";
-  // More's values, the given ones typed values must agree with (design 8.4).
+  // More's values, the given ones typed values must agree with.
   // The screen's defaults are not given: what the text says wins over them.
   const given: Given = {};
   if (choice.dueDate !== null && choice.dueDate !== "") given.due_date = choice.dueDate;
@@ -329,7 +325,7 @@ export function QuickAdd({
   });
   const result = typed.result;
   const refusal = typed.refusal;
-  // What More shows: the values in effect, the title's read-only (design 8.4).
+  // What More shows: the values in effect, the title's read-only.
   const shown = moreShown(result, choice, defaultDue);
   // The title's own problems are the parse's title's, not the line's.
   const titleError = errors.title ?? titleProblem(result.title);
@@ -423,7 +419,7 @@ export function QuickAdd({
       return;
     }
 
-    // The parse (typed entry design 5.16): the text's values, else More's.
+    // The parse: the text's values, else More's.
     const body: TaskCreate = { title, project_id: result.project };
     if (dueDate !== null) body.due_date = dueDate;
     if (result.due_time !== null) body.due_time = result.due_time;
@@ -790,7 +786,7 @@ export function QuickAdd({
 type MoreFieldsProps = {
   phone: boolean;
   choice: Choice;
-  /** What each field shows, the title's values among them (design 8.4). */
+  /** What each field shows, the title's values among them. */
   shown: MoreShown;
   /** The labels chosen are of a project the task no longer goes to: listed under their project's name. */
   elsewhere: boolean;
@@ -810,7 +806,7 @@ type MoreFieldsProps = {
 };
 
 /**
- * A control showing a value the title sets (design 8.4): not More's to
+ * A control showing a value the title sets: not More's to
  * change, its border dashed and its value in the text's own colour (a
  * disabled control's dimming would take that colour below the contrast a
  * value needs), the pointer an arrow.
@@ -839,7 +835,7 @@ const describedBy = (...ids: (string | false | undefined)[]) =>
  * Labels belong to one project, so choosing another project clears every
  * chosen label, and says which.
  *
- * They show the values in effect (design 8.4): More's own, else the
+ * They show the values in effect: More's own, else the
  * title's, else the screen's. A value the title sets is not More's to
  * change: the date and the time are read-only, the project's select and
  * a typed label's checkbox disabled, each drawn as not More's own
@@ -849,17 +845,16 @@ const describedBy = (...ids: (string | false | undefined)[]) =>
  * is not the project the task goes to (elsewhere), a line over them names
  * it.
  *
- * They are laid out as the task panel's fields are (web design 5, "Quick
- * add"): a row a field, its quiet label first, "Due", "Project" and
- * "Labels", and every control of one height (32 px; a phone's 44) and in
+ * They are laid out as the task panel's fields are: a row a field, its
+ * quiet label first, "Due", "Project" and "Labels", and every control of one height (32 px; a phone's 44) and in
  * the panel's control look (controlClass), as wide as its value. The date
  * and the time share the row "Due", each named by a hidden label ("Due
  * date", "Due time"), as the panel's Due editor names them. On desktop
  * the labels are a column beside the controls; on a phone each row is a
  * line of the sheet, ruled, as the task's sheet draws its fields.
  *
- * A new project or label (web design 6, "A new project or label"): the Project select's last
- * option, "New project…", opens a field for the new project's name under
+ * A new project or label: the Project select's last option, "New
+ * project…", opens a field for the new project's name under
  * the select, when chosen by the pointer, from the open list or a phone's
  * picker, or by Enter once the arrows reach it (the arrows alone, and
  * leaving it, choose nothing); "New label…", under the labels, opens one

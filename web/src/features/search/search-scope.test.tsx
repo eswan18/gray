@@ -9,7 +9,7 @@ import { answers, gray, ok } from "@/test/http";
 import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 
-// The search narrowed to a project (phase 2 design 6.7): the address's
+// The search narrowed to a project: the address's
 // project=<id>, sent as the task list's project_id beside q or where, shown
 // above the field as "In <name>", whose button takes it away.
 

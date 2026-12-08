@@ -40,7 +40,7 @@ export type RowHandle = {
 };
 
 /**
- * The app's one row menu (web design 6, "Quick actions"): which row's menu
+ * The app's one row menu: which row's menu
  * is open now, if any, so that only one is ever open and every row knows
  * whether it is the one; and the rows on the page, so that a key can open
  * the focused or selected row's. A store of the screen's own, read with

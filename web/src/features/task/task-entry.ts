@@ -12,8 +12,8 @@ import type { Location } from "react-router";
  *     useTaskClose).
  *   - from: the list the task was opened from (a row's link, ui/task-row.tsx;
  *     the keyboard's Enter; quick add's Open), which lies behind the task's
- *     sheet on a phone and beside or under its panel on desktop (phase 2
- *     design 6.9; listBehind): the Overview, Today, Upcoming, a project's
+ *     sheet on a phone and beside or under its panel on desktop
+ *     (listBehind): the Overview, Today, Upcoming, a project's
  *     screen, a saved filter's, or the search with its words. A task
  *     opened from outside the app has none, and the Overview is behind it.
  */
@@ -58,7 +58,7 @@ const TASK_ADDRESS = /^\/task\/[^/]+$/;
 export type TaskLink = { to: string; state: TaskEntry; replace: boolean };
 
 /**
- * How the task taskId opens from location (web design 6, "Open"): a row's
+ * How the task taskId opens from location: a row's
  * link, the keyboard's Enter, quick add's Open. From a list, a new entry
  * that says which list (openedFrom). From another task, open beside the
  * home on desktop, in that task's place (inPlaceOf), so that one Close, or
@@ -81,7 +81,7 @@ export function isFirstEntry(state: unknown): boolean {
 }
 
 /**
- * A list screen, which a task can be opened over (phase 2 design 6.9):
+ * A list screen, which a task can be opened over:
  * the Overview (/), Today, Upcoming, a project's screen and a saved
  * filter's (by id), and the search.
  */

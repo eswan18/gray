@@ -7,7 +7,7 @@ import type { Home, Project, SavedFilter, User } from "@/api/types.gen";
 import { browser } from "@/lib/browser";
 
 /**
- * The Overview's snapshot (instant-open design): the last Overview this
+ * The Overview's snapshot: the last Overview this
  * browser was shown, kept in local storage so that the app opens on it at
  * once, before the server has answered, and swaps in the server's answer
  * when it comes. The only module that names its key, or reads the page's

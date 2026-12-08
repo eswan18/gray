@@ -127,11 +127,10 @@ func AllowOnly(subs ...string) Option {
 	}
 }
 
-// Reports turns the server's reports on (the feedback and errors design),
-// sent to the fake ingest in: a reporter of the harness's own, as
-// gray-server makes one from SENTRY_DSN, with the harness's address as
-// the app's, closed when the test ends. Without it reporting is off, as
-// with no DSN.
+// Reports turns the server's reports on, sent to the fake ingest in: a
+// reporter of the harness's own, as gray-server makes one from SENTRY_DSN,
+// with the harness's address as the app's, closed when the test ends.
+// Without it reporting is off, as with no DSN.
 func Reports(in *reporttest.Ingest) Option {
 	return func(s *setup) { s.ingest = in }
 }

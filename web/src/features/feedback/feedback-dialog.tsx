@@ -60,7 +60,7 @@ function failureOf(err: unknown): [string, string] {
 }
 
 /**
- * Report a problem (feedback and errors design 7.1): a bug or an idea, a
+ * Report a problem: a bug or an idea, a
  * message of at most 4,000 characters, sent to Gray's owner through the
  * server (POST /api/v1/feedback, once). It tells the truth about whether
  * the report arrived: "Thanks…" only on the server's 204, which it gives

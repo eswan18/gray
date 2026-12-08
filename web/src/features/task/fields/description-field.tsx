@@ -20,7 +20,7 @@ const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
 /**
  * The task's description: plain text in the body colour, its line breaks
- * kept and its http and https URLs links, never HTML (web design 9). A
+ * kept and its http and https URLs links, never HTML. A
  * button edits it ("Add a description" when there is none) in a textarea:
  * Ctrl+Enter or Cmd+Enter, Save, or leaving the editor saves it, an empty
  * one as null; over 20,000 characters shows the message and sends nothing;

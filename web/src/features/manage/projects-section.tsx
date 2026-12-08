@@ -37,11 +37,11 @@ export function projectActionsName(name: string): string {
   return `Actions for the project “${name}”`;
 }
 
-/** The personal project's row says why it has no delete (design 6.8). */
+/** The personal project's row says why it has no delete. */
 export const PERSONAL_NOTE = "Your default project · can't be deleted";
 
 /**
- * The quiet line beside a project's name as it is typed (design 7.1): a
+ * The quiet line beside a project's name as it is typed: a
  * name another project (not self) has, ignoring case as typed entry folds
  * names, is let through, and said; null for none.
  */
@@ -60,12 +60,12 @@ export function anotherProjectNamed(
 }
 
 /**
- * Manage's Projects (phase 2 design 6.8): a row for each project, in the
+ * Manage's Projects: a row for each project, in the
  * rail's order, its name a link to its screen, its open count from the
  * Overview's data ("6 open"), and its ⋮ with Rename… and, but for the
  * personal project, Delete project…; then "New project", the pickers'
  * form. A rename happens in place; a name another project has, ignoring
- * case, is let through with a quiet line (design 7.1). Every delete asks
+ * case, is let through with a quiet line. Every delete asks
  * first, stating the project's open tasks.
  */
 export function ProjectsSection({ layout, open, onOpen }: SectionProps) {

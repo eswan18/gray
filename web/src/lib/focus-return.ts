@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 /**
  * Where focus goes when the task panel, or the phone's task sheet, has
- * closed (web design 11: focus is never lost). In order: the link of the
+ * closed (focus is never lost). In order: the link of the
  * task's own row (#row-<id>, TaskRow's), when the screen shows it; else
  * what had focus when the panel opened, when it is still on the page; else
  * main (#main, the shell's), made focusable for the purpose.
@@ -147,7 +147,7 @@ const isNowhere = (el: Element | null) => el === null || el === document.body;
 
 /**
  * Keeps keyboard focus among a screen's rows when the focused row leaves
- * (web design 11: focus is never lost): a row completed with x, its undo
+ * (focus is never lost): a row completed with x, its undo
  * window closed, goes when the lists are read again, and focus would fall
  * to the page's start. Then it goes to the row that followed it, else the
  * one before it, as they stood when it took focus (a Coming up day's rows

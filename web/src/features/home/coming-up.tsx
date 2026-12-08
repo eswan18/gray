@@ -13,7 +13,7 @@ import { TaskRow } from "@/ui/task-row";
 const NOTHING_THIS_WEEK = "Nothing due in the next seven days.";
 
 /**
- * Coming up's rows, by day (design 3 and 5): one disclosure per entry of
+ * Coming up's rows, by day: one disclosure per entry of
  * section.days, collapsed at first, each saying how many tasks the day
  * has. The count is the server's whole-section count for the day, from
  * days, never the tasks the answer happens to hold: the section's limit of
@@ -228,7 +228,7 @@ export type UpcomingDaysProps = Pick<
 >;
 
 /**
- * Coming up, open (phase 2 design 6.4: Upcoming): each day of section.days
+ * Coming up, open (Upcoming's): each day of section.days
  * a section of its own headed by the day as the app writes it and its
  * count, "Mon 7 Dec · 2 tasks", then its rows. The days are what the
  * screen is for, so they are headings, not the Overview's toggles. As

@@ -15,8 +15,7 @@ import (
 )
 
 // The report of a problem, and the errors the page meets, each sent
-// through the server to a fake Sentry ingest (feedback and errors design,
-// section 10).
+// through the server to a fake Sentry ingest.
 
 const thanks = "Thanks. Your report reached Gray's owner."
 
@@ -60,7 +59,7 @@ func (tab *Tab) openReport() El {
 
 // TestReportAProblem: from the account menu, on desktop and on a phone, a
 // bug is sent and reaches the fake ingest as Sentry user feedback, with
-// the person's own text and the tags the design names; the dialog says it
+// the person's own text and its tags; the dialog says it
 // arrived only then. axe finds nothing in the dialog, in either theme.
 func TestReportAProblem(t *testing.T) {
 	ingest := reporttest.New(t)

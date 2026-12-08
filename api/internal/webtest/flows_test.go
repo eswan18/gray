@@ -18,16 +18,14 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The screen flows the web design asks for (web design 11, "Tests"),
-// against the screens as built. They find every element by role and
-// accessible name (docs/web-accessible-names.md): the names the design
-// gives (the quick add's "Add a task", a row's `Complete “<title>”`), and,
-// where it leaves a name open, the ones this suite proposed, marked
-// "proposed" below, which the screens use.
+// The screen flows, against the screens as built. They find every element
+// by role and accessible name (docs/web-accessible-names.md): the names
+// the app fixes (the quick add's "Add a task", a row's `Complete
+// “<title>”`), and the ones this suite proposed, marked "proposed" below,
+// which the screens use.
 
-// The four sections' rules as the home shows them (web design 5;
-// store.HomeSections): the server's Ready is the Overview's Beyond, and a
-// project's screen's Ready.
+// The four sections' rules as the home shows them (store.HomeSections): the
+// server's Ready is the Overview's Beyond, and a project's screen's Ready.
 var sectionRules = map[string]string{
 	"Overdue":   "due_date < CURRENT_DATE AND completed_at IS NULL",
 	"Today":     "due_date = CURRENT_DATE AND completed_at IS NULL",
@@ -42,7 +40,7 @@ func Section(name string) El {
 		desc: fmt.Sprintf("the section %q", name)}
 }
 
-// Beyond is the Overview's Beyond (web design 5, "Beyond"): the server's
+// Beyond is the Overview's Beyond: the server's
 // Ready, the last group of Coming up, a toggle named by its name and its
 // count ("Beyond, 3 tasks"), closed until opened.
 var Beyond = RoleMatching("button", `^Beyond, \d+ tasks?$`).Within(Section("Coming up"))
@@ -163,7 +161,7 @@ func TestSignInAddAndSee(t *testing.T) {
 
 	id := h.taskID(u, "Buy milk")
 	task := h.Task(u, id)
-	assert.Equal(t, h.Me(u).PersonalProjectID, task.ProjectID, "quick add's project is the personal one (web design 5)")
+	assert.Equal(t, h.Me(u).PersonalProjectID, task.ProjectID, "quick add's project is the personal one")
 	assert.Nil(t, task.DueDate)
 	assert.Equal(t, "/task/"+id.String(), h.Attr(Link("Buy milk"), "href"), "the title links to the task's full id")
 
@@ -354,7 +352,7 @@ func TestEditEveryField(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
-// skippedToast is what a skip's toast says (web design 6) of a task with
+// skippedToast is what a skip's toast says of a task with
 // no due time: the occurrence skipped and the date the task moved to, as a
 // completion's says it, "Skipped today; next due Sun 6 Dec" (toastDate).
 func skippedToast(skipped, next, today wire.Date) string {
@@ -413,7 +411,7 @@ func (tab *Tab) dueText(title string) string {
 }
 
 // TestTodayHoldsWhatIsLate: the home's sections are by day (the owner's
-// decision, web design 5). A task due today at a time passed is under
+// decision). A task due today at a time passed is under
 // Today, first, its time marked and said overdue ("Overdue, 08:00"); one
 // due later today is under Today too, unmarked; one due yesterday, at a
 // time and without, is under Overdue, saying its date and its time. On a

@@ -12,7 +12,7 @@ import { server } from "@/test/server";
 import { fakeClockForScreens, screenUser, settle, settleSteps } from "@/test/task-panel";
 import { ToastProbe, toastTexts } from "@/test/task-pieces";
 
-// The saved filter's editor (phase 2 design 7.3): a name and a WHERE
+// The saved filter's editor: a name and a WHERE
 // clause, the clause checked by the server 400 ms after the last key
 // (POST /filters/validate, which runs nothing and takes no filter turn),
 // a check on its way dropped when the text changes, and Save sending only

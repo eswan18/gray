@@ -18,7 +18,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Opening at once (instant-open design, 11.2): the Overview painted from
+// Opening at once: the Overview painted from
 // the snapshot this browser keeps, before the database has answered; the
 // shell and its skeletons where there is none; and never another account's
 // titles, at any frame. The server is made cold (Cold) and its database

@@ -15,14 +15,14 @@ import { toast } from "@/ui/toast-store";
 
 /**
  * Renaming and deleting projects, labels and saved filters, and making and
- * changing saved filters (phase 2 design 7), as the Manage screen sends
+ * changing saved filters, as the Manage screen sends
  * them; a project's and a label's create are the pickers' (makeProject,
  * makeLabel, features/pickers/create.ts).
  *
  * Each sends through its route function (a rename or a change a PATCH,
  * repeatable, which the client retries once; a create and a delete once,
  * never again after an answer that does not say), then writes the cached
- * lists as the design's 7.5 says, stopping first a read of the list on its
+ * lists, stopping first a read of the list on its
  * way that would land over what is shown (api/cache.ts's kept). None of
  * these lists is a task list; what a change does to the task lists (a
  * project's name on its tasks, its tasks gone, a label's name on its
@@ -30,7 +30,7 @@ import { toast } from "@/ui/toast-store";
  * only through it. A deleted project's screen and a deleted filter's tasks
  * are removed from the cache, never read again.
  *
- * What went wrong is said as the design's 7.6 says: a refusal of a name
+ * What went wrong is said thus: a refusal of a name
  * beside its field, in the server's words or, for a name in use, the
  * app's; an answer that does not say, as "may or may not"; offline,
  * unsent; and a thing already deleted elsewhere, in a toast, the thing
@@ -127,7 +127,7 @@ const unknown = (err: unknown) => isApiError(err) && err.kind === "outcome-unkno
 
 /**
  * The server's refusal of the name: its words on the field name (400), or a
- * 409's message (a name in use, as the label-case design words it); null
+ * 409's message (a name in use); null
  * for any other failure.
  */
 function nameRefusal(err: unknown): string | null {

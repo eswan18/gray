@@ -16,7 +16,7 @@ import { cn } from "@/ui/cn";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
- * What the Manage screen's three sections share (phase 2 design 6.8): the
+ * What the Manage screen's three sections share: the
  * order of projects, their open counts, a section's frame, a row's look,
  * the "New …" button, the status line that says what was done, and where
  * focus goes after a change.
@@ -39,7 +39,7 @@ export type SectionProps = {
 
 /**
  * A project's open tasks from the Overview's data (keys.home's
- * open_counts, design 10.1): 0 when the data leaves it out, which it does
+ * open_counts): 0 when the data leaves it out, which it does
  * for a project with none; null when the data is not (yet) there.
  */
 export function openCount(home: Home | undefined, projectId: string): number | null {
@@ -158,7 +158,7 @@ export function Unread({
 }
 
 /**
- * Where focus goes after a change (design 6.8, "Focus"): the elements a
+ * Where focus goes after a change: the elements a
  * section can send it to, each registered under a key, and a wish to send
  * it to the first of some keys that is on the page, once the element of
  * another key (the row just deleted) has gone from it. Only when focus has

@@ -8,8 +8,7 @@ import { screenOf } from "@/lib/screen";
 import { currentLayout } from "@/lib/use-layout";
 
 /**
- * The errors the app meets, told to Gray's server (feedback and errors
- * design 7.2), which scrubs each and sends it on to Sentry: what reaches
+ * The errors the app meets, told to Gray's server, which scrubs each and sends it on to Sentry: what reaches
  * the window uncaught (an error, a promise's rejection) and what the two
  * error boundaries catch (RouteError, TaskBoundary).
  *

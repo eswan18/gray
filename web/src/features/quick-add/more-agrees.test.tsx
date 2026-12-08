@@ -18,7 +18,7 @@ import {
 } from "@/test/typed-world";
 
 /**
- * The property of typed entry design 8.4: what quick add's More shows when
+ * The property: what quick add's More shows when
  * Enter is pressed is the request's body (its due date and time, its
  * project, its labels), or nothing is sent and why is shown; over lines
  * generated from the grammar's words and near misses, More's own choices

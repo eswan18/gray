@@ -15,10 +15,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// A new project or label from the pickers (web design 6, "A new project
-// or label"): a project or a label is made where one is
-// chosen. The names are docs/web-accessible-names.md's, "A new project or
-// label".
+// A new project or label from the pickers: a project or a label is made
+// where one is chosen. The names are docs/web-accessible-names.md's, "A new
+// project or label".
 
 // projectNamed is u's one live project named name, as GET /api/v1/projects
 // lists it for them; the test fails when there is none, or more than one.

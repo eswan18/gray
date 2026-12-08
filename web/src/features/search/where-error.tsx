@@ -19,7 +19,7 @@ export interface WhereErrorProps {
 }
 
 /**
- * A clause the server refused (design 6, "Search"), as the CLI shows one:
+ * A clause the server refused, as the CLI shows one:
  * the line of the clause holding the position, a caret under the
  * character there, and the server's message. With no position, the
  * message alone.

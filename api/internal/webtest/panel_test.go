@@ -12,8 +12,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The task's panel on desktop (web design 6, "Open"; web/src/features/task/
-// task-panel.tsx) and history: it closes as the phone's sheet does
+// The task's panel on desktop (web/src/features/task/task-panel.tsx) and
+// history: it closes as the phone's sheet does
 // (sheet_test.go), by the one close of both (task-route.tsx), going back to
 // the list it was opened from, or, where the app started at the task,
 // putting the home in its place.

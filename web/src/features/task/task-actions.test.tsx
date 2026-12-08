@@ -17,7 +17,7 @@ import {
   type PanelServerOptions,
 } from "@/test/task-pieces";
 
-// Skip, Reopen and Delete (web design 6): the desktop panel's
+// Skip, Reopen and Delete: the desktop panel's
 // footer, the phone sheet's header. Skip is for an open repeating task with
 // a due date and names the occurrence it skips; Reopen is offered only where
 // the server would accept it (ops.ReopenTask undoes the most recent

@@ -12,8 +12,8 @@ import { TaskRow } from "@/ui/task-row";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
- * The project a screen's sections are narrowed to (a project's screen,
- * phase 2 design 6.5): each section is then the Overview's rule within the
+ * The project a screen's sections are narrowed to (a project's screen):
+ * each section is then the Overview's rule within the
  * project, which the screen says in words, never as SQL.
  */
 export type SectionScope = { projectId: string; projectName: string };
@@ -45,12 +45,12 @@ const EMPTY: Readonly<Record<string, string>> = {
 };
 
 /**
- * One section of the home (design 5): its name as a heading (Overdue's in
+ * One section of the home: its name as a heading (Overdue's in
  * warn), its count, and beside them the info icon that opens its SQL
  * exactly as the server sent it, which is the truth of what it shows
  * (SectionQuery); then its rows. Rendered from the server's data
- * alone, so a screen of the user's own sections later is this component
- * with other data (design 12). Narrowed to a project (scope), its query's
+ * alone, so a screen of user-defined sections would be this component
+ * with other data. Narrowed to a project (scope), its query's
  * popover says so, its "Show all" keeps the project, and its rows show
  * their labels, the project being every row's.
  */

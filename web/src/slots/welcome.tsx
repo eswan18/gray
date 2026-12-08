@@ -5,12 +5,12 @@ import type { Layout } from "@/lib/use-layout";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
- * Where the app mounts the introduction (features/welcome; web design 5,
- * "A first visit"): the Overview renders WelcomeSlot when it shows it
- * (welcome-state.ts, showsWelcome). Its code is a chunk of its own, loaded
- * only then, so that it weighs nothing on the first load of an account
- * that is not new. While the chunk arrives the slot holds the place, busy,
- * showing nothing: never the empty line the introduction replaces.
+ * Where the app mounts the introduction (features/welcome): the Overview
+ * renders WelcomeSlot when it shows it (welcome-state.ts, showsWelcome). Its
+ * code is a chunk of its own, loaded only then, so that it weighs nothing on
+ * the first load of an account that is not new. While the chunk arrives the
+ * slot holds the place, busy, showing nothing: never the empty line the
+ * introduction replaces.
  */
 const importWelcome = () => import("@/features/welcome/welcome");
 

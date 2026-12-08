@@ -27,7 +27,7 @@ export type TaskSheetProps = {
 };
 
 /**
- * The task on a phone (web design 6, "On a phone"): a sheet over the page it was
+ * The task on a phone: a sheet over the page it was
  * opened from, a modal dialog named by the task's title. It rises from the
  * bottom (not with reduced motion) and covers the screen but a strip at the
  * top, where the page behind shows, dimmed: a layer over the page, not a

@@ -4,7 +4,7 @@ import { setRailPinned } from "@/lib/rail-pin";
 import { useLayout, usePanelOver } from "@/lib/use-layout";
 import { setMedia } from "@/test/media";
 
-// Where an open task's panel lies (phase 2 design 5.2): beside the column
+// Where an open task's panel lies: beside the column
 // when the column keeps 552 px of content beside it, else over the page.
 // With the rail collapsed (56 px) that is from 1,100 px wide; with it
 // pinned (240 px), from 1,280 px. A phone has no panel: its task is a

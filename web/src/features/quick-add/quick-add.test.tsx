@@ -843,9 +843,8 @@ describe("focus", () => {
   });
 });
 
-// A new project or label from quick add's expander (web design 6, "A new project or label"):
-// "New project…", the Project select's last option, and
-// "New label…" under the labels, each open a field for the name. A project
+// A new project or label from quick add's expander: "New project…", the
+// Project select's last option, and "New label…" under the labels, each open a field for the name. A project
 // made is chosen for the task, clearing the labels chosen for the one
 // before, as a choice does; a label made is checked for it. Each create is
 // sent once; neither field ever adds the task.
@@ -1091,7 +1090,7 @@ describe("a new project or label", () => {
 });
 
 // The browser suite (api/internal/webtest) finds these by role and name
-// (.superpowers/sdd/web-selectors.md): a change here breaks it.
+// (docs/web-accessible-names.md): a change here breaks it.
 describe("the names the end-to-end suite finds", () => {
   it("names the field “Add a task”, and the expander's dates “Due date” and “Due time”", async () => {
     const { user } = setup();

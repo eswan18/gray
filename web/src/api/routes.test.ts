@@ -77,7 +77,7 @@ const rows: Row[] = [
     kind: "read",
   },
   // A report is sent once, never again by itself: the server passes it on
-  // to Sentry (feedback and errors design 5).
+  // to Sentry.
   {
     name: "sendFeedback",
     call: () =>
@@ -174,7 +174,7 @@ const rows: Row[] = [
     query: [["limit", "1000"]],
     kind: "read",
   },
-  // Managing (phase 2 design 7): a rename is a PATCH, repeatable; a
+  // Managing: a rename is a PATCH, repeatable; a
   // create and a delete are sent once, as the CLI sends them.
   {
     name: "updateProject",

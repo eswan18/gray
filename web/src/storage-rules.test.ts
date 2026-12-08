@@ -3,10 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Local storage outlives the tab, so it holds nothing a person typed, and
-// three things only: the theme's choice and the rail's pin (phase 2 design
-// 5.3), neither of which says anything of theirs and both of which outlive
-// sign-out; and the Overview's snapshot (lib/snapshot.ts, instant-open
-// design), the server's last answers to /me, the Overview (no task's
+// three things only: the theme's choice and the rail's pin,
+// neither of which says anything of theirs and both of which outlive
+// sign-out; and the Overview's snapshot (lib/snapshot.ts),
+// the server's last answers to /me, the Overview (no task's
 // description), the projects and the saved filters, its account's only,
 // removed at sign-out. This fails if any other file under src/ so much as
 // names it. Tests may name it only to check what is kept there, or to clear

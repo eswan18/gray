@@ -48,7 +48,7 @@ const VIEW_ICONS: Readonly<Record<ViewKey, LucideIcon>> = {
 const STOPS = "a[href], button:not(:disabled)";
 
 /**
- * The rail (phase 2 design 5.3 to 5.5): the desktop's way to every screen,
+ * The rail: the desktop's way to every screen,
  * at the left, under the sticky header, sticking under it as the page
  * scrolls. A <nav> named "Go to", after the header and before main in the
  * page and in the tab order ("Skip to tasks" passes over it).

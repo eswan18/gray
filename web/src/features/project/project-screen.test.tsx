@@ -22,7 +22,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
-// A project's screen (phase 2 design 6.5): the Overview's sections scoped
+// A project's screen: the Overview's sections scoped
 // to the project, and Later, from GET /api/internal/projects/{id}/home; its
 // heading names the project and counts its open tasks; its labels; quick
 // add adding to it.

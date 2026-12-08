@@ -4,7 +4,7 @@ import { createMemoryRouter, Link, Outlet, RouterProvider, type RouteObject } fr
 
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
 
-// Every screen's level-one heading (phase 2 design 6.10): the page's name,
+// Every screen's level-one heading: the page's name,
 // and where focus lands when a link brings a person to the screen, so that
 // a screen reader says where they arrived. Back and Forward move no focus,
 // and a screen shown behind an open task neither names the page nor takes

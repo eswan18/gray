@@ -282,8 +282,7 @@ describe("a section's query", () => {
 });
 
 // On a project's screen each section is the Overview's rule within the
-// project, which the screen states in words, never as SQL (phase 2 design
-// 4 and 6.5).
+// project, which the screen states in words, never as SQL.
 describe("a section scoped to a project", () => {
   const WORK = { projectId: "0a0b0c0d-0000-4000-8000-000000000001", projectName: "Work" };
 

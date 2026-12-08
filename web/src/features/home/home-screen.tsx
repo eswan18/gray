@@ -18,17 +18,17 @@ import { WelcomeSlot } from "@/slots/welcome";
 import { RowsWaitContext } from "@/ui/rows-wait";
 
 /**
- * The Overview's name as a person meets it (phase 2 design 6.2; it was
- * "Home" in version 1, which the owner's project of that name made
- * ambiguous): its visually hidden heading, and the page's title. Tests
- * elsewhere find the screen by it. Names in code no person reads (this
+ * The Overview's name as a person meets it (not "Home", which a project
+ * of that name makes ambiguous): its visually hidden heading, and the page's
+ * title. Tests elsewhere find the screen by it. Names in code no person reads
+ * (this
  * file, keys.home, GET /api/internal/home) stay as they are.
  */
 export const HOME_NAME = "Overview";
 
 /**
  * The one line of help in place of the sections when every one is empty
- * (design 5), by layout: on desktop quick add is above it; on a phone the
+ * by layout: on desktop quick add is above it; on a phone the
  * add button opens it. A new account sees the introduction instead, unless
  * it was hidden.
  */
@@ -40,7 +40,7 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
 };
 
 /**
- * The Overview (web design 5, its home; phase 2 design 6.2), at /, its
+ * The Overview, at /, its
  * heading hidden: quick add, then the server's sections in the
  * order it sends them, but for Ready, which is Beyond, the last group of
  * Coming up (beyond.ts), then on desktop "? for keyboard shortcuts".
@@ -50,7 +50,7 @@ export const EMPTY_HELP: Readonly<Record<Layout, string>> = {
  * first asked for, three placeholder bars, busy; when it fails, what went
  * wrong and "Try again"; when every section is empty, one line of help.
  * To an account that has never had a task (the home's ever_had_task), the
- * introduction in their place (web design 5, "A first visit"), until it
+ * introduction in their place, until it
  * is hidden for the visit or the first task is added; to anyone who asked
  * for it (the account menu), the introduction above the sections. Neither
  * is decided before the home has answered.

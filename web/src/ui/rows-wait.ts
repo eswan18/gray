@@ -5,7 +5,7 @@ import { toast } from "@/ui/toast-store";
 /**
  * Whether the rows drawn here wait for their list's first answer: the
  * Overview's data, painted from the snapshot (lib/snapshot.ts) and not yet
- * read (instant-open design 6.2). Waiting, a row's check is disabled, its
+ * read. Waiting, a row's check is disabled, its
  * swipe does nothing, its ⋮ is disabled and its context menu does not
  * open, and the keys x and . are refused with ROWS_WAIT_MESSAGE: a press
  * would land on a row that may move or go when the answer comes, and a

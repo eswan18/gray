@@ -8,7 +8,7 @@ import type { Layout } from "@/test/render";
 import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { brief, comment, openPanel, toastTexts, type PanelServerOptions } from "@/test/task-pieces";
 
-// The comments (web design 6, "Comments: read and add"): the
+// The comments: the
 // task's comments, oldest first, each with who wrote it and when, in the
 // account's time zone (the server sends UTC), its body plain text with
 // links as a description's. A comment is added from a field whose text is

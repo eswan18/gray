@@ -15,11 +15,10 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// What lines up, and what stays put: a row's columns (web design 5, "A
-// row"), the buttons side by side in an editor, a form and a dialog, the
-// title's editor over the heading, and a field's focus. These are the
-// measures that drift unseen; each is held here in the browser, where
-// there is layout.
+// What lines up, and what stays put: a row's columns, the buttons side
+// by side in an editor, a form and a dialog, the title's editor over the
+// heading, and a field's focus. These are the measures that drift unseen;
+// each is held here in the browser, where there is layout.
 
 // measure runs fn, a function of the element e as this, with args, and
 // decodes what it returns into out.

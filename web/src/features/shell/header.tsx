@@ -11,12 +11,12 @@ import { HeaderSearch } from "@/slots/search";
 import { cn } from "@/ui/cn";
 
 /**
- * The shell's header (design 5): the wordmark, a link home; the search
+ * The shell's header: the wordmark, a link home; the search
  * (slots/search.tsx); and the account button with its menu.
  * The menu is not portalled and is placed with position: fixed, so
  * nothing here may set a transform, a filter or an overflow clip.
  *
- * On desktop it sticks to the top of the window (phase 2 design 5.6),
+ * On desktop it sticks to the top of the window,
  * above the page, the rail open over it and a task's panel lying over the
  * page, so that the search stays in reach and the rail, which sticks
  * under it, keeps its foot on screen; index.css's scroll-padding-top

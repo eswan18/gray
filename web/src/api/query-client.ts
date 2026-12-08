@@ -11,8 +11,8 @@ export function rollsForward(key: QueryKey): boolean {
 }
 
 /**
- * TanStack Query 5 refetches on the page becoming visible only; the web
- * design refetches whenever the app regains focus (section 3), as when
+ * TanStack Query 5 refetches on the page becoming visible only; the app
+ * refetches whenever it regains focus, as when
  * the owner comes back to its window from another beside it.
  */
 function listenForFocus(): void {
@@ -30,7 +30,7 @@ function listenForFocus(): void {
 /**
  * The app's query client. Queries are not retried by TanStack: the client
  * already retried what may be retried (client.ts). Everything is refetched
- * when the app regains focus (web design 3, "Freshness") or the network
+ * when the app regains focus or the network
  * comes back, except, while the refetch gate is held, what would run the
  * server's roll-forward; and while it is held a task list shown again is
  * not read again either (one never shown before still is: there is
@@ -39,7 +39,7 @@ function listenForFocus(): void {
  * released, and a task's panel would otherwise go on showing an old copy.
  * networkMode "always" lets every request reach the client even when the
  * browser thinks it is offline, so that a control fails with a clear
- * message rather than waiting (web design 7).
+ * message rather than waiting.
  */
 export function createQueryClient(gate: () => RefetchGate | undefined): QueryClient {
   listenForFocus();
@@ -76,8 +76,8 @@ export function createApiClients(): { queryClient: QueryClient; gate: RefetchGat
 const HOME_ADDRESS = /^\/(?:today\/?|upcoming\/?|task\/[^/]+\/?)?$/;
 
 /**
- * What the page asks for as it opens, before its first render (main.tsx;
- * instant-open design 6.1 and 12): the snapshot, painted when it may be
+ * What the page asks for as it opens, before its first render (main.tsx):
+ * the snapshot, painted when it may be
  * (lib/snapshot.ts), and the requests that would otherwise wait for the
  * session gate's GET /me. /me at once; the Overview beside it, not after
  * it, on the addresses that show it (or with a snapshot, which it

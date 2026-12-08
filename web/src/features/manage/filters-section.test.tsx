@@ -8,7 +8,7 @@ import { timeout } from "@/test/http";
 import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { toastTexts } from "@/test/task-pieces";
 
-// Manage's Saved filters (phase 2 design 6.8, 7.3): a row for each, by
+// Manage's Saved filters: a row for each, by
 // name as the server lists them, its clause on one line; Edit… to the
 // filter's screen with its editor open; Delete filter…, which asks first;
 // and New filter, the filter's editor in its place.

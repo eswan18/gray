@@ -16,7 +16,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
-// A saved filter's screen (phase 2 design 6.6): its name, its count and
+// A saved filter's screen: its name, its count and
 // its clause as a section's rule is shown; quick add, adding to the
 // personal project; then its tasks, which the server finds by running the
 // saved text (GET /api/v1/tasks?filter_id=…), a filter run like the

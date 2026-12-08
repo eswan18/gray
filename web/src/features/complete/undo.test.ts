@@ -5,7 +5,7 @@ import {
   type UndoOutcome,
 } from "@/features/complete/undo";
 
-// The undo of one completion (web design 6): Undo is sent only once the
+// The undo of one completion: Undo is sent only once the
 // completion is answered; the window opens at the answer and lasts
 // UNDO_WINDOW_MS, paused while the person is in the notifications.
 

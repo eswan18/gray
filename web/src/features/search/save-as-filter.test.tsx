@@ -10,7 +10,7 @@ import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
-// "Save as filter…" (phase 2 design 6.7): in the search's WHERE mode, once
+// "Save as filter…": in the search's WHERE mode, once
 // a clause has run and been accepted, a button beside Run opens a form for
 // the filter's name; it saves the clause that ran, never the field's newer
 // text. A search narrowed to a project offers it disabled, saying why.

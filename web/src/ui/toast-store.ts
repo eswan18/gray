@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /**
  * The app's toasts: a word about what just happened, out of the way of
- * what the person is doing (web design 6 and 7). One module store, so that
+ * what the person is doing. One module store, so that
  * code outside React (lib/report.ts, an undo window's timer) can show one;
  * <Toaster /> (ui/toast.tsx), mounted once in the shell, renders them.
  *

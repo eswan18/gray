@@ -9,7 +9,7 @@ import { gray, timeout } from "@/test/http";
 import { fakeClockForScreens, settle } from "@/test/task-panel";
 import { toastTexts } from "@/test/task-pieces";
 
-// Manage's Projects (phase 2 design 6.8, 7.1): the rows in the rail's
+// Manage's Projects: the rows in the rail's
 // order with their open counts, each project's ⋮, a new project, a rename
 // in place, and a delete that asks first, stating the open tasks, with no
 // Undo. Focus goes back to the ⋮ after a rename, to "New project" after a

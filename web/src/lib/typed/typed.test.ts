@@ -161,7 +161,7 @@ describe("the port against the CLI's own output", () => {
       "random",
     ]);
     expect(cases.groups.reduce((n, g) => n + g.rows.length, 0)).toBeGreaterThan(5000);
-    // The rows the cases document names, each once.
+    // The cases group's named rows, each once.
     const ids = cases.groups[0].rows.map((r) => r.id);
     expect(ids).toEqual(expect.arrayContaining(["1.1", "5.4", "6.1", "8.35", "10.5", "11.18"]));
     expect(new Set(ids).size).toBe(ids.length);
@@ -201,12 +201,12 @@ describe("the port against the CLI's own output", () => {
 
 /**
  * Lines where a port written with JavaScript's defaults would read what the
- * Go does not (design 9.1), beyond those the fixture holds: a Kelvin sign,
+ * Go does not, beyond those the fixture holds: a Kelvin sign,
  * which toLowerCase turns into k, inside a keyword; and numbers that Number
  * or parseInt would take (0x, 1e3, a sign, another script's digits). Each
  * expectation is the Go's own answer for the line in the cases' world.
  */
-describe("JavaScript's pitfalls (design 9.1)", () => {
+describe("JavaScript's pitfalls", () => {
   const projects = world.projects.map((p) => ({ id: p.id, name: p.name }));
   const labelsOf = (id: string) => world.projects.find((p) => p.id === id)?.labels ?? [];
   const read = (text: string) => {
@@ -460,7 +460,7 @@ const isWhiteSpace = (s: string) => WHITE_SPACE.has(s.codePointAt(0) ?? -1);
 
 /**
  * The title worked out from the text, the parts' spans and the escapes
- * alone (design 5.9), apart from the port's own splitting into words: the
+ * alone, apart from the port's own splitting into words: the
  * text's code points less each part's span and the run of white space just
  * before it, and less each escape's backslash, without the white space
  * around what is left.
@@ -486,7 +486,7 @@ function titleFromSpans(
 }
 
 /**
- * The quoted words of text (design 5.2), read here apart from the port: at
+ * The quoted words of text, read here apart from the port: at
  * each word's start, a quote character, or one after /, + or #, or after a
  * backslash and one of them, opens a span that the first later member of
  * its family followed by white space or the end closes; a word that is such
@@ -566,7 +566,7 @@ describe("properties, over generated lines", () => {
       for (const n of r.notes) {
         expect(0 <= n.start && n.start < n.end && n.end <= points.length, text).toBe(true);
       }
-      // Read here apart from the port (design 5.3): no part or note begins
+      // Read here apart from the port: no part or note begins
       // inside a word (C#, a#b, C++), nor at a # whose word is # and ASCII
       // digits alone (#, ##, #123), which is text with no note.
       for (const s of [...r.parts, ...r.notes]) {
@@ -580,7 +580,7 @@ describe("properties, over generated lines", () => {
       }
       // An escape is a backslash, U+005C and no other, that begins a word
       // and is followed by more of it; nothing read begins at one; and
-      // without its backslash the line reads otherwise (design 5.3).
+      // without its backslash the line reads otherwise.
       for (const e of r.escapes) {
         const atStart = e === 0 || isWhiteSpace(points[e - 1]);
         expect(points[e] === "\\" && atStart && e + 1 < points.length, text).toBe(true);
@@ -643,7 +643,7 @@ describe("properties, over generated lines", () => {
  * k would place it: every offset after k one less, and its escapes left
  * out. Where counts, as in the Go's: \due +12345d and due +12345d give one
  * note, but on +12345d alone in the first and on the whole phrase in the
- * second (design 5.3).
+ * second.
  */
 function readingAt(r: Result, k: number) {
   const moved = (n: number) => (n > k ? n - 1 : n);

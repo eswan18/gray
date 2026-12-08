@@ -6,7 +6,7 @@ import { signInUrl } from "@/lib/sign-in";
 import { Button } from "@/ui/button";
 
 /**
- * Shown when there is no session, or it has ended (a 401; web design 7):
+ * Shown when there is no session, or it has ended (a 401):
  * one button, a top-level navigation to the server's sign-in, told to come
  * back here. Nothing navigates until it is pressed. Text not yet sent is
  * in its draft (lib/drafts.ts) and comes back with the screen it was typed

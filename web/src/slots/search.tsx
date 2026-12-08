@@ -62,7 +62,7 @@ export function useFocusSearch(): () => void {
 }
 
 /**
- * The header's search (design 5), between the wordmark and
+ * The header's search, between the wordmark and
  * the account button, on every page but /search, which has its own. On
  * desktop a field named "Search" with the / hint: Enter goes to
  * /search?q=… with what it holds, or to /search?where=… when it begins

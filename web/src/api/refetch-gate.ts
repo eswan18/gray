@@ -4,9 +4,9 @@ import { createContext, createElement, useContext, type ReactElement, type React
 import { keys } from "@/api/keys";
 
 /**
- * Holds back refetches of the task lists while an undo window is open
- * (web design 6): a refetch runs the server's roll-forward, after which
- * the server may refuse the undo. Reading one task runs it too
+ * Holds back refetches of the task lists while an undo window is open:
+ * a refetch runs the server's roll-forward, after which the server may
+ * refuse the undo. Reading one task runs it too
  * (GET /api/v1/tasks/{ref}, ops.GetTask), so a task's own key waits as
  * well. Every invalidation of a task list goes through invalidateLists or
  * taskChanged; one asked for while held runs when the last hold is

@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // What a person types into the panel, quick add or a saved filter's editor
-// (Manage's and the filter's screen's: phase 2 design 7.3) is kept, while unsent,
+// (Manage's and the filter's screen's) is kept, while unsent,
 // only in this tab's session storage (lib/drafts.ts), so that it goes with
 // the tab and never outlives a sign-out on a shared computer. Nothing of
 // theirs may reach local storage, which outlives both: this fails if their

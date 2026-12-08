@@ -42,7 +42,7 @@ async function page(
   offset: number,
   signal: AbortSignal,
 ): Promise<Task[]> {
-  // Narrowed to a project, by its id (phase 2 design 6.7); none when null.
+  // Narrowed to a project, by its id; none when null.
   const project_id = project ?? undefined;
   if (input.mode === "q") {
     return api.listTasks({ q: input.q, project_id, limit: PAGE_SIZE, offset }, signal);

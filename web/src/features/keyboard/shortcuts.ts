@@ -6,14 +6,13 @@ import { HOME_NAME } from "@/features/home/home-screen";
 type KeyEntry = { readonly keys: readonly string[]; readonly does: string };
 
 /**
- * A shortcut of two keys in turn (phase 2 design 9): the first, a prefix
+ * A shortcut of two keys in turn: the first, a prefix
  * (g), then the second within SEQUENCE_MS ("then" in the list).
  */
 type SequenceEntry = { readonly sequence: readonly [string, string]; readonly does: string };
 
 /**
- * The keyboard's shortcuts (web design 9, "Keyboard (desktop)"; phase 2
- * design 9), listed in one place: the dialog that "?" opens
+ * The keyboard's shortcuts, listed in one place: the dialog that "?" opens
  * (and the home's foot opens), which shows every one; and the shell binds
  * exactly their keys (keyboard.tsx). A sequence is bound by its keys
  * joined by a space ("g o").

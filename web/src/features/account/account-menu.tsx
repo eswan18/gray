@@ -35,7 +35,7 @@ function isThemeChoice(v: string): v is ThemeChoice {
 }
 
 /**
- * The header's account button and its menu (web design 6 and 9): who is
+ * The header's account button and its menu: who is
  * signed in, the time zone (opening TimezoneDialog), the theme (system,
  * light or dark, kept on this device), "Keep my tasks on this device for
  * faster opening" (the Overview's snapshot, lib/snapshot.ts: on by
@@ -45,7 +45,7 @@ function isThemeChoice(v: string): v is ThemeChoice {
  * The username may be an email address: it is shown only inside the
  * open menu, never in the button, a label or a title.
  *
- * "Show the introduction" (web design 5, "A first visit") shows the
+ * "Show the introduction" shows the
  * introduction on the Overview, for anyone, going there first from any
  * other screen; once the menu has closed, focus goes to the
  * introduction's heading, not back to this button.

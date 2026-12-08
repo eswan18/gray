@@ -17,7 +17,7 @@ import {
 import { openedFrom } from "@/features/task/task-entry";
 import { home, homeSection, project, savedFilter, task } from "@/test/fixtures";
 
-// What the rail and the phone's "Go to" list (phase 2 design 5.4, 5.7).
+// What the rail and the phone's "Go to" list.
 
 describe("a project's letter", () => {
   it.each([

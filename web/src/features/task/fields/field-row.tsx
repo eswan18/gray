@@ -76,7 +76,7 @@ const labelClass: Record<FieldLayout, string> = {
 };
 
 /**
- * One row of the task panel's fields (web design 6, "Edit"): the label,
+ * One row of the task panel's fields: the label,
  * then the value as a button named "<label>: <value>, change" that opens
  * the row's editor in its place, labelled by the row's label. A message
  * sits under the row (role="alert"), and the value or the editor's

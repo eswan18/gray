@@ -6,7 +6,7 @@ import { sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
 
 /**
  * Skeletons: the shapes of what is on its way, drawn where it will land so
- * that nothing moves when it does (instant-open design, "Skeletons"). One
+ * that nothing moves when it does. One
  * look for all of them, the placeholder bars' (bg-chip, a small radius),
  * breathing only where motion is welcome (motion-safe), still otherwise.
  *

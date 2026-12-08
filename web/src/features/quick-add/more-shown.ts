@@ -1,7 +1,7 @@
 import type { Result, WhenPart } from "@/lib/typed/typed";
 
 /**
- * What quick add's "More" has chosen itself (typed entry design 8.4): the
+ * What quick add's "More" has chosen itself: the
  * given values. A null due date is the screen's default (today on Today's
  * screen, none elsewhere), and "" none, chosen by clearing it; a null
  * project is the default. The labels chosen are those of labelsAt, the
@@ -27,12 +27,12 @@ export const NO_CHOICE: Choice = {
 /**
  * A field as More shows it: its value ("YYYY-MM-DD", "HH:MM", a project's
  * id; "" for none), and, when the title sets it, the words of the markers
- * that do, as typed: the control is then read-only (design 8.4). Empty
+ * that do, as typed: the control is then read-only. Empty
  * when More, the screen or nothing sets it.
  */
 export type Shown = { value: string; fromTitle: readonly string[] };
 
-/** What More shows: the values in effect, wherever they came from (design 8.4). */
+/** What More shows: the values in effect, wherever they came from. */
 export type MoreShown = {
   dueDate: Shown;
   dueTime: Shown;
@@ -55,14 +55,14 @@ const own = (value: string): Shown => ({ value, fromTitle: [] });
 const unique = (texts: readonly string[]) => [...new Set(texts)];
 
 /**
- * What More shows for a parse (typed entry design 8.4), the first that
+ * What More shows for a parse, the first that
  * applies for each field: More's own value, editable; the value the title
  * sets, read-only (fromTitle); a date the title implies, editable, since a
  * date chosen there replaces it; the screen's default (defaultDue: Today's
  * date, or null); none.
  *
- * On a line the parse refused, which sends nothing and has no field values
- * (design 5.15), only what was read: a field one marker sets shows that
+ * On a line the parse refused, which sends nothing and has no field values,
+ * only what was read: a field one marker sets shows that
  * marker's value; a field two markers set (a duplicate) shows nothing,
  * naming both; an implied date, not worked out, nothing. A project not
  * chosen under More is the one in effect (result.project, the first the
@@ -138,7 +138,7 @@ export function moreShown(result: Result, choice: Choice, defaultDue: string | n
 
 /**
  * Whether the labels chosen under More are of a project the task no longer
- * goes to (design 8.4, 8.5): the line is refused until they are cleared.
+ * goes to: the line is refused until they are cleared.
  */
 export function chosenElsewhere(
   chosen: Pick<Choice, "labelIds" | "labelsAt">,

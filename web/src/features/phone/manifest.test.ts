@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { palette } from "@/theme/tokens";
 
-// What lets the app install to a phone's home screen and open full screen
-// (web design 9, "Phone"): the manifest, the icons it and index.html name,
+// What lets the app install to a phone's home screen and open full
+// screen: the manifest, the icons it and index.html name,
 // and the two hand-written SVGs the icons are drawn from (npm run icons,
 // scripts/icons.mjs). The built files are checked again in dist.test.ts.
 

@@ -155,7 +155,7 @@ function serverErrors(err: unknown): ServerErrors {
 const control = controlClass;
 
 /**
- * The Repeats row of the task panel (web design 6, "Edit"): the task's
+ * The Repeats row of the task panel: the task's
  * repeat in words with its mode, and a button that opens the editor. The
  * editor offers the presets, every N months on the last day of the month
  * among them, and the repeat mode; warns, as the CLI does, when a monthly
@@ -530,7 +530,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
   );
 }
 
-/** The When overdue row: what an overdue task does, shown, not edited, in version 1 (web design 6). */
+/** The When overdue row: what an overdue task does, shown, not edited, in version 1. */
 export function OverdueField({
   task,
   layout = "desktop",

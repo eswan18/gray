@@ -32,10 +32,10 @@ import {
   type Result,
 } from "@/lib/typed/typed";
 
-/** How long the chips must be still before the status says what was read (design 8.6: 750 to 1,500 ms). */
+/** How long the chips must be still before the status says what was read. */
 export const STATUS_PAUSE = 1000;
 
-/** Quick add's reading of its line (typed entry design 8). */
+/** Quick add's reading of its line. */
 export interface Typed {
   /** The parse, against today and now, the lists as far as they have come, and More's values. */
   result: Result;
@@ -44,18 +44,18 @@ export interface Typed {
   /** A /name or +name whose list is on its way: Enter adds nothing. */
   pending: boolean;
   /**
-   * The notes shown, in the web's words (design 8.5), and the zone's when
-   * the parse used now and Intl refused it: those of the word being typed
-   * wait until it is finished (8.7).
+   * The notes shown, in the web's words, and the zone's when the parse
+   * used now and Intl refused it: those of the word being typed wait
+   * until it is finished.
    */
   notes: Phrase[];
   /**
    * The refusal in the web's words, or null: the parse's, else that of
-   * labels chosen under More for a task the title puts elsewhere (8.4); no
+   * labels chosen under More for a task the title puts elsewhere; no
    * title only once Enter is pressed, and only when something was read.
    */
   refusal: Phrase | null;
-  /** The skip warning of a typed repeat (design 8.1), or "": none on a refused line. */
+  /** The skip warning of a typed repeat, or "": none on a refused line. */
   warning: string;
   /** What was read, the notes shown and a refusal in words, now: the field's description. */
   summary: string;
@@ -63,7 +63,7 @@ export interface Typed {
   status: string;
   /** What the words were made with: today, the default project, the projects' names. */
   context: Context;
-  /** × on a chip: keeps its texts in the title (design 8.2, 5.14). */
+  /** × on a chip: keeps its texts in the title. */
   keep(texts: readonly string[]): void;
   /**
    * The field's text changed: kept with the kept texts in the draft, those
@@ -82,7 +82,7 @@ export interface Typed {
   finish(): void;
   /**
    * The line is being added: the status says the summary at once, rather
-   * than after the pause, when the line holds a note (design 8.6, 8.7).
+   * than after the pause, when the line holds a note.
    */
   sayNow(): void;
   /** The task was added: the kept texts go with the text (whose draft the caller clears). */
@@ -114,7 +114,7 @@ const named = (list: readonly { id: string; name: string }[]): Name[] =>
 
 /**
  * Reads quick add's line as typed entry (lib/typed), as the CLI's gray add
- * does (design 8):
+ * does:
  *
  *   - The projects are asked for (useProjects, cached and shared with
  *     More) only once the line holds a project word, and the labels of the
@@ -129,7 +129,7 @@ const named = (list: readonly { id: string; name: string }[]): Name[] =>
  *   - The texts put back with × are kept, in the text's own draft (draft),
  *     so that the two are kept and let go together; those no marker has
  *     any more are dropped as the text changes.
- *   - A note waits for its word (design 8.7): while the person types the
+ *   - A note waits for its word: while the person types the
  *     words a note is about, it is not shown, nor in the summary, so that
  *     typing /Home passes through no note about /H, /Ho and /Hom. It shows
  *     once the word is finished: the caret leaves it (white space typed
@@ -157,18 +157,18 @@ export function useTyped(
     me: User;
     today: DateString;
     given: Given;
-    /** The labels chosen under More, and the project they were chosen in (design 8.4). */
+    /** The labels chosen under More, and the project they were chosen in. */
     chosen: Pick<Choice, "labelIds" | "labelsAt">;
     enterPressed: boolean;
     /** The draft the text is kept in (lib/drafts), and the kept texts with it. */
     draft: string;
-    /** The project of the screen quick add is on, which a task goes to unless another is named (phase 2 design 8). */
+    /** The project of the screen quick add is on, which a task goes to unless another is named. */
     screenProjectId?: string | null;
   },
 ): Typed {
   const [kept, setKept] = useState<readonly string[]>(() => readDraftEntry(draft).kept);
   // The word being typed: the caret, in code points, after the person's
-  // last key or a move within that word; null when none is (design 8.7).
+  // last key or a move within that word; null when none is.
   // A new object for each key, so that the pause starts again.
   const [typing, setTyping] = useState<{ caret: number } | null>(null);
   const scanned = useMemo(() => scan(text, kept), [text, kept]);
@@ -207,7 +207,7 @@ export function useTyped(
 
   // A name not looked up is pending while its list is on its way, and
   // noted once the list has failed. While the projects are not looked up,
-  // the labels are not either (design 5.8).
+  // the labels are not either.
   const failedList = (n: Note): "projects" | "labels" | null => {
     if (projectsFailed) return "projects";
     return n.why === "labels" && labelsFailed ? "labels" : null;
@@ -235,7 +235,7 @@ export function useTyped(
   const chips = chipsOf(result, pendingNotes, context);
   const pending = pendingNotes.length > 0;
   // Labels chosen under More are the project's they were chosen in: the
-  // task may not go elsewhere (design 8.4).
+  // task may not go elsewhere.
   const elsewhere =
     chosenElsewhere(chosen, result) && chosen.labelsAt !== null
       ? labelsElsewhere(chosen.labelsAt, result.project, context)
@@ -253,7 +253,7 @@ export function useTyped(
 
   // A pause finishes the word being typed, while a note waits for it: the
   // person who stops mid-word, or at the end of the line before Enter,
-  // sees why its words stay (design 8.7).
+  // sees why its words stay.
   useEffect(() => {
     if (typing === null || !waiting) return;
     const timer = setTimeout(() => setTyping(null), STATUS_PAUSE);
@@ -261,7 +261,7 @@ export function useTyped(
   }, [typing, waiting]);
 
   // The status: set once the chips have been still for the pause, and only
-  // when it differs from what it said last (design 8.6). "No title" is not
+  // when it differs from what it said last. "No title" is not
   // in it: it arises only on Enter, whose alert says it. A note waiting for
   // its word is in neither it nor the field's description.
   const forSummary = noTitle ? null : refusal;
@@ -297,8 +297,8 @@ export function useTyped(
     },
     textChanged(next, typedAt = null) {
       setTyping(typedAt === null ? null : { caret: typedAt });
-      // Which kept texts a marker of next has needs no list (design 5.14:
-      // a name word is compared before it is looked up), only today.
+      // Which kept texts a marker of next has needs no list (a name word
+      // is compared before it is looked up), only today.
       const unused =
         kept.length === 0
           ? []
@@ -329,7 +329,7 @@ export function useTyped(
     },
     sayNow() {
       // The task is about to be made with the words a note is about: what
-      // the line holds is said before it goes, every note shown (design 8.7).
+      // the line holds is said before it goes, every note shown.
       if (all.length === 0) return;
       const whole = summaryOf(
         chips,

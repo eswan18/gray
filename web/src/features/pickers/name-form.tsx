@@ -36,7 +36,7 @@ export type NameFormProps = {
   what: NameOf;
   layout: "desktop" | "phone";
   /**
-   * A rename (phase 2 design 6.8, manage2-rename.png): the name it has now,
+   * A rename: the name it has now,
    * which the field holds, selected. The field is then "<What> name" and
    * the action "Save"; Save with the name unchanged sends nothing and
    * closes the form as Cancel does. Left out, the form is a new one's.
@@ -45,8 +45,8 @@ export type NameFormProps = {
   /**
    * A quiet line beside the field, for the name as it would be sent
    * (normalizeName), said politely as it is typed and describing the
-   * field, or null: a project of the same name, which is let through
-   * (design 7.1). Never a refusal: the name is still sent.
+   * field, or null: a project of the same name, which is let through.
+   * Never a refusal: the name is still sent.
    */
   hint?(name: string): ReactNode;
   /**
@@ -60,16 +60,16 @@ export type NameFormProps = {
   /**
    * The field's label and the action's words in place of a new one's
    * ("Name of the new filter", "Add filter"): "Save as filter…"'s form,
-   * "Name of the filter" and "Save filter" (phase 2 design 6.7).
+   * "Name of the filter" and "Save filter".
    */
   words?: { field: string; action: string };
 };
 
 /**
- * The inline form a picker opens for a new project's or label's name (web
- * design 6, "A new project or label"): a field labelled
+ * The inline form a picker opens for a new project's or label's name: a
+ * field labelled
  * "Name of the new <what>", then "Add <what>" and Cancel; and, given
- * current, the rename of one in place (phase 2 design 6.8): "<What> name",
+ * current, the rename of one in place: "<What> name",
  * holding the name, then Save and Cancel.
  *
  *   - Focus is put in the field when it opens, and the whole form is

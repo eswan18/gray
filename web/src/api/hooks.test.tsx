@@ -107,7 +107,7 @@ it("asks for neither the home nor the filters while not enabled, and gives what 
 
 it("behind a task, reads again on mount none of the home and a project's home already cached", async () => {
   // Cached long ago, so stale: a screen mounting at its own address reads
-  // them again; behind an open task it does not (phase 2 design 6.9).
+  // them again; behind an open task it does not.
   const homes = answers("get", "/api/internal/home", ok(home()));
   const projectHomes = answers("get", "/api/internal/projects/:id/home", ok(projectHome()));
   const { queryClient, Wrapper } = wrapper();
