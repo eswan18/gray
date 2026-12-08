@@ -19,8 +19,8 @@ func TestAt(t *testing.T) {
 	_, none, err := At("None")
 	require.NoError(t, err)
 	assert.True(t, none)
-	// H:MM as well, 24-hour; and the typed forms (typed entry design 5.4
-	// and 5.5): 12-hour with am or pm, and noon.
+	// H:MM as well, 24-hour; and the typed forms:
+	// 12-hour with am or pm, and noon.
 	for in, want := range map[string]string{"9:05": "09:05", "0:00": "00:00", " 7:30": "07:30", "2pm": "14:00",
 		"2PM": "14:00", "2:30pm": "14:30", "12am": "00:00", "12:30am": "00:30", "12pm": "12:00", "11pm": "23:00",
 		"1am": "01:00", "09am": "09:00", "noon": "12:00", "Noon": "12:00", "12:59PM": "12:59", "11:59pm": "23:59"} {
@@ -35,7 +35,7 @@ var atErrors = []struct{ input, why string }{
 	{"+09:30", ""}, {"09:30Z", ""}, {"\u0660\u0669:30", ""},
 	{"24:00", "there is no hour 24"}, {"25:00", "there is no hour 25"}, {"23:60", "there is no minute 60"},
 	{"99:99", "there is no hour 99"},
-	// The typed forms' near misses (typed entry design 5.4).
+	// The typed forms' near misses.
 	{"0am", "from 1 to 12"}, {"13pm", "from 1 to 12"}, {"00:30am", "from 1 to 12"}, {"2:75pm", "there is no minute 75"},
 	{"2 pm", ""}, {"midnight", ""}, {"14h", ""}, {"1430", ""}, {"2p", ""}, {"am", ""}, {"2:5pm", ""}, {"123pm", ""},
 	{"noon2", ""}, {"14:30pm", "from 1 to 12"},
@@ -78,8 +78,8 @@ func FuzzAt(f *testing.F) {
 	})
 }
 
-// TestTimeWord: TimeWord reads one word as a time of day by its shape
-// (typed entry design 5.4): a time, a word shaped like one that names
+// TestTimeWord: TimeWord reads one word as a time of day by its shape:
+// a time, a word shaped like one that names
 // none, or not a time at all.
 func TestTimeWord(t *testing.T) {
 	for in, want := range map[string]string{"2pm": "14:00", "14:30": "14:30", "9:30": "09:30", "noon": "12:00",

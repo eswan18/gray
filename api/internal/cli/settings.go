@@ -12,7 +12,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray settings [get [KEY] | set KEY VALUE] (design 9): your account's
+// gray settings [get [KEY] | set KEY VALUE]: your account's
 // settings, kept on the server, as against gray config, this machine's.
 // The keys are the members of GET /me that PATCH /me changes
 // (wire.UserPatch), spelled as the server spells them, with - taken for _
@@ -33,8 +33,8 @@ const (
 // settingKeys are the settings, in the order gray settings shows them.
 var settingKeys = []string{keyTimezone, keyDisplayName, keyRepeatMode, keyOverdueMode}
 
-// settingValues are the values a mode may have, as the server spells them
-// (server design 7.3), for completion; the server decides.
+// settingValues are the values a mode may have, as the server spells them,
+// for completion; the server decides.
 var settingValues = map[string][]string{
 	keyRepeatMode:  {"schedule", "after_today", "from_completion"},
 	keyOverdueMode: {"stay", "bump_today", "bump_next", "expire"},

@@ -2,7 +2,7 @@ package cli
 
 import "errors"
 
-// gray's exit statuses (design 7). Interruption has none of its own: it
+// gray's exit statuses. Interruption has none of its own: it
 // exits ExitFailure after printing "interrupted".
 const (
 	ExitOK      = 0

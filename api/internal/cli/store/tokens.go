@@ -1,6 +1,6 @@
 // Package store keeps a server's tokens on this machine: in the operating
 // system's keychain where there is one, and otherwise in a file only the
-// user can read (design 8.2). Which of the two holds a server's tokens is
+// user can read. Which of the two holds a server's tokens is
 // recorded when they are first saved, and followed from then on.
 //
 // Nothing here ever shows a token: Tokens redacts itself, and no error or

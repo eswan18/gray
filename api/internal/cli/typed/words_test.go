@@ -89,7 +89,7 @@ func TestSplit(t *testing.T) {
 		{"\U0000FF3Cp1", []string{"[0,3) \U0000FF3Cp1 plain"}},
 		// A closing quote followed by a letter does not close.
 		{`"a"b c"`, []string{`[0,7) "a"b c" quoted`}},
-		// Other quotation marks are characters (design 5.1).
+		// Other quotation marks are characters.
 		{"\U000000ABa b\U000000BB", []string{"[0,2) \U000000ABa plain", "[3,5) b\U000000BB plain"}},
 		{"\U0000201Ea b\U0000201C", []string{"[0,2) \U0000201Ea plain", "[3,5) b\U0000201C plain"}},
 	} {
@@ -102,7 +102,7 @@ func TestSplit(t *testing.T) {
 }
 
 // TestEveryWhiteSpaceSeparates: each code point of Unicode's White_Space
-// separates words, as design 5.1 lists them, and no other does.
+// separates words, and no other does.
 func TestEveryWhiteSpaceSeparates(t *testing.T) {
 	listed := []rune{0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
 		0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000}

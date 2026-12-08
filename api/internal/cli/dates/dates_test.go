@@ -95,7 +95,7 @@ var parseRows = []parseRow{
 	{"none", "", "none"},
 	{"None", "", "none"},
 	{" NONE ", "", "none"},
-	// The typed forms (typed entry design 5.4, 7.7): one date grammar.
+	// The typed forms: one date grammar.
 	{"tod", "", "2026-12-01"},
 	{"TOD", "", "2026-12-01"},
 	{"tom", "", "2026-12-02"},
@@ -129,8 +129,8 @@ var parseRows = []parseRow{
 	{"sep 9", "", "2027-09-09"},
 	{"september 9", "", "2027-09-09"},
 	{"  apr   15  ", "", "2027-04-15"},
-	// Any white space of typed entry's (design 5.1, 7.7) around and between
-	// the words, not only ASCII's.
+	// Any white space of typed entry's around and between the words, not
+	// only ASCII's.
 	{"apr\t15", "", "2027-04-15"},
 	{"apr\U000000A015", "", "2027-04-15"},
 	{"\U00003000apr\U0000200315\U00000085", "", "2027-04-15"},
@@ -214,7 +214,7 @@ var dateErrors = []struct{ input, why string }{
 	{"today\x00", ""},
 	{"+３d", ""}, // a full-width digit
 	{"+\u0663d", ""},
-	// The typed forms' near misses (typed entry design 5.4).
+	// The typed forms' near misses.
 	{"feb 30", "there is no 30 February"},
 	{"30 feb", "there is no 30 February"},
 	{"2/30", "there is no 30 February"},
@@ -435,7 +435,7 @@ func abs(n int) int {
 func timeMonth(m int) time.Month { return time.Month(1 + abs(m)%12) }
 
 // TestDateWords: DateWords reads a date at the start of some words, by
-// shape and without today (typed entry design 5.4); On gives the date.
+// shape and without today; On gives the date.
 func TestDateWords(t *testing.T) {
 	today := mustDate("2026-12-04") // a Friday, the typed cases' today
 	for _, tt := range []struct {

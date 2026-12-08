@@ -12,7 +12,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Names that differ only in case are two of the same name (design 6.1):
+// Names that differ only in case are two of the same name:
 // to a command that changes or deletes anything, ambiguous, even when one
 // is spelled exactly as given; a lookup that only reads takes the one so
 // spelled, and says on stderr that another differs from it only in case

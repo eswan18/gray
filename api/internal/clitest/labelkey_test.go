@@ -213,12 +213,12 @@ func TestLabelKeyIsTypedEntrysKey(t *testing.T) {
 		"Unicode 16 assigned, or gave a folding, after Go's Unicode %s", len(stricter), unicode.Version)
 	assert.Empty(t, unexplained, "names the database folds together and typed entry keeps apart, though Go's tables "+
 		"have every character of them")
-	assert.Equal(t, "15.0.0", unicode.Version, "Go's Unicode tables changed: compare again, and update the schema "+
-		"design's account of where the two differ")
+	assert.Equal(t, "15.0.0", unicode.Version, "Go's Unicode tables changed: compare again, and update this "+
+		"test's account of where the two differ")
 	assert.Equal(t, "15.0.0", norm.Version, "golang.org/x/text's Unicode tables changed: compare again, and update "+
-		"the schema design's account of where the two differ")
+		"this test's account of where the two differ")
 	var pgUnicode string
 	require.NoError(t, tdb.Owner.QueryRow(ctx, `SELECT unicode_version()`).Scan(&pgUnicode))
-	assert.Equal(t, "16.0", pgUnicode, "Postgres's Unicode tables changed: compare again, and update the schema "+
-		"design's account of where the two differ")
+	assert.Equal(t, "16.0", pgUnicode, "Postgres's Unicode tables changed: compare again, and update this "+
+		"test's account of where the two differ")
 }

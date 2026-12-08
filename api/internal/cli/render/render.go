@@ -31,7 +31,7 @@ type Options struct {
 	Location *time.Location // the account's zone, for timestamps; nil means UTC, labelled
 }
 
-// UseColor decides whether output in colour goes to a stream (design 7):
+// UseColor decides whether output in colour goes to a stream:
 // setting is "auto", "always" or "never" (from --color, GRAY_COLOR or
 // config.toml; "" is auto); fromFlag says it came from --color; terminal
 // says the stream is a terminal; noColor is NO_COLOR and term is TERM.

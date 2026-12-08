@@ -15,7 +15,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The task actions (design 6 and 7): done, skip, reopen, move and rm. Each
+// The task actions: done, skip, reopen, move and rm. Each
 // checks its references' shape before any request, then names each task by
 // GET /tasks/{ref} first, and every later request names it by the full id
 // that answer gave, so that a prefix cannot come to mean another task
@@ -273,7 +273,7 @@ func (e *uncertainError) Is(target error) bool { return target == client.ErrOutc
 
 // occurrence is the body of t's complete or skip: its due date, as gray saw
 // it just now, so that a retry, or a second gray done of the same
-// occurrence, completes nothing more (server design 8.2). An undated task
+// occurrence, completes nothing more. An undated task
 // has no occurrence to name.
 func occurrence(t wire.Task) wire.CompleteRequest {
 	return wire.CompleteRequest{OccurrenceDate: t.DueDate}

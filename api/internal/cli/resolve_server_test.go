@@ -21,7 +21,7 @@ import (
 // TestNameMatchingIsTheServers: a project, a label or a saved filter named
 // to gray (resolveName) and to the server (ops.MatchName, which the MCP
 // server's tools name them by) is the same one, or none, or the same
-// several, for every case here (MCP design 7.1).
+// several, for every case here.
 //
 // The server's matcher does not mirror one step of gray's: gray compares
 // names as it shows them, cleaned for a terminal (termtext.Clean), which

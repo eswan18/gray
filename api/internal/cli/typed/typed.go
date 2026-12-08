@@ -1,5 +1,4 @@
-// Package typed reads typed task entry (docs/superpowers/specs/
-// 2026-12-04-typed-entry-design.md, section 5): a line such as
+// Package typed reads typed task entry: a line such as
 // "Call dentist due tom 2pm p2 +health", whose markers set a new task's
 // fields and whose other words are its title.
 //
@@ -10,12 +9,12 @@
 // by TestWebTypedCases.
 //
 // A parse is two calls, so that a caller asks only for what the line
-// needs (design 7.2): Scan splits the text into words and finds its
+// needs: Scan splits the text into words and finds its
 // markers, needing nothing; Resolve finishes it with today, now, the
 // caller's own values and the projects and labels it looked up. Parse does
 // both, for tests and the fixture.
 //
-// Offsets are code points from 0 (design 5.1), never bytes. Text that is not
+// Offsets are code points from 0, never bytes. Text that is not
 // UTF-8, which only the command line can give, is read with each byte that
 // begins no character as one code point, and kept as it was.
 package typed
@@ -28,7 +27,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Kind is what a part of the text sets (design 5.15).
+// Kind is what a part of the text sets.
 type Kind string
 
 const (
@@ -40,7 +39,7 @@ const (
 	KindLabel    Kind = "label"    // +errand, or #errand
 )
 
-// The kinds of note (design 5.13).
+// The kinds of note.
 const (
 	NoteUnknownProject   = "unknown-project"
 	NoteAmbiguousProject = "ambiguous-project"
@@ -52,20 +51,20 @@ const (
 	NoteNotLookedUp      = "not-looked-up"
 )
 
-// A note's Why (design 5.13): why a date or a period names nothing, or
+// A note's Why: why a date or a period names nothing, or
 // which list a name was not looked up in.
 const (
 	WhyNoSuchDay  = "no-such-day"  // feb 30, 13/1
 	WhyOutOfRange = "out-of-range" // outside 1900-01-01 to 2200-12-31
 	WhyTooFar     = "too-far"      // a +N of more than 4 digits
-	WhyNoToday    = "no-today"     // relative to a today the caller did not give (design 6)
+	WhyNoToday    = "no-today"     // relative to a today the caller did not give
 	WhyTooSmall   = "too-small"    // a repeat's N of 0
 	WhyTooLarge   = "too-large"    // a repeat's N over 1000
 	ListProjects  = "projects"
 	ListLabels    = "labels"
 )
 
-// The reasons a note gives, in the CLI's words (design 7.5), for a date or
+// The reasons a note gives, in the CLI's words, for a date or
 // a period that names nothing. A date with no such day gives its own
 // (dates says what it is: "there is no 30 February").
 const (
@@ -74,7 +73,7 @@ const (
 	ReasonInterval   = "the interval must be from 1 to 1000"
 )
 
-// The kinds of refusal, and the fields a conflict names (design 5.12).
+// The kinds of refusal, and the fields a conflict names.
 const (
 	RefusalDuplicate = "duplicate"
 	RefusalConflict  = "conflict"
@@ -89,7 +88,7 @@ const (
 )
 
 // Span is where a part or a note lies in the text: code points from 0,
-// End exclusive (design 5.1).
+// End exclusive.
 type Span struct{ Start, End int }
 
 // Name is a project or a label of the caller's. A name is never an id.
@@ -98,7 +97,7 @@ type Name struct {
 	Name string
 }
 
-// Given is the caller's own value for each field (design 5.12): the CLI's
+// Given is the caller's own value for each field: the CLI's
 // flags, or quick add's "More". An Optional that is Set and Null is a
 // flag's none, which differs from every value the text gives.
 type Given struct {
@@ -109,14 +108,14 @@ type Given struct {
 	RRule    wire.Optional[string]
 }
 
-// Input is what Resolve needs beyond the text (design 6, 5.8).
+// Input is what Resolve needs beyond the text.
 type Input struct {
 	// Today is the account's date, the server's. A Today outside the
 	// server's range, 1900-01-01 to 2200-12-31, which the server never
-	// gives, is not known (design 6).
+	// gives, is not known.
 	Today wire.Date
 	// Now is the minutes past midnight in the account's zone, 0 to 1440,
-	// where 1440 is a day that has passed whole (design 6). Below 0 it acts
+	// where 1440 is a day that has passed whole. Below 0 it acts
 	// as 0 and above 1440 as 1440, since no time is earlier than 0 and every
 	// time is earlier than 1440.
 	Now int
@@ -131,7 +130,7 @@ type Input struct {
 	Given Given
 }
 
-// Part is a marker the text took (design 5.15).
+// Part is a marker the text took.
 type Part struct {
 	Kind Kind
 	Span Span
@@ -150,8 +149,7 @@ type Part struct {
 	Name string
 }
 
-// Note says why words that looked like a marker stay in the title (design
-// 5.13).
+// Note says why words that looked like a marker stay in the title.
 type Note struct {
 	Kind string // one of the Note constants
 	Span Span   // the words it is about: a whole phrase, or a name word
@@ -167,12 +165,12 @@ type Note struct {
 	// Why is one of the Why constants: for not-a-date and not-a-period,
 	// why; for not-looked-up, the list.
 	Why string
-	// Reason is why, in the CLI's words (design 7.5), for not-a-date and
+	// Reason is why, in the CLI's words, for not-a-date and
 	// not-a-period (Go only).
 	Reason string
 }
 
-// Refusal is why a line makes no task (design 5.12).
+// Refusal is why a line makes no task.
 type Refusal struct {
 	Kind  string // one of the Refusal constants
 	Of    Kind   // duplicate: KindDue (a relative date counts as one), KindRepeat, KindPriority or KindProject
@@ -182,9 +180,9 @@ type Refusal struct {
 	Texts []string
 }
 
-// Result is a parse (design 5.15). Its lists are never nil.
+// Result is a parse. Its lists are never nil.
 type Result struct {
-	// Title is the words not taken (design 5.9); "" when refused.
+	// Title is the words not taken; "" when refused.
 	Title string
 	// DueDate, DueTime, Priority and RRule are the text's merged with the
 	// caller's; nil for none, and nil when refused.
@@ -207,29 +205,29 @@ type Result struct {
 	// title and the fields must not be sent.
 	Refusal *Refusal
 	// UsesNow is true when an implied date was worked out with a time in
-	// effect, so that the result depends on the clock (design 6).
+	// effect, so that the result depends on the clock.
 	UsesNow bool
 	// UnusedKept are the kept texts no marker used, in the order given.
 	UnusedKept []string
 	// Escapes are the code point offsets of the backslashes that escapes
-	// removed from the title, in text order (design 5.3): each before a word
+	// removed from the title, in text order: each before a word
 	// that would otherwise have begun a marker. Set when refused too.
 	Escapes []int
 }
 
-// Scanned is a text split into words and markers (design 5.10, steps 1 and
-// 2), before anything is looked up.
+// Scanned is a text split into words and markers (steps 1 and 2), before
+// anything is looked up.
 type Scanned struct {
 	text    string
 	words   []word
 	segs    []segment
-	escaped []bool // by word: an escape (design 5.3)
+	escaped []bool // by word: an escape
 	kept    []string
 }
 
 // Scan splits text into words and finds its markers, needing nothing
-// (design 5.10, steps 1 and 2). kept are the source texts of markers the
-// person put back into the title (design 5.14).
+// (steps 1 and 2). kept are the source texts of markers the
+// person put back into the title.
 func Scan(text string, kept []string) *Scanned {
 	ws := split(text)
 	segs, escapes := readMarkers(ws)

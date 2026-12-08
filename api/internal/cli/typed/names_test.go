@@ -57,9 +57,9 @@ func TestKey(t *testing.T) {
 }
 
 // TestKeyFoldsAsEqualFold: on single code points, two keys are equal
-// exactly when strings.EqualFold, which walks the same orbits, says so
-// (design 5.8); and the fold table the web gets (design 9) has 1,428 code
-// points outside ASCII, as the design counts them under Unicode 15.0.
+// exactly when strings.EqualFold, which walks the same orbits, says so;
+// and the fold table the web gets has 1,428 code points outside ASCII
+// under Unicode 15.0.
 func TestKeyFoldsAsEqualFold(t *testing.T) {
 	outside := 0
 	for r := rune(0); r <= unicode.MaxRune; r++ {
@@ -82,7 +82,7 @@ func TestKeyFoldsAsEqualFold(t *testing.T) {
 	require.Equal(t, 1428, outside)
 }
 
-// TestNeeds: what a scanned line needs before Resolve (design 7.2).
+// TestNeeds: what a scanned line needs before Resolve.
 func TestNeeds(t *testing.T) {
 	home := worldProjectID(t, "Home")
 	for _, tt := range []struct {

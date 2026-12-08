@@ -18,7 +18,7 @@ import (
 )
 
 // gray label list [--project P] | add NAME... | rename LABEL NAME... | rm
-// LABEL (design 6). A label belongs to one project, and its name is unique
+// LABEL. A label belongs to one project, and its name is unique
 // among that project's live labels, ignoring case (the server's rule,
 // migration 0014; the server's refusal names the label that has it). A
 // label is named

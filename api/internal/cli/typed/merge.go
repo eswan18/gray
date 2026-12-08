@@ -8,12 +8,12 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// resolver is one Resolve: design 5.10's steps 2 (what needs today or the
-// kept texts) to 8.
+// resolver is one Resolve: steps 2 (what needs today or the kept texts)
+// to 8.
 type resolver struct {
 	s       *Scanned
 	in      Input
-	today   wire.Date  // in.Today, or zero when it is not known (design 6)
+	today   wire.Date  // in.Today, or zero when it is not known
 	kept    []string   // the kept texts not yet used
 	cands   []cand     // the markers taken, in text order
 	notes   []Note     // in the order found; finish puts them in text order
@@ -28,7 +28,7 @@ type cand struct {
 	ok   bool
 }
 
-// Resolve finishes the parse (design 5.10, steps 2 to 8) with what in
+// Resolve finishes the parse (steps 2 to 8) with what in
 // gives. in.Labels must be the labels of the project ProjectInEffect
 // gives for in.Projects, in.Given and in.Default.
 func (s *Scanned) Resolve(in Input) Result {
@@ -44,7 +44,7 @@ func (s *Scanned) Resolve(in Input) Result {
 // read is step 2 for each marker Scan found: what it names, or a note when
 // it names nothing, and whether a kept text puts it back. A marker that
 // names nothing is not compared with the kept texts: only a marker that
-// would be taken is put back (design 5.14). Names are looked up in steps 3
+// would be taken is put back. Names are looked up in steps 3
 // and 4, after the kept texts.
 func (r *resolver) read() {
 	for i, seg := range r.s.segs {
@@ -82,10 +82,10 @@ func (r *resolver) value(seg segment) (Part, *Note) {
 	return p, nil
 }
 
-// finish is steps 5 to 8, and the result. The first refusal ends it
-// (design 5.12's order): a refused result keeps its parts, notes and
+// finish is steps 5 to 8, and the result. The first refusal ends it:
+// a refused result keeps its parts, notes and
 // unused kept texts and the project in effect, and has no title and no
-// other field (design 5.15).
+// other field.
 func (r *resolver) finish() Result {
 	var parts []Part
 	for _, c := range r.cands {
@@ -136,7 +136,7 @@ func (r *resolver) finish() Result {
 
 	// Step 6: the caller's values. A value the text and the caller both
 	// give, differently, is refused; a flag's none differs from any value;
-	// and an implied date is the text's (design 5.12).
+	// and an implied date is the text's.
 	g := r.in.Given
 	explicit := due != nil && due.Date != nil
 	givenDate := g.DueDate.Set && !g.DueDate.Null
@@ -194,7 +194,7 @@ func (r *resolver) finish() Result {
 		rrule = clone(&g.RRule.Value)
 	}
 
-	// Step 7: a date the text implies (design 5.11): no date is explicit,
+	// Step 7: a date the text implies: no date is explicit,
 	// and the text took a repeat or a time alone. The repeat in effect is
 	// the text's, else the caller's; the time, the text's, else the
 	// caller's.
@@ -234,7 +234,7 @@ func (r *resolver) finish() Result {
 }
 
 // implied is the implied date with l's landing days and the time at in
-// effect (design 5.11), or false when today is not known (design 6) or no
+// effect, or false when today is not known or no
 // such day can be written.
 func (r *resolver) implied(l landing, at *wire.TimeOfDay) (wire.Date, bool) {
 	if r.today.IsZero() {
@@ -261,12 +261,12 @@ func clone[T any](p *T) *T {
 	return &v
 }
 
-// duplicateOrder is the order in which kinds are checked for two markers
-// (design 5.12): a relative date counts as a due date.
+// duplicateOrder is the order in which kinds are checked for two markers:
+// a relative date counts as a due date.
 var duplicateOrder = []Kind{KindDue, KindRepeat, KindPriority, KindProject}
 
-// duplicates is the refusal of two markers of one kind, or nil (design
-// 5.12, A): the first kind, in duplicateOrder, taken twice or more, with
+// duplicates is the refusal of two markers of one kind, or nil:
+// the first kind, in duplicateOrder, taken twice or more, with
 // the first two markers' source texts. Labels are not counted.
 func duplicates(parts []Part) *Refusal {
 	for _, kind := range duplicateOrder {

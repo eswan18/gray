@@ -13,7 +13,7 @@ import (
 )
 
 // pickKind is which tasks the picker offers, and its question: the default
-// list, or for reopen the tasks recently completed (design 5).
+// list, or for reopen the tasks recently completed.
 type pickKind struct {
 	prompt string
 	reopen bool
@@ -68,7 +68,7 @@ the text begin with j, k or q). Without a terminal, give a reference.`
 const maxPickerHeight = 10
 
 // The picker's footer when its list fills a page, which may leave tasks
-// out (CLI design, section 5, "The picker"): typing narrows only what was
+// out: typing narrows only what was
 // listed. Each fits in 80 columns.
 const (
 	msgFirstPage       = "Only the first 200 tasks; pass a reference (gray ls --where or --project)"
@@ -83,8 +83,8 @@ const msgNoTask = "no task given: pass a reference"
 const msgNoTerminal = msgNoTask + " (the picker needs a terminal)"
 
 // needTask refuses, before any request, a command given no task reference
-// when there is no terminal for the picker to ask on: a usage error (design
-// 5), whether this machine is signed in or not (Task 9 review).
+// when there is no terminal for the picker to ask on: a usage error,
+// whether this machine is signed in or not (Task 9 review).
 func (a *app) needTask(refs []string) error {
 	if len(refs) == 0 && !a.canAsk() {
 		return &UsageError{Msg: msgNoTerminal}

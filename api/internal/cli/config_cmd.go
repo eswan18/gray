@@ -14,7 +14,7 @@ import (
 )
 
 // newConfigCmd builds `gray config`, which reads and writes config.toml in
-// Env.ConfigDir and nothing else (design 9). It shows what the file sets,
+// Env.ConfigDir and nothing else. It shows what the file sets,
 // not the preferences in effect.
 func newConfigCmd(a *app) *cobra.Command {
 	path := filepath.Join(a.env.ConfigDir, prefs.FileName)

@@ -1,7 +1,7 @@
 // Package picker is gray's interactive picker: a list of tasks drawn on the
 // terminal, from which a person chooses one with the arrow keys, or by
 // typing part of its title or short id, when a command that acts on one
-// task is given no reference (design 5).
+// task is given no reference.
 //
 // It is, with render, the only code in gray that writes terminal control
 // sequences, and its are a fixed few (draw.go): cursor movement, clearing,

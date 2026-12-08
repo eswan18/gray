@@ -13,7 +13,7 @@ import (
 )
 
 // Read is the line gray add prints under its action line for what it read
-// from a typed title (typed entry design 7.4): each item cleaned, the line
+// from a typed title: each item cleaned, the line
 // one line, cut to the terminal.
 func TestReadGolden(t *testing.T) {
 	rows := []struct {

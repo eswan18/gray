@@ -13,7 +13,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The flags of design 6.1, which add and edit share, and how each is read.
+// The flags add and edit share, and how each is read.
 // Every value is read here before any request, but a date shortcut that
 // needs the account's today, which waits for GET /me. Nothing here decides
 // a task rule: the server does, and its refusals are shown against these
@@ -50,7 +50,7 @@ const (
 	flagLiteral    = "literal"
 )
 
-// addTaskFlags registers the flags of design 6.1 on cmd.
+// addTaskFlags registers the task flags on cmd.
 func addTaskFlags(cmd *cobra.Command, f *taskFlags) {
 	fs := cmd.Flags()
 	fs.StringVar(&f.due, flagDue, "", "the `DATE` it is due: today (tod), tomorrow (tom), a weekday (mon … sun), "+

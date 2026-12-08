@@ -7,7 +7,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// FuzzTyped holds the parser to design 10's properties on any text, any
+// FuzzTyped holds the parser to its properties on any text, any
 // today, any now and each of the caller's values in variants: it never
 // panics, it is deterministic, every span lies within the text, in order
 // and without overlap, a text with no marker gives itself, trimmed, a
@@ -26,7 +26,7 @@ func FuzzTyped(f *testing.F) {
 		v := variants[int(which)%len(variants)]
 		in := worldInput(t, "", -1, v.given)
 		// Any today, a day of the calendar or none (outside 0001 to 9999):
-		// not known when outside the server's range (design 6).
+		// not known when outside the server's range.
 		in.Today = wire.Date{}
 		d := worldToday.Time().AddDate(0, 0, int(days))
 		if day, err := wire.NewDate(d.Year(), d.Month(), d.Day()); err == nil && d.Year() > 0 && d.Before(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)) {

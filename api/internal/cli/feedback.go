@@ -15,8 +15,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray feedback (feedback and errors design, decision 7 and section 5.2):
-// a bug report or an idea, sent through the server to Gray's owner. Its
+// gray feedback: a bug report or an idea, sent through the server to
+// Gray's owner. Its
 // text is its arguments, joined by single spaces, as gray comment's is: no
 // editor, and nothing read from stdin.
 

@@ -5,11 +5,11 @@ import (
 	"unicode/utf8"
 )
 
-// isSpace is design 5.1's white space: Unicode's White_Space, exactly as
+// isSpace is white space: Unicode's White_Space, exactly as
 // unicode.IsSpace gives it. U+200B and U+FEFF are not.
 func isSpace(r rune) bool { return unicode.IsSpace(r) }
 
-// family is a quote character's family (design 5.1): 1 double, 2 single,
+// family is a quote character's family: 1 double, 2 single,
 // 0 none. No other quotation mark counts.
 func family(r rune) int {
 	switch r {
@@ -21,11 +21,11 @@ func family(r rune) int {
 	return 0
 }
 
-// isSigil reports whether r begins a name (design 5.3): / a project's, +
+// isSigil reports whether r begins a name: / a project's, +
 // and # a label's.
 func isSigil(r rune) bool { return r == '/' || r == '+' || r == '#' }
 
-// word is a word of the text (design 5.2).
+// word is a word of the text.
 type word struct {
 	start, end   int    // code points, end exclusive
 	bstart, bend int    // the same, in bytes
@@ -35,25 +35,25 @@ type word struct {
 	named        bool   // it is a sigil (/, + or #) and a quoted span, after a backslash or not
 	name         string // that span's content
 	// backslashed is true when its first code point is a backslash, U+005C,
-	// and more follow: it is an escape when the rest would begin a marker
-	// (design 5.3), and text either way.
+	// and more follow: it is an escape when the rest would begin a marker,
+	// and text either way.
 	backslashed bool
 }
 
-// backslash is the one code point that escapes (design 5.3): not the
+// backslash is the one code point that escapes: not the
 // full-width backslash, the yen or won sign a font may draw for it, or the
 // set minus.
 const backslash = '\\'
 
 // unescaped is w without its first code point, a backslash, standing in its
-// place: what the escape test reads (design 5.3).
+// place: what the escape test reads.
 func (w word) unescaped() word {
 	u := w
 	u.start, u.bstart, u.text, u.backslashed = w.start+1, w.bstart+1, w.text[1:], false
 	return u
 }
 
-// split splits text into words (design 5.2): white space between words is
+// split splits text into words: white space between words is
 // skipped; a quote character that is a word's first code point, or its
 // second after a sigil (/, + or #), or its third after a backslash and a
 // sigil, opens a quoted span when a later code point of its family is

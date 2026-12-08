@@ -11,7 +11,7 @@ import (
 )
 
 // A due phrase, a relative date and a repeat are each read in two steps.
-// Scan finds their words by shape alone (design 5.4, 5.6): which words
+// Scan finds their words by shape alone: which words
 // would be a date, a time or a period, whether or not they name one, so
 // that what a marker spans never depends on today. Resolve then checks
 // them, in text order, and the first that names nothing makes the whole
@@ -25,7 +25,7 @@ type timeRead struct {
 	word  int // its word
 }
 
-// plain reports whether w is a plain word (design 5.2): neither quoted nor
+// plain reports whether w is a plain word: neither quoted nor
 // a quoted name.
 func plain(w word) bool { return !w.quoted && !w.named }
 
@@ -60,7 +60,7 @@ func timeAt(ws []word, k int) *timeRead {
 	return &timeRead{t: t, shape: shape, word: k}
 }
 
-// atTime reads an at-time at ws[k] (design 5.4): at and a time, or a time,
+// atTime reads an at-time at ws[k]: at and a time, or a time,
 // and how many words it takes. at followed by anything else takes nothing.
 func atTime(ws []word, k int) (*timeRead, int) {
 	if isWord(ws, k, "at") {
@@ -87,7 +87,7 @@ func dateAt(ws []word, k int, seg *segment) bool {
 	return true
 }
 
-// dueAt reads a due phrase at ws[i], which is due or du (design 5.4): a
+// dueAt reads a due phrase at ws[i], which is due or du: a
 // date, then an at-time; or an at-time, then a date. False when neither
 // follows: the word is then text.
 func dueAt(ws []word, i int) (segment, bool) {
@@ -107,8 +107,8 @@ func dueAt(ws []word, i int) (segment, bool) {
 	return seg, true
 }
 
-// relativeAt reads a relative date at ws[i], a word of design 5.3's row 4,
-// and the at-time after it (design 5.4).
+// relativeAt reads a relative date at ws[i], a word isShortcut accepts,
+// and the at-time after it.
 func relativeAt(ws []word, i int) segment {
 	seg := segment{kind: KindDate, first: i, last: i}
 	dateAt(ws, i, &seg)
@@ -142,7 +142,7 @@ func number(s string) (int, bool) {
 	return n, true
 }
 
-// everyAt reads a repeat at ws[i], which is every (design 5.6): the first
+// everyAt reads a repeat at ws[i], which is every: the first
 // period that applies to the words after it, or false when none does and
 // every is text.
 func everyAt(ws []word, i int) (segment, bool) {
@@ -194,7 +194,7 @@ func everyAt(ws []word, i int) (segment, bool) {
 }
 
 // withInterval is seg with the preset N and unit, or, when N is outside 1
-// to dates.MaxInterval, shaped but naming no period (design 5.6).
+// to dates.MaxInterval, shaped but naming no period.
 func (seg segment) withInterval(n int, unit string) (segment, bool) {
 	switch {
 	case n < 1:
@@ -223,7 +223,7 @@ var weekdayShort = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
 // weekdayList reads list as weekday names separated by single commas, with
 // no empty name, and returns its preset: each day named once, Monday
-// first, in three letters (design 5.6). Every writes the same rule for it
+// first, in three letters. Every writes the same rule for it
 // as for the list as typed, and the preset is never too long for Every.
 func weekdayList(list string) (string, bool) {
 	var on [7]bool
@@ -244,14 +244,14 @@ func weekdayList(list string) (string, bool) {
 }
 
 // inRange reports whether d is a date a task may have, 1900-01-01 to
-// 2200-12-31 (design 5.4).
+// 2200-12-31.
 func inRange(d wire.Date) bool {
 	return !d.Time().Before(dates.FirstDate.Time()) && !d.Time().After(dates.LastDate.Time())
 }
 
 // when checks a due phrase's or a relative date's date and time, in text
 // order, setting p's: or returns the note about the first that names
-// nothing (design 5.4). today is zero when it is not known.
+// nothing. today is zero when it is not known.
 func (r *resolver) when(seg segment, p *Part, today wire.Date) *Note {
 	checkDate := func() *Note {
 		if seg.date == nil {
@@ -302,7 +302,7 @@ func (r *resolver) when(seg segment, p *Part, today wire.Date) *Note {
 	return nil
 }
 
-// landing is the days a rule lands on (design 5.11).
+// landing is the days a rule lands on.
 type landing struct {
 	on func(wire.Date) bool
 	// namedDays is true when the rule names weekdays (BYDAY).
@@ -313,10 +313,9 @@ type landing struct {
 var anyDay = landing{on: func(wire.Date) bool { return true }}
 
 // plainRule is the shape of a rule whose landing days typed entry works
-// out (design 5.11, which states this expression verbatim for the
-// TypeScript port to hold too): wider than what dates.Every writes, since
-// INTERVAL may stand beside BYDAY and BYMONTHDAY=-1, be 1 or any size, and
-// BYDAY name any days in any order. It compares with case. landsOn adds
+// out (web/src/lib/typed holds this expression verbatim too): wider than
+// what dates.Every writes, since INTERVAL may stand beside BYDAY and
+// BYMONTHDAY=-1, be 1 or any size, and BYDAY name any days in any order. It compares with case. landsOn adds
 // the two constraints it does not hold: BYDAY only with WEEKLY, and
 // BYMONTHDAY=-1 only with MONTHLY. Groups: 1 FREQ, 2 INTERVAL, 3 BYDAY, 4
 // BYMONTHDAY.
@@ -327,7 +326,7 @@ var plainRule = regexp.MustCompile(`^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;INTERVA
 // time.Weekday numbers them.
 var byDayCodes = [7]string{"SU", "MO", "TU", "WE", "TH", "FR", "SA"}
 
-// landsOn is the days rule lands on (design 5.11), or false for a rule of
+// landsOn is the days rule lands on, or false for a rule of
 // another shape, whose days typed entry cannot work out.
 func landsOn(rule string) (landing, bool) {
 	m := plainRule.FindStringSubmatch(rule)
@@ -345,17 +344,17 @@ func landsOn(rule string) (landing, bool) {
 	return anyDay, true
 }
 
-// namedDaysStartToday is the owner's rule of design 5.11, the one place it
-// lives: a typed repeat with no date starts on the first day on or after
-// today that it lands on, so "every mon,wed,fri" typed on a Friday starts
-// that Friday (the cases' 5.4). Were it false, a repeat on named weekdays
+// namedDaysStartToday is the owner's rule, the one place it lives: a
+// typed repeat with no date starts on the first day on or after today that
+// it lands on, so "every mon,wed,fri" typed on a Friday starts
+// that Friday (case 5.4). Were it false, a repeat on named weekdays
 // would never start today (5.4 on Monday 7 December, 8.18 on Monday at
 // 14:00), while "due fri" on a Friday keeps meaning next week's either way.
 const namedDaysStartToday = true
 
 // implied is the first day from today on which l lands, passing over
 // today when at is set and earlier than now, compared in whole minutes, or
-// when l names weekdays and namedDaysStartToday is false (design 5.11).
+// when l names weekdays and namedDaysStartToday is false.
 // ok is false only when no such day can be written.
 func implied(l landing, today wire.Date, at *wire.TimeOfDay, now int) (wire.Date, bool) {
 	d := today

@@ -9,7 +9,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// One method per route the CLI uses (server design 7.2). Each declares its
+// One method per route the CLI uses. Each declares its
 // kind: read (a GET), repeatable, or once (see kind).
 
 const api = "/api/v1"

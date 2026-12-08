@@ -16,7 +16,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray add reads its title as typed task entry (typed entry design 7):
+// gray add reads its title as typed task entry:
 // markers such as "due tom 2pm", "p2", "/Home" and "+errand" set the
 // task's fields, and the other words are its title. The parsing is
 // internal/cli/typed's; this file is where gray add meets it: the flags as
@@ -24,7 +24,7 @@ import (
 // its parts as the "read from the title" line and its notes in gray's
 // words. Nothing else in the command tree uses typed.
 
-// givenOf is the flags' values as typed entry's Given (design 5.12): a
+// givenOf is the flags' values as typed entry's Given: a
 // flag's none is a value too (Set and Null). The due date of a --due that
 // needs today, and the project of -P, are given once read.
 func givenOf(in wire.TaskCreate, changed func(string) bool, ruleFlag string) typed.Given {
@@ -68,7 +68,7 @@ func labelNames(ls []wire.Label, read bool) []typed.Name {
 	return out
 }
 
-// nowIn is "now" for a typed title (typed entry design 6): the minutes
+// nowIn is "now" for a typed title: the minutes
 // past midnight of clock in zone, the account's, held to today: 0 when the
 // clock's date there is before today, 1440 after it, so that a clock and
 // a server that disagree about the day never put a time alone in the past.
@@ -93,7 +93,7 @@ func nowIn(clock time.Time, zone string, today wire.Date) (now int, ok bool) {
 }
 
 // typedFlags are the flags' values as a refusal of a typed title names
-// them (typed entry design 7.3).
+// them.
 type typedFlags struct {
 	in       wire.TaskCreate // the flags' due date, time and priority
 	project  string          // -P's project, as shown
@@ -101,8 +101,8 @@ type typedFlags struct {
 	rule     string          // its value as given
 }
 
-// typedRefusal is a refused title as a usage error in gray's words (typed
-// entry design 7.3). A refusal of a title with nothing read is the empty
+// typedRefusal is a refused title as a usage error in gray's words.
+// A refusal of a title with nothing read is the empty
 // title's, as it always was.
 func typedRefusal(r typed.Result, f typedFlags) error {
 	ref := r.Refusal
@@ -152,7 +152,7 @@ func typedRefusal(r typed.Result, f typedFlags) error {
 }
 
 // conflictMessage says which field the title and a flag both set, and to
-// what (typed entry design 7.3). p is the marker that set it; a time alone
+// what. p is the marker that set it; a time alone
 // or a repeat gives a date only by implying one, so its conflict, with
 // --due none, names no date.
 func conflictMessage(ref *typed.Refusal, p *typed.Part, f typedFlags) string {
@@ -213,8 +213,8 @@ func andList(items []string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
-// readItems are the items of the "read from the title" line (typed entry
-// design 7.4), in the order quick add shows its chips, whatever the
+// readItems are the items of the "read from the title" line,
+// in the order quick add shows its chips, whatever the
 // order typed: the due date, the repeat, the priority, the project, the
 // labels (each label once, in the order first typed). Each is its source
 // text as typed, then, in parentheses, what it meant where that is not
@@ -292,8 +292,8 @@ func typedName(word string) string {
 	return string(rs)
 }
 
-// isQuoteChar reports whether r is one of typed entry's quote characters
-// (design 5.1): the straight and curly double and single quotes.
+// isQuoteChar reports whether r is one of typed entry's quote characters:
+// the straight and curly double and single quotes.
 func isQuoteChar(r rune) bool {
 	switch r {
 	case '"', '\U0000201C', '\U0000201D', '\'', '\U00002018', '\U00002019':
@@ -306,7 +306,7 @@ func isQuoteChar(r rune) bool {
 func squeezeSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // typedNotes are what to say of the words a title kept that looked like
-// markers (typed entry design 7.5), one line each, in gray's words: what
+// markers, one line each, in gray's words: what
 // was kept, why, and, for a name, how to say what was meant.
 type typedNotes struct {
 	text         string         // the title as typed
@@ -399,7 +399,7 @@ func (n typedNotes) labelsWhere(project uuid.UUID) (where, list string) {
 }
 
 // quoteHint is what a note on an unknown name adds when the shell may have
-// split a name with spaces (typed entry design 7.5): the word is followed
+// split a name with spaces: the word is followed
 // by more words, and a project (or a label of the project in effect)
 // exists whose name begins with the word's. It names that one and how to
 // quote it; "" otherwise.
@@ -452,7 +452,7 @@ func (n typedNotes) quoteHint(note typed.Note, what, sigil string) string {
 
 // fromTitle are the fields of the create request that r's markers set and
 // no flag did, by their names in the request: the server's refusal of one
-// is shown against TITLE (typed entry design 5.16).
+// is shown against TITLE.
 func fromTitle(r typed.Result, changed func(string) bool, ruleFlag string, flagLabels bool) map[string]bool {
 	set := map[string]bool{}
 	for _, p := range r.Parts {

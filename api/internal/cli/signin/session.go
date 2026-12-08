@@ -37,7 +37,7 @@ type SessionOptions struct {
 }
 
 // RefreshMargin is how close to its expiry an access token is renewed
-// before use (design 8.3).
+// before use.
 const RefreshMargin = 60 * time.Second
 
 // The defaults of SessionOptions.RefreshTimeout and StoreTimeout. The store
@@ -128,7 +128,7 @@ func (e *IdentityChangedError) Error() string {
 // it elsewhere. That costs one GET /api/v1/config per refresh, about one an
 // hour of use, and none for a command whose token is fresh.
 //
-// The refresh, under the lock (design 8.3). Identity's refresh tokens are
+// The refresh, under the lock. Identity's refresh tokens are
 // single-use, and spending one twice ends the sign-in, so:
 //
 //  1. Take this Session's turn, then the cross-process lock.

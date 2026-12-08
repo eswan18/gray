@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTypedReadsNoClock: the package is pure (design 6). Its non-test files
+// TestTypedReadsNoClock: the package is pure. Its non-test files
 // read no clock, no zone, no environment and nothing outside the process,
 // and import nothing but these: the standard library's pure packages, wire,
 // dates, uuid and norm.

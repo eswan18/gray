@@ -84,7 +84,7 @@ func keyringSource(t *testing.T) string {
 }
 
 func TestKeychainHelperTakesTheSecretOnStdin(t *testing.T) {
-	// Design 8.2: a keychain helper is given the secret on its standard
+	// A keychain helper is given the secret on its standard
 	// input, never in its arguments, where any user of the machine could
 	// read it (ps). This pins that to the go-keyring version in go.mod.
 	dir := keyringSource(t)

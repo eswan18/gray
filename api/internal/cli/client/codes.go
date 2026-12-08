@@ -1,6 +1,6 @@
 package client
 
-// The server's envelope codes (server design 7.1). The client keeps its own
+// The server's envelope codes. The client keeps its own
 // copy rather than importing internal/httpx, so that the gray binary imports
 // nothing of the server's but wire; TestClientKnowsEveryServerCode keeps the
 // copy exact.

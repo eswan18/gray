@@ -15,7 +15,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The task list's limits (server design 7.1 and 9): a list gives 200 tasks
+// The task list's limits (api/CLAUDE.md, "Server"): a list gives 200 tasks
 // unless asked for up to 1000, and a filter is at most 2,000 bytes.
 const (
 	defaultListLimit = 200

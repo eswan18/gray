@@ -141,7 +141,7 @@ var caseRows = []caseRow{
 	{id: "5.3", text: "Standup every weekday due 9am", want: want{title: "Standup",
 		rule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", due: "2026-12-07", at: "09:00", usesNow: true,
 		parts: []string{"repeat:every weekday=FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "due:due 9am=-@09:00"}}},
-	// Design 5.11: a repeat with no date starts on the first day on or after today
+	// A repeat with no date starts on the first day on or after today
 	// that it lands on (namedDaysStartToday).
 	{id: "5.4", text: "Gym every mon,wed,fri", want: want{title: "Gym", rule: "FREQ=WEEKLY;BYDAY=MO,WE,FR",
 		due: "2026-12-04", parts: []string{"repeat:every mon,wed,fri=FREQ=WEEKLY;BYDAY=MO,WE,FR"}}},
@@ -298,7 +298,7 @@ var caseRows = []caseRow{
 	{id: "10.5", text: "Fix sink p1 p2", kept: []string{"p2"}, want: want{title: "Fix sink p2", priority: 1,
 		parts: []string{"priority:p1=1"}}},
 
-	// 11. Finer points (the cases' section 11)
+	// 11. Finer points
 	{id: "11.1", text: "Fix p1", kept: []string{"x", "p1", "y", "p1"}, want: want{title: "Fix p1",
 		unused: []string{"x", "y", "p1"}}},
 	{id: "11.2", text: "p3", want: want{refusal: "no-title", parts: []string{"priority:p3=3"}}},
@@ -390,7 +390,7 @@ var caseRows = []caseRow{
 		parts: []string{"priority:p1=1", "due:due fri=2026-12-11"}}},
 
 	// The rules a caller may give that gray places, beyond what dates.Every
-	// writes, and two it does not (design 5.11's expression; review I1).
+	// writes, and two it does not (plainRule's expression; review I1).
 	{id: "w.31", text: "Standup due 9am", given: givenRow{rrule: "FREQ=WEEKLY;BYDAY=FR,MO"}, want: want{title: "Standup",
 		rule: "FREQ=WEEKLY;BYDAY=FR,MO", due: "2026-12-07", at: "09:00", usesNow: true, parts: []string{"due:due 9am=-@09:00"}}},
 	{id: "w.32", text: "Standup due 9am", given: givenRow{rrule: "FREQ=DAILY;INTERVAL=1"}, want: want{title: "Standup",
@@ -428,14 +428,14 @@ var caseRows = []caseRow{
 		parts: []string{"due:due 9am=-@09:00"}}},
 
 	// Words a port's plain object would find among its months, weekdays and
-	// units: text (design 9.1).
+	// units: text.
 	{id: "w.47", text: "due toString 5", want: want{title: "due toString 5"}},
 	{id: "w.48", text: "every 3 constructor", want: want{title: "every 3 constructor"}},
 	{id: "w.49", text: "x due __proto__ 5", want: want{title: "x due __proto__ 5"}},
 	{id: "w.50", text: "x every 2 hasOwnProperty", want: want{title: "x every 2 hasOwnProperty"}},
 
 	// A name word put back is compared before it is looked up: no note,
-	// whatever its name would have named (design 5.14; review I2).
+	// whatever its name would have named (review I2).
 	{id: "11.18", text: "Plant /garden", kept: []string{"/garden"}, want: want{title: "Plant /garden"}},
 	{id: "w.51", text: "x /Hoem", kept: []string{"/Hoem"}, want: want{title: "x /Hoem"}},
 	{id: "w.52", text: "Buy milk +plumbing", kept: []string{"+plumbing"}, want: want{title: "Buy milk +plumbing"}},

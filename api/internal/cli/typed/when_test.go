@@ -46,7 +46,7 @@ func TestImplied(t *testing.T) {
 	}{
 		{"weekdays, 9:00 past (5.3)", weekdays, &nine, 600, "", "2026-12-07"},
 		{"weekdays, 14:00 ahead (8.18)", weekdays, &two, 600, "", "2026-12-04"},
-		{"mon,wed,fri on a Friday (5.4, design 5.11)", monWedFri, nil, 600, "", "2026-12-04"},
+		{"mon,wed,fri on a Friday (5.4)", monWedFri, nil, 600, "", "2026-12-04"},
 		{"tue on a Friday (5.5)", tue, nil, 600, "", "2026-12-08"},
 		{"month-end (5.7)", monthEnd, nil, 600, "", "2026-12-31"},
 		{"month-end on the last day", monthEnd, nil, 600, "2027-02-28", "2027-02-28"},
@@ -103,8 +103,8 @@ func TestLandsOn(t *testing.T) {
 }
 
 // TestPlusDigitsAndAUnitIsAlwaysADate: "+", digits and a unit is a
-// relative date, never a label, however many digits (design 5.3, row 4;
-// migration 0012 keeps labels from being named so).
+// relative date, never a label, however many digits
+// (migration 0012 keeps labels from being named so).
 func TestPlusDigitsAndAUnitIsAlwaysADate(t *testing.T) {
 	for _, w := range []string{"+3d", "+10W", "+0y", "+0003m", "+1234567890d", "+" + strings.Repeat("9", 500) + "d"} {
 		r := parseWorld(t, "x "+w)
@@ -166,7 +166,7 @@ func TestRelativeDateIsTheLabelNameRule(t *testing.T) {
 }
 
 // TestTodayNotKnown: a today the server never gives (zero, or outside its
-// range) is not known (design 6): a date relative to it names no day, and
+// range) is not known: a date relative to it names no day, and
 // an implied date cannot be worked out. A full date needs no today.
 func TestTodayNotKnown(t *testing.T) {
 	for _, today := range []wire.Date{{}, mustDate("1899-12-31"), mustDate("2201-01-01"), mustDate("9999-12-31")} {
@@ -201,7 +201,7 @@ func TestNowIsHeld(t *testing.T) {
 }
 
 // TestNoteReasons: a note about a date or a period carries the CLI's
-// words for why (design 7.5), and those words agree with the bounds.
+// words for why, and those words agree with the bounds.
 func TestNoteReasons(t *testing.T) {
 	for text, reason := range map[string]string{
 		"Party due feb 30":          "there is no 30 February",
@@ -224,7 +224,7 @@ func TestNoteReasons(t *testing.T) {
 
 // TestRepeatPresets: a typed repeat's preset is what dates.Every makes its
 // rule from, written plainly: N without leading zeros, and each weekday of
-// a list once, Monday first (design 5.6).
+// a list once, Monday first.
 func TestRepeatPresets(t *testing.T) {
 	for text, preset := range map[string]string{
 		"x every day":                         "day",

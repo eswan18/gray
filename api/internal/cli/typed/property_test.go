@@ -89,7 +89,7 @@ func propertyTexts(t testing.TB) []string {
 	return append(texts, randomTexts(1, 2000)...)
 }
 
-// titleFromSpans is design 5.9 worked out from the text, the parts' spans
+// titleFromSpans is the title worked out from the text, the parts' spans
 // and the escapes alone, apart from split, so that a fault in split cannot
 // hide in both: the text, a code point at a time (a byte that begins no
 // character one code point, kept as it was), less each part's span and the
@@ -126,7 +126,7 @@ func titleFromSpans(text string, parts []Part, escapes []int) string {
 	return strings.TrimFunc(b.String(), isWhiteSpace)
 }
 
-// isWhiteSpace is design 5.1's white space, listed: the test's own, apart
+// isWhiteSpace is isSpace's white space, listed: the test's own, apart
 // from the code's unicode.IsSpace (TestTitleFromSpansIsSplitsTitle holds
 // the two together).
 func isWhiteSpace(r rune) bool {
@@ -165,15 +165,15 @@ var variants = []variant{
 	{"2026-02-28", 30, givenRow{due: "2026-02-28", at: "23:59", priority: 1, project: "Work", rrule: "FREQ=DAILY"}},
 }
 
-// checkProperties holds the result of text in the world to the properties
-// of design 10, and returns it.
+// checkProperties holds the result of text in the world to FuzzTyped's
+// properties, and returns it.
 func checkProperties(t testing.TB, text string) Result {
 	t.Helper()
 	return checkPropertiesIn(t, text, worldInput(t, "", -1, givenRow{}))
 }
 
-// checkPropertiesIn holds the result of text, given in, to the properties
-// of design 10, and returns it.
+// checkPropertiesIn holds the result of text, given in, to FuzzTyped's
+// properties, and returns it.
 func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 	t.Helper()
 	parse := func(kept []string) Result { return Parse(text, kept, in, worldLabels) }
@@ -214,8 +214,7 @@ func checkPropertiesIn(t testing.TB, text string, in Input) Result {
 	}
 	// Keeping every part reads nothing, once a label that putting its
 	// project back has made a label of the project the caller gives, or
-	// the default, is kept too: a second round, of labels only (design
-	// 5.8's two passes).
+	// the default, is kept too: a second round, of labels only.
 	var kept []string
 	parts := r1.Parts
 	for round := 1; ; round++ {
@@ -257,13 +256,13 @@ func codePoints(text string) []string {
 }
 
 // onlyDigitsAndHashes reports whether s holds nothing but ASCII digits and
-// #: what # may not begin a label's name with alone (design 5.3).
+// #: what # may not begin a label's name with alone.
 func onlyDigitsAndHashes(s string) bool {
 	return strings.Trim(s, "0123456789#") == ""
 }
 
-// requireMarkersAtWordStarts holds r's parts and notes to design 5.3, read
-// here from the text apart from split: each begins at the first code point
+// requireMarkersAtWordStarts holds r's parts and notes, reading
+// the text apart from split: each begins at the first code point
 // of a run of code points that are not white space, and ends at the last,
 // so that a sigil inside a word (C#, a#b, C++, 2+2) begins nothing; and none
 // begins at a # whose run is # and ASCII digits alone (#, ##, #123), which
@@ -296,7 +295,7 @@ func requireMarkersAtWordStarts(t testing.TB, text string, r Result) {
 		require.NotContains(t, r.Escapes, s.Start, "%q: %v begins at an escape", text, s)
 	}
 	// An escape is a backslash, U+005C and no other, that begins a word and
-	// is followed by more of it (design 5.3).
+	// is followed by more of it.
 	for i, e := range r.Escapes {
 		require.True(t, e >= 0 && e+1 < len(points), "%q: escape %d", text, e)
 		require.Equal(t, `\`, points[e], "%q: escape %d is a backslash", text, e)
@@ -310,7 +309,7 @@ func requireMarkersAtWordStarts(t testing.TB, text string, r Result) {
 // left out, so that a line and the line less one backslash can be
 // compared. Where counts: \due +12345d and due +12345d give one note, but
 // on +12345d alone in the first, where the escape left +12345d a marker of
-// its own, and on the whole phrase in the second (design 5.3).
+// its own, and on the whole phrase in the second.
 func readingAt(r Result, k int) Result {
 	r.Parts, r.Notes, r.Escapes = slices.Clone(r.Parts), slices.Clone(r.Notes), nil
 	moved := func(s Span) Span {
@@ -331,7 +330,7 @@ func readingAt(r Result, k int) Result {
 	return r
 }
 
-// requireEscapesChangeTheReading holds a backslash to design 5.3's
+// requireEscapesChangeTheReading holds a backslash to its
 // promise: it disappears only when it changed what was read. Without an
 // escape's backslash the line reads otherwise (its word begins a marker);
 // without any other backslash that begins a word and is followed by more
@@ -364,7 +363,7 @@ func requireEscapesChangeTheReading(t testing.TB, text string, in Input, r Resul
 	}
 }
 
-// requireSigilsAlike holds # to + (design 5.3, 5.8): the text, with the
+// requireSigilsAlike holds # to +: the text, with the
 // sigil of each label word r read or noted swapped (# for +, + for #), reads
 // exactly as r, part for part and note for note, but for the sigils. A +
 // word whose name is # and ASCII digits alone is left as it is, since #
@@ -428,8 +427,8 @@ func TestProperties(t *testing.T) {
 	require.Greater(t, read, 700, "the random lines read markers often enough to test them")
 }
 
-// TestTitleFromSpansIsSplitsTitle holds the test's own reading of design
-// 5.9 to the code's on the cases, so that the property above tests the
+// TestTitleFromSpansIsSplitsTitle holds the test's own reading of the
+// title to the code's on the cases, so that the property above tests the
 // code and not a mistake of its own.
 func TestTitleFromSpansIsSplitsTitle(t *testing.T) {
 	for _, row := range caseRows {

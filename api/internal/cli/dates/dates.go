@@ -11,8 +11,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// dateForms are the forms --due takes (design 6.2), which are the forms
-// typed entry's due takes (typed entry design 5.4, 7.7): one date grammar.
+// dateForms are the forms --due takes, which are the forms typed entry's
+// due takes: one date grammar.
 var dateForms = []string{"today (tod)", "tomorrow (tom)", "yesterday", "a weekday (mon … sun)",
 	"apr 15 or 15 apr (with a year: apr 15 2027)", "4/15 (4/15/2027)", "+3d", "+2w", "+1m", "+1y", "2026-12-05",
 	"12-05", "none"}
@@ -169,7 +169,7 @@ type DateRead struct {
 	Why, Detail string
 }
 
-// DateWords reads a date at the start of words (typed entry design 5.4),
+// DateWords reads a date at the start of words,
 // by the shapes of its words alone, needing no today. Letters compare
 // without regard to ASCII case, and a word holding anything but printable
 // ASCII is no part of a date. The forms, first match taken:
@@ -314,8 +314,8 @@ func dateError(input, why string) *Error {
 
 // readInput reads input, a flag's value, as a date's words: case and white
 // space around and between them do not matter, white space being typed
-// entry's (its design 5.1: Unicode's White_Space, as unicode.IsSpace gives
-// it), so that --due takes a date as typed due does (its design 7.7). Each
+// entry's (Unicode's White_Space, as unicode.IsSpace gives it), so that
+// --due takes a date as typed due does. Each
 // word must be printable ASCII. isNone is true for none. The words must be
 // one date, whole.
 func readInput(input string) (dr DateRead, isNone bool, err *Error) {
@@ -363,8 +363,8 @@ func daysIn(year int, month time.Month) int {
 }
 
 // Parse reads a --due or (one-off) --ready value against today, the
-// account's date from GET /me (design 6.2), as DateWords reads a typed
-// date (typed entry design 7.7), the whole value one date:
+// account's date from GET /me, as DateWords reads a typed date, the whole
+// value one date:
 //
 //   - today or tod, tomorrow or tom, yesterday;
 //   - mon … sun, or the whole names: the next such day strictly after
