@@ -202,7 +202,7 @@ WHERE t.id = $1`
 	// window is filtered by an array of the page's ids, so that no estimate
 	// can put the window inside a nested loop. It costs the caller's task
 	// count once a list, where the probes cost two descents per project for
-	// each row of the page (D8).
+	// each row of the page.
 	//
 	// The per-project read has no bound on the id: only the setting that
 	// every transaction turns sequential scans off with (internal/db's

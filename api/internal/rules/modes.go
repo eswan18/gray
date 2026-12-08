@@ -1,7 +1,7 @@
 package rules
 
 // RepeatMode says how a repeating task's due date moves when it is
-// completed (spec 8.2). The values are those the tasks_repeat_mode_check
+// completed. The values are those the tasks_repeat_mode_check
 // constraint allows.
 type RepeatMode string
 
@@ -32,7 +32,7 @@ var (
 )
 
 // ResolveModes picks a new task's modes from the request and the user's
-// new-task defaults (spec 7.3). It does not validate: the caller must pass
+// new-task defaults. It does not validate: the caller must pass
 // the result to ValidateTaskFields before storing it.
 //
 // repeat is:

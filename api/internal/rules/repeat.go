@@ -257,7 +257,7 @@ func NextOnSchedule(rule string, due time.Time) (next time.Time, ok bool, err er
 }
 
 // NextAfterCompletion is the due date after completing the occurrence due on
-// due, per spec 8.2. ok is false when the rule has no further occurrence.
+// due. ok is false when the rule has no further occurrence.
 //
 //   - RepeatSchedule: the next occurrence strictly after due, which may
 //     still be before today.
@@ -299,7 +299,7 @@ func NextAfterCompletion(rule string, mode RepeatMode, due, today time.Time) (ne
 }
 
 // FirstOnOrAfter is where an overdue task's due date moves to when it is
-// rolled forward (spec 8.4).
+// rolled forward.
 //
 // When today is after due, it is the first occurrence of the rule anchored
 // at due that is on or after today, within the rule's UNTIL and the range of

@@ -1,6 +1,6 @@
 // Package testdb gives tests their own Postgres database, built by running
 // the real migrations as a non-superuser owner that mirrors Neon's
-// neondb_owner (spec 10).
+// neondb_owner.
 //
 // Each test binary starts one postgres:18-alpine container on first use;
 // Testcontainers' reaper removes it when the binary exits. When Docker
@@ -260,7 +260,7 @@ func startCluster() (*cluster, error) {
 	}
 
 	// The test owner mirrors neondb_owner: it can create roles and bypasses
-	// RLS, but is not a superuser (spec 10).
+	// RLS, but is not a superuser.
 	err = c.superExec(ctx, fmt.Sprintf(
 		`CREATE ROLE %s LOGIN CREATEROLE BYPASSRLS NOSUPERUSER PASSWORD '%s'`,
 		ownerRole, c.ownerPassword))
@@ -425,7 +425,7 @@ func (db *DB) PersonalProject(t testing.TB, userID uuid.UUID) uuid.UUID {
 }
 
 // AsUser runs fn in a gray_app transaction whose app.current_user_id is
-// userID, set transaction-locally as the server sets it (spec 5.3). It
+// userID, set transaction-locally as the server sets it. It
 // commits when fn returns nil and rolls back otherwise, and returns fn's or
 // the commit's error.
 func (db *DB) AsUser(t testing.TB, userID uuid.UUID, fn func(tx pgx.Tx) error) error {

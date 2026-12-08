@@ -24,7 +24,7 @@ const (
 	checkViolation        = "23514"
 )
 
-// TestConstraints checks the table constraints of spec 6 against real
+// TestConstraints checks the table constraints against real
 // Postgres. Everything is seeded through db.Owner, which bypasses row-level
 // security. Each statement on the pool runs in its own transaction, so a
 // failing one cannot abort the next.

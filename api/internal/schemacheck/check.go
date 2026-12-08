@@ -1,5 +1,5 @@
 // Package schemacheck inspects a database and reports every way its schema
-// has become unsafe to serve from (spec 8). The server runs it at start-up,
+// has become unsafe to serve from. The server runs it at start-up,
 // as the role it serves with, and refuses to boot on failure.
 //
 // Every rule reads the system catalogs with only the privileges gray_app
@@ -68,7 +68,7 @@ const (
 )
 
 // allowedDefiners are the only SECURITY DEFINER functions there may be
-// outside the system schemas (spec 5.3), by schema, name and argument types
+// outside the system schemas, by schema, name and argument types
 // as oidvectortypes formats them. Extensions' functions are not counted,
 // except in gray and api.
 var allowedDefiners = []string{
@@ -354,8 +354,8 @@ func notSkippedExtensionMember(catalog, oid string) string {
 
 // checkViews reports, outside the system schemas and skipping extensions'
 // objects except in gray and api:
-//   - every view that is neither security_invoker nor owned by gray_views
-//     (spec 5.4). Any other view reads its tables with its owner's rights,
+//   - every view that is neither security_invoker nor owned by gray_views.
+//     Any other view reads its tables with its owner's rights,
 //     which may bypass row-level security;
 //   - every materialized view. It holds the rows it was refreshed with and
 //     is read without row-level security.
@@ -401,7 +401,7 @@ func checkViews(ctx context.Context, q Querier) ([]string, error) {
 
 // checkDefiners reports, in one problem per function, every SECURITY
 // DEFINER function outside the system schemas that is not on the allowlist
-// or whose search_path is not pinned to exactly gray, pg_temp (spec 5.3). It
+// or whose search_path is not pinned to exactly gray, pg_temp. It
 // skips extensions' functions except in gray and api.
 func checkDefiners(ctx context.Context, q Querier) ([]string, error) {
 	type definer struct {
@@ -461,7 +461,7 @@ func searchPath(config []string) ([]string, bool) {
 }
 
 // checkExecute reports every function in gray that PUBLIC may execute.
-// Migrations grant EXECUTE per role (spec 5.3).
+// Migrations grant EXECUTE per role.
 func checkExecute(ctx context.Context, q Querier) ([]string, error) {
 	functions, err := collect(ctx, q, pgx.RowTo[string], `
 		SELECT pg_catalog.format('%I.%I(%s)', n.nspname, p.proname,

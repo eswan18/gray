@@ -375,7 +375,7 @@ func TestViewsShowNobodyNothing(t *testing.T) {
 }
 
 // apiTaskColumns are api.tasks' public columns, in order, with their types.
-// Renaming or removing one breaks saved filters (spec 7).
+// Renaming or removing one breaks saved filters.
 var apiTaskColumns = []struct{ name, typ string }{
 	{"id", "uuid"},
 	{"title", "text"},
@@ -456,7 +456,7 @@ func TestViewColumns(t *testing.T) {
 }
 
 // Both views are security barriers and neither is security_invoker: they run
-// with their owner's rights (spec 5.4). They are the only views.
+// with their owner's rights. They are the only views.
 func TestViewOptions(t *testing.T) {
 	db := testdb.Fresh(t)
 	rows, err := db.Owner.Query(context.Background(), `

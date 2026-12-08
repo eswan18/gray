@@ -14,7 +14,7 @@ import (
 
 // Every RLS test relies on the owner mirroring neondb_owner. A superuser
 // owner would hide ownership and grant problems, so those tests would pass
-// without proving anything (spec 10).
+// without proving anything.
 func TestOwnerBypassesRLSWithoutBeingSuperuser(t *testing.T) {
 	db := testdb.Fresh(t)
 	var super, bypassRLS, createRole bool

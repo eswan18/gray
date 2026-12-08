@@ -30,7 +30,7 @@ const (
 	maxReadyLeadDays = 3660
 )
 
-// supportedParts are the rule parts a task's rule may use (spec 8.1), plus
+// supportedParts are the rule parts a task's rule may use, plus
 // WKST, which RFC 5545 defines and the library honours.
 var supportedParts = []string{"FREQ", "INTERVAL", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "WKST"}
 
@@ -47,7 +47,7 @@ var unsupportedParts = map[string]string{
 
 var weekdayCodes = []string{"MO", "TU", "WE", "TH", "FR", "SA", "SU"}
 
-// ValidateRule accepts an RRULE value without DTSTART (spec 8.1). Its error
+// ValidateRule accepts an RRULE value without DTSTART. Its error
 // says what is wrong in words fit to show the user.
 //
 // Accepted: FREQ of DAILY, WEEKLY, MONTHLY or YEARLY, with INTERVAL (1 to

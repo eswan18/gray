@@ -29,7 +29,7 @@ import (
 //
 // It refuses to run unless the connecting role is a superuser or has
 // BYPASSRLS, because the SECURITY DEFINER functions the migrations create
-// only work when their owner bypasses row-level security (spec 5.3).
+// only work when their owner bypasses row-level security.
 // Migrations run under golang-migrate's advisory lock, so concurrent callers
 // apply each one once. Up succeeds only when the recorded version afterwards
 // is LatestVersion and not dirty.

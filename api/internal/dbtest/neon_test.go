@@ -1,7 +1,7 @@
 //go:build neon
 
 // TestNeon checks on a real Neon branch what the Docker tests can only
-// mimic (spec 5.4): that neondb_owner, which is not a superuser, can run the
+// mimic: that neondb_owner, which is not a superuser, can run the
 // migrations, which create the gray_* roles, grant the owner SET on
 // gray_views and hand the views to gray_views; and that the result passes
 // the schema safety check and keeps users and filters apart.
