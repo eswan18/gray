@@ -11,21 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// designPath is the MCP design, whose section 7.4 gives each tool's
-// description word for word.
-var designPath = filepath.Join("..", "..", "..", "docs", "superpowers", "specs", "2026-12-05-mcp-server-design.md")
+// descriptionsPath holds each tool's name, title and description, word for
+// word.
+var descriptionsPath = filepath.Join("testdata", "descriptions.md")
 
-// Every tool's description is the design's, word for word, and every tool
-// the design describes is a tool here with that description. A change to
-// what a model reads is a change to the design first.
-func TestDescriptionsAreTheDesigns(t *testing.T) {
-	raw, err := os.ReadFile(designPath)
+// Every tool's description is the fixture's, word for word, and every tool
+// the fixture describes is a tool here with that description. A change to
+// what a model reads is a change to the fixture first.
+func TestDescriptionsAreWordForWord(t *testing.T) {
+	raw, err := os.ReadFile(descriptionsPath)
 	require.NoError(t, err)
-	design := string(raw)
-	start, end := strings.Index(design, "### 7.4"), strings.Index(design, "## 8. Deleting")
-	require.True(t, start >= 0 && end > start, "section 7.4 not found")
+	section := string(raw)
 	heading := regexp.MustCompile("(?m)^#### `([a-z_]+)` — \"([^\"]+)\"$")
-	section := design[start:end]
 	matches := heading.FindAllStringSubmatchIndex(section, -1)
 	require.Len(t, matches, len(descriptions))
 	described := map[string]bool{}
@@ -57,7 +54,7 @@ func TestDescriptionsAreTheDesigns(t *testing.T) {
 		}
 	}
 	for _, d := range tools {
-		assert.True(t, described[d.name], "%s is a tool the design does not describe", d.name)
+		assert.True(t, described[d.name], "%s is a tool the fixture does not describe", d.name)
 	}
-	assert.Len(t, tools, len(descriptions), "every tool the design describes, and no other")
+	assert.Len(t, tools, len(descriptions), "every tool the fixture describes, and no other")
 }

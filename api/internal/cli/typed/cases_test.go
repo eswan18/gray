@@ -35,8 +35,8 @@ type caseRow struct {
 
 func at(n int) *int { return &n }
 
-// caseRows are every row of the cases (docs/superpowers/specs/
-// 2026-12-04-typed-entry-cases.md), by number, and the plan's own (w.N).
+// caseRows are typed entry's cases, its specification by example: the
+// numbered rows, and further ones (w.N).
 var caseRows = []caseRow{
 	// 1. Dates
 	{id: "1.1", text: "Buy milk due tomorrow", want: want{title: "Buy milk", due: "2026-12-05",
