@@ -91,8 +91,11 @@ export function NewLabelEntry({
       : { message };
   };
 
+  // No gap between the lines: the status line is always there, empty while
+  // there is nothing to say, and a gap would give it height, lifting "New
+  // label…" off the middle of a row that centers the entry beside chips.
   return (
-    <div className={cn("flex flex-col items-start gap-1", className)}>
+    <div className={cn("flex flex-col items-start", className)}>
       {open ? (
         <NameForm
           what="label"
@@ -121,13 +124,13 @@ export function NewLabelEntry({
         </Button>
       )}
       {note?.alert && (
-        <p role="alert" className="text-small text-warn [overflow-wrap:anywhere]">
+        <p role="alert" className="mt-1 text-small text-warn [overflow-wrap:anywhere]">
           {note.text}
         </p>
       )}
       {/* Always there, so that what it comes to say is announced. */}
       {onNote === undefined && (
-        <p role="status" className="text-small text-muted [overflow-wrap:anywhere]">
+        <p role="status" className="text-small text-muted [overflow-wrap:anywhere] not-empty:mt-1">
           {note && !note.alert ? note.text : ""}
         </p>
       )}

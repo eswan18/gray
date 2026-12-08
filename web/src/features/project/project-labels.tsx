@@ -19,7 +19,9 @@ const isolated = (name: string) => `⁨${name}⁩`;
  * project and says so. A name the project has already is said, not
  * offered, since there is no task here to put it on. The
  * chips are text in this phase: renaming and deleting a label are
- * Manage's. A project with no labels shows "New label…" alone.
+ * Manage's. A project with no labels shows "New label…" alone. What was
+ * made is said on a line of its own under the row, not under "New
+ * label…", which would then grow and leave the chips' middle.
  */
 export function ProjectLabels({
   projectId,
@@ -33,6 +35,7 @@ export function ProjectLabels({
   const qc = useQueryClient();
   const labels = useLabels(projectId);
   const [creating, setCreating] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const sorted = labels.data ? [...labels.data].sort(byNameThenId) : [];
 
   async function addLabel(name: string): Promise<Answer> {
@@ -46,37 +49,44 @@ export function ProjectLabels({
   }
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-      {sorted.length > 0 ? (
-        <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1.5">
-          {sorted.map((l) => (
-            <li key={l.id} className="min-w-0">
-              {/* ui/label-chip.tsx's chip, with its mark: the # is the eye's alone. */}
-              <span
-                className={cn(
-                  "inline-flex max-w-full items-center gap-1 rounded-md bg-chip px-2 text-fg",
-                  layout === "phone" ? "min-h-8 text-[13px]" : "min-h-7 text-meta",
-                )}
-              >
-                <span aria-hidden="true" className="text-muted">
-                  #
-                </span>{" "}
-                <bdi className="truncate">{l.name}</bdi>
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {labels.isError ? (
-        <p className="text-meta text-muted">Labels couldn&apos;t be loaded.</p>
-      ) : null}
-      <NewLabelEntry
-        layout={layout}
-        open={creating}
-        onOpenChange={setCreating}
-        onAdd={addLabel}
-        className={cn(creating && "basis-full", layout === "desktop" && "max-w-[360px]")}
-      />
+    <div className="min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {sorted.length > 0 ? (
+          <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1.5">
+            {sorted.map((l) => (
+              <li key={l.id} className="min-w-0">
+                {/* ui/label-chip.tsx's chip, with its mark: the # is the eye's alone. */}
+                <span
+                  className={cn(
+                    "inline-flex max-w-full items-center gap-1 rounded-md bg-chip px-2 text-fg",
+                    layout === "phone" ? "min-h-8 text-[13px]" : "min-h-7 text-meta",
+                  )}
+                >
+                  <span aria-hidden="true" className="text-muted">
+                    #
+                  </span>{" "}
+                  <bdi className="truncate">{l.name}</bdi>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {labels.isError ? (
+          <p className="text-meta text-muted">Labels couldn&apos;t be loaded.</p>
+        ) : null}
+        <NewLabelEntry
+          layout={layout}
+          open={creating}
+          onOpenChange={setCreating}
+          onAdd={addLabel}
+          onNote={setNote}
+          className={cn(creating && "basis-full", layout === "desktop" && "max-w-[360px]")}
+        />
+      </div>
+      {/* Always there, so that what it comes to say is announced. */}
+      <p role="status" className="text-small text-muted [overflow-wrap:anywhere] not-empty:mt-1">
+        {note}
+      </p>
     </div>
   );
 }
