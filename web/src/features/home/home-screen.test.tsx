@@ -59,13 +59,13 @@ const h2s = () => screen.queryAllByRole("heading", { level: 2 }).map((h) => h.te
 const beyond = () => screen.getByRole("button", { name: /^Beyond\b/ });
 
 describe("the home screen", () => {
-  it("asks for the home once, and shows its sections in the server's order, Ready as Beyond", async () => {
+  it("asks for the home once, and shows its sections in the server's order, Beyond in Coming up", async () => {
     const seen = answers("get", "/api/internal/home", ok(full()));
     show();
     expect(await screen.findByRole("heading", { level: 2, name: "Overdue" })).toBeInTheDocument();
     expect(h2s()).toEqual(["Overdue", "Today", "Coming up"]);
-    expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
-    // Ready's tasks are Beyond, the last group of Coming up, after its days.
+    expect(screen.queryByRole("region", { name: "Beyond" })).toBeNull();
+    // Beyond is the last group of Coming up, after its days.
     const comingUp = screen.getByRole("region", { name: "Coming up" });
     const groups = within(comingUp).getAllByRole("heading", { level: 3 });
     expect(groups.map((g) => within(g).getByRole("button").getAttribute("aria-label"))).toEqual([

@@ -36,7 +36,7 @@ func TestHomeRoute(t *testing.T) {
 	}
 
 	home := exactly[webwire.Home](t, browser.do(http.MethodGet, homePath, nil))
-	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up"}, keys(home))
+	assert.Equal(t, []string{"overdue", "today", "coming_up", "ready"}, keys(home))
 	assert.Equal(t, browser.me(t).Today, home.Today)
 	assert.Equal(t, "no-store", browser.do(http.MethodGet, homePath, nil).Header.Get("Cache-Control"))
 
@@ -86,7 +86,7 @@ func TestProjectHomeRoute(t *testing.T) {
 	for _, s := range home.Sections {
 		keys = append(keys, s.Key)
 	}
-	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up", "later"}, keys)
+	assert.Equal(t, []string{"overdue", "today", "coming_up", "ready", "later"}, keys)
 
 	reader := e.bearerClient("gray:read")
 	readersOwn := reader.me(t).PersonalProjectID

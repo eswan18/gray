@@ -622,7 +622,7 @@ func countedProjects(home webwire.Home) []uuid.UUID {
 // sections; and each open task is in the section its shown due date gives,
 // worked out here apart from the store's rules: an earlier day Overdue,
 // today Today, whatever the time, the next seven days Coming up, and later
-// or never Ready when it is ready, else none on the Overview and Later on
+// or never Beyond when it is ready, else none on the Overview and Later on
 // its project's home. is_overdue keeps its meaning: in Today, a task is
 // overdue exactly when it has a time and that time has passed.
 func TestHomeSectionsOverEveryKindOfTask(t *testing.T) {
@@ -757,7 +757,7 @@ func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 	project := e.personal(e.a)
 	// One transaction a task, so that each has a creation time of its own
 	// (created_at is the transaction's now()), made from t54 down to t00:
-	// Ready lists the 50 made first, t54 to t05, where by title it would
+	// Beyond lists the 50 made first, t54 to t05, where by title it would
 	// list t00 to t49.
 	for g := 54; g >= 0; g-- {
 		e.asUser(e.a, func(tx pgx.Tx) error {
@@ -767,7 +767,7 @@ func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 		})
 	}
 	home, _ := e.checkHome(e.a, nil)
-	ready := home.Sections[2]
+	ready := home.Sections[3]
 	require.Equal(t, "ready", ready.Key)
 	assert.Equal(t, 55, ready.Count)
 	assert.Equal(t, 50, ready.Limit)
@@ -785,7 +785,7 @@ func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 	_, err = e.ops.UpdateTask(e.ctx, e.a, last.ID.String(), wire.TaskPatch{Title: wire.Some("a renamed")})
 	require.NoError(t, err)
 	home, _ = e.checkHome(e.a, nil)
-	ready = home.Sections[2]
+	ready = home.Sections[3]
 	require.Len(t, ready.Tasks, 50)
 	assert.Equal(t, first.ID, ready.Tasks[0].ID, "the first made, renamed, is still first")
 	assert.Equal(t, last.ID, ready.Tasks[49].ID, "the 50th made, renamed, is still 50th")
@@ -798,7 +798,7 @@ func TestHomeSectionsHoldFiftyAndCountAll(t *testing.T) {
 		return err
 	})
 	home, _ = e.checkHome(e.a, nil)
-	comingUp := home.Sections[3]
+	comingUp := home.Sections[2]
 	require.Equal(t, "coming_up", comingUp.Key)
 	assert.Equal(t, 63, comingUp.Count)
 	require.Len(t, comingUp.Tasks, 50)
@@ -829,8 +829,8 @@ func TestHomeShape(t *testing.T) {
 	assert.Equal(t, []webwire.OpenCount{}, home.OpenCounts)
 	assert.False(t, home.EverHadTask, "a new account has never had a task")
 	require.Len(t, home.Sections, 4)
-	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up"}, keysOf(home.Sections))
-	assert.Equal(t, []string{"Overdue", "Today", "Ready", "Coming up"}, namesOf(home.Sections))
+	assert.Equal(t, []string{"overdue", "today", "coming_up", "ready"}, keysOf(home.Sections))
+	assert.Equal(t, []string{"Overdue", "Today", "Coming up", "Beyond"}, namesOf(home.Sections))
 
 	projectHome, err := e.ops.ProjectHome(e.ctx, e.a, me.PersonalProjectID)
 	require.NoError(t, err)
@@ -839,8 +839,8 @@ func TestHomeShape(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, personal, projectHome.Project)
 	require.Len(t, projectHome.Sections, 5)
-	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up", "later"}, keysOf(projectHome.Sections))
-	assert.Equal(t, []string{"Overdue", "Today", "Ready", "Coming up", "Later"}, namesOf(projectHome.Sections))
+	assert.Equal(t, []string{"overdue", "today", "coming_up", "ready", "later"}, keysOf(projectHome.Sections))
+	assert.Equal(t, []string{"Overdue", "Today", "Coming up", "Beyond", "Later"}, namesOf(projectHome.Sections))
 	assert.Equal(t, "NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
 		projectHome.Sections[4].SQL)
 

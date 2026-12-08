@@ -57,8 +57,8 @@ type ProjectHome struct {
 
 // HomeSection is one section of the home screen.
 type HomeSection struct {
-	// Key names the section for the app: overdue, today, ready,
-	// coming_up or, on a project's home only, later.
+	// Key names the section for the app: overdue, today, coming_up, ready
+	// (named Beyond) or, on a project's home only, later.
 	Key  string `json:"key"`
 	Name string `json:"name"`
 	// SQL is the section's whole rule, exclusions included, as a filter

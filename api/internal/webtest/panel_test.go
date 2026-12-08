@@ -197,7 +197,7 @@ func TestTheTaskPanelAndItsList(t *testing.T) {
 	h.Go("/")
 	h.OpenBeyond()
 	h.Click(RoleMatching("link", `^Show all \d+$`).Within(Section("Coming up")))
-	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
+	h.WaitAt("/search", map[string]string{"where": sectionRules["Beyond"]})
 	h.WaitText("52 tasks")
 	var y float64
 	h.Eval(`window.scrollTo(0, 900), window.scrollY`, &y)
@@ -215,7 +215,7 @@ func TestTheTaskPanelAndItsList(t *testing.T) {
 	h.WaitVisible(Panel(title))
 	h.Click(Button("Close").Within(Panel(title)))
 	h.WaitGone(Panel(title))
-	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
+	h.WaitAt("/search", map[string]string{"where": sectionRules["Beyond"]})
 	h.WaitFocus(Link(title))
 	h.waitUntil(fmt.Sprintf("the results scrolled to where they were, %.0f px", y), func(context.Context) (bool, error) {
 		var now float64

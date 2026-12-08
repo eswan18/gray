@@ -68,8 +68,8 @@ describe("a section", () => {
   });
 
   it("says one task in the singular", () => {
-    show(homeSection({ key: "ready", tasks: [task({ title: "Read a book" })] }));
-    expect(within(region("Ready")).getByText("1 task")).toBeInTheDocument();
+    show(homeSection({ key: "later", tasks: [task({ title: "Read a book" })] }));
+    expect(within(region("Later")).getByText("1 task")).toBeInTheDocument();
   });
 
   it("puts Overdue's heading in the warning colour", () => {
@@ -82,8 +82,8 @@ describe("a section", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Overdue" })).toHaveClass("text-warn");
   });
 
-  it("says so in one quiet line when Today or Ready is empty", () => {
-    const today = show(homeSection({ key: "today" }));
+  it("says so in one quiet line when Today is empty", () => {
+    show(homeSection({ key: "today" }));
     const t = region("Today");
     expect(within(t).getByText("Nothing due today.")).toHaveClass("text-muted");
     expect(within(t).getByText("0 tasks")).toBeInTheDocument();
@@ -92,10 +92,14 @@ describe("a section", () => {
     expect(
       within(t).getByRole("button", { name: /^Show the query for Today: / }),
     ).toBeInTheDocument();
-    today.unmount();
+  });
 
+  it("says nothing more when a section with no words for empty is empty", () => {
     show(homeSection({ key: "ready" }));
-    expect(within(region("Ready")).getByText("Nothing ready.")).toHaveClass("text-muted");
+    const beyond = region("Beyond");
+    expect(within(beyond).getByText("0 tasks")).toBeInTheDocument();
+    expect(within(beyond).queryByRole("list")).toBeNull();
+    expect(within(beyond).queryByText(/^Nothing/)).toBeNull();
   });
 
   it("is not there at all when it hides when empty and is empty", () => {
@@ -107,7 +111,7 @@ describe("a section", () => {
   it.each([
     ["overdue", "Overdue"],
     ["today", "Today"],
-    ["ready", "Ready"],
+    ["later", "Later"],
   ])("%s links to all of its tasks when it holds fewer than its count", (key, name) => {
     const tasks = Array.from({ length: 50 }, (_, i) => task({ title: `Task ${i + 1}` }));
     const section = homeSection({ key, tasks, count: 51 });
@@ -124,19 +128,19 @@ describe("a section", () => {
   });
 
   it("has no such link when it holds every task", () => {
-    show(homeSection({ key: "ready", tasks: [task()], count: 1 }));
+    show(homeSection({ key: "later", tasks: [task()], count: 1 }));
     expect(screen.queryByRole("link", { name: /Show all/ })).toBeNull();
   });
 
   it("lays out 100 rows as 100 list items", () => {
     const tasks = Array.from({ length: 100 }, (_, i) => task({ title: `Task ${i + 1}` }));
-    show(homeSection({ key: "ready", tasks }));
-    expect(within(region("Ready")).getAllByRole("listitem")).toHaveLength(100);
+    show(homeSection({ key: "later", tasks }));
+    expect(within(region("Later")).getAllByRole("listitem")).toHaveLength(100);
   });
 
   it("passes the selection, completing and advanced rows down to them", () => {
     const [a, b, c] = [task({ title: "A" }), task({ title: "B" }), task({ title: "C" })];
-    show(homeSection({ key: "ready", tasks: [a, b, c] }), "desktop", {
+    show(homeSection({ key: "later", tasks: [a, b, c] }), "desktop", {
       selectedId: a.id,
       completing: new Set([b.id]),
       advanced: new Set([c.id]),
@@ -163,7 +167,7 @@ describe("a section", () => {
   it("renders a hostile name and SQL as text", () => {
     show(
       homeSection({
-        key: "ready",
+        key: "today",
         name: "<img src=x onerror=alert(1)>",
         sql: "title = '<script>alert(1)</script>'",
       }),
@@ -288,13 +292,13 @@ describe("a section scoped to a project", () => {
 
   it("shows its clause unchanged, and says in its popover that it is the project's alone", async () => {
     const user = userEvent.setup();
-    const section = homeSection({ key: "ready", tasks: [task({ title: "Draft the plan" })] });
+    const section = homeSection({ key: "later", tasks: [task({ title: "Draft the plan" })] });
     show(section, "desktop", { scope: WORK });
-    const query = within(region("Ready")).getByRole("button", {
-      name: `Show the query for Ready: ${section.sql}`,
+    const query = within(region("Later")).getByRole("button", {
+      name: `Show the query for Later: ${section.sql}`,
     });
     await user.click(query);
-    const surface = await screen.findByRole("dialog", { name: "Ready" });
+    const surface = await screen.findByRole("dialog", { name: "Later" });
     expect(within(surface).getByText("Query").nextElementSibling).toHaveTextContent(section.sql);
     expect(within(surface).getByText(section.sql)).toBeInTheDocument();
     const scope = within(surface).getByText(
@@ -316,11 +320,11 @@ describe("a section scoped to a project", () => {
 
   it("shows its rows' labels where the Overview's show their project", () => {
     const section = homeSection({
-      key: "ready",
+      key: "later",
       tasks: [task({ title: "Draft the plan", project_name: "Work", labels: ["finance"] })],
     });
     show(section, "desktop", { scope: WORK });
-    const row = within(region("Ready")).getByRole("listitem");
+    const row = within(region("Later")).getByRole("listitem");
     expect(row).toHaveTextContent("#finance");
     expect(row).not.toHaveTextContent(/Work/);
   });

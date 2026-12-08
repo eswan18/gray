@@ -100,9 +100,9 @@ const (
 	describeGetOverview = "Today's view of Gray: the account's date today (YYYY-MM-DD) and its time zone, which every date " +
 		"and time in Gray is read in; the defaults a new task gets; and the four sections of Gray's home " +
 		"screen. overdue holds open tasks shown on an earlier day; today, open tasks shown on today, " +
-		"whether or not their time has passed; ready, ready open tasks that are undated or due more than " +
-		"seven days from now; coming_up, open tasks due in the next seven days, with a count for each " +
-		"day. Each section has its total count, its first tasks (per_section, default 10) in the home " +
+		"whether or not their time has passed; coming_up, open tasks due in the next seven days, with a " +
+		"count for each day; ready, which the home screen names Beyond, ready open tasks that are " +
+		"undated or due more than seven days from now. Each section has its total count, its first tasks (per_section, default 10) in the home " +
 		"screen's order, and sql, the where clause that selects exactly its tasks, which list_tasks takes " +
 		"to page through the rest. A task that is not ready and is undated or due further ahead is in no " +
 		"section."

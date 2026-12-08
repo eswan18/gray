@@ -24,13 +24,13 @@ import (
 // “<title>”`), and the ones this suite proposed, marked "proposed" below,
 // which the screens use.
 
-// The four sections' rules as the home shows them (store.HomeSections): the
-// server's Ready is the Overview's Beyond, and a project's screen's Ready.
+// The four sections' rules as the home shows them (store.HomeSections),
+// by their names: Beyond is drawn as Coming up's last group.
 var sectionRules = map[string]string{
 	"Overdue":   "due_date < CURRENT_DATE AND completed_at IS NULL",
 	"Today":     "due_date = CURRENT_DATE AND completed_at IS NULL",
-	"Ready":     "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
 	"Coming up": "due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL",
+	"Beyond":    "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
 }
 
 // Section is the home's section named name: a region named by its heading,
@@ -40,12 +40,12 @@ func Section(name string) El {
 		desc: fmt.Sprintf("the section %q", name)}
 }
 
-// Beyond is the Overview's Beyond: the server's
-// Ready, the last group of Coming up, a toggle named by its name and its
-// count ("Beyond, 3 tasks"), closed until opened.
+// Beyond is the screen's Beyond (the Overview's, a project's): the last
+// group of Coming up, a toggle named by its name and its count ("Beyond, 3
+// tasks"), closed until opened.
 var Beyond = RoleMatching("button", `^Beyond, \d+ tasks?$`).Within(Section("Coming up"))
 
-// OpenBeyond opens the Overview's Beyond, unless it is open, so that its
+// OpenBeyond opens the screen's Beyond, unless it is open, so that its
 // rows can be found; they are then within Coming up.
 func (tab *Tab) OpenBeyond() {
 	tab.t.Helper()
@@ -169,8 +169,8 @@ func TestSignInAddAndSee(t *testing.T) {
 		h.WaitVisible(Button("Show the query for " + name + ": " + sectionRules[name]).Within(Section(name)))
 		assert.NotContains(t, h.Text(Section(name)), sectionRules[name], "the %s section shows no line of SQL", name)
 	}
-	assert.Zero(t, h.Count(Section("Ready")), "the Overview has no section Ready: it is Beyond")
-	h.WaitVisible(Button("Show the query for Beyond: " + sectionRules["Ready"]).Within(Section("Coming up")))
+	assert.Zero(t, h.Count(Section("Beyond")), "Beyond is no section of its own: it is Coming up's last group")
+	h.WaitVisible(Button("Show the query for Beyond: " + sectionRules["Beyond"]).Within(Section("Coming up")))
 	assert.Zero(t, h.Count(Section("Overdue")), "an empty Overdue is not shown")
 	h.WaitText("Nothing due today.")
 	h.RequireNoCSPViolations()
@@ -628,8 +628,8 @@ func TestSearchBothWays(t *testing.T) {
 	h.Go("/")
 	h.OpenBeyond()
 	h.Click(Link("Show all 53").Within(Section("Coming up")))
-	h.WaitAt("/search", map[string]string{"where": sectionRules["Ready"]})
-	assert.Equal(t, sectionRules["Ready"], h.Value(Field("WHERE clause")))
+	h.WaitAt("/search", map[string]string{"where": sectionRules["Beyond"]})
+	assert.Equal(t, sectionRules["Beyond"], h.Value(Field("WHERE clause")))
 	h.WaitText("53 tasks")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()

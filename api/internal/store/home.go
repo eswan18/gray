@@ -35,12 +35,12 @@ const (
 	todayRule = `due_date = CURRENT_DATE AND completed_at IS NULL`
 	todayCase = `t.display_due_date = t.today AND t.completed_at IS NULL`
 
-	readyRule = `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)`
-	readyCase = `t.is_ready AND t.completed_at IS NULL
-                    AND (t.display_due_date IS NULL OR t.display_due_date > t.today + 7)`
-
 	comingUpRule = `due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL`
 	comingUpCase = `t.display_due_date BETWEEN t.today + 1 AND t.today + 7 AND t.completed_at IS NULL`
+
+	beyondRule = `is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)`
+	beyondCase = `t.is_ready AND t.completed_at IS NULL
+                    AND (t.display_due_date IS NULL OR t.display_due_date > t.today + 7)`
 
 	laterRule = `NOT is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)`
 	laterCase = `NOT t.is_ready AND t.completed_at IS NULL
@@ -61,11 +61,11 @@ const (
 // The rules are disjoint, so a task is in one section at most and the
 // CASE's order changes nothing. By the shown due date alone, a task is
 // shown on a day before today (Overdue), on today (Today), on one of the
-// next seven days (Coming up), or after them or on none; Ready and Later
+// next seven days (Coming up), or after them or on none; Beyond and Later
 // split that last case by is_ready, which is never null: a one-off's is
 // whether its ready date has come, and a repeating task's whether its due
 // date less its lead days has, a repeating task always having a due date
-// (tasks_repeating_needs_due_date). So Overdue, Today, Ready and Coming up
+// (tasks_repeating_needs_due_date). So Overdue, Today, Coming up and Beyond
 // hold every open task api.tasks shows that is due within seven days or is
 // ready, and with Later every open task it shows: within a project, the
 // five sections' counts sum to the project's open count (OpenCounts).
@@ -78,11 +78,17 @@ const (
 // Today, late or not, never in Overdue. An open task shown on an earlier
 // day is always overdue, so Overdue holds only overdue tasks, and every
 // task a filter on is_overdue finds is in Overdue or Today.
+//
+// Beyond holds what is ready and not due in the next seven days, undated
+// tasks among them: the time after Coming up's days, so it follows them,
+// and the web app draws it as Coming up's last group. Its key, "ready",
+// says what its tasks are: clients read a section by its key, which never
+// changes, and a person by its name.
 var HomeSections = [...]HomeSection{
 	{Key: "overdue", Name: "Overdue", SQL: overdueRule, HideWhenEmpty: true},
 	{Key: "today", Name: "Today", SQL: todayRule},
-	{Key: "ready", Name: "Ready", SQL: readyRule},
 	{Key: "coming_up", Name: "Coming up", SQL: comingUpRule, GroupByDay: true},
+	{Key: "ready", Name: "Beyond", SQL: beyondRule},
 	{Key: "later", Name: "Later", SQL: laterRule, HideWhenEmpty: true, ProjectOnly: true},
 }
 
@@ -154,8 +160,8 @@ placed AS MATERIALIZED (
 	// homeCaseBranches are the Overview's four sections' branches.
 	homeCaseBranches = `WHEN ` + overdueCase + ` THEN 1
                WHEN ` + todayCase + ` THEN 2
-               WHEN ` + readyCase + ` THEN 3
-               WHEN ` + comingUpCase + ` THEN 4`
+               WHEN ` + comingUpCase + ` THEN 3
+               WHEN ` + beyondCase + ` THEN 4`
 
 	// homeTail is what follows placed in both statements.
 	homeTail = `ranked AS MATERIALIZED (
@@ -171,7 +177,7 @@ page AS MATERIALIZED (
     SELECT r.id, r.section, r.place, r.section_count FROM ranked r WHERE r.place <= $1
 ),
 days AS MATERIALIZED (
-    SELECT r.display_due_date AS day, count(*) AS n FROM ranked r WHERE r.section = 4
+    SELECT r.display_due_date AS day, count(*) AS n FROM ranked r WHERE r.section = 3
     GROUP BY r.display_due_date
 ),
 ` + pageShortIDs + `

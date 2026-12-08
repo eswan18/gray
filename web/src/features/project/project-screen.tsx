@@ -1,12 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
 import { isApiError } from "@/api/errors";
 import { useProjectHome, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
-import type { DateString } from "@/api/types.gen";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
-import { sectionRowIds, Sections, toggled, useSectionSelection } from "@/features/home/sections";
+import { Sections, useLaidOutSections, useSectionSelection } from "@/features/home/sections";
 import { ProjectHeading } from "@/features/project/project-actions";
 import { ProjectLabels } from "@/features/project/project-labels";
 import { countFigure, projectCountWords } from "@/features/rail/rail-model";
@@ -33,11 +32,13 @@ function openWords(n: number): { shown: string; said: string } {
  *     delete it (ProjectHeading);
  *   - its labels, and "New label…" (ProjectLabels);
  *   - quick add, adding to the project;
- *   - the Overview's sections scoped to the project, and Later, as the
- *     server sends them (GET /api/internal/projects/{id}/home): each rule
- *     the Overview's clause unchanged, its popover saying it is the
- *     project's alone, its "Show all" the search narrowed to the project by
- *     its id, its rows showing their labels.
+ *   - the Overview's sections scoped to the project, laid out as the
+ *     Overview lays them out (useLaidOutSections: Beyond the last group of
+ *     Coming up, closed until opened), and Later, as the server sends them
+ *     (GET /api/internal/projects/{id}/home): each rule the Overview's
+ *     clause unchanged, its popover saying it is the project's alone, its
+ *     "Show all" the search narrowed to the project by its id, its rows
+ *     showing their labels.
  *
  * There is no rule of the project's own: project names may repeat, so the
  * heading states the scope, in words. The name comes from the
@@ -54,12 +55,13 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
   const home = useProjectHome(projectId, { behind: useBehindTask() });
   const listKey = useMemo(() => keys.projectHome(projectId), [projectId]);
   const completion = useRowCompletion();
-  const [openDays, setOpenDays] = useState<ReadonlySet<DateString>>(() => new Set());
   const justAdded = useJustAdded(listKey).ids;
-  // The rows in the order they are read: the strip's, then each section's.
+  const { laidOut, rowIds } = useLaidOutSections(home.data?.sections);
+  // The rows in the order they are read: the strip's, then each section's,
+  // Beyond's after Coming up's days.
   const ids = useMemo(
-    () => (home.data ? [...justAdded, ...sectionRowIds(home.data.sections, openDays)] : []),
-    [home.data, openDays, justAdded],
+    () => (laidOut ? [...justAdded, ...rowIds] : []),
+    [laidOut, rowIds, justAdded],
   );
   const selectedId = useSectionSelection(listKey, ids);
 
@@ -103,20 +105,18 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
   }
 
   let content;
-  if (home.data) {
+  if (home.data && laidOut) {
     const open = home.data.sections.reduce((n, s) => n + s.count, 0);
     content =
       open === 0 ? (
         <p className="text-muted">No open tasks in this project.</p>
       ) : (
         <Sections
-          sections={home.data.sections}
+          {...laidOut}
           today={home.data.today}
           layout={layout}
           selectedId={selectedId}
           completion={completion}
-          openDays={openDays}
-          onToggleDay={(date) => setOpenDays((days) => toggled(days, date))}
           busy={home.isFetching}
           scope={{ projectId, projectName: name ?? home.data.project.name }}
         />

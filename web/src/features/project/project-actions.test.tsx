@@ -84,7 +84,7 @@ async function show(
 ) {
   const sent = serve(opts);
   const view = renderApp(`/projects/${id}`, { layout });
-  await screen.findByRole("region", { name: "Ready" });
+  await screen.findByRole("button", { name: "Beyond, 2 tasks" });
   return { ...view, ...sent, user: userEvent.setup() };
 }
 

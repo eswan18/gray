@@ -65,7 +65,7 @@ func TestBuildSections(t *testing.T) {
 	overdue, soon, later := task("overdue"), task("soon"), task("later")
 	rows := []store.HomeRow{
 		{Section: 0, SectionCount: 3, Task: overdue},
-		{Section: 3, SectionCount: 2, Task: soon},
+		{Section: 2, SectionCount: 2, Task: soon},
 		{Section: 4, SectionCount: 7, Task: later},
 	}
 	days := []store.HomeDay{{Date: d(7), Count: 1}, {Date: d(9), Count: 1}}
@@ -82,16 +82,18 @@ func TestBuildSections(t *testing.T) {
 	assert.Equal(t, 3, project[0].Count)
 	assert.Equal(t, []wire.Task{overdue}, project[0].Tasks)
 	assert.Zero(t, project[1].Count)
-	assert.Zero(t, project[2].Count)
-	assert.Equal(t, 2, project[3].Count)
-	assert.Equal(t, []wire.Task{soon}, project[3].Tasks)
-	assert.Equal(t, []webwire.HomeDay{{Date: d(7), Count: 1}, {Date: d(9), Count: 1}}, project[3].Days)
+	assert.Equal(t, "coming_up", project[2].Key)
+	assert.Equal(t, 2, project[2].Count)
+	assert.Equal(t, []wire.Task{soon}, project[2].Tasks)
+	assert.Equal(t, []webwire.HomeDay{{Date: d(7), Count: 1}, {Date: d(9), Count: 1}}, project[2].Days)
+	assert.Equal(t, "ready", project[3].Key)
+	assert.Zero(t, project[3].Count)
 	assert.Equal(t, "later", project[4].Key)
 	assert.Equal(t, 7, project[4].Count)
 	assert.Equal(t, []wire.Task{later}, project[4].Tasks)
 	assert.True(t, project[4].HideWhenEmpty)
 	assert.False(t, project[4].GroupByDay)
-	for _, i := range []int{0, 1, 2, 4} {
+	for _, i := range []int{0, 1, 3, 4} {
 		assert.Equal(t, []webwire.HomeDay{}, project[i].Days, project[i].Key)
 	}
 

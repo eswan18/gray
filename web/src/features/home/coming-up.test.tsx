@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import type { HomeSection, Task } from "@/api/types.gen";
 import { ComingUp } from "@/features/home/coming-up";
+import type { SectionScope } from "@/features/home/section";
 import { sectionRowIds } from "@/features/home/sections";
 import { homeSection, task } from "@/test/fixtures";
 import { renderWithProviders, type Layout } from "@/test/render";
@@ -14,17 +15,19 @@ const due = (date: string, title: string, overrides: Partial<Task> = {}) =>
   task({ title, due_date: date, display_due_date: date, ...overrides });
 
 /**
- * Coming up with its open days held as the home screen holds them, and,
- * on the Overview (beyond given), Beyond's open state too.
+ * Coming up with its open days held as a screen holds them, and, when
+ * beyond is given, Beyond's open state too; narrowed to a project by scope.
  */
 function Harness({
   section,
   layout,
   beyond,
+  scope,
 }: {
   section: HomeSection;
   layout: Layout;
   beyond?: HomeSection;
+  scope?: SectionScope;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [beyondOpen, setBeyondOpen] = useState(false);
@@ -36,6 +39,7 @@ function Harness({
           : undefined
       }
       section={section}
+      scope={scope}
       today={TODAY}
       layout={layout}
       selectedId={null}
@@ -54,11 +58,17 @@ function Harness({
   );
 }
 
-function show(section: HomeSection, layout: Layout = "desktop", beyond?: HomeSection) {
+function show(
+  section: HomeSection,
+  layout: Layout = "desktop",
+  beyond?: HomeSection,
+  scope?: SectionScope,
+) {
   const user = userEvent.setup();
-  const view = renderWithProviders(<Harness section={section} layout={layout} beyond={beyond} />, {
-    layout,
-  });
+  const view = renderWithProviders(
+    <Harness section={section} layout={layout} beyond={beyond} scope={scope} />,
+    { layout },
+  );
   return { user, ...view };
 }
 
@@ -228,7 +238,7 @@ describe("Coming up", () => {
   });
 });
 
-describe("Beyond, at the end of Coming up on the Overview", () => {
+describe("Beyond, at the end of Coming up", () => {
   const someday = () =>
     homeSection({
       key: "ready",
@@ -368,9 +378,42 @@ describe("Beyond, at the end of Coming up on the Overview", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
-  it("is the Overview's alone: elsewhere an empty Coming up says nothing, as before", () => {
-    const { container } = show(homeSection({ key: "coming_up" }));
-    expect(container).toBeEmptyDOMElement();
+  it("says the week is empty with no Beyond given at all", () => {
+    show(homeSection({ key: "coming_up" }));
+    expect(screen.getByText("Nothing due in the next seven days.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("is named as the server names it", () => {
+    show(threeDays(), "desktop", homeSection({ key: "ready", name: "Elsewhere", tasks: [task()] }));
+    expect(screen.getByRole("button", { name: "Elsewhere, 1 task" })).toHaveTextContent(
+      /^Elsewhere 1 task$/,
+    );
+    expect(
+      screen.getByRole("button", { name: /^Show the query for Elsewhere: / }),
+    ).toBeInTheDocument();
+  });
+
+  it("on a project's screen: its popover says it is the project's alone, its rows show their labels, its Show all keeps the project", async () => {
+    const WORK = { projectId: "0a0b0c0d-0000-4000-8000-000000000001", projectName: "Work" };
+    const tasks = Array.from({ length: 50 }, (_, i) =>
+      task({ title: `Task ${i + 1}`, project_name: "Work", labels: ["finance"] }),
+    );
+    const beyond = homeSection({ key: "ready", tasks, count: 51 });
+    const { user } = show(threeDays(), "desktop", beyond, WORK);
+    await user.click(beyondButton());
+    const row = screen.getByRole("link", { name: "Task 1" }).closest("li")!;
+    expect(row).toHaveTextContent("#finance");
+    expect(row).not.toHaveTextContent(/Work/);
+    const all = new URL(
+      screen.getByRole("link", { name: "Show all 51" }).getAttribute("href")!,
+      "http://x",
+    );
+    expect(all.searchParams.get("where")).toBe(beyond.sql);
+    expect(all.searchParams.get("project")).toBe(WORK.projectId);
+    await user.click(screen.getByRole("button", { name: /^Show the query for Beyond: / }));
+    const popover = await screen.findByRole("dialog", { name: "Beyond" });
+    expect(popover).toHaveTextContent("Only the tasks of the project “Work”.");
   });
 
   it.each([

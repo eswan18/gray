@@ -122,6 +122,9 @@ func TestThePhase2ScreensAreAccessible(t *testing.T) {
 	h.Go("/projects/" + w.work.ID.String())
 	h.WaitVisible(Section("Later"))
 	h.Axe("a project's screen")
+	h.OpenBeyond()
+	h.WaitVisible(Row("Draft the plan"))
+	h.Axe("a project's screen, Beyond open")
 	h.Click(RoleMatching("button", `^Show the query for Later: `))
 	h.WaitVisible(Dialog("Later"))
 	h.Axe("a project's section's query")
@@ -211,7 +214,7 @@ func TestManagingIsAccessible(t *testing.T) {
 	h.Press("Escape")
 
 	h.Go("/projects/" + work.ID.String())
-	h.WaitVisible(Section("Ready"))
+	h.WaitVisible(Beyond)
 	h.Click(Button("Actions for the project “Work”"))
 	h.WaitVisible(Menu("Actions for the project “Work”"))
 	h.Axe("a project's ⋮ on its screen")

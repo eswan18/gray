@@ -64,7 +64,8 @@ describe("Today", () => {
     const today = screen.getByRole("region", { name: "Today" });
     expect(within(today).getByRole("link", { name: "Water plants" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Read a book" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Beyond" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Beyond/ })).toBeNull();
     expect(screen.queryByRole("region", { name: "Coming up" })).toBeNull();
     // Each section is the Overview's: its query on its heading's line.
     expect(

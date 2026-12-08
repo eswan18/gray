@@ -31,17 +31,13 @@ export interface SectionProps {
   onToggleDay(date: DateString): void;
   /** The project the section is narrowed to, on a project's screen. */
   scope?: SectionScope;
-  /**
-   * On the Overview, the section grouped by day ends in Beyond (sections.tsx),
-   * and says when its own days are empty.
-   */
+  /** The section grouped by day ends in Beyond, when given (sections.tsx). */
   beyond?: Beyond | null;
 }
 
 /** What an empty section says, by key; any other says nothing. */
 const EMPTY: Readonly<Record<string, string>> = {
   today: "Nothing due today.",
-  ready: "Nothing ready.",
 };
 
 /**

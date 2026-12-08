@@ -167,12 +167,12 @@ func TestGetOverview(t *testing.T) {
 		assert.Len(t, s["tasks"], min(12*i, 3))
 		days := s["days"].([]any)
 		if s["key"] == "coming_up" {
-			assert.Equal(t, []any{map[string]any{"date": "2026-12-06", "count": float64(39)}}, days)
+			assert.Equal(t, []any{map[string]any{"date": "2026-12-06", "count": float64(26)}}, days)
 		} else {
 			assert.Empty(t, days)
 		}
 	}
-	assert.Equal(t, []string{"overdue", "today", "ready", "coming_up"}, keys)
+	assert.Equal(t, []string{"overdue", "today", "coming_up", "ready"}, keys)
 	row := sections[1].(map[string]any)["tasks"].([]any)[0].(map[string]any)
 	assert.Equal(t, map[string]any{
 		"ref": "aaaa0", "title": "TITLE-SENTINEL", "project": "PROJECT-SENTINEL", "priority": float64(1),
@@ -183,7 +183,7 @@ func TestGetOverview(t *testing.T) {
 	text := textOf(t, res)
 	summary, js, found := strings.Cut(text, "\n")
 	require.True(t, found)
-	assert.Equal(t, "Today is 2026-12-05 (Europe/Paris): overdue 0, today 13, ready 26, coming_up 39", summary)
+	assert.Equal(t, "Today is 2026-12-05 (Europe/Paris): overdue 0, today 13, coming_up 26, ready 39", summary)
 	assert.NotContains(t, summary, "SENTINEL")
 	var fromText map[string]any
 	require.NoError(t, json.Unmarshal([]byte(js), &fromText))

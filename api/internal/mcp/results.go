@@ -217,7 +217,7 @@ type overview struct {
 }
 
 type section struct {
-	Key   string    `json:"key" jsonschema:"overdue, today, ready or coming_up"`
+	Key   string    `json:"key" jsonschema:"overdue, today, coming_up or ready"`
 	Name  string    `json:"name"`
 	SQL   string    `json:"sql" jsonschema:"the where clause that selects exactly this section's tasks, for list_tasks"`
 	Count int       `json:"count" jsonschema:"how many tasks the section holds"`

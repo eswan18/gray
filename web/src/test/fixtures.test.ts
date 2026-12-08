@@ -11,7 +11,7 @@ import {
 it("builds the home with the server's four sections, in its order", () => {
   const h = home();
   expect(h.today).toBe("2026-12-03");
-  expect(h.sections.map((s) => s.key)).toEqual(["overdue", "today", "ready", "coming_up"]);
+  expect(h.sections.map((s) => s.key)).toEqual(["overdue", "today", "coming_up", "ready"]);
   for (const s of h.sections) {
     expect(s).toMatchObject({ count: 0, limit: 50, tasks: [], days: [] });
     expect(s.sql).not.toBe("");
@@ -28,9 +28,9 @@ it("puts a given section in its place, counting its tasks and, for Coming up, th
     homeSection({ key: "coming_up", tasks: [a, b, c] }),
     homeSection({ key: "today", count: 60 }),
   ]);
-  expect(h.sections.map((s) => s.key)).toEqual(["overdue", "today", "ready", "coming_up"]);
+  expect(h.sections.map((s) => s.key)).toEqual(["overdue", "today", "coming_up", "ready"]);
   expect(h.sections[1].count).toBe(60);
-  expect(h.sections[3]).toMatchObject({
+  expect(h.sections[2]).toMatchObject({
     count: 3,
     tasks: [a, b, c],
     days: [
@@ -50,7 +50,7 @@ it("builds a project's home with the server's five sections, Later last, shown o
   const h = projectHome();
   expect(h.today).toBe("2026-12-03");
   expect(h.project).toMatchObject({ name: "Work", is_personal: false });
-  expect(h.sections.map((s) => s.key)).toEqual(["overdue", "today", "ready", "coming_up", "later"]);
+  expect(h.sections.map((s) => s.key)).toEqual(["overdue", "today", "coming_up", "ready", "later"]);
   // The first four are the Overview's, word for word.
   expect(h.sections.slice(0, 4)).toEqual(home().sections);
   expect(h.sections[4]).toEqual({

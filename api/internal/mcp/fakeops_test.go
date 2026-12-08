@@ -185,7 +185,7 @@ func sampleTask(n int) wire.Task {
 func sampleHome(today wire.Date) webwire.Home {
 	tomorrow, _ := wire.NewDate(2026, 12, 6)
 	h := webwire.Home{Today: today}
-	for i, key := range []string{"overdue", "today", "ready", "coming_up"} {
+	for i, key := range []string{"overdue", "today", "coming_up", "ready"} {
 		s := webwire.HomeSection{Key: key, Name: "Section " + key, SQL: "sql of " + key, Limit: 50,
 			Tasks: []wire.Task{}, Days: []webwire.HomeDay{}}
 		for n := range 12 * i {

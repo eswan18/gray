@@ -500,7 +500,7 @@ func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 			// Every open task of the shape is in a section: the overdue ones
 			// (due yesterday, and the two recurring ones two days ago, not
 			// rolled here) in Overdue, those due in five days in Coming up,
-			// and the undated ones, all ready, in Ready; none is more than
+			// and the undated ones, all ready, in Beyond; none is more than
 			// 50 to a section.
 			name: theHome,
 			run: func(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
