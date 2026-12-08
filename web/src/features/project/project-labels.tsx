@@ -16,7 +16,7 @@ const isolated = (name: string) => `⁨${name}⁩`;
  * "# finance", in the server's order (by code point, as the panel lists
  * them), in a list named "Labels of <name>"; then "New label…", the
  * pickers' own form (NewLabelEntry, makeLabel), which makes a label of the
- * project and says so. A name the project has already is said, not
+ * project and says so, under the row. A name the project has already is said, not
  * offered, since there is no task here to put it on. The
  * chips are text in this phase: renaming and deleting a label are
  * Manage's. A project with no labels shows "New label…" alone.
@@ -33,6 +33,7 @@ export function ProjectLabels({
   const qc = useQueryClient();
   const labels = useLabels(projectId);
   const [creating, setCreating] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const sorted = labels.data ? [...labels.data].sort(byNameThenId) : [];
 
   async function addLabel(name: string): Promise<Answer> {
@@ -45,38 +46,48 @@ export function ProjectLabels({
     return { kind: "problem", message: made.message };
   }
 
+  // The row centres its chips and "New label…" on one line; what the entry
+  // says goes under the row (onNote), as Manage's and quick add's do, since
+  // in the row a note under the button would be centred with it, and widen it.
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-      {sorted.length > 0 ? (
-        <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1.5">
-          {sorted.map((l) => (
-            <li key={l.id} className="min-w-0">
-              {/* ui/label-chip.tsx's chip, with its mark: the # is the eye's alone. */}
-              <span
-                className={cn(
-                  "inline-flex max-w-full items-center gap-1 rounded-md bg-chip px-2 text-fg",
-                  layout === "phone" ? "min-h-8 text-[13px]" : "min-h-7 text-meta",
-                )}
-              >
-                <span aria-hidden="true" className="text-muted">
-                  #
-                </span>{" "}
-                <bdi className="truncate">{l.name}</bdi>
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {labels.isError ? (
-        <p className="text-meta text-muted">Labels couldn&apos;t be loaded.</p>
-      ) : null}
-      <NewLabelEntry
-        layout={layout}
-        open={creating}
-        onOpenChange={setCreating}
-        onAdd={addLabel}
-        className={cn(creating && "basis-full", layout === "desktop" && "max-w-[360px]")}
-      />
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {sorted.length > 0 ? (
+          <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1.5">
+            {sorted.map((l) => (
+              <li key={l.id} className="min-w-0">
+                {/* ui/label-chip.tsx's chip, with its mark: the # is the eye's alone. */}
+                <span
+                  className={cn(
+                    "inline-flex max-w-full items-center gap-1 rounded-md bg-chip px-2 text-fg",
+                    layout === "phone" ? "min-h-8 text-[13px]" : "min-h-7 text-meta",
+                  )}
+                >
+                  <span aria-hidden="true" className="text-muted">
+                    #
+                  </span>{" "}
+                  <bdi className="truncate">{l.name}</bdi>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {labels.isError ? (
+          <p className="text-meta text-muted">Labels couldn&apos;t be loaded.</p>
+        ) : null}
+        <NewLabelEntry
+          layout={layout}
+          open={creating}
+          onOpenChange={setCreating}
+          onAdd={addLabel}
+          onNote={setNote}
+          className={cn(creating && "basis-full", layout === "desktop" && "max-w-[360px]")}
+        />
+      </div>
+      {/* Always there, so that what it comes to say is announced. */}
+      <p role="status" className="text-small text-muted [overflow-wrap:anywhere] not-empty:mt-1">
+        {note}
+      </p>
     </div>
   );
 }

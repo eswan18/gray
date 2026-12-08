@@ -786,3 +786,157 @@ func TestAListsQuerySharesItsHeadingsLine(t *testing.T) {
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
+
+// capsJS is a function of a text node: the middle of its capitals, between
+// its baseline and its cap top. The baseline is a probe's, set after the
+// text in a span that takes the node's place while it is measured (inside
+// a flex box the text alone is an anonymous item, which a probe beside it
+// would leave); the cap height is the canvas's measure of "H" in its font.
+const capsJS = `(node) => {
+	const span = document.createElement("span");
+	const probe = document.createElement("span");
+	probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+	node.replaceWith(span);
+	span.append(node, probe);
+	const baseline = probe.getBoundingClientRect().bottom;
+	span.replaceWith(node);
+	const cs = getComputedStyle(node.parentElement);
+	const ctx = document.createElement("canvas").getContext("2d");
+	ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+	return baseline - ctx.measureText("H").actualBoundingBoxAscent / 2;
+}`
+
+// Words is a control's box, and the middle of its words' capitals.
+type Words struct {
+	Box  Box
+	Caps float64
+}
+
+// ChipWords is a label's chip in a list of them: its name, its chip's box,
+// and the middle of its name's capitals.
+type ChipWords struct {
+	Name string
+	Box  Box
+	Caps float64
+}
+
+// wordsJS measures Words for this, a control whose own text is its words.
+const wordsJS = `function () {
+	const caps = ` + capsJS + `;
+	const text = [...this.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+	if (!text) throw new Error("no words of its own");
+	const r = this.getBoundingClientRect();
+	return { Box: { X: r.left, Y: r.top, Width: r.width, Height: r.height }, Caps: caps(text) };
+}`
+
+// chipsJS measures ChipWords for each item of this, a list of labels: the
+// item's chip (its first element) and its longest text, the name (not the
+// "#" before it).
+const chipsJS = `function () {
+	const caps = ` + capsJS + `;
+	return [...this.querySelectorAll(":scope > li")].map((li) => {
+		const walk = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
+		let name = null;
+		for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+			if (!name || n.textContent.trim().length > name.textContent.trim().length) name = n;
+		}
+		const r = li.firstElementChild.getBoundingClientRect();
+		return { Name: name.textContent, Box: { X: r.left, Y: r.top, Width: r.width, Height: r.height }, Caps: caps(name) };
+	});
+}`
+
+// onLineOf returns the chips that share control's line: whose boxes
+// overlap it from top to bottom.
+func onLineOf(control Words, chips []ChipWords) []ChipWords {
+	var same []ChipWords
+	for _, c := range chips {
+		if c.Box.Y < control.Box.Y+control.Box.Height && c.Box.Y+c.Box.Height > control.Box.Y {
+			same = append(same, c)
+		}
+	}
+	return same
+}
+
+// TestNewLabelIsLevelWithItsLabels: on a project's screen, "New label…"
+// follows the project's labels on their line, its words' capitals centred
+// within 0.5 px of each chip's name's on that line, on desktop and on a
+// phone (a 32 px button by 28 px chips, a 44 px one by 32 px chips). When
+// the labels wrap, it takes a line of its own under them, level with no
+// chip; and once a label is made there, the row's note ("Created the
+// label …") lies under the row, so that the button stays on its labels'
+// line and level with them.
+func TestNewLabelIsLevelWithItsLabels(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("levellabels")
+	// A project with one label for each layout, since one gains a label.
+	one := map[string]wire.Project{}
+	for _, layout := range []string{"desktop", "phone"} {
+		one[layout] = h.CreateProject(u, "Work "+layout)
+		h.CreateLabel(u, one[layout].ID, "finance")
+	}
+	many := h.CreateProject(u, "Errands")
+	for i := range 24 {
+		h.CreateLabel(u, many.ID, fmt.Sprintf("errand-%02d", i))
+	}
+	newLabel := Button("New label…")
+
+	for _, layout := range []string{"desktop", "phone"} {
+		target := 24.0
+		if layout == "phone" {
+			h.Phone()
+			target = minTarget
+		}
+		look := func(project string) (Words, []ChipWords) {
+			t.Helper()
+			var w Words
+			var chips []ChipWords
+			h.measure(newLabel, wordsJS, &w)
+			h.measure(Role("list", "Labels of "+project), chipsJS, &chips)
+			assert.GreaterOrEqual(t, w.Box.Height, target, "%s %s: New label… is a %.0f px target", layout, project, target)
+			return w, chips
+		}
+		level := func(what string, w Words, chips []ChipWords, want int) {
+			t.Helper()
+			same := onLineOf(w, chips)
+			assert.Len(t, same, want, "%s %s: the labels on New label…'s line", layout, what)
+			for _, c := range same {
+				assert.InDelta(t, c.Caps, w.Caps, 0.5,
+					"%s %s: New label…'s words (box %+v) are level with %q's (box %+v)", layout, what, w.Box, c.Name, c.Box)
+			}
+		}
+
+		work := one[layout]
+		h.Go("/projects/" + work.ID.String())
+		h.WaitVisible(newLabel)
+		h.WaitSettled()
+		w, chips := look(work.Name)
+		level("with one label", w, chips, 1)
+
+		h.Click(newLabel)
+		h.Type(Field("Name of the new label"), "urgent-"+layout)
+		h.Press("Enter")
+		h.WaitText("Created the label")
+		h.WaitVisible(newLabel)
+		h.WaitSettled()
+		w, chips = look(work.Name)
+		require.Len(t, chips, 2, "%s: the label made is listed", layout)
+		level("with a label just made", w, chips, 2)
+
+		h.Go("/projects/" + many.ID.String())
+		h.WaitVisible(newLabel)
+		h.WaitSettled()
+		w, chips = look("Errands")
+		lines := map[float64]bool{}
+		bottom := 0.0
+		for _, c := range chips {
+			lines[c.Box.Y] = true
+			bottom = max(bottom, c.Box.Y+c.Box.Height)
+		}
+		assert.Greater(t, len(lines), 1, "%s: 24 labels wrap", layout)
+		assert.GreaterOrEqual(t, w.Box.Y, bottom, "%s: under wrapped labels, New label… takes a line of its own", layout)
+		level("with wrapped labels", w, chips, 0)
+		h.Axe(layout + ": a project's labels and New label…")
+	}
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}

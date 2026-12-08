@@ -91,8 +91,11 @@ export function NewLabelEntry({
       : { message };
   };
 
+  // The notes take room only when they say something (not-empty:mt-1, not
+  // a gap): a silent entry is its button's box, so that a row centring it
+  // beside chips (Manage's, quick add's, a project's) centres the button.
   return (
-    <div className={cn("flex flex-col items-start gap-1", className)}>
+    <div className={cn("flex flex-col items-start", className)}>
       {open ? (
         <NameForm
           what="label"
@@ -121,13 +124,13 @@ export function NewLabelEntry({
         </Button>
       )}
       {note?.alert && (
-        <p role="alert" className="text-small text-warn [overflow-wrap:anywhere]">
+        <p role="alert" className="text-small text-warn [overflow-wrap:anywhere] not-empty:mt-1">
           {note.text}
         </p>
       )}
       {/* Always there, so that what it comes to say is announced. */}
       {onNote === undefined && (
-        <p role="status" className="text-small text-muted [overflow-wrap:anywhere]">
+        <p role="status" className="text-small text-muted [overflow-wrap:anywhere] not-empty:mt-1">
           {note && !note.alert ? note.text : ""}
         </p>
       )}
