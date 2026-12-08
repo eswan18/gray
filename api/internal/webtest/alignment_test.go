@@ -691,8 +691,8 @@ func (tab *Tab) queryLine(e El) QueryLine {
 // 128") too; its target, centred on it, is 24 px on desktop and 44 on a
 // phone, every edge of it the icon's, and, under a section's heading,
 // ends before the first row. So on the Overview (Overdue, Today, Coming up
-// and Beyond's row, closed), Upcoming, a project's screen and a saved
-// filter's, whose Edit shares the heading's line. Pressed, the popover
+// and Beyond's row, closed), Upcoming, a project's screen (the same, and
+// no Overdue) and a saved filter's, whose Edit shares the heading's line. Pressed, the popover
 // holds "Query" and the whole clause, selected, ready to copy, and passes
 // axe in both themes.
 func TestAListsQuerySharesItsHeadingsLine(t *testing.T) {
@@ -769,11 +769,12 @@ func TestAListsQuerySharesItsHeadingsLine(t *testing.T) {
 		check("Upcoming", query("Upcoming"), false)
 
 		h.Go("/projects/" + work.ID.String())
-		h.WaitVisible(Row("Read a book"))
+		h.WaitVisible(Row("Water the plants"))
 		h.WaitSettled()
-		for _, name := range []string{"Today", "Ready", "Coming up"} {
+		for _, name := range []string{"Today", "Coming up"} {
 			check("Work's "+name, query(name).Within(Section(name)), true)
 		}
+		check("Work's Beyond", query("Beyond").Within(Section("Coming up")), false)
 
 		h.Go("/filters/" + filter.ID.String())
 		h.WaitVisible(Row("Late 000"))

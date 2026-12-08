@@ -32,7 +32,7 @@ func TestTodayAndUpcoming(t *testing.T) {
 	h.WaitVisible(Row("Send the invoice").Within(Section("Overdue")))
 	h.WaitVisible(Row("Call the bank").Within(Section("Today")))
 	h.WaitVisible(Row("Review the numbers").Within(Section("Today")))
-	for _, gone := range []string{"Ready", "Coming up", "Later"} {
+	for _, gone := range []string{"Beyond", "Coming up", "Later"} {
 		assert.Zero(t, h.Count(Section(gone)), "Today shows no %s", gone)
 	}
 	h.WaitText("4 tasks, 2 overdue")
@@ -60,11 +60,12 @@ func TestTodayAndUpcoming(t *testing.T) {
 }
 
 // TestAProjectsScreen: a project's screen holds its open tasks alone, in
-// the five sections (Overdue, Today, Ready, Coming up and Later), under
-// its name and its open count, which the rail's agrees with; its labels;
-// a query's popover saying the section is the project's alone; and a
-// section past its 50 rows ends in "Show all", the search narrowed to the
-// project, shown as a chip whose button takes the scope away.
+// the Overview's sections (Overdue, Today, Coming up ending in Beyond) and
+// Later, under its name and its open count, which the rail's agrees with;
+// its labels; a query's popover saying the section is the project's
+// alone; and Beyond past its 50 rows ends in "Show all", the search
+// narrowed to the project, shown as a chip whose button takes the scope
+// away.
 func TestAProjectsScreen(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("projector")
@@ -72,10 +73,16 @@ func TestAProjectsScreen(t *testing.T) {
 	h.Go("/projects/" + w.work.ID.String())
 	h.WaitVisible(ScreenHeading("Work"))
 	for section, title := range map[string]string{"Overdue": "Send the invoice", "Today": "Review the numbers",
-		"Ready": "Draft the plan", "Later": "Expense report"} {
+		"Later": "Expense report"} {
 		h.WaitVisible(Row(title).Within(Section(section)))
 	}
 	h.WaitVisible(RoleMatching("button", `^`+dayLabel(addDays(t, w.today, 5))+`\b`).Within(Section("Coming up")))
+	// Undated and ready, Draft the plan is in Beyond, closed until opened.
+	h.WaitVisible(Button("Beyond, 1 task").Within(Section("Coming up")))
+	assert.Zero(t, h.Count(Section("Beyond")), "Beyond is no section of its own")
+	assert.Zero(t, h.Count(Row("Draft the plan")), "a closed Beyond shows no row")
+	h.OpenBeyond()
+	h.WaitVisible(Row("Draft the plan").Within(Section("Coming up")))
 	for _, other := range []string{"Renew the passport", "Call the bank", "Read a book", "Plan the launch"} {
 		assert.Zero(t, h.Count(Row(other)), "%q is another project's", other)
 	}
@@ -94,11 +101,11 @@ func TestAProjectsScreen(t *testing.T) {
 	h.WaitGone(Field("Name of the new label"))
 	assert.Zero(t, h.deletesOrCreates("/api/v1/projects/"+w.work.ID.String()+"/labels"), "nothing was made")
 
-	h.Click(RoleMatching("button", `^Show the query for Ready: `))
-	h.WaitVisible(Dialog("Ready"))
-	assert.Contains(t, h.Text(Dialog("Ready")), "Only the tasks of the project “Work”.")
+	h.Click(Button("Show the query for Beyond: " + sectionRules["Beyond"]).Within(Section("Coming up")))
+	h.WaitVisible(Dialog("Beyond"))
+	assert.Contains(t, h.Text(Dialog("Beyond")), "Only the tasks of the project “Work”.")
 	h.Press("Escape")
-	h.WaitGone(Dialog("Ready"))
+	h.WaitGone(Dialog("Beyond"))
 
 	// The rail agrees, open.
 	h.Hover(RailLink("Work"))
@@ -114,10 +121,10 @@ func TestAProjectsScreen(t *testing.T) {
 		h.CreateTask(u, wire.TaskCreate{Title: fmt.Sprintf("Filler %02d", i), ProjectID: &w.work.ID})
 	}
 	h.Reload()
-	h.WaitVisible(Section("Ready"))
-	h.Click(Link("Show all 51").Within(Section("Ready")))
-	h.WaitAt("/search", map[string]string{"project": w.work.ID.String(),
-		"where": "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)"})
+	h.WaitVisible(Button("Beyond, 51 tasks").Within(Section("Coming up")))
+	h.OpenBeyond()
+	h.Click(Link("Show all 51").Within(Section("Coming up")))
+	h.WaitAt("/search", map[string]string{"project": w.work.ID.String(), "where": sectionRules["Beyond"]})
 	h.WaitText("In Work")
 	h.WaitText("51 tasks")
 	h.WaitVisible(Row("Draft the plan"))
@@ -129,6 +136,77 @@ func TestAProjectsScreen(t *testing.T) {
 	q, err := url.ParseQuery(h.Location()[len("/search?"):])
 	require.NoError(t, err)
 	assert.Empty(t, q.Get("project"), "the scope is gone from the address")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// TestAProjectsBeyond: a project's Beyond is the Overview's: Coming up's
+// last group, after its days, a toggle saying its count, closed when the
+// screen is shown, opened by a click or a key; a task opened from it lies
+// over the screen and, closed, gives focus back to its row, Beyond still
+// open; and it stays open as the project's home is read again, the new
+// task in it. Axe passes, closed and open, in both themes; on a phone too.
+func TestAProjectsBeyond(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("projectbeyond")
+	w := seedScreens(t, h, u)
+	path := "/projects/" + w.work.ID.String()
+	toggle := func(n int) El {
+		if n == 1 {
+			return Button("Beyond, 1 task").Within(Section("Coming up"))
+		}
+		return Button(fmt.Sprintf("Beyond, %d tasks", n)).Within(Section("Coming up"))
+	}
+	added := 0
+	for _, layout := range []string{"desktop", "phone"} {
+		if layout == "phone" {
+			h.Phone()
+		}
+		h.Go(path)
+		h.WaitVisible(ScreenHeading("Work"))
+		h.WaitVisible(toggle(1 + added))
+		assert.Equal(t, "false", h.State(Beyond)["expanded"], "%s: closed when the screen is shown", layout)
+		assert.Zero(t, h.Count(Row("Draft the plan")), "%s: a closed Beyond shows no row", layout)
+		h.WaitVisible(Section("Later"))
+		h.Axe("a project's Beyond, closed, " + layout)
+
+		if layout == "desktop" {
+			h.Focus(Beyond)
+			h.Press("Enter")
+			h.WaitState(Beyond, "expanded", "true")
+		} else {
+			h.OpenBeyond()
+		}
+		h.WaitVisible(Row("Draft the plan").Within(Section("Coming up")))
+		assert.Contains(t, h.Text(Row("Draft the plan")), "#finance +1", "%s: its rows show their labels", layout)
+		h.Axe("a project's Beyond, open, " + layout)
+
+		h.Click(Link("Draft the plan"))
+		if layout == "desktop" {
+			h.WaitVisible(Panel("Draft the plan"))
+			h.Click(Button("Close").Within(Panel("Draft the plan")))
+			h.WaitGone(Panel("Draft the plan"))
+			h.WaitURL(path)
+			h.WaitFocus(Link("Draft the plan"))
+		} else {
+			sheet := Dialog("Draft the plan")
+			h.WaitVisible(sheet)
+			h.Click(Button("Close").Within(sheet))
+			h.WaitGone(sheet)
+			h.WaitURL(path)
+		}
+		h.WaitVisible(Row("Draft the plan"))
+		assert.Equal(t, "true", h.State(Beyond)["expanded"], "%s: Beyond stays open under the task", layout)
+
+		// Read again (the window's focus), with a task more in it.
+		added++
+		title := fmt.Sprintf("Book a room %d", added)
+		h.CreateTask(u, wire.TaskCreate{Title: title, ProjectID: &w.work.ID})
+		h.Eval(`window.dispatchEvent(new Event("focus"))`, nil)
+		h.WaitVisible(Row(title).Within(Section("Coming up")))
+		h.WaitVisible(toggle(1 + added))
+		assert.Equal(t, "true", h.State(Beyond)["expanded"], "%s: Beyond stays open as the home is read again", layout)
+	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
@@ -206,20 +284,21 @@ func (h *Harness) deletesOrCreates(path string) int {
 }
 
 // listScreen is a list a task is opened from, the address it is at, and
-// the row opened there.
+// the row opened there, in Beyond, which is opened first, when beyond.
 type listScreen struct {
 	name, path, title string
 	shown             El // what shows the list is the one beside the task
+	beyond            bool
 }
 
 func listScreens(w screensWorld) []listScreen {
 	return []listScreen{
-		{"the Overview", "/", "Read a book", Section("Coming up")},
-		{"Today", "/today", "Call the bank", ScreenHeading("Today")},
-		{"Upcoming", "/upcoming", "Dentist", ScreenHeading("Upcoming")},
-		{"a project's", "/projects/" + w.work.ID.String(), "Draft the plan", ScreenHeading("Work")},
-		{"a saved filter's", "/filters/" + w.week.ID.String(), "Review the numbers", ScreenHeading("This week")},
-		{"the search", "/search?q=book", "Read a book", ScreenHeading("Search")},
+		{"the Overview", "/", "Read a book", Section("Coming up"), true},
+		{"Today", "/today", "Call the bank", ScreenHeading("Today"), false},
+		{"Upcoming", "/upcoming", "Dentist", ScreenHeading("Upcoming"), false},
+		{"a project's", "/projects/" + w.work.ID.String(), "Draft the plan", ScreenHeading("Work"), true},
+		{"a saved filter's", "/filters/" + w.week.ID.String(), "Review the numbers", ScreenHeading("This week"), false},
+		{"the search", "/search?q=book", "Read a book", ScreenHeading("Search"), false},
 	}
 }
 
@@ -263,8 +342,8 @@ func TestATaskClosesBackToItsList(t *testing.T) {
 	for _, c := range closeCases(w, "Escape", "Back") {
 		l := c.l
 		h.Go(l.path)
-		if l.path == "/" {
-			// Undated, Read a book is in Beyond, closed until opened.
+		if l.beyond {
+			// Undated, it is in Beyond, closed until opened.
 			h.OpenBeyond()
 		}
 		h.WaitVisible(Row(l.title))
@@ -285,6 +364,9 @@ func TestATaskClosesBackToItsList(t *testing.T) {
 		if c.by != "Back" {
 			h.WaitFocus(Link(l.title))
 		}
+		if l.beyond {
+			assert.Equal(t, "true", h.State(Beyond)["expanded"], "%s: Beyond stays open under the task", l.name)
+		}
 	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
@@ -301,8 +383,8 @@ func TestATaskClosesBackToItsListOnAPhone(t *testing.T) {
 	for _, c := range closeCases(w, "drag", "Back") {
 		l := c.l
 		h.Go(l.path)
-		if l.path == "/" {
-			// Undated, Read a book is in Beyond, closed until opened.
+		if l.beyond {
+			// Undated, it is in Beyond, closed until opened.
 			h.OpenBeyond()
 		}
 		h.WaitVisible(Row(l.title))

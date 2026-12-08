@@ -9,6 +9,7 @@ import { keys } from "@/api/keys";
 import type { Label, Project, ProjectHome, Task } from "@/api/types.gen";
 import { ProjectScreen } from "@/features/project/project-screen";
 import {
+  home,
   homeSection,
   nextId,
   PERSONAL_PROJECT_ID,
@@ -19,11 +20,12 @@ import {
 } from "@/test/fixtures";
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
 import { setMedia } from "@/test/media";
-import { renderWithProviders, type Layout } from "@/test/render";
+import { loadLazyRoutes, renderApp, renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
 // A project's screen: the Overview's sections scoped
-// to the project, and Later, from GET /api/internal/projects/{id}/home; its
+// to the project, laid out as the Overview's (Beyond the last group of
+// Coming up), and Later, from GET /api/internal/projects/{id}/home; its
 // heading names the project and counts its open tasks; its labels; quick
 // add adding to it.
 
@@ -110,6 +112,7 @@ function show({
 }
 
 const h2s = () => screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+const beyond = () => screen.getByRole("button", { name: /^Beyond\b/ });
 
 describe("a project's screen", () => {
   it("is headed by the project's name, the page's name, with its open count", async () => {
@@ -139,10 +142,18 @@ describe("a project's screen", () => {
     expect(within(count).getByText(projectCountWords(1200))).toBeInTheDocument();
   });
 
-  it("shows the Overview's sections scoped to it, and Later, in the server's order", async () => {
+  it("shows the Overview's sections scoped to it, Beyond the last group of Coming up, and Later", async () => {
     show();
     await screen.findByRole("region", { name: "Later" });
-    expect(h2s()).toEqual(["Overdue", "Today", "Ready", "Coming up", "Later"]);
+    expect(h2s()).toEqual(["Overdue", "Today", "Coming up", "Later"]);
+    expect(screen.queryByRole("region", { name: "Beyond" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
+    const comingUp = screen.getByRole("region", { name: "Coming up" });
+    const groups = within(comingUp).getAllByRole("heading", { level: 3 });
+    expect(groups.map((g) => within(g).getByRole("button").getAttribute("aria-label"))).toEqual([
+      "Tue 8 Dec, 1 task",
+      "Beyond, 1 task",
+    ]);
     expect(
       within(screen.getByRole("region", { name: "Later" })).getByRole("link", {
         name: "Learn the cello",
@@ -150,17 +161,80 @@ describe("a project's screen", () => {
     ).toBeInTheDocument();
   });
 
-  it("leaves out Overdue and Later when they are empty", async () => {
+  it("keeps Beyond closed until opened, its count its own and Coming up's the days' alone", async () => {
+    const paint = inWork({ title: "Paint the office", labels: ["facilities"] });
+    const { user } = show({
+      home: ok(
+        projectHome(
+          [
+            homeSection({ key: "coming_up", tasks: [offsite] }),
+            homeSection({ key: "ready", tasks: [plan, paint] }),
+          ],
+          { project: work },
+        ),
+      ),
+    });
+    const comingUp = await screen.findByRole("region", { name: "Coming up" });
+    const heading = within(comingUp).getByRole("heading", { level: 2 });
+    expect(heading.nextElementSibling).toHaveTextContent(/^1\s*1 task$/);
+    expect(beyond()).toHaveAccessibleName("Beyond, 2 tasks");
+    expect(beyond()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Draft the plan" })).toBeNull();
+    // The heading's count is every open task, Beyond's among them.
+    const h1 = screen.getByRole("heading", { level: 1, name: "Work" });
+    expect(within(h1.nextElementSibling as HTMLElement).getByText("3 open")).toBeInTheDocument();
+    await user.click(beyond());
+    expect(beyond()).toHaveAttribute("aria-expanded", "true");
+    const row = within(comingUp).getByRole("link", { name: "Paint the office" }).closest("li")!;
+    // Its rows show their labels, as every row here does.
+    expect(row).toHaveTextContent("#facilities");
+    expect(row).not.toHaveTextContent(/Work/);
+    await user.click(beyond());
+    expect(screen.queryByRole("link", { name: "Draft the plan" })).toBeNull();
+  });
+
+  it("leaves out Overdue and Later when they are empty, and says the week is empty above Beyond", async () => {
     show({
       home: ok(projectHome([homeSection({ key: "ready", tasks: [plan] })], { project: work })),
     });
-    await screen.findByRole("region", { name: "Ready" });
-    expect(h2s()).toEqual(["Today", "Ready", "Coming up"]);
+    const comingUp = await screen.findByRole("region", { name: "Coming up" });
+    expect(h2s()).toEqual(["Today", "Coming up"]);
+    expect(screen.getByText("Nothing due today.")).toBeInTheDocument();
+    const week = within(comingUp).getByText("Nothing due in the next seven days.");
+    expect(week.compareDocumentPosition(beyond()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(beyond()).toHaveAccessibleName("Beyond, 1 task");
   });
 
-  it("shows each section's query unchanged, its popover saying it is the project's alone", async () => {
+  it("leaves out an empty Beyond", async () => {
+    show({
+      home: ok(
+        projectHome([homeSection({ key: "coming_up", tasks: [offsite] })], { project: work }),
+      ),
+    });
+    await screen.findByRole("region", { name: "Coming up" });
+    expect(screen.queryByRole("button", { name: /^Beyond/ })).toBeNull();
+    expect(screen.queryByText("Nothing due in the next seven days.")).toBeNull();
+  });
+
+  it("keeps Beyond open, and the days, when its home is read again", async () => {
+    const { user, gate } = show({ home: ok(full()) });
+    await screen.findByRole("region", { name: "Coming up" });
+    const again = answers("get", HOME_PATH, ok(full()));
+    await user.click(beyond());
+    await user.click(screen.getByRole("button", { name: /^Tue 8 Dec/ }));
+    act(() => gate.invalidateLists());
+    await waitFor(() => expect(again).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByTestId("home-sections")).not.toHaveAttribute("aria-busy"),
+    );
+    expect(beyond()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "Draft the plan" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Book the offsite" })).toBeInTheDocument();
+  });
+
+  it("shows each section's query unchanged, Beyond's on its row, each popover saying it is the project's alone", async () => {
     const { user } = show();
-    const ready = await screen.findByRole("region", { name: "Ready" });
+    const comingUp = await screen.findByRole("region", { name: "Coming up" });
     const sql = homeSection({ key: "ready" }).sql;
     // Every section's query on its heading's line, and no line of SQL.
     const sections = screen.getAllByRole("region").filter((r) => r.tagName === "SECTION");
@@ -172,10 +246,14 @@ describe("a project's screen", () => {
       );
       expect(region.querySelector("code")).toBeNull();
     }
-    await user.click(
-      within(ready).getByRole("button", { name: `Show the query for Ready: ${sql}` }),
-    );
-    const surface = await screen.findByRole("dialog", { name: "Ready" });
+    // Beyond's, closed, on its toggle's row, outside its heading.
+    expect(beyond()).toHaveAttribute("aria-expanded", "false");
+    const query = within(comingUp).getByRole("button", {
+      name: `Show the query for Beyond: ${sql}`,
+    });
+    expect(query.previousElementSibling).toBe(beyond().closest("h3"));
+    await user.click(query);
+    const surface = await screen.findByRole("dialog", { name: "Beyond" });
     expect(surface).toHaveTextContent(`Query${sql}`);
     expect(surface).toHaveTextContent("Only the tasks of the project “Work”.");
     // No rule of the project's own: the heading states the scope.
@@ -190,14 +268,17 @@ describe("a project's screen", () => {
     expect(row).not.toHaveTextContent(/Work/);
   });
 
-  it("ends a section past its 50 in Show all, to the search narrowed to the project", async () => {
+  it("ends Beyond past its 50 in Show all, to the search narrowed to the project", async () => {
     const fifty = Array.from({ length: 50 }, (_, i) => inWork({ title: `Task ${i + 1}` }));
-    show({
+    const { user } = show({
       home: ok(
         projectHome([homeSection({ key: "ready", tasks: fifty, count: 51 })], { project: work }),
       ),
     });
-    const all = await screen.findByRole("link", { name: "Show all 51" });
+    await screen.findByRole("region", { name: "Coming up" });
+    expect(screen.queryByRole("link", { name: "Show all 51" })).toBeNull();
+    await user.click(beyond());
+    const all = screen.getByRole("link", { name: "Show all 51" });
     const href = new URL(all.getAttribute("href")!, "http://x");
     expect(href.pathname).toBe("/search");
     expect(href.searchParams.get("where")).toBe(homeSection({ key: "ready" }).sql);
@@ -259,6 +340,37 @@ describe("a project's screen", () => {
     await user.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("region", { name: "Later" })).toBeInTheDocument();
     expect(homes).toHaveLength(2);
+  });
+});
+
+describe("the keyboard's order", () => {
+  beforeAll(loadLazyRoutes);
+
+  it("goes through the sections, a day's rows and Beyond's only while each is open, Later last", async () => {
+    answers("get", "/api/v1/me", ok(makeUser()));
+    answers("get", "/api/v1/projects", ok([personal, work]));
+    answers("get", "/api/internal/home", ok(home()));
+    answers("get", HOME_PATH, ok(full()));
+    answers("get", LABELS_PATH, ok([]));
+    const user = userEvent.setup();
+    renderApp(`/projects/${WORK_ID}`);
+    await screen.findByRole("link", { name: "Learn the cello" });
+    const order = async (titles: string[]) => {
+      for (const title of titles) {
+        await user.keyboard("j");
+        expect(screen.getByRole("link", { name: title })).toHaveFocus();
+      }
+    };
+    // The day and Beyond closed: Overdue's row, Today's, then Later's.
+    await order(["Send the invoice", "Review the numbers", "Learn the cello"]);
+    await user.click(beyond());
+    await user.click(screen.getByRole("button", { name: /^Tue 8 Dec/ }));
+    await user.keyboard("k");
+    // From the last row back: Beyond's, then the day's.
+    expect(screen.getByRole("link", { name: "Draft the plan" })).toHaveFocus();
+    await user.keyboard("k");
+    expect(screen.getByRole("link", { name: "Book the offsite" })).toHaveFocus();
+    await order(["Draft the plan", "Learn the cello"]);
   });
 });
 
@@ -399,6 +511,7 @@ describe("accessibility", () => {
   const states: Array<[string, Reply]> = [
     ["empty", ok(projectHome([], { project: work }))],
     ["full", ok(full())],
+    ["full, Beyond and a day open", ok(full())],
     ["not found", gray(404, "NOT_FOUND", "project not found")],
   ];
   for (const theme of ["light", "dark"] as const) {
@@ -406,9 +519,15 @@ describe("accessibility", () => {
       for (const [state, reply] of states) {
         it(`has no violations axe can find (${state}, ${theme}, ${layout})`, async () => {
           setMedia({ dark: theme === "dark" });
-          show({ home: reply, layout });
+          const { user } = show({ home: reply, layout });
           if (state === "empty") await screen.findByText("No open tasks in this project.");
           if (state === "full") await screen.findByRole("region", { name: "Later" });
+          if (state === "full, Beyond and a day open") {
+            await screen.findByRole("region", { name: "Later" });
+            await user.click(beyond());
+            await user.click(screen.getByRole("button", { name: /^Tue 8 Dec/ }));
+            await screen.findByRole("link", { name: "Draft the plan" });
+          }
           if (state === "not found")
             await screen.findByRole("heading", { name: "Project not found" });
           await act(() => new Promise((r) => setTimeout(r, 20)));

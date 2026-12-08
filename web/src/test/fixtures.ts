@@ -124,18 +124,18 @@ const HOME_SECTIONS: readonly HomeSection[] = [
     group_by_day: false,
   },
   {
-    key: "ready",
-    name: "Ready",
-    sql: "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
-    hide_when_empty: false,
-    group_by_day: false,
-  },
-  {
     key: "coming_up",
     name: "Coming up",
     sql: "due_date BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 7 AND completed_at IS NULL",
     hide_when_empty: false,
     group_by_day: true,
+  },
+  {
+    key: "ready",
+    name: "Beyond",
+    sql: "is_ready AND completed_at IS NULL AND (due_date IS NULL OR due_date > CURRENT_DATE + 7)",
+    hide_when_empty: false,
+    group_by_day: false,
   },
 ].map((s) => ({ ...s, count: 0, limit: 50, tasks: [], days: [] }));
 

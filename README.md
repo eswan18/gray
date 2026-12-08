@@ -265,8 +265,9 @@ Gray's primary interface, served by the server itself at its own address
 quick add and its sections (Overdue, Today, and Coming up, which ends in
 Beyond, what is ready beyond the next seven days), each with the SQL that
 defines it; Today and Upcoming, each a screen of its own; a
-screen for each project, the Overview's sections narrowed to it with a
-fifth, Later, its labels, and quick add adding to it; a screen for each
+screen for each project, with its labels, quick add adding to it, and
+the Overview's sections narrowed to it, then Later, what is not ready
+yet; a screen for each
 saved filter, the server's run of its saved clause; on desktop an icon
 rail at the left that opens on hover or the keyboard's focus and can be
 kept open (`[`), and on a phone a "Go to" sheet from the screen's name in

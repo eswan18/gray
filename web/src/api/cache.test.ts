@@ -76,7 +76,7 @@ describe("replaceTask", () => {
     expect(after.sections.map((s) => s.tasks.map((t) => t.id))).toEqual(
       h.sections.map((s) => s.tasks.map((t) => t.id)),
     );
-    expect(after.sections[2].tasks[0]).toBe(book);
+    expect(after.sections[3].tasks[0]).toBe(book);
     expect(tasksIn(qc, keys.search("q", "rent", null))).toEqual([paid, book]);
     expect(tasksIn(qc, keys.search("where", "priority = 4", null))).toEqual([book, paid]);
     expect(qc.getQueryData(["tasks", "paged"])).toEqual({
@@ -156,7 +156,7 @@ describe("markCompleting", () => {
     const { qc } = filled();
     markCompleting(qc, book);
     expect(qc.getQueryData(keys.task(book.id))).toBeUndefined();
-    expect(homeOf(qc).sections[2].tasks[0].completed_at).toBe("2026-12-03T10:15:00.000Z");
+    expect(homeOf(qc).sections[3].tasks[0].completed_at).toBe("2026-12-03T10:15:00.000Z");
   });
 
   it("returns what puts the task back exactly as it was", () => {

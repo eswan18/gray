@@ -775,9 +775,9 @@ describe("the names the end-to-end suite finds", () => {
     expect(h1).toHaveClass("sr-only");
     expect(within(main()).getByRole("textbox", { name: "Add a task" })).toBeInTheDocument();
 
-    // Each section a <section aria-labelledby> named by its heading; Ready
-    // is none, but Beyond, the last of Coming up.
-    expect(screen.queryByRole("region", { name: "Ready" })).toBeNull();
+    // Each section a <section aria-labelledby> named by its heading; Beyond
+    // is none, but the last group of Coming up.
+    expect(screen.queryByRole("region", { name: "Beyond" })).toBeNull();
     for (const name of ["Today", "Coming up"]) {
       const section = screen.getByRole("region", { name });
       expect(section.tagName).toBe("SECTION");

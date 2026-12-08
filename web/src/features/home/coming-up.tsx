@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useId } from "react";
 
-import { BEYOND, type Beyond } from "@/features/home/beyond";
+import type { Beyond } from "@/features/home/beyond";
 import type { SectionProps } from "@/features/home/section";
 import { SectionQuery } from "@/features/home/section-query";
 import { ShowAll, tasksText } from "@/features/home/show-all";
@@ -9,7 +9,7 @@ import { formatDay } from "@/lib/dates";
 import { cn } from "@/ui/cn";
 import { TaskRow } from "@/ui/task-row";
 
-/** What the Overview's Coming up says when none of its seven days has a task: Upcoming's words too. */
+/** What Coming up says when none of its seven days has a task: Upcoming's words too. */
 const NOTHING_THIS_WEEK = "Nothing due in the next seven days.";
 
 /**
@@ -24,18 +24,17 @@ const NOTHING_THIS_WEEK = "Nothing due in the next seven days.";
  * Each day is a heading holding its button, as an accordion's are, so the
  * page's headings stay in order: h2 the section, h3 its days.
  *
- * On the Overview (beyond given) the days are followed by Beyond, the
- * server's ready section, a toggle like a day's (BeyondGroup), and a week
- * with no task says so in a line of its own, since Beyond may follow it.
- * Elsewhere (a project's screen) an empty Coming up shows nothing here.
+ * The days are followed by Beyond (the Overview's, a project's), a toggle
+ * like a day's (BeyondGroup), and a week with no task says so in a line of
+ * its own, since Beyond may follow it.
  */
 export function ComingUp(props: SectionProps) {
   const { beyond, layout } = props;
-  const days = props.section.days.length > 0 ? <Days {...props} /> : null;
-  if (!beyond) return days;
   return (
     <>
-      {days ?? (
+      {props.section.days.length > 0 ? (
+        <Days {...props} />
+      ) : (
         <p
           className={cn(
             "border-t border-line text-muted",
@@ -45,7 +44,7 @@ export function ComingUp(props: SectionProps) {
           {NOTHING_THIS_WEEK}
         </p>
       )}
-      {beyond.section.count > 0 ? <BeyondGroup {...props} beyond={beyond} /> : null}
+      {beyond && beyond.section.count > 0 ? <BeyondGroup {...props} beyond={beyond} /> : null}
     </>
   );
 }
@@ -134,8 +133,8 @@ function Days({
 }
 
 /**
- * Beyond (beyond.ts), at the end of the Overview's Coming up: a toggle as a
- * day's is, a heading holding a button named by its name and its count
+ * Beyond (beyond.ts), at the end of Coming up: a toggle as a day's is, a
+ * heading holding a button named by its name and its count
  * ("Beyond, 12 tasks"), closed until opened (the owner's decision: it can
  * hold tens of tasks, every undated one among them). Right after its words,
  * open or closed, the info icon of its query, as every list in the app
@@ -147,6 +146,9 @@ function Days({
  * its rows, each saying its date (no heading says it), then "Show all"
  * when the section holds more than the answer carries. Its count is its
  * own: Coming up's heading counts the days alone, as its query says.
+ * Narrowed to a project (scope), as every section there is: its popover
+ * says so, its rows show their labels, and its "Show all" keeps the
+ * project.
  */
 function BeyondGroup({
   beyond,
@@ -156,6 +158,7 @@ function BeyondGroup({
   completing,
   advanced,
   onComplete,
+  scope,
 }: SectionProps & { beyond: Beyond }) {
   const panelId = useId();
   const phone = layout === "phone";
@@ -167,7 +170,7 @@ function BeyondGroup({
           <button
             type="button"
             // As a day's: "Beyond, 12 tasks", holding the words it shows.
-            aria-label={`${BEYOND.name}, ${tasksText(section.count)}`}
+            aria-label={`${section.name}, ${tasksText(section.count)}`}
             aria-expanded={open}
             aria-controls={panelId}
             onClick={onToggle}
@@ -187,11 +190,17 @@ function BeyondGroup({
                 open && "rotate-90",
               )}
             />
-            <span>{BEYOND.name}</span>{" "}
+            <span>{section.name}</span>{" "}
             <span className="text-meta text-muted">{tasksText(section.count)}</span>
           </button>
         </h3>
-        <SectionQuery name={BEYOND.name} sql={section.sql} layout={layout} place="row" />
+        <SectionQuery
+          name={section.name}
+          sql={section.sql}
+          layout={layout}
+          place="row"
+          scope={scope?.projectName}
+        />
       </div>
       <div id={panelId} hidden={!open}>
         {open ? (
@@ -207,12 +216,13 @@ function BeyondGroup({
                   completing={completing.has(t.id)}
                   advanced={advanced.has(t.id)}
                   onComplete={onComplete}
+                  meta={scope ? "labels" : "project"}
                 />
               ))}
             </ul>
             {section.count > section.tasks.length ? (
               <div className={cn("flex", phone ? "pb-1" : "pb-2")}>
-                <ShowAll section={section} layout={layout} />
+                <ShowAll section={section} layout={layout} projectId={scope?.projectId} />
               </div>
             ) : null}
           </>

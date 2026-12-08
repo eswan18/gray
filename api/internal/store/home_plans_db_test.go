@@ -65,7 +65,7 @@ func TestHomeReadsOnlyTheCallersTasks(t *testing.T) {
 				tdb.RequireNoStatistics(t)
 			}
 
-			// Every live task is undated and ready, so in Ready, on the
+			// Every live task is undated and ready, so in Beyond, on the
 			// Overview's home and the project's alike, and open.
 			statements := []struct {
 				name string
@@ -79,12 +79,12 @@ func TestHomeReadsOnlyTheCallersTasks(t *testing.T) {
 				{"the home", func(ctx context.Context, tx pgx.Tx) {
 					rows, _, err := HomeTasks(ctx, tx, 50, nil)
 					require.NoError(t, err)
-					require.Len(t, rows, callers-4, "the home: every live task is in Ready")
+					require.Len(t, rows, callers-4, "the home: every live task is in Beyond")
 				}, homeSQL, []any{50}, true},
 				{"the project's home", func(ctx context.Context, tx pgx.Tx) {
 					rows, _, err := HomeTasks(ctx, tx, 50, &personal)
 					require.NoError(t, err)
-					require.Len(t, rows, callers-4, "the project's home: every live task is in Ready")
+					require.Len(t, rows, callers-4, "the project's home: every live task is in Beyond")
 				}, projectHomeSQL, []any{50, personal}, true},
 				{"the open counts", func(ctx context.Context, tx pgx.Tx) {
 					counts, err := OpenCounts(ctx, tx)
@@ -231,7 +231,7 @@ func TestEverHadTaskReadsOnlyTheCallersTasks(t *testing.T) {
 // The home and a project's home build a task's labels and label ids for
 // the tasks they list alone, at most 50 a section, not for every open task
 // they place (as the list does for its page): a
-// caller with 600 undated tasks of 5 labels each, all in Ready, runs each
+// caller with 600 undated tasks of 5 labels each, all in Beyond, runs each
 // label subplan at most 50 times, with and without statistics.
 func TestHomeBuildsLabelsForThePageOnly(t *testing.T) {
 	t.Parallel()
@@ -270,9 +270,9 @@ func TestHomeBuildsLabelsForThePageOnly(t *testing.T) {
 			require.NoError(t, pool.WithUser(ctx, user, func(tx pgx.Tx) error {
 				rows, _, err := HomeTasks(ctx, tx, 50, h.project)
 				require.NoError(t, err)
-				require.Len(t, rows, 50, "%s: Ready lists 50", name)
+				require.Len(t, rows, 50, "%s: Beyond lists 50", name)
 				assert.Equal(t, 600, rows[0].SectionCount, "%s: and counts all 600", name)
-				assert.Equal(t, 2, rows[0].Section, "%s: in Ready", name)
+				assert.Equal(t, "ready", HomeSections[rows[0].Section].Key, "%s: in Beyond", name)
 				assert.Len(t, rows[0].Task.Labels, 5, name)
 
 				root := explainPlan(t, ctx, tx, h.sql, h.args...)

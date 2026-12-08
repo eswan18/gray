@@ -142,8 +142,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   the toast "Your tasks are updating." instead of acting.
 - Each section is a `<section>` labelled by its heading (role `region`):
   "Overdue", "Today", "Coming up" (styled in capitals; the suite compares
-  ignoring case). There is no region "Ready": the server's Ready is
-  Beyond, inside Coming up (below).
+  ignoring case). Beyond is no region: it is Coming up's last group
+  (below).
 - Each section's query is an info icon on its heading's line, right
   after the count, a button named "Show the query for <Section>: <the
   clause, whole>" (`aria-haspopup="dialog"`), before the section's rows
@@ -164,7 +164,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   row's due cell shows its time ("11:00") or nothing, never the date.
 - After the days, Beyond, Coming up's last group (left out when empty):
   a level-three heading holding the button "Beyond, <N> tasks" (`Beyond,
-  1 task`), `aria-expanded`, closed when the Overview is shown; after it,
+  1 task`), `aria-expanded`, closed when the screen is shown; after it,
   on its row and outside the heading, open or closed, its query's button
   "Show the query for Beyond: <the clause>", whose popover is the dialog
   "Beyond". Open, it shows its rows, each with its due cell's
@@ -219,12 +219,12 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   open tasks`).
 - The list "Labels of <name>" of the project's labels as text, then the
   button "New label…" and its form (see "A new project or label").
-- The sections "Overdue" and "Later" (each when not empty), "Today",
-  "Ready" and "Coming up", as the Overview's, each with its query's
-  button "Show the query for <Section>: <the clause>"; each query's
+- The sections "Overdue" and "Later" (each when not empty), "Today" and
+  "Coming up", ending in Beyond, all as the Overview's (above), each
+  with its query's button "Show the query for <Section>: <the clause>",
+  Beyond's "Show the query for Beyond: <the clause>"; each query's
   dialog holds, under the clause, "Only the tasks of the project
-  “<name>”."; "Show all
-  <N>" opens the search narrowed to the project.
+  “<name>”."; "Show all <N>" opens the search narrowed to the project.
 - A row shows the task's labels where the Overview's shows its project
   (`#finance +1`).
 - Quick add's placeholder "Add a task to <name>"; "No open tasks in this
