@@ -786,3 +786,53 @@ func TestAListsQuerySharesItsHeadingsLine(t *testing.T) {
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
+
+// chipBoxJS is the box of the first chip in this, a list of a project's
+// labels.
+const chipBoxJS = `function () {
+	const r = this.querySelector("li > span").getBoundingClientRect();
+	return { X: r.x, Y: r.y, Width: r.width, Height: r.height };
+}`
+
+// TestNewLabelSitsOnTheLineOfAProjectsLabels: on a project's screen "New
+// label…" shares the middle of the line its chips are on, on desktop and on
+// a phone, and keeps it while what was made is said, on a line of its own
+// under them.
+func TestNewLabelSitsOnTheLineOfAProjectsLabels(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("newlabelline")
+	p := h.CreateProject(u, "Work")
+	for _, name := range []string{"errands", "finance"} {
+		h.CreateLabel(u, p.ID, name)
+	}
+	labels := Role("list", "Labels of Work")
+	onOneLine := func(what string) {
+		t.Helper()
+		var chip Box
+		h.measure(labels, chipBoxJS, &chip)
+		assert.InDelta(t, middle(chip), middle(h.Box(Button("New label…"))), 0.5,
+			"%s: New label… and the chips share their line's middle", what)
+	}
+
+	h.Go("/projects/" + p.ID.String())
+	h.WaitVisible(Button("New label…"))
+	h.WaitSettled()
+	onOneLine("desktop")
+
+	h.Click(Button("New label…"))
+	h.Type(Field("Name of the new label"), "waiting")
+	h.Press("Enter")
+	h.WaitText("Created the label")
+	h.WaitVisible(Button("New label…"))
+	h.WaitSettled()
+	assert.Contains(t, h.Text(labels), "waiting")
+	onOneLine("desktop, saying the label was made")
+
+	h.Phone()
+	h.Go("/projects/" + p.ID.String())
+	h.WaitVisible(Button("New label…"))
+	h.WaitSettled()
+	onOneLine("phone")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
