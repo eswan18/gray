@@ -168,9 +168,9 @@ type sentinelError struct{ cause error }
 func (e sentinelError) Error() string { return "ERRTEXT-SENTINEL TITLE-SENTINEL: " + e.cause.Error() }
 func (e sentinelError) Unwrap() error { return e.cause }
 
-// Nothing a test stuffs into a log record, a browser's report or a
-// feedback but the feedback's own message reaches the ingest's bytes, and
-// every tag is a named one (design 4).
+// Nothing a test stuffs into a log record, a browser's report or a feedback
+// but the feedback's own message reaches the ingest's bytes, and every tag
+// is a named one.
 func TestNothingForbiddenLeaves(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	r := newReporter(t, in, c)
@@ -448,9 +448,9 @@ func waitUntil(t *testing.T, cond func() bool) {
 	}
 }
 
-// The caps (decision 9, budget.go): the same server failure once an
-// hour, 60 an hour and 70 a day in all; a person's browser errors 10 an
-// hour and 20 a day, 30 a day in all.
+// The caps (budget.go): the same server failure once an hour, 60 an hour
+// and 70 a day in all; a person's browser errors 10 an hour and 20 a day,
+// 30 a day in all.
 func TestTheCaps(t *testing.T) {
 	in, c := reporttest.New(t), newClock()
 	r := newReporter(t, in, c)

@@ -3,7 +3,7 @@ import { keys } from "@/api/keys";
 import { PAGE_SIZE, usePagedTasks } from "@/features/search/use-search";
 
 /**
- * A saved filter's tasks (phase 2 design 6.6), page by page, under
+ * A saved filter's tasks, page by page, under
  * keys.filterTasks: GET /api/v1/tasks?filter_id=<id>, so that the server
  * runs the saved text, never a copy the browser holds, and parses it again
  * first. Each page is a filter run, taking the person's one filter turn, so

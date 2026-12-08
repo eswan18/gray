@@ -7,12 +7,12 @@ import tseslint from "typescript-eslint";
 
 // ESLint's and typescript-eslint's recommended sets and the React hooks
 // rules, as Haruspex's web app has; jsx-a11y's recommended set; and the
-// rules that hold the web design's security constraints (section 9).
+// rules that hold web/CLAUDE.md's security constraints.
 // src/lint-rules.test.ts proves those fire, and that jsx-a11y's do:
 // eslint-plugin-jsx-a11y 6.10.2, its newest release, declares ESLint 9 at
 // most as its peer, so package.json's overrides lets it take ESLint 10.
 
-const noHtml = "Text from the server is rendered as text, never as HTML (web design 9).";
+const noHtml = "Text from the server is rendered as text, never as HTML.";
 const noCookie =
   "The session is the server's HttpOnly cookie: the app never reads or writes cookies.";
 const oneClient =

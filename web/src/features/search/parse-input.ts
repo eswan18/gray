@@ -1,5 +1,5 @@
 /**
- * What a search box holds (design 6, "Search"): a title search, sent as q
+ * What a search box holds: a title search, sent as q
  * and matched by the server; or a raw clause, sent as where exactly as it
  * was typed, which only the server reads. The app never turns typed text
  * into SQL, and never changes a clause.
@@ -31,7 +31,7 @@ export function startsClause(text: string): boolean {
 /**
  * The search screen's address for input: /search?q=…, /search?where=…
  * (clause mode, even when empty), or /search; then, narrowed to a project,
- * &project=<its id> (phase 2 design 6.7), never its name.
+ * &project=<its id>, never its name.
  */
 export function searchHref(input: SearchInput, project: string | null = null): string {
   const params = new URLSearchParams();

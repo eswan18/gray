@@ -29,7 +29,7 @@ import (
 //
 // It refuses to run unless the connecting role is a superuser or has
 // BYPASSRLS, because the SECURITY DEFINER functions the migrations create
-// only work when their owner bypasses row-level security (spec 5.3).
+// only work when their owner bypasses row-level security.
 // Migrations run under golang-migrate's advisory lock, so concurrent callers
 // apply each one once. Up succeeds only when the recorded version afterwards
 // is LatestVersion and not dirty.
@@ -39,7 +39,7 @@ import (
 // one transaction (oneTransaction); Up then records the previous version
 // again, not dirty, so that the next run starts it over, and still returns
 // the error. Any other failure leaves the failed migration recorded as
-// dirty, for a person to repair (README.md, "When a migration fails").
+// dirty, for a person to repair (docs/deploy-runbook.md, "When a migration fails").
 //
 // ctx bounds connecting and the privilege check; golang-migrate itself takes
 // no context.
@@ -164,7 +164,7 @@ var lockFailures = []string{"55P03", "40P01"}
 // transaction of its own before it runs the file, and clears the mark only
 // when the file has run. Every later run refuses to go on while the mark is
 // there, and the server's schema safety check refuses to start, until a
-// person clears it (README.md, "When a migration fails"). After a lock
+// person clears it (docs/deploy-runbook.md, "When a migration fails"). After a lock
 // failure the mark is wrong, and a retry succeeds once the request is gone,
 // if the file is one transaction, which Postgres rolled back whole, so
 // that the database is as the previous migration left it. So

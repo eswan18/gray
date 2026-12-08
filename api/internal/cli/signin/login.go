@@ -41,8 +41,7 @@ type LoginOptions struct {
 	Random io.Reader     // nil: crypto/rand
 }
 
-// DefaultLoginWait is how long Login waits for the sign-in to come back
-// (design 8.1 step 4).
+// DefaultLoginWait is how long Login waits for the sign-in to come back.
 const DefaultLoginWait = 3 * time.Minute
 
 // StartHold is how long after the sign-in address was first served an
@@ -114,7 +113,7 @@ func (e *AuthorizationError) Error() string {
 	return msg + "; nothing was stored"
 }
 
-// Login signs in through the browser (design 8.1 steps 2 to 4) and returns
+// Login signs in through the browser and returns
 // the tokens, for the caller to store. It listens on 127.0.0.1 at a port
 // the system chooses, sends the browser to the sign-in address,
 // http://127.0.0.1:<port>/start/<random>, which redirects it to identity,

@@ -87,7 +87,7 @@ func TestResolveProject(t *testing.T) {
 	assert.Equal(t, `2 projects are named "home", in any case; give one by its id`, list.Message)
 	assert.Equal(t, []string{home.ID.String() + "  Home", homeAgain.ID.String() + "  Home"}, list.Items)
 
-	// Two that differ only in case are two of the same name (design 6.1):
+	// Two that differ only in case are two of the same name:
 	// both are listed, even when one is spelled exactly as given (Task 10
 	// review, M4). The error says which one that is, for a lookup that
 	// only reads (projectToRead).
@@ -306,7 +306,7 @@ func TestShellWord(t *testing.T) {
 // TestTypedKeyIsFoldKey: a name typed in a line (/Home, +errand) compares
 // as --project and --label compare it, foldKey, for every name without
 // the control, bidirectional or invisible characters termtext.Clean
-// changes (typed entry design 5.8): the names of these tests, each in
+// changes: the names of these tests, each in
 // other cases and spacings, and every member of every case-folding orbit.
 func TestTypedKeyIsFoldKey(t *testing.T) {
 	names := []string{"errand", "Errand", "ERRAND", "  errand", "Home", "home", "hOmE", "HOME", "  Home",

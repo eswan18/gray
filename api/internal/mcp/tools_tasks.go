@@ -10,10 +10,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The task writes (design 7.4): add_task, update_task, complete_task,
-// skip_task, reopen_task, move_task, set_task_labels and add_comment. Each
-// changes what it says and returns the task as it now is; ops checks every
-// rule.
+// The task writes: add_task, update_task, complete_task, skip_task,
+// reopen_task, move_task, set_task_labels and add_comment. Each changes
+// what it says and returns the task as it now is; ops checks every rule.
 
 // The values of a task's modes, as ops and the database take them.
 var (
@@ -233,7 +232,7 @@ func occurrenceInput() *jsonschema.Schema {
 
 // occurrence is the CompleteRequest of in: the date named, or none for
 // null. ops refuses null for a task that has a due date, since every call
-// passes ops.NamedOccurrence (design 9).
+// passes ops.NamedOccurrence.
 func occurrence(in occurrenceIn) (wire.CompleteRequest, error) {
 	if !in.OccurrenceDate.Set || in.OccurrenceDate.Null {
 		return wire.CompleteRequest{}, nil

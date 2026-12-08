@@ -12,9 +12,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Managing projects, labels and saved filters in the app (phase 2 design
-// 6.8 and 7): the Manage screen, a project's ⋮ and a saved filter's Edit
-// on their own screens, and "Save as filter…" on the search.
+// Managing projects, labels and saved filters in the app: the Manage screen,
+// a project's ⋮ and a saved filter's Edit on their own screens, and "Save as
+// filter…" on the search.
 
 // projectLive reports whether u's project id is live.
 func (h *Harness) projectLive(u *User, id uuid.UUID) bool {

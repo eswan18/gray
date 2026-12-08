@@ -111,7 +111,7 @@ const membershipTables = `gray.projects, gray.project_members, gray.tasks, gray.
 // Migration 0011 locks every table whose policy it changes before anything
 // else, all of them in one attempt or none, and never queues for them: a DO
 // block asks for all seven with NOWAIT, and, while a request holds one,
-// again every 50 ms, for at most 30 seconds (design, D11 and 5.1 step 0).
+// again every 50 ms, for at most 30 seconds (api/CLAUDE.md, "Traps").
 // The statements before it only set the transaction's timeouts. The tables
 // are exactly those whose policies now test membership, and the block
 // leaves every one of them locked ACCESS EXCLUSIVE, the mode ALTER POLICY

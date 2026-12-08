@@ -6,13 +6,13 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-// The deletes (design 8): delete_task, delete_project, delete_label and
-// delete_filter, the only tools marked destructiveHint true, which is
-// the whole of the confirmation (the owner's decisions 5 and 8): a client
-// that honours annotations asks its person first. Each takes one full id,
-// never a name, a short ref, a filter or a list, so a typo is "not found"
-// and a name that matches two things cannot pick one; and each returns
-// what it deleted, as ops read it in the delete's own transaction.
+// The deletes: delete_task, delete_project, delete_label and delete_filter,
+// the only tools marked destructiveHint true, which is the whole of the
+// confirmation (the owner's decisions): a client that honours annotations
+// asks its person first. Each takes one full id, never a name, a short ref,
+// a filter or a list, so a typo is "not found" and a name that matches two
+// things cannot pick one; and each returns what it deleted, as ops read it
+// in the delete's own transaction.
 
 // The deletes' reports.
 type deletedTask struct {

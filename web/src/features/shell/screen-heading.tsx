@@ -8,9 +8,9 @@ import { cn } from "@/ui/cn";
 export const screenHeadingClass = "text-[19px] leading-[1.3] font-semibold max-md:text-[21px]";
 
 /**
- * Whether the calling screen is the list behind an open task (phase 2
- * design 6.9): the address is a task's, so the screen is shown only as
- * what the task was opened over. Such a screen names no page and takes no
+ * Whether the calling screen is the list behind an open task: the address is
+ * a task's, so the screen is shown only as what the task was opened over.
+ * Such a screen names no page and takes no
  * focus (ScreenHeading), and need not read again, as it mounts, what it
  * already has (as the search behind a phone's sheet does not).
  */
@@ -37,7 +37,7 @@ function PageTitle({ title }: { title: string }) {
 }
 
 /**
- * A screen's level-one heading (phase 2 design 6.1 and 6.10): its name,
+ * A screen's level-one heading: its name,
  * which also names the page ("Today · Gray"), and, beside it, what the
  * screen shows there (children: a count, a menu's button), outside the
  * heading's own name. hidden keeps it from sight, still the heading and

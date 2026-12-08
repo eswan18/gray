@@ -1,6 +1,6 @@
 /**
- * Recovery from a deploy that replaced the assets under an open page (web
- * design 7, "A new version was deployed"), as Haruspex's web app does
+ * Recovery from a deploy that replaced the assets under an open page, as
+ * Haruspex's web app does
  * (haruspex/web/src/lib/stale-bundle.ts).
  *
  * Parts of the app are their own hashed chunks, loaded when first needed.

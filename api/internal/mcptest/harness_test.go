@@ -1,8 +1,8 @@
-// Package mcptest is the MCP server's end-to-end suite (MCP design 16): the
-// real api.Handler on a test database, idptest minting MCP tokens, and the
-// MCP SDK's own client over HTTP with a bearer header, speaking the
-// protocol's 2026-07-28 revision and its 2025-11-25 one. It is test files
-// only, and nothing imports it.
+// Package mcptest is the MCP server's end-to-end suite: the real
+// api.Handler on a test database, idptest minting MCP tokens, and the MCP
+// SDK's own client over HTTP with a bearer header, speaking the protocol's
+// 2026-07-28 revision and its 2025-11-25 one. It is test files only, and
+// nothing imports it.
 //
 // Every test of the binary shares one database and one server, as clitest
 // does, so none runs in parallel (New refuses one), and every assertion is
@@ -36,7 +36,7 @@ import (
 	"github.com/eswan18/gray/api/internal/testdb"
 )
 
-// The two protocol revisions a client speaks (design 4).
+// The two protocol revisions a client speaks.
 const (
 	Modern = "2026-07-28"
 	Legacy = "2025-11-25"

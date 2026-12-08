@@ -62,8 +62,8 @@ function noFling(el: HTMLElement | null): (() => void) | undefined {
 }
 
 /**
- * Drag the task's sheet down by its header to close it (web design 6,
- * "Open"; the rules are sheet-drag.ts's). onPointerDown on the header
+ * Drag the task's sheet down by its header to close it (the rules are
+ * sheet-drag.ts's). onPointerDown on the header
  * starts a gesture; from then until the pointer is released, everything
  * about it is heard on the window, in the capture phase, so that nothing
  * on the page can hide it: the pointer's moves, release and
@@ -77,9 +77,9 @@ function noFling(el: HTMLElement | null): (() => void) | undefined {
  *
  * The header's touches are all the page's: its touch-action is none, and
  * nothing in it scrolls. Yet a finger lifted still moving leaves Chrome a
- * fling, which swallows the next tap as the one that stops it (web design
- * 9, "The tap after a swipe"): a row tapped at once after the sheet was
- * flicked away would not open. So the header prevents the default of every
+ * fling, which swallows the next tap as the one that stops it: a row tapped
+ * at once after the sheet was flicked away would not open. So the header
+ * prevents the default of every
  * touchmove it hears, by a listener of its own that is not passive (React's
  * are), there from the header's mount, as a toast's is (ui/toast.tsx): a
  * touch on it is sent blocking anyway, for its touch-action. A move the

@@ -13,8 +13,8 @@ import (
 	"github.com/eswan18/gray/api/internal/store"
 )
 
-// The codes of the error envelope (design section 7.1). The handler layer
-// maps each to its HTTP status.
+// The codes of the error envelope. The handler layer maps each to its HTTP
+// status.
 const (
 	CodeValidation = "VALIDATION_ERROR"
 	CodeNotFound   = "NOT_FOUND"
@@ -229,9 +229,9 @@ func (o *Ops) translate(ctx context.Context, op string, err error, writesTimezon
 		return DatabaseError()
 	}
 	// The database did not answer in time: a connection not opened within
-	// its connect timeout, as while the database wakes from suspension
-	// (server design 5.3, "Waking the database"), or one that has stopped
-	// answering. The request may be sent again in a moment.
+	// its connect timeout, as while the database wakes from suspension, or
+	// one that has stopped answering. The request may be sent again in a
+	// moment.
 	if db.TimedOut(err) {
 		o.logger().WarnContext(ctx, "ops: the database did not answer in time", "op", op, "error", err)
 		return Timeout()

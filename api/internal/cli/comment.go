@@ -14,9 +14,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray comment and gray comment list (design 6). A comment's text is its
+// gray comment and gray comment list. A comment's text is its
 // arguments, joined by single spaces. Comments are not edited or deleted
-// from the command line: the design does not have it.
+// from the command line.
 
 // maxCommentChars is the most characters a comment's text may have, after
 // the white space around it, as the server counts them.

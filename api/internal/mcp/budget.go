@@ -7,13 +7,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// The write budget (design section 10, the owner's decision 9): each
-// person may make writeBurst changes at once through MCP, and then one
-// every writeEvery, across every MCP client they connect. A bulk change of
-// 60 tasks goes through at once; a runaway loop is stopped within a
-// minute, before it has changed much, and a person notices. The request
-// slots bound how much one person's calls load the server; this bounds how
-// much a loop can change.
+// The write budget (the owner's decision): each person may make writeBurst
+// changes at once through MCP, and then one every writeEvery, across every
+// MCP client they connect. A bulk change of 60 tasks goes through at once;
+// a runaway loop is stopped within a minute, before it has changed much,
+// and a person notices. The request slots bound how much one person's calls
+// load the server; this bounds how much a loop can change.
 const (
 	writeBurst = 60
 	writeEvery = time.Second

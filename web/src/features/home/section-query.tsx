@@ -39,7 +39,7 @@ const PLACE_TEXT: Record<QueryPlace, string> = {
 };
 
 /**
- * A list's query, its SQL exactly as the server sent it (design 5), behind
+ * A list's query, its SQL exactly as the server sent it, behind
  * a quiet info icon right after the list's heading and count (the owner's
  * decision: the query stays one press away, and the line it took under
  * every heading is room for rows). Pressing it opens a popover titled with
@@ -82,8 +82,7 @@ export function SectionQuery({
   place: QueryPlace;
   /**
    * The name of the project the section is narrowed to, on a project's
-   * screen: the popover says so under the clause, which stays as it is
-   * (phase 2 design 6.5).
+   * screen: the popover says so under the clause, which stays as it is.
    */
   scope?: string;
 }) {

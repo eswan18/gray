@@ -11,8 +11,8 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The scopes (design 6.4): gray:read lets a token call the read tools,
-// gray:write the others; neither implies the other.
+// The scopes: gray:read lets a token call the read tools, gray:write the
+// others; neither implies the other.
 const (
 	scopeRead  = "gray:read"
 	scopeWrite = "gray:write"
@@ -23,8 +23,8 @@ const (
 type toolDef struct {
 	name, title, description string
 	scope                    string
-	// The annotations of a write tool (design 7.2). A read tool is
-	// readOnlyHint true and leaves destructiveHint out.
+	// The annotations of a write tool. A read tool is readOnlyHint true and
+	// leaves destructiveHint out.
 	destructive, idempotent bool
 	input, output           *jsonschema.Schema
 	// add registers the tool, with its handler, on the server of one
@@ -45,8 +45,8 @@ func (d *toolDef) sdkTool() *mcpsdk.Tool {
 	} else {
 		// The SDK always writes idempotentHint. A read changes nothing
 		// anyone chose (its roll-forward of overdue bump_next tasks is the
-		// same whoever reads, and when: design 7.2), so repeating one has
-		// no further effect.
+		// same whoever reads, and when), so repeating one has no further
+		// effect.
 		a.ReadOnlyHint, a.IdempotentHint = true, true
 	}
 	return &mcpsdk.Tool{Name: d.name, Title: d.title, Description: d.description,
@@ -122,18 +122,17 @@ type running struct {
 	end func()
 }
 
-// begin is everything a tool call does before its body, in this order
-// (design 5.1): the scope check, which the server's middleware has already
-// made before the arguments were checked and which is made again here, at
-// the tool, the authority; the input's own check, when it has one (an
-// update that changes nothing), so that a call refused for its arguments
-// alone spends nothing; the write budget, for a write; the Gray user,
-// looked up through auth's cached, single-flight lookup; and one of the
-// user's request slots, the same slots the web app's and the CLI's
-// requests take, taken with no connection held. Anything refused is a tool
-// error that ran nothing. The call's work runs under the HTTP request's
-// context, so that the request's deadline reaches the database, and ends
-// too when the SDK ends the call.
+// begin is everything a tool call does before its body, in this order: the
+// scope check, which the server's middleware has already made before the
+// arguments were checked and which is made again here, at the tool, the
+// authority; the input's own check, when it has one (an update that changes
+// nothing), so that a call refused for its arguments alone spends nothing;
+// the write budget, for a write; the Gray user, looked up through auth's
+// cached, single-flight lookup; and one of the user's request slots, the
+// same slots the web app's and the CLI's requests take, taken with no
+// connection held. Anything refused is a tool error that ran nothing. The
+// call's work runs under the HTTP request's context, so that the request's
+// deadline reaches the database, and ends too when the SDK ends the call.
 func (h *Handler) begin(ctx context.Context, st *requestState, d *toolDef, rec *callRecord, check func() error) (*running, *mcpsdk.CallToolResult) {
 	if !st.claims.has(d.scope) {
 		rec.outcome = outcomeScope
@@ -216,8 +215,8 @@ func toolNamed(name string) *toolDef {
 	return &tools[i]
 }
 
-// get_overview (design 7.4): the home screen's sections and the account's
-// today, time zone and new-task defaults.
+// get_overview: the home screen's sections and the account's today, time
+// zone and new-task defaults.
 
 type overviewIn struct {
 	PerSection *int `json:"per_section"`

@@ -8,7 +8,7 @@ import { reachability } from "@/api/session";
  * client's last request that got anywhere was answered (api/session.ts's
  * reachability: a request that got no answer, after its retry, or only a
  * gateway's 502, 503 or 504, says no until the next one is answered). The
- * offline banner shows while it is false (web design 7).
+ * offline banner shows while it is false.
  */
 export function isOnline(): boolean {
   return navigator.onLine !== false && reachability.reachable;

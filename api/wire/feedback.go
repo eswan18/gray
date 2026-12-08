@@ -1,9 +1,8 @@
 package wire
 
 // FeedbackCreate is POST /api/v1/feedback: a problem or a wish a person
-// sends to Gray's owner (feedback and errors design, 5.2). The server adds
-// who sent it and the build, and answers 204 only once Sentry has taken
-// it.
+// sends to Gray's owner. The server adds who sent it and the build, and
+// answers 204 only once Sentry has taken it.
 type FeedbackCreate struct {
 	// Kind is "bug" or "idea".
 	Kind string `json:"kind"`

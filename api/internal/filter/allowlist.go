@@ -3,8 +3,7 @@ package filter
 // This file is the allowlist, as data, apart from the code that walks the
 // tree (filter.go), so that it can be audited on its own. A filter may
 // contain only what is listed here; anything else is refused, including
-// what a later version of the parser adds. The authority for the list is
-// section 9.2 of the server design, narrowed by the rule below.
+// what a later version of the parser adds.
 //
 // What may be listed. The expression runs as the user, so nothing here may
 // have a side effect or read anything but its arguments and the
@@ -204,7 +203,7 @@ var (
 	// nullTests: IS NULL and IS NOT NULL.
 	nullTests = setOf("IS_NULL", "IS_NOT_NULL")
 	// booleanTests: IS [NOT] TRUE and IS [NOT] FALSE. Not IS [NOT]
-	// UNKNOWN, which the design does not list.
+	// UNKNOWN.
 	booleanTests = setOf("IS_TRUE", "IS_NOT_TRUE", "IS_FALSE", "IS_NOT_FALSE")
 	// minMaxOps: GREATEST and LEAST.
 	minMaxOps = setOf("IS_GREATEST", "IS_LEAST")
@@ -284,7 +283,7 @@ var binaryOperators = map[string]operands{
 	// filter's 2,000 bytes; two 40,000-digit numbers multiplied in 4 ms on
 	// Postgres 18. A product has at most its operands' digits together, a
 	// quotient at most 1,000 more. Not ^, |/, ||/, @, !! or the bitwise
-	// operators, which the design does not list.
+	// operators.
 	"+": scalarOperands, "-": scalarOperands, "*": scalarOperands,
 	"/": scalarOperands, "%": scalarOperands,
 	// Concatenation of text: linear, and exactly as long as its operands.
@@ -347,8 +346,8 @@ var quantifiedOperators = setOf("=", "<>", "<", "<=", ">", ">=")
 // operand may not be an array; IN on a time or an interval must be proven
 // a single = ANY; and the cost model charges a copy per item unless it is
 // proven (provenSingleAny). BETWEEN's left operand may not contain another
-// BETWEEN. Not SIMILAR TO, and not BETWEEN SYMMETRIC, which the design does
-// not list.
+// BETWEEN. Not SIMILAR TO, a regular expression, and not BETWEEN
+// SYMMETRIC.
 var aExprKindOperators = map[string][]string{
 	"AEXPR_DISTINCT":     {"="},           // IS DISTINCT FROM
 	"AEXPR_NOT_DISTINCT": {"="},           // IS NOT DISTINCT FROM
@@ -432,12 +431,11 @@ var dateKeywords = map[string]bool{
 // pg_catalog's functions of that name it can be: an untyped string could
 // otherwise reach an overload outside the type list, as length('x',
 // 'UTF8') reaches length(bytea, name). An argument that may be any value
-// may not be an array, except where a form names the labels. See section
-// 9.2 of the server design for what is deliberately absent (set_config,
-// current_setting, pg_sleep, the advisory locks, pg_notify, the
-// large-object and file functions, and repeat, lpad, rpad, replace and
-// concat); no function that raises to a power, takes a factorial, or
-// repeats or pads text is on the list.
+// may not be an array, except where a form names the labels. Deliberately
+// absent: set_config, current_setting, pg_sleep, the advisory locks,
+// pg_notify, the large-object and file functions, and repeat, lpad, rpad,
+// replace and concat; no function that raises to a power, takes a
+// factorial, or repeats or pads text is on the list.
 
 // argKind is what an argument of a function may be.
 type argKind int

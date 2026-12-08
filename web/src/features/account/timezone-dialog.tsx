@@ -26,8 +26,8 @@ type Layout = "desktop" | "phone";
  * After a change of zone, everything the server computes from it (today,
  * what is overdue or ready, every date a task shows) is read again. The
  * task lists and tasks go through the refetch gate, since reading them runs
- * roll-forward, which must wait while an undo window is open (web design
- * 6); everything else is read now. me is not: the PATCH answered with it.
+ * roll-forward, which must wait while an undo window is open; everything
+ * else is read now. me is not: the PATCH answered with it.
  */
 function readAgain(qc: QueryClient, gate: RefetchGate): void {
   void qc.invalidateQueries({
@@ -41,7 +41,7 @@ function readAgain(qc: QueryClient, gate: RefetchGate): void {
 }
 
 /**
- * The account's time zone (web design 6, "Time zone"): a native select of
+ * The account's time zone: a native select of
  * the zones Gray accepts (lib/timezones.ts), the device's offered when it
  * differs, and a warning that dates will be read in the new zone. Save
  * sends PATCH /api/v1/me with the zone alone; a refusal shows the server's

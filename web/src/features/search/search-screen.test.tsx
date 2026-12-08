@@ -633,7 +633,7 @@ describe("the address", () => {
     const link = await screen.findByRole("link", { name: target.title });
     await userEvent.setup().click(link);
     await screen.findByRole("complementary", { name: target.title });
-    // The search stays beside the panel (phase 2 design 6.9), at its place.
+    // The search stays beside the panel, at its place.
     expect(tops()).toEqual([0, 39 * 110]);
     scrolls.mockClear();
     await act(() => router.navigate(-1));
@@ -750,7 +750,7 @@ describe("accessibility", () => {
   it("is used by keyboard alone, from the field to Run to the rows", async () => {
     answers("post", "/api/v1/filters/validate", ok(VALID));
     answers("get", "/api/v1/tasks", ok([milk, oat]));
-    // The rail's counts, read as Tab opens it (phase 2 design 5.4).
+    // The rail's counts, read as Tab opens it.
     answers("get", "/api/internal/home", ok(home()));
     await open("/search?where=");
     const user = userEvent.setup();

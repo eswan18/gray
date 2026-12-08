@@ -14,7 +14,7 @@ import { renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 import { fakePanelServer, label, SERVER, type PanelServerOptions } from "@/test/task-pieces";
 
-// A row's menu of quick actions (web design 6, "Quick actions") in the app
+// A row's menu of quick actions in the app
 // as it is put together: the shell's one menu, the rows of the home, the
 // keyboard, the toasts; each item sent through the panel's own machinery,
 // against a server that answers as Gray does.
@@ -346,7 +346,7 @@ describe("the items", () => {
     const s = await open();
     const projectReads = () => s.srv.reads("/api/v1/projects");
     await s.user.click(more("Pay rent"));
-    // On desktop the rail has read them already (phase 2 design 5.4); the
+    // On desktop the rail has read them already; the
     // submenu reads them again only if they have gone stale meanwhile.
     const before = projectReads();
     expect(before).toBeGreaterThanOrEqual(1);

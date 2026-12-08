@@ -14,7 +14,7 @@ import (
 	"github.com/eswan18/gray/api/internal/filter"
 )
 
-// A filter is a user's SQL expression over api.tasks (design section 9).
+// A filter is a user's SQL expression over api.tasks.
 // filter.Parse has checked it against an allowlist and rebuilt it as SQL;
 // this file runs that SQL, and nothing else, as the weak role gray_filter,
 // which can read only api.tasks, and then puts the transaction back exactly
@@ -51,7 +51,7 @@ const MaxFilterMatches = 50_000
 // Sequential scans are off, second, so that the filter reaches gray.tasks
 // through the index the policies' membership array can be the condition
 // of, and reads no other user's row in a plan Postgres would otherwise
-// choose (membership design, D6). Every request transaction already turns
+// choose. Every request transaction already turns
 // them off (internal/db's firstStatement); the filter does it again so
 // that its settings are whole in themselves, as it does JIT's, and because
 // the plan tests run setUpFilter in transactions that statement did not
@@ -176,8 +176,8 @@ const (
 )
 
 // TaskIDsMatching runs expr inside tx, the caller's db.WithUser transaction,
-// and returns the ids of the tasks in api.tasks it matches (design section
-// 9.3). timezone is the user's, an IANA name read from the database.
+// and returns the ids of the tasks in api.tasks it matches. timezone is the
+// user's, an IANA name read from the database.
 //
 // It opens a savepoint; in it turns JIT and sequential scans off and sets a
 // 2-second statement timeout, the time zone, a search path of pg_catalog

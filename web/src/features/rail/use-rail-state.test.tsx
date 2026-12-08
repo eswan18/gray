@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { CLOSE_AFTER_MS, OPEN_AFTER_MS, useRailState } from "@/features/rail/use-rail-state";
 import { setRailPinned } from "@/lib/rail-pin";
 
-// When the rail opens over the page and closes (phase 2 design 5.3),
+// When the rail opens over the page and closes,
 // under the fake clock: hover intent for a mouse or a pen, never a
 // finger; keyboard focus at once, a press's focus not; Escape; the pin.
 

@@ -3,12 +3,12 @@ import { fileURLToPath } from "node:url";
 
 import { ESLint, type Linter } from "eslint";
 
-// The lint rules that hold the web design's security constraints (section
-// 9): text from the server is never HTML, the app never touches cookies,
-// every request goes through src/api/client.ts, and nothing is written to
-// the console. Each snippet below must be
-// refused by the rule that names it, so a rule that stops firing (a renamed
-// option, a selector that no longer matches) fails here, not in review.
+// The lint rules that hold the web app's security constraints: text from the
+// server is never HTML, the app never touches cookies, every request goes
+// through src/api/client.ts, and nothing is written to the console. Each
+// snippet below must be refused by the rule that names it, so a rule that
+// stops firing (a renamed option, a selector that no longer matches) fails
+// here, not in review.
 
 const cwd = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const eslint = new ESLint({ cwd });

@@ -1,5 +1,5 @@
 // Package dates reads the values of gray's date, repeat, lead and time
-// flags (design 6.1 to 6.3): --due and a one-off task's --ready (Parse),
+// flags: --due and a one-off task's --ready (Parse),
 // --every (Every), a repeating task's --ready (Lead) and --at (At).
 //
 // It is pure. "Today" is a parameter, the account's date as GET /me gives

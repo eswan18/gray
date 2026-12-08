@@ -270,7 +270,7 @@ func TestCurrentUserIDIgnoresCallerSearchPath(t *testing.T) {
 	}
 }
 
-// The SECURITY DEFINER allowlist (spec 5.3). Any other definer function, in
+// The SECURITY DEFINER allowlist. Any other definer function, in
 // any schema, fails this test.
 func TestOnlyThreeDefinerFunctions(t *testing.T) {
 	db := testdb.Fresh(t)

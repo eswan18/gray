@@ -178,7 +178,7 @@ func migrateUp(logger *slog.Logger, retry db.Retry) upFunc {
 // the context ends, runMigrate returns without waiting for up, and the
 // process then exits, as an unhandled SIGINT or SIGTERM would have ended it.
 // If that cuts off a migration partway, the database is left marked dirty;
-// README.md says how to recover.
+// docs/deploy-runbook.md says how to recover.
 func runMigrate(ctx context.Context, logger *slog.Logger, databaseURL string, timeout time.Duration, up upFunc) int {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -227,8 +227,8 @@ func runMigrate(ctx context.Context, logger *slog.Logger, databaseURL string, ti
 // Postgres error and copies its message and detail into its own text, with
 // the migration's whole SQL; it is logged by the Postgres error's
 // identifiers and the migration's line, with its own text cut out. That
-// line, the version recorded as dirty and the SQLSTATE are what README.md's
-// "When a migration fails" works from.
+// line, the version recorded as dirty and the SQLSTATE are what the
+// runbook's "When a migration fails" works from.
 func migrateErrorAttrs(err error) []any {
 	var value database.Error
 	var pointer *database.Error

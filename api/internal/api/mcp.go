@@ -11,10 +11,10 @@ import (
 	"github.com/eswan18/gray/api/internal/mcp"
 )
 
-// newMCP builds the MCP server's handler (MCP design 5.2), from what it
-// needs of sign-in and of the request slots, which internal/mcp does not
-// import: the request's verified claims, its Gray user, the slots the User
-// routes take, and the step-up challenge. It makes no call to anything.
+// newMCP builds the MCP server's handler, from what it needs of sign-in and
+// of the request slots, which internal/mcp does not import: the request's
+// verified claims, its Gray user, the slots the User routes take, and the
+// step-up challenge. It makes no call to anything.
 func (s *server) newMCP(cfg config.Config) http.Handler {
 	if resource, on := cfg.MCPResource(); on {
 		s.mcpResource, s.mcpIssuer = resource, cfg.IDPPublicURL

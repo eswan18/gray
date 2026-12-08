@@ -20,19 +20,19 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Naming things (design 5 and 6.1). A task is named by a reference, which
+// Naming things. A task is named by a reference, which
 // the server resolves; a project, a label or a saved filter by its exact
 // name, ignoring case, or by its full id, which gray resolves from the
 // server's lists. Nothing is ever matched by a prefix of its id but a
 // task, and a name that could mean two things is an error that lists them.
 
-// Reference lengths (design 5): a prefix of an id of 4 to 32 hex digits.
+// Reference lengths: a prefix of an id of 4 to 32 hex digits.
 const (
 	minRefDigits = 4
 	maxRefDigits = 32
 )
 
-// parseRef reads a task reference as the server takes one (design 5): 4 to
+// parseRef reads a task reference as the server takes one: 4 to
 // 32 hex digits, case and hyphens ignored, which a full id is too. It
 // returns the reference lower case without hyphens. Anything else is a
 // *UsageError, so that a mistyped reference sends nothing.
@@ -79,7 +79,7 @@ func fullID(s string) (uuid.UUID, bool) {
 }
 
 // msgDeleted is the server's message for a reference whose one match is
-// deleted (server design 7.2).
+// deleted.
 const msgDeleted = "That task was deleted"
 
 // refKind is what was wrong with a reference the server could not resolve
@@ -283,7 +283,7 @@ func foldKey(s string) string {
 // id it is, else the one whose name it is ignoring case, compared as
 // foldKey makes them. It returns the index of the match, or the indexes of
 // every candidate when there is none or more than one. Two names that
-// differ only in case are two of the same name (design 6.1), even when one
+// differ only in case are two of the same name, even when one
 // is spelled exactly as given (Task 10 review, M4): exactAmong says which,
 // for a lookup that only reads.
 func resolveName(things []named, nameOrID string) (int, []int) {
@@ -335,7 +335,7 @@ func (e *ambiguous[T]) Error() string { return e.list.Error() }
 func (e *ambiguous[T]) Unwrap() error { return e.list }
 
 // resolveProject finds the project nameOrID names among ps: by its full
-// id, or by its name ignoring case (design 6.1). None is an error that
+// id, or by its name ignoring case. None is an error that
 // says where to look; several are an error listing each with its id, by
 // which one can be named.
 func resolveProject(ps []wire.Project, nameOrID string) (wire.Project, error) {
@@ -372,7 +372,7 @@ func resolveProject(ps []wire.Project, nameOrID string) (wire.Project, error) {
 // project, in the order given: by full id, or by name ignoring case.
 // project is how the project is named in a message: its name, or "" for
 // the personal project. A name that is not there is an error saying how to
-// create it, never a label created for it (design 6.1); several such are
+// create it, never a label created for it; several such are
 // listed, one to a line.
 func resolveLabels(ls []wire.Label, names []string, project string) ([]wire.Label, error) {
 	things := make([]named, len(ls))

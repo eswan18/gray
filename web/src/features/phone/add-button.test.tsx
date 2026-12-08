@@ -294,7 +294,7 @@ describe("the sheet", () => {
 });
 
 // The sheet takes the defaults of the screen it opens over, read from the
-// address (phase 2 design 8).
+// address.
 describe("the sheet on each screen", () => {
   const WORK = project({ name: "Work" });
 

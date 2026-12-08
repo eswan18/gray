@@ -1,7 +1,7 @@
 //go:build measure
 
 // TestMeasureOpening measures how soon the app opens, from the browser's
-// own timings (instant-open design, 2.1 and 11.3): for a realistic
+// own timings: for a realistic
 // account, a server warm, then cold (a new pool holding no connection and
 // an empty user cache, through testdb.Proxy) with the database awake,
 // waking in 1.5 s and in 3 s (SleepFor), each opened three times without
@@ -13,7 +13,7 @@
 // snapshot, and the frame the skeleton became visible in, with how many of
 // the three opens showed one at all (a skeleton is unseen for its first
 // 150 ms, ui/skeleton.tsx's BLINK_MS, so an answer about that quick shows
-// it in some opens and not others). The design's 11.3 records the results.
+// it in some opens and not others).
 //
 // It takes under a minute. From api/:
 //
@@ -68,7 +68,7 @@ const openProbe = `(() => {
   new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true });
 })();`
 
-// seedRealistic gives u the design's account (2.1): 300 open tasks in 8
+// seedRealistic gives u a realistic account: 300 open tasks in 8
 // projects, 16 labels, 4 saved filters, a quarter with a 255-character
 // description and a fifth of the dated ones repeating, so that the
 // Overview shows 10 overdue, 8 today, 42 coming up and the first 50 of

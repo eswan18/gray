@@ -1,8 +1,8 @@
 /**
- * The questions asked before a delete. Manage's (phase 2 design 7.1 to
- * 7.3) each say in words what the server does, in the CLI's facts: there
- * is no undelete, so there is no Undo, and each says so. A task's (web
- * design 6) names it. Names and titles are the person's text, shown as
+ * The questions asked before a delete. Manage's each say in words what the
+ * server does, in the CLI's facts: there is no undelete, so there is no Undo,
+ * and each says so. A task's
+ * names it. Names and titles are the person's text, shown as
  * text (ConfirmDialog's).
  */
 

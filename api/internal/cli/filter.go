@@ -16,7 +16,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray filter list | save NAME EXPR | show NAME | rm NAME (design 6). A
+// gray filter list | save NAME EXPR | show NAME | rm NAME. A
 // saved filter is a name and a SQL WHERE clause over your tasks, which the
 // server checks when it is saved and again each time it is used (gray ls
 // --filter NAME). It is named by its name, in any case, or its full id, as

@@ -160,8 +160,8 @@ func runTimed(t *testing.T, ctx context.Context, tx pgx.Tx, expr filter.Expr) ti
 // "C" where text is ordered, which expressions sit above the fence. Run
 // under the filter's own 2 seconds, a stall of a loaded runner failed
 // TestFilterModelOnTheWorstTask with "the filter took too long" on a filter
-// that takes 3 ms (membership design, 7.1), and printing a plan has taken longer
-// than 2 seconds with several test binaries on one machine. A minute only
+// that takes 3 ms, and printing a plan has taken longer than 2 seconds
+// with several test binaries on one machine. A minute only
 // bounds a hang; each test logs the time its filters took. The filter's own
 // timeout is TestAFilterOutOfTimeIsAlwaysTheFiltersTimeout's and
 // TestSetUpFilterSetsTheStatementTimeout's.

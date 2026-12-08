@@ -27,7 +27,7 @@ import (
 // -race it added minutes to CI's store package for nothing the detector
 // could find. The plain run holds it (api/CLAUDE.md, "Commands").
 
-// The plan tests' databases (membership design, section 7.1): one per
+// The plan tests' databases: one per
 // shape and statistics state, every table under 30,000 rows so that ANALYZE
 // reads every row and its statistics are the same on every run, and
 // autovacuum off, so that the unanalyzed state stays so.
@@ -387,8 +387,8 @@ func taskIDs(list []wire.Task, err error) ([]uuid.UUID, error) {
 
 // shapeRequests are the list (a page of 200 and of 1), a get, a resolve,
 // roll-forward's read, a title search, the home screen, a project's home
-// screen, the open counts, the check for a task, and the filters of design
-// 7.2(a), each carrying fenceMarker.
+// screen, the open counts, the check for a task, and filters, each carrying
+// fenceMarker.
 func shapeRequests(t *testing.T, s *shape) []shapeRequest {
 	t.Helper()
 	ctx := context.Background()
@@ -614,7 +614,7 @@ var requestShapes = []requestShape{
 	{
 		// A two-project caller beside one user's 14,000 tasks in a single
 		// project, the shape in which roll-forward's read and the filter
-		// scanned (design 5.4 and 6.1): Postgres estimates the policy's = ANY
+		// scanned: Postgres estimates the policy's = ANY
 		// as ten elements of one in ndistinct each, which in a table of
 		// three projects is the whole table. Roll-forward's read, the title
 		// search, the home screen, the open counts and every filter scan it.
@@ -681,12 +681,12 @@ var requestShapes = []requestShape{
 	},
 }
 
-// No request reads another user's rows, in any shape or statistics state
-// (membership design, 7.2(a), (b) and (c)). Each shape and state is its own
-// database, shared by the subtests, which only read. The control runs where
-// the shape tempts a scan, with statistics: the design's scans (5.2, 5.4)
-// were seen with them, and without them nothing in these shapes scanned, with the setting or
-// without. The list's own control is TestListReadsOnlyTheCallersTasks's.
+// No request reads another user's rows, in any shape or statistics state.
+// Each shape and state is its own database, shared by the subtests, which
+// only read. The control runs where the shape tempts a scan, with
+// statistics: the scans were seen with them, and without them nothing in
+// these shapes scanned, with the setting or without. The list's own control
+// is TestListReadsOnlyTheCallersTasks's.
 func TestRequestsReadOnlyTheCallersRows(t *testing.T) {
 	t.Parallel()
 	for _, rs := range requestShapes {

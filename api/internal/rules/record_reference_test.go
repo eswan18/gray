@@ -10,13 +10,13 @@ import (
 )
 
 // This file reads a track record a second, deliberately slow way, from the
-// track record design's section 3 alone, and compares Record with it. It
+// rules record.go states alone, and compares Record with it. It
 // shares nothing with record.go: it finds the dates an action passed over
 // by asking of each day, one at a time, whether it is an occurrence of the
 // rule anchored at the action's date (refEval, reference_test.go), never
 // by a search, a jump or a walk kept from one action to the next; and it
 // reads which events a reopen undoes, which skips were rolls and which
-// date stands from the design's words.
+// date stands from those words.
 
 // refMark is one settled occurrence, as the reference finds it.
 type refMark struct {

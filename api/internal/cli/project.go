@@ -12,8 +12,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray project list | add NAME... | rename PROJECT NAME... | rm PROJECT
-// (design 6). A project is named by its name, in any case, or its full id
+// gray project list | add NAME... | rename PROJECT NAME... | rm PROJECT.
+// A project is named by its name, in any case, or its full id
 // (resolveProject). A new name is sent as gray shows it (newName).
 //
 // Deleting a project is the server's soft delete of the project alone

@@ -7,8 +7,8 @@ import { TaskSheet } from "@/features/task/task-sheet";
 
 export type TaskRouteProps = {
   /**
-   * The task's id from /task/:id: its whole id (design 6: short ids can
-   * become ambiguous), or a reference a person pasted, which the address
+   * The task's id from /task/:id: its whole id (short ids can become
+   * ambiguous), or a reference a person pasted, which the address
    * then trades for the whole id (useOpenTask).
    */
   taskId: string;
@@ -21,7 +21,7 @@ export type TaskRouteProps = {
 const CloseContext = createContext<(() => void) | null>(null);
 
 /**
- * What /task/<id> shows besides the page (web design 6, 9 "Routing"): on
+ * What /task/<id> shows besides the page: on
  * desktop the panel, which the shell puts beside the home in main; on a
  * phone the task's sheet, over the list it was opened from.
  *

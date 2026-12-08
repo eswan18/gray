@@ -1,8 +1,6 @@
 // Package report sends the server's errors, the browser's, and people's
-// feedback to Sentry (feedback and errors design,
-// docs/superpowers/specs/2026-12-07-feedback-and-errors-design.md). The
-// browser never talks to Sentry: it sends to the server, which holds the
-// DSN.
+// feedback to Sentry. The browser never talks to Sentry: it sends to the
+// server, which holds the DSN.
 //
 // What leaves is decided here alone, by the event types of event.go and
 // the three functions that fill them: serverEvent (a log record at ERROR),
@@ -10,11 +8,11 @@
 // cookie, header, query string, path or error text is among their fields
 // (TestNothingForbiddenLeaves).
 //
-// Envelopes are written by hand (design 3.1) and sent to the DSN's
-// endpoint only: errors through a queue of queueSize, one goroutine, no
-// retry; feedback synchronously, so that its route can say whether Sentry
-// took it. A nil *Reporter is reporting turned off: every method does
-// nothing, and Feedback answers ErrOff.
+// Envelopes are written by hand and sent to the DSN's endpoint only: errors
+// through a queue of queueSize, one goroutine, no retry; feedback
+// synchronously, so that its route can say whether Sentry took it. A nil
+// *Reporter is reporting turned off: every method does nothing, and
+// Feedback answers ErrOff.
 package report
 
 import (

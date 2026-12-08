@@ -24,8 +24,8 @@ function refusalIn(location: { pathname: string; search: string }): Refusal | nu
 
 /**
  * Shows the signed-in app (its children: the shell's header and main) only
- * to someone signed in, and otherwise the screen for why not (web design
- * 7). Inside the router, around everything that needs a session:
+ * to someone signed in, and otherwise the screen for why not. Inside the
+ * router, around everything that needs a session:
  *
  *   <SessionGate><Header … /><main>…</main></SessionGate>
  *

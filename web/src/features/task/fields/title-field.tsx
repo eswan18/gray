@@ -63,7 +63,7 @@ export type TitleFieldProps = {
  * line break put into it (pasted, dropped) is a space, as a one-line field
  * makes it. What is typed is kept as a draft until it is sent or
  * cancelled, and a draft found when the panel opens reopens the editor
- * with it (web design 7).
+ * with it.
  */
 export function TitleField({ task, layout, save, titleId, headingRef }: TitleFieldProps) {
   const draft = fieldDraft(`title:${task.id}`);

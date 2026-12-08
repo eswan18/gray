@@ -28,7 +28,7 @@ import { ToastProbe } from "@/test/task-pieces";
  * Every request is recorded in order (log); hold(write) keeps each such
  * request waiting until release(write); refuseNext(write, reply) answers
  * the next one with reply instead. A label's name is free among its
- * project's live labels ignoring case (the label-case design), and a
+ * project's live labels ignoring case, and a
  * refusal names the label that has it, as ops' labelNameTaken does; a
  * filter's name exactly ("already in use").
  */

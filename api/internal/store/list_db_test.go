@@ -19,9 +19,9 @@ import (
 )
 
 // listTasksBeforeSQL is listTasksSQL as it was before the page was chosen
-// first and the short ids came from a window (membership design, D7 and
-// D8): the reference TestListMatchesTheOldList holds the list to. It never
-// named a membership function, so it still runs.
+// first and the short ids came from a window: the reference
+// TestListMatchesTheOldList holds the list to. It never named a membership
+// function, so it still runs.
 //
 // Its order is its own copy, listOrderReference, not taskListOrder, so that
 // a change to the list's order fails TestListMatchesTheOldList until the

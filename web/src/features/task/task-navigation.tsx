@@ -11,8 +11,8 @@ import { useLocation, useNavigate, type Location } from "react-router";
 import { isFirstEntry, taskLink } from "@/features/task/task-entry";
 
 /**
- * What everything that closes the open task, or opens another, shares
- * (web design 6, "Open"): the address as it is now, and the address a
+ * What everything that closes the open task, or opens another, shares:
+ * the address as it is now, and the address a
  * close last acted at.
  */
 class TaskNavigation {

@@ -24,9 +24,9 @@ import (
 // it answers, under the race detector too.
 
 // The list reads gray.tasks only through the caller's projects, in the
-// shape that tempts its short-id window to scan the whole table
-// (membership design, 5.2 and 12.3): a caller with one project and 24
-// tasks, 4 of them deleted, beside one user with 14,000 tasks in a single
+// shape that tempts its short-id window to scan the whole table: a caller
+// with one project and 24 tasks, 4 of them deleted, beside one user with
+// 14,000 tasks in a single
 // project, each statistics state in its own database. For a page of 200
 // and a page of 1, ListTasks reads no more of gray.tasks and its indexes
 // than 12 times the caller's 24 rows (6 reads a row, as
@@ -35,7 +35,7 @@ import (
 // gray.tasks. The control turns sequential scans back on after the
 // transaction's first statement: with statistics the list then scans the
 // table and reads the other user's rows, so this test fails without the
-// setting (membership design, 7.1). Without statistics it is logged, not
+// setting. Without statistics it is logged, not
 // asserted. A caller
 // with two projects did not tempt the scan, even beside 29,000 tasks.
 func TestListReadsOnlyTheCallersTasks(t *testing.T) {
@@ -114,7 +114,7 @@ func TestListReadsOnlyTheCallersTasks(t *testing.T) {
 }
 
 // The list builds a task's labels and label ids for the rows of its page
-// alone, not for every task the filter matched (membership design, D7): a
+// alone, not for every task the filter matched: a
 // caller with 600 tasks of 5 labels each, the filter true and a page of 10
 // run each label subplan at most 10 times, with and without statistics.
 func TestListBuildsLabelsForThePageOnly(t *testing.T) {

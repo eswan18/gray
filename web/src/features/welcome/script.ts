@@ -3,7 +3,7 @@ import { chipsOf, type ChipModel, type Context } from "@/features/quick-add/type
 import { parse, type Name, type Result } from "@/lib/typed/typed";
 
 /**
- * The introduction's example (web design 5, "A first visit"): the lines it
+ * The introduction's example: the lines it
  * types into its copy of quick add, read by the app's own parser
  * (lib/typed) against a made-up account's projects and labels and the
  * person's own today, so that what it shows is what quick add would read

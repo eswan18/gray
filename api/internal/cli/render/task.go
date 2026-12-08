@@ -188,7 +188,7 @@ func modeText(mode string) string {
 	return strings.ReplaceAll(termtext.Clean(mode), "_", "-")
 }
 
-// The marks of action lines (design 7).
+// The marks of action lines.
 const (
 	MarkAdded    = "+"
 	MarkDone     = "✓"
@@ -254,8 +254,8 @@ func Action(w io.Writer, a ActionLine, o Options) error {
 // readHead begins the line Read writes, indented under an action line.
 const readHead = "    read from the title: "
 
-// Read writes what gray add read from a typed title (typed entry design
-// 7.4), the line under its action line: "    read from the title: " and
+// Read writes what gray add read from a typed title,
+// the line under its action line: "    read from the title: " and
 // items, each what was typed and what it meant, joined by ", ". Each item
 // is cleaned, since it is the person's own text and a name of the
 // server's; the line's runs of spaces are made one, and on a terminal of

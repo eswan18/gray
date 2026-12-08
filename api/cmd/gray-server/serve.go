@@ -146,8 +146,8 @@ const maxDSNFile = 4 << 10
 // newReporter is the reporter for cfg's DSN (SENTRY_DSN, or the file
 // SENTRY_DSN_FILE names, one trailing newline dropped), or nil, and why,
 // when there is none, the file cannot be read or the DSN does not parse:
-// reporting off, which never stops the server (feedback and errors design,
-// 3.3). The reason names the variable and never quotes its value.
+// reporting off, which never stops the server. The reason names the
+// variable and never quotes its value.
 func newReporter(cfg config.Config) (*report.Reporter, string) {
 	raw, name := cfg.SentryDSN, "SENTRY_DSN"
 	if cfg.SentryDSNFile != "" {
@@ -191,8 +191,7 @@ func shutdownDelayFrom(getenv func(string) string) (time.Duration, error) {
 	return d, nil
 }
 
-// serve starts the server and runs it until ctx ends (design section 5.3).
-// In order, it:
+// serve starts the server and runs it until ctx ends. In order, it:
 //
 //  1. refuses a pool too small for the filters that may run at once
 //     beside every other request (DATABASE_MAX_CONNS);
@@ -319,12 +318,12 @@ func abortShutdown(logger *slog.Logger, srv *http.Server, pool *db.Pool, phase s
 	return errors.New("stopped at once by a second signal during " + phase)
 }
 
-// How start-up reaches the database (startupRetry; server design 5.3,
-// "Reaching the database"). In a new pod's first moments the cluster's DNS
-// has failed to resolve the database's host name for some seconds, and a
-// suspended Neon compute takes up to about 8 s to wake (internal/db's
-// connectTimeout), so both commands try again while the database cannot be
-// reached (db.Unreachable), and only then.
+// How start-up reaches the database (startupRetry; api/CLAUDE.md,
+// "Server"). In a new pod's first moments the cluster's DNS has failed to
+// resolve the database's host name for some seconds, and a suspended Neon
+// compute takes up to about 8 s to wake (internal/db's connectTimeout), so
+// both commands try again while the database cannot be reached
+// (db.Unreachable), and only then.
 const (
 	// reachBudget bounds the attempts: within it the server, refused at
 	// once each time, makes 20 (at 0, 0.25, 0.75, 1.75 and 3.75 s, then

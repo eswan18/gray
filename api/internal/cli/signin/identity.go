@@ -1,5 +1,5 @@
 // Package signin signs gray in to a Gray server through identity, the
-// owner's OAuth service, and keeps it signed in (design section 8).
+// owner's OAuth service, and keeps it signed in.
 //
 // Login runs the authorization code flow with PKCE (S256) through a
 // listener on 127.0.0.1, as a public client. Session hands the API client
@@ -71,7 +71,7 @@ func (id Identity) endpoint(path string) string {
 // maxClientID bounds the client id; identity's are far shorter.
 const maxClientID = 256
 
-// CheckPublicConfig applies design 8.1 step 1 to GET /api/v1/config's
+// CheckPublicConfig checks GET /api/v1/config's
 // answer from server, which has already passed prefs.ParseServer:
 //
 //   - the server must name a client id for the command-line client and an
@@ -108,7 +108,7 @@ func CheckPublicConfig(server *url.URL, pc wire.PublicConfig) (Identity, error) 
 	return Identity{PublicURL: idURL, Issuer: pc.IDPPublicURL, ClientID: clientID, Resource: *pc.APIResourceURL}, nil
 }
 
-// checkIdentityURL checks identity's public address (design 8.1 step 1).
+// checkIdentityURL checks identity's public address.
 func checkIdentityURL(server *url.URL, raw string) (*url.URL, error) {
 	const what = "the identity service's address from the server"
 	if raw == "" {

@@ -140,8 +140,8 @@ const HOME_SECTIONS: readonly HomeSection[] = [
 ].map((s) => ({ ...s, count: 0, limit: 50, tasks: [], days: [] }));
 
 /**
- * Later, the fifth section a project's screen has and the Overview has not
- * (phase 2 design 10.3), with nothing in it.
+ * Later, the fifth section a project's screen has and the Overview has not,
+ * with nothing in it.
  */
 const LATER: HomeSection = {
   key: "later",

@@ -18,7 +18,7 @@ import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 
-// A project's ⋮ on its own screen (phase 2 design 6.5, 7.1): Rename…, in
+// A project's ⋮ on its own screen: Rename…, in
 // place of the heading, and Delete project…, asking first with the
 // project's open count, then going to the Overview, the address replaced,
 // with a toast. The personal project's menu has Rename… alone.

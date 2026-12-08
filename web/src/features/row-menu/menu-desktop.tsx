@@ -108,7 +108,7 @@ export type DesktopMenuProps = {
 };
 
 /**
- * A row's menu on desktop (web design 6, "Quick actions"): Radix's dropdown
+ * A row's menu on desktop: Radix's dropdown
  * menu, not modal (a click elsewhere closes it and does what it does; a
  * right-click on another row opens that row's), hung from the row's ⋮ or
  * from the pointer of a right-click, flipping and shifting to stay in the

@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 
 import { RAIL_KEY, railPinned, setRailPinned, toggleRailPin, useRailPinned } from "@/lib/rail-pin";
 
-// The rail's pin (phase 2 design 5.3): remembered on the device, in local
+// The rail's pin: remembered on the device, in local
 // storage under gray:rail, the value "pinned" or nothing, read and written
 // in try, since a private window or blocked site data throws.
 

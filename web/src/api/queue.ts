@@ -1,4 +1,4 @@
-/** The most requests the app has in flight at once: one fewer than the server's 4 a user, leaving room for another tab or the CLI (web design 9). */
+/** The most requests the app has in flight at once: one fewer than the server's 4 a user, leaving room for another tab or the CLI. */
 export const MAX_IN_FLIGHT = 3;
 
 type Waiter = { start: () => void };

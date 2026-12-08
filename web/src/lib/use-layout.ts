@@ -4,7 +4,7 @@ import { railPinned, subscribeToRailPin } from "@/lib/rail-pin";
 
 export type Layout = "desktop" | "phone";
 
-/** A phone: under 768 px, the desktop's least width (phase 2 design 5.2). */
+/** A phone: under 768 px, the desktop's least width. */
 export const PHONE_QUERY = "(max-width: 767px)";
 
 function phoneQuery(): MediaQueryList | undefined {
@@ -37,8 +37,7 @@ export function useLayout(): Layout {
 }
 
 /**
- * The widths where an open task's panel lies over the page (phase 2
- * design 5.2): wherever the column would keep less than 552 px of content
+ * The widths where an open task's panel lies over the page: wherever the column would keep less than 552 px of content
  * beside the panel's 440. With the rail collapsed (56 px), from 768 px up
  * to 1,099 px; with it pinned (240 px), up to 1,279 px.
  */

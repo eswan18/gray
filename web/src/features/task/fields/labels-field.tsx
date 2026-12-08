@@ -57,7 +57,7 @@ export function toggled(task: Task, label: Named, on: boolean): LabelsChange {
 
 /**
  * The changes of task's labels, as the panel's Labels row and a row's menu
- * (features/row-menu) make them (web design 6, "Edit"). Each toggle sends
+ * (features/row-menu) make them. Each toggle sends
  * the whole new set, PUT /tasks/{ref}/labels (repeatable), in its turn
  * with the task's other edits (useTaskChange), so it never crosses a
  * field's edit; the task shows it at once and goes back if the server
@@ -69,7 +69,7 @@ export function toggled(task: Task, label: Named, on: boolean): LabelsChange {
  * sent. Any other failure is a toast; not found is left to whoever reads
  * the task again (the panel closes), or to onNotFound.
  *
- * addNew is "New label…" (web design 6, "A new project or label"): a
+ * addNew is "New label…": a
  * label made in the task's project, then put on the task in its turn, as
  * a toggle is: two requests, the create sent once (makeLabel). A name the
  * project has a label of already is not sent: that label is offered
@@ -171,7 +171,7 @@ export function useLabelsChange(
 }
 
 /**
- * The Labels row (web design 6, "Edit"): the task's labels as chips, or
+ * The Labels row: the task's labels as chips, or
  * None, and "Change labels", a popover of checkboxes, one for each of the
  * project's labels (read when it opens). Each toggle is useLabelsChange's:
  * the chips change at once and go back if the server refuses; at 50 chosen

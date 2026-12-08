@@ -18,14 +18,14 @@ import { QuickAddSlot, type QuickAddScreen } from "@/slots/quick-add";
 import { cn } from "@/ui/cn";
 import { RowsWaitContext } from "@/ui/rows-wait";
 
-/** Quick add's screen: the personal project, no date (phase 2 design 8). */
+/** Quick add's screen: the personal project, no date. */
 const UPCOMING_SCREEN: QuickAddScreen = { kind: "upcoming" };
 
 /** The screen's name, which its query's button and popover name too. */
 const NAME = "Upcoming";
 
 /**
- * Upcoming (phase 2 design 6.4), at /upcoming: the Overview's Coming up,
+ * Upcoming, at /upcoming: the Overview's Coming up,
  * open, from the Overview's own data. The heading, its count and the info
  * icon of the section's query as the server sends it; then quick add; then each day of
  * the next seven that has tasks, headed by the day and its count, with its

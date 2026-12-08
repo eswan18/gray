@@ -7,9 +7,9 @@ import {
 } from "@/features/complete/swipe";
 
 /**
- * Dragging the task's sheet down to close it, on a phone (web design 6,
- * "Open"), as a pure state machine, as swipe.ts is for a row's swipe:
- * pointer events in, with their coordinates and times; the next state out,
+ * Dragging the task's sheet down to close it, on a phone, as a pure state
+ * machine, as swipe.ts is for a row's swipe: pointer events in, with their
+ * coordinates and times; the next state out,
  * and on release whether the sheet closes. It reads no clock, no element
  * and no window, so every rule below is unit-tested (sheet-drag.test.ts);
  * use-sheet-drag.ts feeds it the pointer events of the sheet's header.

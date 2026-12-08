@@ -19,7 +19,7 @@ import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
 
-/** The warning before a move takes labels off (web design 6): labels belong to a project. */
+/** The warning before a move takes labels off: labels belong to a project. */
 export function labelsWillGo(names: readonly string[]): string {
   return `Its labels (${names.join(", ")}) will be removed, since labels belong to a project.`;
 }
@@ -54,9 +54,9 @@ export function madeNotMoved(name: string, stays: string): { title: string; desc
 
 /**
  * A move of task to another of the caller's projects, as the panel's
- * Project row and a row's menu (features/row-menu) make it (web design
- * 6): POST /tasks/{ref}/move, sent once and in its turn with the task's
- * other edits. The server takes every label off a task it moves
+ * Project row and a row's menu (features/row-menu) make it: POST
+ * /tasks/{ref}/move, sent once and in its turn with the task's other edits.
+ * The server takes every label off a task it moves
  * (ops.MoveTask), so for a task with labels the move is first asked,
  * naming them ("Move to <name>?": confirm, the dialog, which the caller
  * renders; focus goes back to returnFocus when it closes); one without
@@ -164,7 +164,7 @@ export function useMoveTask(
 }
 
 /**
- * The Project row (web design 6, "Edit"): its value, as every field's, a
+ * The Project row: its value, as every field's, a
  * button named "Project: <name>, change" (FieldRow), which opens a native
  * select of the caller's projects (GET /projects lists those the caller is
  * a member of), with focus in it (ChoiceSelect: a choice by the pointer or
@@ -173,7 +173,7 @@ export function useMoveTask(
  * it unchanged. Choosing another moves the task (useMoveTask: asked first
  * for a task with labels); meanwhile the row says it is moving.
  *
- * The select's last option, "New project…" (web design 6, "A new project or label"), is never a
+ * The select's last option, "New project…", is never a
  * move: chosen (by the pointer, from the open list or a phone's picker, or
  * Enter on it), it puts the new project's form (NameForm) in the select's
  * place; left showing it after the arrows reached it, it chooses nothing.

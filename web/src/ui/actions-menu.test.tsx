@@ -9,7 +9,7 @@ import { ActionsMenu, MoreButton, type MenuAction } from "@/ui/actions-menu";
 import { Button } from "@/ui/button";
 
 // The ⋮ of a row on the Manage screen, and a label's chip: the app's menu
-// of a thing's few actions (phase 2 design 6.8). On desktop Radix's
+// of a thing's few actions. On desktop Radix's
 // dropdown on the popover surface; on a phone a sheet of 44 px buttons,
 // a dialog of the menu's name. An action runs once the menu has closed,
 // so that what it opens (a form, a question) takes focus from there.

@@ -580,7 +580,7 @@ describe("onClose", () => {
   });
 });
 
-// Where the toasts lie, by layout (web design 9, "Toasts"): on desktop at
+// Where the toasts lie, by layout: on desktop at
 // the bottom left; on a phone at the top, where the add button in the
 // bottom corner leaves them, under the header and the open sheet's header.
 describe("where the toasts lie", () => {

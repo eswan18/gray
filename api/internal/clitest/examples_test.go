@@ -13,9 +13,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Every example gray's help gives runs against the real server (CLI
-// design, section 12, "Examples"). README.md's are
-// TestReadmeExamplesWork's, which runs them in order, as they are written
+// Every example gray's help gives runs against the real server.
+// docs/cli.md's are
+// TestManualExamplesWork's, which runs them in order, as they are written
 // to be read.
 
 // helpExample is one line of a command's Examples.

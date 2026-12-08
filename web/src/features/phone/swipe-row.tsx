@@ -12,7 +12,7 @@ import { cn } from "@/ui/cn";
 const RETURN = "motion-safe:duration-200 motion-safe:ease-out";
 
 /**
- * Swipe right on a row to complete it (web design 9), on a phone. Every
+ * Swipe right on a row to complete it, on a phone. Every
  * TaskRow wraps its line in this; on desktop it is the line as it is.
  *
  * On a phone the line slides with the finger (useSwipeToComplete), over a

@@ -19,7 +19,7 @@ import {
 } from "@/test/typed-world";
 
 /**
- * What quick add sends for a typed line (typed entry design 5.16, 8): the
+ * What quick add sends for a typed line: the
  * parse the chips showed when Enter was pressed, and nothing while a list
  * is on its way or a refusal holds.
  */

@@ -10,7 +10,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// A repeating task's track record (track record design, section 6.2) reads
+// A repeating task's track record reads
 // the task as it is now and every one of its events; internal/rules counts
 // them. The days events were written on, and the day the count began, are
 // read here, in the account's zone, as the views read today, so that Go

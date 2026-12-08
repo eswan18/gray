@@ -13,7 +13,7 @@ const MetadataPath = "/.well-known/oauth-protected-resource/mcp"
 // The scopes the metadata names, both, in the order a challenge names them.
 var metadataScopes = []string{scopeRead, scopeWrite}
 
-// metadata is the protected-resource metadata document (design 6.2).
+// metadata is the protected-resource metadata document.
 type metadata struct {
 	Resource               string   `json:"resource"`
 	AuthorizationServers   []string `json:"authorization_servers"`

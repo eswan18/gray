@@ -95,7 +95,7 @@ gray add prints the task's short id, which other commands take.`,
 	return cmd
 }
 
-// adding is one gray add's requests (typed entry design 7.2): the client,
+// adding is one gray add's requests: the client,
 // made at the first request, and what each lookup read, each read at most
 // once, so that a line refused before it needs anything sends nothing.
 type adding struct {
@@ -182,7 +182,7 @@ func (ad *adding) projectName(id uuid.UUID, given *uuid.UUID, shown string) stri
 	return id.String()
 }
 
-// add is gray add (design 6.1; typed entry design 7): every flag is read
+// add is gray add: every flag is read
 // first, and the title scanned for markers, a usage error sending nothing;
 // then only what the line needs: GET /me if a date needs today, a time
 // needs now or labels need the personal project, the projects if a word or
@@ -275,8 +275,8 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 		readyLater, readyToday = true, dates.NeedsToday(f.ready)
 	}
 
-	// The title's words and markers, which need nothing (typed entry design
-	// 7.2), and what reading them will need.
+	// The title's words and markers, which need nothing, and what reading
+	// them will need.
 	given := givenOf(in, changed, ruleFlag)
 	if dueLater {
 		given.DueDate = wire.Optional[wire.Date]{} // given once read, with today
@@ -359,7 +359,7 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 		}
 	}
 
-	// The title, read (typed entry design 5.10): a refusal sends nothing.
+	// The title, read: a refusal sends nothing.
 	var read typed.Result
 	var noteLines []string
 	labelsShown := projectShown
@@ -378,8 +378,8 @@ func (a *app) add(cmd *cobra.Command, args []string, f *taskFlags) error {
 			return typedRefusal(read, flags)
 		}
 		// With nothing read and no escape, the title is the words given,
-		// exactly as always; an escape's backslash leaves it (typed entry
-		// design 5.3), and the title's bound is the title sent's.
+		// exactly as always; an escape's backslash leaves it, and
+		// the title's bound is the title sent's.
 		if len(read.Parts) > 0 || len(read.Escapes) > 0 {
 			in.Title = read.Title
 		}

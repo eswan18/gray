@@ -12,9 +12,9 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The toasts' words for what a task's actions did (web design 6,
-// "Complete"): what the server did that the row cannot show, as the CLI's
-// action lines say it, the dates in the rows' words.
+// The toasts' words for what a task's actions did: what the server did that
+// the row cannot show, as the CLI's action lines say it, the dates in the
+// rows' words.
 
 // toastDate is a date as the toasts say it (dueWords): "today", and any
 // other as a row writes it, "Sun 6 Dec" in today's year, "6 Jan 2027" in
@@ -193,7 +193,7 @@ func (tab *Tab) onTop(e El) bool {
 	return top
 }
 
-// TestToastsLieAtTheTopOfAPhone (web design 9, "Toasts"): on a phone a
+// TestToastsLieAtTheTopOfAPhone: on a phone a
 // toast lies at the top, just under the header, as wide as the page's
 // gutters leave, wholly on screen and clear of the header's controls and of
 // the add button, which stays where it is; with the page scrolled it goes up

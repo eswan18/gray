@@ -8,7 +8,7 @@ import { server } from "@/test/server";
 import { arrowOnClosedSelect, fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
 
-// The Project row (web design 6, "Edit"): a native select of
+// The Project row: a native select of
 // the caller's projects. A move takes the task's labels off, since labels
 // belong to a project (ops.MoveTask retires every label link), so the panel
 // warns first, naming them, and says after which the server removed. A move
@@ -378,7 +378,7 @@ describe("with the task's other edits", () => {
   });
 });
 
-// A new project from the Project select (web design 6, "A new project or label"): its last
+// A new project from the Project select: its last
 // option, "New project…", opens a field for the name
 // in the select's place; it is never a move. Add makes the project, a
 // create sent once, and then the move goes as a choice of any project

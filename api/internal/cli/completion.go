@@ -20,7 +20,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// Shell completion (design 6). cobra's completion command writes the
+// Shell completion. cobra's completion command writes the
 // scripts for bash, zsh, fish and PowerShell; at each Tab the shell runs
 // gray __complete with the words typed, and the functions here offer what
 // can come next: task references and the names of projects, labels and

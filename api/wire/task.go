@@ -8,7 +8,7 @@ import (
 )
 
 // Task is a task as the API shows it: every column of gray.tasks_computed
-// except today (design section 7.3), and ShortID.
+// except today, and ShortID.
 type Task struct {
 	ID uuid.UUID `json:"id"`
 	// ShortID is the shortest prefix of the task's id, written as 32
@@ -61,9 +61,9 @@ func (t Task) MarshalJSON() ([]byte, error) {
 }
 
 // TaskCreate is POST /tasks. Title is required. A field left out takes its
-// default (design section 7.3): ProjectID the caller's personal project, and
-// the modes the caller's new-task settings. LabelIDs are labels of the
-// task's project to put on it; an id given twice counts once.
+// default: ProjectID the caller's personal project, and the modes the
+// caller's new-task settings. LabelIDs are labels of the task's project to
+// put on it; an id given twice counts once.
 //
 // Every member but title is optional: nil, or a nil LabelIDs, is left out
 // when encoded (omitzero), and the server reads a member that is absent or
@@ -101,12 +101,12 @@ type TaskPatch struct {
 	OverdueMode   Optional[string]    `json:"overdue_mode,omitzero"`
 }
 
-// TaskListParams is GET /tasks: a list's paging and order, and which tasks
-// (design sections 7.3 and 9). Where is a filter expression and FilterID a
-// saved filter; at most one may be given. With neither, or with a Where that
-// is empty or only white space, the list is the default filter's.
-// ProjectID, when given, keeps only that project's tasks. The server reads
-// them from the query string; a nil one is left out when encoded.
+// TaskListParams is GET /tasks: a list's paging and order, and which tasks.
+// Where is a filter expression and FilterID a saved filter; at most one may
+// be given. With neither, or with a Where that is empty or only white
+// space, the list is the default filter's. ProjectID, when given, keeps
+// only that project's tasks. The server reads them from the query string; a
+// nil one is left out when encoded.
 type TaskListParams struct {
 	ListParams
 	Where     *string    `json:"where,omitzero"`

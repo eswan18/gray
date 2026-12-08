@@ -13,8 +13,8 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// The bearer scopes (design 6.3): GET and HEAD need gray:read, every other
-// method gray:write.
+// The bearer scopes: GET and HEAD need gray:read, every other method
+// gray:write.
 const (
 	scopeRead  = "gray:read"
 	scopeWrite = "gray:write"

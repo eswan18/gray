@@ -6,7 +6,7 @@ import { keys } from "@/api/keys";
 import { RefetchGate, RefetchGateProvider, useRefetchGate } from "@/api/refetch-gate";
 
 // The gate holds back every refetch of a task list while an undo window is
-// open (web design 6): a refetch runs the server's roll-forward, after
+// open: a refetch runs the server's roll-forward, after
 // which the server may refuse the undo.
 
 const A = "task-a";

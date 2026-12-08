@@ -3,7 +3,7 @@ import { dueWords } from "@/lib/dates";
 import { describe, skipWarning } from "@/lib/repeat";
 
 /**
- * What the toasts of a task's actions say (web design 6): what the action
+ * What the toasts of a task's actions say: what the action
  * did, and what the server did with it that the row cannot show, in the
  * server's answer's dates and the rows' words (dueWords), so that a toast
  * and the row it leaves behind say a date alike. They are the CLI's action

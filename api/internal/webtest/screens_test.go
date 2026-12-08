@@ -13,7 +13,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The screens of phase 2 (phase 2 design 6): Today, Upcoming, a project's,
+// The list screens: Today, Upcoming, a project's,
 // a saved filter's, the search narrowed to a project, the screens of a
 // project or filter not found, a task over the list it came from, quick
 // add's default on each, the g keys, and the phone's "Go to".

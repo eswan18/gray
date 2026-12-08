@@ -38,7 +38,7 @@ export const NO_FILTERS =
   "No saved filters yet. Save one from a search's WHERE clause, or make one here.";
 
 /**
- * Manage's Saved filters (phase 2 design 6.8): a row for each, by name as
+ * Manage's Saved filters: a row for each, by name as
  * the server lists them (code point order), its name a link to its screen,
  * its clause in the rules' monospace on one line, cut with an ellipsis,
  * and its ⋮ with Edit… (to the filter's screen, its editor open) and

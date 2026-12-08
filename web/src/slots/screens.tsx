@@ -4,7 +4,7 @@ import { screenHeadingClass } from "@/features/shell/screen-heading";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
- * Where the app mounts the screens of phase 2 (phase 2 design 6): Today,
+ * Where the app mounts these screens: Today,
  * Upcoming, a project's, a saved filter's, and Manage. Each is a chunk of
  * its own, loaded when first needed: by its route (routes.tsx), or by
  * whatever shows it behind an open task. Each loader gives its screen by
@@ -88,8 +88,8 @@ const LazyProject = lazy(async () => ({ default: await loadProjectScreen() }));
 const LazyFilter = lazy(async () => ({ default: await loadFilterScreen() }));
 
 /*
- * Where the list host (features/shell/list-host.tsx) mounts the screens of
- * phase 2 that can lie behind a task: at their own addresses, whose routes
+ * Where the list host (features/shell/list-host.tsx) mounts the screens
+ * that can lie behind a task: at their own addresses, whose routes
  * load their code first, and behind a task opened from them, where after
  * a reload the code may still be on its way (its placeholder meanwhile,
  * as ScreenPending's). Which of the two is chosen once, as the slot

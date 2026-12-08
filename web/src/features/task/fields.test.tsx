@@ -16,7 +16,7 @@ import {
   fakeClockForScreens,
 } from "@/test/task-panel";
 
-// The panel's plain fields (web design 6, "Edit"): title, description, due
+// The panel's plain fields: title, description, due
 // date and time, ready date or lead, and priority. Each edit shows at
 // once, is sent as a PATCH of that field alone, and is put back with the
 // server's message beside the field when refused; anything that is not a

@@ -14,13 +14,12 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// What is logged of a tool call (design section 12): one line at info,
-// "mcp: tool call", with the tool's name, the Gray user's id (or the
-// token's sub when the call ended before the user was looked up), the
-// token's client id, the outcome and the duration, and the request id, as
-// on every line. Never an argument, a result, a title, a name, a
-// description, a comment, a filter's text or what it matched, an error's
-// text, or a token.
+// What is logged of a tool call: one line at info, "mcp: tool call", with
+// the tool's name, the Gray user's id (or the token's sub when the call
+// ended before the user was looked up), the token's client id, the outcome
+// and the duration, and the request id, as on every line. Never an
+// argument, a result, a title, a name, a description, a comment, a filter's
+// text or what it matched, an error's text, or a token.
 
 // callRecord is what a tool call's line says, filled in as the call goes.
 type callRecord struct {

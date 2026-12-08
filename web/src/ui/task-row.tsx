@@ -30,8 +30,8 @@ export interface TaskRowProps {
   withinDay?: boolean;
   /**
    * What the row shows beside its title: the task's project, or, on a
-   * project's screen, where every row shares it, its labels (phase 2
-   * design 6.5). The project when left out.
+   * project's screen, where every row shares it, its labels.
+   * The project when left out.
    */
   meta?: "project" | "labels";
   onComplete(task: Task): void;
@@ -58,13 +58,13 @@ export interface TaskRowProps {
  * line leaves them, the title first (MetaCell). On a phone two lines
  * beside a 44 px checkbox: the title and the due date or time, then the
  * project, priority and repeat under both. The title is the link to the
- * task, by its whole id (design 6), and its click area is stretched over
+ * task, by its whole id, and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
  * phone shows behind the task's sheet; beside another task's panel, it
  * opens its task in that one's place in history (taskLink).
  *
- * Its menu of quick actions (web design 6, "Quick actions"; features/row-menu)
+ * Its menu of quick actions (features/row-menu)
  * opens, on desktop, from the ⋮ at its end (shown while the row is
  * hovered or holds focus, always taking its room), from a right-click
  * anywhere on it, and from the keyboard's "."; on a phone, from a finger
@@ -72,7 +72,7 @@ export interface TaskRowProps {
  * current, as the keyboard's selection does.
  *
  * Every string of the task's is a React text child: nothing here can
- * become HTML (design 9). Titles and project names take their own
+ * become HTML. Titles and project names take their own
  * direction (dir="auto"), so a right-to-left one reads and is cut
  * correctly without moving the columns.
  */

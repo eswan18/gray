@@ -150,9 +150,8 @@ func AsViolation(err error) (Violation, bool) {
 // answered: a context deadline that passed while a transaction waited for
 // a connection, for its first statement or for an answer, or a connection
 // not opened within its connect timeout. That is how a database still
-// waking from suspension shows (server design 5.3, "Waking the database"),
-// and how one that has stopped answering does; the request may be sent
-// again in a moment. It is false for a cancellation, for any error
+// waking from suspension shows, and how one that has stopped answering
+// does; the request may be sent again in a moment. It is false for a cancellation, for any error
 // Postgres sent, a statement or lock timeout among them (AsViolation's
 // Timeout), and for a connection refused or reset.
 func TimedOut(err error) bool {
@@ -173,7 +172,7 @@ func TimedOut(err error) bool {
 // LogAttrs are the log attributes of err, which may wrap a Postgres error:
 // that error is logged by its SQLSTATE, constraint, table, schema, column
 // and routine, never by its message or detail, which can quote a value a
-// statement read or was given (design 5.1). The error's own text is logged
+// statement read or was given. The error's own text is logged
 // too, for the context the chain adds, with the Postgres error's text cut
 // out of it; when the message or detail would still show, as they would
 // through a wrapper that copies them rather than wrapping, the text is

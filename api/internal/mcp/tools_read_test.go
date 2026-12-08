@@ -58,8 +58,8 @@ func TestListTasks(t *testing.T) {
 	assert.Equal(t, &q, w.ops.argsOf("ListTasks")[1].(wire.TaskListParams).Q)
 }
 
-// ops' refusals reach the model as design 11 says, its field names as the
-// tool names them; a refused clause is ops' fixed message and position.
+// ops' refusals reach the model, its field names as the tool names them; a
+// refused clause is ops' fixed message and position.
 func TestListTasksErrors(t *testing.T) {
 	w := newWorld(t)
 	session := w.connect(legacy, "gray:read")

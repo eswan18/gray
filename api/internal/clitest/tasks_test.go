@@ -795,7 +795,7 @@ func addTyped(t *testing.T, h *Harness, sub string, args ...string) (TaskRow, Re
 	return h.OwnTask(t, sub, task.ID), r, m[4]
 }
 
-// gray add reads a typed title (typed entry design 7) into the task the
+// gray add reads a typed title into the task the
 // server makes: a full line; a name that matches nothing stays in the title
 // of a task made in the personal project; --literal reads nothing; a refused
 // line and a flag that disagrees make nothing; and a hostile title reaches

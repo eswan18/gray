@@ -1,7 +1,7 @@
 import { pointIn, takesContextMenu } from "@/features/row-menu/context-menu";
 
 // Which contextmenu events a row takes for its own menu, and which it
-// leaves to the browser's (web design 6, "Quick actions").
+// leaves to the browser's.
 
 /** A row (a checkbox, a link and a field in an li) and a paragraph outside it, on an empty page. */
 function row() {

@@ -38,7 +38,7 @@ export function labelActionsName(name: string): string {
 type Asking = { label: Label; project: Project };
 
 /**
- * Manage's Labels (phase 2 design 6.8): a row for each project, in the
+ * Manage's Labels: a row for each project, in the
  * rail's order, its name, then its labels as chips, as the server lists
  * them (by code point), each a button named by the label's name whose menu
  * has Rename… and Delete label…; then "New label…", the pickers' form. A

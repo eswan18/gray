@@ -38,7 +38,7 @@ type Options struct {
 var fileStoreCheck = fileStoreSupported
 
 // A Store keeps one server's tokens. There is one source of truth per
-// server (design 8.2): the record, <Dir>/store, says which store holds the
+// server: the record, <Dir>/store, says which store holds the
 // tokens, and Load follows it and nothing else.
 //
 // Every write is whole: the keychain entry is replaced in one call, and a

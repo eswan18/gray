@@ -114,7 +114,7 @@ export type PhoneSheetProps = {
 };
 
 /**
- * A row's menu on a phone (web design 6, "Quick actions"): a sheet over
+ * A row's menu on a phone: a sheet over
  * the page, as the add button's is, a modal dialog named "Actions for
  * “<title>”", rising from the bottom (not with reduced motion), sitting
  * on the visual viewport's foot, every target at least 44 px. Opened by a

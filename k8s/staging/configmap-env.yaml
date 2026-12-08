@@ -1,4 +1,4 @@
-# Staging's configuration (design section 8). None of it is secret; the
+# Staging's configuration. None of it is secret; the
 # secrets come from gray-staging-secrets. bifrost reads this file's data as
 # every preview's starting environment, then sets APP_BASE_URL to the
 # preview's own address (its registry entry for gray).
@@ -34,8 +34,8 @@ data:
   # The server's pool size, its default, stated so that a change is a
   # visible edit. It refuses to start below 8.
   DATABASE_MAX_CONNS: "12"
-  # Where the server reads its Sentry DSN, for feedback and error reports
-  # (feedback and errors design, section 9): a file of the secrets volume,
+  # Where the server reads its Sentry DSN, for feedback and error reports:
+  # a file of the secrets volume,
   # which exists only once the owner has stored the DSN and named it in
   # this environment's SecretProviderClass (runbook, "Feedback and error
   # tracking: turning it on"). Until then there is no file, and reporting

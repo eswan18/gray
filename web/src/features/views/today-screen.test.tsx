@@ -14,7 +14,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
-// Today (phase 2 design 6.3): the Overview's Overdue and Today sections,
+// Today: the Overview's Overdue and Today sections,
 // from the Overview's own data (no new request), under the heading
 // "Today" and the count of both.
 

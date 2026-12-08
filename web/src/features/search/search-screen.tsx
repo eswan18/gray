@@ -53,9 +53,9 @@ type Mode = SearchInput["mode"];
 export const TITLE_DEBOUNCE_MS = 250;
 
 export const TITLE_TOO_LONG = `A title search is at most ${MAX_TITLE_CHARS} characters.`;
-/** BUSY for a clause: the person's one filter turn was taken (design 13). */
+/** BUSY for a clause: the person's one filter turn was taken. */
 export const FILTER_BUSY = "Gray is busy running another filter; try again in a moment.";
-/** A scope naming a project the person cannot see (phase 2 design 6.7). */
+/** A scope naming a project the person cannot see. */
 export const SCOPE_GONE = "This project was deleted, or you're no longer in it.";
 
 /**
@@ -108,7 +108,7 @@ function scopeRefused(err: unknown): boolean {
 }
 
 /**
- * The search screen (design 6, "Search"), at /search. The
+ * The search screen, at /search. The
  * address is the state: ?q=… is a title search, ?where=… a clause, so
  * Back and Forward, and a link (the home's "Show all"), restore both the
  * search and, from the query cache, its results.
@@ -533,7 +533,7 @@ function SearchPage({
 }
 
 /**
- * The search's project scope, above the field (phase 2 design 6.7): a chip
+ * The search's project scope, above the field: a chip
  * "In <name>", the name from the cached projects (a project they do not
  * hold is "a project"), and its button "Search all projects", which takes
  * the scope away.
@@ -606,7 +606,7 @@ function useScrollKept(key: string, pop: boolean): number | undefined {
   return restore;
 }
 
-/** A list's failure, in words fit to show: Gray's own for BUSY on a clause (design 13), the server's for a refused list, report's for the rest. */
+/** A list's failure, in words fit to show: Gray's own for BUSY on a clause, the server's for a refused list, report's for the rest. */
 function failureMessage(err: unknown, mode: Mode): string {
   if (!isApiError(err)) return UNEXPECTED_MESSAGE;
   if (err.kind === "busy") return mode === "where" ? FILTER_BUSY : messages.busy;

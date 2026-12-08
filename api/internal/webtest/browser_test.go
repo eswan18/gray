@@ -37,8 +37,8 @@ const (
 	// pollEvery is how often a wait checks its condition again.
 	pollEvery = 25 * time.Millisecond
 
-	// The desktop window, and the phone Phone emulates (design: desktop is
-	// 768 px wide and up).
+	// The desktop window, and the phone Phone emulates (desktop is 768 px
+	// wide and up).
 	desktopWidth, desktopHeight = 1280, 900
 	phoneWidth, phoneHeight     = 390, 844
 )

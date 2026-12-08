@@ -64,7 +64,7 @@ var endToEndFilters = []string{
 // allowed cast and the date keywords. TestAcceptedFiltersSeeOnlyTheCallersTasks
 // runs the rest of filtertest.Accepted, most of which match nothing here.
 var ordinaryFilters = []string{
-	// The default, everything, and the design's examples.
+	// The default, everything, and a few examples.
 	`true`,
 	filter.DefaultTaskFilter,
 	`due_date < CURRENT_DATE + 7`,

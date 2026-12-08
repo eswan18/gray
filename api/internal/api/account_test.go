@@ -16,7 +16,7 @@ import (
 	"github.com/eswan18/gray/api/internal/testdb"
 )
 
-// The account tag through the whole server (instant-open design 3.3): the
+// The account tag through the whole server (api/CLAUDE.md, "Server"): the
 // page carries the tag of a good account cookie, and every response to a
 // cookie caller names its account in Gray-Account.
 

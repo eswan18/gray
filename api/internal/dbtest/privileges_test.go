@@ -35,7 +35,7 @@ func TestTaskEventsAreAppendOnly(t *testing.T) {
 	requirePermissionDenied(t, err)
 }
 
-// Memberships are written only by the SECURITY DEFINER functions (spec 5.3).
+// Memberships are written only by the SECURITY DEFINER functions.
 func TestAppRoleCannotWriteMemberships(t *testing.T) {
 	db := testdb.Fresh(t)
 	a, b := newAccount(t, db), newAccount(t, db)
@@ -321,8 +321,8 @@ func TestViewPrivileges(t *testing.T) {
 	}
 }
 
-// USAGE and CREATE on the two schemas. gray_filter has nothing in gray
-// (spec 5.2), and gray_views keeps no CREATE once it owns the views.
+// USAGE and CREATE on the two schemas. gray_filter has nothing in gray,
+// and gray_views keeps no CREATE once it owns the views.
 func TestSchemaPrivileges(t *testing.T) {
 	db := testdb.Fresh(t)
 	rows, err := db.Owner.Query(context.Background(), `
@@ -353,8 +353,8 @@ func TestAppRoleOwnsNothing(t *testing.T) {
 }
 
 // gray_app may call every function but the trigger functions; gray_filter
-// only the two that the views and policies call; gray_views and PUBLIC none
-// (spec 5.3). A function in a view or a policy runs as the caller, not as the
+// only the two that the views and policies call; gray_views and PUBLIC none.
+// A function in a view or a policy runs as the caller, not as the
 // view's owner, so gray_views never calls them. Nobody needs EXECUTE on a
 // trigger function: Postgres does not check it when the trigger fires.
 func TestFunctionGrants(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The welcome (web design 5, "A first visit"): an account that has never
+// The welcome: an account that has never
 // had a task is welcomed on the Overview, under quick add, with an example
 // of typing a task, until its first task is added.
 

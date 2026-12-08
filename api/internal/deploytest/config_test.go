@@ -18,8 +18,8 @@ import (
 // may sign in. It is not secret.
 const ownerUserID = "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
 
-// section8 is each environment's ConfigMap, as design section 8 gives it,
-// but for CLI_CLIENT_ID, which TestEnvironmentConfig checks by its form.
+// section8 is each environment's ConfigMap, but for CLI_CLIENT_ID, which
+// TestEnvironmentConfig checks by its form.
 var section8 = map[string]map[string]string{
 	"prod": {
 		"ENV":                "prod",
@@ -147,7 +147,7 @@ func getenv(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
 
-// Each environment's ConfigMap is design section 8's column, and each names
+// Each environment's ConfigMap is its entry in section8, and each names
 // its own CLI client: set, in identity's form, and not the other's.
 func TestEnvironmentConfig(t *testing.T) {
 	// Skip, or fail under GRAY_REQUIRE_KUSTOMIZE, here rather than only in
@@ -279,7 +279,7 @@ func TestPreviewConfigLoads(t *testing.T) {
 	assert.Equal(t, secret["DATABASE_URL"], cfg.DatabaseURL)
 	assert.False(t, cfg.Production)
 	// A preview inherits staging's MCP_RESOURCE_URL, which is not on its
-	// own origin, so it serves no MCP: its /mcp answers 503 (design 6.7).
+	// own origin, so it serves no MCP: its /mcp answers 503.
 	_, on := cfg.MCPResource()
 	assert.False(t, on, "a preview serves no MCP")
 	assert.Equal(t, "MCP_RESOURCE_URL is not on APP_BASE_URL's origin", cfg.MCPOffReason())

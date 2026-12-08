@@ -293,8 +293,8 @@ jobs:
         # with every goroutine's stack while the job has time left. The
         # slowest package is internal/store, whose plan tests run here only
         # (//go:build !race): 140 s alone with GOMAXPROCS=1 and its Postgres
-        # held to half a CPU (membership design, 7.1, on a 10-core laptop;
-        # 41 s unlimited). 15 minutes is about six times that.
+        # held to half a CPU (on a 10-core laptop; 41 s unlimited). 15
+        # minutes is about six times that.
         if: ${{ !matrix.race }}
         env:
           GRAY_REQUIRE_DOCKER: "1"
@@ -381,9 +381,8 @@ jobs:
           '
 
   image:
-    # Keep this name stable: branch rules match required checks by name.
-    # It is not yet a required check of the main ruleset; add it once it
-    # has reported on a pull request (README.md, "Continuous integration").
+    # Keep this name stable: the main ruleset requires it by name
+    # (CLAUDE.md, "Repository").
     name: Image
     runs-on: ubuntu-latest
     # A cold build, every time: pulling the Node and Go images, building the
@@ -416,9 +415,8 @@ jobs:
         run: scripts/smoke-image.sh gray:ci
 
   cli:
-    # Keep this name stable: branch rules match required checks by name.
-    # It is not yet a required check of the main ruleset; add it once it
-    # has reported on a pull request (README.md, "Continuous integration").
+    # Keep this name stable: the main ruleset requires it by name
+    # (CLAUDE.md, "Repository").
     # The CLI's tests run in Go too, with cgo; this job builds gray for
     # every platform it supports, vets the CLI for each and for Windows,
     # compiles it for Windows, and runs its tests with cgo off, as the
@@ -753,9 +751,8 @@ jobs:
           retention-days: 7
 
   web:
-    # Keep this name stable: branch rules match required checks by name.
-    # It is not yet a required check of the main ruleset; add it once it
-    # has reported on a pull request (README.md, "Continuous integration").
+    # Keep this name stable: the main ruleset requires it by name
+    # (CLAUDE.md, "Repository").
     # It stands for the web jobs above, as the Go job does for the Go jobs,
     # by the same script: it passes only when the web checks and every
     # shard of the end-to-end suite passed, and runs whatever they did

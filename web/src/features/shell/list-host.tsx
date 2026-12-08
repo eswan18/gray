@@ -11,9 +11,9 @@ import {
 import { SearchBehindSlot } from "@/slots/search";
 
 /**
- * The one element the list screens' routes and a task's render (phase 2
- * design 6.9): /, /today, /upcoming, /projects/:id, /filters/:id and
- * /task/:id. At a list's own address it shows that list; at a task's, the
+ * The one element the list screens' routes and a task's render: /, /today,
+ * /upcoming, /projects/:id, /filters/:id and /task/:id. At a list's own
+ * address it shows that list; at a task's, the
  * list the task was opened from (task-entry.ts's listBehind: the address
  * a row's link, Enter or quick add's Open put in the task's history
  * entry), beside or under the task's panel on desktop and under its sheet

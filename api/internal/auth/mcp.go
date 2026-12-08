@@ -12,12 +12,11 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// The sign-in of /mcp, the MCP server (MCP design, section 6). An MCP
-// client presents a bearer token whose audience is MCP_RESOURCE_URL, the
-// MCP server's own resource, never /api's; cookies are never read. MCPGate
-// checks the token and the allowlist with no database work, so that
-// listing the tools touches no database; a tool call looks its Gray user
-// up with MCPUser, when it runs.
+// The sign-in of /mcp, the MCP server. An MCP client presents a bearer
+// token whose audience is MCP_RESOURCE_URL, the MCP server's own resource,
+// never /api's; cookies are never read. MCPGate checks the token and the
+// allowlist with no database work, so that listing the tools touches no
+// database; a tool call looks its Gray user up with MCPUser, when it runs.
 
 // The MCP scopes: the same two the API's bearer tokens carry, neither
 // implying the other.
@@ -49,9 +48,8 @@ func MCPMetadataURL(appBaseURL string) string {
 
 // MCPChallenge is the WWW-Authenticate value of a refusal on /mcp: Bearer,
 // then error when there is one, then the scope a client should ask for and
-// where the resource's metadata is, in the order MCP design 6.3 gives for
-// each. An insufficient_scope challenge names the scope before the
-// metadata; the others, the metadata first.
+// where the resource's metadata is. An insufficient_scope challenge names
+// the scope before the metadata; the others, the metadata first.
 func MCPChallenge(oauthError, scope, metadataURL string) string {
 	switch oauthError {
 	case "":
@@ -87,13 +85,12 @@ func MCPClaimsFrom(ctx context.Context) (MCPClaims, bool) {
 	return c, ok
 }
 
-// MCPGate is /mcp's sign-in (MCP design 6.3). It answers every refusal
-// itself, with the error envelope, and passes a request on only with a
-// token for the MCP server's resource, from a caller on the allowlist,
-// with gray:read or gray:write, its claims in the context for
-// MCPClaimsFrom. It never reads a cookie, never refreshes anything, and
-// does no database work: the Gray user is looked up by MCPUser when a tool
-// runs.
+// MCPGate is /mcp's sign-in. It answers every refusal itself, with the
+// error envelope, and passes a request on only with a token for the MCP
+// server's resource, from a caller on the allowlist, with gray:read or
+// gray:write, its claims in the context for MCPClaimsFrom. It never reads a
+// cookie, never refreshes anything, and does no database work: the Gray
+// user is looked up by MCPUser when a tool runs.
 //
 //   - MCP off (Config.MCPResource): 503 UNKNOWN_ERROR.
 //   - No Bearer token (no Authorization header, as httpx.HasAuthorization
@@ -176,10 +173,10 @@ var errNoMCPCaller = errors.New("auth: no MCP caller on the request")
 
 // MCPUser is the Gray user of the request's MCP caller, which MCPGate put
 // on the context: found, or created with their personal project on first
-// sight, by the same cached, single-flight, bounded lookup every other
-// path uses (mapUser). An MCP client sends no time zone, so a user first
-// seen here is in UTC (MCP design 6.5). The allowlist is checked again
-// here, as every path checks it before any lookup.
+// sight, by the same cached, single-flight, bounded lookup every other path
+// uses (mapUser). An MCP client sends no time zone, so a user first seen
+// here is in UTC. The allowlist is checked again here, as every path checks
+// it before any lookup.
 //
 // Its errors are *httpx.Error: UNAUTHORIZED for a caller off the
 // allowlist, and otherwise lookupError's: BUSY when the lookup found no

@@ -117,8 +117,7 @@ type refreshResult struct {
 // requests spend one token several times, and identity would end the
 // sign-in. A live entry is never evicted to make room.
 //
-// Two server processes can still both spend one token; run one replica
-// (design 6.2, known limitation).
+// Two server processes can still both spend one token; run one replica.
 type refresher struct {
 	call func(ctx context.Context, refreshToken string) (tokenResponse, error)
 	now  func() time.Time

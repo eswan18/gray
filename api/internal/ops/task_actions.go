@@ -13,7 +13,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The task actions (design sections 7.3, 8.2 and 8.3). Each resolves its
+// The task actions. Each resolves its
 // task reference, locks the task's row (store.LockTaskState: SELECT ... FOR
 // UPDATE on gray.tasks, waiting for any other action, edit or roll holding
 // it), decides from the row as it then is, makes its change and appends its
@@ -48,7 +48,7 @@ type actionOptions struct {
 // NamedOccurrence makes CompleteTask and SkipTask refuse a null occurrence
 // date for a task that has a due date, so that the occurrence guard (msgChanged)
 // cannot be passed by: the same call sent twice then completes or skips one
-// occurrence, never two (MCP design 9). It is refused after the task is
+// occurrence, never two. It is refused after the task is
 // locked and after the guard, with a VALIDATION_ERROR on occurrence_date,
 // "this task is due YYYY-MM-DD; give it as occurrence_date", and nothing
 // changes. An undated task, always a one-off, has no occurrence to name,
@@ -163,8 +163,8 @@ func unusableRule() error {
 	return Validation(invalid, map[string][]string{"rrule": {msg}})
 }
 
-// CompleteTask completes the current occurrence of the task ref names
-// (design section 8.2). A one-off gets completed_at. A repeating task's due
+// CompleteTask completes the current occurrence of the task ref names.
+// A one-off gets completed_at. A repeating task's due
 // date moves by its repeat mode, from the caller's today as the database
 // gives it; if its rule has no further occurrence, it gets completed_at
 // instead. Either way one completed event is logged, by the caller, whose
@@ -241,8 +241,8 @@ func (o *Ops) CompleteTask(ctx context.Context, userID uuid.UUID, ref string, in
 	return t, nil
 }
 
-// SkipTask skips the current occurrence of the repeating task ref names
-// (design section 8.3): its due date moves to the next occurrence on its
+// SkipTask skips the current occurrence of the repeating task ref names:
+// its due date moves to the next occurrence on its
 // schedule, whatever its repeat mode, and one skipped event is logged for
 // the occurrence skipped. A one-off is refused, and so is a task whose rule
 // has no later occurrence: it is to be completed or deleted instead.
@@ -295,8 +295,8 @@ func (o *Ops) SkipTask(ctx context.Context, userID uuid.UUID, ref string, in wir
 	return t, nil
 }
 
-// ReopenTask undoes one completion of the task ref names (design section
-// 8.3). A task with completed_at set, a one-off or a repeating task whose
+// ReopenTask undoes one completion of the task ref names. A task with
+// completed_at set, a one-off or a repeating task whose
 // rule ended, loses it. An active repeating task whose most recent event is
 // a completed event returns to that event's occurrence date. Either way one
 // reopened event is logged, whose occurrence date is the restored due date.
@@ -352,8 +352,8 @@ func (o *Ops) ReopenTask(ctx context.Context, userID uuid.UUID, ref string) (wir
 }
 
 // MoveTask moves the task ref names to the project in.ProjectID, which must
-// be a live project the caller is a member of, else NOT_FOUND (design
-// section 7.3). Labels belong to a project, so every live label link of the
+// be a live project the caller is a member of, else NOT_FOUND. Labels
+// belong to a project, so every live label link of the
 // task is retired first, links to deleted labels included; the result names
 // the live labels removed. Its comments and history move with it. Moving a
 // task to the project it is in changes nothing and removes nothing.
@@ -392,8 +392,8 @@ func (o *Ops) MoveTask(ctx context.Context, userID uuid.UUID, ref string, in wir
 	return res, nil
 }
 
-// SetTaskLabels makes labelIDs exactly the labels of the task ref names
-// (design section 7.3): a label not in the list is taken off, one not yet on
+// SetTaskLabels makes labelIDs exactly the labels of the task ref names:
+// a label not in the list is taken off, one not yet on
 // the task is put on, and one already on it stays. An id given twice counts
 // once, but every id counts against MaxLabelsPerTask, checked before
 // anything is looked up. Each label must be a live label of the task's

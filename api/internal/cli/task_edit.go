@@ -18,7 +18,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// gray edit (design 6.1): the flags of add, each mapped to a member of the
+// gray edit: the flags of add, each mapped to a member of the
 // task's PATCH, absent when not given and null when cleared; -t for the
 // title; the labels, set exactly or adjusted, by PUT /tasks/{id}/labels;
 // and -P, a move by POST /tasks/{id}/move, which TaskPatch cannot carry.
@@ -222,7 +222,7 @@ func readEdit(cmd *cobra.Command, f *editFlags) (anEdit, error) {
 		p.RRule = wire.Some(*rule)
 	case e.ruleSet:
 		// --every none: the rule goes, and with it what only a repeating
-		// task has (server design 7.3), unless a flag sets it.
+		// task has, unless a flag sets it.
 		e.ruleNone = true
 		p.RRule, p.RepeatMode, p.ReadyLeadDays = wire.Null[string](), wire.Null[string](), wire.Null[int]()
 	}
@@ -413,7 +413,7 @@ func (a *app) finishEdit(ctx context.Context, c *client.Client, cmd *cobra.Comma
 // a one-off task repeat, and its lead over into a ready date when e stops
 // it repeating, unless --ready (readyGiven) says what it is to be. A
 // repeating task has a lead and no ready date, a one-off task a ready date
-// and no lead (server design 7.3), and the server refuses a ready date on
+// and no lead, and the server refuses a ready date on
 // a repeating task, so the edit must change both. Each is counted from
 // due, the due date the task ends with, so that the task is ready on the
 // same day as before; where that cannot be, it is removed. Either way a

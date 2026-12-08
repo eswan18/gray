@@ -1,5 +1,4 @@
-// Package mcp is Gray's MCP server (MCP design, docs/superpowers/specs/
-// 2026-12-05-mcp-server-design.md): tools through which an assistant reads
+// Package mcp is Gray's MCP server: tools through which an assistant reads
 // and changes the signed-in person's tasks, projects, labels and saved
 // filters, at POST /mcp.
 //

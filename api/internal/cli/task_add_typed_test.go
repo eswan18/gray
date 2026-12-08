@@ -19,8 +19,8 @@ import (
 var homeOffice = wire.Project{ID: uuid.MustParse("40e00000-0000-4000-8000-000000000005"), Name: "Home Office",
 	CreatedAt: time.Date(2026, 11, 30, 15, 4, 5, 0, time.UTC), UpdatedAt: time.Date(2026, 11, 30, 15, 4, 5, 0, time.UTC)}
 
-// TestAddTyped: gray add reads its title as typed entry (typed entry design
-// 7): each marker, the requests each kind of line makes and no more, every
+// TestAddTyped: gray add reads its title as typed entry: each
+// marker, the requests each kind of line makes and no more, every
 // refusal and conflict before anything is sent, --literal, the notes on
 // stderr and the "read from the title" line. The account's today is
 // fakeapi's, Tuesday 2026-12-01, and its zone America/Chicago, where
@@ -391,7 +391,7 @@ func TestAddTyped(t *testing.T) {
 }
 
 // What gray add says of a typed title, where the words matter beyond the
-// goldens (typed entry design 7.3 to 7.5).
+// goldens.
 func TestAddTypedSays(t *testing.T) {
 	run := func(t *testing.T, before func(s *apiEnv), args ...string) result {
 		t.Helper()

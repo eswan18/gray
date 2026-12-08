@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The write budget (design 10): 60 at once, then one a second, per person;
-// a full bucket's entry is dropped, so idle people cost nothing.
+// The write budget: 60 at once, then one a second, per person; a full
+// bucket's entry is dropped, so idle people cost nothing.
 func TestBudget(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}
 	b := newBudget(clock.Now)

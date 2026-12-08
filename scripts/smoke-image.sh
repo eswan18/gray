@@ -348,8 +348,8 @@ case $(logs_of "$serve") in
   *'"msg":"starting"'*'"build":"'*) ;;
   *) fail "serve's starting line names no build" "$(logs_of "$serve")" ;;
 esac
-# With no Sentry DSN the server runs as before, reporting off, and says so
-# (feedback and errors design, 3.3); the public config says so too.
+# With no Sentry DSN the server runs with reporting off, and says so; the
+# public config says so too.
 case $(logs_of "$serve") in
   *'"msg":"reporting feedback and errors is off"'*) ;;
   *) fail "serve's log does not say reporting is off without a DSN" "$(logs_of "$serve")" ;;

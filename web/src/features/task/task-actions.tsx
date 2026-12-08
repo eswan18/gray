@@ -200,7 +200,7 @@ export function useTaskActionSends(
 }
 
 /**
- * Skip, Reopen and Delete (web design 6): the desktop panel's footer
+ * Skip, Reopen and Delete: the desktop panel's footer
  * (place "footer"), the phone sheet's header ("header", 44 px targets,
  * Delete an icon named "Delete task"). Each is sent as useTaskActionSends
  * says, and is shown only once answered.

@@ -6,9 +6,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// SavedFilter is one of the caller's saved filters (design section 9.5).
-// Where is the filter expression, a SQL WHERE clause over api.tasks, exactly
-// as the user wrote it. Position is the client's to order filters by.
+// SavedFilter is one of the caller's saved filters. Where is the filter
+// expression, a SQL WHERE clause over api.tasks, exactly as the user wrote
+// it. Position is the client's to order filters by.
 type SavedFilter struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
@@ -42,8 +42,8 @@ type FilterValidation struct {
 	Error *FilterError `json:"error"`
 }
 
-// FilterError says what is wrong with a filter expression (design section
-// 9.4). Position, when known, is where in the expression the problem is.
+// FilterError says what is wrong with a filter expression. Position, when
+// known, is where in the expression the problem is.
 type FilterError struct {
 	Kind     string `json:"kind"`
 	Message  string `json:"message"`

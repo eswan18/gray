@@ -33,10 +33,9 @@ export function useMe() {
 
 /**
  * How a screen reads its list. behind: the screen is the list behind an
- * open task (phase 2 design 6.9; features/shell/screen-heading.tsx's
- * useBehindTask), so what is cached is not read again as it mounts: no
- * one is looking at it, and every list is read again after any change,
- * through the refetch gate.
+ * open task (features/shell/screen-heading.tsx's useBehindTask), so what is
+ * cached is not read again as it mounts: no one is looking at it, and every
+ * list is read again after any change, through the refetch gate.
  */
 export interface ListOptions {
   behind?: boolean;

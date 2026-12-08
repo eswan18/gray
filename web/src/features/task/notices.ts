@@ -1,5 +1,5 @@
 // The panel's pieces' one way to the toaster and to the words for failed
-// actions (web design 7): the app's toast store and its report.
+// actions: the app's toast store and its report.
 import { describeFailure } from "@/lib/report";
 import { toast } from "@/ui/toast-store";
 

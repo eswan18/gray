@@ -8,9 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// The browser's errors (feedback and errors design, 4.3). What the page
-// sends is read as untrusted: every field is checked or scrubbed here,
-// whatever the page's own bounds.
+// The browser's errors. What the page sends is read as untrusted: every
+// field is checked or scrubbed here, whatever the page's own bounds.
 
 // BrowserError is what the web app sends of an error it met
 // (webwire.ErrorReport, as internal/api reads it).

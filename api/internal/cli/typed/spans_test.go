@@ -8,7 +8,7 @@ import (
 )
 
 // caseSpans are the exact spans of each case row's parts, then its notes,
-// in code points (design 5.1, 5.15): "kind start-end". TestCases holds a
+// in code points: "kind start-end". TestCases holds a
 // part's text to its span; this holds the span to its place, so that a
 // reading that put a part on another occurrence of its words, or counted
 // in another unit, fails. A row with neither parts nor notes has none.

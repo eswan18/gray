@@ -204,14 +204,13 @@ async function addTo<T extends { id: string }>(
 }
 
 /**
- * Marks the task completed on screen now (web design 6: the row updates
- * at once): completed_at becomes the current time wherever the cache
- * shows the task, its own key included when it is kept (a guess is never
- * written where nothing was). Returns what puts the task back as it was:
- * the lists' rows as task was given, and on its own key only the guess
- * taken back, so that a task given with an edit not yet answered (the
- * panel's checkbox gives the task as the panel shows it) never puts that
- * edit there.
+ * Marks the task completed on screen now (the row updates at once):
+ * completed_at becomes the current time wherever the cache shows the task,
+ * its own key included when it is kept (a guess is never written where
+ * nothing was). Returns what puts the task back as it was: the lists' rows
+ * as task was given, and on its own key only the guess taken back, so that a
+ * task given with an edit not yet answered (the panel's checkbox gives the
+ * task as the panel shows it) never puts that edit there.
  */
 export function markCompleting(qc: QueryClient, task: Task): () => void {
   const original = task;

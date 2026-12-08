@@ -30,9 +30,9 @@ export type TaskViewProps = {
 };
 
 /**
- * One task, as the desktop panel and the phone's sheet show it (web
- * design 6): the round checkbox and the title; the description; the
- * fields (Due, Ready, Priority, Project, Labels, Repeats, When overdue);
+ * One task, as the desktop panel and the phone's sheet show it: the round
+ * checkbox and the title; the description; the fields (Due, Ready, Priority,
+ * Project, Labels, Repeats, When overdue);
  * the comments; and, on desktop, the actions. Project, Labels, the
  * comments, the actions and the checkbox come from the host
  * (task-host.tsx) and are left out without it.

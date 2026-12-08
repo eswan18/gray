@@ -1,6 +1,6 @@
 /**
- * How Manage's "Edit…" opens a saved filter's screen with its editor open
- * (phase 2 design 6.8): the address's state, which the filter's screen
+ * How Manage's "Edit…" opens a saved filter's screen with its editor open:
+ * the address's state, which the filter's screen
  * reads as it arrives. Nothing else of the state is read here,
  * and a state from anything else, or from an older build, is not this.
  */

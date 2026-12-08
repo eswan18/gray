@@ -1,7 +1,7 @@
 import { nowFor } from "@/lib/typed/reference";
 
 /**
- * Now, for a parse (typed entry design 6): the device's clock read in the
+ * Now, for a parse: the device's clock read in the
  * account's zone, never the browser's, and held to the account's today.
  * The clock is a parameter, so no fake timers are needed.
  */

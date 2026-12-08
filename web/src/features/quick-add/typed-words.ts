@@ -5,7 +5,7 @@ import { phrase, phraseText, type Phrase } from "@/lib/phrase";
 import type { Given, Note, Refusal, Result, WhenPart } from "@/lib/typed/typed";
 
 /**
- * What quick add says of a typed line (typed entry design 8.1 and 8.5): the
+ * What quick add says of a typed line: the
  * chips, the notes and the refusals, in the web's words. Pure, so that the
  * chips and the status that reads them out say the same.
  */
@@ -40,7 +40,7 @@ export type ChipModel = {
   keep: readonly string[];
 } & (
   | { kind: "due" | "repeat" | "priority" | "project" | "label" }
-  /** A name whose list is on its way (design 8.3): a project's or a label's. */
+  /** A name whose list is on its way: a project's or a label's. */
   | { kind: "pending"; of: "project" | "label" }
 );
 
@@ -84,7 +84,7 @@ function chip(
 }
 
 /**
- * A pending chip: a name whose list is on its way (design 8.3), without ×.
+ * A pending chip: a name whose list is on its way, without ×.
  * Its face is the name and an ellipsis ("Home …"), its kind's mark before
  * it standing for the marker typed; a screen reader hears what was typed.
  */
@@ -102,8 +102,7 @@ function pendingChip(note: Note): ChipModel {
 }
 
 /**
- * The chips of result, in the fixed order whatever the text's (design
- * 8.1): due, repeat, priority, project, labels, each label once in the
+ * The chips of result, in the fixed order whatever the text's: due, repeat, priority, project, labels, each label once in the
  * order first typed, its × keeping every occurrence; pending are the
  * not-looked-up notes whose lists are on their way, shown in their kind's
  * place.
@@ -177,7 +176,7 @@ export const SHOWN_NOTES = 10;
 export const moreWords = (n: number) => `and ${n} more`;
 
 /**
- * The status' words, which describe the field too (design 8.6): "Read from
+ * The status' words, which describe the field too: "Read from
  * the title: due tomorrow at 14:00, priority 2, label health.", then the
  * notes, then the refusal; "" for nothing. Bounded as the list is.
  */
@@ -196,11 +195,11 @@ export function summaryOf(
     .join(" ");
 }
 
-/** What the status says when Enter is pressed while a list is on its way (design 8.3). */
+/** What the status says when Enter is pressed while a list is on its way. */
 export const STILL_LOOKING =
   "Still looking up your projects and labels. Press Enter again in a moment.";
 
-/** The refusal of a line that leaves nothing for a title (design 8.5). */
+/** The refusal of a line that leaves nothing for a title. */
 export const NO_TITLE = "Add a title too: every word was read as a detail of the task.";
 
 /** The project id in a sentence: its name, else your personal project, else this project. */
@@ -212,7 +211,7 @@ function projectWords(id: string, ctx: Context, capital: boolean): Phrase {
 }
 
 /**
- * A note in the web's words (design 8.5), or null for a not-looked-up note,
+ * A note in the web's words, or null for a not-looked-up note,
  * whose words depend on whether its list failed (failedNote). points are
  * the line's code points, split once (Scanned.points), for the whole phrase
  * of a repeat that names no period.
@@ -240,12 +239,12 @@ export function noteWords(note: Note, points: readonly string[], ctx: Context): 
   }
 }
 
-/** A not-looked-up note whose list could not be loaded (design 8.3): which list failed decides the words. */
+/** A not-looked-up note whose list could not be loaded: which list failed decides the words. */
 export function failedNote(note: Note, failed: "projects" | "labels"): Phrase {
   return phrase`Your ${[failed]} couldn't be loaded, so “${note.text}” stays in the title.`;
 }
 
-/** The note for a parse that used now in a zone the browser does not know (design 8.5). */
+/** The note for a parse that used now in a zone the browser does not know. */
 export function zoneNote(zone: string): Phrase {
   return phrase`This browser doesn't know the time zone ${zone}, so the time is taken as not yet passed today.`;
 }
@@ -258,8 +257,8 @@ const TWO: Record<Extract<Refusal, { kind: "duplicate" }>["of"], string> = {
 };
 
 /**
- * A refusal in the web's words (design 8.5). A conflict is with More,
- * which gives a due date, a due time and a project (8.4); the CLI's flag's
+ * A refusal in the web's words. A conflict is with More,
+ * which gives a due date, a due time and a project; the CLI's flag's
  * none, a priority and a rule never come from it, and are said plainly.
  */
 export function refusalWords(refusal: Refusal, result: Result, given: Given, ctx: Context): Phrase {
@@ -289,7 +288,7 @@ export function refusalWords(refusal: Refusal, result: Result, given: Given, ctx
 
 /**
  * The refusal of labels chosen under More for a project the task no longer
- * goes to (design 8.4, 8.5): the title names another, or a project it
+ * goes to: the title names another, or a project it
  * named was taken back. It names where the task goes, not who named it.
  */
 export function labelsElsewhere(theirs: string, inEffect: string, ctx: Context): Phrase {
@@ -302,14 +301,14 @@ function owner(id: string, ctx: Context): Phrase {
   return name === null ? ["another project’s"] : [{ bdi: name }, "’s"];
 }
 
-/** The line over More's labels while they are another project's than the task's (design 8.4): "Personal’s labels". */
+/** The line over More's labels while they are another project's than the task's: "Personal’s labels". */
 export function labelsOfWords(id: string, ctx: Context): Phrase {
   const theirs = owner(id, ctx);
   return typeof theirs[0] === "string" ? ["Another project’s labels"] : phrase`${theirs} labels`;
 }
 
 /**
- * The line under a row of More whose value the title sets (design 8.4):
+ * The line under a row of More whose value the title sets:
  * "From the title: “due tom 2pm”", each marker's words as typed, isolated;
  * it describes the row's controls the title sets.
  */

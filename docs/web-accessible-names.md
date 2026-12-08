@@ -124,8 +124,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   "Add project" and "Cancel" under the select; under the labels, the
   button "New label…" opens the field "Name of the new label" with
   "Add label" and "Cancel" (see "A new project or label").
-- More shows the values in effect, the title's among them (typed entry
-  design 8.4). A value a marker in the title sets keeps its control's
+- More shows the values in effect, the title's among them. A value a
+  marker in the title sets keeps its control's
   name, and the control is described by its row's line `From the title:
   “<the words typed>”` (`From the title: “due tom 2pm”`; `From the
   title: “+health”, “#errands”` for the labels): "Due date" and "Due
@@ -267,9 +267,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 
 ## Quick add's chips
 
-What quick add reads from its line (typed entry design, section 8), under
-the field: on desktop under the field's row, in the phone's sheet under
-its field.
+What quick add reads from its line, under the field: on desktop under the
+field's row, in the phone's sheet under its field.
 
 - The list "Read from the title", shown only when something was read. Its
   items, in this order whatever the order typed, read as: "Due tomorrow
@@ -283,9 +282,9 @@ its field.
   is at least 24 px each way (44 px on a phone). Pressed, focus moves to
   the next such button, else the one before, else the field.
 - Notes, plain lines under the list: `No project is called “Hoem”, so
-  “/Hoem” stays in the title.` and the others of the design's 8.5; at
+  “/Hoem” stays in the title.` and the other notes; at
   most 10, then a line "and <N> more". A note shows once its words are
-  finished (the design's 8.7): never while `/Hoem` is being typed, but
+  finished: never while `/Hoem` is being typed, but
   once a space follows it, the caret leaves it, the field loses focus,
   typing pauses for a second, or Enter is pressed.
 - A refusal, under them: `The title has two priorities, “p1” and “p2”.
@@ -371,7 +370,7 @@ so that the title is heard once.
 
 ## A new project or label
 
-The pickers' way to make one (web design 6, "A new project or label"), the same wherever it is:
+The pickers' way to make one, the same wherever it is:
 
 - "New project…" is a select's last option (quick add's Project, the
   panel's Project), never a project: chosen, by the pointer, the open
@@ -401,7 +400,7 @@ The pickers' way to make one (web design 6, "A new project or label"), the same 
 
 ## A row's menu of quick actions
 
-Every row's, wherever rows are (web design 6, "Quick actions").
+Every row's, wherever rows are.
 
 - Desktop: the menu `Actions for “<title>”` (role `menu`), opened by the
   row's ⋮, a right-click on the row (`contextmenu`; with Shift the

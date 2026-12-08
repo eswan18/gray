@@ -14,7 +14,7 @@ import (
 )
 
 // asFilter runs fn as user in a gray_app transaction that has switched to
-// gray_filter, as the server runs a user's filter (spec 5.1). Like AsUser,
+// gray_filter, as the server runs a user's filter. Like AsUser,
 // it commits when fn returns nil and returns fn's error otherwise. A switch
 // that did not take fails the test, so fn never runs as gray_app.
 func asFilter(t *testing.T, db *testdb.DB, user uuid.UUID, fn func(pgx.Tx) error) error {
@@ -77,8 +77,8 @@ func filterRoleSeesOwnTasksOnly(t *testing.T, db *testdb.DB) {
 // The database does not stop a filter undoing the switch. gray_filter can
 // RESET ROLE, since the session is still gray_app's, and can call set_config
 // to change role or app.current_user_id. What prevents that is the server's
-// parser, which allows only allowlisted functions in a single expression
-// (spec 5.1), so nothing here asserts that those are blocked.
+// parser, which allows only allowlisted functions in a single expression,
+// so nothing here asserts that those are blocked.
 func TestFilterRoleCannotTouchTables(t *testing.T) {
 	filterRoleCannotTouchTables(t, testdb.Fresh(t))
 }
@@ -165,8 +165,8 @@ func TestFilterRoleFailsClosed(t *testing.T) {
 }
 
 // api.tasks belongs to gray_views, and so does gray.tasks_computed, which it
-// reads: both run with gray_views' rights, which a filter's role lacks
-// (spec 5.4). gray_views owns nothing else and keeps no CREATE on either
+// reads: both run with gray_views' rights, which a filter's role lacks.
+// gray_views owns nothing else and keeps no CREATE on either
 // schema once the migration has handed the views over.
 func TestApiViewOwnedByWeakRole(t *testing.T) {
 	apiViewOwnedByWeakRole(t, testdb.Fresh(t))

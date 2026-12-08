@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 
 import { Linkified } from "@/lib/linkify";
 
-// A description or a comment is the user's plain text (web design 9): its
+// A description or a comment is the user's plain text: its
 // line breaks kept, its http and https URLs links, and nothing in it able
 // to become markup or a link of another scheme.
 

@@ -8,9 +8,10 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 )
 
-// The bounds on the requests in flight on the User routes (design section
-// 5.3, "Requests in flight"). Every such request holds at most one pooled database connection at
-// a time, and takes its slot before it touches the database, so:
+// The bounds on the requests in flight on the User routes (api/CLAUDE.md,
+// "Server"). Every such request holds at most one pooled database
+// connection at a time, and takes its slot before it touches the database,
+// so:
 //
 //   - one user holds at most maxRequestsPerUser connections, however many
 //     requests they send at once;

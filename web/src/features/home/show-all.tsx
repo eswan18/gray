@@ -11,8 +11,7 @@ export function tasksText(n: number): string {
 
 /**
  * The search for every task of a section: its clause, exactly as shown
- * (design 5, "Section limits"), narrowed to the project projectId on a
- * project's screen (phase 2 design 6.5), by its id, never its name.
+ * narrowed to the project projectId on a project's screen, by its id, never its name.
  */
 export function showAllHref(section: HomeSection, projectId?: string): string {
   const href = "/search?where=" + encodeURIComponent(section.sql);

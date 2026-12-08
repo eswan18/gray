@@ -7,7 +7,7 @@ import { answers, ok } from "@/test/http";
 import { renderWithProviders } from "@/test/render";
 import { serveWorld, TODAY, typist, work } from "@/test/typed-world";
 
-// Quick add on each screen (phase 2 design 8): on a project's screen it
+// Quick add on each screen: on a project's screen it
 // adds to that project, unless a typed /Other or More's Project chooses
 // another; on Today's it dates the task today, unless a date is typed or
 // chosen; anywhere else, the personal project and no date. The defaults

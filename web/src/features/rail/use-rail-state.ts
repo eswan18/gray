@@ -51,8 +51,7 @@ function focusVisible(el: Element): boolean {
 }
 
 /**
- * When the rail opens over the page and when it closes (phase 2 design
- * 5.3):
+ * When the rail opens over the page and when it closes:
  *
  *   - a mouse or a pen resting on it for OPEN_AFTER_MS opens it; one that
  *     leaves sooner opens nothing. A finger never does: a tap goes where

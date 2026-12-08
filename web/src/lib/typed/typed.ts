@@ -15,8 +15,7 @@ import {
 import { FOLD } from "@/lib/typed/fold.gen";
 
 /**
- * Typed task entry (docs/superpowers/specs/2026-12-04-typed-entry-design.md,
- * section 5): a line such as "Call dentist due tom 2pm p2 +health", whose
+ * Typed task entry: a line such as "Call dentist due tom 2pm p2 +health", whose
  * markers set a new task's fields and whose other words are its title.
  *
  * This is a port of the CLI's parser, api/internal/cli/typed, and of the
@@ -26,26 +25,25 @@ import { FOLD } from "@/lib/typed/fold.gen";
  * holds it to the Go's whole result for every case of the Go's tests and
  * thousands more, which the Go writes to typed-cases.gen.json (make
  * typed-cases); names fold by fold.gen.ts, which the Go writes beside it.
- * Change the Go and this together, then regenerate (design 9).
+ * Change the Go and this together, then regenerate (web/CLAUDE.md, "Web app").
  *
  * It is pure: today, now and the caller's projects and labels are inputs,
  * and nothing here reads a clock or a time zone. Offsets are code points,
- * never UTF-16 units (design 5.1). The design's section 9.1 lists what
- * JavaScript gets wrong by default, and this port avoids each: it iterates
- * code points; its white space is WHITE_SPACE, never \s or trim(); it lowers
- * A to Z by arithmetic, never toLowerCase; it reads digits as [0-9] one by
- * one, never Number or parseInt on the raw text; its dates are integers
- * (lib/repeat's day numbers), never Date; its tables are Maps; its quotes
- * are six exact code points; and plainRule is the design's expression,
- * verbatim.
+ * never UTF-16 units. It avoids what JavaScript gets wrong by default
+ * (web/CLAUDE.md, "Traps"): it iterates code points; its white space is
+ * WHITE_SPACE, never \s or trim(); it lowers A to Z by arithmetic, never
+ * toLowerCase; it reads digits as [0-9] one by one, never Number or
+ * parseInt on the raw text; its dates are integers (lib/repeat's day
+ * numbers), never Date; its tables are Maps; its quotes are six exact code
+ * points; and plainRule is the Go's expression, verbatim.
  */
 
 // ---------------------------------------------------------------- the result
 
-/** What a part of the text sets (design 5.15): Go's Kind. */
+/** What a part of the text sets: Go's Kind. */
 export type Kind = "due" | "date" | "repeat" | "priority" | "project" | "label";
 
-/** The kinds of note (design 5.13). */
+/** The kinds of note. */
 export type NoteKind =
   | "unknown-project"
   | "ambiguous-project"
@@ -60,7 +58,7 @@ export type NoteKind =
 export type Name = { id: string; name: string };
 
 /**
- * The caller's own value for each field (design 5.12): quick add's "More".
+ * The caller's own value for each field: quick add's "More".
  * A member left out is not given; null is a CLI flag's none, which differs
  * from every value the text gives (the web never gives it).
  */
@@ -72,11 +70,11 @@ export type Given = {
   rrule?: string | null;
 };
 
-/** What resolve needs beyond the text (design 6, 5.8): Go's Input. */
+/** What resolve needs beyond the text: Go's Input. */
 export type Input = {
-  /** The account's date. One outside 1900-01-01 to 2200-12-31, or none, is not known (design 6). */
+  /** The account's date. One outside 1900-01-01 to 2200-12-31, or none, is not known. */
   today: DateString;
-  /** Minutes past midnight in the account's zone, 0 to 1440, 1440 being a day passed whole (design 6). */
+  /** Minutes past midnight in the account's zone, 0 to 1440, 1440 being a day passed whole. */
   now: number;
   /** The default project, defaultProjectId(me). */
   defaultProject: string;
@@ -100,10 +98,10 @@ export type PriorityPart = Spanned & { kind: "priority"; priority: number };
 /** A project or a label: the id and the name it matched. */
 export type NamePart = Spanned & { kind: "project" | "label"; id: string; name: string };
 
-/** A marker the text took (design 5.15): its kind, span in code points, source text and value. */
+/** A marker the text took: its kind, span in code points, source text and value. */
 export type Part = WhenPart | RepeatPart | PriorityPart | NamePart;
 
-/** Why words that looked like a marker stay in the title (design 5.13). */
+/** Why words that looked like a marker stay in the title. */
 export type Note = {
   kind: NoteKind;
   start: number;
@@ -120,7 +118,7 @@ export type Note = {
   why: string;
 };
 
-/** Why a line makes no task (design 5.12). */
+/** Why a line makes no task. */
 export type Refusal =
   | { kind: "duplicate"; of: "due" | "repeat" | "priority" | "project"; texts: [string, string] }
   | {
@@ -131,9 +129,9 @@ export type Refusal =
   | { kind: "needs-date" }
   | { kind: "no-title" };
 
-/** A parse (design 5.15): Go's Result. Its lists are never null. */
+/** A parse: Go's Result. Its lists are never null. */
 export type Result = {
-  /** The words not taken (design 5.9); "" when refused. */
+  /** The words not taken; "" when refused. */
   title: string;
   due_date: DateString | null;
   due_time: string | null;
@@ -151,11 +149,11 @@ export type Result = {
   uses_now: boolean;
   /** The kept texts no marker used, in the order given. */
   unused_kept: string[];
-  /** The code point offsets of the backslashes escapes removed from the title, in text order (design 5.3); set when refused too. */
+  /** The code point offsets of the backslashes escapes removed from the title, in text order; set when refused too. */
   escapes: number[];
 };
 
-/** What a scanned line needs before resolve (design 7.2): Go's Needs. */
+/** What a scanned line needs before resolve: Go's Needs. */
 export type Needs = {
   today: boolean;
   now: boolean;
@@ -168,8 +166,8 @@ export type Needs = {
 export { FIRST_DATE, LAST_DATE, MAX_INTERVAL };
 
 /**
- * The owner's rule of design 5.11, the one place it lives, as
- * namedDaysStartToday in the Go's when.go: a typed repeat with no date starts on the first day on or
+ * The owner's decision, in this one place and namedDaysStartToday in the
+ * Go's when.go: a typed repeat with no date starts on the first day on or
  * after today that it lands on, so "every mon,wed,fri" typed on a Friday
  * starts that Friday. Reversing it is this line and the Go's, then make
  * typed-cases.
@@ -182,23 +180,23 @@ const SLASH = 0x2f;
 const PLUS = 0x2b;
 const HASH = 0x23;
 /**
- * BACKSLASH: the one code point that escapes (design 5.3), compared as a
+ * BACKSLASH: the one code point that escapes, compared as a
  * number: not the full-width backslash, the yen or won sign a font may draw
  * for it, or the set minus.
  */
 const BACKSLASH = 0x5c;
 
-/** isSpace: design 5.1's white space, Go's unicode.IsSpace. */
+/** isSpace: white space as Go's unicode.IsSpace reads it. */
 function isSpace(cp: number): boolean {
   return WHITE_SPACE.has(cp);
 }
 
-/** isSigil: a code point that begins a name (design 5.3): / a project's, + and # a label's. */
+/** isSigil: a code point that begins a name: / a project's, + and # a label's. */
 function isSigil(cp: number): boolean {
   return cp === SLASH || cp === PLUS || cp === HASH;
 }
 
-/** family: a quote character's family (design 5.1): 1 double, 2 single, 0 none. */
+/** family: a quote character's family: 1 double, 2 single, 0 none. */
 function family(cp: number): 0 | 1 | 2 {
   switch (cp) {
     case 0x22:
@@ -213,7 +211,7 @@ function family(cp: number): 0 | 1 | 2 {
   return 0;
 }
 
-/** word: a word of the text (design 5.2). */
+/** word: a word of the text. */
 type Word = {
   start: number; // code points, end exclusive
   end: number;
@@ -222,7 +220,7 @@ type Word = {
   quoted: boolean; // it begins with a quoted span: title text, never read
   named: boolean; // it is a sigil (/, + or #) and a quoted span, after a backslash or not
   name: string; // that span's content
-  /** Its first code point is a backslash and more follow: an escape when the rest would begin a marker (design 5.3). */
+  /** Its first code point is a backslash and more follow: an escape when the rest would begin a marker. */
   backslashed: boolean;
 };
 
@@ -232,7 +230,7 @@ function unescaped(w: Word): Word {
 }
 
 /**
- * split: the text's words (design 5.2). White space between words is
+ * split: the text's words. White space between words is
  * skipped; a quote character that is a word's first code point, or its
  * second after a sigil (/, + or #), or its third after a backslash and a
  * sigil, opens a quoted span when a later code point of its
@@ -305,7 +303,7 @@ function split(points: readonly string[], cps: readonly number[]): Word[] {
  * lowerWord (dates) and keyword (typed): word with its ASCII letters in
  * lower case, or null when it holds any code point outside printable ASCII,
  * U+0021 to U+007E, so that a look-alike or a full-width letter is never
- * read as a keyword or a form (design 5.1). Never toLowerCase, whose
+ * read as a keyword or a form. Never toLowerCase, whose
  * Turkish and Lithuanian rules, and İ, would read other words.
  */
 function lowerWord(word: string): string | null {
@@ -397,7 +395,7 @@ type DateRead =
 const NOT_A_DATE: DateRead = { shape: "not-a-date" };
 
 /**
- * DateWords: a date at the start of words (design 5.4), by the shapes of
+ * DateWords: a date at the start of words, by the shapes of
  * its words alone, needing no today. The forms, first match taken: MONTH
  * DAY [YEAR] and DAY MONTH [YEAR]; then one word: today or tod, tomorrow
  * or tom, yesterday, a weekday, +N and a unit, YYYY-MM-DD, MM-DD, M/D or
@@ -559,7 +557,7 @@ function sundayFirst(d: CivilDate): number {
 const FIRST_DAY = dayNumber(parseDate(FIRST_DATE) ?? { year: 1900, month: 1, day: 1 });
 const LAST_DAY = dayNumber(parseDate(LAST_DATE) ?? { year: 2200, month: 12, day: 31 });
 
-/** inRange: whether day number n is a date a task may have, 1900-01-01 to 2200-12-31 (design 5.4). */
+/** inRange: whether day number n is a date a task may have, 1900-01-01 to 2200-12-31. */
 function inRange(n: number): boolean {
   return n >= FIRST_DAY && n <= LAST_DAY;
 }
@@ -571,7 +569,7 @@ type TimeRead =
   | { shape: "no-such-time" };
 
 /**
- * TimeWord: one word as a time of day (design 5.4), comparing am, pm and
+ * TimeWord: one word as a time of day, comparing am, pm and
  * noon without ASCII case: H:MM or HH:MM, 24-hour; H or H:MM and am or pm,
  * H from 1 to 12; noon. A word of such a shape that names no time is
  * no-such-time; anything else, a bare number and midnight among them, is
@@ -625,7 +623,7 @@ const BY_DAY_MONDAY_FIRST = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 /**
  * Every: the rule the CLI's --every writes for preset, for the presets
- * typed entry builds (design 5.6): day, week, month, year; Nd, Nw, Nm, Ny
+ * typed entry builds: day, week, month, year; Nd, Nw, Nm, Ny
  * with N from 1 to 1000, and no INTERVAL for 1; weekday; month-end; and
  * weekday names joined by commas, each once, Monday first, all seven being
  * FREQ=DAILY. null for anything Every refuses.
@@ -663,7 +661,7 @@ function every(preset: string): string | null {
 /** timeRead (when.go): a time a phrase reads, by its shape. */
 type PhraseTime = { read: Exclude<TimeRead, { shape: "not-a-time" }>; word: number };
 
-/** segment: a marker as scan reads it (design 5.10, step 2), before anything that needs today or a list. */
+/** segment: a marker as scan reads it (step 2), before anything that needs today or a list. */
 type Segment = {
   kind: Kind;
   first: number; // the words it covers, inclusive
@@ -673,7 +671,7 @@ type Segment = {
   dateFirst: number;
   dateLast: number;
   time: PhraseTime | null;
-  timeFirst: boolean; // the time came before the date (design 5.4's second form)
+  timeFirst: boolean; // the time came before the date (due 3pm fri)
   // repeat: the rule, or why the period names none.
   rule: string;
   periodFirst: number;
@@ -700,21 +698,21 @@ function segment(kind: Kind, first: number, last: number): Segment {
   };
 }
 
-/** isShortcut: a word of design 5.3's row 4, "+", digits and d, w, m or y: always a relative date. */
+/** isShortcut: "+", digits and d, w, m or y: always a relative date. */
 function isShortcut(s: string): boolean {
   return s.startsWith("+") && isShortcutBody(s.slice(1));
 }
 
-/** sigilKind: what a word that begins with sigil names (design 5.3, rows 5 and 6): / a project, + and # a label. */
+/** sigilKind: what a word that begins with sigil names: / a project, + and # a label. */
 function sigilKind(text: string): "project" | "label" {
   return text.startsWith("/") ? "project" : "label";
 }
 
 /**
  * hashName: whether name, what follows a # in a plain word, makes the word
- * a label word (design 5.3, row 6): when it holds a code point other than
+ * a label word: when it holds a code point other than
  * an ASCII digit or #, tested as [0-9] one unit at a time, never by Number
- * or a \d of some other script (design 9.1). So #123, # and ## are text.
+ * or a \d of some other script. So #123, # and ## are text.
  * A unit outside ASCII, a lone surrogate's too, is neither, as the Go's
  * stray byte is.
  */
@@ -727,7 +725,7 @@ function hashName(name: string): boolean {
 }
 
 /**
- * readMarkers: the words left to right (design 5.10, step 2), each
+ * readMarkers: the words left to right (step 2), each
  * marker's words never read again; and the escapes' words: a word that
  * begins with a backslash, whose rest, standing in its place, would begin
  * a marker. An escape covers its own word only, and is never read.
@@ -757,7 +755,7 @@ function readMarkers(ws: readonly Word[]): { segs: Segment[]; escapes: number[] 
   return { segs, escapes };
 }
 
-/** markerAt: the marker ws[i] begins (design 5.3), or null when it is text. */
+/** markerAt: the marker ws[i] begins, or null when it is text. */
 function markerAt(ws: readonly Word[], i: number): Segment | null {
   const w = ws[i];
   if (w.quoted || w.backslashed) return null;
@@ -772,7 +770,7 @@ function markerAt(ws: readonly Word[], i: number): Segment | null {
   if (s !== null) {
     switch (s) {
       case "due":
-      case "du": // du is due typed short, the same in everything (row 1)
+      case "du": // du is due typed short, the same in everything
         return dueAt(ws, i);
       case "every":
         return everyAt(ws, i);
@@ -799,7 +797,7 @@ function markerAt(ws: readonly Word[], i: number): Segment | null {
 
 // ------------------------------------- due phrases and repeats (when.go)
 
-/** plain: neither quoted nor a quoted name (design 5.2). */
+/** plain: neither quoted nor a quoted name. */
 function plain(w: Word): boolean {
   return !w.quoted && !w.named;
 }
@@ -823,7 +821,7 @@ function timeAt(ws: readonly Word[], k: number): PhraseTime | null {
   return read.shape === "not-a-time" ? null : { read, word: k };
 }
 
-/** atTime: an at-time at ws[k] (design 5.4), at and a time, or a time, and how many words it takes. */
+/** atTime: an at-time at ws[k], at and a time, or a time, and how many words it takes. */
 function atTime(ws: readonly Word[], k: number): [PhraseTime | null, number] {
   if (isWord(ws, k, "at")) {
     const t = timeAt(ws, k + 1);
@@ -844,7 +842,7 @@ function dateAt(ws: readonly Word[], k: number, seg: Segment): boolean {
   return true;
 }
 
-/** dueAt: a due phrase at ws[i], which is due or du (design 5.4): a date then an at-time, or an at-time then a date; null when neither follows. */
+/** dueAt: a due phrase at ws[i], which is due or du: a date then an at-time, or an at-time then a date; null when neither follows. */
 function dueAt(ws: readonly Word[], i: number): Segment | null {
   const seg = segment("due", i, i);
   if (dateAt(ws, i + 1, seg)) {
@@ -864,7 +862,7 @@ function dueAt(ws: readonly Word[], i: number): Segment | null {
   return seg;
 }
 
-/** relativeAt: a relative date at ws[i], a word of design 5.3's row 4, and the at-time after it (design 5.4). */
+/** relativeAt: a relative date at ws[i], a word such as +3d, and the at-time after it. */
 function relativeAt(ws: readonly Word[], i: number): Segment {
   const seg = segment("date", i, i);
   dateAt(ws, i, seg);
@@ -914,7 +912,7 @@ function readNumber(s: string): number | null {
   return n;
 }
 
-/** everyAt: a repeat at ws[i], which is every (design 5.6): the first period that applies, or null when every is text. */
+/** everyAt: a repeat at ws[i], which is every: the first period that applies, or null when every is text. */
 function everyAt(ws: readonly Word[], i: number): Segment | null {
   const j = i + 1;
   if (j >= ws.length || !plain(ws[j])) return null;
@@ -983,7 +981,7 @@ const WEEKDAY_SHORT = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /**
  * weekdayList: list as weekday names separated by single commas, with no
  * empty name, as its preset: each day named once, Monday first, in three
- * letters (design 5.6); null for anything else.
+ * letters; null for anything else.
  */
 function weekdayList(list: string): string | null {
   const on = WEEKDAY_SHORT.map(() => false);
@@ -995,7 +993,7 @@ function weekdayList(list: string): string | null {
   return WEEKDAY_SHORT.filter((_, i) => on[i]).join(",");
 }
 
-/** landing: the days a rule lands on (design 5.11). */
+/** landing: the days a rule lands on. */
 type Landing = { on: (d: CivilDate) => boolean; namedDays: boolean };
 
 /** anyDay: every day, the landing days with no repeat. */
@@ -1003,13 +1001,13 @@ const ANY_DAY: Landing = { on: () => true, namedDays: false };
 
 /**
  * plainRule: the shape of a rule whose landing days typed entry works out,
- * the design's 5.11 expression verbatim, compared with case. Groups: 1 FREQ,
+ * the Go's expression verbatim, compared with case. Groups: 1 FREQ,
  * 2 INTERVAL, 3 BYDAY, 4 BYMONTHDAY.
  */
 const PLAIN_RULE =
   /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;INTERVAL=[1-9][0-9]*)?(;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU))*)?(;BYMONTHDAY=-1)?$/;
 
-/** landsOn: the days rule lands on (design 5.11), with plainRule's two constraints beside it; null for a rule of another shape. */
+/** landsOn: the days rule lands on, with plainRule's two constraints beside it; null for a rule of another shape. */
 function landsOn(rule: string): Landing | null {
   const m = PLAIN_RULE.exec(rule);
   if (m === null) return null;
@@ -1029,7 +1027,7 @@ function landsOn(rule: string): Landing | null {
 /**
  * implied: the first day from today on which l lands, passing over today
  * when at is set and earlier than now, compared in whole minutes, or when l
- * names weekdays and NAMED_DAYS_START_TODAY is false (design 5.11); null
+ * names weekdays and NAMED_DAYS_START_TODAY is false; null
  * when no such day can be written. A weekday lands within 7 days, a month's
  * last day within 31.
  */
@@ -1048,7 +1046,7 @@ function implied(l: Landing, today: CivilDate, at: string | null, now: number): 
 // --------------------------------------------------- names (names.go)
 
 /**
- * Key: a name as typed names compare (design 5.8): in Unicode NFC,
+ * Key: a name as typed names compare: in Unicode NFC,
  * each run of white space one space, the white space around it removed,
  * then each code point the least of its simple case-folding orbit, as Go's
  * unicode.SimpleFold walks it: a to z to A to Z here, and outside ASCII by
@@ -1098,20 +1096,20 @@ function keyedOf(names: readonly Name[]): Map<string, Name[]> {
 
 // ------------------------------------------------------ scan (typed.go)
 
-/** Scanned: a text split into words and markers (design 5.10, steps 1 and 2), before anything is looked up. */
+/** Scanned: a text split into words and markers (steps 1 and 2), before anything is looked up. */
 export type Scanned = {
   readonly points: readonly string[];
   readonly words: readonly Word[];
   readonly segs: readonly Segment[];
-  /** By word: an escape (design 5.3). */
+  /** By word: an escape. */
   readonly escaped: readonly boolean[];
   readonly kept: readonly string[];
 };
 
 /**
  * Scan: text split into words and its markers found, needing nothing
- * (design 5.10, steps 1 and 2). kept are the source texts of markers the
- * person put back into the title (design 5.14).
+ * (steps 1 and 2). kept are the source texts of markers the
+ * person put back into the title.
  */
 export function scan(text: string, kept: readonly string[]): Scanned {
   const points = Array.from(text);
@@ -1134,7 +1132,7 @@ function source(s: Scanned, seg: Segment): string {
 }
 
 /**
- * Needs: what s needs, given g (design 7.2), so that a caller asks only for
+ * Needs: what s needs, given g, so that a caller asks only for
  * that. It may say more than a line turns out to need, never less.
  */
 export function needs(s: Scanned, g: Given): Needs {
@@ -1172,7 +1170,7 @@ export function needs(s: Scanned, g: Given): Needs {
 }
 
 /**
- * ProjectInEffect: the project the task goes to (design 5.8): the first
+ * ProjectInEffect: the project the task goes to: the first
  * project word, not put back, that names one project among projects, else
  * the project g gives, else def. projects null is not looked up: no project
  * word names one. The labels resolve needs are this project's.
@@ -1224,7 +1222,7 @@ export function parse(
 type Cand = { seg: number; part: Part; ok: boolean };
 
 /**
- * Resolve: the parse finished (design 5.10, steps 2 to 8) with what input
+ * Resolve: the parse finished (steps 2 to 8) with what input
  * gives. input.labels must be the labels of the project projectInEffect
  * gives for input.projects, input.given and input.defaultProject.
  */
@@ -1236,7 +1234,7 @@ export function resolve(s: Scanned, input: Input): Result {
 }
 
 class Resolver {
-  /** input.today, or null when it is not known (design 6). */
+  /** input.today, or null when it is not known. */
   private readonly today: CivilDate | null;
   /** The kept texts not yet used. */
   private readonly kept: string[];
@@ -1259,7 +1257,7 @@ class Resolver {
   /**
    * read: step 2 for each marker scan found: what it names, or a note when
    * it names nothing, and whether a kept text puts it back. A marker that
-   * names nothing is not compared with the kept texts (design 5.14).
+   * names nothing is not compared with the kept texts.
    */
   read(): void {
     this.s.segs.forEach((seg, i) => {
@@ -1325,7 +1323,7 @@ class Resolver {
   /**
    * when: a due phrase's or a relative date's date and time checked, in
    * text order: the part, or the note about the first that names nothing
-   * (design 5.4), whose span is the whole phrase.
+   * whose span is the whole phrase.
    */
   private when(seg: Segment, spanned: Spanned): { part: Part } | { note: Note } {
     // The date: a day number, or why it names none.
@@ -1365,7 +1363,7 @@ class Resolver {
   }
 
   /**
-   * names: steps 3 and 4 (design 5.8): the project words looked up among the
+   * names: steps 3 and 4: the project words looked up among the
    * caller's projects, which fixes the project in effect, then the label
    * words among its labels. A word that names no one project, or that was
    * not looked up, is no longer taken, and gets its note. While the
@@ -1432,8 +1430,8 @@ class Resolver {
   }
 
   /**
-   * finish: steps 5 to 8, and the result. The first refusal ends it (design
-   * 5.12's order): a refused result keeps its parts, notes and unused kept
+   * finish: steps 5 to 8, and the result. The first refusal ends it: a
+   * refused result keeps its parts, notes and unused kept
    * texts and the project in effect, and has no title and no other field.
    */
   finish(): Result {
@@ -1490,7 +1488,7 @@ class Resolver {
 
     // Step 6: the caller's values. A value the text and the caller both
     // give, differently, is refused; a flag's none differs from any value;
-    // and an implied date is the text's (design 5.12).
+    // and an implied date is the text's.
     const g = this.input.given;
     const explicit = due !== null && due.date !== null;
     const conflict = (field: Extract<Refusal, { kind: "conflict" }>["field"], p: Part): Result =>
@@ -1521,7 +1519,7 @@ class Resolver {
     const prio: number | null = priority?.priority ?? g.priority ?? null;
     const rrule: string | null = repeat?.rule ?? g.rrule ?? null;
 
-    // Step 7: a date the text implies (design 5.11): no date is explicit,
+    // Step 7: a date the text implies: no date is explicit,
     // and the text took a repeat or a time alone.
     let usesNow = false;
     if (dueDate === null && (due !== null || repeat !== null)) {
@@ -1561,7 +1559,7 @@ class Resolver {
 
 /**
  * title: the words not taken, each after the first with the white space
- * that came before it, an escape without its backslash (design 5.9).
+ * that came before it, an escape without its backslash.
  */
 function titleOf(s: Scanned, taken: readonly boolean[]): string {
   const out: string[] = [];
@@ -1573,10 +1571,10 @@ function titleOf(s: Scanned, taken: readonly boolean[]): string {
   return out.join("");
 }
 
-/** duplicateOrder: the order kinds are checked in for two markers (design 5.12); a relative date counts as a due date. */
+/** duplicateOrder: the order kinds are checked in for two markers; a relative date counts as a due date. */
 const DUPLICATE_ORDER = ["due", "repeat", "priority", "project"] as const;
 
-/** duplicates: the refusal of two markers of one kind, or null (design 5.12, A). Labels are not counted. */
+/** duplicates: the refusal of two markers of one kind, or null. Labels are not counted. */
 function duplicates(parts: readonly Part[]): Refusal | null {
   for (const kind of DUPLICATE_ORDER) {
     const texts = parts

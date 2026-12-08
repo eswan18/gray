@@ -108,7 +108,7 @@ func labelList(names []string) string {
 }
 
 // Tasks writes a task list, one task to a line, indented by two, with
-// columns separated by two spaces (design 7): the short id, the title, the
+// columns separated by two spaces: the short id, the title, the
 // note mark (when any task has a note), the priority (when any task has one
 // other than 4), the due label (when any task has a due date), the repeat
 // mark (when any task repeats), the done mark (when any task is completed)

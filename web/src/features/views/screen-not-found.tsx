@@ -5,7 +5,7 @@ import { ScreenHeading } from "@/features/shell/screen-heading";
 /**
  * What a project's or a saved filter's address shows in the screen's place
  * when it names nothing the person can see: unknown, deleted, another
- * account's, or not an id at all (phase 2 design 6.1). Its heading names
+ * account's, or not an id at all. Its heading names
  * the page; its link goes to the Overview, whose address is /.
  */
 export function ScreenNotFound({ title, line }: { title: string; line: string }) {

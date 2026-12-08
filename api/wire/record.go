@@ -3,13 +3,13 @@ package wire
 import "github.com/google/uuid"
 
 // TrackRecord is GET /tasks/{ref}/record: how a repeating task's
-// occurrences went since its current repeat began (track record design).
-// An occurrence, a date the task was due on, is settled once it is done,
-// skipped (the person's own Skip) or missed (it passed with neither: rolled
-// on by "Moves to the next occurrence", expired, or passed over when the
-// task was done late under after_today); the current one, until something
-// happens to it, is counted nowhere. A one-off has none: the route refuses
-// it with VALIDATION_ERROR.
+// occurrences went since its current repeat began. An occurrence, a date
+// the task was due on, is settled once it is done, skipped (the person's
+// own Skip) or missed (it passed with neither: rolled on by "Moves to the
+// next occurrence", expired, or passed over when the task was done late
+// under after_today); the current one, until something happens to it, is
+// counted nowhere. A one-off has none: the route refuses it with
+// VALIDATION_ERROR.
 type TrackRecord struct {
 	TaskID uuid.UUID `json:"task_id"`
 	// Today is the account's today, which the windows end on.

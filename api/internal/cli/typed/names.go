@@ -11,14 +11,14 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/dates"
 )
 
-// Key is a name as typed names compare (design 5.8): in Unicode NFC,
-// each run of white space (design 5.1) one space, the white space around
+// Key is a name as typed names compare: in Unicode NFC,
+// each run of white space (isSpace) one space, the white space around
 // it removed, then each code point the least of its simple case-folding
 // orbit, as unicode.SimpleFold walks it. Two names match when their keys
 // are equal. It agrees with the flags' foldKey on every name without the
 // control, bidirectional or invisible characters termtext.Clean changes
 // (TestTypedKeyIsFoldKey); the web app's port folds by a table generated
-// from least (design 9). The database reads a project's label names the
+// from least. The database reads a project's label names the
 // same way, never looser (migration 0014's index;
 // TestLabelKeyIsTypedEntrysKey, internal/clitest, compares the two), so
 // no two live labels of one project have one key: change them together.
@@ -62,7 +62,7 @@ func keyedOf(names []Name) keyed {
 	return k
 }
 
-// Needs is what a scanned line needs before Resolve (design 7.2), so that
+// Needs is what a scanned line needs before Resolve, so that
 // a caller asks only for that: GET /me for today, now and the default,
 // GET /projects, and the labels of the project in effect. It may say more
 // than a line turns out to need (it reads no kept text, and a marker whose
@@ -79,7 +79,7 @@ type Needs struct {
 	Default bool
 }
 
-// Needs is what s needs, given g (design 7.2).
+// Needs is what s needs, given g.
 func (s *Scanned) Needs(g Given) Needs {
 	var n Needs
 	for _, seg := range s.segs {
@@ -110,7 +110,7 @@ func (s *Scanned) Needs(g Given) Needs {
 	return n
 }
 
-// ProjectInEffect is the project the task goes to (design 5.8): the first
+// ProjectInEffect is the project the task goes to: the first
 // project word that names one project among projects, else the project g
 // gives, else def. projects nil is not looked up: no project word names
 // one. Resolve puts the task there too; its labels are the ones Resolve
@@ -143,7 +143,7 @@ func (s *Scanned) ProjectInEffect(projects []Name, g Given, def uuid.UUID) uuid.
 	return def
 }
 
-// names are steps 3 and 4 (design 5.8): the project words looked up among
+// names are steps 3 and 4: the project words looked up among
 // the caller's projects, which fixes the project in effect, then the label
 // words among its labels. A word that names no one project, or that was not
 // looked up, is no longer taken, and gets its note. While the projects are
@@ -215,7 +215,7 @@ func (r *resolver) names() {
 	}
 }
 
-// projectInEffect is the project the task goes to (design 5.8), once the
+// projectInEffect is the project the task goes to, once the
 // project words are looked up.
 func (r *resolver) projectInEffect() uuid.UUID {
 	switch {

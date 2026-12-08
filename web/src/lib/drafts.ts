@@ -1,8 +1,8 @@
 /**
  * Text typed and not yet sent (quick add, a title, a description or a
  * comment being written), kept on this device so that a sign-in redirect,
- * a session that ends mid-edit or a reload after a deploy loses none of it
- * (web design 7). The screen that owns a field restores its draft when it
+ * a session that ends mid-edit or a reload after a deploy loses none of it.
+ * The screen that owns a field restores its draft when it
  * mounts, writes it on every change, and clears it once the text is sent
  * (or the edit is cancelled); signing out clears them all.
  *

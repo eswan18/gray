@@ -1,6 +1,6 @@
 // Package store is the server's SQL: one file per table or view, plain pgx
 // with parameters, each function taking the pgx.Tx of the caller's
-// db.WithUser transaction (design section 5.2). It decides nothing about
+// db.WithUser transaction. It decides nothing about
 // who may see or change a row: row-level security does, and a row the
 // caller may not see is simply not there. What the queries add themselves
 // is the soft delete: no policy mentions deleted_at, so every query here

@@ -24,15 +24,15 @@ function openWords(n: number): { shown: string; said: string } {
 }
 
 /**
- * A project's screen (phase 2 design 6.5), at /projects/<id>, shown afresh
+ * A project's screen, at /projects/<id>, shown afresh
  * for each project, top to bottom:
  *
  *   - the heading, the project's name, with its open count beside it ("8
  *     open"), the sum of its sections' counts, which together hold every
- *     open task of the project (design 10.3), and its ⋮, to rename or
+ *     open task of the project, and its ⋮, to rename or
  *     delete it (ProjectHeading);
  *   - its labels, and "New label…" (ProjectLabels);
- *   - quick add, adding to the project (design 8);
+ *   - quick add, adding to the project;
  *   - the Overview's sections scoped to the project, and Later, as the
  *     server sends them (GET /api/internal/projects/{id}/home): each rule
  *     the Overview's clause unchanged, its popover saying it is the
@@ -40,7 +40,7 @@ function openWords(n: number): { shown: string; said: string } {
  *     its id, its rows showing their labels.
  *
  * There is no rule of the project's own: project names may repeat, so the
- * heading states the scope, in words (design 4). The name comes from the
+ * heading states the scope, in words. The name comes from the
  * cached projects, which a rename writes at once, else from the screen's
  * own data. An id that names no project the person can see (the server's
  * not found, now or at a later read: deleted here, in another tab, from

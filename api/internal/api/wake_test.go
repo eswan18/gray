@@ -21,12 +21,11 @@ import (
 )
 
 // The first request after a quiet spell, through the real handler, while
-// the database wakes from suspension (server design 5.3, "Waking the
-// database"): testdb.Proxy holds every new connection while it sleeps, as
-// Neon's proxy holds one while it wakes the compute. Every test wakes it at
-// a step it chooses, or not at all; what runs out of time is a connection's
-// connect_timeout, set short where a test needs the database not to answer
-// in time, never a race with a limit.
+// the database wakes from suspension: testdb.Proxy holds every new
+// connection while it sleeps, as Neon's proxy holds one while it wakes the
+// compute. Every test wakes it at a step it chooses, or not at all; what
+// runs out of time is a connection's connect_timeout, set short where a
+// test needs the database not to answer in time, never a race with a limit.
 
 // hang bounds a wait only a bug reaches.
 const hang = time.Minute

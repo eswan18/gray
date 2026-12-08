@@ -12,7 +12,7 @@ import (
 const msgNotInvited = "This account has not been invited to Gray yet"
 
 // allowlist is ALLOWED_USER_IDS: the identity user ids (sub) that may use
-// Gray. Empty means anyone may (design 6.1).
+// Gray. Empty means anyone may.
 //
 // It is checked on every request, on both paths, before the user cache and
 // before gray.ensure_user, so nobody off the list ever gets a user row, and

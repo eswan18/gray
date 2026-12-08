@@ -23,7 +23,7 @@ export interface Undo {
 }
 
 /**
- * The undo of one completion (web design 6). An Undo pressed before the
+ * The undo of one completion. An Undo pressed before the
  * completion is answered waits for the answer and is then sent at once;
  * the window opens when the answer arrives and closes UNDO_WINDOW_MS of
  * unpaused time later, or when its toast goes. A failed completion ends

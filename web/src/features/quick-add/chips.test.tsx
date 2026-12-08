@@ -10,7 +10,7 @@ import { renderWithProviders, type Layout } from "@/test/render";
 import { personal, reversed, sentence, serveWorld, TODAY, typist } from "@/test/typed-world";
 
 /**
- * Quick add's chips (typed entry design 8.1): what the field's line was
+ * Quick add's chips: what the field's line was
  * read as, under the field, in a fixed order, each a list item whose
  * screen-reader text says what it means and whose × keeps its words in the
  * title.

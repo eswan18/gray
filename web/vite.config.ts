@@ -13,7 +13,7 @@ const dirname = path.dirname(fileURLToPath(import.meta.url));
 // In development Vite serves the page and hands the server's own paths to
 // the Go server, so the browser sees one origin: the session cookie, the
 // cross-site rule and sign-in's return all work. Run the Go server with
-// APP_BASE_URL=http://localhost:5173 (README, "Running the web app").
+// APP_BASE_URL=http://localhost:5173 (README.md, "Running it locally").
 // GRAY_API_TARGET points the proxy somewhere else.
 const API_TARGET = process.env.GRAY_API_TARGET ?? "http://localhost:3000";
 

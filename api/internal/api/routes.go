@@ -1,7 +1,6 @@
-// Package api is the server's HTTP API (design section 7): the route table,
-// the middleware each route runs behind, and one thin handler per
-// operation, which decodes the request, calls one internal/ops method, and
-// encodes its answer.
+// Package api is the server's HTTP API: the route table, the middleware
+// each route runs behind, and one thin handler per operation, which decodes
+// the request, calls one internal/ops method, and encodes its answer.
 //
 // Who may call what is decided in three places, none of them here: the
 // cross-site check (httpx.CrossSite) refuses a state-changing request a page
@@ -50,12 +49,12 @@ const (
 	// before the route touches the database. A bearer caller needs the
 	// route's Scope.
 	User
-	// MCP is POST /mcp, the MCP server (MCP design 5.1): the content-type
-	// check (httpx.JSONOnly), the Origin rule (mcp.OriginRule), its own
-	// sign-in, auth.MCPGate, which reads no cookie and does no database
-	// work, then the body read into memory, keyed by the token's subject.
-	// It takes no request slot as a route: each tool call takes one when it
-	// runs, so that listing the tools touches no database.
+	// MCP is POST /mcp, the MCP server: the content-type check
+	// (httpx.JSONOnly), the Origin rule (mcp.OriginRule), its own sign-in,
+	// auth.MCPGate, which reads no cookie and does no database work, then
+	// the body read into memory, keyed by the token's subject. It takes no
+	// request slot as a route: each tool call takes one when it runs, so
+	// that listing the tools touches no database.
 	MCP
 )
 
@@ -75,9 +74,9 @@ func (a Access) String() string {
 	return "unknown"
 }
 
-// The bearer scopes (design 6.3). auth.Middleware decides them by method:
-// GET and HEAD need gray:read, every other method gray:write. A route's
-// Scope records which that is; it is not a second check.
+// The bearer scopes. auth.Middleware decides them by method: GET and HEAD
+// need gray:read, every other method gray:write. A route's Scope records
+// which that is; it is not a second check.
 const (
 	ScopeRead  = "gray:read"
 	ScopeWrite = "gray:write"
@@ -111,10 +110,9 @@ func Routes() []Route {
 	return slices.Clone(routeTable)
 }
 
-// routeTable is the API of design section 7.2, with GET /api/v1/config
-// (public, for the CLI), the sign-in routes of section 6.2, and the web
-// app's own GET /api/internal/home (web design 8.2) and GET
-// /api/internal/projects/{id}/home (web phase 2 design 10.2).
+// routeTable is the API, with GET /api/v1/config (public, for the CLI), the
+// sign-in routes, and the web app's own GET /api/internal/home and GET
+// /api/internal/projects/{id}/home.
 var routeTable = []Route{
 	{Method: "GET", Path: "/api/live", Access: Public, Op: "liveness: answer without the database", handle: (*server).live, quiet: true},
 	{Method: "GET", Path: "/api/v1/config", Access: Public, Op: "public sign-in settings", handle: (*server).publicConfig},
@@ -125,13 +123,13 @@ var routeTable = []Route{
 
 	{Method: "GET", Path: "/api/v1/me", Access: User, Scope: ScopeRead, Op: "Me", handle: (*server).getMe},
 	{Method: "PATCH", Path: "/api/v1/me", Access: User, Scope: ScopeWrite, Op: "UpdateMe", handle: (*server).updateMe},
-	// The web app's own routes, not the public API (web design 8.2): only
-	// the web app calls them, and they change whenever the web app needs.
+	// The web app's own routes, not the public API: only the web app calls
+	// them, and they change whenever the web app needs.
 	{Method: "GET", Path: "/api/internal/home", Access: User, Scope: ScopeRead, Op: "Home", handle: (*server).home},
 	{Method: "GET", Path: "/api/internal/projects/{id}/home", Access: User, Scope: ScopeRead, Op: "ProjectHome",
 		handle: (*server).projectHome},
-	// The web app's report of an error it met (feedback and errors design
-	// 5.1): the one route of the web app's own that is not a GET.
+	// The web app's report of an error it met: the one route of the web
+	// app's own that is not a GET.
 	{Method: "POST", Path: "/api/internal/errors", Access: User, Scope: ScopeWrite, Op: "report: an error the web app met",
 		handle: (*server).reportError},
 
@@ -164,8 +162,7 @@ var routeTable = []Route{
 	{Method: "PATCH", Path: "/api/v1/comments/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateComment", handle: (*server).updateComment},
 	{Method: "DELETE", Path: "/api/v1/comments/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteComment", handle: (*server).deleteComment},
 
-	// A person's feedback, sent on to Sentry (feedback and errors design
-	// 5.2).
+	// A person's feedback, sent on to Sentry.
 	{Method: "POST", Path: "/api/v1/feedback", Access: User, Scope: ScopeWrite, Op: "report: send feedback",
 		handle: (*server).sendFeedback},
 
@@ -176,8 +173,8 @@ var routeTable = []Route{
 	{Method: "PATCH", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeWrite, Op: "UpdateFilter", handle: (*server).updateFilter},
 	{Method: "DELETE", Path: "/api/v1/filters/{id}", Access: User, Scope: ScopeWrite, Op: "DeleteFilter", handle: (*server).deleteFilter},
 
-	// The MCP server (MCP design): its endpoint, whose tools check their
-	// own scopes, and its protected-resource metadata (RFC 9728), public.
+	// The MCP server: its endpoint, whose tools check their own scopes, and
+	// its protected-resource metadata (RFC 9728), public.
 	{Method: "POST", Path: mcp.Path, Access: MCP, Op: "MCP: the tools of internal/mcp", handle: (*server).mcp},
 	{Method: "GET", Path: mcp.MetadataPath, Access: Public, Op: "MCP: protected-resource metadata", handle: (*server).mcpMetadata},
 }

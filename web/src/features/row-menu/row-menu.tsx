@@ -26,7 +26,7 @@ import { cn } from "@/ui/cn";
 const StoreContext = createContext<RowMenuStore | null>(null);
 
 /**
- * The app's row menus (web design 6, "Quick actions"): the shell's, around
+ * The app's row menus: the shell's, around
  * everything it renders, so that every row (the home's sections and days,
  * "Just added", the search's results) and the keyboard reach the one menu.
  * It renders the menu open now, if any, outside every row: a row that goes
@@ -154,7 +154,7 @@ export type RowMenu = {
 const noStore = () => () => {};
 
 /**
- * A row's way to its menu (web design 6, "Quick actions"):
+ * A row's way to its menu:
  *
  *   - Desktop: the ⋮ at the row's end (more), which opens the menu under
  *     itself; a right-click anywhere on the row, which opens it at the

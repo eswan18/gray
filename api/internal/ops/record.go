@@ -15,8 +15,8 @@ import (
 // msgNoRecord refuses the track record of a one-off.
 const msgNoRecord = "Only a repeating task has a track record"
 
-// TaskRecord is the track record of the live repeating task ref names
-// (track record design): how many of its occurrences were done, skipped
+// TaskRecord is the track record of the live repeating task ref names:
+// how many of its occurrences were done, skipped
 // and missed in the last 30 and 365 days, since its current repeat began,
 // its last 14 settled occurrences, and when it was last done. It is
 // composed as GetTask is, in one transaction: the reference resolved (a

@@ -1,5 +1,5 @@
 /**
- * The screen a report names (feedback and errors design 4.3): the route's
+ * The screen a report names: the route's
  * pattern, never the address, which holds a task's, a project's or a
  * saved filter's id. SCREENS must agree with the server's own list,
  * report.Screens (api/internal/report/browser.go), which takes any other

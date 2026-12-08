@@ -34,7 +34,7 @@ const (
 	bothScopes = "gray:read gray:write"
 )
 
-// The two protocol revisions a client speaks (design 4).
+// The two protocol revisions a client speaks.
 const (
 	modern = "2026-07-28"
 	legacy = "2025-11-25"

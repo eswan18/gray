@@ -34,8 +34,8 @@ import (
 	"github.com/eswan18/gray/api/internal/testlog"
 )
 
-// Reaching the database at start-up (server design 5.3, "Reaching the
-// database"): what counts as not reaching it, and how Retry tries again.
+// Reaching the database at start-up: what counts as not reaching it, and
+// how Retry tries again.
 // No test here sleeps or races a time limit: Retry's clock is a fake one,
 // and a failure to reach the database is made by something that always
 // fails so (a closed port, a resolver with no server, a proxy that is never

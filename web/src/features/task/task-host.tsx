@@ -25,7 +25,7 @@ export interface TaskPanelHost {
   /**
    * Tells of a failed edit whose message has no field on screen to sit
    * beside: a conflict, a server error, an edit that may or may not have
-   * been made, a validation message for no field (web design 7). verbed
+   * been made, a validation message for no field. verbed
    * names the action: "saved".
    */
   report(err: unknown, verbed: string): void;

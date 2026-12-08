@@ -9,7 +9,7 @@ import { fakeClockForScreens, screenUser, settle } from "@/test/task-panel";
 import { home, personal, sentence, serveWorld, TODAY, typist } from "@/test/typed-world";
 
 /**
- * Quick add's reading of a typed line (typed entry design 6 and 8): what it
+ * Quick add's reading of a typed line: what it
  * asks the server for, the words put back with ×, the clock it reads now
  * from, and the status that says what was read once typing pauses.
  */

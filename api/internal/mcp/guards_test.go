@@ -15,17 +15,17 @@ import (
 	"github.com/eswan18/gray/api/internal/ops"
 )
 
-// annotation is a tool's annotations as design 7.2's table gives them.
+// annotation is a tool's annotations.
 type annotation struct {
 	readOnly, destructive, idempotent bool
 }
 
-// wantAnnotations is design 7.2's table, written out again so that the
-// golden file cannot drift it unnoticed. Only the four deletes are
-// destructive (the owner's decision 8). A read tool is readOnlyHint true,
-// leaves destructiveHint out, and carries idempotentHint true: the SDK
-// writes idempotentHint on every tool, and a read changes nothing, so
-// repeating one has no further effect.
+// wantAnnotations is each tool's annotations again, so that the golden file
+// cannot drift them unnoticed. Only the four deletes are destructive (the
+// owner's decision). A read tool is readOnlyHint true, leaves
+// destructiveHint out, and carries idempotentHint true: the SDK writes
+// idempotentHint on every tool, and a read changes nothing, so repeating
+// one has no further effect.
 var wantAnnotations = map[string]annotation{
 	"get_overview":    {readOnly: true, idempotent: true},
 	"list_tasks":      {readOnly: true, idempotent: true},
@@ -159,17 +159,17 @@ func TestSchemas(t *testing.T) {
 }
 
 // notInMCP are the exported methods of *ops.Ops that no tool calls, each
-// with why (design 16).
+// with why.
 var notInMCP = map[string]string{
-	"UpdateComment":  "comments are not edited here, in version 1 (the owner's decision 10)",
-	"DeleteComment":  "comments are not deleted here, in version 1 (the owner's decision 10)",
-	"UpdateMe":       "settings are not changed here, in version 1 (the owner's decision 10)",
+	"UpdateComment":  "comments are not edited here, in version 1 (the owner's decision)",
+	"DeleteComment":  "comments are not deleted here, in version 1 (the owner's decision)",
+	"UpdateMe":       "settings are not changed here, in version 1 (the owner's decision)",
 	"ValidateFilter": "list_tasks and save_filter report the same errors",
 	"RollOverdue":    "every read runs it",
 	"GetProject":     "the lists and the writes' results cover it",
 	"GetFilter":      "the lists and the writes' results cover it",
 	"ProjectHome":    "the web app's own screen of one project; list_tasks with a project covers it",
-	"TaskRecord":     "the track record reaches gray show first; get_task gains it in a later slice (track record design)",
+	"TaskRecord":     "the track record reaches gray show first; get_task gains it in a later slice",
 }
 
 // Every exported method of *ops.Ops is in Operations or in notInMCP, never

@@ -150,7 +150,7 @@ func TestUsersAreIsolated(t *testing.T) {
 			}{
 				{"update", edit, b.rows[table], 0},
 				{"soft delete", softDelete, b.rows[table], 0},
-				// A policy that hid deleted rows would refuse this (spec 5.3).
+				// A policy that hid deleted rows would refuse this.
 				{"own soft delete", softDelete, a.rows[table], 1},
 			} {
 				t.Run(c.name, func(t *testing.T) {

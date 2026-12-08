@@ -1,8 +1,8 @@
 package mcp
 
-// What a model reads (design 7.1 and 7.4): the server's instructions and
-// each tool's description, word for word as the design gives them, which
-// TestDescriptionsAreTheDesigns holds. The golden file
+// What a model reads: the server's instructions and each tool's
+// description, word for word as testdata/descriptions.md gives them, which
+// TestDescriptionsAreWordForWord holds. The golden file
 // (testdata/tools.golden.json) holds every description with its schemas
 // and annotations, so that a change to one is a visible diff.
 

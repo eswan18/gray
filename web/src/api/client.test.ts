@@ -27,8 +27,8 @@ import {
 } from "@/test/http";
 import { server } from "@/test/server";
 
-// The client is the one way to the server (web design 9) and carries the
-// CLI's retry rules (design 7, api/internal/cli/client). Every wait runs
+// The client is the one way to the server and carries the CLI's retry
+// rules (api/internal/cli/client). Every wait runs
 // under fake timers: no test waits on the clock or reaches a network.
 
 const ME = { id: "me" };

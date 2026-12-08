@@ -9,8 +9,7 @@ import {
 import { parse, type Given, type Name } from "@/lib/typed/typed";
 import { deep, errand, health, home, personal, plumbing, TODAY, work } from "@/test/typed-world";
 
-// What quick add's More shows for a line and its own choices (typed entry
-// design 8.4): each field's value in effect, the title's read-only.
+// What quick add's More shows for a line and its own choices: each field's value in effect, the title's read-only.
 
 const named = (xs: readonly { id: string; name: string }[]): Name[] =>
   xs.map(({ id, name }) => ({ id, name }));

@@ -47,7 +47,7 @@ function focusTheDate(el: Element | null) {
 }
 
 /**
- * "Due…" from a row's menu (web design 6, "Quick actions"): the panel's own
+ * "Due…" from a row's menu: the panel's own
  * Due, Repeats and When overdue rows (DueField, RepeatField, OverdueField),
  * the Due row's editor open from the start with focus in its date, so that
  * nothing here is a second date or repeat editor; above them, the quick

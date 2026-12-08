@@ -16,12 +16,11 @@ import (
 	"github.com/eswan18/gray/api/internal/config"
 )
 
-// Nothing but a tool call opens a transaction (design 13): not an
-// unauthenticated request, not the metadata, not a refused token, not
-// initialize, tools/list or ping in either revision, not GET /mcp. So a
-// client that lists its tools while no one is using it does not wake the
-// database. A new person's first tool call, and only it, makes their
-// account.
+// Nothing but a tool call opens a transaction: not an unauthenticated
+// request, not the metadata, not a refused token, not initialize,
+// tools/list or ping in either revision, not GET /mcp. So a client that
+// lists its tools while no one is using it does not wake the database. A
+// new person's first tool call, and only it, makes their account.
 func TestNothingButAToolCallTouchesTheDatabase(t *testing.T) {
 	h := New(t)
 	p := h.NewPerson("gray:read gray:write")
@@ -59,10 +58,9 @@ func TestNothingButAToolCallTouchesTheDatabase(t *testing.T) {
 	assert.True(t, made, "the first tool call made the account")
 }
 
-// The sign-in paths, end to end (design 6): the metadata document; a token
-// for /api is no good on /mcp and an MCP token none on /api/v1; a session
-// cookie on /mcp is not read; a sub off the allowlist is 403 with no
-// challenge.
+// The sign-in paths, end to end: the metadata document; a token for /api is
+// no good on /mcp and an MCP token none on /api/v1; a session cookie on
+// /mcp is not read; a sub off the allowlist is 403 with no challenge.
 func TestTheSignInPaths(t *testing.T) {
 	sub := idptest.NewSub()
 	h := New(t, AllowOnly(sub))

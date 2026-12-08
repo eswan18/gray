@@ -621,7 +621,7 @@ export function repeatText(task: Pick<Task, "rrule" | "due_date" | "repeat_mode"
 /**
  * What a change of repeat does to a task's ready date or lead (carryReady).
  * A repeating task has a lead and no ready date, a one-off task a ready date
- * and no lead (server design 7.3), so a task made to repeat, or to stop,
+ * and no lead, so a task made to repeat, or to stop,
  * cannot keep the one it has:
  *
  *   - lead: the one-off's ready date becomes a lead of days before each due
@@ -708,7 +708,7 @@ export function carryNote(carry: ReadyCarry): string {
  * gain (carryReady):
  *
  *   - a one-off made to repeat: the rule and the mode; with a ready date,
- *     ready_date null, which a repeating task may not have (design 6), and
+ *     ready_date null, which a repeating task may not have, and
  *     ready_lead_days, the lead it becomes, where one does;
  *   - a repeating task made one-off: rrule, repeat_mode and
  *     ready_lead_days null, which only a repeating task may have; the ready

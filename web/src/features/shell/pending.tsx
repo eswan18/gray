@@ -13,9 +13,9 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
  * What the shell draws where data will come before GET /me has answered
- * (the session gate's pending session, session-pending.ts; instant-open
- * design, "Skeletons"), and the pieces a screen draws in the place of
- * what needs /me: quick add's frame, the account button's. Each is the
+ * (the session gate's pending session, session-pending.ts), and the pieces a
+ * screen draws in the place of what needs /me: quick add's frame, the account
+ * button's. Each is the
  * shape of what replaces it, in its place, so that nothing moves when it
  * does.
  */

@@ -44,9 +44,9 @@ var listFieldNames = render.FieldNames{
 // reference, REF.
 var refFieldNames = render.FieldNames{{Field: "task", Shown: "REF"}}
 
-// typedFieldNames are taskFieldNames for a gray add whose title set fields
-// (typed entry design 5.16): each field the title set, and no flag, is
-// shown against TITLE, since no flag gave it.
+// typedFieldNames are taskFieldNames for a gray add whose title set fields:
+// each field the title set, and no flag, is shown against TITLE, since
+// no flag gave it.
 func typedFieldNames(rule string, fromTitle map[string]bool) render.FieldNames {
 	names := taskFieldNames(rule)
 	for i := range names {

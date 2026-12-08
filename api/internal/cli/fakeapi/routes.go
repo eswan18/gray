@@ -53,8 +53,9 @@ var (
 	taskSorts    = []string{"completed_at", "created_at", "due_date", "priority", "title", "updated_at"}
 )
 
-// routes is every route the client calls, and nothing else (server design
-// 7.2). Task 5's drift test checks it against the server's route table.
+// routes is every route the client calls, and nothing else.
+// TestFakeAPIRoutesExistOnTheServer checks it against the server's route
+// table.
 var routes = []Route{
 	{Method: "GET", Pattern: "/api/v1/config", Public: true},
 

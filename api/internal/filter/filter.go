@@ -91,9 +91,9 @@ type Expr struct {
 // clauses, Parse accepts it and rebuilds it unchanged.
 func (e Expr) SQL() string { return e.sql }
 
-// Parse validates input against the allowlist (section 9.2 of the server
-// design) and rebuilds it as SQL. It returns a *Error for input that is
-// not one expression, uses something not on the list, or is over a limit:
+// Parse validates input against the allowlist (allowlist.go) and rebuilds
+// it as SQL. It returns a *Error for input that is not one expression,
+// uses something not on the list, or is over a limit:
 // MaxInputBytes of pgparse, MaxDepth, MaxNodes, MaxDescriptionRefs,
 // MaxTitleRefs, MaxLabelsRefs, MaxProjectRefs, the expanded-size and plan
 // budgets, MaxRowWork, or a rebuilt SQL longer than pgparse.MaxInputBytes.

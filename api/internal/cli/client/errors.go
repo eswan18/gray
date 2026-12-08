@@ -120,7 +120,7 @@ func joinNames(names []string) string {
 
 // SignInUnavailableError is a 503 UNKNOWN_ERROR with Retry-After: the server
 // cannot check sign-ins just now, because identity's keys are out of its
-// reach (design 8.3). It is not retried.
+// reach. It is not retried.
 type SignInUnavailableError struct{ RequestID string }
 
 func (e *SignInUnavailableError) Error() string {

@@ -10,12 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Typed entry in quick add (docs/superpowers/specs/2026-12-04-typed-entry-
-// design.md, sections 8 and 10). The names are docs/web-accessible-
-// names.md's, "Quick add's chips".
+// Typed entry in quick add. The names are docs/web-accessible-names.md's,
+// "Quick add's chips".
 
 // desktopTarget is the least a desktop control may measure each way (WCAG
-// 2.2's 24 px, which the design asks of a chip's ×).
+// 2.2's 24 px, which a chip's × meets).
 const desktopTarget = 24.0
 
 // tasksPosted is how many times the browser has sent POST /api/v1/tasks.
@@ -132,8 +131,7 @@ const statusPause = 1000.0
 // line on screen whose words end "stays in the title"; the status, which
 // keeps what it last said, is not one) and how long after the last key.
 // The suite cannot hold a browser's clock: a note shown at least a pause
-// after the last key is the pause's, which the design asks for (typed
-// entry design 8.7), never a note at a key.
+// after the last key is the pause's, never a note at a key.
 func (tab *Tab) recordNotes() {
 	tab.t.Helper()
 	tab.Eval(`(() => {
@@ -199,12 +197,12 @@ func (tab *Tab) noNoteWhileTyping(typed string) {
 	assert.Equal(tab.t, keys, drawn, "each key of %q was typed and drawn", typed)
 }
 
-// TestTypedNamesWaitForTheirWord: a note waits for its word (typed entry
-// design 8.7). A real project's name typed letter by letter, the projects
-// already read, passes through /H, /Ho and /Hom, none a project, and shows
-// no note at any state on the way; an unknown name shows none either until
-// a space is typed after it, and then its note, which describes the field.
-// Enter adds the task with the unknown name in its title.
+// TestTypedNamesWaitForTheirWord: a note waits for its word. A real
+// project's name typed letter by letter, the projects already read, passes
+// through /H, /Ho and /Hom, none a project, and shows no note at any state
+// on the way; an unknown name shows none either until a space is typed after
+// it, and then its note, which describes the field. Enter adds the task with
+// the unknown name in its title.
 func TestTypedNamesWaitForTheirWord(t *testing.T) {
 	h := New(t)
 	h.Go("/")
@@ -256,7 +254,7 @@ func TestTypedNamesWaitForTheirWord(t *testing.T) {
 }
 
 // TestQuickAddMoreShowsTheTitle: More shows the values in effect, the
-// title's among them (typed entry design 8.4): a typed date and time read
+// title's among them: a typed date and time read
 // only, a typed project and label disabled, each described by its row's
 // line "From the title: …"; × on the due chip gives the date back to
 // More, where another is chosen, and a label checked there is added to the

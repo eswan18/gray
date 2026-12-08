@@ -1,9 +1,9 @@
 import type { HomeSection } from "@/api/types.gen";
 
 /**
- * The Overview's word for the server's section "ready" (web design 5,
- * "Beyond"): what is ready and not due in the next seven days, undated
- * tasks among them. On the Overview it is no section of its own but the
+ * The Overview's word for the server's section "ready": what is ready and not
+ * due in the next seven days, undated tasks among them. On the Overview it is
+ * no section of its own but the
  * last group of Coming up, after its days. The server's key and name stay
  * "ready" and "Ready", which a project's screen and the MCP server's
  * overview show; the name here is the Overview's alone.

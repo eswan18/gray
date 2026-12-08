@@ -14,7 +14,7 @@ export const MANAGE_LINE =
   "Your projects, their labels, and your saved filters. Deleting asks first; nothing deleted comes back.";
 
 /**
- * Manage (phase 2 design 6.8), at /manage, the same on a phone: the
+ * Manage, at /manage, the same on a phone: the
  * person's projects, their labels and their saved filters, each created,
  * renamed and deleted here. Three sections, each a region named by its
  * heading: Projects, Labels and Saved filters.

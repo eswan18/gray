@@ -18,8 +18,8 @@ import (
 )
 
 // The CLI must build without cgo and must never depend on the server's
-// database driver, its Postgres parser or any server package but wire (design
-// 3 and 10). These tests pin the binary's dependency graph, which is what
+// database driver, its Postgres parser or any server package but wire.
+// These tests pin the binary's dependency graph, which is what
 // `go build ./cmd/gray` links, not its tests'.
 
 const module = "github.com/eswan18/gray/api"

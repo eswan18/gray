@@ -58,28 +58,28 @@ type pathKind int
 const (
 	sessionPath pathKind = iota
 	bearerPath
-	// mcpPath is /mcp's (MCP design 6.1): the bearer path's rules with
-	// the MCP server's own resource as the audience.
+	// mcpPath is /mcp's: the bearer path's rules with the MCP server's own
+	// resource as the audience.
 	mcpPath
 )
 
-// validateSession checks a token from the token cookie (design 6.2):
-// ES256 by one of identity's keys; typ at+jwt; iss equal to IDP_PUBLIC_URL;
-// exp required and in the future, with no allowance; nbf, if present, not
-// in the future; iat, if present, a number not more than iatAllowance
-// ahead; sub a UUID; aud containing IDP_AUDIENCE and not containing
-// API_RESOURCE_URL or MCP_RESOURCE_URL, so that a token another client
-// holds, possibly a third party's, never becomes a browser session; and
-// client_id equal to IDP_CLIENT_ID, Gray's own web client, the only client
-// that obtains session tokens.
+// validateSession checks a token from the token cookie: ES256 by one of
+// identity's keys; typ at+jwt; iss equal to IDP_PUBLIC_URL; exp required
+// and in the future, with no allowance; nbf, if present, not in the future;
+// iat, if present, a number not more than iatAllowance ahead; sub a UUID;
+// aud containing IDP_AUDIENCE and not containing API_RESOURCE_URL or
+// MCP_RESOURCE_URL, so that a token another client holds, possibly a third
+// party's, never becomes a browser session; and client_id equal to
+// IDP_CLIENT_ID, Gray's own web client, the only client that obtains
+// session tokens.
 //
 // Its errors are errInvalidToken and errKeysUnreachable.
 func (a *Auth) validateSession(ctx context.Context, raw string) (tokenClaims, error) {
 	return a.validate(ctx, raw, sessionPath)
 }
 
-// validateBearer checks a token from an Authorization header (design 6.3):
-// as validateSession, except that exp, iat, sub and client_id must all be
+// validateBearer checks a token from an Authorization header: as
+// validateSession, except that exp, iat, sub and client_id must all be
 // present and aud must contain API_RESOURCE_URL exactly and must not
 // contain MCP_RESOURCE_URL. A session token, or an MCP token, fails for its
 // audience.
@@ -87,12 +87,12 @@ func (a *Auth) validateBearer(ctx context.Context, raw string) (tokenClaims, err
 	return a.validate(ctx, raw, bearerPath)
 }
 
-// validateMCP checks a token from an Authorization header on /mcp (MCP
-// design 6.1): as validateBearer, except that aud must be exactly the MCP
-// server's resource (Config.MCPResource), as a string or an array of that
-// one value, and so none of the other paths' audiences. So a token for one
-// of Gray's front doors is good at that one only. client_id may be any
-// client: the one identity issued the token to, which the person approved.
+// validateMCP checks a token from an Authorization header on /mcp: as
+// validateBearer, except that aud must be exactly the MCP server's resource
+// (Config.MCPResource), as a string or an array of that one value, and so
+// none of the other paths' audiences. So a token for one of Gray's front
+// doors is good at that one only. client_id may be any client: the one
+// identity issued the token to, which the person approved.
 func (a *Auth) validateMCP(ctx context.Context, raw string) (tokenClaims, error) {
 	return a.validate(ctx, raw, mcpPath)
 }

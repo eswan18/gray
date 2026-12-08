@@ -29,10 +29,10 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// This file is a second measurement made by hand for decision D6 (design
-// section 12.2), never in CI. TestMeasureSequentialScansOff (section 12.1)
-// compared identical plans of gray.tasks: in its fixture Postgres never
-// chose a sequential scan of the table under either setting. The risk of
+// This file is a second measurement of sequential scans off, made by hand,
+// never in CI. TestMeasureSequentialScansOff compared identical plans of
+// gray.tasks: in its fixture Postgres never chose a sequential scan of the
+// table under either setting. The risk of
 // the setting is the opposite shape to the one it was made for: a caller
 // who owns nearly all of gray.tasks, as the one user in production does,
 // for whom a sequential scan is the right plan and forbidding it may cost.
@@ -44,19 +44,17 @@ import (
 // the default, alternating, at one CPU; and one recorded call's statements
 // are replayed with EXPLAIN (ANALYZE) under each setting, for the plans and
 // the rows read from gray.tasks. Both pools run with JIT off, as every
-// request transaction will once Task 3 is in (D9), so that a plan's crossing
-// jit_above_cost under one setting and not the other is not taken for the
-// scan's cost.
+// request transaction does, so that a plan's crossing jit_above_cost under
+// one setting and not the other is not taken for the scan's cost.
 //
-// The code is this tree's: Tasks 3 to 5 are not built. The list is measured
-// through ops (the roll, the default filter and today's list statement) and
-// as statements on their own: today's (store.ListTasks) and the design's
-// appendix B, run directly. The filters run as store.TaskIDsMatching runs
-// them, first against today's api.tasks and then behind the fence, which
-// the measurement adds to its database with appendix A's step 6 as Task 4
-// will. Then the writes of section 12.1, with the targets they use up.
-// Last, as an option the design does not include, a partial index of
-// roll-forward's candidates, with the two rolls and the get measured again.
+// The list is measured through ops (the roll, the default filter and the
+// list statement) and as statements on their own: store.ListTasks's and
+// appendixBListSQL, run directly. The filters run as store.TaskIDsMatching
+// runs them, first against api.tasks as migrated and then behind the fence
+// appendixAFenceSQL adds. Then the writes of measurements, with the
+// targets they use up. Last, as an option the schema does not take, a
+// partial index of roll-forward's candidates, with the two rolls and the
+// get measured again.
 //
 // Run one size at a time, each in its own test binary and so its own
 // container, with no other test binary running:
@@ -178,7 +176,7 @@ func measureDominant(t *testing.T, size int, analyzed bool) {
 		results = append(results, measureOne(t, ctx, m, pools, opsOf, rec, recPool, recOps))
 	}
 
-	// An option, not the design: a partial index of roll-forward's
+	// An option the schema does not take: a partial index of roll-forward's
 	// candidates, which its read could reach in place of every one of the
 	// caller's tasks. Measured last, on the same database, with the reads
 	// that roll forward.
@@ -273,7 +271,7 @@ func dominantReads(t *testing.T, ctx context.Context, tdb *testdb.DB, p *db.Pool
 		for _, task := range page {
 			pageIDs = append(pageIDs, task.ID)
 		}
-		// Appendix B gives today's page, short ids included.
+		// appendixBListSQL gives the page, short ids included.
 		rows, err = tx.Query(ctx, appendixBListSQL, defaultIDs, (*uuid.UUID)(nil), "", false, 200, 0)
 		if err != nil {
 			return err
@@ -509,7 +507,7 @@ func seedDominant(t *testing.T, tdb *testdb.DB, size int) *dominantFixture {
 	return d
 }
 
-// seedDominantWrites gives the writes of section 12.1 what they use up, in
+// seedDominantWrites gives the writes of measurements what they use up, in
 // the caller's first project: measureTargets tasks of each kind, the
 // plain, movelabels and setlabels ones with two labels, the plain and
 // movelabels ones with a comment and the movelabels ones with an event;
@@ -686,9 +684,8 @@ func logDominant(t *testing.T, results []domResult) {
 	t.Logf("\nEvery scan, and each statement whose plan changed:\n%s", strings.Join(details, "\n"))
 }
 
-// The list as appendix B of the design gives it, run directly: today's
-// myProjects, taskColumns and taskListOrder (internal/store/tasks.go) are
-// copied here, as Task 5 will use them.
+// A page-first list, run directly: myProjects, taskColumns and
+// taskListOrder (internal/store/tasks.go) are copied here.
 const (
 	domMyProjects = `my_projects AS MATERIALIZED (
     SELECT pm.project_id FROM gray.project_members pm
@@ -715,7 +712,7 @@ const (
     CASE WHEN $3::text = 'completed_at' AND $4::boolean THEN t.completed_at END DESC,
     CASE WHEN NOT $4::boolean THEN t.id END ASC,
     CASE WHEN $4::boolean THEN t.id END DESC`
-	// domWindow is appendix B's window over the caller's tasks, read one
+	// domWindow is the short-id window over the caller's tasks, read one
 	// project at a time, kept to the ids in pageIDs.
 	domWindow = `SELECT n.id, left(n.hex, greatest(4,
                (strpos((('x' || n.hex)::bit(128) # ('x' || n.prev)::bit(128))::text, '1') - 1) / 4 + 1,
@@ -734,8 +731,8 @@ const (
         WHERE w.id = ANY (pageIDs)
     ) n`
 
-	// appendixAFenceSQL is appendix A's step 6, with the fenced sub-query
-	// aliased fence as Task 4 will write it.
+	// appendixAFenceSQL puts api.tasks behind the fence: a sub-query
+	// aliased fence that ends in OFFSET 0.
 	appendixAFenceSQL = `GRANT CREATE ON SCHEMA api TO gray_views;
 SET ROLE gray_views;
 CREATE OR REPLACE VIEW api.tasks WITH (security_barrier = true) AS
@@ -766,7 +763,7 @@ RESET ROLE;
 REVOKE CREATE ON SCHEMA api FROM gray_views;`
 )
 
-// The window's filter on the page's ids, as appendix B writes it and as
+// The window's filter on the page's ids, as the list writes it and as
 // the window alone takes them.
 var (
 	domWindowPage = strings.Replace(domWindow, "pageIDs", "ARRAY(SELECT id FROM page)", 1)

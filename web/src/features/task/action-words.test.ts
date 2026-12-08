@@ -7,7 +7,7 @@ import {
 } from "@/features/task/action-words";
 import { task } from "@/test/fixtures";
 
-// The toasts' words for a task's actions (web design 6), from the server's
+// The toasts' words for a task's actions, from the server's
 // answer, as the CLI's action lines say them: done's "next due …" or
 // "repeats no more", skip's "skipped … next due …", reopen's "due …".
 

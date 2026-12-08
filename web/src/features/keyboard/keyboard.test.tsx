@@ -27,7 +27,7 @@ import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp, type Layout } from "@/test/render";
 import { server } from "@/test/server";
 
-// The keyboard in the app as it is put together (web design 9): the
+// The keyboard in the app as it is put together: the
 // shell's bindings over the home's rows, the search's results and the
 // task panel, through the one guard (shortcuts.ts) and the one selection
 // (selection.ts). Desktop only.
@@ -629,7 +629,7 @@ describe("never while something else has the keyboard", () => {
   });
 });
 
-describe("the g keys and [ (phase 2 design 9)", () => {
+describe("the g keys and [", () => {
   const rail = () => screen.getByRole("navigation", { name: "Go to" });
   const railLink = (name: string) => within(rail()).getByRole("link", { name });
   const WORK = project({ name: "Work" });

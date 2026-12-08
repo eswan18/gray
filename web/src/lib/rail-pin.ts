@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Where the rail's pin is kept (phase 2 design 5.3): the device's local
+ * Where the rail's pin is kept: the device's local
  * storage, the value "pinned", or nothing. Beside the theme's choice
  * (theme/theme.tsx), it is the one other thing kept there
  * (storage-rules.test.ts): it holds no word a person typed and nothing of

@@ -44,8 +44,8 @@ const (
 )
 
 // mapUser returns the Gray user for identity's sub, creating the user, and
-// their personal project, on first sight (design 6.1). The caller must
-// already have checked the allowlist.
+// their personal project, on first sight. The caller must already have
+// checked the allowlist.
 //
 // A sub not in the cache is looked up in the database once, however many
 // requests ask at the same moment: the first starts the lookup, the others
@@ -163,10 +163,9 @@ const lookupWait = 2 * time.Second
 // platform (Neon) suspends an idle compute, after 5 minutes, so the first
 // request after a quiet spell always looks its user up, and the lookup
 // opens the connection that waits while the compute wakes: production has
-// seen that take from 1 to over 5 seconds (server design 5.3, "Waking the
-// database"). 8 seconds covers the slowest seen with half again to spare,
-// and leaves the request 2 of its 10 for its own work, on the connection
-// the lookup made.
+// seen that take from 1 to over 5 seconds. 8 seconds covers the slowest
+// seen with half again to spare, and leaves the request 2 of its 10 for its
+// own work, on the connection the lookup made.
 const LookupTimeout = 8 * time.Second
 
 // errLookupBusy is a lookup that found no turn within lookupWait. The

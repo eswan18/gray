@@ -12,7 +12,7 @@ import { setMedia } from "@/test/media";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { Toaster } from "@/ui/toast";
 
-// Upcoming (phase 2 design 6.4): Coming up, open, from the Overview's
+// Upcoming: Coming up, open, from the Overview's
 // data: each day of the next seven that has tasks a level-two heading,
 // then its rows.
 

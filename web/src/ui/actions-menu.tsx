@@ -39,7 +39,7 @@ const lineClass = cn(
 );
 
 /**
- * The menu of a thing's few actions (phase 2 design 6.8, "Menus"): on a
+ * The menu of a thing's few actions: on a
  * project's or a filter's row on the Manage screen, the ⋮ (MoreButton);
  * on a label's chip, the chip. On desktop Radix's dropdown on the popover
  * surface, not modal, as the account menu's and a row's are: arrow keys,

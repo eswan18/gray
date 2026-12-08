@@ -10,7 +10,7 @@ import { messageOf } from "@/lib/report";
 import { nameKey } from "@/lib/typed/typed";
 
 /**
- * Making a project or a label from a picker (web design 6, "A new project or label"): one create,
+ * Making a project or a label from a picker: one create,
  * sent once (routes.ts, kind "once"; the CLI's gray project add and gray
  * label add send theirs once too), its answer put in the cached lists at
  * once (api/cache.ts's addProject and addLabel). What the caller gets back

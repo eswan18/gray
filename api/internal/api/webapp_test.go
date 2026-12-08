@@ -228,8 +228,8 @@ func TestTheAppIsLoggedAtStartUp(t *testing.T) {
 }
 
 // Handler, which runs once at start-up, says whether it serves MCP, and,
-// when not, why (design 6.7): unset, or on another origin, as a preview's
-// inherited MCP_RESOURCE_URL is.
+// when not, why: unset, or on another origin, as a preview's inherited
+// MCP_RESOURCE_URL is.
 func TestMCPIsLoggedAtStartUp(t *testing.T) {
 	for _, c := range []struct{ resource, msg, attr, want string }{
 		{mcpResource, "api: serving MCP", "resource", mcpResource},

@@ -7,7 +7,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// atForms are the values --at takes (typed entry design 7.7): every time
+// atForms are the values --at takes: every time
 // typed entry's due takes, and none.
 var atForms = []string{"14:30 or 9:30 (24-hour)", "2pm", "2:30pm", "12am", "noon", "none"}
 
@@ -24,7 +24,7 @@ const (
 	NoSuchTime                  // it is shaped like one but names none: 25:00, 13pm
 )
 
-// TimeWord reads one word as a time of day (typed entry design 5.4),
+// TimeWord reads one word as a time of day,
 // comparing am, pm and noon without regard to ASCII case:
 //
 //   - H:MM or HH:MM, 24-hour, H from 0 to 23 and MM from 00 to 59;

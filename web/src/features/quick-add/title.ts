@@ -15,7 +15,7 @@ export const WITH_NUL = "A title can't contain the NUL character.";
  * White space as Go's unicode.IsSpace gives it: Unicode's White_Space
  * property, these 25 code points exactly. JavaScript's \s and trim() differ
  * (they add U+FEFF and leave out U+0085), so neither is used. Typed entry
- * splits words on this set too (lib/typed, its design 5.1).
+ * splits words on this set too (lib/typed).
  */
 export const WHITE_SPACE: ReadonlySet<number> = new Set([
   0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,

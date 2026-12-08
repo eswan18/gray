@@ -17,8 +17,8 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// The metadata document (design 6.2), exactly, to anyone; and the JSON 404
-// while MCP is off.
+// The metadata document, exactly, to anyone; and the JSON 404 while MCP is
+// off.
 func TestMetadata(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Metadata("https://gray.test/mcp", "https://identity.test").ServeHTTP(rec,
@@ -63,8 +63,8 @@ func TestSubscriptionsListenIsRefusedAtOnce(t *testing.T) {
 	assert.Empty(t, w.calls())
 }
 
-// The Origin rule (design 6.6): one well-formed http or https origin, or
-// none, passes; anything else is 403 before the gate.
+// The Origin rule: one well-formed http or https origin, or none, passes;
+// anything else is 403 before the gate.
 func TestOriginRule(t *testing.T) {
 	w := newWorld(t)
 	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
@@ -143,8 +143,8 @@ func TestInitialize(t *testing.T) {
 }
 
 // get_overview calls Me and Home, keeps per_section tasks a section, and
-// maps every member of design 7.3 and 7.4. Its text block is a summary
-// that holds no text a person wrote, then the result as JSON.
+// maps every member of its result. Its text block is a summary that holds
+// no text a person wrote, then the result as JSON.
 func TestGetOverview(t *testing.T) {
 	w := newWorld(t)
 	session := w.connect(legacy, "gray:read")
@@ -251,7 +251,7 @@ func TestALookupTheDatabaseDidNotAnswerRanNothing(t *testing.T) {
 	}
 }
 
-// A read tool's failure in ops is design 11's text for a read.
+// A read tool's failure in ops is errors.go's text for a read.
 func TestAReadsFailures(t *testing.T) {
 	w := newWorld(t)
 	session := w.connect(legacy, bothScopes)

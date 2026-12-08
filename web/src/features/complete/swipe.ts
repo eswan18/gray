@@ -1,5 +1,5 @@
 /**
- * Swipe right on a row to complete it (web design 9), and hold a finger on
+ * Swipe right on a row to complete it, and hold a finger on
  * it to open its actions (a long press), as a pure state machine: pointer events in, with their coordinates and times; the next
  * state out, and on release whether the row is completed. It reads no
  * clock, no element and no window, so every rule below is unit-tested

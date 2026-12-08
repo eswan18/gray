@@ -49,7 +49,7 @@ export function safeReturnPath(raw: string): string {
  * Where the Sign in button goes: the server's sign-in, told to come back to
  * where the person was (its path and query; never the fragment), without a
  * sign-in error the address may hold, and the browser's time zone for a
- * new account when it has the shape of one (web design 7). The return path
+ * new account when it has the shape of one. The return path
  * is checked as the server checks it; one it would refuse, or one too long
  * with its query, comes back to the path alone or to "/".
  */

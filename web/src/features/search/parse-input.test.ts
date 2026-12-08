@@ -59,7 +59,7 @@ describe("searchHref", () => {
     expect(searchHref({ mode: "where", where: "" })).toBe("/search?where=");
   });
 
-  it("keeps a project's scope after the search, by its id (phase 2 design 6.7)", () => {
+  it("keeps a project's scope after the search, by its id", () => {
     const id = "0a0b0c0d-0000-4000-8000-000000000001";
     const where = new URL(searchHref({ mode: "where", where: "is_ready" }, id), "http://x");
     expect([...where.searchParams]).toEqual([

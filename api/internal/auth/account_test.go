@@ -18,7 +18,7 @@ import (
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
-// The account cookie and tag (instant-open design 3.3): the cookie is set
+// The account cookie and tag (api/CLAUDE.md, "Server"): the cookie is set
 // and cleared with refresh_token, never apart; the tag names an identity
 // user without saying who, and reading it is an HMAC, no database and no
 // call to identity.

@@ -407,7 +407,7 @@ func (cl *Client) request(ctx context.Context, c call, token string) (*http.Requ
 	h := req.Header
 	h.Set("Accept", "application/json")
 	if c.method != http.MethodGet {
-		// Every other method needs it, even with no body (server design 6.4).
+		// Every other method needs it, even with no body (the server's rule).
 		h.Set("Content-Type", "application/json")
 	}
 	if cl.userAgent != "" {

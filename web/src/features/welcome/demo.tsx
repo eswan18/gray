@@ -22,7 +22,7 @@ import { TaskRow } from "@/ui/task-row";
 const noop = () => {};
 
 /**
- * The introduction's example (web design 5, "A first visit"): a copy of
+ * The introduction's example: a copy of
  * quick add in a frame captioned "An example", into which a few lines are
  * typed a key at a time, each chip appearing as quick add would show it,
  * read by the app's own parser against a made-up account and the person's

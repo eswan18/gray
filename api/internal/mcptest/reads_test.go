@@ -375,8 +375,8 @@ func TestTheListsPageEndToEnd(t *testing.T) {
 }
 
 // A read with gray:read alone rolls an overdue bump_next task forward, as
-// every read of the list does (MCP design 7.2): the task's due date moves
-// to today and one skip is recorded. The design keeps this, and says so.
+// every read of the list does: the task's due date moves to today and one
+// skip is recorded. It changes nothing anyone chose.
 func TestAReadOnlyReadRollsForward(t *testing.T) {
 	h := New(t)
 	s := seed(t, h, "gray:read")

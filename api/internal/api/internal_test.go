@@ -161,8 +161,8 @@ func TestRequestsHaveADeadline(t *testing.T) {
 // a caller, ends inside the request's deadline with 2 s to spare: a lookup
 // the database does not answer in time, as while it wakes from suspension,
 // is answered TIMEOUT by the lookup's own bound, not cut off by the
-// request's, and one that succeeds late leaves the request time for its
-// own work (server design 5.3, "Waking the database").
+// request's, and one that succeeds late leaves the request time for its own
+// work.
 func TestALookupEndsInsideItsRequestsDeadline(t *testing.T) {
 	assert.Equal(t, 8*time.Second, auth.LookupTimeout)
 	assert.LessOrEqual(t, auth.LookupTimeout+2*time.Second, apiTimeout)

@@ -76,11 +76,11 @@ func slogMessageArg(call *ast.CallExpr) (int, bool) {
 	return 0, false
 }
 
-// An event's message is a log record's message (design 4.1), so every
-// message the server logs is a string literal, or a variable or constant
-// whose every value is one: never text built from a value, which could
-// hold anything a request carried. A call that passes a variable is
-// listed in allowedMessageVariables with why its values are literals.
+// An event's message is a log record's message, so every message the server
+// logs is a string literal, or a variable or constant whose every value is
+// one: never text built from a value, which could hold anything a request
+// carried. A call that passes a variable is listed in
+// allowedMessageVariables with why its values are literals.
 func TestEveryLogMessageIsALiteral(t *testing.T) {
 	allowedMessageVariables := map[string]string{
 		// auth.go's logAt and session.go's logRefresh take msg from their

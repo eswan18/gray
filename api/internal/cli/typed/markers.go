@@ -6,7 +6,7 @@ import (
 	"github.com/eswan18/gray/api/internal/cli/dates"
 )
 
-// segment is a marker as Scan reads it (design 5.10, step 2): the words it
+// segment is a marker as Scan reads it (step 2): the words it
 // would take and what they say, before anything that needs today or a
 // list. Resolve decides whether it is taken.
 type segment struct {
@@ -17,7 +17,7 @@ type segment struct {
 	date                *dates.DateRead // nil for none (a time alone)
 	dateFirst, dateLast int             // the date's words
 	time                *timeRead       // nil for none
-	timeFirst           bool            // the time came before the date (design 5.4's second form)
+	timeFirst           bool            // the time came before the date
 
 	// repeat: the preset and its rule, or why the period names none.
 	preset, rule string
@@ -28,7 +28,7 @@ type segment struct {
 	name     string // project and label: the name, without its sigil or quotes
 }
 
-// keyword is word as the keywords and forms compare it (design 5.1): its
+// keyword is word as the keywords and forms compare it: its
 // ASCII letters in lower case, and ok false when it holds any code point
 // outside printable ASCII, U+0021 to U+007E, so that a look-alike or a
 // full-width letter is never read as one.
@@ -45,7 +45,7 @@ func keyword(word string) (string, bool) {
 	return string(b), true
 }
 
-// isShortcut reports whether s is a word of design 5.3's row 4: "+", one or
+// isShortcut reports whether s is a relative date's word: "+", one or
 // more ASCII digits, and one of d, w, m and y. Such a word is a relative
 // date, never a label: it is dates.IsShortcutBody after the plus, the rule
 // gray and the server hold a label's name to (migration 0012), so no label
@@ -54,8 +54,8 @@ func isShortcut(s string) bool {
 	return s != "" && s[0] == '+' && dates.IsShortcutBody(s[1:])
 }
 
-// sigilKind is what a word that begins with sigil names (design 5.3, rows
-// 5 and 6): a project after /, a label after + or #.
+// sigilKind is what a word that begins with sigil names: a project after
+// /, a label after + or #.
 func sigilKind(sigil byte) Kind {
 	if sigil == '/' {
 		return KindProject
@@ -64,7 +64,7 @@ func sigilKind(sigil byte) Kind {
 }
 
 // hashName reports whether name, what follows a # in a plain word, makes
-// the word a label word (design 5.3, row 6): when it holds a code point
+// the word a label word: when it holds a code point
 // other than an ASCII digit or #. So an issue number (#123), # alone and a
 // heading's ## are text, with no note: # is common in titles where + is
 // not. A label whose name is all digits takes + (+123) or quotes (#"123").
@@ -78,7 +78,7 @@ func hashName(name string) bool {
 	return false
 }
 
-// readMarkers reads ws left to right (design 5.10, step 2): at each word
+// readMarkers reads ws left to right (step 2): at each word
 // not yet in a marker, the marker it begins, if any, or whether it is an
 // escape: a backslash, then what would begin a marker in its place. A
 // marker's words are never read again, whether Resolve takes it or not. An
@@ -107,7 +107,7 @@ func readMarkers(ws []word) (segs []segment, escapes []int) {
 	return segs, escapes
 }
 
-// markerAt is the marker ws[i] begins (design 5.3), or false when it is
+// markerAt is the marker ws[i] begins, or false when it is
 // text. A word that begins with a backslash begins none.
 func markerAt(ws []word, i int) (segment, bool) {
 	w := ws[i]
@@ -160,7 +160,7 @@ func (s *Scanned) span(seg segment) Span {
 
 // title is the words not taken, each after the first with the white space
 // that came before it in the text, an escape without its backslash, and
-// nothing around them (design 5.9).
+// nothing around them.
 func (s *Scanned) title(taken []bool) string {
 	var b strings.Builder
 	first := true
@@ -182,7 +182,7 @@ func (s *Scanned) title(taken []bool) string {
 }
 
 // escapeOffsets are the code point offsets of the escapes' backslashes, in
-// text order (design 5.15).
+// text order.
 func (s *Scanned) escapeOffsets() []int {
 	out := []int{}
 	for i, w := range s.words {

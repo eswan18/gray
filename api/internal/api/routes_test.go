@@ -122,9 +122,8 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 	assert.Equal(t, publicRoutes, public)
 
 	// The web app's own routes, under /api/internal, only read: its writes
-	// go through the public API (web design 8.2). The one exception is its
-	// report of an error it met, the web app's alone (feedback and errors
-	// design 5.1).
+	// go through the public API. The one exception is its report of an
+	// error it met, the web app's alone.
 	for _, r := range api.Routes() {
 		if strings.HasPrefix(r.Path, "/api/internal/") {
 			if r.Method+" "+r.Path != "POST /api/internal/errors" {

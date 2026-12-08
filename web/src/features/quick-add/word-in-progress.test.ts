@@ -8,7 +8,7 @@ import {
 import { resolve, scan, type Note } from "@/lib/typed/typed";
 
 /**
- * The word being typed in quick add's field (typed entry design 8.7):
+ * The word being typed in quick add's field:
  * which changes are typing, the caret in code points as the parser's spans
  * are, and which notes wait for it.
  */

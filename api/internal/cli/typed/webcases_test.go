@@ -20,11 +20,11 @@ import (
 )
 
 // The web app reads typed entry as gray add does, in TypeScript
-// (web/src/lib/typed, design 9). TestWebTypedCases holds the two together:
+// (web/src/lib/typed). TestWebTypedCases holds the two together:
 // it writes every case of this package's tests, and thousands generated
 // here, with the Go's whole result for each, to webTypedCases, which the
 // web app's tests hold its port to row by row; and the case folding names
-// compare by (design 5.8) to webFoldTable, from unicode.SimpleFold,
+// compare by, to webFoldTable, from unicode.SimpleFold,
 // which the port folds by. Without -update it fails when either file is
 // not exactly what it would write, so that a change to the grammar fails
 // here until the port has been run against it. "make typed-cases" from the
@@ -123,7 +123,7 @@ func (g genRow) result(t *testing.T) Result {
 	return Parse(g.text, g.kept, in, labelsOf)
 }
 
-// The fixture's members (design 9). A row's want is the whole result.
+// The fixture's members. A row's want is the whole result.
 type (
 	fixtureName struct {
 		ID   string `json:"id"`
@@ -295,12 +295,12 @@ func webTypedCasesJSON(t *testing.T) []byte {
 		"typed task entry's cases, with the Go's whole result for each, for web/src/lib/typed. Do not edit: run make "+
 		"typed-cases. A row gives text, and may give today and now (else the world's), given (due_date, due_time, "+
 		"priority, project, rrule: a value, or null for a flag's none), kept, not_looked_up (projects or labels) and "+
-		"projects (a world of its own, the default still the world's). Spans are code points from 0, end exclusive "+
-		"(design 5.1); a UTF-16 offset is the code point offset plus the number of code points above U+FFFF before "+
+		"projects (a world of its own, the default still the world's). Spans are code points from 0, end exclusive"+
+		"; a UTF-16 offset is the code point offset plus the number of code points above U+FFFF before "+
 		"it. A part is [kind, start, end, text, value...]: due and date [date or null, time or null], repeat [rule], "+
 		"priority [n], project and label [id]. A note is [kind, start, end, text, name, project or \"\", count, why]. "+
 		"A refusal is null or [kind, of or field or \"\", texts]. Escapes are the offsets of the backslashes escapes "+
-		"removed from the title (design 5.3).") + ",\n")
+		"removed from the title.") + ",\n")
 	b.WriteString(`  "first_date": ` + jsonText(t, dates.FirstDate.String()) + ",\n")
 	b.WriteString(`  "last_date": ` + jsonText(t, dates.LastDate.String()) + ",\n")
 	b.WriteString(`  "max_interval": ` + strconv.Itoa(dates.MaxInterval) + ",\n")
@@ -502,7 +502,7 @@ func repeatsGroup() group {
 	return g
 }
 
-// whiteSpace are design 5.1's white space, each code point.
+// whiteSpace are isSpace's white space, each code point.
 func whiteSpace() []string {
 	var out []string
 	for r := rune(0); r <= 0x3000; r++ {
@@ -533,9 +533,9 @@ func wordsGroup() group {
 			genRow{text: "x #" + open + " " + open}, genRow{text: "x #" + open + "123" + open},
 			genRow{text: "x@" + open + "a b" + open + " p1"})
 	}
-	// # for a label, and # that is text (design 5.3): alone, with digits and
+	// # for a label, and # that is text: alone, with digits and
 	// # only, inside a word, after another sigil or before one, and words
-	// that a number's reading would take for digits (design 9.1).
+	// that a number's reading would take for digits.
 	for _, text := range []string{"x #", "x ##", "x ###", "x #1", "x #0", "x #123456", "x #0042", "x #1#2", "x ##12",
 		"x #12a", "x #a12", "x #errand#", "x #+3d", "x #+errand", "x +#errand", "x +#12", "x #/Home", "x /#Home",
 		"x #3d", "x #3D", "x #+3", "x C# F#", "x a#errand", "x #errand,", "x (#errand)", `x #""`, `x #"" p1`, "x #'90s",
@@ -545,7 +545,7 @@ func wordsGroup() group {
 		"x due fri #errand", "x every #3 days", "x #errand +errand #ERRAND +Errand"} {
 		g.add(genRow{text: text})
 	}
-	// A backslash (design 5.3): before each kind of marker's first word, a
+	// A backslash: before each kind of marker's first word, a
 	// quoted name, a word of a marker that is not its first, and words that
 	// begin none; two, alone, last, inside a word, after a bracket or a
 	// quote, inside quotes; and the characters a font may draw as one.
@@ -598,7 +598,7 @@ func wordsGroup() group {
 }
 
 // namesGroup is the world's names in other cases, spacings and quotes; and
-// every case-folding orbit with a member outside ASCII (design 5.8),
+// every case-folding orbit with a member outside ASCII,
 // five orbits a row: in a world of the row's own, the personal project
 // has a label named with each orbit's least member, typed with its
 // greatest.
@@ -648,7 +648,7 @@ func greatest(r rune) rune {
 
 // givenGroup is each field given beside a marker that sets it alike,
 // differently and as a flag's none, and alone; and, for a time alone, each
-// rule a caller may give, placed or not (design 5.11).
+// rule a caller may give, placed or not.
 func givenGroup() group {
 	g := group{name: "given"}
 	for _, r := range []struct {
@@ -700,7 +700,7 @@ func givenGroup() group {
 // keptGroup is markers put back: each, all, none that a marker has, one of
 // a text kept twice, a label kept once of two, one of two duplicates, a
 // project whose labels then move, a name word whose name is unknown, and
-// words that name nothing (design 5.14).
+// words that name nothing.
 func keptGroup() group {
 	g := group{name: "kept"}
 	for _, r := range []struct {
@@ -788,15 +788,15 @@ func randomGroup() group {
 }
 
 // foldTS is fold.gen.ts: for every code point outside ASCII whose simple
-// case-folding orbit's least member is another, that member (design
-// 5.8). ASCII folds in the TypeScript itself, a to z to A to Z, as least
+// case-folding orbit's least member is another, that member.
+// ASCII folds in the TypeScript itself, a to z to A to Z, as least
 // does.
 func foldTS() []byte {
 	var b bytes.Buffer
 	b.WriteString("// Generated by TestWebTypedCases (api/internal/cli/typed/webcases_test.go). Do not edit: run make typed-cases.\n")
 	b.WriteString("// Unicode " + unicode.Version + " simple case folding, as Go's unicode.SimpleFold walks it: for each code\n")
 	b.WriteString("// point outside ASCII that folds to another, [code point, the least member of its orbit]. A name's key\n")
-	b.WriteString("// (typed entry design 5.8) replaces each code point by its least member: this table outside ASCII,\n")
+	b.WriteString("// replaces each code point by its least member: this table outside ASCII,\n")
 	b.WriteString("// a to z to A to Z within it, every other code point itself.\n")
 	b.WriteString("export const FOLD: ReadonlyMap<number, number> = new Map([\n")
 	for r := rune(0x80); r <= unicode.MaxRune; r++ {

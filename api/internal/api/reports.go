@@ -18,9 +18,8 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The reports (feedback and errors design, section 5): a person's
-// feedback, and an error the web app met, each sent on to Sentry by
-// internal/report. Neither handler touches the database.
+// The reports: a person's feedback, and an error the web app met, each sent
+// on to Sentry by internal/report. Neither handler touches the database.
 
 // maxReportBody is the largest body either route reads: a feedback's
 // 4,000 characters, or an error's message and stack, with room to spare.
@@ -64,8 +63,8 @@ func str(p *string) string {
 	return *p
 }
 
-// sendFeedback is POST /api/v1/feedback (design 5.2): 204 only once Sentry
-// has taken the feedback. A bad request is refused first, on or off.
+// sendFeedback is POST /api/v1/feedback: 204 only once Sentry has taken the
+// feedback. A bad request is refused first, on or off.
 func (s *server) sendFeedback() http.Handler {
 	return s.user(func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
 		var in wire.FeedbackCreate
@@ -119,9 +118,9 @@ func (s *server) sendFeedback() http.Handler {
 	})
 }
 
-// reportError is POST /api/internal/errors (design 5.1): the web app's
-// report of an error it met, queued for Sentry, or held back by a cap;
-// 204 either way, since the page could do nothing with the difference.
+// reportError is POST /api/internal/errors: the web app's report of an
+// error it met, queued for Sentry, or held back by a cap; 204 either way,
+// since the page could do nothing with the difference.
 func (s *server) reportError() http.Handler {
 	return s.user(func(w http.ResponseWriter, r *http.Request, user uuid.UUID) error {
 		var in webwire.ErrorReport

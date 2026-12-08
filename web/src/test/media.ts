@@ -2,8 +2,8 @@
  * A controllable window.matchMedia, which jsdom lacks. It answers the
  * system's dark mode, a request for reduced motion, and any query made of
  * min-width and max-width conditions joined by "and" (the phone layout,
- * and the widths where the task panel lies over the page, phase 2 design
- * 5.2), against a window width it keeps: 1,440 px unless a test says
+ * and the widths where the task panel lies over the page),
+ * against a window width it keeps: 1,440 px unless a test says
  * otherwise. Every other query matches nothing. setup.ts installs it and
  * resets it after each test.
  *

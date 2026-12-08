@@ -6,7 +6,7 @@ import { nameKey } from "@/lib/typed/typed";
 
 /**
  * What the rail (desktop) and the phone's "Go to" sheet both list, and
- * how (phase 2 design 5.4 and 5.7): the views, the projects and the saved
+ * how: the views, the projects and the saved
  * filters, each with its address, its whole name, its count when known
  * and the words a screen reader hears for it, and which of them is the
  * screen on show. Pure: the components read the lists and the Overview's
@@ -161,7 +161,7 @@ function isCurrent(current: Screen | null, kind: Screen["kind"], id?: string): b
 }
 
 /**
- * The rail's lines (phase 2 design 5.4): the views (Overview, Today,
+ * The rail's lines: the views (Overview, Today,
  * Upcoming); the projects, personal first, then by creation, each with its
  * letter; the saved filters, by name as the server lists them (code point
  * order). Counts come from home, when given: Today's and Upcoming's from
@@ -231,8 +231,8 @@ export function railLists({
 }
 
 /**
- * The name of the screen on show, as the phone's header writes it
- * (phase 2 design 5.6, 6.1): the view's; a project's or a filter's name
+ * The name of the screen on show, as the phone's header writes it: the
+ * view's; a project's or a filter's name
  * from its list, null while the list is on its way, and the not-found
  * screen's heading when the list has no such one; "Not found" for an
  * address that shows no screen of the rail's.
@@ -267,8 +267,8 @@ export function screenName(
 }
 
 /**
- * The lines whose names hold what was typed (the phone's "Go to" field,
- * phase 2 design 5.7), names and text compared as typed entry folds names
+ * The lines whose names hold what was typed (the phone's "Go to"
+ * field), names and text compared as typed entry folds names
  * (nameKey: white space collapsed, case folded as Go folds it), never by
  * toLowerCase; every line when nothing was typed. A group whose list has
  * not arrived stays undefined.
@@ -287,7 +287,7 @@ export function narrowed(lists: RailLists, typed: string): RailLists {
 
 /**
  * Manage's line, at the foot of the rail (above Keep open) and of the
- * phone's "Go to" (phase 2 design 5.4 and 5.7): never narrowed by what is
+ * phone's "Go to": never narrowed by what is
  * typed, and with no count.
  */
 export function manageLine(current: Screen | null): RailItem {

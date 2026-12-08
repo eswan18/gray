@@ -22,11 +22,11 @@ export type TaskPanelProps = {
 };
 
 /**
- * The task panel on desktop (web design 6, "Open"): an aside on the right,
+ * The task panel on desktop: an aside on the right,
  * named by the task's title, beside the list it was opened from where the
  * column keeps 552 px of content beside it, and over the right of the
  * page, with a shadow, where it would not (usePanelOver: below 1,100 px
- * wide, or 1,280 px with the rail pinned; phase 2 design 5.2), starting
+ * wide, or 1,280 px with the rail pinned), starting
  * below the header, which stays in reach while the page beneath is not
  * (shell.tsx).
  * Focus moves to the title when the panel opens and goes back to the

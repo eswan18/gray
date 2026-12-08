@@ -1,12 +1,12 @@
 // Package webwire holds the web app's own wire types: the answers of the
-// routes under /api/internal, which only the web app calls (web design
-// 8.2). They are not the public API: they change whenever the web app
-// needs them to, and no other client may rely on them. The command-line
-// client never imports this package: its import graph may hold wire and
-// internal/cli/... only (TestCLIDependencyGraph). cmd/gentypes writes these
-// types into the web app's types file beside wire's, each marked as the web
-// app's own. Like wire, it imports only the standard library and
-// github.com/google/uuid, and wire itself.
+// routes under /api/internal, which only the web app calls. They are not
+// the public API: they change whenever the web app needs them to, and no
+// other client may rely on them. The command-line client never imports this
+// package: its import graph may hold wire and internal/cli/... only
+// (TestCLIDependencyGraph). cmd/gentypes writes these types into the web
+// app's types file beside wire's, each marked as the web app's own. Like
+// wire, it imports only the standard library and github.com/google/uuid,
+// and wire itself.
 package webwire
 
 import (
@@ -18,8 +18,8 @@ import (
 )
 
 // Home is GET /api/internal/home: the home screen's sections, in the order
-// the screen shows them (web design 5), each project's open count (web
-// phase 2 design 10.1), and whether the account has ever had a task.
+// the screen shows them, each project's open count, and whether the account
+// has ever had a task.
 type Home struct {
 	// Today is the caller's date, in their time zone, by the database's
 	// clock: the CURRENT_DATE of every section's SQL.
@@ -33,8 +33,7 @@ type Home struct {
 	// EverHadTask is whether any task, open, completed, expired or deleted,
 	// is in a project the caller is a member of, the project live or
 	// deleted: false only for an account that has never had a task, which
-	// the web app welcomes (web design 5, "A first visit"). Read in the
-	// same transaction as the rest.
+	// the web app welcomes. Read in the same transaction as the rest.
 	EverHadTask bool `json:"ever_had_task"`
 }
 
@@ -46,9 +45,9 @@ type OpenCount struct {
 }
 
 // ProjectHome is GET /api/internal/projects/{id}/home: the home's sections
-// scoped to one project, with a fifth, Later (web phase 2 design 10.2 and
-// 10.3). Within the project the five are disjoint and hold every open
-// task, so their counts sum to the project's open count.
+// scoped to one project, with a fifth, Later. Within the project the five
+// are disjoint and hold every open task, so their counts sum to the
+// project's open count.
 type ProjectHome struct {
 	// Today is the caller's date, as Home's is.
 	Today    wire.Date     `json:"today"`
@@ -64,7 +63,7 @@ type HomeSection struct {
 	Name string `json:"name"`
 	// SQL is the section's whole rule, exclusions included, as a filter
 	// over api.tasks: a task list whose where is SQL selects exactly the
-	// section's tasks (owner's decision, web design 5).
+	// section's tasks (the owner's decision).
 	SQL string `json:"sql"`
 	// Count is how many tasks the section holds; Tasks are the first Limit
 	// of them, by due date (undated last), then time (untimed last), then
@@ -90,10 +89,10 @@ type HomeDay struct {
 }
 
 // ErrorReport is POST /api/internal/errors: an error the web app met that
-// no one caught, or that an error boundary did (feedback and errors
-// design, 4.3 and 5.1). The server reads every member as untrusted,
-// scrubs the message, keeps of the stack only its frames in the app's own
-// files, and sends the rest to Sentry; nothing else of the page is sent.
+// no one caught, or that an error boundary did. The server reads every
+// member as untrusted, scrubs the message, keeps of the stack only its
+// frames in the app's own files, and sends the rest to Sentry; nothing else
+// of the page is sent.
 type ErrorReport struct {
 	// Kind is how it was caught: "error", "rejection" or "render".
 	Kind string `json:"kind"`

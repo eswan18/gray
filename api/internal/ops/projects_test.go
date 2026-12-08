@@ -188,8 +188,8 @@ func TestProjectNames(t *testing.T) {
 }
 
 // Deleting a project soft-deletes the project row only, and every child of
-// it then answers not found (design: a row whose parent is soft-deleted is
-// not found).
+// it then answers not found (a row whose parent is soft-deleted is not
+// found).
 func TestDeletingAProjectHidesItsChildren(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

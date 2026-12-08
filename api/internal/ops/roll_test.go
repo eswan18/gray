@@ -288,7 +288,7 @@ func TestRollIsCappedPartwayThroughAPage(t *testing.T) {
 	assert.Equal(t, 0, e.ownerCount(`SELECT count(*) FROM gray.tasks WHERE title = 'live' AND due_date <> $1::date`, today.String()))
 }
 
-// UNTIL is inclusive (design 8.1), so a rule whose UNTIL is today still
+// UNTIL is inclusive, so a rule whose UNTIL is today still
 // has today as an occurrence, and an overdue task on it rolls there. The
 // roll's choice of candidates, which leaves out a rule that has ended,
 // must agree with the search on that last day.

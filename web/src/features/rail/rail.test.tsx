@@ -22,7 +22,7 @@ import { setMedia } from "@/test/media";
 import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
-// The rail in the app as it is put together (phase 2 design 5.3 to 5.5):
+// The rail in the app as it is put together:
 // its names and descriptions, the current screen, the pin, the counts
 // asked for only while they show, its keys, and its lists' failures.
 // When it opens and closes, under the clock, is use-rail-state.test.tsx's.

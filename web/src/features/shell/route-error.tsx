@@ -21,8 +21,7 @@ import { cn } from "@/ui/cn";
  * Anything but an ApiError is reported (lib/error-reports.ts) as it is
  * caught. While the server passes reports on, the screen shows the first
  * 8 digits of the report's reference, and Report this opens the report of
- * a problem with Bug chosen and the whole reference attached (feedback
- * and errors design 7.2).
+ * a problem with Bug chosen and the whole reference attached.
  */
 export function RouteError() {
   const err = useRouteError();

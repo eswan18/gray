@@ -143,14 +143,14 @@ var bodyFor = map[string]string{
 }
 
 // Every route refuses a query parameter it does not take, and every route
-// that is sent a body refuses a member it does not know (design 7.1),
-// before it does any work: with ids that name nothing, it is the 400 that
-// answers, not the 404. The probe, which takes any query string, such as
-// an uptime checker's cache-buster, and the sign-in routes, which identity
-// and the browser send their own parameters to, are left out; so are
-// bodies on reads, which no read takes. So are the MCP server's two routes:
-// /mcp reads JSON-RPC, whose messages the SDK checks, and its metadata is
-// a public document, which any query leaves as it is.
+// that is sent a body refuses a member it does not know, before it does any
+// work: with ids that name nothing, it is the 400 that answers, not the
+// 404. The probe, which takes any query string, such as an uptime checker's
+// cache-buster, and the sign-in routes, which identity and the browser send
+// their own parameters to, are left out; so are bodies on reads, which no
+// read takes. So are the MCP server's two routes: /mcp reads JSON-RPC,
+// whose messages the SDK checks, and its metadata is a public document,
+// which any query leaves as it is.
 func TestEveryRouteRefusesWhatItDoesNotTake(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

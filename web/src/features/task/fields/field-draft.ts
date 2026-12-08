@@ -3,7 +3,7 @@ import { clearDraft, readDraft, writeDraft } from "@/lib/drafts";
 
 /**
  * The draft of one field being edited in the panel, named "title:<task id>"
- * or "description:<task id>" (web design 7). It holds text only while it
+ * or "description:<task id>". It holds text only while it
  * differs from what the task has: typing it back as it was removes it, so
  * no draft is kept for a field the person has not changed. close() removes
  * it once the edit is sent or cancelled. The text is never logged.

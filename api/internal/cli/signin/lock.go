@@ -11,7 +11,7 @@ import (
 
 // A Locker takes the cross-process lock that serialises everything that
 // spends or replaces a server's tokens: a refresh, and login's and
-// logout's writes to the store (design 8.3).
+// logout's writes to the store.
 type Locker interface {
 	// Lock takes the lock at path, creating the file (and its directory,
 	// private) if need be. It waits at most wait (0: LockWait) while another

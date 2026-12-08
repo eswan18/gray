@@ -1,7 +1,7 @@
 /**
- * Escape in an open task, and whether something has used it already (web
- * design 9, "Keyboard"). Each editor of the task takes Escape for its own
- * edit as the key bubbles, and stops it there; a dialog, popover or menu
+ * Escape in an open task, and whether something has used it already. Each
+ * editor of the task takes Escape for its own edit as the key bubbles, and
+ * stops it there; a dialog, popover or menu
  * above the task takes it as the key is captured (Radix), preventing its
  * default; whatever is left closes the task (open-task.tsx's
  * closeOnEscape), so that Escape closes only what is on top.

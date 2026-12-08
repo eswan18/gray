@@ -14,9 +14,9 @@ import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 import { fakeClockForScreens, screenUser, settle } from "@/test/task-panel";
 
-// A saved filter's Edit and Delete on its own screen (phase 2 design 6.6
-// and 7.3): the editor in place of the rule, the heading "Edit filter" and
-// "Delete filter…" beside it while it is open, the list the saved one's
+// A saved filter's Edit and Delete on its own screen: the editor in place of
+// the rule, the heading "Edit filter" and "Delete filter…" beside it while it
+// is open, the list the saved one's
 // until Save; a draft, or Manage's "Edit…", opening it; a delete going to
 // the Overview with a toast; and a refused saved text's "Edit filter".
 

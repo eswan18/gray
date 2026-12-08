@@ -98,7 +98,7 @@ describe("the built files", () => {
 
   it("keep the introduction in a chunk of its own, which the page does not load at first", () => {
     // Only an account that is welcomed, or that asks for it, loads it
-    // (slots/welcome.tsx; web design 5, "A first visit"). The chunk of the
+    // (slots/welcome.tsx). The chunk of the
     // app's code it shares with the page is named by Rolldown after one of
     // its modules, the introduction's small state among them: that one the
     // page loads, as it loads the rest of the app's code.

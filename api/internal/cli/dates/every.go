@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// everyForms are the presets --every takes (design 6.3).
+// everyForms are the presets --every takes.
 var everyForms = []string{"day", "week", "month", "year", "3d", "2w", "6m", "1y", "weekday", "mon,wed,fri",
 	"month-end", "none"}
 
@@ -28,7 +28,7 @@ func everyError(input, why string) *Error {
 	return &Error{Flag: "--every", Input: input, Forms: everyForms, Why: why, noun: "a repeat"}
 }
 
-// Every turns an --every preset into the repeat rule sent (design 6.3):
+// Every turns an --every preset into the repeat rule sent:
 //
 //   - day, week, month, year: FREQ=DAILY, WEEKLY, MONTHLY or YEARLY;
 //   - Nd, Nw, Nm, Ny, N from 1 to 1000: that FREQ with INTERVAL=N, and no

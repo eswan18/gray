@@ -9,7 +9,7 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// HomeSection is one of the home screen's sections (web design 5): its key
+// HomeSection is one of the home screen's sections: its key
 // and name, and its rule as a filter over api.tasks, exactly as the screen
 // shows it.
 type HomeSection struct {
@@ -18,8 +18,8 @@ type HomeSection struct {
 	HideWhenEmpty bool
 	// GroupByDay: the screen groups the section by due date.
 	GroupByDay bool
-	// ProjectOnly: the section is a project's home's alone (web phase 2
-	// design 10.2); the Overview's home has every other.
+	// ProjectOnly: the section is a project's home's alone; the Overview's
+	// home has every other.
 	ProjectOnly bool
 }
 
@@ -54,7 +54,7 @@ const (
 // so that a section's number is its index in either. Each SQL is the
 // section's whole rule over api.tasks, its exclusions included, so that a
 // task list whose where is that SQL selects exactly the section's tasks
-// (the owner's decision, web design 5); on a project's home, a task list
+// (the owner's decision); on a project's home, a task list
 // with that where and the project's project_id. api.tasks' own condition,
 // NOT is_expired, is the statements' WHERE.
 //
@@ -72,7 +72,7 @@ const (
 //
 // No rule reads is_overdue. A task due today is in Today whether or not its
 // time has passed, and Overdue holds only earlier days (the owner's
-// decision, web design 5): a task due at 09:00 is still today's at 10:00,
+// decision): a task due at 09:00 is still today's at 10:00,
 // its row marked overdue by is_overdue, which keeps its meaning for a
 // filter. A bump_today task is shown on today until it is done, so it is in
 // Today, late or not, never in Overdue. An open task shown on an earlier

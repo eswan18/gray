@@ -7,12 +7,12 @@ import { PERSONAL_PROJECT_ID, project, task, user as makeUser } from "@/test/fix
 import { answers, ok } from "@/test/http";
 import { renderWithProviders } from "@/test/render";
 
-// The later setting for a default project (web design 12) will
+// A later setting for a default project will
 // change defaultProjectId's body and nothing else. Here that function is
 // made to give another project, as the setting would: quick add must follow
 // it, in the request and in the expander's choice, without being told
-// anything else. On a project's screen it is given the screen's project
-// (phase 2 design 8), and quick add follows what it answers for that too.
+// anything else. On a project's screen it is given the screen's project,
+// and quick add follows what it answers for that too.
 // lib/defaults.test.ts checks that no other code reads the personal
 // project's id.
 vi.mock("@/lib/defaults", async (importOriginal) => ({

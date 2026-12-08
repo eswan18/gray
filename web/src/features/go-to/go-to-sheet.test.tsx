@@ -23,7 +23,7 @@ import { expectPhoneSheet } from "@/test/sheet";
 import { loadLazyRoutes, renderApp } from "@/test/render";
 import { server } from "@/test/server";
 
-// The phone's header and its "Go to" sheet (phase 2 design 5.6, 5.7):
+// The phone's header and its "Go to" sheet:
 // the screen's name in the header, the sheet's lines, its field, where
 // focus goes, and how it closes.
 

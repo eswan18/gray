@@ -100,7 +100,7 @@ function rowBox(session: Session): Box {
 
 /**
  * One row menu, from its opening until it and everything it opened have
- * closed (web design 6, "Quick actions"): on desktop a menu (menu-desktop),
+ * closed: on desktop a menu (menu-desktop),
  * on a phone a sheet (menu-phone); then, by its choices, the Due editor
  * (due-layer), the delete's question, a move's question (useMoveTask's).
  * It holds the task's id, not its row: the task shown is the cache's

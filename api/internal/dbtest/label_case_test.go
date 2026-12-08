@@ -253,7 +253,7 @@ const labelCasePreflightSQL = `SELECT p.name AS project, p.deleted_at IS NOT NUL
 // because only a lock failure is recorded at the previous version again.
 // The pre-flight query finds exactly those labels; once all but
 // one of each set is renamed or deleted and version 13 is recorded again by
-// hand, as "When a migration fails" in README.md says, the migration
+// hand, as the runbook's "When a migration fails" says, the migration
 // completes. Deleted labels never stop it.
 func TestLabelCaseMigrationRefusesClashes(t *testing.T) {
 	tdb := testdb.AtVersion(t, 13)

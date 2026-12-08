@@ -11,24 +11,24 @@ import (
 	"github.com/eswan18/gray/api/wire"
 )
 
-// The input schemas (design 7.1, "Arguments are strict"). Every schema is
-// an object that refuses a member it does not name (additionalProperties
-// false), with enumerations as enum, the field limits as maxLength,
-// maxItems and ranges, and dates, times and ids as patterns. The SDK checks
-// every call's arguments against its tool's schema before the tool runs,
-// and answers a refusal as a tool error; the tool then parses each value
-// with wire's parsers, so that what reaches ops is what the API would
-// take. Every schema is built once, at start-up, so that the SDK's schema
-// cache, keyed by the schema's pointer, resolves each once.
+// The input schemas. Every schema is an object that refuses a member it
+// does not name (additionalProperties false), with enumerations as enum,
+// the field limits as maxLength, maxItems and ranges, and dates, times and
+// ids as patterns. The SDK checks every call's arguments against its tool's
+// schema before the tool runs, and answers a refusal as a tool error; the
+// tool then parses each value with wire's parsers, so that what reaches ops
+// is what the API would take. Every schema is built once, at start-up, so
+// that the SDK's schema cache, keyed by the schema's pointer, resolves each
+// once.
 
-// The patterns of design 7.4's dates, times and ids.
+// The patterns of dates, times and ids.
 const (
 	datePattern = `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`
 	timePattern = `^[0-9]{2}:[0-9]{2}$`
 	uuidPattern = `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
 )
 
-// The lengths of design 7.4's task references and names.
+// The lengths of task references and names.
 const (
 	minRef         = 4
 	maxRef         = 36
@@ -157,8 +157,8 @@ func withDefault(s *jsonschema.Schema, v any) *jsonschema.Schema {
 func noArguments() *jsonschema.Schema { return object() }
 
 // argError is a tool's own refusal of an argument the schema let through,
-// naming the member, as every refusal does (design 7.1); with no member,
-// a refusal of the arguments together, whose message names the members.
+// naming the member, as every refusal does; with no member, a refusal of
+// the arguments together, whose message names the members.
 type argError struct{ member, message string }
 
 func (e *argError) Error() string {

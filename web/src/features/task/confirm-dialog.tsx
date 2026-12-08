@@ -27,9 +27,9 @@ export type ConfirmDialogProps = {
 
 /**
  * A question asked before a change that cannot be undone or that takes
- * something away (web design 6: delete asks first; a move says the labels
- * go): Radix's AlertDialog, modal, so focus stays in it and goes back where
- * it came from when it closes. Cancel has focus when it opens, so Enter
+ * something away (delete asks first; a move says the labels go): Radix's
+ * AlertDialog, modal, so focus stays in it and goes back where it came from
+ * when it closes. Cancel has focus when it opens, so Enter
  * cancels and the change is never the default; Escape cancels too, and the
  * panel behind it stays open (Radix uses up the key before the panel hears
  * it). The words are plain text.

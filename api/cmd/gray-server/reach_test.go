@@ -25,10 +25,10 @@ import (
 	"github.com/eswan18/gray/api/internal/testlog"
 )
 
-// Start-up waits out a database it cannot reach yet (server design 5.3,
-// "Reaching the database"). No test here sleeps: each runs production's
-// retry on a fake clock, whose sleep moves its time on at once, and makes
-// the database unreachable by something that always fails so.
+// Start-up waits out a database it cannot reach yet. No test here sleeps:
+// each runs production's retry on a fake clock, whose sleep moves its time
+// on at once, and makes the database unreachable by something that always
+// fails so.
 
 // hang bounds a wait only a bug reaches.
 const hang = time.Minute
