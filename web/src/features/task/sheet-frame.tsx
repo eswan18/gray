@@ -11,8 +11,6 @@ export type SheetFrame = {
   onClose(): void;
   /** The header's drag (use-sheet-drag.ts). */
   drag: SheetDrag["bind"];
-  /** The on-screen keyboard is up: the sheet sits on it, and the home indicator's safe area is covered. */
-  raised: boolean;
 };
 
 const FrameContext = createContext<SheetFrame | null>(null);
@@ -60,19 +58,24 @@ export function SheetHeader({ children }: { children?: ReactNode }) {
 
 /**
  * The task in the sheet, below its header: the part that scrolls, within
- * the sheet (overscroll-contain: never the page behind it). Its foot keeps
- * clear of the home indicator (the safe area), unless the on-screen
- * keyboard is up and covers it; its sides clear a landscape phone's notch.
+ * the sheet (overscroll-contain: never the page behind it). Its end keeps
+ * clear of the home indicator (the safe area) and of what the on-screen
+ * keyboard covers (--sheet-covered, SheetContent's), so that the comment
+ * box, last, can be scrolled above the keyboard; its sides clear a
+ * landscape phone's notch.
  */
 export function SheetBody({ children }: { children: ReactNode }) {
-  const { raised } = useFrame();
   return (
     <div
       data-sheet-body=""
       className={cn(
         "min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[18px]",
         "pr-[max(16px,env(safe-area-inset-right))] pl-[max(16px,env(safe-area-inset-left))]",
-        raised ? "pb-4" : "pb-[calc(24px+env(safe-area-inset-bottom))]",
+        "pb-[calc(24px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
+        // With less motion, index.css makes every change a 0.01 ms
+        // transition, and the room made for the keyboard would not be there
+        // yet when useTypingInSight scrolls into it.
+        "motion-reduce:transition-none",
       )}
     >
       {children}

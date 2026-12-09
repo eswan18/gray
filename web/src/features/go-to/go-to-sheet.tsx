@@ -13,7 +13,6 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useFilters, useHome, useProjects } from "@/api/hooks";
 import { SheetContent } from "@/features/phone/sheet";
 import { useSheetDrag } from "@/features/phone/use-sheet-drag";
-import { useVisibleArea } from "@/features/phone/viewport";
 import {
   countFigure,
   currentScreen,
@@ -98,9 +97,9 @@ export function PhoneGoTo() {
 
 /**
  * "Go to": a modal dialog in the add sheet's style,
- * rising from the bottom over the scrim (not under reduced motion), its
- * foot on the visual viewport's, so that the on-screen keyboard never
- * covers its field. Its header (the grab handle, the title and Close) is
+ * rising from the bottom over the scrim (not under reduced motion), in
+ * every phone sheet's box (SheetContent): its field near its top, above
+ * the on-screen keyboard. Its header (the grab handle, the title and Close) is
  * where a finger drags it down to close it, as the task's sheet closes
  * (use-sheet-drag.ts). Then the field "Find a view, project or filter",
  * which narrows the lines by name as typed entry folds names, Enter going
@@ -136,7 +135,6 @@ function GoToSheet({
   const [typed, setTyped] = useState("");
   const shown = narrowed(lists, typed);
   const first = linesOf(shown)[0];
-  const visible = useVisibleArea();
   const drag = useSheetDrag(onClose);
 
   const choose = (line: RailItem, e?: MouseEvent) => {
@@ -228,7 +226,7 @@ function GoToSheet({
         <div
           className={cn(
             "min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line pt-1",
-            visible && visible.bottom > 0 ? "pb-2" : "pb-[calc(8px+env(safe-area-inset-bottom))]",
+            "pb-[calc(8px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
           )}
         >
           {linesOf(shown).length === 0 ? (
