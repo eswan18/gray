@@ -7,7 +7,14 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
  * it rather than sees it. Whether a date is overdue is the server's
  * is_overdue, never the browser's reading of the clock.
  */
-export const overdueDate = "font-semibold text-warn";
+export const overdueDate = "font-bold text-warn";
+
+/**
+ * An overdue due date as a pill (a row's due cell): the warning's tint
+ * under its words, which say it is late ("2 days late"), bold.
+ */
+export const latePill =
+  "inline-flex h-[22px] items-center rounded-full bg-warn-tint px-2.5 font-bold text-warn";
 
 /** What is said before an overdue date: "Overdue, Fri 4 Dec". */
 export const OVERDUE_WORDS = "Overdue, ";

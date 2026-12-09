@@ -95,7 +95,7 @@ describe("on desktop", () => {
       rent({ due_date: "2026-11-27", display_due_date: "2026-11-27", is_overdue: true }),
     );
     const due = li.querySelector("time")!;
-    expect(due).toHaveClass("text-warn", "font-semibold");
+    expect(due).toHaveClass("text-warn", "font-bold");
     expect(due).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
   });
 
@@ -258,7 +258,7 @@ describe("on a phone", () => {
       "phone",
     );
     expect(li.querySelector("time")).toHaveTextContent(/^Overdue, Fri 27 Nov$/);
-    expect(li.querySelector("time")).toHaveClass("text-warn", "font-semibold");
+    expect(li.querySelector("time")).toHaveClass("text-warn", "font-bold");
   });
 });
 
@@ -420,7 +420,7 @@ describe("the due cell of an overdue task", () => {
       const { li } = row(lateToday(), layout);
       const due = li.querySelector("time")!;
       expect(due).toHaveAttribute("datetime", TODAY);
-      expect(due).toHaveClass("text-warn", "font-semibold");
+      expect(due).toHaveClass("text-warn", "font-bold");
       // "Overdue, " is for assistive technology only (VisuallyHidden, clipped
       // to a 1 px box); on screen, the time.
       expect(due).toHaveTextContent(/^Overdue, 09:00$/);
@@ -434,7 +434,7 @@ describe("the due cell of an overdue task", () => {
       const timed = row(earlierDay("09:00"), layout);
       const due = timed.li.querySelector("time")!;
       expect(due).toHaveAttribute("datetime", "2026-12-02");
-      expect(due).toHaveClass("text-warn", "font-semibold", "whitespace-nowrap", "shrink-0");
+      expect(due).toHaveClass("text-warn", "font-bold", "whitespace-nowrap", "shrink-0");
       expect(due).toHaveTextContent(/^Overdue, Wed 2 Dec, 09:00$/);
       timed.unmount();
       const untimed = row(earlierDay(null), layout);

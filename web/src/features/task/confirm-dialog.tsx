@@ -70,7 +70,7 @@ export function ConfirmDialog({
               </Button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
-              <Button variant={danger ? "danger" : "plain"} size={layout} onClick={onConfirm}>
+              <Button variant={danger ? "danger" : "primary"} size={layout} onClick={onConfirm}>
                 {confirmLabel}
               </Button>
             </AlertDialog.Action>

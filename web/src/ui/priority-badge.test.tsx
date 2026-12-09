@@ -26,7 +26,7 @@ describe("PriorityMark", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("draws P1 in the inverse colours and P2 and P3 on the chip, each in words", () => {
+  it("draws P1 in the inverse colours, P2 on mid and P3 on the chip, each in words", () => {
     render(
       <>
         <PriorityMark priority={1} />
@@ -35,7 +35,7 @@ describe("PriorityMark", () => {
       </>,
     );
     expect(screen.getByText("P1")).toHaveClass("bg-inverse", "text-on-inverse");
-    expect(screen.getByText("P2")).toHaveClass("bg-chip", "text-fg");
+    expect(screen.getByText("P2")).toHaveClass("bg-mid", "text-fg");
     expect(screen.getByText("P3")).toHaveClass("bg-chip", "text-fg");
   });
 });

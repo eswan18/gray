@@ -75,9 +75,9 @@ it.each(["phone-row", "phone-panel"] as const)("gives %s a 44 px target", (size)
   expect(screen.getByRole("checkbox")).toHaveClass("size-11");
 });
 
-it("pulls the phone row's target into the row's edge", () => {
+it("pulls the phone row's target in, so that its square starts at the row's edge", () => {
   render(<RoundCheck checked={false} label="Complete" onChange={() => {}} size="phone-row" />);
-  expect(screen.getByRole("checkbox")).toHaveClass("-ml-3");
+  expect(screen.getByRole("checkbox")).toHaveClass("-ml-[9.5px]");
 });
 
 it("draws the check only when checked, the drawing hidden from assistive technology", () => {
@@ -140,12 +140,12 @@ it("goes on from where its ring has got to when drawn again mid-ring", () => {
 });
 
 it.each(["row", "panel"] as const)(
-  "gives the %s checkbox a target of at least 24 px (WCAG 2.5.8), its circle drawn as before",
+  "gives the %s checkbox a target of at least 24 px (WCAG 2.5.8), its 22 px square inside it",
   (size) => {
     render(<RoundCheck checked={false} label="Complete" onChange={() => {}} size={size} />);
     const box = screen.getByRole("checkbox", { name: "Complete" });
     // jsdom has no layout: the classes are the sizes. The browser suite measures them.
     expect(box).toHaveClass("size-6");
-    expect(box.firstElementChild).toHaveClass(size === "row" ? "size-[18px]" : "size-[22px]");
+    expect(box.firstElementChild).toHaveClass("size-[22px]");
   },
 );

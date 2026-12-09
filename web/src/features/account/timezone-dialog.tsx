@@ -176,7 +176,7 @@ function ZoneForm({ me, phone, onDone }: { me: User; phone: boolean; onDone(): v
         </Dialog.Close>
         <Button
           type="submit"
-          variant="plain"
+          variant="primary"
           aria-disabled={saving || undefined}
           className={cn(phone && "min-h-11")}
         >

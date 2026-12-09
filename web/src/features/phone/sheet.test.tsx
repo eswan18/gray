@@ -115,7 +115,7 @@ describe("phone sheets are drawn one way", () => {
   });
 
   it("holds a sheet's look only in the surface", () => {
-    expect(naming("rounded-t-lg")).toEqual(["ui/surface.ts"]);
+    expect(naming("rounded-t-2xl")).toEqual(["ui/surface.ts"]);
     expect(naming("starting:translate-y-full")).toEqual(["ui/surface.ts"]);
   });
 });

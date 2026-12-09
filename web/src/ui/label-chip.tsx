@@ -13,7 +13,7 @@ export function LabelChip({
   return (
     <span
       className={cn(
-        "inline-block max-w-full truncate rounded-sm bg-chip px-[7px] py-px align-middle text-fg",
+        "inline-block max-w-full truncate rounded-full bg-chip px-2 py-px align-middle font-medium text-fg",
         size === "phone" ? "text-[13px]" : "text-meta",
         className,
       )}

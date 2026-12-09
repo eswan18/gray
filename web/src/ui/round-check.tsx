@@ -26,44 +26,65 @@ export type RoundCheckProps = {
   ringSince?: number;
 };
 
-// The circle's size, and the button around it: on a phone a 44 px target,
-// the circle centred in it.
-const circle: Record<RoundCheckSize, string> = {
-  row: "size-[18px]",
-  "phone-row": "size-[21px]",
+// The square's size, and the button around it: on a phone a 44 px target,
+// the square centred in it, its left edge on the row's.
+const square: Record<RoundCheckSize, string> = {
+  row: "size-[22px]",
+  "phone-row": "size-[25px]",
   panel: "size-[22px]",
-  "phone-panel": "size-[24px]",
+  "phone-panel": "size-[25px]",
 };
-/** The circle's diameter in px, circle's: the drawing's units are px. */
-const DIAMETER: Record<RoundCheckSize, number> = {
-  row: 18,
-  "phone-row": 21,
+/** The square's side in px, square's: the drawing's units are px. */
+const SIDE: Record<RoundCheckSize, number> = {
+  row: 22,
+  "phone-row": 25,
   panel: 22,
-  "phone-panel": 24,
+  "phone-panel": 25,
 };
-// On desktop a target of 24 px (WCAG 2.5.8), the circle centred in it, and
-// a negative margin, so the row and the panel lay out as they did around
-// the circle alone.
+// On desktop a target of 24 px (WCAG 2.5.8), the square centred in it, and
+// a negative margin, so the row and the panel lay out around the square
+// alone.
 const target: Record<RoundCheckSize, string> = {
-  row: "size-6 -m-[3px]",
-  "phone-row": "size-11 -ml-3",
-  panel: "size-6 -mx-px mt-[2px] -mb-px",
+  row: "size-6 -m-px",
+  "phone-row": "size-11 -ml-[9.5px]",
+  panel: "size-6 -m-px",
   "phone-panel": "size-11",
 };
 
-/** The tick, drawn in an 18 px circle and scaled to the others, and its length. */
+/** The tick, drawn in an 18 px box and scaled to the others, and its length. */
 const TICK = "M5.5 9.3l2.4 2.4 4.6-5";
 const TICK_LENGTH = 10.2;
-const RING_WIDTH = 1.5;
-const SWEEP_WIDTH = 2;
+/** The square's stroke, and its corners' radius at the 22 px size (scaled to the others). */
+const STROKE = 2;
+const RADIUS = 8 / 22;
 
 /**
- * The round checkbox that completes a task: a real button with the
- * checkbox role, so it is reached by Tab and toggled by Space or Enter. The
- * ring is muted (3:1 or more on every background). Pressed, a ring in fg
- * sweeps once around it from the top (RING_MS, ringSince); then, checked,
- * the circle fills with fg (the first CHECK_FILL of CHECK_MS) and an
- * on-inverse tick draws (the rest). A box shown checked from the start
+ * The square's outline as a path that starts at the top's centre and runs
+ * clockwise, as the sweep travels: its stroke centred on the line STROKE/2
+ * in from the edge, so that it lies on the drawn square's own.
+ */
+function squarePath(d: number): string {
+  const i = STROKE / 2;
+  const e = d - STROKE / 2;
+  const r = d * RADIUS - STROKE / 2;
+  const c = d / 2;
+  return [
+    `M${c} ${i}H${e - r}A${r} ${r} 0 0 1 ${e} ${i + r}`,
+    `V${e - r}A${r} ${r} 0 0 1 ${e - r} ${e}`,
+    `H${i + r}A${r} ${r} 0 0 1 ${i} ${e - r}`,
+    `V${i + r}A${r} ${r} 0 0 1 ${i + r} ${i}Z`,
+  ].join("");
+}
+
+/**
+ * The checkbox that completes a task, a rounded square (the file keeps the
+ * name of the circle it was): a real button with the checkbox role, so it
+ * is reached by Tab and toggled by Space or Enter. The square's stroke is
+ * fg (3:1 or more on every background). Pressed, the square goes mid and a
+ * stroke in fg travels once round it from the top's centre (RING_MS,
+ * ringSince); then, checked, the square fills with fg (the first
+ * CHECK_FILL of CHECK_MS) and an on-inverse tick draws (the rest). A box
+ * shown checked from the start
  * draws nothing; under reduced motion the app's styles end every
  * animation at once (index.css). The drawing is hidden from assistive
  * technology: the role, aria-checked and the name say it all.
@@ -78,9 +99,9 @@ export function RoundCheck({
   ringSince,
 }: RoundCheckProps) {
   const ringing = ringSince !== undefined;
-  const d = DIAMETER[size];
-  const c = d / 2;
-  const r = c - RING_WIDTH / 2;
+  const d = SIDE[size];
+  const inset = STROKE / 2;
+  const r = d * RADIUS - inset;
   const fill = CHECK_MS * CHECK_FILL;
   return (
     <button
@@ -94,13 +115,13 @@ export function RoundCheck({
         if (!readOnly) onChange(!(checked || ringing));
       }}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-full",
+        "inline-flex shrink-0 items-center justify-center rounded-lg",
         "disabled:cursor-not-allowed disabled:opacity-60",
         readOnly && "cursor-default",
         target[size],
       )}
     >
-      <span aria-hidden="true" className={cn("flex", circle[size])}>
+      <span aria-hidden="true" className={cn("flex", square[size])}>
         <svg
           aria-hidden="true"
           width={d}
@@ -108,20 +129,22 @@ export function RoundCheck({
           viewBox={`0 0 ${d} ${d}`}
           className="overflow-visible"
         >
-          <circle
-            cx={c}
-            cy={c}
-            r={r}
+          <rect
+            x={inset}
+            y={inset}
+            width={d - STROKE}
+            height={d - STROKE}
+            rx={r}
             fill="none"
-            strokeWidth={RING_WIDTH}
-            className="stroke-muted"
+            strokeWidth={STROKE}
+            className={ringing && !checked ? "stroke-mid" : "stroke-fg"}
           />
-          {ringing || checked ? <Sweep c={c} r={r} since={ringSince} /> : null}
-          <circle
+          {ringing || checked ? <Sweep d={d} since={ringSince} /> : null}
+          <rect
             data-fill=""
-            cx={c}
-            cy={c}
-            r={c}
+            width={d}
+            height={d}
+            rx={r + inset}
             className="fill-fg"
             style={{
               transformBox: "fill-box",
@@ -154,39 +177,41 @@ export function RoundCheck({
 }
 
 /**
- * The ring in fg over the muted one: sweeping round from the top while
- * since is given, whole once the box is checked (the fill then grows over
- * it). A box drawn again mid-ring (its row scrolled back into view) goes on
- * from where the ring has got to, not from the top: the animation starts
- * that far in, which is worked out as it is drawn, before it is painted.
+ * The stroke in fg over the square: travelling round from the top's centre
+ * while since is given, whole once the box is checked (the fill then grows
+ * over it). Its path is measured as 100 long (pathLength), the distance
+ * the animation runs. A box drawn again mid-ring (its row scrolled back
+ * into view) goes on from where the stroke has got to, not from the top:
+ * the animation starts that far in, which is worked out as it is drawn,
+ * before it is painted.
  */
-function Sweep({ c, r, since }: { c: number; r: number; since: number | undefined }) {
-  const ref = useRef<SVGCircleElement>(null);
-  const length = 2 * Math.PI * r;
+function Sweep({ d, since }: { d: number; since: number | undefined }) {
+  const ref = useRef<SVGPathElement>(null);
   useLayoutEffect(() => {
     if (since !== undefined && ref.current) {
       ref.current.style.animationDelay = `${Math.min(0, since - Date.now())}ms`;
     }
   }, [since]);
   return (
-    <circle
+    <path
       ref={ref}
       data-sweep=""
-      cx={c}
-      cy={c}
-      r={r}
+      d={squarePath(d)}
+      pathLength={SWEEP_LENGTH}
       fill="none"
-      strokeWidth={SWEEP_WIDTH}
+      strokeWidth={STROKE}
       strokeLinecap="round"
-      transform={`rotate(-90 ${c} ${c})`}
       className="stroke-fg"
       style={
         {
-          strokeDasharray: length,
-          "--gray-sweep": length,
+          strokeDasharray: SWEEP_LENGTH,
+          "--gray-sweep": SWEEP_LENGTH,
           animation: since !== undefined ? `gray-sweep ${RING_MS}ms linear both` : undefined,
         } as CSSProperties
       }
     />
   );
 }
+
+/** The sweep's path length, as its pathLength names it. */
+const SWEEP_LENGTH = 100;
