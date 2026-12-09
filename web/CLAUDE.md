@@ -252,9 +252,19 @@ treat a change to what it renders, stores or sends as a security change.
   beneath them the document but no fixed element, so that without it the
   page's rows show between a sheet and the keyboard. The foot is an
   element of the sheet's colour placed in the document, not fixed, from
-  the visual viewport's bottom down; a press on it does not close the
-  sheet. `TestPhoneSheetsFitTheScreen` measures it, and that every sheet
-  lies across a phone's screen, Safari's side toolbar's inset included.
+  the visual viewport's bottom (its `pageTop` and height) down, drawn
+  under the sheet; a press on it does not close the sheet. `pageTop`
+  changes with the page's scroll too, which Safari makes to bring a
+  field into sight, often with no event of the visual viewport's, so
+  `features/phone/viewport.ts` follows the window's `scroll` as well:
+  a foot left where it was showed the scrim between the sheet and the
+  keyboard. A sheet's bottom edge is the visual viewport's, where
+  Safari's bars begin, so what must stay in reach (quick add's More and
+  Add) is a line of the sheet that does not scroll, and what scrolls is
+  its `data-sheet-body`, in which `features/phone/typing-in-sight.ts`
+  keeps the field typed in within sight. `TestPhoneSheetsFitTheScreen`
+  measures them, and that every sheet lies across a phone's screen,
+  Safari's side toolbar's inset included, with the keyboard up too.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,

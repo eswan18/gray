@@ -85,7 +85,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   none. Collapsed, a link shows only its icon or its project's first
   letter, its name visually hidden; open (240 px), its name and count.
 - Where its count is known, a link is described by it: Today `5 tasks,
-  2 overdue` (or `3 tasks` with none overdue), Upcoming `4 tasks`, a
+2 overdue` (or `3 tasks` with none overdue), Upcoming `4 tasks`, a
   project `8 open tasks` (`1 open task`); the Overview and a saved filter
   have none. The suite reads it as `Description`.
 - The screen on show's link (the list behind an open task, while one is
@@ -131,16 +131,18 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   project…", which opens the field "Name of the new project" with buttons
   "Add project" and "Cancel" under the select; under the labels, the
   button "New label…" opens the field "Name of the new label" with
-  "Add label" and "Cancel" (see "A new project or label").
+  "Add label" and "Cancel" (see "A new project or label"). In the
+  phone's sheet, More and "Add" share its last line, which stays in
+  sight while what is above it scrolls; More's fields open above them.
 - More shows the values in effect, the title's among them. A value a
   marker in the title sets keeps its control's
   name, and the control is described by its row's line `From the title:
-  “<the words typed>”` (`From the title: “due tom 2pm”`; `From the
-  title: “+health”, “#errands”` for the labels): "Due date" and "Due
+“<the words typed>”` (`From the title: “due tom 2pm”`; `From the
+title: “+health”, “#errands”` for the labels): "Due date" and "Due
   time" are then read only, still in the tab order; "Project" and a typed
   label's checkbox are disabled. Labels chosen under More for a project
   the task no longer goes to are listed under the line `<project>’s
-  labels`.
+labels`.
 - Quick add's chips (typed entry, see "Quick add's chips" below), under
   the field.
 - While the rows are the Overview's snapshot, not yet read (Today's and
@@ -160,7 +162,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   "Close" button. Escape closes it and focus returns to the button. No
   line of the clause shows on the page.
 - A row is an `<li>` holding the title as a link to `/task/<the task's
-  whole id>`; its checkbox is named `Complete “<title>”`. Pressed, it is
+whole id>`; its checkbox is named `Complete “<title>”`. Pressed, it is
   checked at once, while its ring sweeps and nothing is sent (a second
   press unchecks it, cancelling), then read only (`aria-readonly`) once
   the completion is sent. A one-off's row then leaves the page, list item
@@ -172,7 +174,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   (its name stays the title); on a phone, its row has an image named "Has
   a description" after the title, and no text of it.
 - On desktop a row ends in its ⋮, the button `More actions for
-  “<title>”` (`aria-haspopup="menu"`, expanded while its menu is open),
+“<title>”` (`aria-haspopup="menu"`, expanded while its menu is open),
   in the tab order after the title (see "A row's menu of quick
   actions"). A phone's rows have none.
 - A section with more than its 50 rows ends in a link "Show all <N>",
@@ -182,7 +184,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   row's due cell shows its time ("11:00") or nothing, never the date.
 - After the days, Beyond, Coming up's last group (left out when empty):
   a level-three heading holding the button "Beyond, <N> tasks" (`Beyond,
-  1 task`), `aria-expanded`, closed when the screen is shown; after it,
+1 task`), `aria-expanded`, closed when the screen is shown; after it,
   on its row and outside the heading, open or closed, its query's button
   "Show the query for Beyond: <the clause>", whose popover is the dialog
   "Beyond". Open, it shows its rows, each with its due cell's
@@ -208,8 +210,8 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   of quick add.", and a picture hidden from assistive technology and
   inert (the suite reads its text as shown); then the list "Or start
   from one of these, and change it as you like:" of buttons named `Try
-  “<line>”`: `Try “Call the dentist due tom 2pm”`, `Try “Stretch every
-  day”`, `Try “Renew the passport p1”`.
+“<line>”`: `Try “Call the dentist due tom 2pm”`, `Try “Stretch every
+day”`, `Try “Renew the passport p1”`.
 
 ## Today
 
@@ -234,7 +236,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 ## A project's screen
 
 - Heading, the project's name, its count beside it ("8 open", said `8
-  open tasks`).
+open tasks`).
 - The list "Labels of <name>" of the project's labels as text, then the
   button "New label…" and its form (see "A new project or label").
 - The sections "Overdue" and "Later" (each when not empty), "Today" and
@@ -254,7 +256,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   and "Close". Rename… puts the field "Project name" (the name selected),
   "Save" and "Cancel" in the heading's place; Delete project… asks (see
   "Managing"), and then the Overview shows, with the toast `Deleted the
-  project “<name>”`.
+project “<name>”`.
 - Not found: heading "Project not found", the line "This project was
   deleted, or you're no longer in it.", and the link "Go to the
   Overview".
@@ -279,7 +281,7 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   still the saved one.") or a `role="alert"` with the caret under the
   clause, and "Save" and "Cancel". Delete filter… asks (see "Managing"),
   and then the Overview shows, with the toast `Deleted the filter
-  “<name>”`.
+“<name>”`.
 - Not found: heading "Saved filter not found", the line "This saved
   filter was deleted.", and the link "Go to the Overview".
 
@@ -295,25 +297,25 @@ field's row, in the phone's sheet under its field.
   and, for a name whose list is on its way, "Looking up “/Home”". It
   shows at most 60, then an item "and <N> more".
 - Each item but a "Looking up" one ends in a button `Keep “<the words
-  typed>” in the title`, such as `Keep “due tom 2pm” in the title`; a
+typed>” in the title`, such as `Keep “due tom 2pm” in the title`; a
   label typed twice is one item, its button named by the first. A button
   is at least 24 px each way (44 px on a phone). Pressed, focus moves to
   the next such button, else the one before, else the field.
 - Notes, plain lines under the list: `No project is called “Hoem”, so
-  “/Hoem” stays in the title.` and the other notes; at
+“/Hoem” stays in the title.` and the other notes; at
   most 10, then a line "and <N> more". A note shows once its words are
   finished: never while `/Hoem` is being typed, but
   once a space follows it, the caret leaves it, the field loses focus,
   typing pauses for a second, or Enter is pressed.
 - A refusal, under them: `The title has two priorities, “p1” and “p2”.
-  Keep one.` It is a plain line while the line is typed, and a
+Keep one.` It is a plain line while the line is typed, and a
   `role="alert"` once Enter is pressed on it; `Add a title too: every
-  word was read as a detail of the task.` shows only then.
+word was read as a detail of the task.` shows only then.
 - A visually hidden `role="status"`, said once typing pauses: `Read from
-  the title: due tomorrow at 14:00, priority 2, label health.`, then the
+the title: due tomorrow at 14:00, priority 2, label health.`, then the
   notes shown and a refusal; on Enter while a name is being looked up,
   `Still looking up your projects and labels. Press Enter again in a
-  moment.`; on Enter that sends a line holding a note, at once.
+moment.`; on Enter that sends a line holding a note, at once.
 - The field "Add a task" is described by a hidden node holding the same
   words as the status, kept up to date as typed (not each button's name):
   a note waiting for its word is in neither.
@@ -359,11 +361,11 @@ so that the title is heard once.
   change": a name says the words shown, in their order, so that it holds
   the button's visible text. "Title: <title>, change"; "Due: <due>, <how
   far off>, change" (`Due: Fri 18 Dec, in 2 weeks, change`, `Due: Today,
-  Thu 3 Dec, change`; overdue, `Due: Tue 1 Dec, 09:00, Overdue, 2 days
-  ago, change`; with no date the button "Add a date", and beside it the
+Thu 3 Dec, change`; overdue, `Due: Tue 1 Dec, 09:00, Overdue, 2 days
+ago, change`; with no date the button "Add a date", and beside it the
   quick dates, buttons named by their words and their date, `Tomorrow
-  Fri 4 Dec`); "Ready: <date>, change" for a one-off, `Ready: 3 days
-  before, Mon 7 Dec, change` for a repeating task's lead; "Repeats:
+Fri 4 Dec`); "Ready: <date>, change" for a one-off, `Ready: 3 days
+before, Mon 7 Dec, change` for a repeating task's lead; "Repeats:
   <rule>, <mode>, change" (`Repeats: Every week, on schedule, change`);
   "When overdue: <value>, change"; "Project: <name>, change" ("Moving to
   <name>…" while a move is on its way); "Priority: <None, P1, P2 or P3>,
@@ -542,17 +544,17 @@ Every row's, wherever rows are.
   “money” in Work.", "Created the filter “Urgent”.", "Deleted the filter
   “Old”." and the like; Manage's deletes have no toast.
 - Projects: a link per project, then the button `Actions for the project
-  “<name>”` (as on the project's screen, above); "New project", opening
+“<name>”` (as on the project's screen, above); "New project", opening
   the field "Name of the new project" with "Add project" and "Cancel";
   the rename field "Project name" with "Save" and "Cancel".
 - Labels: a group per project, named by it, holding a button per label
   named by its name (`aria-haspopup="menu"`), whose menu `Actions for the
-  label “<name>”` has "Rename…" and "Delete label…"; the rename field
+label “<name>”` has "Rename…" and "Delete label…"; the rename field
   "Label name"; "New label…" and its form. A name the project has is said
   in a `role="alert"` beside the field: "Work already has a label named
   “finance”."
 - Saved filters: a link per filter, the button `Actions for the filter
-  “<name>”` with menuitems "Edit…" (to the filter's screen, its editor
+“<name>”` with menuitems "Edit…" (to the filter's screen, its editor
   open) and "Delete filter…"; "New filter", whose editor has the fields
   "Name of the new filter" and "WHERE clause", the status "The clause is
   valid." or the caret's alert, and "Save filter" and "Cancel"; with none,

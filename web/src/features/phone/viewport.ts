@@ -7,14 +7,23 @@ function visual(): VisualViewport | null {
   return typeof window !== "undefined" ? (window.visualViewport ?? null) : null;
 }
 
+/**
+ * Calls onChange as the visual viewport moves or changes size, and as the
+ * page scrolls: Safari scrolls the page to bring a field taking focus into
+ * sight, and when that moves the layout viewport and the visual viewport
+ * together (offsetTop as it was) the visual viewport fires nothing, though
+ * its pageTop, which a sheet's foot is placed by, has changed.
+ */
 function subscribe(onChange: () => void): () => void {
   const vv = visual();
   if (!vv) return () => {};
   vv.addEventListener("resize", onChange);
   vv.addEventListener("scroll", onChange);
+  window.addEventListener("scroll", onChange, { passive: true });
   return () => {
     vv.removeEventListener("resize", onChange);
     vv.removeEventListener("scroll", onChange);
+    window.removeEventListener("scroll", onChange);
   };
 }
 

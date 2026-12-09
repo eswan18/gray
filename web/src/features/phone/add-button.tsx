@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMatch } from "react-router";
 
 import { useMe, useProjects } from "@/api/hooks";
@@ -9,6 +9,7 @@ import type { Task, User } from "@/api/types.gen";
 import { useHomeShown, useJustAdded } from "@/features/quick-add/just-added";
 import { QuickAdd, type QuickAddScreen } from "@/features/quick-add/quick-add";
 import { SheetContent } from "@/features/phone/sheet";
+import { useTypingInSight } from "@/features/phone/typing-in-sight";
 import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
@@ -149,25 +150,30 @@ function useScreenAtAddress(): QuickAddScreen {
  * viewport's: with the on-screen keyboard up, the visual viewport is
  * shorter than the layout viewport fixed elements sit in, so the sheet is
  * raised by the difference and kept within the height that shows
- * (SheetContent). Where there is no visualViewport, it sits on the bottom,
- * at most 100dvh tall.
+ * (SheetContent), its bottom edge where Safari's bars begin. Where there
+ * is no visualViewport, it sits on the bottom, at most 100dvh tall.
+ *
+ * Its header and quick add's line of More and Add stay in sight; what
+ * lies between them, the fields and More's rows, scrolls (quick add's
+ * data-sheet-body), and the field being typed in is kept in sight within
+ * it as the keyboard comes and goes (useTypingInSight).
  */
 function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
   const visible = useVisibleArea();
+  const ref = useRef<HTMLDivElement>(null);
+  useTypingInSight(ref, visible);
   const screen = useScreenAtAddress();
   // The home's today, which is the account's, as the inline field reads it.
   const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
   return (
     <SheetContent
+      ref={ref}
       aria-describedby={undefined}
       // Above the keyboard, the home indicator's safe area is covered.
       style={visible && visible.bottom > 0 ? { paddingBottom: 16 } : undefined}
-      className={cn(
-        "gap-3 overflow-y-auto overscroll-contain",
-        "px-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]",
-      )}
+      className="gap-2 px-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2">
         <Dialog.Title className="font-semibold">Add a task</Dialog.Title>
         <Dialog.Close asChild>
           <Button variant="icon" size="phone" aria-label="Close" className="-mr-3">

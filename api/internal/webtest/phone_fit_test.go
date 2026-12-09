@@ -139,13 +139,17 @@ type phoneSize struct {
 // narrowest phones, the suite's own, the largest iPhones, the page Safari
 // leaves beside its side toolbar on the iPhone Duo's cover screen (466 ×
 // 678 points, less the toolbar's 84), and that screen whole with the
-// toolbar's band as a safe-area inset.
+// toolbar's band as a safe-area inset; and what shows above the on-screen
+// keyboard and Safari's bars over it: an iPhone 17e's 362 px, read in
+// Safari, and the Duo cover's, which no simulator has, taken as 340.
 var phoneSizes = []phoneSize{
 	{"a 360 × 740 phone", 360, 740, 0},
 	{"the suite's 390 × 844 phone", phoneWidth, phoneHeight, 0},
 	{"a 440 × 956 phone", 440, 956, 0},
 	{"the iPhone Duo's cover, beside Safari's toolbar", 382, 678, 0},
 	{"the iPhone Duo's cover, with an 84 px right inset", 466, 678, 84},
+	{"an iPhone 17e above its keyboard", 390, 362, 0},
+	{"the iPhone Duo's cover above its keyboard", 382, 340, 0},
 }
 
 // sizeTo makes the tab a touch phone of size p, from now on.
@@ -222,12 +226,28 @@ func (tab *Tab) requireFits(where string, p phoneSize) {
 	assert.Equal(t, f.SheetColor, f.FootColor, "%s, %s: the sheet's foot is not the sheet's colour", where, p.name)
 }
 
+// inSight fails unless e is wholly within the sheet and the part of it
+// that scrolls does not hide it: a press at its middle reaches it.
+func (tab *Tab) inSight(where string, p phoneSize, e El) {
+	tab.t.Helper()
+	b := tab.Box(e)
+	var hit bool
+	tab.Eval(fmt.Sprintf(`(() => {
+		const s = document.querySelector("[data-phone-sheet]").getBoundingClientRect();
+		const el = document.elementFromPoint(%f, %f);
+		const c = el && el.closest("button, input, select, textarea");
+		return %f >= s.top - 0.5 && %f <= s.bottom + 0.5 && !!c && Math.abs(c.getBoundingClientRect().top - %f) < 0.5;
+	})()`, b.X+b.Width/2, b.Y+b.Height/2, b.Y, b.Y+b.Height, b.Y), &hit)
+	assert.True(tab.t, hit, "%s, %s: %s is not in sight (%+v)", where, p.name, e, b)
+}
+
 // TestPhoneSheetsFitTheScreen: at each phone's size (phoneSizes), quick
 // add's sheet as it opens, with a long title, a date read from it, several
 // lines of details and More open, and a task's sheet, each lie across the
 // screen from edge to edge, no taller than it, with nothing wider than the
-// screen; quick add's Add is in reach at the foot of what scrolls, and
-// adds the task, at the shortest screen too.
+// screen. Quick add's More and Add stay in sight at its foot while what is
+// above them scrolls, the details typed in are in sight, and Add adds the
+// task, at the shortest screen too.
 func TestPhoneSheetsFitTheScreen(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("sheetfit")
@@ -265,11 +285,23 @@ func TestPhoneSheetsFitTheScreen(t *testing.T) {
 		title := fmt.Sprintf("Renew the passport and the travel insurance before the trip %d", i)
 		h.Type(Field("Add a task").Within(add), title+" due tom ")
 		h.WaitVisible(Button("Keep “due tom” in the title").Within(add))
-		h.Type(Field("Details").Within(add), "Bring the old passport\nPhotos from the booth\nCheck the fee online")
+		h.Type(Field("Details").Within(add), "Bring the old passport\nPhotos from the booth\nCheck the fee online\nAsk about express")
+		h.WaitStill()
+		h.inSight("quick add, its details typed", p, Button("More").Within(add))
+		h.inSight("quick add, its details typed", p, Button("Add").Within(add))
+		var caret Box
+		h.Eval(`(() => { const r = document.activeElement.getBoundingClientRect(),
+			b = (document.querySelector("[data-phone-sheet] [data-sheet-body]") ??
+				document.querySelector("[data-phone-sheet]")).getBoundingClientRect();
+			return { X: r.x, Y: Math.max(r.y, b.y), Width: r.width, Height: Math.min(r.bottom, b.bottom) - Math.max(r.y, b.y) }; })()`, &caret)
+		assert.Greater(t, caret.Height, 20.0, "%s: the details typed in are out of sight", p.name)
 		h.Click(Button("More").Within(add))
 		h.WaitVisible(Field("Project").Within(add))
 		h.WaitStill()
 		h.requireFits("quick add, with its fields filled and More open", p)
+		h.inSight("quick add, More open", p, Button("More").Within(add))
+		h.inSight("quick add, More open", p, Button("Add").Within(add))
+		h.inSight("quick add, More open: its rows scrolled into sight", p, Field("Due date").Within(add))
 		h.Click(Button("Add").Within(add))
 		h.WaitGone(add)
 		h.WaitText("Added “" + title + "”")

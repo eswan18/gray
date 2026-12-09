@@ -293,6 +293,8 @@ export function QuickAdd({
   // The fields of the request on its way that only the text set.
   const sentFromText = useRef<ReadonlySet<Field>>(new Set());
   const form = useRef<HTMLFormElement>(null);
+  // In the sheet, what scrolls above More and Add.
+  const body = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const timeRef = useRef<HTMLInputElement>(null);
@@ -371,6 +373,16 @@ export function QuickAdd({
     setExpanded(true);
     setOpened(true);
   }
+
+  // In the sheet, More's rows open above the line of More: scrolled into
+  // sight, their top first when they are taller than what shows.
+  useLayoutEffect(() => {
+    const el = body.current;
+    const rows = el && expanded ? document.getElementById(panelId) : null;
+    if (!el || !rows) return;
+    const top = rows.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    el.scrollTop = Math.min(top, el.scrollHeight - el.clientHeight);
+  }, [expanded, panelId]);
 
   function show(found: Errors) {
     setErrors(found);
@@ -776,10 +788,11 @@ export function QuickAdd({
       className={
         inline
           ? cn("flex items-end gap-4 border-t border-line py-3", UNDER_TEXT)
-          : // In the sheet, a line of its own between More and Add, no wider
-            // than the sheet: a select is as wide as its longest option, and
-            // a long project's name took the fields past the sheet's edge.
-            "basis-full min-w-0 border-t border-line"
+          : // In the sheet, the last of what scrolls, above More and Add,
+            // no wider than the sheet: a select is as wide as its longest
+            // option, and a long project's name took the fields past the
+            // sheet's edge.
+            "min-w-0 border-t border-line"
       }
     >
       {opened ? (
@@ -837,7 +850,7 @@ export function QuickAdd({
           ? // Focus on More or in the expander darkens the frame's line to
             // the control colour; the field's focus is the frame's own.
             cn(fieldFrame, "rounded-lg bg-raised focus-within:border-control")
-          : "flex flex-col gap-3"
+          : "flex min-h-0 flex-col gap-2"
       }
     >
       {inline ? (
@@ -865,16 +878,27 @@ export function QuickAdd({
         </>
       ) : (
         <>
-          {field}
-          {detailsField}
-          {chips}
-          {messages}
-          {/* More and Add share a line while More is shut, and More's
-              fields come between them, a line of their own, when it is
-              open: the order the eye reads is the order Tab takes. */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
-            {more}
+          {/* What scrolls when the sheet is short, the keyboard up: the
+              fields, and More's rows above the line that opens them, so
+              that More and Add stay in sight at the sheet's foot. The
+              sheet keeps the field typed in within sight here
+              (useTypingInSight); padded to the sheet's edges, so that a
+              field's focus ring is not cut off. */}
+          <div
+            ref={body}
+            data-sheet-body=""
+            className="-mx-4 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-1"
+          >
+            {field}
+            {detailsField}
+            {chips}
+            {messages}
             {panel}
+          </div>
+          {/* More and Add share the sheet's last line, More's rows opening
+              above it: the order the eye reads is the order Tab takes. */}
+          <div className="flex shrink-0 items-center gap-2">
+            {more}
             {add}
           </div>
         </>

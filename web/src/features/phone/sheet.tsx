@@ -71,9 +71,11 @@ export function useSheetPlacement(height: SheetHeight = "fit"): CSSProperties | 
  * own rows showed under the bars, between the sheet and the keyboard, and
  * under the toolbar below a sheet at rest. The foot is in the document's
  * own coordinates (absolute, not fixed), so it is drawn there and the
- * sheet seems to run on under the bars. It is the sheet's to Radix: a
- * press on it closes nothing. It moves as the sheet does when dragged
- * (style's translate).
+ * sheet seems to run on under the bars. It is placed by the visual
+ * viewport's pageTop, which follows the page's scroll (viewport.ts), and
+ * drawn under the sheet, so that it never covers what the sheet holds. It
+ * is the sheet's to Radix: a press on it closes nothing. It moves as the
+ * sheet does when dragged (style's translate).
  */
 export function SheetContent({
   height = "fit",
@@ -87,6 +89,16 @@ export function SheetContent({
   const foot = useRef<HTMLDivElement>(null);
   return (
     <>
+      {/* Before the sheet, in its layer: drawn under it, over the scrim. */}
+      {visible ? (
+        <div
+          ref={foot}
+          aria-hidden="true"
+          data-sheet-foot=""
+          style={{ top: visible.foot, translate: style?.translate }}
+          className={cn("pointer-events-auto absolute inset-x-0 h-lvh bg-raised", layer[height])}
+        />
+      ) : null}
       <Dialog.Content
         // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
         data-phone-sheet=""
@@ -98,15 +110,6 @@ export function SheetContent({
         style={placement || style ? { ...placement, ...style } : undefined}
         className={cn(sheet, layer[height], heightClass[height], className)}
       />
-      {visible ? (
-        <div
-          ref={foot}
-          aria-hidden="true"
-          data-sheet-foot=""
-          style={{ top: visible.foot, translate: style?.translate }}
-          className={cn("pointer-events-auto absolute inset-x-0 h-lvh bg-raised", layer[height])}
-        />
-      ) : null}
     </>
   );
 }
