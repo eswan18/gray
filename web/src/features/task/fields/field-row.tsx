@@ -120,18 +120,29 @@ export function RowIcon({ icon: Icon, layout }: { icon: LucideIcon; layout: Fiel
   );
 }
 
-/** A value and its aside, which share its first line's baseline. */
+/** A value and its aside, beside it on desktop and under it on a phone. */
 export function ValueWords({
   value,
   aside,
   empty = false,
+  layout,
 }: {
   value: ReactNode;
   aside?: ReactNode;
   empty?: boolean;
+  layout: FieldLayout;
 }) {
+  // On a phone the aside has its own line under the value: the column is
+  // about 184 px beside the chevron, too narrow for most rules and their
+  // mode together, and one rule for every row keeps them alike. On desktop
+  // it follows the value, and wraps under it only when it must.
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+    <span
+      className={cn(
+        "flex min-w-0",
+        layout === "phone" ? "flex-col items-start" : "flex-wrap items-baseline gap-x-2 gap-y-0.5",
+      )}
+    >
       <span className={cn("min-w-0 [overflow-wrap:anywhere]", empty ? "text-muted" : "text-fg")}>
         {value}
       </span>
@@ -150,7 +161,7 @@ export function ValueWords({
  */
 export function valueButtonClass(layout: FieldLayout): string {
   return layout === "phone"
-    ? "flex min-h-11 w-full min-w-0 items-center rounded-md text-left"
+    ? "flex min-h-11 w-full min-w-0 items-center rounded-md py-1.5 text-left"
     : cn(
         "-mx-2 min-w-0 rounded-md px-2 py-1 text-left",
         "mouse-hover:bg-chip focus-visible:bg-chip aria-expanded:bg-chip",
@@ -173,9 +184,9 @@ export function ValueInside({ layout, children }: { layout: FieldLayout; childre
 /**
  * One row of the task panel's fields: its icon,
  * its label, then the value as a button named "<label>: <value>, change"
- * that opens the row's editor, labelled by the row's label. The label, the
- * value and its aside share one baseline, and the icon is centred on that
- * line. A message sits under the value (role="alert"), and the value or
+ * that opens the row's editor, labelled by the row's label. The label and
+ * the value's first line share one baseline, and the icon is centred on
+ * that line. A message sits under the value (role="alert"), and the value or
  * the editor's controls are described by it. Escape in the editor cancels
  * the edit without closing the panel.
  *
@@ -210,7 +221,7 @@ export function FieldRow({
 
   const phone = layout === "phone";
   const words = valueText ?? (typeof value === "string" ? value : label);
-  const shown = <ValueWords value={value} aside={aside} empty={empty} />;
+  const shown = <ValueWords value={value} aside={aside} empty={empty} layout={layout} />;
   let body: ReactNode;
   if (onEdit && editing && children) {
     body = (
