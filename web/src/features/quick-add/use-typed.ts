@@ -89,6 +89,8 @@ export interface Typed {
   clear(): void;
   /** The field's text was put there whole (an example the introduction offers): kept as the draft, with no kept texts. */
   replace(next: string): void;
+  /** The details under the field changed: kept in the text's own draft, with the text and its kept texts. */
+  detailsChanged(next: string): void;
 }
 
 /** A store of the clock's minute: its subscription wakes at each minute's start. */
@@ -127,8 +129,9 @@ const named = (list: readonly { id: string; name: string }[]): Name[] =>
  *     device's clock read in me.timezone, never the browser's own zone,
  *     read again at each minute's start while the line needs it.
  *   - The texts put back with × are kept, in the text's own draft (draft),
- *     so that the two are kept and let go together; those no marker has
- *     any more are dropped as the text changes.
+ *     with the details typed under the field (details, which it reads
+ *     nothing from), so that all three are kept and let go together; the
+ *     kept texts no marker has any more are dropped as the text changes.
  *   - A note waits for its word: while the person types the
  *     words a note is about, it is not shown, nor in the summary, so that
  *     typing /Home passes through no note about /H, /Ho and /Hom. It shows
@@ -152,6 +155,7 @@ export function useTyped(
     chosen,
     enterPressed,
     draft,
+    details,
     screenProjectId = null,
   }: {
     me: User;
@@ -160,8 +164,10 @@ export function useTyped(
     /** The labels chosen under More, and the project they were chosen in. */
     chosen: Pick<Choice, "labelIds" | "labelsAt">;
     enterPressed: boolean;
-    /** The draft the text is kept in (lib/drafts), and the kept texts with it. */
+    /** The draft the text is kept in (lib/drafts), and the kept texts and the details with it. */
     draft: string;
+    /** The details typed under the field, kept in the same draft: typed entry reads nothing from them. */
+    details: string;
     /** The project of the screen quick add is on, which a task goes to unless another is named. */
     screenProjectId?: string | null;
   },
@@ -290,7 +296,7 @@ export function useTyped(
     keep(texts) {
       const next = [...kept, ...texts];
       setKept(next);
-      writeDraft(draft, text, next);
+      writeDraft(draft, text, next, details);
       // A chip's × is no key typed: the word typed last is finished, as the
       // field's blur finishes it where a tap gives the × no focus (Safari).
       setTyping(null);
@@ -313,7 +319,7 @@ export function useTyped(
       const left = [...kept];
       for (const u of unused) left.splice(left.indexOf(u), 1);
       if (unused.length > 0) setKept(left);
-      writeDraft(draft, next, left);
+      writeDraft(draft, next, left, details);
     },
     caretMoved(caret) {
       setTyping((t) => {
@@ -346,7 +352,10 @@ export function useTyped(
     },
     replace(next) {
       setKept([]);
-      writeDraft(draft, next, []);
+      writeDraft(draft, next, [], details);
+    },
+    detailsChanged(next) {
+      writeDraft(draft, text, kept, next);
     },
   };
 }

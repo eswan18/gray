@@ -15,6 +15,7 @@ import {
 import { TaskRoute } from "@/features/task/task-route";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 import { answers, gray, ok } from "@/test/http";
+import { loadMarkdown } from "@/slots/markdown";
 import { renderWithProviders, type Layout } from "@/test/render";
 import { expectPhoneSheet } from "@/test/sheet";
 import { server } from "@/test/server";
@@ -38,6 +39,12 @@ import { setMedia } from "@/test/media";
 // refetch of the lists.
 
 fakeClockForScreens();
+
+// The description's markdown is a chunk of its own (slots/markdown.tsx):
+// loaded first, so that the panel shows it, and axe reads it, at once.
+beforeAll(async () => {
+  await loadMarkdown();
+});
 
 const ME = makeUser({ today: "2026-12-03" });
 const RENT = makeTask({
@@ -655,6 +662,18 @@ describe("accessibility", () => {
     setMedia({ dark: theme === "dark" });
     const repeating = {
       ...RENT,
+      // A description of every kind markdown shows: a heading at the
+      // sections' level, under the title, a task list's marks, a table.
+      description: [
+        "# Where",
+        "At https://bank.test/pay, *by* **Friday**, ref `1234`:",
+        "- [x] Find the ref\n- [ ] Pay\n  1. Online\n  2. Or in person",
+        "> Keep the receipt.",
+        "| Month | Paid |\n|---|---:|\n| Nov | 900 |",
+        "```\nIBAN 00\n```",
+        "---",
+        "~~By cheque~~ <b>never</b>",
+      ].join("\n\n"),
       rrule: "FREQ=WEEKLY",
       repeat_mode: "schedule",
       is_recurring: true,

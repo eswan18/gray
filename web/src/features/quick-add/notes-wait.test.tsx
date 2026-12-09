@@ -188,7 +188,7 @@ describe("a word is finished", () => {
     await user.click(field());
     await user.keyboard("Fix /Hoem");
     await user.tab();
-    expect(more()).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Details" })).toHaveFocus();
     expect(shownNotes()).toEqual([hoem]);
     await user.click(field());
     await user.keyboard("x");

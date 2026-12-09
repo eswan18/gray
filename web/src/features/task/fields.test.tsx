@@ -6,6 +6,7 @@ import { TaskPanelHostProvider, type TaskPanelHost } from "@/features/task/task-
 import { TaskRoute } from "@/features/task/task-route";
 import { task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray } from "@/test/http";
+import { loadMarkdown } from "@/slots/markdown";
 import { renderWithProviders, type Layout } from "@/test/render";
 import {
   arrowOnClosedSelect,
@@ -23,6 +24,12 @@ import {
 // message for the field goes to the app's report (lib/report.ts's toasts).
 
 fakeClockForScreens();
+
+// The description's markdown is a chunk of its own (slots/markdown.tsx):
+// loaded first, so that the panel shows it at once, as it does once loaded.
+beforeAll(async () => {
+  await loadMarkdown();
+});
 
 const ME = makeUser({ today: "2026-12-03" });
 
@@ -257,16 +264,38 @@ describe("the title", () => {
 });
 
 describe("the description", () => {
-  it("is shown as plain text with its line breaks and links, never as markup", async () => {
+  it("is shown as markdown, its line breaks and links kept, never as markup", async () => {
     const description =
-      'Pay at https://bank.test/pay.\nNot javascript:alert(1) nor <img src=x onerror="alert(1)"> <b>bold</b>';
+      'Pay at https://bank.test/pay.\nNot javascript:alert(1) nor [this](javascript:alert(1)) nor <img src=x onerror="alert(1)"> <b>bold</b> but **this**';
     await openTask(makeTask({ description }));
-    const text = screen.getByText(/Pay at/);
-    expect(text.closest("[data-description]")?.textContent).toBe(description);
+    const shown = screen.getByText(/Pay at/).closest("[data-description]")!;
+    expect(shown.querySelector("p br")).not.toBeNull();
+    expect(within(shown as HTMLElement).getByText("this", { selector: "strong" })).toBeVisible();
+    expect(shown.textContent).toContain(
+      'Not javascript:alert(1) nor this nor <img src=x onerror="alert(1)"> <b>bold</b> but this',
+    );
     const links = screen.getAllByRole("link");
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://bank.test/pay"]);
     expect(document.querySelector("img, b, script")).toBeNull();
-    expect(text).toHaveClass("whitespace-pre-wrap");
+  });
+
+  it("puts its headings under the task's title, at the level of the panel's sections, and its task boxes as marks", async () => {
+    for (const layout of ["desktop", "phone"] as const) {
+      const { unmount } = await openTask(
+        makeTask({ description: "# Steps\n\n- [x] Photos\n- [ ] Form" }),
+        { layout },
+      );
+      // The title is level one in the phone's sheet and two in the panel.
+      const level = layout === "phone" ? 2 : 3;
+      expect(screen.getByRole("heading", { name: "Steps" })).toBe(
+        screen.getByRole("heading", { name: "Steps", level }),
+      );
+      expect(screen.queryByRole("checkbox", { name: /Photos/ })).toBeNull();
+      expect(screen.getByText("Photos", { exact: false }).closest("li")).toHaveTextContent(
+        "Done: Photos",
+      );
+      unmount();
+    }
   });
 
   it("offers Add a description when there is none, and saves with Cmd+Enter or Ctrl+Enter", async () => {

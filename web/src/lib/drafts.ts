@@ -38,13 +38,13 @@ export const MAX_DRAFTS = 20;
 /**
  * What is stored: the text, when it was last written (for choosing which to
  * let go), and whose it is; and, for quick add, the texts put back into its
- * title (kept), in the same entry, so that they are never kept or let go
- * apart from the text they belong to.
+ * title (kept) and the details typed under it, in the same entry, so that
+ * they are never kept or let go apart from the text they belong to.
  */
-type Stored = { text: string; at: number; user: string; kept?: string[] };
+type Stored = { text: string; at: number; user: string; kept?: string[]; details?: string };
 
-/** A draft's text and its kept texts. */
-export type DraftEntry = { text: string; kept: string[] };
+/** A draft's text, its kept texts and its details. */
+export type DraftEntry = { text: string; kept: string[]; details: string };
 
 /** The signed-in user's id, once GET /me has answered in this page; null before. */
 let owner: string | null = null;
@@ -124,22 +124,28 @@ export function readDraft(name: string): string {
   return readDraftEntry(name).text;
 }
 
+/** No draft: a new entry each time, so that no caller shares its list. */
+const none = (): DraftEntry => ({ text: "", kept: [], details: "" });
+
 /**
- * The text and the kept texts under name for the signed-in user: "" and
- * none when there is no draft, and no kept texts for a draft written
- * without them, or holding anything but a list of strings.
+ * The text, the kept texts and the details under name for the signed-in
+ * user: "" and none when there is no draft, no kept texts for a draft
+ * written without them, or holding anything but a list of strings, and
+ * no details for a draft written without them, or holding anything but a
+ * string.
  */
 export function readDraftEntry(name: string): DraftEntry {
   try {
     const stored = parse(storage()?.getItem(DRAFT_PREFIX + name) ?? null);
-    if (stored === null || owner === null || stored.user !== owner) return { text: "", kept: [] };
+    if (stored === null || owner === null || stored.user !== owner) return none();
     const kept =
       Array.isArray(stored.kept) && stored.kept.every((k) => typeof k === "string")
         ? boundedKept(stored.kept)
         : [];
-    return { text: bounded(stored.text), kept };
+    const details = typeof stored.details === "string" ? bounded(stored.details) : "";
+    return { text: bounded(stored.text), kept, details };
   } catch {
-    return { text: "", kept: [] };
+    return none();
   }
 }
 
@@ -157,12 +163,20 @@ function boundedKept(kept: readonly string[]): string[] {
 
 /**
  * Keeps text under name for the signed-in user, at most MAX_DRAFT_LENGTH
- * characters of it, and with it kept, quick add's put-back texts (as many
- * whole ones, from the first, as make MAX_DRAFT_LENGTH characters); ""
- * removes the draft, kept texts and all. Nothing before the user is known.
+ * characters of it, and with it quick add's put-back texts, kept (as many
+ * whole ones, from the first, as make MAX_DRAFT_LENGTH characters; none
+ * without a text for them to belong to), and its details, at most
+ * MAX_DRAFT_LENGTH characters of them. "" for both the text and the
+ * details removes the draft, kept texts and all. Nothing before the user
+ * is known.
  */
-export function writeDraft(name: string, text: string, kept: readonly string[] = []): void {
-  if (text === "") {
+export function writeDraft(
+  name: string,
+  text: string,
+  kept: readonly string[] = [],
+  details = "",
+): void {
+  if (text === "" && details === "") {
     clearDraft(name);
     return;
   }
@@ -183,7 +197,8 @@ export function writeDraft(name: string, text: string, kept: readonly string[] =
       }
     }
     const stored: Stored = { text: bounded(text), at: Date.now(), user };
-    if (kept.length > 0) stored.kept = boundedKept(kept);
+    if (text !== "" && kept.length > 0) stored.kept = boundedKept(kept);
+    if (details !== "") stored.details = bounded(details);
     s.setItem(key, JSON.stringify(stored));
   } catch {
     // No room or no storage: the draft is not kept, and nothing else changes.

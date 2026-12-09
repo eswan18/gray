@@ -156,14 +156,14 @@ describe("a draft's kept texts (quick add's put-back chips)", () => {
   it("keeps them in the text's own entry, and reads none for a draft of text alone", () => {
     writeDraft("quick-add", "Fix p2 sink", ["p2"]);
     expect(draftKeys()).toEqual([DRAFT_PREFIX + "quick-add"]);
-    expect(readDraftEntry("quick-add")).toEqual({ text: "Fix p2 sink", kept: ["p2"] });
+    expect(readDraftEntry("quick-add")).toEqual({ text: "Fix p2 sink", kept: ["p2"], details: "" });
     expect(readDraft("quick-add")).toBe("Fix p2 sink");
     // A draft written before kept texts were, or by a field without them.
     window.sessionStorage.setItem(
       DRAFT_PREFIX + "quick-add",
       JSON.stringify({ text: "Buy milk", at: 1, user: USER_ID }),
     );
-    expect(readDraftEntry("quick-add")).toEqual({ text: "Buy milk", kept: [] });
+    expect(readDraftEntry("quick-add")).toEqual({ text: "Buy milk", kept: [], details: "" });
     writeDraft("quick-add", "Buy milk");
     expect(readDraftEntry("quick-add").kept).toEqual([]);
   });
@@ -174,7 +174,7 @@ describe("a draft's kept texts (quick add's put-back chips)", () => {
         DRAFT_PREFIX + "quick-add",
         `{"text":"x p2","at":1,"user":"${USER_ID}","kept":${kept}}`,
       );
-      expect(readDraftEntry("quick-add"), kept).toEqual({ text: "x p2", kept: [] });
+      expect(readDraftEntry("quick-add"), kept).toEqual({ text: "x p2", kept: [], details: "" });
     }
   });
 
@@ -188,11 +188,11 @@ describe("a draft's kept texts (quick add's put-back chips)", () => {
     }
     vi.setSystemTime(9_000);
     writeDraft("title:last", "one more");
-    expect(readDraftEntry("quick-add")).toEqual({ text: "", kept: [] });
+    expect(readDraftEntry("quick-add")).toEqual({ text: "", kept: [], details: "" });
 
     writeDraft("quick-add", "Fix p2", ["p2"]);
     writeDraft("quick-add", "", ["p2"]);
-    expect(readDraftEntry("quick-add")).toEqual({ text: "", kept: [] });
+    expect(readDraftEntry("quick-add")).toEqual({ text: "", kept: [], details: "" });
   });
 
   it(`keeps at most ${MAX_DRAFT_LENGTH} characters of them in all, whole texts only, the entry readable`, () => {
@@ -269,5 +269,63 @@ describe("without storage", () => {
     writeDraft("quick-add", "second");
     vi.restoreAllMocks();
     expect(readDraft("quick-add")).toBe("first");
+  });
+});
+
+describe("a draft's details (quick add's, under its title)", () => {
+  it("keeps them in the text's own entry, line breaks and all, and reads none for a draft without them", () => {
+    writeDraft("quick-add", "Renew passport p2", ["p2"], "Photos first.\n\n- form");
+    expect(draftKeys()).toEqual([DRAFT_PREFIX + "quick-add"]);
+    expect(readDraftEntry("quick-add")).toEqual({
+      text: "Renew passport p2",
+      kept: ["p2"],
+      details: "Photos first.\n\n- form",
+    });
+    expect(readDraft("quick-add")).toBe("Renew passport p2");
+    writeDraft("quick-add", "Renew passport");
+    expect(readDraftEntry("quick-add").details).toBe("");
+    for (const details of ["1", "[]", "{}", "null"]) {
+      window.sessionStorage.setItem(
+        DRAFT_PREFIX + "quick-add",
+        `{"text":"x","at":1,"user":"${USER_ID}","details":${details}}`,
+      );
+      expect(readDraftEntry("quick-add"), details).toEqual({ text: "x", kept: [], details: "" });
+    }
+  });
+
+  it("keeps details without a title, but no kept texts, which belong to a title; both empty removes the draft", () => {
+    writeDraft("quick-add", "", ["p2"], "Only the details");
+    expect(readDraftEntry("quick-add")).toEqual({
+      text: "",
+      kept: [],
+      details: "Only the details",
+    });
+    writeDraft("quick-add", "", [], "");
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it("lets them go with the text, never apart: evicted, claimed by another account, or signed out", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000);
+    writeDraft("quick-add", "Fix sink", [], "Under the counter");
+    for (let i = 0; i < MAX_DRAFTS - 1; i++) {
+      vi.setSystemTime(2_000 + i);
+      writeDraft(`title:${i}`, `draft ${i}`);
+    }
+    vi.setSystemTime(9_000);
+    writeDraft("title:last", "one more");
+    expect(readDraftEntry("quick-add")).toEqual({ text: "", kept: [], details: "" });
+
+    writeDraft("quick-add", "Fix sink", [], "Under the counter");
+    claimDrafts("someone-else");
+    expect(draftKeys()).not.toContain(DRAFT_PREFIX + "quick-add");
+    writeDraft("quick-add", "Fix sink", [], "Under the counter");
+    clearAllDrafts();
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it(`keeps at most ${MAX_DRAFT_LENGTH} characters of them`, () => {
+    writeDraft("quick-add", "x", [], "y".repeat(MAX_DRAFT_LENGTH + 500));
+    expect(readDraftEntry("quick-add").details).toHaveLength(MAX_DRAFT_LENGTH);
   });
 });

@@ -33,13 +33,14 @@ import {
   type MoreShown,
   type Shown,
 } from "@/features/quick-add/more-shown";
-import { collapseWhiteSpace, titleProblem } from "@/features/quick-add/title";
+import { collapseWhiteSpace, normalizeTitle, titleProblem } from "@/features/quick-add/title";
 import { fromTitleWords, labelsOfWords, type Context } from "@/features/quick-add/typed-words";
 import { useTyped } from "@/features/quick-add/use-typed";
 import { caretOf, typedAt } from "@/features/quick-add/word-in-progress";
+import { LONG_DESCRIPTION, MAX_DESCRIPTION } from "@/features/task/fields/description-field";
 import { useGoToTask } from "@/features/task/task-navigation";
 import { defaultDueDate, defaultProjectId, type ScreenKind } from "@/lib/defaults";
-import { clearDraft, readDraft } from "@/lib/drafts";
+import { clearDraft, readDraft, readDraftEntry } from "@/lib/drafts";
 import { report } from "@/lib/report";
 // The range of dates the database takes (tasks_due_date_range), as the
 // panel's date fields use it.
@@ -54,7 +55,7 @@ import { Select } from "@/ui/select";
 import { toast } from "@/ui/toast-store";
 import { Words } from "@/ui/words";
 
-/** The draft quick add keeps its text in (lib/drafts.ts): the inline field's and the phone sheet's alike. */
+/** The draft quick add keeps its text and its details in (lib/drafts.ts): the inline field's and the phone sheet's alike. */
 export const DRAFT_NAME = "quick-add";
 /** The most labels a task may have (ops.MaxLabelsPerTask). */
 export const MAX_LABELS = 50;
@@ -72,9 +73,18 @@ export const LABELS_MAX = `A task can have at most ${MAX_LABELS} labels.`;
 export const NEW_PROJECT = "new-project";
 
 /** The fields of a new task quick add sets, by their names on the wire. */
-type Field = "title" | "due_date" | "due_time" | "project_id" | "label_ids" | "priority" | "rrule";
+type Field =
+  | "title"
+  | "description"
+  | "due_date"
+  | "due_time"
+  | "project_id"
+  | "label_ids"
+  | "priority"
+  | "rrule";
 const FIELDS: readonly Field[] = [
   "title",
+  "description",
   "due_date",
   "due_time",
   "project_id",
@@ -180,6 +190,11 @@ function focusAtEnd(el: HTMLInputElement | null) {
   el.setSelectionRange(el.value.length, el.value.length);
 }
 
+/** What is wrong with the details, in words fit to show under them, or null: the panel's bound on a description, in code points. */
+function detailsProblem(details: string): string | null {
+  return Array.from(details).length > MAX_DESCRIPTION ? LONG_DESCRIPTION : null;
+}
+
 function inRange(date: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= FIRST_DATE && date <= LAST_DATE;
 }
@@ -195,7 +210,8 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
 }
 
 /**
- * Quick add: one field, first on each screen of tasks. Enter adds the
+ * Quick add: one field, first on each screen of tasks, and its details
+ * under it once it holds a word. Enter adds the
  * task to the default project (defaultProjectId: the screen's project on
  * a project's screen, else the personal project), with no dates but on
  * Today's screen, which dates it today (defaultDueDate). Both defaults show under More as chosen, and a
@@ -203,14 +219,26 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  * "More" reveals typed controls for the due date and time, the project
  * and the project's labels.
  *
- *   - What is typed is the "quick-add" draft (lib/drafts.ts), written on
- *     every change, so a sign-in redirect or a reload loses none of it. It
- *     is cleared once the task is made, and kept when it is not, or when
- *     nobody knows.
+ *   - The details ("Details", "Add details…") are the new task's
+ *     description: plain text, read by nothing, pasted line breaks kept,
+ *     sent as typed, and not at all when blank. They show under the field
+ *     once it holds more than white space, or while they hold anything,
+ *     next after it in Tab's order. On desktop Enter in them adds the task
+ *     as Enter in the field does, and Shift+Enter is a new line; on a
+ *     phone the return key is a new line and Add adds. Over 20,000
+ *     characters they say so and nothing is sent, as the panel's editor
+ *     does (MAX_DESCRIPTION).
+ *   - What is typed is the "quick-add" draft (lib/drafts.ts), the details
+ *     in the same entry as the text, written on every change, so a sign-in
+ *     redirect or a reload loses none of it. It is cleared once the task is
+ *     made, the field and the details emptied and focus back in the field,
+ *     and both are kept when it is not, or when nobody knows.
  *   - One request at a time: a second Enter, a held Enter's repeats, the
  *     Enter that ends an input method's composition, and Add pressed while
- *     sending send nothing; the field is read-only until the answer.
- *   - Pasted lines become one title, each run of white space one space.
+ *     sending send nothing; the field and the details are read-only until
+ *     the answer.
+ *   - Lines pasted in the field become one title, each run of white space
+ *     one space.
  *   - A create is never repeated (api/routes.ts, kind "once"): when Gray
  *     does not confirm it, the field says the task may or may not have
  *     been added, keeps the text and the lists are read again.
@@ -218,7 +246,7 @@ function placed(fields: Readonly<Record<string, readonly string[]>>): Errors | n
  *     through the refetch gate: while an undo window is open, when it
  *     closes.
  *   - The line is typed entry (useTyped): what it reads is shown as chips
- *     under the field, each with a × that keeps its words in the title; what is sent is the parse the chips showed
+ *     under the field and its details, each with a × that keeps its words in the title; what is sent is the parse the chips showed
  *     when Enter was pressed, and nothing while a list is on its way or a
  *     refusal holds. More's due date, time and project are the given
  *     values, which a typed one must agree with; typed labels are added to
@@ -245,6 +273,7 @@ export function QuickAdd({
   const inline = variant === "inline";
 
   const [text, setText] = useState(() => readDraft(DRAFT_NAME));
+  const [details, setDetails] = useState(() => readDraftEntry(DRAFT_NAME).details);
   const [expanded, setExpanded] = useState(false);
   // The expander's controls stay mounted, hidden, once first opened, so
   // what a date control holds unfinished is still checked when it is shut.
@@ -269,6 +298,7 @@ export function QuickAdd({
   const timeRef = useRef<HTMLInputElement>(null);
   const panelId = useId();
   const titleErrorId = useId();
+  const detailsErrorId = useId();
   const noticeId = useId();
   const summaryId = useId();
 
@@ -321,6 +351,7 @@ export function QuickAdd({
     chosen: choice,
     enterPressed,
     draft: DRAFT_NAME,
+    details,
     screenProjectId,
   });
   const result = typed.result;
@@ -329,6 +360,10 @@ export function QuickAdd({
   const shown = moreShown(result, choice, defaultDue);
   // The title's own problems are the parse's title's, not the line's.
   const titleError = errors.title ?? titleProblem(result.title);
+  const detailsError = errors.description ?? detailsProblem(details);
+  // The details show once the title holds a word, and stay while they hold
+  // anything, so that nothing typed in them is ever hidden.
+  const showDetails = normalizeTitle(text) !== "" || details !== "";
   const labelsError =
     errors.label_ids ?? (choice.labelIds.length > MAX_LABELS ? LABELS_MAX : undefined);
 
@@ -361,8 +396,17 @@ export function QuickAdd({
     setEnterPressed(false);
   }
 
+  /** The details changed: kept in the same draft as the text. */
+  function changeDetails(value: string) {
+    setDetails(value);
+    typed.detailsChanged(value);
+    clearErrors("description");
+    setNotice(null);
+  }
+
   // quickAddRef.fill: the line in place of the field's text, nothing kept
-  // back, the caret at its end, nothing sent.
+  // back, the caret at its end, nothing sent. The details stay: they are
+  // the person's own, and the line put in is only a title.
   useLayoutEffect(() => {
     fill.current = (value) => {
       if (inFlight.current) return false;
@@ -388,6 +432,7 @@ export function QuickAdd({
     if (typed.pending || result.refusal !== null || refusal !== null) return;
     const title = result.title;
     if (titleProblem(title)) return; // a problem is already shown beside the field
+    if (detailsProblem(details)) return; // and under the details
 
     const labelIds = [
       ...result.labels,
@@ -421,6 +466,8 @@ export function QuickAdd({
 
     // The parse: the text's values, else More's.
     const body: TaskCreate = { title, project_id: result.project };
+    // The details as typed, line breaks and all; white space alone is none.
+    if (normalizeTitle(details) !== "") body.description = details;
     if (dueDate !== null) body.due_date = dueDate;
     if (result.due_time !== null) body.due_time = result.due_time;
     if (result.priority !== null) body.priority = result.priority;
@@ -459,6 +506,7 @@ export function QuickAdd({
     clearDraft(DRAFT_NAME);
     typed.clear();
     setText("");
+    setDetails("");
     setEnterPressed(false);
     setChoice(NO_CHOICE);
     setCleared(null);
@@ -537,6 +585,20 @@ export function QuickAdd({
     void submit();
   }
 
+  // The details' keys. On desktop Enter adds the task, by the title's
+  // guards, and Shift+Enter is a new line; on a phone the return key is a
+  // new line, and Add adds. Escape is the title's. A paste is kept as it is.
+  function onDetailsKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape") {
+      if (inline) e.currentTarget.blur();
+      return;
+    }
+    if (e.key !== "Enter" || e.shiftKey || phone) return;
+    e.preventDefault();
+    if (e.repeat || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    void submit();
+  }
+
   function onPaste(e: ClipboardEvent<HTMLInputElement>) {
     const pasted = e.clipboardData.getData("text/plain");
     const oneLine = collapseWhiteSpace(pasted);
@@ -596,11 +658,36 @@ export function QuickAdd({
       data-framed-field={inline ? "" : undefined}
       className={cn(
         "min-w-0 text-[15px] text-fg placeholder:text-muted",
-        inline ? [framedField, "flex-1"] : [control, "w-full px-3"],
+        inline ? [framedField, "w-full"] : [control, "w-full px-3"],
         phone && "min-h-11",
       )}
     />
   );
+
+  // Under the title, and next after it in Tab's order, so that Tab reaches
+  // it and Shift+Tab goes back with no key of either taken. Plain text,
+  // one line that grows with what it holds, up to a part of the screen.
+  const detailsField = showDetails ? (
+    <textarea
+      aria-label="Details"
+      placeholder="Add details…"
+      value={details}
+      rows={1}
+      onChange={(e) => changeDetails(e.target.value)}
+      onKeyDown={onDetailsKeyDown}
+      readOnly={sending}
+      aria-invalid={detailsError ? true : undefined}
+      aria-describedby={detailsError ? detailsErrorId : undefined}
+      // Framed with the title inline, its focus drawn on the frame; in the
+      // sheet its own box, ringed, as the title is.
+      data-framed-field={inline ? "" : undefined}
+      className={cn(
+        "block max-h-[40vh] min-w-0 resize-none text-body placeholder:text-muted [field-sizing:content]",
+        inline ? [framedField, "col-start-2 row-start-2 w-full"] : [control, "w-full px-3 py-2.5"],
+        phone && "min-h-11",
+      )}
+    />
+  ) : null;
 
   const more = (
     <button
@@ -667,6 +754,11 @@ export function QuickAdd({
       {titleError ? (
         <Message id={titleErrorId} inline={inline}>
           {titleError}
+        </Message>
+      ) : null}
+      {detailsError ? (
+        <Message id={detailsErrorId} inline={inline}>
+          {detailsError}
         </Message>
       ) : null}
       {notice ? (
@@ -750,15 +842,22 @@ export function QuickAdd({
     >
       {inline ? (
         <>
-          <div className="flex items-center gap-2.5 px-3 py-[11px]">
+          {/* The details lie under the title, in its column, and More and
+              the key beside the two: the title, then its details, then
+              More, in the order the eye reads the title's column and what
+              is beside it, and in Tab's. */}
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 px-3 py-[11px]">
             <Plus aria-hidden="true" size={16} className="shrink-0 text-muted" />
             {field}
-            {more}
-            {phone ? null : (
-              <span aria-hidden="true">
-                <Kbd>n</Kbd>
-              </span>
-            )}
+            {detailsField}
+            <div className="col-start-3 row-start-1 flex items-center gap-2.5">
+              {more}
+              {phone ? null : (
+                <span aria-hidden="true">
+                  <Kbd>n</Kbd>
+                </span>
+              )}
+            </div>
           </div>
           {chips}
           {messages}
@@ -767,6 +866,7 @@ export function QuickAdd({
       ) : (
         <>
           {field}
+          {detailsField}
           {chips}
           {messages}
           {/* More and Add share a line while More is shut, and More's

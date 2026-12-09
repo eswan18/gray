@@ -177,6 +177,69 @@ func TestSignInAddAndSee(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
+// TestQuickAddDetails: quick add's details show under the title once it
+// holds a word, the next stop after it, both ways, their focus the
+// frame's; markdown typed there, Shift+Enter between its lines, is the
+// new task's description, sent by Enter, after which the title has focus
+// again and the details are gone; opened, the task shows it rendered:
+// its heading at the level of the panel's sections, its link, its list,
+// its strong words as words and raw HTML as text, and passes axe.
+func TestQuickAddDetails(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("detailer")
+	h.Go("/")
+	quickAdd, details := Field("Add a task"), Field("Details")
+	h.WaitVisible(quickAdd)
+	assert.Zero(t, h.Count(details), "the details wait for a title")
+	h.Type(quickAdd, "Renew passport")
+	h.WaitVisible(details)
+	h.Press("Tab")
+	h.WaitFocus(details)
+	assert.Equal(t, "frame", h.FocusLook(), "the details' focus is drawn on quick add's frame")
+	h.Press("Tab", chromedp.ModifierShift)
+	h.WaitFocus(quickAdd)
+	h.Press("Tab")
+	h.WaitFocus(details)
+	lines := []string{"# Before", "Book **photos** at https://photo.test/book", "- the form", "- <b>the fee</b>"}
+	for i, line := range lines {
+		if i > 0 {
+			h.Press("Enter", chromedp.ModifierShift)
+		}
+		h.Type(details, line)
+	}
+	assert.Equal(t, strings.Join(lines, "\n"), h.Value(details), "Shift+Enter is a new line")
+	h.Press("Enter")
+	h.WaitText("Added “Renew passport”")
+	h.WaitGone(details)
+	h.WaitFocus(quickAdd)
+	assert.Empty(t, h.Value(quickAdd), "the field clears once the task is added")
+
+	id := h.taskID(u, "Renew passport")
+	task := h.Task(u, id)
+	require.NotNil(t, task.Description)
+	assert.Equal(t, strings.Join(lines, "\n"), *task.Description)
+
+	h.Go("/task/" + id.String())
+	panel := Panel("Renew passport")
+	h.WaitVisible(panel)
+	heading := Heading("Before").Within(panel)
+	heading.level = 3 // the panel's sections' level, under the title's two
+	h.WaitVisible(heading)
+	link := Link("https://photo.test/book").Within(panel)
+	h.WaitVisible(link)
+	assert.Equal(t, "_blank", h.Attr(link, "target"))
+	assert.Equal(t, "noopener noreferrer nofollow", h.Attr(link, "rel"))
+	text := h.Text(panel)
+	assert.Contains(t, text, "Book photos at https://photo.test/book")
+	assert.Contains(t, text, "<b>the fee</b>", "raw HTML is shown as its text")
+	assert.NotContains(t, text, "**")
+	assert.NotContains(t, text, "# Before")
+	h.WaitSettled()
+	h.Axe("a task's description as markdown")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
 // TestCompleteAndUndo: ticking a row checks it at once; Undo reopens it and
 // the database agrees; ticked again and left, the row goes when the undo
 // window closes and the task is completed; a daily task ticked stays

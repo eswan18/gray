@@ -50,15 +50,17 @@ export default defineConfig({
         // its cache (assets are immutable). Radix's primitives (dialogs,
         // menus, popovers, toasts) are a chunk of their own beside the
         // rest, so that neither passes 500 kB (scripts/dist.test.ts); both
-        // load with the page. The search's virtualiser stays in the
-        // search's own chunk, loaded when the search first is.
+        // load with the page. Only the packages the page loads with
+        // ($initial: reached from the entry by static imports alone) are
+        // the vendor's: one reached only from code loaded on first use
+        // stays in that code's chunk, as the search's virtualiser does in
+        // the search's and the description's markdown parser in its own
+        // (slots/markdown.tsx), so that the page's first load carries
+        // neither.
         codeSplitting: {
           groups: [
             { name: "radix", test: /[\\/]node_modules[\\/]@radix-ui[\\/]/, priority: 1 },
-            {
-              name: "vendor",
-              test: /[\\/]node_modules[\\/](?!@tanstack[\\/](react-virtual|virtual-core)[\\/])/,
-            },
+            { name: "vendor", test: /[\\/]node_modules[\\/]/, tags: ["$initial"] },
           ],
         },
       },

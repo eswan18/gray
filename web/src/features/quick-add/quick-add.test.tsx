@@ -18,7 +18,8 @@ import {
   type QuickAddProps,
 } from "@/features/quick-add/quick-add";
 import { TOO_LONG } from "@/features/quick-add/title";
-import { DRAFT_PREFIX, readDraft, writeDraft } from "@/lib/drafts";
+import { LONG_DESCRIPTION } from "@/features/task/fields/description-field";
+import { DRAFT_PREFIX, readDraft, readDraftEntry, writeDraft } from "@/lib/drafts";
 import { runAxe } from "@/test/axe";
 import {
   home,
@@ -153,6 +154,7 @@ const tasksPosted = (...replies: Reply[]) =>
 const bodyOf = (seen: { body: string }) => JSON.parse(seen.body) as Record<string, unknown>;
 
 const field = () => screen.getByRole("textbox", { name: "Add a task" });
+const details = () => screen.getByRole("textbox", { name: "Details" });
 const more = () => screen.getByRole("button", { name: /^More/ });
 const add = () => screen.getByRole("button", { name: "Add" });
 const dueDate = () => screen.getByLabelText("Due date");
@@ -809,6 +811,9 @@ describe("focus", () => {
     expect(field()).toHaveFocus();
     await user.keyboard("Buy milk");
     await user.tab();
+    expect(details()).toHaveFocus();
+    await user.keyboard("Semi-skimmed");
+    await user.tab();
     expect(more()).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(more()).toHaveAttribute("aria-expanded", "true");
@@ -835,6 +840,7 @@ describe("focus", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(bodyOf(posts[0])).toEqual({
       title: "Buy milk",
+      description: "Semi-skimmed",
       project_id: errands.id,
       due_date: "2026-12-04",
       label_ids: [urgent.id],
@@ -1148,6 +1154,296 @@ describe("the names the end-to-end suite finds", () => {
     }
     expect(seen).toEqual([false]);
     expect(field()).toHaveFocus();
+  });
+});
+
+// The details: the new task's description, under the title.
+describe("the details", () => {
+  const noDetails = () => screen.queryByRole("textbox", { name: "Details" });
+
+  it("show under the title once it holds a word, named “Details”, and stay while they hold anything", async () => {
+    const { user } = await ready();
+    expect(noDetails()).toBeNull();
+    await user.type(field(), "   ");
+    expect(noDetails()).toBeNull();
+    await user.type(field(), "Buy milk");
+    expect(details()).toHaveAttribute("placeholder", "Add details…");
+    expect(details().tagName).toBe("TEXTAREA");
+    expect(details()).toHaveAttribute("rows", "1");
+    await user.type(details(), "Semi-skimmed");
+    await user.clear(field());
+    expect(details()).toHaveValue("Semi-skimmed");
+    await user.clear(details());
+    expect(noDetails()).toBeNull();
+  });
+
+  it("are next after the title in Tab's order, both ways, and More after them", async () => {
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.tab();
+    expect(details()).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(field()).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(more()).toHaveFocus();
+    // The title's row, then the details, in the document's order too.
+    expect(
+      field().compareDocumentPosition(details()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      details().compareDocumentPosition(more()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("come before the chips, in the inline field and in the phone's sheet", async () => {
+    for (const layout of ["desktop", "phone"] as const) {
+      const { user, unmount } = await ready({ layout });
+      await user.type(field(), "Buy milk p2");
+      const chips = await screen.findByRole("list", { name: "Read from the title" });
+      expect(
+        details().compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      unmount();
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("add the task on Enter, as the title's description, and make a new line on Shift+Enter", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.type(details(), "Semi-skimmed{Shift>}{Enter}{/Shift}two pints");
+    expect(details()).toHaveValue("Semi-skimmed\ntwo pints");
+    expect(posts).toHaveLength(0);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0])).toEqual({
+      title: "Buy milk",
+      project_id: PERSONAL_PROJECT_ID,
+      description: "Semi-skimmed\ntwo pints",
+    });
+  });
+
+  it("send what they hold as it is, pasted line breaks kept, and nothing when they hold only white space", async () => {
+    const posts = tasksPosted(ok(created()), ok(created()));
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(details());
+    await user.paste("  Line one\n\n\tline two  ");
+    expect(details()).toHaveValue("  Line one\n\n\tline two  ");
+    // Typed entry reads nothing in them: no chip for "p1".
+    await user.type(details(), " p1");
+    expect(screen.queryByRole("list", { name: "Read from the title" })).toBeNull();
+    enter(details());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).description).toBe("  Line one\n\n\tline two   p1");
+
+    await waitFor(() => expect(field()).toHaveValue(""));
+    await user.type(field(), "Buy eggs");
+    await user.click(details());
+    await user.paste(" \n\u00a0\t");
+    enter(details());
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(bodyOf(posts[1])).not.toHaveProperty("description");
+  });
+
+  it("send nothing for a held Enter's repeats or the Enter that ends an input method's composition", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.type(details(), "かい");
+    enter(details(), { repeat: true });
+    enter(details(), { isComposing: true });
+    enter(details(), { keyCode: 229 });
+    await user.type(details(), "x{Enter}");
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).description).toBe("かいx");
+  });
+
+  it("make a new line on a phone's return key, where Add adds", async () => {
+    const posts = tasksPosted();
+    const { user } = await ready({ layout: "phone", variant: "sheet" });
+    await user.type(field(), "Buy milk");
+    await user.type(details(), "One{Enter}two");
+    expect(details()).toHaveValue("One\ntwo");
+    expect(posts).toHaveLength(0);
+    await user.click(add());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(bodyOf(posts[0]).description).toBe("One\ntwo");
+  });
+
+  it(`say a description is at most 20,000 characters, under them, and send nothing; 20,000 code points are sent`, async () => {
+    const posts = tasksPosted();
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(details());
+    await user.paste("😀".repeat(20_000));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.paste("a");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(LONG_DESCRIPTION);
+    expect(details()).toHaveAttribute("aria-invalid", "true");
+    expect(describedBy(details())).toBe(LONG_DESCRIPTION);
+    enter(details());
+    enter(field());
+    await user.keyboard("{Backspace}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(details()).not.toHaveAttribute("aria-invalid");
+    expect(posts).toHaveLength(0);
+    enter(details());
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(Array.from(bodyOf(posts[0]).description as string)).toHaveLength(20_000);
+  });
+
+  it("are read-only while the task is sent, then cleared with the title, focus back in the title", async () => {
+    const answer = deferred();
+    tasksPosted(async () => {
+      await answer.promise;
+      return Response.json(created());
+    });
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.type(details(), "Semi-skimmed{Enter}");
+    await waitFor(() => expect(details()).toHaveAttribute("readonly"));
+    expect(field()).toHaveAttribute("readonly");
+    expect(details()).toHaveFocus();
+    answer.resolve();
+    await waitFor(() => expect(field()).toHaveValue(""));
+    expect(noDetails()).toBeNull();
+    expect(field()).toHaveFocus();
+    expect(window.sessionStorage.getItem(DRAFT_PREFIX + DRAFT)).toBeNull();
+  });
+
+  it("are kept with the title when the create fails or its outcome is unknown", async () => {
+    tasksPosted(gray(409, "CONFLICT", "No"), timeout);
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.type(details(), "Semi-skimmed{Enter}");
+    await within(notifications()).findByText("No");
+    expect(details()).toHaveValue("Semi-skimmed");
+    expect(details()).not.toHaveAttribute("readonly");
+    enter(details());
+    await screen.findByText(OUTCOME_UNKNOWN);
+    expect(field()).toHaveValue("Buy milk");
+    expect(details()).toHaveValue("Semi-skimmed");
+    expect(readDraftEntry(DRAFT)).toMatchObject({ text: "Buy milk", details: "Semi-skimmed" });
+  });
+
+  it("show the server's message about the description under them", async () => {
+    tasksPosted(
+      gray(400, "VALIDATION_ERROR", "Invalid request", {
+        fields: { description: ["description must not contain the NUL character"] },
+      }),
+    );
+    const { user } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.type(details(), "x{Enter}");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("description must not contain the NUL character");
+    expect(details().getAttribute("aria-describedby")).toBe(alert.id);
+    expect(details()).toHaveAttribute("aria-invalid", "true");
+    expect(more()).toHaveAttribute("aria-expanded", "false");
+    await user.type(details(), "y");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("are the draft's, in the title's own entry, and back with it after a reload; the phone's sheet reads them too", async () => {
+    const first = await ready();
+    await first.user.type(field(), "Buy milk p2");
+    await first.user.click(await screen.findByRole("button", { name: "Keep “p2” in the title" }));
+    await first.user.type(details(), "Semi-skimmed");
+    expect(readDraftEntry(DRAFT)).toEqual({
+      text: "Buy milk p2",
+      kept: ["p2"],
+      details: "Semi-skimmed",
+    });
+    expect(Object.keys(window.sessionStorage).filter((k) => k.startsWith(DRAFT_PREFIX))).toEqual([
+      DRAFT_PREFIX + DRAFT,
+    ]);
+    // Typed in the title after, they are written again with it.
+    await first.user.type(field(), "!");
+    expect(readDraftEntry(DRAFT).details).toBe("Semi-skimmed");
+    first.unmount();
+    const second = setup();
+    expect(field()).toHaveValue("Buy milk p2!");
+    expect(details()).toHaveValue("Semi-skimmed");
+    second.unmount();
+    setup({ layout: "phone", variant: "sheet" });
+    expect(details()).toHaveValue("Semi-skimmed");
+  });
+
+  it("stay when quickAddRef.fill puts a line in the title", async () => {
+    const { user } = await ready();
+    await user.type(field(), "Call mum");
+    await user.type(details(), "About Sunday");
+    act(() => {
+      expect(quickAddRef.fill("Call the dentist")).toBe(true);
+    });
+    expect(field()).toHaveValue("Call the dentist");
+    expect(details()).toHaveValue("About Sunday");
+    expect(readDraftEntry(DRAFT)).toMatchObject({
+      text: "Call the dentist",
+      details: "About Sunday",
+    });
+  });
+
+  it("are left on Escape in the inline field, and leave Escape to the phone's sheet", async () => {
+    const { user, unmount } = await ready();
+    await user.type(field(), "Buy milk");
+    await user.click(details());
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(document.body);
+    unmount();
+
+    setup({ layout: "phone", variant: "sheet" });
+    await user.click(field());
+    await user.keyboard("Buy milk");
+    await user.click(details());
+    const seen: boolean[] = [];
+    const listener = (e: KeyboardEvent) => seen.push(e.defaultPrevented);
+    window.addEventListener("keydown", listener);
+    try {
+      await user.keyboard("{Escape}");
+    } finally {
+      window.removeEventListener("keydown", listener);
+    }
+    expect(seen).toEqual([false]);
+    expect(details()).toHaveFocus();
+  });
+
+  it("are framed with the title inline, and their own box in the phone's sheet, a 44 px target", async () => {
+    const { user, unmount } = await ready();
+    await user.type(field(), "Buy milk");
+    expect(details()).toHaveAttribute("data-framed-field");
+    expect(details()).toHaveClass(
+      ...framedField.split(" "),
+      "[field-sizing:content]",
+      "resize-none",
+    );
+    expect(details().closest("form")).toHaveClass(...fieldFrame.split(" "));
+    unmount();
+
+    setup({ layout: "phone", variant: "sheet" });
+    await user.type(field(), "Buy milk");
+    expect(details()).not.toHaveAttribute("data-framed-field");
+    expect(details()).toHaveClass("rounded-md", "border", "border-control", "min-h-11");
+    expect(outlines(details())).toEqual(outlines(control));
+  });
+
+  it("pass axe, shown and refused, in either layout", async () => {
+    for (const layout of ["desktop", "phone"] as const) {
+      const { user, unmount } = await ready({ layout });
+      await user.type(field(), "Buy milk");
+      await user.type(details(), "Semi-skimmed");
+      expect((await runAxe(document.body)).violations).toEqual([]);
+      await user.click(details());
+      await user.paste("a".repeat(20_000));
+      await screen.findByText(LONG_DESCRIPTION);
+      expect((await runAxe(document.body)).violations).toEqual([]);
+      unmount();
+      window.sessionStorage.clear();
+    }
   });
 });
 
