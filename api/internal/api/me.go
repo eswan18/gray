@@ -41,6 +41,16 @@ func (s *server) publicConfig() http.Handler {
 // behind the cross-site check but needs no caller, so a stale or refused
 // session can always sign out.
 func (s *server) logout() http.Handler {
+	return sessionAction(s.auth.Logout)
+}
+
+func (s *server) renewSession() http.Handler {
+	return sessionAction(s.auth.RenewSession)
+}
+
+// Both cookie operations take no parameters. Refuse malformed requests
+// before changing any cookies or contacting Identity.
+func sessionAction(action http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := noQuery(r); err != nil {
 			writeError(w, r, err)
@@ -50,8 +60,7 @@ func (s *server) logout() http.Handler {
 			writeError(w, r, err)
 			return
 		}
-		s.auth.Logout(w)
-		_ = noContent(w)
+		action(w, r)
 	})
 }
 

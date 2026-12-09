@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/eswan18/gray/api/internal/httpx"
 )
 
@@ -18,6 +20,46 @@ import (
 // is answered here, before any application operation. A validated caller's
 // account tag is included in the response.
 func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	claims, err := a.browserClaims(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if claims.sub == uuid.Nil {
+		next.ServeHTTP(w, r)
+		return
+	}
+	ctx := r.Context()
+	userID, err := a.mapUser(ctx, claims.sub, claims.username, "")
+	if err != nil {
+		a.userNotFound(w, r, err, "auth: could not map a session to a Gray user", claims.sub)
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Username: claims.username})))
+}
+
+// RenewSession installs any needed rotation without mapping the user or reading
+// a profile. A tab that waited for another tab to renew can already be current.
+func (a *Auth) RenewSession(w http.ResponseWriter, r *http.Request) {
+	if httpx.HasAuthorization(r) {
+		httpx.WriteError(w, r, httpx.Unauthorized(false))
+		return
+	}
+	claims, err := a.browserClaims(w, r)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if claims.sub == uuid.Nil {
+		httpx.WriteError(w, r, httpx.Unauthorized(false))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// browserClaims checks the cookies and allowlist before application work.
+// A zero subject and no error means the request is anonymous.
+func (a *Auth) browserClaims(w http.ResponseWriter, r *http.Request) (tokenClaims, error) {
 	ctx := r.Context()
 	token := a.cookieValue(r, cookieToken)
 	var claims tokenClaims
@@ -33,16 +75,14 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 			// The browser will renew in a dedicated request shared across tabs.
 			// No application handler or token exchange has run.
 			w.Header().Set("Gray-Session", "renew")
-			httpx.WriteError(w, r, &httpx.Error{Status: http.StatusPreconditionRequired,
-				Code: httpx.CodeUnauthorized, Message: "Renew the browser session"})
-			return
+			return tokenClaims{}, &httpx.Error{Status: http.StatusPreconditionRequired,
+				Code: httpx.CodeUnauthorized, Message: "Renew the browser session"}
 		}
 		token, claims, outcome = a.refreshSession(w, r, token)
 		pending = outcome == refreshFailed
 	}
 	if token == "" && !pending {
-		next.ServeHTTP(w, r)
-		return
+		return tokenClaims{}, nil
 	}
 	if outcome != refreshSucceeded {
 		var err error
@@ -53,32 +93,38 @@ func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Ha
 				// has not run, so even a non-repeatable write can retry this refusal.
 				w.Header().Set("Gray-Session", "unavailable")
 				w.Header().Set("Retry-After", retryAfterSeconds)
-				httpx.WriteError(w, r, &httpx.Error{Status: http.StatusServiceUnavailable,
-					Code: httpx.CodeTimeout, Message: msgIdentityUnreachable})
-				return
+				return tokenClaims{}, &httpx.Error{Status: http.StatusServiceUnavailable,
+					Code: httpx.CodeTimeout, Message: msgIdentityUnreachable}
 			}
 			slog.DebugContext(ctx, "auth: session token refused", "reason", err.Error())
-			next.ServeHTTP(w, r)
-			return
+			return tokenClaims{}, nil
 		}
 	}
 	if !a.allowed.allows(claims.sub) {
 		a.logs.log(ctx, slog.LevelInfo, "auth: refused a session not on the allowlist", "sub", claims.sub)
-		httpx.WriteError(w, r, notInvited())
-		return
+		return tokenClaims{}, notInvited()
 	}
-	userID, err := a.mapUser(ctx, claims.sub, claims.username, "")
-	if err != nil {
-		a.userNotFound(w, r, err, "auth: could not map a session to a Gray user", claims.sub)
-		return
-	}
-	// The caller is known: the response names its account, whatever the
-	// handler answers. Nothing downstream removes a header set here.
-	if tag, ok := a.accountTag(claims.sub); ok {
+	tag, _ := a.accountTag(claims.sub)
+	if tag != "" {
 		w.Header().Set(AccountHeader, tag)
+		httpx.NoteAccount(ctx, tag)
 	}
-	a.noteAccount(ctx, claims.sub)
-	next.ServeHTTP(w, r.WithContext(withCaller(ctx, Caller{UserID: userID, Sub: claims.sub, Username: claims.username})))
+	if err := checkPageAccount(r, tag); err != nil {
+		return tokenClaims{}, err
+	}
+	return claims, nil
+}
+
+// A page may pin a write to the account it displayed. A tag only limits an
+// already authenticated request. Older clients send no precondition.
+func checkPageAccount(r *http.Request, tag string) error {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return nil
+	}
+	if expected := r.Header.Get(AccountHeader); expected != "" && expected != tag {
+		return &httpx.Error{Status: http.StatusConflict, Code: httpx.CodeConflict, Message: "The signed-in account changed"}
+	}
+	return nil
 }
 
 // shouldRefresh reports whether to refresh before validating: the token

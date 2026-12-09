@@ -35,6 +35,7 @@ var wantRoutes = []row{
 	{"GET", "/oauth/login", api.SignIn, "", "auth: start a browser sign-in"},
 	{"GET", "/oauth/callback", api.SignIn, "", "auth: finish a browser sign-in"},
 	{"POST", "/api/v1/logout", api.SignOut, "", "auth: Logout"},
+	{"POST", "/api/internal/session/renew", api.SessionRenewal, "", "auth: renew browser cookies"},
 	{"GET", "/api/v1/me", api.User, "gray:read", "Me"},
 	{"PATCH", "/api/v1/me", api.User, "gray:write", "UpdateMe"},
 	{"GET", "/api/internal/home", api.User, "gray:read", "Home"},
@@ -113,6 +114,9 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 			assert.True(t, strings.HasPrefix(r.Path, "/oauth/"), r.Path)
 		case api.SignOut:
 			assert.Equal(t, "POST /api/v1/logout", r.Method+" "+r.Path)
+		case api.SessionRenewal:
+			assert.Equal(t, "POST /api/internal/session/renew", r.Method+" "+r.Path)
+			assert.Empty(t, r.Scope)
 		case api.MCP:
 			// Its tools check their own scopes, where they run.
 			assert.Equal(t, "POST /mcp", r.Method+" "+r.Path)
@@ -125,7 +129,7 @@ func TestTheRouteTableIsExactly(t *testing.T) {
 	// go through the public API. The one exception is its report of an
 	// error it met, the web app's alone.
 	for _, r := range api.Routes() {
-		if strings.HasPrefix(r.Path, "/api/internal/") {
+		if strings.HasPrefix(r.Path, "/api/internal/") && r.Access != api.SessionRenewal {
 			if r.Method+" "+r.Path != "POST /api/internal/errors" {
 				assert.Equal(t, http.MethodGet, r.Method, r.Path)
 			}
@@ -219,6 +223,18 @@ func TestEveryRouteRefusesWhatItMust(t *testing.T) {
 					resp := c.do(route.Method, path, nil)
 					assert.Equal(t, http.StatusTemporaryRedirect, resp.Code, "%s", resp.Body)
 				}
+
+			case api.SessionRenewal:
+				for _, c := range []*client{e.anon(), reader, junk} {
+					c.do(route.Method, path, nil).requireError(t, http.StatusUnauthorized, "UNAUTHORIZED")
+				}
+				req := browser.newRequest(route.Method, path, nil)
+				req.Header.Del("Origin")
+				e.serve(req).requireError(t, http.StatusForbidden, "UNAUTHORIZED", "Cross-site request refused")
+				req.Header.Set("Authorization", "Bearer ignored")
+				resp := e.serve(req)
+				resp.requireError(t, http.StatusUnauthorized, "UNAUTHORIZED")
+				assert.Empty(t, resp.rec.Result().Cookies())
 
 			case api.SignOut:
 				for _, c := range []*client{e.anon(), junk, browser} {

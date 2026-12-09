@@ -488,6 +488,37 @@ func TestAnotherAccountNeverSeesTheSnapshot(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
+// An already open form submits before the original tab has refetched /me.
+func TestAnOldTabsQuickAddCannotWriteToTheNewAccount(t *testing.T) {
+	h := New(t)
+	first := h.SignIn("first")
+	title := "First account's draft"
+	h.Type(Field("Add a task"), title)
+	h.WaitAPIIdle()
+
+	other := h.Beside()
+	second := other.SignIn("second")
+	today := h.Me(second).Today
+	secondTask := h.CreateTask(second, wire.TaskCreate{Title: "Second account's task", DueDate: &today})
+	require.NotEqual(t, other.pageTag(), h.pageTag())
+	h.Press("Enter")
+	h.WaitVisible(Row(secondTask.Title))
+	assert.Equal(t, other.pageTag(), h.pageTag())
+	creates := 0
+	for _, req := range h.Requests() {
+		if req.Method == "POST" && req.URL == h.URL+"/api/v1/tasks" {
+			creates++
+		}
+	}
+	require.Equal(t, 1, creates, "the old page sent its quick-add once")
+	for _, u := range []*User{first, second} {
+		var count int
+		require.NoError(t, h.DB.Owner.QueryRow(context.Background(),
+			`SELECT count(*) FROM gray.tasks WHERE created_by = $1 AND title = $2`, u.ID, title).Scan(&count))
+		assert.Zero(t, count, u.Username)
+	}
+}
+
 // TestAnOldTabReloadsForAnotherAccount: two tabs of one browser, the
 // first person in both; the second person signs in through the second
 // tab. The first tab's next request (the refetch as its window regains

@@ -203,6 +203,14 @@ func routeCases(e *env, u *client) map[string]func(t *testing.T) {
 			b := e.signIn(t, unique("Callback"), "Europe/Paris")
 			assert.Equal(t, "Europe/Paris", b.me(t).Timezone)
 		},
+		"POST /api/internal/session/renew": func(t *testing.T) {
+			before := e.idp.RefreshCalls()
+			resp := e.sessionClient().do(http.MethodPost, "/api/internal/session/renew", nil)
+			noContent(t, resp)
+			assert.NotEmpty(t, resp.Header.Get(auth.AccountHeader))
+			assert.Empty(t, resp.rec.Result().Cookies(), "a fresh session needs no new cookies")
+			assert.Equal(t, before, e.idp.RefreshCalls())
+		},
 		"POST /api/v1/logout": func(t *testing.T) {
 			resp := e.sessionClient().do(http.MethodPost, path("logout"), nil)
 			noContent(t, resp)

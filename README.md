@@ -191,7 +191,8 @@ The API is JSON under `/api/v1`; the route table is
   `gray:read` for `GET` and `HEAD` and `gray:write` for everything else.
   Every request but a `GET` or `HEAD` needs `Content-Type:
   application/json`, and a cookie request a same-origin `Origin` or
-  `Sec-Fetch-Site` too.
+  `Sec-Fetch-Site` too. If another tab switches accounts, a pending edit
+  from the old page is refused and that page reloads for the current account.
 - **Errors** are `{"error":{"code","message","fields"?}}`, with the codes
   `VALIDATION_ERROR` (400, or 405 with `Allow`), `UNAUTHORIZED` (401, or
   403 with a caller), `NOT_FOUND` (404), `CONFLICT` (409), `BUSY` (429),

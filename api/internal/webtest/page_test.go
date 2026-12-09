@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
@@ -245,19 +246,22 @@ func (h *Harness) expireAccessCookie() {
 	require.NoError(h.T, err)
 }
 
-// The identity provider has rotated the token, but the database is waking
-// and Gray has yet to send the new cookies. Navigate away in that interval,
-// then check the browser received the cookies without the original document.
+// Navigate away during a rotation slower than the ordinary API deadline.
+// The original request must install the cookies even while the database sleeps.
 func TestNavigationDuringRenewalKeepsTheRotatedSession(t *testing.T) {
 	h := New(t)
 	h.SignIn("returning")
 	h.WaitVisible(Field("Add a task"))
 	h.WaitAPIIdle()
 	h.expireAccessCookie()
-	proxy := h.asleep(h.Tab)
-	require.Equal(t, 1, h.IDP.RefreshCalls())
+	proxy := h.Cold(generousConnect)
+	proxy.Sleep()
+	h.IDP.DelayToken(11 * time.Second)
+	h.Reload()
+	h.waitUntil("Identity to begin the exchange", func(context.Context) (bool, error) {
+		return h.IDP.RefreshCalls() == 1, nil
+	})
 	h.Go("/api/live")
-	proxy.Wake()
 	name := auth.CookieNames(h.Config).Token
 	h.waitUntil("the keepalive request to install the new access cookie", func(context.Context) (bool, error) {
 		for _, c := range h.Cookies() {
@@ -267,6 +271,7 @@ func TestNavigationDuringRenewalKeepsTheRotatedSession(t *testing.T) {
 		}
 		return false, nil
 	})
+	proxy.Wake()
 	h.Go("/")
 	h.WaitVisible(Field("Add a task"))
 	assert.Equal(t, 1, h.IDP.RefreshCalls())
