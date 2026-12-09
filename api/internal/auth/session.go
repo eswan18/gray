@@ -14,34 +14,50 @@ import (
 // the browser's. It refreshes the session first when it should, then
 // validates the token cookie.
 //
-// It never redirects, and a missing, bad or expired token leaves the
-// request anonymous with no error, for Require or the handler to answer.
-// Two things are answered here instead: a caller off the allowlist (403),
-// and a database that cannot say who the caller is (500), which is never
-// treated as signed out. Once the caller is known, the response carries
-// AccountHeader, its account's tag, from the token's sub.
+// Require answers anonymous requests. A temporary failure to check a session
+// is answered here, before any application operation. A validated caller's
+// account tag is included in the response.
 func (a *Auth) serveSession(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	ctx := r.Context()
 	token := a.cookieValue(r, cookieToken)
 	var claims tokenClaims
-	validated := false
-	if a.shouldRefresh(r, token) {
-		token, claims, validated = a.refreshSession(w, r, token)
+	outcome := refreshFailed
+	// During backoff the browser may have no access token left. Only a
+	// refresh cookie signed by this server can represent a pending renewal.
+	pending := false
+	if a.hasCookie(r, cookieBackoff) {
+		_, pending = a.openRefresh(a.cookieValue(r, cookieRefreshToken))
 	}
-	if token == "" {
+	if a.shouldRefresh(r, token) {
+		if r.Header.Get("Gray-Session") == "defer-renewal" {
+			// The browser will renew in a dedicated request shared across tabs.
+			// No application handler or token exchange has run.
+			w.Header().Set("Gray-Session", "renew")
+			httpx.WriteError(w, r, &httpx.Error{Status: http.StatusPreconditionRequired,
+				Code: httpx.CodeUnauthorized, Message: "Renew the browser session"})
+			return
+		}
+		token, claims, outcome = a.refreshSession(w, r, token)
+		pending = outcome == refreshFailed
+	}
+	if token == "" && !pending {
 		next.ServeHTTP(w, r)
 		return
 	}
-	if !validated {
+	if outcome != refreshSucceeded {
 		var err error
 		claims, err = a.validateSession(ctx, token)
 		if err != nil {
-			if errors.Is(err, errKeysUnreachable) {
-				// The failed fetch is logged once, where it happens.
-				slog.DebugContext(ctx, "auth: a session could not be checked; treating it as signed out", "error", err)
-			} else {
-				slog.DebugContext(ctx, "auth: session token refused", "reason", err.Error())
+			if pending || errors.Is(err, errKeysUnreachable) {
+				// No usable access token and no definitive sign-out. The operation
+				// has not run, so even a non-repeatable write can retry this refusal.
+				w.Header().Set("Gray-Session", "unavailable")
+				w.Header().Set("Retry-After", retryAfterSeconds)
+				httpx.WriteError(w, r, &httpx.Error{Status: http.StatusServiceUnavailable,
+					Code: httpx.CodeTimeout, Message: msgIdentityUnreachable})
+				return
 			}
+			slog.DebugContext(ctx, "auth: session token refused", "reason", err.Error())
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -96,8 +112,8 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 
 // refreshSession spends the refresh token, shared with every other request
 // in this process carrying the same one, and sets this response's cookies.
-// It returns the token the request goes on with ("" for anonymous) and, when
-// that token is a new one, its validated claims.
+// It returns the outcome and the token the request can use. On success it
+// also returns the validated claims.
 //
 //   - Success: the new refresh token is stored at once, since identity has
 //     spent the old one. The new access token is validated as a session
@@ -111,7 +127,7 @@ func (a *Auth) shouldRefresh(r *http.Request, token string) bool {
 //   - Anything else: refresh_backoff is set for 30 seconds, the cookies are
 //     kept, and the request goes on with the token it had.
 //   - The request went away while waiting: nothing changes.
-func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current string) (string, tokenClaims, bool) {
+func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current string) (string, tokenClaims, refreshOutcome) {
 	ctx := r.Context()
 	var result refreshResult
 	ok := true
@@ -125,7 +141,7 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 			"%w: %w: the refresh_token cookie is not one this server set", errRefreshRejected, errDecidedLocally)}
 	}
 	if !ok {
-		return current, tokenClaims{}, false
+		return current, tokenClaims{}, refreshFailed
 	}
 	switch result.outcome {
 	case refreshSucceeded:
@@ -137,7 +153,7 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 		if err != nil {
 			slog.WarnContext(ctx, "auth: identity refreshed a session with a token this server refuses", "error", err)
 			a.setCookie(w, cookieBackoff, "1", backoffMaxAge)
-			return current, tokenClaims{}, false
+			return current, tokenClaims{}, refreshFailed
 		}
 		a.setCookie(w, cookieToken, result.tokens.access, tokenMaxAge(result.tokens.expiresIn, claims.exp, a.now()))
 		if refreshSet {
@@ -145,17 +161,17 @@ func (a *Auth) refreshSession(w http.ResponseWriter, r *http.Request, current st
 			// was set beside, so the two expire together.
 			a.setAccount(w, claims.sub)
 		}
-		return result.tokens.access, claims, true
+		return result.tokens.access, claims, refreshSucceeded
 	case refreshRejected:
 		logRefresh(ctx, slog.LevelInfo, "auth: refresh refused; ending the session", result.err)
 		a.clearCookie(w, cookieToken)
 		a.clearCookie(w, cookieRefreshToken)
 		a.clearCookie(w, cookieAccount)
-		return "", tokenClaims{}, false
+		return "", tokenClaims{}, refreshRejected
 	default:
 		logRefresh(ctx, slog.LevelWarn, "auth: refresh failed; keeping the session and backing off", result.err)
 		a.setCookie(w, cookieBackoff, "1", backoffMaxAge)
-		return current, tokenClaims{}, false
+		return current, tokenClaims{}, refreshFailed
 	}
 }
 

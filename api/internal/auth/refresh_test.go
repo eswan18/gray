@@ -144,6 +144,59 @@ func TestNoRefreshWithoutClientCredentials(t *testing.T) {
 	assert.Equal(t, 0, e.idp.RefreshCalls())
 }
 
+func TestDeferredRenewalPrecedesAnyOperation(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), -time.Minute)
+	request := func() *http.Request {
+		r := sessionRequest(http.MethodPost, e.refreshCookie(g.Refresh))
+		r.Header.Set("Gray-Session", "defer-renewal")
+		return r
+	}
+	res := e.serve(request())
+	assert.False(t, res.called)
+	assert.Equal(t, http.StatusPreconditionRequired, res.rec.Code)
+	assert.Equal(t, "renew", res.rec.Header().Get("Gray-Session"))
+	assert.Empty(t, res.rec.Header().Values("Set-Cookie"))
+	assert.Zero(t, e.idp.RefreshCalls())
+
+	// The independent browser check is the only request that spends the grant.
+	renewed := e.serve(sessionRequest(http.MethodGet, e.refreshCookie(g.Refresh)))
+	require.NotNil(t, renewed.caller)
+	r := sessionRequest(http.MethodPost, renewed.cookie(cookieToken), renewed.cookie(cookieRefreshToken))
+	r.Header.Set("Gray-Session", "defer-renewal")
+	assert.NotNil(t, e.serve(r).caller)
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+}
+
+func TestExpiredAccessDuringAnIdentityOutageRecovers(t *testing.T) {
+	e := newEnv(t)
+	g := e.expiring(idptest.NewSub(), -time.Minute)
+	e.idp.FailToken(http.StatusInternalServerError, "server_error")
+	for _, access := range []string{"", g.Access} {
+		req := func() *http.Request {
+			return sessionRequest(http.MethodPost, e.tokenCookie(access), e.refreshCookie(g.Refresh))
+		}
+		res := e.serve(req())
+		require.NotNil(t, res.cookie(cookieBackoff))
+		r := req()
+		r.AddCookie(res.cookie(cookieBackoff))
+		for _, failure := range []result{res, e.serve(r)} {
+			assert.False(t, failure.called)
+			assert.Equal(t, http.StatusServiceUnavailable, failure.rec.Code)
+			assert.Equal(t, "unavailable", failure.rec.Header().Get("Gray-Session"))
+			assert.Equal(t, "30", failure.rec.Header().Get("Retry-After"))
+			assert.Nil(t, failure.cookie(cookieRefreshToken))
+			assert.Nil(t, failure.cookie(cookieAccount))
+		}
+	}
+	assert.Equal(t, 1, e.idp.RefreshCalls())
+	e.idp.FailToken(0, "")
+	e.clock.Advance(refreshFailureMemory)
+	res := e.serve(sessionRequest(http.MethodGet, e.refreshCookie(g.Refresh)))
+	require.NotNil(t, res.caller)
+	assert.Equal(t, 2, e.idp.RefreshCalls())
+}
+
 func TestTwentyConcurrentRefreshesMakeOneCall(t *testing.T) {
 	for _, withToken := range []bool{true, false} {
 		t.Run(fmt.Sprintf("token cookie %t", withToken), func(t *testing.T) {
@@ -247,6 +300,23 @@ func TestASuccessIsSharedForTenSeconds(t *testing.T) {
 	assert.Nil(t, third.caller)
 	assert.Equal(t, -1, maxAge(t, third.cookie(cookieToken)))
 	assert.True(t, e.idp.Revoked(newRefresh), "reuse revoked the sign-in")
+}
+
+func TestRefreshRefusalLogsOnlyKnownCategories(t *testing.T) {
+	e := newEnvNoDB(t)
+	for description, reason := range map[string]string{
+		"Refresh token has already been used; every token issued from it has been revoked": "already used",
+		"Refresh token has expired": "expired",
+		"private provider detail":   "unspecified",
+	} {
+		body, err := json.Marshal(map[string]string{"error": "invalid_grant", "error_description": description})
+		require.NoError(t, err)
+		e.idp.SetTokenResponse(http.StatusBadRequest, "application/json", body)
+		_, err = e.auth.callRefresh(context.Background(), "unused")
+		require.ErrorIs(t, err, errRefreshRejected)
+		assert.Contains(t, err.Error(), "("+reason+")")
+		assert.NotContains(t, err.Error(), description)
+	}
 }
 
 // Only invalid_grant ends a session.
@@ -369,7 +439,8 @@ func TestARefreshedTokenThatFailsValidationIsAFailedRefresh(t *testing.T) {
 	g := e.idp.Grant(idptest.GrantOptions{Resource: idptest.DefaultResource})
 	res := e.serve(sessionRequest(http.MethodGet, e.refreshCookie(g.Refresh)))
 	assert.Equal(t, 1, e.idp.RefreshCalls())
-	assert.True(t, res.called)
+	assert.False(t, res.called)
+	assert.Equal(t, http.StatusServiceUnavailable, res.rec.Code)
 	assert.Nil(t, res.caller)
 	assert.Nil(t, res.cookie(cookieToken))
 	require.NotNil(t, res.cookie(cookieBackoff))

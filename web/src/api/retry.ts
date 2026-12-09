@@ -19,14 +19,18 @@ const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} G
  * A Retry-After value, whole seconds or an HTTP date, as a wait from 0 to
  * 10 s; 1 s when missing or unreadable (the CLI's retryAfter).
  */
-export function retryAfterMs(value: string | null, now: number = Date.now()): number {
+export function retryAfterMs(
+  value: string | null,
+  now: number = Date.now(),
+  maximum = MAX_RETRY_MS,
+): number {
   const v = (value ?? "").trim();
   if (v === "") return DEFAULT_RETRY_MS;
-  if (/^\d+$/.test(v)) return Math.min(Number(v) * 1000, MAX_RETRY_MS);
+  if (/^\d+$/.test(v)) return Math.min(Number(v) * 1000, maximum);
   if (!HTTP_DATE.test(v)) return DEFAULT_RETRY_MS;
   const at = Date.parse(v);
   if (Number.isNaN(at)) return DEFAULT_RETRY_MS;
-  return Math.min(Math.max(at - now, 0), MAX_RETRY_MS);
+  return Math.min(Math.max(at - now, 0), maximum);
 }
 
 /**

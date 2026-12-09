@@ -154,8 +154,7 @@ func (e *testEnv) another(cfg config.Config) *Auth {
 // the database (generousConnect), each wait that the server bounds with a
 // page load in mind: a user lookup's wait for its turn and the whole lookup
 // (lookupWait's 2 s and LookupTimeout's 8 s), a refresh and a code exchange
-// at identity's token endpoint (refreshTimeout's 3 s and exchangeTimeout's
-// 15 s), the key fetch (jwksTimeout's 5 s), and opening a database
+// at identity's token endpoint (15 s for both), the key fetch (jwksTimeout's 5 s), and opening a database
 // connection (internal/db's connectTimeout, 8 s). On a loaded machine any
 // of them can run out with nothing wrong, and the request then goes on with
 // no caller: a lookup's statements have taken over 5 s, and
