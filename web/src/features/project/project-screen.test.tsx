@@ -386,8 +386,7 @@ describe("its labels", () => {
           .map((li) => li.textContent),
       ).toEqual(["# Meetings", "# finance", "# waiting"]),
     );
-    // Text, not controls, in this phase.
-    expect(within(labelsList()).queryByRole("button")).toBeNull();
+    expect(within(labelsList()).getAllByRole("button", { pressed: false })).toHaveLength(3);
     expect(screen.getByRole("button", { name: "New label…" })).toBeInTheDocument();
   });
 
