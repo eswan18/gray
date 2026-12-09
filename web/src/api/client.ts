@@ -4,7 +4,7 @@ import { DEFAULT_RETRY_MS, retryAfterMs, shouldRetry, type Kind } from "@/api/re
 import { reachability, signalSignedOut } from "@/api/session";
 import type { ErrorCode } from "@/api/types.gen";
 import { browser } from "@/lib/browser";
-import { pageTag, stopSnapshots } from "@/lib/snapshot";
+import { isAccountTag, pageTag, stopSnapshots } from "@/lib/snapshot";
 
 /**
  * The one place the app makes requests (ESLint refuses fetch anywhere
@@ -91,7 +91,14 @@ type Envelope = {
   fields: Record<string, string[]>;
 };
 
-const sessionCheck: Call = { method: "GET", path: "/api/v1/me", kind: "read" };
+// The check has no application side effects. Failures use the read error
+// rules, and only this exact success allows a deferred operation to resume.
+const sessionCheck: Call = {
+  method: "POST",
+  path: "/api/internal/session/renew",
+  kind: "read",
+  empty: true,
+};
 let renewal: Promise<Attempt> | undefined;
 const localSessionLock = new RequestQueue(1);
 
@@ -131,7 +138,7 @@ export async function send<T>(call: Call): Promise<T> {
       a = await renewSession();
       call.signal?.throwIfAborted();
       if (a.answered && foreign(a.headers)) return anotherAccount<T>(a, retriedAfter);
-      if (a.answered && a.status === 200 && a.parsed) {
+      if (a.answered && a.status === 204) {
         renewed = true;
         continue; // The 428 was issued before the handler ran, including for a POST.
       }
@@ -181,12 +188,22 @@ export const ACCOUNT_RELOAD_KEY = "gray:account-reload";
 /** A second answer of another account within this long of a reload is not reloaded for. */
 export const ACCOUNT_RELOAD_MS = 10_000;
 
-/** Whether an answer is another account's than the page's: both tags known, and different. */
+// Older sessions can open a document with no account cookie. Bind that
+// document to the first account Gray identifies, in memory for this page only.
+let observedAccount = "";
+
+function expectedAccount(): string {
+  return pageTag() || observedAccount;
+}
+
+/** Whether this response belongs to another account than the page. */
 function foreign(headers: Headers): boolean {
   const theirs = headers.get("Gray-Account");
   if (!theirs) return false;
-  const ours = pageTag();
-  return ours !== "" && theirs !== ours;
+  const ours = expectedAccount();
+  if (ours) return theirs !== ours;
+  if (isAccountTag(theirs)) observedAccount = theirs;
+  return false;
 }
 
 /**
@@ -256,7 +273,11 @@ async function attempt(call: Call, target: URL, renewing = false): Promise<Attem
   if (!renewing) headers["Gray-Session"] = "defer-renewal";
   // Every request that is not a GET says it is JSON, body or no body: the
   // server's cross-site rule refuses a write without it (httpx.CrossSite).
-  if (call.method !== "GET") headers["Content-Type"] = "application/json";
+  if (call.method !== "GET") {
+    headers["Content-Type"] = "application/json";
+    const account = expectedAccount();
+    if (account) headers["Gray-Account"] = account;
+  }
 
   const controller = new AbortController();
   const onAbort = () => controller.abort(caller?.reason);

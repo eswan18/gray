@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,9 +161,11 @@ func TestDeferredRenewalPrecedesAnyOperation(t *testing.T) {
 	assert.Zero(t, e.idp.RefreshCalls())
 
 	// The independent browser check is the only request that spends the grant.
-	renewed := e.serve(sessionRequest(http.MethodGet, e.refreshCookie(g.Refresh)))
-	require.NotNil(t, renewed.caller)
-	r := sessionRequest(http.MethodPost, renewed.cookie(cookieToken), renewed.cookie(cookieRefreshToken))
+	renewed := httptest.NewRecorder()
+	e.auth.RenewSession(renewed, sessionRequest(http.MethodPost, e.refreshCookie(g.Refresh)))
+	require.Equal(t, http.StatusNoContent, renewed.Code)
+	assert.Zero(t, e.userCount(), "renewal did not look up or provision the user")
+	r := sessionRequest(http.MethodPost, browserCookies(renewed)...)
 	r.Header.Set("Gray-Session", "defer-renewal")
 	assert.NotNil(t, e.serve(r).caller)
 	assert.Equal(t, 1, e.idp.RefreshCalls())

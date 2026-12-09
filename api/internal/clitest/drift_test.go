@@ -73,6 +73,7 @@ var notCalled = map[string]string{
 	"POST /api/internal/errors":                     "the web app's report of its own errors",
 	"GET /oauth/login":                              "the browser's sign-in, with cookies",
 	"GET /oauth/callback":                           "the browser's sign-in, with cookies",
+	"POST /api/internal/session/renew":              "browser cookie renewal; the CLI renews its own tokens",
 	"POST /api/v1/logout":                           "the browser's sign-out, of cookies; gray logout is local (the owner's ruling)",
 	"GET /api/v1/projects/{id}":                     "projects are named from the list",
 	"PATCH /api/v1/comments/{id}":                   "comments are not edited from the command line",

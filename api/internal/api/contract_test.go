@@ -119,6 +119,7 @@ var bodyFor = map[string]string{
 	"POST /api/v1/feedback":             `{"kind":"bug","message":"x"}`,
 	"POST /api/internal/errors": `{"kind":"error","name":"","message":"","stack":"","screen":"","layout":"",` +
 		`"reference":""}`,
+	"POST /api/internal/session/renew":     ``,
 	"POST /api/v1/logout":                  ``,
 	"DELETE /api/v1/projects/{id}":         ``,
 	"DELETE /api/v1/labels/{id}":           ``,

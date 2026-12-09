@@ -43,6 +43,8 @@ const (
 	// cannot sign a visitor out, but not behind sign-in, so a stale or
 	// refused session can always sign out.
 	SignOut
+	// SessionRenewal checks browser cookies under its own deadline without using the database.
+	SessionRenewal
 	// User routes need a caller: the cross-site check, then
 	// auth.Middleware, then auth.Require, then the request's body read into
 	// memory, then one of the caller's request slots (limit.go), taken
@@ -66,6 +68,8 @@ func (a Access) String() string {
 		return "sign-in"
 	case SignOut:
 		return "sign-out"
+	case SessionRenewal:
+		return "session-renewal"
 	case User:
 		return "user"
 	case MCP:
@@ -120,6 +124,8 @@ var routeTable = []Route{
 	{Method: "GET", Path: "/oauth/login", Access: SignIn, Op: "auth: start a browser sign-in"},
 	{Method: "GET", Path: "/oauth/callback", Access: SignIn, Op: "auth: finish a browser sign-in"},
 	{Method: "POST", Path: "/api/v1/logout", Access: SignOut, Op: "auth: Logout", handle: (*server).logout},
+
+	{Method: "POST", Path: "/api/internal/session/renew", Access: SessionRenewal, Op: "auth: renew browser cookies", handle: (*server).renewSession},
 
 	{Method: "GET", Path: "/api/v1/me", Access: User, Scope: ScopeRead, Op: "Me", handle: (*server).getMe},
 	{Method: "PATCH", Path: "/api/v1/me", Access: User, Scope: ScopeWrite, Op: "UpdateMe", handle: (*server).updateMe},
@@ -188,6 +194,8 @@ const (
 	// signInTimeout is the deadline of the sign-in routes, longer than the
 	// fifteen seconds auth gives the code exchange.
 	signInTimeout = 30 * time.Second
+	// Allow 15 s for rotation and 5 s for key lookup, inside the browser's 30 s timeout.
+	renewTimeout = 25 * time.Second
 )
 
 // Option changes how Handler builds the server.
@@ -205,7 +213,7 @@ func BuildVersion(v string) Option {
 // the server's own ResponseWriter), the security headers, panic recovery,
 // the request id and the request log. Every /api and /oauth response says
 // Cache-Control: no-store, and every /api/v1 and /api/internal request has
-// a deadline of apiTimeout, public ones included. A request no route has is the web app's
+// a deadline of apiTimeout except for browser renewal. A request no route has is the web app's
 // (webapp.go) when WEB_DIST holds a built app, and NOT_FOUND otherwise.
 //
 // a must be the process's one *auth.Auth: it holds sign-in's caches and
@@ -238,6 +246,8 @@ func Handler(o *ops.Ops, a *auth.Auth, cfg config.Config, opts ...Option) http.H
 			h = httpx.Deadline(signInTimeout)(signIn)
 		case SignOut:
 			h = httpx.Deadline(apiTimeout)(crossSite(route.handle(s)))
+		case SessionRenewal:
+			h = httpx.Deadline(renewTimeout)(crossSite(route.handle(s)))
 		case User:
 			h = httpx.Deadline(apiTimeout)(crossSite(a.Middleware(auth.Require(buffer(limit(route.handle(s)))))))
 		case MCP:

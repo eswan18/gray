@@ -132,6 +132,8 @@ describe("what every request carries", () => {
   it.each(allRoutes)(
     "%s sends Content-Type: application/json unless it is a GET",
     async (_name, call, method, empty) => {
+      const account = "AbCdEfGhIjKlMnOpQrStUv";
+      setPageTagForTests(account);
       const seen: Array<{ method: string; headers: Headers; body: string; url: string }> = [];
       server.use(
         http.all("/api/*", async ({ request }) => {
@@ -154,6 +156,7 @@ describe("what every request carries", () => {
       expect(req.method).toBe(method);
       expect(new URL(req.url).origin).toBe(window.location.origin);
       expect(req.headers.get("Accept")).toBe("application/json");
+      expect(req.headers.get("Gray-Account")).toBe(method === "GET" ? null : account);
       if (method === "GET") {
         expect(req.headers.has("Content-Type")).toBe(false);
       } else {
@@ -382,7 +385,7 @@ describe("browser session renewal", () => {
   it("one independent check survives a cancelled query and resumes the waiting write", async () => {
     const requests = answers("get", "/api/v1/projects", renew);
     const creates = answers("post", "/api/v1/tasks", renew, ok({ id: TASK_ID }, 201));
-    const gates = held("get", "/api/v1/me", ok(ME));
+    const gates = held("post", "/api/internal/session/renew", noContent);
     const fetches = vi.spyOn(globalThis, "fetch");
     const controller = new AbortController();
     const read = started(api.projects(controller.signal));
@@ -397,7 +400,7 @@ describe("browser session renewal", () => {
     expect(creates).toHaveLength(2);
     expect(gates).toHaveLength(1);
     const checks = fetches.mock.calls.filter(
-      ([input]) => new URL(String(input)).pathname === "/api/v1/me",
+      ([input]) => new URL(String(input)).pathname === "/api/internal/session/renew",
     );
     expect(checks[0][1]?.keepalive).toBe(true);
     expect(creates[0].headers.get("Gray-Session")).toBe("defer-renewal");
@@ -407,7 +410,7 @@ describe("browser session renewal", () => {
     // jsdom has no Web Locks, as on an insecure development origin.
     expect(navigator.locks).toBeUndefined();
     answers("get", "/api/v1/projects", renew);
-    const checks = held("get", "/api/v1/me", ok(ME));
+    const checks = held("post", "/api/internal/session/renew", noContent);
     const logouts = answers("post", "/api/v1/logout", noContent);
     const controller = new AbortController();
     const read = started(api.projects(controller.signal));
@@ -423,7 +426,8 @@ describe("browser session renewal", () => {
   });
 
   it("waits out refresh backoff and recovers without signing out", async () => {
-    const seen = answers("get", "/api/v1/me", unavailable, renew, ok(ME), ok(ME));
+    const seen = answers("get", "/api/v1/me", unavailable, renew, ok(ME));
+    answers("post", "/api/internal/session/renew", noContent);
     const ended = vi.fn();
     const stop = onSignedOut(ended);
     try {
@@ -441,7 +445,7 @@ describe("browser session renewal", () => {
 
   it("does not replay a create when renewal was rejected", async () => {
     const creates = answers("post", "/api/v1/tasks", renew);
-    answers("get", "/api/v1/me", gray(401, "UNAUTHORIZED", "Sign in"));
+    answers("post", "/api/internal/session/renew", gray(401, "UNAUTHORIZED", "Sign in"));
     expect(await failure(api.createTask({ title: "x" }))).toMatchObject({ kind: "signed-out" });
     expect(creates).toHaveLength(1);
   });
@@ -891,10 +895,13 @@ describe("one account a page", () => {
     await expect(outcome(read())).resolves.toEqual({ ok: true, value: ME });
   });
 
-  it("checks nothing on a page with no tag: a session from before the account cookie", async () => {
+  it("pins writes to the observed account when the page opened without an account cookie", async () => {
     const reload = vi.spyOn(browser, "reload").mockImplementation(() => {});
     answerAs(THEIRS);
     await expect(outcome(read())).resolves.toEqual({ ok: true, value: ME });
+    const writes = answers("post", "/api/v1/tasks", ok({ id: TASK_ID }, 201));
+    await api.createTask({ title: "Pay rent" });
+    expect(writes[0].headers.get("Gray-Account")).toBe(THEIRS);
     expect(reload).not.toHaveBeenCalled();
   });
 

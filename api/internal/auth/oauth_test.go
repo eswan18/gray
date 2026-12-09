@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -362,6 +363,29 @@ func TestCallbackFailures(t *testing.T) {
 			e.assertNoSessionCookies(t, rec)
 			assert.Equal(t, 0, e.userCount())
 		})
+	}
+}
+
+func TestIncompleteSignInPreservesTheExistingSession(t *testing.T) {
+	e := newEnv(t)
+	previous := browserCookies(e.callback(t, e.login(nil), nil))
+	nextSub := idptest.NewSub()
+	access := e.idp.SessionToken(nextSub)
+	for _, refresh := range []string{"", "malformed"} {
+		body, err := json.Marshal(map[string]string{"access_token": access, "refresh_token": refresh})
+		require.NoError(t, err)
+		e.idp.SetTokenResponse(http.StatusOK, "application/json", body)
+		rec := e.callback(t, e.login(nil), func(r *http.Request) {
+			for _, c := range previous {
+				r.AddCookie(c)
+			}
+		})
+		e.assertRedirect(t, rec, pathSignInFailed)
+		e.assertNoSessionCookies(t, rec)
+		assert.Nil(t, e.responseCookie(rec, cookieAccount))
+		assert.Nil(t, e.responseCookie(rec, cookieBackoff))
+		_, found := e.userRow(nextSub)
+		assert.False(t, found, "the incomplete callback never provisioned a user")
 	}
 }
 

@@ -228,13 +228,19 @@ root `CLAUDE.md`, "Commands". Besides them:
   `503` with `Gray-Session: unavailable` and `Retry-After` before running the
   operation. The web app sends `Gray-Session: defer-renewal` on its data
   requests. A `428` with `Gray-Session: renew` tells it to renew with a
-  separate, keepalive `GET /api/v1/me` under an origin-wide Web Lock.
+  keepalive `POST /api/internal/session/renew` under an origin-wide Web Lock.
+  Renewal checks the cookies and allowlist and returns 204 without a database
+  lookup. Its 25-second deadline covers the token exchange and key lookup.
+  A new sign-in requires both a valid access token and a usable refresh token
+  before writing any session cookie.
 - The `account` cookie is set and cleared with `refresh_token`, never
   apart (`internal/auth`'s `account_test.go`). It holds the account's tag,
   an HMAC of identity's `sub`, which the page carries in `<meta
   name="gray-account">` and a response to a cookie caller in
   `Gray-Account`, with no database work. The tag is not a credential and
-  nothing accepts it as one.
+  nothing accepts it as one. On a browser write, a supplied `Gray-Account`
+  must match the verified session before the handler runs. A 409 carries
+  the current tag so the stale page can reload.
 - A task returned to a caller is read through `gray.tasks_computed`, never
   `gray.tasks`, so readiness, expiry and bumping are computed in one place.
   `store` reads `gray.tasks` only for what the view cannot give: a write's
@@ -331,7 +337,7 @@ root `CLAUDE.md`, "Commands". Besides them:
   free to change with the web app, and never called by the CLI or any
   other client. Their types live in `internal/webwire`, which `wire`'s
   import graph may not hold (`TestCLIDependencyGraph`). Each is a `GET`
-  `User` route but `POST /api/internal/errors`
+  `User` route except for error reporting and session renewal
   (`TestTheRouteTableIsExactly`); the app's writes go through `/api/v1`.
 - Field limits, which the filter's cost bounds rest on: a task's title 1 to
   500 characters after trimming; a description and a comment's body at

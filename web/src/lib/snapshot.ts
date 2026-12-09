@@ -61,7 +61,9 @@ export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const SNAPSHOT_WRITE_MS = 1000;
 
 /** The account tag's shape: 22 base64url characters (the server's HMAC, cut). */
-const TAG = /^[A-Za-z0-9_-]{22}$/;
+export function isAccountTag(value: string): boolean {
+  return /^[A-Za-z0-9_-]{22}$/.test(value);
+}
 
 export type SnapshotRecord = {
   format: number;
@@ -97,7 +99,7 @@ function remove(): void {
 export function pageTag(doc: Document = document): string {
   const content =
     doc.querySelector('meta[name="gray-account"]')?.getAttribute("content")?.trim() ?? "";
-  return TAG.test(content) ? content : "";
+  return isAccountTag(content) ? content : "";
 }
 
 // ---- The setting -----------------------------------------------------------
