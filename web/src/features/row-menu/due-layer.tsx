@@ -162,7 +162,7 @@ function DueSheet({
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
             "gap-3 overflow-y-auto overscroll-contain",
-            "px-4 pt-1 pb-[calc(16px+env(safe-area-inset-bottom))]",
+            "px-4 pt-1 pb-[calc(16px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
           )}
         >
           <div className="flex items-center gap-2">

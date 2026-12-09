@@ -34,44 +34,34 @@ describe("the visible area", () => {
     expect(result.current).toBeNull();
   });
 
-  it("with the keyboard up and the visual viewport at the layout viewport's foot: nothing to raise, the foot below it", () => {
+  it("with the keyboard up and the visual viewport at the layout viewport's top: the keyboard covers the rest", () => {
     layout(699);
-    visualViewport(362, 337, 368);
+    visualViewport(362, 0, 0);
     const { result } = renderHook(() => useVisibleArea());
-    expect(result.current).toEqual({ height: 362, bottom: 0, foot: 730 });
+    expect(result.current).toEqual({ top: 0, bottom: 337 });
   });
 
-  it("with the keyboard up and the visual viewport at the layout viewport's top: raised by the rest, the foot where the page shows", () => {
+  it("with the visual viewport moved down the layout viewport: its top hidden, nothing below it", () => {
     layout(699);
-    visualViewport(362, 0, 284);
+    visualViewport(362, 337, 337);
     const { result } = renderHook(() => useVisibleArea());
-    expect(result.current).toEqual({ height: 362, bottom: 337, foot: 646 });
+    expect(result.current).toEqual({ top: 337, bottom: 0 });
   });
 
-  // Safari scrolls the page to bring a field into sight; when the layout
-  // viewport and the visual viewport move together, only the window says
-  // so. A foot left where it was showed the scrim between the sheet and
-  // the keyboard's bar.
-  it("follows the page's scroll when the visual viewport moves with it and says nothing", () => {
-    layout(699);
-    const vv = visualViewport(362, 0, 344);
-    const { result } = renderHook(() => useVisibleArea());
-    expect(result.current?.foot).toBe(706);
-    act(() => {
-      vv.pageTop = 284;
-      window.dispatchEvent(new Event("scroll"));
-    });
-    expect(result.current).toEqual({ height: 362, bottom: 337, foot: 646 });
-  });
-
-  it("follows the visual viewport's own resize, as the keyboard goes", () => {
+  it("follows the visual viewport as it moves and as the keyboard goes", () => {
     layout(699);
     const vv = visualViewport(362, 0, 0);
     const { result } = renderHook(() => useVisibleArea());
     act(() => {
+      vv.offsetTop = 100;
+      vv.dispatchEvent(new Event("scroll"));
+    });
+    expect(result.current).toEqual({ top: 100, bottom: 237 });
+    act(() => {
       vv.height = 699;
+      vv.offsetTop = 0;
       vv.dispatchEvent(new Event("resize"));
     });
-    expect(result.current).toEqual({ height: 699, bottom: 0, foot: 699 });
+    expect(result.current).toEqual({ top: 0, bottom: 0 });
   });
 });

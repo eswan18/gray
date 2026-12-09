@@ -52,9 +52,9 @@ export type TaskSheetProps = {
  * toast's: Radix counts them a part of every dialog (a branch of its
  * layers), so it does not close the sheet.
  *
- * Its foot sits on the visual viewport's, as the add sheet's does: with the
- * on-screen keyboard up, the sheet is raised above it and shortened to
- * what shows, and the field being typed in is kept in sight.
+ * Its box is every phone sheet's (SheetContent): the on-screen keyboard
+ * covers its lower part and moves nothing; the field being typed in is
+ * scrolled clear of it (useTypingInSight).
  */
 export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
   const titleId = useId();
@@ -67,8 +67,7 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
   const moved = drag.leaving ? "0 100%" : drag.offset > 0 ? `0 ${drag.offset}px` : undefined;
   // The same while the sheet is dragged, so that the task in it is not
   // drawn again with every move of the finger: only the sheet moves.
-  const raised = (visible?.bottom ?? 0) > 0;
-  const frame = useMemo(() => ({ onClose, drag: drag.bind, raised }), [onClose, drag.bind, raised]);
+  const frame = useMemo(() => ({ onClose, drag: drag.bind }), [onClose, drag.bind]);
 
   return (
     <Dialog.Root
@@ -95,10 +94,10 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
         />
         <SheetContent
           ref={ref}
-          // The window's height but a strip at the top (SHEET_GAP): the
-          // toasts' band (ui/toast.tsx) is this sheet's header's, the
-          // highest a sheet's header reaches.
-          height="full"
+          // Under the dialogs and sheets it opens. The toasts' band
+          // (ui/toast.tsx) is this sheet's header's, the highest a sheet's
+          // header reaches.
+          layer="task"
           aria-labelledby={titleId}
           aria-describedby={undefined}
           // Focus goes to the title once the task shows (usePanelFocus);
@@ -110,15 +109,7 @@ export function TaskSheet({ taskId, onClose }: TaskSheetProps) {
           onEscapeKeyDown={leaveEscapeToTheTask}
           onKeyDown={closeOnEscape(onClose)}
           style={moved ? { translate: moved } : undefined}
-          className={cn(
-            "outline-none",
-            // With less motion, nothing of it transitions at all: index.css
-            // makes every change of every property a 0.01 ms transition
-            // then, and the sheet's new height, read as the keyboard comes
-            // up (useTypingInSight), would be the old one.
-            "motion-reduce:transition-none",
-            dragging && "transition-none",
-          )}
+          className={cn("outline-none", dragging && "transition-none")}
         >
           <SheetFrameProvider value={frame}>
             {/* Keyed by the task: another task opened in the sheet starts afresh. */}

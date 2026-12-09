@@ -7,6 +7,7 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/eswan18/gray/api/wire"
 )
@@ -139,17 +140,13 @@ type phoneSize struct {
 // narrowest phones, the suite's own, the largest iPhones, the page Safari
 // leaves beside its side toolbar on the iPhone Duo's cover screen (466 ×
 // 678 points, less the toolbar's 84), and that screen whole with the
-// toolbar's band as a safe-area inset; and what shows above the on-screen
-// keyboard and Safari's bars over it: an iPhone 17e's 362 px, read in
-// Safari, and the Duo cover's, which no simulator has, taken as 340.
+// toolbar's band as a safe-area inset.
 var phoneSizes = []phoneSize{
 	{"a 360 × 740 phone", 360, 740, 0},
 	{"the suite's 390 × 844 phone", phoneWidth, phoneHeight, 0},
 	{"a 440 × 956 phone", 440, 956, 0},
 	{"the iPhone Duo's cover, beside Safari's toolbar", 382, 678, 0},
 	{"the iPhone Duo's cover, with an 84 px right inset", 466, 678, 84},
-	{"an iPhone 17e above its keyboard", 390, 362, 0},
-	{"the iPhone Duo's cover above its keyboard", 382, 340, 0},
 }
 
 // sizeTo makes the tab a touch phone of size p, from now on.
@@ -169,13 +166,13 @@ func (tab *Tab) sizeTo(p phoneSize) {
 // sheetFit is what TestPhoneSheetsFitTheScreen reads of the page and its
 // one phone sheet.
 type sheetFit struct {
-	Client, Scroll         float64 // the document's width and scrollWidth
-	Left, Right, Bottom    float64 // the sheet's edges
-	Height, Visible        float64 // the sheet's height, and the visual viewport's
-	FootTop, FootW         float64 // the sheet's foot, under it
-	FootColor, SheetColor  string
-	InsetRight             float64
-	ContentLeft, ContentRt float64 // the leftmost and rightmost of the sheet's controls
+	Client, Scroll           float64 // the document's width and scrollWidth
+	ClientH                  float64 // the layout viewport's height
+	Left, Right, Top, Bottom float64 // the sheet's edges
+	SheetColor               string
+	CanvasColor              string // the root's background, which Safari draws under its bars
+	InsetRight               float64
+	ContentLeft, ContentRt   float64 // the leftmost and rightmost of the sheet's controls
 }
 
 // fit reads sheetFit.
@@ -184,8 +181,7 @@ func (tab *Tab) fit() sheetFit {
 	var f sheetFit
 	tab.Eval(`(() => {
 		const sheet = document.querySelector("[data-phone-sheet]");
-		const foot = document.querySelector("[data-sheet-foot]");
-		const s = sheet.getBoundingClientRect(), r = foot.getBoundingClientRect();
+		const s = sheet.getBoundingClientRect();
 		const probe = document.createElement("div");
 		probe.style.cssText = "position:fixed;padding-right:env(safe-area-inset-right)";
 		document.body.append(probe);
@@ -195,9 +191,10 @@ func (tab *Tab) fit() sheetFit {
 			.map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
 		return {
 			Client: document.documentElement.clientWidth, Scroll: document.documentElement.scrollWidth,
-			Left: s.left, Right: s.right, Bottom: s.bottom, Height: s.height, Visible: visualViewport.height,
-			FootTop: r.top, FootW: r.width,
-			FootColor: getComputedStyle(foot).backgroundColor, SheetColor: getComputedStyle(sheet).backgroundColor,
+			ClientH: document.documentElement.clientHeight,
+			Left: s.left, Right: s.right, Top: s.top, Bottom: s.bottom,
+			SheetColor: getComputedStyle(sheet).backgroundColor,
+			CanvasColor: getComputedStyle(document.documentElement).backgroundColor,
 			InsetRight: inset,
 			ContentLeft: Math.min(...controls.map((b) => b.left)), ContentRt: Math.max(...controls.map((b) => b.right)),
 		};
@@ -206,28 +203,31 @@ func (tab *Tab) fit() sheetFit {
 }
 
 // requireFits fails unless the document is no wider than the screen and
-// the sheet lies across it from edge to edge, within its height, its
-// controls inside it, and its foot of its colour right under it.
-func (tab *Tab) requireFits(where string, p phoneSize) {
+// the sheet has every phone sheet's box: across the screen from edge to
+// edge, sheetGap below its top and down to its bottom, its controls inside
+// it; and the canvas, which Safari draws under its bars, is the sheet's
+// colour. It returns the sheet's box.
+func (tab *Tab) requireFits(where string, p phoneSize) Box {
 	tab.t.Helper()
 	f := tab.fit()
 	t := tab.t
-	assert.LessOrEqual(t, f.Scroll, f.Client, "%s, %s: the document is %v px wide on a %v px screen: iOS pans it sideways",
-		where, p.name, f.Scroll, f.Client)
-	assert.InDelta(t, float64(p.width), f.Client, 0.5, "%s, %s: the screen's width", where, p.name)
-	assert.InDelta(t, 0, f.Left, 0.5, "%s, %s: the sheet's left edge is not the screen's", where, p.name)
-	assert.InDelta(t, f.Client, f.Right, 0.5, "%s, %s: the sheet's right edge is not the screen's", where, p.name)
-	assert.LessOrEqual(t, f.Height, f.Visible+0.5, "%s, %s: the sheet is taller than the screen", where, p.name)
-	assert.GreaterOrEqual(t, f.ContentLeft, 0.0, "%s, %s: a control of the sheet starts off the screen", where, p.name)
-	assert.LessOrEqual(t, f.ContentRt, f.Client+0.5, "%s, %s: a control of the sheet ends off the screen", where, p.name)
-	assert.InDelta(t, float64(p.insetRight), f.InsetRight, 0.5, "%s, %s: the right inset", where, p.name)
-	assert.InDelta(t, f.Bottom, f.FootTop, 0.5, "%s, %s: the sheet's foot does not start at its bottom", where, p.name)
-	assert.InDelta(t, f.Client, f.FootW, 0.5, "%s, %s: the sheet's foot is not the screen's width", where, p.name)
-	assert.Equal(t, f.SheetColor, f.FootColor, "%s, %s: the sheet's foot is not the sheet's colour", where, p.name)
+	at := where + ", " + p.name
+	assert.LessOrEqual(t, f.Scroll, f.Client, "%s: the document is %v px wide on a %v px screen: iOS pans it sideways",
+		at, f.Scroll, f.Client)
+	assert.InDelta(t, float64(p.width), f.Client, 0.5, "%s: the screen's width", at)
+	assert.InDelta(t, 0, f.Left, 0.5, "%s: the sheet's left edge is not the screen's", at)
+	assert.InDelta(t, f.Client, f.Right, 0.5, "%s: the sheet's right edge is not the screen's", at)
+	assert.InDelta(t, sheetGap, f.Top, 0.5, "%s: the sheet does not start %v px below the screen's top", at, sheetGap)
+	assert.InDelta(t, f.ClientH, f.Bottom, 0.5, "%s: the sheet does not reach the screen's bottom", at)
+	assert.GreaterOrEqual(t, f.ContentLeft, 0.0, "%s: a control of the sheet starts off the screen", at)
+	assert.LessOrEqual(t, f.ContentRt, f.Client+0.5, "%s: a control of the sheet ends off the screen", at)
+	assert.InDelta(t, float64(p.insetRight), f.InsetRight, 0.5, "%s: the right inset", at)
+	assert.Equal(t, f.SheetColor, f.CanvasColor, "%s: the canvas past the page's end is not the sheet's colour", at)
+	return Box{X: f.Left, Y: f.Top, Width: f.Right - f.Left, Height: f.Bottom - f.Top}
 }
 
-// inSight fails unless e is wholly within the sheet and the part of it
-// that scrolls does not hide it: a press at its middle reaches it.
+// inSight fails unless e is wholly within the sheet and nothing hides it:
+// a press at its middle reaches it.
 func (tab *Tab) inSight(where string, p phoneSize, e El) {
 	tab.t.Helper()
 	b := tab.Box(e)
@@ -241,70 +241,130 @@ func (tab *Tab) inSight(where string, p phoneSize, e El) {
 	assert.True(tab.t, hit, "%s, %s: %s is not in sight (%+v)", where, p.name, e, b)
 }
 
-// TestPhoneSheetsFitTheScreen: at each phone's size (phoneSizes), quick
-// add's sheet as it opens, with a long title, a date read from it, several
-// lines of details and More open, and a task's sheet, each lie across the
-// screen from edge to edge, no taller than it, with nothing wider than the
-// screen. Quick add's More and Add stay in sight at its foot while what is
-// above them scrolls, the details typed in are in sight, and Add adds the
-// task, at the shortest screen too.
+// pagePlace is where the page behind a sheet is: where its main part is
+// on the screen, and, with no sheet open, its scroll and its height.
+type pagePlace struct{ MainTop, ScrollY, Height float64 }
+
+func (tab *Tab) pagePlace() pagePlace {
+	tab.t.Helper()
+	var at pagePlace
+	tab.Eval(`({ MainTop: document.getElementById("main").getBoundingClientRect().top,
+		ScrollY: scrollY, Height: document.documentElement.scrollHeight })`, &at)
+	return at
+}
+
+// TestPhoneSheetsFitTheScreen: at each phone's size (phoneSizes), over a
+// page long enough to scroll and scrolled part of the way, quick add's
+// sheet and a task's sheet each have every phone sheet's box (requireFits),
+// the same with a field focused as without, and with the on-screen
+// keyboard up: quick add as it opens, with a long title, a date read from
+// it, several lines of details and More open, the details and Add above
+// the keyboard; the task's at rest and with its title and its description
+// being edited. Through opening each, focusing its
+// fields and closing it, the page behind stays where it was on the screen,
+// the same rows under the scrim (useHoldPage), and once the sheet has
+// closed it is scrolled where it was, as long as it was.
 func TestPhoneSheetsFitTheScreen(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("sheetfit")
 	today := h.Me(u).Today
 	work := h.CreateProject(u, "Work and the long-named things that go with it")
-	for i := range 12 {
-		in := wire.TaskCreate{Title: fmt.Sprintf("Renew the registration of the car, part %d of twelve", i+1)}
-		if i%2 == 0 {
-			in.DueDate = &today
-		}
+	for i := range 30 {
+		in := wire.TaskCreate{Title: fmt.Sprintf("Renew the registration of the car, part %d of thirty", i+1),
+			DueDate: &today}
 		if i%3 == 0 {
 			in.ProjectID = &work.ID
 		}
 		h.CreateTask(u, in)
 	}
-	first := "Renew the registration of the car, part 1 of twelve"
+	opened := "Renew the registration of the car, part 8 of thirty"
 	for i, p := range phoneSizes {
 		h.sizeTo(p)
 		h.Go("/")
-		h.WaitVisible(Row(first))
+		h.WaitVisible(Row(opened))
+		h.Eval(`window.scrollTo(0, 240), scrollY`, nil)
+		h.WaitStill()
+		was := h.pagePlace()
+		require.Greater(t, was.ScrollY, 0.0, "%s: the page does not scroll", p.name)
+		// While a sheet is open the page is held in place, the body fixed
+		// where it was: only where it shows is the page's; once the sheet
+		// has closed, its scroll and its height are too.
+		still := func(when string) {
+			t.Helper()
+			now := h.pagePlace()
+			assert.InDelta(t, was.MainTop, now.MainTop, 0.5, "%s, %s: the page behind moved", p.name, when)
+		}
+		back := func(when string) {
+			t.Helper()
+			assert.Equal(t, was, h.pagePlace(), "%s, %s: the page is not where it was", p.name, when)
+		}
 
-		h.Click(Link(first))
-		sheet := Dialog(first)
+		h.Click(Link(opened))
+		sheet := Dialog(opened)
 		h.WaitVisible(sheet)
 		h.WaitStill()
-		h.requireFits("a task's sheet", p)
+		box := h.requireFits("a task's sheet", p)
+		still("with the task's sheet open")
+		h.Click(ValueButton("Title").Within(sheet))
+		h.WaitFocus(Field("Title").Within(sheet))
+		h.WaitStill()
+		assert.Equal(t, box, h.requireFits("a task's sheet, its title edited", p), "%s: the box moved with focus", p.name)
+		still("with the task's title edited")
+		h.Press("Escape")
+		h.Click(Button("Add a description").Within(sheet))
+		h.WaitFocus(Field("Description").Within(sheet))
+		h.WaitStill()
+		assert.Equal(t, box, h.requireFits("a task's sheet, its description edited", p), "%s: the box moved with focus", p.name)
+		still("with the task's description edited")
+		h.Press("Escape")
 		h.Click(Button("Close").Within(sheet))
 		h.WaitGone(sheet)
+		back("once the task's sheet closed")
 
 		h.Click(Button("Add a task"))
 		add := Dialog("Add a task")
 		h.WaitVisible(add)
+		h.WaitFocus(Field("Add a task").Within(add))
 		h.WaitStill()
-		h.requireFits("quick add, opened", p)
+		assert.Equal(t, box, h.requireFits("quick add, opened", p), "%s: quick add's box is not the task's", p.name)
+		still("with quick add open")
 		title := fmt.Sprintf("Renew the passport and the travel insurance before the trip %d", i)
 		h.Type(Field("Add a task").Within(add), title+" due tom ")
 		h.WaitVisible(Button("Keep “due tom” in the title").Within(add))
 		h.Type(Field("Details").Within(add), "Bring the old passport\nPhotos from the booth\nCheck the fee online\nAsk about express")
 		h.WaitStill()
+		assert.Equal(t, box, h.requireFits("quick add, its details typed", p), "%s: the box moved", p.name)
 		h.inSight("quick add, its details typed", p, Button("More").Within(add))
 		h.inSight("quick add, its details typed", p, Button("Add").Within(add))
-		var caret Box
-		h.Eval(`(() => { const r = document.activeElement.getBoundingClientRect(),
-			b = (document.querySelector("[data-phone-sheet] [data-sheet-body]") ??
-				document.querySelector("[data-phone-sheet]")).getBoundingClientRect();
-			return { X: r.x, Y: Math.max(r.y, b.y), Width: r.width, Height: Math.min(r.bottom, b.bottom) - Math.max(r.y, b.y) }; })()`, &caret)
-		assert.Greater(t, caret.Height, 20.0, "%s: the details typed in are out of sight", p.name)
+		// The keyboard up, imitated (TestPhoneTaskSheetKeyboard's keyboard):
+		// it and Safari's bars over it take 336 px, as an iPhone 17e's do.
+		// The box is as it was, and the details typed in are above it, with
+		// Add after them, scrolled up on the shortest screens.
+		visible := float64(p.height - 336)
+		keyboard(h.Tab, int(visible))
+		h.WaitStill()
+		assert.Equal(t, box, h.requireFits("quick add, the keyboard up", p), "%s: the box moved with the keyboard", p.name)
+		details := h.Box(Field("Details").Within(add))
+		assert.LessOrEqual(t, details.Y+details.Height, visible+0.5, "%s: the details are under the keyboard", p.name)
+		assert.GreaterOrEqual(t, details.Y, box.Y, "%s: the details are above the sheet", p.name)
+		addAt := h.Box(Button("Add").Within(add))
+		assert.LessOrEqual(t, addAt.Y+addAt.Height, visible+0.5, "%s: Add is under the keyboard", p.name)
+		t.Logf("%s, the keyboard up: %.0f px show of the sheet; the details end at %.0f, Add at %.0f",
+			p.name, visible-box.Y, details.Y+details.Height, addAt.Y+addAt.Height)
+		keyboard(h.Tab, 0)
+		h.WaitStill()
 		h.Click(Button("More").Within(add))
 		h.WaitVisible(Field("Project").Within(add))
 		h.WaitStill()
-		h.requireFits("quick add, with its fields filled and More open", p)
-		h.inSight("quick add, More open", p, Button("More").Within(add))
-		h.inSight("quick add, More open", p, Button("Add").Within(add))
-		h.inSight("quick add, More open: its rows scrolled into sight", p, Field("Due date").Within(add))
+		assert.Equal(t, box, h.requireFits("quick add, with its fields filled and More open", p), "%s: the box moved", p.name)
+		still("with quick add filled in")
 		h.Click(Button("Add").Within(add))
 		h.WaitGone(add)
 		h.WaitText("Added “" + title + "”")
+		h.WaitStill()
+		now := h.pagePlace()
+		assert.Equal(t, was.ScrollY, now.ScrollY, "%s, once quick add closed: the page is not scrolled where it was", p.name)
+		assert.InDelta(t, was.MainTop, now.MainTop, 0.5, "%s, once quick add closed: the page moved", p.name)
 	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()

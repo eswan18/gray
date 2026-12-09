@@ -247,24 +247,29 @@ treat a change to what it renders, stores or sends as a security change.
   dialog's content; that attribute is what moves the toasts below the
   sheet's header (`ui/toast.tsx`'s `TOASTS_AT`).
   `features/phone/sheet.test.tsx` fails if any other file puts it there,
-  or draws a sheet's look itself. It also lays the sheet's foot: Safari
-  draws its bars and the on-screen keyboard's over the page's bottom, and
-  beneath them the document but no fixed element, so that without it the
-  page's rows show between a sheet and the keyboard. The foot is an
-  element of the sheet's colour placed in the document, not fixed, from
-  the visual viewport's bottom (its `pageTop` and height) down, drawn
-  under the sheet; a press on it does not close the sheet. `pageTop`
-  changes with the page's scroll too, which Safari makes to bring a
-  field into sight, often with no event of the visual viewport's, so
-  `features/phone/viewport.ts` follows the window's `scroll` as well:
-  a foot left where it was showed the scrim between the sheet and the
-  keyboard. A sheet's bottom edge is the visual viewport's, where
-  Safari's bars begin, so what must stay in reach (quick add's More and
-  Add) is a line of the sheet that does not scroll, and what scrolls is
-  its `data-sheet-body`, in which `features/phone/typing-in-sight.ts`
-  keeps the field typed in within sight. `TestPhoneSheetsFitTheScreen`
-  measures them, and that every sheet lies across a phone's screen,
-  Safari's side toolbar's inset included, with the keyboard up too.
+  or draws a sheet's look itself. Every sheet has one box, set in CSS
+  from the layout viewport alone: 44 px and the top's safe area below the
+  screen's top, down to its bottom. Nothing sizes or places it from the
+  visual viewport: the on-screen keyboard covers its lower part, and what
+  it holds is laid out from its top. What scrolls in a sheet pads its end
+  by what the keyboard covers, `--sheet-covered`, which `SheetContent`
+  sets from the visual viewport (`features/phone/viewport.ts`), so that a
+  field low in it can be scrolled clear of the keyboard;
+  `features/phone/typing-in-sight.ts` does it as the keyboard comes up.
+  While a sheet is open, `features/phone/hold-page.ts` fixes the body
+  where the page was scrolled to, and scrolls it back there as the last
+  sheet closes: Safari scrolls the page itself to bring a focused field
+  into sight, past Radix's scroll lock, and left it scrolled once the
+  keyboard had gone. Safari draws no fixed element under its bars where
+  they lie below the layout viewport, only the document or the canvas;
+  with the body held there is no document there, and `index.css` makes
+  the canvas the sheet's colour while one is open. Never add to the
+  document to fill that band: Safari scrolls into what is added and
+  stays there. `TestPhoneSheetsFitTheScreen` measures the box at every
+  phone's size, with a field focused and the keyboard up, that the page
+  behind does not move and is where it was once the sheet closes, and
+  that every sheet lies across a phone's screen, Safari's side toolbar's
+  inset included.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,
@@ -613,7 +618,7 @@ treat a change to what it renders, stores or sends as a security change.
   is the old value (a colour or an axe run after a change of theme sees
   the previous theme). Read a computed style only once running
   transitions have ended (`WaitStill`, which `WaitSettled` and `Axe`
-  call). The app itself reads a size back at once in one place: the
-  task's sheet, sized to the visual viewport as the on-screen keyboard
-  comes up, is then measured to keep the field typed in within sight; so
-  the sheet takes `motion-reduce:transition-none`.
+  call). The app itself reads a size back at once in one place: a
+  sheet's scrolling part, padded by what the on-screen keyboard covers as
+  it comes up, is then scrolled to keep the field typed in within sight;
+  so that part takes `motion-reduce:transition-none`.

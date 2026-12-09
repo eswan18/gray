@@ -1,6 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { act, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,19 +14,28 @@ type FakeViewport = EventTarget & {
   pageTop: number;
   scale: number;
 };
-function visualViewport(height: number, offsetTop = 0): FakeViewport {
+function visualViewport(height: number, offsetTop = 0, pageTop = offsetTop): FakeViewport {
   const vv = Object.assign(new EventTarget(), {
     height,
     offsetTop,
-    pageTop: offsetTop,
+    pageTop,
     scale: 1,
     width: 390,
   });
   Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
   return vv;
 }
+function layout(height: number) {
+  Object.defineProperty(document.documentElement, "clientHeight", {
+    configurable: true,
+    value: height,
+  });
+}
 afterEach(() => {
   Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
+  Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 0 });
+  Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+  vi.restoreAllMocks();
 });
 
 function Sheet(props: Omit<Parameters<typeof SheetContent>[0], "children">) {
@@ -51,99 +59,71 @@ describe("a phone's sheet", () => {
     expect(dialog()).toHaveClass(...sheet.split(" "));
   });
 
-  it("fits its content, leaving 24 px of the page above it, over every other layer", () => {
+  it("has one box, a 44 px strip past the safe area below the screen's top down to its bottom, over every other layer", () => {
     render(<Sheet />);
-    expect(dialog()).toHaveClass("z-50", "max-h-[calc(100dvh-24px)]");
-    // No visualViewport: CSS alone places it.
-    expect(dialog().getAttribute("style") ?? "").not.toMatch(/bottom|height/);
+    expect(dialog()).toHaveClass("top-[calc(44px+env(safe-area-inset-top))]", "bottom-0", "z-50");
+    expect(dialog().className).not.toMatch(/max-h-|\bh-/);
+    expect(dialog().style.getPropertyValue("--sheet-covered")).toBe("0px");
   });
 
-  it("sits on the visible area's foot, within its height, as the on-screen keyboard comes and goes", () => {
-    // jsdom's window is 768 px tall; the keyboard takes 368 of them.
+  it("as the task's, has the same box, a layer under what it opens", () => {
+    render(<Sheet layer="task" />);
+    expectPhoneSheet(dialog());
+    expect(dialog()).toHaveClass("top-[calc(44px+env(safe-area-inset-top))]", "z-40");
+    expect(dialog()).not.toHaveClass("z-50");
+  });
+
+  it("neither moves nor changes size as the on-screen keyboard comes and goes: it says what the keyboard covers", () => {
+    layout(768);
     const vv = visualViewport(400);
     render(<Sheet />);
-    expect(dialog().style.bottom).toBe("368px");
-    expect(dialog().style.maxHeight).toBe("376px");
+    const box = dialog().className;
+    expect(dialog().style.bottom).toBe("");
+    expect(dialog().style.height).toBe("");
+    expect(dialog().style.maxHeight).toBe("");
+    expect(dialog().style.getPropertyValue("--sheet-covered")).toBe("368px");
     act(() => {
       vv.height = 768;
       vv.dispatchEvent(new Event("resize"));
     });
-    expect(dialog().style.bottom).toBe("0px");
-    expect(dialog().style.maxHeight).toBe("744px");
+    expect(dialog().className).toBe(box);
+    expect(dialog().style.bottom).toBe("");
+    expect(dialog().style.getPropertyValue("--sheet-covered")).toBe("0px");
   });
 
-  it("as the task's, fills the window but a 44 px strip past the safe area, under what it opens", () => {
-    render(<Sheet height="full" />);
-    expectPhoneSheet(dialog());
-    expect(dialog()).toHaveClass("z-40", "h-[calc(100dvh-44px-env(safe-area-inset-top))]");
-    expect(dialog()).not.toHaveClass("z-50");
-    expect(dialog().className).not.toMatch(/max-h-/);
-  });
-
-  it("as the task's, takes the visible area's height less the strip", () => {
-    visualViewport(400);
-    render(<Sheet height="full" />);
-    expect(dialog().style.bottom).toBe("368px");
-    expect(dialog().style.height).toBe("calc(400px - 44px - env(safe-area-inset-top))");
-    expect(dialog().style.maxHeight).toBe("");
-  });
-
-  it("keeps a sheet's own classes and style beside its placement", () => {
+  it("keeps a sheet's own classes and style", () => {
     visualViewport(400);
     render(<Sheet className="gap-3 px-4" style={{ paddingBottom: 16, translate: "0 10px" }} />);
     expect(dialog()).toHaveClass("gap-3", "px-4", "z-50");
-    expect(dialog().style.bottom).toBe("368px");
     expect(dialog().style.paddingBottom).toBe("16px");
     expect(dialog().style.translate).toBe("0px 10px");
   });
 
-  // Safari draws its bars and the keyboard's over the page's foot, and
-  // beneath them the document, but no fixed element.
-  const foot = () => document.querySelector<HTMLElement>("[data-sheet-foot]");
-
-  it("lays its foot in the document from the visible area's bottom down, moving as the sheet does", () => {
-    const vv = visualViewport(400, 100);
-    render(<Sheet style={{ translate: "0 10px" }} />);
-    const f = foot();
-    expect(f).not.toBeNull();
-    expect(f).toHaveAttribute("aria-hidden", "true");
-    expect(f).toHaveClass("absolute", "inset-x-0", "h-lvh", "bg-raised", "z-50");
-    expect(f?.style.top).toBe("500px");
-    expect(f?.style.translate).toBe("0px 10px");
-    act(() => {
-      vv.pageTop = 0;
-      vv.height = 768;
-      vv.dispatchEvent(new Event("resize"));
-    });
-    expect(foot()?.style.top).toBe("768px");
+  it("holds the page where it was scrolled to while open, and puts it back as it closes", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 240 });
+    const { unmount } = render(<Sheet />);
+    expect(document.body.style.position).toBe("fixed");
+    expect(document.body.style.top).toBe("-240px");
+    unmount();
+    expect(document.body.style.position).toBe("");
+    expect(document.body.style.top).toBe("");
+    expect(scrollTo).toHaveBeenCalledWith(0, 240);
   });
 
-  it("takes a press on its foot for its own: the sheet stays open, as a press on the scrim closes it", async () => {
-    visualViewport(400);
-    const onOpenChange = vi.fn();
-    // jsdom has no stylesheet: the foot's pointer-events-auto is not seen.
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    render(
-      <Dialog.Root open onOpenChange={onOpenChange}>
-        <Dialog.Portal>
-          <Dialog.Overlay data-testid="scrim" />
-          <SheetContent aria-label="A sheet" aria-describedby={undefined}>
-            <Dialog.Title>A sheet</Dialog.Title>
-          </SheetContent>
-        </Dialog.Portal>
-      </Dialog.Root>,
-    );
-    const f = foot();
-    expect(f).not.toBeNull();
-    if (f) await user.click(f);
-    expect(onOpenChange).not.toHaveBeenCalled();
-    await user.click(screen.getByTestId("scrim"));
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("has no foot where there is no visualViewport", () => {
-    render(<Sheet />);
-    expect(foot()).toBeNull();
+  it("holds it once for a sheet opened over another, until the last closes", () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 120 });
+    const first = render(<Sheet />);
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+    const second = render(<Sheet layer="task" />);
+    expect(document.body.style.top).toBe("-120px");
+    second.unmount();
+    expect(document.body.style.position).toBe("fixed");
+    expect(scrollTo).not.toHaveBeenCalled();
+    first.unmount();
+    expect(document.body.style.position).toBe("");
+    expect(scrollTo).toHaveBeenCalledWith(0, 120);
   });
 });
 

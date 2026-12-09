@@ -480,17 +480,17 @@ describe("on a phone", () => {
       Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
     });
 
-    it("sits on it, shortened to what shows, and keeps the field typed in within sight", async () => {
+    it("covers the sheet's lower part, which keeps its box, and the field typed in is scrolled clear of it", async () => {
       // jsdom's window is 768 px tall.
       const vv = visualViewport(768);
       const { user } = await renderShell({ layout: "phone", url: `/task/${RENT.id}` });
       await settle(loaded);
-      expect(sheet().style.bottom).toBe("0px");
+      const box = sheet().className;
       await user.click(screen.getByRole("button", { name: "Edit description" }));
       const field = screen.getByRole("textbox", { name: "Description" });
       expect(field).toHaveFocus();
       // jsdom lays nothing out: the field as a browser would draw it, low
-      // in the sheet's body, which the keyboard will shorten from below.
+      // in the sheet's body, which runs to the screen's bottom.
       const body = sheet().querySelector<HTMLElement>("[data-sheet-body]")!;
       let top = 0;
       Object.defineProperty(body, "scrollTop", {
@@ -498,22 +498,26 @@ describe("on a phone", () => {
         get: () => top,
         set: (v: number) => (top = v),
       });
-      vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 130, 390, 270));
+      vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 130, 390, 638));
       vi.spyOn(field, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 480, 358, 80));
       // Its editor, Save and Cancel under the field, fits the room: it is shown whole.
       const editor = field.parentElement!;
       expect(within(editor).getByRole("button", { name: "Save" })).toBeInTheDocument();
       vi.spyOn(editor, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 480, 358, 130));
-      expect(body).toHaveClass("pb-[calc(24px+env(safe-area-inset-bottom))]");
+      expect(body).toHaveClass(
+        "pb-[calc(24px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
+      );
+      expect(top).toBe(0);
 
       act(() => {
         vv.height = 400;
         vv.dispatchEvent(new Event("resize"));
       });
-      // On the keyboard: raised by its 368 px, the home indicator covered.
-      expect(sheet().style.bottom).toBe("368px");
-      expect(body).toHaveClass("pb-4");
-      // The editor's foot, 610, brought up to 12 px above the body's, 400.
+      // The box as it was; what scrolls padded by the keyboard's 368 px.
+      expect(sheet().className).toBe(box);
+      expect(sheet().style.bottom).toBe("");
+      expect(sheet().style.getPropertyValue("--sheet-covered")).toBe("368px");
+      // The editor's foot, 610, brought up to 12 px above what shows, 400.
       expect(top).toBe(610 - (400 - 12));
     });
   });

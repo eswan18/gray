@@ -135,6 +135,13 @@
       line-height: 1.35;
     }
   }
+  /* While a phone's sheet is open, the canvas is the sheet's colour: with
+     the page held in place (features/phone/hold-page.ts) it is what Safari
+     draws under its bars where they lie below the layout viewport, which
+     no fixed element, the sheet included, reaches. */
+  html:has([data-phone-sheet]) {
+    background: var(--gray-raised);
+  }
   :focus-visible {
     outline: 2px solid var(--gray-focus);
     outline-offset: 2px;

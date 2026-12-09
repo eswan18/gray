@@ -140,7 +140,7 @@ function PhoneActions({ name, title, actions, children }: ActionsMenuProps) {
               </Button>
             </Dialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 pb-[calc(8px+env(safe-area-inset-bottom))]">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 pb-[calc(8px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]">
             {actions.map((a, i) => (
               <button
                 key={a.label}

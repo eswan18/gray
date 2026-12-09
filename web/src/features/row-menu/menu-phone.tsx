@@ -116,8 +116,8 @@ export type PhoneSheetProps = {
 /**
  * A row's menu on a phone: a sheet over
  * the page, as the add button's is, a modal dialog named "Actions for
- * “<title>”", rising from the bottom (not with reduced motion), sitting
- * on the visual viewport's foot, every target at least 44 px. Opened by a
+ * “<title>”", rising from the bottom (not with reduced motion), in every
+ * phone sheet's box (SheetContent), every target at least 44 px. Opened by a
  * finger held on the row. Its lines, in the desktop menu's order: Open,
  * Complete, Reopen, Skip this one, Due…; then Priority (its four choices
  * in a row), Project and Labels (each a section that opens in place, read
@@ -201,7 +201,7 @@ function ActionsSheet({
       <div
         className={cn(
           "min-h-0 flex-1 overflow-y-auto overscroll-contain py-1",
-          "pb-[calc(8px+env(safe-area-inset-bottom))]",
+          "pb-[calc(8px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
         )}
       >
         <Line ref={first} onClick={actions.open}>
