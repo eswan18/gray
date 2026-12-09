@@ -87,10 +87,12 @@ export interface TaskRowProps {
  * current, as the keyboard's selection does.
  *
  * Checked off (features/complete), its checkbox rings, then checks, the
- * title going muted and struck through over the check's time; then a
- * one-off's row fades and collapses to nothing (leaving), after which the
- * screen leaves it out; one put back (gone, then returning) opens out
- * again where it was. Its times are features/complete/timing.ts's.
+ * title going muted and struck through over the check's time; then the
+ * row, a repeating task's too, fades and collapses to nothing (leaving),
+ * after which the screen leaves it out; one put back (gone, then
+ * returning) opens out again where it was, and a repeating task's next
+ * occurrence, once the lists are read, opens out where they place it,
+ * highlighted (advanced). Its times are features/complete/timing.ts's.
  *
  * Every string of the task's is a React text child: nothing here can
  * become HTML. Titles and project names take their own
@@ -116,8 +118,8 @@ export function TaskRow({
   const ringSince = shown.ringing.get(task.id);
   const leaving = shown.leaving.has(task.id);
   const returning = shown.returning.has(task.id);
-  // Sent and not yet ended: shown open again (a repeating task advanced,
-  // an Undo on its way), a press would still ask nothing.
+  // Sent and not yet ended: shown open again (an Undo on its way), a press
+  // would still ask nothing.
   const busy = shown.busy.has(task.id);
   // The keyboard's j or k moved here: the row takes focus as it shows
   // selected, mounted already or mounted for it (selection.ts).

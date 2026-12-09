@@ -317,9 +317,11 @@ func TestQuickAddDetails(t *testing.T) {
 // TestCompleteWithMotion: ticking a row checks it at once and completes it;
 // Undo reopens it and the database agrees; ticked again, the row goes after
 // a moment and the task is completed, and when the undo window closes and
-// the home is read again it does not come back; a daily task ticked moves
-// to its next date in place under Today, open again, while Undo is
-// offered, and leaves Today when the window closes.
+// the home is read again it does not come back; a daily task ticked goes
+// as a one-off's row does, never showing its next date under Today, and
+// Undo brings it back there on the date it was ticked on, as the database
+// has it again; ticked again and left, it is moved to its next date, and
+// the home read when the window closes shows it no longer under Today.
 func TestCompleteAndUndo(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("completer")
@@ -373,19 +375,39 @@ func TestCompleteAndUndo(t *testing.T) {
 		RepeatMode: ptr("schedule")})
 	h.Go("/")
 	rentBox := Checkbox("Complete “Pay rent”")
-	h.Click(rentBox)
 	next := addDays(t, today, 1)
+	movedTo := func(date wire.Date) func(context.Context) (bool, error) {
+		return func(context.Context) (bool, error) {
+			got := h.Task(u, rent.ID)
+			return got.DueDate != nil && *got.DueDate == date, nil
+		}
+	}
+	h.Click(rentBox)
 	h.WaitText("Completed “Pay rent”")
-	h.waitUntil("the server to move it to its next date", func(context.Context) (bool, error) {
-		got := h.Task(u, rent.ID)
-		return got.DueDate != nil && *got.DueDate == next, nil
-	})
-	// In place under Today, its next date, open again, while Undo is offered.
+	h.WaitGone(Row("Pay rent"))
+	h.waitUntil("the server to move it to its next date", movedTo(next))
+	assert.NotContains(t, h.Text(Section("Today")), "Pay rent", "its next date is never shown under Today")
+	h.Click(Button("Undo"))
+	h.WaitText("Reopened “Pay rent”")
+	h.WaitVisible(Row("Pay rent").Within(Section("Today")))
 	h.WaitState(rentBox, "checked", "false")
-	h.waitUntil("the row to show its next date", func(ctx context.Context) (bool, error) {
-		return strings.Contains(h.Text(Row("Pay rent").Within(Section("Today"))), dayLabel(next)), nil
+	assert.NotContains(t, h.Text(Row("Pay rent")), dayLabel(next), "back on the date it was ticked on")
+	h.waitUntil("the server to put it back on today", movedTo(today))
+
+	h.WaitGone(Button("Undo"))
+	h.Click(rentBox)
+	h.WaitText("Completed “Pay rent”")
+	h.WaitGone(Row("Pay rent"))
+	h.waitUntil("the server to move it to its next date", movedTo(next))
+	read = homes()
+	h.WaitGone(Button("Undo"))
+	h.waitUntil("the home to be read again", func(context.Context) (bool, error) {
+		return homes() > read, nil
 	})
-	h.WaitGone(Row("Pay rent").Within(Section("Today"))) // when the window closes, the home is refetched
+	h.waitUntil("the home's read to land", func(ctx context.Context) (bool, error) {
+		return chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('[aria-busy="true"]')`))
+	})
+	assert.Zero(t, h.Count(Row("Pay rent").Within(Section("Today"))), "no longer due today")
 	after := h.Task(u, rent.ID)
 	require.NotNil(t, after.DueDate)
 	assert.Equal(t, next, *after.DueDate)

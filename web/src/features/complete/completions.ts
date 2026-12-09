@@ -8,7 +8,7 @@ import { CHECK_MS, COLLAPSE_MS, HOLD_MS, REDUCED_HOLD_MS } from "@/features/comp
 export interface CompletionState {
   /** Pressed, the ring sweeping around its box, by when it started (Date.now()): nothing is sent yet, and a second press cancels. */
   readonly ringing: ReadonlyMap<string, number>;
-  /** Sent, or answered with its Undo window still open: shown completed, until Undo, or a repeating task's row advancing. */
+  /** Sent, or answered with its Undo window still open: shown completed, until Undo or its window's end. */
   readonly completing: ReadonlySet<string>;
   /** Of completing, those sent and not yet answered: a row's menu offers them Open alone. */
   readonly unanswered: ReadonlySet<string>;
@@ -18,9 +18,9 @@ export interface CompletionState {
   readonly leaving: ReadonlySet<string>;
   /** Its row has left: the screens leave it out (useShownSections, useShownTasks), until the lists are read again after its window. */
   readonly gone: ReadonlySet<string>;
-  /** Its row, gone, is back (an Undo, a refused completion): it opens out again where it was. */
+  /** Its row, gone, is back (an Undo, a refused completion, a repeating task's next occurrence arriving): it opens out again. */
   readonly returning: ReadonlySet<string>;
-  /** A repeating task's new date, highlighted for ADVANCED_MS. */
+  /** A repeating task's next occurrence, arrived in a list once its window has closed, highlighted for ADVANCED_MS. */
   readonly advanced: ReadonlySet<string>;
 }
 
@@ -148,13 +148,6 @@ export class Completions {
     this.later(id, COLLAPSE_MS, gone);
   }
 
-  /** A repeating task's row shows its next occurrence, open, highlighted for ms; a second call starts the time again. */
-  advance(id: string, ms: number): void {
-    this.change("completing", id, false);
-    this.change("advanced", id, true);
-    this.later(id, ms, () => this.change("advanced", id, false));
-  }
-
   /**
    * The row is as it was before the press (an Undo, a refused completion):
    * shown open, waiting for nothing; one gone opens out again, one still
@@ -187,6 +180,23 @@ export class Completions {
   /** The lists have been read since its window closed: they no longer hold it, and the screens need not leave it out. */
   forget(id: string): void {
     this.change("gone", id, false);
+  }
+
+  /**
+   * The lists have been read since a repeating task's window closed: no
+   * longer left out, its next occurrence opens out wherever a list now
+   * holds it, highlighted for ms (more than COLLAPSE_MS), so that it reads
+   * as the next one arriving. Where no list holds it, nothing shows.
+   */
+  arrive(id: string, ms: number): void {
+    this.clearLater(id);
+    this.change("gone", id, false);
+    this.change("returning", id, true);
+    this.change("advanced", id, true);
+    this.later(id, COLLAPSE_MS, () => {
+      this.change("returning", id, false);
+      this.later(id, ms - COLLAPSE_MS, () => this.change("advanced", id, false));
+    });
   }
 
   /**

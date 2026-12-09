@@ -163,9 +163,10 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   whole id>`; its checkbox is named `Complete “<title>”`. Pressed, it is
   checked at once, while its ring sweeps and nothing is sent (a second
   press unchecks it, cancelling), then read only (`aria-readonly`) once
-  the completion is sent. A one-off's row then leaves the page, list item
-  and all, and comes back with Undo; a repeating task's stays, unchecked,
-  showing its next date.
+  the completion is sent. The row then leaves the page, list item and
+  all, a repeating task's too, and comes back with Undo; a repeating
+  task's next occurrence is listed, where it belongs, once the undo
+  window has closed.
 - A task with a description: on desktop its row shows the start of it
   after the title, as one line of plain text hidden from assistive
   technology, which the title's link has as its accessible description

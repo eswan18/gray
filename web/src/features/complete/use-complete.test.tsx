@@ -34,7 +34,7 @@ import { RoundCheck } from "@/ui/round-check";
 // press rings first (RING_MS), sending nothing, and a second press then
 // cancels; then the row is checked and the completion sent; the rows leave
 // together, HOLD_MS after the last check has drawn (CHECK_MS), a one-off's
-// collapsing (COLLAPSE_MS) and a repeating task's advancing in place. Undo
+// collapsing (COLLAPSE_MS), a repeating task's as a one-off's. Undo
 // is offered for UNDO_WINDOW_MS from the answer, and is sent only once the
 // completion has been answered; and no task list is read again until the
 // window closes or the undo is done, since reading one runs the server's
@@ -360,12 +360,13 @@ describe("completing from a row", () => {
     expect(s.count("POST", completeOf(stamps))).toBe(0);
   });
 
-  it("advances a repeating task's row in place when the rows leave: its next date, open, highlighted, Undo still offered", async () => {
+  it("takes a repeating task's row away as a one-off's, never showing its next date there, and brings the next occurrence in where the read places it", async () => {
     const s = serve();
     const answer = later<Task>();
     s.route("post", completeOf(rent), answer.reply);
-    // The next home lists it on its new date, under Beyond (Coming up's
-    // days start closed).
+    // The next home lists it on its new date, under Beyond, not Today
+    // (Coming up's days start closed; search-screen.test.tsx sees it
+    // arrive in a list shown).
     const { queryClient, gate, counts } = await open(s, [
       ok(before()),
       ok(
@@ -379,36 +380,118 @@ describe("completing from a row", () => {
     const sentAt = Date.now();
     const today = () => within(screen.getByRole("region", { name: "Today" }));
 
-    // The rows' time to leave comes before the answer: the row waits for
-    // it, checked, since only the answer says whether the series goes on.
+    // The rows' time to leave comes before the answer: it leaves all the
+    // same, as a one-off's does.
     await step(sentAt + CHECK_MS + HOLD_MS - Date.now());
-    expect(box("Pay rent")).toBeChecked();
-    expect(collapsing("Pay rent")).toBe(false);
+    expect(collapsing("Pay rent")).toBe(true);
+    await step(COLLAPSE_MS);
+    expect(link("Pay rent")).toBeNull();
+
+    // Answered with its next occurrence: the panel's key has it, the
+    // screen does not; the toast says when it is due next.
     answer.resolve(rentNext);
     await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
     await step(0);
     const answeredAt = Date.now();
-
-    // Advanced in place: still under Today, its next date, open, the box
-    // waiting until the window closes; nothing read.
-    const row = today().getByRole("link", { name: "Pay rent" }).closest("li")!;
-    expect(within(row).getByText("Fri 4 Dec")).toBeInTheDocument();
-    expect(box("Pay rent")).not.toBeChecked();
-    expect(box("Pay rent")).toHaveAttribute("aria-readonly", "true");
-    expect(link("Pay rent")).not.toHaveClass("line-through");
-    expect(row).toHaveClass("bg-chip");
-    expect(collapsing("Pay rent")).toBe(false);
-    expect(undoButton()).toBeVisible();
+    expect(link("Pay rent")).toBeNull();
+    expect(screen.getByRole("main")).not.toHaveTextContent("Fri 4 Dec");
+    expect(toastText()).toEqual([expect.stringContaining("Next due")]);
     expect(gate.held).toBe(true);
     await step(ADVANCED_MS);
-    expect(link("Pay rent")!.closest("li")).not.toHaveClass("bg-chip");
+    expect(link("Pay rent")).toBeNull();
     expect(s.homes()).toBe(1);
 
-    // The window closes: the home is read again, which places it.
+    // The window closes: the home is read again, and the next occurrence
+    // arrives where it places it, highlighted, never under Today.
+    const store = completionsOf(queryClient);
     await step(answeredAt + UNDO_WINDOW_MS - Date.now());
     await settle(() => s.homes() === 2);
-    await settle(() => today().queryByRole("link", { name: "Pay rent" }) === null);
+    await settle(() => !store.isGone(rent.id));
+    expect(today().queryByRole("link", { name: "Pay rent" })).toBeNull();
+    expect(store.get().returning.has(rent.id)).toBe(true);
+    expect(store.get().advanced.has(rent.id)).toBe(true);
+    await step(ADVANCED_MS);
+    expect(store.get().advanced.has(rent.id)).toBe(false);
     expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("brings nothing back for a repeating task the read no longer holds in the list", async () => {
+    const s = serve();
+    s.route("post", completeOf(rent), ok(rentNext));
+    const { queryClient } = await open(s, [ok(before()), ok(without(rent))]);
+    await press(s, rent);
+    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+    await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
+    expect(link("Pay rent")).toBeNull();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+    await step(ADVANCED_MS);
+    expect(link("Pay rent")).toBeNull();
+    // Should a later read list it again, it shows as any row does.
+    expect(completionsOf(queryClient).get().advanced.has(rent.id)).toBe(false);
+    expect(completionsOf(queryClient).isGone(rent.id)).toBe(false);
+  });
+
+  it("puts a repeating task's gone row back where it was, on its old date, when Undo is pressed", async () => {
+    const s = serve();
+    s.route("post", completeOf(rent), ok(rentNext));
+    s.route("post", reopenOf(rent), ok(rent));
+    const { queryClient, counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, rent);
+    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+    await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
+    expect(link("Pay rent")).toBeNull();
+    fireEvent.click(undoButton());
+    const today = within(screen.getByRole("region", { name: "Today" }));
+    expect(today.getAllByRole("link").map((l) => l.textContent)).toEqual([
+      "Water plants",
+      "Pay rent",
+      "Buy stamps",
+      "Fix the hinge",
+    ]);
+    expect(animation(rowOf("Pay rent"))).toEqual(["gray-row-in", `${COLLAPSE_MS}ms`]);
+    expect(rowOf("Pay rent")).not.toHaveClass("bg-chip");
+    expect(within(rowOf("Pay rent")!).queryByText("Fri 4 Dec")).toBeNull();
+    expect(box("Pay rent")).not.toBeChecked();
+    await settle(() => toastText().some((t) => t.includes("Reopened “Pay rent”")));
+    await settle(() => s.homes() === 2);
+    await step(ADVANCED_MS);
+    expect(rowOf("Pay rent")).not.toHaveClass("bg-chip");
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("takes a repeating task's row away again when its reopen is refused, until the read places its next occurrence", async () => {
+    const s = serve();
+    s.route("post", completeOf(rent), ok(rentNext));
+    s.route(
+      "post",
+      reopenOf(rent),
+      gray(409, "CONFLICT", "The task has changed since this request began; try again"),
+    );
+    const { queryClient } = await open(s, [
+      ok(before()),
+      ok(
+        home([
+          homeSection({ key: "today", tasks: [plants, stamps, hinge] }),
+          homeSection({ key: "ready", tasks: [book, rentNext] }),
+        ]),
+      ),
+    ]);
+    await press(s, rent);
+    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+    fireEvent.click(undoButton());
+    await settle(() => s.count("POST", reopenOf(rent)) === 1);
+    await settle(() => toastText().some((t) => t.includes("Couldn't undo")));
+    // Never its next date under Today: gone, until the read.
+    const today = () => within(screen.getByRole("region", { name: "Today" }));
+    expect(today().queryByRole("link", { name: "Pay rent" })).toBeNull();
+    const store = completionsOf(queryClient);
+    expect(store.isGone(rent.id)).toBe(true);
+    await settle(() => s.homes() === 2);
+    await settle(() => !store.isGone(rent.id));
+    expect(today().queryByRole("link", { name: "Pay rent" })).toBeNull();
+    expect(store.get().advanced.has(rent.id)).toBe(true);
+    await step(ADVANCED_MS);
   });
 
   it("checks at once under reduced motion: no ring, sent at the press, gone after a short hold with no collapse", async () => {
@@ -1285,8 +1368,8 @@ describe("accessibility", () => {
       const { queryClient } = await open(s, [ok(before()), ok(before())]);
       await press(s, rent);
       await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
-      // Its row advances first, on the fake clock that timed it.
-      await step(CHECK_MS + HOLD_MS);
+      // Its row leaves first, on the fake clock that timed it.
+      await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
       vi.useRealTimers();
       const results = await axe.run(document.body, {
         rules: { "color-contrast": { enabled: false } },

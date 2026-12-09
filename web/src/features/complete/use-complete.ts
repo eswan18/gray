@@ -73,11 +73,11 @@ export function useComplete(): (task: Task, how?: CompleteHow) => Promise<void> 
  *      is answered, naming the occurrence of the server's copy as that
  *      answer left it (sendInTurn).
  *   3. The row leaves with the others (Completions.settle: HOLD_MS after
- *      the last check drawn, while no ring sweeps): a one-off's row
- *      collapses (COLLAPSE_MS) and is gone, the screens leaving it out
- *      (useShownSections, useShownTasks); a repeating task's, once
- *      answered, shows the answer, its next occurrence, open, highlighted
- *      for ADVANCED_MS (a series that has ended collapses as a one-off's).
+ *      the last check drawn, while no ring sweeps): it collapses
+ *      (COLLAPSE_MS) and is gone, the screens leaving it out
+ *      (useShownSections, useShownTasks). A repeating task's leaves as a
+ *      one-off's, answered or not: its next date is never shown where it
+ *      was completed, and the toast says it.
  *   4. Refused, or with no answer: the row is put back as it was, opening
  *      out again if it had gone, and the toast says why; there is no
  *      window. Answered: the window opens: UNDO_WINDOW_MS from the answer,
@@ -97,7 +97,9 @@ export function useComplete(): (task: Task, how?: CompleteHow) => Promise<void> 
  *      the hold is released, exactly once, in that order, so that the last
  *      of several windows to close reads them once. A row gone stays off
  *      the screen until that read has ended, so that it never shows again
- *      on the way out.
+ *      on the way out. A repeating task's next occurrence, where that read
+ *      holds it in a list, then opens out there, highlighted for
+ *      ADVANCED_MS (Completions.arrive).
  *
  * The window lives here and in the toast store, the ring and the rows in
  * the completions store, not in a component, so leaving the screen does
@@ -170,27 +172,15 @@ async function send(
   // The row's way off the screen: settled once it has left, or is back.
   let left!: () => void;
   const hasLeft = new Promise<void>((resolve) => (left = resolve));
-  /** The completion's answer, once there is one. */
-  let answer: Task | null = null;
-  /** The rows' time to leave has come for this one. */
-  let due = false;
   /** Undo was pressed, or the completion failed: the row is back as it was. */
   let back = false;
+  /** The completion stands, and its answer is a repeating task's next occurrence, open. */
+  let next = false;
   let restore = () => {};
 
-  /** At the rows' time to leave, and again at the answer while a repeating task's waits for it. */
+  /** At the rows' time to leave: a repeating task's row as a one-off's, never showing its next date where it was completed. */
   const leave = () => {
-    if (!due || back) return;
-    // Whether a repeating task advances or has ended is the answer's.
-    if (answer === null && task.is_recurring) return;
-    due = false;
-    if (answer !== null && answer.completed_at === null) {
-      putTaskInLists(qc, answer);
-      store.advance(task.id, ADVANCED_MS);
-      left();
-    } else {
-      store.collapse(task.id, reduced, left);
-    }
+    if (!back) store.collapse(task.id, reduced, left);
   };
   /** Shows the task as it was before the press: an Undo, a refused completion. */
   const putBack = () => {
@@ -204,14 +194,7 @@ async function send(
     void qc.cancelQueries({ queryKey: keys.taskLists, predicate: kept });
     void qc.cancelQueries({ queryKey: keys.task(task.id), predicate: kept });
     restore = markCompleting(qc, task);
-    store.start(
-      task.id,
-      () => {
-        due = true;
-        leave();
-      },
-      reduced,
-    );
+    store.start(task.id, leave, reduced);
     id = toast.show({
       title: `Completed “${title}”`,
       action: {
@@ -255,15 +238,14 @@ async function send(
       tell(describeFailure(err, "completed"), FAILED_MS, true);
       return;
     }
-    answer = done;
     store.answered(task.id);
 
     // A completed answer is shown everywhere, but where Undo has put the
     // row back. A repeating task's is its next occurrence, open: that is
-    // its own key, and the rows' too once the row advances (leave).
+    // its own key alone, the panel's; the lists keep the row as pressed,
+    // gone from the screen or put back, until they are read again.
     if (done.completed_at !== null && !back) replaceTask(qc, done);
     else qc.setQueryData(keys.task(task.id), done);
-    leave();
     // The window opens, and the toast says what the server did that the
     // row cannot: a repeating task's next due date, or that it repeats no
     // more (the title as pressed, so that the screen reader, which heard
@@ -273,6 +255,7 @@ async function send(
       toast.update(id, { countdown: UNDO_WINDOW_MS, description, titleLines });
     }
     if ((await undo.result) === "expired") {
+      next = done.completed_at === null;
       toast.dismiss(id);
       // A toast dismissed early: the row still leaves with the others
       // before the lists are read, which would take it away at once.
@@ -285,8 +268,15 @@ async function send(
       replaceTask(qc, reopened);
       tell(reopenedToast(reopened, todayOf(qc)), REOPENED_MS, false);
     } catch (err) {
-      // Still as the completion left it: shown so until the lists are read.
-      putTaskInLists(qc, done);
+      // Still as the completion left it: a one-off's row shown so until the
+      // lists are read; a repeating task's leaves again, at once, rather
+      // than show its next date where it was completed.
+      if (done.completed_at === null) {
+        next = true;
+        store.collapse(task.id, true, () => {});
+      } else {
+        putTaskInLists(qc, done);
+      }
       tell(reopenFailure(err), UNDO_FAILED_MS, true);
     }
   } finally {
@@ -295,8 +285,16 @@ async function send(
     gate.taskChanged(task.id);
     if (store.isGone(task.id)) {
       // Off the screen until the read the release runs has ended, and the
-      // screens have been told of its answer, which no longer holds it.
-      void gate.nextRead().then(() => notifyManager.schedule(() => store.forget(task.id)));
+      // screens have been told of its answer, which no longer holds it, or
+      // holds a repeating task's next occurrence, which arrives.
+      const arrived = next;
+      void gate
+        .nextRead()
+        .then(() =>
+          notifyManager.schedule(() =>
+            arrived ? store.arrive(task.id, ADVANCED_MS) : store.forget(task.id),
+          ),
+        );
     }
     release();
   }

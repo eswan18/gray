@@ -114,12 +114,16 @@ treat a change to what it renders, stores or sends as a security change.
   only with the owner. The press's ring lives in the completions store
   (`features/complete/completions.ts`), not a component, and nothing is
   sent or held until it ends; rows leave together there (`settle`). A
-  one-off's row, once collapsed, is in the store's `gone` until the lists'
-  read after its window has ended (`RefetchGate.nextRead`), so that their
-  older copy never shows it again; every screen that lists tasks leaves
-  those out through `useShownSections` or `useShownTasks`, a section's
-  counts with them. A new list screen does the same, or a row checked off
-  there stays until the read.
+  row, a repeating task's as a one-off's, once collapsed, is in the
+  store's `gone` until the lists' read after its window has ended
+  (`RefetchGate.nextRead`), so that their older copy never shows it
+  again; every screen that lists tasks leaves those out through
+  `useShownSections` or `useShownTasks`, a section's counts with them. A
+  new list screen does the same, or a row checked off there stays until
+  the read. A repeating task's next date is never shown where it was
+  completed: the lists keep the row as pressed, and its next occurrence
+  arrives only with that read, where the read places it, opening out and
+  highlighted (`Completions.arrive`).
 - **A task's own key holds the server's copy only.** The panel shows it
   with its edits not yet answered on top (`use-task-edit.ts`); the edits
   of one task, and every other change of it from the panel, share the
@@ -518,8 +522,9 @@ treat a change to what it renders, stores or sends as a security change.
   (`swipe.test.ts`, `sheet-drag.test.ts`).
 - **A row checked off is gone before its undo window closes.** Under the
   suite's reduced motion a completion is sent at the press, and its row
-  goes 600 ms later (`REDUCED_HOLD_MS`; a repeating task's shows its next
-  date instead), while Undo is still offered; Undo brings it back. A flow
+  goes 600 ms later (`REDUCED_HOLD_MS`; a repeating task's too, its next
+  occurrence listed only once the window closes), while Undo is still
+  offered; Undo brings it back. A flow
   that reads a row after completing it reads it before then, or expects
   it gone. Only a tab opened with `Motion` sees the ring, the check drawn
   and the collapse (`TestCompleteWithMotion`).
