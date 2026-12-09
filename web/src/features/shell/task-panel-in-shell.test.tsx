@@ -270,9 +270,11 @@ describe("a completion while the panel's edit of the task is on its way", () => 
     await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
     const user = userEvent.setup();
     await user.click(within(panel()).getByRole("button", { name: /^Due: .*, change$/ }));
-    fireEvent.change(within(panel()).getByLabelText("Due date"), { target: { value: TOMORROW } });
-    await user.click(within(panel()).getByRole("button", { name: "Save" }));
+    const due = screen.getByRole("dialog", { name: "Due" });
+    await user.click(within(due).getByRole("button", { name: /^Tomorrow / }));
     await waitFor(() => expect(s.count(`PATCH ${rent.id}`)).toBe(1));
+    await user.click(within(due).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Due" })).toBeNull());
     const counts = countHolds(view.gate);
     vi.useFakeTimers();
     return { s, view, counts };
@@ -481,11 +483,11 @@ describe("a move answered 404, in the shell", () => {
     renderApp(`/task/${rent.id}`);
     await waitFor(() => expect(panelLoaded()).toBe(true));
     await user.click(within(panel()).getByRole("button", { name: /^Project: .*, change$/ }));
-    const select = within(panel()).getByRole<HTMLSelectElement>("combobox", { name: "Project" });
+    const list = () => screen.getByRole("listbox", { name: "Project" });
     // The two projects, and "New project…".
-    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
+    await waitFor(() => expect(within(list()).getAllByRole("option")).toHaveLength(3));
     s.tasks.delete(rent.id); // deleted elsewhere
-    await user.selectOptions(select, "Work");
+    await user.click(within(list()).getByRole("option", { name: "Work" }));
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     await waitFor(() => expect(s.homes()).toBeGreaterThanOrEqual(2));
     // Long enough for a second toast to have come, were there one.

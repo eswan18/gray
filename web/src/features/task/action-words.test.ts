@@ -2,7 +2,6 @@ import {
   completedDetail,
   completedToast,
   reopenedToast,
-  rescheduledToast,
   skippedText,
 } from "@/features/task/action-words";
 import { task } from "@/test/fixtures";
@@ -123,46 +122,5 @@ describe("a reopen's toast", () => {
     expect(reopenedToast(task({ title: "Read a book" }), TODAY)).toEqual({
       title: "Reopened “Read a book”",
     });
-  });
-});
-
-describe("a quick date's toast", () => {
-  const monthly = (date: string, rule = "FREQ=MONTHLY") =>
-    task({ title: "Pay the card", rrule: rule, repeat_mode: "schedule", due_date: date });
-
-  it.each([
-    [
-      "a monthly task onto the 31st",
-      monthly("2026-12-31"),
-      "Repeats every month on the 31st (months without a 31st are skipped)",
-    ],
-    [
-      "every 2 months onto the 30th",
-      monthly("2026-12-30", "FREQ=MONTHLY;INTERVAL=2"),
-      "Repeats every 2 months on the 30th (months without a 30th are skipped)",
-    ],
-    [
-      "a yearly task onto 29 February",
-      monthly("2028-02-29", "FREQ=YEARLY"),
-      "Repeats every 29 February (leap years only)",
-    ],
-  ])("says the repeat skips months or years the CLI warns of: %s", (_name, t, words) => {
-    expect(rescheduledToast(t)).toEqual({
-      title: "Rescheduled “Pay the card”",
-      description: words,
-      titleLines: 1,
-    });
-  });
-
-  it.each([
-    ["a day every month has", monthly("2026-12-28")],
-    ["the 31st every 12 months from January", monthly("2027-01-31", "FREQ=MONTHLY;INTERVAL=12")],
-    [
-      "a rule with a day of its own, which the CLI does not warn of",
-      monthly("2026-12-31", "FREQ=MONTHLY;BYMONTHDAY=15"),
-    ],
-    ["a one-off", task({ title: "Pay the card", due_date: "2026-12-31" })],
-  ])("says nothing of %s", (_name, t) => {
-    expect(rescheduledToast(t)).toBeNull();
   });
 });

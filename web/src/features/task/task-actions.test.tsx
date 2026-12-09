@@ -84,7 +84,9 @@ describe("Skip this one", () => {
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()).toEqual(['POST skip {"occurrence_date":"2026-12-03"}']);
     expect(toastTexts()).toEqual(["Skipped today; next due Thu 10 Dec"]);
-    await settle(() => screen.queryByRole("button", { name: "Due: Thu 10 Dec, change" }) !== null);
+    await settle(
+      () => screen.queryByRole("button", { name: "Due: Thu 10 Dec, in 7 days, change" }) !== null,
+    );
     await settle(() => homes.length === 2 && srv.reads(`/api/v1/tasks/${WEEKLY.id}`) === 2);
   });
 
@@ -138,11 +140,11 @@ describe("Skip this one", () => {
   it("names the due date an edit still on its way will have set, and waits for it", async () => {
     const { srv, user } = await open(WEEKLY, { skipTo: "2026-12-12" });
     srv.hold("PATCH");
-    await user.click(screen.getByRole("button", { name: "Due: Today, change" }));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.type(screen.getByLabelText("Due date"), "2026-12-05");
-    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "Due: Today, Thu 3 Dec, change" }));
+    await user.click(screen.getByRole("button", { name: "Saturday 5 December 2026" }));
     await settle(() => srv.writes().length === 1);
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
     await user.click(button("Skip this one")!);
     await brief();
     expect(srv.writes()).toEqual(['PATCH {"due_date":"2026-12-05"}']);
@@ -208,7 +210,9 @@ describe("Reopen", () => {
     await settle(() => toastTexts().length === 1);
     expect(srv.writes()).toEqual(["POST reopen"]);
     expect(toastTexts()).toEqual(["Reopened “Water plants” / Due today"]);
-    await settle(() => screen.queryByRole("button", { name: "Due: Today, change" }) !== null);
+    await settle(
+      () => screen.queryByRole("button", { name: "Due: Today, Thu 3 Dec, change" }) !== null,
+    );
     await settle(() => homes.length === 2);
   });
 
@@ -455,7 +459,9 @@ describe("Delete", () => {
     const { srv, user } = await open(ONE_OFF);
     srv.hold("PATCH");
     await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+    await user.click(
+      within(screen.getByRole("listbox", { name: "Priority" })).getByRole("option", { name: "P1" }),
+    );
     await settle(() => srv.writes().length === 1);
     await user.click(button("Delete")!);
     await settle(() => !noDialog());

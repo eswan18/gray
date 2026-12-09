@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { RotateCcw, SkipForward, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { isApiError } from "@/api/errors";
@@ -249,6 +249,7 @@ export function TaskActions({
     </Button>
   ) : (
     <Button variant="danger" size={size} {...busy(sends.deleting)} className="ml-auto">
+      <Trash2 aria-hidden="true" size={14} />
       Delete
     </Button>
   );
@@ -270,6 +271,7 @@ export function TaskActions({
           onClick={sends.onSkip}
           {...busy(sends.skipping)}
         >
+          <SkipForward aria-hidden="true" size={header ? 16 : 14} />
           Skip this one
         </Button>
       )}
@@ -280,6 +282,7 @@ export function TaskActions({
           onClick={sends.onReopen}
           {...busy(sends.reopening)}
         >
+          <RotateCcw aria-hidden="true" size={header ? 16 : 14} />
           Reopen
         </Button>
       )}

@@ -1,16 +1,14 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Popover from "@radix-ui/react-popover";
-import { Check, X } from "lucide-react";
+import { X } from "lucide-react";
 import { createPortal } from "react-dom";
 
 import type { DateString, Task, TaskPatch, User } from "@/api/types.gen";
 import { SheetContent } from "@/features/phone/sheet";
 import type { Box } from "@/features/row-menu/session";
-import { DueField } from "@/features/task/fields/due-field";
 import type { FieldLayout } from "@/features/task/fields/field-row";
-import { OverdueField } from "@/features/task/fields/overdue-field";
-import { RepeatField } from "@/features/task/fields/repeat-field";
-import { addDays, formatDate } from "@/lib/dates";
+import { useFieldSave } from "@/features/task/fields/field-save";
+import { DueBody, FIELD_NAMES } from "@/features/task/pickers/due-picker";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { popover, scrim } from "@/ui/surface";
@@ -28,96 +26,38 @@ export type DueLayerProps = {
   anchor: Box | null;
   /** A field's save (the panel's), which rejects with the server's refusal for the field to show. */
   save(patch: TaskPatch): Promise<unknown>;
-  /** A quick date's, whose refusal is a toast, the editor having closed. */
-  send(patch: TaskPatch): void;
   onCloseAutoFocus(e: Event): void;
 };
 
-/** The quick dates: today, tomorrow and a week on, counted from the account's today. */
-export function quickDates(today: DateString): { label: string; date: DateString }[] {
-  return [
-    { label: "Today", date: today },
-    { label: "Tomorrow", date: addDays(today, 1) },
-    { label: "In a week", date: addDays(today, 7) },
-  ];
-}
-
-/** The due date input of the editor open within el: where focus goes as it opens. */
-function focusTheDate(el: Element | null) {
-  el?.querySelector<HTMLInputElement>("input[type='date']")?.focus();
-}
-
 /**
- * "Due…" from a row's menu: the panel's own
- * Due, Repeats and When overdue rows (DueField, RepeatField, OverdueField),
- * the Due row's editor open from the start with focus in its date, so that
- * nothing here is a second date or repeat editor; above them, the quick
- * dates, each a press: Today, Tomorrow and In a week, from the account's
- * today, each with its date; and No date, for a one-off task with one (a
- * repeating task needs a date, as the panel's Clear says). A quick date
- * sends and closes; the rows save as the panel's do, and stay, so that the
- * date and its repeat can both be changed; Done, Escape or a click outside
- * closes it, and focus goes back to the row. On desktop a popover under the
- * task's row, modal, named "Due date of “<title>”"; on a phone a sheet,
- * as the row's menu's is.
+ * "Due…" from a row's menu: the task panel's own Due picker (DueBody), so
+ * that nothing here is a second date or repeat editor: the quick dates,
+ * the calendar with focus on its day, the time, and the lines for Repeats,
+ * Ready and When overdue. What is chosen saves as the panel's does, and
+ * the picker stays open, so that the date and its repeat can both be
+ * changed; Done, Escape or a click outside closes it, and focus goes back
+ * to the row. On desktop a popover under the task's row, modal, named
+ * "Due date of “<title>”"; on a phone a sheet, as the row's menu's is.
  */
 export function DueLayer(props: DueLayerProps) {
   return props.layout === "phone" ? <DueSheet {...props} /> : <DuePopover {...props} />;
 }
 
-function Body({
-  task,
-  me,
-  today,
-  layout,
-  save,
-  onQuick,
-}: Pick<DueLayerProps, "task" | "me" | "today" | "layout" | "save"> & {
-  onQuick(patch: TaskPatch | null): void;
-}) {
-  const phone = layout === "phone";
-  const repeating = task.rrule !== null;
+function Body({ task, me, today, layout, save }: DueLayerProps) {
+  const due = useFieldSave(save, FIELD_NAMES.due);
+  const ready = useFieldSave(save, FIELD_NAMES.ready);
+  const overdue = useFieldSave(save, FIELD_NAMES.overdue);
   return (
-    <>
-      <div role="group" aria-label="Quick dates" className="flex flex-wrap gap-1.5">
-        {quickDates(today).map((q) => (
-          <Button
-            key={q.label}
-            variant="plain"
-            size={layout}
-            aria-pressed={task.due_date === q.date}
-            onClick={() => onQuick(task.due_date === q.date ? null : { due_date: q.date })}
-            className={cn("aria-pressed:border-inverse", !phone && "px-2.5 py-1")}
-          >
-            {/* The task's date now: marked by more than its border's colour. */}
-            {task.due_date === q.date ? (
-              <Check aria-hidden="true" size={14} className="shrink-0" />
-            ) : null}
-            {q.label} <span className="text-meta text-muted">{formatDate(q.date, today)}</span>
-          </Button>
-        ))}
-        {!repeating && task.due_date !== null ? (
-          <Button
-            variant="plain"
-            size={layout}
-            onClick={() => onQuick({ due_date: null, due_time: null })}
-            className={cn(!phone && "px-2.5 py-1")}
-          >
-            No date
-          </Button>
-        ) : null}
-      </div>
-      <div
-        className={cn(
-          "flex flex-col",
-          phone ? "border-t border-line" : "gap-[10px] border-t border-line pt-3",
-        )}
-      >
-        <DueField task={task} today={today} layout={layout} save={save} startEditing />
-        <RepeatField task={task} me={me} onSave={save} layout={layout} />
-        <OverdueField task={task} layout={layout} save={save} />
-      </div>
-    </>
+    <DueBody
+      task={task}
+      me={me}
+      today={today}
+      layout={layout}
+      due={due}
+      ready={ready}
+      overdue={overdue}
+      save={save}
+    />
   );
 }
 
@@ -130,13 +70,8 @@ function DuePopover({
   layout,
   anchor,
   save,
-  send,
   onCloseAutoFocus,
 }: DueLayerProps) {
-  const quick = (patch: TaskPatch | null) => {
-    if (patch !== null) send(patch);
-    onClose();
-  };
   return (
     <Popover.Root
       open={open}
@@ -171,10 +106,6 @@ function DuePopover({
           align="end"
           sideOffset={4}
           collisionPadding={16}
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            focusTheDate(e.currentTarget instanceof Element ? e.currentTarget : null);
-          }}
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
             popover,
@@ -182,7 +113,17 @@ function DuePopover({
             "w-[min(400px,calc(100vw-32px))] flex-col gap-3 overflow-y-auto p-4",
           )}
         >
-          <Body task={task} me={me} today={today} layout={layout} save={save} onQuick={quick} />
+          <Body
+            open={open}
+            onClose={onClose}
+            task={task}
+            me={me}
+            today={today}
+            layout={layout}
+            anchor={anchor}
+            save={save}
+            onCloseAutoFocus={onCloseAutoFocus}
+          />
           <Popover.Close asChild>
             <Button variant="plain" className="self-end">
               Done
@@ -201,14 +142,10 @@ function DueSheet({
   me,
   today,
   layout,
+  anchor,
   save,
-  send,
   onCloseAutoFocus,
 }: DueLayerProps) {
-  const quick = (patch: TaskPatch | null) => {
-    if (patch !== null) send(patch);
-    onClose();
-  };
   return (
     <Dialog.Root
       open={open}
@@ -222,10 +159,6 @@ function DueSheet({
           aria-label={`Due date of “${task.title}”`}
           aria-labelledby={undefined}
           aria-describedby={undefined}
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            focusTheDate(e.currentTarget instanceof Element ? e.currentTarget : null);
-          }}
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
             "gap-3 overflow-y-auto overscroll-contain",
@@ -242,7 +175,17 @@ function DueSheet({
               </Button>
             </Dialog.Close>
           </div>
-          <Body task={task} me={me} today={today} layout={layout} save={save} onQuick={quick} />
+          <Body
+            open={open}
+            onClose={onClose}
+            task={task}
+            me={me}
+            today={today}
+            layout={layout}
+            anchor={anchor}
+            save={save}
+            onCloseAutoFocus={onCloseAutoFocus}
+          />
         </SheetContent>
       </Dialog.Portal>
     </Dialog.Root>

@@ -339,8 +339,9 @@ func (tab *Tab) oneHeight(what string, want float64, buttons ...El) {
 	}
 }
 
-// TestPairedButtonsAreOneHeight: the buttons side by side in the task's
-// editors (Save beside a borderless Cancel and Clear), in the name forms
+// TestPairedButtonsAreOneHeight: the buttons of the task's pickers and
+// editors (Ready's Clear; the repeat's Save beside a borderless Cancel,
+// which a phone's sheet has at its top instead), in the name forms
 // (Add project, Add label and Cancel) and in the dialogs (the time zone's,
 // a move's and a delete's) share a line at one height, 32 px on desktop
 // and 44 on a phone; and a dialog's confirm is drawn in one weight in
@@ -365,30 +366,37 @@ func TestPairedButtonsAreOneHeight(t *testing.T) {
 		h.Go("/task/" + task.ID.String())
 		h.WaitVisible(view)
 		h.WaitSettled()
-		for _, row := range []string{"Due", "Ready"} {
-			h.Click(ValueButton(row))
-			h.WaitVisible(cancel)
-			h.oneHeight(layout+" "+row, height, save, cancel, clear)
-			h.Press("Escape")
-			h.WaitGone(cancel)
-		}
-		h.Click(ValueButton("Repeats"))
-		h.WaitVisible(cancel)
-		h.oneHeight(layout+" Repeats", height, save, cancel)
+		h.Click(ValueButton("Ready"))
+		ready := Dialog("Ready")
+		h.WaitVisible(ready)
+		h.oneHeight(layout+" Ready", height, clear.Within(ready))
 		h.Press("Escape")
-		h.WaitGone(cancel)
+		h.WaitGone(ready)
+		h.Click(Button("Add a repeat"))
+		repeats := Dialog("Repeats")
+		h.WaitVisible(repeats)
+		if layout == "phone" {
+			h.oneHeight(layout+" Repeats", height, save.Within(repeats))
+		} else {
+			h.oneHeight(layout+" Repeats", height, save.Within(repeats), cancel.Within(repeats))
+		}
+		h.Press("Escape")
+		h.WaitGone(repeats)
 		h.Click(Button("Edit description"))
 		h.WaitVisible(cancel)
 		h.oneHeight(layout+" Description", height, save, cancel)
 		h.Press("Escape")
 		h.WaitGone(cancel)
 		h.Click(ValueButton("Project"))
-		h.Choose(Field("Project"), "New project…")
+		h.Click(ListOption("New project…"))
 		h.WaitVisible(Field("Name of the new project"))
 		h.oneHeight(layout+" a new project", height, Button("Add project"), cancel)
+		// Escape goes back to the list, then closes the picker.
 		h.Press("Escape")
 		h.WaitGone(Field("Name of the new project"))
-		h.Click(Button("Change labels"))
+		h.Press("Escape")
+		h.WaitGone(Dialog("Project"))
+		h.Click(LabelsValue())
 		labels := Dialog("Labels")
 		h.WaitVisible(labels)
 		h.Click(Button("New label…").Within(labels))
@@ -413,7 +421,7 @@ func TestPairedButtonsAreOneHeight(t *testing.T) {
 		h.WaitGone(del)
 
 		h.Click(ValueButton("Project"))
-		h.Choose(Field("Project"), "Work")
+		h.Click(ListOption("Work"))
 		move := Dialog("Move to Work?")
 		h.WaitVisible(move)
 		h.WaitStill()
@@ -498,7 +506,7 @@ func TestTheTitleEditsInPlace(t *testing.T) {
 			h.WaitVisible(task)
 			h.WaitSettled()
 			still := []El{Checkbox("Complete “" + title + "”").Within(task), Button("Close").Within(task),
-				Button("Add a description"), ValueButton("Due"), ValueButton("Repeats")}
+				Button("Add a description"), ValueButton("Due"), Button("Add a repeat"), ValueButton("Priority")}
 			boxes := func() []Box {
 				h.WaitStill()
 				var all []Box
@@ -571,17 +579,21 @@ func TestAFieldsFocusIsOneFrame(t *testing.T) {
 			assert.Equal(t, focus, h.Style(e, "outline-color"), "%s (%s)", e, scheme)
 			assert.Equal(t, offset, h.Style(e, "outline-offset"), "%s (%s)", e, scheme)
 		}
-		for _, f := range []struct{ value, field string }{{"Due", "Due date"}, {"Priority", "Priority"}} {
-			h.Focus(ValueButton(f.value))
-			h.Press("Enter")
-			ring(Field(f.field), "-1px")
-			if f.value == "Due" {
-				h.Focus(Button("Save"))
-				ring(Button("Save"), "2px")
-			}
-			h.Press("Escape")
-			h.WaitGone(Field(f.field))
-		}
+		// The pickers' fields: Due's time, and Project's filter.
+		h.Focus(ValueButton("Due"))
+		h.Press("Enter")
+		h.WaitVisible(Dialog("Due"))
+		h.Focus(Field("Due time"))
+		ring(Field("Due time"), "-1px")
+		h.Focus(Button("Done"))
+		ring(Button("Done"), "2px")
+		h.Press("Escape")
+		h.WaitGone(Dialog("Due"))
+		h.Focus(ValueButton("Project"))
+		h.Press("Enter")
+		ring(Field("Filter projects"), "-1px")
+		h.Press("Escape")
+		h.WaitGone(Dialog("Project"))
 		h.Focus(Button("Edit description"))
 		h.Press("Enter")
 		ring(Field("Description"), "-1px")
@@ -835,6 +847,199 @@ func TestNewLabelSitsOnTheLineOfAProjectsLabels(t *testing.T) {
 	h.WaitVisible(Button("New label…"))
 	h.WaitSettled()
 	onOneLine("phone")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
+// FieldLines is how the task panel's fields line up: each row's label,
+// icon and value (FieldLine); the group headings' left edges; the date's
+// tile and the two lines beside it; and the pills' baselines, by line.
+type FieldLines struct {
+	Rows      []FieldLine
+	Headings  []float64
+	Tile      Box
+	DateLines Box
+	Pills     [][]float64
+}
+
+// FieldLine is one row: its label's words, baseline and lines; the middle
+// of its label's line and of its icon, and the icon's left edge; where its
+// value's content starts; and the baselines of the value's words on its
+// first line (the value, its aside, a badge's or chips' words).
+type FieldLine struct {
+	Name                   string
+	Label, LabelLines      float64
+	LineMiddle, IconMiddle float64
+	IconLeft, ValueLeft    float64
+	FirstLine              []float64
+}
+
+// fieldLinesJS measures FieldLines in this, the panel or the sheet.
+const fieldLinesJS = `function () {
+	const baseline = (el) => {
+		const p = document.createElement("span");
+		p.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+		el.insertBefore(p, el.firstChild);
+		const y = p.getBoundingClientRect().bottom;
+		p.remove();
+		return y;
+	};
+	// The elements that hold words shown: their own text, a box wider than
+	// a visually hidden one's.
+	const words = (root) => [root, ...root.querySelectorAll("*")].filter((e) => {
+		const own = [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+		const r = e.getBoundingClientRect();
+		return /\S/.test(own.replace(/\u200b/g, "")) && r.width > 1 && r.height > 1;
+	});
+	const box = (r) => ({ X: r.left, Y: r.top, Width: r.width, Height: r.height });
+	const named = /^(Repeats|Ready|When overdue|Project|Priority|Labels): .*, change$/;
+	const rows = [...this.querySelectorAll("button")].filter((b) =>
+		named.test(b.getAttribute("aria-label") ?? "") || b.textContent.trim() === "Add a label");
+	const Rows = rows.map((b) => {
+		let row = b;
+		while (row && getComputedStyle(row).display !== "grid") row = row.parentElement;
+		const [mark, label] = row.children;
+		const icon = mark.querySelector("svg").getBoundingClientRect();
+		const l = label.getBoundingClientRect();
+		const s = getComputedStyle(b);
+		const inside = words(b);
+		const first = inside[0].getBoundingClientRect();
+		return {
+			Name: label.textContent,
+			Label: baseline(label),
+			LabelLines: Math.round(l.height / parseFloat(getComputedStyle(label).lineHeight)),
+			LineMiddle: l.top + l.height / 2,
+			IconMiddle: icon.top + icon.height / 2,
+			IconLeft: icon.left,
+			ValueLeft: b.getBoundingClientRect().left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft),
+			FirstLine: inside.filter((e) => e.getBoundingClientRect().top < first.bottom).map(baseline),
+		};
+	});
+	const headline = [...this.querySelectorAll("button")].find((b) =>
+		/^Due: /.test(b.getAttribute("aria-label") ?? "") || b.textContent.trim() === "Add a date");
+	const pills = [...this.querySelectorAll("button")].filter((b) =>
+		/^(Today|Tomorrow|In a week)\b|^Add a (repeat|ready date|ready lead)$/.test(b.getAttribute("aria-label") ?? b.textContent.replace(/\u200b/g, "").trim()));
+	return {
+		Rows,
+		Headings: [...this.querySelectorAll("[role=group] > h2, [role=group] > h3")].map((h) => h.getBoundingClientRect().left),
+		Tile: headline ? box(headline.children[0].getBoundingClientRect()) : null,
+		DateLines: headline ? box(headline.children[1].getBoundingClientRect()) : null,
+		// The pills' baselines, by the line each is on (they wrap).
+		Pills: Object.values(Object.groupBy(pills, (p) => Math.round(p.getBoundingClientRect().top)))
+			.map((line) => line.map((p) => baseline(words(p)[0]))),
+	};
+}`
+
+// rowHeightJS is the height of the row this, a value's button, is in.
+const rowHeightJS = `function () {
+	let row = this;
+	while (row && getComputedStyle(row).display !== "grid") row = row.parentElement;
+	return row.getBoundingClientRect().height;
+}`
+
+// TestTheTaskPanelsFieldsAlign: in the task's panel and in a phone's
+// sheet, in both themes, every row's label, value and small words share
+// one baseline, its icon centred on that line; no label wraps; the values
+// start at one left edge across both groups; the group headings, the
+// icons and the date's tile share a left edge, and the tile is centred on
+// the two lines beside it; the pills share one baseline; and on desktop a
+// row is as tall under the mouse as at rest.
+func TestTheTaskPanelsFieldsAlign(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("aligned")
+	me := h.Me(u)
+	home := h.CreateProject(u, "Home")
+	errands := h.CreateLabel(u, home.ID, "errands")
+	garden := h.CreateLabel(u, home.ID, "garden")
+	due := addDays(t, me.Today, 9)
+	full := h.CreateTask(u, wire.TaskCreate{Title: "Pay the quarterly tax", ProjectID: &home.ID, DueDate: &due,
+		RRule: ptr("FREQ=MONTHLY;INTERVAL=3"), RepeatMode: ptr("schedule"), ReadyLeadDays: ptr(7), Priority: ptr(1),
+		LabelIDs: []uuid.UUID{errands.ID, garden.ID}})
+	bare := h.CreateTask(u, wire.TaskCreate{Title: "Think about the shed"})
+	near := func(want, got float64, tolerance float64, format string, args ...any) {
+		t.Helper()
+		assert.InDelta(t, want, got, tolerance, append([]any{format}, args...)...)
+	}
+
+	for _, layout := range []string{"desktop", "phone"} {
+		if layout == "phone" {
+			h.Phone()
+		}
+		for _, scheme := range []string{"light", "dark"} {
+			h.SetScheme(scheme)
+			what := layout + ", " + scheme
+			view := func(title string) El {
+				if layout == "phone" {
+					return Dialog(title)
+				}
+				return Panel(title)
+			}
+
+			h.Go("/task/" + full.ID.String())
+			h.WaitVisible(view("Pay the quarterly tax"))
+			h.WaitAttr("html", "data-theme", scheme)
+			h.WaitSettled()
+			h.WaitStill()
+			var f FieldLines
+			h.measure(view("Pay the quarterly tax"), fieldLinesJS, &f)
+			names := []string{}
+			for _, r := range f.Rows {
+				names = append(names, r.Name)
+			}
+			require.Equal(t, []string{"Repeats", "Ready", "When overdue", "Project", "Priority", "Labels"}, names,
+				"%s: the rows", what)
+			for _, r := range f.Rows {
+				assert.Equal(t, 1.0, r.LabelLines, "%s: %s's label is one line", what, r.Name)
+				require.NotEmpty(t, r.FirstLine, "%s: %s's value has words", what, r.Name)
+				for i, b := range r.FirstLine {
+					near(r.Label, b, 0.5, "%s: %s's words (%d of the first line) are on the label's baseline", what, r.Name, i)
+				}
+				near(r.LineMiddle, r.IconMiddle, 1, "%s: %s's icon is centred on its line", what, r.Name)
+				near(f.Rows[0].ValueLeft, r.ValueLeft, 0.5, "%s: %s's value starts at the values' edge", what, r.Name)
+				near(f.Rows[0].IconLeft, r.IconLeft, 0.5, "%s: %s's icon is at the icons' edge", what, r.Name)
+			}
+			require.Len(t, f.Headings, 2, "%s: Schedule and Organize", what)
+			for _, left := range f.Headings {
+				near(left, f.Rows[0].IconLeft, 1, "%s: a group's heading starts at the icons' edge", what)
+			}
+			near(f.Headings[0], f.Tile.X, 1, "%s: the tile starts at the headings' edge", what)
+			near(f.DateLines.Y+f.DateLines.Height/2, f.Tile.Y+f.Tile.Height/2, 1,
+				"%s: the tile is centred on the date's two lines", what)
+
+			if layout == "desktop" {
+				// Under the mouse a value shows the chip's ground in its own
+				// padding: nothing moves.
+				for _, r := range f.Rows {
+					value := RoleMatching("button", `^`+regexp.QuoteMeta(r.Name)+`: .*, change$`)
+					h.moveMouseAway()
+					var rest, hover float64
+					h.measure(value, rowHeightJS, &rest)
+					h.Hover(value)
+					h.WaitStill()
+					h.measure(value, rowHeightJS, &hover)
+					assert.Equal(t, rest, hover, "%s: %s's row is as tall under the mouse", what, r.Name)
+				}
+				h.moveMouseAway()
+			}
+
+			// A task with nothing set: the quick dates and the ready date's pill.
+			h.Go("/task/" + bare.ID.String())
+			h.WaitVisible(view("Think about the shed"))
+			h.WaitSettled()
+			h.WaitStill()
+			var b FieldLines
+			h.measure(view("Think about the shed"), fieldLinesJS, &b)
+			count := 0
+			for l, line := range b.Pills {
+				for i, p := range line {
+					count++
+					near(line[0], p, 0.5, "%s: pill %d of line %d is on its line's baseline", what, i, l)
+				}
+			}
+			require.Equal(t, 4, count, "%s: three quick dates and Ready date", what)
+			near(b.Headings[0], b.Tile.X, 1, "%s: the empty tile starts at the headings' edge", what)
+		}
+	}
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

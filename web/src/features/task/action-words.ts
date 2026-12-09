@@ -1,6 +1,5 @@
 import type { DateString, Task } from "@/api/types.gen";
 import { dueWords } from "@/lib/dates";
-import { describe, skipWarning } from "@/lib/repeat";
 
 /**
  * What the toasts of a task's actions say: what the action
@@ -8,9 +7,8 @@ import { describe, skipWarning } from "@/lib/repeat";
  * server's answer's dates and the rows' words (dueWords), so that a toast
  * and the row it leaves behind say a date alike. They are the CLI's action
  * lines' details (internal/cli: done's "next due …" or "repeats no more",
- * skip's "skipped … next due …", reopen's "due …", and edit's warning that
- * a repeat skips months), never a date the app worked out itself: the next
- * date is the server's.
+ * skip's "skipped … next due …" and reopen's "due …"), never a date the
+ * app worked out itself: the next date is the server's.
  */
 
 /** A toast about one task: its title names what was done to it, its description what came of it. */
@@ -79,21 +77,4 @@ export function skippedText(
 export function reopenedToast(t: Task, today: DateString | null): TaskToast {
   const due = t.due_date === null ? null : `Due ${dueWords(t.due_date, t.due_time, today)}`;
   return described(`Reopened “${t.title}”`, due);
-}
-
-/**
- * What a row menu's quick date says when it moved a repeating task onto a
- * day some months or years lack, which the CLI warns of as gray edit --due
- * makes it (skipWarning, the port of its SkipWarning, decides): the repeat
- * in the panel's Repeats row's words (describe), "Repeats every month on
- * the 31st (months without a 31st are skipped)", under "Rescheduled “…”". The quick
- * dates close the Due editor, whose Repeats row would say so; the row shows
- * the new date. null when the rule skips nothing there.
- */
-export function rescheduledToast(t: Task): TaskToast | null {
-  if (t.rrule === null || t.due_date === null || skipWarning(t.rrule, t.due_date) === "") {
-    return null;
-  }
-  const repeat = describe(t.rrule, t.due_date);
-  return repeat === null ? null : described(`Rescheduled “${t.title}”`, `Repeats ${repeat}`);
 }

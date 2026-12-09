@@ -1,12 +1,21 @@
 import { cn } from "@/ui/cn";
 
 /** A label's name in a chip. The name is the user's text, rendered as text. */
-export function LabelChip({ name, size }: { name: string; size: "desktop" | "phone" }) {
+export function LabelChip({
+  name,
+  size,
+  className,
+}: {
+  name: string;
+  size: "desktop" | "phone";
+  className?: string;
+}) {
   return (
     <span
       className={cn(
         "inline-block max-w-full truncate rounded-sm bg-chip px-[7px] py-px align-middle text-fg",
         size === "phone" ? "text-[13px]" : "text-meta",
+        className,
       )}
     >
       {name}

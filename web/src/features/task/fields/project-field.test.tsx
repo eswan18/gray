@@ -5,11 +5,11 @@ import type { Task } from "@/api/types.gen";
 import { project, task as makeTask, user as makeUser } from "@/test/fixtures";
 import { gray, timeout } from "@/test/http";
 import { server } from "@/test/server";
-import { arrowOnClosedSelect, fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
+import { fakeClockForScreens, settle, settleSteps } from "@/test/task-panel";
 import { brief, label, openPanel, toastTexts, where } from "@/test/task-pieces";
 
-// The Project row: a native select of
-// the caller's projects. A move takes the task's labels off, since labels
+// The Project row: a picker of the
+// caller's projects, with a field to filter them. A move takes the task's labels off, since labels
 // belong to a project (ops.MoveTask retires every label link), so the panel
 // warns first, naming them, and says after which the server removed. A move
 // is sent once (not repeatable) and is not shown before it is answered.
@@ -36,12 +36,16 @@ async function open(t: Task = LABELLED) {
 }
 
 // hidden: a modal dialog hides the rest of the page from the accessibility tree while open.
-const select = () =>
-  screen.getByRole<HTMLSelectElement>("combobox", { name: "Project", hidden: true });
+const select = () => screen.getByRole("listbox", { name: "Project", hidden: true });
+const filterField = () => screen.getByRole("combobox", { name: "Filter projects" });
+const noPicker = () => screen.queryByRole("dialog", { name: "Project" }) === null;
+/** The option the keys are on. */
+const onOption = () =>
+  document.getElementById(filterField().getAttribute("aria-activedescendant") ?? "");
 const dialog = () => screen.getByRole("alertdialog", { name: "Move to Work?" });
 const noDialog = () => screen.queryByRole("alertdialog") === null;
 const chipCount = () =>
-  document.querySelector("[data-labels]")?.querySelectorAll("[data-chip]").length;
+  document.querySelector("[data-labels]")?.querySelectorAll("[data-chip]").length ?? 0;
 
 // The row's value: a button named "Project: <name>, change", as every field's.
 const valueButton = () =>
@@ -50,27 +54,26 @@ const valueButton = () =>
 const shows = (name: string) =>
   valueButton().getAttribute("aria-label") === `Project: ${name}, change`;
 
-/** Opens the row's select from its value, unless it is open. */
+/** Opens the row's picker from its value, unless it is open. */
 async function openSelect(user: Awaited<ReturnType<typeof open>>["user"]) {
-  if (screen.queryByRole("combobox", { name: "Project", hidden: true }) === null) {
-    await user.click(valueButton());
-  }
+  if (noPicker()) await user.click(valueButton());
+  await settle(() => screen.queryByRole("listbox", { name: "Project", hidden: true }) !== null);
   return select();
 }
 
 async function choose(user: Awaited<ReturnType<typeof open>>["user"], name: string) {
   await openSelect(user);
   await settle(() => within(select()).queryByRole("option", { name }) !== null);
-  await user.selectOptions(select(), name);
+  await user.click(within(select()).getByRole("option", { name }));
 }
 
 describe("the Project row", () => {
-  it("shows the project as a button that opens a select of the caller's projects, the task's chosen", async () => {
+  it("shows the project as a button that opens a picker of the caller's projects, the task's checked", async () => {
     const { user } = await open();
     expect(shows("Home")).toBe(true);
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(noPicker()).toBe(true);
     await openSelect(user);
-    expect(select()).toHaveFocus();
+    expect(filterField()).toHaveFocus();
     await settle(() => within(select()).queryAllByRole("option").length === 3);
     // The last makes a project, rather than being one (see "a new project").
     expect(
@@ -78,22 +81,53 @@ describe("the Project row", () => {
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual(["Home", "Work", "New project…"]);
-    expect(select().value).toBe(HOME.id);
+    expect(within(select()).getByRole("option", { name: "Home" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(onOption()).toHaveTextContent("Home");
   });
 
-  it("shows the task's project while the projects are read", async () => {
-    const { user } = await open();
-    expect(shows("Home")).toBe(true);
+  it("lists the task's project, checked, when the projects read do not", async () => {
+    const { user } = await openPanel(BARE, { me: ME, projects: [WORK], labels: [] });
     await openSelect(user);
-    expect(select().value).toBe(HOME.id);
-    expect(select()).toHaveDisplayValue("Home");
+    await settle(() => within(select()).queryAllByRole("option").length === 3);
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .map((o) => [o.textContent, o.getAttribute("aria-selected")]),
+    ).toEqual([
+      ["Home", "true"],
+      ["Work", "false"],
+      ["New project…", "false"],
+    ]);
   });
 
-  it("closes the select unchanged on Escape, focus back on the value, the panel open", async () => {
+  it("filters the projects by name as it is typed in, keeping New project…", async () => {
+    const { user } = await open();
+    await openSelect(user);
+    await settle(() => within(select()).queryAllByRole("option").length === 3);
+    await user.type(filterField(), "wo");
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Work", "New project…"]);
+    expect(onOption()).toHaveTextContent("Work");
+    await user.type(filterField(), "x");
+    expect(screen.getByText("No project has that name.")).toBeInTheDocument();
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["New project…"]);
+  });
+
+  it("closes the picker unchanged on Escape, focus back on the value, the panel open", async () => {
     const { srv, user } = await open();
     await openSelect(user);
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    await settle(noPicker);
     expect(valueButton()).toHaveFocus();
     expect(where()).toBe(`/task/${LABELLED.id}`);
     expect(srv.writes()).toEqual([]);
@@ -101,19 +135,19 @@ describe("the Project row", () => {
 });
 
 describe("by keyboard", () => {
-  /** The select open, its projects listed. */
+  /** The picker open, its projects listed. */
   async function listed(user: Awaited<ReturnType<typeof open>>["user"]) {
     await openSelect(user);
     await settle(() => within(select()).queryAllByRole("option").length === 3);
   }
 
-  it("moves through the projects with the arrows, moving nothing, and moves to the one shown on Enter", async () => {
+  it("moves through the projects with the arrows, moving nothing, and moves to the one it is on with Enter", async () => {
     const { srv, user } = await open(BARE);
     await listed(user);
-    arrowOnClosedSelect(select(), "ArrowDown"); // Work
+    await user.keyboard("{ArrowDown}"); // Work
+    expect(onOption()).toHaveTextContent("Work");
+    expect(filterField()).toHaveFocus();
     await settleSteps();
-    expect(select()).toHaveFocus();
-    expect(select()).toHaveDisplayValue("Work");
     expect(srv.writes()).toEqual([]);
     await user.keyboard("{Enter}");
     await settle(() => toastTexts().length === 1);
@@ -126,7 +160,7 @@ describe("by keyboard", () => {
   it("asks first on Enter for a task with labels, naming them", async () => {
     const { srv, user } = await open();
     await listed(user);
-    arrowOnClosedSelect(select(), "ArrowDown");
+    await user.keyboard("{ArrowDown}");
     await settleSteps();
     expect(noDialog()).toBe(true);
     await user.keyboard("{Enter}");
@@ -135,36 +169,21 @@ describe("by keyboard", () => {
     expect(srv.writes()).toEqual([]);
   });
 
-  it("moves to the project the arrows reached when focus leaves it", async () => {
+  it("moves nothing on Escape after the arrows moved", async () => {
     const { srv, user } = await open(BARE);
     await listed(user);
-    arrowOnClosedSelect(select(), "ArrowDown");
-    await settleSteps();
-    expect(srv.writes()).toEqual([]);
-    await user.tab();
-    await settle(() => srv.writes().length === 1);
-    expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
-  });
-
-  it("takes back the projects moved through on Escape, moving nothing", async () => {
-    const { srv, user } = await open(BARE);
-    await listed(user);
-    arrowOnClosedSelect(select(), "ArrowDown");
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    await user.keyboard("{ArrowDown}{Escape}");
+    await settle(noPicker);
     expect(valueButton()).toHaveFocus();
     expect(shows("Home")).toBe(true);
     await settleSteps();
     expect(srv.writes()).toEqual([]);
   });
 
-  it("moves at once on a choice made in the open list, after the key that opened it", async () => {
+  it("moves to what the filter leaves on Enter", async () => {
     const { srv, user } = await open(BARE);
     await listed(user);
-    fireEvent.keyDown(select(), { key: "ArrowDown" });
-    fireEvent.keyUp(select(), { key: "ArrowDown" });
-    await settleSteps(2);
-    fireEvent.change(select(), { target: { value: WORK.id } });
+    await user.type(filterField(), "work{Enter}");
     await settle(() => srv.writes().length === 1);
     expect(srv.writes()).toEqual([`POST move {"project_id":"${WORK.id}"}`]);
   });
@@ -356,11 +375,11 @@ describe("with the task's other edits", () => {
   it("names the labels a label change still on its way will have put on", async () => {
     const { srv, user } = await open(BARE);
     srv.hold("PUT labels");
-    await user.click(screen.getByRole("button", { name: "Change labels" }));
+    await user.click(screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }));
     await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
     await user.click(screen.getByRole("checkbox", { name: "phone" }));
     await user.keyboard("{Escape}");
-    // The popover closes, and gives focus back to Change labels, before
+    // The popover closes, and gives focus back to the Labels row's value, before
     // the next click a person could make.
     await brief();
     await choose(user, "Work");
@@ -398,7 +417,7 @@ describe("a new project", () => {
     await settle(() => within(select()).queryByRole("option", { name: "New project…" }) !== null);
   }
 
-  it("is the select's last option", async () => {
+  it("is the picker's last choice", async () => {
     const { user } = await open();
     await listed(user);
     expect(
@@ -413,20 +432,17 @@ describe("a new project", () => {
     await choose(user, "New project…");
     await settle(() => !noForm());
     expect(nameField()).toHaveFocus();
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+    expect(screen.queryByRole("listbox", { name: "Project" })).toBeNull();
     await settleSteps();
     expect(srv.writes()).toEqual([]);
     expect(toastTexts()).toEqual([]);
   });
 
-  it("is passed over by the arrows, and opens the field on Enter", async () => {
+  it("is reached by the arrows, and opens the field on Enter", async () => {
     const { srv, user } = await open(BARE);
     await listed(user);
-    arrowOnClosedSelect(select(), "ArrowDown"); // Work
-    arrowOnClosedSelect(select(), "ArrowDown"); // New project…
-    await settleSteps();
-    expect(select()).toHaveDisplayValue("New project…");
-    expect(select()).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}"); // Work, New project…
+    expect(onOption()).toHaveTextContent("New project…");
     expect(noForm()).toBe(true);
     await user.keyboard("{Enter}");
     await settle(() => !noForm());
@@ -435,35 +451,26 @@ describe("a new project", () => {
     expect(srv.writes()).toEqual([]);
   });
 
-  it("chooses nothing when focus leaves it shown by the arrows: no move, no field", async () => {
-    const { srv, user } = await open(BARE);
-    await listed(user);
-    arrowOnClosedSelect(select(), "ArrowDown");
-    arrowOnClosedSelect(select(), "ArrowDown");
-    await settleSteps();
-    await user.tab();
-    await settleSteps();
-    expect(srv.writes()).toEqual([]);
-    expect(noForm()).toBe(true);
-    expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
-    expect(shows("Home")).toBe(true);
-  });
-
-  it("closes on Escape, and on Cancel, sending nothing, the panel open and focus back on the value", async () => {
+  it("goes back to the projects on Escape, and on Cancel, sending nothing, the panel open", async () => {
     const { srv, user } = await open(BARE);
     await choose(user, "New project…");
     await settle(() => !noForm());
     await user.type(nameField(), "Garden");
     await user.keyboard("{Escape}");
-    expect(noForm()).toBe(true);
-    expect(valueButton()).toHaveFocus();
-    expect(screen.getByRole("complementary", { name: "Pay rent" })).toBeInTheDocument();
+    await settle(() => !noPicker() && noForm());
+    await settle(() => document.activeElement === filterField());
+    expect(
+      screen.getByRole("complementary", { name: "Pay rent", hidden: true }),
+    ).toBeInTheDocument();
     expect(where()).toBe(`/task/${BARE.id}`);
 
     await choose(user, "New project…");
     await settle(() => !noForm());
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(noForm()).toBe(true);
+    await settle(() => !noPicker() && noForm());
+    // Escape now closes the picker, focus back on the value.
+    await user.keyboard("{Escape}");
+    await settle(noPicker);
     expect(valueButton()).toHaveFocus();
     await settleSteps();
     expect(srv.writes()).toEqual([]);

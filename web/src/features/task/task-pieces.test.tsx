@@ -35,6 +35,12 @@ const TASK = makeTask({
   updated_at: AT,
 });
 
+/** Chooses name in the Project picker, once its projects are listed. */
+async function pickProject(user: { click(el: Element): Promise<void> }, name: string) {
+  await settle(() => screen.queryByRole("option", { name }) !== null);
+  await user.click(screen.getByRole("option", { name }));
+}
+
 it("exports the four pieces the host takes", () => {
   expect(Object.keys(taskPieces).sort()).toEqual(["actions", "comments", "labels", "project"]);
 });
@@ -57,7 +63,7 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
       .map((el) => el.getAttribute("aria-label") ?? el.textContent);
   expect(small(screen.getByRole("dialog", { name: "Water plants" }))).toEqual([]);
 
-  await user.click(screen.getByRole("button", { name: "Change labels" }));
+  await user.click(screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }));
   await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
   expect(small(screen.getByRole("dialog", { name: "Labels" }))).toEqual([]);
   // The new label's form, and the label it offers instead of one it has.
@@ -72,15 +78,21 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
   // Each Escape closed only what was on top: the form, then the popover.
   expect(screen.getByRole("dialog", { name: "Water plants" })).toBeInTheDocument();
 
-  // The new project's form, in the select's place.
+  // The new project's form, in the list's place.
   await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
-  await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "New project…");
+  await pickProject(user, "New project…");
   await settle(() => screen.queryByRole("textbox", { name: "Name of the new project" }) !== null);
-  expect(small(screen.getByRole("dialog", { name: "Water plants" }))).toEqual([]);
+  expect(small(screen.getByRole("dialog", { name: "Project" }))).toEqual([]);
+  // Escape goes back to the projects, which are 48 px rows.
   await user.keyboard("{Escape}");
-
-  await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
-  await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "Work");
+  await settle(() => screen.queryByRole("listbox", { name: "Project" }) !== null);
+  expect(small(screen.getByRole("dialog", { name: "Project" }))).toEqual([]);
+  expect(
+    within(screen.getByRole("listbox", { name: "Project" }))
+      .getAllByRole("option")
+      .every((o) => o.classList.contains("min-h-12")),
+  ).toBe(true);
+  await pickProject(user, "Work");
   await settle(() => screen.queryByRole("alertdialog") !== null);
   expect(small(screen.getByRole("alertdialog"))).toEqual([]);
 });
@@ -129,7 +141,7 @@ describe("accessibility", () => {
         fields: { label_ids: ["a label must belong to the task's project"] },
       }),
     );
-    await user.click(screen.getByRole("button", { name: "Change labels" }));
+    await user.click(screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }));
     await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
     expect(await violations()).toEqual([]);
     await user.click(screen.getByRole("checkbox", { name: "phone" }));
@@ -158,7 +170,7 @@ describe("accessibility", () => {
     // A new project: its form, a name refused beside it, and the move's
     // question once it is made (the task has labels).
     await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "New project…");
+    await pickProject(user, "New project…");
     await settle(() => screen.queryByRole("textbox", { name: "Name of the new project" }) !== null);
     expect(await violations()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Add project" }));
@@ -177,7 +189,7 @@ describe("accessibility", () => {
 
     // The move's warning.
     await user.click(screen.getByRole("button", { name: /^Project: .*, change$/ }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Project" }), "Work");
+    await pickProject(user, "Work");
     await settle(() => screen.queryByRole("alertdialog") !== null);
     expect(await violations()).toEqual([]);
     await user.click(

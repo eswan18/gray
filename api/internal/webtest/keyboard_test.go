@@ -319,56 +319,64 @@ func TestThePanelOverThePage(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
-// TestTheSelectsTakeTheKeyboard: the panel's Priority and Project selects
-// save nothing while the arrows go through their options, and save what
-// they show on Enter. On Linux, Chrome moves a closed select's value on an
-// arrow key and fires change at once; the first arrow used to save and
-// close it. On macOS the arrow opens the list instead (in this browser,
-// nothing moves), and what is saved is still what was shown.
-func TestTheSelectsTakeTheKeyboard(t *testing.T) {
+// TestThePickersTakeTheKeyboard: the panel's Priority and Project pickers
+// save nothing while the arrows go through their choices, and save the one
+// they are on at Enter, which closes the picker and puts focus back on the
+// value. Focus stays on the list (Priority) or on the filter's field
+// (Project), which names the choice the arrows are on.
+func TestThePickersTakeTheKeyboard(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("arrows")
-	work := h.CreateProject(u, "Work")
+	h.CreateProject(u, "Work")
 	task := h.CreateTask(u, wire.TaskCreate{Title: "Sort the post"})
 	h.Go("/task/" + task.ID.String())
 	h.WaitVisible(Panel("Sort the post"))
 	h.WaitSettled()
 
-	// shown is the select's option as it shows it now.
-	shown := func(e El) (value, label string) {
-		var v [2]string
-		h.Eval(`(() => {
-			const s = document.activeElement;
-			return s instanceof HTMLSelectElement ? [s.value, s.selectedOptions[0].text] : ["", ""];
-		})()`, &v)
+	// on is the words of the choice the arrows are on: the option the
+	// focused list or field names (aria-activedescendant).
+	on := func(e El) string {
 		require.Equal(t, true, h.HasFocus(e), "%s has focus", e)
-		return v[0], v[1]
+		var words string
+		h.Eval(`(() => {
+			const id = document.activeElement?.getAttribute("aria-activedescendant");
+			return (id && document.getElementById(id)?.getAttribute("aria-label")) ||
+				(id && document.getElementById(id)?.textContent) || "";
+		})()`, &words)
+		return words
 	}
 
-	// Priority: two arrows, then Enter.
+	// Priority: from None, two arrows up, then Enter.
 	h.Click(ValueButton("Priority"))
-	h.WaitFocus(Field("Priority"))
-	h.Press("ArrowDown")
-	h.Press("ArrowDown")
+	list := Role("listbox", "Priority")
+	h.WaitFocus(list)
+	assert.Equal(t, "None", on(list), "the keys start on the task's own")
+	h.Press("ArrowUp")
+	h.Press("ArrowUp")
+	assert.Equal(t, "P2", on(list))
 	h.WaitAPIIdle()
-	value, label := shown(Field("Priority"))
 	assert.Equal(t, 4, h.Task(u, task.ID).Priority, "the arrows saved nothing")
 	h.Press("Enter")
-	h.WaitFocus(Button("Priority: " + label + ", change"))
+	h.WaitGone(Dialog("Priority"))
+	h.WaitFocus(Button("Priority: P2, change"))
 	h.WaitAPIIdle()
-	assert.Equal(t, value, fmt.Sprint(h.Task(u, task.ID).Priority), "Enter saved what was shown")
+	assert.Equal(t, 2, h.Task(u, task.ID).Priority, "Enter saved what the arrows were on")
 
 	// Project: an arrow, then Enter.
 	h.Click(ValueButton("Project"))
-	h.WaitFocus(Field("Project"))
+	filter := Role("combobox", "Filter projects")
+	h.WaitFocus(filter)
+	before := on(filter)
 	h.Press("ArrowDown")
+	label := on(filter)
+	require.NotEqual(t, before, label, "the arrow moved")
 	h.WaitAPIIdle()
-	value, label = shown(Field("Project"))
-	assert.NotEqual(t, work.ID, h.Task(u, task.ID).ProjectID, "the arrow moved nothing")
+	assert.Equal(t, task.ProjectID, h.Task(u, task.ID).ProjectID, "the arrow moved nothing")
 	h.Press("Enter")
+	h.WaitGone(Dialog("Project"))
 	h.WaitFocus(Button("Project: " + label + ", change"))
 	h.WaitAPIIdle()
-	assert.Equal(t, value, h.Task(u, task.ID).ProjectID.String(), "Enter moved it where was shown")
+	assert.Equal(t, h.projectNamed(u, label).ID, h.Task(u, task.ID).ProjectID, "Enter moved it where the arrow was")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }

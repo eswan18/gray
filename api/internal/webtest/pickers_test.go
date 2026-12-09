@@ -131,7 +131,7 @@ func TestALabelsNameIgnoresCase(t *testing.T) {
 	// The cached list holds the label: Urgent is urgent, and nothing is sent.
 	h.Go("/task/" + bank.ID.String())
 	h.WaitVisible(Panel("Call the bank"))
-	h.Click(Button("Change labels"))
+	h.Click(LabelsValue())
 	h.WaitVisible(labels)
 	h.WaitText("This project has no labels yet.")
 	h.Click(newLabel)
@@ -174,7 +174,7 @@ func TestALabelsNameIgnoresCase(t *testing.T) {
 	h.WaitAPIIdle()
 	h.Go("/task/" + report.ID.String())
 	h.WaitVisible(Panel("File the report"))
-	h.Click(Button("Change labels"))
+	h.Click(LabelsValue())
 	h.WaitVisible(labels)
 	h.WaitText("This project has no labels yet.")
 	h.CreateLabel(u, work.ID, "Urgent")
@@ -239,7 +239,7 @@ func TestCreateFromThePickers(t *testing.T) {
 	// The panel: a new label, made in the task's project and put on it.
 	h.Go("/task/" + id.String())
 	h.WaitVisible(Panel("Plant bulbs"))
-	h.Click(Button("Change labels"))
+	h.Click(LabelsValue())
 	labels := Dialog("Labels")
 	h.WaitVisible(labels)
 	h.WaitText("This project has no labels yet.")
@@ -262,8 +262,8 @@ func TestCreateFromThePickers(t *testing.T) {
 	// The panel's move: a new project, then the question any move of a task
 	// with labels asks, naming the label it removes.
 	h.Click(ValueButton("Project"))
-	h.waitOption(Field("Project"), "New project…")
-	h.Choose(Field("Project"), "New project…")
+	h.WaitVisible(ListOption("New project…"))
+	h.Click(ListOption("New project…"))
 	name = Field("Name of the new project")
 	h.WaitFocus(name)
 	h.Type(name, "Greenhouse")
@@ -328,7 +328,7 @@ func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	// Project, and the move's question cancelled.
 	h.Go("/task/" + task.ID.String())
 	h.WaitVisible(Dialog("Sweep"))
-	h.Click(Button("Change labels"))
+	h.Click(LabelsValue())
 	h.WaitVisible(Dialog("Labels"))
 	h.Click(Checkbox("chore"))
 	h.waitUntil("the server to hold the label", func(context.Context) (bool, error) {
@@ -338,8 +338,8 @@ func TestCreateFromThePickersOnAPhone(t *testing.T) {
 	h.WaitGone(Dialog("Labels"))
 	h.WaitVisible(Dialog("Sweep")) // the popover's Escape closed it alone
 	h.Click(ValueButton("Project"))
-	h.waitOption(Field("Project"), "New project…")
-	h.Choose(Field("Project"), "New project…")
+	h.WaitVisible(ListOption("New project…"))
+	h.Click(ListOption("New project…"))
 	name = Field("Name of the new project")
 	h.WaitFocus(name)
 	h.Type(name, "Shed")

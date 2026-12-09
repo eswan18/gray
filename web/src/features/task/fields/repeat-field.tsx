@@ -1,9 +1,11 @@
-import { Check } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Check, Repeat } from "lucide-react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { isApiError, messages } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
 import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
+import { ChoiceList } from "@/features/task/pickers/choice-list";
+import { Segmented } from "@/features/task/pickers/segmented";
 import {
   carryNote,
   carryReady,
@@ -27,7 +29,6 @@ import {
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
-import { Select } from "@/ui/select";
 
 export type { FieldLayout };
 
@@ -44,7 +45,22 @@ export type RepeatFieldProps = {
   layout?: FieldLayout;
 };
 
-/** What the preset select can hold: a preset's kind, or the task's own rule kept as it is. */
+/**
+ * A task's repeat as the Repeats row shows it: the rule in words (or as
+ * it is), with its mode beside it, "on schedule". The row's name says
+ * both, as repeatText does.
+ */
+export function repeatShown(task: Pick<Task, "rrule" | "due_date" | "repeat_mode">): {
+  value: string;
+  aside?: string;
+} {
+  if (task.rrule === null) return { value: repeatText(task) };
+  const words = describe(task.rrule, task.due_date);
+  const value = words === null ? task.rrule : words[0].toUpperCase() + words.slice(1);
+  return task.repeat_mode === null ? { value } : { value, aside: modeWords(task.repeat_mode) };
+}
+
+/** What the preset list can hold: a preset's kind, or the task's own rule kept as it is. */
 type Choice = Preset["kind"] | "custom";
 type Unit = "day" | "week" | "month";
 
@@ -155,58 +171,81 @@ function serverErrors(err: unknown): ServerErrors {
 const control = controlClass;
 
 /**
- * The Repeats row of the task panel: the task's
- * repeat in words with its mode, and a button that opens the editor. The
- * editor offers the presets, every N months on the last day of the month
- * among them, and the repeat mode; warns, as the CLI does, when a monthly
- * or yearly repeat will skip months or years without the due date's day,
- * naming the first, and points to the choice that avoids it; says, before
- * saving, what becomes of the task's ready date or lead, which it carries
- * over as gray edit does (carryReady); shows a rule set elsewhere as it is,
- * and keeps it unless a preset is chosen; and sends only what changes
- * (repeatPatch). Escape or Cancel closes it unsent, and focus goes back to
- * the value.
+ * The Repeats row of the task panel: the task's repeat in words with its
+ * mode, a button that opens the repeat's picker (RepeatEditor). Escape,
+ * Cancel or Save closes it, and focus goes back to the value; while a
+ * save is out it stays, so that a refusal is seen beside the controls.
  */
 export function RepeatField({ task, me, onSave, layout = "desktop" }: RepeatFieldProps) {
-  const [editing, setEditing] = useState(false);
-  // The row (FieldRow) puts focus back on the value when the editor closes;
-  // the editor handles its own Escape, which waits while a save is out.
+  const [open, setOpen] = useState(false);
+  const saving = useRef(false);
+  const shown = repeatShown(task);
   return (
     <FieldRow
+      icon={Repeat}
       label="Repeats"
       layout={layout}
-      value={repeatText(task)}
-      onEdit={() => setEditing(true)}
-      editing={editing}
-    >
-      {(ids) => (
-        <RepeatEditor
-          task={task}
-          me={me}
-          onSave={onSave}
-          layout={layout}
-          labelId={ids.labelId}
-          onClose={() => setEditing(false)}
-        />
-      )}
-    </FieldRow>
+      value={shown.value}
+      aside={shown.aside}
+      picker={{
+        open,
+        onOpenChange: (next) => {
+          if (next || !saving.current) setOpen(next);
+        },
+        shape: "form",
+        closeWord: "Cancel",
+        children: (
+          <RepeatEditor
+            task={task}
+            me={me}
+            onSave={onSave}
+            layout={layout}
+            onSaving={(now) => void (saving.current = now)}
+            onClose={() => setOpen(false)}
+          />
+        ),
+      }}
+    />
   );
 }
 
-type EditorProps = Required<RepeatFieldProps> & { labelId: string; onClose(): void };
+export type RepeatEditorProps = Required<RepeatFieldProps> & {
+  /** The heading that names the form, when it has one (the Due picker's Repeats). */
+  labelId?: string;
+  onClose(): void;
+  /** A save has gone out, or come back: the picker it is in must not close meanwhile. */
+  onSaving?(saving: boolean): void;
+};
 
-function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProps) {
+/**
+ * The repeat's editor, in its picker or the Due picker's Repeats: the
+ * presets, a list (ChoiceList), every N months on the last day of the
+ * month among them, and the repeat mode; warns, as the CLI does, when a
+ * monthly or yearly repeat will skip months or years without the due
+ * date's day, naming the first, and points to the choice that avoids it;
+ * says, before saving, what becomes of the task's ready date or lead,
+ * which it carries over as gray edit does (carryReady); shows a rule set
+ * elsewhere as it is, and keeps it unless a preset is chosen; and sends
+ * only what changes (repeatPatch). A preset chosen is only drafted: Save
+ * sends it, Cancel or Escape closes it unsent.
+ */
+export function RepeatEditor({
+  task,
+  me,
+  onSave,
+  layout,
+  labelId,
+  onClose,
+  onSaving,
+}: RepeatEditorProps) {
   const id = useId();
   const ids = {
-    preset: `${id}-preset`,
     custom: `${id}-custom`,
     days: `${id}-days`,
     daysError: `${id}-days-error`,
     interval: `${id}-interval`,
     intervalError: `${id}-interval-error`,
-    unit: `${id}-unit`,
     lastDay: `${id}-last-day`,
-    mode: `${id}-mode`,
     modeError: `${id}-mode-error`,
     ruleError: `${id}-rule-error`,
     warning: `${id}-warning`,
@@ -218,13 +257,8 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<ServerErrors>({});
-  const presetRef = useRef<HTMLSelectElement>(null);
   const firstDayRef = useRef<HTMLButtonElement>(null);
   const intervalRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    presetRef.current?.focus();
-  }, []);
 
   const change = (next: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...next }));
@@ -280,15 +314,18 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
       return;
     }
     setSaving(true);
+    onSaving?.(true);
     setRefused({});
     try {
       await onSave(patch);
     } catch (err) {
       setSaving(false);
+      onSaving?.(false);
       setRefused(serverErrors(err));
       return;
     }
     setSaving(false);
+    onSaving?.(false);
     onClose();
   };
 
@@ -296,6 +333,7 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
     if (e.key !== "Escape") return;
     // The edit's own Escape: the panel's must not close it as well. While
     // a save is out the editor stays, so that a refusal is seen beside it.
+    // (In a picker the picker hears Escape first, and keeps to the same.)
     e.preventDefault();
     e.stopPropagation();
     if (!saving) onClose();
@@ -313,14 +351,15 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
       noValidate
       onSubmit={(e) => void submit(e)}
       onKeyDown={onKeyDown}
-      className="flex min-w-0 flex-col items-start gap-2.5"
+      className="flex min-w-0 flex-col items-stretch gap-2.5"
     >
-      <Select
-        ref={presetRef}
-        id={ids.preset}
-        aria-labelledby={labelId}
-        aria-invalid={refused.rrule ? true : undefined}
-        aria-describedby={describedBy(
+      {/* A choice is drafted, not sent: the list is the form's first control, Save its last. */}
+      <ChoiceList
+        label="Repeats"
+        layout={layout}
+        current={draft.choice}
+        invalid={refused.rrule !== undefined}
+        describedBy={describedBy(
           draft.choice === "custom" && ids.custom,
           refused.rrule && ids.ruleError,
           warning && ids.warning,
@@ -328,19 +367,14 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
           undated && ids.undated,
           refused.other && ids.other,
         )}
-        value={draft.choice}
-        onChange={(e) => change({ choice: e.target.value as Choice })}
-        className={cn(control, phone && "min-h-11")}
-      >
-        {task.rrule !== null && fromRule(task.rrule).kind === "custom" && (
-          <option value="custom">Keep the current rule</option>
-        )}
-        {CHOICES.map((c) => (
-          <option key={c.value} value={c.value}>
-            {c.label}
-          </option>
-        ))}
-      </Select>
+        choices={[
+          ...(task.rrule !== null && fromRule(task.rrule).kind === "custom"
+            ? [{ key: "custom", label: "Keep the current rule" }]
+            : []),
+          ...CHOICES.map((c) => ({ key: c.value, label: c.label })),
+        ]}
+        onChoose={(choice) => change({ choice: choice as Choice })}
+      />
       {refused.rrule && (
         <p id={ids.ruleError} role="alert" className="text-small text-warn">
           {refused.rrule}
@@ -420,21 +454,13 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
               onChange={(e) => change({ n: e.target.value })}
               className={cn(control, "w-20", phone && "min-h-11")}
             />
-            <label htmlFor={ids.unit} className="sr-only">
-              Unit
-            </label>
-            <Select
-              id={ids.unit}
+            <Segmented
+              label="Unit"
+              layout={layout}
+              options={UNITS}
               value={draft.unit}
-              onChange={(e) => change({ unit: e.target.value as Unit })}
-              className={cn(control, phone && "min-h-11")}
-            >
-              {UNITS.map((u) => (
-                <option key={u.value} value={u.value}>
-                  {u.label}
-                </option>
-              ))}
-            </Select>
+              onChange={(unit) => change({ unit })}
+            />
           </div>
           {draft.unit === "month" && (
             <label
@@ -461,27 +487,22 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
 
       {repeats && (
         <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <label htmlFor={ids.mode} className="text-muted">
+          <div className="flex flex-wrap items-center gap-2">
+            <span aria-hidden="true" className="text-muted">
               Next date
-            </label>
-            <Select
-              id={ids.mode}
-              value={draft.mode}
-              aria-invalid={refused.mode ? true : undefined}
-              aria-describedby={refused.mode ? ids.modeError : undefined}
-              onChange={(e) => change({ mode: e.target.value })}
-              className={cn(control, phone && "min-h-11")}
-            >
-              {modes.map((m) => {
+            </span>
+            <Segmented
+              label="Next date"
+              layout={layout}
+              options={modes.map((m) => {
                 const words = modeWords(m);
-                return (
-                  <option key={m} value={m}>
-                    {words[0].toUpperCase() + words.slice(1)}
-                  </option>
-                );
+                return { value: m, label: words[0].toUpperCase() + words.slice(1) };
               })}
-            </Select>
+              value={draft.mode}
+              invalid={refused.mode !== undefined}
+              describedBy={refused.mode ? ids.modeError : undefined}
+              onChange={(mode) => change({ mode })}
+            />
           </div>
           {refused.mode && (
             <p id={ids.modeError} role="alert" className="text-small text-warn">
@@ -517,9 +538,12 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
         >
           {saving ? "Saving…" : "Save"}
         </Button>
-        <Button variant="ghost" size={layout} onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>
+        {/* A phone's sheet has its own at its top (Cancel, or the Due picker's Back). */}
+        {!phone && (
+          <Button variant="ghost" size={layout} onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+        )}
       </div>
       {undated && (
         <p id={ids.undated} className="text-small text-muted">

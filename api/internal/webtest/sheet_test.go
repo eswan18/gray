@@ -239,8 +239,8 @@ func TestPhoneTaskSheetOverItsList(t *testing.T) {
 }
 
 // TestPhoneTaskSheetEditing: the sheet holds the whole task and its
-// actions: a field's editor saves; Escape in an editor cancels the edit and
-// leaves the sheet open; a comment is added; and the delete's question lies
+// actions: a field's editor saves; Escape in a field's picker closes it
+// and leaves the sheet open, and a day chosen in it saves; a comment is added; and the delete's question lies
 // over the sheet, where Escape closes the question alone and Delete closes
 // both. The question passes axe over the sheet in both themes.
 func TestPhoneTaskSheetEditing(t *testing.T) {
@@ -263,18 +263,23 @@ func TestPhoneTaskSheetEditing(t *testing.T) {
 		return h.Task(u, trip.ID).Title == "Plan the long trip", nil
 	})
 
-	// Escape in a field's editor cancels it alone.
-	h.Click(ValueButton("Due").Within(sheet))
-	h.WaitVisible(Field("Due date"))
+	// Escape in a field's picker, a sheet over the task's, closes it alone.
+	addDate := Button("Add a date").Within(sheet)
+	h.Click(addDate)
+	picker := Dialog("Due")
+	h.WaitVisible(picker)
 	h.Press("Escape")
-	h.WaitGone(Field("Due date"))
+	h.WaitGone(picker)
 	h.WaitVisible(sheet)
+	h.WaitFocus(addDate)
 	assert.Equal(t, "/task/"+trip.ID.String(), h.Location())
 
 	due := addDays(t, h.Me(u).Today, 3)
-	h.Click(ValueButton("Due").Within(sheet))
-	h.SetInputValue(Field("Due date"), due.String())
-	h.Click(Button("Save").Within(sheet))
+	h.Click(addDate)
+	h.WaitVisible(picker)
+	h.ChooseDay(due)
+	h.Click(Button("Done").Within(picker))
+	h.WaitGone(picker)
 	h.waitUntil("the server to hold the due date", func(context.Context) (bool, error) {
 		got := h.Task(u, trip.ID).DueDate
 		return got != nil && *got == due, nil

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 
-import { PriorityBadge } from "@/ui/priority-badge";
+import { PriorityBadge, PriorityMark } from "@/ui/priority-badge";
 
 it("renders nothing for the default priority, 4", () => {
   const { container } = render(<PriorityBadge priority={4} />);
@@ -18,4 +18,24 @@ it.each([1, 2, 3])("shows P%i, and says it in words to assistive technology", (p
     .map((el) => el.textContent)
     .join(" ");
   expect(read).toBe(`Priority ${priority}`);
+});
+
+describe("PriorityMark", () => {
+  it("renders nothing for the default priority, 4", () => {
+    const { container } = render(<PriorityMark priority={4} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("draws P1 in the inverse colours and P2 and P3 on the chip, each in words", () => {
+    render(
+      <>
+        <PriorityMark priority={1} />
+        <PriorityMark priority={2} />
+        <PriorityMark priority={3} />
+      </>,
+    );
+    expect(screen.getByText("P1")).toHaveClass("bg-inverse", "text-on-inverse");
+    expect(screen.getByText("P2")).toHaveClass("bg-chip", "text-fg");
+    expect(screen.getByText("P3")).toHaveClass("bg-chip", "text-fg");
+  });
 });

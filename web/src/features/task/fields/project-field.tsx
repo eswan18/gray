@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type RefObject } from "react";
+import { Folder } from "lucide-react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { isApiError } from "@/api/errors";
 import { useProjects } from "@/api/hooks";
@@ -9,15 +10,13 @@ import type { MoveResult, Project, Task } from "@/api/types.gen";
 import { makeProject } from "@/features/pickers/create";
 import { NameForm, type Problem } from "@/features/pickers/name-form";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
-import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { useInFlight } from "@/features/task/in-flight";
 import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { messageOf, tell, toast } from "@/features/task/notices";
+import { ChoiceList } from "@/features/task/pickers/choice-list";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange } from "@/features/task/use-task-edit";
 import { Button } from "@/ui/button";
-import { cn } from "@/ui/cn";
-import { controlClass } from "@/ui/control";
 
 /** The warning before a move takes labels off: labels belong to a project. */
 export function labelsWillGo(names: readonly string[]): string {
@@ -44,10 +43,10 @@ export const MOVE_NOT_FOUND = {
   description: "The project, or the task, is no longer there.",
 };
 
-/** The select's last option, which opens the new project's form: never a project's id (a UUID). */
+/** The picker's last choice, which opens the new project's form: never a project's id (a UUID). */
 export const NEW_PROJECT = "new-project";
 
-/** A project made from the select, the move to it not made (its question cancelled): where the task stays. */
+/** A project made from the picker, the move to it not made (its question cancelled): where the task stays. */
 export function madeNotMoved(name: string, stays: string): { title: string; description: string } {
   return { title: `Created the project “${name}”`, description: `The task stays in ${stays}.` };
 }
@@ -78,7 +77,7 @@ export function useMoveTask(
   onTaskGone?: () => void,
 ) {
   const qc = useQueryClient();
-  // The project the question asks about was just made from the select:
+  // The project the question asks about was just made from the picker:
   // Cancel then says the project is there and the task is not in it.
   const fresh = useRef(false);
   // The project asked about stays named while the dialog closes.
@@ -164,113 +163,105 @@ export function useMoveTask(
 }
 
 /**
- * The Project row: its value, as every field's, a
- * button named "Project: <name>, change" (FieldRow), which opens a native
- * select of the caller's projects (GET /projects lists those the caller is
- * a member of), with focus in it (ChoiceSelect: a choice by the pointer or
- * from the open list counts at once; the arrows on the closed select only
- * move it, and Enter, or leaving it, chooses what it shows); Escape closes
- * it unchanged. Choosing another moves the task (useMoveTask: asked first
- * for a task with labels); meanwhile the row says it is moving.
+ * The Project row: its value, as every field's, a button named "Project:
+ * <name>, change" (FieldRow), which opens a picker of the caller's
+ * projects (GET /projects lists those the caller is a member of), the
+ * task's checked, with a field to filter them by name (ChoiceList).
+ * Choosing another moves the task (useMoveTask: asked first for a task
+ * with labels); meanwhile the row says it is moving.
  *
- * The select's last option, "New project…", is never a
- * move: chosen (by the pointer, from the open list or a phone's picker, or
- * Enter on it), it puts the new project's form (NameForm) in the select's
- * place; left showing it after the arrows reached it, it chooses nothing.
- * The form's Add makes the project, a create sent once (makeProject), and
- * then the move goes as a choice of any project does: for a task with
- * labels, through the same question naming the labels it removes. Cancel
- * there leaves the project made and the task where it was, and a toast
- * says so. Escape or Cancel in the form closes the editor, focus back on
- * the value.
+ * The list's last choice, "New project…", is never a move: it puts the new
+ * project's form (NameForm) in the list's place. The form's Add makes the
+ * project, a create sent once (makeProject), closes the picker and moves
+ * the task there as a choice of any project does: for a task with labels,
+ * through the same question naming the labels it removes. Cancel there
+ * leaves the project made and the task where it was, and a toast says so.
+ * Escape or Cancel in the form goes back to the list.
  */
 export function ProjectField({ task, layout }: TaskPieceProps) {
   const qc = useQueryClient();
   const projects = useProjects();
   const valueRef = useRef<HTMLButtonElement>(null);
-  // The editor's row: the select, and its Try again when the projects failed.
-  const rowRef = useRef<HTMLDivElement>(null);
-  const [editing, setEditing] = useState(false);
-  // The editor shows the new project's form in the select's place.
+  const [open, setOpen] = useState(false);
+  // The picker shows the new project's form in the list's place.
   const [creating, setCreating] = useState(false);
   const { choose, moving, confirm } = useMoveTask(task, layout, valueRef);
 
   const options = projects.data ?? [];
   const listed = options.some((p) => p.id === task.project_id);
-  const phone = layout === "phone";
 
-  const close = () => {
-    setEditing(false);
-    setCreating(false);
+  const openChange = (o: boolean) => {
+    setOpen(o);
+    if (!o) setCreating(false);
   };
 
   /** The form's Add: the project made, then the move, as any choice's. */
   const create = async (name: string): Promise<Problem | null> => {
     const made = await makeProject(qc, name);
     if (!made.ok) return { message: made.message };
-    close();
+    openChange(false);
     choose(made.project, true);
     return null;
   };
 
+  let picker: ReactNode;
+  if (creating) {
+    picker = (
+      <div className={layout === "phone" ? "px-2" : "p-2"}>
+        <NameForm
+          what="project"
+          layout={layout}
+          onSubmit={create}
+          onCancel={() => setCreating(false)}
+        />
+      </div>
+    );
+  } else if (projects.data === undefined) {
+    picker = projects.isError ? (
+      <div className="flex flex-col items-start gap-2 p-2">
+        <p className="text-muted">{messageOf(projects.error)}</p>
+        <Button variant="plain" size={layout} onClick={() => void projects.refetch()}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <p className="p-2 text-muted">Loading projects…</p>
+    );
+  } else {
+    const all = listed ? options : [{ id: task.project_id, name: task.project_name }, ...options];
+    picker = (
+      <ChoiceList
+        label="Project"
+        layout={layout}
+        current={task.project_id}
+        filter={{ label: "Filter projects", none: "No project has that name." }}
+        choices={[
+          ...all.map((p) => ({ key: p.id, label: p.name })),
+          { key: NEW_PROJECT, label: "New project…", action: true },
+        ]}
+        onChoose={(chosen) => {
+          if (chosen === NEW_PROJECT) {
+            setCreating(true);
+            return;
+          }
+          openChange(false);
+          const to = options.find((p) => p.id === chosen);
+          if (to) choose(to);
+        }}
+      />
+    );
+  }
+
   return (
     <>
       <FieldRow
+        icon={Folder}
         label="Project"
         layout={layout}
         value={moving !== null ? `Moving to ${moving}…` : task.project_name}
-        onEdit={() => setEditing(true)}
-        editing={editing}
-        onCancel={close}
         valueRef={valueRef}
-      >
-        {(ids) =>
-          creating ? (
-            <div className="w-full max-w-[360px]">
-              <NameForm what="project" layout={layout} onSubmit={create} onCancel={close} />
-            </div>
-          ) : (
-            // At most the row's width: a select is as wide as its longest
-            // option, and a long project's name took it past the panel.
-            <div ref={rowRef} className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
-              <ChoiceSelect
-                labelledBy={ids.labelId}
-                value={task.project_id}
-                onCommit={(chosen, by) => {
-                  if (chosen === NEW_PROJECT) {
-                    // Chosen, it opens the form; left showing, it chooses nothing.
-                    if (by === "chosen") setCreating(true);
-                    else close();
-                    return;
-                  }
-                  setEditing(false);
-                  const to = options.find((p) => p.id === chosen);
-                  if (to) choose(to);
-                }}
-                // Leaving the editor commits and closes it; moving to its Try again does not.
-                staysOpenFor={(next) => rowRef.current?.contains(next) ?? false}
-                className={cn(controlClass, "max-w-full", phone && "min-h-11")}
-              >
-                {!listed && <option value={task.project_id}>{task.project_name}</option>}
-                {options.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-                {projects.data && <option value={NEW_PROJECT}>New project…</option>}
-              </ChoiceSelect>
-              {projects.isError && (
-                <span className="flex items-center gap-2 text-small text-muted">
-                  {messageOf(projects.error)}
-                  <Button variant="ghost" size={layout} onClick={() => void projects.refetch()}>
-                    Try again
-                  </Button>
-                </span>
-              )}
-            </div>
-          )
-        }
-      </FieldRow>
+        picker={{ open, onOpenChange: openChange, children: picker }}
+      />
       {/* Always there, so that what it comes to say is announced. */}
       <span role="status" className="sr-only">
         {moving !== null ? `Moving to ${moving}…` : ""}

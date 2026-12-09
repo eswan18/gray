@@ -1,56 +1,66 @@
+import { History } from "lucide-react";
 import { useState } from "react";
 
 import type { Task } from "@/api/types.gen";
-import { ChoiceSelect } from "@/features/task/fields/choice-select";
 import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
-import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
+import { ChoiceList } from "@/features/task/pickers/choice-list";
+import type { FieldSend } from "@/features/task/pickers/due-picker";
 import { overdueWords } from "@/lib/repeat";
-import { cn } from "@/ui/cn";
-import { controlClass } from "@/ui/control";
 
 const MODES = ["stay", "bump_today", "bump_next", "expire"] as const;
-const NAMES = ["overdue_mode", "rrule", "due_date"] as const;
+/** Why a one-off task cannot move to its next occurrence. */
+export const REPEATING_ONLY = "Repeating tasks only";
 
+/**
+ * The When overdue row: its value, a button named "When overdue: <mode>,
+ * change" (FieldRow), opening a picker of the four modes, the task's
+ * checked (ChoiceList); "Moves to the next occurrence" only for a
+ * repeating task, saying so for a one-off. A choice sends { overdue_mode }
+ * and closes it.
+ */
 export function OverdueField({
   task,
   layout,
-  save,
+  overdue: { error, send },
 }: {
   task: Pick<Task, "overdue_mode" | "rrule">;
   layout: FieldLayout;
-  save: SaveTask;
+  /** The overdue mode's save, which the Due picker's When overdue line shares. */
+  overdue: FieldSend;
 }) {
-  const [editing, setEditing] = useState(false);
-  const { error, send } = useFieldSave(save, NAMES);
+  const [open, setOpen] = useState(false);
   return (
     <FieldRow
+      icon={History}
       label="When overdue"
       layout={layout}
       value={overdueWords(task.overdue_mode)}
-      onEdit={() => setEditing(true)}
-      editing={editing}
-      onCancel={() => setEditing(false)}
       error={error}
-    >
-      {(ids) => (
-        <ChoiceSelect
-          labelledBy={ids.labelId}
-          describedBy={ids.errorId}
-          invalid={ids.errorId !== undefined}
-          value={task.overdue_mode}
-          onCommit={(overdue_mode) => {
-            setEditing(false);
-            if (overdue_mode !== task.overdue_mode) send({ overdue_mode });
-          }}
-          className={cn(controlClass, layout === "phone" && "min-h-11")}
-        >
-          {MODES.map((mode) => (
-            <option key={mode} value={mode} disabled={mode === "bump_next" && task.rrule === null}>
-              {overdueWords(mode)}
-            </option>
-          ))}
-        </ChoiceSelect>
-      )}
-    </FieldRow>
+      picker={{
+        open,
+        onOpenChange: setOpen,
+        children: (
+          <ChoiceList
+            label="When overdue"
+            layout={layout}
+            current={task.overdue_mode}
+            choices={MODES.map((mode) => {
+              const repeatsOnly = mode === "bump_next" && task.rrule === null;
+              return {
+                key: mode,
+                label: overdueWords(mode),
+                disabled: repeatsOnly,
+                aside: repeatsOnly ? REPEATING_ONLY : undefined,
+              };
+            })}
+            onChoose={(chosen) => {
+              const overdue_mode = chosen;
+              setOpen(false);
+              if (overdue_mode !== task.overdue_mode) send({ overdue_mode });
+            }}
+          />
+        ),
+      }}
+    />
   );
 }

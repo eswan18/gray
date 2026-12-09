@@ -22,7 +22,6 @@ import { useLiveTask } from "@/features/row-menu/live-task";
 import { DesktopMenu } from "@/features/row-menu/menu-desktop";
 import { PhoneSheet } from "@/features/row-menu/menu-phone";
 import type { RowMenuStore, Session } from "@/features/row-menu/store";
-import { rescheduledToast } from "@/features/task/action-words";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { useLabelsChange, type Named } from "@/features/task/fields/labels-field";
 import { useMoveTask } from "@/features/task/fields/project-field";
@@ -235,20 +234,6 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
     },
     [mutateAsync, refused],
   );
-  /**
-   * A quick date, as send; one that moved a repeating task onto a day some
-   * months or years lack says that its repeat skips them, as the CLI warns
-   * (rescheduledToast): the Due editor that would say so has closed.
-   */
-  const sendDate = useCallback(
-    (patch: TaskPatch) => {
-      mutateAsync(patch).then((saved) => {
-        const said = rescheduledToast(saved);
-        if (said) toast.show(said);
-      }, refused);
-    },
-    [mutateAsync, refused],
-  );
 
   const move = useMoveTask(task, session.layout, returnRef, gone);
   const labels = useLabelsChange(
@@ -399,7 +384,6 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
         layout={session.layout}
         anchor={dueBox}
         save={save}
-        send={sendDate}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           returnFocus();
