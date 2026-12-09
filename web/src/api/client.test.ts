@@ -403,6 +403,25 @@ describe("browser session renewal", () => {
     expect(creates[0].headers.get("Gray-Session")).toBe("defer-renewal");
   });
 
+  it("orders sign-out after an in-flight renewal even without Web Locks", async () => {
+    // jsdom has no Web Locks, as on an insecure development origin.
+    expect(navigator.locks).toBeUndefined();
+    answers("get", "/api/v1/projects", renew);
+    const checks = held("get", "/api/v1/me", ok(ME));
+    const logouts = answers("post", "/api/v1/logout", noContent);
+    const controller = new AbortController();
+    const read = started(api.projects(controller.signal));
+    await until(() => checks.length === 1);
+    controller.abort();
+    const logout = started(api.logout());
+    await vi.advanceTimersByTimeAsync(1);
+    expect(logouts).toHaveLength(0);
+    checks[0].resolve();
+    expect(await failure(read)).toMatchObject({ name: "AbortError" });
+    expect(await outcome(logout)).toEqual({ ok: true, value: undefined });
+    expect(logouts).toHaveLength(1);
+  });
+
   it("waits out refresh backoff and recovers without signing out", async () => {
     const seen = answers("get", "/api/v1/me", unavailable, renew, ok(ME), ok(ME));
     const ended = vi.fn();

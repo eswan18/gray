@@ -93,11 +93,14 @@ type Envelope = {
 
 const sessionCheck: Call = { method: "GET", path: "/api/v1/me", kind: "read" };
 let renewal: Promise<Attempt> | undefined;
+const localSessionLock = new RequestQueue(1);
 
 // Reading cookies and installing a rotated pair must finish before another tab
 // renews or signs out. On plain HTTP Web Locks may be unavailable.
 function withSessionLock<T>(operation: () => Promise<T>): Promise<T> {
-  return navigator.locks ? navigator.locks.request("gray-session-renewal", operation) : operation();
+  return navigator.locks
+    ? navigator.locks.request("gray-session-renewal", operation)
+    : localSessionLock.run(operation);
 }
 
 function renewSession(): Promise<Attempt> {
@@ -172,6 +175,7 @@ export async function send<T>(call: Call): Promise<T> {
     return finish<T>(a, env, checking && !uncertain ? sessionCheck : call, retriedAfter);
   }
 }
+
 /** The sessionStorage key holding when the page last reloaded for another account's answer. */
 export const ACCOUNT_RELOAD_KEY = "gray:account-reload";
 /** A second answer of another account within this long of a reload is not reloaded for. */
@@ -249,9 +253,9 @@ async function attempt(call: Call, target: URL, renewing = false): Promise<Attem
   const caller = call.signal;
   caller?.throwIfAborted();
   const headers: Record<string, string> = { Accept: "application/json" };
+  if (!renewing) headers["Gray-Session"] = "defer-renewal";
   // Every request that is not a GET says it is JSON, body or no body: the
   // server's cross-site rule refuses a write without it (httpx.CrossSite).
-  if (!renewing) headers["Gray-Session"] = "defer-renewal";
   if (call.method !== "GET") headers["Content-Type"] = "application/json";
 
   const controller = new AbortController();
