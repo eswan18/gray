@@ -84,16 +84,14 @@ export function Demo({ today, layout }: { today: DateString; layout: Layout }) {
   const controlSize = phone ? "phone" : "desktop";
 
   return (
-    // Named in words, not by its caption, which is styled in capitals,
-    // and which Chrome would name it by as shown ("AN EXAMPLE").
+    // Named in words of its own, so that its name does not hang on how
+    // the browser reads the caption with its buttons beside it.
     <figure
       aria-label="An example"
-      className="flex min-w-0 flex-col gap-3 rounded-lg border border-line p-3 md:p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-xl bg-raised p-3 md:p-4"
     >
       <figcaption className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="text-small font-semibold tracking-[0.08em] text-muted uppercase">
-          An example
-        </span>
+        <span className="text-[15px] font-bold text-fg">An example</span>
         <span className="-mr-2 flex flex-wrap items-center">
           <Button
             variant="ghost"

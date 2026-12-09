@@ -294,7 +294,7 @@ function ToastItem({ toast: t, layout }: { toast: ShownToast; layout: Layout }) 
         toast.dismiss(t.id);
       }}
       className={cn(
-        "relative flex items-start gap-3 overflow-hidden rounded-lg bg-inverse py-3 pr-2 pl-4 text-on-inverse",
+        "relative flex items-start gap-3 overflow-hidden rounded-2xl bg-inverse py-3 pr-2 pl-4 text-on-inverse",
         // Radix makes a toast shown before a modal opened (the Undo of a row
         // completed just before a task's sheet) let presses through to the
         // modal beneath it, though it is drawn above it: a tap on its Undo
@@ -327,7 +327,7 @@ function ToastItem({ toast: t, layout }: { toast: ShownToast; layout: Layout }) 
         <RadixToast.Title
           className={cn(
             t.titleLines === 1 ? "line-clamp-1" : "line-clamp-3",
-            "font-medium [overflow-wrap:anywhere]",
+            "font-bold [overflow-wrap:anywhere]",
           )}
         >
           {t.title}
@@ -348,7 +348,7 @@ function ToastItem({ toast: t, layout }: { toast: ShownToast; layout: Layout }) 
             action.onClick();
           }}
           className={cn(
-            "shrink-0 rounded-md px-2 py-0.5 font-medium underline underline-offset-2",
+            "shrink-0 rounded-full px-2.5 py-0.5 font-bold underline underline-offset-2",
             "max-md:min-h-11 max-md:min-w-11",
             onInverseFocus,
           )}
@@ -359,7 +359,7 @@ function ToastItem({ toast: t, layout }: { toast: ShownToast; layout: Layout }) 
       <RadixToast.Close
         aria-label="Dismiss"
         className={cn(
-          "inline-flex size-7 shrink-0 items-center justify-center rounded-md max-md:size-11",
+          "inline-flex size-7 shrink-0 items-center justify-center rounded-full max-md:size-11",
           onInverseFocus,
         )}
       >

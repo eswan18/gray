@@ -50,12 +50,12 @@ const ALLOWED = [
 
 /** A heading's look by its depth in the text: the first two a step up from the body, the rest the body's size. */
 const HEADING_LOOK = [
-  "text-[15px] font-semibold",
-  "text-[15px] font-semibold",
-  "font-semibold",
-  "font-semibold",
-  "font-semibold",
-  "font-semibold",
+  "text-[15px] font-bold",
+  "text-[15px] font-bold",
+  "font-bold",
+  "font-bold",
+  "font-bold",
+  "font-bold",
 ];
 
 /** Whether className, as react-markdown passes it, names cls. */
@@ -80,7 +80,7 @@ function components(headingLevel: 2 | 3): Components {
     };
   return {
     p: ({ children }) => <p>{children}</p>,
-    strong: ({ children }) => <strong className="font-semibold text-fg">{children}</strong>,
+    strong: ({ children }) => <strong className="font-bold text-fg">{children}</strong>,
     em: ({ children }) => <em>{children}</em>,
     del: ({ children }) => <del>{children}</del>,
     code: ({ children }) => (
@@ -157,7 +157,7 @@ function components(headingLevel: 2 | 3): Components {
       </table>
     ),
     th: ({ children, style }) => (
-      <th style={style} className="border-b border-line-strong px-2 py-1 font-semibold text-fg">
+      <th style={style} className="border-b border-line-strong px-2 py-1 font-bold text-fg">
         {children}
       </th>
     ),

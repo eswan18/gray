@@ -189,7 +189,7 @@ function ActionsSheet({
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-line pr-1 pl-4">
         {/* The dialog is named "Actions for “<title>”"; its heading shows the title. */}
-        <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-semibold">
+        <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-bold">
           {task.title}
         </Dialog.Title>
         <Dialog.Close asChild>

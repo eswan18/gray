@@ -18,7 +18,7 @@ export function SignInScreen() {
     <ScreenFrame>
       <ScreenHeading>Sign in to see your tasks.</ScreenHeading>
       <Button
-        variant="plain"
+        variant="primary"
         className={screenButton}
         onClick={() => browser.assign(signInUrl(location))}
       >

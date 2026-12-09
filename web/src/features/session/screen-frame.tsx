@@ -37,4 +37,4 @@ export function ScreenHeading({ children }: { children: ReactNode }) {
 }
 
 /** The one button a screen offers: a 44 px target everywhere. */
-export const screenButton = "mt-2 min-h-11 px-4";
+export const screenButton = "mt-2 min-h-11 px-5";

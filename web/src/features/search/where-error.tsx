@@ -52,7 +52,7 @@ export function WhereError({ clause, message, position, id, alert = true }: Wher
       <pre className={cn(mono, "m-0 rounded-md border border-line bg-raised px-2.5 py-2 text-fg")}>
         <code className={mono}>{clause.slice(start, end)}</code>
         {"\n"}
-        <span data-caret="" aria-hidden="true" className="font-semibold text-warn">
+        <span data-caret="" aria-hidden="true" className="font-bold text-warn">
           <span data-before="" className="invisible">
             {clause.slice(start, index)}
           </span>

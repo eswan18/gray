@@ -125,7 +125,7 @@ export function SectionQuery({
         >
           <div className="flex items-start justify-between gap-3">
             {/* Not in capitals, as a section's heading is: a screen reader names it as shown. */}
-            <p id={titleId} className="font-semibold text-fg [overflow-wrap:anywhere]">
+            <p id={titleId} className="font-bold text-fg [overflow-wrap:anywhere]">
               {name}
             </p>
             <Popover.Close asChild>

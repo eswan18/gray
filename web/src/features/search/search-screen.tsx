@@ -495,7 +495,7 @@ function SearchPage({
           size={layout}
           aria-pressed={draft.mode === "where"}
           onClick={toggle}
-          className={cn("aria-pressed:bg-chip aria-pressed:font-semibold", !phone && "min-h-9")}
+          className={cn("aria-pressed:bg-chip aria-pressed:font-bold", !phone && "min-h-9")}
         >
           SQL
         </Button>

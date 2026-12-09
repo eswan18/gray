@@ -190,7 +190,7 @@ function GoToSheet({
         <div {...drag.bind} data-sheet-header="" className="shrink-0 touch-none px-4 select-none">
           <div aria-hidden="true" className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-control" />
           <div className="flex min-h-11 items-center justify-between gap-2">
-            <Dialog.Title ref={titleRef} tabIndex={-1} className="font-semibold outline-none">
+            <Dialog.Title ref={titleRef} tabIndex={-1} className="font-bold outline-none">
               Go to
             </Dialog.Title>
             <Dialog.Close asChild>
@@ -271,10 +271,7 @@ function Group({
   if (!lines || lines.length === 0) return null;
   return (
     <>
-      <div
-        aria-hidden="true"
-        className="px-4 pt-4 pb-1 text-small font-semibold tracking-[0.08em] text-muted uppercase"
-      >
+      <div aria-hidden="true" className="px-4 pt-4 pb-1 text-[13px] font-bold text-fg">
         {name}
       </div>
       <Lines lines={lines} label={listName} onChoose={onChoose} />
@@ -339,10 +336,7 @@ function LineLink({
       {line.count !== null ? (
         <span
           aria-hidden="true"
-          className={cn(
-            "shrink-0 tabular-nums",
-            line.warn ? "font-semibold text-warn" : "text-muted",
-          )}
+          className={cn("shrink-0 tabular-nums", line.warn ? "font-bold text-warn" : "text-muted")}
         >
           {countFigure(line.count)}
         </span>
