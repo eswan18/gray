@@ -481,11 +481,11 @@ describe("a move answered 404, in the shell", () => {
     renderApp(`/task/${rent.id}`);
     await waitFor(() => expect(panelLoaded()).toBe(true));
     await user.click(within(panel()).getByRole("button", { name: /^Project: .*, change$/ }));
-    const select = within(panel()).getByRole<HTMLSelectElement>("combobox", { name: "Project" });
+    const list = () => screen.getByRole("listbox", { name: "Project" });
     // The two projects, and "New project…".
-    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(3));
+    await waitFor(() => expect(within(list()).getAllByRole("option")).toHaveLength(3));
     s.tasks.delete(rent.id); // deleted elsewhere
-    await user.selectOptions(select, "Work");
+    await user.click(within(list()).getByRole("option", { name: "Work" }));
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     await waitFor(() => expect(s.homes()).toBeGreaterThanOrEqual(2));
     // Long enough for a second toast to have come, were there one.

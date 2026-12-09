@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import * as Popover from "@radix-ui/react-popover";
 import { Plus, Tag } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -19,6 +18,7 @@ import {
   ValueInside,
 } from "@/features/task/fields/field-row";
 import { messageOf, tell } from "@/features/task/notices";
+import { Picker } from "@/features/task/pickers/picker";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange, type LabelsChange } from "@/features/task/use-task-edit";
 // The server's order of labels: by name under C.UTF-8 (by code point), then id.
@@ -26,8 +26,8 @@ import { byNameThenId } from "@/lib/order";
 import type { Said } from "@/lib/phrase";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
+import { controlClass } from "@/ui/control";
 import { LabelChip } from "@/ui/label-chip";
-import { popover } from "@/ui/surface";
 
 /** The most labels a task may have: ops.MaxLabelsPerTask (api/CLAUDE.md, "Field limits"). */
 export const MAX_LABELS = 50;
@@ -204,15 +204,20 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
       <RowIcon icon={Tag} layout={layout} />
       <span className="whitespace-nowrap text-muted">Labels</span>
       <div className={cn("flex min-w-0 flex-col gap-1", phone ? "items-stretch" : "items-start")}>
-        <Popover.Root open={open} onOpenChange={setOpen} modal>
-          <Popover.Trigger asChild>
+        <Picker
+          layout={layout}
+          title="Labels"
+          open={open}
+          onOpenChange={setOpen}
+          done
+          trigger={
             <button
               type="button"
               aria-label={
                 names.length === 0 ? "Add a label" : `Labels: ${names.join(", ")}, change`
               }
               aria-describedby={shownError ? errorId : undefined}
-              className={valueButtonClass(layout)}
+              className={cn(valueButtonClass(layout), "group")}
             >
               <ValueInside layout={layout}>
                 {names.length === 0 ? (
@@ -228,7 +233,17 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                   <span data-labels className="flex min-w-0 flex-wrap items-baseline gap-1.5">
                     {names.map((name, i) => (
                       <span key={task.label_ids[i] ?? i} data-chip className="min-w-0">
-                        <LabelChip name={name} size={layout} />
+                        <LabelChip
+                          name={name}
+                          size={layout}
+                          // On the value's chip ground (under a mouse, the
+                          // keyboard's focus, or open) a chip takes the
+                          // panel's, so that it still shows.
+                          className={cn(
+                            !phone &&
+                              "group-focus-visible:bg-raised group-aria-expanded:bg-raised group-mouse-hover:bg-raised",
+                          )}
+                        />
                       </span>
                     ))}
                     <LineMark className="text-muted">
@@ -238,35 +253,15 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                 )}
               </ValueInside>
             </button>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              aria-label="Labels"
-              align="start"
-              sideOffset={6}
-              collisionPadding={16}
-              // Above the phone's task sheet (z-40), as every popover is.
-              className={cn(
-                "z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
-                "w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto rounded-lg",
-                popover,
-                "p-3",
-              )}
-            >
-              {error && (
-                <p role="alert" className="text-small text-warn">
-                  {error}
-                </p>
-              )}
-              {open && <Choices task={task} layout={layout} onToggle={toggle} onAdd={addNew} />}
-              <Popover.Close asChild>
-                <Button variant="plain" size={layout} className="self-end">
-                  Done
-                </Button>
-              </Popover.Close>
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
+          }
+        >
+          {error && (
+            <p role="alert" className="px-2 pt-1 text-small text-warn">
+              {error}
+            </p>
+          )}
+          {open && <Choices task={task} layout={layout} onToggle={toggle} onAdd={addNew} filter />}
+        </Picker>
         {shownError && (
           <p id={errorId} role="alert" className="text-small text-warn">
             {shownError}
@@ -295,14 +290,18 @@ export function Choices({
   layout,
   onToggle,
   onAdd,
+  filter = false,
 }: {
   task: Task;
   layout: TaskPieceProps["layout"];
   onToggle(label: Named, on: boolean): void;
   onAdd(name: string): Promise<Answer>;
+  /** A field above them that narrows them to the labels whose names hold what is typed. */
+  filter?: boolean;
 }) {
   const labels = useLabels(task.project_id);
   const [adding, setAdding] = useState(false);
+  const [typed, setTyped] = useState("");
   const noteId = useId();
   const phone = layout === "phone";
 
@@ -319,7 +318,9 @@ export function Choices({
       </div>
     );
   }
-  const choices = offered(task, labels.data);
+  const all = offered(task, labels.data);
+  const want = typed.trim().toLocaleLowerCase();
+  const choices = all.filter((l) => l.name.toLocaleLowerCase().includes(want));
   const chosen = new Set(task.label_ids);
   const full = chosen.size >= MAX_LABELS;
   return (
@@ -329,8 +330,24 @@ export function Choices({
           {AT_MOST}
         </p>
       )}
-      {choices.length === 0 ? (
+      {filter && all.length > 0 && (
+        <input
+          type="search"
+          aria-label="Filter labels"
+          placeholder="Filter labels"
+          autoComplete="off"
+          spellCheck={false}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          className={cn(controlClass, "w-full", phone && "min-h-11")}
+        />
+      )}
+      {all.length === 0 ? (
         <p className="text-muted">{NO_LABELS}</p>
+      ) : choices.length === 0 ? (
+        <p role="status" className="text-muted">
+          No label has that name.
+        </p>
       ) : (
         <ul className="flex flex-col">
           {choices.map((l) => {
@@ -341,7 +358,7 @@ export function Choices({
                 <label
                   className={cn(
                     "flex items-center gap-2 rounded-md px-1 py-1 [overflow-wrap:anywhere]",
-                    phone && "min-h-11",
+                    phone && "min-h-12",
                     disabled ? "cursor-not-allowed text-muted" : "cursor-pointer hover:bg-chip",
                   )}
                 >

@@ -455,7 +455,9 @@ describe("Delete", () => {
     const { srv, user } = await open(ONE_OFF);
     srv.hold("PATCH");
     await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+    await user.click(
+      within(screen.getByRole("listbox", { name: "Priority" })).getByRole("option", { name: "P1" }),
+    );
     await settle(() => srv.writes().length === 1);
     await user.click(button("Delete")!);
     await settle(() => !noDialog());

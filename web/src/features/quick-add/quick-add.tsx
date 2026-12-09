@@ -1179,8 +1179,9 @@ function MoreFields({
               }
               return;
             }
-            // A change in this key's turn is the arrows' (as ChoiceSelect
-            // tells them): cleared once the key's default action is done.
+            // A change in this key's turn is the arrows' (Chrome on Windows
+            // and Linux changes a closed select on them): cleared once the
+            // key's default action is done.
             keyed.current = true;
             setTimeout(() => {
               keyed.current = false;

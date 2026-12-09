@@ -199,7 +199,9 @@ describe("on desktop", () => {
     await settle(() => homes.length === 1);
     srv.task = null;
     await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+    await user.click(
+      within(screen.getByRole("listbox", { name: "Priority" })).getByRole("option", { name: "P1" }),
+    );
     await settle(() => where() === "/");
     // Opened from the list: back to it, as Close goes.
     expect(how()).toBe("POP");
@@ -221,7 +223,11 @@ describe("on desktop", () => {
       await openFromRow(user, RENT);
       srv.task = null;
       await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
-      await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P1");
+      await user.click(
+        within(screen.getByRole("listbox", { name: "Priority" })).getByRole("option", {
+          name: "P1",
+        }),
+      );
       await settle(() => where() === "/");
       await settle(() => document.activeElement === target());
     });
@@ -621,7 +627,9 @@ describe("the host's pieces", () => {
     const user = screenUser();
     srv.refuseNext(gray(409, "CONFLICT", "Changed meanwhile"));
     await user.click(screen.getByRole("button", { name: /^Priority: .*, change$/ }));
-    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "P2");
+    await user.click(
+      within(screen.getByRole("listbox", { name: "Priority" })).getByRole("option", { name: "P2" }),
+    );
     await settle(() => screen.queryByRole("button", { name: "Priority: None, change" }) !== null);
   });
 

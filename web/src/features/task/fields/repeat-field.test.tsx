@@ -752,12 +752,24 @@ describe("When overdue", () => {
       render(<OverdueField task={task} layout="phone" save={save} />);
 
       await user.click(screen.getByRole("button", { name: "When overdue: Stays overdue, change" }));
-      const select = screen.getByRole("combobox", { name: "When overdue" });
-      const next = within(select).getByRole("option", { name: "Moves to the next occurrence" });
-      if (repeats) expect(next).toBeEnabled();
-      else expect(next).toBeDisabled();
+      const list = screen.getByRole("listbox", { name: "When overdue" });
+      expect(within(list).getByRole("option", { name: "Stays overdue" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const next = within(list).getByRole("option", { name: "Moves to the next occurrence" });
+      if (repeats) {
+        expect(next).not.toHaveAttribute("aria-disabled");
+      } else {
+        // Not chosen by a click, and saying why.
+        expect(next).toHaveAttribute("aria-disabled", "true");
+        expect(next).toHaveAccessibleDescription("Repeating tasks only");
+        await user.click(next);
+        expect(save).not.toHaveBeenCalled();
+      }
+      const words = repeats ? "Moves to the next occurrence" : "Moves to today";
+      await user.click(within(list).getByRole("option", { name: words }));
       const mode = repeats ? "bump_next" : "bump_today";
-      await user.selectOptions(select, mode);
       expect(save).toHaveBeenCalledExactlyOnceWith({ overdue_mode: mode });
     },
   );

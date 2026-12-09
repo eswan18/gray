@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 
 import { keys } from "@/api/keys";
 import type { Task, User } from "@/api/types.gen";
@@ -9,7 +9,6 @@ import { gray } from "@/test/http";
 import { loadMarkdown } from "@/slots/markdown";
 import { renderWithProviders, type Layout } from "@/test/render";
 import {
-  arrowOnClosedSelect,
   fakeTaskServer,
   screenUser,
   settle,
@@ -72,10 +71,12 @@ const shows = (label: string, text: string) =>
   screen.queryByRole("button", { name: `${label}: ${text}, change` }) !== null;
 /** Opens the Priority row's select from its value, unless it is open, and chooses label. */
 async function choosePriority(user: ReturnType<typeof screenUser>, label: string) {
-  if (screen.queryByRole("combobox", { name: "Priority" }) === null) {
+  if (screen.queryByRole("listbox", { name: "Priority" }) === null) {
     await user.click(valueOf("Priority"));
   }
-  await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), label);
+  await user.click(
+    within(screen.getByRole("listbox", { name: "Priority" })).getByRole("option", { name: label }),
+  );
 }
 const press = (label: string, button: string) =>
   label === "Description"
@@ -137,7 +138,7 @@ describe("the title", () => {
     await settle(() => srv.patches.length === 1);
     expect(srv.bodies()).toEqual(['{"title":"Pay rent!"}']);
     // Focus went where it was put, not back to the title.
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveFocus();
+    expect(screen.getByRole("listbox", { name: "Priority" })).toHaveFocus();
   });
 
   it("refuses a blank title and one over 500 characters without a request, and sends 500", async () => {
@@ -740,16 +741,30 @@ describe("when it is ready", () => {
 });
 
 describe("the priority", () => {
-  it("shows its value as a button that opens a select, focused, and closes it unchanged on Escape", async () => {
+  const list = () => screen.getByRole("listbox", { name: "Priority" });
+  const option = (name: string) => within(list()).getByRole("option", { name });
+  /** The option the keys are on. */
+  const onOption = () => document.getElementById(list().getAttribute("aria-activedescendant")!);
+
+  it("shows its value as a button that opens a picker, the task's checked, and closes it unchanged on Escape", async () => {
     const { srv, user } = await openTask(makeTask({ priority: 4 }));
     expect(shows("Priority", "None")).toBe(true);
-    expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+    expect(valueOf("Priority")).toHaveAttribute("aria-haspopup", "dialog");
     await user.click(valueOf("Priority"));
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveFocus();
-    expect(screen.getByRole("combobox", { name: "Priority" })).toHaveDisplayValue("None");
+    expect(screen.getByRole("dialog", { name: "Priority" })).toBeInTheDocument();
+    expect(list()).toHaveFocus();
+    expect(
+      within(list())
+        .getAllByRole("option")
+        .map((o) => o.getAttribute("aria-label") ?? o.textContent),
+    ).toEqual(["P1", "P2", "P3", "None"]);
+    expect(option("None")).toHaveAttribute("aria-selected", "true");
+    expect(option("P1")).toHaveAttribute("aria-selected", "false");
+    expect(onOption()).toBe(option("None"));
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+    await settle(() => screen.queryByRole("listbox", { name: "Priority" }) === null);
     expect(valueOf("Priority")).toHaveFocus();
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
     expect(srv.patches).toEqual([]);
   });
 
@@ -758,89 +773,66 @@ describe("the priority", () => {
     srv.pause();
     await choosePriority(user, "P2");
     await settle(() => srv.patches.length === 1 && shows("Priority", "P2"));
-    // Chosen, the select closes and focus is back on the value.
-    expect(valueOf("Priority")).toHaveFocus();
+    // Chosen, the picker closes and focus is back on the value.
+    await settle(() => document.activeElement === valueOf("Priority"));
     srv.resume();
     await choosePriority(user, "None");
     await settle(() => srv.patches.length === 2);
     expect(srv.bodies()).toEqual(['{"priority":2}', '{"priority":4}']);
   });
 
-  describe("by keyboard", () => {
-    const select = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Priority" });
+  it("sends nothing for the priority the task has", async () => {
+    const { srv, user } = await openTask(makeTask({ priority: 2 }));
+    await choosePriority(user, "P2");
+    await settle(() => screen.queryByRole("listbox", { name: "Priority" }) === null);
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
+  });
 
-    it("moves through the options with the arrows, saving nothing, and saves the one shown on Enter, once", async () => {
+  describe("by keyboard", () => {
+    it("opens on Enter, moves with the arrows, saving nothing, and saves the one it is on with Enter, once", async () => {
       const { srv, user } = await openTask(makeTask({ priority: 4 }));
-      await user.click(valueOf("Priority"));
-      arrowOnClosedSelect(select(), "ArrowDown"); // P1
-      arrowOnClosedSelect(select(), "ArrowDown"); // P2
+      valueOf("Priority").focus();
+      await user.keyboard("{Enter}");
+      await settle(() => document.activeElement === screen.queryByRole("listbox"));
+      await user.keyboard("{ArrowUp}{ArrowUp}");
+      expect(onOption()).toBe(option("P2"));
+      expect(option("P2")).toHaveAttribute("data-highlighted");
       await settleSteps();
-      // Still open, on P2, with focus, and nothing sent.
-      expect(select()).toHaveFocus();
-      expect(select()).toHaveDisplayValue("P2");
       expect(srv.patches).toEqual([]);
       await user.keyboard("{Enter}");
       await settle(() => srv.patches.length === 1 && shows("Priority", "P2"));
       expect(srv.bodies()).toEqual(['{"priority":2}']);
-      expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
-      expect(valueOf("Priority")).toHaveFocus();
+      expect(screen.queryByRole("listbox", { name: "Priority" })).toBeNull();
+      await settle(() => document.activeElement === valueOf("Priority"));
       expect(valueOf("Priority")).toHaveAccessibleName("Priority: P2, change");
       await settleSteps();
       expect(srv.patches).toHaveLength(1);
     });
 
-    it("saves the option the arrows reached when focus leaves it", async () => {
-      const { srv, user } = await openTask(makeTask({ priority: 4 }));
+    it("goes to the first and the last on Home and End, and chooses on Space", async () => {
+      const { srv, user } = await openTask(makeTask({ priority: 2 }));
       await user.click(valueOf("Priority"));
-      arrowOnClosedSelect(select(), "ArrowDown");
-      arrowOnClosedSelect(select(), "ArrowDown");
-      arrowOnClosedSelect(select(), "ArrowDown"); // P3
-      await settleSteps();
-      expect(srv.patches).toEqual([]);
-      await user.tab();
-      await settle(() => srv.patches.length === 1 && shows("Priority", "P3"));
-      expect(srv.bodies()).toEqual(['{"priority":3}']);
-      expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+      await user.keyboard("{Home}");
+      expect(onOption()).toBe(option("P1"));
+      await user.keyboard("{End}");
+      expect(onOption()).toBe(option("None"));
+      await user.keyboard("{ArrowDown}");
+      expect(onOption()).toBe(option("None"));
+      await user.keyboard(" ");
+      await settle(() => srv.patches.length === 1);
+      expect(srv.bodies()).toEqual(['{"priority":4}']);
     });
 
-    it("takes back the options moved through on Escape, saving nothing", async () => {
+    it("saves nothing on Escape after the arrows moved", async () => {
       const { srv, user } = await openTask(makeTask({ priority: 4 }));
       await user.click(valueOf("Priority"));
-      arrowOnClosedSelect(select(), "ArrowDown");
-      await user.keyboard("{Escape}");
-      expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+      await user.keyboard("{ArrowUp}{Escape}");
+      await settle(() => screen.queryByRole("listbox", { name: "Priority" }) === null);
       expect(valueOf("Priority")).toHaveFocus();
       expect(valueOf("Priority")).toHaveAccessibleName("Priority: None, change");
       await settleSteps();
       expect(srv.patches).toEqual([]);
-    });
-
-    it("closes on Enter or on leaving with nothing moved, saving nothing", async () => {
-      const { srv, user } = await openTask(makeTask({ priority: 2 }));
-      await user.click(valueOf("Priority"));
-      arrowOnClosedSelect(select(), "ArrowDown");
-      arrowOnClosedSelect(select(), "ArrowUp"); // back on P2
-      await user.keyboard("{Enter}");
-      expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
-      expect(valueOf("Priority")).toHaveFocus();
-      await user.click(valueOf("Priority"));
-      await user.tab();
-      expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
-      await settleSteps();
-      expect(srv.patches).toEqual([]);
-    });
-
-    it("saves at once a choice made in the open list, after the key that opened it", async () => {
-      const { srv, user } = await openTask(makeTask({ priority: 4 }));
-      await user.click(valueOf("Priority"));
-      // macOS: the arrow opens the list, which has the keys until a choice.
-      fireEvent.keyDown(select(), { key: "ArrowDown" });
-      fireEvent.keyUp(select(), { key: "ArrowDown" });
-      await settleSteps(2);
-      fireEvent.change(select(), { target: { value: "1" } });
-      await settle(() => srv.patches.length === 1 && shows("Priority", "P1"));
-      expect(srv.bodies()).toEqual(['{"priority":1}']);
-      expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
     });
   });
 

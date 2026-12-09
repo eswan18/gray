@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { escapeUsed } from "@/features/task/escape";
+import { Picker, type PickerProps } from "@/features/task/pickers/picker";
 import { cn } from "@/ui/cn";
 
 export type FieldLayout = "desktop" | "phone";
@@ -52,6 +53,12 @@ export type FieldRowProps = {
   valueRef?: RefObject<HTMLButtonElement | null>;
   /** More of the value button's own props: what it opens (aria-haspopup, aria-expanded). */
   buttonProps?: Omit<ComponentProps<"button">, "ref" | "onClick" | "children" | "className">;
+  /**
+   * The picker the value opens (features/task/pickers/picker.tsx), named
+   * by the row's label unless it says otherwise: in place of onEdit and an
+   * editor in the row.
+   */
+  picker?: Omit<PickerProps, "layout" | "trigger" | "title"> & { title?: string };
 };
 
 /** The selector of what an editor's first control may be. */
@@ -211,9 +218,13 @@ export function FieldRow({
   children,
   valueRef: givenValueRef,
   buttonProps,
+  picker,
 }: FieldRowProps) {
   const id = useId();
-  const ids: FieldIds = { labelId: `${id}-label`, errorId: error ? `${id}-error` : undefined };
+  // While a picker is open the rest of the page is hidden from assistive
+  // technology (it is modal): a message waits under the row until it closes.
+  const message = picker?.open ? undefined : error;
+  const ids: FieldIds = { labelId: `${id}-label`, errorId: message ? `${id}-error` : undefined };
   const ownValueRef = useRef<HTMLButtonElement>(null);
   const valueRef = givenValueRef ?? ownValueRef;
   const editorRef = useRef<HTMLDivElement>(null);
@@ -243,8 +254,8 @@ export function FieldRow({
         {children(ids)}
       </div>
     );
-  } else if (onEdit) {
-    body = (
+  } else if (onEdit || picker) {
+    const button = (
       <button
         ref={valueRef}
         type="button"
@@ -256,6 +267,11 @@ export function FieldRow({
       >
         <ValueInside layout={layout}>{shown}</ValueInside>
       </button>
+    );
+    body = picker ? (
+      <Picker {...picker} title={picker.title ?? label} layout={layout} trigger={button} />
+    ) : (
+      button
     );
   } else if (children) {
     body = children(ids);
@@ -279,9 +295,9 @@ export function FieldRow({
       </span>
       <div className={cn("flex min-w-0 flex-col gap-1", phone ? "items-stretch" : "items-start")}>
         {body}
-        {error && (
+        {message && (
           <p id={ids.errorId} role="alert" className="text-small text-warn">
-            {error}
+            {message}
           </p>
         )}
       </div>

@@ -111,6 +111,22 @@ describe("the popover", () => {
     expect(popover().contains(document.activeElement)).toBe(true);
   });
 
+  it("narrows the labels to those whose names hold what is typed in its filter", async () => {
+    const { user } = await open();
+    await openPopover(user);
+    await user.type(within(popover()).getByRole("searchbox", { name: "Filter labels" }), "E");
+    const names = () =>
+      within(popover())
+        .getAllByRole("checkbox")
+        .map((b) => b.closest("label")?.textContent);
+    expect(names()).toEqual(["Zebra", "errands", "health", "phone"]);
+    await user.type(within(popover()).getByRole("searchbox", { name: "Filter labels" }), "a");
+    expect(names()).toEqual(["health"]);
+    await user.type(within(popover()).getByRole("searchbox", { name: "Filter labels" }), "q");
+    expect(within(popover()).queryAllByRole("checkbox")).toEqual([]);
+    expect(within(popover()).getByText("No label has that name.")).toBeInTheDocument();
+  });
+
   it("closes on Escape with focus back on the row's value, and the panel stays open", async () => {
     const { user } = await open();
     await openPopover(user);

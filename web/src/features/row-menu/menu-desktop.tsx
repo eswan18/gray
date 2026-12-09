@@ -11,6 +11,7 @@ import { AT_MOST, MAX_LABELS, NO_LABELS, offered } from "@/features/task/fields/
 import { messageOf } from "@/features/task/notices";
 import { dueText } from "@/lib/dates";
 import { cn } from "@/ui/cn";
+import { menuItem, menuMark } from "@/ui/menu-item";
 import { popover } from "@/ui/surface";
 
 /** The menu's and its submenus' box: the account menu's, a popover (ui/surface.ts). */
@@ -20,11 +21,8 @@ const menuClass = cn(
   "max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto",
 );
 
-/** An item: at least 32 px tall, past the 24 px a target needs (WCAG 2.5.8). */
-const itemClass = cn(
-  "flex min-h-8 cursor-default items-center gap-2 rounded-md px-3 py-1.5 outline-none select-none",
-  "data-[highlighted]:bg-chip data-[disabled]:text-muted data-[state=open]:bg-chip",
-);
+/** An item, as every menu's and picker's is (ui/menu-item.ts). */
+const itemClass = menuItem();
 
 /** A value beside an item's name (Priority's P2): shown, and said as the item's description. */
 function Value({ id, children }: { id: string; children: string }) {
@@ -43,7 +41,7 @@ function Value({ id, children }: { id: string; children: string }) {
 /** A radio or checkbox item's mark, in a column of its own. */
 function Mark() {
   return (
-    <span className="inline-flex size-4 shrink-0 items-center justify-center">
+    <span className={menuMark}>
       <DropdownMenu.ItemIndicator>
         <Check aria-hidden="true" size={14} />
       </DropdownMenu.ItemIndicator>
