@@ -223,7 +223,7 @@ describe("the home screen", () => {
     expect(screen.queryByText(HELP)).toBeNull();
   });
 
-  it("puts quick add first in the column on desktop, after the h1 and before the sections", async () => {
+  it("puts quick add in the slab on desktop, after the h1 and before the sections", async () => {
     answers("get", "/api/internal/home", ok(full()));
     show();
     const field = await screen.findByRole("textbox", { name: "Add a task" });
@@ -231,8 +231,8 @@ describe("the home screen", () => {
     const first = await screen.findByRole("heading", { level: 2, name: "Overdue" });
     expect(h1.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(field.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The column's first block after the hidden h1: the field's form.
-    expect(h1.nextElementSibling).toBe(field.closest("form"));
+    // In the slab with the hidden h1, and nothing that takes focus between them.
+    expect(h1.closest("[data-slab]")).toContainElement(field);
     expect(field).toHaveAttribute("aria-keyshortcuts", "n");
   });
 

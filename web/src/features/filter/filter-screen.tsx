@@ -10,7 +10,7 @@ import { api } from "@/api/routes";
 import type { SavedFilter, Task } from "@/api/types.gen";
 import { useShownTasks } from "@/features/complete/completions";
 import { useFilterTasks } from "@/features/filter/use-filter-tasks";
-import { CountWithQuery } from "@/features/home/heading-count";
+import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, useRefreshFailure } from "@/features/home/list-states";
 import { SectionQuery } from "@/features/home/section-query";
 import { arrivedToEdit } from "@/features/manage/edit-entry";
@@ -23,6 +23,7 @@ import { FILTER_BUSY } from "@/features/search/search-screen";
 import { WhereError } from "@/features/search/where-error";
 import { tasksText } from "@/features/rail/rail-model";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
 import { ConfirmDialog } from "@/features/task/confirm-dialog";
 import { ScreenNotFound } from "@/features/views/screen-not-found";
 import { readDraft } from "@/lib/drafts";
@@ -131,7 +132,9 @@ export function FilterScreen({ filterId }: { filterId: string }) {
     // The person's filters are still on their way, or could not be read.
     return filters.isError ? (
       <>
-        <ScreenHeading title="Saved filter" />
+        <Slab layout={layout}>
+          <ScreenHeading title="Saved filter" />
+        </Slab>
         <LoadFailure
           error={filters.error}
           busy={filters.isFetching}
@@ -141,7 +144,9 @@ export function FilterScreen({ filterId }: { filterId: string }) {
       </>
     ) : (
       <>
-        <HeadingBar />
+        <Slab layout={layout}>
+          <HeadingBar />
+        </Slab>
         <Loading layout={layout} />
       </>
     );
@@ -184,57 +189,78 @@ export function FilterScreen({ filterId }: { filterId: string }) {
   const count = tasks.data ? countWords(list.length, complete) : null;
   // A refused saved text's alert has its own Edit filter: the heading's is left out.
   const refused = !tasks.data && isApiError(tasks.error) && tasks.error.kind === "validation";
+  const quickAdd =
+    layout === "desktop" ? (
+      <QuickAddSlot
+        layout={layout}
+        selectedId={selectedId}
+        screen={FILTER_SCREEN}
+        listKey={listKey}
+        part="field"
+      />
+    ) : undefined;
   return (
     <>
       {editing.open ? (
-        <div className="flex flex-col gap-4">
-          <div className="flex items-baseline justify-between gap-3">
+        <Slab
+          layout={layout}
+          below={
+            <div className="mt-4">
+              <FilterEditor
+                filter={filter}
+                layout={layout}
+                focusOnOpen={editing.focus}
+                onSaved={editing.close}
+                onCancel={editing.close}
+                onGone={editing.close}
+              />
+            </div>
+          }
+          aside={quickAdd}
+        >
+          <div className="flex items-center justify-between gap-3">
             <ScreenHeading title="Edit filter" />
             <DeleteFilter filter={filter} layout={layout} />
           </div>
-          <FilterEditor
-            filter={filter}
-            layout={layout}
-            focusOnOpen={editing.focus}
-            onSaved={editing.close}
-            onCancel={editing.close}
-            onGone={editing.close}
-          />
-        </div>
+        </Slab>
       ) : (
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <ScreenHeading title={filter.name}>
-              <CountWithQuery count={count}>
+        <Slab
+          layout={layout}
+          line={count ? <HeadingCount shown={count.said} said={count.said} /> : undefined}
+          aside={quickAdd}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <ScreenHeading title={filter.name}>
                 <SectionQuery
                   name={filter.name}
                   sql={filter.where}
                   layout={layout}
                   place="screen"
                 />
-              </CountWithQuery>
-            </ScreenHeading>
+              </ScreenHeading>
+            </div>
+            {refused ? null : (
+              <Button
+                ref={editRef}
+                variant="plain"
+                size={layout}
+                aria-label="Edit filter"
+                onClick={openByHand}
+                className={layout === "phone" ? "-my-1.5" : ""}
+              >
+                Edit
+              </Button>
+            )}
           </div>
-          {refused ? null : (
-            <Button
-              ref={editRef}
-              variant="ghost"
-              size={layout}
-              aria-label="Edit filter"
-              onClick={openByHand}
-              // Centred on the heading's first line, and no taller than it.
-              className={layout === "phone" ? "-mt-2 -mr-3 -mb-3" : "-mt-1 -mb-2"}
-            >
-              Edit
-            </Button>
-          )}
-        </div>
+        </Slab>
       )}
       <QuickAddSlot
         layout={layout}
         selectedId={selectedId}
         screen={FILTER_SCREEN}
         listKey={listKey}
+        part="strip"
       />
       <div aria-busy={tasks.isFetching || undefined} className="flex flex-col">
         {body}

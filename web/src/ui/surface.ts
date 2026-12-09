@@ -54,18 +54,6 @@ export const dialogTitle =
   "text-[18px] leading-[1.25] font-extrabold tracking-heading [overflow-wrap:anywhere]";
 
 /**
- * The slab: the block in the inverse colours at the top of a list's screen
- * (features/shell/slab.tsx), black on the light page and light on the dark
- * one, the loudest thing there. Focus on it is drawn in on-inverse, since
- * the focus colour is its own ground; a sheet inside it (quick add) sets
- * the focus colour back.
- */
-export const slab = cn("bg-inverse text-on-inverse", "[--gray-focus:var(--gray-on-inverse)]");
-
-/** A part of the page drawn on the sheet's ground inside the slab (quick add), with the page's focus colour. */
-export const onSlabSheet = "bg-raised text-fg [--gray-focus:var(--gray-fg)]";
-
-/**
  * A sheet of rows: the white rounded ground a section's rows lie on, one
  * per section, never one per row; the rows are separated by faint rules.
  */

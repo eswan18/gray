@@ -376,7 +376,7 @@ describe("the example's run, on the fake clock", () => {
     expect(picture().querySelector(".min-h-11 [dir='rtl']")).not.toBeNull();
     expect(faces()).toHaveLength(5);
     await user.click(screen.getByRole("button", { name: "Next example" }));
-    expect(picture().querySelector("li[id^='row-'] .min-h-\\[52px\\]")).not.toBeNull();
+    expect(picture().querySelector("li[id^='row-'] .min-h-\\[60px\\]")).not.toBeNull();
   });
 });
 

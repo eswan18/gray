@@ -4,6 +4,8 @@ import { useMatch, useNavigate } from "react-router";
 
 import { parseSearchInput, searchHref } from "@/features/search/parse-input";
 import { screenHeadingClass } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
+import { useLayout } from "@/lib/use-layout";
 import type { ListAddress } from "@/features/task/task-entry";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
@@ -173,7 +175,9 @@ export function SearchBehindSlot({ location }: { location: ListAddress }) {
 export function SearchPending() {
   return (
     <div aria-busy="true" className="flex flex-col gap-4">
-      <h1 className={screenHeadingClass}>Search</h1>
+      <Slab layout={useLayout()}>
+        <h1 className={screenHeadingClass}>Search</h1>
+      </Slab>
     </div>
   );
 }

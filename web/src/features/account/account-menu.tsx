@@ -101,7 +101,7 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
           >
             <span
               aria-hidden="true"
-              className="flex size-7 items-center justify-center rounded-full border border-line bg-chip text-small font-semibold text-muted"
+              className="flex size-8 items-center justify-center rounded-full bg-chip-strong text-[13px] font-bold text-fg"
             >
               {initialOf(me)}
             </span>
@@ -109,7 +109,9 @@ export function AccountMenu({ me, layout }: { me: User; layout: Layout }) {
         </DropdownMenu.Trigger>
         {/* Not portalled: the menu stays inside the header's landmark (axe's
             region rule), and Radix places it with position: fixed. */}
+        {/* data-unslab: on a phone the header is the slab's, and the menu the page's. */}
         <DropdownMenu.Content
+          data-unslab=""
           align="end"
           sideOffset={6}
           collisionPadding={8}

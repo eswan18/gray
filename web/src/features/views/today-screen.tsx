@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import { useHome } from "@/api/hooks";
+import { useHome, useMe } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString, HomeSection } from "@/api/types.gen";
 import { useShownSections } from "@/features/complete/completions";
@@ -8,8 +8,9 @@ import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { sectionRowIds, Sections, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
-import { countFigure, todayCountWords } from "@/features/rail/rail-model";
+import { todayCountWords, todayLine } from "@/features/rail/rail-model";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
 import { useProvisional } from "@/lib/snapshot";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
@@ -34,7 +35,8 @@ export function todaySections(sections: readonly HomeSection[]): HomeSection[] {
  * Today, at /today: the Overview's Overdue and Today
  * sections, each as the Overview draws it (its rule, its rows, its "Show
  * all"), from the Overview's own data, so that it asks for nothing more,
- * under the heading "Today" and the count of both, after quick add. When
+ * under the slab: its date, the heading "Today", the count of both, and
+ * quick add. When
  * both are empty, the Today section's own line is all there is under quick
  * add. Overdue keeps hide_when_empty.
  */
@@ -56,6 +58,7 @@ export function TodayScreen() {
   const selectedId = useSectionSelection(keys.home, ids);
   useRefreshFailure(home);
 
+  const me = useMe();
   const total = sections.reduce((n, s) => n + s.count, 0);
   const overdue = sections.find((s) => s.key === "overdue")?.count ?? 0;
 
@@ -91,13 +94,32 @@ export function TodayScreen() {
 
   return (
     <>
-      {/* Its count, once known, beside it; the heading stays the same element meanwhile. */}
-      <ScreenHeading title="Today">
-        {home.data ? (
-          <HeadingCount shown={countFigure(total)} said={todayCountWords(total, overdue)} />
-        ) : null}
-      </ScreenHeading>
-      <QuickAddSlot layout={layout} selectedId={selectedId} screen={TODAY_SCREEN} />
+      {/* Its count, once known, under it; the heading stays the same element meanwhile. */}
+      <Slab
+        layout={layout}
+        date={home.data?.today ?? me.data?.today}
+        line={
+          home.data ? (
+            <HeadingCount
+              shown={todayLine(total, overdue)}
+              said={todayCountWords(total, overdue)}
+            />
+          ) : undefined
+        }
+        aside={
+          layout === "desktop" ? (
+            <QuickAddSlot
+              layout={layout}
+              selectedId={selectedId}
+              screen={TODAY_SCREEN}
+              part="field"
+            />
+          ) : undefined
+        }
+      >
+        <ScreenHeading title="Today" />
+      </Slab>
+      <QuickAddSlot layout={layout} selectedId={selectedId} screen={TODAY_SCREEN} part="strip" />
       <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
     </>
   );

@@ -33,6 +33,7 @@ import type { ListAddress } from "@/features/task/task-entry";
 import { WhereError } from "@/features/search/where-error";
 import { tasksText } from "@/features/rail/rail-model";
 import { screenHeadingClass } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
 import { codePointEnd, utf16Index } from "@/lib/positions";
 import { messageOf, UNEXPECTED_MESSAGE } from "@/lib/report";
 import { useLayout, type Layout } from "@/lib/use-layout";
@@ -454,75 +455,87 @@ function SearchPage({
     spellCheck: false,
   };
 
+  const form = (
+    <form
+      role="search"
+      aria-labelledby={headingId}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+      className="flex flex-col gap-2"
+    >
+      <label htmlFor={fieldId} className="text-meta text-muted">
+        {draft.mode === "q" ? "Search titles" : "WHERE clause"}
+      </label>
+      <div className="flex items-start gap-2">
+        {draft.mode === "q" ? (
+          <input
+            {...fieldProps}
+            type="text"
+            value={draft.text}
+            onChange={(e) => onTitleChange(e.target.value)}
+            enterKeyHint="search"
+            placeholder="Part of a title"
+            className={fieldClass}
+          />
+        ) : (
+          <textarea
+            {...fieldProps}
+            value={draft.text}
+            onChange={(e) => setDraft({ mode: "where", text: e.target.value })}
+            onKeyDown={onClauseKey}
+            rows={3}
+            placeholder="is_ready AND priority = 1"
+            className={cn(fieldClass, "resize-y font-mono text-[13px] leading-[1.5]")}
+          />
+        )}
+        <Button
+          variant="plain"
+          size={layout}
+          aria-pressed={draft.mode === "where"}
+          onClick={toggle}
+          className={cn("aria-pressed:bg-chip aria-pressed:font-semibold", !phone && "min-h-9")}
+        >
+          SQL
+        </Button>
+      </div>
+      {draft.mode === "where" ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button type="submit" variant="plain" size={layout}>
+            Run
+          </Button>
+          {phone ? null : (
+            <span className="text-small text-muted">
+              <Kbd>{commandKey()}</Kbd> <Kbd>Enter</Kbd>
+            </span>
+          )}
+          {ran !== null ? <SaveAsFilter where={ran} scope={scope} layout={layout} /> : null}
+        </div>
+      ) : null}
+    </form>
+  );
+
   return (
     <div className={cn("flex flex-col", phone ? "gap-4" : "gap-5")}>
-      <h1
-        ref={headingRef}
-        id={headingId}
-        tabIndex={-1}
-        className={cn(screenHeadingClass, "outline-none")}
-      >
-        Search
-      </h1>
-      {scope !== null ? <Scope projectId={scope} layout={layout} onRemove={unscope} /> : null}
-      <form
-        role="search"
-        aria-labelledby={headingId}
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit();
-        }}
-        className="flex flex-col gap-2"
-      >
-        <label htmlFor={fieldId} className="text-meta text-muted">
-          {draft.mode === "q" ? "Search titles" : "WHERE clause"}
-        </label>
-        <div className="flex items-start gap-2">
-          {draft.mode === "q" ? (
-            <input
-              {...fieldProps}
-              type="text"
-              value={draft.text}
-              onChange={(e) => onTitleChange(e.target.value)}
-              enterKeyHint="search"
-              placeholder="Part of a title"
-              className={fieldClass}
-            />
-          ) : (
-            <textarea
-              {...fieldProps}
-              value={draft.text}
-              onChange={(e) => setDraft({ mode: "where", text: e.target.value })}
-              onKeyDown={onClauseKey}
-              rows={3}
-              placeholder="is_ready AND priority = 1"
-              className={cn(fieldClass, "resize-y font-mono text-[13px] leading-[1.5]")}
-            />
-          )}
-          <Button
-            variant="plain"
-            size={layout}
-            aria-pressed={draft.mode === "where"}
-            onClick={toggle}
-            className={cn("aria-pressed:bg-chip aria-pressed:font-semibold", !phone && "min-h-9")}
-          >
-            SQL
-          </Button>
-        </div>
-        {draft.mode === "where" ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Button type="submit" variant="plain" size={layout}>
-              Run
-            </Button>
-            {phone ? null : (
-              <span className="text-small text-muted">
-                <Kbd>{commandKey()}</Kbd> <Kbd>Enter</Kbd>
-              </span>
-            )}
-            {ran !== null ? <SaveAsFilter where={ran} scope={scope} layout={layout} /> : null}
+      <Slab
+        layout={layout}
+        below={
+          <div className="mt-4 flex flex-col gap-3">
+            {scope !== null ? <Scope projectId={scope} layout={layout} onRemove={unscope} /> : null}
+            {form}
           </div>
-        ) : null}
-      </form>
+        }
+      >
+        <h1
+          ref={headingRef}
+          id={headingId}
+          tabIndex={-1}
+          className={cn(screenHeadingClass, "outline-none")}
+        >
+          Search
+        </h1>
+      </Slab>
       <div aria-busy={results.isFetching || undefined} className="flex flex-col gap-2">
         <p role="status" className="min-h-[17px] text-small text-muted tabular-nums">
           {status}
@@ -552,7 +565,7 @@ function Scope({
   const name = projects.data?.find((p) => p.id === projectId)?.name;
   const phone = layout === "phone";
   return (
-    <div className="-mb-1 flex max-w-full min-w-0 items-center gap-0.5 self-start rounded-md bg-chip pl-2.5 text-meta">
+    <div className="flex max-w-full min-w-0 items-center gap-0.5 self-start rounded-full bg-chip pl-3 text-meta">
       <p className="min-w-0 truncate py-1">
         In {name === undefined ? projects.data ? "a project" : "…" : <bdi>{name}</bdi>}
       </p>

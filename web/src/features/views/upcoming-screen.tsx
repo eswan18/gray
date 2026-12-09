@@ -4,14 +4,15 @@ import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useShownSections } from "@/features/complete/completions";
 import { UpcomingDays } from "@/features/home/coming-up";
-import { CountWithQuery } from "@/features/home/heading-count";
+import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { SectionQuery } from "@/features/home/section-query";
 import { useSectionSelection } from "@/features/home/sections";
 import { ShowAll } from "@/features/home/show-all";
-import { countFigure, upcomingCountWords } from "@/features/rail/rail-model";
+import { upcomingCountWords } from "@/features/rail/rail-model";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
 import { useProvisional } from "@/lib/snapshot";
 import { useLayout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
@@ -27,8 +28,9 @@ const NAME = "Upcoming";
 
 /**
  * Upcoming, at /upcoming: the Overview's Coming up,
- * open, from the Overview's own data. The heading, its count and the info
- * icon of the section's query as the server sends it; then quick add; then each day of
+ * open, from the Overview's own data. The slab: the heading and the info
+ * icon of the section's query as the server sends it, the count under
+ * them, and quick add; then each day of
  * the next seven that has tasks, headed by the day and its count, with its
  * rows (UpcomingDays). The answer holds Coming up's first 50 tasks and
  * every day's count over the whole section, so the screen ends in "Show
@@ -101,19 +103,34 @@ export function UpcomingScreen() {
 
   return (
     <>
-      <ScreenHeading title={NAME}>
-        {section ? (
-          <CountWithQuery
-            count={{
-              shown: countFigure(section.count),
-              said: upcomingCountWords(section.count),
-            }}
-          >
+      <Slab
+        layout={layout}
+        line={
+          section ? (
+            <HeadingCount
+              shown={upcomingCountWords(section.count)}
+              said={upcomingCountWords(section.count)}
+            />
+          ) : undefined
+        }
+        aside={
+          layout === "desktop" ? (
+            <QuickAddSlot
+              layout={layout}
+              selectedId={selectedId}
+              screen={UPCOMING_SCREEN}
+              part="field"
+            />
+          ) : undefined
+        }
+      >
+        <ScreenHeading title={NAME}>
+          {section ? (
             <SectionQuery name={NAME} sql={section.sql} layout={layout} place="screen" />
-          </CountWithQuery>
-        ) : null}
-      </ScreenHeading>
-      <QuickAddSlot layout={layout} selectedId={selectedId} screen={UPCOMING_SCREEN} />
+          ) : null}
+        </ScreenHeading>
+      </Slab>
+      <QuickAddSlot layout={layout} selectedId={selectedId} screen={UPCOMING_SCREEN} part="strip" />
       <RowsWaitContext value={provisional}>{content}</RowsWaitContext>
     </>
   );

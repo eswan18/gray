@@ -1,6 +1,8 @@
 import { Link } from "react-router";
 
 import { ScreenHeading } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
+import { useLayout } from "@/lib/use-layout";
 
 /**
  * What a project's or a saved filter's address shows in the screen's place
@@ -10,12 +12,13 @@ import { ScreenHeading } from "@/features/shell/screen-heading";
  */
 export function ScreenNotFound({ title, line }: { title: string; line: string }) {
   return (
-    <div className="flex flex-col items-start gap-3">
-      <ScreenHeading title={title} />
-      <p className="text-muted">{line}</p>
+    <div className="flex flex-col gap-4">
+      <Slab layout={useLayout()} line={line}>
+        <ScreenHeading title={title} />
+      </Slab>
       <Link
         to="/"
-        className="underline underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center"
+        className="self-start underline underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center"
       >
         Go to the Overview
       </Link>

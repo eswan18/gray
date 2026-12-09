@@ -86,6 +86,18 @@ export function todayCountWords(total: number, overdue: number): string {
   return overdue > 0 ? `${tasksText(total)}, ${figure(overdue)} overdue` : tasksText(total);
 }
 
+/**
+ * The slab's line on the Overview and Today: how many are to do today and
+ * how many of them are late, "7 to do today, 1 late"; the late part left
+ * out when none is, and "" when there is nothing to do today.
+ */
+export function todayLine(total: number, overdue: number): string {
+  if (total === 0) return "";
+  return overdue > 0
+    ? `${figure(total)} to do today, ${figure(overdue)} late`
+    : `${figure(total)} to do today`;
+}
+
 /** Upcoming's count in words (the rail's, the sheet's and Upcoming's own): "4 tasks". */
 export function upcomingCountWords(total: number): string {
   return tasksText(total);

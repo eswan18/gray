@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
+import { BrandDot, brandWords } from "@/features/shell/brand";
 import { headerFrame } from "@/features/shell/header-frame";
+import { cn } from "@/ui/cn";
 import { screenHeadingClass } from "@/features/shell/screen-heading";
 
 /**
@@ -13,7 +15,10 @@ export function ScreenFrame({ busy, children }: { busy?: boolean; children?: Rea
     <div className="flex min-h-dvh flex-col bg-bg text-fg">
       {/* The shell's header frame, so nothing jumps when the app replaces this. */}
       <header className={headerFrame}>
-        <p className="font-semibold tracking-[0.02em]">Gray</p>
+        <p className={cn("inline-flex items-center gap-2", brandWords)}>
+          <BrandDot />
+          Gray
+        </p>
       </header>
       <main
         id="main"

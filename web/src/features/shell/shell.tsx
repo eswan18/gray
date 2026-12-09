@@ -134,8 +134,8 @@ function SignedIn() {
                         phone
                           ? // No padding at the foot: the add button keeps its own room
                             // after main (PhoneAddButton), so the last row is never under it.
-                            "px-4 pt-4 gap-[22px]"
-                          : "mx-auto max-w-[760px] px-6 pt-7 pb-[72px] gap-[30px]",
+                            "px-4 pt-4 gap-5"
+                          : "mx-auto max-w-[800px] px-6 pt-2 pb-[72px] gap-6",
                       )}
                     >
                       {pending ? <PendingScreen layout={layout} /> : <Outlet />}

@@ -4,8 +4,13 @@ import { useMatch, useNavigationType } from "react-router";
 import { useDocumentTitle } from "@/lib/document-title";
 import { cn } from "@/ui/cn";
 
-/** A screen's level-one heading's look: the search's, and the task panel title's size. */
-export const screenHeadingClass = "text-[19px] leading-[1.3] font-semibold max-md:text-[21px]";
+/**
+ * A screen's level-one heading's look, in its slab (slab.tsx) and on the
+ * screens outside the shell: heavy and tight, the largest words on the
+ * page.
+ */
+export const screenHeadingClass =
+  "text-[28px] leading-[1.1] font-extrabold tracking-display max-md:text-[26px]";
 
 /**
  * Whether the calling screen is the list behind an open task: the address is
@@ -100,7 +105,7 @@ export function ScreenHeading({
       ) : children === undefined ? (
         heading
       ) : (
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {heading}
           {children}
         </div>

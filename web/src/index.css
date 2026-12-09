@@ -17,9 +17,19 @@
 
 /* The palette. src/theme/tokens.ts holds the same values; tokens.test.ts
    checks that they agree and that every pair the app uses meets its
-   contrast ratio. */
+   contrast ratio.
+
+   The slab (features/shell/slab.tsx, data-slab) is drawn in the other
+   theme: the dark one on the light page, the light one on the dark page,
+   so that it is the loudest thing on either, and whatever lies in it
+   (quick add, buttons, the focus ring) takes its colours from the tokens
+   as anywhere else, every pair of which the contrast test covers in both
+   themes. What a part of the slab opens in place (the phone header's
+   account menu, data-unslab) is the page's theme again. */
 :root,
-:root[data-theme="light"] {
+:root[data-theme="light"],
+:root[data-theme="dark"] [data-slab],
+:root:not([data-theme="dark"]) [data-slab] [data-unslab] {
   color-scheme: light;
   --gray-bg: #f3f3f1;
   --gray-raised: #ffffff;
@@ -39,7 +49,9 @@
   --gray-focus: #141413;
   --gray-scrim: #141413;
 }
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+:root:not([data-theme="dark"]) [data-slab],
+:root[data-theme="dark"] [data-slab] [data-unslab] {
   color-scheme: dark;
   --gray-bg: #0f0f0e;
   --gray-raised: #1b1b19;
@@ -61,7 +73,8 @@
 }
 /* Without theme.js (it failed to load), follow the system. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
+  :root:not([data-theme]),
+  :root:not([data-theme]) [data-slab] [data-unslab] {
     color-scheme: dark;
     --gray-bg: #0f0f0e;
     --gray-raised: #1b1b19;
@@ -80,6 +93,26 @@
     --gray-on-inverse: #141413;
     --gray-focus: #ededea;
     --gray-scrim: #000000;
+  }
+  :root:not([data-theme]) [data-slab] {
+    color-scheme: light;
+    --gray-bg: #f3f3f1;
+    --gray-raised: #ffffff;
+    --gray-fg: #141413;
+    --gray-muted: #5a5a54;
+    --gray-body: #3c3c38;
+    --gray-line: #ebebe7;
+    --gray-line-strong: #d9d9d3;
+    --gray-control: #85857e;
+    --gray-chip: #edede9;
+    --gray-chip-strong: #deded9;
+    --gray-mid: #b9b9b4;
+    --gray-warn: #a8421c;
+    --gray-warn-tint: #f7e5dd;
+    --gray-inverse: #141413;
+    --gray-on-inverse: #ffffff;
+    --gray-focus: #141413;
+    --gray-scrim: #141413;
   }
 }
 

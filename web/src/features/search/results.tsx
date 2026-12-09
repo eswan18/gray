@@ -9,6 +9,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
 import type { DateString, Task } from "@/api/types.gen";
 import type { CompleteHow } from "@/features/complete/use-complete";
 import type { Layout } from "@/lib/use-layout";
+import { cn } from "@/ui/cn";
+import { rowSheet } from "@/ui/surface";
 import { TaskRow } from "@/ui/task-row";
 
 /** A row's height with its top rule: the row anatomy's 38 px (52 px on a phone) and 1 px. */
@@ -189,7 +191,7 @@ export function Results({
       aria-label={label}
       onFocus={onFocus}
       onBlur={onBlur}
-      className="relative w-full"
+      className={cn(rowSheet, "relative w-full")}
       style={{ height: virtualizer.getTotalSize() }}
     >
       {rows.map((row) => {

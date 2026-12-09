@@ -5,6 +5,7 @@ import { HOME_NAME } from "@/features/home/home-screen";
 import { currentScreen } from "@/features/rail/rail-model";
 import { screenHeadingClass } from "@/features/shell/screen-heading";
 import type { Layout } from "@/lib/use-layout";
+import { Slab } from "@/features/shell/slab";
 import { cn } from "@/ui/cn";
 import { fieldFrame } from "@/ui/field-frame";
 import { Kbd } from "@/ui/kbd";
@@ -118,14 +119,25 @@ export function PendingScreen({ layout }: { layout: Layout }) {
     case "project": {
       const title =
         screen.kind === "today" ? "Today" : screen.kind === "upcoming" ? "Upcoming" : null;
+      const dated = screen.kind === "overview" || screen.kind === "today";
       return (
         <>
-          {screen.kind === "overview" ? (
-            <h1 className="sr-only">{HOME_NAME}</h1>
-          ) : (
-            <Heading title={title} kind="Project" />
-          )}
-          {desktop ? <QuickAddFrame /> : null}
+          <Slab
+            layout={layout}
+            date={dated ? "pending" : undefined}
+            aside={desktop ? <QuickAddFrame /> : undefined}
+          >
+            {screen.kind === "overview" ? (
+              <>
+                <h1 className="sr-only">{HOME_NAME}</h1>
+                <span aria-hidden="true">
+                  <TextBar textClass={screenHeadingClass} width="w-40" />
+                </span>
+              </>
+            ) : (
+              <Heading title={title} kind="Project" />
+            )}
+          </Slab>
           <SkeletonSections layout={layout} />
         </>
       );
@@ -135,10 +147,14 @@ export function PendingScreen({ layout }: { layout: Layout }) {
     case "manage":
       return (
         <>
-          <Heading
-            title={screen.kind === "search" ? "Search" : screen.kind === "manage" ? "Manage" : null}
-            kind="Saved filter"
-          />
+          <Slab layout={layout}>
+            <Heading
+              title={
+                screen.kind === "search" ? "Search" : screen.kind === "manage" ? "Manage" : null
+              }
+              kind="Saved filter"
+            />
+          </Slab>
           <Skeleton label={screen.kind === "manage" ? "Loading…" : "Loading your tasks…"}>
             <SkeletonRows layout={layout} count={6} />
           </Skeleton>

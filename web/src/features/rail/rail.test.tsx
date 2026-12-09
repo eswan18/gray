@@ -199,7 +199,7 @@ describe("its lines", () => {
     expect(link("Waiting on someone")).not.toHaveAttribute("aria-describedby");
     const count = (name: string) => within(link(name)).getByText(/^\d+$/);
     expect(count("Today")).toHaveTextContent("5");
-    expect(count("Today")).toHaveClass("text-warn", "font-semibold", "tabular-nums");
+    expect(count("Today")).toHaveClass("text-warn", "font-bold", "tabular-nums");
     expect(count("Today")).toHaveAttribute("aria-hidden", "true");
     expect(count("Upcoming")).toHaveClass("text-muted");
     expect(count("Work")).toHaveTextContent("8");
@@ -217,10 +217,10 @@ describe("the current screen", () => {
     [`/projects/${WORK.id}`, "Work"],
     [`/filters/${WAITING.id}`, "Waiting on someone"],
     ["/manage", "Manage"],
-  ])("at %s is %s's line, on the chip ground", async (url, name) => {
+  ])("at %s is %s's line, a black pill", async (url, name) => {
     await open(url);
     await waitFor(() => expect(link(name)).toHaveAttribute("aria-current", "page"));
-    expect(link(name)).toHaveClass("bg-chip", "font-medium");
+    expect(link(name)).toHaveClass("bg-inverse", "text-on-inverse", "font-bold", "rounded-full");
     expect(rail().querySelectorAll("[aria-current]")).toHaveLength(1);
   });
 

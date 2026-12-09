@@ -17,6 +17,9 @@ import { useCompletionState } from "@/features/complete/completions";
 import type { CompleteHow } from "@/features/complete/use-complete";
 import type { Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
+import { cn } from "@/ui/cn";
+import { sectionHeadingRoom, sectionHeadingText } from "@/ui/section-heading";
+import { rowSheet } from "@/ui/surface";
 import { TaskRow } from "@/ui/task-row";
 
 /**
@@ -225,10 +228,10 @@ function Strip({
   const completion = useRowCompletion();
   return (
     <section aria-labelledby={headingId} className="flex flex-col">
-      <h2 id={headingId} className="mb-2 text-small font-semibold tracking-[0.08em] uppercase">
+      <h2 id={headingId} className={cn(sectionHeadingText, sectionHeadingRoom(layout))}>
         Just added
       </h2>
-      <ul>
+      <ul className={rowSheet}>
         {ids.map((id) => (
           <JustAddedRow
             key={id}

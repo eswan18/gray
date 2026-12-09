@@ -1,4 +1,4 @@
-import { dueAside, howFar } from "@/lib/due-when";
+import { dueAside, howFar, lateText } from "@/lib/due-when";
 
 const TODAY = "2026-12-08";
 
@@ -57,5 +57,24 @@ describe("dueAside", () => {
   it("is how far off it is otherwise", () => {
     expect(dueAside({ due_date: "2026-12-11" }, TODAY)).toBe("in 3 days");
     expect(dueAside({ due_date: "2026-12-01" }, TODAY)).toBe("7 days ago");
+  });
+});
+
+describe("lateText", () => {
+  const at = (date: string | null, time: string | null = null) =>
+    lateText({ display_due_date: date, due_time: time }, TODAY);
+
+  it("says how late an earlier day is, a day in the singular", () => {
+    expect(at("2026-12-07")).toBe("1 day late");
+    expect(at("2026-12-06", "09:00")).toBe("2 days late");
+    expect(at("2026-11-17")).toBe("3 weeks late");
+    expect(at("2026-09-01")).toBe("3 months late");
+    expect(at("2024-12-01")).toBe("2 years late");
+  });
+
+  it("says a time passed today with its time, and nothing without a date", () => {
+    expect(at(TODAY, "09:00")).toBe("Late, 09:00");
+    expect(at(TODAY)).toBe("Late");
+    expect(at(null)).toBe("");
   });
 });

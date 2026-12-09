@@ -6,6 +6,7 @@ import { LabelsSection } from "@/features/manage/labels-section";
 import type { FormKey } from "@/features/manage/manage-parts";
 import { ProjectsSection } from "@/features/manage/projects-section";
 import { ScreenHeading } from "@/features/shell/screen-heading";
+import { Slab } from "@/features/shell/slab";
 import { readDraft } from "@/lib/drafts";
 import { useLayout } from "@/lib/use-layout";
 import { cn } from "@/ui/cn";
@@ -34,10 +35,9 @@ export function ManageScreen() {
   const sections = { layout, open, onOpen: setOpen };
   return (
     <div className={cn("flex flex-col", layout === "phone" ? "gap-7" : "gap-9")}>
-      <div className="flex flex-col gap-1.5">
+      <Slab layout={layout} line={MANAGE_LINE}>
         <ScreenHeading title="Manage" />
-        <p className="text-muted">{MANAGE_LINE}</p>
-      </div>
+      </Slab>
       <ProjectsSection {...sections} />
       <LabelsSection {...sections} />
       <FiltersSection {...sections} restored={restored} />

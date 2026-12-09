@@ -120,9 +120,11 @@ describe("a project's screen", () => {
     const h1 = await screen.findByRole("heading", { level: 1, name: "Work" });
     await waitFor(() => expect(document.title).toBe("Work · Gray"));
     await screen.findByRole("region", { name: "Later" });
-    const count = h1.nextElementSibling as HTMLElement;
-    expect(within(count).getByText("5 open")).toHaveAttribute("aria-hidden", "true");
-    expect(within(count).getByText("5 open tasks")).toBeInTheDocument();
+    // In the slab's line under the heading, shown and said in the same words.
+    const slab = h1.closest<HTMLElement>("[data-slab]")!;
+    const [shown, said] = within(slab).getAllByText("5 open tasks");
+    expect(shown).toHaveAttribute("aria-hidden", "true");
+    expect(said).toHaveClass("sr-only");
     expect(homes).toHaveLength(1);
   });
 
@@ -137,9 +139,9 @@ describe("a project's screen", () => {
     show({ home: ok(big) });
     const h1 = await screen.findByRole("heading", { level: 1, name: "Work" });
     await screen.findByRole("region", { name: "Later" });
-    const count = h1.nextElementSibling as HTMLElement;
-    expect(within(count).getByText("1,200 open")).toHaveAttribute("aria-hidden", "true");
-    expect(within(count).getByText(projectCountWords(1200))).toBeInTheDocument();
+    const slab = h1.closest<HTMLElement>("[data-slab]")!;
+    expect(within(slab).getAllByText(projectCountWords(1200))).toHaveLength(2);
+    expect(projectCountWords(1200)).toBe("1,200 open tasks");
   });
 
   it("shows the Overview's sections scoped to it, Beyond the last group of Coming up, and Later", async () => {
@@ -182,7 +184,9 @@ describe("a project's screen", () => {
     expect(screen.queryByRole("link", { name: "Draft the plan" })).toBeNull();
     // The heading's count is every open task, Beyond's among them.
     const h1 = screen.getByRole("heading", { level: 1, name: "Work" });
-    expect(within(h1.nextElementSibling as HTMLElement).getByText("3 open")).toBeInTheDocument();
+    expect(
+      within(h1.closest<HTMLElement>("[data-slab]")!).getAllByText("3 open tasks"),
+    ).toHaveLength(2);
     await user.click(beyond());
     expect(beyond()).toHaveAttribute("aria-expanded", "true");
     const row = within(comingUp).getByRole("link", { name: "Paint the office" }).closest("li")!;
@@ -312,7 +316,9 @@ describe("a project's screen", () => {
     const field = await screen.findByRole("textbox", { name: "Add a task" });
     expect(field.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const h1 = screen.getByRole("heading", { level: 1, name: "Work" });
-    expect(within(h1.nextElementSibling as HTMLElement).getByText("0 open")).toBeInTheDocument();
+    expect(
+      within(h1.closest<HTMLElement>("[data-slab]")!).getAllByText("0 open tasks"),
+    ).toHaveLength(2);
   });
 
   it("shows the placeholder bars while its home is first read, its name already there", async () => {

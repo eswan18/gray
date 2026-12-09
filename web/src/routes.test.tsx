@@ -110,19 +110,13 @@ describe("the shell", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
-  it("holds the column at 760 px, with its padding and gaps", async () => {
+  it("holds the column at 800 px, with its padding and gaps", async () => {
     signedIn();
     renderApp("/");
     await screen.findByRole("link", { name: "Pay rent" });
-    const column = screen.getByRole("heading", { level: 1, name: HOME_NAME }).parentElement!;
-    expect(column).toHaveClass(
-      "mx-auto",
-      "max-w-[760px]",
-      "px-6",
-      "pt-7",
-      "pb-[72px]",
-      "gap-[30px]",
-    );
+    const column = main().firstElementChild!;
+    expect(column).toContainElement(screen.getByRole("heading", { level: 1, name: HOME_NAME }));
+    expect(column).toHaveClass("mx-auto", "max-w-[800px]", "px-6", "pt-2", "pb-[72px]", "gap-6");
     expect(main()).toHaveClass("min-w-0", "flex-1");
   });
 
@@ -130,8 +124,9 @@ describe("the shell", () => {
     signedIn();
     renderApp("/", { layout: "phone" });
     await screen.findByRole("link", { name: "Pay rent" });
-    const column = screen.getByRole("heading", { level: 1, name: HOME_NAME }).parentElement!;
-    expect(column).toHaveClass("px-4", "pt-4", "gap-[22px]");
+    const column = main().firstElementChild!;
+    expect(column).toContainElement(screen.getByRole("heading", { level: 1, name: HOME_NAME }));
+    expect(column).toHaveClass("px-4", "pt-4", "gap-5");
     // The room at the foot for the add button (56 px, 26 px above the safe
     // area) is kept once, by the button's own block after main
     // (add-button.test.tsx), not by the column's padding as well.
@@ -139,7 +134,7 @@ describe("the shell", () => {
     await waitFor(() =>
       expect(document.querySelectorAll("[data-add-button-space]")).toHaveLength(1),
     );
-    expect(column).not.toHaveClass("max-w-[760px]");
+    expect(column).not.toHaveClass("max-w-[800px]");
     // On a phone, search is a button that names itself; no field.
     expect(within(header()).queryByRole("textbox")).toBeNull();
     expect(within(header()).getByRole("button", { name: "Search" })).toHaveClass("size-11");
@@ -178,7 +173,7 @@ describe("the shell", () => {
     signedIn();
     renderApp("/");
     await screen.findByRole("link", { name: "Pay rent" });
-    for (const cls of ["min-h-[65px]", "px-6", "py-[14px]", "border-b", "border-line"]) {
+    for (const cls of ["min-h-[65px]", "px-6", "py-[14px]"]) {
       expect(frameHeader.split(" ")).toContain(cls);
       expect(header()).toHaveClass(cls);
     }
@@ -286,7 +281,7 @@ describe("the shell", () => {
     renderApp("/search", { routes: held.routes });
     const pending = await screen.findByRole("heading", { level: 1, name: "Search" });
     expect(main()).toContainElement(pending);
-    expect(pending.parentElement).toHaveAttribute("aria-busy", "true");
+    expect(pending.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByRole("heading", { level: 1, name: "Not found" })).toBeNull();
     expect(within(header()).queryByRole("textbox")).toBeNull();
 
@@ -514,7 +509,7 @@ describe("the other screens", () => {
       renderApp(url, { routes: held.routes });
       const pending = await screen.findByRole("heading", { level: 1, name });
       expect(main()).toContainElement(pending);
-      expect(pending.parentElement).toHaveAttribute("aria-busy", "true");
+      expect(pending.closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
       // The placeholder names no page; the screen does.
       expect(document.title).not.toBe(`${name} · Gray`);
       held.arrive();

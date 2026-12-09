@@ -332,7 +332,7 @@ export function MoreButton({
       onClick={disabled ? undefined : onClick}
       data-row-more=""
       className={cn(
-        "relative z-[1] -ml-2 inline-flex size-7 shrink-0 items-center justify-center rounded-md",
+        "relative z-[1] -ml-1 inline-flex size-7 shrink-0 items-center justify-center rounded-full",
         "text-muted hover:bg-chip hover:text-fg aria-expanded:bg-chip aria-expanded:text-fg",
         "[@media(hover:hover)_and_(not_(any-pointer:coarse))]:opacity-0 group-focus-within/row:opacity-100",
         "group-hover/row:opacity-100 aria-expanded:opacity-100",
