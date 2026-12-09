@@ -57,11 +57,13 @@ export function TaskView({
   const phone = layout === "phone";
   const piece = { task, me, layout };
   const { complete, project: Project, labels: Labels, comments: Comments, actions: Actions } = host;
-  // Being completed shows as completed, as on the task's row: the
-  // completion may wait for an edit, whose answer, the server's copy, says
-  // the task is open until the completion's own answer comes.
-  const { completing, ringing, busy } = useCompletionState();
-  const done = task.completed_at !== null || completing.has(task.id);
+  // Being completed shows as completed, as on the task's row, until it is
+  // answered: the completion may wait for an edit, whose answer, the
+  // server's copy, says the task is open until the completion's own answer
+  // comes. Answered, the panel is the task as its own key has it: a
+  // one-off's completed, a repeating task's next occurrence, open.
+  const { completing, unanswered, ringing, busy } = useCompletionState();
+  const done = task.completed_at !== null || (completing.has(task.id) && unanswered.has(task.id));
   return (
     <div className={cn("flex flex-col", phone ? "gap-4" : "gap-[18px]")}>
       <div className="flex items-start gap-3">
@@ -71,10 +73,9 @@ export function TaskView({
             label={`Complete “${task.title}”`}
             checked={done}
             // The row's ring and check: a second press while it sweeps
-            // cancels. Sent, the panel stays as it is, and shows the task
-            // as its own key has it (a repeating task's next occurrence
-            // once its row has advanced), the box waiting until its window
-            // closes.
+            // cancels. Sent, the panel stays as it is, the box waiting
+            // until its window closes, so that a repeating task's next
+            // occurrence is not completed while this one's Undo is offered.
             ringSince={ringing.get(task.id)}
             disabled={done || busy.has(task.id)}
             onChange={() => complete(task)}

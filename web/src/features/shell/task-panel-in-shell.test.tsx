@@ -502,6 +502,48 @@ describe("a move answered 404, in the shell", () => {
   });
 });
 
+describe("a repeating task completed from its panel", () => {
+  it("shows its next occurrence in the panel once answered, open, its box waiting until the window closes, while its row has gone", async () => {
+    const gas = {
+      ...at("Pay the gas bill"),
+      is_recurring: true,
+      rrule: "FREQ=WEEKLY",
+      repeat_mode: "schedule" as const,
+    };
+    const next: Task = { ...gas, due_date: "2026-12-10", display_due_date: "2026-12-10" };
+    const s = serve([ok(homeOf([...all, gas]))]);
+    s.tasks.set(gas.id, gas);
+    server.use(http.post(`/api/v1/tasks/${gas.id}/complete`, () => HttpResponse.json(next)));
+    const view = renderApp(`/task/${gas.id}`);
+    const gasPanel = () => screen.getByRole("complementary", { name: "Pay the gas bill" });
+    await waitFor(() =>
+      expect(within(gasPanel()).getByRole("heading", { name: "Comments" })).toBeVisible(),
+    );
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    vi.useFakeTimers();
+
+    fireEvent.click(boxIn(gasPanel(), "Pay the gas bill"));
+    await step(RING_MS);
+    await settle(
+      () => view.queryClient.getQueryData<Task>(keys.task(gas.id))?.due_date === next.due_date,
+    );
+    await step(0);
+    // The series goes on: the panel is the task as the server now has it,
+    // open, due on its next date, its box waiting while Undo is offered.
+    expect(boxIn(gasPanel(), "Pay the gas bill")).not.toBeChecked();
+    expect(boxIn(gasPanel(), "Pay the gas bill")).toBeDisabled();
+    expect(gasPanel()).toHaveTextContent("10 Dec");
+    expect(toastText()).toEqual([expect.stringContaining("Next due")]);
+    // Its row leaves as a one-off's, never showing that date in Today.
+    await step(2_000);
+    expect(within(main()).queryByRole("link", { name: "Pay the gas bill" })).toBeNull();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+    expect(boxIn(gasPanel(), "Pay the gas bill")).toBeEnabled();
+    await step(3_000);
+  });
+});
+
 describe("on a phone, a row already completing", () => {
   it("is completed once, however often it is swiped and pressed", async () => {
     const s = serve([ok(homeOf(all))], "phone");
