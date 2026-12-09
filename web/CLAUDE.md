@@ -42,8 +42,10 @@ treat a change to what it renders, stores or sends as a security change.
   `Authorization`, and stores no token anywhere. Sign-in is a top-level
   navigation to `/oauth/login`. The page's account tag
   (`<meta name="gray-account">`, `Gray-Account`) is not a credential: an
-  opaque value naming the account, read from the page only, by
-  `lib/snapshot.ts` and the client (`src/snapshot-rules.test.ts`).
+  opaque value naming the account. The client sends it with writes so a
+  stale tab can reload when another account signs in. A document without a
+  tag learns its account from its first tagged API response, in memory only.
+  Snapshots still require the tag from the document (`src/snapshot-rules.test.ts`).
 - **Every request goes through `src/api/client.ts`.** ESLint refuses
   `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon`
   anywhere else but tests. The client sends only to this page's own

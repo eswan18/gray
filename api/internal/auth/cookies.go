@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/eswan18/gray/api/internal/config"
+	"github.com/eswan18/gray/api/internal/httpx"
 )
 
 // Cookie names. These are the logical names; on the wire every one may
@@ -313,11 +314,21 @@ func (a *Auth) clearCookie(w http.ResponseWriter, name string) {
 }
 
 // Logout expires the token, refresh_token and account cookies. It writes
-// headers only; the handler answers the request.
-func (a *Auth) Logout(w http.ResponseWriter) {
+// a 204 even if the session expired or Identity is unavailable.
+func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
+	// Even a refused user must be able to sign out. The signed account
+	// cookie lets a stale tab detect a switch without contacting Identity.
+	if tag := a.AccountTag(r); tag != "" {
+		if err := checkPageAccount(r, tag); err != nil {
+			w.Header().Set(AccountHeader, tag)
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
 	a.clearCookie(w, cookieToken)
 	a.clearCookie(w, cookieRefreshToken)
 	a.clearCookie(w, cookieAccount)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // cookieValue is the value of the request cookie with logical name name,

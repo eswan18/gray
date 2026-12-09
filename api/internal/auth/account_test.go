@@ -365,6 +365,35 @@ func TestGrayAccountIsNotSentToARefusedCaller(t *testing.T) {
 	assert.Equal(t, e.tagOf(allowed), accountHeader(t, res.rec))
 }
 
+func TestWriteChecksThePageAccountBeforeUserLookup(t *testing.T) {
+	e := newEnvNoDB(t)
+	sub := idptest.NewSub()
+	tag := e.tagOf(sub)
+	req := sessionRequest(http.MethodPost, e.tokenCookie(e.idp.SessionToken(sub)))
+	req.Header.Set(AccountHeader, e.tagOf(idptest.NewSub()))
+	res := e.serve(req)
+	require.Equal(t, http.StatusConflict, res.rec.Code)
+	assert.Equal(t, tag, accountHeader(t, res.rec))
+	assert.False(t, res.called)
+	assert.Empty(t, res.rec.Result().Cookies())
+
+	// Sign-out likewise protects a newly signed-in account, even if its
+	// access cookie has since expired. It needs neither Identity nor a DB.
+	req = sessionRequest(http.MethodPost, e.accountCookie(sub))
+	req.Header.Set(AccountHeader, e.tagOf(idptest.NewSub()))
+	rec := httptest.NewRecorder()
+	e.auth.Logout(rec, req)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, tag, accountHeader(t, rec))
+	assert.Empty(t, rec.Result().Cookies())
+	req.Header.Set(AccountHeader, tag)
+	rec = httptest.NewRecorder()
+	e.auth.Logout(rec, req)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	require.NotNil(t, e.responseCookie(rec, cookieRefreshToken))
+	assert.Negative(t, e.responseCookie(rec, cookieRefreshToken).MaxAge)
+}
+
 // The MCP gate never names an account.
 func TestMCPGateSendsNoAccount(t *testing.T) {
 	e := newEnvNoDB(t)

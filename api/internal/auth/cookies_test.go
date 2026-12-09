@@ -108,7 +108,7 @@ func TestCookieValuesArePercentEncoded(t *testing.T) {
 func TestLogoutExpiresTheSessionCookies(t *testing.T) {
 	e := newEnvNoDB(t, func(c *configT) { c.Production = true })
 	rec := httptest.NewRecorder()
-	e.auth.Logout(rec)
+	e.auth.Logout(rec, sessionRequest(http.MethodPost))
 	for _, name := range []string{cookieToken, cookieRefreshToken, cookieAccount} {
 		assert.True(t, strings.HasPrefix(e.auth.cookieName(name), "__Host-"), "Logout clears the prefixed name")
 		attrs := attributes(setCookieHeader(t, rec, e.auth.cookieName(name)))
@@ -167,7 +167,7 @@ func allSetCookies(t *testing.T, e *testEnv) []string {
 	e.idp.FailToken(0, "")
 
 	rec := httptest.NewRecorder()
-	e.auth.Logout(rec)
+	e.auth.Logout(rec, sessionRequest(http.MethodPost))
 	collect(rec)
 	return headers
 }

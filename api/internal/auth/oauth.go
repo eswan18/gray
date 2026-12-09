@@ -189,6 +189,11 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		fail("the code exchange failed", err)
 		return
 	}
+	sealed, ok := a.sealRefresh(tokens.refresh)
+	if !ok {
+		fail("could not seal the refresh token", errors.New("no refresh cookie key"))
+		return
+	}
 	claims, err := a.validateSession(ctx, tokens.access)
 	if err != nil {
 		fail("identity's token was refused", err)
@@ -210,10 +215,8 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setCookie(w, cookieToken, tokens.access, tokenMaxAge(tokens.expiresIn, claims.exp, a.now()))
-	if sealed, ok := a.sealRefresh(tokens.refresh); ok {
-		a.setCookie(w, cookieRefreshToken, sealed, refreshTokenMaxAge)
-		a.setAccount(w, claims.sub)
-	}
+	a.setCookie(w, cookieRefreshToken, sealed, refreshTokenMaxAge)
+	a.setAccount(w, claims.sub)
 	// A new sign-in may refresh at once.
 	a.clearCookie(w, cookieBackoff)
 	slog.InfoContext(ctx, "auth: signed in", "sub", claims.sub)
@@ -243,6 +246,9 @@ func (a *Auth) exchangeCode(ctx context.Context, code, verifier string) (tokenRe
 	tokens, err := parseTokenResponse(body)
 	if err != nil {
 		return tokenResponse{}, fmt.Errorf("auth: exchange the code: %w", err)
+	}
+	if !identityTokenShape.MatchString(tokens.refresh) {
+		return tokenResponse{}, errors.New("auth: exchange the code: the token response has no usable refresh token")
 	}
 	return tokens, nil
 }
