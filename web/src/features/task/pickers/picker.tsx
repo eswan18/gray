@@ -23,6 +23,11 @@ export type PickerProps = {
    * picker itself; a phone's sheet always has Done.
    */
   done?: boolean;
+  /**
+   * The phone's sheet's word for closing it: Done, or Cancel for a form
+   * with a Save of its own (Repeats), which closing leaves unsent.
+   */
+  closeWord?: "Done" | "Cancel";
   /** "list", a list of choices; "form", controls laid out with room (Due, Repeats). */
   shape?: "list" | "form";
   /** Where focus goes as it opens: the first control in it unless this prevents that. */
@@ -72,7 +77,7 @@ function PickerPopover({
             "overflow-y-auto",
             shape === "list"
               ? "w-[min(280px,calc(100vw-32px))] gap-1 p-1"
-              : "w-[min(360px,calc(100vw-32px))] gap-3 p-3",
+              : "w-[min(400px,calc(100vw-32px))] gap-3 p-3",
           )}
         >
           {children}
@@ -96,6 +101,7 @@ function PickerSheet({
   trigger,
   children,
   shape = "list",
+  closeWord = "Done",
   onOpenAutoFocus,
   onCloseAutoFocus,
 }: PickerProps) {
@@ -120,7 +126,7 @@ function PickerSheet({
             </Dialog.Title>
             <Dialog.Close asChild>
               <Button variant="ghost" size="phone">
-                Done
+                {closeWord}
               </Button>
             </Dialog.Close>
           </div>

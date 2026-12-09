@@ -1,33 +1,18 @@
 import type { LucideIcon } from "lucide-react";
 import { ChevronRight } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useRef,
-  type ComponentProps,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 
-import { escapeUsed } from "@/features/task/escape";
 import { Picker, type PickerProps } from "@/features/task/pickers/picker";
 import { cn } from "@/ui/cn";
 
 export type FieldLayout = "desktop" | "phone";
-
-/** The ids an editor's controls use: labelled by the row's label, described by its message. */
-export type FieldIds = {
-  labelId: string;
-  /** The message under the row; undefined while there is none. */
-  errorId: string | undefined;
-};
 
 export type FieldRowProps = {
   /** The row's icon, before its label. */
   icon: LucideIcon;
   label: string;
   layout: FieldLayout;
-  /** What the row shows when not editing. */
+  /** What the row shows. */
   value?: ReactNode;
   /** Small words after the value, on its line ("on schedule"), shown only. */
   aside?: ReactNode;
@@ -37,26 +22,14 @@ export type FieldRowProps = {
   valueText?: string;
   /** The button's whole name, in place of "<label>: <valueText>, change". */
   name?: string;
-  /**
-   * Opens the editor. Without it the row has no button: it shows its
-   * children or its value as text.
-   */
-  onEdit?(): void;
-  editing?: boolean;
-  /** Escape in the editor: the edit is cancelled and focus goes back to the value. */
-  onCancel?(): void;
   /** A message for the row (the server's refusal, or why nothing was sent), shown under it and read out. */
   error?: string;
-  /** The editor while editing, or the row's control; given the ids its controls use. */
-  children?(ids: FieldIds): ReactNode;
-  /** The value's button, for a caller that gives focus back to it (a dialog the editor opened). */
+  /** The value's button, for a caller that gives focus to it (a row that takes a pill's place). */
   valueRef?: RefObject<HTMLButtonElement | null>;
-  /** More of the value button's own props: what it opens (aria-haspopup, aria-expanded). */
-  buttonProps?: Omit<ComponentProps<"button">, "ref" | "onClick" | "children" | "className">;
   /**
    * The picker the value opens (features/task/pickers/picker.tsx), named
-   * by the row's label unless it says otherwise: in place of onEdit and an
-   * editor in the row.
+   * by the row's label unless it says otherwise. Without it the row has no
+   * button: it shows its value as text.
    */
   picker?: Omit<PickerProps, "layout" | "trigger" | "title"> & { title?: string };
 };
@@ -189,13 +162,11 @@ export function ValueInside({ layout, children }: { layout: FieldLayout; childre
 }
 
 /**
- * One row of the task panel's fields: its icon,
- * its label, then the value as a button named "<label>: <value>, change"
- * that opens the row's editor, labelled by the row's label. The label and
- * the value's first line share one baseline, and the icon is centred on
- * that line. A message sits under the value (role="alert"), and the value or
- * the editor's controls are described by it. Escape in the editor cancels
- * the edit without closing the panel.
+ * One row of the task panel's fields: its icon, its label, then the value
+ * as a button named "<label>: <value>, change" that opens the row's
+ * picker. The label and the value's first line share one baseline, and
+ * the icon is centred on that line. A message sits under the value
+ * (role="alert"), and the value is described by it.
  *
  * Every row has the same columns (rowGrid). On desktop the value shows the
  * chip's ground under a mouse or the keyboard's focus (valueButtonClass);
@@ -210,71 +181,39 @@ export function FieldRow({
   aside,
   empty = false,
   valueText,
-  name,
-  onEdit,
-  editing = false,
-  onCancel,
   error,
-  children,
-  valueRef: givenValueRef,
-  buttonProps,
+  valueRef,
   picker,
 }: FieldRowProps) {
   const id = useId();
   // While a picker is open the rest of the page is hidden from assistive
   // technology (it is modal): a message waits under the row until it closes.
   const message = picker?.open ? undefined : error;
-  const ids: FieldIds = { labelId: `${id}-label`, errorId: message ? `${id}-error` : undefined };
-  const ownValueRef = useRef<HTMLButtonElement>(null);
-  const valueRef = givenValueRef ?? ownValueRef;
-  const editorRef = useRef<HTMLDivElement>(null);
-  useEditorFocus(onEdit !== undefined && editing, valueRef, editorRef);
+  const errorId = message ? `${id}-error` : undefined;
 
   const phone = layout === "phone";
   const words = valueText ?? (typeof value === "string" ? value : label);
   const shown = <ValueWords value={value} aside={aside} empty={empty} layout={layout} />;
   let body: ReactNode;
-  if (onEdit && editing && children) {
+  if (picker) {
     body = (
-      // Escape cancels from any of the editor's controls, unless a dialog
-      // above used it (escape.ts). The listener only hears keys bubbling
-      // from those real controls; the wrapper takes no focus and does
-      // nothing else.
-      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-      <div
-        ref={editorRef}
-        className="flex w-full min-w-0 flex-col items-start gap-2"
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || escapeUsed(e) || !onCancel) return;
-          e.preventDefault();
-          e.stopPropagation();
-          onCancel();
-        }}
-      >
-        {children(ids)}
-      </div>
+      <Picker
+        {...picker}
+        title={picker.title ?? label}
+        layout={layout}
+        trigger={
+          <button
+            ref={valueRef}
+            type="button"
+            aria-label={`${label}: ${words}, change`}
+            aria-describedby={errorId}
+            className={valueButtonClass(layout)}
+          >
+            <ValueInside layout={layout}>{shown}</ValueInside>
+          </button>
+        }
+      />
     );
-  } else if (onEdit || picker) {
-    const button = (
-      <button
-        ref={valueRef}
-        type="button"
-        aria-label={name ?? `${label}: ${words}, change`}
-        aria-describedby={ids.errorId}
-        {...buttonProps}
-        onClick={onEdit}
-        className={valueButtonClass(layout)}
-      >
-        <ValueInside layout={layout}>{shown}</ValueInside>
-      </button>
-    );
-    body = picker ? (
-      <Picker {...picker} title={picker.title ?? label} layout={layout} trigger={button} />
-    ) : (
-      button
-    );
-  } else if (children) {
-    body = children(ids);
   } else {
     // Text with no button sits where a button's words do.
     body = <span className={phone ? "py-3" : "py-1"}>{shown}</span>;
@@ -290,13 +229,11 @@ export function FieldRow({
       )}
     >
       <RowIcon icon={icon} layout={layout} />
-      <span id={ids.labelId} className="whitespace-nowrap text-muted">
-        {label}
-      </span>
+      <span className="whitespace-nowrap text-muted">{label}</span>
       <div className={cn("flex min-w-0 flex-col gap-1", phone ? "items-stretch" : "items-start")}>
         {body}
         {message && (
-          <p id={ids.errorId} role="alert" className="text-small text-warn">
+          <p id={errorId} role="alert" className="text-small text-warn">
             {message}
           </p>
         )}

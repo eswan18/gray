@@ -168,11 +168,11 @@ describe("on desktop", () => {
     await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
     expect(screen.getByRole("button", { name: /^Due: / })).toHaveFocus();
 
-    // The repeat editor handles its own Escape.
+    // The repeat's picker, from its pill, back to the pill.
     await user.click(screen.getByRole("button", { name: "Add a repeat" }));
-    screen.getByRole("combobox", { name: "Repeats" }).focus();
+    expect(screen.getByRole("listbox", { name: "Repeats" })).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("combobox", { name: "Repeats" })).toBeNull();
+    await settle(() => screen.queryByRole("dialog", { name: "Repeats" }) === null);
     expect(screen.getByRole("button", { name: "Add a repeat" })).toHaveFocus();
 
     expect(where()).toBe(`/task/${RENT.id}`);

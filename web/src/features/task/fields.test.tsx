@@ -862,6 +862,25 @@ describe("when it is ready", () => {
   });
 });
 
+describe("the repeat", () => {
+  it("is made from its pill's picker, focus then on the Repeats row that takes its place", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
+    expect(screen.queryByRole("button", { name: /^Repeats: / })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add a repeat" }));
+    const list = within(picker("Repeats")).getByRole("listbox", { name: "Repeats" });
+    expect(list).toHaveFocus();
+    // Chosen, it is only drafted.
+    await user.click(within(list).getByRole("option", { name: "Every week" }));
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
+    await user.click(within(picker("Repeats")).getByRole("button", { name: "Save" }));
+    await settle(() => srv.patches.length === 1 && screen.queryByRole("dialog") === null);
+    expect(JSON.parse(srv.bodies()[0])).toMatchObject({ rrule: "FREQ=WEEKLY" });
+    await settle(() => document.activeElement === valueOf("Repeats"));
+    expect(screen.queryByRole("button", { name: "Add a repeat" })).toBeNull();
+  });
+});
+
 describe("the priority", () => {
   const list = () => screen.getByRole("listbox", { name: "Priority" });
   const option = (name: string) => within(list()).getByRole("option", { name });

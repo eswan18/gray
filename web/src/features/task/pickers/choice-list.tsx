@@ -33,6 +33,9 @@ export type ChoiceListProps = {
   layout: FieldLayout;
   /** A field above the list that narrows it as it is typed in, named so ("Filter projects"). */
   filter?: { label: string; none: string };
+  /** What describes the list (a form's notes and refusals, the repeat's). */
+  describedBy?: string;
+  invalid?: boolean;
 };
 
 /** Whether choice is offered for what was typed: its words hold it, case aside. */
@@ -54,7 +57,16 @@ function matches(choice: Choice, typed: string): boolean {
  * narrows the list to the choices whose words hold what is typed; the
  * arrows and Enter work from there, and Home and End stay the field's.
  */
-export function ChoiceList({ label, choices, current, onChoose, layout, filter }: ChoiceListProps) {
+export function ChoiceList({
+  label,
+  choices,
+  current,
+  onChoose,
+  layout,
+  filter,
+  describedBy,
+  invalid,
+}: ChoiceListProps) {
   const id = useId();
   const [typed, setTyped] = useState("");
   const shown = choices.filter((c) => matches(c, typed));
@@ -154,6 +166,8 @@ export function ChoiceList({ label, choices, current, onChoose, layout, filter }
       ref={filter ? undefined : (el: HTMLDivElement | null) => void (keys.current = el)}
       role="listbox"
       aria-label={label}
+      aria-describedby={filter ? undefined : describedBy}
+      aria-invalid={invalid ? true : undefined}
       tabIndex={filter ? -1 : 0}
       aria-activedescendant={!filter && on !== null ? optionId(on) : undefined}
       onKeyDown={filter ? undefined : onKeyDown}

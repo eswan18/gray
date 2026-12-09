@@ -16,7 +16,7 @@ import { LineMark, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { OverdueField } from "@/features/task/fields/overdue-field";
 import { ReadyField } from "@/features/task/fields/ready-field";
-import { RepeatField } from "@/features/task/fields/repeat-field";
+import { RepeatEditor, RepeatField } from "@/features/task/fields/repeat-field";
 import {
   DueBody,
   FIELD_NAMES,
@@ -107,38 +107,28 @@ export function ScheduleGroup({
   layout: FieldLayout;
   save: SaveTask;
 }) {
-  const [adding, setAdding] = useState<"repeats" | null>(null);
+  const [repeatOpen, setRepeatOpen] = useState(false);
+  const repeatSaving = useRef(false);
   const [readyOpen, setReadyOpen] = useState(false);
   const repeating = task.rrule !== null;
   const hasReady = repeating ? task.ready_lead_days !== null : task.ready_date !== null;
-  const showRepeats = repeating || adding === "repeats";
   const showOverdue = repeating || task.overdue_mode !== "stay";
-  // A row asked for from its pill is the task's own once the task has it.
-  if (adding === "repeats" && repeating) setAdding(null);
   const phone = layout === "phone";
-  // A row asked for and cancelled gives focus back to its pill.
-  const repeatPill = useRef<HTMLButtonElement>(null);
   const readyPill = useRef<HTMLButtonElement>(null);
   const readyValue = useRef<HTMLButtonElement>(null);
-  // A ready date chosen from the pill: the row that takes the pill's place
-  // takes focus as it is shown (the task shows the change a moment after
-  // the picker has closed).
+  // A pill's picker closed once its row is there (a ready date chosen, a
+  // repeat saved): the row takes the pill's place, and focus goes to its
+  // value as it is shown (the task shows the change as the picker closes,
+  // or a moment after). Closed with nothing sent, focus goes back to the pill.
   const focusReady = useRef(false);
   useEffect(() => {
     if (!focusReady.current || !hasReady) return;
     focusReady.current = false;
     readyValue.current?.focus();
   }, [hasReady]);
-  const refocus = useRef(false);
-  useEffect(() => {
-    if (!refocus.current || adding !== null) return;
-    refocus.current = false;
-    repeatPill.current?.focus();
-  }, [adding]);
-  const done = () => {
-    refocus.current = true;
-    setAdding(null);
-  };
+  const rows = useRef<HTMLDivElement>(null);
+  const repeatValue = () =>
+    rows.current?.querySelector<HTMLButtonElement>('button[aria-label^="Repeats: "]') ?? null;
   const due = useFieldSave(save, FIELD_NAMES.due);
   const ready = useFieldSave(save, FIELD_NAMES.ready);
   const overdue = useFieldSave(save, FIELD_NAMES.overdue);
@@ -159,19 +149,41 @@ export function ScheduleGroup({
       );
     }
   }
-  if (!showRepeats && task.due_date !== null) {
+  // Kept while its picker is open: a repeat saved shows at once, before the
+  // server has it, and a refusal is to be seen beside the editor.
+  if ((!repeating || repeatOpen) && task.due_date !== null) {
     pills.push(
-      <Pill
+      <Picker
         key="repeat"
-        ref={repeatPill}
-        icon={Plus}
-        dashed
         layout={layout}
-        label="Add a repeat"
-        onClick={() => setAdding("repeats")}
+        title="Repeats"
+        shape="form"
+        closeWord="Cancel"
+        open={repeatOpen}
+        onOpenChange={(next) => {
+          if (next || !repeatSaving.current) setRepeatOpen(next);
+        }}
+        onCloseAutoFocus={(e) => {
+          const value = repeatValue();
+          if (value === null) return;
+          e.preventDefault();
+          value.focus();
+        }}
+        trigger={
+          <Pill icon={Plus} dashed layout={layout} label="Add a repeat">
+            Repeat
+          </Pill>
+        }
       >
-        Repeat
-      </Pill>,
+        <RepeatEditor
+          task={task}
+          me={me}
+          onSave={save}
+          layout={layout}
+          onSaving={(now) => void (repeatSaving.current = now)}
+          onClose={() => setRepeatOpen(false)}
+        />
+      </Picker>,
     );
   }
   if (!hasReady) {
@@ -217,18 +229,9 @@ export function ScheduleGroup({
     );
   }
 
-  const rows = (
+  const extras = (
     <>
-      {showRepeats && (
-        <RepeatField
-          task={task}
-          me={me}
-          onSave={save}
-          layout={layout}
-          startEditing={adding === "repeats"}
-          onDone={done}
-        />
-      )}
+      {repeating && <RepeatField task={task} me={me} onSave={save} layout={layout} />}
       {hasReady && (
         <ReadyField
           task={task}
@@ -250,11 +253,12 @@ export function ScheduleGroup({
         fields={{ due, ready, overdue }}
         save={save}
       />
-      {(showRepeats || hasReady || showOverdue) && (
+      {(repeating || hasReady || showOverdue) && (
         <div
+          ref={rows}
           className={cn("flex flex-col", phone ? "mt-1 border-t border-line" : "gap-0.5 pt-1.5")}
         >
-          {rows}
+          {extras}
         </div>
       )}
       {pills.length > 0 && <Pills>{pills}</Pills>}
