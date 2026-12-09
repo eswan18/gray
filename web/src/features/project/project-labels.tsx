@@ -53,11 +53,11 @@ export function ProjectLabels({
                   aria-pressed={selected === l.name}
                   onClick={() => onSelect(selected === l.name ? null : l.name)}
                   className={cn(
-                    "inline-flex max-w-full items-center gap-1 cursor-pointer rounded-md px-2",
+                    "inline-flex max-w-full items-center gap-1 cursor-pointer rounded-md",
                     selected === l.name
                       ? "bg-inverse text-on-inverse"
                       : "bg-chip text-fg mouse-hover:bg-line",
-                    layout === "phone" ? "min-h-8 text-[13px]" : "min-h-7 text-meta",
+                    layout === "phone" ? "min-h-8 px-1.5 text-[13px]" : "min-h-7 px-2 text-meta",
                   )}
                 >
                   <span aria-hidden="true" className="w-[1em] shrink-0 text-center opacity-80">
