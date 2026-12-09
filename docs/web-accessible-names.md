@@ -161,6 +161,11 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   line of the clause shows on the page.
 - A row is an `<li>` holding the title as a link to `/task/<the task's
   whole id>`; its checkbox is named `Complete “<title>”`.
+- A task with a description: on desktop its row shows the start of it
+  after the title, as one line of plain text hidden from assistive
+  technology, which the title's link has as its accessible description
+  (its name stays the title); on a phone, its row has an image named "Has
+  a description" after the title, and no text of it.
 - On desktop a row ends in its ⋮, the button `More actions for
   “<title>”` (`aria-haspopup="menu"`, expanded while its menu is open),
   in the tab order after the title (see "A row's menu of quick

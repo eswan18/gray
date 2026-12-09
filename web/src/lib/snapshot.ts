@@ -14,7 +14,10 @@ import { browser } from "@/lib/browser";
  * account tag, besides the client (src/snapshot-rules.test.ts).
  *
  * What is kept: the server's answers to GET /me, the Overview (each task's
- * description null), the projects and the saved filters, as one record of
+ * description null), the projects and the saved filters, and which of the
+ * Overview's tasks have a description (described: their ids, never a
+ * word of it, so that a phone's row shows its mark from the first
+ * paint: ui/task-row.tsx), as one record of
  * one moment, written each time the Overview's own read succeeds (once
  * the other three have been read too; at most once a second, the last
  * flushed as the page is hidden), never from a
@@ -49,7 +52,7 @@ export const SNAPSHOT_KEY = "gray:snapshot";
 /** The device's switch: "off", or nothing for on (the account menu's "Keep my tasks on this device"). */
 export const SNAPSHOT_OFF_KEY = "gray:snapshot-off";
 /** The record's own shape; a record of another is discarded, never migrated. */
-export const SNAPSHOT_FORMAT = 1;
+export const SNAPSHOT_FORMAT = 2;
 /** The first 12 hex characters of the SHA-256 of src/api/types.gen.ts (vite.config.ts's define). */
 export const SNAPSHOT_WIRE: string = __GRAY_WIRE__;
 /** The oldest a record may be. */
@@ -68,6 +71,8 @@ export type SnapshotRecord = {
   savedAt: number;
   me: User;
   home: Home;
+  /** The ids of the Overview's tasks that have a description. */
+  described: string[];
   projects: Project[];
   filters: SavedFilter[];
 };
@@ -167,6 +172,9 @@ function usable(v: unknown, tag: string, now: number): SnapshotRecord | null {
   if (!isObject(me) || !isObject(home) || !Array.isArray(v.projects) || !Array.isArray(v.filters)) {
     return null;
   }
+  if (!Array.isArray(v.described) || !v.described.every((id) => typeof id === "string")) {
+    return null;
+  }
   if (typeof me.id !== "string" || me.id !== v.user || typeof me.timezone !== "string") return null;
   if (!Array.isArray(home.sections) || home.ever_had_task !== true) return null;
   if (typeof home.today !== "string" || home.today !== dateIn(me.timezone, now)) return null;
@@ -245,6 +253,8 @@ type Session = {
   takenAt: number | null;
   /** The user the record painted was of; null when none was. */
   seededUser: string | null;
+  /** The record's described, until the Overview's own read succeeds. */
+  described: ReadonlySet<string>;
   /** The Overview's last answer, waiting for its write. */
   pending: Home | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -259,6 +269,16 @@ export function snapshotTakenAt(): number | null {
   return session?.takenAt ?? null;
 }
 
+/**
+ * Whether the snapshot on screen says the task with id has a description,
+ * which its copy of the task does not hold. Asked only of rows drawn
+ * from the snapshot's data (ui/rows-wait.ts); false once the Overview's
+ * own read has succeeded.
+ */
+export function describedInSnapshot(id: string): boolean {
+  return session?.described.has(id) ?? false;
+}
+
 /** Removes the snapshot: sign-out, a 403 from /me, a check that failed. */
 export function wipeSnapshot(): void {
   remove();
@@ -271,6 +291,13 @@ export function stopSnapshots(): void {
     session.stopped = true;
     session.pending = null;
   }
+}
+
+/** The ids of the Overview's tasks that have a description (the panel's test: one not empty). */
+function describedIds(home: Home): string[] {
+  return home.sections.flatMap((s) =>
+    s.tasks.filter((t) => Boolean(t.description)).map((t) => t.id),
+  );
 }
 
 /** The Overview's description-free copy, as it is kept. */
@@ -319,6 +346,7 @@ function write(s: Session): void {
     savedAt: s.now(),
     me,
     home: withoutDescriptions(home),
+    described: describedIds(home),
     projects,
     filters,
   };
@@ -378,6 +406,7 @@ export function startSnapshot(
     stopped: false,
     takenAt: null,
     seededUser: null,
+    described: new Set(),
     pending: null,
     timer: null,
     lastWrite: Number.NEGATIVE_INFINITY,
@@ -401,6 +430,7 @@ export function startSnapshot(
     }
     s.takenAt = record.savedAt;
     s.seededUser = record.user;
+    s.described = new Set(record.described);
     tellProvisional();
   }
 
@@ -418,6 +448,8 @@ export function startSnapshot(
       return;
     }
     if (query.queryHash === JSON.stringify(keys.home)) {
+      // Its tasks now carry their own descriptions.
+      s.described = new Set();
       schedule(s, query.state.data as Home);
     } else if (s.pending && PARTS.has(query.queryHash)) {
       // The Overview's answer waited for this one.

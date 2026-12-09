@@ -48,6 +48,7 @@ function record(): SnapshotRecord {
     savedAt: TAKEN,
     me: ME,
     home: overview(),
+    described: [kept.id],
     projects: [project({ name: "Errands" })],
     filters: [savedFilter()],
   };
@@ -117,6 +118,37 @@ describe("with a snapshot", () => {
     expect(screen.getByTestId("home-sections")).not.toHaveAttribute("aria-busy");
     await waitFor(() =>
       expect(within(mark() as HTMLElement).getByRole("status")).toHaveTextContent(""),
+    );
+  });
+
+  it("marks a phone's row that has a description from the first paint, the words never kept", async () => {
+    const homeHeld = held(ok(overview({ ...kept, description: "Ask about the **fern**" })));
+    answers("get", "/api/v1/me", ok(ME));
+    answers("get", "/api/internal/home", homeHeld.reply);
+    answers("get", "/api/v1/projects", ok([]));
+    answers("get", "/api/v1/filters", ok([]));
+    open({ layout: "phone" });
+    const row = screen.getByRole("link", { name: "Water plants" }).closest("li")!;
+    expect(within(row).getByRole("img", { name: "Has a description" })).toBeInTheDocument();
+    act(() => homeHeld.release());
+    await waitFor(() => expect(check("Water plants")).toBeEnabled());
+    expect(within(row).getByRole("img", { name: "Has a description" })).toBeInTheDocument();
+    expect(within(row).queryByText(/fern/)).toBeNull();
+  });
+
+  it("shows a desktop row no preview until the Overview's own read brings the words", async () => {
+    const homeHeld = held(ok(overview({ ...kept, description: "Ask about the **fern**" })));
+    answers("get", "/api/v1/me", ok(ME));
+    answers("get", "/api/internal/home", homeHeld.reply);
+    answers("get", "/api/v1/projects", ok([]));
+    answers("get", "/api/v1/filters", ok([]));
+    open();
+    const row = screen.getByRole("link", { name: "Water plants" }).closest("li")!;
+    expect(row.querySelector("[data-description-line]")).toBeNull();
+    expect(within(row).queryByRole("img", { name: "Has a description" })).toBeNull();
+    act(() => homeHeld.release());
+    await waitFor(() =>
+      expect(row.querySelector("[data-description-line]")).toHaveTextContent("Ask about the fern"),
     );
   });
 

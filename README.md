@@ -311,7 +311,8 @@ introduction".
 To open at once, without waiting for the database to wake, the app keeps
 the last Overview it showed in the browser's local storage: the tasks'
 titles, projects, labels and dates of the Overview's sections (up to 200
-open tasks, never a description or a comment), the projects, the saved
+open tasks, never a description's words or a comment: only whether each
+task has a description), the projects, the saved
 filters and the account's settings. It is shown only to the account it
 was taken for (the server writes which account the browser holds into
 the page, from a signed cookie), only on the day it was taken, marked

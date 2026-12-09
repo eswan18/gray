@@ -7,6 +7,7 @@ import type { Home, User } from "@/api/types.gen";
 import { browser } from "@/lib/browser";
 import {
   dateIn,
+  describedInSnapshot,
   isProvisional,
   pageTag,
   readSnapshot,
@@ -36,7 +37,15 @@ const overview = (overrides: Partial<Home> = {}): Home =>
     [
       homeSection({
         key: "today",
-        tasks: [task({ title: "Water plants", description: "a long, private description" })],
+        tasks: [
+          task({
+            id: "t-described",
+            title: "Water plants",
+            description: "a long, private description",
+          }),
+          task({ id: "t-empty", title: "Feed the cat", description: "" }),
+          task({ id: "t-none", title: "Walk", description: null }),
+        ],
       }),
     ],
     { today: "2026-12-03", ...overrides },
@@ -52,6 +61,7 @@ function record(overrides: Partial<SnapshotRecord> = {}): SnapshotRecord {
     savedAt: NOW - 60_000,
     me: m,
     home: overview(),
+    described: [],
     projects: [project()],
     filters: [savedFilter()],
     ...overrides,
@@ -114,6 +124,16 @@ describe("reading", () => {
     }
   });
 
+  it("says which of the Overview's tasks have a description, until its own read succeeds", async () => {
+    store(record({ described: ["t-described"] }));
+    const qc = new QueryClient();
+    expect(startSnapshot(qc, { tag: TAG })).toBe(true);
+    expect(describedInSnapshot("t-described")).toBe(true);
+    expect(describedInSnapshot("t-none")).toBe(false);
+    await read(qc, keys.home, overview());
+    expect(describedInSnapshot("t-described")).toBe(false);
+  });
+
   it.each([
     ["another account's tag", record({ tag: OTHER })],
     ["another format", record({ format: SNAPSHOT_FORMAT + 1 })],
@@ -123,6 +143,8 @@ describe("reading", () => {
     ["one of another user than its me", record({ user: "someone else" })],
     ["one whose account never had a task", record({ home: overview({ ever_had_task: false }) })],
     ["one that is not a record", { format: SNAPSHOT_FORMAT }],
+    ["one without its described", { ...record(), described: undefined }],
+    ["one whose described is not ids", record({ described: [1] as unknown as string[] })],
   ])("removes %s unread, and paints nothing", (_, r) => {
     store(r);
     const qc = new QueryClient();
@@ -203,14 +225,27 @@ describe("writing", () => {
     await read(qc, keys.home, overview());
     const r = stored();
     expect(Object.keys(r ?? {}).sort()).toEqual(
-      ["filters", "format", "home", "me", "projects", "savedAt", "tag", "user", "wire"].sort(),
+      [
+        "described",
+        "filters",
+        "format",
+        "home",
+        "me",
+        "projects",
+        "savedAt",
+        "tag",
+        "user",
+        "wire",
+      ].sort(),
     );
     expect(r?.tag).toBe(TAG);
     expect(r?.user).toBe(me().id);
     expect(r?.savedAt).toBe(NOW);
     const tasks = r?.home.sections.flatMap((s) => s.tasks) ?? [];
-    expect(tasks).toHaveLength(1);
+    expect(tasks).toHaveLength(3);
     expect(tasks.every((t) => t.description === null)).toBe(true);
+    // Only whether each has one: an empty description is none, as the panel takes it.
+    expect(r?.described).toEqual(["t-described"]);
     const raw = window.localStorage.getItem(SNAPSHOT_KEY) ?? "";
     expect(raw).not.toContain("private description");
     expect(raw).not.toContain("kept in the cache only");

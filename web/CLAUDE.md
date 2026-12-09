@@ -137,7 +137,9 @@ treat a change to what it renders, stores or sends as a security change.
   (`lib/snapshot.ts`, key `gray:snapshot`; its switch `gray:snapshot-off`,
   the account menu's "Keep my tasks on this device for faster opening"):
   the server's answers to `/me`, the Overview (each task's description
-  null), the projects and the saved filters, written only when the
+  null), the ids of its tasks that have a description (`described`, so
+  that a phone's row marks one from the first paint; never a word of
+  one), the projects and the saved filters, written only when the
   Overview's own read succeeds (a cache event of a fetch's success, never
   `setQueryData`'s), at most once a second, never from an optimistic
   write, and never while `ever_had_task` is false. Never a task's own key,

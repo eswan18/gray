@@ -183,7 +183,11 @@ func TestSignInAddAndSee(t *testing.T) {
 // new task's description, sent by Enter, after which the title has focus
 // again and the details are gone; opened, the task shows it rendered:
 // its heading at the level of the panel's sections, its link, its list,
-// its strong words as words and raw HTML as text, and passes axe.
+// its strong words as words and raw HTML as text, and passes axe. Its row
+// on desktop shows the start of it after the title, as plain text, which
+// the title's link reads as its description, without cutting the title or
+// growing the row; on a phone the row shows a mark named "Has a
+// description" in its place.
 func TestQuickAddDetails(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("detailer")
@@ -219,6 +223,28 @@ func TestQuickAddDetails(t *testing.T) {
 	require.NotNil(t, task.Description)
 	assert.Equal(t, strings.Join(lines, "\n"), *task.Description)
 
+	h.CreateTask(u, wire.TaskCreate{Title: "Plain task"})
+	h.Go("/")
+	h.OpenBeyond()
+	described, plain := Row("Renew passport").Within(Section("Coming up")), Row("Plain task").Within(Section("Coming up"))
+	h.WaitVisible(described)
+	h.WaitVisible(plain)
+	preview := "Before Book photos at https://photo.test/book the form <b>the fee</b>"
+	title := Link("Renew passport").Within(described)
+	h.waitUntil("the row's preview of its description", func(context.Context) (bool, error) {
+		return h.Description(title) == preview, nil
+	})
+	assert.Contains(t, h.Text(described), preview, "the preview is on the row's line")
+	assert.Empty(t, h.Description(Link("Plain task")), "a row without a description has none")
+	assert.NotContains(t, h.Text(plain), "Before")
+	var whole bool
+	h.measure(title, `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
+	assert.True(t, whole, "the title is never cut for the preview")
+	assert.Equal(t, h.Box(plain).Height, h.Box(described).Height, "the preview adds no height")
+	assert.Zero(t, h.Count(Role("img", "Has a description")), "a desktop row has the preview, not the mark")
+	h.WaitSettled()
+	h.Axe("a row with its description's start")
+
 	h.Go("/task/" + id.String())
 	panel := Panel("Renew passport")
 	h.WaitVisible(panel)
@@ -236,6 +262,17 @@ func TestQuickAddDetails(t *testing.T) {
 	assert.NotContains(t, text, "# Before")
 	h.WaitSettled()
 	h.Axe("a task's description as markdown")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+
+	h.Phone()
+	h.Go("/")
+	h.OpenBeyond()
+	h.WaitVisible(Role("img", "Has a description").Within(described))
+	assert.Zero(t, h.Count(Role("img", "Has a description").Within(plain)), "no mark without a description")
+	assert.NotContains(t, h.Text(described), "Book photos", "no preview on a phone")
+	h.WaitSettled()
+	h.Axe("a phone's row marked as having a description")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
