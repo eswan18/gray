@@ -217,6 +217,7 @@ describe("the shell", () => {
       screen.getByRole("button", { name: "Keep open" }),
       screen.getByRole("textbox", { name: "Add a task" }),
       screen.getByRole("button", { name: "More" }),
+      screen.getByRole("button", { name: "Add" }),
       // Each section's query, on its heading's line, before its rows.
       screen.getByRole("button", { name: /^Show the query for Today: / }),
       screen.getByRole("checkbox", { name: "Complete “Pay rent”" }),

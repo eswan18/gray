@@ -167,7 +167,7 @@ function SubView({
           <ArrowLeft aria-hidden="true" size={layout === "phone" ? 18 : 15} />
           Back
         </Button>
-        <h3 id={id} className="font-semibold">
+        <h3 id={id} className="font-bold">
           {title}
         </h3>
       </div>

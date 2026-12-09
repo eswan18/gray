@@ -246,7 +246,7 @@ describe("the clock and the status", () => {
   });
 });
 
-it("keeps every chip's × reachable by the keyboard, after More", async () => {
+it("keeps every chip's × reachable by the keyboard, after More and Add", async () => {
   setup();
   const user = userEvent.setup();
   typeLine("Call dentist due tom 2pm p2");
@@ -256,6 +256,8 @@ it("keeps every chip's × reachable by the keyboard, after More", async () => {
   expect(screen.getByRole("textbox", { name: "Details" })).toHaveFocus();
   await user.tab();
   expect(screen.getByRole("button", { name: /^More/ })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
   await user.tab();
   expect(keepButton("due tom 2pm")).toHaveFocus();
   await user.tab();

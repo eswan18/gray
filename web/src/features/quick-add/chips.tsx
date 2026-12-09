@@ -40,7 +40,7 @@ export interface ChipsProps {
 
 /** A chip's ground: the label chip's (ui/label-chip.tsx), with room for a mark before its text. */
 const ground =
-  "inline-flex max-w-full min-w-0 items-center gap-1 rounded-sm bg-chip px-[7px] py-px align-middle text-fg";
+  "inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-chip px-2.5 py-0.5 align-middle font-medium text-fg";
 
 /** The list of chips, and each chip's line: a face, then its ×. */
 const LIST = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
@@ -93,7 +93,7 @@ function Face({ chip, phone }: { chip: ChipModel; phone: boolean }) {
       <Mark of={chip.kind === "pending" ? chip.of : chip.kind} />
       <span dir="auto" className="min-w-0 truncate">
         {chip.kind === "priority" ? (
-          <span className="text-badge font-semibold">{chip.shown}</span>
+          <span className="text-badge font-extrabold">{chip.shown}</span>
         ) : (
           chip.shown
         )}

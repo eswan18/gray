@@ -13,7 +13,7 @@ import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
-import { scrim } from "@/ui/surface";
+import { dialogTitle, scrim } from "@/ui/surface";
 
 /**
  * The room kept below the page's last row, so the add button (26 px up,
@@ -41,7 +41,7 @@ export const phoneAddRef = {
 };
 
 /**
- * The phone's add button: a 56 px round button named
+ * The phone's add button: a 56 px pill, its + and "Add", named
  * "Add a task", fixed above the bottom's safe area, that opens quick add in
  * a sheet. Phone only. The shell renders it once, inside the session gate,
  * after main. While a task's sheet is open it stays where it is, under the
@@ -100,12 +100,14 @@ export function PhoneAddButton({ layout }: { layout: Layout }) {
           inert={underTask}
           className={cn(
             "fixed right-[18px] bottom-[calc(26px+env(safe-area-inset-bottom))] z-30",
-            "inline-flex size-14 items-center justify-center rounded-full",
-            "bg-inverse text-on-inverse shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
+            "inline-flex h-14 items-center justify-center gap-2 rounded-full pr-6 pl-5",
+            "bg-inverse text-[17px] font-bold text-on-inverse shadow-[0_4px_14px_rgba(0,0,0,0.22)]",
             open && "invisible",
           )}
         >
-          <Plus aria-hidden="true" size={24} />
+          <Plus aria-hidden="true" size={22} strokeWidth={2.5} />
+          {/* Its name, "Add a task", starts with the word it shows. */}
+          <span aria-hidden="true">Add</span>
         </Dialog.Trigger>
         <Dialog.Portal>
           <Dialog.Overlay
@@ -168,7 +170,7 @@ function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <Dialog.Title className="font-semibold">Add a task</Dialog.Title>
+        <Dialog.Title className={dialogTitle}>Add a task</Dialog.Title>
         <Dialog.Close asChild>
           <Button variant="icon" size="phone" aria-label="Close" className="-mr-3">
             <X aria-hidden="true" size={20} />

@@ -48,7 +48,7 @@ function TaskFailed({ titleId, layout, onClose }: Props) {
   const phone = layout === "phone";
   const Heading = phone ? "h1" : "h2";
   const heading = (
-    <Heading id={titleId} tabIndex={-1} className="min-w-0 flex-1 font-semibold text-fg">
+    <Heading id={titleId} tabIndex={-1} className="min-w-0 flex-1 font-bold text-fg">
       Couldn't show this task
     </Heading>
   );

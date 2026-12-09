@@ -55,7 +55,7 @@ export function Segmented<T extends string>({
       aria-invalid={invalid ? true : undefined}
       aria-describedby={describedBy}
       className={cn(
-        "inline-flex rounded-md border border-control bg-raised p-0.5",
+        "inline-flex rounded-full border border-control bg-raised p-0.5",
         invalid && "border-warn",
       )}
     >
@@ -72,7 +72,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(o.value)}
             onKeyDown={onKeyDown}
             className={cn(
-              "inline-flex items-center justify-center rounded-[5px] px-2.5 whitespace-nowrap",
+              "inline-flex items-center justify-center rounded-full px-3 whitespace-nowrap",
               phone ? "min-h-11" : "h-7",
               checked ? "bg-inverse text-on-inverse" : "text-fg hover:bg-chip",
             )}

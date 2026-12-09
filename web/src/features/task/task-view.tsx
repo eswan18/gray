@@ -112,7 +112,7 @@ export function TaskView({
  * A group of the panel's fields under its name, a heading at the level of
  * the panel's sections ("Comments": three in the panel, two in the sheet,
  * under the task's title), so that the panel's outline holds: drawn as
- * Comments' is, small capitals, muted. The group is labelled by it.
+ * Comments' is, bold. The group is labelled by it.
  */
 function FieldGroup({
   name,
@@ -128,13 +128,7 @@ function FieldGroup({
   const Heading = phone ? "h2" : "h3";
   return (
     <div role="group" aria-labelledby={id} className={cn("flex flex-col", !phone && "gap-0.5")}>
-      <Heading
-        id={id}
-        className={cn(
-          "text-small font-semibold tracking-[0.08em] text-muted uppercase",
-          phone ? "pb-0.5" : "pb-1",
-        )}
-      >
+      <Heading id={id} className={cn("text-[15px] font-bold text-fg", phone ? "pb-0.5" : "pb-1")}>
         {name}
       </Heading>
       {children}

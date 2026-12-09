@@ -121,7 +121,7 @@ function PickerSheet({
           onCloseAutoFocus={onCloseAutoFocus}
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
-            <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-semibold">
+            <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-bold">
               {title}
             </Dialog.Title>
             <Dialog.Close asChild>

@@ -55,10 +55,7 @@ export function Comments({ task, me, layout }: TaskPieceProps) {
         <LineMark className="text-muted">
           <MessageSquare size={phone ? 16 : 14} />
         </LineMark>
-        <Heading
-          id={headingId}
-          className="text-small font-semibold tracking-[0.08em] text-muted uppercase"
-        >
+        <Heading id={headingId} className="text-[15px] font-bold text-fg">
           Comments
         </Heading>
       </div>

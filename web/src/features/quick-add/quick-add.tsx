@@ -696,7 +696,7 @@ export function QuickAdd({
       aria-controls={panelId}
       onClick={() => (expanded ? setExpanded(false) : open())}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-meta text-muted",
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-meta text-muted",
         "hover:bg-chip hover:text-fg",
         phone && "min-h-11 px-3",
         // In the sheet, its word starts at the sheet's edge, where the
@@ -714,20 +714,24 @@ export function QuickAdd({
     </button>
   );
 
-  // Inline, Add closes More's last row at its right, as tall as More's
-  // controls; in the sheet it ends the line of More, and the sheet. The
-  // return key beside it says that Enter in the field adds too (a phone's
-  // keyboard shows its own).
+  // Inline, Add ends the title's line while More is shut, after More, and
+  // closes More's last row at its right while it is open, so that it is
+  // last in Tab's order either way; in the sheet it ends the line of More,
+  // and the sheet. The return key in it says that Enter in the field adds
+  // too (a phone's keyboard shows its own).
   const add = (
     <Button
       type="submit"
-      variant="plain"
+      variant="primary"
       size={phone ? "phone" : "desktop"}
       aria-disabled={sending || undefined}
-      className={cn("font-medium", inline ? "self-end" : "ml-auto", !phone && "min-h-8 py-1")}
+      className={cn(
+        inline ? (expanded ? "self-end" : "-my-1") : "ml-auto",
+        !phone && "min-h-8 py-1",
+      )}
     >
       Add
-      {phone ? null : <CornerDownLeft aria-hidden="true" size={14} className="text-muted" />}
+      {phone ? null : <CornerDownLeft aria-hidden="true" size={14} />}
     </Button>
   );
 
@@ -822,7 +826,7 @@ export function QuickAdd({
           }}
         />
       ) : null}
-      {inline ? add : null}
+      {inline && expanded ? add : null}
     </div>
   );
 
@@ -836,7 +840,7 @@ export function QuickAdd({
         inline
           ? // Focus on More or in the expander darkens the frame's line to
             // the control colour; the field's focus is the frame's own.
-            cn(fieldFrame, "rounded-lg bg-raised focus-within:border-control")
+            cn(fieldFrame, "rounded-2xl bg-raised focus-within:border-control")
           : "flex flex-col gap-3"
       }
     >
@@ -846,17 +850,18 @@ export function QuickAdd({
               the key beside the two: the title, then its details, then
               More, in the order the eye reads the title's column and what
               is beside it, and in Tab's. */}
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 px-3 py-[11px]">
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 py-[11px] pr-2 pl-4">
             <Plus aria-hidden="true" size={16} className="shrink-0 text-muted" />
             {field}
             {detailsField}
-            <div className="col-start-3 row-start-1 flex items-center gap-2.5">
-              {more}
+            <div className="col-start-3 row-start-1 flex items-center gap-2">
               {phone ? null : (
                 <span aria-hidden="true">
                   <Kbd>n</Kbd>
                 </span>
               )}
+              {more}
+              {phone || expanded ? null : add}
             </div>
           </div>
           {chips}

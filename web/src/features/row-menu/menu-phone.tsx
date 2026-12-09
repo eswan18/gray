@@ -95,7 +95,7 @@ function Choice({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border px-3",
+        "inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3.5",
         "disabled:cursor-not-allowed disabled:opacity-60",
         pressed ? "border-inverse bg-inverse text-on-inverse" : "border-control bg-raised text-fg",
         className,
