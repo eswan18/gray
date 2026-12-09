@@ -355,17 +355,17 @@ so that the title is heard once.
   none; an overdue date said as a row says it, "Due: Overdue, Fri 4 Dec,
   09:00, change"), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
   <name>, change" ("Moving to <name>…" while a move is on its way),
-  "Repeats: …, change". "When overdue" is shown, not edited.
+  "Repeats: …, change", "When overdue: <value>, change".
 - The editors, each labelled: "Title" (a text field); "Description" (a
   textarea, opened by "Add a description" when there is none); "Due date"
   and "Due time"; "Ready date" for a one-off, "Days before due" for a
-  repeating task; "Priority" and "Project" (native selects); "Repeats" (a
+  repeating task; "Priority", "Project" and "When overdue" (native selects); "Repeats" (a
   select of the presets). In every field's editor Escape cancels; Enter
   saves the title, the dates and the lead, and Ctrl+Enter or Cmd+Enter the
   description (where Enter is a new line). Due, Ready, Description and
-  Repeats have "Save" and "Cancel" buttons. Priority and Project choose
-  on a pointer choice at once, and by keyboard on Enter or on leaving the
-  select; the arrows only move it.
+  Repeats have "Save" and "Cancel" buttons. Priority, Project and When overdue
+  save on a pointer choice, on Enter or on leaving the select. The arrow keys
+  move the choice. "Moves to the next occurrence" is disabled for one-off tasks.
 - Labels: the list of chips and a button "Change labels", opening a
   popover, a dialog named "Labels", of checkboxes, one named by each of
   the project's labels, then the button "New label…" and "Done".
@@ -453,7 +453,7 @@ Every row's, wherever rows are.
   and "In a week", each then its date (`Tomorrow Sun 6 Dec`), and "No
   date" for a one-off task with a date; then the panel's rows: "Due"
   with its editor open (the fields "Due date" and "Due time", "Save",
-  "Cancel", "Clear"), "Repeats: …, change", "When overdue". On desktop a
+  "Cancel", "Clear"), "Repeats: …, change", "When overdue: <value>, change". On desktop a
   button "Done" closes it.
 - Delete… asks "Delete this task?", and a move of a task with labels
   "Move to <name>?", as the panel does (see "The task panel").

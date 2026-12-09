@@ -21,8 +21,7 @@ export type FieldRowProps = {
   valueText?: string;
   /**
    * Opens the editor. Without it the row has no button: it shows its
-   * children, a control that is always there (Priority), or else its value
-   * as text (When overdue).
+   * children or its value as text.
    */
   onEdit?(): void;
   editing?: boolean;

@@ -4,9 +4,9 @@ import axe from "axe-core";
 
 import { ApiError } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
+import { OverdueField } from "@/features/task/fields/overdue-field";
 import {
   CUSTOM_NOTE,
-  OverdueField,
   RepeatField,
   UNDATED_NOTE,
   type FieldLayout,
@@ -725,10 +725,33 @@ describe("When overdue", () => {
     ["bump_today", "Moves to today"],
     ["bump_next", "Moves to the next occurrence"],
     ["expire", "Expires"],
-  ])("shows %s as %j, with nothing to press", (mode, words) => {
-    render(<OverdueField task={{ overdue_mode: mode }} />);
+  ])("shows %s as %j, as an editable value", (mode, words) => {
+    render(
+      <OverdueField task={makeTask({ overdue_mode: mode })} layout="desktop" save={vi.fn()} />,
+    );
     expect(screen.getByText("When overdue")).toBeInTheDocument();
     expect(screen.getByText(words)).toBeInTheDocument();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: `When overdue: ${words}, change` }),
+    ).toBeInTheDocument();
   });
+
+  it.each([false, true])(
+    "allows moving to the next occurrence only when repeating (%s)",
+    async (repeats) => {
+      const user = userEvent.setup();
+      const save = vi.fn(async () => undefined);
+      const task = repeats ? repeating("FREQ=DAILY") : makeTask();
+      render(<OverdueField task={task} layout="phone" save={save} />);
+
+      await user.click(screen.getByRole("button", { name: "When overdue: Stays overdue, change" }));
+      const select = screen.getByRole("combobox", { name: "When overdue" });
+      const next = within(select).getByRole("option", { name: "Moves to the next occurrence" });
+      if (repeats) expect(next).toBeEnabled();
+      else expect(next).toBeDisabled();
+      const mode = repeats ? "bump_next" : "bump_today";
+      await user.selectOptions(select, mode);
+      expect(save).toHaveBeenCalledExactlyOnceWith({ overdue_mode: mode });
+    },
+  );
 });
