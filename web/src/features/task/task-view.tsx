@@ -31,7 +31,7 @@ export type TaskViewProps = {
  * One task, as the desktop panel and the phone's sheet show it: the round
  * checkbox and the title; the description; the fields in two groups,
  * Schedule (the due date and what follows from it: schedule.tsx) and
- * Organise (Project, Priority, Labels); the comments; and, on desktop, the
+ * Organize (Project, Priority, Labels); the comments; and, on desktop, the
  * actions. Project, Labels, the comments, the actions and the checkbox
  * come from the host (task-host.tsx) and are left out without it.
  */
@@ -90,7 +90,7 @@ export function TaskView({
         <FieldGroup name="Schedule" layout={layout}>
           <ScheduleGroup task={task} me={me} layout={layout} save={save} />
         </FieldGroup>
-        <FieldGroup name="Organise" layout={layout}>
+        <FieldGroup name="Organize" layout={layout}>
           {Project && <Project {...piece} />}
           <PriorityField task={task} layout={layout} save={save} />
           {Labels && <Labels {...piece} />}

@@ -610,7 +610,7 @@ describe("the host's pieces", () => {
     });
     await settle(loaded);
     const text = document.body.textContent ?? "";
-    const order = ["Schedule", "Organise", "Project of", "Priority", "Labels of", "Comments of"];
+    const order = ["Schedule", "Organize", "Project of", "Priority", "Labels of", "Comments of"];
     const at = order.map((s) => text.indexOf(s));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
