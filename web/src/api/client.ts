@@ -21,6 +21,9 @@ import { pageTag, stopSnapshots } from "@/lib/snapshot";
  *     repeatable write, after Retry-After or 1 s. Any other write is then
  *     outcome-unknown: it may or may not have been made.
  *
+ * Session renewal is separate from application work. Gray can defer a request
+ * before execution (428), or ask it to retry after a sign-in outage (503).
+ *
  * A page holds one account: an answer whose
  * Gray-Account header names another account than the page's tag is never
  * handed on. The snapshot is removed, and the page loads afresh, with the
@@ -88,26 +91,88 @@ type Envelope = {
   fields: Record<string, string[]>;
 };
 
-/** Sends call under the request cap and the retry rules, and returns its answer's body, or throws an ApiError (or the caller's AbortError). */
+const sessionCheck: Call = { method: "GET", path: "/api/v1/me", kind: "read" };
+let renewal: Promise<Attempt> | undefined;
+const localSessionLock = new RequestQueue(1);
+
+// Reading cookies and installing a rotated pair must finish before another tab
+// renews or signs out. On plain HTTP Web Locks may be unavailable.
+function withSessionLock<T>(operation: () => Promise<T>): Promise<T> {
+  return navigator.locks
+    ? navigator.locks.request("gray-session-renewal", operation)
+    : localSessionLock.run(operation);
+}
+
+function renewSession(): Promise<Attempt> {
+  if (!renewal) {
+    // No caller's AbortSignal: leaving a screen must not discard a successful
+    // rotation. keepalive lets the browser receive cookies through navigation.
+    renewal = withSessionLock(() =>
+      queue.run(() => attempt(sessionCheck, url(sessionCheck), true)),
+    ).finally(() => {
+      renewal = undefined;
+    });
+  }
+  return renewal;
+}
+
+/** Sends call under the request cap and the retry rules. */
 export async function send<T>(call: Call): Promise<T> {
   const target = url(call);
+  const request = () => queue.run(() => attempt(call, target), call.signal);
   let retriedAfter: RetriedAfter = null;
+  let renewed = false;
   for (;;) {
-    const a = await queue.run(() => attempt(call, target), call.signal);
+    // Logout also writes session cookies. Order it after any renewal already in flight.
+    let a = call.path === "/api/v1/logout" ? await withSessionLock(request) : await request();
+    let checking = false;
+    if (a.answered && a.status === 428 && a.headers.get("Gray-Session") === "renew") {
+      if (renewed) throw new ApiError("unavailable", messages.sessionUnavailable, a.status, null);
+      a = await renewSession();
+      call.signal?.throwIfAborted();
+      if (a.answered && foreign(a.headers)) return anotherAccount<T>(a, retriedAfter);
+      if (a.answered && a.status === 200 && a.parsed) {
+        renewed = true;
+        continue; // The 428 was issued before the handler ran, including for a POST.
+      }
+      if (a.answered && a.status >= 200 && a.status < 300) {
+        throw new ApiError("unavailable", messages.sessionUnavailable, a.status, null);
+      }
+      checking = true;
+    }
     const env = a.answered ? envelopeOf(a) : null;
-    const again = retryAfter(a, env, call.kind);
+    const sessionUnavailable =
+      a.answered && a.status === 503 && a.headers.get("Gray-Session") === "unavailable";
+    const again = sessionUnavailable ? "session" : checking ? null : retryAfter(a, env, call.kind);
     if (again !== null && retriedAfter === null) {
       retriedAfter = again;
-      // The wait holds no slot.
-      await sleep(
-        a.answered ? retryAfterMs(a.headers.get("Retry-After")) : DEFAULT_RETRY_MS,
-        call.signal,
-      );
+      const delay = a.answered
+        ? retryAfterMs(
+            a.headers.get("Retry-After"),
+            Date.now(),
+            sessionUnavailable ? 30_000 : undefined,
+          )
+        : DEFAULT_RETRY_MS;
+      await sleep(delay, call.signal);
       continue;
     }
     reachability.report(a.answered && !(env === null && isEdgeFailure(a.status)));
     if (a.answered && foreign(a.headers)) return anotherAccount<T>(a, retriedAfter);
-    return finish<T>(a, env, call, retriedAfter);
+    const uncertain =
+      call.kind !== "read" && (retriedAfter === "TIMEOUT" || retriedAfter === "network");
+    if (sessionUnavailable && !uncertain) {
+      throw new ApiError(
+        "unavailable",
+        messages.sessionUnavailable,
+        503,
+        env?.code ?? null,
+        {},
+        retriedAfter,
+      );
+    }
+    // If only the session check failed, the business request was refused
+    // before execution. A previous ambiguous write still keeps its normal rules.
+    return finish<T>(a, env, checking && !uncertain ? sessionCheck : call, retriedAfter);
   }
 }
 
@@ -184,10 +249,11 @@ function url(call: Call): URL {
 }
 
 /** Sends call once, to target, and reads its answer whole. */
-async function attempt(call: Call, target: URL): Promise<Attempt> {
+async function attempt(call: Call, target: URL, renewing = false): Promise<Attempt> {
   const caller = call.signal;
   caller?.throwIfAborted();
   const headers: Record<string, string> = { Accept: "application/json" };
+  if (!renewing) headers["Gray-Session"] = "defer-renewal";
   // Every request that is not a GET says it is JSON, body or no body: the
   // server's cross-site rule refuses a write without it (httpx.CrossSite).
   if (call.method !== "GET") headers["Content-Type"] = "application/json";
@@ -208,6 +274,7 @@ async function attempt(call: Call, target: URL): Promise<Attempt> {
         headers,
         body: call.body === undefined ? undefined : JSON.stringify(call.body),
         credentials: "same-origin",
+        keepalive: renewing,
         cache: "no-store",
         // A redirect is never the API's; following one could leave the origin.
         redirect: "manual",

@@ -20,9 +20,10 @@ import (
 const (
 	// refreshBefore: a session token this close to its exp is refreshed.
 	refreshBefore = 60 * time.Second
-	// refreshTimeout bounds the call to identity. It is on the path of a
-	// page load, so it is short.
-	refreshTimeout = 3 * time.Second
+	// A rotating grant may already have been spent when its response is lost.
+	// Give the independent exchange the same cold-start allowance as sign-in,
+	// even if the initiating API request reaches its own deadline sooner.
+	refreshTimeout = exchangeTimeout
 	// refreshShare is how long a successful refresh is handed to further
 	// requests carrying the same refresh token: those a page sent before
 	// the browser had the new cookies. Without it they would spend the old
@@ -305,7 +306,7 @@ func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenRespo
 	}
 	if status < 200 || status > 299 {
 		if code, ok := oauthErrorCode(body); ok && code == refusalCode && status == http.StatusBadRequest {
-			return tokenResponse{}, fmt.Errorf("%w: %s", errRefreshRejected, refusalCode)
+			return tokenResponse{}, fmt.Errorf("%w: %s (%s)", errRefreshRejected, refusalCode, refreshRefusalReason(body))
 		}
 		return tokenResponse{}, fmt.Errorf("auth: refresh: identity answered %d%s", status, oauthErrorSuffix(body))
 	}
@@ -314,6 +315,35 @@ func (a *Auth) callRefresh(ctx context.Context, refreshToken string) (tokenRespo
 		return tokenResponse{}, fmt.Errorf("auth: refresh: %w", err)
 	}
 	return tokens, nil
+}
+
+// Identity supplies descriptions for invalid_grant. Log only known categories:
+// an unexpected body may contain credentials and never changes the verdict.
+func refreshRefusalReason(body []byte) string {
+	var reply struct {
+		Description string `json:"error_description"`
+	}
+	if json.Unmarshal(body, &reply) != nil {
+		return "unspecified"
+	}
+	switch reply.Description {
+	case "Refresh token has already been used; every token issued from it has been revoked":
+		return "already used"
+	case "Refresh token has reached the maximum lifetime of its sign-in":
+		return "maximum lifetime"
+	case "Refresh token has expired":
+		return "expired"
+	case "Refresh token has been revoked":
+		return "revoked"
+	case "Invalid refresh token":
+		return "unknown token"
+	case "Refresh token was not issued to this client":
+		return "wrong client"
+	case "Account deactivated":
+		return "account deactivated"
+	default:
+		return "unspecified"
+	}
 }
 
 // postToken sends form to identity's token endpoint, at IDP_BASE_URL. The
