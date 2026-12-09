@@ -4,7 +4,7 @@ import type axe from "axe-core";
 
 import { messages } from "@/api/errors";
 import type { FilterValidation, Task } from "@/api/types.gen";
-import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { ADVANCED_MS, UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { CHECK_MS, COLLAPSE_MS, HOLD_MS } from "@/features/complete/timing";
 import { CLAUSE_TOO_LONG } from "@/features/search/parse-input";
 import { FILTER_BUSY, TITLE_TOO_LONG } from "@/features/search/search-screen";
@@ -536,6 +536,42 @@ describe("the results", () => {
     expect(gate.held).toBe(false);
     // The search's own lists only: the home is never asked for here.
     expect(sends()).not.toContain("/api/internal/home");
+  });
+
+  it("bring a repeating task's next occurrence back in where it was completed, once its window closes, opening out, highlighted", async () => {
+    const rent = task({
+      title: "Pay rent",
+      due_date: "2026-12-03",
+      display_due_date: "2026-12-03",
+      is_recurring: true,
+      rrule: "FREQ=DAILY",
+      repeat_mode: "schedule",
+    });
+    const next = { ...rent, due_date: "2026-12-04", display_due_date: "2026-12-04" };
+    const listed = answers("get", "/api/v1/tasks", ok([rent, oat]), ok([oat, next]));
+    answers("post", `/api/v1/tasks/${rent.id}/complete`, ok(next));
+    await open("/search?q=pay");
+    const box = await screen.findByRole("checkbox", { name: "Complete “Pay rent”" });
+    const shown = () => screen.queryByRole("link", { name: "Pay rent" });
+    vi.useFakeTimers();
+    act(() => box.click());
+    const notifications = screen.getByRole("region", { name: /^Notifications/ });
+    await act(() => until(() => within(notifications).queryByText(/Next due/) !== null));
+    // Gone with its check and hold, as a one-off's row: never its next
+    // date where it was completed, while the toast says it.
+    await act(() => vi.advanceTimersByTimeAsync(CHECK_MS + HOLD_MS + COLLAPSE_MS));
+    expect(shown()).toBeNull();
+    expect(status()).toHaveTextContent("1 task");
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS));
+    await act(() => until(() => listed.length === 2));
+    await act(() => until(() => shown() !== null));
+    const row = shown()!.closest("li")!;
+    expect(row).toHaveAttribute("aria-posinset", "2");
+    expect(row).toHaveClass("bg-chip");
+    expect(screen.getByRole("checkbox", { name: "Complete “Pay rent”" })).not.toBeChecked();
+    await act(() => vi.advanceTimersByTimeAsync(ADVANCED_MS));
+    expect(shown()!.closest("li")).not.toHaveClass("bg-chip");
+    expect(shown()!.closest("li")!.style.animationName).toBe("");
   });
 
   it("never ask for the home", async () => {

@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMatch } from "react-router";
 
 import { useMe, useProjects } from "@/api/hooks";
@@ -9,6 +9,7 @@ import type { Task, User } from "@/api/types.gen";
 import { useHomeShown, useJustAdded } from "@/features/quick-add/just-added";
 import { QuickAdd, type QuickAddScreen } from "@/features/quick-add/quick-add";
 import { SheetContent } from "@/features/phone/sheet";
+import { useTypingInSight } from "@/features/phone/typing-in-sight";
 import { useVisibleArea } from "@/features/phone/viewport";
 import type { Layout } from "@/lib/use-layout";
 import { Button } from "@/ui/button";
@@ -59,8 +60,8 @@ export const phoneAddRef = {
  * holds the lists back is shown at once in the home's "Just added" strip,
  * as one added from the desktop's field is (just-added.tsx). The page behind cannot scroll
  * (Radix's scroll lock; a phone's scroll bars take no room, so nothing
- * shifts). The sheet sits on the bottom of the visual viewport, so the
- * on-screen keyboard never covers the field.
+ * shifts). The sheet is every phone sheet's box (SheetContent), its field
+ * near its top, above the on-screen keyboard.
  *
  * The sheet takes the defaults of the screen it opens over, read from the
  * address: on a project's screen (/projects/<id>) the
@@ -147,29 +148,35 @@ function useScreenAtAddress(): QuickAddScreen {
 }
 
 /**
- * The sheet itself, mounted while open. Its bottom follows the visual
- * viewport's: with the on-screen keyboard up, the visual viewport is
- * shorter than the layout viewport fixed elements sit in, so the sheet is
- * raised by the difference and kept within the height that shows
- * (SheetContent). Where there is no visualViewport, it sits on the bottom,
- * at most 100dvh tall.
+ * The sheet itself, mounted while open: every phone sheet's box
+ * (SheetContent), its heading and quick add laid out from its top, so that
+ * the title, its details and More and Add are above the on-screen keyboard,
+ * which covers the box's lower part. The whole of it scrolls
+ * (data-sheet-body), padded at its end by what the keyboard covers, and
+ * the field typed in is kept in sight, with Add when the form fits what
+ * shows (useTypingInSight).
  */
 function AddSheet({ me, onAdded }: { me: User; onAdded(task: Task): void }) {
   const visible = useVisibleArea();
+  const ref = useRef<HTMLDivElement>(null);
+  useTypingInSight(ref, visible);
   const screen = useScreenAtAddress();
   // The home's today, which is the account's, as the inline field reads it.
   const today = useHomeShown(useQueryClient(), (h) => h.data?.today ?? me.today, me.today);
   return (
     <SheetContent
+      ref={ref}
       aria-describedby={undefined}
-      // Above the keyboard, the home indicator's safe area is covered.
-      style={visible && visible.bottom > 0 ? { paddingBottom: 16 } : undefined}
+      data-sheet-body=""
       className={cn(
-        "gap-3 overflow-y-auto overscroll-contain",
-        "px-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]",
+        "gap-3 overflow-y-auto overscroll-contain px-4 pt-2",
+        "pb-[calc(16px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
+        // The room made for the keyboard is there at once for
+        // useTypingInSight to scroll into, with less motion too (index.css).
+        "motion-reduce:transition-none",
       )}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2">
         <Dialog.Title className={dialogTitle}>Add a task</Dialog.Title>
         <Dialog.Close asChild>
           <Button variant="icon" size="phone" aria-label="Close" className="-mr-3">

@@ -134,7 +134,7 @@ function PickerSheet({
             className={cn(
               "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
               shape === "list" ? "gap-1 px-2 pt-2" : "gap-4 px-4 pt-3",
-              "pb-[calc(16px+env(safe-area-inset-bottom))]",
+              "pb-[calc(16px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
             )}
           >
             {children}

@@ -215,7 +215,9 @@ describe("the sheet", () => {
     const moving = (el: Element) =>
       el.className
         .split(/\s+/)
-        .filter((c) => /transition|translate|starting|duration|ease/.test(c));
+        .filter((c) => /transition|translate|starting|duration|ease/.test(c))
+        // Turning transitions off with less motion moves nothing.
+        .filter((c) => c !== "motion-reduce:transition-none");
     const content = moving(sheet());
     expect(content.length).toBeGreaterThan(0);
     expect(content.every((c) => c.startsWith("motion-safe:"))).toBe(true);
@@ -352,9 +354,20 @@ describe("the sheet on each screen", () => {
 });
 
 describe("the on-screen keyboard", () => {
-  type FakeViewport = EventTarget & { height: number; offsetTop: number; scale: number };
+  type FakeViewport = EventTarget & {
+    height: number;
+    offsetTop: number;
+    pageTop: number;
+    scale: number;
+  };
   function visualViewport(height: number, offsetTop = 0): FakeViewport {
-    const vv = Object.assign(new EventTarget(), { height, offsetTop, scale: 1, width: 390 });
+    const vv = Object.assign(new EventTarget(), {
+      height,
+      offsetTop,
+      pageTop: offsetTop,
+      scale: 1,
+      width: 390,
+    });
     Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
     return vv;
   }
@@ -362,39 +375,47 @@ describe("the on-screen keyboard", () => {
     Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
   });
 
-  it("does not cover the field: the sheet sits on the bottom of what shows, within its height", async () => {
+  it("moves nothing: the sheet keeps its box, laid out from its top, and pads what scrolls by what the keyboard covers", async () => {
     // jsdom's window is 768 px tall; the keyboard takes 368 of them.
     const vv = visualViewport(400);
     const { user } = setup();
     await open(user);
-    expect(sheet().style.bottom).toBe("368px");
-    expect(sheet().style.maxHeight).toBe("376px");
-    expect(sheet().style.paddingBottom).toBe("16px");
+    const box = sheet().className;
+    expect(sheet()).toHaveClass("fixed", "bottom-0", "top-[calc(44px+env(safe-area-inset-top))]");
+    expect(sheet()).toHaveAttribute("data-sheet-body");
+    expect(sheet()).toHaveClass(
+      "overflow-y-auto",
+      "pb-[calc(16px+env(safe-area-inset-bottom)+var(--sheet-covered,0px))]",
+    );
+    expect(sheet().style.getPropertyValue("--sheet-covered")).toBe("368px");
+    expect(sheet().style.bottom).toBe("");
+    expect(sheet().style.maxHeight).toBe("");
 
     // The browser scrolls the visual viewport down 100 px to show the field.
     act(() => {
       vv.offsetTop = 100;
+      vv.pageTop = 100;
       vv.dispatchEvent(new Event("scroll"));
     });
-    expect(sheet().style.bottom).toBe("268px");
+    expect(sheet().className).toBe(box);
+    expect(sheet().style.getPropertyValue("--sheet-covered")).toBe("268px");
 
-    // The keyboard goes: on the bottom again, above the safe area (CSS).
+    // The keyboard goes.
     act(() => {
       vv.height = 768;
       vv.offsetTop = 0;
+      vv.pageTop = 0;
       vv.dispatchEvent(new Event("resize"));
     });
-    expect(sheet().style.bottom).toBe("0px");
-    expect(sheet().style.maxHeight).toBe("744px");
-    expect(sheet().style.paddingBottom).toBe("");
-    expect(sheet()).toHaveClass("pb-[calc(16px+env(safe-area-inset-bottom))]");
+    expect(sheet().className).toBe(box);
+    expect(sheet().style.getPropertyValue("--sheet-covered")).toBe("0px");
   });
 
-  it("falls back to CSS where there is no visualViewport: the bottom, at most 100dvh tall", async () => {
+  it("has the same box where there is no visualViewport", async () => {
     const { user } = setup();
     await open(user);
-    expect(sheet().getAttribute("style") ?? "").not.toMatch(/bottom|max-height/);
-    expect(sheet()).toHaveClass("fixed", "inset-x-0", "bottom-0", "max-h-[calc(100dvh-24px)]");
+    expect(sheet()).toHaveClass("fixed", "bottom-0", "top-[calc(44px+env(safe-area-inset-top))]");
+    expect(sheet().style.getPropertyValue("--sheet-covered")).toBe("0px");
   });
 });
 

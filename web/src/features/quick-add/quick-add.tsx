@@ -1343,7 +1343,9 @@ const done = (text: string): Answer => ({ kind: "done", note: { text } });
  * One field of the expander. On desktop, its label in the grid's first
  * column, level with the row's first line of controls. On a phone, a line
  * of the sheet: the label at its left, the controls after it, a rule under
- * it, as the task's sheet draws a field (FieldRow's phone layout).
+ * it, as the task's sheet draws a field (FieldRow's phone layout). The
+ * label is 64 px wide on either, which leaves a 390 px phone room for the
+ * date and the time on one line at a touch screen's 16 px type.
  */
 function Row({
   phone,
@@ -1358,7 +1360,7 @@ function Row({
   if (phone) {
     return (
       <div className="flex items-start gap-3 border-b border-line py-1.5">
-        <div className="flex min-h-11 w-20 shrink-0 items-center text-muted">{label}</div>
+        <div className="flex min-h-11 w-16 shrink-0 items-center text-muted">{label}</div>
         {controls}
       </div>
     );

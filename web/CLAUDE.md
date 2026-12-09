@@ -114,12 +114,16 @@ treat a change to what it renders, stores or sends as a security change.
   only with the owner. The press's ring lives in the completions store
   (`features/complete/completions.ts`), not a component, and nothing is
   sent or held until it ends; rows leave together there (`settle`). A
-  one-off's row, once collapsed, is in the store's `gone` until the lists'
-  read after its window has ended (`RefetchGate.nextRead`), so that their
-  older copy never shows it again; every screen that lists tasks leaves
-  those out through `useShownSections` or `useShownTasks`, a section's
-  counts with them. A new list screen does the same, or a row checked off
-  there stays until the read.
+  row, a repeating task's as a one-off's, once collapsed, is in the
+  store's `gone` until the lists' read after its window has ended
+  (`RefetchGate.nextRead`), so that their older copy never shows it
+  again; every screen that lists tasks leaves those out through
+  `useShownSections` or `useShownTasks`, a section's counts with them. A
+  new list screen does the same, or a row checked off there stays until
+  the read. A repeating task's next date is never shown where it was
+  completed: the lists keep the row as pressed, and its next occurrence
+  arrives only with that read, where the read places it, opening out and
+  highlighted (`Completions.arrive`).
 - **A task's own key holds the server's copy only.** The panel shows it
   with its edits not yet answered on top (`use-task-edit.ts`); the edits
   of one task, and every other change of it from the panel, share the
@@ -240,12 +244,44 @@ treat a change to what it renders, stores or sends as a security change.
   platform's own height (Safari; Chrome on macOS), which the pinned
   headless browser does not show. The scrim is its own token, `scrim`,
   never `inverse`, which is light in the dark theme.
+- **A field typed in on a touch screen is at least 16 px.** iOS zooms
+  the page in as a field with smaller type takes focus, and leaves it
+  zoomed and panned sideways once the keyboard has gone. `index.css`
+  sets 16 px on every text field, textarea and select below the phone
+  width or under a coarse pointer, outside every layer so that it wins
+  over a field's own size; a field whose type is larger says so with
+  Tailwind's important modifier (the title's editor, `text-[21px]!`).
+  Never stop the zoom with `maximum-scale` or `user-scalable`, which
+  take the person's own pinch zoom away. The browser suite's
+  `TestPhoneFieldsAreAtLeast16px` measures every field a phone shows.
 - **A phone's sheet is drawn only by `SheetContent`**
   (`features/phone/sheet.tsx`), which puts `data-phone-sheet` on its
   dialog's content; that attribute is what moves the toasts below the
   sheet's header (`ui/toast.tsx`'s `TOASTS_AT`).
   `features/phone/sheet.test.tsx` fails if any other file puts it there,
-  or draws a sheet's look itself.
+  or draws a sheet's look itself. Every sheet has one box, set in CSS
+  from the layout viewport alone: 44 px and the top's safe area below the
+  screen's top, down to its bottom. Nothing sizes or places it from the
+  visual viewport: the on-screen keyboard covers its lower part, and what
+  it holds is laid out from its top. What scrolls in a sheet pads its end
+  by what the keyboard covers, `--sheet-covered`, which `SheetContent`
+  sets from the visual viewport (`features/phone/viewport.ts`), so that a
+  field low in it can be scrolled clear of the keyboard;
+  `features/phone/typing-in-sight.ts` does it as the keyboard comes up.
+  While a sheet is open, `features/phone/hold-page.ts` fixes the body
+  where the page was scrolled to, and scrolls it back there as the last
+  sheet closes: Safari scrolls the page itself to bring a focused field
+  into sight, past Radix's scroll lock, and left it scrolled once the
+  keyboard had gone. Safari draws no fixed element under its bars where
+  they lie below the layout viewport, only the document or the canvas;
+  with the body held there is no document there, and `index.css` makes
+  the canvas the sheet's colour while one is open. Never add to the
+  document to fill that band: Safari scrolls into what is added and
+  stays there. `TestPhoneSheetsFitTheScreen` measures the box at every
+  phone's size, with a field focused and the keyboard up, that the page
+  behind does not move and is where it was once the sheet closes, and
+  that every sheet lies across a phone's screen, Safari's side toolbar's
+  inset included.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,
@@ -494,8 +530,9 @@ treat a change to what it renders, stores or sends as a security change.
   (`swipe.test.ts`, `sheet-drag.test.ts`).
 - **A row checked off is gone before its undo window closes.** Under the
   suite's reduced motion a completion is sent at the press, and its row
-  goes 600 ms later (`REDUCED_HOLD_MS`; a repeating task's shows its next
-  date instead), while Undo is still offered; Undo brings it back. A flow
+  goes 600 ms later (`REDUCED_HOLD_MS`; a repeating task's too, its next
+  occurrence listed only once the window closes), while Undo is still
+  offered; Undo brings it back. A flow
   that reads a row after completing it reads it before then, or expects
   it gone. Only a tab opened with `Motion` sees the ring, the check drawn
   and the collapse (`TestCompleteWithMotion`).
@@ -594,7 +631,7 @@ treat a change to what it renders, stores or sends as a security change.
   is the old value (a colour or an axe run after a change of theme sees
   the previous theme). Read a computed style only once running
   transitions have ended (`WaitStill`, which `WaitSettled` and `Axe`
-  call). The app itself reads a size back at once in one place: the
-  task's sheet, sized to the visual viewport as the on-screen keyboard
-  comes up, is then measured to keep the field typed in within sight; so
-  the sheet takes `motion-reduce:transition-none`.
+  call). The app itself reads a size back at once in one place: a
+  sheet's scrolling part, padded by what the on-screen keyboard covers as
+  it comes up, is then scrolled to keep the field typed in within sight;
+  so that part takes `motion-reduce:transition-none`.

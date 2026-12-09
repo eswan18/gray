@@ -14,10 +14,14 @@ export const LONG_TITLE = "A title is at most 500 characters.";
 
 const NAMES = ["title"] as const;
 
-/** The heading's type, which its editor takes too. */
+/**
+ * The heading's type, which its editor takes too. Important (!), so that
+ * the editor keeps it over index.css's 16 px for a touch screen's fields,
+ * which is smaller.
+ */
 const size: Record<FieldLayout, string> = {
-  desktop: "text-[20px] leading-[1.3] font-extrabold tracking-heading",
-  phone: "text-[22px] leading-[1.3] font-extrabold tracking-heading",
+  desktop: "text-[20px]! leading-[1.3] font-extrabold tracking-heading",
+  phone: "text-[22px]! leading-[1.3] font-extrabold tracking-heading",
 };
 
 /**

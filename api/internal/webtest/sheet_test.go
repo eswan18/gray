@@ -375,9 +375,10 @@ func TestPhoneTaskSheetUndo(t *testing.T) {
 // TestPhoneTaskSheetKeyboard: a drag up the task scrolls it within the
 // sheet, never the page behind. With the on-screen keyboard up, imitated here
 // by a visual viewport 336 px shorter than the window (the suite's browser
-// has no keyboard), the sheet sits on the keyboard, shortened to what
-// shows, and the comment box being typed in, with its Add comment, is in
-// sight; with the keyboard gone, the sheet reaches the screen's foot again.
+// has no keyboard), the sheet keeps its box, the keyboard covering its
+// lower part, and the comment box being typed in, with its Add comment, is
+// scrolled above the keyboard; with the keyboard gone, the box is as it
+// was.
 func TestPhoneTaskSheetKeyboard(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("sheetkeys")
@@ -387,6 +388,9 @@ func TestPhoneTaskSheetKeyboard(t *testing.T) {
 	h.Go("/task/" + task.ID.String())
 	sheet := Dialog("Fix the shed door")
 	h.WaitVisible(sheet)
+	box := h.Box(sheet)
+	assert.InDelta(t, sheetGap, box.Y, 1, "the sheet does not start below the strip")
+	assert.InDelta(t, phoneHeight, box.Y+box.Height, 1, "the sheet does not reach the screen's foot")
 	// A drag up the task scrolls the task, in the sheet, never the page.
 	h.DragVertically(Heading("Fix the shed door").Within(sheet), -200)
 	h.waitUntil("the task to scroll in the sheet", func(ctx context.Context) (bool, error) {
@@ -402,22 +406,19 @@ func TestPhoneTaskSheetKeyboard(t *testing.T) {
 	h.WaitFocus(comment)
 	const visible = phoneHeight - 336
 	keyboard(h.Tab, visible)
-	h.waitUntil("the sheet to sit on the keyboard", func(context.Context) (bool, error) {
-		b := h.Box(sheet)
-		return math.Abs(b.Y+b.Height-visible) < 1, nil
+	h.waitUntil("the comment box to be scrolled above the keyboard", func(context.Context) (bool, error) {
+		eb := h.Box(Button("Add comment").Within(sheet))
+		return eb.Y+eb.Height <= visible, nil
 	})
-	b := h.Box(sheet)
-	assert.InDelta(t, sheetGap, b.Y, 1, "the sheet's top moved")
+	assert.Equal(t, box, h.Box(sheet), "the sheet's box moved with the keyboard up")
 	for _, e := range []El{comment, Button("Add comment").Within(sheet)} {
 		eb := h.Box(e)
 		assert.LessOrEqual(t, eb.Y+eb.Height, float64(visible), "%s is under the keyboard", e)
-		assert.GreaterOrEqual(t, eb.Y, b.Y, "%s is above the sheet's top", e)
+		assert.GreaterOrEqual(t, eb.Y, box.Y, "%s is above the sheet's top", e)
 	}
 	keyboard(h.Tab, 0)
-	h.waitUntil("the sheet to reach the screen's foot again", func(context.Context) (bool, error) {
-		b := h.Box(sheet)
-		return math.Abs(b.Y+b.Height-phoneHeight) < 1, nil
-	})
+	h.WaitStill()
+	assert.Equal(t, box, h.Box(sheet), "the sheet's box moved as the keyboard went")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
