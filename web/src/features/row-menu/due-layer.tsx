@@ -8,7 +8,8 @@ import { SheetContent } from "@/features/phone/sheet";
 import type { Box } from "@/features/row-menu/session";
 import { DueField } from "@/features/task/fields/due-field";
 import type { FieldLayout } from "@/features/task/fields/field-row";
-import { OverdueField, RepeatField } from "@/features/task/fields/repeat-field";
+import { OverdueField } from "@/features/task/fields/overdue-field";
+import { RepeatField } from "@/features/task/fields/repeat-field";
 import { addDays, formatDate } from "@/lib/dates";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
@@ -114,7 +115,7 @@ function Body({
       >
         <DueField task={task} today={today} layout={layout} save={save} startEditing />
         <RepeatField task={task} me={me} onSave={save} layout={layout} />
-        <OverdueField task={task} layout={layout} />
+        <OverdueField task={task} layout={layout} save={save} />
       </div>
     </>
   );

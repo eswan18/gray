@@ -529,14 +529,3 @@ function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProp
     </form>
   );
 }
-
-/** The When overdue row: what an overdue task does, shown, not edited, in version 1. */
-export function OverdueField({
-  task,
-  layout = "desktop",
-}: {
-  task: Pick<Task, "overdue_mode">;
-  layout?: FieldLayout;
-}) {
-  return <FieldRow label="When overdue" layout={layout} value={overdueWords(task.overdue_mode)} />;
-}

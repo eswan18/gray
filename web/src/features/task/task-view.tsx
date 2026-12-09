@@ -8,7 +8,8 @@ import { DueField } from "@/features/task/fields/due-field";
 import type { FieldLayout } from "@/features/task/fields/field-row";
 import { PriorityField } from "@/features/task/fields/priority-field";
 import { ReadyField } from "@/features/task/fields/ready-field";
-import { OverdueField, RepeatField } from "@/features/task/fields/repeat-field";
+import { OverdueField } from "@/features/task/fields/overdue-field";
+import { RepeatField } from "@/features/task/fields/repeat-field";
 import { TitleField } from "@/features/task/fields/title-field";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { useTaskEdit } from "@/features/task/use-task-edit";
@@ -98,7 +99,7 @@ export function TaskView({
         {Project && <Project {...piece} />}
         {Labels && <Labels {...piece} />}
         <RepeatField task={task} me={me} onSave={save} layout={layout} />
-        <OverdueField task={task} layout={layout} />
+        <OverdueField task={task} layout={layout} save={save} />
       </div>
       {Comments && <Comments {...piece} />}
       {!phone && Actions && <Actions {...piece} place="footer" />}
