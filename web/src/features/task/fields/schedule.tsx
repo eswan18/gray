@@ -28,7 +28,7 @@ import { Picker } from "@/features/task/pickers/picker";
 import { dueText, formatDate } from "@/lib/dates";
 import { dueAside } from "@/lib/due-when";
 import { cn } from "@/ui/cn";
-import { OVERDUE_WORDS, overdueDate } from "@/ui/overdue";
+import { overdueDate } from "@/ui/overdue";
 import { VisuallyHidden } from "@/ui/visually-hidden";
 
 /**
@@ -294,11 +294,12 @@ function headlineClass(layout: FieldLayout): string {
 
 /**
  * The due date's headline: one button, which opens the Due picker
- * (DueBody) under it. For a task with a date it is named "Due: <due>,
- * change" (an overdue one "Due: Overdue, <due>, change", as a row says
- * it), described by how far off it is, and holds the date's tile, the
- * date, large and semibold, and that line under it; overdue, the tile and
- * the date in the warning colour, and "Overdue" said in words on the line.
+ * (DueBody) under it. For a task with a date it holds the date's tile,
+ * the date, large and semibold, and under it how far off it is (dueAside);
+ * overdue, the tile and the date in the warning colour, and "Overdue" said
+ * in words on that line. Its name says the words shown, in their order
+ * (WCAG 2.5.3): "Due: <due>, <how far>, change", or "Due: <due>, Overdue,
+ * <how far>, change".
  * For a task with none it holds an empty tile and "Add a date". It stays
  * the one button as a date is chosen or cleared, so that the picker hung
  * from it stays open.
@@ -324,18 +325,17 @@ function DueHeadline({
   const phone = layout === "phone";
   const text = dueText(task, today);
   const overdue = task.is_overdue && task.due_date !== null;
-  const asideId = `${id}-aside`;
   const errorId = `${id}-error`;
   // While the picker is open it says the message itself.
   const message = open ? undefined : error;
   const dated = task.due_date !== null;
-  const described = [dated ? asideId : null, message ? errorId : null].filter(Boolean).join(" ");
+  const aside = dueAside(task, today);
 
   const headline = (
     <button
       type="button"
-      aria-label={dated ? `Due: ${overdue ? OVERDUE_WORDS : ""}${text}, change` : undefined}
-      aria-describedby={described || undefined}
+      aria-label={dated ? `Due: ${text}, ${overdue ? "Overdue, " : ""}${aside}, change` : undefined}
+      aria-describedby={message ? errorId : undefined}
       className={cn(headlineClass(layout), !dated && "text-muted")}
     >
       {task.due_date === null ? (
@@ -355,10 +355,10 @@ function DueHeadline({
               )}
             >
               {text}
-            </span>
+            </span>{" "}
             <span className={cn("text-meta", overdue ? "text-warn" : "text-muted")}>
               {overdue && "Overdue · "}
-              <span id={asideId}>{dueAside(task, today)}</span>
+              {aside}
             </span>
           </span>
         </>

@@ -18,7 +18,7 @@ export type FieldRowProps = {
   aside?: ReactNode;
   /** value is the row's empty state ("None", "Add a label"), drawn muted. */
   empty?: boolean;
-  /** value in words, for the button's name, "<label>: <valueText>, change". */
+  /** value in words, for the button's name, "<label>: <valueText>[, <aside>], change". */
   valueText?: string;
   /** The button's whole name, in place of "<label>: <valueText>, change". */
   name?: string;
@@ -126,6 +126,8 @@ export function ValueWords({
       <span className={cn("min-w-0 [overflow-wrap:anywhere]", empty ? "text-muted" : "text-fg")}>
         {value}
       </span>
+      {/* A space between the two words, which a flex box does not draw:
+          read as one string (a name's visible text) they are apart. */}{" "}
       {aside !== undefined && aside !== null && aside !== "" && (
         <span className="text-meta text-muted">{aside}</span>
       )}
@@ -192,7 +194,10 @@ export function FieldRow({
   const errorId = message ? `${id}-error` : undefined;
 
   const phone = layout === "phone";
-  const words = valueText ?? (typeof value === "string" ? value : label);
+  // The name says what is shown, the aside too, in order: a name that holds
+  // the button's visible text (WCAG 2.5.3).
+  const words = [valueText ?? (typeof value === "string" ? value : label)];
+  if (typeof aside === "string" && aside !== "") words.push(aside);
   const shown = <ValueWords value={value} aside={aside} empty={empty} layout={layout} />;
   let body: ReactNode;
   if (picker) {
@@ -205,7 +210,7 @@ export function FieldRow({
           <button
             ref={valueRef}
             type="button"
-            aria-label={`${label}: ${words}, change`}
+            aria-label={`${label}: ${words.join(", ")}, change`}
             aria-describedby={errorId}
             className={valueButtonClass(layout)}
           >

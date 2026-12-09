@@ -31,7 +31,9 @@ const tileBox: Record<FieldLayout, string> = {
  * A due date drawn as a calendar's leaf: the month's short name on a strip
  * over the day's number. Shown only: the button around it says the date.
  * Overdue, it is drawn in the warning colour, as the date beside it is,
- * whose words say so.
+ * whose words say so. Its month and day are drawn by CSS (::before), not
+ * text, so that the button's visible text is the date's words beside it,
+ * which its name holds (WCAG 2.5.3, axe's label-content-name-mismatch).
  */
 export function DateTile({
   date,
@@ -55,22 +57,21 @@ export function DateTile({
       )}
     >
       <span
+        data-text={d === null ? "" : MONTHS_SHORT[d.month - 1]}
         className={cn(
-          "block text-[9.5px] leading-[14px] font-semibold tracking-[0.06em] uppercase",
+          "block h-[14px] text-[9.5px] leading-[14px] font-semibold tracking-[0.06em] uppercase",
+          "before:content-[attr(data-text)]",
           overdue ? "bg-warn text-raised" : "bg-inverse text-on-inverse",
         )}
-      >
-        {d === null ? "" : MONTHS_SHORT[d.month - 1]}
-      </span>
+      />
       <span
+        data-text={d === null ? "" : String(d.day)}
         className={cn(
-          "block font-semibold",
-          phone ? "text-[17px] leading-6" : "text-[15px] leading-5",
+          "block font-semibold before:content-[attr(data-text)]",
+          phone ? "h-6 text-[17px] leading-6" : "h-5 text-[15px] leading-5",
           overdue ? "text-warn" : "text-fg",
         )}
-      >
-        {d === null ? "" : d.day}
-      </span>
+      />
     </span>
   );
 }

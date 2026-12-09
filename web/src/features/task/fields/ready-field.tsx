@@ -22,7 +22,7 @@ export function readyText(task: Task, today: DateString): string {
  * The Ready row's value as shown: the one-off's ready date; a lead as
  * "3 days before" ("On each due date" for none), its name's words cut
  * short, with the date it falls on beside it (readyOn) where the due date
- * gives one. The name says the whole of readyText.
+ * gives one. The name says both: "Ready: 3 days before, Mon 7 Dec, change".
  */
 export function readyShown(task: Task, today: DateString): { value: string; aside?: string } {
   if (task.rrule === null || task.ready_lead_days === null)
@@ -36,7 +36,7 @@ export function readyShown(task: Task, today: DateString): { value: string; asid
 
 /**
  * The Ready row: when the task becomes ready, its value a button named
- * "Ready: <readyText>, change" that opens the Ready picker (ReadyBody): a
+ * "Ready: <value>[, <date>], change" (readyShown) that opens the Ready picker (ReadyBody): a
  * one-off task's ready date, chosen from a calendar; a repeating task's
  * days before each due date. Which one follows the repeat rule as shown,
  * so it changes as soon as the repeat does.
@@ -64,7 +64,6 @@ export function ReadyField({
       layout={layout}
       value={shown.value}
       aside={shown.aside}
-      valueText={readyText(task, today)}
       error={ready.error}
       valueRef={valueRef}
       picker={{

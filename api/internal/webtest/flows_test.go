@@ -68,6 +68,42 @@ func addDays(t *testing.T, d wire.Date, n int) wire.Date {
 	return date(t, d.Time().AddDate(0, 0, n).Format(time.DateOnly))
 }
 
+// Day is a day of a picker's calendar, a button named by its whole date,
+// "Tuesday 15 December 2026" (lib/calendar.ts's dayName, en-GB).
+func Day(d wire.Date) El { return Button(d.Time().Format("Monday 2 January 2006")) }
+
+// ListOption is one of a picker's list's choices, by its words.
+func ListOption(name string) El { return Role("option", name) }
+
+// LabelsValue is the Labels row's value, which opens its picker: "Add a
+// label" for a task with none, else "Labels: <names>, change".
+func LabelsValue() El { return RoleMatching("button", `^(Add a label|Labels: .*, change)$`) }
+
+// ChooseDay turns the open picker's calendar to d's month by its buttons,
+// "Previous month" and "Next month", and chooses d.
+func (tab *Tab) ChooseDay(d wire.Date) {
+	tab.t.Helper()
+	day := Day(d)
+	for range 12 * 20 {
+		if tab.Count(day) > 0 {
+			tab.Click(day)
+			return
+		}
+		grid := tab.one(RoleMatching("grid", `, [A-Z][a-z]+ [0-9]{4}$`))
+		shown, err := time.Parse("January 2006", grid.name[strings.LastIndex(grid.name, ", ")+2:])
+		if err != nil {
+			tab.fail("webtest: the calendar %q names no month: %v", grid.name, err)
+		}
+		turn := Button("Next month")
+		if d.Time().Before(shown) {
+			turn = Button("Previous month")
+		}
+		tab.Click(turn)
+		tab.WaitGone(Role("grid", grid.name))
+	}
+	tab.fail("webtest: the calendar never showed %s", d)
+}
+
 // dayLabel is how the app writes a date of this year: "Fri 27 Nov" (Task
 // 8's formatDate and formatDay, en-GB).
 func dayLabel(d wire.Date) string { return d.Time().Format("Mon 2 Jan") }
@@ -383,13 +419,18 @@ func TestEditEveryField(t *testing.T) {
 	assert.Equal(t, "See https://example.com/gate for the part.", *got.Description)
 	h.WaitVisible(link)
 
-	// The due date and time (proposed: the inputs "Due date" and "Due
-	// time"; Enter saves, as in every field).
+	// The due date and time, in the Due picker: a day of its calendar saves
+	// at once, and the time on Enter; Escape closes it.
 	due := thirtyFirstAfter(t, me.Today)
-	h.Click(ValueButton("Due"))
-	h.SetInputValue(Field("Due date"), due.String())
+	h.Click(Button("Add a date"))
+	h.WaitVisible(Dialog("Due"))
+	h.ChooseDay(due)
+	// The time waits for a date.
+	h.WaitState(Field("Due time"), "disabled", "false")
 	h.SetInputValue(Field("Due time"), "14:30")
 	h.Press("Enter")
+	h.Press("Escape")
+	h.WaitGone(Dialog("Due"))
 	h.WaitVisible(RoleMatching("button", `^Due: .*\b31\b.*, change$`))
 	got = kept("Fix the side gate", func(x wire.Task) bool { return x.DueDate != nil && x.DueTime != nil })
 	require.NotNil(t, got.DueDate)
@@ -397,23 +438,24 @@ func TestEditEveryField(t *testing.T) {
 	assert.Equal(t, due, *got.DueDate)
 	assert.Equal(t, "14:30", got.DueTime.String())
 
-	// The ready date of a one-off (proposed: the input "Ready date").
+	// The ready date of a one-off, from its pill's calendar, which a day
+	// chosen closes.
 	ready := addDays(t, due, -3)
-	h.Click(ValueButton("Ready"))
-	h.SetInputValue(Field("Ready date"), ready.String())
-	h.Press("Enter")
+	h.Click(Button("Add a ready date"))
+	h.ChooseDay(ready)
+	h.WaitGone(Dialog("Ready"))
 	got = kept("Fix the side gate", func(x wire.Task) bool { return x.ReadyDate != nil })
 	require.NotNil(t, got.ReadyDate)
 	assert.Equal(t, ready, *got.ReadyDate)
 
 	// The priority.
 	h.Click(ValueButton("Priority"))
-	h.Choose(Field("Priority"), "P2")
+	h.Click(ListOption("P2"))
 	h.WaitVisible(RoleMatching("button", `^Priority: P2, change$`))
 	assert.Equal(t, 2, kept("Fix the side gate", func(x wire.Task) bool { return x.Priority == 2 }).Priority)
 
 	// A label, from the project's own.
-	h.Click(Button("Change labels"))
+	h.Click(Button("Add a label"))
 	h.Click(Checkbox("health"))
 	h.Press("Escape")
 	assert.Equal(t, []string{"health"}, kept("Fix the side gate", func(x wire.Task) bool { return len(x.Labels) > 0 }).Labels)
@@ -421,8 +463,8 @@ func TestEditEveryField(t *testing.T) {
 
 	// Monthly, on the 31st: the warning, then saved; a one-off's ready date
 	// goes when it starts to repeat.
-	h.Click(ValueButton("Repeats"))
-	h.Choose(Field("Repeats"), "Every month")
+	h.Click(Button("Add a repeat"))
+	h.Click(ListOption("Every month"))
 	// The CLI's warning, in the web app's words (repeat-cases.gen.json holds
 	// the two to the same cases), which names the first month it skips.
 	h.WaitText("This task repeats on the 31st, so it skips the months that have no 31st (the first is ")
@@ -437,7 +479,7 @@ func TestEditEveryField(t *testing.T) {
 
 	// A move to Work: the dialog names the label it removes.
 	h.Click(ValueButton("Project"))
-	h.Choose(Field("Project"), "Work")
+	h.Click(ListOption("Work"))
 	dialog := Dialog("Move to Work?")
 	h.WaitVisible(dialog)
 	h.WaitText("Its labels (health) will be removed, since labels belong to a project.")

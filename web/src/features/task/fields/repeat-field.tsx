@@ -187,7 +187,6 @@ export function RepeatField({ task, me, onSave, layout = "desktop" }: RepeatFiel
       layout={layout}
       value={shown.value}
       aside={shown.aside}
-      valueText={repeatText(task)}
       picker={{
         open,
         onOpenChange: (next) => {
@@ -539,9 +538,12 @@ export function RepeatEditor({
         >
           {saving ? "Saving…" : "Save"}
         </Button>
-        <Button variant="ghost" size={layout} onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>
+        {/* A phone's sheet has its own at its top (Cancel, or the Due picker's Back). */}
+        {!phone && (
+          <Button variant="ghost" size={layout} onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+        )}
       </div>
       {undated && (
         <p id={ids.undated} className="text-small text-muted">

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Tag } from "lucide-react";
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 
 import { isApiError } from "@/api/errors";
 import { useLabels } from "@/api/hooks";
@@ -232,19 +232,24 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
                   // after them.
                   <span data-labels className="flex min-w-0 flex-wrap items-baseline gap-1.5">
                     {names.map((name, i) => (
-                      <span key={task.label_ids[i] ?? i} data-chip className="min-w-0">
-                        <LabelChip
-                          name={name}
-                          size={layout}
-                          // On the value's chip ground (under a mouse, the
-                          // keyboard's focus, or open) a chip takes the
-                          // panel's, so that it still shows.
-                          className={cn(
-                            !phone &&
-                              "group-focus-visible:bg-raised group-aria-expanded:bg-raised group-mouse-hover:bg-raised",
-                          )}
-                        />
-                      </span>
+                      <Fragment key={task.label_ids[i] ?? i}>
+                        {/* Apart when read as one string, as in the name;
+                            the flex box draws no space. */}
+                        {i > 0 && " "}
+                        <span data-chip className="min-w-0">
+                          <LabelChip
+                            name={name}
+                            size={layout}
+                            // On the value's chip ground (under a mouse, the
+                            // keyboard's focus, or open) a chip takes the
+                            // panel's, so that it still shows.
+                            className={cn(
+                              !phone &&
+                                "group-focus-visible:bg-raised group-aria-expanded:bg-raised group-mouse-hover:bg-raised",
+                            )}
+                          />
+                        </span>
+                      </Fragment>
                     ))}
                     <LineMark className="text-muted">
                       <Plus size={14} />

@@ -171,8 +171,8 @@ treat a change to what it renders, stores or sends as a security change.
 - **Dates are strings.** A calendar date is `"YYYY-MM-DD"`, already the
   account's; today is the server's (`me.today`, the home's `today`).
   Nothing parses one with `Date` or reads it in the browser's zone:
-  `lib/dates.ts` formats one at its noon in UTC, and `lib/repeat.ts` reads
-  them as integers. A toast's dates come from the server's answer
+  `lib/dates.ts` formats one at its noon in UTC, and `lib/repeat.ts` and
+  the pickers' calendar (`lib/calendar.ts`) read them as integers. A toast's dates come from the server's answer
   (`features/task/action-words.ts`), never from a date the app worked out.
 - **The repeat words are a port of the CLI's** (`internal/cli/dates`:
   `Describe`, `SkipWarning`, `Ordinal`, `Every`, `LeadOf`, `ReadyOn`),
@@ -206,7 +206,11 @@ treat a change to what it renders, stores or sends as a security change.
   sheet and the scrim under a modal come from `ui/surface.ts`; a field
   that is its own box, and its height, from `ui/control.ts`
   (`controlClass`); every select from `ui/select.tsx`, never a bare
-  `<select>`; a button from `ui/button.tsx`. Data on its way is a
+  `<select>`; a button from `ui/button.tsx`. A task's field is changed in
+  a picker (`features/task/pickers/picker.tsx`: a popover on desktop, a
+  sheet on a phone), its choices a `ChoiceList`, a date the app's own
+  `Calendar`, never a select or the browser's date field, which differ
+  from one platform to the next. Data on its way is a
   skeleton from `ui/skeleton.tsx`, shaped as what replaces it, never a
   spinner or a blank. On desktop a one-line field and a button with words
   are 32 px tall, so that an editor's or a dialog's controls line up; on a
@@ -245,10 +249,12 @@ treat a change to what it renders, stores or sends as a security change.
   row's swipe. It shows the cache's newest copy (`freshestTask`) and makes
   every change through the panel's own hooks (`useTaskActionSends`,
   `useMoveTask`, `useLabelsChange`, `useTaskEdit`, `useComplete`) and the
-  panel's own Due and Repeats rows, never a copy of them.
+  panel's own Due picker (`DueBody`, `features/task/pickers/due-picker.tsx`),
+  never a copy of it.
 - **Escape in an open task closes only what is on top.** An editor takes
-  it for its own edit and stops its propagation; a dialog or popover above
-  the task takes it as Radix captures it; what is left closes the task
+  it for its own edit and stops its propagation; a picker, a dialog or a
+  popover above the task takes it as Radix captures it, and focus goes
+  back to what opened it; what is left closes the task
   (`closeOnEscape`). Whether something used the key is asked of
   `escapeUsed` (`features/task/escape.ts`), never of `defaultPrevented`:
   the phone's sheet is itself a Radix modal, and prevents the default of

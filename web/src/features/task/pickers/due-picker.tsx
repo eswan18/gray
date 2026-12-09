@@ -355,7 +355,7 @@ function Line({
       )}
     >
       <RowIcon icon={Icon} layout={layout} />
-      <span className="whitespace-nowrap text-muted">{label}</span>
+      <span className="whitespace-nowrap text-muted">{label}</span>{" "}
       <span className="flex min-w-0 items-baseline gap-2">
         <span className="min-w-0 flex-1">
           <ValueWords value={value} aside={aside} layout={layout} />

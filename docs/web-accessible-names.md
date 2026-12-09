@@ -325,10 +325,7 @@ more"; `Reopened “<title>”` with "Due <date>[, <time>]" for a dated task;
 `Deleted “<title>”`; "Already deleted"; "Moved to <project>" with
 "Removed labels: <names>"; "Skipped <the date skipped>; next due <the
 next date>[, <time>]" (`Skipped today; next due Mon 7 Dec`), the date
-skipped being the task's own due date, a bumped task's too;
-`Rescheduled “<title>”` with "Repeats <the repeat in words>" after a row
-menu's quick date that moved a repeating task onto a day some months or
-years lack. A date is a row's (`Mon 7 Dec`, `4 Jan 2027`), or "today".
+skipped being the task's own due date, a bumped task's too. A date is a row's (`Mon 7 Dec`, `4 Jan 2027`), or "today".
 
 A toast is announced as it shows, and again, whole, when its title
 changes. A description added under the same title (a completion's next
@@ -350,33 +347,82 @@ so that the title is heard once.
   taps the strip of the page above it (`TapAbove`), which have no names of
   their own.
 - The panel's checkbox: `Complete “<title>”`, as a row's.
-- Every field's value is a button named "<label>: <value>, change":
-  "Title: <title>, change", "Due: <due>, change" ("None" when there is
-  none; an overdue date said as a row says it, "Due: Overdue, Fri 4 Dec,
-  09:00, change"), "Ready: …", "Priority: <None, P1, P2 or P3>, change", "Project:
-  <name>, change" ("Moving to <name>…" while a move is on its way),
-  "Repeats: …, change", "When overdue: <value>, change".
-- The editors, each labelled: "Title" (a text field); "Description" (a
-  textarea, opened by "Add a description" when there is none); "Due date"
-  and "Due time"; "Ready date" for a one-off, "Days before due" for a
-  repeating task; "Priority", "Project" and "When overdue" (native selects); "Repeats" (a
-  select of the presets). In every field's editor Escape cancels; Enter
-  saves the title, the dates and the lead, and Ctrl+Enter or Cmd+Enter the
-  description (where Enter is a new line). Due, Ready, Description and
-  Repeats have "Save" and "Cancel" buttons. Priority, Project and When overdue
-  save on a pointer choice, on Enter or on leaving the select. The arrow keys
-  move the choice. "Moves to the next occurrence" is disabled for one-off tasks.
-- Labels: the list of chips and a button "Change labels", opening a
-  popover, a dialog named "Labels", of checkboxes, one named by each of
-  the project's labels, then the button "New label…" and "Done".
-- Project's select ends in the option "New project…", which puts the
-  field "Name of the new project", "Add project" and "Cancel" in the
-  select's place (see "A new project or label").
+- The fields in two groups (`role="group"`), "Schedule" and "Organize",
+  each with its name as a heading.
+- Every field's value is a button named "<label>: <value>, change", or,
+  where small words follow the value, "<label>: <value>, <words>,
+  change": a name says the words shown, in their order, so that it holds
+  the button's visible text. "Title: <title>, change"; "Due: <due>, <how
+  far off>, change" (`Due: Fri 18 Dec, in 2 weeks, change`, `Due: Today,
+  Thu 3 Dec, change`; overdue, `Due: Tue 1 Dec, 09:00, Overdue, 2 days
+  ago, change`; with no date the button "Add a date", and beside it the
+  quick dates, buttons named by their words and their date, `Tomorrow
+  Fri 4 Dec`); "Ready: <date>, change" for a one-off, `Ready: 3 days
+  before, Mon 7 Dec, change` for a repeating task's lead; "Repeats:
+  <rule>, <mode>, change" (`Repeats: Every week, on schedule, change`);
+  "When overdue: <value>, change"; "Project: <name>, change" ("Moving to
+  <name>…" while a move is on its way); "Priority: <None, P1, P2 or P3>,
+  change"; and "Labels: <names>, change" (with none, "Add a label"). A
+  row the task does not use is a button in its place: "Add a repeat"
+  (for a task with a date), "Add a ready date" (a one-off) or "Add a
+  ready lead" (a repeating task).
+- Each value opens its picker, named by the row's label ("Due",
+  "Repeats", "Ready", "When overdue", "Project", "Priority", "Labels"):
+  on desktop a popover, a `dialog`; on a phone a sheet, a `dialog` whose
+  heading is that name, with the button "Done" ("Cancel" for Repeats).
+  Escape closes the picker alone, unsent, and focus goes back to the
+  value (to the row that took its place, once a pill's picker has given
+  the task the field).
+- Due: the group "Quick dates" of buttons named by their words and their
+  date (`Tomorrow Fri 4 Dec`, `aria-pressed` for the task's own), and "No
+  date" for a one-off task with a date; the buttons "Previous month" and
+  "Next month"; the grid "Due date, <Month> <year>" (`December 2026`) of
+  buttons named by their whole day (`Tuesday 15 December 2026`), the
+  task's `aria-selected` on its cell, today's `aria-current="date"`, one in
+  the Tab order: the arrows move by a day or a week, Home and End to the
+  week's ends, Page Up and Page Down by a month (with Shift, a year), and
+  Enter, Space or a click chooses; then the field "Due time", disabled
+  and described by "A time needs a date." while there is no date; then
+  "Repeats: …, change", "Ready: …, change" and "When overdue: …, change",
+  each opening its own in the picker's place, under the button "Back"
+  and a heading of its name. A day or a quick date saves at once and the
+  picker stays open; the time saves on Enter or on leaving its field. On
+  desktop a button "Done" closes it.
+- Ready: for a one-off the grid "Ready date, <Month> <year>", as Due's,
+  and "Clear"; a day chosen saves and closes it. For a repeating task the
+  field "Days before due", "Save" and "Clear".
+- Repeats: the listbox "Repeats" of the presets ("Doesn't repeat",
+  "Every day", … "Every…", and "Keep the current rule" for a rule set
+  elsewhere), a choice only drafted; for "Every week on…" the toggle
+  buttons named by each weekday; for "Every…" the field "Every", the
+  radio group "Unit" ("days", "weeks", "months") and the checkbox "On the
+  last day of the month"; the radio group "Next date" ("On schedule",
+  "After today", "From completion"); "Save" and "Cancel".
+- Priority and When overdue: a listbox of that name, its options named
+  by their words ("P1", "P2", "P3", "None"; "Stays overdue", …), the
+  task's `aria-selected`; focus stays on the list, which names the option
+  the arrows are on (`aria-activedescendant`); Enter, Space or a click
+  chooses, saves and closes it. "Moves to the next occurrence" is
+  disabled for one-off tasks, described by "Repeating tasks only".
+- Project: the field "Filter projects" (a `combobox` over the listbox
+  "Project"), which narrows the projects to those whose names hold what
+  is typed, saying "No project has that name." when none does; the
+  option "New project…" last, which puts the field "Name of the new
+  project", "Add project" and "Cancel" in the list's place (see "A new
+  project or label").
+- Labels: the field "Filter labels" (a search field), saying "No label
+  has that name." when none does; checkboxes, one named by each of the
+  project's labels; then the button "New label…" and "Done".
+- The other editors, each labelled: "Title" (a text field) and
+  "Description" (a textarea, opened by "Add a description" when there is
+  none), with "Save" and "Cancel" under the description. Escape cancels;
+  Enter saves the title, and Ctrl+Enter or Cmd+Enter the description
+  (where Enter is a new line).
 - Dialogs: "Move to <name>?" (for a task with labels) with "Move" and
   "Cancel", and "Delete this task?" with "Delete" and "Cancel"; Cancel is
-  focused in each. A project made from the Project select goes through the
-  same "Move to <name>?". On a phone they, and the popover "Labels", lie
-  over the task's sheet, and Escape closes them alone.
+  focused in each. A project made from the Project picker goes through the
+  same "Move to <name>?". On a phone they, and the pickers, lie over the
+  task's sheet, and Escape closes them alone.
 - Actions: "Skip this one", "Reopen" and "Delete" (desktop's footer).
 - The description, shown as markdown under the title: its headings are
   headings at the level of "Comments" (three in the panel, two in the
@@ -392,10 +438,12 @@ so that the title is heard once.
 
 The pickers' way to make one, the same wherever it is:
 
-- "New project…" is a select's last option (quick add's Project, the
-  panel's Project), never a project: chosen, by the pointer, the open
-  list, a phone's picker or Enter, it opens the project's form; the arrows
-  pass over it, and leaving the select on it chooses nothing.
+- "New project…" is the last option of quick add's Project select and of
+  the panel's Project picker, never a project: chosen, by the pointer,
+  the open list, a phone's picker or Enter, it opens the project's form;
+  in quick add's select the arrows pass over it, and leaving the select on
+  it chooses nothing. Cancel or Escape in the panel's form goes back to
+  the picker's list.
 - "New label…" is a button under a picker's labels (the popover
   "Labels", quick add's group "Labels"); it is disabled, described by "A
   task has at most 50 labels.", for a task with 50.
@@ -412,7 +460,7 @@ The pickers' way to make one, the same wherever it is:
   typed); where a task is being labelled it is also offered as the button
   `Use “<name>”`, named by that label's own name (`Use “urgent”`).
 - Once closed, focus goes back to "New label…", quick add's "Project"
-  select, or the panel's "Project: <name>, change"; a label made says so
+  select, or, the project made, the panel's "Project: <name>, change"; a label made says so
   in a `role="status"`: `Created “<name>” and put it on the task.` (the
   panel), `Created “<name>” and chose it for this task.` (quick add).
 - Toast: `Created the project “<name>”` with "The task stays in
@@ -449,12 +497,13 @@ Every row's, wherever rows are.
   panel's popover; and "Delete…".
 - Due…: on desktop the dialog `Due date of “<title>”` (a popover); on a
   phone the dialog of the same name (a sheet, with "Close"). It holds the
-  group "Quick dates" of buttons whose names start "Today", "Tomorrow"
-  and "In a week", each then its date (`Tomorrow Sun 6 Dec`), and "No
-  date" for a one-off task with a date; then the panel's rows: "Due"
-  with its editor open (the fields "Due date" and "Due time", "Save",
-  "Cancel", "Clear"), "Repeats: …, change", "When overdue: <value>, change". On desktop a
-  button "Done" closes it.
+  panel's Due picker (see "The task panel"), focus on the task's day:
+  the group "Quick dates" of buttons whose names start "Today",
+  "Tomorrow" and "In a week", each then its date (`Tomorrow Sun 6 Dec`),
+  and "No date" for a one-off task with a date; the grid "Due date,
+  <Month> <year>"; the field "Due time"; and "Repeats: …, change", "Ready:
+  …, change", "When overdue: <value>, change". On desktop a button "Done"
+  closes it.
 - Delete… asks "Delete this task?", and a move of a task with labels
   "Move to <name>?", as the panel does (see "The task panel").
 - A task gone from every list read while its menu is open closes it, with

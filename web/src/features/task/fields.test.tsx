@@ -71,12 +71,15 @@ const picker = (name: string) => screen.getByRole("dialog", { name });
 const grid = (name: string) => screen.getByRole("grid", { name });
 /** A calendar's day, by its whole name. */
 const day = (name: string) => screen.getByRole("button", { name });
+/** A value's name: "<label>: <text>, change", or with its aside after the text. */
+const named = (label: string, text: string) =>
+  new RegExp(`^${`${label}: ${text}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(, [^,]+)?, change$`);
 /** As shows, for a row under an open picker, which hides the page from the accessibility tree. */
 const showsBehind = (label: string, text: string) =>
-  screen.queryByRole("button", { name: `${label}: ${text}, change`, hidden: true }) !== null;
-/** Whether the row's value button reads "<label>: <text>, change": what the screen shows now. */
+  screen.queryByRole("button", { name: named(label, text), hidden: true }) !== null;
+/** Whether the row's value button reads "<label>: <text>[, <aside>], change": what the screen shows now. */
 const shows = (label: string, text: string) =>
-  screen.queryByRole("button", { name: `${label}: ${text}, change` }) !== null;
+  screen.queryByRole("button", { name: named(label, text) }) !== null;
 /** Opens the Priority row's select from its value, unless it is open, and chooses label. */
 async function choosePriority(user: ReturnType<typeof screenUser>, label: string) {
   if (screen.queryByRole("listbox", { name: "Priority" }) === null) {
@@ -498,15 +501,16 @@ describe("the due date", () => {
     vi.restoreAllMocks();
   });
   it.each([
-    [{ due_date: "2026-12-03", due_time: "14:30" }, "Today, 14:30"],
-    [{ due_date: "2026-12-03", due_time: null }, "Today"],
-    [{ due_date: "2026-12-18", due_time: null }, "Fri 18 Dec"],
-    [{ due_date: "2026-12-18", due_time: "09:05" }, "Fri 18 Dec, 09:05"],
-    [{ due_date: "2027-11-27", due_time: null }, "27 Nov 2027"],
-  ])("shows %j as %j", async (due, text) => {
+    [{ due_date: "2026-12-03", due_time: "14:30" }, "Today, 14:30", "Thu 3 Dec"],
+    [{ due_date: "2026-12-03", due_time: null }, "Today", "Thu 3 Dec"],
+    [{ due_date: "2026-12-18", due_time: null }, "Fri 18 Dec", "in 2 weeks"],
+    [{ due_date: "2026-12-18", due_time: "09:05" }, "Fri 18 Dec, 09:05", "in 2 weeks"],
+    [{ due_date: "2027-11-27", due_time: null }, "27 Nov 2027", "in 11 months"],
+  ])("shows %j as %j, then how far off it is", async (due, text, far) => {
     await openTask(makeTask({ ...due, display_due_date: due.due_date }));
-    expect(valueOf("Due")).toHaveTextContent(text);
-    expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, change`);
+    expect(valueOf("Due")).toHaveTextContent(`${text} ${far}`);
+    // The words shown, in their order (WCAG 2.5.3).
+    expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, ${far}, change`);
   });
 
   it.each(["desktop", "phone"] as const)(
@@ -521,7 +525,9 @@ describe("the due date", () => {
         }),
         { layout },
       );
-      expect(valueOf("Due")).toHaveAccessibleName("Due: Overdue, Tue 1 Dec, 09:00, change");
+      expect(valueOf("Due")).toHaveAccessibleName(
+        "Due: Tue 1 Dec, 09:00, Overdue, 2 days ago, change",
+      );
       expect(within(valueOf("Due")).getByText("Tue 1 Dec, 09:00")).toHaveClass(
         "font-semibold",
         "text-warn",
@@ -530,15 +536,21 @@ describe("the due date", () => {
   );
 
   it.each([
-    ["a date not overdue", { due_date: "2026-12-18", is_overdue: false }, "Fri 18 Dec"],
+    [
+      "a date not overdue",
+      { due_date: "2026-12-18", is_overdue: false },
+      "Fri 18 Dec",
+      "in 2 weeks",
+    ],
     [
       "a completed task's",
       { due_date: "2026-12-01", is_overdue: false, completed_at: "2026-12-02T10:00:00Z" },
       "Tue 1 Dec",
+      "2 days ago",
     ],
-  ])("leaves %s as it was", async (_, due, text) => {
+  ])("leaves %s as it was", async (_, due, text, far) => {
     await openTask(makeTask({ ...due, display_due_date: due.due_date }));
-    expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, change`);
+    expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, ${far}, change`);
     expect(within(valueOf("Due")).getByText(text)).not.toHaveClass("text-warn");
   });
 
@@ -719,7 +731,7 @@ describe("the due date", () => {
     expect(valueOf("Due")).toHaveFocus();
     expect(valueOf("Due")).toHaveTextContent("Thu 10 Dec");
     expect(valueOf("Due")).toHaveAccessibleDescription(
-      "in 7 days due_date must be between 1900-01-01 and 2200-12-31",
+      "due_date must be between 1900-01-01 and 2200-12-31",
     );
   });
 
@@ -809,7 +821,7 @@ describe("when it is ready", () => {
     const { srv, user } = await openTask(repeating);
     expect(valueOf("Ready")).toHaveTextContent("2 days before");
     expect(valueOf("Ready")).toHaveTextContent("Tue 8 Dec");
-    expect(valueOf("Ready")).toHaveAccessibleName("Ready: 2 days before each due date, change");
+    expect(valueOf("Ready")).toHaveAccessibleName("Ready: 2 days before, Tue 8 Dec, change");
 
     await user.click(valueOf("Ready"));
     const days = screen.getByRole("spinbutton", { name: "Days before due" });

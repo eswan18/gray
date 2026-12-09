@@ -345,25 +345,33 @@ func TestTheRowMenuActions(t *testing.T) {
 	assert.Equal(t, work.ID, moved.ProjectID)
 	assert.Empty(t, moved.Labels, "the move took the labels off")
 
-	// Due…: a quick date, then the panel's own editor.
+	// Due…: the panel's Due picker, on the task's day. A quick date saves
+	// at once, and the picker stays open until Done.
 	h.Click(MenuItem("Due…").Within(open("Pay rent")))
 	due := Dialog("Due date of “Pay rent”")
 	h.WaitVisible(due)
-	h.WaitFocus(Field("Due date").Within(due))
+	h.WaitFocus(Day(today).Within(due))
 	h.Axe("Due… from a row's menu")
 	h.Click(RoleMatching("button", `^Tomorrow\b`).Within(due))
-	h.WaitGone(due)
-	h.WaitAPIIdle()
 	tomorrow := addDays(t, today, 1)
-	assert.Equal(t, tomorrow.String(), h.Task(u, rent.ID).DueDate.String())
+	h.waitUntil("the server to hold tomorrow", func(context.Context) (bool, error) {
+		d := h.Task(u, rent.ID).DueDate
+		return d != nil && *d == tomorrow, nil
+	})
+	h.WaitVisible(due)
+	h.Click(Button("Done").Within(due))
+	h.WaitGone(due)
 	// Due tomorrow, it is in Coming up's day, closed.
 	h.Click(RoleMatching("button", `^`+regexp.QuoteMeta(dayLabel(tomorrow))+`\b`).Within(Section("Coming up")))
 	h.Click(MenuItem("Due…").Within(open("Pay rent")))
 	h.WaitVisible(due)
+	h.WaitFocus(Day(tomorrow).Within(due))
 	later := addDays(t, today, 9)
-	h.SetInputValue(Field("Due date").Within(due), later.String())
-	h.Click(Button("Save").Within(due))
-	h.WaitFocus(ValueButton("Due").Within(due))
+	h.ChooseDay(later)
+	h.waitUntil("the server to hold the day chosen", func(context.Context) (bool, error) {
+		d := h.Task(u, rent.ID).DueDate
+		return d != nil && *d == later, nil
+	})
 	h.Click(Button("Done").Within(due))
 	h.WaitGone(due)
 	h.WaitAPIIdle()

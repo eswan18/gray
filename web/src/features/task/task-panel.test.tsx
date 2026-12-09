@@ -315,7 +315,7 @@ describe("on desktop", () => {
       "Close",
       "https://bank.test/pay",
       "Edit description",
-      "Due: Thu 10 Dec, change",
+      "Due: Thu 10 Dec, in 7 days, change",
       "Add a repeat",
       "Add a ready date",
       "Priority: None, change",
