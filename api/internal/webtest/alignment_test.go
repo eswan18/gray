@@ -889,7 +889,7 @@ const fieldLinesJS = `function () {
 	const words = (root) => [root, ...root.querySelectorAll("*")].filter((e) => {
 		const own = [...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
 		const r = e.getBoundingClientRect();
-		return /\S/.test(own.replace(/​/g, "")) && r.width > 1 && r.height > 1;
+		return /\S/.test(own.replace(/\u200b/g, "")) && r.width > 1 && r.height > 1;
 	});
 	const box = (r) => ({ X: r.left, Y: r.top, Width: r.width, Height: r.height });
 	const named = /^(Repeats|Ready|When overdue|Project|Priority|Labels): .*, change$/;
