@@ -8,8 +8,9 @@ import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home
 import { Sections, useLaidOutSections, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
 import { ScreenHeading, useBehindTask } from "@/features/shell/screen-heading";
+import { HeadingCount } from "@/features/home/heading-count";
 import { Slab, SlabDay } from "@/features/shell/slab";
-import { todayLine } from "@/features/rail/rail-model";
+import { todayCountWords, todayLine } from "@/features/rail/rail-model";
 import { showsWelcome, useWelcome } from "@/features/welcome/welcome-state";
 import { useProvisional } from "@/lib/snapshot";
 import { useLayout, type Layout } from "@/lib/use-layout";
@@ -127,7 +128,14 @@ export function HomeScreen() {
       <Slab
         layout={layout}
         date={today}
-        line={sections ? todayLine(overdue + dueToday, overdue) : undefined}
+        line={
+          sections ? (
+            <HeadingCount
+              shown={todayLine(overdue + dueToday, overdue)}
+              said={todayCountWords(overdue + dueToday, overdue)}
+            />
+          ) : undefined
+        }
         aside={
           layout === "desktop" ? (
             <QuickAddSlot layout={layout} selectedId={selectedId} part="field" />

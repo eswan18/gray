@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -73,9 +74,9 @@ func (tab *Tab) span(e El, text string) Span {
 // characters) is cut and leaves the project 160 px, a short project is
 // whole beside anything, in either direction. Whatever the title and the
 // project, every project ends at one edge, the due column and the ⋮ line up
-// down the list, and nothing leaves the row. On a phone the due date
-// shares the title's line, and the project's line runs the row's width,
-// under the date, so that a long project shows whole beside a short title.
+// down the list, and nothing leaves the row. On a phone the project's line
+// lies under the title, from its edge, and stops before the priority and
+// the date, which are whole at the row's end, centred on its two lines.
 func TestARowsColumnsShareItsLine(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("columns")
@@ -156,17 +157,18 @@ func TestARowsColumnsShareItsLine(t *testing.T) {
 	h.Go("/")
 	h.WaitVisible(Row("Gym"))
 	h.WaitSettled()
-	for _, r := range []struct{ title, meta string }{{"Gym", long + " · P1 · repeats"}, {longTitle, long + " · P2"}} {
-		what := fmt.Sprintf("the phone's row %.20q", r.title)
-		meta := h.span(Row(r.title), r.meta)
-		due := h.Box(DueCell(r.title))
-		link := h.Box(Link(r.title))
+	for _, title := range []string{"Gym", longTitle} {
+		what := fmt.Sprintf("the phone's row %.20q", title)
+		project := h.span(Row(title), long)
+		due := h.Box(DueCell(title))
+		link := h.Box(Link(title))
+		row := h.Box(Row(title))
 		var whole bool
-		h.measure(DueCell(r.title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
+		h.measure(DueCell(title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
 		assert.True(t, whole, "%s: the date is whole", what)
-		assert.InDelta(t, middle(link), middle(due), 4, "%s: the date is on the title's line", what)
-		assert.Greater(t, meta.Right, due.X, "%s: the project's line runs under the date", what)
-		assert.InDelta(t, h.span(Row(r.title), "").Right, meta.Right, 0.5, "%s: the project's line runs to the row's end", what)
+		assert.InDelta(t, middle(row), middle(due), 4, "%s: the date is centred on the row", what)
+		assert.InDelta(t, link.X, project.Left, 0.5, "%s: the project's line starts at the title's edge", what)
+		assert.LessOrEqual(t, project.Right, due.X, "%s: the project's line stops before the date", what)
 	}
 	assert.False(t, h.span(Link("Gym"), "").cut(), "a short title is whole on a phone")
 	assert.True(t, h.span(Link(longTitle), "").cut(), "a long title is cut on a phone")
@@ -193,8 +195,8 @@ const labelsSpanJS = `function (text) {
 // project, in the same column: the title takes what it needs first, the
 // labels the room left, from 160 px of them up to 320 px; every row's
 // labels end at one edge, the due column and the ⋮ line up, and nothing
-// leaves the row. On a phone the labels lead the second line, which runs
-// the row's width under the date.
+// leaves the row. On a phone the labels lead the line under the title,
+// beside the priority and the date, which are whole at the row's end.
 func TestARowsLabelsShareItsLineOnAProjectsScreen(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("labelcolumns")
@@ -275,13 +277,15 @@ func TestARowsLabelsShareItsLineOnAProjectsScreen(t *testing.T) {
 	for _, title := range []string{"File it", longTitle} {
 		what := fmt.Sprintf("the phone's row %.20q", title)
 		due := h.Box(DueCell(title))
-		link := h.Box(Link(title))
+		row := h.Box(Row(title))
 		var whole bool
 		h.measure(DueCell(title), `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
 		assert.True(t, whole, "%s: the date is whole", what)
-		assert.InDelta(t, middle(link), middle(due), 4, "%s: the date is on the title's line", what)
+		assert.InDelta(t, middle(row), middle(due), 4, "%s: the date is centred on the row", what)
 	}
-	assert.Contains(t, h.Text(Row("File it")), "#tax · P2", "the labels lead the phone's second line")
+	var tax Span
+	h.measure(Row("File it"), labelsSpanJS, &tax, "#tax")
+	assert.InDelta(t, h.Box(Link("File it")).X, tax.Left, 0.5, "the labels lead the phone's line under the title")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
 }
@@ -561,15 +565,21 @@ func TestAFieldsFocusIsOneFrame(t *testing.T) {
 		h.WaitVisible(Panel("Plan the garden"))
 		h.WaitAttr("html", "data-theme", scheme)
 		h.WaitSettled()
-		var focus string
-		h.Eval(`(() => {
-			const probe = document.createElement("i");
-			probe.style.color = "var(--gray-focus)";
-			document.body.append(probe);
-			const colour = getComputedStyle(probe).color;
-			probe.remove();
-			return colour;
-		})()`, &focus)
+		// The focus colour at where: the page's, or the slab's, which is
+		// drawn in the other theme (web/src/index.css).
+		focusIn := func(where string) string {
+			var colour string
+			h.Eval(`((where) => {
+				const probe = document.createElement("i");
+				probe.style.color = "var(--gray-focus)";
+				document.querySelector(where).append(probe);
+				const colour = getComputedStyle(probe).color;
+				probe.remove();
+				return colour;
+			})(`+strconv.Quote(where)+`)`, &colour)
+			return colour
+		}
+		focus := focusIn("body")
 		ring := func(e El, offset string) {
 			t.Helper()
 			h.WaitFocus(e)
@@ -609,6 +619,8 @@ func TestAFieldsFocusIsOneFrame(t *testing.T) {
 		h.Go("/search")
 		h.WaitVisible(Field("Search titles"))
 		h.WaitSettled()
+		// The search's field lies in its slab: its ring is the slab's colour.
+		focus = focusIn("[data-slab]")
 		h.Focus(Field("Search titles"))
 		ring(Field("Search titles"), "-1px")
 	}
@@ -644,6 +656,9 @@ const queryLineJS = `function () {
 		line = this.parentElement; heading = before.querySelector("button");
 	} else if (this.parentElement.querySelector(":scope > h2")) {
 		line = this.parentElement; heading = line.querySelector(":scope > h2");
+	} else if (this.closest("[data-slab-line]")) {
+		// A screen's count line, under its heading in the slab.
+		line = this.closest("[data-slab-line]"); heading = line;
 	} else {
 		heading = this.closest("main").querySelector("h1"); line = heading.parentElement;
 	}
@@ -697,10 +712,11 @@ func (tab *Tab) queryLine(e El) QueryLine {
 }
 
 // TestAListsQuerySharesItsHeadingsLine: every list's query is a quiet icon
-// right after its heading's count, on the heading's line, which it never
-// makes taller nor wraps, its centre within 0.5 px of the middle of the
-// count's capitals and its ring a little taller than they are, at 390 px with a three-digit count ("OVERDUE
-// 128") too; its target, centred on it, is 24 px on desktop and 44 on a
+// right after its count, on the count's line (a section's heading's, or a
+// screen's count line under its heading), which it never makes taller nor
+// wraps, its centre within 0.5 px of the middle of the count's capitals
+// and its ring a little taller than they are, at 390 px with a
+// three-digit count ("Overdue 128") too; its target, centred on it, is 24 px on desktop and 44 on a
 // phone, every edge of it the icon's, and, under a section's heading,
 // ends before the first row. So on the Overview (Overdue, Today, Coming up
 // and Beyond's row, closed), Upcoming, a project's screen (the same, and

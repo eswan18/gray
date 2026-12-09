@@ -107,7 +107,7 @@ describe("the results", () => {
 
   it("mounts the rows near the window as it scrolls, each still saying its place", () => {
     show(tasks(1000));
-    scrollWindowTo(39 * 500);
+    scrollWindowTo(49 * 500);
     expect(screen.queryByRole("link", { name: "Task 1" })).toBeNull();
     expect(screen.getByRole("link", { name: "Task 501" })).toBeInTheDocument();
     const at = posinsets();
@@ -117,15 +117,15 @@ describe("the results", () => {
     const li = screen.getByRole("link", { name: "Task 501" }).closest("li")!;
     expect(li).toHaveAttribute("aria-posinset", "501");
     expect(li.style.position).toBe("absolute");
-    expect(li.style.transform).toContain(`${39 * 500}px`);
+    expect(li.style.transform).toContain(`${49 * 500}px`);
   });
 
   it("is as tall as all of its rows, a phone's taller", () => {
     const { unmount } = show(tasks(100));
-    expect(screen.getByRole("list", { name: "Results" }).style.height).toBe(`${39 * 100}px`);
+    expect(screen.getByRole("list", { name: "Results" }).style.height).toBe(`${49 * 100}px`);
     unmount();
     show(tasks(100), {}, "phone");
-    expect(screen.getByRole("list", { name: "Results" }).style.height).toBe(`${53 * 100}px`);
+    expect(screen.getByRole("list", { name: "Results" }).style.height).toBe(`${61 * 100}px`);
   });
 
   it("keeps the focused row, and the rows either side of it, when it scrolls away, so Tab goes on from it", async () => {
@@ -133,7 +133,7 @@ describe("the results", () => {
     show(tasks(1000));
     const box = screen.getByRole("checkbox", { name: "Complete “Task 3”" });
     act(() => box.focus());
-    scrollWindowTo(39 * 500);
+    scrollWindowTo(49 * 500);
     expect(box).toBeInTheDocument();
     expect(box).toHaveFocus();
     expect(screen.getByRole("link", { name: "Task 2" })).toBeInTheDocument();
@@ -154,7 +154,7 @@ describe("the results", () => {
     const outside = document.createElement("button");
     document.body.append(outside);
     act(() => outside.focus());
-    scrollWindowTo(39 * 500);
+    scrollWindowTo(49 * 500);
     expect(screen.queryByRole("link", { name: "Task 3" })).toBeNull();
     outside.remove();
   });
@@ -184,7 +184,7 @@ describe("the results", () => {
     const first = tasks(1000);
     const { onNearEnd, rerender } = show(first, { complete: false });
     expect(onNearEnd).not.toHaveBeenCalled();
-    scrollWindowTo(39 * 975);
+    scrollWindowTo(49 * 975);
     expect(onNearEnd).toHaveBeenCalled();
     // The next page arrives: every row already here stays where it was, and
     // the list grows below it.
@@ -194,7 +194,7 @@ describe("the results", () => {
     rerender({ tasks: [...first, ...tasks(1000, 1000)], complete: false });
     expect(box).toHaveFocus();
     expect(box.closest("li")!.style.transform).toBe(before);
-    expect(screen.getByRole("list", { name: "Results" }).style.height).toBe(`${39 * 2000}px`);
+    expect(screen.getByRole("list", { name: "Results" }).style.height).toBe(`${49 * 2000}px`);
     expect(screen.getByRole("link", { name: "Task 1001" })).toHaveAttribute(
       "href",
       expect.stringMatching(/^\/task\//),
@@ -203,7 +203,7 @@ describe("the results", () => {
 
   it("asks for nothing more when every result is here", () => {
     const { onNearEnd } = show(tasks(40));
-    scrollWindowTo(39 * 30);
+    scrollWindowTo(49 * 30);
     expect(onNearEnd).not.toHaveBeenCalled();
   });
 

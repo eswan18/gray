@@ -15,9 +15,13 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
  * the page in either. It holds the screen's level-one heading
  * (ScreenHeading, children) and what stands beside it, the screen's count
  * in words under it (line) and anything more of the heading's (below, a
- * project's labels), and on desktop, at its right, quick add
- * (aside). On the Overview and Today it opens with the account's today as
- * a calendar's leaf (date), never the browser's.
+ * project's labels), what acts on the screen's thing at the heading's
+ * right (action, a saved filter's Edit, after the rest in Tab's order, as
+ * it was after the heading's query), and on desktop quick add (aside): at
+ * its right beside the date on the Overview and Today, which open with
+ * the account's today as a calendar's leaf (date), never the browser's;
+ * under the rest elsewhere, the slab's width, so that a long name has
+ * room.
  *
  * On a phone it spans the window under the header, which is drawn in the
  * slab's colours too (header.tsx), so that the two read as one block with
@@ -29,6 +33,7 @@ export function Slab({
   children,
   line,
   below,
+  action,
   aside,
 }: {
   layout: Layout;
@@ -38,6 +43,8 @@ export function Slab({
   line?: ReactNode;
   /** Under the line, in the heading's column: a project's labels. */
   below?: ReactNode;
+  /** At the right of the heading's line, as tall as it: a saved filter's Edit. */
+  action?: ReactNode;
   aside?: ReactNode;
 }) {
   const phone = layout === "phone";
@@ -72,17 +79,14 @@ export function Slab({
           ) : null}
           {below}
         </div>
-        {aside ? (
-          <div
-            className={cn(
-              "flex w-[min(440px,58%)] shrink-0 flex-col justify-center",
-              date ? "min-h-[78px]" : "min-h-14",
-            )}
-          >
+        {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
+        {aside && date ? (
+          <div className="flex min-h-[78px] w-[min(440px,58%)] shrink-0 flex-col justify-center">
             {aside}
           </div>
         ) : null}
       </div>
+      {aside && !date ? <div className="mt-4">{aside}</div> : null}
     </div>
   );
 }

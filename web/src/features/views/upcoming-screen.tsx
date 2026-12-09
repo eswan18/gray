@@ -4,7 +4,7 @@ import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import { useShownSections } from "@/features/complete/completions";
 import { UpcomingDays } from "@/features/home/coming-up";
-import { HeadingCount } from "@/features/home/heading-count";
+import { CountWithQuery } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { SectionQuery } from "@/features/home/section-query";
 import { useSectionSelection } from "@/features/home/sections";
@@ -107,10 +107,14 @@ export function UpcomingScreen() {
         layout={layout}
         line={
           section ? (
-            <HeadingCount
-              shown={upcomingCountWords(section.count)}
-              said={upcomingCountWords(section.count)}
-            />
+            <CountWithQuery
+              count={{
+                shown: upcomingCountWords(section.count),
+                said: upcomingCountWords(section.count),
+              }}
+            >
+              <SectionQuery name={NAME} sql={section.sql} layout={layout} place="screen" />
+            </CountWithQuery>
           ) : undefined
         }
         aside={
@@ -124,11 +128,7 @@ export function UpcomingScreen() {
           ) : undefined
         }
       >
-        <ScreenHeading title={NAME}>
-          {section ? (
-            <SectionQuery name={NAME} sql={section.sql} layout={layout} place="screen" />
-          ) : null}
-        </ScreenHeading>
+        <ScreenHeading title={NAME} />
       </Slab>
       <QuickAddSlot layout={layout} selectedId={selectedId} screen={UPCOMING_SCREEN} part="strip" />
       <RowsWaitContext value={provisional}>{content}</RowsWaitContext>

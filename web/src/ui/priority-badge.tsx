@@ -9,8 +9,10 @@ import { VisuallyHidden } from "@/ui/visually-hidden";
  */
 export function priorityPill(priority: 1 | 2 | 3): string {
   return cn(
-    "inline-flex h-[22px] min-w-[30px] shrink-0 items-center justify-center rounded-full px-1.5",
-    "text-badge leading-none font-extrabold",
+    // A line box of its own height, not a flex box: its words then sit on
+    // the baseline of the line it is in, as a label's do, centred in it.
+    "inline-block h-[22px] min-w-[30px] shrink-0 rounded-full px-1.5 text-center",
+    "text-badge leading-[22px] font-extrabold",
     priority === 1
       ? "bg-inverse text-on-inverse"
       : priority === 2

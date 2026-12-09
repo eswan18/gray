@@ -18,11 +18,14 @@ const desktopControl = 32.0
 // middle is the vertical centre of b.
 func middle(b Box) float64 { return b.Y + b.Height/2 }
 
-// TestQuickAddMore: on desktop More's date, time, project and Add are one
-// height, the date and the time share a line, the project's select draws
-// no native appearance (Safari's is another height and type), and each box
-// is as wide as its value, not the row; Add closes the labels' line; a
-// project with no labels says so on the line of "New label…". In the
+// TestQuickAddMore: on desktop, where quick add has its slab's width
+// (Upcoming), More's date, time, project and Add are one height, the date
+// and the time share a line, the project's select draws no native
+// appearance (Safari's is another height and type), and each box is as
+// wide as its value, not the row; Add closes the labels' line; a project
+// with no labels says so on the line of "New label…". On the Overview,
+// where quick add lies beside the day in the slab, More's fields wrap
+// within its frame, and Add closes its last line. In the
 // phone's add sheet, More and Add share a line while More is shut, and
 // once open the date and time share a line and every control is a 44 px
 // target. Both pass axe, More open, in either theme.
@@ -33,7 +36,7 @@ func TestQuickAddMore(t *testing.T) {
 	h.CreateLabel(u, me.PersonalProjectID, "errands")
 	h.CreateLabel(u, me.PersonalProjectID, "health")
 	h.CreateProject(u, "Work")
-	h.Go("/")
+	h.Go("/upcoming")
 	h.WaitVisible(Field("Add a task"))
 	h.Click(RoleMatching("button", `^More`))
 	date, clock, project, add := Field("Due date"), Field("Due time"), Field("Project"), Button("Add")
@@ -62,6 +65,27 @@ func TestQuickAddMore(t *testing.T) {
 		return mid(none) - mid(entry);
 	})()`, &gap)
 	assert.Less(t, math.Abs(gap), 1.0, "an empty project's words and New label… share a line")
+
+	h.Go("/")
+	h.WaitVisible(Field("Add a task"))
+	h.Click(RoleMatching("button", `^More`))
+	h.WaitVisible(Checkbox("errands"))
+	h.waitOption(project, "Work")
+	h.WaitSettled()
+	var frame Box
+	h.measure(Field("Add a task"), `function () {
+		let f = this;
+		while (f && getComputedStyle(f).borderTopWidth === "0px") f = f.parentElement;
+		const r = f.getBoundingClientRect();
+		return { X: r.left, Y: r.top, Width: r.width, Height: r.height };
+	}`, &frame)
+	for _, e := range []El{date, clock, project, Button("New label…"), add} {
+		b := h.Box(e)
+		assert.GreaterOrEqual(t, b.X, frame.X, "%s is within quick add's frame", e)
+		assert.LessOrEqual(t, b.X+b.Width, frame.X+frame.Width, "%s is within quick add's frame", e)
+		assert.LessOrEqual(t, b.Y+b.Height, frame.Y+frame.Height, "%s is within quick add's frame", e)
+	}
+	assert.InDelta(t, middle(h.Box(Button("New label…"))), middle(h.Box(add)), 1, "Add closes the last line")
 
 	h.Phone()
 	h.Go("/")

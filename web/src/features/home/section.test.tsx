@@ -216,8 +216,8 @@ describe("a section's query", () => {
       expect(query).toHaveTextContent(/^\u200B$/);
       expect(query.querySelector("svg")).toHaveClass(
         "inline-block",
-        "size-[1em]",
-        "align-[-0.136em]",
+        "size-[0.95em]",
+        "align-[-0.123em]",
       );
       expect(query).toHaveClass("relative", "after:absolute", target);
     },

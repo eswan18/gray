@@ -770,14 +770,15 @@ func (tab *Tab) FocusLook() string {
 		const own = getComputedStyle(el);
 		if (!el.hasAttribute("data-framed-field")) return own.outlineStyle !== "none" ? "ring" : "no outline";
 		if (own.outlineStyle !== "none") return "a ring of its own, inside its frame";
-		const probe = document.createElement("i");
-		probe.style.color = "var(--gray-focus)";
-		document.body.append(probe);
-		const focus = getComputedStyle(probe).color;
-		probe.remove();
 		let frame = el.parentElement;
 		while (frame && getComputedStyle(frame).borderTopWidth === "0px") frame = frame.parentElement;
 		if (!frame) return "no frame";
+		// The focus colour where the frame is: a slab's is the other theme's.
+		const probe = document.createElement("i");
+		probe.style.color = "var(--gray-focus)";
+		frame.append(probe);
+		const focus = getComputedStyle(probe).color;
+		probe.remove();
 		const f = getComputedStyle(frame);
 		const sides = [f.borderTopColor, f.borderRightColor, f.borderBottomColor, f.borderLeftColor];
 		if (sides.some((c) => c !== focus)) return "a frame bordered " + sides.join(" / ") + ", not " + focus;

@@ -10,7 +10,7 @@ import { api } from "@/api/routes";
 import type { SavedFilter, Task } from "@/api/types.gen";
 import { useShownTasks } from "@/features/complete/completions";
 import { useFilterTasks } from "@/features/filter/use-filter-tasks";
-import { HeadingCount } from "@/features/home/heading-count";
+import { CountWithQuery } from "@/features/home/heading-count";
 import { LoadFailure, useRefreshFailure } from "@/features/home/list-states";
 import { SectionQuery } from "@/features/home/section-query";
 import { arrivedToEdit } from "@/features/manage/edit-entry";
@@ -62,10 +62,10 @@ function refusalWords(err: unknown): string {
 
 /**
  * A saved filter's screen, at /filters/<id>, shown
- * afresh for each filter. The heading, the filter's name, with the count
- * of its tasks and the info icon of its clause, as a section's query is
- * (SectionQuery), and Edit at the right; then quick add, adding to the personal
- * project, as the Overview's does: a task added here may not match the
+ * afresh for each filter. Its slab: the heading, the filter's name, and
+ * Edit at the right; under it the count of its tasks and the info icon of
+ * its clause, as a section's query is (SectionQuery); then quick add,
+ * adding to the personal project, as the Overview's does: a task added here may not match the
  * filter, and shows in "Just added" until the list is read again; then one
  * list, the search's virtualised results, in a task list's default order.
  *
@@ -226,33 +226,28 @@ export function FilterScreen({ filterId }: { filterId: string }) {
       ) : (
         <Slab
           layout={layout}
-          line={count ? <HeadingCount shown={count.said} said={count.said} /> : undefined}
-          aside={quickAdd}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <ScreenHeading title={filter.name}>
-                <SectionQuery
-                  name={filter.name}
-                  sql={filter.where}
-                  layout={layout}
-                  place="screen"
-                />
-              </ScreenHeading>
-            </div>
-            {refused ? null : (
+          line={
+            <CountWithQuery count={count ? { shown: count.said, said: count.said } : null}>
+              <SectionQuery name={filter.name} sql={filter.where} layout={layout} place="screen" />
+            </CountWithQuery>
+          }
+          action={
+            refused ? undefined : (
               <Button
                 ref={editRef}
                 variant="plain"
                 size={layout}
                 aria-label="Edit filter"
                 onClick={openByHand}
-                className={layout === "phone" ? "-my-1.5" : ""}
+                className={layout === "phone" ? "-my-2" : ""}
               >
                 Edit
               </Button>
-            )}
-          </div>
+            )
+          }
+          aside={quickAdd}
+        >
+          <ScreenHeading title={filter.name} />
         </Slab>
       )}
       <QuickAddSlot

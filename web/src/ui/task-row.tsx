@@ -317,7 +317,8 @@ function TitleColumn({ children }: { children: ReactNode }) {
  * The start of the task's description under the title on a desktop row:
  * descriptionLine's plain text, a React text child, muted and small, cut
  * with an ellipsis at the column's width, which it adds nothing to (w-0,
- * min-w-full). It takes its own direction (dir="auto"), and lies under the
+ * min-w-full), on a 16 px line, so that with the title's it fits the
+ * row's 48 px and a row with a description is as tall as one without. It takes its own direction (dir="auto"), and lies under the
  * title's click area. Hidden from assistive technology as text: the
  * title's link reads it as its description (aria-describedby), once, as
  * the row takes focus.
@@ -329,7 +330,7 @@ function DescriptionLine({ id, text }: { id: string; text: string }) {
       aria-hidden="true"
       data-description-line=""
       dir="auto"
-      className="block w-0 min-w-full truncate text-left text-meta text-muted"
+      className="block w-0 min-w-full truncate text-left text-meta leading-4 text-muted"
     >
       {text}
     </span>

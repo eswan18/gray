@@ -92,8 +92,8 @@ func TestThePageHasExactlyItsSecurityHeaders(t *testing.T) {
 func TestThePageLoadsCleanlyInEitherTheme(t *testing.T) {
 	h := New(t)
 	backgrounds := map[string]string{ // --gray-bg (web/src/index.css)
-		"light": "rgb(250, 250, 248)",
-		"dark":  "rgb(22, 22, 21)",
+		"light": "rgb(243, 243, 241)",
+		"dark":  "rgb(15, 15, 14)",
 	}
 	for _, scheme := range []string{"light", "dark"} {
 		var opts []TabOption

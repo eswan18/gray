@@ -455,7 +455,7 @@ describe("the results", () => {
     expect(status()).toHaveTextContent("1,000 tasks so far; more load as you scroll.");
     expect(listed).toHaveLength(1);
     expect(listed[0].url.searchParams.get("offset")).toBeNull();
-    scrollWindowTo(39 * 975);
+    scrollWindowTo(49 * 975);
     const box = screen.getByRole("checkbox", { name: "Complete “Task 990”" });
     act(() => box.focus());
     const place = box.closest("li")!.style.transform;
@@ -640,16 +640,16 @@ describe("the address", () => {
     const { router } = await open("/search?q=milk");
     await screen.findByRole("link", { name: "Milk 1" });
     expect(tops()).toEqual([0]);
-    scrollWindowTo(39 * 110);
+    scrollWindowTo(49 * 110);
     const link = await screen.findByRole("link", { name: target.title });
     await userEvent.setup().click(link);
     await screen.findByRole("complementary", { name: target.title });
     // The search stays beside the panel, at its place.
-    expect(tops()).toEqual([0, 39 * 110]);
+    expect(tops()).toEqual([0, 49 * 110]);
     scrolls.mockClear();
     await act(() => router.navigate(-1));
     await screen.findByRole("link", { name: target.title });
-    expect(tops()).toEqual([39 * 110]);
+    expect(tops()).toEqual([49 * 110]);
     // A search reached afresh, by a link, starts at the top.
     scrolls.mockClear();
     await act(() => router.navigate("/"));

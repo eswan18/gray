@@ -215,7 +215,11 @@ treat a change to what it renders, stores or sends as a security change.
   variables in `index.css`); `tokens.test.ts` computes every pair's
   contrast in both themes and fails under 4.5:1 for text and 3:1 for a
   control's border and the focus ring. Meaning never rests on colour
-  alone.
+  alone. The slab (`data-slab`) is drawn in the other theme's tokens, and
+  what it opens in place (`data-unslab`) in the page's again, both by
+  `index.css` alone: nothing in it names a colour of its own, so the
+  contrast test covers it, and a test that reads a colour there (the
+  focus ring's) reads it there, not from the page's body.
 - **Like things look alike.** A dialog, a popover or menu, a phone's
   sheet and the scrim under a modal come from `ui/surface.ts`; a field
   that is its own box, and its height, from `ui/control.ts`
@@ -224,7 +228,11 @@ treat a change to what it renders, stores or sends as a security change.
   a picker (`features/task/pickers/picker.tsx`: a popover on desktop, a
   sheet on a phone), its choices a `ChoiceList`, a date the app's own
   `Calendar`, never a select or the browser's date field, which differ
-  from one platform to the next. Data on its way is a
+  from one platform to the next. A screen's heading, its count line and
+  what belongs with them (a project's labels, the search's field, quick
+  add on desktop) lie in its slab, `Slab` (`features/shell/slab.tsx`);
+  rows lie on a sheet, `rowSheet` (`ui/surface.ts`); a priority is
+  `priorityPill` (`ui/priority-badge.tsx`). Data on its way is a
   skeleton from `ui/skeleton.tsx`, shaped as what replaces it, never a
   spinner or a blank. On desktop a one-line field and a button with words
   are 32 px tall, so that an editor's or a dialog's controls line up; on a

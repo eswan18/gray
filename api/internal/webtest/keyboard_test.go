@@ -59,14 +59,14 @@ func TestKeyboardOnly(t *testing.T) {
 	}
 	require.Equal(t, len(want), next, "Tab never reached %s in order; it reached %v", want[min(next, len(want)-1)], reached)
 
-	// A row's checkbox: a target of at least 24 px (WCAG 2.5.8), its circle
-	// drawn at 18.
+	// A row's checkbox: a target of at least 24 px (WCAG 2.5.8), its box
+	// drawn at 22.
 	box := h.Box(Checkbox("Complete “Alpha”"))
 	assert.GreaterOrEqual(t, box.Width, 24.0, "the checkbox's target width")
 	assert.GreaterOrEqual(t, box.Height, 24.0, "the checkbox's target height")
-	var circle float64
-	h.Eval(`document.querySelector('[role="checkbox"] > span').getBoundingClientRect().width`, &circle)
-	assert.InDelta(t, 18, circle, 0.5, "the circle as drawn")
+	var drawn float64
+	h.Eval(`document.querySelector('[role="checkbox"] > span').getBoundingClientRect().width`, &drawn)
+	assert.InDelta(t, 22, drawn, 0.5, "the box as drawn")
 
 	// n, from the row's link: quick add, where the shortcuts' keys are
 	// only text; Escape leaves the field (proposed).
@@ -128,11 +128,13 @@ func TestAFramedFieldShowsItsFocusOnItsFrame(t *testing.T) {
 		h.WaitVisible(Beyond)
 		h.WaitAttr("html", "data-theme", scheme)
 		h.WaitSettled()
+		// The focus colour in quick add's frame, which lies in the slab,
+		// drawn in the other theme (web/src/index.css).
 		var focus string
 		h.Eval(`(() => {
 			const probe = document.createElement("i");
 			probe.style.color = "var(--gray-focus)";
-			document.body.append(probe);
+			document.querySelector('[aria-label="Add a task"]').closest("form").append(probe);
 			const colour = getComputedStyle(probe).color;
 			probe.remove();
 			return colour;

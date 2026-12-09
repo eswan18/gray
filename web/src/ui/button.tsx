@@ -32,7 +32,7 @@ const variants = {
   plain:
     "min-h-8 rounded-full border border-line-strong bg-raised px-3.5 py-1 font-medium text-fg hover:bg-chip",
   danger:
-    "min-h-8 rounded-full border border-line-strong bg-raised px-3.5 py-1 font-medium text-warn hover:bg-chip",
+    "min-h-8 rounded-full border border-line-strong bg-raised px-3.5 py-1 font-bold text-warn hover:bg-chip",
   ghost: "min-h-8 rounded-full px-3 py-1 font-medium text-fg hover:bg-chip",
   icon: "rounded-full text-muted hover:bg-chip hover:text-fg",
 } as const;

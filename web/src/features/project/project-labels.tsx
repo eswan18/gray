@@ -44,7 +44,7 @@ export function ProjectLabels({
     <div className="mt-3 min-w-0">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         {sorted.length > 0 ? (
-          <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1.5">
+          <ul aria-label={`Labels of ${projectName}`} className="flex min-w-0 flex-wrap gap-1">
             {sorted.map((l) => (
               <li key={l.id} className="min-w-0">
                 {/* ui/label-chip.tsx's chip, with its mark: the # is the eye's alone. */}
@@ -53,11 +53,15 @@ export function ProjectLabels({
                   aria-pressed={selected === l.name}
                   onClick={() => onSelect(selected === l.name ? null : l.name)}
                   className={cn(
-                    "inline-flex max-w-full items-center gap-1 cursor-pointer rounded-full font-medium",
+                    "inline-flex max-w-full items-center cursor-pointer rounded-full font-medium",
                     selected === l.name
                       ? "bg-inverse text-on-inverse"
                       : "bg-chip text-fg mouse-hover:bg-line",
-                    layout === "phone" ? "min-h-8 px-2.5 text-[13px]" : "min-h-7 px-2.5 text-meta",
+                    // Narrower on a phone, where three short labels and
+                    // "New label…" share the slab's line.
+                    layout === "phone"
+                      ? "min-h-8 gap-0.5 px-1.5 text-[13px]"
+                      : "min-h-7 gap-1 px-2.5 text-meta",
                   )}
                 >
                   <span aria-hidden="true" className="w-[1em] shrink-0 text-center opacity-80">

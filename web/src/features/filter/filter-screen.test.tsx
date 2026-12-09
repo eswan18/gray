@@ -70,14 +70,14 @@ describe("a saved filter's screen", () => {
     const [shown, said] = within(slab).getAllByText("2 tasks");
     expect(shown).toHaveAttribute("aria-hidden", "true");
     expect(said).toHaveClass("sr-only");
-    // The query right after the heading, kept with it; no line of SQL.
+    // The query right after the count, kept with it; no line of SQL.
     const query = screen.getByRole("button", { name: `Show the query for Urgent: ${CLAUSE}` });
-    expect(h1.nextElementSibling).toContainElement(query);
+    expect(shown.parentElement!.nextElementSibling).toBe(query);
     expect(screen.queryByText(CLAUSE)).toBeNull();
-    // Edit at the right of the heading's line.
-    const line = h1.closest("div")!.parentElement!.parentElement!;
-    expect(line).toContainElement(screen.getByRole("button", { name: "Edit filter" }));
-    expect(line).toHaveClass("justify-between");
+    // Edit at the right of the heading's line, after the query in Tab's order.
+    const edit = screen.getByRole("button", { name: "Edit filter" });
+    expect(slab).toContainElement(edit);
+    expect(query.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(query);
     const surface = await screen.findByRole("dialog", { name: "Urgent" });
     expect(surface).toHaveTextContent(`Query${CLAUSE}`);

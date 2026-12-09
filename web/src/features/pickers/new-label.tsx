@@ -117,7 +117,7 @@ export function NewLabelEntry({
             setNote(null);
             onOpenChange(true);
           }}
-          className={cn("-mx-1 text-muted hover:text-fg", layout === "desktop" && "px-1")}
+          className={cn("-mx-1 text-muted hover:text-fg", layout === "desktop" ? "px-1" : "px-2")}
         >
           <Plus aria-hidden="true" size={14} />
           New label…
