@@ -313,16 +313,19 @@ func TestQuickAddDetails(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
-// TestCompleteAndUndo: ticking a row checks it at once; Undo reopens it and
-// the database agrees; ticked again and left, the row goes when the undo
-// window closes and the task is completed; a daily task ticked stays
-// checked under Today while Undo is offered, though the server has moved it
-// to its next date, and leaves Today when the window closes.
+// TestCompleteAndUndo, under reduced motion as every flow but
+// TestCompleteWithMotion: ticking a row checks it at once and completes it;
+// Undo reopens it and the database agrees; ticked again, the row goes after
+// a moment and the task is completed, and when the undo window closes and
+// the home is read again it does not come back; a daily task ticked moves
+// to its next date in place under Today, open again, while Undo is
+// offered, and leaves Today when the window closes.
 func TestCompleteAndUndo(t *testing.T) {
 	h := New(t)
 	u := h.SignIn("completer")
 	today := h.Me(u).Today
 	water := h.CreateTask(u, wire.TaskCreate{Title: "Water plants", DueDate: &today})
+	stamps := h.CreateTask(u, wire.TaskCreate{Title: "Buy stamps", DueDate: &today})
 	h.Go("/")
 	h.WaitVisible(Row("Water plants").Within(Section("Today")))
 
@@ -331,15 +334,40 @@ func TestCompleteAndUndo(t *testing.T) {
 	h.Click(box)
 	h.WaitState(box, "checked", "true")
 	h.WaitText("Completed “Water plants”")
+	h.WaitGone(Row("Water plants"))
 	h.Click(Button("Undo"))
 	h.WaitText("Reopened “Water plants”")
+	h.WaitVisible(Row("Water plants").Within(Section("Today")))
 	h.WaitState(box, "checked", "false")
 	assert.Nil(t, h.Task(u, water.ID).CompletedAt, "undo reopened it")
 
+	homes := func() int {
+		n := 0
+		for _, r := range h.Requests() {
+			if r.Method == "GET" && strings.Contains(r.URL, "/api/internal/home") {
+				n++
+			}
+		}
+		return n
+	}
+	read := homes()
 	h.Click(box)
 	h.WaitText("Completed “Water plants”")
-	h.WaitGone(Row("Water plants")) // when the window closes, the home is refetched
-	assert.NotNil(t, h.Task(u, water.ID).CompletedAt)
+	h.WaitGone(Row("Water plants"))
+	h.waitUntil("the task to be completed", func(context.Context) (bool, error) {
+		return h.Task(u, water.ID).CompletedAt != nil, nil
+	})
+	// Let go, the window closes and the home is read again: the row stays gone.
+	h.WaitGone(Button("Undo"))
+	h.waitUntil("the home to be read again", func(context.Context) (bool, error) {
+		return homes() > read, nil
+	})
+	h.waitUntil("the home's read to land", func(ctx context.Context) (bool, error) {
+		return chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('[aria-busy="true"]')`))
+	})
+	h.WaitVisible(Row("Buy stamps"))
+	assert.Zero(t, h.Count(Row("Water plants")), "the row came back")
+	assert.Nil(t, h.Task(u, stamps.ID).CompletedAt)
 
 	rent := h.CreateTask(u, wire.TaskCreate{Title: "Pay rent", DueDate: &today, RRule: ptr("FREQ=DAILY"),
 		RepeatMode: ptr("schedule")})
@@ -352,9 +380,11 @@ func TestCompleteAndUndo(t *testing.T) {
 		got := h.Task(u, rent.ID)
 		return got.DueDate != nil && *got.DueDate == next, nil
 	})
-	assert.Equal(t, "true", h.State(rentBox)["checked"], "the row stays completed while Undo is offered")
-	assert.NotContains(t, h.Text(Row("Pay rent").Within(Section("Today"))), dayLabel(next),
-		"the row keeps the date it was ticked on")
+	// In place under Today, its next date, open again, while Undo is offered.
+	h.WaitState(rentBox, "checked", "false")
+	h.waitUntil("the row to show its next date", func(ctx context.Context) (bool, error) {
+		return strings.Contains(h.Text(Row("Pay rent").Within(Section("Today"))), dayLabel(next)), nil
+	})
 	h.WaitGone(Row("Pay rent").Within(Section("Today"))) // when the window closes, the home is refetched
 	after := h.Task(u, rent.ID)
 	require.NotNil(t, after.DueDate)
@@ -362,6 +392,51 @@ func TestCompleteAndUndo(t *testing.T) {
 	assert.Nil(t, after.CompletedAt, "a repeating task stays open")
 	h.RequireNoCSPViolations()
 	h.RequireCleanConsole()
+}
+
+// TestCompleteWithMotion: in a tab that has not asked for less motion, a
+// press of a row's box rings before anything is sent, and a second press
+// meanwhile cancels: nothing is completed. Pressed and left, the task is
+// completed and its row collapses and goes; Undo brings it back and
+// reopens it. Two presses made in one task of the page's are surely inside
+// one ring; that the cancelled task was never sent is known once a later
+// task, pressed after it, has been completed, its own ring as long.
+func TestCompleteWithMotion(t *testing.T) {
+	h := New(t)
+	m := h.NewTab(Motion)
+	u := m.SignIn("mover")
+	today := h.Me(u).Today
+	water := h.CreateTask(u, wire.TaskCreate{Title: "Water plants", DueDate: &today})
+	stamps := h.CreateTask(u, wire.TaskCreate{Title: "Buy stamps", DueDate: &today})
+	m.Go("/")
+	m.WaitVisible(Row("Water plants").Within(Section("Today")))
+	var reduced bool
+	m.Eval(`matchMedia("(prefers-reduced-motion: reduce)").matches`, &reduced)
+	require.False(t, reduced, "the tab moves")
+
+	m.Eval(`(() => {
+		const box = [...document.querySelectorAll('[role="checkbox"]')]
+			.find((b) => b.getAttribute("aria-label") === "Complete “Water plants”");
+		box.click();
+		box.click();
+	})()`, nil)
+	m.Click(Checkbox("Complete “Buy stamps”"))
+	m.WaitText("Completed “Buy stamps”")
+	m.WaitGone(Row("Buy stamps"))
+	m.waitUntil("Buy stamps to be completed", func(context.Context) (bool, error) {
+		return h.Task(u, stamps.ID).CompletedAt != nil, nil
+	})
+	assert.Nil(t, h.Task(u, water.ID).CompletedAt, "the cancelled ring sent nothing")
+	assert.Equal(t, "false", m.State(Checkbox("Complete “Water plants”"))["checked"])
+	assert.NotContains(t, m.Text(notifications), "Water plants")
+
+	m.Click(Button("Undo"))
+	m.WaitText("Reopened “Buy stamps”")
+	m.WaitVisible(Row("Buy stamps").Within(Section("Today")))
+	m.WaitState(Checkbox("Complete “Buy stamps”"), "checked", "false")
+	assert.Nil(t, h.Task(u, stamps.ID).CompletedAt, "undo reopened it")
+	m.RequireNoCSPViolations()
+	m.RequireCleanConsole()
 }
 
 // TestEditEveryField: in the panel of a task in Home, each field is edited

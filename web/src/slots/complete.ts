@@ -1,12 +1,16 @@
 import { useCallback } from "react";
 
 import type { Task } from "@/api/types.gen";
-import { useCompletionState, useComplete } from "@/features/complete/use-complete";
+import {
+  useCompletionState,
+  useComplete,
+  type CompleteHow,
+} from "@/features/complete/use-complete";
 
 /** What the home screen hands its rows for completing them. */
 export interface RowCompletion {
-  /** The row's checkbox (and later the x key and a swipe). */
-  onComplete(task: Task): void;
+  /** The row's checkbox, or a swipe (how). */
+  onComplete(task: Task, how?: CompleteHow): void;
   /** Rows shown completed before the server's lists say so. */
   completing: ReadonlySet<string>;
   /** Repeating tasks whose new date is shown highlighted for a moment. */
@@ -22,6 +26,6 @@ export interface RowCompletion {
 export function useRowCompletion(): RowCompletion {
   const complete = useComplete();
   const { completing, advanced } = useCompletionState();
-  const onComplete = useCallback((t: Task) => void complete(t), [complete]);
+  const onComplete = useCallback((t: Task, how?: CompleteHow) => void complete(t, how), [complete]);
   return { onComplete, completing, advanced };
 }

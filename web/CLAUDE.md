@@ -97,10 +97,10 @@ treat a change to what it renders, stores or sends as a security change.
   may refuse an Undo. So every invalidation of a list or a task goes
   through `RefetchGate` (`src/api/refetch-gate.ts`: `invalidateLists`,
   `taskChanged`), never `invalidateQueries` on `keys.taskLists` or
-  `keys.task` directly; a completion holds the gate for its undo window,
-  and what was asked for meanwhile runs once when the last hold is
-  released, exactly once (`use-complete.test.tsx` counts holds and
-  releases). The query client's focus, reconnect and mount refetches
+  `keys.task` directly; a completion holds the gate from when it is sent
+  (its ring's end) through its undo window, and what was asked for
+  meanwhile runs once when the last hold is released, exactly once
+  (`use-complete.test.tsx` counts holds and releases). The query client's focus, reconnect and mount refetches
   respect it (`query-client.ts`). A read already on its way is stopped
   before a write to the cache only when it would land over data shown
   (`cancelQueries` with `kept`, `api/cache.ts`); a first read is left to
@@ -108,6 +108,18 @@ treat a change to what it renders, stores or sends as a security change.
   search's refetch is bounded to `MAX_REFETCH_PAGES` (2) pages by the
   `pages` option its infinite fetch reads (`use-search.ts`), since each
   page of a `WHERE` search takes the user's one filter turn.
+- **A row checked off leaves by the screen's own state, never by reading
+  the lists,** which the gate holds. Its ring, check, hold and collapse
+  are `features/complete/timing.ts`'s times, the owner's: change them
+  only with the owner. The press's ring lives in the completions store
+  (`features/complete/completions.ts`), not a component, and nothing is
+  sent or held until it ends; rows leave together there (`settle`). A
+  one-off's row, once collapsed, is in the store's `gone` until the lists'
+  read after its window has ended (`RefetchGate.nextRead`), so that their
+  older copy never shows it again; every screen that lists tasks leaves
+  those out through `useShownSections` or `useShownTasks`, a section's
+  counts with them. A new list screen does the same, or a row checked off
+  there stays until the read.
 - **A task's own key holds the server's copy only.** The panel shows it
   with its edits not yet answered on top (`use-task-edit.ts`); the edits
   of one task, and every other change of it from the panel, share the
@@ -472,6 +484,13 @@ treat a change to what it renders, stores or sends as a security change.
   flick in the suite closes or completes only past the distance
   threshold, and the flick rule itself is the machines' unit tests'
   (`swipe.test.ts`, `sheet-drag.test.ts`).
+- **A row checked off is gone before its undo window closes.** Under the
+  suite's reduced motion a completion is sent at the press, and its row
+  goes 600 ms later (`REDUCED_HOLD_MS`; a repeating task's shows its next
+  date instead), while Undo is still offered; Undo brings it back. A flow
+  that reads a row after completing it reads it before then, or expects
+  it gone. Only a tab opened with `Motion` sees the ring, the check drawn
+  and the collapse (`TestCompleteWithMotion`).
 - **An undo window runs unless the flow holds it.** It is 6 s from the
   server's answer (`UNDO_WINDOW_MS`), and a flow's steps (axe in both
   themes, a scroll and its wait) take longer on CI's runner than on a

@@ -13,6 +13,8 @@ import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { DateString, Home, Task } from "@/api/types.gen";
+import { useCompletionState } from "@/features/complete/completions";
+import type { CompleteHow } from "@/features/complete/use-complete";
 import type { Layout } from "@/lib/use-layout";
 import { useRowCompletion } from "@/slots/complete";
 import { TaskRow } from "@/ui/task-row";
@@ -140,8 +142,10 @@ export function useJustAdded(listKey: QueryKey = keys.home): {
     [qc, gate, store],
   );
 
-  // Shown only while the screen's list has not been read since.
-  const ids = entries.filter((e) => olderThan(e, hash, readAt)).map((e) => e.id);
+  const { gone } = useCompletionState();
+  // Shown only while the screen's list has not been read since, and not
+  // once checked off and gone.
+  const ids = entries.filter((e) => olderThan(e, hash, readAt) && !gone.has(e.id)).map((e) => e.id);
   return { ids, onAdded };
 }
 
@@ -252,7 +256,7 @@ function JustAddedRow({
   selected: boolean;
   completing: boolean;
   advanced: boolean;
-  onComplete(task: Task): void;
+  onComplete(task: Task, how?: CompleteHow): void;
 }) {
   // Read from the cache alone: the reply is there, and reading the task
   // from the server would run its roll-forward while the window is open.

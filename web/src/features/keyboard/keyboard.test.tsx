@@ -8,6 +8,7 @@ import type { RouteObject } from "react-router";
 import { keys } from "@/api/keys";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { RING_MS } from "@/features/complete/timing";
 import { HOME_NAME } from "@/features/home/home-screen";
 import { SHORTCUTS } from "@/features/keyboard/shortcuts";
 import { ListHost } from "@/features/shell/list-host";
@@ -197,15 +198,22 @@ describe("j and k", () => {
 });
 
 describe("x", () => {
-  it("completes the selected task as its checkbox does, at once and with Undo; pressed again, nothing more", async () => {
+  it("completes the selected task as its checkbox does, its ring first and with Undo; pressed again in the ring, cancels", async () => {
     const s = await open();
     await s.user.keyboard("jj");
     vi.useFakeTimers();
     fireEvent.keyDown(document.activeElement!, { key: "x" });
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(within(rowOf(plants)).getByRole("checkbox")).toBeChecked();
+    // Again while the ring sweeps: cancelled, as a second press of the box.
     fireEvent.keyDown(document.activeElement!, { key: "x" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(within(rowOf(plants)).getByRole("checkbox")).not.toBeChecked();
+    // A held key's repeat does nothing.
     fireEvent.keyDown(document.activeElement!, { key: "x", repeat: true });
+    await act(() => vi.advanceTimersByTimeAsync(RING_MS));
+    expect(s.completions()).toEqual([]);
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
     await act(() => until(() => s.completions().length > 0));
     const notifications = screen.getByRole("region", { name: /^Notifications/ });
     await act(() =>
@@ -214,6 +222,7 @@ describe("x", () => {
     expect(within(notifications).getByRole("listitem")).toHaveTextContent(
       "Completed “Water plants”",
     );
+    // Sent: the box waits, and x asks for nothing more.
     fireEvent.keyDown(document.activeElement!, { key: "x" });
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(s.completions()).toEqual([`complete ${plants.id}`]);

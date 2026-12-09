@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { CHECK_FILL, CHECK_MS, RING_MS } from "@/features/complete/timing";
 import { RoundCheck } from "@/ui/round-check";
 
 it("is a checkbox named by its label that follows checked", () => {
@@ -79,13 +80,63 @@ it("pulls the phone row's target into the row's edge", () => {
   expect(screen.getByRole("checkbox")).toHaveClass("-ml-3");
 });
 
-it("shows the check only when checked, hidden from assistive technology", () => {
+it("draws the check only when checked, the drawing hidden from assistive technology", () => {
   const { container, rerender } = render(
     <RoundCheck checked={false} label="Complete" onChange={() => {}} size="panel" />,
   );
-  expect(container.querySelector("svg")).toBeNull();
+  const svg = container.querySelector("svg")!;
+  expect(svg).toHaveAttribute("aria-hidden", "true");
+  const fill = svg.querySelector<SVGElement>("[data-fill]")!;
+  const tick = svg.querySelector<SVGElement>("[data-tick]")!;
+  expect(fill.style.transform).toBe("scale(0)");
+  expect(tick.style.strokeDashoffset).not.toBe("0");
+  expect(svg.querySelector("[data-sweep]")).toBeNull();
   rerender(<RoundCheck checked label="Complete" onChange={() => {}} size="panel" />);
-  expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  // Filled first, the tick drawn after the fill, over CHECK_MS.
+  expect(fill.style.transform).toBe("scale(1)");
+  expect(fill.style.transition).toBe(`transform ${CHECK_MS * CHECK_FILL}ms ease-out`);
+  expect(tick.style.strokeDashoffset).toBe("0");
+  expect(tick.style.transitionDelay).toBe(`${CHECK_MS * CHECK_FILL}ms`);
+  // The ring in fg, whole, under the fill; not sweeping.
+  expect(svg.querySelector<SVGElement>("[data-sweep]")!.style.animationName).toBe("");
+});
+
+it("rings while ringSince is given: shown checked, its ring sweeping, and a press asks for unchecked", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const { container, rerender } = render(
+    <RoundCheck
+      checked={false}
+      ringSince={Date.now()}
+      label="Complete"
+      onChange={onChange}
+      size="row"
+    />,
+  );
+  const box = screen.getByRole("checkbox", { name: "Complete" });
+  expect(box).toBeChecked();
+  const sweep = container.querySelector<SVGElement>("[data-sweep]")!;
+  expect(sweep.style.animationName).toBe("gray-sweep");
+  expect(sweep.style.animationDuration).toBe(`${RING_MS}ms`);
+  await user.click(box);
+  expect(onChange).toHaveBeenLastCalledWith(false);
+  rerender(<RoundCheck checked={false} label="Complete" onChange={onChange} size="row" />);
+  expect(box).not.toBeChecked();
+  expect(container.querySelector("[data-sweep]")).toBeNull();
+});
+
+it("goes on from where its ring has got to when drawn again mid-ring", () => {
+  const { container } = render(
+    <RoundCheck
+      checked={false}
+      ringSince={Date.now() - 200}
+      label="Complete"
+      onChange={() => {}}
+      size="row"
+    />,
+  );
+  const delay = container.querySelector<SVGElement>("[data-sweep]")!.style.animationDelay;
+  expect(Number.parseInt(delay)).toBeLessThanOrEqual(-200);
 });
 
 it.each(["row", "panel"] as const)(

@@ -139,7 +139,8 @@ describe("swiping a row right on a phone", () => {
     const { onComplete, tasks } = setup();
     pointer(linkOf("Pay rent")).swipe(110);
     expect(onComplete).toHaveBeenCalledTimes(1);
-    expect(onComplete).toHaveBeenCalledWith(tasks[0]);
+    // A gesture of its own already: it completes with no ring.
+    expect(onComplete).toHaveBeenCalledWith(tasks[0], "swipe");
   });
 
   it("does not complete it released short, and the row returns to 0", () => {

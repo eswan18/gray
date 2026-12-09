@@ -7,6 +7,7 @@ import { keys } from "@/api/keys";
 import type { RefetchGate } from "@/api/refetch-gate";
 import type { Home, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { RING_MS } from "@/features/complete/timing";
 import { HOME_NAME } from "@/features/home/home-screen";
 import { home, homeSection, project, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, type Reply } from "@/test/http";
@@ -184,7 +185,7 @@ async function settle(cond: () => boolean) {
 const step = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe("the panel's checkbox, in the shell", () => {
-  it("completes the task at once, as its row does: the panel and the row checked, one toast with Undo, the lists held", async () => {
+  it("completes the task after its ring, as its row does: the panel and the row checked, one toast with Undo, the lists held", async () => {
     const s = serve();
     const view = renderApp(`/task/${rent.id}`);
     await waitFor(() => expect(panelLoaded()).toBe(true));
@@ -192,6 +193,7 @@ describe("the panel's checkbox, in the shell", () => {
     vi.useFakeTimers();
 
     fireEvent.click(boxIn(panel(), "Pay rent"));
+    await step(RING_MS); // its ring goes round; then it is sent
     await step(0);
     // Before the server answers: the panel's box and the row's, both.
     expect(boxIn(panel(), "Pay rent")).toBeChecked();
@@ -226,10 +228,11 @@ describe("the panel's checkbox, in the shell", () => {
     s.answer(plants);
     await settle(() => toastText().some((t) => t.includes("Completed “Water plants”")));
 
-    // Pay rent's panel, opened meanwhile; its box completes it at once.
+    // Pay rent's panel, opened meanwhile; its box completes it after its ring.
     fireEvent.click(within(main()).getByRole("link", { name: "Pay rent" }));
     await settle(panelLoaded);
     fireEvent.click(boxIn(panel(), "Pay rent"));
+    await step(RING_MS); // its ring goes round; then it is sent
     await step(0);
     expect(boxIn(panel(), "Pay rent")).toBeChecked();
     expect(boxIn(main(), "Water plants")).toBeChecked();
@@ -285,8 +288,9 @@ describe("a completion while the panel's edit of the task is on its way", () => 
     const { s, view, counts } = await editing();
 
     fireEvent.click(boxIn(where(), "Pay rent"));
+    await step(RING_MS); // its ring goes round; then it is sent
     await step(0);
-    // At once, as always: both boxes checked, the toast, the lists held.
+    // Once the ring has gone round, as always: both boxes checked, the toast, the lists held.
     expect(boxIn(panel(), "Pay rent")).toBeChecked();
     expect(boxIn(main(), "Pay rent")).toBeChecked();
     expect(toastText()).toEqual([expect.stringContaining("Completed “Pay rent”")]);
@@ -335,6 +339,7 @@ describe("a completion while the panel's edit of the task is on its way", () => 
       },
     ]);
     fireEvent.click(boxIn(panel(), "Pay rent"));
+    await step(RING_MS); // its ring goes round; then it is sent
     await step(0);
     s.answerEdit(rent);
     await settle(() => s.count(`POST complete ${rent.id}`) === 1);
@@ -522,9 +527,10 @@ describe("on a phone, a row already completing", () => {
     await swipe(160);
     await settle(() => s.count(`POST complete ${rent.id}`) === 1);
     expect(boxIn(main(), "Pay rent")).toBeChecked();
-    // While it is on its way: a second swipe, and a press of the box.
+    // While it is on its way, its row still checked before it leaves: a
+    // second swipe, and a press of the box.
     await swipe(160);
-    await step(1_000);
+    await step(300);
     fireEvent.click(boxIn(main(), "Pay rent"));
     await step(100);
     expect(s.count(`POST complete ${rent.id}`)).toBe(1);
@@ -534,11 +540,10 @@ describe("on a phone, a row already completing", () => {
     await settle(
       () => view.queryClient.getQueryData<Task>(keys.task(rent.id))?.completed_at === ANSWERED_AT,
     );
-    // Answered and completed: neither completes it again.
-    await swipe(160);
+    // Answered and completed, and its row gone with its check and hold:
+    // nothing is left to swipe or press.
     await step(1_000);
-    fireEvent.click(boxIn(main(), "Pay rent"));
-    await step(100);
+    expect(within(main()).queryByRole("link", { name: "Pay rent" })).toBeNull();
     expect(s.count(`POST complete ${rent.id}`)).toBe(1);
     expect(toastText()).toHaveLength(1);
     await step(UNDO_WINDOW_MS);

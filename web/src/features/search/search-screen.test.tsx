@@ -5,6 +5,7 @@ import type axe from "axe-core";
 import { messages } from "@/api/errors";
 import type { FilterValidation, Task } from "@/api/types.gen";
 import { UNDO_WINDOW_MS } from "@/features/complete/undo";
+import { CHECK_MS, COLLAPSE_MS, HOLD_MS } from "@/features/complete/timing";
 import { CLAUSE_TOO_LONG } from "@/features/search/parse-input";
 import { FILTER_BUSY, TITLE_TOO_LONG } from "@/features/search/search-screen";
 import { EXAMPLE_CLAUSES, TITLE_HELP } from "@/features/search/search-help";
@@ -496,7 +497,7 @@ describe("the results", () => {
     expect(listed).toHaveLength(2);
   });
 
-  it("complete a task as the home's rows do: at once, with Undo, the lists held until its window closes", async () => {
+  it("complete a task as the home's rows do: its ring, then with Undo, the row leaving, the lists held until its window closes", async () => {
     const listed = answers("get", "/api/v1/tasks", ok([milk, oat]), ok([oat]));
     const posts = answers(
       "post",
@@ -517,7 +518,17 @@ describe("the results", () => {
     );
     expect(within(notifications).getByRole("listitem")).toHaveTextContent("Completed “Buy milk”");
     expect(gate.held).toBe(true);
-    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 1_000));
+    expect(status()).toHaveTextContent("2 tasks");
+    // Checked, held, then gone from the virtualised list, its place freed
+    // and the count with it, though the results are not read again.
+    await act(() => vi.advanceTimersByTimeAsync(CHECK_MS + HOLD_MS + COLLAPSE_MS));
+    expect(screen.queryByRole("link", { name: "Buy milk" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Oat milk" }).closest("li")).toHaveAttribute(
+      "aria-posinset",
+      "1",
+    );
+    expect(status()).toHaveTextContent("1 task");
+    await act(() => vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS - 3_000));
     expect(listed).toHaveLength(1);
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     await act(() => until(() => listed.length === 2));

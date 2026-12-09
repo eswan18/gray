@@ -10,23 +10,35 @@ import { keys } from "@/api/keys";
 import type { RefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { Home, Task, TaskEvent } from "@/api/types.gen";
+import { completionsOf } from "@/features/complete/completions";
+import {
+  CHECK_MS,
+  COLLAPSE_MS,
+  HOLD_MS,
+  REDUCED_HOLD_MS,
+  RING_MS,
+} from "@/features/complete/timing";
 import { complete, useComplete } from "@/features/complete/use-complete";
 import { ADVANCED_MS, UNDO_WINDOW_MS } from "@/features/complete/undo";
 import { HomeScreen } from "@/features/home/home-screen";
 import { home, homeSection, task, user as makeUser } from "@/test/fixtures";
 import { answers, deferred, gray, ok, timeout, until, type Reply } from "@/test/http";
+import { setMedia } from "@/test/media";
 import { renderApp, renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { Toaster } from "@/ui/toast";
 import { DEFAULT_DURATION_MS } from "@/ui/toast-store";
 import { RoundCheck } from "@/ui/round-check";
 
-// Completion from a row, with undo. The
-// row is completed at once; Undo is offered for UNDO_WINDOW_MS from the
-// answer, and is sent only once the completion has been answered; and no
-// task list is read again until the window closes or the undo is done,
-// since reading one runs the server's roll-forward, after which it may
-// refuse the undo. Every test runs on the fake clock once the home is
+// Completion from a row, with undo. A
+// press rings first (RING_MS), sending nothing, and a second press then
+// cancels; then the row is checked and the completion sent; the rows leave
+// together, HOLD_MS after the last check has drawn (CHECK_MS), a one-off's
+// collapsing (COLLAPSE_MS) and a repeating task's advancing in place. Undo
+// is offered for UNDO_WINDOW_MS from the answer, and is sent only once the
+// completion has been answered; and no task list is read again until the
+// window closes or the undo is done, since reading one runs the server's
+// roll-forward, after which it may refuse the undo. Every test runs on the fake clock once the home is
 // shown, and counts the refetch gate's holds and releases: a hold never
 // released would freeze every list.
 
@@ -170,6 +182,19 @@ function answered(qc: { getQueryData<T>(key: readonly unknown[]): T | undefined 
   return qc.getQueryData<Task>(keys.task(id));
 }
 
+/** The row of title, as it is on the page: null once it has left. */
+const rowOf = (title: string) => link(title)?.closest("li") ?? null;
+/** Whether title's row is collapsing now. */
+const collapsing = (title: string) => rowOf(title)?.classList.contains("grid-rows-[0fr]") ?? false;
+/** The ring sweeping round title's box, if drawn. */
+const sweep = (title: string) => box(title).querySelector<SVGElement>("[data-sweep]");
+
+/** The animation an element's own style gives it: its name and duration. */
+const animation = (el: HTMLElement | SVGElement | null) => [
+  el?.style.animationName ?? "",
+  el?.style.animationDuration ?? "",
+];
+
 /** Presses the row's checkbox, and runs the clock until the completion has reached the server. */
 async function press(s: ReturnType<typeof serve>, t: Task) {
   const sent = s.count("POST", completeOf(t));
@@ -178,15 +203,37 @@ async function press(s: ReturnType<typeof serve>, t: Task) {
 }
 
 describe("completing from a row", () => {
-  it("checks the box and strikes the title before the server answers, and offers Undo", async () => {
+  it("rings first, sending nothing, then checks the box, strikes the title and sends, and offers Undo", async () => {
     const s = serve();
     const answer = later<Task>();
     s.route("post", completeOf(plants), answer.reply);
-    await open(s);
+    const { gate, counts } = await open(s);
     fireEvent.click(box("Water plants"));
+    // The ring: the box says checked, and nothing is sent, held or said.
     expect(box("Water plants")).toBeChecked();
-    expect(link("Water plants")).toHaveClass("line-through");
+    expect(box("Water plants")).not.toHaveAttribute("aria-readonly");
+    expect(animation(sweep("Water plants"))).toEqual(["gray-sweep", `${RING_MS}ms`]);
+    expect(link("Water plants")).not.toHaveClass("line-through");
+    await step(RING_MS - 1);
+    expect(s.count("POST", completeOf(plants))).toBe(0);
+    expect(counts.holds).toBe(0);
+    expect(toasts()).toHaveLength(0);
+
+    await step(1);
     await settle(() => s.count("POST", completeOf(plants)) === 1);
+    expect(gate.held).toBe(true);
+    // The check: filled, its tick drawn after the fill, the title muted and
+    // struck over the same time, the box read only.
+    expect(animation(sweep("Water plants"))).toEqual(["", ""]);
+    expect(box("Water plants")).toBeChecked();
+    expect(box("Water plants")).toHaveAttribute("aria-readonly", "true");
+    const fill = box("Water plants").querySelector<SVGElement>("[data-fill]")!;
+    expect(fill.style.transform).toBe("scale(1)");
+    expect(fill.style.transition).toBe(`transform ${CHECK_MS * 0.45}ms ease-out`);
+    const tick = box("Water plants").querySelector<SVGElement>("[data-tick]")!;
+    expect(tick.style.transition).toContain(`${CHECK_MS * 0.45}ms`);
+    expect(link("Water plants")).toHaveClass("line-through", "text-muted");
+    expect(animation(link("Water plants"))).toEqual(["gray-strike", `${CHECK_MS}ms`]);
     expect(toastText()).toEqual([expect.stringContaining("Completed “Water plants”")]);
     expect(undoButton()).toBeVisible();
     // The checkbox keeps its name, as the end-to-end suite finds it.
@@ -196,27 +243,62 @@ describe("completing from a row", () => {
     await settle(() => s.homes() === 2);
   });
 
-  it("keeps a one-off completed through the window, and asks for the home once, when it closes", async () => {
+  it("cancels on a second press while the ring sweeps: nothing sent, held or said", async () => {
     const s = serve();
-    const answer = later<Task>();
-    s.route("post", completeOf(plants), answer.reply);
-    const { queryClient, gate, counts } = await open(s, [ok(before()), ok(without(plants))]);
-    await press(s, plants);
-    answer.resolve(done(plants));
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { counts } = await open(s);
+    fireEvent.click(box("Water plants"));
+    await step(RING_MS - 100);
+    fireEvent.click(box("Water plants"));
+    expect(box("Water plants")).not.toBeChecked();
+    expect(sweep("Water plants")).toBeNull();
+    await step(60_000);
+    expect(s.count("POST", completeOf(plants))).toBe(0);
+    expect(counts.holds).toBe(0);
+    expect(toasts()).toHaveLength(0);
+    expect(link("Water plants")).not.toHaveClass("line-through");
+    expect(s.homes()).toBe(1);
+  });
+
+  it("takes a one-off's row away after its check and hold, reads the lists once when the window closes, and never shows it again", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const reread = later<Home>();
+    const { queryClient, gate, counts } = await open(s, [ok(before()), reread.reply]);
+    fireEvent.click(box("Water plants"));
+    await step(RING_MS);
+    const sentAt = Date.now();
     await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
     const answeredAt = Date.now();
-    expect(gate.held).toBe(true);
 
-    await step(UNDO_WINDOW_MS - 1);
+    // Checked, then held: still there until the hold has passed.
+    await step(sentAt + CHECK_MS + HOLD_MS - 1 - Date.now());
+    expect(collapsing("Water plants")).toBe(false);
+    await step(1);
+    expect(collapsing("Water plants")).toBe(true);
+    expect(rowOf("Water plants")).toHaveClass("opacity-0", "border-t-0");
+    await step(COLLAPSE_MS - 1);
+    expect(link("Water plants")).not.toBeNull();
+    await step(1);
+    // Gone from the screen, which the lists still hold: they are not read.
+    expect(link("Water plants")).toBeNull();
+    expect(cached(queryClient, plants.id)?.completed_at).toBe(ANSWERED_AT);
     expect(s.homes()).toBe(1);
-    expect(box("Water plants")).toBeChecked();
-    expect(link("Water plants")).toHaveClass("line-through");
+    expect(gate.held).toBe(true);
     expect(undoButton()).toBeVisible();
 
+    await step(answeredAt + UNDO_WINDOW_MS - 1 - Date.now());
+    expect(s.homes()).toBe(1);
     await step(1);
     await settle(() => s.homes() === 2);
     expect(s.sent.at(-1)).toEqual({ method: "GET", path: HOME, at: answeredAt + UNDO_WINDOW_MS });
-    await settle(() => link("Water plants") === null);
+    // The read on its way: the lists' older copy does not show it again.
+    await step(1_000);
+    expect(link("Water plants")).toBeNull();
+    expect(completionsOf(queryClient).get().gone.has(plants.id)).toBe(true);
+    reread.resolve(without(plants));
+    await settle(() => !completionsOf(queryClient).get().gone.has(plants.id));
+    expect(link("Water plants")).toBeNull();
     expect(toastText()).toEqual([]);
     await step(60_000);
     expect(s.homes()).toBe(2);
@@ -224,13 +306,67 @@ describe("completing from a row", () => {
     expect(gate.held).toBe(false);
   });
 
-  it("keeps a repeating task's row completed through the window, then shows its new date, highlighted", async () => {
+  it("lets rows leave together: none while another rings or checks, all once the hold has passed since the last", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    s.route("post", completeOf(stamps), ok(done(stamps)));
+    const { queryClient } = await open(s, [ok(before()), ok(without(plants, stamps))]);
+    fireEvent.click(box("Water plants"));
+    await step(RING_MS);
+    const first = Date.now();
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    // In the first's hold, the second is pressed.
+    await step(first + CHECK_MS + 300 - Date.now());
+    fireEvent.click(box("Buy stamps"));
+    const pressed = Date.now();
+    await step(first + CHECK_MS + HOLD_MS - Date.now());
+    expect(collapsing("Water plants")).toBe(false);
+    await step(pressed + RING_MS - Date.now());
+    await settle(() => s.count("POST", completeOf(stamps)) === 1);
+    const second = pressed + RING_MS;
+    await step(second + CHECK_MS + HOLD_MS - 1 - Date.now());
+    expect(collapsing("Water plants")).toBe(false);
+    expect(collapsing("Buy stamps")).toBe(false);
+    await step(1);
+    expect(collapsing("Water plants")).toBe(true);
+    expect(collapsing("Buy stamps")).toBe(true);
+    await step(COLLAPSE_MS);
+    expect(link("Water plants")).toBeNull();
+    expect(link("Buy stamps")).toBeNull();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("lets the waiting rows leave at once when the ring that held them is cancelled", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient } = await open(s, [ok(before()), ok(without(plants))]);
+    fireEvent.click(box("Water plants"));
+    await step(RING_MS);
+    const first = Date.now();
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(first + CHECK_MS + 300 - Date.now());
+    fireEvent.click(box("Buy stamps"));
+    // Past the first's own time to leave: the ring holds it.
+    await step(first + CHECK_MS + HOLD_MS + 200 - Date.now());
+    expect(collapsing("Water plants")).toBe(false);
+    fireEvent.click(box("Buy stamps"));
+    await step(0);
+    expect(collapsing("Water plants")).toBe(true);
+    expect(box("Buy stamps")).not.toBeChecked();
+    expect(collapsing("Buy stamps")).toBe(false);
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+    expect(s.count("POST", completeOf(stamps))).toBe(0);
+  });
+
+  it("advances a repeating task's row in place when the rows leave: its next date, open, highlighted, Undo still offered", async () => {
     const s = serve();
     const answer = later<Task>();
     s.route("post", completeOf(rent), answer.reply);
-    // The next home lists it on its new date, under Beyond, opened below
-    // (Coming up's days start closed).
-    const { queryClient, counts } = await open(s, [
+    // The next home lists it on its new date, under Beyond (Coming up's
+    // days start closed).
+    const { queryClient, gate, counts } = await open(s, [
       ok(before()),
       ok(
         home([
@@ -240,35 +376,160 @@ describe("completing from a row", () => {
       ),
     ]);
     await press(s, rent);
-    expect(box("Pay rent")).toBeChecked();
-    answer.resolve(rentNext);
-    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+    const sentAt = Date.now();
     const today = () => within(screen.getByRole("region", { name: "Today" }));
 
-    // The answer is the task's own key; the row keeps the task as pressed,
-    // completed and under Today, until the window closes.
-    await step(UNDO_WINDOW_MS - 1);
-    expect(cached(queryClient, rent.id)?.due_date).toBe(TODAY);
+    // The rows' time to leave comes before the answer: the row waits for
+    // it, checked, since only the answer says whether the series goes on.
+    await step(sentAt + CHECK_MS + HOLD_MS - Date.now());
     expect(box("Pay rent")).toBeChecked();
-    expect(box("Pay rent")).toHaveAttribute("aria-readonly", "true");
-    expect(link("Pay rent")).toHaveClass("line-through");
-    expect(link("Pay rent")!.closest("li")).not.toHaveClass("bg-chip");
-    expect(today().getByRole("link", { name: "Pay rent" })).toBe(link("Pay rent"));
-    expect(s.homes()).toBe(1);
+    expect(collapsing("Pay rent")).toBe(false);
+    answer.resolve(rentNext);
+    await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+    await step(0);
+    const answeredAt = Date.now();
 
-    // It closes: the home is read again, which places the task on its next
-    // date, highlighted until ADVANCED_MS from the close.
-    await step(1);
-    await settle(() => s.homes() === 2);
-    await settle(() => today().queryByRole("link", { name: "Pay rent" }) === null);
-    fireEvent.click(screen.getByRole("button", { name: /^Beyond/ }));
-    const row = link("Pay rent")!.closest("li")!;
+    // Advanced in place: still under Today, its next date, open, the box
+    // waiting until the window closes; nothing read.
+    const row = today().getByRole("link", { name: "Pay rent" }).closest("li")!;
     expect(within(row).getByText("Fri 4 Dec")).toBeInTheDocument();
     expect(box("Pay rent")).not.toBeChecked();
+    expect(box("Pay rent")).toHaveAttribute("aria-readonly", "true");
     expect(link("Pay rent")).not.toHaveClass("line-through");
     expect(row).toHaveClass("bg-chip");
+    expect(collapsing("Pay rent")).toBe(false);
+    expect(undoButton()).toBeVisible();
+    expect(gate.held).toBe(true);
     await step(ADVANCED_MS);
     expect(link("Pay rent")!.closest("li")).not.toHaveClass("bg-chip");
+    expect(s.homes()).toBe(1);
+
+    // The window closes: the home is read again, which places it.
+    await step(answeredAt + UNDO_WINDOW_MS - Date.now());
+    await settle(() => s.homes() === 2);
+    await settle(() => today().queryByRole("link", { name: "Pay rent" }) === null);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("checks at once under reduced motion: no ring, sent at the press, gone after a short hold with no collapse", async () => {
+    setMedia({ reducedMotion: true });
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient } = await open(s, [ok(before()), ok(without(plants))]);
+    fireEvent.click(box("Water plants"));
+    const pressedAt = Date.now();
+    expect(box("Water plants")).toHaveAttribute("aria-readonly", "true");
+    expect(animation(sweep("Water plants"))).toEqual(["", ""]);
+    expect(link("Water plants")).toHaveClass("line-through");
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    expect(s.count("POST", completeOf(plants))).toBe(1);
+    await step(pressedAt + REDUCED_HOLD_MS - 1 - Date.now());
+    expect(link("Water plants")).not.toBeNull();
+    expect(collapsing("Water plants")).toBe(false);
+    await step(1);
+    expect(link("Water plants")).toBeNull();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("completes a task whose ring was sweeping as the screen left: sent, held through its window, released once", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { gate, counts, unmount } = await open(s, [ok(before()), ok(without(plants))]);
+    fireEvent.click(box("Water plants"));
+    await step(RING_MS / 2);
+    unmount();
+    expect(counts.holds).toBe(0);
+    await settle(() => s.count("POST", completeOf(plants)) === 1);
+    expect(gate.held).toBe(true);
+    await step(UNDO_WINDOW_MS + 1_000);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+    expect(gate.held).toBe(false);
+  });
+
+  it("sends at once a completion whose ring was sweeping as the page was hidden", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    await open(s, [ok(before()), ok(without(plants))]);
+    fireEvent.click(box("Water plants"));
+    await step(100);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const hiddenAt = Date.now();
+    await settle(() => s.count("POST", completeOf(plants)) === 1);
+    expect(s.sent.at(-1)?.at).toBe(hiddenAt);
+    visibility.mockRestore();
+    await step(UNDO_WINDOW_MS + 2_000);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("moves focus held in a row that leaves to the row after it, never leaving it on the collapsed row", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    const { queryClient } = await open(s, [ok(before()), ok(without(plants))]);
+    act(() => box("Water plants").focus());
+    fireEvent.click(box("Water plants"));
+    await step(RING_MS);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
+    expect(link("Water plants")).toBeNull();
+    // The row after it, as for any row that leaves (useRowFocusKept).
+    expect(link("Pay rent")).toHaveFocus();
+    await step(UNDO_WINDOW_MS);
+    await settle(() => s.homes() === 2);
+  });
+
+  it("puts a gone row back, opening out, when Undo is pressed, and reopens it", async () => {
+    const s = serve();
+    s.route("post", completeOf(plants), ok(done(plants)));
+    s.route("post", reopenOf(plants), ok(plants));
+    const { queryClient, counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
+    expect(link("Water plants")).toBeNull();
+    fireEvent.click(undoButton());
+    // Back where it was, as it was before the press, at once.
+    const today = within(screen.getByRole("region", { name: "Today" }));
+    expect(today.getAllByRole("link").map((l) => l.textContent)).toEqual([
+      "Water plants",
+      "Pay rent",
+      "Buy stamps",
+      "Fix the hinge",
+    ]);
+    expect(animation(rowOf("Water plants"))).toEqual(["gray-row-in", `${COLLAPSE_MS}ms`]);
+    expect(box("Water plants")).not.toBeChecked();
+    expect(link("Water plants")).not.toHaveClass("line-through");
+    await settle(() => toastText().some((t) => t.includes("Reopened “Water plants”")));
+    expect(s.count("POST", reopenOf(plants))).toBe(1);
+    await step(COLLAPSE_MS);
+    expect(animation(rowOf("Water plants"))).toEqual(["", ""]);
+    await settle(() => s.homes() === 2);
+    expect(counts).toEqual({ holds: 1, releases: 1 });
+  });
+
+  it("puts a row that had gone back when its completion is refused, and says why", async () => {
+    const s = serve();
+    const answer = later<Task>();
+    s.route("post", completeOf(plants), async () => {
+      await answer.promise;
+      return gray(409, "CONFLICT", "The task has changed since this request began; try again")();
+    });
+    const { counts } = await open(s, [ok(before()), ok(before())]);
+    await press(s, plants);
+    await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
+    // A one-off leaves without waiting for its answer.
+    expect(link("Water plants")).toBeNull();
+    answer.resolve(done(plants));
+    await settle(() => link("Water plants") !== null);
+    expect(animation(rowOf("Water plants"))[0]).toBe("gray-row-in");
+    expect(box("Water plants")).not.toBeChecked();
+    await settle(() =>
+      toastText().some((t) => t.includes("The task has changed since this request began")),
+    );
+    await settle(() => s.homes() === 2);
     expect(counts).toEqual({ holds: 1, releases: 1 });
   });
 
@@ -450,7 +711,7 @@ describe("what the toast says of the answer", () => {
 
 describe("asked twice for one task", () => {
   it("completes it once: a second call while the first is on its way, or after it, sends nothing", async () => {
-    // Every caller (a row's box, the panel's, x, a swipe) may ask again for
+    // Every caller (a row's box, the panel's, x, a menu, a swipe) may ask again for
     // a task already being completed, with the task as it was when it
     // asked; useComplete itself sends the one completion.
     const s = serve();
@@ -458,9 +719,11 @@ describe("asked twice for one task", () => {
     s.route("post", completeOf(plants), answer.reply);
     const { queryClient, gate, counts } = await open(s);
     // In act: a call shows the row completed and its toast at once.
+    // A row's menu's Complete asks for nothing more while the ring sweeps;
+    // a press would cancel it.
     act(() => {
-      void complete(queryClient, gate, plants);
-      void complete(queryClient, gate, plants);
+      void complete(queryClient, gate, plants, "menu");
+      void complete(queryClient, gate, plants, "menu");
     });
     await settle(() => s.count("POST", completeOf(plants)) === 1);
     answer.resolve(done(plants));
@@ -850,7 +1113,9 @@ describe("navigating while a window is open", () => {
     await step(5_500); // past the 5 s the home stays fresh
     await act(() => app.router.navigate("/"));
     await step(0);
-    expect(screen.getByRole("link", { name: "Water plants" })).toBeInTheDocument();
+    // Its row has left, and the home cached is shown without it, unread.
+    expect(screen.getByRole("link", { name: "Buy stamps" })).toBeInTheDocument();
+    expect(link("Water plants")).toBeNull();
     expect(s.homes()).toBe(1);
 
     await step(answeredAt + UNDO_WINDOW_MS - Date.now());
@@ -895,7 +1160,8 @@ describe("pausing (WCAG 2.2.1)", () => {
     undoButton().focus();
     await step(60_000);
     expect(s.homes()).toBe(1);
-    act(() => box("Water plants").focus());
+    // Back to the rows (its own has left meanwhile).
+    act(() => box("Buy stamps").focus());
     await step(UNDO_WINDOW_MS - 1);
     expect(s.homes()).toBe(1);
     await step(1);
@@ -923,7 +1189,7 @@ describe("from the task panel (useComplete)", () => {
     );
   }
 
-  it("completes the task shown in the panel at once, with the same undo", async () => {
+  it("completes the task shown in the panel after its ring, with the same undo", async () => {
     const s = serve();
     s.route("get", `/api/v1/tasks/${plants.id}`, ok(plants));
     const answer = later<Task>();
@@ -950,7 +1216,13 @@ describe("from the task panel (useComplete)", () => {
     vi.useFakeTimers();
 
     fireEvent.click(panel().getByRole("checkbox", { name: "Complete “Water plants”" }));
-    await step(0); // TanStack tells its observers on the next turn
+    await step(RING_MS);
+    // TanStack tells its observers on a later turn.
+    await settle(() =>
+      panel()
+        .getByRole("checkbox", { name: "Complete “Water plants”" })
+        .matches("[aria-checked=true]"),
+    );
     // The panel and the row alike, before the answer.
     const row = () =>
       within(screen.getByRole("main")).getByRole("checkbox", { name: "Complete “Water plants”" });
@@ -986,6 +1258,8 @@ describe("accessibility", () => {
       .join();
     expect(live).toContain("Completed “Water plants”");
     await settle(() => cached(queryClient, plants.id)?.completed_at === ANSWERED_AT);
+    // The row leaves first, on the fake clock that timed it.
+    await step(CHECK_MS + HOLD_MS + COLLAPSE_MS);
     // The keyboard on the wall clock: Testing Library's user events wait on
     // timers only Jest's fake clock would run. Pressing Undo ends the window,
     // so nothing below waits on its time.
@@ -1011,6 +1285,8 @@ describe("accessibility", () => {
       const { queryClient } = await open(s, [ok(before()), ok(before())]);
       await press(s, rent);
       await settle(() => answered(queryClient, rent.id)?.due_date === TOMORROW);
+      // Its row advances first, on the fake clock that timed it.
+      await step(CHECK_MS + HOLD_MS);
       vi.useRealTimers();
       const results = await axe.run(document.body, {
         rules: { "color-contrast": { enabled: false } },

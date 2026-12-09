@@ -8,6 +8,7 @@ import { keys } from "@/api/keys";
 import { useRefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { SavedFilter, Task } from "@/api/types.gen";
+import { useShownTasks } from "@/features/complete/completions";
 import { useFilterTasks } from "@/features/filter/use-filter-tasks";
 import { CountWithQuery } from "@/features/home/heading-count";
 import { LoadFailure, useRefreshFailure } from "@/features/home/list-states";
@@ -95,7 +96,8 @@ export function FilterScreen({ filterId }: { filterId: string }) {
   const editing = useEditing(filterId);
   const { editRef, openByHand } = editing;
 
-  const list: Task[] = useMemo(() => tasks.data?.pages.flat() ?? [], [tasks.data]);
+  // Without the rows checked off and gone, until the lists are read again.
+  const list = useShownTasks(useMemo(() => tasks.data?.pages.flat() ?? [], [tasks.data]));
   // The keyboard's j, k, x and Enter move over the strip's rows, then the list's.
   const ids = useMemo(() => [...justAdded, ...list.map((t) => t.id)], [justAdded, list]);
   const taskOf = useCallback(

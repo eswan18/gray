@@ -549,6 +549,8 @@ describe("in each state", () => {
     s.srv.hold("POST reopen"); // not what is held: completion is
     server.use(http.post("/api/v1/tasks/:id/complete", () => new Promise<Response>(() => {})));
     await s.user.click(screen.getByRole("checkbox", { name: "Complete “Pay rent”" }));
+    // Sent once its ring has gone round.
+    await screen.findByText("Completed “Pay rent”");
     await s.user.click(more("Pay rent"));
     expect(items()).toEqual(["Open"]);
     s.srv.release("POST reopen");

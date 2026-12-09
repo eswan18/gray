@@ -319,7 +319,7 @@ function SessionBody({ session, store, me }: { session: Session; store: RowMenuS
       closeMenu();
     },
     complete: () => {
-      void complete(task);
+      void complete(task, "menu");
       closeMenu();
     },
     reopen: () => {

@@ -190,6 +190,7 @@ type Tab struct {
 	rec *recorder
 
 	scheme string // prefers-color-scheme: "light" or "dark"
+	motion bool   // Motion: prefers-reduced-motion is no-preference
 	phone  bool   // Phone() was called: taps rather than clicks
 	// User is who signed in in this tab, once SignIn has.
 	User *User
@@ -201,6 +202,12 @@ type TabOption func(*Tab)
 // Dark makes the tab prefer the dark colour scheme from the start, as a
 // system in dark mode does.
 func Dark(tab *Tab) { tab.scheme = "dark" }
+
+// Motion lets the tab's page move as it does for a person who has not
+// asked for less motion: every other tab emulates reduced motion (media).
+// A flow in such a tab waits only on what the page says and the database
+// holds, never on a style mid-transition, whose timing is the machine's.
+func Motion(tab *Tab) { tab.motion = true }
 
 // newTab opens a tab in a new browser context of the browser bctx.
 func newTab(t *testing.T, h *Harness, bctx context.Context, opts ...TabOption) *Tab {
@@ -244,11 +251,16 @@ func openTab(t *testing.T, h *Harness, parent context.Context, fresh bool, opts 
 
 // media is the tab's emulated media: its colour scheme, and reduced motion,
 // so that no transition a test waits through depends on the machine's speed
-// (the app's styles shorten every animation then).
+// (the app's styles shorten every animation then), unless the tab was
+// opened with Motion.
 func (tab *Tab) media() chromedp.Action[chromedp.Void] {
+	motion := "reduce"
+	if tab.motion {
+		motion = "no-preference"
+	}
 	return call(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
 		{Name: "prefers-color-scheme", Value: tab.scheme},
-		{Name: "prefers-reduced-motion", Value: "reduce"},
+		{Name: "prefers-reduced-motion", Value: motion},
 	}})
 }
 

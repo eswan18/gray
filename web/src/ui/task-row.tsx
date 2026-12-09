@@ -10,6 +10,9 @@ import {
 import { Link, useLocation } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
+import { useCompletionState } from "@/features/complete/completions";
+import { CHECK_MS, COLLAPSE_MS } from "@/features/complete/timing";
+import type { CompleteHow } from "@/features/complete/use-complete";
 import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
 import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
@@ -31,7 +34,7 @@ export interface TaskRowProps {
   layout: Layout;
   /** The keyboard's selection (features/keyboard): the chip background. */
   selected?: boolean;
-  /** Completed on screen before the server answers (useCompletionState). */
+  /** Shown completed before the server's lists say so (useCompletionState): its check and its title's strike come in. */
   completing?: boolean;
   /** A repeating task's new date, shown for a moment after completion (useCompletionState). */
   advanced?: boolean;
@@ -43,7 +46,8 @@ export interface TaskRowProps {
    * The project when left out.
    */
   meta?: "project" | "labels";
-  onComplete(task: Task): void;
+  /** Its checkbox pressed, or the row swiped (how, "swipe"): features/complete's complete. */
+  onComplete(task: Task, how?: CompleteHow): void;
   /**
    * The row's place in a virtualised list (features/search/results.tsx),
    * which mounts only the rows near the screen: its 0-based index in the
@@ -82,6 +86,12 @@ export interface TaskRowProps {
  * held on it. While the menu, or what it opened, is open, the row shows
  * current, as the keyboard's selection does.
  *
+ * Checked off (features/complete), its checkbox rings, then checks, the
+ * title going muted and struck through over the check's time; then a
+ * one-off's row fades and collapses to nothing (leaving), after which the
+ * screen leaves it out; one put back (gone, then returning) opens out
+ * again where it was. Its times are features/complete/timing.ts's.
+ *
  * Every string of the task's is a React text child: nothing here can
  * become HTML. Titles and project names take their own
  * direction (dir="auto"), so a right-to-left one reads and is cut
@@ -102,6 +112,13 @@ export function TaskRow({
   const phone = layout === "phone";
   const location = useLocation();
   const done = Boolean(completing) || task.completed_at !== null;
+  const shown = useCompletionState();
+  const ringSince = shown.ringing.get(task.id);
+  const leaving = shown.leaving.has(task.id);
+  const returning = shown.returning.has(task.id);
+  // Sent and not yet ended: shown open again (a repeating task advanced,
+  // an Undo on its way), a press would still ask nothing.
+  const busy = shown.busy.has(task.id);
   // The keyboard's j or k moved here: the row takes focus as it shows
   // selected, mounted already or mounted for it (selection.ts).
   useLayoutEffect(() => {
@@ -152,6 +169,12 @@ export function TaskRow({
         phone ? "" : "mr-auto",
         done && "text-muted line-through",
       )}
+      // Muted and struck over the check's time, the strike coming in with
+      // it while the row is being completed.
+      style={{
+        transition: `color ${CHECK_MS}ms`,
+        animation: completing ? `gray-strike ${CHECK_MS}ms ease-in` : undefined,
+      }}
     >
       {task.title}
     </Link>
@@ -161,10 +184,12 @@ export function TaskRow({
       <RoundCheck
         size={phone ? "phone-row" : "row"}
         checked={done}
+        // While the ring sweeps, a press cancels it (complete).
+        ringSince={ringSince}
         // Completed, or being completed: a press would ask the server to
         // complete it again. Undo, or the panel's Reopen, takes it back.
-        readOnly={done}
-        disabled={waits && !done}
+        readOnly={done || busy}
+        disabled={waits && !done && !busy}
         label={`Complete “${task.title}”`}
         onChange={() => onComplete(task)}
       />
@@ -178,7 +203,13 @@ export function TaskRow({
       data-index={virtual?.index}
       aria-posinset={virtual ? virtual.index + 1 : undefined}
       aria-setsize={virtual?.setSize}
-      style={virtual?.style}
+      style={{
+        ...virtual?.style,
+        // The highlight's fade; the collapse, which the screen's leaving it
+        // out then ends; and, put back, the opening out.
+        transition: `background-color 300ms, grid-template-rows ${COLLAPSE}, opacity ${COLLAPSE}, border-top-width ${COLLAPSE}`,
+        animation: returning ? `gray-row-in ${COLLAPSE}` : undefined,
+      }}
       onContextMenu={
         waits && menu.onContextMenu
           ? (e) => {
@@ -189,66 +220,78 @@ export function TaskRow({
           : menu.onContextMenu
       }
       className={cn(
-        "group/row border-t border-line transition-colors duration-300",
+        // A grid of one row, so that it collapses from its own height to
+        // nothing (grid-template-rows) without measuring it.
+        "group/row grid grid-cols-1 border-line",
+        leaving ? "grid-rows-[0fr] border-t-0 opacity-0" : "grid-rows-[1fr] border-t",
         (selected || advanced || menu.open) && "bg-chip",
       )}
     >
-      <RowSwipe
-        layout={layout}
-        onComplete={() => onComplete(task)}
-        onLongPress={menu.onLongPress}
-        disabled={waits}
-      >
-        <div
-          data-row-line=""
-          className={cn(
-            "relative flex items-center",
-            phone ? "min-h-[52px] gap-1" : "min-h-[38px] gap-3",
-          )}
+      <div className={cn("min-h-0", (leaving || returning) && "overflow-hidden")}>
+        <RowSwipe
+          layout={layout}
+          onComplete={() => onComplete(task, "swipe")}
+          onLongPress={menu.onLongPress}
+          disabled={waits}
         >
-          {check}
-          {phone ? (
-            <div className="flex min-w-0 flex-1 flex-col py-1.5">
-              <div className="flex min-w-0 items-baseline">
+          <div
+            data-row-line=""
+            className={cn(
+              "relative flex items-center",
+              phone ? "min-h-[52px] gap-1" : "min-h-[38px] gap-3",
+            )}
+          >
+            {check}
+            {phone ? (
+              <div className="flex min-w-0 flex-1 flex-col py-1.5">
+                <div className="flex min-w-0 items-baseline">
+                  {title}
+                  {described ? (
+                    <Text
+                      role="img"
+                      aria-label="Has a description"
+                      size={13}
+                      className="ml-1.5 shrink-0 self-center text-muted"
+                    />
+                  ) : null}
+                  <Due task={task} today={today} withinDay={withinDay} className="ml-auto pl-2" />
+                </div>
+                <PhoneMeta task={task} meta={meta} />
+              </div>
+            ) : (
+              <>
                 {title}
-                {described ? (
-                  <Text
+                {preview ? <DescriptionLine id={previewId} text={preview} /> : null}
+                {task.is_recurring ? (
+                  <Repeat
                     role="img"
-                    aria-label="Has a description"
+                    aria-label="Repeats"
                     size={13}
-                    className="ml-1.5 shrink-0 self-center text-muted"
+                    className="shrink-0 text-muted"
                   />
                 ) : null}
-                <Due task={task} today={today} withinDay={withinDay} className="ml-auto pl-2" />
-              </div>
-              <PhoneMeta task={task} meta={meta} />
-            </div>
-          ) : (
-            <>
-              {title}
-              {preview ? <DescriptionLine id={previewId} text={preview} /> : null}
-              {task.is_recurring ? (
-                <Repeat role="img" aria-label="Repeats" size={13} className="shrink-0 text-muted" />
-              ) : null}
-              <PriorityBadge priority={task.priority} />
-              {meta === "labels" ? (
-                <MetaCell copy={labelsText(task.labels)}>
-                  <LabelsWords labels={task.labels} />
-                </MetaCell>
-              ) : (
-                <MetaCell copy={task.project_name} dir="auto">
-                  {task.project_name}
-                </MetaCell>
-              )}
-              <Due task={task} today={today} withinDay={withinDay} className={DUE_COLUMN} />
-            </>
-          )}
-          {menu.more ? <MoreButton {...menu.more} disabled={waits} /> : null}
-        </div>
-      </RowSwipe>
+                <PriorityBadge priority={task.priority} />
+                {meta === "labels" ? (
+                  <MetaCell copy={labelsText(task.labels)}>
+                    <LabelsWords labels={task.labels} />
+                  </MetaCell>
+                ) : (
+                  <MetaCell copy={task.project_name} dir="auto">
+                    {task.project_name}
+                  </MetaCell>
+                )}
+                <Due task={task} today={today} withinDay={withinDay} className={DUE_COLUMN} />
+              </>
+            )}
+            {menu.more ? <MoreButton {...menu.more} disabled={waits} /> : null}
+          </div>
+        </RowSwipe>
+      </div>
     </li>
   );
 }
+
+const COLLAPSE = `${COLLAPSE_MS}ms ease-out`;
 
 /**
  * The start of the task's description on a desktop row's line, after

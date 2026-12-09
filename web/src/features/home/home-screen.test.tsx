@@ -387,7 +387,7 @@ describe("the home screen", () => {
 describe("completing from a row (the whole of it: features/complete/use-complete.test.tsx)", () => {
   const completeOf = (t: Task) => `/api/v1/tasks/${t.id}/complete`;
 
-  it("sends the completion of the occurrence shown, checks the box at once, and offers Undo", async () => {
+  it("sends the completion of the occurrence shown after the ring, checks the box, and offers Undo", async () => {
     const homes = answers("get", "/api/internal/home", ok(full()));
     const answer = deferred<Reply>();
     const posts = answers("post", completeOf(today), async () => (await answer.promise)());
@@ -395,9 +395,10 @@ describe("completing from a row (the whole of it: features/complete/use-complete
     const box = await screen.findByRole("checkbox", { name: "Complete “Water plants”" });
 
     await user.click(box);
+    // The ring sweeps first; then the check, and the completion is sent.
     expect(box).toBeChecked();
-    expect(screen.getByRole("link", { name: "Water plants" })).toHaveClass("line-through");
     await waitFor(() => expect(posts).toHaveLength(1));
+    expect(screen.getByRole("link", { name: "Water plants" })).toHaveClass("line-through");
     expect(JSON.parse(posts[0].body)).toEqual({ occurrence_date: TODAY });
     expect(posts[0].headers.get("Content-Type")).toBe("application/json");
     expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();

@@ -14,7 +14,7 @@ import { X } from "lucide-react";
 
 import { isApiError, messages } from "@/api/errors";
 import { useMe, useProjects } from "@/api/hooks";
-import type { Task } from "@/api/types.gen";
+import { useShownTasks } from "@/features/complete/completions";
 import {
   CLAUSE_TOO_LONG,
   clauseTooLong,
@@ -327,7 +327,8 @@ function SearchPage({
     field.setSelectionRange(start, codePointEnd(field.value, start));
   }, [refusal, address.text]);
 
-  const tasks: Task[] = useMemo(() => results.data?.pages.flat() ?? [], [results.data]);
+  // Without the rows checked off and gone, until the lists are read again.
+  const tasks = useShownTasks(useMemo(() => results.data?.pages.flat() ?? [], [results.data]));
   // The keyboard's j, k, x and Enter move over the results, in order.
   const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
   const taskOf = useCallback((id: string) => tasks.find((t) => t.id === id), [tasks]);

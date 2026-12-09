@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { notifyManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
 import { cachedTask, kept, markCompleting, putTaskInLists, replaceTask } from "@/api/cache";
@@ -8,10 +8,12 @@ import { keys } from "@/api/keys";
 import { useRefetchGate, type RefetchGate } from "@/api/refetch-gate";
 import { api } from "@/api/routes";
 import type { DateString, Home, Task, User } from "@/api/types.gen";
-import { completionsOf } from "@/features/complete/completions";
+import { completionsOf, type Completions } from "@/features/complete/completions";
+import { RING_MS } from "@/features/complete/timing";
 import { ADVANCED_MS, createUndo, UNDO_WINDOW_MS, type Undo } from "@/features/complete/undo";
 import { completedToast, reopenedToast, type TaskToast } from "@/features/task/action-words";
 import { hasChangesWaiting, sendInTurn, shownNow } from "@/features/task/use-task-edit";
+import { prefersReducedMotion } from "@/lib/motion";
 import { describeFailure, messageOf } from "@/lib/report";
 import { DEFAULT_DURATION_MS, subscribeToPause, toast, toastsPaused } from "@/ui/toast-store";
 
@@ -28,70 +30,122 @@ const REOPENED_MS = DEFAULT_DURATION_MS;
 const UNDO_FAILED_MS = 6_000;
 
 /**
+ * How a completion was asked for. "press": the round checkbox, the
+ * panel's, or x, which ring first (RING_MS), a second press meanwhile
+ * cancelling; "menu": a row's menu's Complete, which rings too, and asks
+ * for nothing more while it does; "swipe": a phone's swipe, a gesture of
+ * its own already, which completes at once.
+ */
+export type CompleteHow = "press" | "menu" | "swipe";
+
+/**
  * Completes a task from anywhere: a row's checkbox, the panel's, the x
- * key, a swipe. The task panel takes it as its host's complete:
+ * key, a row's menu, a swipe. The task panel takes it as its host's
+ * complete:
  *
  *   const complete = useComplete();
  *   <TaskPanelHostProvider host={{ ..., complete }}>
  *
- * Every caller gets the same undo, since the window and its toast are the
+ * Every caller gets the same ring, rows and undo, since they are the
  * app's, not the caller's: unmounting the caller changes nothing.
  */
-export function useComplete(): (task: Task) => Promise<void> {
+export function useComplete(): (task: Task, how?: CompleteHow) => Promise<void> {
   const qc = useQueryClient();
   const gate = useRefetchGate();
-  return useCallback((task: Task) => complete(qc, gate, task), [qc, gate]);
+  return useCallback((task: Task, how?: CompleteHow) => complete(qc, gate, task, how), [qc, gate]);
 }
 
 /**
- * One completion, with undo, from the press to the window's
- * close. In order:
+ * One completion, with undo, from the press to the window's close. In
+ * order (the times are timing.ts's):
  *
- *   1. The refetch gate is held, and the row is shown completed at once
+ *   1. The ring sweeps (RING_MS), unless the reader asks for less motion
+ *      or it was a swipe. Nothing is sent or held meanwhile: a second
+ *      press cancels it, and nothing has happened. Leaving the screen
+ *      changes nothing, since the ring is the store's; a page hidden or
+ *      closed ends it at once, and the completion is sent.
+ *   2. Sent: the refetch gate is held, and the row is shown completed
  *      (markCompleting), after any read of the lists already under way is
- *      stopped, so that its older answer cannot undo it.
- *   2. A toast says so, with Undo, and the completion is sent
- *      (actOnOccurrence: the client's history check after a retry), in
- *      the task's turn: after any change of it from the panel made
- *      before the press is answered, naming the occurrence of the
- *      server's copy as that answer left it (sendInTurn).
- *   3. Refused, or with no answer: the row is put back and the toast says
- *      why; there is no window. Answered: the task stays being completed
- *      (the store's completing) through the window, and a repeating
- *      task's answer, its next occurrence, is its own key alone, the rows
- *      keeping the task as pressed, so that neither its row nor its panel
- *      looks open again while Undo is offered. The window opens:
- *      UNDO_WINDOW_MS, paused while the person is in the notifications
- *      (WCAG 2.2.1), with a countdown on the toast, which now says, from
- *      the answer, when a repeating task is due next, or that it repeats
- *      no more (completedToast).
- *   4. Undo, pressed before the answer or inside the window, sends the
- *      reopen once the completion is answered, never before; its toast
- *      names the date the task is due on again (reopenedToast). A refused
- *      reopen says the server's words and leaves the task completed.
- *   5. However it ends (expired, undone, refused, its toast dismissed or
- *      let go for a newer one), the task stops being completed, the lists
- *      and the task are read again once, and the hold is released,
- *      exactly once, in that order, so that the last of several windows
- *      to close reads them once. Expired, the rows still hold the task as
- *      pressed until that read places it: a one-off leaves its list, and
- *      a repeating task's row shows its new date, highlighted for
- *      ADVANCED_MS from the window's close.
+ *      stopped, so that its older answer cannot undo it. Its check draws
+ *      (CHECK_MS). A toast says so, with Undo, and the completion is sent
+ *      (actOnOccurrence: the client's history check after a retry), in the
+ *      task's turn: after any change of it from the panel made before now
+ *      is answered, naming the occurrence of the server's copy as that
+ *      answer left it (sendInTurn).
+ *   3. The row leaves with the others (Completions.settle: HOLD_MS after
+ *      the last check drawn, while no ring sweeps): a one-off's row
+ *      collapses (COLLAPSE_MS) and is gone, the screens leaving it out
+ *      (useShownSections, useShownTasks); a repeating task's, once
+ *      answered, shows the answer, its next occurrence, open, highlighted
+ *      for ADVANCED_MS (a series that has ended collapses as a one-off's).
+ *   4. Refused, or with no answer: the row is put back as it was, opening
+ *      out again if it had gone, and the toast says why; there is no
+ *      window. Answered: the window opens: UNDO_WINDOW_MS from the answer,
+ *      paused while the person is in the notifications (WCAG 2.2.1), with
+ *      a countdown on the toast, which now says, from the answer, when a
+ *      repeating task is due next, or that it repeats no more
+ *      (completedToast). The task stays busy through it: another press
+ *      does nothing.
+ *   5. Undo, pressed before the answer or inside the window, puts the row
+ *      back at once, and sends the reopen once the completion is answered,
+ *      never before; its toast names the date the task is due on again
+ *      (reopenedToast). A refused reopen says the server's words and shows
+ *      the task completed again.
+ *   6. However it ends (expired, undone, refused, its toast dismissed or
+ *      let go for a newer one), once its row has left, the task stops
+ *      being completed, the lists and the task are read again once, and
+ *      the hold is released, exactly once, in that order, so that the last
+ *      of several windows to close reads them once. A row gone stays off
+ *      the screen until that read has ended, so that it never shows again
+ *      on the way out.
  *
- * The window lives here and in the toast store, not in a component, so
- * leaving the screen does not leave the gate held.
+ * The window lives here and in the toast store, the ring and the rows in
+ * the completions store, not in a component, so leaving the screen does
+ * not leave the gate held, nor a press unsent.
  */
-export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): Promise<void> {
+export async function complete(
+  qc: QueryClient,
+  gate: RefetchGate,
+  task: Task,
+  how: CompleteHow = "press",
+): Promise<void> {
   const store = completionsOf(qc);
-  // One completion of a task at a time; a completed task has none to make,
-  // whether the caller's copy says so or the cache's newer one does (a
-  // caller may hold the task as it was a moment before the answer).
-  if (task.completed_at !== null || store.isCompleting(task.id)) return;
-  if ((cachedTask(qc, task.id)?.completed_at ?? null) !== null) return;
+  if (store.isRinging(task.id)) {
+    if (how === "press") store.cancel(task.id);
+    return;
+  }
+  if (!completable(qc, store, task)) return;
+  const reduced = prefersReducedMotion();
+  if (how !== "swipe" && !reduced) {
+    if (!(await store.ring(task.id, RING_MS))) return;
+    // Completed meanwhile, by a read that landed during the ring.
+    if (!completable(qc, store, task)) return;
+  }
+  await send(qc, gate, store, task, reduced);
+}
+
+/**
+ * Whether task has a completion to make: one at a time, and a completed
+ * task has none, whether the caller's copy says so or the cache's newer
+ * one does (a caller may hold the task as it was a moment before the
+ * answer).
+ */
+function completable(qc: QueryClient, store: Completions, task: Task): boolean {
+  if (task.completed_at !== null || store.isBusy(task.id)) return false;
+  return (cachedTask(qc, task.id)?.completed_at ?? null) === null;
+}
+
+/** complete's steps 2 to 6, from the ring's end (or the press, without one) to the window's close. */
+async function send(
+  qc: QueryClient,
+  gate: RefetchGate,
+  store: Completions,
+  task: Task,
+  reduced: boolean,
+): Promise<void> {
   // A change of the task from the panel still on its way, made before
-  // this press: the completion waits for it (sendInTurn, below).
+  // now: the completion waits for it (sendInTurn, below).
   const waited = hasChangesWaiting(qc, task.id);
-  store.start(task.id);
   const release = gate.hold();
   const undo = createUndo();
   const stopPausing = followPause(undo);
@@ -113,10 +167,51 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
     else if (always) toast.show(words);
   };
 
+  // The row's way off the screen: settled once it has left, or is back.
+  let left!: () => void;
+  const hasLeft = new Promise<void>((resolve) => (left = resolve));
+  /** The completion's answer, once there is one. */
+  let answer: Task | null = null;
+  /** The rows' time to leave has come for this one. */
+  let due = false;
+  /** Undo was pressed, or the completion failed: the row is back as it was. */
+  let back = false;
+  let restore = () => {};
+
+  /** At the rows' time to leave, and again at the answer while a repeating task's waits for it. */
+  const leave = () => {
+    if (!due || back) return;
+    // Whether a repeating task advances or has ended is the answer's.
+    if (answer === null && task.is_recurring) return;
+    due = false;
+    if (answer !== null && answer.completed_at === null) {
+      putTaskInLists(qc, answer);
+      store.advance(task.id, ADVANCED_MS);
+      left();
+    } else {
+      store.collapse(task.id, reduced, left);
+    }
+  };
+  /** Shows the task as it was before the press: an Undo, a refused completion. */
+  const putBack = () => {
+    back = true;
+    restore();
+    store.back(task.id);
+    left();
+  };
+
   try {
     void qc.cancelQueries({ queryKey: keys.taskLists, predicate: kept });
     void qc.cancelQueries({ queryKey: keys.task(task.id), predicate: kept });
-    const restore = markCompleting(qc, task);
+    restore = markCompleting(qc, task);
+    store.start(
+      task.id,
+      () => {
+        due = true;
+        leave();
+      },
+      reduced,
+    );
     id = toast.show({
       title: `Completed “${title}”`,
       action: {
@@ -129,6 +224,7 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
               action: undefined,
               countdown: undefined,
             });
+            putBack();
           }
         },
       },
@@ -141,17 +237,17 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
 
     let done: Task;
     try {
-      // In the task's turn: after the panel's changes made before the
-      // press are answered. The occurrence named is then the server's
-      // copy's, as their last answer left it, not the one the screen
-      // showed with them on top (a due date edit on its way would name a
-      // date the server does not hold yet, and be refused).
+      // In the task's turn: after the panel's changes made before now are
+      // answered. The occurrence named is then the server's copy's, as
+      // their last answer left it, not the one the screen showed with them
+      // on top (a due date edit on its way would name a date the server
+      // does not hold yet, and be refused).
       done = await sendInTurn(qc, task.id, "task-complete", () =>
         actOnOccurrence(waited ? serverCopy(qc, task) : task, "completed"),
       );
     } catch (err) {
       undo.failed();
-      restore();
+      putBack();
       // After a wait, the rows show the server's copy with the changes
       // still waiting on top, not the task as it was when pressed, whose
       // changes have been answered since.
@@ -159,15 +255,15 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
       tell(describeFailure(err, "completed"), FAILED_MS, true);
       return;
     }
+    answer = done;
     store.answered(task.id);
 
-    // A completed answer is shown everywhere. A repeating task's is its
-    // next occurrence, open: that is its own key alone, and the rows keep
-    // the task as pressed, completed, until the window closes and the
-    // lists are read again, so that it does not look open while Undo is
-    // offered.
-    if (done.completed_at !== null) replaceTask(qc, done);
+    // A completed answer is shown everywhere, but where Undo has put the
+    // row back. A repeating task's is its next occurrence, open: that is
+    // its own key, and the rows' too once the row advances (leave).
+    if (done.completed_at !== null && !back) replaceTask(qc, done);
     else qc.setQueryData(keys.task(task.id), done);
+    leave();
     // The window opens, and the toast says what the server did that the
     // row cannot: a repeating task's next due date, or that it repeats no
     // more (the title as pressed, so that the screen reader, which heard
@@ -178,7 +274,9 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
     }
     if ((await undo.result) === "expired") {
       toast.dismiss(id);
-      if (done.completed_at === null) store.advance(task.id, ADVANCED_MS);
+      // A toast dismissed early: the row still leaves with the others
+      // before the lists are read, which would take it away at once.
+      await hasLeft;
       return;
     }
 
@@ -187,12 +285,19 @@ export async function complete(qc: QueryClient, gate: RefetchGate, task: Task): 
       replaceTask(qc, reopened);
       tell(reopenedToast(reopened, todayOf(qc)), REOPENED_MS, false);
     } catch (err) {
+      // Still as the completion left it: shown so until the lists are read.
+      putTaskInLists(qc, done);
       tell(reopenFailure(err), UNDO_FAILED_MS, true);
     }
   } finally {
     store.end(task.id);
     stopPausing();
     gate.taskChanged(task.id);
+    if (store.isGone(task.id)) {
+      // Off the screen until the read the release runs has ended, and the
+      // screens have been told of its answer, which no longer holds it.
+      void gate.nextRead().then(() => notifyManager.schedule(() => store.forget(task.id)));
+    }
     release();
   }
 }

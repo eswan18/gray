@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
+import { useShownSections } from "@/features/complete/completions";
 import { UpcomingDays } from "@/features/home/coming-up";
 import { CountWithQuery } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
@@ -43,7 +44,8 @@ export function UpcomingScreen() {
   const provisional = useProvisional(keys.home);
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
-  const section = home.data?.sections.find((s) => s.key === "coming_up");
+  // Without the rows checked off and gone, until the lists are read again.
+  const section = useShownSections(home.data?.sections)?.find((s) => s.key === "coming_up");
   // The rows in the order they are read: the strip's, then day by day.
   const ids = useMemo(
     () => [
