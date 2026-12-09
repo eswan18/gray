@@ -141,12 +141,39 @@
   }
 }
 
+/* A task checked off (features/complete/timing.ts has the times, which the
+   elements' own styles give): the ring sweeping round its box from the
+   length of its circle (--gray-sweep, ui/round-check.tsx), the title's
+   strike coming in, and a row put back opening out again (ui/task-row.tsx). */
+@keyframes gray-sweep {
+  from {
+    stroke-dashoffset: var(--gray-sweep);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes gray-strike {
+  from {
+    text-decoration-color: transparent;
+  }
+}
+@keyframes gray-row-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    border-top-width: 0;
+  }
+}
+
+/* No delay either: the check's tick, drawn after its fill, is there at once. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
 }
 

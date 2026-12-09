@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { DateString, HomeSection } from "@/api/types.gen";
+import { useShownSections } from "@/features/complete/completions";
 import { HeadingCount } from "@/features/home/heading-count";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { sectionRowIds, Sections, useSectionSelection } from "@/features/home/sections";
@@ -45,7 +46,9 @@ export function TodayScreen() {
   const provisional = useProvisional(keys.home);
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
-  const sections = useMemo(() => (home.data ? todaySections(home.data.sections) : []), [home.data]);
+  // Without the rows checked off and gone, until the lists are read again.
+  const shown = useShownSections(home.data?.sections);
+  const sections = useMemo(() => (shown ? todaySections(shown) : []), [shown]);
   const ids = useMemo(
     () => (home.data ? [...justAdded, ...sectionRowIds(sections, NO_DAYS)] : []),
     [home.data, sections, justAdded],

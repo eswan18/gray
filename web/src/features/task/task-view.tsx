@@ -63,7 +63,7 @@ export function TaskView({
   // Being completed shows as completed, as on the task's row: the
   // completion may wait for an edit, whose answer, the server's copy, says
   // the task is open until the completion's own answer comes.
-  const { completing } = useCompletionState();
+  const { completing, ringing, busy } = useCompletionState();
   const done = task.completed_at !== null || completing.has(task.id);
   return (
     <div className={cn("flex flex-col", phone ? "gap-4" : "gap-[18px]")}>
@@ -73,7 +73,13 @@ export function TaskView({
             size={phone ? "phone-panel" : "panel"}
             label={`Complete “${task.title}”`}
             checked={done}
-            disabled={done}
+            // The row's ring and check: a second press while it sweeps
+            // cancels. Sent, the panel stays as it is, and shows the task
+            // as its own key has it (a repeating task's next occurrence
+            // once its row has advanced), the box waiting until its window
+            // closes.
+            ringSince={ringing.get(task.id)}
+            disabled={done || busy.has(task.id)}
             onChange={() => complete(task)}
           />
         )}

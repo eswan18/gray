@@ -1,6 +1,7 @@
 import { useId } from "react";
 
 import type { DateString, HomeSection, Task } from "@/api/types.gen";
+import type { CompleteHow } from "@/features/complete/use-complete";
 import { ComingUp } from "@/features/home/coming-up";
 import type { Beyond } from "@/features/home/beyond";
 import { SectionQuery } from "@/features/home/section-query";
@@ -25,7 +26,7 @@ export interface SectionProps {
   selectedId: string | null;
   completing: ReadonlySet<string>;
   advanced: ReadonlySet<string>;
-  onComplete(task: Task): void;
+  onComplete(task: Task, how?: CompleteHow): void;
   /** The days of Coming up that are open, by date: the home screen holds them, so the keyboard's order can follow them. */
   openDays: ReadonlySet<DateString>;
   onToggleDay(date: DateString): void;

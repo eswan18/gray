@@ -6,6 +6,7 @@ import { useSearchResults } from "@/features/search/use-search";
 import { isApiError } from "@/api/errors";
 import { useProjectHome, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
+import { useShownSections, useShownTasks } from "@/features/complete/completions";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { Sections, useLaidOutSections, useSectionSelection } from "@/features/home/sections";
 import { ProjectHeading } from "@/features/project/project-actions";
@@ -66,13 +67,17 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
         },
     { project: projectId },
   );
-  const tasks = useMemo(
-    () => (matches.isPlaceholderData ? [] : (matches.data?.pages.flat() ?? [])),
-    [matches.data, matches.isPlaceholderData],
+  // Without the rows checked off and gone, until the lists are read again.
+  const tasks = useShownTasks(
+    useMemo(
+      () => (matches.isPlaceholderData ? [] : (matches.data?.pages.flat() ?? [])),
+      [matches.data, matches.isPlaceholderData],
+    ),
   );
   const completion = useRowCompletion();
   const justAdded = useJustAdded(listKey).ids;
-  const { laidOut, rowIds } = useLaidOutSections(home.data?.sections);
+  const sections = useShownSections(home.data?.sections);
+  const { laidOut, rowIds } = useLaidOutSections(sections);
   // The rows in the order they are read: the strip's, then each section's,
   // Beyond's after Coming up's days.
   const ids = useMemo(
@@ -122,7 +127,7 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
 
   let content;
   if (home.data && laidOut) {
-    const open = home.data.sections.reduce((n, s) => n + s.count, 0);
+    const open = (sections ?? home.data.sections).reduce((n, s) => n + s.count, 0);
     if (label !== null && matches.isError) {
       content = (
         <LoadFailure
@@ -181,7 +186,7 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
     content = <SectionsLoading layout={layout} />;
   }
 
-  const openTasks = home.data ? home.data.sections.reduce((n, s) => n + s.count, 0) : null;
+  const openTasks = sections ? sections.reduce((n, s) => n + s.count, 0) : null;
   const project = projects.data?.find((p) => p.id === projectId) ?? home.data?.project;
   return (
     <>

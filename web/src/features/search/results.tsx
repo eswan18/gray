@@ -7,6 +7,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 
 import type { DateString, Task } from "@/api/types.gen";
+import type { CompleteHow } from "@/features/complete/use-complete";
 import type { Layout } from "@/lib/use-layout";
 import { TaskRow } from "@/ui/task-row";
 
@@ -26,7 +27,7 @@ export interface ResultsProps {
   selectedId: string | null;
   completing: ReadonlySet<string>;
   advanced: ReadonlySet<string>;
-  onComplete(task: Task): void;
+  onComplete(task: Task, how?: CompleteHow): void;
   /** Every result is here: no further page may come. */
   complete: boolean;
   /** Called while more may come, as the rows near the window near the end of those here; the caller asks for the next page, once. */

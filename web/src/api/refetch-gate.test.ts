@@ -150,6 +150,44 @@ describe("a change to one task", () => {
   });
 });
 
+describe("nextRead", () => {
+  /** Whether p has settled, after the promises waiting on it have run. */
+  async function settled(p: Promise<void>): Promise<boolean> {
+    let done = false;
+    void p.then(() => (done = true));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    return done;
+  }
+
+  it("settles once the read the last release runs has ended, not at an earlier release", async () => {
+    const { qc, gate } = setUp();
+    const reads: (() => void)[] = [];
+    const invalidate = vi
+      .spyOn(qc, "invalidateQueries")
+      .mockImplementation(() => new Promise<void>((resolve) => reads.push(resolve)));
+    const first = gate.hold();
+    const second = gate.hold();
+    gate.taskChanged(A);
+    const read = gate.nextRead();
+    first();
+    expect(await settled(read)).toBe(false);
+    second();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.taskLists });
+    expect(await settled(read)).toBe(false);
+    // The lists' read, not the task's own.
+    reads[0]();
+    expect(await settled(read)).toBe(true);
+  });
+
+  it("settles at once when the gate is free, with the read", async () => {
+    const { gate } = setUp();
+    gate.taskChanged(A);
+    const read = gate.nextRead();
+    gate.invalidateLists();
+    expect(await settled(read)).toBe(true);
+  });
+});
+
 describe("the provider", () => {
   it("gives its gate to useRefetchGate", () => {
     const gate = new RefetchGate(new QueryClient());

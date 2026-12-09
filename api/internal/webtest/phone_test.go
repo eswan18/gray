@@ -77,6 +77,9 @@ func TestPhone(t *testing.T) {
 	h.WaitText("Completed “Call the bank”")
 	h.WaitGone(row)
 	assert.NotNil(t, h.Task(u, id).CompletedAt, "the swipe completed it")
+	// The row goes long before its toast, which would cover what is
+	// measured next: the window is let close.
+	h.WaitGone(Button("Undo"))
 
 	sizes := []El{Button("Search"), Button("Account"), add, Checkbox("Complete “Feed the cat”")}
 	for _, e := range sizes {

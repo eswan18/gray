@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useHome } from "@/api/hooks";
 import { keys } from "@/api/keys";
 import type { Home } from "@/api/types.gen";
+import { useShownSections } from "@/features/complete/completions";
 import { LoadFailure, SectionsLoading, useRefreshFailure } from "@/features/home/list-states";
 import { Sections, useLaidOutSections, useSectionSelection } from "@/features/home/sections";
 import { useJustAdded } from "@/features/quick-add/just-added";
@@ -63,7 +64,9 @@ export function HomeScreen() {
   const provisional = useProvisional(keys.home);
   const completion = useRowCompletion();
   const justAdded = useJustAdded().ids;
-  const { laidOut, rowIds } = useLaidOutSections(home.data?.sections);
+  // Without the rows checked off and gone, until the lists are read again.
+  const sections = useShownSections(home.data?.sections);
+  const { laidOut, rowIds } = useLaidOutSections(sections);
   // The rows in the order they are read: the "Just added" strip's (above
   // the sections, under quick add), then each section's, Beyond's after
   // Coming up's days.
@@ -79,7 +82,7 @@ export function HomeScreen() {
   if (home.data && laidOut) {
     const data: Home = home.data;
     const welcomed = showsWelcome(data.ever_had_task, welcome);
-    const empty = data.sections.every((s) => s.count === 0);
+    const empty = (sections ?? data.sections).every((s) => s.count === 0);
     content = (
       <>
         {welcomed ? <WelcomeSlot today={data.today} layout={layout} /> : null}

@@ -16,6 +16,7 @@ export class RefetchGate {
   private holds = 0;
   private listsPending = false;
   private readonly tasksPending = new Set<string>();
+  private readonly reads: (() => void)[] = [];
 
   constructor(private readonly qc: QueryClient) {}
 
@@ -52,12 +53,29 @@ export class RefetchGate {
     if (!this.held) this.flush();
   }
 
+  /**
+   * Settles once the next read of the lists, asked for before this call
+   * (taskChanged, invalidateLists) and run now or when the gate is
+   * released, has ended, answered or not: a list nothing shows is only
+   * marked to be read, which ends it at once. A row a completion took off
+   * the screen stays off until then (features/complete), so that the
+   * lists' older copy never shows it again.
+   */
+  nextRead(): Promise<void> {
+    return new Promise((resolve) => this.reads.push(resolve));
+  }
+
   private flush(): void {
     const tasks = [...this.tasksPending];
     this.tasksPending.clear();
+    const reads = this.reads.splice(0);
     if (this.listsPending) {
       this.listsPending = false;
-      void this.qc.invalidateQueries({ queryKey: keys.taskLists });
+      void this.qc
+        .invalidateQueries({ queryKey: keys.taskLists })
+        .finally(() => reads.forEach((read) => read()));
+    } else {
+      reads.forEach((read) => read());
     }
     for (const taskId of tasks) void this.qc.invalidateQueries({ queryKey: keys.task(taskId) });
   }
