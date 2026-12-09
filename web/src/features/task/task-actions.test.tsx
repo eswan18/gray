@@ -139,10 +139,10 @@ describe("Skip this one", () => {
     const { srv, user } = await open(WEEKLY, { skipTo: "2026-12-12" });
     srv.hold("PATCH");
     await user.click(screen.getByRole("button", { name: "Due: Today, change" }));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.type(screen.getByLabelText("Due date"), "2026-12-05");
-    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "Saturday 5 December 2026" }));
     await settle(() => srv.writes().length === 1);
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
     await user.click(button("Skip this one")!);
     await brief();
     expect(srv.writes()).toEqual(['PATCH {"due_date":"2026-12-05"}']);

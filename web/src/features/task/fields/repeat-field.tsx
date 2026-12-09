@@ -226,12 +226,12 @@ export function RepeatField({
   );
 }
 
-type EditorProps = Required<Omit<RepeatFieldProps, "startEditing" | "onDone">> & {
+export type RepeatEditorProps = Required<Omit<RepeatFieldProps, "startEditing" | "onDone">> & {
   labelId: string;
   onClose(): void;
 };
 
-function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProps) {
+export function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: RepeatEditorProps) {
   const id = useId();
   const ids = {
     preset: `${id}-preset`,

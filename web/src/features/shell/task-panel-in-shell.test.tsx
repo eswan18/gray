@@ -270,9 +270,11 @@ describe("a completion while the panel's edit of the task is on its way", () => 
     await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
     const user = userEvent.setup();
     await user.click(within(panel()).getByRole("button", { name: /^Due: .*, change$/ }));
-    fireEvent.change(within(panel()).getByLabelText("Due date"), { target: { value: TOMORROW } });
-    await user.click(within(panel()).getByRole("button", { name: "Save" }));
+    const due = screen.getByRole("dialog", { name: "Due" });
+    await user.click(within(due).getByRole("button", { name: /^Tomorrow / }));
     await waitFor(() => expect(s.count(`PATCH ${rent.id}`)).toBe(1));
+    await user.click(within(due).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Due" })).toBeNull());
     const counts = countHolds(view.gate);
     vi.useFakeTimers();
     return { s, view, counts };

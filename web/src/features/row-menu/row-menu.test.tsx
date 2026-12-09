@@ -452,17 +452,21 @@ describe("the items", () => {
     );
   });
 
-  it("Due… opens the panel's Due and Repeats under the row, the date's editor open and focused", async () => {
+  it("Due… opens the panel's Due picker under the row, on the task's day", async () => {
     const s = await open();
     await s.user.click(more("Pay rent"));
     await s.user.click(item(/^Due…/));
     const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
-    await waitFor(() => expect(within(due).getByLabelText("Due date")).toHaveFocus());
-    expect(within(due).getByLabelText("Due date")).toHaveValue(TODAY);
+    await waitFor(() =>
+      expect(within(due).getByRole("button", { name: "Thursday 3 December 2026" })).toHaveFocus(),
+    );
+    expect(within(due).getByRole("grid", { name: "Due date, December 2026" })).toBeInTheDocument();
     expect(
       within(due).getByRole("button", { name: "Repeats: Doesn't repeat, change" }),
     ).toBeInTheDocument();
-    expect(within(due).getByText("When overdue")).toBeInTheDocument();
+    expect(
+      within(due).getByRole("button", { name: "When overdue: Stays overdue, change" }),
+    ).toBeInTheDocument();
     const quick = within(within(due).getByRole("group", { name: "Quick dates" }))
       .getAllByRole("button")
       .map((b) => b.textContent);
@@ -472,30 +476,23 @@ describe("the items", () => {
       "In a week Thu 10 Dec",
       "No date",
     ]);
-    // Save sends the field's edit, as the panel's does, and the editor stays open.
-    fireEvent.change(within(due).getByLabelText("Due date"), { target: { value: "2026-12-08" } });
-    await s.user.click(within(due).getByRole("button", { name: "Save" }));
+    // A day chosen saves as the panel's does, and the picker stays open.
+    await s.user.click(within(due).getByRole("button", { name: "Tuesday 8 December 2026" }));
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-08"}']));
-    await waitFor(() =>
-      expect(within(due).getByRole("button", { name: "Due: Tue 8 Dec, change" })).toHaveFocus(),
-    );
+    expect(screen.getByRole("dialog", { name: "Due date of “Pay rent”" })).toBe(due);
     await s.user.click(within(due).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(more("Pay rent")).toHaveFocus());
   });
 
-  it("Due…'s quick dates send at once and close it", async () => {
+  it("Due…'s quick dates send at once, and No date clears it", async () => {
     const s = await open();
     await s.user.click(more("Pay rent"));
     await s.user.click(item(/^Due…/));
     const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
     await s.user.click(within(due).getByRole("button", { name: /^Tomorrow/ }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-04"}']));
-    await s.user.click(more("Pay rent"));
-    await s.user.click(item(/^Due…/));
-    const again = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
-    await s.user.click(within(again).getByRole("button", { name: "No date" }));
+    await s.user.click(within(due).getByRole("button", { name: "No date" }));
     await waitFor(() =>
       expect(writes(s)).toEqual([
         'PATCH {"due_date":"2026-12-04"}',
@@ -504,7 +501,7 @@ describe("the items", () => {
     );
   });
 
-  it("Due…'s quick date onto a day some months lack says, as the CLI warns, that the repeat skips them", async () => {
+  it("Due…'s Repeats line says, as the CLI warns, when a date moves the repeat onto a day some months lack", async () => {
     // A week from 24 December is the 31st, which February lacks.
     const card = {
       ...weekly,
@@ -519,25 +516,13 @@ describe("the items", () => {
     const due = await screen.findByRole("dialog", { name: "Due date of “Pay the card”" });
     await s.user.click(within(due).getByRole("button", { name: /^In a week/ }));
     await waitFor(() => expect(writes(s)).toEqual(['PATCH {"due_date":"2026-12-31"}']));
-    const notifications = screen.getByRole("region", { name: /^Notifications/ });
-    expect(
-      await within(notifications).findByText(
-        "Repeats every month on the 31st (months without a 31st are skipped)",
-      ),
-    ).toBeVisible();
-    expect(within(notifications).getByText("Rescheduled “Pay the card”")).toHaveClass(
-      "line-clamp-1",
+    await waitFor(() =>
+      expect(
+        within(due).getByRole("button", {
+          name: "Repeats: Every month on the 31st (months without a 31st are skipped), on schedule, change",
+        }),
+      ).toBeInTheDocument(),
     );
-
-    // Back to the 25th, which every month has: nothing is said.
-    await s.user.click(more("Pay the card"));
-    await s.user.click(item(/^Due…/));
-    const again = await screen.findByRole("dialog", { name: "Due date of “Pay the card”" });
-    await s.user.click(within(again).getByRole("button", { name: /^Tomorrow/ }));
-    await waitFor(() => expect(writes(s)).toHaveLength(2));
-    // Answered: the row shows the 25th, and no second toast came with it.
-    await waitFor(() => expect(within(rowOf(card)).getByText("Fri 25 Dec")).toBeInTheDocument());
-    expect(within(notifications).queryAllByRole("listitem")).toHaveLength(1);
   });
 
   it("Due… offers a repeating task no No date: it needs one", async () => {
@@ -682,14 +667,16 @@ describe("on a phone", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Pay rent" })).toHaveFocus());
   });
 
-  it("Due… opens a sheet of its own, the date's editor focused", async () => {
+  it("Due… opens a sheet of its own, focus on the task's day", async () => {
     const s = await open(rent, { layout: "phone" });
     await hold("Pay rent");
     await s.user.click(within(sheet()).getByRole("button", { name: /^Due…/ }));
     const due = await screen.findByRole("dialog", { name: "Due date of “Pay rent”" });
     // A phone's sheet, drawn as every one is (SheetContent).
     expectPhoneSheet(due);
-    await waitFor(() => expect(within(due).getByLabelText("Due date")).toHaveFocus());
+    await waitFor(() =>
+      expect(within(due).getByRole("button", { name: "Thursday 3 December 2026" })).toHaveFocus(),
+    );
   });
 
   it("Project and Labels open in place, read only then; the labels are the panel's own picker", async () => {

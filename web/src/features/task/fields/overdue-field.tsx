@@ -3,13 +3,11 @@ import { useState } from "react";
 
 import type { Task } from "@/api/types.gen";
 import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
-import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { ChoiceList } from "@/features/task/pickers/choice-list";
+import type { FieldSend } from "@/features/task/pickers/due-picker";
 import { overdueWords } from "@/lib/repeat";
 
 const MODES = ["stay", "bump_today", "bump_next", "expire"] as const;
-const NAMES = ["overdue_mode", "rrule", "due_date"] as const;
-
 /** Why a one-off task cannot move to its next occurrence. */
 export const REPEATING_ONLY = "Repeating tasks only";
 
@@ -23,14 +21,14 @@ export const REPEATING_ONLY = "Repeating tasks only";
 export function OverdueField({
   task,
   layout,
-  save,
+  overdue: { error, send },
 }: {
   task: Pick<Task, "overdue_mode" | "rrule">;
   layout: FieldLayout;
-  save: SaveTask;
+  /** The overdue mode's save, which the Due picker's When overdue line shares. */
+  overdue: FieldSend;
 }) {
   const [open, setOpen] = useState(false);
-  const { error, send } = useFieldSave(save, NAMES);
   return (
     <FieldRow
       icon={History}

@@ -734,7 +734,11 @@ describe("When overdue", () => {
     ["expire", "Expires"],
   ])("shows %s as %j, as an editable value", (mode, words) => {
     render(
-      <OverdueField task={makeTask({ overdue_mode: mode })} layout="desktop" save={vi.fn()} />,
+      <OverdueField
+        task={makeTask({ overdue_mode: mode })}
+        layout="desktop"
+        overdue={{ send: vi.fn(), error: undefined }}
+      />,
     );
     expect(screen.getByText("When overdue")).toBeInTheDocument();
     expect(screen.getByText(words)).toBeInTheDocument();
@@ -749,7 +753,9 @@ describe("When overdue", () => {
       const user = userEvent.setup();
       const save = vi.fn(async () => undefined);
       const task = repeats ? repeating("FREQ=DAILY") : makeTask();
-      render(<OverdueField task={task} layout="phone" save={save} />);
+      render(
+        <OverdueField task={task} layout="phone" overdue={{ send: save, error: undefined }} />,
+      );
 
       await user.click(screen.getByRole("button", { name: "When overdue: Stays overdue, change" }));
       const list = screen.getByRole("listbox", { name: "When overdue" });

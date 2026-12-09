@@ -165,6 +165,7 @@ describe("on desktop", () => {
 
     await user.click(screen.getByRole("button", { name: /^Due: / }));
     await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
     expect(screen.getByRole("button", { name: /^Due: / })).toHaveFocus();
 
     // The repeat editor handles its own Escape.
@@ -371,11 +372,11 @@ describe("on a phone", () => {
     await user.keyboard("{Escape}");
     await settle(() => screen.queryByRole("textbox", { name: "Title" }) === null);
     expect(sheet()).toBeInTheDocument();
-    // A field's editor (field-row.tsx) too.
+    // A field's picker (picker.tsx) too.
     await user.click(screen.getByRole("button", { name: /^Due: / }));
-    expect(screen.getByLabelText("Due date")).toBeInTheDocument();
+    expect(screen.getByRole("grid", { name: /^Due date, / })).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    await settle(() => screen.queryByLabelText("Due date") === null);
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
     expect(sheet()).toBeInTheDocument();
     expect(where()).toBe(`/task/${RENT.id}`);
     // Nothing on top: the sheet closes.
@@ -513,8 +514,8 @@ describe("on a phone", () => {
       host: { complete: vi.fn() },
     });
     await settle(loaded);
-    const small = () =>
-      [...sheet().querySelectorAll<HTMLElement>("button, input, select, textarea")]
+    const small = (within: HTMLElement = sheet()) =>
+      [...within.querySelectorAll<HTMLElement>("button, input, select, textarea")]
         .filter((el) => !/\b(?:size|min-h)-(?:1[1-9]|[2-9]\d)\b/.test(el.className))
         .map((el) => el.getAttribute("aria-label") ?? el.textContent);
     expect(small()).toEqual([]);
@@ -524,10 +525,17 @@ describe("on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Edit description" }));
     expect(small()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    for (const row of [/^Due: /, /^Add a ready date$/]) {
+    // The pickers, each a sheet of its own over the task's.
+    for (const [row, name] of [
+      [/^Due: /, "Due"],
+      [/^Add a ready date$/, "Ready"],
+      [/^Priority: /, "Priority"],
+    ] as const) {
       await user.click(screen.getByRole("button", { name: row }));
-      expect(small()).toEqual([]);
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      const picker = screen.getByRole("dialog", { name });
+      expect(small(picker)).toEqual([]);
+      await user.click(within(picker).getByRole("button", { name: "Done" }));
+      await settle(() => screen.queryByRole("dialog", { name }) === null);
     }
   });
 });
@@ -711,15 +719,25 @@ describe("accessibility", () => {
     expect(await violations()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
-    // Due, with its date emptied (a repeating task's is required).
+    // The Due picker, its calendar and lines, then a date the server refuses.
+    srv.refuseNext(
+      gray(400, "VALIDATION_ERROR", "The task is not valid", {
+        fields: { due_date: ["due_date must be between 1900-01-01 and 2200-12-31"] },
+      }),
+    );
     await user.click(screen.getByRole("button", { name: /^Due: / }));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    const due = screen.getByRole("dialog", { name: "Due" });
     expect(await violations()).toEqual([]);
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(within(due).getByRole("button", { name: /^Tomorrow / }));
+    await settle(() => within(due).queryByRole("alert") !== null);
+    expect(await violations()).toEqual([]);
+    // The When overdue line's own list, in the picker's place.
+    await user.click(within(due).getByRole("button", { name: /^When overdue: / }));
+    expect(await violations()).toEqual([]);
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
 
-    // Ready's lead, refused by the server: the message beside it.
+    // Ready's lead, refused by the server once its picker has closed: the message beside it.
     srv.refuseNext(
       gray(400, "VALIDATION_ERROR", "The task is not valid", {
         fields: { ready_lead_days: ["ready_lead_days must be from 0 to 3660"] },
@@ -727,10 +745,21 @@ describe("accessibility", () => {
     );
     await user.click(screen.getByRole("button", { name: /^Ready: / }));
     expect(await violations()).toEqual([]);
-    await user.type(screen.getByRole("spinbutton", { name: "Days before due" }), "1");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await settle(() => screen.queryByRole("alert") !== null);
+    const ready = screen.getByRole("dialog", { name: "Ready" });
+    await user.type(within(ready).getByRole("spinbutton", { name: "Days before due" }), "1");
+    await user.click(within(ready).getByRole("button", { name: "Save" }));
+    await settle(
+      () =>
+        screen.queryByRole("dialog", { name: "Ready" }) === null &&
+        screen.queryByText("ready_lead_days must be from 0 to 3660") !== null,
+    );
     expect(await violations()).toEqual([]);
+
+    // A list's picker.
+    await user.click(screen.getByRole("button", { name: /^Priority: / }));
+    expect(await violations()).toEqual([]);
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Priority" }) === null);
 
     // The repeat editor, in its row.
     await user.click(screen.getByRole("button", { name: /^Repeats: / }));

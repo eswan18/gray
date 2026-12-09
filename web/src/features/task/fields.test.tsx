@@ -66,6 +66,14 @@ const valueOf = (label: string) =>
 const form = (label: string) => screen.getByRole("form", { name: label });
 /** The Schedule group's headline for a task with no due date. */
 const addDate = () => screen.getByRole("button", { name: "Add a date" });
+/** A picker, named by the row it changes. */
+const picker = (name: string) => screen.getByRole("dialog", { name });
+const grid = (name: string) => screen.getByRole("grid", { name });
+/** A calendar's day, by its whole name. */
+const day = (name: string) => screen.getByRole("button", { name });
+/** As shows, for a row under an open picker, which hides the page from the accessibility tree. */
+const showsBehind = (label: string, text: string) =>
+  screen.queryByRole("button", { name: `${label}: ${text}, change`, hidden: true }) !== null;
 /** Whether the row's value button reads "<label>: <text>, change": what the screen shows now. */
 const shows = (label: string, text: string) =>
   screen.queryByRole("button", { name: `${label}: ${text}, change` }) !== null;
@@ -481,6 +489,14 @@ describe("drafts", () => {
 });
 
 describe("the due date", () => {
+  // The calendar's week starts where the locale's does: Monday, as in the
+  // browser suite's en-GB (jsdom says en-US).
+  beforeEach(() => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it.each([
     [{ due_date: "2026-12-03", due_time: "14:30" }, "Today, 14:30"],
     [{ due_date: "2026-12-03", due_time: null }, "Today"],
@@ -535,67 +551,145 @@ describe("the due date", () => {
     expect(srv.bodies()).toEqual(['{"due_date":"2026-12-04"}']);
   });
 
-  it("sends a date alone, and its time disabled until there is a date", async () => {
-    const { srv, user } = await openTask(makeTask());
+  it("opens the Due picker from the date, on the task's day, with today marked", async () => {
+    const { user } = await openTask(makeTask({ due_date: "2026-12-10" }));
+    expect(valueOf("Due")).toHaveAttribute("aria-haspopup", "dialog");
+    await user.click(valueOf("Due"));
+    expect(picker("Due")).toBeInTheDocument();
+    expect(grid("Due date, December 2026")).toBeInTheDocument();
+    expect(day("Thursday 10 December 2026")).toHaveFocus();
+    expect(day("Thursday 10 December 2026").closest("td")).toHaveAttribute("aria-selected", "true");
+    expect(day("Thursday 3 December 2026")).toHaveAttribute("aria-current", "date");
+    // One day in the Tab order: the one the keys are on.
+    expect(
+      within(grid("Due date, December 2026"))
+        .getAllByRole("button")
+        .filter((b) => b.tabIndex === 0),
+    ).toEqual([day("Thursday 10 December 2026")]);
+    // Monday first, the test's locale's week.
+    expect(
+      within(grid("Due date, December 2026"))
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
+  });
+
+  it("saves a day chosen at once, showing it, and stays open", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
     srv.pause();
+    await user.click(valueOf("Due"));
+    await user.click(day("Tuesday 15 December 2026"));
+    await settle(() => srv.patches.length === 1 && showsBehind("Due", "Tue 15 Dec"));
+    expect(srv.bodies()).toEqual(['{"due_date":"2026-12-15"}']);
+    expect(picker("Due")).toBeInTheDocument();
+    expect(day("Tuesday 15 December 2026").closest("td")).toHaveAttribute("aria-selected", "true");
+    srv.resume();
+    // The day the task has already sends nothing.
+    await user.click(day("Tuesday 15 December 2026"));
+    await settleSteps();
+    expect(srv.patches).toHaveLength(1);
+  });
+
+  it("opens on today from Add a date, the time disabled until a quick date gives one", async () => {
+    const { srv, user } = await openTask(makeTask());
     await user.click(addDate());
-    const date = screen.getByLabelText("Due date");
-    const time = screen.getByLabelText("Due time");
-    expect(date).toHaveFocus();
+    expect(day("Thursday 3 December 2026")).toHaveFocus();
+    const time = within(picker("Due")).getByLabelText("Due time");
     expect(time).toBeDisabled();
     expect(time).toHaveAccessibleDescription("A time needs a date.");
-    await user.type(date, "2026-12-10");
-    expect(time).toBeEnabled();
-    await user.click(press("Due", "Save"));
-    // On screen before the answer.
-    await settle(() => srv.patches.length === 1 && shows("Due", "Thu 10 Dec"));
-    expect(srv.bodies()).toEqual(['{"due_date":"2026-12-10"}']);
-    srv.resume();
+    expect(within(picker("Due")).queryByRole("button", { name: "No date" })).toBeNull();
+    await user.click(within(picker("Due")).getByRole("button", { name: "Tomorrow Fri 4 Dec" }));
+    await settle(() => srv.patches.length === 1 && showsBehind("Due", "Fri 4 Dec"));
+    expect(srv.bodies()).toEqual(['{"due_date":"2026-12-04"}']);
+    // Still open, on the same button, which now names the date.
+    expect(picker("Due")).toBeInTheDocument();
+    expect(
+      within(picker("Due")).getByRole("button", { name: "Tomorrow Fri 4 Dec" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(within(picker("Due")).getByLabelText("Due time")).toBeEnabled();
   });
 
-  it("sends a date and a time together, and only what changed", async () => {
+  it("moves through the days by the keys, into other months, and chooses on Enter", async () => {
     const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
     await user.click(valueOf("Due"));
-    await user.type(screen.getByLabelText("Due time"), "09:30");
+    const on = (name: string) => expect(day(name)).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    on("Friday 11 December 2026");
+    await user.keyboard("{ArrowDown}");
+    on("Friday 18 December 2026");
+    await user.keyboard("{Home}");
+    on("Monday 14 December 2026");
+    await user.keyboard("{End}");
+    on("Sunday 20 December 2026");
+    await user.keyboard("{ArrowLeft}{ArrowUp}");
+    on("Saturday 12 December 2026");
+    await user.keyboard("{PageDown}");
+    on("Tuesday 12 January 2027");
+    expect(grid("Due date, January 2027")).toBeInTheDocument();
+    await user.keyboard("{Shift>}{PageUp}{/Shift}");
+    on("Monday 12 January 2026");
+    await user.keyboard("{PageUp}");
+    on("Friday 12 December 2025");
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
     await user.keyboard("{Enter}");
     await settle(() => srv.patches.length === 1);
-    expect(srv.bodies()).toEqual(['{"due_time":"09:30"}']);
-    await settle(() => shows("Due", "Thu 10 Dec, 09:30"));
-
-    await user.click(valueOf("Due"));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.type(screen.getByLabelText("Due date"), "2026-12-11");
-    await user.click(press("Due", "Save"));
-    await settle(() => srv.patches.length === 2);
-    expect(srv.bodies()[1]).toBe('{"due_date":"2026-12-11"}');
+    expect(srv.bodies()).toEqual(['{"due_date":"2025-12-12"}']);
   });
 
-  it("clears both the date and the time", async () => {
-    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10", due_time: "09:30" }));
+  it("keeps the day of a month that has it, and the month's last when it has not", async () => {
+    const { user } = await openTask(makeTask({ due_date: "2027-01-31" }));
     await user.click(valueOf("Due"));
+    await user.keyboard("{PageDown}");
+    expect(day("Sunday 28 February 2027")).toHaveFocus();
+  });
+
+  it("turns the month by its buttons, which stop at the dates the server takes", async () => {
+    const { user } = await openTask(makeTask({ due_date: "2200-12-15" }));
+    await user.click(valueOf("Due"));
+    const next = within(picker("Due")).getByRole("button", { name: "Next month" });
+    expect(next).toBeDisabled();
+    await user.click(within(picker("Due")).getByRole("button", { name: "Previous month" }));
+    expect(grid("Due date, November 2200")).toBeInTheDocument();
+    expect(next).toBeEnabled();
+  });
+
+  it("sends the time on Enter, only what changed, and an emptied time as null", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
+    await user.click(valueOf("Due"));
+    const time = within(picker("Due")).getByLabelText("Due time");
+    await user.type(time, "09:30");
+    await settleSteps();
+    expect(srv.patches).toEqual([]);
+    await user.keyboard("{Enter}");
+    await settle(() => srv.patches.length === 1 && showsBehind("Due", "Thu 10 Dec, 09:30"));
+    expect(srv.bodies()).toEqual(['{"due_time":"09:30"}']);
+    // Leaving it unchanged sends nothing.
+    await user.tab();
+    await settleSteps();
+    expect(srv.patches).toHaveLength(1);
+    await user.clear(time);
+    await user.tab();
+    await settle(() => srv.patches.length === 2);
+    expect(srv.bodies()[1]).toBe('{"due_time":null}');
+  });
+
+  it("clears both the date and the time on No date, for a one-off", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10", due_time: "09:30" }));
     srv.pause();
-    await user.click(press("Due", "Clear"));
+    await user.click(valueOf("Due"));
+    await user.click(within(picker("Due")).getByRole("button", { name: "No date" }));
     await settle(
       () =>
-        srv.patches.length === 1 && screen.queryByRole("button", { name: "Add a date" }) !== null,
+        srv.patches.length === 1 &&
+        screen.queryByRole("button", { name: "Add a date", hidden: true }) !== null,
     );
     expect(srv.bodies()).toEqual(['{"due_date":null,"due_time":null}']);
     srv.resume();
   });
 
-  it("sends nulls for both when the date is emptied, and nothing when unchanged", async () => {
-    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10", due_time: "09:30" }));
-    await user.click(valueOf("Due"));
-    await user.click(press("Due", "Save"));
-    await user.click(valueOf("Due"));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.click(press("Due", "Save"));
-    await settle(() => srv.patches.length === 1);
-    expect(srv.bodies()).toEqual(['{"due_date":null,"due_time":null}']);
-  });
-
-  it("has no Clear for a repeating task, and refuses an empty date without a request", async () => {
-    const { srv, user } = await openTask(
+  it("has no No date for a repeating task, which needs its date", async () => {
+    const { user } = await openTask(
       makeTask({
         due_date: "2026-12-10",
         rrule: "FREQ=DAILY",
@@ -604,19 +698,10 @@ describe("the due date", () => {
       }),
     );
     await user.click(valueOf("Due"));
-    expect(within(form("Due")).queryByRole("button", { name: "Clear" })).toBeNull();
-    expect(screen.getByLabelText("Due date")).toBeRequired();
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.click(press("Due", "Save"));
-    expect(screen.getByRole("alert")).toHaveTextContent("A repeating task needs a due date.");
-    expect(screen.getByLabelText("Due date")).toHaveAccessibleDescription(
-      "A repeating task needs a due date.",
-    );
-    await settle(() => true);
-    expect(srv.patches).toEqual([]);
+    expect(within(picker("Due")).queryByRole("button", { name: "No date" })).toBeNull();
   });
 
-  it("shows the server's message for the date beside Due, with the old date again", async () => {
+  it("shows the server's message in the picker, and beside the date once it has closed", async () => {
     const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
     srv.refuseNext(
       gray(400, "VALIDATION_ERROR", "The task is not valid", {
@@ -624,49 +709,87 @@ describe("the due date", () => {
       }),
     );
     await user.click(valueOf("Due"));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.type(screen.getByLabelText("Due date"), "2201-01-01");
-    await user.click(press("Due", "Save"));
-    await settle(() => screen.queryByRole("alert") !== null);
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    await user.click(day("Friday 11 December 2026"));
+    await settle(() => within(picker("Due")).queryByRole("alert") !== null);
+    expect(within(picker("Due")).getByRole("alert")).toHaveTextContent(
       "due_date must be between 1900-01-01 and 2200-12-31",
     );
+    await user.keyboard("{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
+    expect(valueOf("Due")).toHaveFocus();
     expect(valueOf("Due")).toHaveTextContent("Thu 10 Dec");
     expect(valueOf("Due")).toHaveAccessibleDescription(
       "in 7 days due_date must be between 1900-01-01 and 2200-12-31",
     );
   });
 
-  it("keeps the date being chosen when the task is read again", async () => {
+  it("closes on Escape only itself, focus back on the date, and on Done", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
+    await user.click(valueOf("Due"));
+    await user.keyboard("{ArrowRight}{Escape}");
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
+    expect(valueOf("Due")).toHaveFocus();
+    expect(screen.getByRole("complementary")).toBeInTheDocument();
+    await user.click(valueOf("Due"));
+    await user.click(within(picker("Due")).getByRole("button", { name: "Done" }));
+    await settle(() => screen.queryByRole("dialog", { name: "Due" }) === null);
+    expect(valueOf("Due")).toHaveFocus();
+    expect(srv.patches).toEqual([]);
+  });
+
+  it("opens Ready and When overdue in its place from its lines, Back coming back to the line", async () => {
+    const { srv, user } = await openTask(makeTask({ due_date: "2026-12-10" }));
+    await user.click(valueOf("Due"));
+    const line = (name: RegExp) => within(picker("Due")).getByRole("button", { name });
+    expect(line(/^Repeats: /)).toHaveAccessibleName("Repeats: Doesn't repeat, change");
+    await user.click(line(/^Ready: /));
+    expect(within(picker("Due")).getByRole("heading", { name: "Ready" })).toBeInTheDocument();
+    expect(day("Thursday 3 December 2026")).toHaveFocus();
+    await user.click(within(picker("Due")).getByRole("button", { name: "Back" }));
+    expect(line(/^Ready: /)).toHaveFocus();
+
+    await user.click(line(/^When overdue: /));
+    const list = within(picker("Due")).getByRole("listbox", { name: "When overdue" });
+    expect(list).toHaveFocus();
+    await user.click(within(list).getByRole("option", { name: "Moves to today" }));
+    await settle(
+      () =>
+        srv.patches.length === 1 &&
+        line(/^When overdue: /).getAttribute("aria-label") ===
+          "When overdue: Moves to today, change",
+    );
+    expect(srv.bodies()).toEqual(['{"overdue_mode":"bump_today"}']);
+    expect(line(/^When overdue: /)).toHaveFocus();
+  });
+
+  it("keeps a time being typed when the task is read again", async () => {
     const t = makeTask({ due_date: "2026-12-10" });
     const { srv, user, queryClient } = await openTask(t);
     await user.click(valueOf("Due"));
-    await user.clear(screen.getByLabelText("Due date"));
-    await user.type(screen.getByLabelText("Due date"), "2026-12-24");
-    srv.task = {
-      ...t,
-      title: "Renamed in the CLI",
-      due_date: "2026-12-12",
-      display_due_date: "2026-12-12",
-    };
+    await user.type(within(picker("Due")).getByLabelText("Due time"), "08:15");
+    srv.task = { ...t, title: "Renamed in the CLI" };
     void queryClient.refetchQueries({ queryKey: keys.task(t.id) });
-    await settle(() => shows("Title", "Renamed in the CLI"));
-    expect(screen.getByLabelText("Due date")).toHaveValue("2026-12-24");
+    await settle(() => showsBehind("Title", "Renamed in the CLI"));
+    expect(within(picker("Due")).getByLabelText("Due time")).toHaveValue("08:15");
   });
 });
 
 describe("when it is ready", () => {
-  it("is a date for a one-off task, cleared to null", async () => {
+  it("is a date for a one-off task, chosen from its pill's calendar, then the row's, cleared to null", async () => {
     const { srv, user } = await openTask(makeTask({ ready_date: null }));
     expect(screen.queryByRole("button", { name: /^Ready: / })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Add a ready date" }));
-    await user.type(screen.getByLabelText("Ready date"), "2026-12-08");
-    await user.click(press("Ready", "Save"));
+    expect(grid("Ready date, December 2026")).toBeInTheDocument();
+    expect(day("Thursday 3 December 2026")).toHaveFocus();
+    await user.click(day("Tuesday 8 December 2026"));
+    // Chosen, it closes, and focus goes to the row the pill gave way to.
     await settle(() => srv.patches.length === 1 && shows("Ready", "Tue 8 Dec"));
     expect(srv.bodies()).toEqual(['{"ready_date":"2026-12-08"}']);
+    await settle(() => document.activeElement === valueOf("Ready"));
 
     await user.click(valueOf("Ready"));
-    await user.click(press("Ready", "Clear"));
+    expect(day("Tuesday 8 December 2026")).toHaveFocus();
+    await user.click(within(picker("Ready")).getByRole("button", { name: "Clear" }));
     await settle(
       () =>
         srv.patches.length === 2 &&
@@ -687,29 +810,28 @@ describe("when it is ready", () => {
     expect(valueOf("Ready")).toHaveTextContent("2 days before");
     expect(valueOf("Ready")).toHaveTextContent("Tue 8 Dec");
     expect(valueOf("Ready")).toHaveAccessibleName("Ready: 2 days before each due date, change");
-    expect(screen.queryByLabelText("Ready date")).toBeNull();
 
     await user.click(valueOf("Ready"));
     const days = screen.getByRole("spinbutton", { name: "Days before due" });
+    expect(days).toHaveFocus();
     expect(days).toHaveValue(2);
     await user.clear(days);
     await user.type(days, "3661");
-    await user.click(press("Ready", "Save"));
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    await user.click(within(picker("Ready")).getByRole("button", { name: "Save" }));
+    expect(within(picker("Ready")).getByRole("alert")).toHaveTextContent(
       "Enter a whole number of days from 0 to 3,660.",
     );
     expect(days).toHaveAccessibleDescription("Enter a whole number of days from 0 to 3,660.");
-    await settle(() => true);
+    await settleSteps();
     expect(srv.patches).toEqual([]);
 
     await user.clear(days);
-    await user.type(days, "0");
-    await user.click(press("Ready", "Save"));
+    await user.type(days, "0{Enter}");
     await settle(() => srv.patches.length === 1 && shows("Ready", "On each due date"));
     expect(srv.bodies()).toEqual(['{"ready_lead_days":0}']);
 
     await user.click(valueOf("Ready"));
-    await user.click(press("Ready", "Clear"));
+    await user.click(within(picker("Ready")).getByRole("button", { name: "Clear" }));
     await settle(
       () =>
         srv.patches.length === 2 &&
@@ -718,7 +840,7 @@ describe("when it is ready", () => {
     expect(srv.bodies()[1]).toBe('{"ready_lead_days":null}');
   });
 
-  it("shows the server's message for the lead beside Ready", async () => {
+  it("shows the server's message for the lead under its pill once taken back", async () => {
     const { srv, user } = await openTask(
       makeTask({
         due_date: "2026-12-10",
@@ -733,10 +855,10 @@ describe("when it is ready", () => {
       }),
     );
     await user.click(screen.getByRole("button", { name: "Add a ready lead" }));
-    await user.type(screen.getByRole("spinbutton", { name: "Days before due" }), "5");
-    await user.keyboard("{Enter}");
+    await user.type(screen.getByRole("spinbutton", { name: "Days before due" }), "5{Enter}");
     await settle(() => screen.queryByRole("alert") !== null);
     expect(screen.getByRole("alert")).toHaveTextContent("ready_lead_days must be from 0 to 3660");
+    expect(screen.getByRole("button", { name: "Add a ready lead" })).toBeInTheDocument();
   });
 });
 

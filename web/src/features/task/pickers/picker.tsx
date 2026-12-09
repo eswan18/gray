@@ -27,6 +27,8 @@ export type PickerProps = {
   shape?: "list" | "form";
   /** Where focus goes as it opens: the first control in it unless this prevents that. */
   onOpenAutoFocus?(e: Event): void;
+  /** Where focus goes as it closes: back to trigger unless this prevents that. */
+  onCloseAutoFocus?(e: Event): void;
 };
 
 /**
@@ -50,6 +52,7 @@ function PickerPopover({
   done = false,
   shape = "list",
   onOpenAutoFocus,
+  onCloseAutoFocus,
 }: PickerProps) {
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange} modal>
@@ -61,14 +64,15 @@ function PickerPopover({
           sideOffset={6}
           collisionPadding={16}
           onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={onCloseAutoFocus}
           // Above the phone's task sheet (z-40), as every popover is.
           className={cn(
             popover,
-            "z-50 flex max-h-[min(480px,var(--radix-popover-content-available-height))] flex-col",
+            "z-50 flex max-h-[min(640px,var(--radix-popover-content-available-height))] flex-col",
             "overflow-y-auto",
             shape === "list"
               ? "w-[min(280px,calc(100vw-32px))] gap-1 p-1"
-              : "w-[min(340px,calc(100vw-32px))] gap-3 p-3",
+              : "w-[min(360px,calc(100vw-32px))] gap-3 p-3",
           )}
         >
           {children}
@@ -93,6 +97,7 @@ function PickerSheet({
   children,
   shape = "list",
   onOpenAutoFocus,
+  onCloseAutoFocus,
 }: PickerProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -104,7 +109,11 @@ function PickerSheet({
             "motion-safe:transition-opacity motion-safe:duration-200 motion-safe:starting:opacity-0",
           )}
         />
-        <SheetContent aria-describedby={undefined} onOpenAutoFocus={onOpenAutoFocus}>
+        <SheetContent
+          aria-describedby={undefined}
+          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
           <div className="flex shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
             <Dialog.Title dir="auto" className="min-w-0 flex-1 truncate font-semibold">
               {title}
