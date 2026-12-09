@@ -232,12 +232,29 @@ treat a change to what it renders, stores or sends as a security change.
   platform's own height (Safari; Chrome on macOS), which the pinned
   headless browser does not show. The scrim is its own token, `scrim`,
   never `inverse`, which is light in the dark theme.
+- **A field typed in on a touch screen is at least 16 px.** iOS zooms
+  the page in as a field with smaller type takes focus, and leaves it
+  zoomed and panned sideways once the keyboard has gone. `index.css`
+  sets 16 px on every text field, textarea and select below the phone
+  width or under a coarse pointer, outside every layer so that it wins
+  over a field's own size; a field whose type is larger says so with
+  Tailwind's important modifier (the title's editor, `text-[21px]!`).
+  Never stop the zoom with `maximum-scale` or `user-scalable`, which
+  take the person's own pinch zoom away. The browser suite's
+  `TestPhoneFieldsAreAtLeast16px` measures every field a phone shows.
 - **A phone's sheet is drawn only by `SheetContent`**
   (`features/phone/sheet.tsx`), which puts `data-phone-sheet` on its
   dialog's content; that attribute is what moves the toasts below the
   sheet's header (`ui/toast.tsx`'s `TOASTS_AT`).
   `features/phone/sheet.test.tsx` fails if any other file puts it there,
-  or draws a sheet's look itself.
+  or draws a sheet's look itself. It also lays the sheet's foot: Safari
+  draws its bars and the on-screen keyboard's over the page's bottom, and
+  beneath them the document but no fixed element, so that without it the
+  page's rows show between a sheet and the keyboard. The foot is an
+  element of the sheet's colour placed in the document, not fixed, from
+  the visual viewport's bottom down; a press on it does not close the
+  sheet. `TestPhoneSheetsFitTheScreen` measures it, and that every sheet
+  lies across a phone's screen, Safari's side toolbar's inset included.
 - **Focus is the global ring** (`index.css`'s `:focus-visible`), except
   on a text field drawn bare inside a frame that is the visible control
   (quick add's inline field, the header's search): the frame draws it,

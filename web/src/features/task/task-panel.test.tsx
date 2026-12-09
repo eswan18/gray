@@ -459,9 +459,20 @@ describe("on a phone", () => {
   });
 
   describe("with the on-screen keyboard", () => {
-    type FakeViewport = EventTarget & { height: number; offsetTop: number; scale: number };
+    type FakeViewport = EventTarget & {
+      height: number;
+      offsetTop: number;
+      pageTop: number;
+      scale: number;
+    };
     function visualViewport(height: number): FakeViewport {
-      const vv = Object.assign(new EventTarget(), { height, offsetTop: 0, scale: 1, width: 390 });
+      const vv = Object.assign(new EventTarget(), {
+        height,
+        offsetTop: 0,
+        pageTop: 0,
+        scale: 1,
+        width: 390,
+      });
       Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
       return vv;
     }

@@ -350,9 +350,20 @@ describe("the sheet on each screen", () => {
 });
 
 describe("the on-screen keyboard", () => {
-  type FakeViewport = EventTarget & { height: number; offsetTop: number; scale: number };
+  type FakeViewport = EventTarget & {
+    height: number;
+    offsetTop: number;
+    pageTop: number;
+    scale: number;
+  };
   function visualViewport(height: number, offsetTop = 0): FakeViewport {
-    const vv = Object.assign(new EventTarget(), { height, offsetTop, scale: 1, width: 390 });
+    const vv = Object.assign(new EventTarget(), {
+      height,
+      offsetTop,
+      pageTop: offsetTop,
+      scale: 1,
+      width: 390,
+    });
     Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
     return vv;
   }

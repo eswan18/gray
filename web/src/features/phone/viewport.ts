@@ -31,8 +31,12 @@ export function usePinchZoomed(): boolean {
   return useSyncExternalStore(subscribe, zoomed, () => false);
 }
 
-/** The visual viewport's height, and how far its bottom is above the layout viewport's. */
-export type VisibleArea = { height: number; bottom: number };
+/**
+ * The visual viewport: its height; how far its bottom is above the layout
+ * viewport's, which fixed elements are placed in; and where its bottom is
+ * in the document's own coordinates.
+ */
+export type VisibleArea = { height: number; bottom: number; foot: number };
 
 let last: VisibleArea | null = null;
 
@@ -44,9 +48,13 @@ function area(): VisibleArea | null {
   // mostly, which shrinks the visual viewport and leaves fixed elements
   // where they were (iOS, and Android's Chrome since 108); offsetTop is
   // how far the browser has scrolled the visual viewport down meanwhile.
-  const bottom = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-  if (last && last.height === height && last.bottom === bottom) return last;
-  last = { height, bottom };
+  // The layout viewport's height is the root's clientHeight: Safari's
+  // innerHeight is the visual viewport's. (No layout, as in jsdom: 0.)
+  const layout = document.documentElement.clientHeight || window.innerHeight;
+  const bottom = Math.max(0, Math.round(layout - vv.height - vv.offsetTop));
+  const foot = Math.round(vv.pageTop + vv.height);
+  if (last && last.height === height && last.bottom === bottom && last.foot === foot) return last;
+  last = { height, bottom, foot };
   return last;
 }
 

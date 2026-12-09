@@ -141,6 +141,33 @@
   }
 }
 
+/* A field typed in on a phone, or on any touch screen, is at least 16 px:
+   iOS zooms the page in when a field with smaller type takes focus, and
+   leaves it zoomed, panned sideways, once the keyboard has gone, so that
+   the page's padding and a sheet's edges are cut off. Outside every layer,
+   so that it wins over a field's own size (quick add's 15 px, the SQL's
+   13 px); a field whose type is larger (the title's editor) says so with
+   Tailwind's important modifier, which wins over this. The browser suite's
+   TestPhoneFieldsAreAtLeast16px measures every field a phone shows. */
+@media (max-width: 767px), (pointer: coarse) {
+  input:not(
+    [type="checkbox"],
+    [type="radio"],
+    [type="range"],
+    [type="color"],
+    [type="file"],
+    [type="hidden"],
+    [type="button"],
+    [type="submit"],
+    [type="reset"],
+    [type="image"]
+  ),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 /* A task checked off (features/complete/timing.ts has the times, which the
    elements' own styles give): the ring sweeping round its box from the
    length of its circle (--gray-sweep, ui/round-check.tsx), the title's

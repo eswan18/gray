@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ComponentProps, CSSProperties } from "react";
+import { useRef, type ComponentProps, type CSSProperties } from "react";
 
 import { useVisibleArea } from "@/features/phone/viewport";
 import { cn } from "@/ui/cn";
@@ -25,11 +25,14 @@ export const SHEET_GAP = 44;
  */
 export type SheetHeight = "fit" | "full";
 
+/** A sheet's layer, which its foot shares. */
+const layer: Record<SheetHeight, string> = { fit: "z-50", full: "z-40" };
+
 const heightClass: Record<SheetHeight, string> = {
-  fit: "z-50 max-h-[calc(100dvh-24px)]",
+  fit: "max-h-[calc(100dvh-24px)]",
   // The window's height less SHEET_GAP's 44 px, where there is no
   // visualViewport (useSheetPlacement sizes it where there is).
-  full: "z-40 h-[calc(100dvh-44px-env(safe-area-inset-top))]",
+  full: "h-[calc(100dvh-44px-env(safe-area-inset-top))]",
 };
 
 /**
@@ -58,21 +61,52 @@ export function useSheetPlacement(height: SheetHeight = "fit"): CSSProperties | 
  * (ui/toast.tsx). Every sheet a phone shows is one: what a sheet holds, its
  * padding, its drag and its focus are its own (className, style and the
  * rest go to the content).
+ *
+ * Below it lies its foot, a block of the sheet's colour from the visual
+ * viewport's bottom down, as far as a screen is tall. Safari (iOS 26)
+ * draws its address bar and the keyboard's bar of arrows and Done over the
+ * page, and ends the visual viewport, and with the keyboard up the layout
+ * viewport too, above them; beneath them it draws the document, but no
+ * fixed element: the sheet and the scrim end at that line, and the page's
+ * own rows showed under the bars, between the sheet and the keyboard, and
+ * under the toolbar below a sheet at rest. The foot is in the document's
+ * own coordinates (absolute, not fixed), so it is drawn there and the
+ * sheet seems to run on under the bars. It is the sheet's to Radix: a
+ * press on it closes nothing. It moves as the sheet does when dragged
+ * (style's translate).
  */
 export function SheetContent({
   height = "fit",
   className,
   style,
+  onPointerDownOutside,
   ...props
 }: ComponentProps<typeof Dialog.Content> & { height?: SheetHeight }) {
+  const visible = useVisibleArea();
   const placement = useSheetPlacement(height);
+  const foot = useRef<HTMLDivElement>(null);
   return (
-    <Dialog.Content
-      // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
-      data-phone-sheet=""
-      {...props}
-      style={placement || style ? { ...placement, ...style } : undefined}
-      className={cn(sheet, heightClass[height], className)}
-    />
+    <>
+      <Dialog.Content
+        // A phone's sheet: the toasts lie under its header (ui/toast.tsx).
+        data-phone-sheet=""
+        {...props}
+        onPointerDownOutside={(e) => {
+          if (e.target instanceof Node && foot.current?.contains(e.target)) e.preventDefault();
+          onPointerDownOutside?.(e);
+        }}
+        style={placement || style ? { ...placement, ...style } : undefined}
+        className={cn(sheet, layer[height], heightClass[height], className)}
+      />
+      {visible ? (
+        <div
+          ref={foot}
+          aria-hidden="true"
+          data-sheet-foot=""
+          style={{ top: visible.foot, translate: style?.translate }}
+          className={cn("pointer-events-auto absolute inset-x-0 h-lvh bg-raised", layer[height])}
+        />
+      ) : null}
+    </>
   );
 }

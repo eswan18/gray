@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,9 +9,20 @@ import { SheetContent } from "@/features/phone/sheet";
 import { expectPhoneSheet } from "@/test/sheet";
 import { sheet } from "@/ui/surface";
 
-type FakeViewport = EventTarget & { height: number; offsetTop: number; scale: number };
+type FakeViewport = EventTarget & {
+  height: number;
+  offsetTop: number;
+  pageTop: number;
+  scale: number;
+};
 function visualViewport(height: number, offsetTop = 0): FakeViewport {
-  const vv = Object.assign(new EventTarget(), { height, offsetTop, scale: 1, width: 390 });
+  const vv = Object.assign(new EventTarget(), {
+    height,
+    offsetTop,
+    pageTop: offsetTop,
+    scale: 1,
+    width: 390,
+  });
   Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
   return vv;
 }
@@ -83,6 +95,55 @@ describe("a phone's sheet", () => {
     expect(dialog().style.bottom).toBe("368px");
     expect(dialog().style.paddingBottom).toBe("16px");
     expect(dialog().style.translate).toBe("0px 10px");
+  });
+
+  // Safari draws its bars and the keyboard's over the page's foot, and
+  // beneath them the document, but no fixed element.
+  const foot = () => document.querySelector<HTMLElement>("[data-sheet-foot]");
+
+  it("lays its foot in the document from the visible area's bottom down, moving as the sheet does", () => {
+    const vv = visualViewport(400, 100);
+    render(<Sheet style={{ translate: "0 10px" }} />);
+    const f = foot();
+    expect(f).not.toBeNull();
+    expect(f).toHaveAttribute("aria-hidden", "true");
+    expect(f).toHaveClass("absolute", "inset-x-0", "h-lvh", "bg-raised", "z-50");
+    expect(f?.style.top).toBe("500px");
+    expect(f?.style.translate).toBe("0px 10px");
+    act(() => {
+      vv.pageTop = 0;
+      vv.height = 768;
+      vv.dispatchEvent(new Event("resize"));
+    });
+    expect(foot()?.style.top).toBe("768px");
+  });
+
+  it("takes a press on its foot for its own: the sheet stays open, as a press on the scrim closes it", async () => {
+    visualViewport(400);
+    const onOpenChange = vi.fn();
+    // jsdom has no stylesheet: the foot's pointer-events-auto is not seen.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <Dialog.Root open onOpenChange={onOpenChange}>
+        <Dialog.Portal>
+          <Dialog.Overlay data-testid="scrim" />
+          <SheetContent aria-label="A sheet" aria-describedby={undefined}>
+            <Dialog.Title>A sheet</Dialog.Title>
+          </SheetContent>
+        </Dialog.Portal>
+      </Dialog.Root>,
+    );
+    const f = foot();
+    expect(f).not.toBeNull();
+    if (f) await user.click(f);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId("scrim"));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("has no foot where there is no visualViewport", () => {
+    render(<Sheet />);
+    expect(foot()).toBeNull();
   });
 });
 
