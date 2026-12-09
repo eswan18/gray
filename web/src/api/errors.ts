@@ -9,15 +9,16 @@ export type FailureKind =
   | "validation" // 400 and 405, with fields
   | "busy" // 429, still, after its one retry
   | "outcome-unknown" // a write that may or may not have been made
-  | "unavailable" // a read that got no answer, or only TIMEOUT, twice
+  | "unavailable" // a read failed to get an answer or sign-in could not be checked
   | "server"; // 500, or an answer that is not Gray's
 
 /**
  * Why a request the app sent again was sent again: the first answer's code
  * (BUSY or TIMEOUT), or "network" when the first attempt got no answer, or
- * only an edge's page instead of Gray's.
+ * only an edge's page instead of Gray's. "session" means Gray could not check
+ * sign-in and refused the request before executing it.
  */
-export type RetriedAfter = ErrorCode | "network" | null;
+export type RetriedAfter = ErrorCode | "network" | "session" | null;
 
 /**
  * A request's failure. The message is safe to show as text: the server's
@@ -47,5 +48,6 @@ export const messages = {
   unavailable: "Gray can't be reached right now.",
   server: "Something went wrong on Gray's side.",
   busy: "Gray is busy; try again in a moment.",
+  sessionUnavailable: "Gray couldn’t check your sign-in. Try again shortly.",
   signedOut: "You're signed out of Gray.",
 } as const;

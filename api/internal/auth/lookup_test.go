@@ -249,7 +249,7 @@ func TestTheTimeLimitsAreTheProductions(t *testing.T) {
 	assert.Equal(t, 8*time.Second, a.lookupTimeout)
 	assert.Equal(t, LookupTimeout, a.lookupTimeout)
 	assert.Equal(t, 2, MaxUserLookups)
-	assert.Equal(t, 3*time.Second, a.refreshTimeout)
+	assert.Equal(t, 15*time.Second, a.refreshTimeout)
 	assert.Equal(t, 15*time.Second, a.exchangeTimeout)
 	assert.Equal(t, 5*time.Second, a.keys.timeout)
 

@@ -12,8 +12,8 @@ import (
 // endpoint and its key endpoint together. Every call this server makes
 // comes from one address, so Gray's calls must stay well inside it. Once
 // identity answers 429, sign-in code exchanges, refreshes and the key fetch
-// all fail, and a failed key fetch makes every session anonymous and every
-// bearer request 503 for the failure window.
+// all fail, and requests that need the missing keys get a 503 for the
+// failure window.
 //
 // So all calls to the token endpoint, code exchanges and refreshes alike,
 // draw on one process-wide budget of tokenEndpointRate a second with a

@@ -1,6 +1,7 @@
 package webtest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -230,6 +232,77 @@ func TestTheSessionIsInvisibleToThePage(t *testing.T) {
 	assert.Empty(t, cookie, "a script set a cookie over the HttpOnly session")
 	me = h.Fetch("GET", "/api/v1/me", "")
 	assert.Equal(t, 200, me.Status, "the session still works")
+}
+
+// Expire just the access cookie, as happens after an hour away.
+func (h *Harness) expireAccessCookie() {
+	h.T.Helper()
+	ctx, cancel := h.step()
+	defer cancel()
+	_, err := chromedp.Call(ctx, network.DeleteCookies, network.DeleteCookiesParams{
+		Name: auth.CookieNames(h.Config).Token, URL: h.URL + "/",
+	})
+	require.NoError(h.T, err)
+}
+
+// The identity provider has rotated the token, but the database is waking
+// and Gray has yet to send the new cookies. Navigate away in that interval,
+// then check the browser received the cookies without the original document.
+func TestNavigationDuringRenewalKeepsTheRotatedSession(t *testing.T) {
+	h := New(t)
+	h.SignIn("returning")
+	h.WaitVisible(Field("Add a task"))
+	h.WaitAPIIdle()
+	h.expireAccessCookie()
+	proxy := h.asleep(h.Tab)
+	require.Equal(t, 1, h.IDP.RefreshCalls())
+	h.Go("/api/live")
+	proxy.Wake()
+	name := auth.CookieNames(h.Config).Token
+	h.waitUntil("the keepalive request to install the new access cookie", func(context.Context) (bool, error) {
+		for _, c := range h.Cookies() {
+			if c.Name == name {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	h.Go("/")
+	h.WaitVisible(Field("Add a task"))
+	assert.Equal(t, 1, h.IDP.RefreshCalls())
+}
+
+// Two tabs return after the access cookie expired. Both must coordinate
+// renewal before the shared grant is spent.
+func TestTwoTabsRenewOneBrowserSession(t *testing.T) {
+	h := New(t)
+	h.SignIn("renewing")
+	h.WaitSettled()
+	other := h.Beside()
+	h.expireAccessCookie()
+	// A third document holds the origin lock until both pages have reached
+	// renewal. This makes their overlap independent of the machine's speed.
+	holder := h.Beside()
+	holder.Go("/api/live")
+	holder.Eval(`new Promise(acquired => {
+		navigator.locks.request("gray-session-renewal", () => new Promise(release => {
+			window.releaseRenewal = release;
+			acquired(true);
+		}));
+	})`, nil)
+	h.Go("/")
+	other.Go("/")
+	holder.waitUntil("both tabs to wait for renewal", func(ctx context.Context) (bool, error) {
+		return chromedp.Run(ctx, chromedp.Evaluate[bool](
+			`navigator.locks.query().then(locks => locks.pending.filter(l => l.name === "gray-session-renewal").length === 2)`, chromedp.EvalAwaitPromise))
+	})
+	assert.Zero(t, h.IDP.RefreshCalls())
+	holder.Eval(`window.releaseRenewal(); true`, nil)
+	h.WaitVisible(Field("Add a task"))
+	other.WaitVisible(Field("Add a task"))
+	h.WaitSettled()
+	other.WaitSettled()
+	assert.Equal(t, 1, h.IDP.RefreshCalls())
 }
 
 // TestASignedOutVisit: with no session, the page loads as the app shows it

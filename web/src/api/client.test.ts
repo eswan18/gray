@@ -371,6 +371,63 @@ describe("the answers", () => {
   });
 });
 
+describe("browser session renewal", () => {
+  const renew = gray(428, "UNAUTHORIZED", "Renew the browser session", {
+    headers: { "Gray-Session": "renew" },
+  });
+  const unavailable = gray(503, "TIMEOUT", "Sign-in unavailable", {
+    headers: { "Gray-Session": "unavailable", "Retry-After": "30" },
+  });
+
+  it("one independent check survives a cancelled query and resumes the waiting write", async () => {
+    const requests = answers("get", "/api/v1/projects", renew);
+    const creates = answers("post", "/api/v1/tasks", renew, ok({ id: TASK_ID }, 201));
+    const gates = held("get", "/api/v1/me", ok(ME));
+    const fetches = vi.spyOn(globalThis, "fetch");
+    const controller = new AbortController();
+    const read = started(api.projects(controller.signal));
+    await until(() => gates.length === 1);
+    const create = started(api.createTask({ title: "Pay rent" }));
+    await until(() => creates.length === 1 && queueForTests().running === 1);
+    controller.abort();
+    gates[0].resolve();
+    expect(await outcome(create)).toEqual({ ok: true, value: { id: TASK_ID } });
+    expect(await failure(read)).toMatchObject({ name: "AbortError" });
+    expect(requests).toHaveLength(1);
+    expect(creates).toHaveLength(2);
+    expect(gates).toHaveLength(1);
+    const checks = fetches.mock.calls.filter(
+      ([input]) => new URL(String(input)).pathname === "/api/v1/me",
+    );
+    expect(checks[0][1]?.keepalive).toBe(true);
+    expect(creates[0].headers.get("Gray-Session")).toBe("defer-renewal");
+  });
+
+  it("waits out refresh backoff and recovers without signing out", async () => {
+    const seen = answers("get", "/api/v1/me", unavailable, renew, ok(ME), ok(ME));
+    const ended = vi.fn();
+    const stop = onSignedOut(ended);
+    try {
+      const read = started(api.me());
+      await until(() => seen.length === 1 && idle());
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(seen).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await outcome(read)).toEqual({ ok: true, value: ME });
+      expect(ended).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it("does not replay a create when renewal was rejected", async () => {
+    const creates = answers("post", "/api/v1/tasks", renew);
+    answers("get", "/api/v1/me", gray(401, "UNAUTHORIZED", "Sign in"));
+    expect(await failure(api.createTask({ title: "x" }))).toMatchObject({ kind: "signed-out" });
+    expect(creates).toHaveLength(1);
+  });
+});
+
 describe("the retry rules", () => {
   it("waits Retry-After and sends BUSY again, once, for any request", async () => {
     const seen = answers("post", "/api/v1/tasks", busy("2"), busy("2"));

@@ -76,11 +76,12 @@ func TestNoTokenCookieIsAnonymous(t *testing.T) {
 	}
 }
 
-func TestSessionUnreachableKeysAreAnonymous(t *testing.T) {
+func TestSessionUnreachableKeysAreUnavailable(t *testing.T) {
 	e := newEnvNoDB(t)
 	e.idp.FailKeys(true)
 	res := e.serve(sessionRequest(http.MethodGet, e.tokenCookie(e.idp.SessionToken(idptest.NewSub()))))
-	assert.True(t, res.called)
+	assert.False(t, res.called)
+	assert.Equal(t, http.StatusServiceUnavailable, res.rec.Code)
 	assert.Nil(t, res.caller)
 }
 

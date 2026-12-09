@@ -223,7 +223,12 @@ root `CLAUDE.md`, "Commands". Besides them:
   status 400 (RFC 6749, section 5.2), or the refresh cookie cannot be one
   this server set. Any other answer, `invalid_grant` with another status
   among them, sets `refresh_backoff` and keeps the session
-  (`TestOtherRefreshFailuresBackOffAndKeepTheSession`).
+  (`TestOtherRefreshFailuresBackOffAndKeepTheSession`). If the access token
+  cannot be used while renewal or key verification is unavailable, return
+  `503` with `Gray-Session: unavailable` and `Retry-After` before running the
+  operation. The web app sends `Gray-Session: defer-renewal` on its data
+  requests. A `428` with `Gray-Session: renew` tells it to renew with a
+  separate, keepalive `GET /api/v1/me` under an origin-wide Web Lock.
 - The `account` cookie is set and cleared with `refresh_token`, never
   apart (`internal/auth`'s `account_test.go`). It holds the account's tag,
   an HMAC of identity's `sub`, which the page carries in `<meta
