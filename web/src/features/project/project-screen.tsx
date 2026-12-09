@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { Results } from "@/features/search/results";
+import { useSearchResults } from "@/features/search/use-search";
 import { isApiError } from "@/api/errors";
 import { useProjectHome, useProjects } from "@/api/hooks";
 import { keys } from "@/api/keys";
@@ -54,14 +56,28 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
   // Behind an open task, what is cached is not read again as it mounts.
   const home = useProjectHome(projectId, { behind: useBehindTask() });
   const listKey = useMemo(() => keys.projectHome(projectId), [projectId]);
+  const [label, setLabel] = useState<string | null>(null);
+  const matches = useSearchResults(
+    label === null
+      ? null
+      : {
+          mode: "where",
+          where: `completed_at IS NULL AND '${label.replaceAll("'", "''")}' = ANY(labels)`,
+        },
+    { project: projectId },
+  );
+  const tasks = useMemo(
+    () => (matches.isPlaceholderData ? [] : (matches.data?.pages.flat() ?? [])),
+    [matches.data, matches.isPlaceholderData],
+  );
   const completion = useRowCompletion();
   const justAdded = useJustAdded(listKey).ids;
   const { laidOut, rowIds } = useLaidOutSections(home.data?.sections);
   // The rows in the order they are read: the strip's, then each section's,
   // Beyond's after Coming up's days.
   const ids = useMemo(
-    () => (laidOut ? [...justAdded, ...rowIds] : []),
-    [laidOut, rowIds, justAdded],
+    () => (label !== null ? tasks.map((t) => t.id) : laidOut ? [...justAdded, ...rowIds] : []),
+    [laidOut, rowIds, justAdded, label, tasks],
   );
   const selectedId = useSectionSelection(listKey, ids);
 
@@ -107,20 +123,51 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
   let content;
   if (home.data && laidOut) {
     const open = home.data.sections.reduce((n, s) => n + s.count, 0);
-    content =
-      open === 0 ? (
-        <p className="text-muted">No open tasks in this project.</p>
-      ) : (
-        <Sections
-          {...laidOut}
+    if (label !== null && matches.isError) {
+      content = (
+        <LoadFailure
+          error={matches.error}
+          busy={matches.isFetching}
+          onRetry={() => void matches.refetch()}
+          layout={layout}
+        />
+      );
+    } else if (label !== null && (matches.isPending || matches.isPlaceholderData)) {
+      content = <SectionsLoading layout={layout} />;
+    } else if (label !== null) {
+      content = tasks.length ? (
+        <Results
+          tasks={tasks}
           today={home.data.today}
           layout={layout}
           selectedId={selectedId}
-          completion={completion}
-          busy={home.isFetching}
-          scope={{ projectId, projectName: name ?? home.data.project.name }}
+          {...completion}
+          complete={!matches.hasNextPage}
+          onNearEnd={() => {
+            if (matches.hasNextPage && !matches.isFetching) void matches.fetchNextPage();
+          }}
+          label={`Open tasks labeled ${label}`}
         />
+      ) : (
+        <p role="status" className="text-muted">
+          No open tasks with this label.
+        </p>
       );
+    } else
+      content =
+        open === 0 ? (
+          <p className="text-muted">No open tasks in this project.</p>
+        ) : (
+          <Sections
+            {...laidOut}
+            today={home.data.today}
+            layout={layout}
+            selectedId={selectedId}
+            completion={completion}
+            busy={home.isFetching}
+            scope={{ projectId, projectName: name ?? home.data.project.name }}
+          />
+        );
   } else if (home.isError) {
     content = (
       <LoadFailure
@@ -148,7 +195,13 @@ export function ProjectScreen({ projectId }: { projectId: string }) {
           openTasks={openTasks}
         />
         {name !== null ? (
-          <ProjectLabels projectId={projectId} projectName={name} layout={layout} />
+          <ProjectLabels
+            selected={label}
+            onSelect={setLabel}
+            projectId={projectId}
+            projectName={name}
+            layout={layout}
+          />
         ) : null}
       </div>
       <QuickAddSlot layout={layout} selectedId={selectedId} screen={quickAdd} listKey={listKey} />

@@ -11,26 +11,18 @@ import { cn } from "@/ui/cn";
 /** A name inside a sentence held as a string, between Unicode isolates (U+2068, U+2069), as a <bdi> would hold it. */
 const isolated = (name: string) => `⁨${name}⁩`;
 
-/**
- * A project's labels on its screen: each a chip,
- * "# finance", in the server's order (by code point, as the panel lists
- * them), in a list named "Labels of <name>"; then "New label…", the
- * pickers' own form (NewLabelEntry, makeLabel), which makes a label of the
- * project and says so. A name the project has already is said, not
- * offered, since there is no task here to put it on. The
- * chips are text in this phase: renaming and deleting a label are
- * Manage's. A project with no labels shows "New label…" alone. What was
- * made is said on a line of its own under the row, not under "New
- * label…", which would then grow and leave the chips' middle.
- */
 export function ProjectLabels({
   projectId,
   projectName,
   layout,
+  selected,
+  onSelect,
 }: {
   projectId: string;
   projectName: string;
   layout: Layout;
+  selected: string | null;
+  onSelect(name: string | null): void;
 }) {
   const qc = useQueryClient();
   const labels = useLabels(projectId);
@@ -56,17 +48,23 @@ export function ProjectLabels({
             {sorted.map((l) => (
               <li key={l.id} className="min-w-0">
                 {/* ui/label-chip.tsx's chip, with its mark: the # is the eye's alone. */}
-                <span
+                <button
+                  type="button"
+                  aria-pressed={selected === l.name}
+                  onClick={() => onSelect(selected === l.name ? null : l.name)}
                   className={cn(
-                    "inline-flex max-w-full items-center gap-1 rounded-md bg-chip px-2 text-fg",
+                    "inline-flex max-w-full items-center gap-1 cursor-pointer rounded-md px-2",
+                    selected === l.name
+                      ? "bg-inverse text-on-inverse"
+                      : "bg-chip text-fg mouse-hover:bg-line",
                     layout === "phone" ? "min-h-8 text-[13px]" : "min-h-7 text-meta",
                   )}
                 >
-                  <span aria-hidden="true" className="text-muted">
-                    #
+                  <span aria-hidden="true" className="w-[1em] shrink-0 text-center opacity-80">
+                    {selected === l.name ? "✓" : "#"}
                   </span>{" "}
                   <bdi className="truncate">{l.name}</bdi>
-                </span>
+                </button>
               </li>
             ))}
           </ul>
