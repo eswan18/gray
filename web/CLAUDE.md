@@ -15,13 +15,27 @@ under `api/`; one such as `src/api/client.ts` is under `web/`.
 byte it shows came from a user, and it runs with the user's session:
 treat a change to what it renders, stores or sends as a security change.
 
-- **Text from the server is rendered as text, never as HTML.** No
-  `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML`, `outerHTML`,
-  `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`, `eval`,
-  `new Function`: ESLint refuses them in `src/` (`eslint.config.js`),
-  and `src/lint-rules.test.ts` proves each rule fires. A description or a
-  comment is linkified by splitting its text into strings and `<a>`
-  elements for `http` and `https` URLs only (`lib/linkify.tsx`).
+- **Text from the server is rendered as React's elements, never as
+  HTML.** No `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML`,
+  `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`,
+  `eval`, `new Function`: ESLint refuses them in `src/`
+  (`eslint.config.js`), and `src/lint-rules.test.ts` proves each rule
+  fires. A comment is
+  linkified by splitting its text into strings and `<a>` elements for
+  `http` and `https` URLs only (`lib/linkify.tsx`). A description is
+  markdown parsed into React elements only (`lib/markdown.tsx`:
+  react-markdown, with remark-gfm and remark-breaks, so a single line
+  break stays one): raw HTML in it is shown as its text, never as markup;
+  a link is made only of an `http` or `https` URL (`urlTransform` and the
+  `a` component each check), and opens as Linkified's do; no `<img>` is
+  made (an image's words stand for it); only the elements `ALLOWED` names
+  are made, each drawn by the app's own component, which passes on no
+  class, id, style or handler of the parse's; a task list's boxes are
+  marks with words, not controls; and every heading is at the level of
+  the panel's sections, under the task's title. `lib/markdown.test.tsx`
+  holds each against hostile text. The parser is a chunk of its own,
+  loaded when a description is first shown (`slots/markdown.tsx`), which
+  shows the description through Linkified until it arrives.
 - **No credential in JavaScript.** The session is the server's HttpOnly
   cookie: the app never reads or writes `document.cookie` or
   `cookieStore` (lint refuses both, tests included), sends no
@@ -102,10 +116,11 @@ treat a change to what it renders, stores or sends as a security change.
   stored with its user's id: the session gate tells the store who is
   signed in as `GET /me` answers (`claimDrafts`), every other account's
   draft goes, and before that nothing is read or written. Sign-out clears
-  them. Quick add's put-back texts (typed entry's kept texts) are kept in
-  its text's own entry (`writeDraft(name, text, kept)`,
-  `readDraftEntry`), never a draft of their own, so that eviction and the
-  length bound take both or neither. A saved filter's editor keeps its
+  them. Quick add's put-back texts (typed entry's kept texts) and its
+  details are kept in its text's own entry
+  (`writeDraft(name, text, kept, details)`, `readDraftEntry`), never a
+  draft of their own, so that eviction, the length bound, claiming and
+  sign-out take all of them or none. A saved filter's editor keeps its
   clause as a draft (`filter:<id>`, or `filter:new` in Manage), a saved
   filter's only while it differs from the saved clause; a name is never a
   draft. Nothing of the panel's or quick add's, or the stores they keep
@@ -122,7 +137,9 @@ treat a change to what it renders, stores or sends as a security change.
   (`lib/snapshot.ts`, key `gray:snapshot`; its switch `gray:snapshot-off`,
   the account menu's "Keep my tasks on this device for faster opening"):
   the server's answers to `/me`, the Overview (each task's description
-  null), the projects and the saved filters, written only when the
+  null), the ids of its tasks that have a description (`described`, so
+  that a phone's row marks one from the first paint; never a word of
+  one), the projects and the saved filters, written only when the
   Overview's own read succeeds (a cache event of a fetch's success, never
   `setQueryData`'s), at most once a second, never from an optimistic
   write, and never while `ever_had_task` is false. Never a task's own key,

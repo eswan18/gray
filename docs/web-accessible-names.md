@@ -117,6 +117,14 @@ Quotation marks in names are the typographic ones the app writes: `“` and
 - Quick add: field "Add a task" (desktop). On a phone, button "Add a
   task", opening dialog "Add a task", which holds its own field "Add a
   task" and a button "Add". Escape in the desktop field leaves it.
+- Quick add's details: the field "Details" (a textarea, placeholder "Add
+  details…"), under "Add a task" once it holds more than white space, or
+  while the details hold anything, in either layout; the next stop in
+  Tab's order after "Add a task" (before More and the chips). On desktop
+  Enter there adds the task and Shift+Enter is a new line; on a phone
+  return is a new line. Over 20,000 characters it is invalid and
+  described by "A description is at most 20,000 characters.", a
+  `role="alert"`. Escape in the desktop's leaves it.
 - Quick add's "More" holds the fields "Due date" and "Due time" (in the
   group "Due") and "Project" (a native select), and the group "Labels" of
   checkboxes, each named by its label. The select's last option is "New
@@ -153,6 +161,11 @@ Quotation marks in names are the typographic ones the app writes: `“` and
   line of the clause shows on the page.
 - A row is an `<li>` holding the title as a link to `/task/<the task's
   whole id>`; its checkbox is named `Complete “<title>”`.
+- A task with a description: on desktop its row shows the start of it
+  after the title, as one line of plain text hidden from assistive
+  technology, which the title's link has as its accessible description
+  (its name stays the title); on a phone, its row has an image named "Has
+  a description" after the title, and no text of it.
 - On desktop a row ends in its ⋮, the button `More actions for
   “<title>”` (`aria-haspopup="menu"`, expanded while its menu is open),
   in the tab order after the title (see "A row's menu of quick
@@ -365,6 +378,13 @@ so that the title is heard once.
   same "Move to <name>?". On a phone they, and the popover "Labels", lie
   over the task's sheet, and Escape closes them alone.
 - Actions: "Skip this one", "Reopen" and "Delete" (desktop's footer).
+- The description, shown as markdown under the title: its headings are
+  headings at the level of "Comments" (three in the panel, two in the
+  sheet) whatever their depth in the text; its links, only of `http` and
+  `https` URLs, are links named by their words and open in a new tab; a
+  task list's items are list items whose boxes are words ("Done: ", "To
+  do: "), never checkboxes; raw HTML is its text. Then the button "Edit
+  description".
 - Comments: heading "Comments", field "Add a comment", button "Add
   comment".
 

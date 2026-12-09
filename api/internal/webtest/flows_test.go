@@ -177,6 +177,106 @@ func TestSignInAddAndSee(t *testing.T) {
 	h.RequireCleanConsole()
 }
 
+// TestQuickAddDetails: quick add's details show under the title once it
+// holds a word, the next stop after it, both ways, their focus the
+// frame's; markdown typed there, Shift+Enter between its lines, is the
+// new task's description, sent by Enter, after which the title has focus
+// again and the details are gone; opened, the task shows it rendered:
+// its heading at the level of the panel's sections, its link, its list,
+// its strong words as words and raw HTML as text, and passes axe. Its row
+// on desktop shows the start of it after the title, as plain text, which
+// the title's link reads as its description, without cutting the title or
+// growing the row; on a phone the row shows a mark named "Has a
+// description" in its place.
+func TestQuickAddDetails(t *testing.T) {
+	h := New(t)
+	u := h.SignIn("detailer")
+	h.Go("/")
+	quickAdd, details := Field("Add a task"), Field("Details")
+	h.WaitVisible(quickAdd)
+	assert.Zero(t, h.Count(details), "the details wait for a title")
+	h.Type(quickAdd, "Renew passport")
+	h.WaitVisible(details)
+	h.Press("Tab")
+	h.WaitFocus(details)
+	assert.Equal(t, "frame", h.FocusLook(), "the details' focus is drawn on quick add's frame")
+	h.Press("Tab", chromedp.ModifierShift)
+	h.WaitFocus(quickAdd)
+	h.Press("Tab")
+	h.WaitFocus(details)
+	lines := []string{"# Before", "Book **photos** at https://photo.test/book", "- the form", "- <b>the fee</b>"}
+	for i, line := range lines {
+		if i > 0 {
+			h.Press("Enter", chromedp.ModifierShift)
+		}
+		h.Type(details, line)
+	}
+	assert.Equal(t, strings.Join(lines, "\n"), h.Value(details), "Shift+Enter is a new line")
+	h.Press("Enter")
+	h.WaitText("Added “Renew passport”")
+	h.WaitGone(details)
+	h.WaitFocus(quickAdd)
+	assert.Empty(t, h.Value(quickAdd), "the field clears once the task is added")
+
+	id := h.taskID(u, "Renew passport")
+	task := h.Task(u, id)
+	require.NotNil(t, task.Description)
+	assert.Equal(t, strings.Join(lines, "\n"), *task.Description)
+
+	h.CreateTask(u, wire.TaskCreate{Title: "Plain task"})
+	h.Go("/")
+	h.OpenBeyond()
+	described, plain := Row("Renew passport").Within(Section("Coming up")), Row("Plain task").Within(Section("Coming up"))
+	h.WaitVisible(described)
+	h.WaitVisible(plain)
+	preview := "Before Book photos at https://photo.test/book the form <b>the fee</b>"
+	title := Link("Renew passport").Within(described)
+	h.waitUntil("the row's preview of its description", func(context.Context) (bool, error) {
+		return h.Description(title) == preview, nil
+	})
+	assert.Contains(t, h.Text(described), preview, "the preview is on the row's line")
+	assert.Empty(t, h.Description(Link("Plain task")), "a row without a description has none")
+	assert.NotContains(t, h.Text(plain), "Before")
+	var whole bool
+	h.measure(title, `function () { return this.scrollWidth <= this.clientWidth; }`, &whole)
+	assert.True(t, whole, "the title is never cut for the preview")
+	assert.Equal(t, h.Box(plain).Height, h.Box(described).Height, "the preview adds no height")
+	assert.Zero(t, h.Count(Role("image", "Has a description")), "a desktop row has the preview, not the mark")
+	h.WaitSettled()
+	h.Axe("a row with its description's start")
+
+	h.Go("/task/" + id.String())
+	panel := Panel("Renew passport")
+	h.WaitVisible(panel)
+	heading := Heading("Before").Within(panel)
+	heading.level = 3 // the panel's sections' level, under the title's two
+	h.WaitVisible(heading)
+	link := Link("https://photo.test/book").Within(panel)
+	h.WaitVisible(link)
+	assert.Equal(t, "_blank", h.Attr(link, "target"))
+	assert.Equal(t, "noopener noreferrer nofollow", h.Attr(link, "rel"))
+	text := h.Text(panel)
+	assert.Contains(t, text, "Book photos at https://photo.test/book")
+	assert.Contains(t, text, "<b>the fee</b>", "raw HTML is shown as its text")
+	assert.NotContains(t, text, "**")
+	assert.NotContains(t, text, "# Before")
+	h.WaitSettled()
+	h.Axe("a task's description as markdown")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+
+	h.Phone()
+	h.Go("/")
+	h.OpenBeyond()
+	h.WaitVisible(Role("image", "Has a description").Within(described))
+	assert.Zero(t, h.Count(Role("image", "Has a description").Within(plain)), "no mark without a description")
+	assert.NotContains(t, h.Text(described), "Book photos", "no preview on a phone")
+	h.WaitSettled()
+	h.Axe("a phone's row marked as having a description")
+	h.RequireNoCSPViolations()
+	h.RequireCleanConsole()
+}
+
 // TestCompleteAndUndo: ticking a row checks it at once; Undo reopens it and
 // the database agrees; ticked again and left, the row goes when the undo
 // window closes and the task is completed; a daily task ticked stays

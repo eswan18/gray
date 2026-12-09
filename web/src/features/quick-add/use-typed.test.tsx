@@ -79,6 +79,7 @@ describe("×", () => {
     expect(readDraftEntry("quick-add")).toEqual({
       text: "Call dentist due tom 2pm p2",
       kept: ["p2"],
+      details: "",
     });
 
     // Its words changed: it is read again once they come back.
@@ -251,6 +252,8 @@ it("keeps every chip's × reachable by the keyboard, after More", async () => {
   typeLine("Call dentist due tom 2pm p2");
   await screen.findByText("Priority 2");
   field().focus();
+  await user.tab();
+  expect(screen.getByRole("textbox", { name: "Details" })).toHaveFocus();
   await user.tab();
   expect(screen.getByRole("button", { name: /^More/ })).toHaveFocus();
   await user.tab();

@@ -13,7 +13,7 @@ import { ESLint, type Linter } from "eslint";
 const cwd = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const eslint = new ESLint({ cwd });
 
-const NO_HTML = "Text from the server is rendered as text, never as HTML";
+const NO_HTML = "Text from the server is rendered as React's elements, never as HTML";
 const NO_COOKIE = "the app never reads or writes cookies";
 const ONE_CLIENT = "Every request goes through src/api/client.ts";
 

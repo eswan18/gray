@@ -290,6 +290,15 @@ Quick add reads a typed line as the CLI's add does (`docs/cli.md`,
 shows chips under the field for the due date, the priority and the label, each
 with a × that keeps its words in the title instead, and Enter adds what
 the chips show. A label may be typed `#health` as well as `+health`.
+Once the title has a word, a "Details" field under it (Tab reaches it)
+takes the task's description as plain text, read by nothing; Enter there
+adds the task too, and Shift+Enter starts a new line (on a phone, return
+starts a new line and Add adds).
+
+A task's description shows as markdown: emphasis, code, lists and task
+lists, quotes, headings, tables and links, each line break kept as one.
+Raw HTML in it shows as its text, only `http` and `https` addresses
+become links, and no image is ever loaded.
 
 An account that has never had a task is welcomed on the Overview
 ("Welcome to Gray Tasks!") with an example of typing tasks that plays
@@ -302,7 +311,8 @@ introduction".
 To open at once, without waiting for the database to wake, the app keeps
 the last Overview it showed in the browser's local storage: the tasks'
 titles, projects, labels and dates of the Overview's sections (up to 200
-open tasks, never a description or a comment), the projects, the saved
+open tasks, never a description's words or a comment: only whether each
+task has a description), the projects, the saved
 filters and the account's settings. It is shown only to the account it
 was taken for (the server writes which account the browser holds into
 the page, from a signed cookie), only on the day it was taken, marked

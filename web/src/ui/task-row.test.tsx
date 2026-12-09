@@ -2,6 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Task } from "@/api/types.gen";
+import { DESCRIPTION_LINE_MAX } from "@/lib/description-line";
 import { task } from "@/test/fixtures";
 import { RowMenuProvider } from "@/features/row-menu/row-menu";
 import { renderWithProviders, type Layout } from "@/test/render";
@@ -158,7 +159,7 @@ describe("on desktop", () => {
     // The project takes the room left, up to its own width...
     const text = within(li).getByText(name);
     const project = text.parentElement!;
-    expect(project).toHaveClass("flex-1", "max-w-max");
+    expect(project).toHaveClass("flex-[1000000_1_0%]", "max-w-max");
     // ...between the bounds two invisible copies of its name set: 160 px of
     // it at least (all of it, when shorter), 320 px at most. The name shown
     // fills that box, and is cut in it.
@@ -285,7 +286,7 @@ describe("the labels variant, on a project's screen", () => {
       (_, el) => el?.textContent === "#finance +1" && el.classList.contains("truncate"),
     );
     const cell = text.parentElement!;
-    expect(cell).toHaveClass("flex-1", "max-w-max");
+    expect(cell).toHaveClass("flex-[1000000_1_0%]", "max-w-max");
     expect(cell).toHaveAttribute("data-meta", "#finance +1");
     expect(cell.className).toMatch(/(^| )before:max-w-\[160px\]( |$)/);
     expect(cell.className).toMatch(/(^| )after:max-w-\[320px\]( |$)/);
@@ -315,6 +316,93 @@ describe("the labels variant, on a project's screen", () => {
   it("leaves a phone's line without labels to priority and repeat", () => {
     const { li } = row(rent({ labels: [] }), "phone", { meta: "labels" });
     expect(within(li).getByText("P1 · repeats")).toBeInTheDocument();
+  });
+});
+
+describe("a task's description", () => {
+  const described = (overrides: Partial<Task> = {}) =>
+    rent({
+      description: "# Before\nBook **photos** at [the shop](https://photo.test/book)\n- the form",
+      ...overrides,
+    });
+  const preview = (li: HTMLElement) => li.querySelector<HTMLElement>("[data-description-line]");
+
+  it("on desktop, starts after the title as one muted line of plain text, cut in the room left", () => {
+    const { li } = row(described());
+    const link = within(li).getByRole("link", { name: "Pay rent" });
+    const shown = preview(li)!;
+    expect(shown).toHaveTextContent(/^Before Book photos at the shop the form$/);
+    expect(shown.querySelector("a, h1, h2, h3, strong, li")).toBeNull();
+    expect(shown.firstElementChild).toHaveClass("truncate", "text-meta", "text-muted");
+    // After the title and before the repeat mark, the badge and the project.
+    expect(link.nextElementSibling).toBe(shown);
+    expect(shown.nextElementSibling).toBe(within(li).getByRole("img", { name: "Repeats" }));
+    // It grows from nothing into the room the title leaves, and gives the
+    // line's gap back, so the title is never cut for it...
+    expect(shown).toHaveClass("flex-1", "min-w-0", "-ml-3", "overflow-hidden");
+    expect(link).toHaveClass("min-w-0", "truncate", "mr-auto");
+    // ...and the project outgrows it.
+    expect(within(li).getByText("Finance").parentElement).toHaveClass("flex-[1000000_1_0%]");
+    // The row's height is unchanged, and the phone's mark is not drawn.
+    expect(line(li)).toHaveClass("min-h-[38px]");
+    expect(within(li).queryByRole("img", { name: "Has a description" })).toBeNull();
+  });
+
+  it("is said once, as the title's description, and is no part of its name", () => {
+    const { li } = row(described());
+    const link = within(li).getByRole("link", { name: "Pay rent" });
+    expect(link).toHaveAccessibleName("Pay rent");
+    expect(link).toHaveAccessibleDescription("Before Book photos at the shop the form");
+    expect(preview(li)).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("takes its own direction", () => {
+    const { li } = row(described({ description: "## שלום\nעולם" }));
+    expect(preview(li)).toHaveAttribute("dir", "auto");
+    expect(preview(li)).toHaveTextContent("שלום עולם");
+  });
+
+  it("keeps hostile text as text", () => {
+    const { li } = row(described({ description: "<b>the fee</b> <img src=x onerror=alert(1)>" }));
+    expect(preview(li)).toHaveTextContent("<b>the fee</b> <img src=x onerror=alert(1)>");
+    expect(li.querySelector("b, img")).toBeNull();
+  });
+
+  it("puts only the start of a long one on the page", () => {
+    const { li } = row(described({ description: "word ".repeat(4_000) }));
+    expect(Array.from(preview(li)!.textContent ?? "")).toHaveLength(DESCRIPTION_LINE_MAX - 1);
+  });
+
+  it.each([
+    ["none", null],
+    ["an empty one", ""],
+  ])("with %s, the row is as ever: no preview, no description on the link", (_, description) => {
+    const { li } = row(rent({ description }));
+    expect(preview(li)).toBeNull();
+    expect(within(li).getByRole("link")).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("is on a completed task's row too", () => {
+    const { li } = row(described({ completed_at: "2026-12-03T10:00:00Z" }));
+    expect(preview(li)).toHaveTextContent(/^Before/);
+  });
+
+  it("on a phone, is a mark after the title, named, with no preview", () => {
+    const { li } = row(described(), "phone");
+    const link = within(li).getByRole("link", { name: "Pay rent" });
+    const mark = within(li).getByRole("img", { name: "Has a description" });
+    expect(link.nextElementSibling).toBe(mark);
+    expect(mark.nextElementSibling).toBe(li.querySelector("time"));
+    expect(mark).toHaveClass("text-muted", "shrink-0");
+    expect(mark).toHaveAttribute("width", "13");
+    expect(preview(li)).toBeNull();
+    expect(link).not.toHaveAttribute("aria-describedby");
+    expect(li).not.toHaveTextContent("photos");
+  });
+
+  it("on a phone, has no mark without one", () => {
+    const { li } = row(rent({ description: "" }), "phone");
+    expect(within(li).queryByRole("img", { name: "Has a description" })).toBeNull();
   });
 });
 

@@ -1,11 +1,20 @@
-import { Repeat } from "lucide-react";
-import { useCallback, useLayoutEffect, type CSSProperties, type ReactNode } from "react";
+import { Repeat, Text } from "lucide-react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Link, useLocation } from "react-router";
 
 import type { DateString, Task } from "@/api/types.gen";
 import { focusRow, takeRowFocus } from "@/features/keyboard/selection";
 import { taskLink } from "@/features/task/task-entry";
 import { dueLabel } from "@/lib/dates";
+import { descriptionLine } from "@/lib/description-line";
+import { describedInSnapshot } from "@/lib/snapshot";
 import type { Layout } from "@/lib/use-layout";
 import { RowSwipe } from "@/features/phone/swipe-row";
 import { MoreButton, useRowMenu } from "@/features/row-menu/row-menu";
@@ -52,12 +61,14 @@ export interface TaskRowProps {
 
 /**
  * One task in a list. On desktop one line: the
- * round checkbox, the title (one line, cut with an ellipsis), the repeat
- * mark, the priority badge, the project and the due date or time in a
- * 124 px column (DUE_COLUMN); the title and the project share what the
- * line leaves them, the title first (MetaCell). On a phone two lines
- * beside a 44 px checkbox: the title and the due date or time, then the
- * project, priority and repeat under both. The title is the link to the
+ * round checkbox, the title (one line, cut with an ellipsis), the start
+ * of its description (DescriptionLine), the repeat mark, the priority
+ * badge, the project and the due date or time in a 124 px column
+ * (DUE_COLUMN); the title and the project share what the line leaves
+ * them, the title first (MetaCell), and the description has only what
+ * they leave. On a phone two lines beside a 44 px checkbox: the title, a
+ * mark when the task has a description, and the due date or time, then
+ * the project, priority and repeat under both. The title is the link to the
  * task, by its whole id, and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
@@ -109,6 +120,14 @@ export function TaskRow({
     [rowRef, measure],
   );
   const opens = taskLink(location, task.id);
+  // The panel's test of having one: not null, not empty. The snapshot's
+  // copy of a task holds none of its words, only whether it has some.
+  const described = Boolean(task.description) || (waits && describedInSnapshot(task.id));
+  const preview = useMemo(
+    () => (phone || !task.description ? "" : descriptionLine(task.description)),
+    [phone, task.description],
+  );
+  const previewId = useId();
   const title = (
     <Link
       to={opens.to}
@@ -117,6 +136,9 @@ export function TaskRow({
       dir="auto"
       // The keyboard's selection, said where focus lands as j and k move it.
       aria-current={selected ? "true" : undefined}
+      // The description's start, said after the title as the link takes
+      // focus, and only there (DescriptionLine).
+      aria-describedby={preview ? previewId : undefined}
       className={cn(
         "min-w-0 truncate text-left",
         // Under a mouse or the keyboard's focus; a tap leaves none (index.css).
@@ -126,8 +148,8 @@ export function TaskRow({
         // On desktop as wide as its words, and cut only when the line has
         // no room for them beside the project's least (MetaCell); the
         // room left over lies after it. On a phone it shares its line with
-        // the date, which takes what it needs from it.
-        phone ? "flex-1" : "mr-auto",
+        // the date, which takes what it needs from it, and the mark after it.
+        phone ? "" : "mr-auto",
         done && "text-muted line-through",
       )}
     >
@@ -189,13 +211,22 @@ export function TaskRow({
             <div className="flex min-w-0 flex-1 flex-col py-1.5">
               <div className="flex min-w-0 items-baseline">
                 {title}
-                <Due task={task} today={today} withinDay={withinDay} className="pl-2" />
+                {described ? (
+                  <Text
+                    role="img"
+                    aria-label="Has a description"
+                    size={13}
+                    className="ml-1.5 shrink-0 self-center text-muted"
+                  />
+                ) : null}
+                <Due task={task} today={today} withinDay={withinDay} className="ml-auto pl-2" />
               </div>
               <PhoneMeta task={task} meta={meta} />
             </div>
           ) : (
             <>
               {title}
+              {preview ? <DescriptionLine id={previewId} text={preview} /> : null}
               {task.is_recurring ? (
                 <Repeat role="img" aria-label="Repeats" size={13} className="shrink-0 text-muted" />
               ) : null}
@@ -216,6 +247,34 @@ export function TaskRow({
         </div>
       </RowSwipe>
     </li>
+  );
+}
+
+/**
+ * The start of the task's description on a desktop row's line, after
+ * the title: descriptionLine's plain text, a React text child, muted and
+ * small, cut with an ellipsis in whatever room the title and the project
+ * leave it. It grows from nothing (flex-basis 0) into the room the title's
+ * auto margin would take, so that it never takes any from the title, and
+ * shrinks to nothing first; MetaCell outgrows it (its far larger
+ * flex-grow), so that the project shows as much as without it. Its
+ * margin takes back the line's gap before it and its words keep it as
+ * padding, so that at no width it adds no space beside the title. It
+ * takes its own direction (dir="auto"), and lies under the title's click
+ * area. Hidden from assistive technology as text: the title's link reads
+ * it as its description (aria-describedby), once, as the row takes focus.
+ */
+function DescriptionLine({ id, text }: { id: string; text: string }) {
+  return (
+    <span
+      id={id}
+      aria-hidden="true"
+      data-description-line=""
+      dir="auto"
+      className="-ml-3 min-w-0 flex-1 overflow-hidden text-left"
+    >
+      <span className="block truncate pl-3 text-meta text-muted">{text}</span>
+    </span>
   );
 }
 
@@ -248,10 +307,11 @@ function labelsText(labels: readonly string[]): string {
  * below 160 px of it (all of it, when shorter), beside however long a
  * title: a long title leaves it as wide as it always was, a short one lets
  * it show more. The row's line is a flexbox: the title keeps its own width
- * and shrinks first (flex 0 1 auto, then mr-auto for what is left over);
- * the cell grows from nothing (flex-1) into what the title leaves, up to
- * its widest (max-w-max), and never shrinks below its least (a flex
- * item's automatic minimum, its min-content).
+ * and shrinks first (flex 0 1 auto, then mr-auto, or the description's
+ * start, for what is left over); the cell grows from nothing (flex-basis
+ * 0) into what the title leaves, up to its widest (max-w-max), and never
+ * shrinks below its least (a flex item's automatic minimum, its
+ * min-content).
  *
  * Its least and widest are set by invisible copies of its text (copy:
  * the project's name, or the labels' words), CSS's attr() in its ::before
@@ -268,7 +328,8 @@ function MetaCell({ copy, dir, children }: { copy: string; dir?: "auto"; childre
     <span
       data-meta={copy}
       className={cn(
-        "max-w-max flex-1 text-meta",
+        // flex-grow beyond any other's on the line: DescriptionLine.
+        "max-w-max flex-[1000000_1_0%] text-meta",
         "before:invisible before:block before:h-0 before:max-w-[160px] before:overflow-hidden",
         "before:whitespace-nowrap before:content-[attr(data-meta)]",
         "after:invisible after:block after:h-0 after:max-w-[320px] after:overflow-hidden",

@@ -6,7 +6,7 @@ import { screenHeadingClass } from "@/features/shell/screen-heading";
 import { Demo } from "@/features/welcome/demo";
 import { EXAMPLES } from "@/features/welcome/script";
 import { useWelcome } from "@/features/welcome/welcome-state";
-import { writeDraft } from "@/lib/drafts";
+import { readDraftEntry, writeDraft } from "@/lib/drafts";
 import type { Layout } from "@/lib/use-layout";
 import { phoneAddRef } from "@/features/phone/add-button";
 import { Button } from "@/ui/button";
@@ -58,8 +58,9 @@ export function Welcome({ today, layout }: { today: DateString; layout: Layout }
 
   function tryLine(text: string) {
     if (phone) {
-      // The sheet's field reads the draft as it opens.
-      writeDraft(DRAFT_NAME, text, []);
+      // The sheet's field reads the draft as it opens. The details stay,
+      // as quickAddRef.fill keeps them: the line is only a title.
+      writeDraft(DRAFT_NAME, text, [], readDraftEntry(DRAFT_NAME).details);
       phoneAddRef.open();
     } else {
       quickAddRef.fill(text);

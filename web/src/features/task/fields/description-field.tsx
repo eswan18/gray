@@ -4,7 +4,7 @@ import type { Task } from "@/api/types.gen";
 import { fieldDraft } from "@/features/task/fields/field-draft";
 import { useEditorFocus, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
-import { Linkified } from "@/lib/linkify";
+import { MarkdownText } from "@/slots/markdown";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { control } from "@/ui/control";
@@ -19,8 +19,13 @@ const NAMES = ["description"] as const;
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
 /**
- * The task's description: plain text in the body colour, its line breaks
- * kept and its http and https URLs links, never HTML. A
+ * The task's description, in the body colour, read as markdown
+ * (lib/markdown.tsx, through slots/markdown.tsx): emphasis, code, lists,
+ * task lists, quotes, headings, rules, tables and links, each line break
+ * kept as one, built as React elements, never HTML; raw HTML in it shows
+ * as text, a link is made only of an http or https URL, and no image is
+ * loaded. Its headings are at the level of the panel's sections (Comments'),
+ * under the task's title. A
  * button edits it ("Add a description" when there is none) in a textarea:
  * Ctrl+Enter or Cmd+Enter, Save, or leaving the editor saves it, an empty
  * one as null; over 20,000 characters shows the message and sends nothing;
@@ -125,8 +130,8 @@ export function DescriptionField({
         </div>
       ) : task.description ? (
         <>
-          <div data-description className="min-w-0 text-body">
-            <Linkified text={task.description} />
+          <div data-description className="min-w-0 self-stretch text-body">
+            <MarkdownText text={task.description} headingLevel={phone ? 2 : 3} />
           </div>
           <Button
             ref={valueRef}

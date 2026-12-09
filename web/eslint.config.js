@@ -12,7 +12,7 @@ import tseslint from "typescript-eslint";
 // eslint-plugin-jsx-a11y 6.10.2, its newest release, declares ESLint 9 at
 // most as its peer, so package.json's overrides lets it take ESLint 10.
 
-const noHtml = "Text from the server is rendered as text, never as HTML.";
+const noHtml = "Text from the server is rendered as React's elements, never as HTML.";
 const noCookie =
   "The session is the server's HttpOnly cookie: the app never reads or writes cookies.";
 const oneClient =
