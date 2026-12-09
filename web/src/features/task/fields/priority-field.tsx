@@ -1,3 +1,4 @@
+import { Flag } from "lucide-react";
 import { useState } from "react";
 
 import type { Task } from "@/api/types.gen";
@@ -6,6 +7,7 @@ import { FieldRow, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
+import { PriorityMark } from "@/ui/priority-badge";
 
 const NAMES = ["priority"] as const;
 
@@ -43,9 +45,12 @@ export function PriorityField({
   const { error, send } = useFieldSave(save, NAMES);
   return (
     <FieldRow
+      icon={Flag}
       label="Priority"
       layout={layout}
-      value={priorityText(task.priority)}
+      value={task.priority === 4 ? "None" : <PriorityMark priority={task.priority} />}
+      valueText={priorityText(task.priority)}
+      empty={task.priority === 4}
       onEdit={() => setEditing(true)}
       editing={editing}
       onCancel={() => setEditing(false)}

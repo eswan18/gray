@@ -123,7 +123,7 @@ async function renderShell(
 const where = () => screen.getByTestId("where").textContent;
 const how = () => screen.getByTestId("how").textContent;
 const rowLink = (t: Task) => screen.getByRole("link", { name: t.title });
-const loaded = () => screen.queryByText("When overdue") !== null;
+const loaded = () => screen.queryByRole("button", { name: /^Priority: / }) !== null;
 const titleButton = () => screen.getByRole("button", { name: /^Title: .*, change$/ });
 
 /** Opens t from its row, as a click on the home's list does. */
@@ -168,10 +168,11 @@ describe("on desktop", () => {
     expect(screen.getByRole("button", { name: /^Due: / })).toHaveFocus();
 
     // The repeat editor handles its own Escape.
-    await user.click(screen.getByRole("button", { name: /^Repeats: / }));
-    expect(screen.getByRole("combobox", { name: "Repeats" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Add a repeat" }));
+    screen.getByRole("combobox", { name: "Repeats" }).focus();
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("button", { name: /^Repeats: / })).toHaveFocus();
+    expect(screen.queryByRole("combobox", { name: "Repeats" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add a repeat" })).toHaveFocus();
 
     expect(where()).toBe(`/task/${RENT.id}`);
     expect(srv.patches).toEqual([]);
@@ -308,9 +309,9 @@ describe("on desktop", () => {
       "https://bank.test/pay",
       "Edit description",
       "Due: Thu 10 Dec, change",
-      "Ready: None, change",
+      "Add a repeat",
+      "Add a ready date",
       "Priority: None, change",
-      "Repeats: Doesn't repeat, change",
     ]);
   });
 });
@@ -517,8 +518,8 @@ describe("on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Edit description" }));
     expect(small()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    for (const row of ["Due", "Ready"]) {
-      await user.click(screen.getByRole("button", { name: new RegExp(`^${row}: `) }));
+    for (const row of [/^Due: /, /^Add a ready date$/]) {
+      await user.click(screen.getByRole("button", { name: row }));
       expect(small()).toEqual([]);
       await user.click(screen.getByRole("button", { name: "Cancel" }));
     }
@@ -595,7 +596,7 @@ describe("the host's pieces", () => {
     });
     await settle(loaded);
     const text = document.body.textContent ?? "";
-    const order = ["Priority", "Project of", "Labels of", "Repeats", "When overdue", "Comments of"];
+    const order = ["Schedule", "Organise", "Project of", "Priority", "Labels of", "Comments of"];
     const at = order.map((s) => text.indexOf(s));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);

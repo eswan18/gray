@@ -1,3 +1,4 @@
+import { History } from "lucide-react";
 import { useState } from "react";
 
 import type { Task } from "@/api/types.gen";
@@ -24,6 +25,7 @@ export function OverdueField({
   const { error, send } = useFieldSave(save, NAMES);
   return (
     <FieldRow
+      icon={History}
       label="When overdue"
       layout={layout}
       value={overdueWords(task.overdue_mode)}

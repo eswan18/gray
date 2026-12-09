@@ -16,7 +16,7 @@ import {
 } from "@/test/task-pieces";
 
 // The Labels row: the task's labels as
-// chips, and "Change labels", a popover of the project's existing labels,
+// chips, its value's button opening a popover of the project's existing labels,
 // and "New label…" under them ("a new label", below). Each
 // toggle sends the whole new set, PUT /tasks/{ref}/labels, at most 50; it
 // shows before the server answers and goes back, with the message, when
@@ -51,7 +51,9 @@ async function open(t: Task = TASK, options: Partial<PanelServerOptions> = {}) {
   });
 }
 
-const changeLabels = () => screen.getByRole("button", { name: "Change labels" });
+/** The Labels row's value: "Labels: <names>, change", or "Add a label" for a task with none. */
+const changeLabels = () =>
+  screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ });
 const popover = () => screen.getByRole("dialog", { name: "Labels" });
 const box = (name: string) => within(popover()).getByRole("checkbox", { name });
 /** The chips in the Labels row, in order. */
@@ -71,16 +73,18 @@ async function openPopover(user: Awaited<ReturnType<typeof open>>["user"]) {
 }
 
 describe("the Labels row", () => {
-  it("shows the task's labels as chips, and None without any", async () => {
-    await open();
-    expect(chips()).toEqual(["health"]);
+  it("shows the task's labels as chips in its value, named by them", async () => {
+    await open({ ...TASK, labels: ["health", "phone"], label_ids: [HEALTH.id, PHONE.id] });
+    expect(chips()).toEqual(["health", "phone"]);
+    expect(changeLabels()).toHaveAccessibleName("Labels: health, phone, change");
     expect(screen.getByText("Labels")).toBeInTheDocument();
   });
 
-  it("says None for a task with no labels", async () => {
+  it("offers Add a label for a task with no labels", async () => {
     await open({ ...TASK, labels: [], label_ids: [] });
     expect(chips()).toEqual([]);
-    expect(document.querySelector("[data-labels]")).toHaveTextContent("None");
+    expect(changeLabels()).toHaveAccessibleName("Add a label");
+    expect(changeLabels()).toHaveTextContent("Add a label");
   });
 
   it("asks for the project's labels only when the popover opens", async () => {
@@ -107,7 +111,7 @@ describe("the popover", () => {
     expect(popover().contains(document.activeElement)).toBe(true);
   });
 
-  it("closes on Escape with focus back on Change labels, and the panel stays open", async () => {
+  it("closes on Escape with focus back on the row's value, and the panel stays open", async () => {
     const { user } = await open();
     await openPopover(user);
     await user.keyboard("{Escape}");

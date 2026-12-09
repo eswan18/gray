@@ -57,7 +57,7 @@ it("gives every control of the pieces a 44 px target on a phone", async () => {
       .map((el) => el.getAttribute("aria-label") ?? el.textContent);
   expect(small(screen.getByRole("dialog", { name: "Water plants" }))).toEqual([]);
 
-  await user.click(screen.getByRole("button", { name: "Change labels" }));
+  await user.click(screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }));
   await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
   expect(small(screen.getByRole("dialog", { name: "Labels" }))).toEqual([]);
   // The new label's form, and the label it offers instead of one it has.
@@ -129,7 +129,7 @@ describe("accessibility", () => {
         fields: { label_ids: ["a label must belong to the task's project"] },
       }),
     );
-    await user.click(screen.getByRole("button", { name: "Change labels" }));
+    await user.click(screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }));
     await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
     expect(await violations()).toEqual([]);
     await user.click(screen.getByRole("checkbox", { name: "phone" }));

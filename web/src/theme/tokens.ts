@@ -58,6 +58,7 @@ export const textPairs: ReadonlyArray<readonly [Token, Token]> = [
   ["warn", "raised"],
   ["warn", "chip"],
   ["onInverse", "inverse"],
+  ["raised", "warn"], // an overdue date's tile: its month on the warning's strip
 ];
 
 /** Non-text that identifies a control or its state, on what it sits on: 3:1 or more (WCAG 1.4.11). */

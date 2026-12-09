@@ -78,18 +78,23 @@ describe("the value", () => {
         repeat_mode: "from_completion",
       }),
     );
-    expect(valueButton()).toHaveTextContent("Every 6 months, from completion");
+    expect(valueButton()).toHaveAccessibleName("Repeats: Every 6 months, from completion, change");
+    // The mode beside the rule, in small words.
+    expect(within(valueButton()).getByText("from completion")).toHaveClass("text-meta");
+    expect(valueButton()).toHaveTextContent("Every 6 months");
   });
 
   it("shows a rule it cannot put into words as it is", () => {
     setup(repeating("FREQ=MONTHLY;BYDAY=-1FR", { repeat_mode: "after_today" }));
-    expect(valueButton()).toHaveTextContent("FREQ=MONTHLY;BYDAY=-1FR, after today");
+    expect(valueButton()).toHaveAccessibleName(
+      "Repeats: FREQ=MONTHLY;BYDAY=-1FR, after today, change",
+    );
   });
 
   it("shows the 31st's skipped months in the words themselves", () => {
     setup(repeating("FREQ=MONTHLY"));
-    expect(valueButton()).toHaveTextContent(
-      "Every month on the 31st (months without a 31st are skipped), on schedule",
+    expect(valueButton()).toHaveAccessibleName(
+      "Repeats: Every month on the 31st (months without a 31st are skipped), on schedule, change",
     );
   });
 });
@@ -381,7 +386,9 @@ describe("a repeating task", () => {
 
   it("opens every 3 months on the last day as Every… with the box checked, and can uncheck it", async () => {
     const { user, onSave } = setup(repeating("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1"));
-    expect(valueButton()).toHaveTextContent("Every 3 months on the last day, on schedule");
+    expect(valueButton()).toHaveAccessibleName(
+      "Repeats: Every 3 months on the last day, on schedule, change",
+    );
     await user.click(valueButton());
     expect(presets()).toHaveValue("every");
     expect(screen.getByRole("spinbutton", { name: "Every" })).toHaveValue(3);

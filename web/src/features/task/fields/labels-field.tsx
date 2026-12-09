@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import * as Popover from "@radix-ui/react-popover";
+import { Plus, Tag } from "lucide-react";
 import { useId, useState } from "react";
 
 import { isApiError } from "@/api/errors";
@@ -10,7 +11,13 @@ import type { Label, Task } from "@/api/types.gen";
 import { makeLabel } from "@/features/pickers/create";
 import { NewLabelEntry, type Answer } from "@/features/pickers/new-label";
 import { fieldMessage } from "@/features/task/fields/field-save";
-import { FieldRow } from "@/features/task/fields/field-row";
+import {
+  LineMark,
+  RowIcon,
+  rowGrid,
+  valueButtonClass,
+  ValueInside,
+} from "@/features/task/fields/field-row";
 import { messageOf, tell } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
 import { shownNow, useTaskChange, type LabelsChange } from "@/features/task/use-task-edit";
@@ -171,8 +178,9 @@ export function useLabelsChange(
 }
 
 /**
- * The Labels row: the task's labels as chips, or
- * None, and "Change labels", a popover of checkboxes, one for each of the
+ * The Labels row: its value, a button named "Labels: <names>, change"
+ * that shows the task's labels as chips and a plus, or "Add a label" when
+ * it has none, and opens a popover of checkboxes, one for each of the
  * project's labels (read when it opens). Each toggle is useLabelsChange's:
  * the chips change at once and go back if the server refuses; at 50 chosen
  * the others are disabled; a refusal for a label no longer in the project
@@ -187,73 +195,85 @@ export function LabelsField({ task, layout }: TaskPieceProps) {
   const phone = layout === "phone";
 
   const names = task.labels;
+  const errorId = useId();
+  // While the popover is open the rest of the page is hidden from
+  // assistive technology (it is modal), so a refusal is told inside it.
+  const shownError = open ? undefined : error;
   return (
-    // While the popover is open the rest of the page is hidden from
-    // assistive technology (it is modal), so a refusal is told inside it.
-    <FieldRow label="Labels" layout={layout} error={open ? undefined : error}>
-      {(ids) => (
-        // "Change labels" pulls back by its own padding: after the chips its
-        // words keep the gap, and wrapped to a line of its own they start
-        // where the chips do. On desktop it is small words in the row's
-        // line, no taller than the line, so that the Labels row is spaced as
-        // the others are: no borderless button's 32 px box (min-h-0).
-        <div data-labels className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-          {names.length === 0 ? (
-            <span className="text-fg">None</span>
-          ) : (
-            <ul aria-labelledby={ids.labelId} className="flex min-w-0 flex-wrap gap-1.5">
-              {names.map((name, i) => (
-                <li key={task.label_ids[i] ?? i} data-chip className="min-w-0">
-                  <LabelChip name={name} size={layout} />
-                </li>
-              ))}
-            </ul>
-          )}
-          <Popover.Root open={open} onOpenChange={setOpen} modal>
-            <Popover.Trigger asChild>
-              <Button
-                variant="ghost"
-                size={layout}
-                aria-describedby={ids.errorId}
-                className={cn(
-                  "text-muted",
-                  phone ? "-ml-2" : "-my-1 -ml-1.5 min-h-0 px-1.5 py-0.5 text-small",
+    <div className={cn(rowGrid[layout], phone ? "min-h-12 border-b border-line py-0.5" : "py-0.5")}>
+      <RowIcon icon={Tag} layout={layout} />
+      <span className="whitespace-nowrap text-muted">Labels</span>
+      <div className={cn("flex min-w-0 flex-col gap-1", phone ? "items-stretch" : "items-start")}>
+        <Popover.Root open={open} onOpenChange={setOpen} modal>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              aria-label={
+                names.length === 0 ? "Add a label" : `Labels: ${names.join(", ")}, change`
+              }
+              aria-describedby={shownError ? errorId : undefined}
+              className={valueButtonClass(layout)}
+            >
+              <ValueInside layout={layout}>
+                {names.length === 0 ? (
+                  <span className="flex items-baseline gap-1.5 text-muted">
+                    <LineMark>
+                      <Plus size={13} />
+                    </LineMark>
+                    Add a label
+                  </span>
+                ) : (
+                  // The chips, each on the line's baseline, and a plus
+                  // after them.
+                  <span data-labels className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+                    {names.map((name, i) => (
+                      <span key={task.label_ids[i] ?? i} data-chip className="min-w-0">
+                        <LabelChip name={name} size={layout} />
+                      </span>
+                    ))}
+                    <LineMark className="text-muted">
+                      <Plus size={14} />
+                    </LineMark>
+                  </span>
                 )}
-              >
-                Change labels
-              </Button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content
-                aria-label="Labels"
-                align="start"
-                sideOffset={6}
-                collisionPadding={16}
-                // Above the phone's task sheet (z-40), as every popover is.
-                className={cn(
-                  "z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
-                  "w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto rounded-lg",
-                  popover,
-                  "p-3",
-                )}
-              >
-                {error && (
-                  <p role="alert" className="text-small text-warn">
-                    {error}
-                  </p>
-                )}
-                {open && <Choices task={task} layout={layout} onToggle={toggle} onAdd={addNew} />}
-                <Popover.Close asChild>
-                  <Button variant="plain" size={layout} className="self-end">
-                    Done
-                  </Button>
-                </Popover.Close>
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
-        </div>
-      )}
-    </FieldRow>
+              </ValueInside>
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              aria-label="Labels"
+              align="start"
+              sideOffset={6}
+              collisionPadding={16}
+              // Above the phone's task sheet (z-40), as every popover is.
+              className={cn(
+                "z-50 flex max-h-[min(420px,var(--radix-popover-content-available-height))]",
+                "w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto rounded-lg",
+                popover,
+                "p-3",
+              )}
+            >
+              {error && (
+                <p role="alert" className="text-small text-warn">
+                  {error}
+                </p>
+              )}
+              {open && <Choices task={task} layout={layout} onToggle={toggle} onAdd={addNew} />}
+              <Popover.Close asChild>
+                <Button variant="plain" size={layout} className="self-end">
+                  Done
+                </Button>
+              </Popover.Close>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+        {shownError && (
+          <p id={errorId} role="alert" className="text-small text-warn">
+            {shownError}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 

@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import type { LucideIcon } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { escapeUsed } from "@/features/task/escape";
 import { cn } from "@/ui/cn";
@@ -13,12 +22,20 @@ export type FieldIds = {
 };
 
 export type FieldRowProps = {
+  /** The row's icon, before its label. */
+  icon: LucideIcon;
   label: string;
   layout: FieldLayout;
   /** What the row shows when not editing. */
   value?: ReactNode;
+  /** Small words after the value, on its line ("on schedule"), shown only. */
+  aside?: ReactNode;
+  /** value is the row's empty state ("None", "Add a label"), drawn muted. */
+  empty?: boolean;
   /** value in words, for the button's name, "<label>: <valueText>, change". */
   valueText?: string;
+  /** The button's whole name, in place of "<label>: <valueText>, change". */
+  name?: string;
   /**
    * Opens the editor. Without it the row has no button: it shows its
    * children or its value as text.
@@ -33,6 +50,8 @@ export type FieldRowProps = {
   children?(ids: FieldIds): ReactNode;
   /** The value's button, for a caller that gives focus back to it (a dialog the editor opened). */
   valueRef?: RefObject<HTMLButtonElement | null>;
+  /** More of the value button's own props: what it opens (aria-haspopup, aria-expanded). */
+  buttonProps?: Omit<ComponentProps<"button">, "ref" | "onClick" | "children" | "className">;
 };
 
 /** The selector of what an editor's first control may be. */
@@ -63,38 +82,124 @@ export function useEditorFocus(
   }, [editing, value, editor]);
 }
 
-const rowClass: Record<FieldLayout, string> = {
-  desktop: "grid grid-cols-[104px_minmax(0,1fr)] items-baseline gap-x-3",
-  phone: "flex min-h-12 items-center gap-3 border-b border-line py-2",
-};
-const labelClass: Record<FieldLayout, string> = {
-  desktop: "text-muted",
-  // "When overdue" is 103.3 px at a phone's 15 px; any wider, and a
-  // repeat's "Next date" no longer fits beside its select.
-  phone: "w-26 shrink-0 whitespace-nowrap text-muted",
-};
+/**
+ * A box one line of the text beside it tall, holding a mark (a row's icon,
+ * a phone's chevron) centred on that line. Its zero-width space gives it
+ * the line's baseline, so that in a row aligned by baseline it sits on the
+ * first line of the text beside it, however that text wraps.
+ */
+export function LineMark({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("flex h-[1lh] shrink-0 items-center justify-center", className)}
+    >
+      {"​"}
+      {children}
+    </span>
+  );
+}
 
 /**
- * One row of the task panel's fields: the label,
- * then the value as a button named "<label>: <value>, change" that opens
- * the row's editor in its place, labelled by the row's label. A message
- * sits under the row (role="alert"), and the value or the editor's
- * controls are described by it. Escape in the editor cancels the edit
- * without closing the panel. On desktop the rows are a grid with a 104 px
- * label column; on a phone each is a row of at least 48 px with a rule
- * under it, and its value a 44 px target.
+ * The rows' columns, which every row of both groups shares, so that their
+ * values start at one left edge: the icon, then the label, wide enough for
+ * the longest, "When overdue" (96.4 px at the desktop's 14 px, 103.3 px at
+ * a phone's 15 px), on one line, then the value.
+ */
+export const rowGrid: Record<FieldLayout, string> = {
+  desktop: "grid grid-cols-[16px_100px_minmax(0,1fr)] items-baseline gap-x-2.5",
+  phone: "grid grid-cols-[18px_108px_minmax(0,1fr)] items-baseline gap-x-3",
+};
+
+/** A row's icon, at its layout's size. */
+export function RowIcon({ icon: Icon, layout }: { icon: LucideIcon; layout: FieldLayout }) {
+  return (
+    <LineMark className="text-muted">
+      <Icon size={layout === "phone" ? 18 : 15} />
+    </LineMark>
+  );
+}
+
+/** A value and its aside, which share its first line's baseline. */
+export function ValueWords({
+  value,
+  aside,
+  empty = false,
+}: {
+  value: ReactNode;
+  aside?: ReactNode;
+  empty?: boolean;
+}) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className={cn("min-w-0 [overflow-wrap:anywhere]", empty ? "text-muted" : "text-fg")}>
+        {value}
+      </span>
+      {aside !== undefined && aside !== null && aside !== "" && (
+        <span className="text-meta text-muted">{aside}</span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A value's button's look: on desktop the chip's ground under a mouse or
+ * the keyboard's focus, or while what it opens is open, drawn in its own
+ * padding, so that its words stay on the column's edge and nothing moves;
+ * on a phone a 44 px target across the row.
+ */
+export function valueButtonClass(layout: FieldLayout): string {
+  return layout === "phone"
+    ? "flex min-h-11 w-full min-w-0 items-center rounded-md text-left"
+    : cn(
+        "-mx-2 min-w-0 rounded-md px-2 py-1 text-left",
+        "mouse-hover:bg-chip focus-visible:bg-chip aria-expanded:bg-chip",
+      );
+}
+
+/** What a value's button holds: its words, and on a phone the chevron at its end, on the first line. */
+export function ValueInside({ layout, children }: { layout: FieldLayout; children: ReactNode }) {
+  if (layout !== "phone") return children;
+  return (
+    <span className="flex min-w-0 flex-1 items-baseline gap-2">
+      <span className="min-w-0 flex-1">{children}</span>
+      <LineMark className="w-4 text-muted">
+        <ChevronRight size={16} />
+      </LineMark>
+    </span>
+  );
+}
+
+/**
+ * One row of the task panel's fields: its icon,
+ * its label, then the value as a button named "<label>: <value>, change"
+ * that opens the row's editor, labelled by the row's label. The label, the
+ * value and its aside share one baseline, and the icon is centred on that
+ * line. A message sits under the value (role="alert"), and the value or
+ * the editor's controls are described by it. Escape in the editor cancels
+ * the edit without closing the panel.
+ *
+ * Every row has the same columns (rowGrid). On desktop the value shows the
+ * chip's ground under a mouse or the keyboard's focus (valueButtonClass);
+ * on a phone each row is at least 48 px with a rule under it, its value a
+ * 44 px target ending in a chevron.
  */
 export function FieldRow({
+  icon,
   label,
   layout,
   value,
+  aside,
+  empty = false,
   valueText,
+  name,
   onEdit,
   editing = false,
   onCancel,
   error,
   children,
   valueRef: givenValueRef,
+  buttonProps,
 }: FieldRowProps) {
   const id = useId();
   const ids: FieldIds = { labelId: `${id}-label`, errorId: error ? `${id}-error` : undefined };
@@ -105,6 +210,7 @@ export function FieldRow({
 
   const phone = layout === "phone";
   const words = valueText ?? (typeof value === "string" ? value : label);
+  const shown = <ValueWords value={value} aside={aside} empty={empty} />;
   let body: ReactNode;
   if (onEdit && editing && children) {
     body = (
@@ -131,33 +237,36 @@ export function FieldRow({
       <button
         ref={valueRef}
         type="button"
-        aria-label={`${label}: ${words}, change`}
+        aria-label={name ?? `${label}: ${words}, change`}
         aria-describedby={ids.errorId}
+        {...buttonProps}
         onClick={onEdit}
-        className={cn(
-          "min-w-0 rounded-sm text-left text-fg [overflow-wrap:anywhere]",
-          // Under a mouse or the keyboard's focus; a tap leaves none (index.css).
-          "mouse-hover:underline focus-visible:underline",
-          phone && "min-h-11",
-        )}
+        className={valueButtonClass(layout)}
       >
-        {value}
+        <ValueInside layout={layout}>{shown}</ValueInside>
       </button>
     );
   } else if (children) {
     body = children(ids);
   } else {
-    body = <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{value}</span>;
+    // Text with no button sits where a button's words do.
+    body = <span className={phone ? "py-3" : "py-1"}>{shown}</span>;
   }
 
   return (
-    // Editing, the label sits on the first line of the editor, level with
-    // the words in its first control.
-    <div className={cn(rowClass[layout], onEdit && editing && "items-baseline")}>
-      <span id={ids.labelId} className={labelClass[layout]}>
+    <div
+      className={cn(
+        rowGrid[layout],
+        // 32 px on desktop, a value's button and the padding around it; at
+        // least 48 px on a phone, its 44 px target and the same.
+        phone ? "min-h-12 border-b border-line py-0.5" : "py-0.5",
+      )}
+    >
+      <RowIcon icon={icon} layout={layout} />
+      <span id={ids.labelId} className="whitespace-nowrap text-muted">
         {label}
       </span>
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+      <div className={cn("flex min-w-0 flex-col gap-1", phone ? "items-stretch" : "items-start")}>
         {body}
         {error && (
           <p id={ids.errorId} role="alert" className="text-small text-warn">

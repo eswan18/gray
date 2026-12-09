@@ -1,3 +1,4 @@
+import { Calendar } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 
 import type { DateString, Task, TaskPatch } from "@/api/types.gen";
@@ -49,6 +50,7 @@ export function DueField({
   const overdue = task.is_overdue && task.due_date !== null;
   return (
     <FieldRow
+      icon={Calendar}
       label="Due"
       layout={layout}
       value={overdue ? <span className={overdueDate}>{text}</span> : text}
@@ -76,7 +78,7 @@ export function DueField({
   );
 }
 
-function DueEditor({
+export function DueEditor({
   task,
   layout,
   ids,

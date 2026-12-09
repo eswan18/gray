@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Folder } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 
 import { isApiError } from "@/api/errors";
@@ -216,6 +217,7 @@ export function ProjectField({ task, layout }: TaskPieceProps) {
   return (
     <>
       <FieldRow
+        icon={Folder}
         label="Project"
         layout={layout}
         value={moving !== null ? `Moving to ${moving}…` : task.project_name}

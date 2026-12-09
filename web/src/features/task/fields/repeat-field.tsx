@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Repeat } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { isApiError, messages } from "@/api/errors";
@@ -42,7 +42,26 @@ export type RepeatFieldProps = {
    */
   onSave(patch: TaskPatch): Promise<unknown>;
   layout?: FieldLayout;
+  /** The editor is open from the start: the row was asked for from its "+ Repeat". */
+  startEditing?: boolean;
+  /** The editor has closed. */
+  onDone?(): void;
 };
+
+/**
+ * A task's repeat as the Repeats row shows it: the rule in words (or as
+ * it is), with its mode beside it, "on schedule". The row's name says
+ * both, as repeatText does.
+ */
+export function repeatShown(task: Pick<Task, "rrule" | "due_date" | "repeat_mode">): {
+  value: string;
+  aside?: string;
+} {
+  if (task.rrule === null) return { value: repeatText(task) };
+  const words = describe(task.rrule, task.due_date);
+  const value = words === null ? task.rrule : words[0].toUpperCase() + words.slice(1);
+  return task.repeat_mode === null ? { value } : { value, aside: modeWords(task.repeat_mode) };
+}
 
 /** What the preset select can hold: a preset's kind, or the task's own rule kept as it is. */
 type Choice = Preset["kind"] | "custom";
@@ -167,15 +186,26 @@ const control = controlClass;
  * (repeatPatch). Escape or Cancel closes it unsent, and focus goes back to
  * the value.
  */
-export function RepeatField({ task, me, onSave, layout = "desktop" }: RepeatFieldProps) {
-  const [editing, setEditing] = useState(false);
+export function RepeatField({
+  task,
+  me,
+  onSave,
+  layout = "desktop",
+  startEditing = false,
+  onDone,
+}: RepeatFieldProps) {
+  const [editing, setEditing] = useState(startEditing);
+  const shown = repeatShown(task);
   // The row (FieldRow) puts focus back on the value when the editor closes;
   // the editor handles its own Escape, which waits while a save is out.
   return (
     <FieldRow
+      icon={Repeat}
       label="Repeats"
       layout={layout}
-      value={repeatText(task)}
+      value={shown.value}
+      aside={shown.aside}
+      valueText={repeatText(task)}
       onEdit={() => setEditing(true)}
       editing={editing}
     >
@@ -186,14 +216,20 @@ export function RepeatField({ task, me, onSave, layout = "desktop" }: RepeatFiel
           onSave={onSave}
           layout={layout}
           labelId={ids.labelId}
-          onClose={() => setEditing(false)}
+          onClose={() => {
+            setEditing(false);
+            onDone?.();
+          }}
         />
       )}
     </FieldRow>
   );
 }
 
-type EditorProps = Required<RepeatFieldProps> & { labelId: string; onClose(): void };
+type EditorProps = Required<Omit<RepeatFieldProps, "startEditing" | "onDone">> & {
+  labelId: string;
+  onClose(): void;
+};
 
 function RepeatEditor({ task, me, onSave, layout, labelId, onClose }: EditorProps) {
   const id = useId();

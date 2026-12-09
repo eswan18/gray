@@ -603,7 +603,9 @@ describe("never while something else has the keyboard", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(where(view)).toBe(`/task/${rent.id}`); // the dialog's Escape, not the panel's
 
-    await view.user.click(within(panel()!).getByRole("button", { name: "Change labels" }));
+    await view.user.click(
+      within(panel()!).getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }),
+    );
     await screen.findByRole("dialog");
     await view.user.keyboard("j");
     expect(selected()).toEqual([]);

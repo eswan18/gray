@@ -1,10 +1,11 @@
+import { Hourglass } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 
 import type { DateString, Task, TaskPatch } from "@/api/types.gen";
 import { dateText } from "@/lib/dates";
 import { FieldRow, type FieldIds, type FieldLayout } from "@/features/task/fields/field-row";
 import { useFieldSave, type SaveTask } from "@/features/task/fields/field-save";
-import { FIRST_DATE, LAST_DATE, leadText, MAX_LEAD_DAYS } from "@/lib/repeat";
+import { FIRST_DATE, LAST_DATE, leadText, MAX_LEAD_DAYS, readyOn } from "@/lib/repeat";
 import { Button } from "@/ui/button";
 import { cn } from "@/ui/cn";
 import { controlClass } from "@/ui/control";
@@ -23,6 +24,22 @@ export function readyText(task: Task, today: DateString): string {
 }
 
 /**
+ * The Ready row's value as shown: the one-off's ready date; a lead as
+ * "3 days before" ("On each due date" for none), its name's words cut
+ * short, with the date it falls on beside it (readyOn) where the due date
+ * gives one. The name says the whole of readyText.
+ */
+export function readyShown(task: Task, today: DateString): { value: string; aside?: string } {
+  if (task.rrule === null || task.ready_lead_days === null)
+    return { value: readyText(task, today) };
+  const days = task.ready_lead_days;
+  const value =
+    days === 0 ? "On each due date" : days === 1 ? "1 day before" : `${days} days before`;
+  const on = task.due_date === null ? null : readyOn(task.due_date, days);
+  return on === null ? { value } : { value, aside: dateText(on, today) };
+}
+
+/**
  * The Ready row: when the task becomes ready. A one-off
  * task has a ready date, edited with a date input; a repeating task has a
  * number of days before each due date instead (the server refuses a ready
@@ -35,27 +52,43 @@ export function ReadyField({
   today,
   layout,
   save,
+  startEditing = false,
+  onDone,
 }: {
   task: Task;
   today: DateString;
   layout: FieldLayout;
   save: SaveTask;
+  /** The editor is open from the start: the row was asked for from its "+ Ready date". */
+  startEditing?: boolean;
+  /** The editor has closed. */
+  onDone?(): void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const [problem, setProblem] = useState<string>();
   const { error, send } = useFieldSave(save, NAMES);
   const close = () => {
     setProblem(undefined);
     setEditing(false);
   };
+  // Cancelled, the row asked for from its pill goes; sent, it stays to
+  // show what the server says.
+  const cancel = () => {
+    close();
+    onDone?.();
+  };
+  const shown = readyShown(task, today);
   return (
     <FieldRow
+      icon={Hourglass}
       label="Ready"
       layout={layout}
-      value={readyText(task, today)}
+      value={shown.value}
+      aside={shown.aside}
+      valueText={readyText(task, today)}
       onEdit={() => setEditing(true)}
       editing={editing}
-      onCancel={close}
+      onCancel={cancel}
       error={problem ?? error}
     >
       {(ids) => (
@@ -65,7 +98,7 @@ export function ReadyField({
           ids={ids}
           invalid={problem !== undefined}
           onProblem={setProblem}
-          onCancel={close}
+          onCancel={cancel}
           onSend={(patch) => {
             close();
             if (patch) send(patch);

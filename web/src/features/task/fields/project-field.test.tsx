@@ -41,7 +41,7 @@ const select = () =>
 const dialog = () => screen.getByRole("alertdialog", { name: "Move to Work?" });
 const noDialog = () => screen.queryByRole("alertdialog") === null;
 const chipCount = () =>
-  document.querySelector("[data-labels]")?.querySelectorAll("[data-chip]").length;
+  document.querySelector("[data-labels]")?.querySelectorAll("[data-chip]").length ?? 0;
 
 // The row's value: a button named "Project: <name>, change", as every field's.
 const valueButton = () =>
@@ -356,11 +356,11 @@ describe("with the task's other edits", () => {
   it("names the labels a label change still on its way will have put on", async () => {
     const { srv, user } = await open(BARE);
     srv.hold("PUT labels");
-    await user.click(screen.getByRole("button", { name: "Change labels" }));
+    await user.click(screen.getByRole("button", { name: /^Labels: .*, change$|^Add a label$/ }));
     await settle(() => screen.queryByRole("checkbox", { name: "phone" }) !== null);
     await user.click(screen.getByRole("checkbox", { name: "phone" }));
     await user.keyboard("{Escape}");
-    // The popover closes, and gives focus back to Change labels, before
+    // The popover closes, and gives focus back to the Labels row's value, before
     // the next click a person could make.
     await brief();
     await choose(user, "Work");

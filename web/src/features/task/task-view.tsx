@@ -1,15 +1,12 @@
-import { useCallback, type ReactNode, type Ref } from "react";
+import { useCallback, useId, type ReactNode, type Ref } from "react";
 
 import { isApiError } from "@/api/errors";
 import type { Task, TaskPatch, User } from "@/api/types.gen";
 import { useCompletionState } from "@/features/complete/completions";
 import { DescriptionField } from "@/features/task/fields/description-field";
-import { DueField } from "@/features/task/fields/due-field";
 import type { FieldLayout } from "@/features/task/fields/field-row";
 import { PriorityField } from "@/features/task/fields/priority-field";
-import { ReadyField } from "@/features/task/fields/ready-field";
-import { OverdueField } from "@/features/task/fields/overdue-field";
-import { RepeatField } from "@/features/task/fields/repeat-field";
+import { ScheduleGroup } from "@/features/task/fields/schedule";
 import { TitleField } from "@/features/task/fields/title-field";
 import { useTaskPanelHost } from "@/features/task/task-host";
 import { useTaskEdit } from "@/features/task/use-task-edit";
@@ -32,11 +29,11 @@ export type TaskViewProps = {
 
 /**
  * One task, as the desktop panel and the phone's sheet show it: the round
- * checkbox and the title; the description; the fields (Due, Ready, Priority,
- * Project, Labels, Repeats, When overdue);
- * the comments; and, on desktop, the actions. Project, Labels, the
- * comments, the actions and the checkbox come from the host
- * (task-host.tsx) and are left out without it.
+ * checkbox and the title; the description; the fields in two groups,
+ * Schedule (the due date and what follows from it: schedule.tsx) and
+ * Organise (Project, Priority, Labels); the comments; and, on desktop, the
+ * actions. Project, Labels, the comments, the actions and the checkbox
+ * come from the host (task-host.tsx) and are left out without it.
  */
 export function TaskView({
   task,
@@ -88,21 +85,53 @@ export function TaskView({
       </div>
       <DescriptionField task={task} layout={layout} save={save} />
       <div
-        className={cn(
-          "flex flex-col",
-          phone ? "border-t border-line" : "gap-[10px] border-y border-line py-[14px]",
-        )}
+        className={cn("flex flex-col", phone ? "gap-[18px]" : "gap-3.5 border-y border-line py-4")}
       >
-        <DueField task={task} today={me.today} layout={layout} save={save} />
-        <ReadyField task={task} today={me.today} layout={layout} save={save} />
-        <PriorityField task={task} layout={layout} save={save} />
-        {Project && <Project {...piece} />}
-        {Labels && <Labels {...piece} />}
-        <RepeatField task={task} me={me} onSave={save} layout={layout} />
-        <OverdueField task={task} layout={layout} save={save} />
+        <FieldGroup name="Schedule" layout={layout}>
+          <ScheduleGroup task={task} me={me} layout={layout} save={save} />
+        </FieldGroup>
+        <FieldGroup name="Organise" layout={layout}>
+          {Project && <Project {...piece} />}
+          <PriorityField task={task} layout={layout} save={save} />
+          {Labels && <Labels {...piece} />}
+        </FieldGroup>
       </div>
       {Comments && <Comments {...piece} />}
       {!phone && Actions && <Actions {...piece} place="footer" />}
+    </div>
+  );
+}
+
+/**
+ * A group of the panel's fields under its name, a heading at the level of
+ * the panel's sections ("Comments": three in the panel, two in the sheet,
+ * under the task's title), so that the panel's outline holds: drawn as
+ * Comments' is, small capitals, muted. The group is labelled by it.
+ */
+function FieldGroup({
+  name,
+  layout,
+  children,
+}: {
+  name: string;
+  layout: FieldLayout;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const phone = layout === "phone";
+  const Heading = phone ? "h2" : "h3";
+  return (
+    <div role="group" aria-labelledby={id} className={cn("flex flex-col", !phone && "gap-0.5")}>
+      <Heading
+        id={id}
+        className={cn(
+          "text-small font-semibold tracking-[0.08em] text-muted uppercase",
+          phone ? "pb-0.5" : "pb-1",
+        )}
+      >
+        {name}
+      </Heading>
+      {children}
     </div>
   );
 }

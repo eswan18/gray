@@ -56,7 +56,7 @@ async function openTask(
     </TaskPanelHostProvider>,
     { layout: options.layout },
   );
-  await settle(() => screen.queryByText("When overdue") !== null);
+  await settle(() => screen.queryByRole("button", { name: /^Priority: / }) !== null);
   return { srv, host, onClose, user: screenUser(), ...view };
 }
 
@@ -65,6 +65,8 @@ const titleInput = () => screen.getByRole("textbox", { name: "Title" });
 const valueOf = (label: string) =>
   screen.getByRole("button", { name: new RegExp(`^${label}: .*, change$`) });
 const form = (label: string) => screen.getByRole("form", { name: label });
+/** The Schedule group's headline for a task with no due date. */
+const addDate = () => screen.getByRole("button", { name: "Add a date" });
 /** Whether the row's value button reads "<label>: <text>, change": what the screen shows now. */
 const shows = (label: string, text: string) =>
   screen.queryByRole("button", { name: `${label}: ${text}, change` }) !== null;
@@ -80,11 +82,12 @@ const press = (label: string, button: string) =>
     ? screen.getByRole("button", { name: button })
     : within(form(label)).getByRole("button", { name: button });
 
-it("underlines a value's button while a mouse rests on it or the keyboard's focus is on it, never after a tap", async () => {
-  await openTask(makeTask({ title: "Pay rent" }));
-  for (const button of [titleButton(), valueOf("Due"), valueOf("Repeats")]) {
-    expect(button).toHaveClass("mouse-hover:underline", "focus-visible:underline");
-    expect(button).not.toHaveClass("hover:underline");
+it("marks a value's button while a mouse rests on it or the keyboard's focus is on it, never after a tap", async () => {
+  await openTask(makeTask({ title: "Pay rent", due_date: "2026-12-10", rrule: "FREQ=DAILY" }));
+  expect(titleButton()).toHaveClass("mouse-hover:underline", "focus-visible:underline");
+  for (const button of [valueOf("Due"), valueOf("Repeats"), valueOf("Priority")]) {
+    expect(button).toHaveClass("mouse-hover:bg-chip", "focus-visible:bg-chip");
+    expect(button).not.toHaveClass("hover:bg-chip");
   }
 });
 
@@ -483,7 +486,6 @@ describe("the due date", () => {
     [{ due_date: "2026-12-18", due_time: null }, "Fri 18 Dec"],
     [{ due_date: "2026-12-18", due_time: "09:05" }, "Fri 18 Dec, 09:05"],
     [{ due_date: "2027-11-27", due_time: null }, "27 Nov 2027"],
-    [{ due_date: null, due_time: null }, "None"],
   ])("shows %j as %j", async (due, text) => {
     await openTask(makeTask({ ...due, display_due_date: due.due_date }));
     expect(valueOf("Due")).toHaveTextContent(text);
@@ -517,17 +519,25 @@ describe("the due date", () => {
       { due_date: "2026-12-01", is_overdue: false, completed_at: "2026-12-02T10:00:00Z" },
       "Tue 1 Dec",
     ],
-    ["no date", { due_date: null, is_overdue: false }, "None"],
   ])("leaves %s as it was", async (_, due, text) => {
     await openTask(makeTask({ ...due, display_due_date: due.due_date }));
     expect(valueOf("Due")).toHaveAccessibleName(`Due: ${text}, change`);
     expect(within(valueOf("Due")).getByText(text)).not.toHaveClass("text-warn");
   });
 
+  it("offers Add a date and the quick dates for a task with none", async () => {
+    const { srv, user } = await openTask(makeTask());
+    expect(screen.queryByRole("button", { name: /^Due: / })).toBeNull();
+    expect(addDate()).toHaveTextContent("Add a date");
+    await user.click(screen.getByRole("button", { name: "Tomorrow Fri 4 Dec" }));
+    await settle(() => srv.patches.length === 1 && shows("Due", "Fri 4 Dec"));
+    expect(srv.bodies()).toEqual(['{"due_date":"2026-12-04"}']);
+  });
+
   it("sends a date alone, and its time disabled until there is a date", async () => {
     const { srv, user } = await openTask(makeTask());
     srv.pause();
-    await user.click(valueOf("Due"));
+    await user.click(addDate());
     const date = screen.getByLabelText("Due date");
     const time = screen.getByLabelText("Due time");
     expect(date).toHaveFocus();
@@ -549,7 +559,7 @@ describe("the due date", () => {
     await user.keyboard("{Enter}");
     await settle(() => srv.patches.length === 1);
     expect(srv.bodies()).toEqual(['{"due_time":"09:30"}']);
-    await settle(() => valueOf("Due").textContent === "Thu 10 Dec, 09:30");
+    await settle(() => shows("Due", "Thu 10 Dec, 09:30"));
 
     await user.click(valueOf("Due"));
     await user.clear(screen.getByLabelText("Due date"));
@@ -564,7 +574,10 @@ describe("the due date", () => {
     await user.click(valueOf("Due"));
     srv.pause();
     await user.click(press("Due", "Clear"));
-    await settle(() => srv.patches.length === 1 && shows("Due", "None"));
+    await settle(
+      () =>
+        srv.patches.length === 1 && screen.queryByRole("button", { name: "Add a date" }) !== null,
+    );
     expect(srv.bodies()).toEqual(['{"due_date":null,"due_time":null}']);
     srv.resume();
   });
@@ -619,7 +632,7 @@ describe("the due date", () => {
     );
     expect(valueOf("Due")).toHaveTextContent("Thu 10 Dec");
     expect(valueOf("Due")).toHaveAccessibleDescription(
-      "due_date must be between 1900-01-01 and 2200-12-31",
+      "in 7 days due_date must be between 1900-01-01 and 2200-12-31",
     );
   });
 
@@ -644,8 +657,8 @@ describe("the due date", () => {
 describe("when it is ready", () => {
   it("is a date for a one-off task, cleared to null", async () => {
     const { srv, user } = await openTask(makeTask({ ready_date: null }));
-    expect(valueOf("Ready")).toHaveTextContent("None");
-    await user.click(valueOf("Ready"));
+    expect(screen.queryByRole("button", { name: /^Ready: / })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add a ready date" }));
     await user.type(screen.getByLabelText("Ready date"), "2026-12-08");
     await user.click(press("Ready", "Save"));
     await settle(() => srv.patches.length === 1 && shows("Ready", "Tue 8 Dec"));
@@ -653,7 +666,11 @@ describe("when it is ready", () => {
 
     await user.click(valueOf("Ready"));
     await user.click(press("Ready", "Clear"));
-    await settle(() => srv.patches.length === 2 && shows("Ready", "None"));
+    await settle(
+      () =>
+        srv.patches.length === 2 &&
+        screen.queryByRole("button", { name: "Add a ready date" }) !== null,
+    );
     expect(srv.bodies()[1]).toBe('{"ready_date":null}');
   });
 
@@ -666,7 +683,9 @@ describe("when it is ready", () => {
       ready_lead_days: 2,
     });
     const { srv, user } = await openTask(repeating);
-    expect(valueOf("Ready")).toHaveTextContent("2 days before each due date");
+    expect(valueOf("Ready")).toHaveTextContent("2 days before");
+    expect(valueOf("Ready")).toHaveTextContent("Tue 8 Dec");
+    expect(valueOf("Ready")).toHaveAccessibleName("Ready: 2 days before each due date, change");
     expect(screen.queryByLabelText("Ready date")).toBeNull();
 
     await user.click(valueOf("Ready"));
@@ -690,7 +709,11 @@ describe("when it is ready", () => {
 
     await user.click(valueOf("Ready"));
     await user.click(press("Ready", "Clear"));
-    await settle(() => srv.patches.length === 2 && shows("Ready", "None"));
+    await settle(
+      () =>
+        srv.patches.length === 2 &&
+        screen.queryByRole("button", { name: "Add a ready lead" }) !== null,
+    );
     expect(srv.bodies()[1]).toBe('{"ready_lead_days":null}');
   });
 
@@ -708,12 +731,11 @@ describe("when it is ready", () => {
         fields: { ready_lead_days: ["ready_lead_days must be from 0 to 3660"] },
       }),
     );
-    await user.click(valueOf("Ready"));
+    await user.click(screen.getByRole("button", { name: "Add a ready lead" }));
     await user.type(screen.getByRole("spinbutton", { name: "Days before due" }), "5");
     await user.keyboard("{Enter}");
     await settle(() => screen.queryByRole("alert") !== null);
     expect(screen.getByRole("alert")).toHaveTextContent("ready_lead_days must be from 0 to 3660");
-    expect(valueOf("Ready")).toHaveTextContent("None");
   });
 });
 

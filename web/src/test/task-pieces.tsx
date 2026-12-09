@@ -523,7 +523,7 @@ export async function brief(): Promise<void> {
 export const where = () => screen.getByTestId("where").textContent;
 
 /** Whether the panel has the task on screen: its last field is there. */
-export const panelLoaded = () => screen.queryByText("When overdue") !== null;
+export const panelLoaded = () => screen.queryByRole("button", { name: /^Priority: / }) !== null;
 
 /**
  * The panel open on t at /task/<id> (or at url), as the shell will show it,

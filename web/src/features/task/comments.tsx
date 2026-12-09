@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { MessageSquare } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { isApiError } from "@/api/errors";
@@ -10,6 +11,7 @@ import type { Comment, Task, User } from "@/api/types.gen";
 import { timestampText } from "@/lib/dates";
 import { useInFlight } from "@/features/task/in-flight";
 import { fieldDraft } from "@/features/task/fields/field-draft";
+import { LineMark } from "@/features/task/fields/field-row";
 import { fieldMessage } from "@/features/task/fields/field-save";
 import { describeFailure, messageOf, toast } from "@/features/task/notices";
 import type { TaskPieceProps } from "@/features/task/task-host";
@@ -48,12 +50,18 @@ export function Comments({ task, me, layout }: TaskPieceProps) {
       aria-labelledby={headingId}
       className={cn("flex flex-col", phone ? "gap-3" : "gap-2.5")}
     >
-      <Heading
-        id={headingId}
-        className="text-small font-semibold tracking-[0.08em] text-muted uppercase"
-      >
-        Comments
-      </Heading>
+      {/* The heading's icon, on its line, on the fields' left edge. */}
+      <div className="flex items-baseline gap-2">
+        <LineMark className="text-muted">
+          <MessageSquare size={phone ? 16 : 14} />
+        </LineMark>
+        <Heading
+          id={headingId}
+          className="text-small font-semibold tracking-[0.08em] text-muted uppercase"
+        >
+          Comments
+        </Heading>
+      </div>
       {comments.isPending ? (
         <p className="text-muted">Loading comments…</p>
       ) : comments.isError ? (
