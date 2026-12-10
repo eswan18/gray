@@ -30,13 +30,6 @@ data:
   # and the only ones who approve, decline and revoke others' requests for
   # access, on the Access page. The server refuses to start in prod without one. Not secret.
   OWNER_USER_IDS: "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
-  # The name OWNER_USER_IDS had, which the release before it reads as the
-  # only accounts that may sign in: kept, with the same ids, so that a pod
-  # of that release which restarts before the new one runs is not opened
-  # to anyone. This server lets no one in by it, and refuses to start if
-  # it names other ids than OWNER_USER_IDS. Delete it once production runs
-  # a release that reads OWNER_USER_IDS.
-  ALLOWED_USER_IDS: "558e03a7-de0c-4efc-a7ef-83ced7bd746a"
   # The server's pool size, its default, stated so that a change is a
   # visible edit. It refuses to start below 8.
   DATABASE_MAX_CONNS: "12"

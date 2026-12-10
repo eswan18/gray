@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -212,7 +211,6 @@ func Load(getenv func(string) string) (Config, error) {
 		// Empty would let anyone identity knows use production Gray.
 		problems = append(problems, "OWNER_USER_IDS is required when ENV is prod or production")
 	}
-	problems = append(problems, retiredAllowlist(get("ALLOWED_USER_IDS"), ids)...)
 
 	if raw := get("PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)
@@ -400,32 +398,6 @@ func userIDs(name, raw string) ([]uuid.UUID, []string) {
 		}
 	}
 	return ids, problems
-}
-
-// retiredAllowlist checks ALLOWED_USER_IDS, the name OWNER_USER_IDS had
-// when its ids were the whole allowlist. This server never takes an id
-// from it. It is read only so that the release before, which reads that
-// name alone and with it empty lets anyone in, can keep running on the
-// same ConfigMap while a deploy or a rollback moves between the two: the
-// ConfigMap may still set it, but only to exactly the ids of
-// OWNER_USER_IDS, so that the two releases admit the same owners and the
-// old name can never be mistaken for a way to let someone in.
-func retiredAllowlist(raw string, owners []uuid.UUID) []string {
-	if raw == "" {
-		return nil
-	}
-	ids, problems := userIDs("ALLOWED_USER_IDS", raw)
-	if len(problems) > 0 {
-		return problems
-	}
-	same := len(ids) == len(owners)
-	for _, id := range ids {
-		same = same && slices.Contains(owners, id)
-	}
-	if !same {
-		return []string{"ALLOWED_USER_IDS is retired: unset it, or make it name exactly the ids OWNER_USER_IDS names"}
-	}
-	return nil
 }
 
 // SignInOpen reports whether anyone identity knows may use Gray: true when
