@@ -718,8 +718,9 @@ Check the period your plan allows before deciding: the dialog offers only
 your plan's periods and durations (on the free plan, 10 seconds for both,
 one rule, IP only). If it offers others, keep about 5 sign-in requests per
 10 seconds per address. The expression uses only the path, which every plan
-permits; it needs no host, because only `app.graytasks.com` passes through
-Cloudflare's edge (staging is DNS-only).
+permits; it needs no host, because the only other host that passes through
+Cloudflare's edge is the landing page at `graytasks.com`, static files with
+no such path (staging is DNS-only).
 
 ```sh
 for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w '%{http_code} ' https://app.graytasks.com/oauth/login; done; echo
