@@ -73,9 +73,10 @@ export interface TaskRowProps {
  * priority's pill and the due cell (DUE_COLUMN); the title and the
  * project share what the line leaves them, the title first, and the
  * description has what is left beside and under the title. On a phone
- * the title, with a mark when the task has a description, over the
- * project and the repeat mark, beside a 44 px checkbox, and the
- * priority's pill and the due cell at the row's end. The title is the link to the
+ * the title, with a mark when the task has a description, across the
+ * whole row beside a 44 px checkbox, over a line of the project and the
+ * repeat mark, with the priority's pill and the due cell at that line's
+ * end (PhoneMeta). The title is the link to the
  * task, by its whole id, and its click area is stretched over
  * the whole line, so a row is opened from anywhere but its checkbox. The
  * link tells the task where it was opened from (task-entry.ts), which a
@@ -250,7 +251,7 @@ export function TaskRow({
             {check}
             {phone ? (
               <>
-                <div className="flex min-w-0 flex-1 flex-col py-2">
+                <div className="flex min-w-0 flex-1 flex-col py-1">
                   <div className="flex min-w-0 items-center">
                     {title}
                     {described ? (
@@ -262,10 +263,11 @@ export function TaskRow({
                       />
                     ) : null}
                   </div>
-                  <PhoneMeta task={task} meta={meta} />
+                  <PhoneMeta task={task} meta={meta}>
+                    <PriorityBadge priority={task.priority} />
+                    <Due task={task} today={today} withinDay={withinDay} className="" />
+                  </PhoneMeta>
                 </div>
-                <PriorityBadge priority={task.priority} />
-                <Due task={task} today={today} withinDay={withinDay} className="" />
               </>
             ) : (
               <>
@@ -423,15 +425,27 @@ function MetaCell({
 
 /**
  * The phone's second line, under the title: the project (or, in the
- * labels variant, the labels), then the repeat mark; the priority and the
- * date are pills at the row's end.
+ * labels variant, the labels), then the repeat mark, and at the line's
+ * end the priority's pill and the due cell (children), whole, so that the
+ * title above has the row's width and every row's date ends at one edge.
+ * The project is what is cut when the line is short. The line is a pill's
+ * height, its words centred on the pills, so that with the title's line
+ * it fits the row's 60 px.
  */
-function PhoneMeta({ task, meta }: { task: Task; meta: "project" | "labels" }) {
+function PhoneMeta({
+  task,
+  meta,
+  children,
+}: {
+  task: Task;
+  meta: "project" | "labels";
+  children: ReactNode;
+}) {
   const repeat = task.is_recurring ? (
     <Repeat role="img" aria-label="Repeats" size={12} className="ml-1.5 shrink-0" />
   ) : null;
   return (
-    <span className="flex min-w-0 items-center pt-0.5 text-[13px] text-muted">
+    <span className="flex min-h-[22px] min-w-0 items-center text-[13px] text-muted">
       {meta === "labels" ? (
         <span className="min-w-0 truncate text-left">
           <LabelsWords labels={task.labels} />
@@ -442,6 +456,7 @@ function PhoneMeta({ task, meta }: { task: Task; meta: "project" | "labels" }) {
         </span>
       )}
       {repeat}
+      <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">{children}</span>
     </span>
   );
 }
@@ -450,7 +465,7 @@ function PhoneMeta({ task, meta }: { task: Task; meta: "project" | "labels" }) {
  * The desktop's due column, as wide as the widest of what it shows: a
  * time's pill, a date in bold ("27 Nov 2027"), or an overdue pill ("11
  * months late"), so that every row's project ends at one edge. On a phone
- * the cell takes what it needs from the title, which is cut.
+ * the cell takes what it needs from the project's line (PhoneMeta).
  */
 const DUE_COLUMN = "w-[104px]";
 
